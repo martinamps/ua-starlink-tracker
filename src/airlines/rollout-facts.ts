@@ -542,7 +542,7 @@ export const AIRLINE_FACTS: AirlineFactsEntry[] = [
       {
         // The Coastliner release (announced-subfleets.ts holds its service
         // start). It names no aircraft, and no flight numbers.
-        fact: "United said its new Coastliner, an Airbus A321 for flights between Newark/New York and Los Angeles or San Francisco, comes with fast, free Starlink Wi-Fi for all MileagePlus members. It said the Coastliner would begin its full schedule on January 7, 2027, after a small number of initial flights in early January 2027, and that it expected seven Coastliners in its fleet at the start of 2027 and 50 by 2029.",
+        fact: "United said its new Coastliner, an Airbus A321 for flights between Newark/New York and Los Angeles or San Francisco, comes with fast, free Starlink Wi-Fi for all MileagePlus members. It said the Coastliner may be scheduled for a small number of initial flights in early January 2027 before it begins its full schedule on January 7, 2027, and that it expected seven Coastliners in its fleet at the start of 2027 and 50 by 2029.",
         asOf: "2026-12-17",
         goals: [
           {
