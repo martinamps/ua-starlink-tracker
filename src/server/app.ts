@@ -23,6 +23,7 @@ import {
   aircraftPagesFor,
   aircraftTypeFaq,
   aircraftTypeTitle,
+  aliasFragment,
   ambiguousAircraftPages,
   answerChipFigure,
   answerFor,
@@ -8259,7 +8260,10 @@ const aircraftTypePage: Handler = (ctx) => {
   }
   if (resolved.redirect || segment !== rest) {
     recordAircraftPageView(ctx, "redirect", def);
-    return Response.redirect(`https://${host}/fleet/${def.slug}`, 301);
+    return Response.redirect(
+      `https://${host}/fleet/${def.slug}${aliasFragment(def, segment)}`,
+      301
+    );
   }
 
   const answer = aircraftAnswer(cfg.code, def, data);

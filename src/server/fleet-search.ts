@@ -19,6 +19,7 @@
 import { normalizeAircraftType } from "../airlines/aircraft-families";
 import {
   type AircraftPageDef,
+  aliasFragment,
   ambiguousAircraftPages,
   ambiguousTypeFamilies,
 } from "../airlines/aircraft-pages";
@@ -177,7 +178,11 @@ function typeHits(q: string, deps: FleetSearchDeps): FleetSearchHit[] {
         const keys = [d.slug, d.short, d.name, d.family, ...d.aliases].map(compact);
         return keys.some((k) => k === key || (bare && k.replace(MAKERS, "") === bare));
       });
-  return matched.map((d) => ({ kind: "type", href: `/fleet/${d.slug}`, label: d.name }));
+  return matched.map((d) => ({
+    kind: "type",
+    href: `/fleet/${d.slug}${aliasFragment(d, key)}`,
+    label: d.name,
+  }));
 }
 
 /** A name as the words a visitor might type one of: "Airbus A321neo" is
