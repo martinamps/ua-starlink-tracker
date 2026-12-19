@@ -51,6 +51,12 @@ import {
 import { formatFactDate } from "../airlines/rollout-facts";
 import { type StatementAnswer, statementAnswer } from "../airlines/statement-rule";
 import {
+  type TypeConversion,
+  conversionOnFlight,
+  conversionsFor,
+  onConversionRoute,
+} from "../airlines/type-conversions";
+import {
   approxShare,
   bandLabel,
   capitalize,
@@ -5887,6 +5893,44 @@ export function oddsFamilies(
       ? predictLegDraws(reader, flightNumber, legs[0].origin, legs[0].destination, nowSec)
       : pooledLegDraws(legIndex(reader), legFleet(reader), flightNumber, legs, nowSec);
   return legDrawFamilies(draws ?? [], nowSec);
+}
+
+/**
+ * The type conversion that leaves a flight's odds unknowable
+ * (type-conversions.ts): a pair the airline named for its new type, asked on
+ * or after its first flight, with the old type behind most of the odds. The
+ * legs are the asked one, else those the number flies now; `families`
+ * defaults to oddsFamilies' for the same ask. `day` is the asked date, null
+ * for an undated ask.
+ */
+export function oddsConversion(
+  reader: ScopedReader,
+  flightNumber: string,
+  origin: string | null | undefined,
+  destination: string | null | undefined,
+  day: string | null,
+  nowSec = Math.floor(Date.now() / 1000),
+  families?: ReadonlyMap<string, number>
+): TypeConversion | null {
+  if (reader.scope === "ALL") return null;
+  const convs = conversionsFor(reader.scope);
+  if (convs.length === 0) return null;
+  const legs =
+    origin && destination
+      ? [{ origin, destination }]
+      : !origin && !destination
+        ? currentLegs(reader, flightNumber, nowSec)
+        : [];
+  if (!convs.some((c) => legs.some((l) => onConversionRoute(c, l.origin, l.destination)))) {
+    return null;
+  }
+  return conversionOnFlight(
+    reader.scope,
+    legs,
+    families ?? oddsFamilies(reader, flightNumber, origin, destination, nowSec),
+    day,
+    new Date(nowSec * 1000).toISOString().slice(0, 10)
+  );
 }
 
 /** The families behind predictFlight's figure: the number's ADS-B draws.

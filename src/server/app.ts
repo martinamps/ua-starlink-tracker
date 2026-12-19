@@ -134,6 +134,14 @@ import {
 import { markSisterLinks } from "../airlines/sister-links";
 import { rolloutTargets } from "../airlines/targets";
 import {
+  type TypeConversion,
+  announcedDescription,
+  announcedFaq,
+  announcedType,
+  conversionForSlug,
+  conversionOddsNote,
+} from "../airlines/type-conversions";
+import {
   qatarOperatedAnswer,
   qatarOperatedBody,
   qatarOperatedTelemetry,
@@ -265,6 +273,7 @@ import {
   type TypePhase,
   factsHeadline,
 } from "../components/airlines-page";
+import AnnouncedTypePage from "../components/announced-type-page";
 import { factsStage, trackedPageStage } from "../components/atoms";
 import { paceWindowSpan } from "../components/charts/rollout-math";
 import CheckFlightPage, {
@@ -448,6 +457,7 @@ import {
   emptyPlanMessage,
   isBandShare,
   joinSentences,
+  oddsConversion,
   planRoute,
   predictLegOrFlight,
   starlinkFlown,
@@ -1630,7 +1640,7 @@ const apiCheckFlight: Handler = async ({ req, url, reader, getReader, tenant, si
     date,
     withLeg(
       isHub
-        ? { lookupTail: null, aircraftType: aircraftTypeParam(url) }
+        ? { lookupTail: null, storedNo: true, aircraftType: aircraftTypeParam(url) }
         : { caller: classifyLookupCaller(req, url) },
       parseLegQuery(url.searchParams.get("origin"), url.searchParams.get("destination"))
     )
@@ -1891,14 +1901,15 @@ const apiCheckAnyFlight: Handler = async ({ req, url, reader, getReader, tenant 
   if (carrier instanceof Response) return carrier;
   const { cfg } = carrier;
 
-  // The hub never does FR24 reverse lookups (lookupTail: null).
+  // The hub never does FR24 reverse lookups (lookupTail: null); it reads back
+  // the no an earlier lookup logged, as the dated page and calendar do.
   const verdict = await resolveFlightVerdict(
     cfg,
     carrier.reader,
     flightNumber,
     date,
     withLeg(
-      { lookupTail: null, aircraftType: aircraftTypeParam(url) },
+      { lookupTail: null, storedNo: true, aircraftType: aircraftTypeParam(url) },
       parseLegQuery(url.searchParams.get("origin"), url.searchParams.get("destination"))
     )
   );
@@ -1937,13 +1948,17 @@ const apiCheckAnyFlight: Handler = async ({ req, url, reader, getReader, tenant 
         })),
       });
     }
-    case "scheduled_no": {
+    case "scheduled_no":
+    case "fr24_no": {
+      // fr24_no here is a logged sighting read back (storedNo), never a lookup.
       const a = verdictAssignment(verdict);
       return json({
         ...head,
-        confidence: summary.confidence,
+        // Every answered body here carries confidence; a read-back names a plane
+        // whose WiFi we checked, as the scheduled no does.
+        confidence: summary.confidence ?? "verified",
         reason: withLegNote(
-          `${legPrefix(verdict)}${a.tail} (${a.aircraft}) — verified ${a.wifi} WiFi, not Starlink.`,
+          `${legPrefix(verdict)}${a.tail} (${a.aircraft}) — verified ${wifiLabel(a.wifi)} WiFi, not Starlink.`,
           verdict
         ),
         ...legField(verdict),
@@ -1992,9 +2007,9 @@ const apiCheckAnyFlight: Handler = async ({ req, url, reader, getReader, tenant 
     case "qatar_no_data":
     case "qatar_history":
       return json(qatarWireBody(verdict, "hub"));
-    // Structurally unreachable on the hub: lookupTail is null (no FR24 kinds).
+    // Structurally unreachable on the hub: lookupTail is null, and a logged
+    // sighting is read back only as a no (storedTailSightings).
     case "fr24":
-    case "fr24_no":
       throw new Error(`unexpected verdict kind ${verdict.kind} on hub check-any-flight`);
     default: {
       const exhaustive: never = verdict;
@@ -2089,7 +2104,20 @@ const apiPredictFlight: Handler = ({ req, url, reader, getReader, tenant, site }
       page: page(),
     });
   }
-  const pred = predictLegOrFlight(carrier.reader, ensureAirlinePrefix(cfg, flightNumber));
+  const asked = ensureAirlinePrefix(cfg, flightNumber);
+  // A route the airline named for a type it is rebuilding with Starlink: the
+  // body a model-less carrier gets, no figure, the reason as its message.
+  const rebuilt = oddsConversion(carrier.reader, asked, null, null, null);
+  if (rebuilt) {
+    recordFlightLookup("api_predict", "no_data", "none", cfg.code);
+    return json({
+      flight_number: asked,
+      confidence: "type",
+      message: conversionOddsNote(rebuilt, cfg.shortName),
+      page: page(),
+    });
+  }
+  const pred = predictLegOrFlight(carrier.reader, asked);
   recordFlightLookup(
     "api_predict",
     pred.n_observations > 0 ? "predicted" : "no_data",
@@ -5251,6 +5279,22 @@ function flightAirportLinks(ctx: RequestContext, routes: FlightFacts["routes"]):
   );
 }
 
+/** A type the airline is rebuilding as a Starlink type flies this number's
+ * route (type-conversions.ts), so the page gives no odds of its own yet. */
+function permalinkConversion(
+  reader: ScopedReader,
+  cfg: AirlineConfig,
+  flightNumber: string,
+  leg: LegQuery | undefined
+): TypeConversion | null {
+  if (!cfg.flightHistoryModel) return null;
+  try {
+    return oddsConversion(reader, flightNumber, leg?.origin, leg?.destination, null);
+  } catch {
+    return null;
+  }
+}
+
 /** The flight's figure for the permalink, its asked leg's when the page is
  * scoped to one, so the page, the planner and the APIs quote one figure.
  * Best-effort: the page renders without it. */
@@ -5261,6 +5305,7 @@ function permalinkPrediction(
   leg: LegQuery | undefined
 ): FlightFacts["prediction"] {
   if (!cfg.flightHistoryModel) return null;
+  if (permalinkConversion(reader, cfg, flightNumber, leg)) return null;
   try {
     const p = predictLegOrFlight(reader, flightNumber, leg?.origin, leg?.destination);
     return {
@@ -5305,7 +5350,12 @@ function permalinkTypeRule(
   flightNumber: string,
   leg?: LegQuery
 ): FlightFacts["typeRule"] {
-  if (cfg.flightHistoryModel) return null;
+  if (cfg.flightHistoryModel) {
+    const conv = permalinkConversion(reader, cfg, flightNumber, leg);
+    return conv
+      ? { probability: null, label: "", aircraft: conversionOddsNote(conv, cfg.shortName) }
+      : null;
+  }
   try {
     const answer = carrierPrediction(cfg, reader, flightNumber, { onLeg: legFilter(leg) });
     if (answer.kind === "penetration") {
@@ -5384,6 +5434,10 @@ function flightMetaAnswer(
   facts: FlightFacts,
   leg?: LegQuery
 ): string {
+  const rebuilt = permalinkConversion(reader, cfg, flightNumber, leg);
+  if (rebuilt) {
+    return ` ${cfg.shortName} named its route for the new ${rebuilt.short}, a ${rebuilt.fromShort} rebuilt with Starlink, so we give no odds yet.`;
+  }
   // The model's figure first, so meta, page and APIs quote one number; the
   // raw check tally is checks, not departures.
   const modelled = facts.prediction;
@@ -7316,7 +7370,7 @@ const fleetTypeLinks = (ctx: RequestContext): FleetTypeLink[] =>
  * names them, for the search box to point at instead of saying "no such type". */
 function listedWithoutPage(ctx: RequestContext, families: FleetPageData["families"]): ListedType[] {
   const cfg = tenantConfig(ctx.tenant);
-  const served = new Set(servedAircraftPages(ctx).map((d) => d.family));
+  const served = new Set(findableAircraftPages(ctx).map((d) => d.family));
   // The hub's bars hold every airline's types: any airline's names for one fit.
   const defs = cfg ? aircraftPagesFor(cfg.code) : Object.values(AIRCRAFT_PAGES).flat();
   return families
@@ -7444,7 +7498,7 @@ function renderFleet(
       ? null
       : resolveFleetQuery(rawQuery, {
           pinned: cfg,
-          types: servedAircraftPages(ctx),
+          types: findableAircraftPages(ctx),
           listed: listedWithoutPage(ctx, data.families),
           tailUrl: (typed) => tailAnswerUrl(ctx, typed),
           tails: data.allTails.map((t) => t.tail),
@@ -7751,6 +7805,15 @@ const aircraftTypePage: Handler = (ctx) => {
     : undefined;
   const data = def ? ctx.reader.getAircraftTypePage(def.slug) : null;
   if (!resolved || !def || !data) {
+    const conv =
+      resolved && !segment.includes("/") && conversionForSlug(cfg.code, resolved.def.slug);
+    if (resolved && conv) {
+      if (resolved.redirect || segment !== rest) {
+        recordAircraftPageView(ctx, "redirect", resolved.def);
+        return Response.redirect(`https://${host}/fleet/${resolved.def.slug}`, 301);
+      }
+      return announcedTypePage(ctx, cfg, resolved.def, conv);
+    }
     const nested = nestedFleetAddress(ctx, cfg, segment);
     recordAircraftPageView(ctx, nested ? "redirect" : "not_found", resolved?.def);
     return nested ?? ambiguousTypeNotFound(ctx, cfg, segment) ?? notFound(ctx.site);
@@ -7841,6 +7904,88 @@ const aircraftTypePage: Handler = (ctx) => {
     data.lastmodIso
   );
 };
+
+/**
+ * Announced types whose ordinary page isn't served: too few tails of the new
+ * type reach us yet. Each still has a page, from the airline's own words
+ * (type-conversions.ts), until its tails make the ordinary page.
+ */
+function announcedAircraftPages(ctx: RequestContext): AircraftPageDef[] {
+  const cfg = tenantConfig(ctx.tenant);
+  if (!ctx.site.features.aircraftPages || !cfg) return [];
+  const served = new Set(servedAircraftPages(ctx).map((d) => d.slug));
+  return aircraftPagesFor(cfg.code).filter(
+    (d) => conversionForSlug(cfg.code, d.slug) && !served.has(d.slug)
+  );
+}
+
+/** Every page /fleet/{slug} answers 200 for on this host: the served type
+ * pages and the announced ones, so the find box sends a type to its page
+ * whichever kind it has today. */
+function findableAircraftPages(ctx: RequestContext): AircraftPageDef[] {
+  return [...servedAircraftPages(ctx), ...announcedAircraftPages(ctx)];
+}
+
+function announcedTypePage(
+  ctx: RequestContext,
+  cfg: AirlineConfig,
+  def: AircraftPageDef,
+  conv: TypeConversion
+): Promise<Response> {
+  const airline = tenantCopy(cfg.code).airline;
+  const model = announcedType(
+    conv,
+    airline,
+    cfg.verifySite,
+    ctx.reader.getFleetPageData().families
+  );
+  const faq = announcedFaq(model);
+  const description = announcedDescription(model);
+  const fromDef = servedAircraftPages(ctx).find((d) => d.family === conv.from);
+  const short = def.short.toLowerCase();
+  const brand = airline.toLowerCase();
+  // The page changes when the airline speaks or a tail of it is verified.
+  const changed = Math.max(
+    Date.parse(`${conv.source.published}T00:00:00Z`),
+    ...[...model.verified, ...model.verifiedOldName].map((t) => (t.verified_at ?? 0) * 1000)
+  );
+  recordAircraftPageView(ctx, "ok", def);
+  return renderSubPage(
+    ctx,
+    AnnouncedTypePage,
+    `/fleet/${def.slug}`,
+    {
+      siteTitle: `${airline} ${def.short} Starlink: Yes, per ${airline}`,
+      siteDescription: description,
+      keywords: [
+        `${brand} ${short} starlink`,
+        `does the ${brand} ${short} have starlink`,
+        `${brand} ${short} wifi`,
+        `${brand} ${short}`,
+        `${def.name.toLowerCase()} starlink`,
+      ].join(", "),
+      ogTitle: `Does the ${airline} ${def.short} Have Starlink?`,
+      ogDescription: description,
+      pageJsonLd:
+        jsonLdBlock(
+          breadcrumbJsonLd(ctx.site.canonicalHost, [
+            { name: "Home", path: "/" },
+            { name: "Fleet", path: "/fleet" },
+            { name: def.name, path: `/fleet/${def.slug}` },
+          ])
+        ) + jsonLdBlock(faqJsonLd(faq)),
+    },
+    {
+      def,
+      model,
+      faq,
+      checkFlight: ctx.site.features.checkFlightPage,
+      fromHref: fromDef ? `/fleet/${fromDef.slug}` : null,
+    },
+    200,
+    new Date(changed).toISOString()
+  );
+}
 
 // ─────────────────────────────────────────────────────────────────────────────
 // /fleet/{tail} aircraft pages
@@ -8107,23 +8252,37 @@ const fleetSubPage: Handler = (ctx) => {
 function aircraftPageEntries(
   ctx: RequestContext
 ): Array<{ path: string; changefreq: string; priority: string; lastmod?: string }> {
-  return indexableAircraftPages(ctx).map(({ def, data }) => ({
-    path: `/fleet/${def.slug}`,
-    changefreq: "daily",
-    priority: "0.6",
-    lastmod: data.lastmodIso,
-  }));
+  return [
+    ...indexableAircraftPages(ctx).map(({ def, data }) => ({
+      path: `/fleet/${def.slug}`,
+      changefreq: "daily",
+      priority: "0.6",
+      lastmod: data.lastmodIso,
+    })),
+    ...announcedAircraftPages(ctx).map((def) => ({
+      path: `/fleet/${def.slug}`,
+      changefreq: "daily",
+      priority: "0.6",
+    })),
+  ];
 }
 
 function llmsAircraftSection(ctx: RequestContext): string {
   const pages = indexableAircraftPages(ctx);
-  if (pages.length === 0) return "";
+  const announced = announcedAircraftPages(ctx);
+  if (pages.length + announced.length === 0) return "";
   const host = ctx.site.canonicalHost;
   const airline = tenantCopy(tenantConfig(ctx.tenant)?.code ?? "").airline;
-  const lines = pages.map(
-    ({ def }) =>
-      `- [${airline} ${def.short}](https://${host}/fleet/${def.slug}) — does the ${def.short} have Starlink, every tail, where they fly`
-  );
+  const lines = [
+    ...pages.map(
+      ({ def }) =>
+        `- [${airline} ${def.short}](https://${host}/fleet/${def.slug}) — does the ${def.short} have Starlink, every tail, where they fly`
+    ),
+    ...announced.map(
+      (def) =>
+        `- [${airline} ${def.short}](https://${host}/fleet/${def.slug}) — ${airline}'s announcement of the ${def.short} with Starlink, and the tails we've verified`
+    ),
+  ];
   return `## Aircraft types\n\n${lines.join("\n")}\n\n`;
 }
 

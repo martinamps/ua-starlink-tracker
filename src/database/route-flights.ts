@@ -3,7 +3,7 @@ import { canonicalPermalinkFor, slotFlightKey } from "../airlines/flight-number"
 import { AIRLINES } from "../airlines/registry";
 import { departureLocalDate } from "./assignment-log";
 import { getDepartureSlots, slotScope } from "./database";
-import { listedVerifiedSql, tailEquippedSql } from "./sql/equipped";
+import { listedVerifiedSql, settledNegativeJoin, tailEquippedSql } from "./sql/equipped";
 import { SUPERSEDED_FUTURE_LEG, tailAircraftTypeSql } from "./sql/fragments";
 import { DEPARTURE_WINDOW_SEC } from "./sql/windows";
 
@@ -29,6 +29,8 @@ export interface RouteFlightLeg {
   equipped: boolean;
   /** Equipped and observed on Starlink (the "verified" tier). */
   verified: boolean;
+  /** Our checks settled the tail on another provider or none (settledNegativeJoin). */
+  settled_negative: boolean;
   /** When this tail was last seen on the leg; the newest tail per day wins a swap. */
   last_seen: number;
 }
@@ -87,8 +89,10 @@ function loggedLegs(
               CASE WHEN ${tailEquippedSql("uf.tail_number", "uf.airline")} THEN 1 ELSE 0 END
                 AS equipped,
               CASE WHEN ${listedVerifiedSql("uf.tail_number", "uf.airline")} THEN 1 ELSE 0 END
-                AS listed_verified
+                AS listed_verified,
+              CASE WHEN _neg.tail_number IS NOT NULL THEN 1 ELSE 0 END AS settled_negative
        FROM ${LEG_TABLES[source]} uf
+       ${settledNegativeJoin("_neg", "uf.tail_number", "uf.airline")}
        WHERE ${where.sql} AND uf.departure_time IS NOT NULL AND uf.arrival_airport IS NOT NULL
          AND ${scope.sql}${live.sql}${from.sql}`
     )
@@ -106,6 +110,7 @@ function loggedLegs(
     aircraft_type: string | null;
     equipped: number;
     listed_verified: number;
+    settled_negative: number;
   }>;
   return rows.map((r) => ({
     flight_number: slotFlightKey(r.flight_number, r.airline) ?? r.flight_number,
@@ -118,6 +123,7 @@ function loggedLegs(
     aircraft_type: r.aircraft_type,
     equipped: r.equipped === 1,
     verified: r.equipped === 1 && r.listed_verified === 1,
+    settled_negative: r.settled_negative === 1,
     last_seen: r.last_seen,
     ...(source === "kept" ? { first_seen: r.first_seen } : {}),
   }));
@@ -131,6 +137,11 @@ function scheduledLegs(
   destination: string,
   nowSec: number
 ): RouteFlightLeg[] {
+  // A slot names the listing's type; an unlisted tail's comes from the roster,
+  // as a logged leg's does.
+  const typeOf = db.query(`SELECT ${tailAircraftTypeSql("?1", "?2")} AS t`);
+  const rosterType = (tail: string, of: string) =>
+    (typeOf.get(tail, of) as { t: string | null } | null)?.t ?? null;
   return getDepartureSlots(db, airline, {
     from: nowSec,
     to: nowSec + DEPARTURE_WINDOW_SEC,
@@ -148,9 +159,10 @@ function scheduledLegs(
             departure_time: s.departure_time,
             arrival_time: s.arrival_time ?? null,
             tail_number: s.tail_number,
-            aircraft_type: s.aircraft_type,
+            aircraft_type: s.aircraft_type ?? rosterType(s.tail_number, s.airline),
             equipped: s.equipped === 1,
             verified: s.equipped === 1 && s.verified_wifi === "Starlink",
+            settled_negative: s.settled_negative === 1,
             last_seen: s.last_updated,
           },
         ]

@@ -131,6 +131,11 @@ const typeSettled = (flight: FlightFacts) =>
   flight.typeRule.probability !== null &&
   (flight.typeRule.probability >= 1 || flight.typeRule.probability <= 0);
 
+/** A sentence carried on after a colon. One that opens with the airline's name
+ * (the CRJ450 route note: "United named this route…") keeps its capital. */
+const midLine = (sentence: string, names: readonly string[]) =>
+  names.some((n) => sentence.startsWith(`${n} `)) ? sentence : lowerFirst(sentence);
+
 /** The flight has a number to quote for other dates, not just "no history yet". */
 const hasUsualFigure = (flight: FlightFacts) =>
   !!flight.prediction?.n_observations || !!flight.typeRule || flight.observedTotal > 0;
@@ -491,7 +496,7 @@ export default function CheckFlightPage({
     invalid || answer || flown || !flight ? null : (assignedKind ?? usualAnswer(flight).kind);
   const otherDates =
     flight && assigned && !typeSettled(flight) && hasUsualFigure(flight)
-      ? `On other dates: ${lowerFirst(usualSummary(flight))}`
+      ? `On other dates: ${midLine(usualSummary(flight), [cfg.shortName, cfg.name, airlineName])}`
       : null;
 
   const scheduledOnDate = answer?.firm === true;
