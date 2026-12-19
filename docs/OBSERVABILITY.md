@@ -974,17 +974,20 @@ and `/api/plan-route` do.
   `http.request{route:/api/check-any-flight}` or to the flight lookup
   counts (`flight.lookup_result`, `flight.leg_scope`,
   `flight_lookup.untracked`, `prediction.probability`).
-- `flight_answer.extension_line` (tags: `airline`, `action`): the one line
+- `flight_answer.extension_line` (tags: `airline`, `action`): the offer
   beside a dated United answer that says the free Chrome extension marks
-  United flights with Starlink in Google Flights results, linking its Chrome
-  Web Store listing, body `ext shown|opened`. The line is drawn on United's
-  site alone (the published extension answers no other airline) and shown
-  only on a screen `lg` or wider with a fine pointer, so phones and touch
-  tablets never see it and never send it. `shown` is sent with the answer's
-  own dated `flight_answer.view` (no `surface`), on its rules, when the line
-  is on the screen; `opened` is its store link followed (a click or a middle
-  click), once per view and on the same fresh-arrival rule. `opened` over
-  `shown` is the use rate; installs are counted by the store, not here.
+  United flights with Starlink in Google Flights results, with a button to
+  its Chrome Web Store listing and a link to `/chrome`, body
+  `ext shown|opened|about`. The offer is drawn on United's site alone (the
+  published extension answers no other airline) and shown only on a screen
+  `lg` or wider with a fine pointer, so phones and touch tablets never see it
+  and never send it. `shown` is sent with the answer's own dated
+  `flight_answer.view` (no `surface`), on its rules, when the offer is on the
+  screen; `opened` is its store button followed and `about` its `/chrome`
+  link followed (a click or a middle click), each once per view and on the
+  same fresh-arrival rule. `opened` over `shown` is the use rate, the same
+  series as when the offer was one line (16 Dec 2026 and before); installs
+  are counted by the store, not here.
 
 Once per view: sent the first time the page is visible and not a prerender;
 an answer, plan or fleet list the page arrived with is not sent again on a
