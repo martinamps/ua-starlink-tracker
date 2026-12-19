@@ -36,16 +36,62 @@ export const FIELD_CLASS =
 const LABEL = "mb-1 block text-xs text-muted";
 /** rem in a container query follows the root font size, so this only fires
  * when large text leaves the date field too narrow for its own digits. */
-const DATE_NARROW = "@max-[9rem]:px-1.5 @max-[9rem]:[&::-webkit-calendar-picker-indicator]:hidden";
+export const DATE_NARROW =
+  "@max-[9rem]:px-1.5 @max-[9rem]:[&::-webkit-calendar-picker-indicator]:hidden";
 
-/** The day chips before the date field: the browser sets the date from the
- * viewer's own calendar (src/client/flight-search.ts), so with scripts off
- * they would do nothing, and a browser that runs none hides them. */
+const DAY_CHIPS_GRID = "grid grid-cols-[repeat(auto-fit,minmax(min(4rem,100%),1fr))] gap-1";
 const DAY_CHIPS = [
   ["today", "Today"],
   ["tomorrow", "Tomorrow"],
   ["other", "Other day"],
 ] as const;
+
+/**
+ * The day chips before a date field, `${formId}-days`: the browser sets the
+ * date from the viewer's own calendar (wireDayChips, src/client/day-chips.ts),
+ * so with scripts off they would do nothing, and a browser that runs none
+ * hides them. Three to a row while each holds 4rem ("Tomorrow" in its chip),
+ * fewer under a large font, so a word never spills its chip. On a phone each
+ * chip is a 44px target, 8px from the date field under it: at 32px, 6px above
+ * the field, a thumb aimed at Other day could open the date picker instead.
+ * `beside`: a row of their own on a phone, and from sm up the date field
+ * sits to their right, not under them.
+ */
+export function DayChips({
+  formId,
+  pressed = null,
+  beside = false,
+}: {
+  formId: string;
+  pressed?: "today" | null;
+  beside?: boolean;
+}) {
+  return (
+    <fieldset
+      id={`${formId}-days`}
+      data-day-chips=""
+      className={
+        beside
+          ? `${DAY_CHIPS_GRID} max-sm:basis-full sm:w-52 sm:max-w-full sm:shrink-0 [@media(scripting:none)]:hidden`
+          : `mb-1.5 ${DAY_CHIPS_GRID} max-sm:mb-2 [@media(scripting:none)]:hidden`
+      }
+    >
+      <legend className="sr-only">Day</legend>{" "}
+      {DAY_CHIPS.map(([day, text]) => (
+        <Fragment key={day}>
+          <button
+            type="button"
+            data-day={day}
+            aria-pressed={pressed === day ? "true" : "false"}
+            className={`${TOGGLE_CHIP} max-sm:min-h-11`}
+          >
+            {text}
+          </button>{" "}
+        </Fragment>
+      ))}
+    </fieldset>
+  );
+}
 
 /**
  * A visible name and example for the number field, for a form that otherwise
@@ -268,32 +314,7 @@ export function FlightSearchForm({
             <label htmlFor={`${id}-date`} className={label}>
               Date
             </label>{" "}
-            {/* Three to a row while each holds 4rem ("Tomorrow" in its chip),
-                fewer under a large font, so a word never spills its chip. On
-                a phone each chip is a 44px target, 8px from the date field
-                under it: at 32px, 6px above the field, a thumb aimed at Other
-                day could open the date picker instead. */}
-            {dayChips && (
-              <fieldset
-                id={`${id}-days`}
-                data-day-chips=""
-                className="mb-1.5 grid grid-cols-[repeat(auto-fit,minmax(min(4rem,100%),1fr))] gap-1 max-sm:mb-2 [@media(scripting:none)]:hidden"
-              >
-                <legend className="sr-only">Day</legend>{" "}
-                {DAY_CHIPS.map(([day, text]) => (
-                  <Fragment key={day}>
-                    <button
-                      type="button"
-                      data-day={day}
-                      aria-pressed={pressedAtLoad === day ? "true" : "false"}
-                      className={`${TOGGLE_CHIP} max-sm:min-h-11`}
-                    >
-                      {text}
-                    </button>{" "}
-                  </Fragment>
-                ))}
-              </fieldset>
-            )}{" "}
+            {dayChips && <DayChips formId={id} pressed={pressedAtLoad} />}{" "}
             {/* At twice the text size on a 360px phone the year was cut off:
                 the field held 164px for a date that needs 174px, with the
                 calendar mark on top. Where the field is narrower than 9rem

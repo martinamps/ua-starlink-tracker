@@ -122,8 +122,8 @@
  *                    fleet_page.hangar_replay: started | linked |
  *                    finished (normalizeHangarReplayAction)              (3)
  *                    home_page.step: shown | focused | typed | sent |
- *                    scrolled | route_focused | route_sent
- *                    (normalizeHomeStepWord)                             (7)
+ *                    scrolled | route_focused | route_sent | route_dated
+ *                    (normalizeHomeStepWord)                             (8)
  *                    check_trip.step: shown | read | answered
  *                    (normalizeCheckTripStep)                            (3)
  *   answer:          flight_answer.view: yes | no | likely | unknown |
@@ -1951,7 +1951,9 @@ export const COUNTERS = {
   //   typed: a first character in it; sent: the form sent with a number;
   //   scrolled: the page scrolled half a screen; route_focused: an airport
   //   box of the route search under the form taken up; route_sent: that
-  //   search sent with both boxes filled), screen (narrow: under 768 px;
+  //   search sent with both boxes filled; route_dated: such a send with a
+  //   day picked under the boxes, so route_sent less route_dated is the
+  //   undated sends), screen (narrow: under 768 px;
   //   wide), source (how the visit arrived: the page request's visit_source
   //   cut to nine words by homeArrival in landing.ts; absent on a line from
   //   a page served before the word was). Each at most once a page view, on a fresh arrival only,

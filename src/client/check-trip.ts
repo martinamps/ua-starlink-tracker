@@ -19,8 +19,9 @@ import {
 import { sisterLinkAttr } from "../airlines/sister-links";
 import { monthDay } from "../components/ui/format";
 import type { AirportReader } from "../utils/typed-route";
+import { localDay } from "./day-chips";
 import { esc } from "./esc";
-import { type CheckPages, localDay } from "./flight-search";
+import type { CheckPages } from "./flight-search";
 import {
   FAILED,
   FAILED_OPEN,

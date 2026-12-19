@@ -360,7 +360,7 @@ describe("the words", () => {
     }
   });
 
-  test("the route search under the flight form is a pair of steps of its own", () => {
+  test("the route search under the flight form has steps of its own", () => {
     expect(readViewLine("routefocus narrow search")).toEqual({
       counter: COUNTERS.HOME_PAGE_STEP,
       tags: { action: "route_focused", screen: "narrow", source: "search" },
@@ -370,7 +370,21 @@ describe("the words", () => {
       screen: "wide",
       source: "direct",
     });
-    for (const bad of ["route_sent wide", "routesent", "routesent tall own", "route narrow"]) {
+    // A send with a day picked, beside route_sent, so the undated are the rest.
+    expect(readViewLine("routedated narrow opensearch")?.tags).toEqual({
+      action: "route_dated",
+      screen: "narrow",
+      source: "opensearch",
+    });
+    for (const bad of [
+      "route_sent wide",
+      "routesent",
+      "routesent tall own",
+      "route narrow",
+      "route_dated wide",
+      "routedated",
+      "routedated wide 2026-12-17",
+    ]) {
       expect(readViewLine(bad), bad).toBeNull();
     }
   });
