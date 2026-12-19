@@ -331,7 +331,7 @@ const pipeline = (over: Partial<NonNullable<AircraftTypePageData["pipeline"]>> =
   starlink_complete: 0,
   in_mod: 1,
   verification_needed: 0,
-  sheet_updated: "8/29 1am",
+  sheet_day: null,
   fetched_at: CLOCK - 86400,
   rows: [],
   tails: [],
@@ -1099,7 +1099,7 @@ describe("answerFor edge verdicts", () => {
       );
       const long =
         "The first 3 installs are under way per the United fleet progress sheet (fetched Nov 30, 2026).";
-      expect(three.installNews).toEqual({ sentence: long, inMod: 3, fetched: "Nov 30, 2026" });
+      expect(three.installNews).toEqual({ sentence: long, inMod: 3, day: "Nov 30, 2026" });
       expect(shortFormsFor(three, DAY)).toEqual([
         [
           long,
