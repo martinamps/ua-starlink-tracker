@@ -1497,7 +1497,9 @@ function partialYesText(
     dayLegsBeside(cfg, reader, verdict.normalized, date, covered, true)
   );
   if (others.length === 0) return null;
-  const status = verdictConfidence(verdict) === "verified" ? "verified" : listedWording(cfg).status;
+  const verified = verdictConfidence(verdict) === "verified";
+  const { status: listed, siteLimit } = listedWording(cfg);
+  const status = verified ? "verified" : listed;
   const label = (f: (typeof covered)[number]) =>
     `${toIata(f.departure_airport)} → ${toIata(f.arrival_airport)}`;
   const tails = new Set(covered.map((f) => f.tail_number));
@@ -1510,7 +1512,12 @@ function partialYesText(
       ? scheduledFlights(verdict).map(renderAssignment)
       : verdict.starlink.map(renderSeg);
   const firstRead = countNoteSentence(verdict, cfg);
-  return `⚠️ Starlink on some legs only — ${legSubject(verdict)} on ${date} has Starlink on ${yes}${otherLegsClauses(others, unixNow())}.\n\n${rows.join("\n")}\n\nThis is not a yes for the whole flight: say which leg has Starlink. To answer the leg the traveller flies, call check_flight again with its origin and destination.${firstRead ? ` ${firstRead}` : ""} Starlink WiFi is free on all equipped ${cfg.shortName} flights.`;
+  const unconfirmed = verified
+    ? ""
+    : siteLimit
+      ? ` The Starlink listing is not confirmed: ${siteLimit}.`
+      : ` Check ${cfg.verifySite} or the flight status 24h out to confirm.`;
+  return `⚠️ Starlink on some legs only — ${legSubject(verdict)} on ${date} has Starlink on ${yes}${otherLegsClauses(others, unixNow())}.\n\n${rows.join("\n")}\n\nThis is not a yes for the whole flight: say which leg has Starlink. To answer the leg the traveller flies, call check_flight again with its origin and destination.${firstRead ? ` ${firstRead}` : ""}${unconfirmed} Starlink WiFi is free on all equipped ${cfg.shortName} flights.`;
 }
 
 export async function renderCheckFlightVerdict(

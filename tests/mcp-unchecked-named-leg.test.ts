@@ -193,9 +193,12 @@ describe("MCP check_flight on a leg the lookup put on an unchecked tail", () => 
     expect(Object.keys(body.leg)).toEqual(["origin", "destination", "match", "otherLegs"]);
   });
 
-  test("unscoped, and on the hub, the answer reads as before", async () => {
+  test("unscoped, the yes names its leg and the unchecked one, as the page does; the hub reads as before", async () => {
     const unscoped = await mcpText(UA, { flight_number: "UA500", date: DATE });
-    expect(unscoped).toMatch(/^✈️ Yes! Flight UA500 on /);
+    expect(unscoped).toStartWith(
+      `⚠️ Starlink on some legs only — UA500 on ${DATE} has Starlink on LAX → ORD (N3SLK, verified); ORD → CLE is on N3UNK, which we haven't checked.`
+    );
+    expect(unscoped).not.toContain("Yes!");
     // The hub runs no lookup, so it holds no unchecked tail to name.
     const hub = await mcpText(HUB, {
       flight_number: "UA500",
