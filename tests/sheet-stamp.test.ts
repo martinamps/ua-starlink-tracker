@@ -10,7 +10,7 @@ import { beforeAll, describe, expect, test } from "bun:test";
 import { SITES } from "../src/airlines/registry";
 import { shortDate } from "../src/components/ui/format";
 import { createApp } from "../src/server/app";
-import { oldestSheetDay, sheetDated, sheetStampDay } from "../src/utils/sheet-stamp";
+import { oldestSheetDay, sheetDated, sheetRowDated, sheetStampDay } from "../src/utils/sheet-stamp";
 import { seedFullFleet } from "./fixtures/full-fleet";
 import { bodyOf, makeFreshDb, readableText, utc } from "./helpers";
 
@@ -80,6 +80,15 @@ describe("sheetStampDay", () => {
   test("the date says which day it is: the stamp's, else the fetch's", () => {
     expect(sheetDated("2026-12-10", READ)).toEqual({ verb: "updated", date: "Dec 10, 2026" });
     expect(sheetDated(null, READ)).toEqual({ verb: "fetched", date: "Dec 19, 2026" });
+    // One row, by its own column's stamp as typed.
+    expect(sheetRowDated({ sheet_updated: "12/10 1am", fetched_at: READ })).toEqual({
+      verb: "updated",
+      date: "Dec 10, 2026",
+    });
+    expect(sheetRowDated({ sheet_updated: "see tab", fetched_at: READ })).toEqual({
+      verb: "fetched",
+      date: "Dec 19, 2026",
+    });
   });
 });
 
@@ -144,7 +153,12 @@ describe("a tab that lags the others", () => {
 
   test("/fleet's pipeline intro carries no one stamp for every panel", () => {
     const intro = fleet.slice(fleet.indexOf("Aircraft being installed now"));
-    expect(intro.slice(0, intro.indexOf("</p>"))).not.toMatch(/\(updated [^)]*\)/);
+    const text = readableText(intro.slice(0, intro.indexOf("</p>")));
+    expect(text).not.toMatch(/\(updated [^)]*\)/);
+    // The "By type" and "Queued for install" panels below carry no date of
+    // their own, so the intro promises one only for the segments' panels.
+    expect(text).toContain("each segment's panel carries the date of its part");
+    expect(text).not.toContain("each panel carries");
   });
 
   test("a type page dates its sheet line by its tab's stamp, not the fetch day", () => {

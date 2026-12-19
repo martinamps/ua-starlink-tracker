@@ -13,6 +13,7 @@ import { beforeAll, describe, expect, test } from "bun:test";
 import { AIRLINES, SITES } from "../src/airlines/registry";
 import { buildTailPage, tailMetaDescription, tailPageTitle } from "../src/api/tail-page";
 import { type AnswerContext, renderFlightAnswer } from "../src/client/flight-answer";
+import { shortDate } from "../src/components/ui/format";
 import { logFlightAssignments } from "../src/database/assignment-log";
 import { logVerification } from "../src/database/database";
 import { createReaderFactory } from "../src/database/reader";
@@ -135,10 +136,13 @@ beforeAll(() => {
   addCheck("N5SKY", "Viasat", 1);
   // N6MOD: not equipped, but the install pipeline names it.
   addFleet(db, "N6MOD", "unknown", { verifiedAt: null });
+  // Its tab stamped as the sheet types it, month/day with no year, nine days
+  // before we read it.
+  const stamped = new Date((now - 9 * DAY) * 1000);
   db.query(
     `INSERT INTO fleet_progress_tails (airline, segment, type_code, tail, state, mod_location, sheet_updated, fetched_at)
-     VALUES ('UA', 'mainline', '739', 'N6MOD', 'in_mod', 'MLB', '2026-11-20', ?)`
-  ).run(now);
+     VALUES ('UA', 'mainline', '739', 'N6MOD', 'in_mod', 'MLB', ?, ?)`
+  ).run(`${stamped.getUTCMonth() + 1}/${stamped.getUTCDate()} 1am`, now);
   // N9FIT, N9DON, N9QUE: read on another provider while the pipeline has them
   // in mod, finished and awaiting verification, and queued.
   for (const [tail, state, loc] of [
@@ -357,7 +361,16 @@ describe("/fleet/{tail}", () => {
   test("a tail in the install pipeline says where the sheet has it", async () => {
     const body = await page("/fleet/N6MOD");
     expect(body).toContain("Install status");
-    expect(body).toContain("Being installed at MLB");
+    // Dated by its tab's own stamp, as a day, never the stamp as typed.
+    const stamped = shortDate(new Date((now - 9 * DAY) * 1000).toISOString());
+    expect(body).toContain(
+      `Being installed at MLB (Melbourne, FL), per the community progress sheet (updated ${stamped})`
+    );
+    expect(body).not.toContain(" 1am)");
+    // An ISO stamp reads as its day too.
+    expect(await page("/fleet/N9FIT")).toContain(
+      "Being installed at RFD (Rockford, IL), per the community progress sheet (updated Nov 20, 2026)"
+    );
   });
 
   test("a tail being fitted says so in the answer, the title and the description", async () => {
