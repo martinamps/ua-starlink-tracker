@@ -15,6 +15,11 @@
 import type { Database } from "bun:sqlite";
 import { canonicalPermalinkFor, marketingFlightNumber } from "../airlines/flight-number";
 import { AIRLINES, verifierSourceTag } from "../airlines/registry";
+import {
+  type TypeConversion,
+  conversionAnnouncedSec,
+  conversionTo,
+} from "../airlines/type-conversions";
 import { normalizeWifiProvider } from "../observability/metrics";
 import type {
   FaaRegistryRow,
@@ -233,6 +238,13 @@ export interface TailChecks {
   starlink: number;
   /** Oldest check on record (unix sec); null with none. */
   since: number | null;
+  /**
+   * The checks made before the airline announced the rebuild of a tail it now
+   * names as the new type (type-conversions.ts): reads of the old type, which
+   * a reader must not take for reads of the jet as it flies now. Null where
+   * the tail is no rebuilt type or no check predates the announcement.
+   */
+  beforeRebuild: { conv: TypeConversion; total: number; starlink: number } | null;
 }
 
 export interface TailRecord {
@@ -447,14 +459,28 @@ export function getListedCheckFlightStates(
 }
 
 /** The verifier's own readings of the tail: clean, and confirmed to be this plane. */
-function tailChecks(db: Database, airline: string, tail: string): TailChecks {
+function tailChecks(
+  db: Database,
+  airline: string,
+  tail: string,
+  rebuilt: TypeConversion | null
+): TailChecks {
   const where = `tail_number = ? AND airline = ? AND ${TAIL_CHECK_WHERE}`;
+  const rebuiltAt = rebuilt ? conversionAnnouncedSec(rebuilt) : 0;
   const agg = db
     .query(
-      `SELECT COUNT(*) AS total, COALESCE(SUM(has_starlink), 0) AS starlink, MIN(checked_at) AS since
+      `SELECT COUNT(*) AS total, COALESCE(SUM(has_starlink), 0) AS starlink, MIN(checked_at) AS since,
+              COALESCE(SUM(checked_at < ?), 0) AS before_total,
+              COALESCE(SUM(checked_at < ? AND has_starlink = 1), 0) AS before_starlink
        FROM starlink_verification_log WHERE ${where}`
     )
-    .get(tail, airline) as { total: number; starlink: number; since: number | null };
+    .get(rebuiltAt, rebuiltAt, tail, airline) as {
+    total: number;
+    starlink: number;
+    since: number | null;
+    before_total: number;
+    before_starlink: number;
+  };
   const last = db
     .query(
       `SELECT checked_at, has_starlink, wifi_provider, flight_number
@@ -472,6 +498,10 @@ function tailChecks(db: Database, airline: string, tail: string): TailChecks {
     total: agg.total,
     starlink: agg.starlink,
     since: agg.since,
+    beforeRebuild:
+      rebuilt && agg.before_total > 0
+        ? { conv: rebuilt, total: agg.before_total, starlink: agg.before_starlink }
+        : null,
   };
 }
 
@@ -557,7 +587,12 @@ export function getTailRecord(
     sheetListing,
     listing,
     fleet,
-    checks: tailChecks(db, airline, tail),
+    checks: tailChecks(
+      db,
+      airline,
+      tail,
+      conversionTo(airline, [fleet?.aircraft_type, listing?.aircraft])
+    ),
     pipeline,
     fitting,
     shopExit: equipped ? shopExitFactsOf(row) : null,

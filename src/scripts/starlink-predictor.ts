@@ -51,6 +51,12 @@ import {
 import { formatFactDate } from "../airlines/rollout-facts";
 import { type StatementAnswer, statementAnswer } from "../airlines/statement-rule";
 import {
+  type TypeConversion,
+  conversionOnFlight,
+  conversionsFor,
+  onConversionRoute,
+} from "../airlines/type-conversions";
+import {
   approxShare,
   bandLabel,
   capitalize,
@@ -119,6 +125,7 @@ import {
   drawWeight,
   legEstimate,
   legTrend,
+  numberPoolWeight,
   swapPoolWeight,
   withSwapPool,
 } from "./leg-estimate";
@@ -140,6 +147,11 @@ const MAINLINE_BODIES = new Set(["narrowbody", "widebody"]);
  * scored them, and Express (one type per number) sat within 3 points at the top. */
 const swapPooled = (scope: string, flightNumber: string) =>
   scope === "UA" && uaSubfleet(flightNumber) === "mainline";
+
+/** Figures the number's own history priced (buildTypeAwarePredict), not a
+ * leg's: a dated one leans on its pool by numberPoolWeight. A copy is not one,
+ * and leans by swapPoolWeight, as every figure did before. */
+const numberPriced = new WeakSet<Prediction>();
 
 /** A dated answer projects installs ahead for United mainline only: Express
  * types are nearly done, and a type with a plane or two left reads one
@@ -190,14 +202,15 @@ function adsbPools(
  * What a swap-pooled figure's pool adds by a date ahead (PoolAhead in
  * src/outlook/odds-ahead.ts): the pool share and its expected gain over the
  * figure's families, each by its weight as withSwapPool mixes them, and the
- * pool's weight `daysAhead` out (swapPoolWeight). Undefined where none of
+ * pool's weight `daysAhead` out (`weightAhead`). Undefined where none of
  * them has a pool, as withSwapPool then leaves the figure alone.
  */
 function poolAhead(
   pools: SwapPools,
   families: ReadonlyMap<string, number>,
   chance: ReadonlyMap<string, number>,
-  daysAhead: number
+  daysAhead: number,
+  weightAhead: (daysAhead: number) => number
 ): PoolAhead | undefined {
   let mix = 0;
   let share = 0;
@@ -220,7 +233,7 @@ function poolAhead(
         weight: SWAP_POOL_WEIGHT,
         share: share / mix,
         gain: gain / mix,
-        ahead: swapPoolWeight(daysAhead),
+        ahead: weightAhead(daysAhead),
       }
     : undefined;
 }
@@ -229,8 +242,9 @@ function poolAhead(
  * A figure with the installs each of its families is expected to get by a
  * date ahead (`chance`, over `share` of each family fitted then), and, where
  * the figure leaned on a swap pool (`pools`, null where it didn't), the pool's
- * own installs, at the pool's weight for a flight `daysAhead` out: one
- * projection for the served answer and the daily replay.
+ * own installs, at the pool's weight for a flight `daysAhead` out
+ * (numberPoolWeight for a figure the number's own history priced, else
+ * swapPoolWeight): one projection for the served answer and the daily replay.
  */
 export function projectedOdds(
   pred: Prediction,
@@ -241,12 +255,13 @@ export function projectedOdds(
   daysAhead: number
 ): number {
   const pooled = pools && pred.method === "flight_history_smoothed";
+  const weightAhead = numberPriced.has(pred) ? numberPoolWeight : swapPoolWeight;
   return projectOdds(
     pred.probability,
     families,
     share,
     chance,
-    pooled ? poolAhead(pools, families, chance, daysAhead) : undefined
+    pooled ? poolAhead(pools, families, chance, daysAhead, weightAhead) : undefined
   );
 }
 
@@ -564,7 +579,7 @@ function buildTypeAwarePredict(
     const draws = f.raw + f.adsbN;
     const raw = smoothedRate(f.s, f.n, prior, config.priorStrength);
     raws.set(flightNumber, raw);
-    predictions.set(flightNumber, {
+    const pred: Prediction = {
       flight_number: flightNumber,
       probability:
         poolOf && swapPooled(scope, flightNumber) ? withSwapPool(raw, f.mix, poolOf) : raw,
@@ -572,7 +587,9 @@ function buildTypeAwarePredict(
       method: "flight_history_smoothed",
       n_observations: draws,
       n_recent_observations: f.recent,
-    });
+    };
+    numberPriced.add(pred);
+    predictions.set(flightNumber, pred);
   }
 
   const predict = (flightNumber: string): Prediction =>
@@ -5878,6 +5895,44 @@ export function oddsFamilies(
   return legDrawFamilies(draws ?? [], nowSec);
 }
 
+/**
+ * The type conversion that leaves a flight's odds unknowable
+ * (type-conversions.ts): a pair the airline named for its new type, asked on
+ * or after its first flight, with the old type behind most of the odds. The
+ * legs are the asked one, else those the number flies now; `families`
+ * defaults to oddsFamilies' for the same ask. `day` is the asked date, null
+ * for an undated ask.
+ */
+export function oddsConversion(
+  reader: ScopedReader,
+  flightNumber: string,
+  origin: string | null | undefined,
+  destination: string | null | undefined,
+  day: string | null,
+  nowSec = Math.floor(Date.now() / 1000),
+  families?: ReadonlyMap<string, number>
+): TypeConversion | null {
+  if (reader.scope === "ALL") return null;
+  const convs = conversionsFor(reader.scope);
+  if (convs.length === 0) return null;
+  const legs =
+    origin && destination
+      ? [{ origin, destination }]
+      : !origin && !destination
+        ? currentLegs(reader, flightNumber, nowSec)
+        : [];
+  if (!convs.some((c) => legs.some((l) => onConversionRoute(c, l.origin, l.destination)))) {
+    return null;
+  }
+  return conversionOnFlight(
+    reader.scope,
+    legs,
+    families ?? oddsFamilies(reader, flightNumber, origin, destination, nowSec),
+    day,
+    new Date(nowSec * 1000).toISOString().slice(0, 10)
+  );
+}
+
 /** The families behind predictFlight's figure: the number's ADS-B draws.
  * Empty for a number priced from none, whose figure no install moves. */
 export function numberFamilies(
@@ -5930,9 +5985,10 @@ function adsbDrawFamilies(
  * pace (src/outlook/odds-ahead.ts), counted to at most
  * PROJECTION_HORIZON_DAYS. A United mainline figure leaned on its swap pool
  * projects that part on the pool's own body class, and more than a week out
- * leans on the pool more (projectedOdds, swapPoolWeight). A flight
- * today or tomorrow, a figure priced from no draw, a United Express number,
- * and any other scope keep `pred` itself (projectsOnDate). Only the
+ * leans on the pool more (projectedOdds, swapPoolWeight); one priced from the
+ * number's own history leans on it less a few days out (numberPoolWeight). A
+ * flight today or tomorrow, a figure priced from no draw, a United Express
+ * number, and any other scope keep `pred` itself (projectsOnDate). Only the
  * probability moves.
  */
 export function oddsOnDate(

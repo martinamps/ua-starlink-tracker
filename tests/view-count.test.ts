@@ -29,6 +29,7 @@ import {
   metrics,
   normalizeAnswerKind,
   normalizeAnswerLine,
+  normalizeCheckTripStep,
   normalizeFleetPart,
   normalizeHomeArrival,
   normalizeHomeStepWord,
@@ -42,6 +43,7 @@ import {
 import {
   ANSWER_KINDS,
   ANSWER_LINE_SURFACES,
+  CHECK_TRIP_STEPS,
   FLEET_PARTS,
   HOME_ARRIVALS,
   HOME_STEP_WORDS,
@@ -265,6 +267,34 @@ describe("the words", () => {
     }
   });
 
+  test("a paste-a-booking check's step is 'trip' and one of three words, its action", () => {
+    for (const action of CHECK_TRIP_STEPS) {
+      expect(readViewLine(`trip ${action}`)).toEqual({
+        counter: COUNTERS.CHECK_TRIP_STEP,
+        tags: { action },
+      });
+      expect(`trip ${action}`.length).toBeLessThanOrEqual(16);
+    }
+    expect([...CHECK_TRIP_STEPS]).toEqual(["shown", "read", "answered"]);
+    for (const bad of [
+      "trip",
+      "trip ",
+      "trip sent",
+      "trip shown narrow",
+      "trip  shown",
+      "Trip shown",
+      "shown trip",
+      "trip UA1932",
+      "trip 2026-12-18",
+      "trip constructor",
+    ]) {
+      expect(readViewLine(bad), bad).toBeNull();
+    }
+    for (const bad of [null, undefined, "", "Shown", "constructor", "shown "]) {
+      expect(normalizeCheckTripStep(bad)).toBeNull();
+    }
+  });
+
   test("a homepage visit's steps are a word and a screen width, filed under their action", () => {
     expect(readViewLine("homeview narrow")).toEqual({
       counter: COUNTERS.HOME_PAGE_STEP,
@@ -478,6 +508,21 @@ describe("the count", () => {
     expect(counted(counter)).toEqual([tags]);
     expect(views()).toHaveLength(1);
   });
+
+  test.each([
+    [UA, "trip shown", { airline: "united", action: "shown" }],
+    [AS, "trip read", { airline: "alaska", action: "read" }],
+    [HUB, "trip answered", { airline: "all", action: "answered" }],
+  ])(
+    "%s %s is a paste-a-booking step: the site and the word, no view",
+    async (host, body, tags) => {
+      const res = await tap(host, body);
+      expect(res.status).toBe(202);
+      expect(await res.text()).toBe("");
+      expect(counted(COUNTERS.CHECK_TRIP_STEP)).toEqual([tags]);
+      expect(views()).toEqual([]);
+    }
+  );
 
   test("a homepage step's longest line is counted whole, and one past the limit is dropped", async () => {
     const lines = Object.keys(HOME_STEP_WORDS).flatMap((word) =>
@@ -765,6 +810,9 @@ describe("the browser bundles", () => {
       await bundle(HUB, "/", "hub"),
       // The homepage's, for the answers "Your flights" draws.
       await bundle(UA, "/", "home"),
+      // The paste-a-booking page's, for its check_trip.step.
+      await bundle(UA, "/check-trip", "check-trip"),
+      await bundle(HUB, "/check-trip", "check-trip"),
     ]) {
       expect(code.includes('"seen"')).toBe(true);
       expect(code.includes("webdriver")).toBe(true);

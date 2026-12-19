@@ -3,7 +3,13 @@
  * server-rendered route page and the planner's browser bundle so the two
  * never phrase a row differently. No JSX: browser bundles import it.
  */
-import type { RouteFleetShare, RouteFlightBoard, RouteFlightRow } from "../api/route-flights";
+import type {
+  AssignedStarlink,
+  RouteFleetShare,
+  RouteFlightAssignment,
+  RouteFlightBoard,
+  RouteFlightRow,
+} from "../api/route-flights";
 import { fmt, probTier } from "./ui/format";
 import { PROB_TIER_TONE, type Tone } from "./ui/tone-classes";
 
@@ -17,16 +23,30 @@ const WEEKDAY_NAME: Record<string, string> = {
   Sun: "Sunday",
 };
 
+/** The assigned plane's answer in words, where it isn't Starlink. */
+const NOT_STARLINK: Partial<Record<AssignedStarlink, string>> = {
+  none: "No Starlink",
+  unknown: "Not checked yet",
+};
+
+export function assignedWords(a: RouteFlightAssignment): string {
+  return NOT_STARLINK[a.starlink] ?? "Starlink";
+}
+
+export function assignedTone(a: RouteFlightAssignment | null | undefined): Tone {
+  return a && a.starlink in NOT_STARLINK ? "neutral" : "success";
+}
+
 /** The big cell: the assigned plane's answer, else the forecast. */
 export function oddsCell(row: RouteFlightRow): string {
   const a = row.assignment;
-  if (a) return a.starlink === "none" ? "No Starlink" : "Starlink";
+  if (a) return NOT_STARLINK[a.starlink] ?? "Starlink";
   return row.odds_label;
 }
 
 export function oddsTone(row: RouteFlightRow): Tone {
   const a = row.assignment;
-  if (a) return a.starlink === "none" ? "neutral" : "success";
+  if (a) return assignedTone(a);
   return row.enough_history && row.probability !== null
     ? PROB_TIER_TONE[probTier(row.probability)]
     : "neutral";
