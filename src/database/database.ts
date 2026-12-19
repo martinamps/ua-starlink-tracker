@@ -37,7 +37,7 @@ import {
   verifierReadsWifi,
   verifierSourceTag,
 } from "../airlines/registry";
-import { conversionsFor } from "../airlines/type-conversions";
+import { conversionAnnouncedSec, conversionsFor } from "../airlines/type-conversions";
 import { instrumentDatabase } from "../observability/db-timing";
 import {
   COUNTERS,
@@ -6285,7 +6285,7 @@ function rebuiltUnreadNegatives(db: Database, now: number): RetrofitCandidate[] 
   for (const code of Object.keys(AIRLINES)) {
     for (const conv of conversionsFor(code)) {
       if (today < conv.announced) continue;
-      const since = Date.parse(`${conv.announced}T00:00:00Z`) / 1000;
+      const since = conversionAnnouncedSec(conv);
       const rows = db
         .query(
           `SELECT f.tail_number, f.starlink_status, f.fleet, f.airline,

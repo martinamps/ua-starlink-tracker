@@ -11,7 +11,13 @@
 
 import { aircraftName, normalizeAircraftType } from "../airlines/aircraft-families";
 import { typeGapSentences } from "../airlines/published-count";
-import { type AirlineConfig, VERIFIER_SITE, verifierReadsWifi } from "../airlines/registry";
+import {
+  AIRLINES,
+  type AirlineConfig,
+  VERIFIER_SITE,
+  verifierReadsWifi,
+} from "../airlines/registry";
+import { type TypeConversion, conversionAnnouncedSec } from "../airlines/type-conversions";
 import { fittingPhrase, pipelinePhrase } from "../components/fleet/pipeline";
 import { firstFlightLabel, operatorLabel } from "../components/newly-equipped-page";
 import { capitalize, fmt, shortDate, zonedDeparture } from "../components/ui/format";
@@ -148,6 +154,23 @@ const foundPhrase = (f: { day: string; approx: boolean }) =>
 
 /** A reading as a noun: "Starlink", "Viasat Wi-Fi", "no Wi-Fi". */
 const readingLabel = (raw: string) => (/^starlink$/i.test(raw) ? "Starlink" : wifiPhrase(raw));
+
+/**
+ * A rebuilt tail's checks from before the airline announced the rebuild read
+ * the old type (database.ts rebuiltUnreadNegatives settles nothing on them),
+ * so every line that shows one dates it against the announcement: a "no
+ * Wi-Fi" from August is not a read of the jet as it flies now.
+ */
+function rebuildPhrase(r: TailRecord): { conv: TypeConversion; at: number; words: string } | null {
+  const conv = r.checks.beforeRebuild?.conv;
+  if (!conv) return null;
+  const airline = AIRLINES[r.airline]?.shortName ?? r.airline;
+  return {
+    conv,
+    at: conversionAnnouncedSec(conv),
+    words: `${airline} announced the ${conv.short} rebuild (${shortDate(conv.announced)})`,
+  };
+}
 
 const VERDICT: Record<TailAnswerKind, { verdict: string; tone: Tone }> = {
   verified: { verdict: "Yes", tone: "success" },
@@ -294,6 +317,10 @@ function listedNote(r: TailRecord, site: string): string {
     const reads = starlink === 1 ? "One check" : `${fmt(starlink)} checks`;
     return `${reads} of ours on ${site} read Starlink on it. Our checks of ${site} have not settled on Starlink for this aircraft yet.`;
   }
+  const rebuild = rebuildPhrase(r);
+  if (rebuild && r.checks.beforeRebuild?.total === r.checks.total) {
+    return `Our own check of ${site} has not confirmed it yet: every check of ours on record came before ${rebuild.words}.`;
+  }
   return `Our own check of ${site} has not confirmed it yet.`;
 }
 
@@ -393,21 +420,21 @@ function evidenceFacts(r: TailRecord, site: string, nowSec: number): TailFact[] 
   }
   // The settled reading is the consensus of several checks; the latest check
   // is one reading and can disagree with it, so each is shown under its name.
+  const rebuild = rebuildPhrase(r);
+  const beforeRebuild = (sec: number) =>
+    rebuild && sec < rebuild.at ? `, before ${rebuild.words}` : "";
   if (fleet?.verified_at && fleet.verified_wifi) {
     facts.push({
       label: "Settled reading",
-      value: `${capitalize(readingLabel(fleet.verified_wifi))}, as of ${date(fleet.verified_at)}`,
+      value: `${capitalize(readingLabel(fleet.verified_wifi))}, as of ${date(fleet.verified_at)}${beforeRebuild(fleet.verified_at)}`,
     });
   }
   if (checks.last) {
     facts.push({
       label: "Latest check",
-      value: `${date(checks.last.checked_at)}: ${site} showed ${readingLabel(checks.last.wifi_provider)}`,
+      value: `${date(checks.last.checked_at)}: ${site} showed ${readingLabel(checks.last.wifi_provider)}${beforeRebuild(checks.last.checked_at)}`,
     });
-    facts.push({
-      label: "Checks on record",
-      value: `${fmt(checks.starlink)} of ${fmt(checks.total)} read Starlink${checks.since ? `, since ${date(checks.since)}` : ""}`,
-    });
+    facts.push({ label: "Checks on record", value: checksOnRecord(checks, date, rebuild?.words) });
   }
   if (r.fitting) {
     facts.push({
@@ -427,6 +454,22 @@ function evidenceFacts(r: TailRecord, site: string, nowSec: number): TailFact[] 
     });
   }
   return facts;
+}
+
+/** "1 of 18 read Starlink, since Mar 27, 2026", with a rebuilt tail's
+ * checks split at the announcement. */
+function checksOnRecord(
+  checks: TailRecord["checks"],
+  date: (sec: number) => string,
+  rebuildWords: string | undefined
+): string {
+  const since = checks.since ? `, since ${date(checks.since)}` : "";
+  const all = `${fmt(checks.starlink)} of ${fmt(checks.total)} read Starlink${since}`;
+  const before = checks.beforeRebuild;
+  if (!before || !rebuildWords) return all;
+  if (before.total === checks.total) return `${all}, all before ${rebuildWords}`;
+  const after = `${fmt(checks.starlink - before.starlink)} of ${fmt(checks.total - before.total)}`;
+  return `${after} read Starlink since ${rebuildWords}; before it, ${fmt(before.starlink)} of ${fmt(before.total)}${since}`;
 }
 
 function datedSentence(r: TailRecord): string | null {

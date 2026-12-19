@@ -1,16 +1,22 @@
 /**
  * The From/To search on United's homepage: the planner's own boxes under the
  * flight form, sending the two fields the planner reads to the planner's
- * address. Shapes only, against the snapshot.
+ * address, and a day where one is picked. Shapes only, against the snapshot.
+ *
+ * The browser half runs the served bundles in Chromium, in Los Angeles, on a
+ * day 40 days out (as tests/day-chips.test.tsx does, for the same reason);
+ * each site is served on a loopback port by createApp(db).dispatch.
  */
 
 import type { Database } from "bun:sqlite";
-import { afterAll, beforeAll, describe, expect, test } from "bun:test";
+import { afterAll, beforeAll, expect } from "bun:test";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
+import { type Browser, type Page, chromium } from "playwright";
 import { SITES } from "../src/airlines/registry";
 import { createApp } from "../src/server/app";
-import { bodyOf, openSnapshot } from "./helpers";
+import { CHROMIUM, NO_CHROMIUM, browserDescribe, describe, test } from "./browser";
+import { addPlane, bodyOf, closeBrowser, makeSyntheticDb, openSnapshot } from "./helpers";
 
 const UA = SITES.united.canonicalHost;
 const AS_HOST = SITES.alaska.canonicalHost;
@@ -42,8 +48,9 @@ describe("United's homepage route search", () => {
     const tag = openTag(form);
     expect(attr(tag, "action")).toBe("/route-planner");
     expect((attr(tag, "method") ?? "GET").toUpperCase()).toBe("GET");
-    // Nothing but the two airports goes in the address.
-    expect(inputs(form).map((i) => attr(i, "name"))).toEqual(["origin", "destination"]);
+    // Nothing but the two airports goes in the address: the date has no name,
+    // and its script adds a picked day.
+    expect(inputs(form).map((i) => attr(i, "name"))).toEqual(["origin", "destination", undefined]);
     expect(form).toContain('type="submit"');
     // The address the form builds is one the planner serves, and its script reads.
     const source = readFileSync(join(import.meta.dir, "../src/client/route-planner.ts"), "utf8");
@@ -86,12 +93,335 @@ describe("United's homepage route search", () => {
     for (const s of scripts.filter((s) => s.includes("/static/"))) expect(s).toContain("defer");
   });
 
+  test("under the boxes, the flight form's day chips and a date, none picked at load", () => {
+    const form = formOf(home, "home-route-search");
+    const chips =
+      form.match(/<fieldset id="home-route-search-days"[\s\S]*?<\/fieldset>/)?.[0] ?? "";
+    expect(chips).toContain("data-day-chips");
+    expect(chips).toContain('<legend class="sr-only">Day</legend>');
+    expect([...chips.matchAll(/data-day="(\w+)"[^>]*>([^<]+)</g)].map((m) => [m[1], m[2]])).toEqual(
+      [
+        ["today", "Today"],
+        ["tomorrow", "Tomorrow"],
+        ["other", "Other day"],
+      ]
+    );
+    expect(chips).not.toContain('aria-pressed="true"');
+    // The same chips as the flight form above, word for word.
+    const flightChips =
+      home.match(/<fieldset id="home-flight-search-days"[\s\S]*?<\/fieldset>/)?.[0] ?? "";
+    const buttons = (html: string) => html.match(/<button [\s\S]*?<\/button>/g) ?? [];
+    expect(buttons(chips)).toEqual(
+      buttons(flightChips).map((b) => b.replace('aria-pressed="true"', 'aria-pressed="false"'))
+    );
+    const date = inputs(form).find((i) => attr(i, "type") === "date") ?? "";
+    expect(attr(date, "id")).toBe("home-route-date");
+    expect(attr(date, "value")).toBeUndefined();
+    expect(form).toContain('for="home-route-date"');
+    // Like the flight form's date: any day may be picked, and the planner
+    // answers one outside its window undated, as for its own form.
+    for (const limit of ["min", "max", "required"]) expect(attr(date, limit)).toBeUndefined();
+    // With no script the chips can't set a day, and a typed one would not be
+    // sent: both are hidden, the button is not.
+    const hidden = "[@media(scripting:none)]:hidden";
+    expect(chips.slice(0, chips.indexOf(">"))).toContain(hidden);
+    const dateBox = form.slice(form.lastIndexOf("<div", form.indexOf('for="home-route-date"')));
+    expect(dateBox.slice(0, dateBox.indexOf(">"))).toContain(hidden);
+    const submit = form.match(/<button type="submit"[^>]*>/)?.[0] ?? "";
+    expect(submit).not.toContain(hidden);
+  });
+
   test("other homepages keep what they had", async () => {
     const alaska = (await bodyOf(app, "/", AS_HOST)).text;
     expect(alaska).toContain('id="home-route-board-link"');
     for (const other of [alaska, (await bodyOf(app, "/", HUB)).text]) {
       expect(other).not.toContain('id="home-route-search"');
+      expect(other).not.toContain('id="home-route-date"');
       expect(other).not.toContain("/static/home-route-search.");
     }
   });
+});
+
+const DAY_MS = 86_400_000;
+const utcDay = (ms: number) => new Date(ms).toISOString().slice(0, 10);
+
+describe("a day sent on a red-eye route", () => {
+  // The day a person picks is the day they leave, by their own calendar, as
+  // the flight box's is: the planner reads it as the first leg's origin-local
+  // day, so a flight that leaves late and lands after midnight links the day
+  // it leaves.
+  test("its flight links the day it leaves, not the day it lands", async () => {
+    const db = makeSyntheticDb();
+    const day = utcDay(Date.now() + 40 * DAY_MS);
+    // 22:00 at UTC-8 is 22:00 in a Los Angeles winter and 23:00 in its
+    // summer: the evening of `day` either way, landing in Houston after midnight.
+    const leaves = Date.parse(`${day}T22:00:00-08:00`) / 1000;
+    const lands = leaves + 3.5 * 3600;
+    expect(
+      new Date(lands * 1000).toLocaleDateString("en-CA", { timeZone: "America/Chicago" })
+    ).not.toBe(day);
+    addPlane(db, "N70001", "Starlink");
+    db.query(
+      `INSERT INTO upcoming_flights (tail_number, flight_number, departure_airport, arrival_airport, departure_time, arrival_time, last_updated, airline)
+       VALUES ('N70001', 'UA6021', 'LAX', 'IAH', ?, ?, ?, 'UA')`
+    ).run(leaves, lands, leaves);
+    const app = createApp(db);
+    const { status, text } = await bodyOf(
+      app,
+      `/route-planner?${new URLSearchParams({ origin: "LAX", destination: "IAH", date: day })}`,
+      UA
+    );
+    expect(status).toBe(200);
+    const links = [...text.matchAll(/\/check-flight\/UA6021(\/[\d-]+)?/g)].map((m) => m[1]);
+    expect(links.length).toBeGreaterThan(0);
+    for (const link of links) expect(link).toBe(`/${day}`);
+    expect(text).toMatch(new RegExp(`id="travel-date"[^>]*value="${day}"`));
+    db.close();
+  });
+});
+
+/** 05:30 UTC, 40 days out: 21:30 the evening before in Los Angeles. */
+const UTC_DAY = utcDay(Date.now() + 40 * DAY_MS);
+const EVENING = new Date(`${UTC_DAY}T05:30:00Z`);
+const TODAY = utcDay(EVENING.getTime() - DAY_MS);
+const TOMORROW = UTC_DAY;
+
+browserDescribe(import.meta.path, NO_CHROMIUM, "the day choice in a browser", () => {
+  let browserDb: Database;
+  let browser: Browser;
+  let server: ReturnType<typeof Bun.serve>;
+  let base = "";
+
+  beforeAll(async () => {
+    browserDb = openSnapshot();
+    const site = createApp(browserDb);
+    server = Bun.serve({
+      hostname: "127.0.0.1",
+      port: 0,
+      fetch: (req) => {
+        const url = new URL(req.url);
+        const headers = new Headers(req.headers);
+        headers.set("host", UA);
+        return site.dispatch(new Request(`http://x${url.pathname}${url.search}`, { headers }));
+      },
+    });
+    base = `http://127.0.0.1:${server.port}`;
+    browser = await chromium.launch({ executablePath: CHROMIUM ?? undefined, timeout: 30_000 });
+  }, 60_000);
+
+  afterAll(async () => {
+    await closeBrowser(browser);
+    server?.stop(true);
+    browserDb?.close();
+  });
+
+  async function open(javaScriptEnabled = true, at = EVENING, width = 390) {
+    const context = await browser.newContext({
+      timezoneId: "America/Los_Angeles",
+      viewport: { width, height: 844 },
+      javaScriptEnabled,
+      serviceWorkers: "block",
+    });
+    context.setDefaultTimeout(5_000);
+    context.setDefaultNavigationTimeout(10_000);
+    await context.route(
+      (url) => url.hostname !== "127.0.0.1",
+      (route) => route.abort()
+    );
+    const page = await context.newPage();
+    if (javaScriptEnabled) {
+      await page.clock.setFixedTime(at);
+      // Plausible's own script is never fetched; this stands in for it.
+      await page.addInitScript(() => {
+        const sent: unknown[] = [];
+        Object.assign(window, {
+          sent,
+          plausible: (name: string, options: unknown) => sent.push({ name, options }),
+        });
+      });
+    }
+    await page.goto(`${base}/`, { waitUntil: "load" });
+    await page.locator("#home-route-origin").fill("DEN");
+    await page.locator("#home-route-destination").fill("ORD");
+    return { page, close: () => context.close() };
+  }
+
+  const search = (page: Page) => page.locator("#home-route-search");
+  const chip = (page: Page, name: string) => search(page).getByRole("button", { name });
+  const pressed = (page: Page) =>
+    page.$$eval("#home-route-search-days button", (bs) =>
+      bs.filter((b) => b.getAttribute("aria-pressed") === "true").map((b) => b.dataset.day)
+    );
+  /** Sends the search and waits for the planner's address. */
+  async function send(page: Page): Promise<URL> {
+    await Promise.all([
+      page.waitForURL(/\/route-planner\?/),
+      search(page).locator('[type="submit"]').click(),
+    ]);
+    await page.waitForLoadState("load");
+    return new URL(page.url());
+  }
+
+  test("with no day picked the address is the two codes alone, as before", async () => {
+    const { page, close } = await open();
+    expect(await pressed(page)).toEqual([]);
+    expect(await page.locator("#home-route-date").inputValue()).toBe("");
+    const url = await send(page);
+    expect(`${url.pathname}${url.search}`).toBe("/route-planner?origin=DEN&destination=ORD");
+    await close();
+  }, 30_000);
+
+  test("Tomorrow at a US evening is the viewer's tomorrow, and the planner keeps it", async () => {
+    const { page, close } = await open();
+    await chip(page, "Tomorrow").click();
+    expect(await page.locator("#home-route-date").inputValue()).toBe(TOMORROW);
+    expect(await pressed(page)).toEqual(["tomorrow"]);
+    expect(await page.evaluate(() => (window as unknown as { sent: unknown[] }).sent)).toEqual([
+      { name: "Day chip", options: { props: { day: "tomorrow", form: "home-route-search" } } },
+    ]);
+    const url = await send(page);
+    expect(`${url.pathname}${url.search}`).toBe(
+      `/route-planner?origin=DEN&destination=ORD&date=${TOMORROW}`
+    );
+    // The planner's own form holds the day, and a search from it keeps it.
+    const date = page.locator("#travel-date");
+    expect(await date.inputValue()).toBe(TOMORROW);
+    await page.locator("#destination").fill("LAX");
+    await page.locator("#route-form button[type=submit]").click();
+    await page.waitForURL(/destination=LAX/);
+    expect(new URL(page.url()).searchParams.get("date")).toBe(TOMORROW);
+    expect(await date.inputValue()).toBe(TOMORROW);
+    await close();
+  }, 30_000);
+
+  test("near midnight, Today is the day of the tap, by the viewer's clock", async () => {
+    // 23:59:30 in Los Angeles, already the next day in UTC.
+    const lateEvening = new Date(`${UTC_DAY}T07:59:30Z`);
+    const { page, close } = await open(true, lateEvening);
+    await chip(page, "Today").click();
+    expect(await page.locator("#home-route-date").inputValue()).toBe(TODAY);
+    // Past midnight, the page still open: Today is now the new day, and the
+    // day picked before it says Other day.
+    await page.clock.setFixedTime(new Date(`${UTC_DAY}T08:00:30Z`));
+    await page.locator("#home-route-date").dispatchEvent("change");
+    expect(await pressed(page)).toEqual(["other"]);
+    await chip(page, "Today").click();
+    expect(await page.locator("#home-route-date").inputValue()).toBe(TOMORROW);
+    const url = await send(page);
+    expect(url.searchParams.get("date")).toBe(TOMORROW);
+    await close();
+  }, 30_000);
+
+  test("Other day hands over to the date, which goes as picked, past or far ahead", async () => {
+    const { page, close } = await open();
+    await chip(page, "Other day").click();
+    expect(await page.evaluate(() => document.activeElement?.id)).toBe("home-route-date");
+    await page.keyboard.press("Escape");
+    expect(await pressed(page)).toEqual(["other"]);
+    // As the flight box: no limit on the field; the planner answers a day
+    // outside its window as an undated plan, as it does for its own form.
+    for (const day of [
+      utcDay(EVENING.getTime() - 30 * DAY_MS),
+      utcDay(EVENING.getTime() + 400 * DAY_MS),
+    ]) {
+      if (!page.url().endsWith("/")) await page.goto(`${base}/`, { waitUntil: "load" });
+      await page.locator("#home-route-origin").fill("DEN");
+      await page.locator("#home-route-destination").fill("ORD");
+      await page.locator("#home-route-date").fill(day);
+      expect(await pressed(page)).toEqual(["other"]);
+      const url = await send(page);
+      expect(url.searchParams.get("date")).toBe(day);
+      expect(await page.locator("#origin").inputValue()).toBe("DEN");
+    }
+    await close();
+  }, 30_000);
+
+  const box = async (page: Page, selector: string) => {
+    const b = await page.locator(selector).boundingBox();
+    if (!b) throw new Error(`${selector} is not on the page`);
+    return b;
+  };
+  const submit = "#home-route-search button[type=submit]";
+
+  test("on a phone the date shares its row with the button, under the chips", async () => {
+    const { page, close } = await open();
+    const [to, chips, date, button] = await Promise.all(
+      ["#home-route-destination", "#home-route-search-days", "#home-route-date", submit].map((s) =>
+        box(page, s)
+      )
+    );
+    expect(chips.y).toBeGreaterThan(to.y + to.height);
+    expect(date.y).toBeGreaterThan(chips.y + chips.height);
+    expect(Math.abs(button.y - date.y)).toBeLessThan(2);
+    await close();
+  }, 30_000);
+
+  // An airport box's list floats over what is under it from sm up: the button
+  // stays beside the boxes, where no list covers it.
+  test("on a desktop the button stays beside the boxes, the day under them", async () => {
+    const { page, close } = await open(true, EVENING, 1280);
+    const [to, chips, button] = await Promise.all(
+      ["#home-route-destination", "#home-route-search-days", submit].map((s) => box(page, s))
+    );
+    expect(Math.abs(button.y - to.y)).toBeLessThan(2);
+    expect(button.x).toBeGreaterThan(to.x + to.width);
+    expect(chips.y).toBeGreaterThan(to.y + to.height);
+    // Its list open, the button still takes the click.
+    await page.locator("#home-route-destination").fill("ORD");
+    await page.locator("#home-route-destination-list").waitFor({ state: "visible" });
+    const url = await send(page);
+    expect(`${url.pathname}${url.search}`).toBe("/route-planner?origin=DEN&destination=ORD");
+    await close();
+  }, 30_000);
+
+  // With fixed widths side by side, the chips and the date once made the
+  // page scroll sideways under large text from sm up: 233px at 200% and
+  // 640px, 121px at 768px. Large text is a root font size, as a browser's
+  // own text setting gives one.
+  for (const [width, scale] of [
+    [768, 1],
+    [768, 2],
+    [640, 2],
+  ] as const) {
+    test(`at ${scale * 100}% text and ${width}px the page doesn't scroll sideways`, async () => {
+      const { page, close } = await open(true, EVENING, width);
+      const overflow = await page.evaluate((s) => {
+        const root = document.documentElement;
+        root.style.fontSize = `${s * 100}%`;
+        return root.scrollWidth - root.clientWidth;
+      }, scale);
+      expect(overflow).toBe(0);
+      const [form, to, chips, date, button] = await Promise.all(
+        [
+          "#home-route-search",
+          "#home-route-destination",
+          "#home-route-search-days",
+          "#home-route-date",
+          submit,
+        ].map((s) => box(page, s))
+      );
+      for (const b of [chips, date, button]) {
+        expect(b.x).toBeGreaterThanOrEqual(form.x - 0.5);
+        expect(b.x + b.width).toBeLessThanOrEqual(form.x + form.width + 0.5);
+      }
+      expect(Math.abs(button.y - to.y)).toBeLessThan(2);
+      expect(chips.y).toBeGreaterThan(to.y + to.height);
+      await close();
+    }, 30_000);
+  }
+
+  test("with scripts off, no chips or date show, and the address is as before", async () => {
+    const { page, close } = await open(false);
+    expect(await page.locator("#home-route-search-days").isVisible()).toBe(false);
+    expect(await page.locator("#home-route-date").isVisible()).toBe(false);
+    // The button keeps a row of its own on a phone, as before.
+    const [to, button] = await Promise.all([
+      box(page, "#home-route-destination"),
+      box(page, submit),
+    ]);
+    expect(button.y).toBeGreaterThan(to.y + to.height);
+    const url = await send(page);
+    expect(`${url.pathname}${url.search}`).toBe("/route-planner?origin=DEN&destination=ORD");
+    await close();
+  }, 30_000);
 });

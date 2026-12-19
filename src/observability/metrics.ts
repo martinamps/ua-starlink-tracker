@@ -122,8 +122,10 @@
  *                    fleet_page.hangar_replay: started | linked |
  *                    finished (normalizeHangarReplayAction)              (3)
  *                    home_page.step: shown | focused | typed | sent |
- *                    scrolled | route_focused | route_sent
- *                    (normalizeHomeStepWord)                             (7)
+ *                    scrolled | route_focused | route_sent | route_dated
+ *                    (normalizeHomeStepWord)                             (8)
+ *                    check_trip.step: shown | read | answered
+ *                    (normalizeCheckTripStep)                            (3)
  *   answer:          flight_answer.view: yes | no | likely | unknown |
  *                    not_found (normalizeAnswerKind)                     (5)
  *   reason:          flight_answer.view only on a dated no or likely
@@ -170,6 +172,8 @@ import {
   ANSWER_LINE_SURFACES,
   type AnswerKind,
   type AnswerSurface,
+  CHECK_TRIP_STEPS,
+  type CheckTripStep,
   EXTENSION_LINE_ACTIONS,
   type ExtensionLineAction,
   FLEET_PARTS,
@@ -1392,6 +1396,12 @@ export function normalizeHomeStepWord(raw: string | null | undefined): HomeStep 
     : null;
 }
 
+// check_trip.step (server/view-count.ts): the paste-a-booking page's step,
+// the beacon's second word, as its `action` tag; any other text is refused.
+export function normalizeCheckTripStep(raw: string | null | undefined): CheckTripStep | null {
+  return CHECK_TRIP_STEPS.find((s) => s === raw) ?? null;
+}
+
 // home_page.step's `source`: the arrival word the homepage carried and its
 // beacon sent back; any other text is refused.
 export function normalizeHomeArrival(raw: string | null | undefined): HomeArrival | null {
@@ -1942,7 +1952,9 @@ export const COUNTERS = {
   //   typed: a first character in it; sent: the form sent with a number;
   //   scrolled: the page scrolled half a screen; route_focused: an airport
   //   box of the route search under the form taken up; route_sent: that
-  //   search sent with both boxes filled), screen (narrow: under 768 px;
+  //   search sent with both boxes filled; route_dated: such a send with a
+  //   day picked under the boxes, so route_sent less route_dated is the
+  //   undated sends), screen (narrow: under 768 px;
   //   wide), source (how the visit arrived: the page request's visit_source
   //   cut to nine words by homeArrival in landing.ts; absent on a line from
   //   a page served before the word was). Each at most once a page view, on a fresh arrival only,
@@ -1952,6 +1964,18 @@ export const COUNTERS = {
   //   that finishes, scrolled over shown the share that reads past the first
   //   screen. Never the number, the page or the visitor.
   HOME_PAGE_STEP: "home_page.step",
+  // A check on the paste-a-booking page (/check-trip, client/check-trip.ts)
+  //   — tags: airline (the site: the hub is `all`), action (shown: the page
+  //   drew its result for a check sent with something in the box; read: that
+  //   result named at least one flight, another airline's left-out one too;
+  //   answered: at least one of its rows got an answer, not a failure). Each
+  //   at most once a page view, however often the visitor checks again; an
+  //   empty box sends nothing, and a page with nothing checked sends nothing
+  //   (its loads are http.request's route:/check-trip). Read over shown is
+  //   how often a paste is read, answered over read how often a read check
+  //   reaches an answer. Never the pasted text, a flight, a date, the page or
+  //   the visitor.
+  CHECK_TRIP_STEP: "check_trip.step",
   // The hangar's replay of the rollout on United's /fleet
   //   (client/hangar-replay.ts) — tags: airline, action (started: Play
   //   pressed from the first day; linked: the first Play on a page opened at
