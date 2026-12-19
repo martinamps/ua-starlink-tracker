@@ -32,6 +32,13 @@ const OTHERS_FIGURES = "These are others' figures, not our measurements.";
 const UA_DAILY_FLIGHTS_RELEASE =
   "https://www.united.com/en/us/newsroom/announcements/cision-125497";
 
+// United's Dec. 16, 2026 release (the CRJ450's), as PR Newswire carries it:
+// "More than half of United planes currently have Starlink". United's own
+// fleet table (Q3 2026 investor update: 1,575 at end of September, 1,607
+// planned for year-end) is smaller than our roster, so the FAQ names both.
+const UA_PLANES_RELEASE =
+  "https://www.prnewswire.com/news-releases/uniteds-most-premium-regional-jet-takes-flight-this-month-302969689.html";
+
 // United's June 22, 2026 release, the source of the widebody figures.
 const UA_WIDEBODY_RELEASE =
   "https://www.prnewswire.com/news-releases/united-accelerates-starlink-wi-fi-rollout-with-first-widebody-transatlantic-flight-302806746.html";
@@ -127,20 +134,34 @@ export const content: AirlineContent = {
     {
       q: "Do all United flights have Starlink?",
       a: (s) => (
-        <p>
-          No, not yet. {pct(s.starlinkCount, s.totalCount)} of the fleet has it, so it depends on
-          the plane assigned to your flight. United's own figure is higher:{" "}
-          <a
-            href={UA_DAILY_FLIGHTS_RELEASE}
-            target="_blank"
-            rel="noopener noreferrer"
-            className={LINK}
-          >
-            more than half of daily flights
-          </a>{" "}
-          as of November 12, 2026, because its regional jets, most of which have Starlink, fly more
-          trips a day. United Express flights (UA3000 to UA6999) are the likeliest to have it.
-        </p>
+        <>
+          <p>
+            No, not yet. {pct(s.starlinkCount, s.totalCount)} of the {fmt(s.totalCount)} planes we
+            count have it, so it depends on the plane assigned to your flight. United Express
+            flights (UA3000 to UA6999) are the likeliest to have it.
+          </p>{" "}
+          <p className="mt-2">
+            United's own figures are higher, and both can be true. In a{" "}
+            <a href={UA_PLANES_RELEASE} target="_blank" rel="noopener noreferrer" className={LINK}>
+              December 16, 2026 release
+            </a>
+            , United said more than half of its planes have Starlink, and on{" "}
+            <a
+              href={UA_DAILY_FLIGHTS_RELEASE}
+              target="_blank"
+              rel="noopener noreferrer"
+              className={LINK}
+            >
+              November 12
+            </a>{" "}
+            more than half of its daily flights, since its regional jets, most of which have
+            Starlink, fly more trips a day. United's own fleet is about 1,600 planes in its
+            third-quarter 2026 investor update. Our total holds planes United's count doesn't,
+            mostly A319s and A320s leaving the fleet and CRJ-200s, many of them parked. It leaves
+            out the ERJ-145s, which are in United's fleet but aren't expected to get Starlink. So
+            the Starlink planes are a smaller share of our total.
+          </p>
+        </>
       ),
     },
     {
