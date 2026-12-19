@@ -258,6 +258,61 @@ describe("one figure per flight (synthetic)", () => {
     }
   });
 
+  // UA488 tomorrow: its SFO-DEN leg is assigned, its DEN-IAD leg is not, so
+  // an ask from DEN is priced on DEN-IAD's own departures.
+  const tomorrow488 = () => departureLocalDate("SFO", at(1, 15));
+
+  test("a leg's figure is called that leg's, never the flight's overall", async () => {
+    for (const query of ["origin=DEN", "destination=IAD", "origin=DEN&destination=IAD"]) {
+      const dated = await json(
+        `/api/check-flight?flight_number=UA488&date=${tomorrow488()}&${query}`
+      );
+      expect(dated.message, query).toContain("we see it flying SFO → DEN.");
+      expect(dated.message, query).toContain("This estimate is for its DEN → IAD leg.");
+      expect(dated.message, query).not.toContain("overall");
+      const hub = await app.dispatch(
+        req(`/api/check-any-flight?flight_number=UA488&date=${tomorrow488()}&${query}`, HUB)
+      );
+      expect(JSON.stringify(await hub.json()), query).not.toContain("overall");
+      const params = Object.fromEntries(new URLSearchParams(query));
+      const mcp = await tool("check_flight", {
+        flight_number: "UA488",
+        date: tomorrow488(),
+        ...params,
+      });
+      expect(mcp, query).toContain("the DEN → IAD leg's history puts it at");
+      expect(mcp, query).not.toContain("UA488's history");
+    }
+  });
+
+  test("a leg no departure priced still reads the flight's overall figure", async () => {
+    // LAX-IAD was never flown: the number's own history answers.
+    const dated = await json(
+      `/api/check-flight?flight_number=UA488&date=${tomorrow488()}&origin=LAX&destination=IAD`
+    );
+    expect(dated.message).toContain("overall");
+  });
+
+  test("MCP's alternatives for one leg list that leg alone", async () => {
+    const rows = (text: string) => text.split("\n").filter((l) => l.includes("your flight"));
+    for (const params of [
+      { origin: "DEN" },
+      { destination: "IAD" },
+      { origin: "DEN", destination: "IAD" },
+    ]) {
+      const text = await tool("check_flight", { flight_number: "UA488", date: far(), ...params });
+      const own = rows(text);
+      const label = JSON.stringify(params);
+      // The SFO-DEN leg's row would print DEN-IAD's figure for a Starlink leg.
+      expect(text, label).not.toContain("SFO→DEN");
+      expect(own.length, label).toBe(1);
+      expect(own[0], label).toContain("DEN→IAD");
+      const headline = text.match(/(\S+%) Starlink probability/)?.[1];
+      expect(headline, label).toBeDefined();
+      expect(own[0], label).toContain(headline as string);
+    }
+  });
+
   test("a leg on an assigned verified plane says Yes in the planner, as its page does", async () => {
     const tomorrow = departureLocalDate("DEN", at(1, 23));
     const answer = await json(`/api/check-flight?flight_number=UA4421&date=${tomorrow}`);

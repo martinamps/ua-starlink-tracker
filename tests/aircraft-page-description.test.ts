@@ -298,8 +298,9 @@ describe("a long answer", () => {
     sheet(db);
     const page = await draw(createApp(db), UNITED, "e175");
     expect(page.opening).toBe(page.day);
+    // The sheet is stamped on the page's own day, which the snippet opens with.
     expect(page.description).toEndWith(
-      "11 more being installed and 12 awaiting verification per the progress sheet."
+      "11 more being installed and 12 awaiting verification per the United fleet progress sheet."
     );
     expect(page.description.length).toBeLessThanOrEqual(DESCRIPTION_MAX);
     expect(page.description).toMatch(/\.$/);
@@ -457,8 +458,9 @@ describe("a long answer", () => {
   test("stays undated when the one sentence that names the type cannot follow a day", async () => {
     // No tail verified, installs finished on the sheet: "Not verified yet."
     // and one long sentence, which already carries the sheet's own date.
+    // Its tab stamped a week before the page's day, so the day stays in it.
     const db = united(NOW - 3600, false);
-    sheet(db);
+    sheet(db, 2, 11, 12, NOW - 3600, stampOf(NOW - 7 * DAY));
     const page = await draw(createApp(db), UNITED, "e175");
     expect(page.status).toBe(200);
     expect(page.day).not.toBeNull();
