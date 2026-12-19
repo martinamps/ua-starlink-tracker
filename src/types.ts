@@ -654,4 +654,7 @@ export interface AircraftTypePageData {
   logClock: number | null;
   /** The type is outside the airline's Starlink programme. */
   outsideProgramme?: { label: string };
+  /** Each subfleet of this type the airline announced with Starlink
+   * (announced-subfleets.ts), with our tails the fleet sheet lists in it. */
+  subfleets?: Array<{ code: string; tails: string[] }>;
 }

@@ -7,7 +7,11 @@ import {
   minTypeTails,
   tenantCopy,
 } from "../airlines/aircraft-pages";
-import { serviceFromSec, subfleetsInService } from "../airlines/announced-subfleets";
+import {
+  announcedSubfleets,
+  serviceFromSec,
+  subfleetsInService,
+} from "../airlines/announced-subfleets";
 import {
   CACHEABLE_FLIGHT_NUMBER,
   CANONICAL_FLIGHT_PERMALINK,
@@ -10366,6 +10370,11 @@ function computeAircraftTypePages(
     debug(`${airline}: unmapped fleet-progress type codes: ${unmapped.join(", ")}`);
   }
 
+  // A tail of the type only: the sheet's code alone could name another type's row.
+  const subfleetTails = db.query(
+    `SELECT DISTINCT TailNumber AS tail FROM starlink_planes
+     WHERE airline = ? AND sheet_subfleet = ? ORDER BY TailNumber`
+  );
   for (const def of defs) {
     const fam = families.get(def.family);
     if (!fam || fam.total < minTypeTails(airline, def)) continue;
@@ -10511,6 +10520,12 @@ function computeAircraftTypePages(
       dataClock,
       logClock,
       ...(fam.outsideProgramme ? { outsideProgramme: fam.outsideProgramme } : {}),
+      subfleets: announcedSubfleets(airline, def.family).map((sub) => ({
+        code: sub.code,
+        tails: (subfleetTails.all(airline, sub.code) as Array<{ tail: string }>)
+          .map((r) => r.tail)
+          .filter((t) => memberTails.has(t)),
+      })),
     });
   }
   return out;

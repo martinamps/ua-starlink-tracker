@@ -22,6 +22,9 @@ export interface AnnouncedSubfleet {
   code: string;
   /** The subfleet as a sentence names it ("Coastliner"). */
   name: string;
+  /** The normalizeAircraftType family its aircraft are: its type page holds
+   * a section on it (aircraft-type-page.tsx SubfleetSection). */
+  family: string;
   /**
    * First day it may fly passengers (YYYY-MM-DD, read as 00:00 UTC): reads of
    * another provider before it stop counting from this day on, not before.
@@ -36,6 +39,7 @@ const UA_COASTLINER: AnnouncedSubfleet = {
   airline: "UA",
   code: "21C",
   name: "Coastliner",
+  family: "A321",
   // "The Coastliner may be scheduled for a small number of initial flights in
   // early January before it begins its full schedule on January 7."
   serviceFrom: "2027-01-01",
@@ -51,6 +55,11 @@ const SUBFLEETS: readonly AnnouncedSubfleet[] = [UA_COASTLINER];
 
 export function serviceFromSec(s: AnnouncedSubfleet): number {
   return Date.parse(`${s.serviceFrom}T00:00:00Z`) / 1000;
+}
+
+/** An airline's announced subfleets of one aircraft family, in service or not. */
+export function announcedSubfleets(airline: string, family: string): AnnouncedSubfleet[] {
+  return SUBFLEETS.filter((s) => s.airline === airline && s.family === family);
 }
 
 /** Announced subfleets whose service has begun at `nowSec`, of every airline. */
