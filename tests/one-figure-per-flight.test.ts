@@ -241,7 +241,7 @@ describe("one figure per flight (synthetic)", () => {
         origin: o,
         destination: d,
       });
-      const figure = (text: string) => text.match(/(\d{1,3}|>99|<1)%/)?.[0];
+      const figure = (text: string) => text.match(/(\S+%) Starlink probability/)?.[1];
       expect(figure(mcpPair)).toBeDefined();
       expect(figure(mcp)).toBe(figure(mcpPair));
     });

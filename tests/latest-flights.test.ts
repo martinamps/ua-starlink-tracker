@@ -324,6 +324,18 @@ describe("on the flight page", () => {
     expect(list).not.toContain("SFO → ORD");
   });
 
+  test("an origin-only dated forecast on one leg prints that leg under the answer", async () => {
+    const date = isoDateDaysAgo(-20, now);
+    const html = await page(`/check-flight/UA700/${date}?origin=ORD`);
+    expect(html).toMatch(/chance UA700 on [A-Z][a-z]{2} \d+(, \d{4})? has Starlink/);
+    expect(html.match(/id="latest-flights"/g)?.length).toBe(1);
+    expect(html).toContain("The odds above weigh these and earlier departures, the latest most.");
+    const listAt = html.indexOf('id="latest-flights"');
+    expect(listAt).toBeGreaterThan(html.indexOf('id="flight-answer"'));
+    expect(listAt).toBeLessThan(html.indexOf("Check another date or flight"));
+    expect(sectionOf(html, "Latest UA700 flights")).not.toContain("SFO → ORD");
+  });
+
   test("a whole-leg dated page, priced from that leg, prints them under the answer", async () => {
     const date = isoDateDaysAgo(-20, now);
     const html = await page(`/check-flight/UA600/${date}?origin=SFO&destination=ORD`);
@@ -333,9 +345,9 @@ describe("on the flight page", () => {
     );
   });
 
-  // A through flight's unscoped odds come from the number's own checks
-  // (predictLegOrFlight → predictFlight), not from these departures: the list
-  // may not sit under them claiming to be what they weigh.
+  // A through flight's unscoped odds weigh both its legs together, or the
+  // number's own checks, never one leg's departures alone (soleLeg is null):
+  // the list may not sit under them claiming to be what they weigh.
   for (const [what, path] of [
     ["a two-leg number's dated forecast", "/check-flight/UA700/DATE"],
   ] as const) {
