@@ -233,7 +233,6 @@ describe("on the flight page", () => {
   // listed departures, so the list stays with the history, uncounted.
   for (const [what, path] of [
     ["a two-leg number's undated odds, from its checks", "/check-flight/UA700"],
-    ["an origin-only undated page", "/check-flight/UA700?origin=ORD"],
     ["a sole leg too thin for its own rate, priced by type", "/check-flight/UA800"],
     ["a sole leg whose list reaches past the odds' window", "/check-flight/UA900"],
   ] as const) {
@@ -288,13 +287,20 @@ describe("on the flight page", () => {
     expect(oddsWeighNote(false)).toBe("The odds above weigh these departures, the latest most.");
   });
 
-  test("a whole-leg undated page lists that leg under its odds", async () => {
-    const html = await page("/check-flight/UA700?origin=ORD&destination=IAD");
-    expect(html).toContain("The odds above weigh these and earlier departures, the latest most.");
-    expect(html.indexOf('id="latest-flights"')).toBeLessThan(
-      html.indexOf('id="check-flight-form"')
-    );
-  });
+  // An origin on one of the through flight's legs is that leg (soleLeg),
+  // priced from its departures as the whole pair is.
+  for (const path of [
+    "/check-flight/UA700?origin=ORD&destination=IAD",
+    "/check-flight/UA700?origin=ORD",
+  ]) {
+    test(`a whole-leg undated page lists that leg under its odds: ${path}`, async () => {
+      const html = await page(path);
+      expect(html).toContain("The odds above weigh these and earlier departures, the latest most.");
+      expect(html.indexOf('id="latest-flights"')).toBeLessThan(
+        html.indexOf('id="check-flight-form"')
+      );
+    });
+  }
 
   test("a dated forecast prints them straight under the answer, once", async () => {
     const date = isoDateDaysAgo(-20, now);
@@ -327,12 +333,11 @@ describe("on the flight page", () => {
     );
   });
 
-  // A through flight's unscoped odds, and an origin-only page's, come from the
-  // number's own checks (predictLegOrFlight → predictFlight), not from these
-  // departures: the list may not sit under them claiming to be what they weigh.
+  // A through flight's unscoped odds come from the number's own checks
+  // (predictLegOrFlight → predictFlight), not from these departures: the list
+  // may not sit under them claiming to be what they weigh.
   for (const [what, path] of [
     ["a two-leg number's dated forecast", "/check-flight/UA700/DATE"],
-    ["an origin-only dated forecast", "/check-flight/UA700/DATE?origin=ORD"],
   ] as const) {
     test(`${what} keeps the list off the answer and says nothing of the odds`, async () => {
       const date = isoDateDaysAgo(-20, now);
@@ -350,7 +355,10 @@ describe("on the flight page", () => {
     const r = createReaderFactory(db)("UA");
     expect(oddsFromLatestFlights(r, AIRLINES.UA, "UA600", undefined, now)).toBe(true);
     expect(oddsFromLatestFlights(r, AIRLINES.UA, "UA700", undefined, now)).toBe(false);
-    expect(oddsFromLatestFlights(r, AIRLINES.UA, "UA700", { origin: "ORD" }, now)).toBe(false);
+    // One end on one leg is that leg; an end on none narrows nothing.
+    expect(oddsFromLatestFlights(r, AIRLINES.UA, "UA700", { origin: "ORD" }, now)).toBe(true);
+    expect(oddsFromLatestFlights(r, AIRLINES.UA, "UA700", { destination: "ORD" }, now)).toBe(true);
+    expect(oddsFromLatestFlights(r, AIRLINES.UA, "UA700", { origin: "LAX" }, now)).toBe(false);
     expect(
       oddsFromLatestFlights(r, AIRLINES.UA, "UA700", { origin: "ORD", destination: "IAD" }, now)
     ).toBe(true);

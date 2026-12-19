@@ -462,6 +462,7 @@ import {
   planRoute,
   predictLeg,
   predictLegOrFlight,
+  soleLeg,
   starlinkFlown,
   storedUnreadAircraft,
   subfleetBreakdown,
@@ -5381,10 +5382,12 @@ function permalinkPrediction(
 }
 
 /**
- * The asked leg, where it priced the page's odds: both ends given, and a pair
- * predictLeg answers, which predictLegOrFlight then quotes. Anything else (one
- * end, a pair the number doesn't fly) is priced from the whole number, and the
- * opening must not name a leg over that figure.
+ * The asked leg, where it priced the page's odds: the one leg an asked end or
+ * pair is priced on (soleLeg), which predictLeg answers, so predictLegOrFlight
+ * quotes it. UA123 asked from LHR is priced on its LHR-EWR leg and says so.
+ * Anything else (no end, an end on several legs or none, a pair the number
+ * doesn't fly) is priced as the bare page is, and the opening must not name a
+ * leg over that figure.
  */
 function oddsLeg(
   reader: ScopedReader,
@@ -5392,11 +5395,10 @@ function oddsLeg(
   flightNumber: string,
   leg: LegQuery | undefined
 ): { origin: string; destination: string } | null {
-  if (!cfg.flightHistoryModel || !leg?.origin || !leg.destination) return null;
+  if (!cfg.flightHistoryModel || (!leg?.origin && !leg?.destination)) return null;
   try {
-    return predictLeg(reader, flightNumber, leg.origin, leg.destination)
-      ? { origin: leg.origin, destination: leg.destination }
-      : null;
+    const pair = soleLeg(reader, flightNumber, leg.origin, leg.destination);
+    return pair && predictLeg(reader, flightNumber, pair.origin, pair.destination) ? pair : null;
   } catch {
     return null;
   }
@@ -5439,7 +5441,12 @@ function permalinkTypeRule(
   if (cfg.flightHistoryModel) {
     const conv = permalinkConversion(reader, cfg, flightNumber, leg);
     return conv
-      ? { probability: null, label: "", aircraft: conversionOddsNote(conv, cfg.shortName) }
+      ? {
+          probability: null,
+          label: "",
+          aircraft: conversionOddsNote(conv, cfg.shortName),
+          saysWhen: true,
+        }
       : null;
   }
   try {
