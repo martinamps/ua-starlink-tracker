@@ -10,7 +10,7 @@
 import { aircraftName } from "../airlines/aircraft-families";
 import type { AirlineConfig } from "../airlines/registry";
 import type { ScopedReader } from "../database/reader";
-import { predictLeg, predictLegDraws, unscopedSoleLeg } from "../scripts/starlink-predictor";
+import { predictLeg, predictLegDraws, soleLeg } from "../scripts/starlink-predictor";
 import { toIata } from "../utils/airport-code";
 import { airportLocalDate } from "../utils/airport-tz";
 
@@ -70,11 +70,11 @@ export function latestFlights(
 
 /**
  * Whether the number's odds are priced from one leg's own departures, the
- * ones the list shows: a page scoped to a whole leg, or an unscoped number
- * that flew one pair this week, the same choice predictLegOrFlight makes.
- * Otherwise (a through flight, priced from all its legs together; an
- * origin-only page; a leg with too few departures) the list, read from the
- * number's most-seen routes, may not be what the odds weigh.
+ * ones the list shows: the one leg the ask is priced on (soleLeg, the same
+ * choice predictLegOrFlight makes). Otherwise (a through flight, priced from
+ * all its legs together; an end on none of its legs, or on several; a leg
+ * with too few departures) the list, read from the number's most-seen
+ * routes, may not be what the odds weigh.
  */
 export function oddsFromLatestFlights(
   reader: ScopedReader,
@@ -84,12 +84,9 @@ export function oddsFromLatestFlights(
   nowSec: number
 ): boolean {
   if (!cfg.flightHistoryModel) return false;
-  let pair: [string, string] | null = null;
-  if (leg?.origin && leg.destination) pair = [leg.origin, leg.destination];
-  else if (!leg?.origin && !leg?.destination) {
-    const sole = unscopedSoleLeg(reader, flightNumber, nowSec);
-    if (sole) pair = [sole.origin, sole.destination];
-  }
+  const pair = soleLeg(reader, flightNumber, leg?.origin, leg?.destination, nowSec);
   if (!pair) return false;
-  return predictLeg(reader, flightNumber, pair[0], pair[1], nowSec)?.basis === "leg_history";
+  return (
+    predictLeg(reader, flightNumber, pair.origin, pair.destination, nowSec)?.basis === "leg_history"
+  );
 }

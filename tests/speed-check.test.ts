@@ -32,6 +32,7 @@ import {
   SAMPLES_PER_DAY,
   SAMPLES_PER_NETWORK_PER_DAY,
   SAMPLES_PER_PLANE_PER_DAY,
+  SPEED_CHECK_KEEPS,
   SPEED_CHECK_NOTICE,
   SPEED_CHECK_PRIVACY_NOTE,
   SPEED_CHECK_WHAT,
@@ -453,8 +454,18 @@ describe("what a stored row may hold", () => {
     expect(html).toContain('id="psgr-speed-run"');
     expect(html).toContain("Test my Wi-Fi speed");
     expect(html).toContain(SPEED_CHECK_WHAT);
+    expect(html).toContain(SPEED_CHECK_KEEPS);
+    // The whole note is one tap away, inside the box, never left out.
+    expect(html).toMatch(
+      new RegExp(
+        `<details id="psgr-speed-privacy"[^>]*>.*<summary[^>]*>What a check keeps</summary>.*${SPEED_CHECK_PRIVACY_NOTE.slice(0, 60).replace(/[()]/g, "\\$&")}`
+      )
+    );
     expect(html).toContain(SPEED_CHECK_PRIVACY_NOTE);
     expect(SPEED_CHECK_WHAT).toContain("runs only when you tap");
+    // The gist says nothing the note doesn't.
+    expect(SPEED_CHECK_KEEPS).toBe("It never keeps your address.");
+    expect(SPEED_CHECK_PRIVACY_NOTE).toContain("Never your address");
     // No inline script: its one script is the banner's own bundle, which waits for the tap.
     const scripts = html.match(/<script\b[^>]*>/g) ?? [];
     expect(scripts).toEqual([`<script src="${clientScriptSrc("onboard")}" defer="">`]);
@@ -581,6 +592,24 @@ describe("when a figure shows", () => {
   test("a database without the table shows nothing rather than failing", () => {
     const db = makeSyntheticDb();
     db.exec("DROP TABLE speed_samples");
+    expect(createSpeedFigures(db).forAirline("UA")).toBeNull();
+    expect(createSpeedFigures(db).progress("UA")).toBeNull();
+    db.close();
+  });
+
+  test("progress counts the airline's counted checks below the gates too, and nothing else", () => {
+    const db = makeSyntheticDb();
+    expect(createSpeedFigures(db).progress("UA")).toEqual({ samples: 0, planes: 0, days: 0 });
+    seed(db, 6);
+    // Kept, never counted: untied, a plane held as no, too old, another airline.
+    seed(db, 3, { tail: null, ourAnswer: "none" });
+    seed(db, 3, { ourAnswer: "no" });
+    seed(db, 3, {}, () => (SPEED_WINDOW_DAYS + 1) * 24);
+    seed(db, 3, { airline: "AS" });
+    const p = createSpeedFigures(db).progress("UA");
+    expect(p?.samples).toBe(6);
+    expect(p?.planes).toBe(6);
+    expect(p?.days).toBeGreaterThanOrEqual(1);
     expect(createSpeedFigures(db).forAirline("UA")).toBeNull();
     db.close();
   });
