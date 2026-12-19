@@ -2175,7 +2175,7 @@ function buildAlternativesBlock(
           flights: legs,
           via,
           stops: it.via.length,
-          starlinkPct: unseenNonstop(it) ?? `${((it.coverage_ratio ?? 0) * 100).toFixed(0)}%`,
+          starlinkPct: unseenNonstop(it) ?? probLabel(it.coverage_ratio ?? 0),
           starlinkH: fmtH(it.expected_starlink_hours),
           totalH: fmtH(it.total_flight_hours),
         });
@@ -2836,12 +2836,20 @@ function toolPlanStarlinkItinerary(
   };
 
   const renderItin = (it: (typeof itineraries)[number], i: number): string => {
-    // One decimal so displayed ranking matches sort order. A nonstop with no
-    // history is that flight's fleet share, and repeats its own answer.
+    // One decimal so displayed ranking matches sort order, except past 99%,
+    // where probLabel's ">99%" keeps a joint short of certain from reading
+    // "100.0%". A nonstop with no history is that flight's fleet share, and
+    // repeats its own answer.
     const unseen = unseenNonstop(it);
     // From the legs as shown: a leg on an assigned verified plane reads Yes.
+    const joint = shownJoint(it.legs);
     const jointPct =
-      unseen ?? (allConfirmed(it.legs) ? "Yes" : `${(shownJoint(it.legs) * 100).toFixed(1)}%`);
+      unseen ??
+      (allConfirmed(it.legs)
+        ? "Yes"
+        : joint > 0.99
+          ? probLabel(joint)
+          : `${(joint * 100).toFixed(1)}%`);
     const stops = it.via.length;
     const viaLabel =
       stops === 0 ? "DIRECT" : `via ${it.via.join("→")} (${stops} stop${stops > 1 ? "s" : ""})`;
@@ -2850,9 +2858,7 @@ function toolPlanStarlinkItinerary(
     let timeSummary: string;
     if (it.total_flight_hours !== null && it.expected_starlink_hours !== null) {
       const ratio =
-        it.coverage_ratio !== null
-          ? ` (${unseen ?? `${(it.coverage_ratio * 100).toFixed(0)}%`})`
-          : "";
+        it.coverage_ratio !== null ? ` (${unseen ?? probLabel(it.coverage_ratio)})` : "";
       timeSummary = ` · **~${fmtHours(it.expected_starlink_hours)} Starlink** / ~${fmtHours(it.total_flight_hours)} flying${ratio}`;
     } else if (it.coverage === "partial") {
       const knownStarlink = it.legs.reduce(
