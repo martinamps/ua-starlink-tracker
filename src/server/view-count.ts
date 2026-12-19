@@ -1,8 +1,8 @@
 /**
  * Counting what people look at: a flight answer, a plan, a fleet list
  * with its hangar, the hangar's replay and the steps a visit takes from it,
- * the newly-equipped log, and an airline homepage's first steps before an
- * answer. The page's own script
+ * the newly-equipped log, an airline homepage's first steps before an
+ * answer, and a check on the paste-a-booking page. The page's own script
  * sends one short line once the answer is on a screen
  * (src/client/view-count.ts), so the count does not
  * move with where the answer was drawn: by the server, by a live re-check,
@@ -29,6 +29,7 @@ import {
   metrics,
   normalizeAnswerKind,
   normalizeAnswerLine,
+  normalizeCheckTripStep,
   normalizeExtensionLineAction,
   normalizeFleetPart,
   normalizeFleetStepWord,
@@ -43,7 +44,11 @@ import {
   normalizeScopeTag,
   normalizeScreenWidth,
 } from "../observability/metrics";
-import { INSTALL_LOG_LIKELY_WORD, INSTALL_LOG_WORD } from "../observability/view-words";
+import {
+  INSTALL_LOG_LIKELY_WORD,
+  INSTALL_LOG_WORD,
+  TRIP_STEP_WORD,
+} from "../observability/view-words";
 import { BASE_RESPONSE_HEADERS } from "../utils/constants";
 import { type RequestContext, tenantScope } from "./context";
 import { empty, methodNotAllowed } from "./respond";
@@ -99,6 +104,10 @@ export function readViewLine(
     const action = normalizeHangarReplayAction(words[1]);
     return action ? { counter: COUNTERS.HANGAR_REPLAY, tags: { action } } : null;
   }
+  if (words[0] === TRIP_STEP_WORD && words.length === 2) {
+    const action = normalizeCheckTripStep(words[1]);
+    return action ? { counter: COUNTERS.CHECK_TRIP_STEP, tags: { action } } : null;
+  }
   if (words[0] === INSTALL_LOG_WORD && words.length === 2) {
     const screen = normalizeScreenWidth(words[1]);
     return screen ? { counter: COUNTERS.NEWLY_EQUIPPED_VIEW, tags: { screen } } : null;
@@ -143,7 +152,7 @@ export function readViewLine(
  * "plan {via} {found}", "next {shown|opened} {no|odds}", "ext {shown|opened}"
  * "{fleet|hangar|likely} {narrow|wide}", "installs {narrow|wide}",
  * "{flchip|flcheck|flfree|flfocus|flsent|flmiss} {narrow|wide}",
- * "loglikely {narrow|wide}",
+ * "loglikely {narrow|wide}", "trip {shown|read|answered}",
  * "{homeview|homefocus|hometyped|homesent|homedown|routefocus|routesent}
  * {narrow|wide}[ {arrival}]" or
  * "replay {started|linked|finished}".

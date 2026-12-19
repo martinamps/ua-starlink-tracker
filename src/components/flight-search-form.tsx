@@ -88,7 +88,7 @@ function typeExamplesByCode(): Record<string, string> {
 
 /** Airline name (as /api/check-any-flight spells it) → that airline's own
  * check page, which names the aircraft and re-checks close to departure. */
-function checkPagesByAirline(): Record<string, { url: string; site: string }> {
+export function checkPagesByAirline(): Record<string, { url: string; site: string }> {
   const pages: Record<string, { url: string; site: string }> = {};
   for (const { site, airline } of liveAirlineSites()) {
     if (!site.features.checkFlightPage) continue;

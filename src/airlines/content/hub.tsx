@@ -260,6 +260,11 @@ const HubHero = ({
           showNumberCue
           withScript={false}
         />
+        <p className="mt-2 text-center text-xs">
+          <a href="/check-trip" className={LINK} id="hub-trip-link">
+            Several flights? Paste your whole booking →
+          </a>
+        </p>
       </Panel>
       <section>
         <SectionTitle>Where each tracked rollout stands</SectionTitle>
