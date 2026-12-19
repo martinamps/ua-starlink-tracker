@@ -7454,12 +7454,12 @@ export function getNextPlanesToVerify(
   opts: { unsettledOnly?: boolean; listedOnly?: boolean } = {}
 ): FleetAircraft[] {
   const scope = [
-    `AND NOT ${heldOnFutureTabSql("united_fleet", airline, now)}`,
+    `AND NOT ${heldOnFutureTabSql("united_fleet", airline, "?1")}`,
     opts.unsettledOnly ? `AND NOT ${settledStarlinkSql("united_fleet")}` : "",
     opts.listedOnly ? "AND sighting_only IS NOT 1" : "",
   ].join(" ");
   const due = db
-    .query(`SELECT * FROM united_fleet WHERE next_check_after <= ? AND airline = ? ${scope}`)
+    .query(`SELECT * FROM united_fleet WHERE next_check_after <= ?1 AND airline = ?2 ${scope}`)
     .all(now, airline) as FleetAircraft[];
   if (due.length <= 1) return due.slice(0, limit);
 

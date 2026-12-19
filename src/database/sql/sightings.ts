@@ -36,19 +36,23 @@ export function sightingWindow(now: number): { since: number; sinceDate: string 
 /**
  * SQL: true when our lookups saw `tailExpr` on one of `airline`'s own numbers
  * inside the window, withdrawn assignments aside: getSightedTailsWithoutRow's
- * rule without its no-row clause. Every value is inlined from the tables above
- * and the clock, so the fragment binds nothing.
+ * rule without its no-row clause. `nowParam` is the caller's placeholder for
+ * the clock (e.g. "?1"), and the window's bounds are worked out from it in SQL
+ * as sightingWindow does, so the text never changes with the time: bun keeps
+ * only the last 20 statements db.query() made, and a new text on every
+ * discovery tick would push the hot ones out to be compiled again.
  */
-export function sightedSql(tailExpr: string, airline: string, now: number): string {
+export function sightedSql(tailExpr: string, airline: string, nowParam: string): string {
   const own = OWN_NUMBERS[airline];
   const iata = AIRLINES[airline]?.iata;
   if (!own || !iata || !/^[A-Z0-9]{2}$/.test(iata)) return "0";
-  const { since, sinceDate } = sightingWindow(now);
+  const since = `(${nowParam} - ${SIGHTING_WINDOW_DAYS * DAY_SEC})`;
+  const sinceDate = `date(${since} - ${DAY_SEC}, 'unixepoch')`;
   const digits = `substr(s.flight_number, ${iata.length + 1})`;
   const seen = (table: string) => `EXISTS (
       SELECT 1 FROM ${table} s
       WHERE s.tail_number = ${tailExpr} AND s.airline = '${airline}'
-        AND s.dep_date >= '${sinceDate}' AND s.departure_time >= ${since}
+        AND s.dep_date >= ${sinceDate} AND s.departure_time >= ${since}
         AND s.withdrawn_at IS NULL
         AND s.flight_number GLOB '${iata}[0-9]*' AND length(s.flight_number) <= ${iata.length + 4}
         AND ${digits} NOT GLOB '*[^0-9]*'
@@ -65,7 +69,7 @@ export function sightedSql(tailExpr: string, airline: string, now: number): stri
  * Once a listing or a sighting stands, the row is read as a listed or a
  * sighted one would be.
  */
-export function heldOnFutureTabSql(alias: string, airline: string, now: number): string {
+export function heldOnFutureTabSql(alias: string, airline: string, nowParam: string): string {
   return `(${alias}.sighting_only IS 1 AND ${alias}.first_seen_source IS 'sheet_future'
-    AND NOT ${sightedSql(`${alias}.tail_number`, airline, now)})`;
+    AND NOT ${sightedSql(`${alias}.tail_number`, airline, nowParam)})`;
 }
