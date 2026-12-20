@@ -768,11 +768,12 @@ describe("what the pages carry for the script", () => {
   });
 
   test("an undated flight page names its verdict's word, and no other page does", async () => {
-    // Here UA1932 has no route or history the undated page reads: "No Starlink
-    // history yet" is its answer. The assigned verdict's words are pinned
-    // beside that page's own tests (tests/undated-lead-unheld.test.ts).
+    // Here UA1932 has no history the undated page reads, so the model's
+    // estimate for a new number is its answer, counted as odds, as the dated
+    // card is (tests/undated-new-number.test.ts). The assigned verdict's words
+    // are pinned beside that page's own tests (tests/undated-lead-unheld.test.ts).
     const undated = jsonIsland(await html(UA, "/check-flight/UA1932"), "check-flight-undated");
-    expect(undated).toEqual({ kind: "unknown" });
+    expect(undated).toEqual({ kind: "likely" });
     for (const path of [
       `/check-flight/UA1932/${SOON}`,
       `/check-flight/UA1932/${FAR}`,
