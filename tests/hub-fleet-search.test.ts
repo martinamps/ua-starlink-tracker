@@ -7,7 +7,7 @@
  *
  *   an airline by name or code ("Emirates", "qatar airways", "UA")  → its fleet list or hub page
  *   an airline with a type ("united 787", "Emirates A380")         → the same, the type asked there
- *   any airline's flight ("EK 215", "QR1")                          → its own site, else the hub's check
+ *   any airline's flight ("EK 215", "QR1")                          → its own site, else the hub's answer page
  *   a regional's own number ("G7 4174") or a ship ("#4041")        → the airline site that reads it
  *   a plane the hub covers by type alone (Qatar's A7-BHA)           → that airline's hub page
  *   an airport ("SFO")                                              → each airline site's board
@@ -111,33 +111,35 @@ describe("the hub's box: what used to miss", () => {
     }
   });
 
-  test("any airline's flight goes to its own site, else into the hub's flight check", async () => {
+  test("any airline's flight goes to its own site, else to the hub's own answer page", async () => {
     expect(await goes("UA2057")).toBe(`https://${UA}/check-flight/UA2057`);
     expect(await goes("as 307")).toBe(`https://${AS}/check-flight/AS307`);
-    // The hub serves no /check-flight page: these answered "not found" there.
     for (const [typed, fn] of [
       ["EK215", "EK215"],
       ["ek 215", "EK215"],
       ["DL100", "DL100"],
       ["QR1", "QR1"],
+      ["QTR1", "QR1"],
       ["HA50", "HA50"],
     ]) {
-      expect(await goes(typed), typed).toBe(
-        `https://${HUB}/?${new URLSearchParams({ flight_number: fn })}#check`
-      );
+      expect(await goes(typed), typed).toBe(`https://${HUB}/check-flight/${fn}`);
     }
-    const home = await get(`/?${new URLSearchParams({ flight_number: "EK215" })}`, HUB);
-    expect(home.status).toBe(200);
-    expect(await home.text()).toMatch(/name="flight_number"[^>]*value="EK215"/);
+  });
+
+  test("each flight the box sends to the hub lands on its question, in one hop", async () => {
+    for (const fn of ["EK215", "DL100", "QR1", "HA50", "SKW5212"]) {
+      const res = await get(`/check-flight/${fn}`, HUB);
+      expect(res.status, fn).toBe(200);
+      expect(res.headers.get("location"), fn).toBeNull();
+      expect(readableText(await res.text()), fn).toContain(`Does ${fn} have Starlink?`);
+    }
   });
 
   test("a regional's own number and a ship number go where the hub's flight box sends them", async () => {
     expect(await goes("G7 4174")).toBe(`https://${UA}/check-flight/G74174`);
     expect(await goes("GJS4174")).toBe(`https://${UA}/check-flight/G74174`);
-    // SkyWest flies for both: the hub's check says whose number to type.
-    expect(await goes("SKW5212")).toBe(
-      `https://${HUB}/?${new URLSearchParams({ flight_number: "SKW5212" })}#check`
-    );
+    // SkyWest flies for both: the hub's answer page says whose number to type.
+    expect(await goes("SKW5212")).toBe(`https://${HUB}/check-flight/SKW5212`);
     expect(await goes("#4041")).toBe(`https://${UA}/fleet/N841UA`);
     expect(await goes("ship 4041")).toBe(`https://${UA}/fleet/N841UA`);
     const none = await answer("#9999");
