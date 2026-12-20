@@ -1459,15 +1459,13 @@ async function unmatchedLegText(
   ].join("\n\n");
 }
 
-/** check_flight text for a resolved verdict — exported so AF answers can be
- * rendered before AF is public on the hub. */
 /**
  * check_flight text for a yes that covers some of the date's legs only. The
  * flight page heads it by naming the legs it covers and what we hold of each
  * other leg (partialHeadline), and never opens it with a yes: a traveller on
  * another leg would read it as theirs. The same legs (dayLegsBeside) and the
  * same clauses (otherLegsClauses) lead here. Null when the yes covers every
- * leg we hold, or the ask named a leg.
+ * leg we hold, or the ask named a leg we placed.
  */
 function partialYesText(
   cfg: AirlineConfig,
@@ -1520,6 +1518,8 @@ function partialYesText(
   return `⚠️ Starlink on some legs only — ${legSubject(verdict)} on ${date} has Starlink on ${yes}${otherLegsClauses(others, unixNow())}.\n\n${rows.join("\n")}\n\nThis is not a yes for the whole flight: say which leg has Starlink. To answer the leg the traveller flies, call check_flight again with its origin and destination.${firstRead ? ` ${firstRead}` : ""}${unconfirmed} Starlink WiFi is free on all equipped ${cfg.shortName} flights.`;
 }
 
+/** check_flight text for a resolved verdict — exported so AF answers can be
+ * rendered before AF is public on the hub. */
 export async function renderCheckFlightVerdict(
   cfg: AirlineConfig,
   reader: ScopedReader,
@@ -1570,7 +1570,7 @@ export async function renderCheckFlightVerdict(
       // Firm YES: united.com-verified tail. Likely YES: spreadsheet says
       // Starlink but not yet confirmed (usually right ~80-90%, not firm).
       const partial = partialYesText(cfg, reader, verdict, date, renderAssignment, renderSeg);
-      if (partial) return textResult(partial);
+      if (partial) return textResult(withLegNote(partial, verdict));
       if (verdict.verified.length > 0) {
         return textResult(
           withLegNote(
@@ -1650,7 +1650,7 @@ export async function renderCheckFlightVerdict(
     // toolCheckFlight), so MCP and the extension API converge per host.
     case "fr24": {
       const partial = partialYesText(cfg, reader, verdict, date, renderAssignment, renderSeg);
-      if (partial) return textResult(partial);
+      if (partial) return textResult(withLegNote(partial, verdict));
       const { siteLimit } = listedWording(cfg);
       const firstRead = countNoteSentence(verdict, cfg);
       const lead =
