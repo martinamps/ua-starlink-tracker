@@ -229,6 +229,9 @@ export function MovementsPanel({
     movements.length === 0 ? (
       <p className="text-sm text-muted">No aircraft moved through the pipeline.</p>
     ) : (
+      // As in FittingPanel: with a large browser font on a phone, the mark,
+      // tail and date side by side were wider than the panel, and the date ran
+      // off the screen. The row then wraps its words under the tail.
       <ul className="space-y-1 max-w-xl">
         {movements.map((m) => {
           const glyph = MOVEMENT_GLYPH[m.kind];
@@ -237,7 +240,7 @@ export function MovementsPanel({
               <li>
                 <a
                   href={`${anchorBase}#t-${m.tail}`}
-                  className="flex items-baseline gap-2 px-2 py-1 rounded text-sm hover:bg-surface-elevated transition-colors group"
+                  className={`flex items-baseline gap-2 px-2 py-1 rounded text-sm hover:bg-surface-elevated transition-colors group ${WRAP_AT_LARGE_TEXT}`}
                 >
                   <span aria-hidden="true" className={`w-4 text-center shrink-0 ${glyph.cls}`}>
                     {glyph.ch}
@@ -248,7 +251,7 @@ export function MovementsPanel({
                   <span className="text-muted w-20 truncate hidden sm:inline shrink-0">
                     {sheetTypeName(m.type_code)}
                   </span>{" "}
-                  <span className="text-secondary min-w-0 flex-1 sm:truncate">
+                  <span className="text-secondary min-w-0 flex-1 sm:truncate @max-[17rem]/main:basis-full">
                     {movementText(m)}
                   </span>{" "}
                   <span className="text-muted shrink-0 tabular-nums">{monthDay(m.date)}</span>
