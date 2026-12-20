@@ -1716,8 +1716,11 @@ export function carrierPrediction(
     // the number's other departures speak only where we don't.
     // One row per leg: a plane that flies every leg of the number is one
     // aircraft, named once, and the answer then names it as the day's plane.
-    const unlisted = oncePerTail((ctx.scheduled ?? []).filter((a) => !a.equipped));
-    const scheduled = typedSightings(unlisted);
+    // A tail's first typed row is kept apart from its first row, so a plane
+    // counts as typed when any of its legs types it, whichever leg comes first.
+    const rows = (ctx.scheduled ?? []).filter((a) => !a.equipped);
+    const unlisted = oncePerTail(rows);
+    const scheduled = oncePerTail(typedSightings(rows));
     // A tail we read, don't hold as equipped and can't type is not known to
     // be the band's aircraft, and a fixed band's answer presumes it is.
     if (fixed && scheduled.length < unlisted.length) {
@@ -1927,7 +1930,7 @@ function loggedSightings(
 
 type TypedSighting = AircraftSighting & { family: string };
 
-function oncePerTail(sightings: readonly AircraftSighting[]): AircraftSighting[] {
+function oncePerTail<T extends AircraftSighting>(sightings: readonly T[]): T[] {
   const seen = new Set<string>();
   return sightings.filter((a) => !seen.has(a.tail) && seen.add(a.tail));
 }

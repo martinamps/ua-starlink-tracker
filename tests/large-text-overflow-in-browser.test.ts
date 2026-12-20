@@ -90,6 +90,9 @@ const isoDay = (ms: number) => new Date(ms).toISOString().slice(0, 10);
  * - Two departures soon from each of four airports with long names, one
  *   timezone each, so at least three rank on their local today whatever the
  *   clock: /routes' airport ranking ("Houston Bush Intercontinental").
+ * - The progress sheet's express part with one E175 in the hangar: /fleet
+ *   then draws its install pipeline, whose "Last 14 days" list (the E175s
+ *   above) put its dates past the screen.
  */
 function liveShaped(db: Database): Database {
   const now = Date.now();
@@ -148,6 +151,16 @@ function liveShaped(db: Database): Database {
       flight.run(e175s[2 * i + k], `UA${1400 + 2 * i + k}`, origin, at, at + 3 * 3600, nowSec);
     }
   });
+  const progress = db.query(
+    `INSERT INTO fleet_progress (airline, segment, type_code, total, starlink_complete, in_mod, verification_needed, sheet_updated, fetched_at)
+     VALUES ('UA', 'express', ?, ?, ?, 1, 0, ?, ?)`
+  );
+  progress.run("Totals", 461, 361, isoDay(now), nowSec);
+  progress.run("E175", 210, 209, isoDay(now), nowSec);
+  db.query(
+    `INSERT INTO fleet_progress_tails (airline, segment, type_code, tail, state, mod_location, sheet_updated, fetched_at)
+     VALUES ('UA', 'express', 'E175', 'N850LT', 'in_mod', 'MLB', ?, ?)`
+  ).run(isoDay(now), nowSec);
   return db;
 }
 
