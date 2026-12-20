@@ -539,6 +539,33 @@ export const AIRLINE_FACTS: AirlineFactsEntry[] = [
         },
         aircraftPages: ["crj-200", "crj-450"],
       },
+      {
+        // The Coastliner release (announced-subfleets.ts holds its service
+        // start). It names no aircraft, and no flight numbers.
+        fact: "United said its new Coastliner, an Airbus A321 for flights between Newark/New York and Los Angeles or San Francisco, comes with fast, free Starlink Wi-Fi for all MileagePlus members. It said the Coastliner may be scheduled for a small number of initial flights in early January 2027 before it begins its full schedule on January 7, 2027, and that it expected seven Coastliners in its fleet at the start of 2027 and 50 by 2029.",
+        asOf: "2026-12-17",
+        goals: [
+          {
+            by: "2027-01-07",
+            since: "We hold no statement from United that the Coastliner's full schedule began.",
+          },
+          {
+            by: "2027-04-30",
+            since:
+              "We hold no statement from United of how many Coastliners it had at the start of 2027.",
+          },
+          {
+            by: "2029-12-31",
+            since: "We hold no statement from United of how many Coastliners it has.",
+          },
+        ],
+        source: {
+          label: "United press release (PR Newswire)",
+          url: "https://www.prnewswire.com/news-releases/uniteds-new-and-exclusive-transcontinental-aircraft-takes-off-january-7-tickets-for-coastliner-on-sale-today-302971103.html",
+          by: "airline",
+        },
+        aircraftPages: ["a321neo"],
+      },
     ],
   },
   {
@@ -1524,17 +1551,35 @@ export const AIRLINE_FACTS: AirlineFactsEntry[] = [
     iata: "SK",
     status: "installing",
     // Still `installing`: the A320neos are done, the other types are not.
-    statusLabel: "A320neo fleet done",
+    statusLabel: "A320neo fleet done, first A350",
     summary:
-      "All 81 A320neos, around 70% of the SAS fleet, had Starlink as of September 1, 2026, when SAS said further installations, on the remaining aircraft types, were planned before the end of 2026. We hold no later statement from SAS that another type has it. Free gate-to-gate for EuroBonus members.",
+      "All 81 A320neos, around 70% of the SAS fleet, had Starlink as of September 1, 2026, when SAS said further installations, on the remaining aircraft types, were planned before the end of 2026. On December 8, 2026 SAS said its first A350 had completed its Starlink installation. Free gate-to-gate for EuroBonus members.",
     facts: [
+      {
+        // SAS said it in a post on X, which turns automated readers away; its
+        // newsroom carries no release of it. Drive Tesla Canada quotes the
+        // post word for word: "Our first A350 has completed its Starlink
+        // installation and has landed safely in San Francisco. A major
+        // milestone as we bring fast, seamless connectivity to our long-haul
+        // fleet. Free WiFi for EuroBonus members, brought to you by 3." One
+        // aircraft, so the A350 is not called a Starlink type anywhere.
+        fact: "SAS said on December 8, 2026 that its first A350 had completed its Starlink installation and landed in San Francisco, a milestone as it brings connectivity to its long-haul fleet, with free Wi-Fi for EuroBonus members.",
+        asOf: "2026-12-08",
+        source: {
+          label: "Drive Tesla Canada",
+          url: "https://driveteslacanada.ca/news/sas-starlink-first-airbus-a350-long-haul/",
+          secondHand: true,
+          by: "report",
+        },
+      },
       {
         fact: "SAS went live with Starlink on March 24, 2026, the first airline in Europe to introduce it on an Airbus A320, rolling out across the A320 fleet first, with additional aircraft types then due to follow later in 2026, subject to regulatory approvals.",
         asOf: "2026-03-24",
         goals: [
           {
             by: "2026-12-31",
-            since: "We hold no later statement from SAS that another aircraft type has Starlink.",
+            since:
+              "SAS said on December 8, 2026 that its first A350 had completed its Starlink installation.",
           },
         ],
         source: {
@@ -1561,7 +1606,8 @@ export const AIRLINE_FACTS: AirlineFactsEntry[] = [
         goals: [
           {
             by: "2026-12-31",
-            since: "We hold no later statement from SAS that another aircraft type has Starlink.",
+            since:
+              "SAS said on December 8, 2026 that its first A350 had completed its Starlink installation.",
           },
         ],
         statedCount: {
@@ -2522,18 +2568,20 @@ export const AIRLINE_FACTS: AirlineFactsEntry[] = [
   {
     // Hanjin Group's three low-cost airlines. Korean Air's own release names
     // all three, so they are held here and not left to the single report the
-    // korean-air entry once had. No page read names an aircraft of theirs
-    // fitted or flying, and Jin Air has given no service date: a plan. The
-    // release's end-of-2027 finish is said of Korean Air and Asiana ("양사"),
-    // so it is not repeated for these three.
+    // korean-air entry once had. Jin Air started free Starlink on December 2,
+    // 2026, as Korean papers report its statement of that day (jinair.com
+    // turns automated readers away, so its own release is not cited). Nothing
+    // read names an aircraft of Air Busan or Air Seoul fitted or flying. The
+    // Korean Air release's end-of-2027 finish is said of Korean Air and Asiana
+    // ("양사"); Jin Air's own end-of-2027 is its December 2 statement's.
     slug: "jin-air",
     name: "Jin Air, Air Busan & Air Seoul",
     shortName: "Jin Air",
     iata: "LJ",
-    status: "announced",
-    statusLabel: "Announced, no start date",
+    status: "installing",
+    statusLabel: "Flying at Jin Air",
     summary:
-      "Korean Air said on December 5, 2025 that Starlink would be fitted to all aircraft of its Hanjin Group sister airlines Jin Air, Air Busan and Air Seoul, at Jin Air first on the Boeing 737-8. In a report of November 16, 2026 a Jin Air official said fitting within the year was still the plan; Jin Air had given no service start date.",
+      "Jin Air said on December 2, 2026 that it was starting free Starlink Wi-Fi on seven Boeing 737-8s and plans to have it on its whole fleet by the end of 2027. Korean Air said on December 5, 2025 that its sister airlines Air Busan and Air Seoul would get Starlink too; we hold no report of either flying with it.",
     aliases: ["air-busan", "air-seoul"],
     // Neither has announced anything itself: the words held for both are
     // Korean Air's release and a newspaper's report, so the plan is called
@@ -2542,20 +2590,41 @@ export const AIRLINE_FACTS: AirlineFactsEntry[] = [
       BX: {
         name: "Air Busan",
         alias: "air-busan",
+        standing: { status: "announced", statusLabel: "Announced" },
         namedByGroup: true,
         groupFact: HANJIN_GROUP_RELEASE,
       },
       RS: {
         name: "Air Seoul",
         alias: "air-seoul",
+        standing: { status: "announced", statusLabel: "Announced" },
         namedByGroup: true,
         groupFact: HANJIN_GROUP_RELEASE,
       },
     },
     facts: [
       {
+        // The report's: "진에어는 B737-8 기종 7대를 대상으로 스타링크 무료 기내
+        // 와이파이 서비스를 시작한다고 2일 밝혔다. 이후 서비스 제공 항공기를
+        // 순차적으로 확대해 2027년 말까지 전 기재에 적용할 방침이다." and
+        // "인터넷을 활용한 음성·영상 통화는 제한된다."
+        fact: "Jin Air said on December 2, 2026 that it was starting free Starlink in-flight Wi-Fi on seven Boeing 737-8 aircraft, the first Korean low-cost airline to offer it, and that it plans to add aircraft in sequence until the whole fleet has it by the end of 2027. Voice and video calls over the internet are restricted.",
+        asOf: "2026-12-02",
+        goals: [{ by: "2027-12-31" }],
+        brands: ["LJ"],
+        statedCount: { count: 7, counts: "Boeing 737-8s", by: "report", of: "LJ" },
+        source: {
+          label: "Economist Korea (Korean)",
+          url: "https://economist.co.kr/article/view/ecn202612020039",
+          secondHand: true,
+          by: "report",
+        },
+      },
+      {
         fact: "A Jin Air official said the plan to fit Starlink to its aircraft in sequence within 2026 was unchanged, that the service would launch on the aircraft fitted by then, and that Jin Air plans to go through various tests for a stable introduction. Jin Air had not given a service start date.",
         asOf: "2026-11-16",
+        superseded: true,
+        replacedBy: { asOf: "2026-12-02", opens: "Jin Air said on December 2, 2026" },
         brands: ["LJ"],
         source: {
           label: "EconomyTalk News (Korean)",

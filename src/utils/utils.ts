@@ -76,12 +76,29 @@ export const MAINLINE_TAB_AIRCRAFT: Readonly<Record<number, string>> = {
   2098141434: "Boeing 787-9",
 };
 
+/** A mainline row's subfleet code as United writes it ("21C", "37X",
+ * "787-10"), or "" for a cell of any other shape. */
+export function mainlineSubfleetCode(cell: string | undefined): string {
+  const code = (cell ?? "").trim().toUpperCase();
+  return /^[0-9][0-9A-Z]{1,2}(?:-[0-9]{1,2})?$/.test(code) ? code : "";
+}
+
 /** The type a mainline sheet row names by its tab and subfleet code, or "". */
 export function mainlineTabAircraft(gid: number, subfleetCode: string | undefined): string {
   const code = (subfleetCode ?? "").trim();
   if (/^787-(8|9|10)$/.test(code)) return `Boeing ${code}`;
   return MAINLINE_TAB_AIRCRAFT[gid] ?? "";
 }
+
+/** The Express workbook's "Future" tab: conversions in work ("CRJ-700 to
+ * 550"), jets on order and stale rows of delivered ones. A row there with a
+ * Starlink cell is listed like any other; the rest name jets that may start
+ * flying United numbers before any other tab lists them (N758EV, N690SK and
+ * N759EV sat there from 30 Nov 2026 until their listing), so their tails are
+ * handed on for an uncounted fleet row (future-tails.ts). The mainline order
+ * books stay unread (ignoredGids): FR24's United list names a mainline
+ * delivery, and they hold more stale duplicates than new jets. */
+export const FUTURE_SHEET_TAB = { fleet: "express", gid: 969079667 } as const;
 
 export const SHEET_FETCH_TIMEOUT_MS = 30_000;
 
@@ -383,6 +400,11 @@ export async function fetchAllSheets(
   const sheetOrder: SheetOrderRow[] = [];
   const readTails = new Set<string>();
   const exportUrls: Array<{ gid: number; fleet: string; docId: string }> = [];
+  const isFutureTab = (fleet: string, gid: number) =>
+    fleet === FUTURE_SHEET_TAB.fleet && gid === FUTURE_SHEET_TAB.gid;
+  /** Tails the Future tab names without Starlink; null until it is read whole. */
+  let futureTabTails: Set<string> | null = null;
+  const otherTabTails = new Set<string>();
   const held: HeldSheetTab[] = [];
   const tooManyHeld = () =>
     new Error(
@@ -500,6 +522,7 @@ export async function fetchAllSheets(
         aircraft.fleet = sheet.fleet;
         if (sheet.fleet === "mainline") {
           aircraft.tab_aircraft = mainlineTabAircraft(sheet.gid, aircraft[headers[0]]);
+          aircraft.sheet_subfleet = mainlineSubfleetCode(aircraft[headers[0]]);
         }
 
         // Use the "Reg #" column for tail number if available
@@ -569,6 +592,12 @@ export async function fetchAllSheets(
         mainlineStarlink += filtered.length;
       }
       for (const tail of tabTails) readTails.add(tail);
+      if (isFutureTab(sheet.fleet, sheet.gid)) {
+        const listed = new Set(tabStarlink.map((a) => sheetRowTail(a)));
+        futureTabTails = new Set([...tabTails].filter((t) => !listed.has(t)));
+      } else {
+        for (const tail of tabTails) otherTabTails.add(tail);
+      }
       for (const [tail, note] of tabNotes) if (!modNotes.has(tail)) modNotes.set(tail, note);
       sheetOrder.push(...tabOrder);
       starlinkAircraft.push(...tabStarlink);
@@ -584,9 +613,17 @@ export async function fetchAllSheets(
   const totalAircraftCount = expressTotal + mainlineTotal;
   const totalStarlinkCount = expressStarlink + mainlineStarlink;
 
+  // A delivered jet the Future tab still carries is another tab's to list.
+  const futureTails = futureTabTails
+    ? [...futureTabTails].filter((t) => !otherTabTails.has(t)).sort()
+    : null;
+
   return {
     totalAircraftCount,
     starlinkAircraft,
+    /** Tails only the Future tab names, none of them with Starlink; null when
+     * that tab was not read this time (held, or gone from the tab list). */
+    futureTails,
     modNotes: [...modNotes.values()],
     sheetOrder,
     /** Tabs whose stored listings stand this read (updateDatabase's hold). */

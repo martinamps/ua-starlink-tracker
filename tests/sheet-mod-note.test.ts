@@ -45,6 +45,20 @@ describe("parseModNote", () => {
     // No return date given: a note without one, not a guess.
     expect(parse("MLB Mod SL 11/21/26 ERS ")?.due_back).toBeNull();
     expect(parse("MLB Mod SL 11/23/26")?.due_back).toBeNull();
+    // Wichita writes the return as "RTS", with or without its date.
+    expect(parse("IAB Mod SL 11/20/26 RTS 12/6")).toEqual({
+      station: "IAB",
+      started: "2026-11-20",
+      due_back: "2026-12-06",
+      unsure: false,
+    });
+    expect(parse("IAB Mod SL 11/11/26 RTS")).toEqual({
+      station: "IAB",
+      started: "2026-11-11",
+      due_back: null,
+      unsure: false,
+    });
+    expect(parse("IAB Mod SL? 11/11/26 RTS 12/1")?.unsure).toBe(true);
     // A start typed without its year takes the year nearest today.
     expect(parse("INT Mod NEXT/SL 10/17 ERS  12/27")?.started).toBe("2026-10-17");
   });
@@ -65,7 +79,10 @@ describe("parseModNote", () => {
       "VCV Stored 3/1/26 ERS 12/31", // stored, not a mod
       "XMN Mod SL 11/1626 ERS 12/6", // mistyped start
       "MLB Mod SL 11/227/26 ERS", // mistyped start
-      "IAB Mod SL 11/11/26 RTS", // back in service, or due back? unclear
+      "IAB Mid SL 11/11/26 RTS", // mistyped "Mod"
+      "IABd SL 112/17/26", // mistyped station and start
+      "MIA Mod SL 12/926", // mistyped start
+      "IAB Mod SL 11/11/26 RTS ERS 12/6", // two returns
       "MIA Mod SL 13/2/26 ERS 12/17", // no month 13
       "MIA Mod SL 2/30/26", // no Feb 30
       "MIA Mod SL 11/2/19 ERS 12/17", // years away from today
@@ -173,7 +190,7 @@ describe("sheet read", () => {
       "37E,N68821,3821,Starlink,INT Mod NEXT 10/27 ERS 11/25,",
       "37E,not a tail,7999,ViaSatKA,MIA Mod SL 11/2/26 ERS 12/17,",
     ]);
-    expect(read.modNotes.map((n) => n.tail).sort()).toEqual(["N37257", "N47524"]);
+    expect(read.modNotes.map((n) => n.tail).sort()).toEqual(["N17301", "N37257", "N47524"]);
     expect(read.starlinkAircraft.map((a) => a.TailNumber).sort()).toEqual(["N47524", "N68821"]);
     expect(read.sheetOrder.length).toBe(4);
     for (const r of read.sheetOrder) {

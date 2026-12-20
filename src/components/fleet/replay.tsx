@@ -155,7 +155,7 @@ export function HangarReplayControl({ data }: { data: HangarReplayData }) {
         <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
           <button
             type="button"
-            className={`js-replay-play ${buttonClass("primary", "sm")} min-h-11 min-w-28 @max-[16rem]:min-w-0`}
+            className={`js-replay-play ${buttonClass("primary", "sm")} min-h-11 min-w-28 whitespace-nowrap @max-[16rem]:min-w-0`}
           >
             <span aria-hidden="true" className="js-replay-glyph mr-2 inline-block w-4 text-center">
               ▶

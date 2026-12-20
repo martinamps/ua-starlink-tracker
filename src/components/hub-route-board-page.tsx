@@ -58,7 +58,7 @@ export function HubRouteSearchForm({
       id={id}
       method="get"
       action="/routes/"
-      className="grid grid-cols-1 gap-3 sm:grid-cols-[1fr_1fr_auto_auto] sm:items-end"
+      className="grid grid-cols-1 gap-3 sm:@min-[36rem]/main:grid-cols-[1fr_1fr_auto_auto] sm:items-end"
       aria-label="Flights between two airports"
     >
       <label className={LABEL} htmlFor={`${id}-from`}>

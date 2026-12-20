@@ -149,3 +149,25 @@ function aircraftAnswer(
 }
 
 export const usualSummary = (flight: FlightFacts): string => usualAnswer(flight).sentence;
+
+/** " from DEN to ORD", or nothing: the leg that priced the odds. */
+const legWords = (leg: FlightFacts["oddsLeg"]) =>
+  leg ? ` from ${leg.origin} to ${leg.destination}` : "";
+
+/**
+ * The undated page's opening sentence. Where it is the flight's own odds, it
+ * names the airline, the flight and the day the odds were given: an assistant
+ * quotes this sentence with nothing around it, and "about 4% Starlink odds"
+ * alone says neither whose odds they are nor when. Where one leg priced the
+ * odds the sentence names it: quoted alone, one leg's figure must not read as
+ * the whole flight's, nor the whole flight's as one leg's. The figure and its
+ * words are usualAnswer's, so the page still quotes one number. Every other
+ * basis keeps its own sentence.
+ */
+export function undatedOpening(flight: FlightFacts, nowSec: number): string {
+  const usual = usualAnswer(flight);
+  const pred = flight.prediction;
+  const day = longDate(nowSec);
+  if (usual.basis !== "flight_history" || !pred || !day) return usual.sentence;
+  return `As of ${day}, ${flight.airlineName} flight ${flight.flightNumber}${legWords(flight.oddsLeg)} has ${flightShare(pred.probability, flight.flightNumber)}.`;
+}
