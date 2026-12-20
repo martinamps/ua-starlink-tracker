@@ -365,15 +365,18 @@ export function AircraftList({
             {countLabel || null}
           </div>{" "}
           {/* The filters fit side by side, each label on two lines, down to
-              23rem when there are four (the hub's) and 17.25rem when three;
-              narrower, the last ran past the panel's edge and out of sight,
-              so there the row wraps. In rem, so the line moves with a larger
-              font set in the browser: at the default size three always fit. */}
+              a 23rem window when there are four (the hub's) and 17.25rem when
+              three; narrower, the last ran past the panel's edge and out of
+              sight, so there the row wraps. The page column is the window
+              less 2rem. A container query, since its rem is the root's font
+              size and follows a larger font set in the browser, where a media
+              query's stays 16px: at 175% text on a 320px phone EXPRESS was
+              cut off. At the default size three always fit. */}
           <div
             className={
               content.subfleetFilters.length > 2
-                ? "flex max-[22.9rem]:flex-wrap gap-1.5 sm:gap-2"
-                : "flex max-[17.25rem]:flex-wrap gap-1.5 sm:gap-2"
+                ? "flex @max-[20.9rem]/main:flex-wrap gap-1.5 sm:gap-2"
+                : "flex @max-[15.25rem]/main:flex-wrap gap-1.5 sm:gap-2"
             }
           >
             <button

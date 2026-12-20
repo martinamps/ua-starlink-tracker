@@ -314,9 +314,13 @@
 }
 /* Hangar floor: every block open. From 768px a grid of 118px blocks with ten
    squares a row; below it one block a row, its squares across the full width
-   and a little larger, with "Details" beside the name to save a line. */
+   and a little larger, with "Details" beside the name to save a line. The
+   one column is never wider than the page: left to size itself it took the
+   widest block's figure on one line ("252/253 >99%"), which with a large
+   browser font on a phone ran every block past the screen. */
 .fam-container {
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   gap: 0.75rem;
 }
 .fam-details-head {
@@ -848,6 +852,51 @@
   }
 }
 
+/* /fleet's install pace (fleet/pace.tsx): ten weekly bars, each with its
+   count on top. A two-digit count is about 1rem wide, so the bars and their
+   gaps need about 13.5rem; in a narrower frame, which a large browser font
+   makes of a phone's column, the counts pushed the bars past the screen.
+   There each week becomes a row of its date, its bar and its count, and every
+   bar starts at one edge so the weeks still compare. rem in a container query
+   is the root's font size, so this follows the reader's setting; at the
+   default size a 320px phone's chart is 15.4rem wide and keeps its columns. */
+.pace-frame {
+  container-type: inline-size;
+}
+.pace-bar {
+  height: calc(var(--share) * 80px);
+}
+.pace-when {
+  display: none;
+}
+@container (width < 13.5rem) {
+  .pace-chart {
+    display: grid;
+    grid-template-columns: auto minmax(0, 1fr) auto;
+    align-items: center;
+    column-gap: 0.5rem;
+    row-gap: 0.25rem;
+    height: auto;
+  }
+  .pace-week {
+    display: contents;
+  }
+  .pace-when {
+    display: block;
+  }
+  .pace-bar {
+    width: calc(var(--share) * 100%);
+    height: 0.625rem;
+    border-radius: 0 0.25rem 0.25rem 0;
+  }
+  .pace-count {
+    text-align: right;
+  }
+  .pace-axis {
+    display: none;
+  }
+}
+
 /* A data table (DataTable in layout.tsx) in a column narrower than 15rem.
    Its cells' longest words, side by side, need about 16rem, so a reader with
    a larger font set in the browser got a table wider than the window on a
@@ -879,8 +928,9 @@
    cut Tomorrow off. The rest of a row (rank, code's padding, Today, Tomorrow)
    takes 10.75rem, and the table may reach 2.5rem into the frame's padding: a
    name no wider than 100cqi - 8.25rem keeps the row inside the frame. Where
-   the name already fits, the cap is above it and nothing moves; stacked, the
-   rule is off and the name keeps its full width. */
+   the name already fits, the cap is above it and nothing moves. Stacked, its
+   8rem was wider than a phone's column at a large browser font, and the name
+   ran past the screen: the rule after the stacking rule caps it at its cell. */
 @container (width >= 15rem) {
   .rank-place {
     max-width: min(8rem, 100cqi - 8.25rem);
@@ -945,5 +995,19 @@
     margin-bottom: 0;
     font-size: inherit;
     line-height: inherit;
+  }
+}
+/* Stacked, the airport ranking's city name (.rank-place, above) may take its
+   cell, less its margin, up to the same 8 or 10rem. */
+@container (width < 15rem) {
+  .rank-place {
+    max-width: min(8rem, 100% - 0.5rem);
+  }
+}
+@media (width >= 40rem) {
+  @container (width < 15rem) {
+    .rank-place {
+      max-width: min(10rem, 100% - 0.5rem);
+    }
   }
 }

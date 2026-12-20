@@ -13,7 +13,7 @@ import { CumulativeInstallsChart, PaceBullets } from "./charts/cumulative-instal
 import { closingTargets, nearestPaceGap, paceWindowSpan } from "./charts/rollout-math";
 import { whenAnswer } from "./install-rate-page";
 import type { Link } from "./layout";
-import { LINK, PageHeader, PageShell, Section, StatInline } from "./layout";
+import { LINK, PageHeader, PageShell, Section, StatInline, WRAP_AT_LARGE_TEXT } from "./layout";
 import type { MonthSummary } from "./month-account-links";
 import { standingSentence } from "./target-words";
 import { fmt, longSourceDate, pct } from "./ui/format";
@@ -181,7 +181,7 @@ export default function TimelinePage({
             {[...accountMonths].reverse().map((m) => (
               <li
                 key={m.month}
-                className="flex items-baseline justify-between gap-3 py-2 first:pt-0 last:pb-0"
+                className={`flex items-baseline justify-between gap-3 py-2 first:pt-0 last:pb-0 ${WRAP_AT_LARGE_TEXT}`}
               >
                 <a href={`/timeline/${m.month}`} className={LINK}>
                   {longSourceDate(m.month)}
