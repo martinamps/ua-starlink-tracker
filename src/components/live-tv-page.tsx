@@ -8,7 +8,7 @@ import { deadlinePassed } from "../utils/deadline";
 import { Faq } from "./faq";
 import { FlightSearchForm } from "./flight-search-form";
 import type { Link } from "./layout";
-import { PageHeader, PageShell, Section, StatInline, Td, Th } from "./layout";
+import { DataTable, PageHeader, PageShell, Section, StatInline, Td, Th } from "./layout";
 import { fmt, pct } from "./ui/format";
 import { TONE_TEXT, type Tone } from "./ui/tone";
 
@@ -196,7 +196,7 @@ export default function LiveTvPage({
           are types where some cabins have no screen.
         </p>
         {byType.length > 0 && (
-          <table className="mt-4 w-full text-sm">
+          <DataTable className="mt-4">
             <thead>
               <tr>
                 <Th>Aircraft type</Th>
@@ -208,16 +208,16 @@ export default function LiveTvPage({
               {byType.map((row) => (
                 <tr key={row.label}>
                   <Td className="text-secondary">{row.label}</Td>
-                  <Td numeric className="text-secondary">
+                  <Td numeric label="With Starlink" className="text-secondary">
                     {fmt(row.starlink)}
                   </Td>
-                  <Td numeric className={TONE_TEXT[TIER_TONE[row.tier]]}>
+                  <Td numeric label="Live TV" className={TONE_TEXT[TIER_TONE[row.tier]]}>
                     {TIER_LABEL[row.tier]}
                   </Td>
                 </tr>
               ))}
             </tbody>
-          </table>
+          </DataTable>
         )}
         {(LIVE_TV_TARGET_FACT || site.features.fleetPage) && (
           <p className="mt-4 text-sm leading-relaxed text-muted">
