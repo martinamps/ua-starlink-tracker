@@ -16,7 +16,7 @@
  * guessed per flight: the text as a whole says which way it runs (a vote over
  * its flights), and each flight takes the date and airports on that side of
  * it, short of the next flight. A date or airports on the flight's own line
- * come first.
+ * come first, and those on another flight's line are that flight's alone.
  *
  * No regular expression here looks behind: Safari before 16.4 can't parse
  * one, and the whole bundle would fail to load.
@@ -611,13 +611,16 @@ function findAirports(text: string, starts: number[], airport: AirportReader): A
 
 type Side = "before" | "after";
 
-/** The facts each side of flight `i`, short of its neighbours, nearest first. */
-function around<T extends Span>(flights: FlightHit[], i: number, facts: T[]) {
+/** The facts each side of flight `i`, short of its neighbours, nearest first.
+ * `lineBound`: a fact on another flight's line is that flight's, never this
+ * one's, so it is left out. */
+function around<T extends Span>(flights: FlightHit[], i: number, facts: T[], lineBound = false) {
   const f = flights[i];
   const from = i > 0 ? flights[i - 1].end : 0;
   const to = i < flights.length - 1 ? flights[i + 1].start : Number.POSITIVE_INFINITY;
-  const before = facts.filter((x) => x.start >= from && x.end <= f.start).reverse();
-  const after = facts.filter((x) => x.start >= f.end && x.end <= to);
+  const free = (x: T) => !lineBound || x.line === f.line || !flights.some((g) => g.line === x.line);
+  const before = facts.filter((x) => x.start >= from && x.end <= f.start && free(x)).reverse();
+  const after = facts.filter((x) => x.start >= f.end && x.end <= to && free(x));
   const own = (xs: T[]) => xs.filter((x) => x.line === f.line);
   return { f, before, after, own };
 }
@@ -629,12 +632,12 @@ function around<T extends Span>(flights: FlightHit[], i: number, facts: T[]) {
  * decide, the flights' own lines do ("Dec 23 UA1234 … Dec 30 UA567" pasted
  * as one line). Null on a tie, where each flight takes the nearer.
  */
-function sideOf<T extends Span>(flights: FlightHit[], facts: T[]): Side | null {
+function sideOf<T extends Span>(flights: FlightHit[], facts: T[], lineBound = false): Side | null {
   const vote = (counts: (x: T, f: FlightHit) => boolean): Side | null => {
     let before = 0;
     let afterVotes = 0;
     flights.forEach((_, i) => {
-      const near = around(flights, i, facts);
+      const near = around(flights, i, facts, lineBound);
       const b = near.before.some((x) => counts(x, near.f));
       const a = near.after.some((x) => counts(x, near.f));
       if (a && !b) afterVotes++;
@@ -659,7 +662,7 @@ function dateFor(
   dates: DateHit[],
   side: Side | null
 ): DateHit | null {
-  const near = around(flights, i, dates);
+  const near = around(flights, i, dates, true);
   const { f, before, after: next } = near;
   const own = ownLine(near, side);
   if (own.length > 0) return own[0];
@@ -722,8 +725,12 @@ export function readBookingText(
   const airports = findAirports(text, starts, airport).filter(
     (a) => !flights.some((f) => overlaps(f, a)) && !dates.some((d) => overlaps(d, a))
   );
+  // A date on another flight's line still says which side the text writes
+  // dates on, and one that heads two flights is carried to the second; an
+  // airport is never carried, so another flight's line's airports say
+  // nothing of this one's.
   const dateSide = sideOf(flights, dates);
-  const routeSide: Side = sideOf(flights, airports) ?? "after";
+  const routeSide: Side = sideOf(flights, airports, true) ?? "after";
 
   const carriers = new Map(rules.carriers.map((c) => [c.iata, c]));
   const all: TripLeg[] = [];
@@ -731,12 +738,9 @@ export function readBookingText(
   // date that headed it, the day that one landed, or, where the text can't
   // say which day that was, both.
   let carried: DateHit | Pick<TripLeg, "date" | "dates"> | null = null;
-  // A date on another flight's line is that flight's, never this one's.
-  const flightLines = new Set(flights.map((x) => x.line));
   flights.forEach((f, i) => {
     const carrier = carriers.get(f.carrier);
-    const mine = dates.filter((d) => d.line === f.line || !flightLines.has(d.line));
-    const own = dateFor(flights, i, mine, dateSide);
+    const own = dateFor(flights, i, dates, dateSide);
     const tail = [...tails].find(([, t]) => t.flight === f)?.[0];
     const leaves = own ? settleDate(own, carrier, found.order) : null;
     const last = tail ? settleDate(tail, carrier, found.order).date : null;
@@ -783,7 +787,7 @@ export function readBookingText(
       }
     }
     carried = landed ?? own ?? (when.date ? { date: when.date } : carried);
-    const near = around(flights, i, airports);
+    const near = around(flights, i, airports, true);
     const other: Side = routeSide === "after" ? "before" : "after";
     const route =
       routeOf(near.own(near[routeSide]), routeSide) ??
