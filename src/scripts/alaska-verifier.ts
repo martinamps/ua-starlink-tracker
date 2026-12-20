@@ -21,6 +21,7 @@ import {
   logVerification,
   setFleetVerified,
   touchFleetVerifiedAt,
+  typeRuleCounts,
 } from "../database/database";
 import { recordSourceFailure, recordSourceSuccess } from "../database/source-health";
 import {
@@ -63,9 +64,21 @@ function shiftDate(iso: string, days: number): string {
 }
 
 // Adapter: registry verdict → the wifi-provider keyspace the log/fleet store.
-function deriveWifi(airline: "AS" | "HA", equipmentType: string | null): string | null {
+// A type the roster holds more of than the airline counts connected reads no
+// verdict here, as in the reconcile (typeRuleCounts): a 'confirmed' written
+// on the extra tail would answer its flights yes while no count includes it.
+function deriveWifi(
+  db: Database,
+  airline: "AS" | "HA",
+  equipmentType: string | null
+): string | null {
   if (!equipmentType) return null;
-  return providerLabel(AIRLINES[airline].typeDeterministicWifi?.(equipmentType) ?? null);
+  const verdict = AIRLINES[airline].typeDeterministicWifi?.(equipmentType) ?? null;
+  if (verdict === "confirmed") {
+    const family = normalizeAircraftType(equipmentType);
+    if (typeRuleCounts(db, airline).some((c) => c.family === family && c.over)) return null;
+  }
+  return providerLabel(verdict);
 }
 
 export async function checkOne(
@@ -122,7 +135,7 @@ export async function checkOne(
 
   const tailConfirmed = status?.tailNumber === target.tail_number ? 1 : status ? 0 : null;
   const equipmentType = status?.equipmentType ?? target.aircraft_type;
-  const wifi = tailConfirmed === 1 ? deriveWifi(airline, equipmentType) : null;
+  const wifi = tailConfirmed === 1 ? deriveWifi(db, airline, equipmentType) : null;
   const hasStarlink = wifi === "Starlink" ? true : wifi === "None" ? false : null;
 
   const sourceTag = verifierSourceTag(AIRLINES[airline]);

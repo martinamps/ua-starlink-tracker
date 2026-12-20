@@ -2165,6 +2165,12 @@ export const GAUGES = {
   // tags: aircraft_type (family), airline
   FLEET_PROGRESS_UNATTRIBUTED: "fleet_progress.unattributed",
 
+  // The other side of that gap, for a type the airline calls fully connected:
+  // roster tails of the type beyond the airline's own dated connected count.
+  // Above 0, the type rule names none it hasn't named already
+  // (database.ts typeRuleCounts). tags: aircraft_type (family), airline
+  TYPE_RULE_OVER_CHART: "fleet_progress.type_rule_over_chart",
+
   // FAA registry sync results. tags: state (resolved|not_in_master|starlink_flagged), airline
   FAA_REGISTRY_TAILS: "faa_registry.tails",
 
