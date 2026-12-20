@@ -839,10 +839,14 @@ function Dated({ text }: { text: string }) {
  * one without 21.4rem. One width for all hid Tracked here's method and
  * 30-day columns on a tablet at 125% text, where they fit. At the default
  * font a 640px screen's frame is over 34rem, so there nothing moves. */
-/** `oneLine`: from what frame the stage under the name keeps one line. As one
- * line ZIPAIR's "Complete (8 787s, May 2026)" needs 17.5rem in the roster with
- * counts (a 354px phone at the default font); the other two tables fit their
- * labels in any frame too wide to stack. */
+/** `oneLine`: from what frame the stage under the name keeps one line. The
+ * other two tables fit their labels in any frame too wide to stack. The
+ * roster with counts sets none: folded, its only other column is the date,
+ * which never wraps, so the name's column takes the rest of the frame and the
+ * pill wraps only where its line doesn't fit, in whatever font draws it. A cut
+ * at 17.75rem, measured in Inter, still held ZIPAIR's "Complete (8 787s, May
+ * 2026)" to one line in DejaVu Sans, a fallback that is wider, and set that
+ * roster 3px past a 360px phone's frame. */
 const FIT = {
   tracked: {
     beside: "hidden sm:@min-[22rem]:table-cell",
@@ -852,7 +856,7 @@ const FIT = {
   counts: {
     beside: "hidden sm:@min-[32rem]:table-cell",
     under: "sm:@min-[32rem]:hidden",
-    oneLine: "@min-[17.75rem]:whitespace-nowrap",
+    oneLine: "",
   },
   plain: {
     beside: "hidden sm:@min-[23rem]:table-cell",

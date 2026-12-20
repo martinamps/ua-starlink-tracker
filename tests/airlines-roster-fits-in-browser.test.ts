@@ -149,7 +149,10 @@ async function rosterFaults(width: number): Promise<Record<number, string[]>> {
  * the tracker link's arrow alone on a line, a stage pill drawn as strips of
  * highlight (an inline span on several lines) or on more lines than `lines`,
  * a heading hidden while the column shows, and a stacked count or date with
- * nothing to say what it is. */
+ * nothing to say what it is. With `lines` 1, a pill whose one line is wider
+ * than its column may take two: whether it fits rests on the font, and the
+ * page's is the reader's own sans-serif (CI's is DejaVu Sans, wider than
+ * Inter). */
 async function blemishes(
   width: number,
   size: number,
@@ -166,6 +169,25 @@ async function blemishes(
           const range = document.createRange();
           range.selectNodeContents(el);
           return new Set([...range.getClientRects()].map((r) => Math.round(r.top))).size;
+        };
+        // Measured on a copy outside the table, which a pill held to one line
+        // would widen.
+        const fitsOneLine = (pill: Element) => {
+          const box = pill.parentElement as HTMLElement;
+          const style = getComputedStyle(box);
+          const room =
+            box.clientWidth -
+            Number.parseFloat(style.paddingLeft) -
+            Number.parseFloat(style.paddingRight);
+          const copy = pill.cloneNode(true) as HTMLElement;
+          copy.style.position = "absolute";
+          copy.style.visibility = "hidden";
+          copy.style.whiteSpace = "nowrap";
+          copy.style.maxWidth = "none";
+          document.body.append(copy);
+          const need = copy.getBoundingClientRect().width;
+          copy.remove();
+          return need <= room + 0.5;
         };
         const tables = [...document.querySelectorAll("main section table")].filter(
           (t) => !t.closest("[data-count-table]")
@@ -204,7 +226,8 @@ async function blemishes(
                 `${title}: "${label}" is ${pill.getClientRects().length} strips, not one pill`
               );
             const n = lineTops(pill);
-            if (n > lines) out.push(`${title}: "${label}" takes ${n} lines`);
+            const allowed = lines === 1 && !fitsOneLine(pill) ? 2 : lines;
+            if (n > allowed) out.push(`${title}: "${label}" takes ${n} lines`);
           }
           if (!stacked) continue;
           for (const row of table.querySelectorAll("tbody tr")) {
@@ -249,9 +272,11 @@ browserDescribe(import.meta.path, NO_CHROMIUM, "hub /airlines rosters", () => {
   );
 
   // Phones most readers use: at the default text the rosters read as they did
-  // before the fit, each stage pill and tracker link on one line.
+  // before the fit, each stage pill and tracker link on one line, wherever
+  // that line fits. ZIPAIR's at 360px fits in Inter, and not in DejaVu Sans:
+  // there it takes two lines rather than push the date past the frame.
   test.each([360, 375, 390])(
-    "at %ipx, default text: every pill and tracker link keeps one line",
+    "at %ipx, default text: every pill and tracker link keeps one line where it fits",
     async (width) => {
       expect(await blemishes(width, 100, { lines: 1 })).toEqual([]);
     },
