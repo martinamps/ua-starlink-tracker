@@ -23,6 +23,9 @@ export interface Aircraft {
   /** Sheet read only, never stored: the type a mainline row's tab names
    * (mainlineTabAircraft), the last fallback for a tail with no other type. */
   tab_aircraft?: string;
+  /** A mainline row's subfleet code ("21C"), stored as sheet_subfleet; "" on
+   * other rows (mainlineSubfleetCode). */
+  sheet_subfleet?: string;
 }
 
 export interface Flight {
@@ -146,7 +149,9 @@ export type FleetSource =
   | "flyertalk_as"
   | "flyertalk_af"
   // Our own flight data saw the tail flying a United number (sighted-tails.ts).
-  | "sighting";
+  | "sighting"
+  // Only the community sheet's Future tab names it (future-tails.ts).
+  | "sheet_future";
 export type StarlinkStatus = "confirmed" | "negative" | "unknown";
 
 export interface FleetAircraft {
@@ -176,7 +181,8 @@ export interface FleetAircraft {
   rts_until?: number | null;
   adsb_last_airborne?: number | null;
   gap_pulled_at?: number | null;
-  /** 1 while the row stands on our own sightings alone (sighted-tails.ts). */
+  /** 1 while the row stands on our own sightings, or the sheet's Future tab,
+   * alone (sighted-tails.ts, future-tails.ts). */
   sighting_only?: number | null;
 }
 
@@ -576,7 +582,9 @@ export interface AircraftTypePipeline {
   starlink_complete: number;
   in_mod: number;
   verification_needed: number;
-  sheet_updated: string | null;
+  /** YYYY-MM-DD the sheet's own "Updated" stamp names, oldest of the type's
+   * columns (utils/sheet-stamp.ts); null when a stamp doesn't read. */
+  sheet_day: string | null;
   fetched_at: number;
   rows: AircraftTypePipelineRow[];
   tails: FleetProgressTailRow[];
@@ -649,4 +657,7 @@ export interface AircraftTypePageData {
   logClock: number | null;
   /** The type is outside the airline's Starlink programme. */
   outsideProgramme?: { label: string };
+  /** Each subfleet of this type the airline announced with Starlink
+   * (announced-subfleets.ts), with our tails the fleet sheet lists in it. */
+  subfleets?: Array<{ code: string; tails: string[] }>;
 }

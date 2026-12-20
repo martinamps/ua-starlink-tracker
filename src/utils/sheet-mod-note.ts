@@ -1,12 +1,13 @@
 /**
  * The mainline fleet sheet's hangar notes ("MIA Mod SL 11/2/26 ERS 12/17"):
  * station, "Mod", what is being fitted, the day it went in, and the sheet's
- * estimated return to service. Also its induction notes ("Enroute TPA
+ * return to service: "ERS" on most lines, "RTS" at Wichita ("IAB Mod SL
+ * 12/4/26 RTS 12/6"), read alike. Also its induction notes ("Enroute TPA
  * Induction 12/4/26"): a jet on its way to the shop, its work still ahead.
  *
  * The cells are typed by hand by people we don't know, so this reads one
- * grammar and nothing else. A cell that strays from it ("11/1626", a trailing
- * "RTS", a word we don't know) yields null: no label beats a guessed one.
+ * grammar and nothing else. A cell that strays from it ("11/1626", "IAB Mid
+ * SL", a word we don't know) yields null: no label beats a guessed one.
  * Nothing of the cell's own text is kept, only a three-letter station, two
  * dates and a flag.
  */
@@ -17,7 +18,7 @@ import type { SheetModNote } from "../types";
 const KNOWN_WORK = new Set(["NEXT", "SL", "STC"]);
 
 const NOTE_RE =
-  /^([A-Z]{3}) MOD ([A-Z]+\?*(?:\/[A-Z]+\?*)*) ?(\d{1,2})\/(\d{1,2})(?:\/(\d{2}))?(?: ERS(?: (\d{1,2})\/(\d{1,2}))?)?$/;
+  /^([A-Z]{3}) MOD ([A-Z]+\?*(?:\/[A-Z]+\?*)*) ?(\d{1,2})\/(\d{1,2})(?:\/(\d{2}))?(?: (?:ERS|RTS)(?: (\d{1,2})\/(\d{1,2}))?)?$/;
 
 /** The induction notes as the sheet types them (3 Dec 2026): "Enroute TPA
  * Induction 12/4/26" and "Expected TPA Induction 12/5/26" on the A321neo tab,
@@ -37,7 +38,7 @@ export const MOD_GRACE_DAYS = 3;
 /** A note with no return date holds this long from its start, then lapses. */
 export const MOD_UNDATED_DAYS = 90;
 
-function isoDate(year: number, month: number, day: number): string | null {
+export function isoDate(year: number, month: number, day: number): string | null {
   const d = new Date(Date.UTC(year, month - 1, day));
   return d.getUTCFullYear() === year && d.getUTCMonth() === month - 1 && d.getUTCDate() === day
     ? d.toISOString().slice(0, 10)

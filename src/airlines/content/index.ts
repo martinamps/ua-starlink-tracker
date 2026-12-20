@@ -121,8 +121,9 @@ export interface AirlineContent {
    * guess about which numbers it takes. */
   flightFormNote?: ReactNode;
   /** A From/To search under the homepage's flight form, opening the planner
-   * with the search run. Without it the form ends in a link to the planner. */
-  homeRouteSearch?: boolean;
+   * with the search run, its boxes' placeholders two airports the airline
+   * flies. Without it the form ends in a link to the planner. */
+  homeRouteSearch?: { origin: string; destination: string };
   /** A line under the header with /fleet's count of Starlink planes in the
    * air now, linked to its map. Only where that count is the site's own. */
   inAirLine?: boolean;

@@ -347,7 +347,9 @@ export default function ChromePage({
           {badges(live).map((b) => (
             <li key={b.label} className="flex flex-col gap-2 sm:flex-row sm:gap-4">
               <div className="sm:w-40 sm:shrink-0">
-                <Pill tone={b.tone}>{b.label}</Pill>
+                <Pill tone={b.tone} wrap>
+                  {b.label}
+                </Pill>
               </div>
               <div>
                 <div className="flex flex-wrap items-center gap-2 font-semibold text-primary">

@@ -41,6 +41,7 @@ import {
   type LeadClass,
   checkAnyLead,
   checkPageHref,
+  hubAnswerPath,
 } from "./flight-search";
 import { countRowView, rowKind } from "./view-count";
 
@@ -477,7 +478,7 @@ const idLine = (c: RecentCheck, nowSec: number) =>
     .join(" · ");
 
 /** The flight's own page on this site, with its date and leg. */
-function answerPath(c: RecentCheck): string {
+export function answerPath(c: Pick<RecentCheck, "f" | "d" | "o" | "a">): string {
   const leg = new URLSearchParams();
   if (c.o) leg.set("origin", c.o);
   if (c.a) leg.set("destination", c.a);
@@ -487,20 +488,35 @@ function answerPath(c: RecentCheck): string {
   return `${["", "check-flight", encodeURIComponent(c.f), encodeURIComponent(c.d)].join("/")}${query ? `?${query}` : ""}`;
 }
 
+/** What a hub row asked besides the number, as its answer page's address
+ * carries it (HUB_ANSWER_QUERY). */
+function rowAsked(c: Pick<RecentCheck, "d" | "o" | "a" | "t">): URLSearchParams {
+  const asked = new URLSearchParams({ date: c.d });
+  if (c.o && c.a) {
+    asked.set("origin", c.o);
+    asked.set("destination", c.a);
+  }
+  if (c.t) asked.set("aircraft_type", c.t);
+  return asked;
+}
+
 /**
  * A hub row's way to the rest of its answer: the airline site's page for the
- * flight. Short, so the row stays two lines on a phone; the airline is named
- * on the line above, and the label names the site for a screen reader.
+ * flight, else the hub's own answer page for it, asked as the row was. Short,
+ * so the row stays two lines on a phone; the airline is named on the line
+ * above, and the label names the airline's site for a screen reader.
  */
 export function hubRowLink(
   airline: string | undefined,
   pages: CheckPages,
-  c: Pick<RecentCheck, "f" | "d">,
+  c: Pick<RecentCheck, "f" | "d" | "o" | "a" | "t">,
   counted = false
 ): string {
   const page = checkPageHref({ airline }, pages, c.f, c.d);
-  if (!page) return "";
-  return `<a${counted ? " data-recent-open" : ""} href="${esc(page.href)}" aria-label="Full answer for ${esc(page.fn)} on ${esc(page.site)}" class="mt-1 block py-2 text-accent hover:underline">Full answer →</a>`;
+  const href = page ? page.href : hubAnswerPath(c.f, rowAsked(c));
+  if (!href) return "";
+  const label = page ? `Full answer for ${page.fn} on ${page.site}` : `Full answer for ${c.f}`;
+  return `<a${counted ? " data-recent-open" : ""} href="${esc(href)}" aria-label="${esc(label)}" class="mt-1 block py-2 text-accent hover:underline">Full answer →</a>`;
 }
 
 /** The headline's type, for the answer and for the room held for it. */
@@ -522,8 +538,7 @@ function waitingHtml(c: RecentCheck, hub: boolean, pages: CheckPages): string {
 
 /**
  * One row, before its answer is in. On an airline site the row is a link to
- * the flight's page; the hub has no such page, so its answer brings its own
- * link to the airline's site.
+ * the flight's page; on the hub its answer brings its own link (hubRowLink).
  */
 export function recentRowHtml(
   c: RecentCheck,
@@ -585,8 +600,8 @@ export function hubAnswerHtml(
 
 // True of a lookup that failed once and of a browser that never gets one (the
 // answer needs a request header Safari sends only from 16.4).
-const FAILED = "Couldn't get the answer here.";
-const FAILED_OPEN = `${FAILED} Open the flight's page for it.`;
+export const FAILED = "Couldn't get the answer here.";
+export const FAILED_OPEN = `${FAILED} Open the flight's page for it.`;
 /** How long a changed answer waits for the others before the list moves without them. */
 const LATE_MS = 1500;
 
@@ -626,7 +641,11 @@ function placement(): { hub: boolean; after: Element; pages: CheckPages } | null
   return box ? { hub: false, after: box, pages: {} } : null;
 }
 
-async function askAirlineSite(c: RecentCheck): Promise<RowAnswer | null> {
+/** An airline site's answer for one flight, as the row prints it; null where
+ * the site has none for this browser (see FAILED). */
+export async function askAirlineSite(
+  c: Pick<RecentCheck, "f" | "d" | "o" | "a">
+): Promise<RowAnswer | null> {
   const leg = new URLSearchParams();
   if (c.o) leg.set("origin", c.o);
   if (c.a) leg.set("destination", c.a);
@@ -638,12 +657,18 @@ async function askAirlineSite(c: RecentCheck): Promise<RowAnswer | null> {
   return isRowAnswer(body) ? body : null;
 }
 
-async function askHub(c: RecentCheck): Promise<CheckAnyBody | null> {
+/** The hub's answer for one flight, as its flight box asks; null for a
+ * refusal. `path` is where it asks: /check-trip's rows ask the same answer
+ * at an address of their own (TRIP_CHECK_PATH), apart from the counts. */
+export async function askHub(
+  c: Pick<RecentCheck, "f" | "d" | "o" | "a" | "t">,
+  path = "/api/check-any-flight"
+): Promise<CheckAnyBody | null> {
   const params = new URLSearchParams({ flight_number: c.f, date: c.d });
   if (c.o) params.set("origin", c.o);
   if (c.a) params.set("destination", c.a);
   if (c.t) params.set("aircraft_type", c.t);
-  const res = await fetch(`/api/check-any-flight?${params}`);
+  const res = await fetch(`${path}?${params}`);
   const body = (await res.json()) as CheckAnyBody;
   return body && typeof body === "object" && !body.error ? body : null;
 }

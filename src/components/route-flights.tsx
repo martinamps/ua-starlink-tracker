@@ -67,7 +67,7 @@ export function RouteFlightsSection({
           className="mb-4 flex flex-wrap items-end gap-2"
           aria-label="Filter by date"
         >
-          <label className="text-xs text-muted" htmlFor="board-date">
+          <label className="min-w-0 text-xs text-muted" htmlFor="board-date">
             Date
             <input
               id="board-date"

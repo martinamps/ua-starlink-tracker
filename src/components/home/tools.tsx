@@ -23,7 +23,7 @@ function ToolCard({
     <Panel id={id} className="flex flex-col scroll-mt-4">
       <div className="flex items-start gap-3 mb-3">
         {icon}{" "}
-        <div>
+        <div className="min-w-0">
           <div className="font-display text-primary text-sm">{name}</div>{" "}
           <div className="text-xs text-muted">{audience}</div>
         </div>
@@ -118,7 +118,7 @@ export function ToolsSection({ site }: { site: SiteConfig }) {
   if (!f.chromeExtension && !f.mcpPage) return null;
   return (
     <Section bare wide id="integrations" className="scroll-mt-4" title="Tools and integrations">
-      <div className="grid sm:grid-cols-2 gap-3">
+      <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
         {f.chromeExtension && (
           <ToolCard
             id="chrome-extension"

@@ -1000,7 +1000,10 @@ const AIRLINE_DEFS = {
       coversLabel: "flights between Ireland and North America",
       // The last day of the winter 2026-27 schedule season, the one the
       // statement was made in. The summer schedule (from March 28, 2027) can
-      // bring routes and leased aircraft the statement never saw.
+      // bring routes and leased aircraft the statement never saw. Read again
+      // on Dec 18, 2026: same words. Newer releases (Nov 23, Dec 2) mention
+      // Starlink but don't narrow the transatlantic statement.
+      // A read in the same season can't speak for the next, so the day stays.
       validThrough: "2027-03-27",
       validThroughReason: "the end of the winter schedule it was made in",
     },
@@ -1069,7 +1072,9 @@ const AIRLINE_DEFS = {
       caution: "The same page says that availability may vary depending on your aircraft and route",
       // Our own choice, as for Aer Lingus: the page is undated and promises
       // change ("more aircraft … over time"), so it is read again before the
-      // summer schedule (from March 28, 2027).
+      // summer schedule (from March 28, 2027). Read again on Dec 18, 2026:
+      // the same sentence. `asOf` keeps the first reading: moving it would
+      // drop flights between the two reads, and the season is the same.
       validThrough: "2027-03-27",
       validThroughReason: "the end of the winter schedule we read it in",
     },
@@ -1136,7 +1141,9 @@ const AIRLINE_DEFS = {
       unclearNote:
         "A booking that says only A320 can mean an A320neo or an older A320, and SAS's statement is about the A320neo alone: check whether yours says A320neo",
       // Our own choice: the release counts the A320neos of September 1, 2026,
-      // and an aircraft that joins later was not among them.
+      // and an aircraft that joins later was not among them. Read again on Dec
+      // 18, 2026: same words, and no newer Starlink release. That read is in
+      // the same winter schedule, so the day stays.
       validThrough: "2027-03-27",
       validThroughReason: "the end of the winter schedule we last read it in",
     },
