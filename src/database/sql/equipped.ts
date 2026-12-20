@@ -36,7 +36,7 @@
  *     leaving a measured Starlink fit line on a ferry number (shop_exit,
  *     shopExitSql), tied to that fit by the sheet's listing within three
  *     days of the ferry, or by the sheet's own fit note for the jet at that
- *     same line. The listing is the sheet's, or one of our own that
+ *     same line where the line takes one (SHOP_EXIT_LINES' fitNote). The listing is the sheet's, or one of our own that
  *     database/fit-line-listing.ts writes on the note and the exit before
  *     the sheet lists the jet. Outranks 1, 2 and 4 for five days from the
  *     ferry's departure, and nothing after: then the tail is whatever the
@@ -109,10 +109,19 @@ export const SHOP_EXIT_LINES: ReadonlyArray<{
   /** normalizeAircraftType's family. */
   family: string;
   record: string;
+  /**
+   * The sheet's fit note at this line ties an exit (fitNoteTiesSql), so the
+   * jet can count before the sheet lists it. Not at Wichita's 737-800s: in
+   * the 18 Dec 2026 fit-line backtest the note there counted none of the 7
+   * jets it would have found earlier, and its one jet, N12221, never read
+   * Starlink and was taken back on 19 Dec. There the sheet's listing alone
+   * ties the exit.
+   */
+  fitNote: boolean;
 }> = [
-  { station: "MLB", family: "B737-MAX9", record: "11 of 11" },
-  { station: "IAB", family: "B737-800", record: "3 of 3" },
-  { station: "IAB", family: "B737-MAX8", record: "2 of 2" },
+  { station: "MLB", family: "B737-MAX9", record: "11 of 11", fitNote: true },
+  { station: "IAB", family: "B737-800", record: "3 of 3", fitNote: false },
+  { station: "IAB", family: "B737-MAX8", record: "2 of 2", fitNote: true },
 ];
 
 /**
@@ -156,6 +165,11 @@ export const SHOP_EXIT_PAIRS: ReadonlySet<string> = new Set(
   SHOP_EXIT_LINES.map((l) => `${l.station} ${l.family}`)
 );
 
+/** The pairs whose exits the sheet's fit note may tie (SHOP_EXIT_LINES' fitNote). */
+const FIT_NOTE_PAIRS: ReadonlySet<string> = new Set(
+  SHOP_EXIT_LINES.filter((l) => l.fitNote).map((l) => `${l.station} ${l.family}`)
+);
+
 /**
  * The sheet's fit note for the tail as sheet_mod_notes stores it from the
  * sheet's latest read, for shopExitCounts: whatever the note, present or not
@@ -189,17 +203,16 @@ export function shopExitCounts(
   const near = (t: number | null | undefined) =>
     t != null && Math.abs(at - t) <= SHOP_EXIT_LISTING_SECS;
   const tied =
-    near(stamp.sheet_listed_at) ||
-    near(stamp.sheet_relisted_at) ||
-    fitNoteTies(note, stamp.shop_exit_station, at);
+    near(stamp.sheet_listed_at) || near(stamp.sheet_relisted_at) || fitNoteTies(note, stamp, at);
   return tied && at + SHOP_EXIT_STANDS_SECS > nowSec;
 }
 
 /** JS twin of fitNoteTiesSql. */
-function fitNoteTies(note: FitNoteInput | null, station: string | null, exitAt: number): boolean {
+function fitNoteTies(note: FitNoteInput | null, stamp: ShopExitStamp, exitAt: number): boolean {
   return (
     note !== null &&
-    note.station === station &&
+    FIT_NOTE_PAIRS.has(`${stamp.shop_exit_station} ${stamp.shop_exit_family}`) &&
+    note.station === stamp.shop_exit_station &&
     !note.unsure &&
     !note.induction &&
     note.started <= new Date(exitAt * 1000).toISOString().slice(0, 10)
@@ -227,19 +240,19 @@ export function shopExitTiedSql(uf: string): string {
  * an induction (a jet due in, its work ahead), and begun no later than the
  * ferry's day. The sheet clears such a note in the same edit that lists the
  * jet (51 of 57 fits, 25 Nov to 18 Dec 2026), so the note and the exit
- * together come before the listing; on the measured lines every jet with
- * both that left by 18 Dec read Starlink but two still undecided (fit-line
- * backtest, 18 Dec). The note as the sheet still carries it, whatever its
- * return date says: past that date the jet is late, not done. A note gone
- * from the sheet, doubted, or moved to another station no longer ties.
+ * together come before the listing (fit-line backtest, 18 Dec). Only at the
+ * pairs SHOP_EXIT_LINES marks fitNote. The note as the sheet still carries
+ * it, whatever its return date says: past that date the jet is late, not
+ * done. A note gone from the sheet, doubted, or moved to another station no
+ * longer ties.
  */
 export function fitNoteTiesSql(uf: string): string {
-  return `EXISTS (
+  return `(${pairInSql(uf, FIT_NOTE_PAIRS)} AND EXISTS (
           SELECT 1 FROM sheet_mod_notes _fit
           WHERE _fit.tail_number = ${uf}.tail_number AND _fit.airline = ${uf}.airline
             AND _fit.station = ${uf}.shop_exit_station
             AND _fit.unsure = 0 AND _fit.induction = 0
-            AND _fit.started <= date(${uf}.shop_exit_at, 'unixepoch'))`;
+            AND _fit.started <= date(${uf}.shop_exit_at, 'unixepoch')))`;
 }
 
 /**
@@ -268,8 +281,12 @@ function listingNotedSql(uf: string): string {
 
 /** SQL over the united_fleet row aliased `uf`: its stamp is from a line and type that count (SHOP_EXIT_PAIRS). */
 export function shopExitLineSql(uf: string): string {
-  const pairs = [...SHOP_EXIT_PAIRS].map((p) => `'${p}'`).join(", ");
-  return `(${uf}.shop_exit_station || ' ' || ${uf}.shop_exit_family) IN (${pairs})`;
+  return pairInSql(uf, SHOP_EXIT_PAIRS);
+}
+
+function pairInSql(uf: string, pairs: ReadonlySet<string>): string {
+  const list = [...pairs].map((p) => `'${p}'`).join(", ");
+  return `(${uf}.shop_exit_station || ' ' || ${uf}.shop_exit_family) IN (${list})`;
 }
 
 /**

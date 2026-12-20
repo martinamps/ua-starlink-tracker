@@ -200,8 +200,8 @@ export const UA_REPORTED_CASES: readonly ReportedCase[] = [
   {
     // sql/equipped.ts, evidence 7: it outranks a settled reading of another
     // system, so the case carries one, and the five days are its own end.
-    when: `Our own flight data shows it leaving a Starlink installation line on a ferry flight within three days of the listing, or while the spreadsheet's own note has it being fitted at that line, from a line where every such departure we have measured turned out to have Starlink (${shopExitLinesPhrase()})`,
-    readme: `the tracker's own flight data shows it leaving a Starlink installation line on a ferry flight within three days of the listing, or while the sheet's own note has it being fitted at that line, from a line where every such departure measured so far turned out to have Starlink (${shopExitLinesPhrase()}), for five days from that flight`,
+    when: `Our own flight data shows it leaving a Starlink installation line on a ferry flight, from a line where every such departure we have measured turned out to have Starlink (${shopExitLinesPhrase()}), within three days of the listing, or while the spreadsheet's own note has it being fitted at that line (only on these: ${shopExitLinesPhrase({ fitNote: true })})`,
+    readme: `the tracker's own flight data shows it leaving a Starlink installation line on a ferry flight, from a line where every such departure measured so far turned out to have Starlink (${shopExitLinesPhrase()}), within three days of the listing, or while the sheet's own note has it being fitted at that line (only on these: ${shopExitLinesPhrase({ fitNote: true })}), for five days from that flight`,
     evidence: {
       listed: { verified_wifi: "Thales" },
       fleet: { starlink_status: "negative" },
@@ -239,7 +239,7 @@ export function reportedCasesReadme(cases: readonly ReportedCase[] = UA_REPORTED
  * the sheet's fit note and our ferry sighting count a jet the sheet does not
  * list yet, through the shop-exit count alone (sql/equipped.ts, evidence 7).
  */
-export const UA_FIT_LINE_SENTENCE = `An aircraft the spreadsheet does not list yet is in our count too, shown as "Yes, not yet verified", when the spreadsheet's own note has it being fitted with Starlink at one of those lines (${shopExitLinesPhrase()}) and our own flight data shows it leaving that same line on a ferry flight. It stays in for five days from that flight at most: once the spreadsheet lists it, the cases above apply, and once our checks settle on Starlink for it, it is verified. It comes out at once if the spreadsheet drops its note or our checks read another Wi-Fi system on it.`;
+export const UA_FIT_LINE_SENTENCE = `An aircraft the spreadsheet does not list yet is in our count too, shown as "Yes, not yet verified", when the spreadsheet's own note has it being fitted with Starlink at one of these lines (${shopExitLinesPhrase({ fitNote: true })}) and our own flight data shows it leaving that same line on a ferry flight. It stays in for five days from that flight at most: once the spreadsheet lists it, the cases above apply, and once our checks settle on Starlink for it, it is verified. It comes out at once if the spreadsheet drops its note or our checks read another Wi-Fi system on it.`;
 
 /**
  * United's "Verified" sentence. "Settled" is the tier rule's word

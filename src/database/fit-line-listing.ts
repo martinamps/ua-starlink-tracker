@@ -5,11 +5,12 @@
  * The sheet's hangar note says a jet is in at Melbourne or Wichita for its
  * Starlink fit ("MLB Mod SL 12/4/26 ERS 12/6"), and our own flight data shows
  * its ferry out of that same line (database/shop-exit.ts). On the measured
- * lines (SHOP_EXIT_LINES) every jet with both that had left by 18 Dec 2026
- * read Starlink but two still undecided, and counting on both would have
- * counted 7 of them earlier than the sheet's listing let us, by a median 14
- * hours (8 to 80). The sheet clears the note in the same edit that lists the
- * jet, so the note gives no head start alone; the ferry does.
+ * lines (SHOP_EXIT_LINES), counting on both would have counted 7 jets earlier
+ * than the sheet's listing let us, by a median 14 hours (8 to 80), in the
+ * month to 18 Dec 2026. None of the 7 left Wichita's 737-800 line, and that
+ * line's one such jet, N12221, never read Starlink, so the note counts only
+ * at the lines marked fitNote. The sheet clears the note in the same edit
+ * that lists the jet, so the note gives no head start alone; the ferry does.
  *
  * Every count starts from a listing (sql/equipped.ts), so the find is a
  * listing of our own, sheet_gid FIT_LINE_GID, as discovery writes its finds.

@@ -56,6 +56,7 @@ const HOST = SITES.united.canonicalHost;
 const day = (sec: number) => new Date(sec * 1000).toISOString().slice(0, 10);
 const MAX9 = "Boeing 737 MAX 9";
 const B738 = "Boeing 737-800";
+const MAX8 = "Boeing 737 MAX 8";
 
 /** A roster jet before its fit is known: settled on its old provider, on no list. */
 function rosterJet(db: Database, tail: string, type = MAX9, provider = "Thales"): void {
@@ -286,13 +287,54 @@ describe("the note and the ferry: a listing of our own, counted on the exit alon
     db.close();
   });
 
-  test("N57286: a Wichita 737-800 counts the same way", () => {
+  test("Wichita's 737-800s wait for the sheet's listing; its MAX 8s and Melbourne's MAX 9s count on the note", () => {
     const db = makeFreshDb();
-    rosterJet(db, "N57286", B738, "Viasat");
+    rosterJet(db, "N57286", MAX8, "Viasat");
     fitNote(db, "N57286", { station: "IAB", dueBack: null });
     lookup(db, "N57286", NOW + HOUR, NOW, { from: "KIAB" });
     expect(listingOf(db, "N57286")?.sheet_gid).toBe(FIT_LINE_GID);
     expect(counted(db, "N57286")).toBe(true);
+
+    rosterJet(db, "N37541");
+    fitNote(db, "N37541");
+    lookup(db, "N37541", NOW + HOUR, NOW);
+    expect(listingOf(db, "N37541")?.sheet_gid).toBe(FIT_LINE_GID);
+    expect(counted(db, "N37541")).toBe(true);
+
+    // A Wichita 737-800 with the same note and ferry: no listing of ours.
+    rosterJet(db, "N76529", B738, "Viasat");
+    fitNote(db, "N76529", { station: "IAB", dueBack: null });
+    expect(lookup(db, "N76529", NOW + HOUR, NOW, { from: "KIAB" })?.station).toBe("IAB");
+    expect(fleetRow(db, "N76529").shop_exit_family).toBe("B737-800");
+    expect(listingOf(db, "N76529")).toBeNull();
+    expect(reconcileFitLineListings(db, NOW).listed).toEqual([]);
+    expect(counted(db, "N76529")).toBe(false);
+    const note: FitNoteInput = { station: "IAB", started: day(NOW - 4 * DAY_SEC), unsure: false };
+    expect(
+      shopExitCounts({ airline: "UA", sheet_gid: "100" }, fleetRow(db, "N76529"), NOW, note)
+    ).toBe(false);
+    expect(countStarlinkPlanes(db, "UA")).toBe(2);
+
+    // The sheet's listing still ties its exit, as it did before the note.
+    sheetRead(db, ["N76529"], []);
+    expect(counted(db, "N76529")).toBe(true);
+    db.close();
+  });
+
+  test("a Wichita 737-800 listed over three days before its ferry: the note doesn't tie it", () => {
+    const db = makeFreshDb();
+    rosterJet(db, "N27205", B738, "Viasat");
+    db.query(
+      `INSERT INTO starlink_planes (aircraft, wifi, sheet_gid, DateFound, TailNumber, OperatedBy, fleet,
+         verified_wifi, airline)
+       VALUES (?, 'StrLnk', '100', ?, 'N27205', 'United Airlines', 'mainline', 'Viasat', 'UA')`
+    ).run(B738, day(NOW - 4 * DAY_SEC));
+    db.query("UPDATE united_fleet SET sheet_listed_at = ? WHERE tail_number = 'N27205'").run(
+      NOW - 4 * DAY_SEC
+    );
+    fitNote(db, "N27205", { station: "IAB" });
+    lookup(db, "N27205", NOW - 2 * HOUR, NOW - 6 * HOUR, { from: "KIAB" });
+    expect(counted(db, "N27205")).toBe(false);
     db.close();
   });
 
@@ -566,36 +608,36 @@ describe("five days at most, and taken back at once on a read that says not Star
     db.close();
   });
 
-  test("N12221: our check reads Viasat after the ferry, and our listing goes at once", () => {
+  test("N17322: our check reads Viasat after the ferry, and our listing goes at once", () => {
     const db = makeFreshDb();
-    rosterJet(db, "N12221", B738, "Viasat");
-    fitNote(db, "N12221", { station: "IAB" });
+    rosterJet(db, "N17322", MAX8, "Viasat");
+    fitNote(db, "N17322", { station: "IAB" });
     // A read before we saw the ferry is of the jet before its fit: it says nothing.
     db.query(
       `INSERT INTO starlink_verification_log (tail_number, source, checked_at, has_starlink, wifi_provider, tail_confirmed, airline)
-       VALUES ('N12221', 'united', ?, 0, 'Viasat', 1, 'UA')`
+       VALUES ('N17322', 'united', ?, 0, 'Viasat', 1, 'UA')`
     ).run(NOW - 2 * DAY_SEC);
     const departs = NOW - 2 * HOUR;
-    lookup(db, "N12221", departs, NOW - 6 * HOUR, { from: "KIAB" });
-    expect(listingOf(db, "N12221")?.sheet_gid).toBe(FIT_LINE_GID);
-    expect(counted(db, "N12221")).toBe(true);
+    lookup(db, "N17322", departs, NOW - 6 * HOUR, { from: "KIAB" });
+    expect(listingOf(db, "N17322")?.sheet_gid).toBe(FIT_LINE_GID);
+    expect(counted(db, "N17322")).toBe(true);
 
-    unitedRead(db, "N12221", "Viasat");
-    expect(listingOf(db, "N12221")).toBeNull();
-    expect(counted(db, "N12221")).toBe(false);
-    expect(fleetRow(db, "N12221").listing_dropped_at).not.toBeNull();
+    unitedRead(db, "N17322", "Viasat");
+    expect(listingOf(db, "N17322")).toBeNull();
+    expect(counted(db, "N17322")).toBe(false);
+    expect(fleetRow(db, "N17322").listing_dropped_at).not.toBeNull();
     // Not written again for this ferry, while the note still stands.
     expect(reconcileFitLineListings(db, NOW).listed).toEqual([]);
-    expect(getLikelyShopExits(db, "UA").map((r) => r.tail)).not.toContain("N12221");
+    expect(getLikelyShopExits(db, "UA").map((r) => r.tail)).not.toContain("N17322");
 
     // The sheet then lists it: its own shop-exit count stands over the read.
-    sheetRead(db, ["N12221"], []);
-    expect(listingOf(db, "N12221")?.sheet_gid).toBe("100");
-    expect(counted(db, "N12221")).toBe(true);
+    sheetRead(db, ["N17322"], []);
+    expect(listingOf(db, "N17322")?.sheet_gid).toBe("100");
+    expect(counted(db, "N17322")).toBe(true);
     db.close();
   });
 
-  test("N12221 as it happened: the sheet lists it before the read, which then takes nothing back", () => {
+  test("N12221 as it happened: a Wichita 737-800, counted only from the sheet's listing", () => {
     // 14 Dec 2026: the ferry seen 11:28Z (UA3873 IAB-ORD, departing 14:00Z),
     // the sheet's listing 18:48Z, our check reading Viasat 18:50Z. It never
     // read Starlink, and was taken back five days after the ferry.
@@ -607,8 +649,9 @@ describe("five days at most, and taken back at once on a read that says not Star
       from: "KIAB",
       flight: "UA3873",
     });
-    expect(listingOf(db, "N12221")?.sheet_gid).toBe(FIT_LINE_GID);
-    expect(counted(db, "N12221")).toBe(true);
+    // Wichita's 737-800 line takes no fit note: nothing before the sheet.
+    expect(listingOf(db, "N12221")).toBeNull();
+    expect(counted(db, "N12221")).toBe(false);
 
     // The sheet lists it and clears the note in the same edit.
     sheetRead(db, ["N12221"], []);
@@ -616,8 +659,7 @@ describe("five days at most, and taken back at once on a read that says not Star
     unitedRead(db, "N12221", "Viasat");
     expect(listingOf(db, "N12221")?.sheet_gid).toBe("100");
     expect(counted(db, "N12221")).toBe(true);
-    // Counted until five days after the ferry, as the sheet's listing alone
-    // would be, and no longer.
+    // Counted until five days after the ferry on the sheet's listing, and no longer.
     expect(countedAt(db, "N12221", departs + SHOP_EXIT_STANDS_SECS - 1)).toBe(true);
     expect(countedAt(db, "N12221", departs + SHOP_EXIT_STANDS_SECS)).toBe(false);
     db.close();
@@ -808,44 +850,62 @@ describe("what a visitor is told, and what reads it", () => {
       after: { station: "MLB", started: day(at + 2 * DAY_SEC), unsure: false },
     };
     let i = 0;
-    for (const [noteKind, note] of Object.entries(notes)) {
-      for (const gid of ["100", FIT_LINE_GID]) {
-        for (const verified of [null, "Thales", "Starlink"]) {
-          for (const exitAgo of [2 * HOUR, 6 * DAY_SEC]) {
-            const tail = `N${500 + i++}FL`;
-            rosterJet(db, tail);
-            db.query(
-              `INSERT INTO starlink_planes (aircraft, wifi, sheet_gid, DateFound, TailNumber, OperatedBy,
+    // Melbourne's MAX 9s take the note; Wichita's 737-800s don't.
+    const lines = [
+      { station: "MLB", family: "B737-MAX9", type: MAX9 },
+      { station: "IAB", family: "B737-800", type: B738 },
+    ];
+    for (const line of lines)
+      for (const [noteKind, lineNote] of Object.entries(notes)) {
+        const note =
+          lineNote && lineNote.station === "MLB"
+            ? { ...lineNote, station: line.station }
+            : lineNote;
+        for (const gid of ["100", FIT_LINE_GID]) {
+          for (const verified of [null, "Thales", "Starlink"]) {
+            for (const exitAgo of [2 * HOUR, 6 * DAY_SEC]) {
+              const tail = `N${500 + i++}FL`;
+              rosterJet(db, tail, line.type);
+              db.query(
+                `INSERT INTO starlink_planes (aircraft, wifi, sheet_gid, DateFound, TailNumber, OperatedBy,
                  fleet, verified_wifi, airline)
                VALUES (?, 'StrLnk', ?, '2026-12-01', ?, 'United Airlines', 'mainline', ?, 'UA')`
-            ).run(MAX9, gid, tail, verified);
-            db.query(
-              `UPDATE united_fleet SET shop_exit_at = ?, shop_exit_seen_at = ?, shop_exit_station = 'MLB',
-                 shop_exit_family = 'B737-MAX9', sheet_listed_at = ?
+              ).run(line.type, gid, tail, verified);
+              db.query(
+                `UPDATE united_fleet SET shop_exit_at = ?, shop_exit_seen_at = ?, shop_exit_station = ?,
+                 shop_exit_family = ?, sheet_listed_at = ?
                WHERE tail_number = ?`
-            ).run(NOW - exitAgo, NOW - exitAgo - 6 * HOUR, NOW - 10 * DAY_SEC, tail);
-            if (note) {
-              fitNote(db, tail, {
-                station: note.station,
-                started: note.started,
-                dueBack: null,
-                unsure: note.unsure,
+              ).run(
+                NOW - exitAgo,
+                NOW - exitAgo - 6 * HOUR,
+                line.station,
+                line.family,
+                NOW - 10 * DAY_SEC,
+                tail
+              );
+              if (note) {
+                fitNote(db, tail, {
+                  station: note.station,
+                  started: note.started,
+                  dueBack: null,
+                  unsure: note.unsure,
+                });
+              }
+              const stamp = fleetRow(db, tail);
+              const shopExit = shopExitCounts({ airline: "UA", sheet_gid: gid }, stamp, NOW, note);
+              const evidence = tailEvidence({
+                listed: { verified_wifi: verified, fitLine: gid === FIT_LINE_GID },
+                fleet: { starlink_status: "negative" },
+                shopExit,
               });
+              expect(
+                counted(db, tail),
+                `${tail} ${line.station} ${noteKind} ${gid} ${verified} ${exitAgo}`
+              ).toBe(isEquipped(evidence));
             }
-            const stamp = fleetRow(db, tail);
-            const shopExit = shopExitCounts({ airline: "UA", sheet_gid: gid }, stamp, NOW, note);
-            const evidence = tailEvidence({
-              listed: { verified_wifi: verified, fitLine: gid === FIT_LINE_GID },
-              fleet: { starlink_status: "negative" },
-              shopExit,
-            });
-            expect(counted(db, tail), `${tail} ${noteKind} ${gid} ${verified} ${exitAgo}`).toBe(
-              isEquipped(evidence)
-            );
           }
         }
       }
-    }
     db.close();
   });
 

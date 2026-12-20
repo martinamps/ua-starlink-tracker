@@ -369,10 +369,11 @@ export function shopExitTakenBackNote(e: ShopExitFacts, site = "united.com"): st
 }
 
 /** "Melbourne, FL for the 737 MAX 9, and Wichita, KS for the 737-800 and 737 MAX 8":
- * the lines that count, from SHOP_EXIT_LINES, for the methodology page. */
-export function shopExitLinesPhrase(): string {
+ * the lines that count, from SHOP_EXIT_LINES, for the methodology page;
+ * with `fitNote`, only those whose fit note ties an exit. */
+export function shopExitLinesPhrase(only: { fitNote?: boolean } = {}): string {
   const byStation = new Map<string, string[]>();
-  for (const l of SHOP_EXIT_LINES) {
+  for (const l of SHOP_EXIT_LINES.filter((l) => !only.fitNote || l.fitNote)) {
     byStation.set(l.station, [...(byStation.get(l.station) ?? []), aircraftName(l.family)]);
   }
   return [...byStation]
