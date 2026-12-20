@@ -29,6 +29,7 @@ import type { Database } from "bun:sqlite";
 import { afterAll, beforeAll, expect } from "bun:test";
 import { type Browser, type Page, chromium } from "playwright";
 import { SITES } from "../src/airlines/registry";
+import { noteShopExit } from "../src/database/shop-exit";
 import { createApp } from "../src/server/app";
 import { CHROMIUM, NO_CHROMIUM, browserDescribe, test } from "./browser";
 import { closeBrowser, snapshotInMemory } from "./helpers";
@@ -86,6 +87,10 @@ const isoDay = (ms: number) => new Date(ms).toISOString().slice(0, 10);
  * - The progress sheet's express part with one E175 in the hangar: /fleet
  *   then draws its install pipeline, whose "Last 14 days" list (the E175s
  *   above) put its dates past the screen.
+ * - Two 737 MAX 9s on a ferry out of Melbourne's fit line, one counted on
+ *   its listing and one no list names yet: /fleet's "Left the fit line" and
+ *   "Likely Starlink" folds, whose words squeezed into a column narrower
+ *   than one letter, so each row stood thousands of pixels tall.
  */
 function liveShaped(db: Database): Database {
   const now = Date.now();
@@ -154,6 +159,34 @@ function liveShaped(db: Database): Database {
     `INSERT INTO fleet_progress_tails (airline, segment, type_code, tail, state, mod_location, sheet_updated, fetched_at)
      VALUES ('UA', 'express', 'E175', 'N850LT', 'in_mod', 'MLB', ?, ?)`
   ).run(isoDay(now), nowSec);
+  const ferry = (departsAt: number) => [
+    {
+      flight_number: "UA3875",
+      departure_airport: "KMLB",
+      arrival_airport: "KIAH",
+      departure_time: departsAt,
+    },
+  ];
+  const maxJet = db.query(
+    `INSERT INTO united_fleet (tail_number, aircraft_type, first_seen_source, first_seen_at, last_seen_at,
+       fleet, operated_by, starlink_status, verified_wifi, verified_at, sheet_listed_at, airline)
+     VALUES (?, 'Boeing 737 MAX 9', 'test', 1, 1, 'mainline', 'United Airlines', 'negative', 'Thales', ?, ?, 'UA')`
+  );
+  const listedAt = nowSec - 30 * 3600;
+  maxJet.run("N37601", listedAt - 20 * 86_400, listedAt);
+  db.query(
+    `INSERT INTO starlink_planes (aircraft, wifi, sheet_gid, DateFound, TailNumber, OperatedBy, fleet,
+       verified_wifi, verified_at, airline)
+     VALUES ('Boeing 737 MAX 9', 'StrLnk', '100', ?, 'N37601', 'United Airlines', 'mainline', 'Thales', ?, 'UA')`
+  ).run(isoDay(listedAt * 1000), listedAt - 20 * 86_400);
+  db.query(
+    `INSERT INTO starlink_verification_log (tail_number, source, checked_at, has_starlink, wifi_provider,
+       tail_confirmed, airline)
+     VALUES ('N37601', 'united', ?, 0, 'Thales', 1, 'UA')`
+  ).run(listedAt - 20 * 86_400);
+  noteShopExit(db, "N37601", "UA", ferry(nowSec - 20 * 3600), nowSec - 26 * 3600);
+  maxJet.run("N37602", nowSec - 20 * 86_400, null);
+  noteShopExit(db, "N37602", "UA", ferry(nowSec - 10 * 3600), nowSec - 10 * 3600);
   return db;
 }
 
@@ -274,6 +307,38 @@ function countsTableFaults(width: number, textSize: number): Promise<string[]> {
   );
 }
 
+/**
+ * Each line of words in an opened fold on the page, at 200% text, that is
+ * narrower than three of its letters: a row that keeps its tail and words
+ * side by side can squeeze the words into a column one letter wide, which
+ * scrolls nothing sideways and so passes the check above. Also says "no
+ * folds" when none drew, so the fixture can't quietly stop covering them.
+ */
+function squeezedFoldWords(host: string, path: string): Promise<string[]> {
+  return onPage(host, path, 320, (page) =>
+    page.evaluate(async () => {
+      document.documentElement.style.fontSize = "200%";
+      for (const d of document.querySelectorAll("details")) d.open = true;
+      await new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)));
+      const folds = [...document.querySelectorAll("details[data-fold-narrow]")];
+      if (folds.length === 0) return ["no folds"];
+      const faults: string[] = [];
+      for (const fold of folds) {
+        const title = (fold.querySelector("summary")?.textContent ?? "").trim().slice(0, 32);
+        for (const words of fold.querySelectorAll("li span")) {
+          const text = (words.textContent ?? "").trim().replace(/\s+/g, " ");
+          const box = words.getBoundingClientRect();
+          const letter = Number.parseFloat(getComputedStyle(words).fontSize);
+          if (text.length > 6 && box.width > 0 && box.width < 3 * letter) {
+            faults.push(`${title}: "${text.slice(0, 30)}" ${Math.round(box.width)}px wide`);
+          }
+        }
+      }
+      return [...new Set(faults)].slice(0, 5);
+    })
+  );
+}
+
 // 320px at normal text is the case that clipped; the rest are where the
 // "Whose figure" column comes and goes, and where the table stacks.
 const countsTableCases: Array<readonly [number, number]> = [
@@ -348,6 +413,17 @@ browserDescribe(import.meta.path, NO_CHROMIUM, "pages at twice the text size", (
       // What sticks out is in the diff, so a failure says where to look;
       // something past the screen inside a box that scrolls is no fault.
       expect({ over, past: over > 0 ? past : [] }).toEqual({ over: 0, past: [] });
+    },
+    30_000
+  );
+
+  test.each([
+    [UA, "/fleet"],
+    [UA, "/fleet/replay"],
+  ] as const)(
+    "%s%s at 320px: every fold's words stay wider than three letters",
+    async (host, path) => {
+      expect(await squeezedFoldWords(host, path)).toEqual([]);
     },
     30_000
   );

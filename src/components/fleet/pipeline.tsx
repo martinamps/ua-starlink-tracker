@@ -344,7 +344,7 @@ export function ShopExitPanel({
       <ul className="space-y-1">
         {rows.map(({ row, timeline }) => (
           <Fragment key={row.tail}>
-            <li className="flex items-baseline gap-2 px-2 py-1 text-sm">
+            <li className={`flex items-baseline gap-2 px-2 py-1 text-sm ${WRAP_AT_LARGE_TEXT}`}>
               <a
                 href={`${anchorBase}#t-${row.tail}`}
                 className="font-mono text-xs text-primary hover:text-accent transition-colors w-16 shrink-0"
@@ -354,7 +354,7 @@ export function ShopExitPanel({
               <span className="text-muted w-20 truncate hidden sm:inline shrink-0">
                 {row.aircraft ? aircraftName(row.aircraft) : ""}
               </span>{" "}
-              <span className="text-secondary min-w-0 flex-1">
+              <span className="text-secondary min-w-0 flex-1 @max-[17rem]/main:basis-full">
                 <ShopExitTimelineLine timeline={timeline} nowSec={nowSec} />
               </span>
             </li>{" "}
@@ -394,7 +394,7 @@ export function LikelyExitPanel({
       <ul className="space-y-1">
         {rows.map(({ row, likely }) => (
           <Fragment key={row.tail}>
-            <li className="flex items-baseline gap-2 px-2 py-1 text-sm">
+            <li className={`flex items-baseline gap-2 px-2 py-1 text-sm ${WRAP_AT_LARGE_TEXT}`}>
               <a
                 href={`${anchorBase}#t-${row.tail}`}
                 className="font-mono text-xs text-primary hover:text-accent transition-colors w-16 shrink-0"
@@ -404,7 +404,7 @@ export function LikelyExitPanel({
               <span className="text-muted w-20 truncate hidden sm:inline shrink-0">
                 {row.aircraft ? aircraftName(row.aircraft) : ""}
               </span>{" "}
-              <span className="text-secondary min-w-0 flex-1">
+              <span className="text-secondary min-w-0 flex-1 @max-[17rem]/main:basis-full">
                 <LikelyShopExitLine likely={likely} nowSec={nowSec} />
               </span>
             </li>{" "}
