@@ -46,6 +46,11 @@ const UA_WIDEBODY_RELEASE =
 // The address United's 2026-10-15 release links for its own tracker.
 const UA_OWN_TRACKER = "https://starlinktracker.united.com/program/starlink";
 
+// United's Starlink Wi-Fi page, which explains its booking-time availability
+// labels ("Starlink available" and percent chance, based on scheduled aircraft
+// type and departure date).
+const UA_STARLINK_WIFI_PAGE = "https://www.united.com/en/us/fly/travel/inflight/starlink-wifi.html";
+
 const UAHero = ({ site, stats, fleetTypes }: HeroProps) => {
   const types = fleetTypes?.();
   return (
@@ -177,12 +182,23 @@ export const content: AirlineContent = {
           <a href="/chrome" className={LINK}>
             Chrome extension
           </a>{" "}
-          marks flights whose assigned aircraft has Starlink on Google Flights. United also has its
-          own{" "}
+          marks flights whose assigned aircraft has Starlink on Google Flights. United also shows
+          Starlink availability when you book on united.com and in the United app, based on the
+          scheduled aircraft type and departure date (per{" "}
+          <a
+            href={UA_STARLINK_WIFI_PAGE}
+            className={LINK}
+            target="_blank"
+            rel="noopener noreferrer"
+          >
+            United's Starlink page
+          </a>
+          ), and has its own{" "}
           <a href={UA_OWN_TRACKER} className={LINK} target="_blank" rel="noopener noreferrer">
             Starlink tracker
-          </a>
-          , for flights "within three days of departure", in United's words.
+          </a>{" "}
+          for flights "within three days of departure", in United's words. Neither guarantees
+          Starlink if the aircraft is swapped.
         </p>
       ),
     },
