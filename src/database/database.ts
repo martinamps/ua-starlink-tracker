@@ -1,5 +1,5 @@
 import { Database } from "bun:sqlite";
-import { isFreighterFamily } from "../airlines/aircraft-families";
+import { FAMILY_SQL, isFreighterFamily } from "../airlines/aircraft-families";
 import {
   SHEET_CODE_TO_FAMILY,
   TYPE_DISPLAY,
@@ -7,6 +7,11 @@ import {
   minTypeTails,
   tenantCopy,
 } from "../airlines/aircraft-pages";
+import {
+  announcedSubfleets,
+  serviceFromSec,
+  subfleetsInService,
+} from "../airlines/announced-subfleets";
 import {
   CACHEABLE_FLIGHT_NUMBER,
   CANONICAL_FLIGHT_PERMALINK,
@@ -37,6 +42,7 @@ import {
   verifierReadsWifi,
   verifierSourceTag,
 } from "../airlines/registry";
+import { conversionAnnouncedSec, conversionsFor } from "../airlines/type-conversions";
 import { instrumentDatabase } from "../observability/db-timing";
 import {
   COUNTERS,
@@ -94,6 +100,7 @@ import { excludeMassWriteDays } from "../utils/install-rate";
 import type { JobStampStore } from "../utils/job-runner";
 import { debug, info, error as logError, warn } from "../utils/logger";
 import { isAirportCode, plainOperatorName, plainTypeName } from "../utils/outside-text";
+import { oldestSheetDay } from "../utils/sheet-stamp";
 import { requestMemo } from "../utils/ttl-cache";
 import { reportOddSheetCell, sheetTabKey } from "../utils/utils";
 import { ensureAdsbFlightDrawsTable } from "./adsb-flight-draws";
@@ -120,6 +127,7 @@ import { fleetRejectReason, recordFleetRejection } from "./fleet-admission";
 import { FLIGHT_ANSWERS_DDL, flightAnswerChanges } from "./flight-answers";
 import { FLIGHT_NOTICE_DDL, noteAssignmentWrites } from "./flight-notice";
 import { FLOWN_REPORTS_DDL, dropLaunchTestReports } from "./flown-reports";
+import type { InstallDayCount } from "./install-days";
 import {
   type OperatorOverride,
   alaskaOperatorFromRegistrant,
@@ -178,6 +186,7 @@ import {
   listedNotCountedSql,
   uncountedReason,
 } from "./sql/listed-not-counted";
+import { heldOnFutureTabSql } from "./sql/sightings";
 import {
   DAY_SEC,
   DEPARTURE_WINDOW_HOURS,
@@ -383,6 +392,9 @@ export function setupTables(db: Database) {
       );`
     ).run();
   }
+  // A mainline sheet row's subfleet code ("21C"), for the subfleets an airline
+  // announced with Starlink (announced-subfleets.ts).
+  addColumn(db, "starlink_planes", "sheet_subfleet", "TEXT");
 
   if (!tableExists(db, "meta")) {
     db.query(
@@ -472,7 +484,8 @@ export function setupTables(db: Database) {
   // back: the roster lap (getRosterLapTailDue) spaces its tails by it.
   addColumn(db, "united_fleet", "flights_polled_at", "INTEGER");
   // 1 while a row stands only on our own sightings of the tail flying a United
-  // number (sighted-tails.ts); the first roster or sheet write clears it.
+  // number (sighted-tails.ts) or on the sheet's Future tab (future-tails.ts);
+  // the first roster or sheet write clears it.
   addColumn(db, "united_fleet", "sighting_only", "INTEGER");
 
   if (!tableExists(db, "upcoming_flights")) {
@@ -1504,15 +1517,16 @@ export function updateDatabase(
 
     // Insert aircraft data
     const insertStmt = db.query(`
-      INSERT INTO starlink_planes (aircraft, wifi, sheet_gid, sheet_type, DateFound, TailNumber, OperatedBy, fleet, last_flight_check, last_check_successful, consecutive_failures, verified_wifi, verified_at, starlink_settled_at, airline)
-      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+      INSERT INTO starlink_planes (aircraft, wifi, sheet_gid, sheet_type, DateFound, TailNumber, OperatedBy, fleet, last_flight_check, last_check_successful, consecutive_failures, verified_wifi, verified_at, starlink_settled_at, airline, sheet_subfleet)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
     `);
 
     // Sheet now lists a plane that discovery found first: promote the row with
     // sheet metadata but keep DateFound/verified_wifi/last_flight_check intact.
     const updateDiscoveredStmt = db.query(`
       UPDATE starlink_planes
-      SET aircraft = ?, OperatedBy = ?, fleet = ?, sheet_gid = ?, sheet_type = ?, wifi = ?
+      SET aircraft = ?, OperatedBy = ?, fleet = ?, sheet_gid = ?, sheet_type = ?, wifi = ?,
+          sheet_subfleet = ?
       WHERE TailNumber = ? AND sheet_gid = 'discovery' AND airline = ?
     `);
 
@@ -1567,6 +1581,7 @@ export function updateDatabase(
           aircraft.sheet_gid ?? "",
           aircraft.sheet_type ?? "",
           aircraft.WiFi ?? "",
+          aircraft.sheet_subfleet || null,
           tailNumber,
           airline
         );
@@ -1612,7 +1627,8 @@ export function updateDatabase(
         verificationData.verified_wifi,
         verificationData.verified_at,
         verificationData.starlink_settled_at,
-        airline
+        airline,
+        aircraft.sheet_subfleet || null
       );
     }
 
@@ -1936,6 +1952,21 @@ export function getRecentInstalls(
 }
 
 /**
+ * getRecentInstalls' rows counted per airline and found day, with no window
+ * and none of its per-row columns: what the "since your last visit" line
+ * needs to count exactly the rows /newly-equipped lists (install-days.ts).
+ * Same filter, so the two can't disagree on which rows there are.
+ */
+export function getInstallDayCounts(db: Database, airline: AirlineFilter): InstallDayCount[] {
+  const q = withAirline(
+    `SELECT airline, substr(DateFound, 1, 10) AS day, COUNT(*) AS n FROM starlink_planes
+     WHERE ${equippedSql("starlink_planes")} AND ${INSTALL_FILTER}`,
+    airline
+  );
+  return db.query(`${q.sql} GROUP BY airline, day`).all(...q.params) as InstallDayCount[];
+}
+
+/**
  * The install log's rows listed from `fromDay` to `toDay` (YYYY-MM-DD, both
  * inclusive), oldest first: what a month's account names. Same rows and tier
  * as getRecentInstalls, with no window, so the two pages can't disagree on
@@ -2015,7 +2046,7 @@ export function getRecentShopExits(db: Database, airline: string, now = unixNow(
 /**
  * United planes our flight data saw leave a Starlink fit line that no list
  * names: no starlink_planes row of any source, so neither the community
- * sheet nor our count. Only a ferry (UA3850-UA3899) out of a line and type
+ * sheet nor our count. Only a ferry (UA3850-UA3918) out of a line and type
  * whose exits count a listing (SHOP_EXIT_LINES), so a jet repositioning out
  * of an unmeasured shop, or a Wichita 737-900, is never shown on a guess. A
  * withdrawn ferry never left. Shown from the first sighting until five days
@@ -2762,6 +2793,33 @@ export interface VerificationObservation {
 // verification log itself (single table, correlated subqueries included).
 export const CLEAN_OBSERVATION_WHERE = `error IS NULL AND has_starlink IS NOT NULL
     AND wifi_provider IS NOT NULL AND wifi_provider <> ''`;
+
+/**
+ * A read of another provider made before the service start of a subfleet its
+ * airline announced with Starlink, on a tail of the subfleet's type that the
+ * sheet lists in it (announced-subfleets.ts): it read the jet before its fit,
+ * so once the subfleet flies no consensus counts it. "0" until one does. `log`
+ * names the verification log in the enclosing FROM. The flight predictor
+ * still reads such a read: it says truly which plane a flight had that day.
+ */
+export function preServiceReadSql(
+  nowSec: number,
+  log = "starlink_verification_log"
+): { sql: string; params: SqlParam[] } {
+  const subfleets = subfleetsInService(nowSec);
+  if (subfleets.length === 0) return { sql: "0", params: [] };
+  const type = tailAircraftTypeSql(`${log}.tail_number`, `${log}.airline`);
+  const each = subfleets.map(
+    (s) => `(${log}.airline = ? AND ${log}.checked_at < ? AND EXISTS (
+      SELECT 1 FROM starlink_planes ps WHERE ps.TailNumber = ${log}.tail_number
+        AND ps.airline = ${log}.airline AND ps.sheet_subfleet = ?
+        AND ${FAMILY_SQL[s.family](type)}))`
+  );
+  return {
+    sql: `(${log}.has_starlink = 0 AND (${each.join(" OR ")}))`,
+    params: subfleets.flatMap((s) => [s.airline, serviceFromSec(s), s.code]),
+  };
+}
 
 /** A check a tail's page counts: clean, and confirmed to be this plane. The
  * /fleet squares read the same checks, so a square and the tail's page never
@@ -5329,6 +5387,7 @@ export function computeWifiConsensus(
     sources?: readonly VerificationSource[];
     /** Scope the evidence rows to the reading tenant's airline(s). */
     airline?: AirlineFilter;
+    now?: number;
   } = {}
 ): WifiConsensus {
   const rule: ConsensusRule = {
@@ -5337,16 +5396,19 @@ export function computeWifiConsensus(
     threshold: opts.threshold ?? DEFAULT_CONSENSUS_RULE.threshold,
   };
   const sources = opts.sources ?? VERIFICATION_SOURCES;
-  const cutoff = unixNow() - rule.windowDays * DAY_SEC;
+  const now = opts.now ?? unixNow();
+  const cutoff = now - rule.windowDays * DAY_SEC;
+  const preService = preServiceReadSql(now);
   // Accepted sources derive from the registry (each enabled airline's
   // verifier backend), so AS/HA evidence weighs in — not just united rows.
   const base = withAirline(
     `tail_number = ? AND source IN (${placeholders(sources)})
     AND checked_at >= ?
-    AND ${CLEAN_OBSERVATION_WHERE}`,
+    AND ${CLEAN_OBSERVATION_WHERE}
+    AND NOT ${preService.sql}`,
     opts.airline,
     "",
-    [tailNumber, ...sources, cutoff]
+    [tailNumber, ...sources, cutoff, ...preService.params]
   );
 
   // Primary: only tail_confirmed=1 (post-fix clean data)
@@ -5359,7 +5421,6 @@ export function computeWifiConsensus(
   );
   if (confirmed === null) return NONE_ONLY_AFTER_STARLINK;
   if (confirmed.length > 0) {
-    const now = unixNow();
     return withFirstRead(
       holdEstablishedStarlink(
         settleConsensus(confirmed, rule),
@@ -5982,13 +6043,21 @@ export function reconcileConsensus(
     db.query("SELECT DISTINCT airline FROM starlink_planes").values() as [string][]
   ).map(([a]) => a);
   firstReads.push(...closeDelistedFirstReads(db, now));
-  const retrofits = retrofittedNegatives(db, now);
+  const retrofits = [
+    ...new Map(
+      [...retrofittedNegatives(db, now), ...rebuiltUnreadNegatives(db, now)].map((r) => [
+        `${r.airline} ${r.tail_number}`,
+        r,
+      ])
+    ).values(),
+  ];
   let healed = 0;
   for (const airline of airlines) {
     const skip = new Set(retrofits.filter((r) => r.airline === airline).map((r) => r.tail_number));
     healed += reconcileAirlineConsensus(db, airline, now, skip, firstReads);
   }
-  return healed + demoteNegatives(db, retrofits, now);
+  healed += demoteNegatives(db, retrofits, now);
+  return healed + demoteNegatives(db, preServiceNegatives(db, now), now, { requeue: false });
 }
 
 /**
@@ -6009,17 +6078,21 @@ function reconcileAirlineConsensus(
 ): number {
   const rule = DEFAULT_CONSENSUS_RULE;
   const obsByTail = new Map<string, ConsensusObservation[]>();
+  const preService = preServiceReadSql(now);
   const rows = db
     .query(
       `SELECT tail_number, has_starlink, wifi_provider, source, checked_at
        FROM starlink_verification_log
        WHERE airline = ? AND tail_confirmed = 1 AND source IN (${placeholders(OBSERVED_WIFI_SOURCES)})
-         AND checked_at >= ? AND ${CLEAN_OBSERVATION_WHERE}
+         AND checked_at >= ? AND ${CLEAN_OBSERVATION_WHERE} AND NOT ${preService.sql}
        ORDER BY tail_number, checked_at DESC`
     )
-    .all(airline, ...OBSERVED_WIFI_SOURCES, now - rule.windowDays * DAY_SEC) as Array<
-    ConsensusObservation & { tail_number: string }
-  >;
+    .all(
+      airline,
+      ...OBSERVED_WIFI_SOURCES,
+      now - rule.windowDays * DAY_SEC,
+      ...preService.params
+    ) as Array<ConsensusObservation & { tail_number: string }>;
   for (const { tail_number, ...o } of rows) {
     const list = obsByTail.get(tail_number);
     if (list) list.push(o);
@@ -6257,18 +6330,121 @@ type RetrofitCandidate = {
 };
 
 /**
- * Drop the settle to 'unknown' and queue a prompt re-check; the next clean
- * check decides. The listing's non-Starlink verified_wifi is cleared with it:
- * syncSpreadsheetToFleet re-derives the status from that column every hour,
- * and leaving 'Viasat' there re-settled the tail 'negative' on the next scrape
- * (reconcileConsensus skips these tails for the same reason).
+ * A tail the sheet or our roster names as a type the airline announced it is
+ * rebuilding with Starlink (type-conversions.ts), and no clean check of ours
+ * since that announcement: whatever it read before, it read the old type. N963SW
+ * and N973SW read "no Wi-Fi" on united.com in August 2026 as CRJ200s; on Dec 16
+ * United named the CRJ450 and the sheet listed both as CRJ450s with Starlink.
+ * Their August settle answered a firm "no" for a flight they fly as CRJ450s,
+ * while the tail's own page said the reading predates the listing.
+ *
+ * Returned whatever the current status, as retrofittedNegatives is: the
+ * consensus sweep must not re-settle such a tail from its old reads either.
+ * The first clean check from the announcement on takes it off this list, and
+ * from then our reads decide it as any other tail's.
  */
-function demoteNegatives(db: Database, retrofits: RetrofitCandidate[], now: number): number {
+function rebuiltUnreadNegatives(db: Database, now: number): RetrofitCandidate[] {
+  const today = new Date(now * 1000).toISOString().slice(0, 10);
+  const sources = placeholders(OBSERVED_WIFI_SOURCES);
+  const out: RetrofitCandidate[] = [];
+  for (const code of Object.keys(AIRLINES)) {
+    for (const conv of conversionsFor(code)) {
+      if (today < conv.announced) continue;
+      const since = conversionAnnouncedSec(conv);
+      const rows = db
+        .query(
+          `SELECT f.tail_number, f.starlink_status, f.fleet, f.airline,
+                  ${tailAircraftTypeSql("f.tail_number", "f.airline")} AS roster_type,
+                  (SELECT GROUP_CONCAT(sp.aircraft, '|') FROM starlink_planes sp
+                   WHERE sp.TailNumber = f.tail_number AND sp.airline = f.airline) AS listed_types
+           FROM united_fleet f
+           WHERE f.airline = ?
+             AND NOT EXISTS (
+               SELECT 1 FROM starlink_verification_log
+               WHERE tail_number = f.tail_number AND airline = f.airline AND tail_confirmed = 1
+                 AND source IN (${sources}) AND ${CLEAN_OBSERVATION_WHERE} AND checked_at >= ?
+             )`
+        )
+        .all(code, ...OBSERVED_WIFI_SOURCES, since) as Array<
+        RetrofitCandidate & { roster_type: string | null; listed_types: string | null }
+      >;
+      for (const r of rows) {
+        const types = [r.roster_type, ...(r.listed_types ?? "").split("|")];
+        if (!types.some((t) => t && normalizeAircraftType(t) === conv.to)) continue;
+        out.push({
+          tail_number: r.tail_number,
+          starlink_status: r.starlink_status,
+          fleet: r.fleet,
+          airline: r.airline,
+        });
+      }
+    }
+  }
+  return out;
+}
+
+/**
+ * A tail of a subfleet's type that the sheet lists in the subfleet, which its
+ * airline announced with Starlink, settled 'negative' on reads from before the
+ * subfleet's service start (announced-subfleets.ts). From that day those reads
+ * no longer count (preServiceReadSql), and the reads made since are too few to
+ * settle it: N74751, N74753, N74755 and N74756 read Viasat on united.com in
+ * November and December 2026, before United's Coastliner flew, and the settle
+ * answered a firm "no" for flights they fly as Coastliners. Two reads of another provider
+ * from the service start on make a settle that stands, as on any tail.
+ */
+function preServiceNegatives(db: Database, now: number): RetrofitCandidate[] {
+  const sources = placeholders(OBSERVED_WIFI_SOURCES);
+  return subfleetsInService(now).flatMap(
+    (s) =>
+      db
+        .query(
+          `SELECT f.tail_number, f.starlink_status, f.fleet, f.airline FROM united_fleet f
+           WHERE f.airline = ? AND f.starlink_status = 'negative'
+             AND EXISTS (
+               SELECT 1 FROM starlink_planes sp
+               WHERE sp.TailNumber = f.tail_number AND sp.airline = f.airline
+                 AND sp.sheet_subfleet = ?
+             )
+             AND ${FAMILY_SQL[s.family](tailAircraftTypeSql("f.tail_number", "f.airline"))}
+             AND (
+               SELECT COUNT(*) FROM starlink_verification_log
+               WHERE tail_number = f.tail_number AND airline = f.airline AND tail_confirmed = 1
+                 AND source IN (${sources}) AND ${CLEAN_OBSERVATION_WHERE}
+                 AND has_starlink = 0 AND checked_at >= ?
+             ) < ?`
+        )
+        .all(
+          s.airline,
+          s.code,
+          ...OBSERVED_WIFI_SOURCES,
+          serviceFromSec(s),
+          DEFAULT_CONSENSUS_RULE.minObs
+        ) as RetrofitCandidate[]
+  );
+}
+
+/**
+ * Drop the settle to 'unknown' and, unless told not to, queue a prompt
+ * re-check; the next clean check decides. The listing's non-Starlink
+ * verified_wifi is cleared with it: syncSpreadsheetToFleet re-derives the
+ * status from that column every hour, and leaving 'Viasat' there re-settled
+ * the tail 'negative' on the next scrape (reconcileConsensus skips these tails
+ * for the same reason).
+ */
+function demoteNegatives(
+  db: Database,
+  retrofits: RetrofitCandidate[],
+  now: number,
+  { requeue = true }: { requeue?: boolean } = {}
+): number {
   const stale = retrofits.filter((r) => r.starlink_status === "negative");
   if (stale.length === 0) return 0;
+  const recheck = requeue
+    ? ", next_check_after = ?, discovery_priority = MAX(discovery_priority, 0.9)"
+    : "";
   const demote = db.query(
-    `UPDATE united_fleet SET starlink_status = 'unknown', verified_wifi = NULL,
-            next_check_after = ?, discovery_priority = MAX(discovery_priority, 0.9)
+    `UPDATE united_fleet SET starlink_status = 'unknown', verified_wifi = NULL${recheck}
      WHERE tail_number = ? AND airline = ? AND starlink_status = 'negative'`
   );
   const clearListing = db.query(
@@ -6277,12 +6453,12 @@ function demoteNegatives(db: Database, retrofits: RetrofitCandidate[], now: numb
   );
   db.transaction(() => {
     for (const r of stale) {
-      demote.run(now, r.tail_number, r.airline);
+      demote.run(...(requeue ? [now] : []), r.tail_number, r.airline);
       clearListing.run(now, r.tail_number, r.airline);
       emitFleetStatusChange(r, "unknown");
     }
   })();
-  info(`Demoted ${stale.length} negative settle(s) with two newest checks on Starlink`);
+  info(`Demoted ${stale.length} negative settle(s) that our reads no longer stand behind`);
   return stale.length;
 }
 
@@ -6557,6 +6733,10 @@ function calculateDiscoveryPriority(
 const PIPELINE_FRESH_SECS = 3 * DAY_SEC;
 const PIPELINE_GROUP = "pipeline";
 
+/** Installs a family being rebuilt as an announced Starlink type counts as
+ * over the trailing window before any is found: about one a week. */
+const ANNOUNCED_REBUILD_INSTALLS = TRAILING_WINDOW_DAYS / 7;
+
 export interface NegativeRecheckPlan {
   /** Days until a negative tail of this airline is looked at again. */
   daysFor(tailNumber: string, aircraftType: string | null): number;
@@ -6623,6 +6803,19 @@ export function negativeRecheckPlan(
 
   const pipelineGroup = tally.get(PIPELINE_GROUP);
   if (pipelineGroup) pipelineGroup.installs = pipelineGroup.tails * TRAILING_WINDOW_DAYS;
+
+  // A type the airline has announced it is rebuilding with Starlink is being
+  // retrofitted before our checks find its first one: weighted at an install a
+  // week, and so pulled forward when a tail flies again after a ground gap. A
+  // rebuilt tail can keep its old type's name in every feed we read.
+  const today = new Date(now * 1000).toISOString().slice(0, 10);
+  for (const conv of conversionsFor(airline)) {
+    if (today < conv.announced) continue;
+    for (const key of [conv.from, conv.to]) {
+      const g = tally.get(key);
+      if (g) g.installs = Math.max(g.installs, ANNOUNCED_REBUILD_INSTALLS);
+    }
+  }
 
   const groups = [...tally.values()];
   const days = solveRecheckDays(groups, INTERVAL_BUDGET_SHARE);
@@ -6702,10 +6895,23 @@ export function recordDiscoveryLag(
  * CRJ-700 name never replaces a stored CRJ-550; the sheet's own writer, which
  * does not come through here, can still move a reconverted tail.
  */
-export function keepsCrj550(stored: string | null, incoming: string | null): boolean {
-  return (
-    normalizeAircraftType(stored) === "CRJ-550" && normalizeAircraftType(incoming) === "CRJ-700"
-  );
+/** Each rebuilt type FR24 may still name by its airframe → that airframe's
+ * family, whose name never replaces it here. United's CRJ450 is a CRJ200
+ * rebuilt (type-conversions.ts), and FR24 and ADS-B carry both as CRJ2. */
+const REBUILT_AIRFRAMES: Readonly<Record<string, string>> = {
+  "CRJ-550": "CRJ-700",
+  "CRJ-450": "CRJ-200",
+};
+
+export function keepsRebuiltType(stored: string | null, incoming: string | null): boolean {
+  const airframe = REBUILT_AIRFRAMES[normalizeAircraftType(stored)];
+  return airframe !== undefined && normalizeAircraftType(incoming) === airframe;
+}
+
+/** Sources that make a row discovery may read but no count holds (roster.ts):
+ * our own sightings, and the sheet's Future tab. */
+function isUnlistedSource(source: FleetSource): boolean {
+  return source === "sighting" || source === "sheet_future";
 }
 
 export function upsertFleetAircraft(
@@ -6762,7 +6968,7 @@ export function upsertFleetAircraft(
   }
 
   if (existing) {
-    const keep = keepsCrj550(existing.aircraft_type, safeType);
+    const keep = keepsRebuiltType(existing.aircraft_type, safeType);
     const keptType = keep ? null : safeType;
     db.query(`
       UPDATE united_fleet
@@ -6783,7 +6989,7 @@ export function upsertFleetAircraft(
         existing.starlink_status,
         tailNumber
       ),
-      source === "sighting" ? 1 : 0,
+      isUnlistedSource(source) ? 1 : 0,
       tailNumber
     );
     if (seedVerdict && existing.starlink_status === "unknown") {
@@ -6825,7 +7031,7 @@ export function upsertFleetAircraft(
       observed ? now + 365 * 24 * 3600 : 0,
       priority,
       airline,
-      source === "sighting" ? 1 : null
+      isUnlistedSource(source) ? 1 : null
     );
   }
   return true;
@@ -7342,7 +7548,9 @@ export function deferConfirmedRecheck(db: Database, tailNumber: string): void {
  *
  * Never-checked tails first, then negatives, then confirmed ones; within each,
  * a tail held on our own sightings alone (sighted-tails.ts) after every listed
- * one. Among due negatives a tail bumped by name leads, then the family with the shortest
+ * one. A row only the sheet's Future tab holds up is left out altogether
+ * (heldOnFutureTabSql): no listing and no sighting yet, so no check of
+ * united.com is spent on it. Among due negatives a tail bumped by name leads, then the family with the shortest
  * re-check interval: when the loop is behind (after an outage or a deploy)
  * the checks go where an install is likeliest instead of in sync order. The
  * loop is usually idle, so what mostly decides lag is next_check_after.
@@ -7358,11 +7566,12 @@ export function getNextPlanesToVerify(
   opts: { unsettledOnly?: boolean; listedOnly?: boolean } = {}
 ): FleetAircraft[] {
   const scope = [
+    `AND NOT ${heldOnFutureTabSql("united_fleet", airline, "?1")}`,
     opts.unsettledOnly ? `AND NOT ${settledStarlinkSql("united_fleet")}` : "",
     opts.listedOnly ? "AND sighting_only IS NOT 1" : "",
   ].join(" ");
   const due = db
-    .query(`SELECT * FROM united_fleet WHERE next_check_after <= ? AND airline = ? ${scope}`)
+    .query(`SELECT * FROM united_fleet WHERE next_check_after <= ?1 AND airline = ?2 ${scope}`)
     .all(now, airline) as FleetAircraft[];
   if (due.length <= 1) return due.slice(0, limit);
 
@@ -10193,6 +10402,11 @@ function computeAircraftTypePages(
     debug(`${airline}: unmapped fleet-progress type codes: ${unmapped.join(", ")}`);
   }
 
+  // A tail of the type only: the sheet's code alone could name another type's row.
+  const subfleetTails = db.query(
+    `SELECT DISTINCT TailNumber AS tail FROM starlink_planes
+     WHERE airline = ? AND sheet_subfleet = ? ORDER BY TailNumber`
+  );
   for (const def of defs) {
     const fam = families.get(def.family);
     if (!fam || fam.total < minTypeTails(airline, def)) continue;
@@ -10251,7 +10465,7 @@ function computeAircraftTypePages(
           starlink_complete: sum("starlink_complete"),
           in_mod: sum("in_mod"),
           verification_needed: sum("verification_needed"),
-          sheet_updated: sheetRows.find((r) => r.sheet_updated)?.sheet_updated ?? null,
+          sheet_day: oldestSheetDay(sheetRows),
           fetched_at: fetchedAt,
           rows: sheetRows.map((r) => ({
             type_code: r.type_code,
@@ -10338,6 +10552,12 @@ function computeAircraftTypePages(
       dataClock,
       logClock,
       ...(fam.outsideProgramme ? { outsideProgramme: fam.outsideProgramme } : {}),
+      subfleets: announcedSubfleets(airline, def.family).map((sub) => ({
+        code: sub.code,
+        tails: (subfleetTails.all(airline, sub.code) as Array<{ tail: string }>)
+          .map((r) => r.tail)
+          .filter((t) => memberTails.has(t)),
+      })),
     });
   }
   return out;

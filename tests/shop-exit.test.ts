@@ -159,7 +159,11 @@ describe("a ferry out of a fit line", () => {
     for (const fn of ["UA3850", "UA3875", "UAL3875", "ua3899", " UA3860 "]) {
       expect(isFerryNumber(fn), fn).toBe(true);
     }
-    for (const fn of ["UA3849", "UA3900", "UA875", "AA3875", "SKW3875", "", null]) {
+    // December's fits also left on the UA3900s: N37577 on UA3905, N37510 on UA3918.
+    for (const fn of ["UA3900", "UA3905", "UAL3910", "UA3918"]) {
+      expect(isFerryNumber(fn), fn).toBe(true);
+    }
+    for (const fn of ["UA3849", "UA3919", "UA3926", "UA875", "AA3875", "SKW3918", "", null]) {
       expect(isFerryNumber(fn), String(fn)).toBe(false);
     }
   });
@@ -265,6 +269,40 @@ describe("keeping an exit (noteShopExit)", () => {
     ).run();
     expect(noteShopExit(db, "N37502", "UA", leg("KMIA"), NOW)?.station).toBe("MIA");
     expect(counted(db, "N37502")).toBe(false);
+    db.close();
+  });
+
+  test("a UA3900s ferry out of a fit line is an exit; the same numbers anywhere else are not", () => {
+    const db = makeFreshDb();
+    listedJet(db, "N37521");
+    // N37510's shape: UA3918 MLB-IAD on 15 Dec.
+    ferry(db, "N37521", NOW + HOUR, { flight: "UA3918", to: "KIAD" });
+    expect(stamp(db, "N37521")).toMatchObject({
+      shop_exit_station: "MLB",
+      shop_exit_flight: "UA3918",
+    });
+    expect(counted(db, "N37521")).toBe(true);
+
+    // The block's ordinary repositions, seen on the same days: no fit line, no exit.
+    const repositions: Array<[tail: string, flight: string, from: string, to: string]> = [
+      ["N37522", "UA3907", "EGLL", "KEWR"],
+      ["N37523", "UA3912", "KSEA", "KSFO"],
+      ["N37524", "UA3918", "KLAX", "KDEN"],
+      // Past the block: a 3900s number from a fit line that no fit has flown.
+      ["N37525", "UA3926", "KMLB", "KIAH"],
+    ];
+    for (const [tail, flight, from, to] of repositions) {
+      listedJet(db, tail);
+      ferry(db, tail, NOW + HOUR, { flight, from, to });
+      expect(stamp(db, tail).shop_exit_at, tail).toBeNull();
+      expect(counted(db, tail), tail).toBe(false);
+    }
+
+    // Out of a fit line on a type it hasn't measured: kept to be measured, never counted.
+    listedJet(db, "N37526", { type: "Boeing 737-924ER" });
+    ferry(db, "N37526", NOW + HOUR, { flight: "UA3905", from: "KIAB", to: "KEWR" });
+    expect(stamp(db, "N37526").shop_exit_flight).toBe("UA3905");
+    expect(counted(db, "N37526")).toBe(false);
     db.close();
   });
 

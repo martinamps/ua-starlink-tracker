@@ -51,6 +51,12 @@ import {
 import { formatFactDate } from "../airlines/rollout-facts";
 import { type StatementAnswer, statementAnswer } from "../airlines/statement-rule";
 import {
+  type TypeConversion,
+  conversionOnFlight,
+  conversionsFor,
+  onConversionRoute,
+} from "../airlines/type-conversions";
+import {
   approxShare,
   bandLabel,
   capitalize,
@@ -119,6 +125,7 @@ import {
   drawWeight,
   legEstimate,
   legTrend,
+  numberPoolWeight,
   swapPoolWeight,
   withSwapPool,
 } from "./leg-estimate";
@@ -140,6 +147,11 @@ const MAINLINE_BODIES = new Set(["narrowbody", "widebody"]);
  * scored them, and Express (one type per number) sat within 3 points at the top. */
 const swapPooled = (scope: string, flightNumber: string) =>
   scope === "UA" && uaSubfleet(flightNumber) === "mainline";
+
+/** Figures the number's own history priced (buildTypeAwarePredict), not a
+ * leg's: a dated one leans on its pool by numberPoolWeight. A copy is not one,
+ * and leans by swapPoolWeight, as every figure did before. */
+const numberPriced = new WeakSet<Prediction>();
 
 /** A dated answer projects installs ahead for United mainline only: Express
  * types are nearly done, and a type with a plane or two left reads one
@@ -190,14 +202,15 @@ function adsbPools(
  * What a swap-pooled figure's pool adds by a date ahead (PoolAhead in
  * src/outlook/odds-ahead.ts): the pool share and its expected gain over the
  * figure's families, each by its weight as withSwapPool mixes them, and the
- * pool's weight `daysAhead` out (swapPoolWeight). Undefined where none of
+ * pool's weight `daysAhead` out (`weightAhead`). Undefined where none of
  * them has a pool, as withSwapPool then leaves the figure alone.
  */
 function poolAhead(
   pools: SwapPools,
   families: ReadonlyMap<string, number>,
   chance: ReadonlyMap<string, number>,
-  daysAhead: number
+  daysAhead: number,
+  weightAhead: (daysAhead: number) => number
 ): PoolAhead | undefined {
   let mix = 0;
   let share = 0;
@@ -220,7 +233,7 @@ function poolAhead(
         weight: SWAP_POOL_WEIGHT,
         share: share / mix,
         gain: gain / mix,
-        ahead: swapPoolWeight(daysAhead),
+        ahead: weightAhead(daysAhead),
       }
     : undefined;
 }
@@ -229,8 +242,9 @@ function poolAhead(
  * A figure with the installs each of its families is expected to get by a
  * date ahead (`chance`, over `share` of each family fitted then), and, where
  * the figure leaned on a swap pool (`pools`, null where it didn't), the pool's
- * own installs, at the pool's weight for a flight `daysAhead` out: one
- * projection for the served answer and the daily replay.
+ * own installs, at the pool's weight for a flight `daysAhead` out
+ * (numberPoolWeight for a figure the number's own history priced, else
+ * swapPoolWeight): one projection for the served answer and the daily replay.
  */
 export function projectedOdds(
   pred: Prediction,
@@ -241,12 +255,13 @@ export function projectedOdds(
   daysAhead: number
 ): number {
   const pooled = pools && pred.method === "flight_history_smoothed";
+  const weightAhead = numberPriced.has(pred) ? numberPoolWeight : swapPoolWeight;
   return projectOdds(
     pred.probability,
     families,
     share,
     chance,
-    pooled ? poolAhead(pools, families, chance, daysAhead) : undefined
+    pooled ? poolAhead(pools, families, chance, daysAhead, weightAhead) : undefined
   );
 }
 
@@ -564,7 +579,7 @@ function buildTypeAwarePredict(
     const draws = f.raw + f.adsbN;
     const raw = smoothedRate(f.s, f.n, prior, config.priorStrength);
     raws.set(flightNumber, raw);
-    predictions.set(flightNumber, {
+    const pred: Prediction = {
       flight_number: flightNumber,
       probability:
         poolOf && swapPooled(scope, flightNumber) ? withSwapPool(raw, f.mix, poolOf) : raw,
@@ -572,7 +587,9 @@ function buildTypeAwarePredict(
       method: "flight_history_smoothed",
       n_observations: draws,
       n_recent_observations: f.recent,
-    });
+    };
+    numberPriced.add(pred);
+    predictions.set(flightNumber, pred);
   }
 
   const predict = (flightNumber: string): Prediction =>
@@ -5740,24 +5757,66 @@ function currentLegs(
 }
 
 /**
- * An unscoped number's odds from the legs it flies now. One leg is priced as
- * predictLeg prices it. Several (a through flight) are priced from their
- * departures together, the same weighting over the planes the number flies
- * this week, rather than from its checks, which reach back to routes it has
- * left. Null, so the number's own history answers as before, when it flew no
- * leg this week, or its legs together hold too few departures to stand alone.
+ * The legs an ask is priced on. Both ends name their pair. No end, the legs
+ * the number flies now (currentLegs). One end, those of them it starts or
+ * ends: UA123 asked from LHR is its LHR-EWR leg, the same flight the bare
+ * page prices, not the number's whole history. An end none of them has
+ * narrows nothing, so the ask reads as the bare page does.
  */
-function currentLegsPrediction(
+function askedLegs(
   reader: ScopedReader,
   flightNumber: string,
+  origin: string | null | undefined,
+  destination: string | null | undefined,
+  nowSec?: number
+): Array<{ origin: string; destination: string }> {
+  if (origin && destination) return [{ origin, destination }];
+  const legs = currentLegs(reader, flightNumber, nowSec);
+  if (!origin && !destination) return legs;
+  const onEnd = legs.filter((l) => (origin ? l.origin === origin : l.destination === destination));
+  return onEnd.length > 0 ? onEnd : legs;
+}
+
+/**
+ * The one leg an ask is priced on (askedLegs), where every end it names is
+ * that leg's: both ends; one end only one leg the number flies now starts or
+ * ends; no end, a number that flew one pair this week. Null otherwise: a
+ * through flight, or an end that narrowed nothing.
+ */
+export function soleLeg(
+  reader: ScopedReader,
+  flightNumber: string,
+  origin: string | null | undefined,
+  destination: string | null | undefined,
+  nowSec?: number
+): { origin: string; destination: string } | null {
+  const legs = askedLegs(reader, flightNumber, origin, destination, nowSec);
+  if (legs.length !== 1) return null;
+  const [leg] = legs;
+  const onLeg =
+    (!origin || leg.origin === origin) && (!destination || leg.destination === destination);
+  return onLeg ? leg : null;
+}
+
+/**
+ * Odds from a set of legs a number flies. One leg is priced as predictLeg
+ * prices it. Several (a through flight) are priced from their departures
+ * together, the same weighting over the planes the number flies this week,
+ * rather than from its checks, which reach back to routes it has left. Null,
+ * so the number's own history answers as before, when there is no leg, or
+ * the legs together hold too few departures to stand alone.
+ */
+function legsPrediction(
+  reader: ScopedReader,
+  flightNumber: string,
+  legs: ReadonlyArray<{ origin: string; destination: string }>,
   nowSec = Math.floor(Date.now() / 1000)
 ): LegPrediction | null {
-  const legs = currentLegs(reader, flightNumber, nowSec);
   if (legs.length === 1)
     return predictLeg(reader, flightNumber, legs[0].origin, legs[0].destination, nowSec);
   if (legs.length === 0) return null;
   const index = legIndex(reader);
-  const key = `${flightNumber}|*`;
+  const key = `${flightNumber}|*${legs.map((l) => `|${l.origin}-${l.destination}`).join("")}`;
   const cached = index.answers.get(key);
   if (cached !== undefined) return cached;
   const draws = pooledLegDraws(index, legFleet(reader), flightNumber, legs, nowSec);
@@ -5811,22 +5870,12 @@ function pooledLegDraws(
   return out;
 }
 
-/** The one leg an unscoped number flew this week, or null when it flew several or none. */
-export function unscopedSoleLeg(
-  reader: ScopedReader,
-  flightNumber: string,
-  nowSec?: number
-): { origin: string; destination: string } | null {
-  const legs = currentLegs(reader, flightNumber, nowSec);
-  return legs.length === 1 ? legs[0] : null;
-}
-
 /**
- * A flight's odds, the one figure every surface prints for it. With a leg,
- * that leg's own draws (predictLeg); with none, the legs the number flies
- * this week (currentLegsPrediction), since the planner, the route board and
- * predict_route price each of them there; else, and for a leg never logged,
- * the number's own history.
+ * A flight's odds, the one figure every surface prints for it: the legs the
+ * ask names (askedLegs) priced together (legsPrediction), so a page asked
+ * from one end reads the bare page's figure unless that end narrows the
+ * flight to other legs; else, and for a leg never logged, the number's own
+ * history.
  * The flight page (dated and undated), /api/predict-flight, the planner's
  * edges and baseline, predict_route and MCP predict_flight all ask here.
  */
@@ -5837,12 +5886,8 @@ export function predictLegOrFlight(
   destination?: string | null,
   nowSec?: number
 ): Prediction {
-  const leg =
-    origin && destination
-      ? predictLeg(reader, flightNumber, origin, destination, nowSec)
-      : !origin && !destination
-        ? currentLegsPrediction(reader, flightNumber, nowSec)
-        : null;
+  const legs = askedLegs(reader, flightNumber, origin, destination, nowSec);
+  const leg = legsPrediction(reader, flightNumber, legs, nowSec);
   return leg ? legAsPrediction(leg) : predictFlight(reader, flightNumber);
 }
 
@@ -5858,24 +5903,48 @@ export function oddsFamilies(
   nowSec = Math.floor(Date.now() / 1000)
 ): Map<string, number> {
   if (reader.scope === "ALL") return new Map();
-  const legs =
-    origin && destination
-      ? [{ origin, destination }]
-      : !origin && !destination
-        ? currentLegs(reader, flightNumber, nowSec)
-        : [];
-  const leg =
-    origin && destination
-      ? predictLeg(reader, flightNumber, origin, destination, nowSec)
-      : legs.length
-        ? currentLegsPrediction(reader, flightNumber, nowSec)
-        : null;
-  if (!leg) return numberFamilies(reader, flightNumber, nowSec);
+  const legs = askedLegs(reader, flightNumber, origin, destination, nowSec);
+  if (!legsPrediction(reader, flightNumber, legs, nowSec)) {
+    return numberFamilies(reader, flightNumber, nowSec);
+  }
   const draws =
     legs.length === 1
       ? predictLegDraws(reader, flightNumber, legs[0].origin, legs[0].destination, nowSec)
       : pooledLegDraws(legIndex(reader), legFleet(reader), flightNumber, legs, nowSec);
   return legDrawFamilies(draws ?? [], nowSec);
+}
+
+/**
+ * The type conversion that leaves a flight's odds unknowable
+ * (type-conversions.ts): a pair the airline named for its new type, asked on
+ * or after its first flight, with the old type behind most of the odds. The
+ * legs are the asked one, else those the number flies now; `families`
+ * defaults to oddsFamilies' for the same ask. `day` is the asked date, null
+ * for an undated ask.
+ */
+export function oddsConversion(
+  reader: ScopedReader,
+  flightNumber: string,
+  origin: string | null | undefined,
+  destination: string | null | undefined,
+  day: string | null,
+  nowSec = Math.floor(Date.now() / 1000),
+  families?: ReadonlyMap<string, number>
+): TypeConversion | null {
+  if (reader.scope === "ALL") return null;
+  const convs = conversionsFor(reader.scope);
+  if (convs.length === 0) return null;
+  const legs = askedLegs(reader, flightNumber, origin, destination, nowSec);
+  if (!convs.some((c) => legs.some((l) => onConversionRoute(c, l.origin, l.destination)))) {
+    return null;
+  }
+  return conversionOnFlight(
+    reader.scope,
+    legs,
+    families ?? oddsFamilies(reader, flightNumber, origin, destination, nowSec),
+    day,
+    new Date(nowSec * 1000).toISOString().slice(0, 10)
+  );
 }
 
 /** The families behind predictFlight's figure: the number's ADS-B draws.
@@ -5930,9 +5999,10 @@ function adsbDrawFamilies(
  * pace (src/outlook/odds-ahead.ts), counted to at most
  * PROJECTION_HORIZON_DAYS. A United mainline figure leaned on its swap pool
  * projects that part on the pool's own body class, and more than a week out
- * leans on the pool more (projectedOdds, swapPoolWeight). A flight
- * today or tomorrow, a figure priced from no draw, a United Express number,
- * and any other scope keep `pred` itself (projectsOnDate). Only the
+ * leans on the pool more (projectedOdds, swapPoolWeight); one priced from the
+ * number's own history leans on it less a few days out (numberPoolWeight). A
+ * flight today or tomorrow, a figure priced from no draw, a United Express
+ * number, and any other scope keep `pred` itself (projectsOnDate). Only the
  * probability moves.
  */
 export function oddsOnDate(
@@ -6260,7 +6330,7 @@ export function oddsReplay(
         const priced = legDraws?.length
           ? pricedLeg(fleet, legDraws, flightNumber, asOf, pools?.poolOf ?? null)
           : null;
-        // As currentLegsPrediction: several legs answer only from enough departures.
+        // As legsPrediction: several legs answer only from enough departures.
         const leg =
           priced?.leg && (legs.length === 1 || priced.leg.basis === "leg_history")
             ? priced.leg

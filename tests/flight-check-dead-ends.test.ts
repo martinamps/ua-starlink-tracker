@@ -321,20 +321,21 @@ describe("a flight of an airline this site does not check", () => {
     expect(ua.body).not.toMatch(/retired|AS number|Hawaiian/);
   });
 
-  test("the hub has no flight pages: a 404 that says where its check is", async () => {
-    const plain = await page("/check-flight/DL649", HUB);
-    expectDeadEnd(plain.res, plain.body, "hub DL649");
+  test("the hub's address that holds no flight number: a 404 that says where its check is", async () => {
+    const plain = await page("/check-flight/banana", HUB);
+    expectDeadEnd(plain.res, plain.body, "hub banana");
     expect(plain.body).toContain("No flight page here");
     // It names each airline the homepage's form answers: "the airlines we
-    // track" told the reader of /check-flight/ZG24 or /check-flight/EI105
-    // nothing about ZIPAIR or Aer Lingus.
+    // track" told the reader nothing about ZIPAIR or Aer Lingus.
     const dek = plain.body.match(/<h1[\s\S]*?<\/h1>\s*<p[^>]*>([\s\S]*?)<\/p>/)?.[1] ?? "";
-    expect(dek).toContain("This site has no page for a single flight.");
+    expect(dek).toContain("That address holds no flight number.");
     expect(dek).not.toContain("the airlines we track");
     const answered = hubLookupAirlines().map((a) => a.shortName);
     expect(answered.length).toBeGreaterThan(1);
     for (const name of answered) expect(dek, name).toContain(name);
-    expect(dek).toContain("flights: enter the flight number and its date there.");
+    expect(dek).toContain(
+      "flights: enter the flight number, with its airline code, and its date there."
+    );
     // The hub's form does give a listed, untracked airline a dated fact, so
     // the page may not say it answers no others.
     expect(dek).toContain("a dated, sourced note on where Starlink stands at that airline");
@@ -352,19 +353,18 @@ describe("a flight of an airline this site does not check", () => {
     expect(other.body).toContain("Go to the homepage");
     expect(other.body).not.toContain("Check a flight on the homepage");
     // Static per host: nothing typed reaches the page.
-    for (const seg of [
-      "DELTA649",
-      "HA50",
-      "QR1",
-      "ZG24",
-      "EI105",
-      "null",
-      "banana",
-      "%3Cscript%3E",
-    ]) {
+    for (const seg of ["DELTA649", "null", "banana", "%3Cscript%3E"]) {
       const { res, body } = await page(`/check-flight/${seg}`, HUB);
       expect(res.status, seg).toBe(404);
       expect(body, seg).toBe(plain.body);
+    }
+    // A flight number is the hub's own answer page (hub-flight-address.test.ts),
+    // out of search.
+    for (const seg of ["DL649", "HA50", "QR1", "ZG24", "EI105"]) {
+      const { res, body } = await page(`/check-flight/${seg}`, HUB);
+      expect(res.status, seg).toBe(200);
+      expect(robotsOf(body), seg).toBe("noindex, follow");
+      expect(body, seg).not.toContain("No flight page here");
     }
   });
 });

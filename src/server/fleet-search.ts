@@ -19,6 +19,7 @@
 import { normalizeAircraftType } from "../airlines/aircraft-families";
 import {
   type AircraftPageDef,
+  aliasFragment,
   ambiguousAircraftPages,
   ambiguousTypeFamilies,
 } from "../airlines/aircraft-pages";
@@ -41,7 +42,7 @@ export const FLEET_QUERY_MAX = 40;
 export const TAIL_PREFIX_LIMIT = 24;
 
 export interface FleetSearchHit {
-  kind: "tail" | "type" | "flight";
+  kind: "tail" | "type" | "flight" | "airport";
   href: string;
   label: string;
 }
@@ -56,6 +57,9 @@ export type FleetSearchResult =
       total: number;
       /** Types the query names that the by-type list shows but no page serves. */
       listed?: string[];
+      /** The airport whose departure boards the hits are (the hub's lone
+       * airport, answered on each airline's own site). */
+      airport?: string;
     }
   | { kind: "none"; query: string; reason: "empty" | "too_long" | "no_match" }
   | {
@@ -67,7 +71,9 @@ export type FleetSearchResult =
       codes: string[];
     }
   | { kind: "none"; query: string; reason: "listed_only"; listed: string[] }
-  | { kind: "none"; query: string; reason: "ship"; ship: string };
+  | { kind: "none"; query: string; reason: "ship"; ship: string }
+  /** The hub: a type no plane on its list is (an A380), named by family. */
+  | { kind: "none"; query: string; reason: "unlisted_type"; family: string };
 
 /** A row of /fleet's by-type list: its label, and every name it goes by. */
 export interface ListedType {
@@ -99,18 +105,44 @@ export interface FleetSearchDeps {
   /** A ship number the text reads as, and its plane's answer here (href
    * null when no plane carries it); null when the text is none. */
   ship?: (typed: string) => { ship: string; href: string | null } | null;
+  /** Where a flight number goes, built from the flight read; absent, its
+   * /check-flight page on this host. */
+  flightHref?: (flightNumber: string) => string;
+  /** The hub's read of a regional airline's own code for a tracked
+   * airline's flight (GoJet's G7 4174): where it is answered, else null.
+   * An airline's site reads its own regionals (operatorFlight). */
+  operatedHref?: (typed: string) => string | null;
+  /** An airline the text names, by name or code, and where it is answered,
+   * with `rest` (a type typed after the name) asked there too; null for none.
+   * Only the hub has one: an airline's own site answers its airline's planes,
+   * and another airline's name there is no search of it. */
+  airline?: (typed: string, rest?: string) => string | null;
 }
 
 export type FleetPlace =
   | { kind: "go"; href: string }
-  | { kind: "none"; place: "route" | "airport"; codes: string[] };
+  | { kind: "none"; place: "route" | "airport"; codes: string[] }
+  /** An airport with departure boards on other sites (the hub's, on each
+   * airline's own), each a link. */
+  | { kind: "boards"; airport: string; boards: Array<{ label: string; href: string }> };
 
 /** Read only once nothing else matched: a code is never a type, tail or
  * flight that was found. */
-function placeAnswer(q: string, deps: FleetSearchDeps): FleetSearchResult | null {
-  const place = deps.place?.(q);
+function placeAnswer(place: FleetPlace | null, q: string): FleetSearchResult | null {
   if (!place) return null;
   if (place.kind === "go") return { kind: "go", href: place.href };
+  if (place.kind === "boards") {
+    if (place.boards.length === 1) return { kind: "go", href: place.boards[0].href };
+    const hits = place.boards.map((b) => ({ kind: "airport" as const, ...b }));
+    return {
+      kind: "list",
+      query: q,
+      hits,
+      partial: false,
+      total: hits.length,
+      airport: place.airport,
+    };
+  }
   return {
     kind: "none",
     query: echoFleetQuery(q),
@@ -146,7 +178,11 @@ function typeHits(q: string, deps: FleetSearchDeps): FleetSearchHit[] {
         const keys = [d.slug, d.short, d.name, d.family, ...d.aliases].map(compact);
         return keys.some((k) => k === key || (bare && k.replace(MAKERS, "") === bare));
       });
-  return matched.map((d) => ({ kind: "type", href: `/fleet/${d.slug}`, label: d.name }));
+  return matched.map((d) => ({
+    kind: "type",
+    href: `/fleet/${d.slug}${aliasFragment(d, key)}`,
+    label: d.name,
+  }));
 }
 
 /** A name as the words a visitor might type one of: "Airbus A321neo" is
@@ -287,17 +323,18 @@ function flightHit(q: string, deps: FleetSearchDeps): FleetSearchHit | null {
     const [spelled] = operated.spellings;
     return { kind: "flight", href: `/check-flight/${spelled}`, label: spelled };
   }
+  const hubOperated = deps.pinned ? null : deps.operatedHref?.(q);
+  if (hubOperated) return { kind: "flight", href: hubOperated, label: canonicalFlightInput(q) };
+  // The hub reads every airline's two-letter code too: its own flight check
+  // answers any airline's flight (deps.flightHref says where), as a site's
+  // /check-flight does.
   const fn =
     own ??
-    (deps.pinned
-      ? /^[A-Z]{2}\d/.test(generic)
-        ? generic
-        : null
-      : detectMarketingCarrier(generic)
-        ? generic
-        : null);
+    (/^[A-Z]{2}\d/.test(generic) || (!deps.pinned && detectMarketingCarrier(generic))
+      ? generic
+      : null);
   if (!fn || !CANONICAL_FLIGHT_PERMALINK.test(fn) || isFlightZero(fn)) return null;
-  return { kind: "flight", href: `/check-flight/${fn}`, label: fn };
+  return { kind: "flight", href: deps.flightHref?.(fn) ?? `/check-flight/${fn}`, label: fn };
 }
 
 function tailHits(
@@ -391,8 +428,40 @@ export function resolveFleetQuery(raw: string, deps: FleetSearchDeps): FleetSear
       total: tails.total ?? tails.partial.length,
     };
   }
-  return (
-    variantAnswer(q, deps) ??
-    placeAnswer(q, deps) ?? { kind: "none", query: echoFleetQuery(q), reason: "no_match" }
-  );
+  const variant = variantAnswer(q, deps);
+  if (variant) return variant;
+  const place = deps.place?.(q) ?? null;
+  if (place && place.kind !== "none") return placeAnswer(place, q);
+  const airline = airlineAnswer(q, deps);
+  if (airline) return { kind: "go", href: airline };
+  if (place) return placeAnswer(place, q);
+  // The hub's list holds few airlines: a type none of them flies is said to
+  // be that, not a type we never heard of.
+  const [family] = deps.pinned ? [] : typedFamilies(q);
+  if (family) return { kind: "none", query: echoFleetQuery(q), reason: "unlisted_type", family };
+  return { kind: "none", query: echoFleetQuery(q), reason: "no_match" };
+}
+
+/** Words after an airline's name that ask for the airline as a whole. */
+const AIRLINE_TAIL_WORDS = /^(?:starlink|wifi|wi-fi|internet|fleet|planes?|aircraft|jets?)$/i;
+
+/**
+ * An airline typed by name or code ("Emirates", "qatar airways", "UA",
+ * "United starlink"), or by name before a type ("Emirates A380", "united
+ * 787"): its page. Read only once nothing else matched, so a flight ("UA
+ * 123") or a tail is never taken for its airline.
+ */
+function airlineAnswer(q: string, deps: FleetSearchDeps): string | null {
+  if (!deps.airline) return null;
+  const words = q.split(" ");
+  while (words.length > 1 && AIRLINE_TAIL_WORDS.test(words[words.length - 1])) words.pop();
+  const whole = deps.airline(words.join(" "));
+  if (whole) return whole;
+  for (let n = words.length - 1; n >= 1; n--) {
+    const rest = words.slice(n).join(" ");
+    if (!typeShape(rest)) continue;
+    const named = deps.airline(words.slice(0, n).join(" "), rest);
+    if (named) return named;
+  }
+  return null;
 }

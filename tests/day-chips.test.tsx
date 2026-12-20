@@ -15,7 +15,7 @@ import { afterAll, beforeAll, expect } from "bun:test";
 import { type Browser, type Page, chromium } from "playwright";
 import { renderToStaticMarkup } from "react-dom/server";
 import { SITES } from "../src/airlines/registry";
-import { dayChipFor, localDay } from "../src/client/flight-search";
+import { dayChipFor, localDay } from "../src/client/day-chips";
 import { FlightSearchForm } from "../src/components/flight-search-form";
 import { createApp } from "../src/server/app";
 import { CHROMIUM, NO_CHROMIUM, browserDescribe, describe, test } from "./browser";

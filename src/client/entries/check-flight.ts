@@ -1,4 +1,4 @@
-import type { RouteLineMiss } from "../../observability/view-words";
+import type { ExtensionLineAction, RouteLineMiss } from "../../observability/view-words";
 /**
  * /check-flight: the shared search form, plus a live re-check of a dated
  * permalink whose server-rendered answer was only a prediction. The server
@@ -122,8 +122,9 @@ function extensionLineShown(): HTMLElement | null {
   return line && getComputedStyle(line).display !== "none" ? line : null;
 }
 
-/** The extension line's store link was followed on this view; counted once. */
-let extensionOpened = false;
+/** The offer's links followed on this view, each counted once: its store
+ * button (`opened`) and its /chrome link (`about`), by their data-ext word. */
+const extensionFollowed = new Set<ExtensionLineAction>();
 
 function wireExtensionLine(): void {
   const line = extensionLineShown();
@@ -131,11 +132,13 @@ function wireExtensionLine(): void {
   const opened = (e: MouseEvent) => {
     // A middle click opens it too; a right click only shows the menu.
     if (e.type === "auxclick" && e.button !== 1) return;
-    if (extensionOpened || !(e.target as Element | null)?.closest?.("a")) return;
+    const said = (e.target as Element | null)?.closest?.("a[data-ext]")?.getAttribute("data-ext");
+    const word = said === "opened" || said === "about" ? said : null;
+    if (!word || extensionFollowed.has(word)) return;
     // On the shown count's rules: once per view, never on a reload or a step back.
     if (!freshArrival()) return;
-    extensionOpened = true;
-    countExtensionLine("opened");
+    extensionFollowed.add(word);
+    countExtensionLine(word);
   };
   line.addEventListener("click", opened);
   line.addEventListener("auxclick", opened);

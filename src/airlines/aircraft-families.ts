@@ -59,6 +59,9 @@ const AIRCRAFT_FAMILIES: ReadonlyArray<[RegExp, string]> = [
     "E175",
   ],
   [/ERJ.?145/i, "ERJ-145"],
+  // United's CRJ450 is a rebuilt CRJ200 (type-conversions.ts); a source that
+  // names it apart from the CRJ200 is the only way to tell the two apart.
+  [/CRJ.?450/i, "CRJ-450"],
   [/CRJ.?2/i, "CRJ-200"],
   [/CRJ.?550/i, "CRJ-550"],
   [/CRJ.?7/i, "CRJ-700"],
@@ -97,6 +100,7 @@ const FAMILY_DISPLAY: Record<string, string> = {
   B777F: "777 Freighter",
   B787: "787",
   "CRJ-200": "CRJ200",
+  "CRJ-450": "CRJ450",
   "CRJ-550": "CRJ550",
   "CRJ-700": "CRJ700",
   "ERJ-145": "ERJ-145",
@@ -144,6 +148,25 @@ export function aircraftVariantName(raw: string | null | undefined): string | nu
   }
   return null;
 }
+
+/**
+ * SQL twins of normalizeAircraftType, for the families a query must test a
+ * stored type for in place: `FAMILY_SQL[f](expr)` is 1 where
+ * normalizeAircraftType(expr) is `f` and 0 elsewhere, NULL included, on every
+ * spelling our sources use (tests/aircraft-families.test.ts holds the two to
+ * the same answers). GLOB on the upper-cased string, so case never matters.
+ */
+export const FAMILY_SQL = {
+  // /A321|^(A21N|32Q)\b/i
+  A321: (expr: string) => {
+    // The trailing space lets one pattern take a code alone and a code
+    // followed by a non-word character, as \b does.
+    const t = `(COALESCE(UPPER(${expr}), '') || ' ')`;
+    return `(${t} GLOB '*A321*' OR ${t} GLOB 'A21N[^A-Z0-9_]*' OR ${t} GLOB '32Q[^A-Z0-9_]*')`;
+  },
+} as const;
+
+export type SqlFamily = keyof typeof FAMILY_SQL;
 
 /** The matcher as data, for inline page scripts that must classify a type
  * string exactly as the server does (a hand-written second copy drifts). */

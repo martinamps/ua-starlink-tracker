@@ -4,11 +4,72 @@
 // bundle of its own that only this markup loads, so no other visitor fetches it.
 import type { SiteConfig } from "../airlines/registry";
 import { PASSENGER_REPORT_PRIVACY_NOTE } from "../server/passenger-report-fields";
-import { SPEED_CHECK_PRIVACY_NOTE, SPEED_CHECK_WHAT } from "../server/speed-check";
+import {
+  FLEET_MIN_SAMPLES,
+  MIN_DAYS,
+  MIN_PLANES,
+  SPEED_CHECK_KEEPS,
+  SPEED_CHECK_PRIVACY_NOTE,
+  SPEED_CHECK_WHAT,
+  SPEED_WINDOW_DAYS,
+  type SpeedFigure,
+  type SpeedProgress,
+} from "../server/speed-check";
 import { FlightSearchForm } from "./flight-search-form";
 import { ClientScriptTag, Eyebrow, buttonClass } from "./layout";
+import { fmt, mbps } from "./ui/format";
+import { Meter } from "./ui/meter";
 
-export function PassengerBanner({ site }: { site: SiteConfig }) {
+/** The airline's checks so far, as the box shows them beside the button. */
+export interface BannerSpeed {
+  /** "United", for "United's figure". */
+  airline: string;
+  progress: SpeedProgress | null;
+  /** Past its gates (speedFigure), or null. */
+  figure: SpeedFigure | null;
+}
+
+/** Where the passengers' checks stand: the airline's figure once it shows,
+ * and before that how many it has of the number it needs. The count is the
+ * server's at render; the script adds one for a check of theirs that counts. */
+function SpeedSoFar({ speed }: { speed: BannerSpeed }) {
+  const { airline, progress, figure } = speed;
+  if (figure) {
+    return (
+      <p id="psgr-speed-fleet" className="mt-3 text-xs text-secondary">
+        {airline} passengers' median so far: {mbps(figure.downMbps)} download and a{" "}
+        {fmt(figure.rttMs)} ms round trip, from {fmt(figure.samples)} checks in the last{" "}
+        {SPEED_WINDOW_DAYS} days.
+      </p>
+    );
+  }
+  if (!progress) return null;
+  const share = Math.min(1, progress.samples / FLEET_MIN_SAMPLES);
+  return (
+    <div
+      id="psgr-speed-progress"
+      data-samples={progress.samples}
+      data-needed={FLEET_MIN_SAMPLES}
+      className="mt-3"
+    >
+      <p className="text-xs text-secondary">
+        {airline}'s Wi-Fi speed figure appears once passengers send {fmt(FLEET_MIN_SAMPLES)} checks
+        tied to a Starlink plane, from at least {MIN_PLANES} planes on {MIN_DAYS} different days. In
+        the last {SPEED_WINDOW_DAYS} days so far:{" "}
+        <span id="psgr-speed-count">{fmt(progress.samples)}</span>.
+      </p>
+      <div id="psgr-speed-meter" className="mt-1.5">
+        <Meter
+          share={share}
+          size="sm"
+          label={`${fmt(progress.samples)} of ${fmt(FLEET_MIN_SAMPLES)} checks`}
+        />
+      </div>
+    </div>
+  );
+}
+
+export function PassengerBanner({ site, speed }: { site: SiteConfig; speed?: BannerSpeed }) {
   return (
     <>
       {/* A named region: it sits above the site bar, outside the page's main landmark. */}
@@ -31,13 +92,19 @@ export function PassengerBanner({ site }: { site: SiteConfig }) {
           {/* Once a flight is sent, later pages ask only about its speed, and
               the script names the flight here. */}
           <h2 id="psgr-title" className="mb-1 pr-6 font-display text-lg text-primary">
-            Are you on a Starlink flight?
+            How fast is the Wi-Fi on your flight?
           </h2>
+          {/* What the passenger gets, said first: the box asked for a flight
+              before it said what a tap gives, and about 1 in 14 tapped. */}
+          <p className="mb-3 pr-6 text-sm text-secondary">
+            Your connection looks like Starlink. Test it in about ten seconds and see your download
+            speed and round trip right here.
+          </p>
           <div id="psgr-ask" className="mb-4 border-b border-subtle pb-3">
-            <p className="mb-3 pr-6 text-sm text-secondary">
-              Your connection looks like Starlink. Tell us your flight number: we'll show the plane
-              our stored record has on it, and your report helps confirm this aircraft's Wi-Fi for
-              other travelers.
+            <p className="mb-2 text-sm text-secondary">
+              Type your flight number first, and your result can count toward our passengers' speed
+              figure. Send it, and we'll show the plane our stored record has on it, which helps
+              confirm this aircraft's Wi-Fi for other travelers.
             </p>
             <FlightSearchForm
               site={site}
@@ -74,25 +141,36 @@ export function PassengerBanner({ site }: { site: SiteConfig }) {
               {PASSENGER_REPORT_PRIVACY_NOTE}
             </p>
           </div>
-          {/* Nothing below runs until the button is tapped (speed-check.ts). */}
+          {/* Nothing below runs until the button is tapped (speed-check.ts).
+              The box's one large button: a full-width target on a phone. */}
           <div id="psgr-speed">
-            <button id="psgr-speed-run" type="button" className={buttonClass("secondary", "sm")}>
+            <button
+              id="psgr-speed-run"
+              type="button"
+              className={`${buttonClass("primary", "lg")} min-h-11 max-sm:w-full`}
+            >
               Test my Wi-Fi speed
             </button>
-            <p className="mt-2 text-xs text-secondary">{SPEED_CHECK_WHAT}</p>
             <output
               id="psgr-speed-result"
               aria-live="polite"
-              className="mt-2 hidden font-display text-base text-primary"
+              className="mt-3 block hidden font-display text-xl text-primary"
             />
             <p
               id="psgr-speed-saved"
               aria-live="polite"
               className="mt-1 hidden text-xs text-secondary"
             />
-            <p id="psgr-speed-privacy" className="mt-2 text-xs text-muted">
-              {SPEED_CHECK_PRIVACY_NOTE}
+            <p className="mt-2 text-xs text-secondary">
+              {SPEED_CHECK_WHAT} {SPEED_CHECK_KEEPS}
             </p>
+            {speed && <SpeedSoFar speed={speed} />}
+            <details id="psgr-speed-privacy" className="mt-2 text-xs text-muted">
+              <summary className="cursor-pointer text-secondary hover:text-accent">
+                What a check keeps
+              </summary>
+              <p className="mt-1">{SPEED_CHECK_PRIVACY_NOTE}</p>
+            </details>
           </div>
           <p id="psgr-on" className="mt-3 hidden text-xs text-secondary">
             Not on <span id="psgr-on-flight" />?{" "}
