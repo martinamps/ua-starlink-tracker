@@ -14,7 +14,7 @@ import type {
 import { STATION_NAMES, stationPhrase } from "../../utils/mod-stations";
 import { utcToday } from "../../utils/sheet-mod-note";
 import { sheetRowDated } from "../../utils/sheet-stamp";
-import { EYEBROW, H2, LINK, PANEL, SECTION_WIDE, StatValue } from "../layout";
+import { EYEBROW, H2, LINK, PANEL, SECTION_WIDE, StatValue, WRAP_AT_LARGE_TEXT } from "../layout";
 import {
   LIKELY_ID,
   LIKELY_TITLE,
@@ -186,7 +186,9 @@ export function FoldNarrowPanel({
 }) {
   return (
     <details id={id} open data-fold-narrow="" className={`${PANEL} mt-4 group/fold`}>
-      <summary className="flex cursor-pointer list-none items-baseline justify-between gap-3 group-open/fold:mb-3 [&::-webkit-details-marker]:hidden">
+      <summary
+        className={`flex cursor-pointer list-none items-baseline justify-between gap-3 group-open/fold:mb-3 [&::-webkit-details-marker]:hidden ${WRAP_AT_LARGE_TEXT}`}
+      >
         <span className={EYEBROW_TEXT}>{title}</span>{" "}
         <span className="inline-flex shrink-0 items-center gap-1.5 text-xs text-accent">
           <span className="tabular-nums">{count}</span>
@@ -280,13 +282,17 @@ export function FittingPanel({
       title="In the hangar, per the fleet sheet's notes"
       count={plural(fitting.length, "aircraft", "aircraft")}
     >
-      <ul className="grid sm:grid-cols-2 gap-x-6 gap-y-1">
+      {/* With a large browser font on a phone, a row's mark, tail and longest
+          word side by side were wider than the panel, and the column, sized
+          by its rows, ran off the screen. Now the row wraps its words under
+          the tail, and the column is never wider than the panel. */}
+      <ul className="grid grid-cols-1 sm:grid-cols-2 gap-x-6 gap-y-1">
         {fitting.map((n) => (
           <Fragment key={n.tail}>
             <li>
               <a
                 href={`${anchorBase}#t-${n.tail}`}
-                className="flex items-baseline gap-2 px-2 py-1 rounded text-sm hover:bg-surface-elevated transition-colors group"
+                className={`flex items-baseline gap-2 px-2 py-1 rounded text-sm hover:bg-surface-elevated transition-colors group ${WRAP_AT_LARGE_TEXT}`}
               >
                 <span
                   aria-hidden="true"
@@ -297,7 +303,7 @@ export function FittingPanel({
                 <span className="font-mono text-xs text-primary group-hover:text-accent transition-colors w-16 shrink-0">
                   {n.tail}
                 </span>{" "}
-                <span className="text-secondary min-w-0 flex-1">
+                <span className="text-secondary min-w-0 flex-1 @max-[17rem]/main:basis-full">
                   {capitalize(fittingPhrase(n))}
                 </span>
               </a>
