@@ -451,6 +451,114 @@ UA 567 EWR → BOS 4:00 PM 5:15 PM`;
   });
 });
 
+describe("a flight's airports", () => {
+  // Each flight's airports on its own line, one flight with none: whichever
+  // way round, it takes none of another flight's.
+  test("a line with no airports, under flights with theirs, takes none of theirs", () => {
+    const text = `QR701 on 2026-12-21 DOH → JFK
+SK925 on 2026-12-21 CPH → EWR
+UA1932 on 2026-12-21 DEN → ORD
+EI105 on 2026-12-21`;
+    expect(read(text, HUB).legs).toEqual([
+      leg("QR701", "2026-12-21", "DOH-JFK"),
+      leg("SK925", "2026-12-21", "CPH-EWR"),
+      leg("UA1932", "2026-12-21", "DEN-ORD"),
+      leg("EI105", "2026-12-21"),
+    ]);
+  });
+
+  test("a line with no airports, above a flight with its own, takes none of them", () => {
+    expect(read("EI105 on 2026-12-21\nUA1932 on 2026-12-21 DEN → ORD", HUB).legs).toEqual([
+      leg("EI105", "2026-12-21"),
+      leg("UA1932", "2026-12-21", "DEN-ORD"),
+    ]);
+  });
+
+  test("airports on a line of their own under the flight are its", () => {
+    const text = `UA1234 Dec 22
+SFO → EWR
+UA567 Dec 22
+EWR → BOS`;
+    expect(read(text).legs).toEqual([
+      leg("UA1234", "2026-12-22", "SFO-EWR"),
+      leg("UA567", "2026-12-22", "EWR-BOS"),
+    ]);
+  });
+
+  test("airports on a line of their own above the flight are its", () => {
+    const text = `SFO → EWR
+UA1234 Dec 22
+EWR → BOS
+UA567 Dec 22`;
+    expect(read(text).legs).toEqual([
+      leg("UA1234", "2026-12-22", "SFO-EWR"),
+      leg("UA567", "2026-12-22", "EWR-BOS"),
+    ]);
+  });
+
+  test("after flights with airports on their line, the last one's own line below is still its", () => {
+    const text = `UA1234 Dec 22 SFO → EWR
+UA567 Dec 22 EWR → BOS
+UA890 Dec 23
+BOS → ORD`;
+    expect(read(text).legs).toEqual([
+      leg("UA1234", "2026-12-22", "SFO-EWR"),
+      leg("UA567", "2026-12-22", "EWR-BOS"),
+      leg("UA890", "2026-12-23", "BOS-ORD"),
+    ]);
+  });
+  // Here only the vote that the other flights' airports used to swing put
+  // BOS → ORD with UA890; read alone, the text says airports follow their
+  // flight. No airports is the safe answer: a wrong pair would scope its
+  // check to a leg it never flies.
+  test("after flights with airports on their line, a line above the last one is not guessed", () => {
+    const text = `UA1234 Dec 22 SFO → EWR
+UA567 Dec 22 EWR → BOS
+BOS → ORD
+UA890 Dec 23`;
+    expect(read(text).legs).toEqual([
+      leg("UA1234", "2026-12-22", "SFO-EWR"),
+      leg("UA567", "2026-12-22", "EWR-BOS"),
+      leg("UA890", "2026-12-23"),
+    ]);
+  });
+
+  test("a flight's airports printed twice, the next flight with none: it takes neither copy", () => {
+    const text = `UA 1234  SFO → EWR  Tue, Dec 22
+San Francisco (SFO) 6:00 AM
+Newark (EWR) 2:28 PM
+UA 567  Tue, Dec 22`;
+    expect(read(text).legs).toEqual([
+      leg("UA1234", "2026-12-22", "SFO-EWR"),
+      leg("UA567", "2026-12-22"),
+    ]);
+  });
+
+  test("a trip's two ends in a header are no flight's airports", () => {
+    const text = `Your trip: San Francisco (SFO) to Boston (BOS)
+UA 1234 Dec 22
+UA 567 Dec 22
+
+UA 1234 Dec 22
+San Francisco (SFO) 6:00 AM
+Newark (EWR) 2:28 PM
+UA 567 Dec 22
+Newark (EWR) 4:10 PM
+Boston (BOS) 5:30 PM`;
+    expect(read(text).legs).toEqual([
+      leg("UA1234", "2026-12-22", "SFO-EWR"),
+      leg("UA567", "2026-12-22", "EWR-BOS"),
+    ]);
+  });
+
+  test("a line of airports between two flights is the one flight's, never both", () => {
+    expect(read("UA1234 Dec 22\nSFO → EWR\nUA567 Dec 23").legs).toEqual([
+      leg("UA1234", "2026-12-22", "SFO-EWR"),
+      leg("UA567", "2026-12-23"),
+    ]);
+  });
+});
+
 describe("a slashed date that reads both ways", () => {
   test("on the hub, a Qatar booking's 05/01/2027 is not guessed: both days are kept", () => {
     expect(read("QR 701 DOH → JFK 05/01/2027", HUB).legs).toEqual([
