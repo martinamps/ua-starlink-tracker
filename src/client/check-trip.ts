@@ -109,9 +109,10 @@ function airlinePage(config: CheckTripConfig, leg: TripLeg) {
 
 /**
  * A leg's row before its answer is in. On an airline site the row is a link
- * to the flight's page; on the hub the answer brings its own link to the
- * airline's site. A leg with no date is asked nothing: its row says so and
- * links to the flight's page, which asks for one. A leg whose date reads two
+ * to the flight's page; on the hub the answer brings its own link
+ * (hubRowLink): the airline site's page, else the hub's own. A leg with no
+ * date is asked nothing: its row says so and links to the flight's page,
+ * which asks for one. A leg whose date reads two
  * ways (05/01, or a date written after an overnight flight's times) says
  * so and is asked for each day, each answer under its day: the traveller
  * knows which they fly.
@@ -124,8 +125,8 @@ export function legRowHtml(
 ): string {
   const id = `<span class="${ID_LINE}">${legLine(leg, today)}</span>`;
   if (!leg.date) {
-    const page = config.hub ? airlinePage(config, leg) : { url: "/check-flight", site: "" };
-    const href = page ? `${page.url}/${encodeURIComponent(leg.flight)}` : null;
+    const page = (config.hub && airlinePage(config, leg)) || { url: "/check-flight" };
+    const href = `${page.url}/${encodeURIComponent(leg.flight)}`;
     if (leg.dates) {
       const days = leg.dates.map((d) => {
         const day = `<span class="${ID_LINE}">If ${esc(tripDay(d, today))}:</span> <span data-trip-day="${d}" class="${ANSWER}">Checking…</span>`;
@@ -135,9 +136,7 @@ export function legRowHtml(
       });
       return `<li data-trip-row="${i}" class="${ROW} py-3">${id} <span class="${ANSWER}">Your text's date for this flight could be ${esc(eitherDay(leg.dates, today))}. Here is each:</span>${days.join("")}</li>`;
     }
-    const link = href
-      ? ` <a href="${esc(href)}"${sisterLinkAttr(href)} rel="nofollow" class="mt-1 block py-2 text-accent hover:underline">Check ${esc(leg.flight)} with a date →</a>`
-      : "";
+    const link = ` <a href="${esc(href)}"${sisterLinkAttr(href)} rel="nofollow" class="mt-1 block py-2 text-accent hover:underline">Check ${esc(leg.flight)} with a date →</a>`;
     return `<li data-trip-row="${i}" class="${ROW} py-3">${id} <span class="${ANSWER}">We couldn't read this flight's date in your text.</span>${link}</li>`;
   }
   const waiting = `<span data-trip-answer class="${ANSWER}">Checking…</span>`;
@@ -285,11 +284,12 @@ async function answerHtml(
       ? { html: airlineAnswerHtml(answer, null), answer: true }
       : { html: esc(FAILED_OPEN), answer: false };
   }
-  const body = await askHub(check, TRIP_CHECK);
+  // A refused lookup (Safari before 16.4 sends no Sec-Fetch-Site, so the
+  // server answers "Not found") is a failure that still links the page.
+  const body = await askHub(check, TRIP_CHECK).catch(() => null);
   const words = body ? hubWords(body) : null;
-  const page = airlinePage(config, leg);
   if (!body || !words?.h) {
-    const link = page ? hubRowLink(config.airlines[leg.carrier]?.name, config.pages, check) : "";
+    const link = hubRowLink(config.airlines[leg.carrier]?.name, config.pages, check);
     return { html: `${esc(FAILED)}${link}`, answer: false };
   }
   return {
