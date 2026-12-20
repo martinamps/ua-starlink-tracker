@@ -149,6 +149,19 @@ export function coldShare(p: number, fn: string, group?: string): string {
   return `No history for ${fn} yet; ${sharePhrase(p)} is our estimate for new ${group ? `${group} ` : ""}flight numbers`;
 }
 
+/** coldShare for the model's cold-start answer, worded by the subfleet prior
+ * it came from: the one sentence the dated answer and the undated page give
+ * for a number with no history. `method` is the prediction's method. Never
+ * "fleet-wide install rate": the express cold prior is deliberately far below
+ * express penetration, because a flight number with no history is
+ * structurally a flight on unequipped regional jets. */
+export function coldEstimate(p: number, method: string | undefined, fn: string): string {
+  if (method === "fleet_prior_express") {
+    return `${coldShare(p, fn)}, which mostly fly older regional jets.`;
+  }
+  return `${coldShare(p, fn, method === "fleet_prior_mainline" ? "mainline" : undefined)}.`;
+}
+
 /** A subfleet label for prose: "Mainline (737/787)" → "mainline 737/787",
  * "Hawaiian-operated (A330/A321neo)" → "Hawaiian-operated A330/A321neo". */
 export const bandLabel = (label: string) =>

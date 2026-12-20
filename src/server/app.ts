@@ -405,7 +405,7 @@ import TimelinePage, { getTimeline, hasTimeline } from "../components/timeline-p
 import {
   approxShare,
   capitalize,
-  coldShare,
+  coldEstimate,
   flightShare,
   fmt,
   longDate,
@@ -471,7 +471,6 @@ import {
   subfleetBreakdown,
   warmPlanner,
 } from "../scripts/starlink-predictor";
-import type { Prediction } from "../scripts/starlink-predictor";
 import type {
   AircraftTypePageData,
   ApiResponse,
@@ -1862,7 +1861,7 @@ function checkFlightBody(
         message: withLegNote(
           pred.n_observations > 0
             ? `${assignmentNote}${capitalize(flightShare(pred.probability, verdict.normalized, pred.n_observations))}.`
-            : `${assignmentNote}${coldPredictionNote(pred, verdict.normalized)}`,
+            : `${assignmentNote}${coldEstimate(pred.probability, pred.method, verdict.normalized)}`,
           verdict
         ),
         ...legField(verdict),
@@ -2047,7 +2046,7 @@ async function checkAnyFlight(
       const informative = pred.n_observations > 0;
       const history = informative
         ? `${flightShare(pred.probability, verdict.normalized, pred.n_observations)}.`
-        : coldPredictionNote(pred, verdict.normalized);
+        : coldEstimate(pred.probability, pred.method, verdict.normalized);
       // Other legs of the number are scheduled; the leg note names them.
       const lead = legOffRoute(verdict)
         ? ""
@@ -5421,6 +5420,7 @@ function permalinkPrediction(
       probability: p.probability,
       n_observations: p.n_observations,
       confidence: p.confidence,
+      method: p.method,
     };
   } catch {
     return null;
@@ -5550,17 +5550,6 @@ function notObservedSince(
   if (newest <= 0) return null;
   const anchor = reader.getObservationAnchor();
   return anchor - newest > PERMALINK_STALE_NOTE_DAYS * 86400 ? newest : null;
-}
-
-/** Never "fleet-wide install rate": the express cold prior is deliberately far
- * below express penetration, because a flight number with no history is
- * structurally a flight on unequipped regional jets. */
-function coldPredictionNote(pred: Prediction, fn: string): string {
-  if (pred.method === "fleet_prior_express") {
-    return `${coldShare(pred.probability, fn)}, which mostly fly older regional jets.`;
-  }
-  const group = pred.method === "fleet_prior_mainline" ? "mainline" : undefined;
-  return `${coldShare(pred.probability, fn, group)}.`;
 }
 
 /** One-sentence answer for meta copy, worded like the page's. Never a bare

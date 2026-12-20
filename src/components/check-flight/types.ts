@@ -132,6 +132,9 @@ export interface FlightFacts {
     probability: number;
     n_observations: number;
     confidence: "high" | "medium" | "low";
+    /** Where the figure came from; a fleet_prior_* method with no
+     * observations is the estimate for a new number. */
+    method?: string;
   } | null;
   /** For carriers whose flight-number band fixes the aircraft type (AS800–999
    * on Hawaiian widebodies): that band's Starlink share, the API's "type" answer. */
