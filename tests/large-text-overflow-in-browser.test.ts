@@ -17,6 +17,11 @@
  * 320px phone, where main had shown them over the panel's margin; a box
  * compare can't see that, since clipping leaves every box where it was.
  *
+ * The pages are drawn from a copy of the snapshot with rows added in the live
+ * site's shape (liveShaped, below): the snapshot's lists are shorter, its
+ * counts narrower and its names shorter than the live site's, and on it five
+ * of the faults that the live site showed at 200% never appeared.
+ *
  * No address is opened: every request is answered by createApp(db).dispatch.
  */
 
@@ -26,7 +31,7 @@ import { type Browser, type Page, chromium } from "playwright";
 import { SITES } from "../src/airlines/registry";
 import { createApp } from "../src/server/app";
 import { CHROMIUM, NO_CHROMIUM, browserDescribe, test } from "./browser";
-import { closeBrowser, openSnapshot } from "./helpers";
+import { closeBrowser, snapshotInMemory } from "./helpers";
 
 const host = (scope: string) => {
   const site = Object.values(SITES).find((s) => s.scope === scope);
@@ -39,7 +44,10 @@ const AS = host("AS");
 
 const cases: Array<readonly [string, string, number]> = [
   [UA, "/", 320],
+  [UA, "/fleet", 320],
   [UA, "/fleet/replay", 320],
+  [UA, "/routes", 320],
+  [UA, "/timeline", 320],
   [UA, "/methodology", 320],
   [UA, "/live-tv", 320],
   [UA, "/chrome", 320],
@@ -59,6 +67,82 @@ const cases: Array<readonly [string, string, number]> = [
   [AS, "/", 320],
   [AS, "/methodology", 320],
 ];
+
+const DAY_MS = 86_400_000;
+const isoDay = (ms: number) => new Date(ms).toISOString().slice(0, 10);
+
+/**
+ * Rows in the live site's shape, each for a part that ran past a 320px phone
+ * at 200% text on the live site (20 Dec) and never did on the snapshot:
+ * - 210 E175s listed over the last ten weeks, three a day: about 20 a week
+ *   puts a two-digit count over every /fleet install-pace bar, the E175
+ *   block's figure reads "2xx/2xx", and each finished month on /timeline
+ *   lists dozens ("79 aircraft listed").
+ * - Hangar notes for four 737-800s, at stations with long names: /fleet's
+ *   "In the hangar" fold and its heading.
+ * - Two departures soon from each of four airports with long names, one
+ *   timezone each, so at least three rank on their local today whatever the
+ *   clock: /routes' airport ranking ("Houston Bush Intercontinental").
+ */
+function liveShaped(db: Database): Database {
+  const now = Date.now();
+  const nowSec = Math.floor(now / 1000);
+  const listing = db.query(
+    `INSERT INTO starlink_planes (aircraft, wifi, sheet_gid, DateFound, TailNumber, OperatedBy, fleet, verified_wifi, verified_at, airline)
+     VALUES ('ERJ-175', 'StrLnk', '13', ?, ?, 'Skywest dba UAX', 'express', 'Starlink', ?, 'UA')`
+  );
+  const roster = db.query(
+    `INSERT INTO united_fleet (tail_number, aircraft_type, first_seen_source, first_seen_at, last_seen_at, fleet, operated_by, starlink_status, verified_wifi, verified_at, airline)
+     VALUES (?, ?, 'spreadsheet', ?, ?, ?, ?, ?, ?, ?, 'UA')`
+  );
+  const e175s: string[] = [];
+  for (let i = 0; i < 210; i++) {
+    const tail = `N${600 + i}LT`;
+    e175s.push(tail);
+    listing.run(isoDay(now - (i % 70) * DAY_MS), tail, nowSec);
+    roster.run(
+      tail,
+      "ERJ-175",
+      nowSec,
+      nowSec,
+      "express",
+      "Skywest dba UAX",
+      "confirmed",
+      "Starlink",
+      nowSec
+    );
+  }
+  const note = db.query(
+    `INSERT INTO sheet_mod_notes (airline, tail_number, station, started, due_back, unsure, holds_until, read_at, induction)
+     VALUES ('UA', ?, ?, ?, ?, 0, '9999-12-31', ?, 0)`
+  );
+  ["SAL", "GIG", "BQN", "INT"].forEach((station, i) => {
+    const tail = `N${77510 + i}`;
+    roster.run(
+      tail,
+      "Boeing 737-824",
+      nowSec,
+      nowSec,
+      "mainline",
+      "United Airlines",
+      "negative",
+      "Viasat",
+      nowSec
+    );
+    note.run(tail, station, isoDay(now - 3 * DAY_MS), isoDay(now + 10 * DAY_MS), nowSec);
+  });
+  const flight = db.query(
+    `INSERT INTO upcoming_flights (tail_number, flight_number, departure_airport, arrival_airport, departure_time, arrival_time, last_updated, airline)
+     VALUES (?, ?, ?, 'DEN', ?, ?, ?, 'UA')`
+  );
+  ["IAH", "DCA", "HDN", "BGI"].forEach((origin, i) => {
+    for (const k of [0, 1]) {
+      const at = nowSec + (5 + 5 * k) * 60;
+      flight.run(e175s[2 * i + k], `UA${1400 + 2 * i + k}`, origin, at, at + 3 * 3600, nowSec);
+    }
+  });
+  return db;
+}
 
 let browser: Browser;
 let db: Database;
@@ -192,9 +276,45 @@ const countsTableCases: Array<readonly [number, number]> = [
   [320, 200],
 ];
 
+/** Each of the home page's aircraft filters that ends past its row. The list's
+ * panel clips what runs past it, so a cut-off filter never widens the page,
+ * and only its own box shows it: at 175% text on a 320px phone, EXPRESS was
+ * out of sight. */
+function filtersCut(host: string, width: number, textSize: number): Promise<string[]> {
+  return onPage(host, "/", width, (page) =>
+    page.evaluate(async (textSize) => {
+      document.documentElement.style.fontSize = `${textSize}%`;
+      await new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)));
+      const filters = [...document.querySelectorAll("button[data-filter]")];
+      if (filters.length === 0) return ["no filters"];
+      return filters.flatMap((button) => {
+        const row = button.parentElement?.getBoundingClientRect();
+        const box = button.getBoundingClientRect();
+        const text = (button.textContent ?? "").trim().replace(/\s+/g, " ");
+        return row && box.right > row.right + 0.5
+          ? [`"${text}" ends ${Math.round(box.right - row.right)}px past its row`]
+          : [];
+      });
+    }, textSize)
+  );
+}
+
+// Three filters on United's site, four on the hub's.
+const filterCases: Array<readonly [string, number, number]> = [
+  [UA, 320, 100],
+  [UA, 320, 125],
+  [UA, 320, 150],
+  [UA, 320, 175],
+  [UA, 320, 200],
+  [UA, 390, 200],
+  [HUB, 320, 100],
+  [HUB, 390, 150],
+  [HUB, 390, 200],
+];
+
 browserDescribe(import.meta.path, NO_CHROMIUM, "pages at twice the text size", () => {
   beforeAll(async () => {
-    db = openSnapshot();
+    db = liveShaped(snapshotInMemory());
     app = createApp(db);
     browser = await chromium.launch({
       executablePath: CHROMIUM ?? undefined,
@@ -215,6 +335,14 @@ browserDescribe(import.meta.path, NO_CHROMIUM, "pages at twice the text size", (
       // What sticks out is in the diff, so a failure says where to look;
       // something past the screen inside a box that scrolls is no fault.
       expect({ over, past: over > 0 ? past : [] }).toEqual({ over: 0, past: [] });
+    },
+    30_000
+  );
+
+  test.each(filterCases)(
+    "%s/ at %ipx, text at %i percent: every aircraft filter shows whole",
+    async (host, width, textSize) => {
+      expect(await filtersCut(host, width, textSize)).toEqual([]);
     },
     30_000
   );
