@@ -595,6 +595,34 @@ describe("five days at most, and taken back at once on a read that says not Star
     db.close();
   });
 
+  test("N12221 as it happened: the sheet lists it before the read, which then takes nothing back", () => {
+    // 14 Dec 2026: the ferry seen 11:28Z (UA3873 IAB-ORD, departing 14:00Z),
+    // the sheet's listing 18:48Z, our check reading Viasat 18:50Z. It never
+    // read Starlink, and was taken back five days after the ferry.
+    const db = makeFreshDb();
+    rosterJet(db, "N12221", B738, "Viasat");
+    fitNote(db, "N12221", { station: "IAB" });
+    const departs = NOW - 4 * HOUR - 48 * 60;
+    lookup(db, "N12221", departs, departs - 2 * HOUR - 32 * 60, {
+      from: "KIAB",
+      flight: "UA3873",
+    });
+    expect(listingOf(db, "N12221")?.sheet_gid).toBe(FIT_LINE_GID);
+    expect(counted(db, "N12221")).toBe(true);
+
+    // The sheet lists it and clears the note in the same edit.
+    sheetRead(db, ["N12221"], []);
+    expect(listingOf(db, "N12221")?.sheet_gid).toBe("100");
+    unitedRead(db, "N12221", "Viasat");
+    expect(listingOf(db, "N12221")?.sheet_gid).toBe("100");
+    expect(counted(db, "N12221")).toBe(true);
+    // Counted until five days after the ferry, as the sheet's listing alone
+    // would be, and no longer.
+    expect(countedAt(db, "N12221", departs + SHOP_EXIT_STANDS_SECS - 1)).toBe(true);
+    expect(countedAt(db, "N12221", departs + SHOP_EXIT_STANDS_SECS)).toBe(false);
+    db.close();
+  });
+
   test("a read of Starlink takes nothing back, nor does a page that names no provider", () => {
     const db = makeFreshDb();
     rosterJet(db, "N37541");
