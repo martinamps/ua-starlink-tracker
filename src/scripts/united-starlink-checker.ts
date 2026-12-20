@@ -1,16 +1,20 @@
 import fs from "node:fs";
 import path from "node:path";
-import type { Browser, Page } from "playwright";
-import { chromium } from "playwright-extra";
-import StealthPlugin from "puppeteer-extra-plugin-stealth";
+import { type Browser, type Page, chromium } from "playwright";
 import { looksLikeValidTailNumber } from "../airlines/registry";
 import { launchCheckingBrowser } from "../utils/checking-browser";
-import { BROWSER_USER_AGENT } from "../utils/constants";
 import { LOG_DIR, info, warn } from "../utils/logger";
 import { sleep } from "../utils/sleep";
 
-// Add stealth plugin to avoid detection
-chromium.use(StealthPlugin());
+/**
+ * Every request a check sends to United carries this, and nothing that says
+ * otherwise: no borrowed browser identity, no stealth plug-in, no hidden
+ * automation mark. The owner chose that the checker name itself (20 Dec
+ * 2026), knowing United may refuse a named robot; a refusal is an error,
+ * never a "no", so the tracker then leans on its other sources.
+ */
+export const UNITED_CHECKER_USER_AGENT =
+  "ua-starlink-tracker-united-check (+https://unitedstarlinktracker.com/methodology; https://github.com/martinamps/ua-starlink-tracker)";
 
 // Raw HTML debug output directory
 const RAW_LOG_DIR = path.join(LOG_DIR, "raw");
@@ -173,31 +177,22 @@ export async function checkStarlinkStatus(
       handleSIGINT: false,
       handleSIGTERM: false,
       handleSIGHUP: false,
-      args: [
-        "--no-sandbox",
-        "--disable-setuid-sandbox",
-        "--disable-blink-features=AutomationControlled",
-      ],
+      args: ["--no-sandbox", "--disable-setuid-sandbox"],
     });
 
-    // Create context with realistic settings
+    // The name goes in the header alone. Playwright's `userAgent` option would
+    // also make up client hints for it (platform "Windows" for a name it can't
+    // parse), so the page and its hints see the browser as it is: headless
+    // Chromium on Linux. Viewport, locale and clock are as they were: they
+    // shape how the page renders, not who is asking.
     const context = await browser.newContext({
-      userAgent: BROWSER_USER_AGENT,
+      extraHTTPHeaders: { "User-Agent": UNITED_CHECKER_USER_AGENT },
       viewport: { width: 1920, height: 1080 },
       locale: "en-US",
       timezoneId: "America/Chicago",
     });
 
     page = await context.newPage();
-
-    // Set extra headers
-    await page.setExtraHTTPHeaders({
-      "Accept-Language": "en-US,en;q=0.9",
-      Accept: "text/html,application/xhtml+xml,application/xml;q=0.9,image/webp,*/*;q=0.8",
-      "Accept-Encoding": "gzip, deflate, br",
-      Connection: "keep-alive",
-      "Upgrade-Insecure-Requests": "1",
-    });
 
     const url = flightStatusUrl(flightNumber, date, origin, destination, site);
     // Only log when running directly, not as subprocess (parent already logs context)

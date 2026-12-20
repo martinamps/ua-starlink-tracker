@@ -881,8 +881,9 @@ function holdOpen(): { dir: string; release: () => void } {
   };
 }
 
-// The checker's own options. Made anew for each launch, as the checker does:
-// the stealth plug-in edits the argument list it is handed.
+// A stealth launch's options, as the FlightRadar24 transport hands them (the
+// United check has used plain Playwright since it began naming itself). Made
+// anew for each launch: the stealth plug-in edits the argument list it is handed.
 const checkerOptions = () => ({
   headless: true,
   handleSIGINT: false,
