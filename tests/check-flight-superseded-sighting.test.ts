@@ -199,7 +199,14 @@ describe("a sighting outranked by a newer tail under another spelling is no veri
         date: DATE,
       });
       expect(isError).toBe(false);
-      expect(text.includes("verified Starlink aircraft")).toBe(c.verifiedYes);
+      // AS3444's tail read also holds its return leg on another plane, so the
+      // yes covers one leg, and opens as the page heads it: "(N606X, verified)".
+      const verifiedYes =
+        text.includes("verified Starlink aircraft") ||
+        /^⚠️ Starlink on some legs only — [^\n]* has Starlink on [^(\n]+\(\w+, verified\)/.test(
+          text
+        );
+      expect(verifiedYes).toBe(c.verifiedYes);
     });
   }
 });

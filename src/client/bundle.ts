@@ -17,6 +17,8 @@ import { BASE_RESPONSE_HEADERS } from "../utils/constants";
 const ENTRIES = [
   "flight-search",
   "check-flight",
+  // The paste-a-booking page's: it reads the text here, never on the server.
+  "check-trip",
   "hub",
   "home",
   // Only on a homepage with the route search, so the others' markup is untouched.

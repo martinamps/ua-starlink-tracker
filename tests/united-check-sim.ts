@@ -17,7 +17,8 @@ export interface SimCheck {
   /** Clock time the check started (unix seconds). */
   at: number;
   tail: string;
-  kind: "equipped" | "unequipped";
+  /** "unlisted": a tail no listing names, added with flyUnlisted. */
+  kind: "equipped" | "unequipped" | "unlisted";
   /** Which job asked. */
   by: "verifier" | "discovery";
   /** Seconds past the discovery due time, read before the check rewrote it. */
@@ -39,6 +40,12 @@ export interface SimFleet {
   retrofit(tail: string): void;
   /** Give a tail a scheduled flight, as the flight updater does once it is listed. */
   scheduleFlight(db: Database, tail: string, nowSec: number): void;
+  /**
+   * Have `tail`, whose fleet row (if any) the test makes, fly United
+   * `flight`: FR24's per-tail lookup returns it, and the stand-in answers for
+   * it, Starlink when `starlink`. Nothing is written to the database.
+   */
+  flyUnlisted(tail: string, flight: string, starlink: boolean): void;
 }
 
 /** Deterministic spread in [0, 1): seeds must not depend on Math.random. */
@@ -213,6 +220,12 @@ export function seedFleet(
     },
     retrofit(tail) {
       fitted.add(tail);
+    },
+    flyUnlisted(tail, flight, starlink) {
+      byFlight.set(flight, tail);
+      flightOf.set(tail, flight);
+      kindOf.set(tail, "unlisted");
+      if (starlink) fitted.add(tail);
     },
     scheduleFlight(handle, tail, nowSec) {
       handle

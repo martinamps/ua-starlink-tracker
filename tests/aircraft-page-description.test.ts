@@ -260,14 +260,28 @@ describe("a count the airline published carries the airline's date", () => {
 });
 
 describe("a long answer", () => {
-  const sheet = (db: Database, complete = 2, inMod = 11, awaiting = 12, fetchedAt = NOW - 3600) =>
+  /** The sheet's "Updated" cell as it types it: month/day, no year. */
+  const stampOf = (sec: number) => {
+    const d = new Date(sec * 1000);
+    return `${d.getUTCMonth() + 1}/${d.getUTCDate()} 1am`;
+  };
+  const sheet = (
+    db: Database,
+    complete = 2,
+    inMod = 11,
+    awaiting = 12,
+    fetchedAt = NOW - 3600,
+    stamp: string | null = stampOf(fetchedAt)
+  ) =>
     db
       .query(
         `INSERT INTO fleet_progress (airline, segment, type_code, total, starlink_complete, in_mod,
            verification_needed, sheet_updated, fetched_at)
-         VALUES ('UA', 'express', 'E175', 5, ?, ?, ?, '12/3 1am', ?)`
+         VALUES ('UA', 'express', 'E175', 5, ?, ?, ?, ?, ?)`
       )
-      .run(complete, inMod, awaiting, fetchedAt);
+      .run(complete, inMod, awaiting, stamp, fetchedAt);
+  /** The day `sheet` stamps its tab with by default, as a page prints it. */
+  const stampDay = (fetchedAt = NOW - 3600) => shortDate(new Date(fetchedAt * 1000).toISOString());
   const INVITATION = / See every tail and where they fly\.$/;
   /** Every tail checked, none with Starlink: "Not yet". */
   const noneYet = () => {
@@ -284,7 +298,10 @@ describe("a long answer", () => {
     sheet(db);
     const page = await draw(createApp(db), UNITED, "e175");
     expect(page.opening).toBe(page.day);
-    expect(page.description).toContain("per the United fleet progress sheet");
+    // The sheet is stamped on the page's own day, which the snippet opens with.
+    expect(page.description).toEndWith(
+      "11 more being installed and 12 awaiting verification per the United fleet progress sheet."
+    );
     expect(page.description.length).toBeLessThanOrEqual(DESCRIPTION_MAX);
     expect(page.description).toMatch(/\.$/);
     expect(page.description).not.toContain("…");
@@ -312,8 +329,7 @@ describe("a long answer", () => {
     );
     expect(page.description.length).toBeLessThanOrEqual(DESCRIPTION_MAX);
     // Everywhere else the answer is whole, in its long wording, and undated.
-    const long =
-      "3 of United's 6 E175s have Starlink (50%). 2 of them are verified against united.com. One is listed by the fleet sheet, not yet verified on united.com. 11 more being installed and 12 awaiting verification per the United fleet progress sheet.";
+    const long = `3 of United's 6 E175s have Starlink (50%). 2 of them are verified against united.com. One is listed by the fleet sheet, not yet verified on united.com. 11 more being installed and 12 awaiting verification per the United fleet progress sheet (updated ${stampDay()}).`;
     expect(page.structured).toBe(`${long} See every tail and where they fly.`);
     expect(page.social).not.toMatch(/^As of /);
     expect(long.startsWith(page.social.replace(/…$/, ""))).toBe(true);
@@ -343,9 +359,41 @@ describe("a long answer", () => {
     expect(perTheSheet).toEndWith("awaiting verification per the progress sheet.");
     expect(perTheSheet.length).toBeGreaterThan(DESCRIPTION_MAX);
     expect(page.structured).toBe(
-      "2 of United's 6 E175s have Starlink (33%). 1 tail not checked yet. 11 more being installed and 12 awaiting verification per the United fleet progress sheet. See every tail and where they fly."
+      `2 of United's 6 E175s have Starlink (33%). 1 tail not checked yet. 11 more being installed and 12 awaiting verification per the United fleet progress sheet (updated ${stampDay()}). See every tail and where they fly.`
     );
     db.close();
+  });
+
+  test("dates the sheet's figures behind a count by the tab's own stamp", async () => {
+    // 19 Dec 2026: the 787's snippet opened "As of Dec 19, 2026" and gave the
+    // widebody tab's "2 more being installed", stamped "12/10 1am". The
+    // figures now carry the tab's day wherever they follow another one.
+    const stampedAt = NOW - 9 * DAY;
+    const updated = stampDay(stampedAt);
+    const db = united(NOW - 3600);
+    sheet(db, 2, 2, 0, NOW - 3600, stampOf(stampedAt));
+    const page = await draw(createApp(db), UNITED, "e175");
+    expect(page.status).toBe(200);
+    expect(page.opening).toBe(page.day);
+    expect(page.day).not.toBe(updated);
+    expect(page.description).toBe(
+      `As of ${page.day}, 2 of United's 5 E175s have Starlink (40%). 2 more being installed per the United fleet progress sheet (updated ${updated}).`
+    );
+    expect(page.description.length).toBeLessThanOrEqual(DESCRIPTION_MAX);
+    expect(page.structured).toBe(
+      `2 of United's 5 E175s have Starlink (40%). 2 more being installed per the United fleet progress sheet (updated ${updated}). See every tail and where they fly.`
+    );
+    // With more to say, a shorter form keeps the day, never the snippet's alone.
+    const busy = united(NOW - 3600);
+    addFleet(busy, "N106SY", "unknown", { aircraftType: "ERJ-175", verifiedWifi: null });
+    sheet(busy, 2, 3, 4, NOW - 3600, stampOf(stampedAt));
+    const cut = await draw(createApp(busy), UNITED, "e175");
+    expect(cut.opening).toBe(cut.day);
+    expect(cut.description).toContain(`as of ${updated}`);
+    expect(cut.description).not.toMatch(/awaiting verification( per the progress sheet)?\.$/);
+    expect(cut.description.length).toBeLessThanOrEqual(DESCRIPTION_MAX);
+    db.close();
+    busy.close();
   });
 
   test("keeps the install news in a short form, by the sheet's word, before the invitation", async () => {
@@ -362,19 +410,70 @@ describe("a long answer", () => {
     expect(page.description.length).toBeLessThanOrEqual(DESCRIPTION_MAX);
     expect(page.description).not.toMatch(INVITATION);
     expect(page.structured).toMatch(
-      /\(each checked on united\.com\)\. The first install is under way per the United fleet progress sheet \(fetched [^)]+\)\. See every tail and where they fly\.$/
+      /\(each checked on united\.com\)\. The first install is under way per the United fleet progress sheet \(updated [^)]+\)\. See every tail and where they fly\.$/
     );
     db.close();
   });
 
-  test("dates the install news by its sheet's fetch when that is not the page's day", async () => {
+  test("the share card shortens the install news rather than drop it", async () => {
+    // United's 757 on 19 Dec 2026: 61 tails checked, none with Starlink, and
+    // the first install on the narrowbody tab stamped Dec 18. Its long
+    // description runs past the limit, so the card takes the news's short
+    // form, which names the tab's day, as a card with no day of its own must.
+    const stampedAt = NOW - 86400;
+    const updated = stampDay(stampedAt);
+    const db = makeSyntheticDb();
+    for (let i = 0; i < 61; i++) {
+      const tail = `N${500 + i}UA`;
+      addFleet(db, tail, "negative", { aircraftType: "Boeing 757-224", verifiedWifi: "Viasat" });
+    }
+    logRow(db, "UA", "N500UA", NOW - 3600, { provider: "Viasat" });
+    db.query(
+      `INSERT INTO fleet_progress (airline, segment, type_code, total, starlink_complete, in_mod,
+         verification_needed, sheet_updated, fetched_at)
+       VALUES ('UA', 'narrowbody', '752', 61, 0, 1, 0, ?, ?)`
+    ).run(stampOf(stampedAt), NOW - 3600);
+    const page = await draw(createApp(db), UNITED, "757");
+    expect(page.status).toBe(200);
+    expect(page.structured).toContain(
+      `The first install is under way per the United fleet progress sheet (updated ${updated}).`
+    );
+    expect(page.structured.length).toBeGreaterThan(DESCRIPTION_MAX);
+    expect(page.social).toBe(
+      `Not yet: 0 of 61. None of United's 61 757s has Starlink yet (each checked on united.com). One was being installed as of ${updated} per the progress sheet.`
+    );
+    expect(page.social.length).toBeLessThanOrEqual(DESCRIPTION_MAX);
+    db.close();
+  });
+
+  test("dates the install news by its sheet's own stamp, not the day we fetched it", async () => {
+    // A tab can sit unstamped for days while we fetch it hourly (the widebody
+    // tab read "12/10 1am" on 19 Dec 2026). The long sentence and the short
+    // one behind the page's day both carry the stamp's day.
+    const stampedAt = NOW - 9 * 86400;
+    const updated = shortDate(new Date(stampedAt * 1000).toISOString());
+    const db = noneYet();
+    sheet(db, 0, 1, 0, NOW - 3600, stampOf(stampedAt));
+    const page = await draw(createApp(db), UNITED, "e175");
+    expect(page.status).toBe(200);
+    expect(page.opening).toBe(page.day);
+    expect(page.day).not.toBe(updated);
+    expect(page.structured).toContain(`progress sheet (updated ${updated}).`);
+    expect(page.structured).not.toContain("fetched");
+    expect(page.description).toBe(
+      `As of ${page.day}, not yet: 0 of 5. None of United's 5 E175s has Starlink yet (each checked on united.com). One was being installed as of ${updated}.`
+    );
+    db.close();
+  });
+
+  test("dates the install news by its sheet's fetch when its stamp doesn't read", async () => {
     // The sheet is kept for two weeks after its last fetch, and the page's
-    // day moves on without it. The long sentence says when the sheet was
-    // read; a short one behind the page's day says so too.
+    // day moves on without it. With no stamp to go by, the long sentence says
+    // when the sheet was read; a short one behind the page's day says so too.
     const fetchedAt = NOW - 3 * 86400;
     const fetched = shortDate(new Date(fetchedAt * 1000).toISOString());
     const db = noneYet();
-    sheet(db, 0, 1, 0, fetchedAt);
+    sheet(db, 0, 1, 0, fetchedAt, "see tab");
     const page = await draw(createApp(db), UNITED, "e175");
     expect(page.status).toBe(200);
     expect(page.opening).toBe(page.day);
@@ -390,8 +489,9 @@ describe("a long answer", () => {
   test("stays undated when the one sentence that names the type cannot follow a day", async () => {
     // No tail verified, installs finished on the sheet: "Not verified yet."
     // and one long sentence, which already carries the sheet's own date.
+    // Its tab stamped a week before the page's day, so the day stays in it.
     const db = united(NOW - 3600, false);
-    sheet(db);
+    sheet(db, 2, 11, 12, NOW - 3600, stampOf(NOW - 7 * DAY));
     const page = await draw(createApp(db), UNITED, "e175");
     expect(page.status).toBe(200);
     expect(page.day).not.toBeNull();
