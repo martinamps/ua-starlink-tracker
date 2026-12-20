@@ -47,6 +47,8 @@ const host = (scope: string) => {
 const UA = host("UA");
 const HUB = host("ALL");
 const AS = host("AS");
+const HA = host("HA");
+const QR = host("QR");
 
 const cases: Array<readonly [string, string, number]> = [
   [UA, "/", 320],
@@ -73,6 +75,7 @@ const cases: Array<readonly [string, string, number]> = [
   [HUB, "/airlines", 768],
   [AS, "/", 320],
   [AS, "/methodology", 320],
+  [HA, "/", 320],
 ];
 
 const DAY_MS = 86_400_000;
@@ -333,6 +336,49 @@ function filtersCut(host: string, width: number, textSize: number): Promise<stri
   );
 }
 
+/** Each word of a FAQ question or an aircraft-type label that runs onto two
+ * lines. A word may still break at its hyphen ("Wi-Fi"), so each side of one
+ * counts as its own word. Keeping these words whole is what the fixes for
+ * sideways scroll must not trade away: a question held beside its toggle broke
+ * "maximize" in two with the web fonts loaded, and a type label squeezed by its
+ * figure drew "E175" a letter a line. */
+function wordsBroken(host: string, path: string): Promise<string[]> {
+  return onPage(host, path, 320, (page) =>
+    page.evaluate(async () => {
+      document.documentElement.style.fontSize = "200%";
+      for (const d of document.querySelectorAll("details")) d.open = true;
+      await new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)));
+      const broken: string[] = [];
+      for (const el of document.querySelectorAll("summary h3, .share-bar-grid > :first-child")) {
+        const walker = document.createTreeWalker(el, NodeFilter.SHOW_TEXT);
+        for (let node = walker.nextNode(); node; node = walker.nextNode()) {
+          for (const word of (node.nodeValue ?? "").matchAll(/[^\s-]+/g)) {
+            const range = document.createRange();
+            range.setStart(node, word.index);
+            range.setEnd(node, word.index + word[0].length);
+            const lines = new Set(
+              [...range.getClientRects()].filter((r) => r.width > 0).map((r) => Math.round(r.top))
+            );
+            if (lines.size > 1) broken.push(word[0]);
+          }
+        }
+      }
+      return broken;
+    })
+  );
+}
+
+// The five home pages' FAQs, and the type bars on two fleet pages.
+const wholeWordCases: Array<readonly [string, string]> = [
+  [UA, "/"],
+  [AS, "/"],
+  [HA, "/"],
+  [QR, "/"],
+  [HUB, "/"],
+  [UA, "/fleet"],
+  [HUB, "/fleet"],
+];
+
 // Three filters on United's site, four on the hub's.
 const filterCases: Array<readonly [string, number, number]> = [
   [UA, 320, 100],
@@ -381,6 +427,14 @@ browserDescribe(import.meta.path, NO_CHROMIUM, "pages at twice the text size", (
     "%s/ at %ipx, text at %i percent: every aircraft filter shows whole",
     async (host, width, textSize) => {
       expect(await filtersCut(host, width, textSize)).toEqual([]);
+    },
+    30_000
+  );
+
+  test.each(wholeWordCases)(
+    "%s%s at 320px, web fonts loaded: no question or type label breaks inside a word",
+    async (host, path) => {
+      expect(await wordsBroken(host, path)).toEqual([]);
     },
     30_000
   );
