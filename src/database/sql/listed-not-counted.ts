@@ -38,15 +38,15 @@ const UNITED_NONE_READ_WHERE = `tail_confirmed = 1 AND has_starlink = 0
 
 /**
  * When the flap is over. In our checks of united.com from 20 Nov to 20 Dec
- * 2026, 81 runs of "None" followed a Starlink read. None spanned more than
- * 3.2 hours or 8 reads (one flight looked up again and again); 80 went back
- * to Starlink within 100 hours, and the open one is a single read on 19 Dec.
- * N641SY read Starlink twice in early September, then "None" on 56 of its
- * next 58 checks into December, and the unbounded flap kept it counted. A
- * month with no Starlink read and ten "None" reads since the last one is the
- * bar SUSTAINED_OTHER (database.ts) already sets for a named provider to
- * overturn a Starlink history: past it, "None" is evidence again. Counted,
- * not spanned, so a burst of re-reads can't end it.
+ * 2026 (verify_plane spans, budget-held turns left out: they read nothing),
+ * no tail read "None" after a Starlink read, and of the 125 tails that read
+ * "None" only N641SY had ever read Starlink: 2 of its 58 checks since
+ * 7 September, and every one of its 19 from 22 Nov read "None". The
+ * unbounded flap kept it counted. The August runs kept no lengths, so nothing measured
+ * sizes the end. It takes the bar SUSTAINED_OTHER (database.ts) already sets
+ * for a named provider to overturn a Starlink history: a month with no
+ * Starlink read and ten "None" reads since the last one. Past it, "None" is
+ * evidence again. Counted, not spanned, so a burst of re-reads can't end it.
  */
 const REGIONAL_FLAP_ENDS = { quietSec: TRAILING_WINDOW_SEC, minNoneObs: 10 };
 
@@ -56,8 +56,10 @@ const REGIONAL_FLAP_ENDS = { quietSec: TRAILING_WINDOW_SEC, minNoneObs: 10 };
  * log every one of 34 runs of 3+ "None" after a Starlink read went back to
  * Starlink, while tails with no Starlink read kept "None" for good (N786SK,
  * 20 of 20). So a "None" read is no evidence on a tail with a Starlink read
- * on united.com, until REGIONAL_FLAP_ENDS. The consensus discounts by it and
- * uncountedReason hides by it: "no Wi-Fi" is lasting exactly when it is false.
+ * on united.com, until REGIONAL_FLAP_ENDS. The consensus discounts by it (and
+ * on an established Starlink history whatever it says, database.ts
+ * DISCOUNT_UNITED_NONE_AFTER_STARLINK) and uncountedReason hides by it: "no
+ * Wi-Fi" is lasting exactly when it is false.
  *
  * `ofTail` scopes the log's unqualified columns to the tail (and its airline);
  * `now` is a SQL expression in unix seconds. Both may be correlated.

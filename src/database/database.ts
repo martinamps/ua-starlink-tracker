@@ -5092,7 +5092,11 @@ export interface WifiConsensus {
  * "None" is not evidence — only a named competing provider (Viasat,
  * Panasonic, Thales, Gogo) can flip it negative. Tails with no Starlink
  * history (N786SK: 20× None) keep None as a real verdict, and so does a tail
- * whose flap has ended (N641SY).
+ * whose flap has ended (N641SY), unless its Starlink history is established
+ * (ESTABLISHED_STARLINK). There None stays no evidence either way: only
+ * SUSTAINED_OTHER's named reads overturn such a history, and a month of None
+ * fed to holdEstablishedStarlink would come out a Starlink verdict, counting
+ * a listing our reads had settled off Starlink.
  */
 const DISCOUNT_UNITED_NONE_AFTER_STARLINK = true;
 
@@ -5156,14 +5160,16 @@ const NONE_ONLY_AFTER_STARLINK: WifiConsensus = {
   rule: "regional_flap",
 };
 
-/** United "None" flaps dropped while the tail's regional flap holds; null when
- * nothing named survives (see DISCOUNT_UNITED_NONE_AFTER_STARLINK). */
+/** United "None" flaps dropped while the tail's regional flap holds, or on an
+ * established Starlink history; null when nothing named survives (see
+ * DISCOUNT_UNITED_NONE_AFTER_STARLINK). */
 function discountRegionalFlaps(
   obs: ConsensusObservation[],
-  flapHolds: () => boolean
+  flapHolds: () => boolean,
+  history: () => StarlinkHistory | null
 ): ConsensusObservation[] | null {
   if (!DISCOUNT_UNITED_NONE_AFTER_STARLINK || !obs.some(isUnitedNoneObservation)) return obs;
-  if (!flapHolds()) return obs;
+  if (!flapHolds() && !establishedStarlink(history())) return obs;
   const named = obs.filter((o) => !isUnitedNoneObservation(o));
   return named.length === 0 ? null : named;
 }
@@ -5284,6 +5290,14 @@ type HistoryRow = Omit<StarlinkHistory, "independentListing" | "settledOff"> & {
   tail_number: string;
 };
 
+function establishedStarlink(h: StarlinkHistory | null): h is StarlinkHistory {
+  return (
+    h !== null &&
+    h.starlinkObs >= ESTABLISHED_STARLINK.minObs &&
+    h.lastStarlinkAt - h.firstStarlinkAt >= ESTABLISHED_STARLINK.minSpanSec
+  );
+}
+
 const SETTLED_OFF_WHERE = "starlink_status = 'negative'";
 
 /** All-time Starlink history per tail over the rows the settle reads (clean,
@@ -5357,13 +5371,7 @@ function holdEstablishedStarlink(
 ): WifiConsensus {
   if (c.rule !== "majority_other" && c.rule !== "ambiguous") return c;
   const h = history();
-  if (
-    !h ||
-    h.starlinkObs < ESTABLISHED_STARLINK.minObs ||
-    h.lastStarlinkAt - h.firstStarlinkAt < ESTABLISHED_STARLINK.minSpanSec
-  ) {
-    return c;
-  }
+  if (!establishedStarlink(h)) return c;
   const sustained =
     now - h.lastStarlinkAt >= SUSTAINED_OTHER.quietSec &&
     h.otherSince >= SUSTAINED_OTHER.minOtherObs &&
@@ -5425,22 +5433,24 @@ export function computeWifiConsensus(
     [tailNumber, ...sources, cutoff, ...preService.params]
   );
 
+  let history: StarlinkHistory | null | undefined;
+  const historyOf = () => {
+    if (history === undefined) history = starlinkHistory(db, tailNumber, sources, opts.airline);
+    return history;
+  };
   // Primary: only tail_confirmed=1 (post-fix clean data)
   const confirmed = discountRegionalFlaps(
     db
       .query(`SELECT has_starlink, wifi_provider, source, checked_at FROM starlink_verification_log
       WHERE ${base.sql} AND tail_confirmed = 1 ORDER BY checked_at DESC`)
       .all(...base.params) as ConsensusObservation[],
-    () => regionalFlapHolds(db, tailNumber, opts.airline, now)
+    () => regionalFlapHolds(db, tailNumber, opts.airline, now),
+    historyOf
   );
   if (confirmed === null) return NONE_ONLY_AFTER_STARLINK;
   if (confirmed.length > 0) {
     return withFirstRead(
-      holdEstablishedStarlink(
-        settleConsensus(confirmed, rule),
-        () => starlinkHistory(db, tailNumber, sources, opts.airline),
-        now
-      ),
+      holdEstablishedStarlink(settleConsensus(confirmed, rule), historyOf, now),
       confirmed,
       rule,
       now,
@@ -6151,7 +6161,11 @@ function reconcileAirlineConsensus(
   const heal = listed.flatMap(({ tail, current, current_at, sheet_row, sheet_gid, fleet }) => {
     const window = obsByTail.get(tail);
     if (!window) return [];
-    const obs = discountRegionalFlaps(window, () => regionalFlapHolds(db, tail, airline, now));
+    const obs = discountRegionalFlaps(
+      window,
+      () => regionalFlapHolds(db, tail, airline, now),
+      () => historyOf(tail)
+    );
     if (!obs?.length) return [];
     const settled = withFirstRead(
       holdEstablishedStarlink(settleConsensus(obs, rule), () => historyOf(tail), now),

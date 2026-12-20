@@ -251,11 +251,11 @@ describe("computeWifiConsensus — regional None flap", () => {
     expect(verdictOf(db, "N641SY")).toBe("Starlink");
   });
 
-  test("an established Starlink history still holds over an ended flap", () => {
+  test("an established Starlink history keeps the flap: None settles nothing either way", () => {
     const db = ended([110, 105, 100], everyFewDays(95, 1, 3));
     const c = computeWifiConsensus(db, "N641SY", { airline: "UA" });
     db.close();
-    expect(c).toMatchObject({ verdict: "Starlink", rule: "disputed_hold" });
+    expect(c).toMatchObject({ verdict: null, rule: "regional_flap" });
   });
 
   test("a parked tail with only old Starlink reads has nothing to settle", () => {

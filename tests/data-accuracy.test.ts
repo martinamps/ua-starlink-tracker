@@ -306,6 +306,40 @@ describe("a regional flap that has ended", () => {
     expect(counted()).toBe(before);
     db.close();
   });
+
+  test("on an established history it writes nothing: a listing settled off Starlink stays out, an unsettled one stays listed", () => {
+    const db = makeSyntheticDb();
+    const counted = () =>
+      equippedCountsByAirline(db).find((r) => r.airline === "UA")?.equipped ?? 0;
+    const wifiOf = (tail: string) =>
+      (
+        db
+          .query("SELECT verified_wifi AS w FROM starlink_planes WHERE TailNumber = ?")
+          .get(tail) as {
+          w: string | null;
+        }
+      ).w;
+    addPlane(db, "N7OFF", "None", { aircraft: "Embraer E175" });
+    addFleet(db, "N7OFF", "negative", {
+      aircraftType: "Embraer E175",
+      verifiedWifi: "None",
+      verifiedAt: NOW - 200 * 86400,
+    });
+    addPlane(db, "N7HLD", null, { aircraft: "Embraer E175" });
+    addFleet(db, "N7HLD", "unknown", { aircraftType: "Embraer E175" });
+    for (const tail of ["N7OFF", "N7HLD"]) {
+      for (const d of [130, 127, 124]) check(db, tail, NOW - d * 86400, "Starlink");
+      for (let d = 100; d >= 1; d -= 3) check(db, tail, NOW - d * 86400, "None");
+    }
+    const before = counted();
+
+    expect(reconcileConsensus(db, NOW)).toBe(0);
+    expect(counted()).toBe(before);
+    expect(wifiOf("N7OFF")).toBe("None");
+    expect(statusOf(db, "N7OFF")).toBe("negative");
+    expect(wifiOf("N7HLD")).toBeNull();
+    db.close();
+  });
 });
 
 describe("a run of another provider after Starlink", () => {
