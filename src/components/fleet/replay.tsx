@@ -10,7 +10,7 @@ import {
 import { isStarlinkProvider } from "../../database/sql/equipped";
 import type { FleetFamily } from "../../types";
 import { scriptSafeJson } from "../faq";
-import { buttonClass } from "../layout";
+import { WRAP_AT_LARGE_TEXT, buttonClass } from "../layout";
 import { fmt, shortDate } from "../ui/format";
 
 const DAY_SEC = 86_400;
@@ -146,7 +146,8 @@ export function HangarReplayControl({ data }: { data: HangarReplayData }) {
   return (
     <>
       <div className="js-replay hangar-replay sticky top-0 z-10 py-2 md:max-w-3xl" hidden>
-        <div className="flex items-center gap-3">
+        {/* At a larger font on a phone the count takes a line of its own. */}
+        <div className={`flex items-center gap-3 ${WRAP_AT_LARGE_TEXT}`}>
           <button
             type="button"
             className={`js-replay-play ${buttonClass("primary", "sm")} min-h-11 min-w-28`}
@@ -157,7 +158,10 @@ export function HangarReplayControl({ data }: { data: HangarReplayData }) {
             <span className="js-replay-label">Play</span>{" "}
             <span className="sr-only">the rollout, aircraft by aircraft</span>
           </button>{" "}
-          <p className="min-w-0 flex-1 leading-tight" aria-hidden="true">
+          <p
+            className="min-w-0 flex-1 leading-tight @max-[17rem]/main:basis-full"
+            aria-hidden="true"
+          >
             <span className="js-replay-count font-display text-2xl text-accent tabular-nums">
               {fmt(total)}
             </span>{" "}
