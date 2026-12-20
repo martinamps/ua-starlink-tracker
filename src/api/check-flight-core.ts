@@ -33,7 +33,7 @@ import {
   wifiPhaseFamilies,
 } from "../airlines/registry";
 import { conversionOddsNote } from "../airlines/type-conversions";
-import { type DayLeg, datePassed } from "../client/flight-answer";
+import { type DayLeg, datePassed, unansweredLegs } from "../client/flight-answer";
 import type { AssignmentLogRow } from "../database/assignment-log";
 import type {
   DepartureSlot,
@@ -1585,6 +1585,61 @@ export function legsHeldTogether(
   return [...out.values()]
     .sort((a, b) => b.days - a.days || b.last.localeCompare(a.last))
     .map(({ origin, destination, heldWith }) => ({ origin, destination, heldWith }));
+}
+
+/** A leg an answer names, as the wire's flights carry it. */
+export interface AnsweredLeg {
+  departure_airport?: string | null;
+  arrival_airport?: string | null;
+}
+
+/**
+ * The date's legs an answer for the whole number has to tell its own apart
+ * from: what the dated page lists beside its card and the assistant's text
+ * names. A yes (`yes` true, `flights` its Starlink legs) keeps only the legs
+ * it does not cover, so a yes that covers the day carries none. Any other
+ * answer keeps every leg, or none when the number flies one. A no names its
+ * own aircraft; callers don't ask for it.
+ */
+export function dayLegsBeside(
+  cfg: AirlineConfig,
+  reader: ScopedReader,
+  flightNumber: string,
+  date: string,
+  flights: AnsweredLeg[],
+  yes: boolean,
+  now = unixNow()
+): DayLeg[] {
+  if (cfg.statementRule) return [];
+  const legs = flightDayLegs(cfg, reader, flightNumber, date, now);
+  // A leg we hold no row for on this date is named only where the number was
+  // held on it beside a leg of this date (legsHeldTogether): the one trace of
+  // a leg flown by a plane we hold no schedule for. With no leg held yet, the
+  // browser's re-check picks among the legs the number flies together.
+  const heldToday = new Set(legs.map(legPairKey));
+  for (const f of flights) {
+    if (!f.departure_airport || !f.arrival_airport) continue;
+    heldToday.add(
+      legPairKey({ origin: toIata(f.departure_airport), destination: toIata(f.arrival_airport) })
+    );
+  }
+  for (const c of legsHeldTogether(cfg, reader, flightNumber, date, now)) {
+    const origin = toIata(c.origin);
+    const destination = toIata(c.destination);
+    if (!/^[A-Z]{3}$/.test(origin) || !/^[A-Z]{3}$/.test(destination)) continue;
+    if (heldToday.has(legPairKey({ origin, destination }))) continue;
+    if (heldToday.size > 0 && !c.heldWith.some((k) => heldToday.has(k))) continue;
+    legs.push({
+      origin,
+      destination,
+      departure_time: null,
+      tail: null,
+      starlink: null,
+      dated: false,
+    });
+  }
+  if (yes) return unansweredLegs(flights, legs);
+  return legs.length > 1 ? legs : [];
 }
 
 /**
