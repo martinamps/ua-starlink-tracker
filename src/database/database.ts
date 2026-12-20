@@ -5629,9 +5629,11 @@ const isFirstReadRule = (rule: string | undefined): rule is FirstReadRule =>
  * confirms it; a verdict of another provider takes it back when our newest
  * read names another provider or the sheet's row is gone, and writes that
  * provider to the listing and the roster so the sheet's row cannot keep the
- * tail counted. A verdict of another provider with the row still there and
- * our newest read Starlink is the ordinary rule's older reads outvoting it,
- * no reason a reader could be told: the count stands.
+ * tail counted. So does a verdict of no Wi-Fi: the settle reaches it only on
+ * reads it no longer drops as the regional flap, and its writer puts None on
+ * the listing either way. A verdict of another provider with the row still
+ * there and our newest read Starlink is the ordinary rule's older reads
+ * outvoting it, no reason a reader could be told: the count stands.
  */
 export function applyFirstRead(
   db: Database,
@@ -5722,8 +5724,16 @@ export function applyFirstRead(
         )
         .get(tail, airline) as { has_starlink: number } | null;
       const readOther = newest != null && newest.has_starlink !== 1;
-      if (sheetRow && !readOther) return null;
-      const reason: FirstReadTakeBackReason = readOther ? "other_provider" : "sheet_delisted";
+      // A settle on no Wi-Fi ends the count whatever the newest named read
+      // says: its writer puts None on the listing. Left standing, the stamp
+      // would date a later count by this old read.
+      const noWifi = /^(none)?$/i.test(provider.trim());
+      if (sheetRow && !readOther && !noWifi) return null;
+      const reason: FirstReadTakeBackReason = readOther
+        ? "other_provider"
+        : sheetRow
+          ? "no_wifi"
+          : "sheet_delisted";
       db.transaction(() => {
         db.query(
           "UPDATE starlink_planes SET verified_wifi = ?, verified_at = ?, starlink_settled_at = NULL WHERE TailNumber = ? AND airline = ?"
