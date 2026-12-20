@@ -2,7 +2,7 @@ import { Fragment } from "react";
 import { aircraftName } from "../../airlines/aircraft-families";
 import { formatFactDate } from "../../airlines/rollout-facts";
 import type { BodyClass, FleetCarrier, FleetFamily, FleetTail, WifiProvider } from "../../types";
-import { Eyebrow, LINK, Section } from "../layout";
+import { Eyebrow, LINK, Section, WRAP_AT_LARGE_TEXT } from "../layout";
 import { capitalize, fmt, pct } from "../ui/format";
 import { Meter } from "../ui/meter";
 import {
@@ -263,15 +263,22 @@ export function TypeBarsSection({
           </>
         }
       />
-      <div className="grid gap-x-8 gap-y-6 lg:grid-cols-3">
+      {/* One column below lg, so a group is as wide as the panel: an implicit
+          column took its widest heading's width, and at large text that ran
+          past the panel, and past a 320px phone in the fallback font. */}
+      <div className="grid grid-cols-1 gap-x-8 gap-y-6 lg:grid-cols-3">
         {groups.map((g) => {
           const live = g.families.filter((f) => !f.outsideProgramme);
           const total = live.reduce((s, f) => s + f.total, 0);
           const starlink = live.reduce((s, f) => s + shown(f), 0);
           return (
             <div key={g.key}>
-              <h3 className="flex items-baseline justify-between gap-3 border-b border-subtle pb-2 text-sm">
-                <span className="font-display text-base text-primary">{g.label}</span>{" "}
+              <h3
+                className={`flex items-baseline justify-between gap-3 border-b border-subtle pb-2 text-sm ${WRAP_AT_LARGE_TEXT}`}
+              >
+                <span className="min-w-0 font-display text-base text-primary wrap-break-word">
+                  {g.label}
+                </span>{" "}
                 <span className="text-muted tabular-nums">
                   {fmt(starlink)} of {fmt(total)} · {pct(starlink, total)}
                 </span>

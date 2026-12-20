@@ -11,6 +11,12 @@
  * The root font is raised the way a reader's browser setting raises it: rem
  * grows, and so does every container query written in rem.
  *
+ * Each page is measured twice: with the site's web fonts, and with them
+ * refused. Both are font-display: optional, so a first visit on a slow phone
+ * connection keeps the fallback font for the whole page view, and the
+ * fallback is wider: at 320px and 200% /fleet's aircraft-type groups fit in
+ * Rajdhani and ran 33px past the screen without it.
+ *
  * The hub's "All N counts" table is held tighter, at every text size: no cell
  * may be wider than its content box, or reach past the table's frame. A frame
  * that scrolled sideways once hid the end of its sources at normal text on a
@@ -46,6 +52,7 @@ const cases: Array<readonly [string, string, number]> = [
   [UA, "/", 320],
   [UA, "/fleet", 320],
   [UA, "/fleet/replay", 320],
+  [UA, "/fleet/e175", 320],
   [UA, "/routes", 320],
   [UA, "/timeline", 320],
   [UA, "/methodology", 320],
@@ -148,12 +155,14 @@ let browser: Browser;
 let db: Database;
 let app: ReturnType<typeof createApp>;
 
-/** Opens a page answered by the app, at a width, and hands it to `read`. */
+/** Opens a page answered by the app, at a width, and hands it to `read`.
+ * `fonts: false` refuses the web fonts, as a slow first visit does. */
 async function onPage<T>(
   host: string,
   path: string,
   width: number,
-  read: (page: Page) => Promise<T>
+  read: (page: Page) => Promise<T>,
+  { fonts = true } = {}
 ): Promise<T> {
   const context = await browser.newContext({
     viewport: { width, height: 800 },
@@ -168,6 +177,7 @@ async function onPage<T>(
     await context.route("**/*", async (route) => {
       const url = new URL(route.request().url());
       if (url.host !== host) return route.abort();
+      if (!fonts && url.pathname.endsWith(".woff2")) return route.abort();
       const res = await app.dispatch(
         new Request(`http://x${url.pathname}${url.search}`, { headers: { Host: host } })
       );
@@ -191,35 +201,46 @@ async function onPage<T>(
 function sideways(
   host: string,
   path: string,
-  width: number
+  width: number,
+  fonts: boolean
 ): Promise<{ over: number; past: string[] }> {
-  return onPage(host, path, width, (page) =>
-    page.evaluate(async () => {
-      document.documentElement.style.fontSize = "200%";
-      for (const d of document.querySelectorAll("details")) d.open = true;
-      await new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)));
-      const root = document.documentElement;
-      const screen = root.clientWidth;
-      const past: string[] = [];
-      // The phone menu's links, or a row of cards, run on past the screen
-      // inside a box that scrolls them; naming them would crowd out what
-      // widens the page.
-      const inScroller = (el: Element) => {
-        for (let up = el.parentElement; up; up = up.parentElement) {
-          if (getComputedStyle(up).overflowX !== "visible") return true;
+  return onPage(
+    host,
+    path,
+    width,
+    (page) =>
+      page.evaluate(async () => {
+        document.documentElement.style.fontSize = "200%";
+        for (const d of document.querySelectorAll("details")) d.open = true;
+        await new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)));
+        const root = document.documentElement;
+        const screen = root.clientWidth;
+        const past: string[] = [];
+        // The phone menu's links, or a row of cards, run on past the screen
+        // inside a box that scrolls them; naming them would crowd out what
+        // widens the page.
+        const inScroller = (el: Element) => {
+          for (let up = el.parentElement; up; up = up.parentElement) {
+            if (getComputedStyle(up).overflowX !== "visible") return true;
+          }
+          return false;
+        };
+        for (const el of document.body.querySelectorAll("*")) {
+          const right = el.getBoundingClientRect().right;
+          const parent = el.parentElement?.getBoundingClientRect().right ?? 0;
+          if (
+            right > screen + 0.5 &&
+            parent <= screen + 0.5 &&
+            !inScroller(el) &&
+            past.length < 5
+          ) {
+            const text = (el.textContent ?? "").trim().replace(/\s+/g, " ").slice(0, 40);
+            past.push(`<${el.tagName.toLowerCase()}> "${text}" +${Math.round(right - screen)}px`);
+          }
         }
-        return false;
-      };
-      for (const el of document.body.querySelectorAll("*")) {
-        const right = el.getBoundingClientRect().right;
-        const parent = el.parentElement?.getBoundingClientRect().right ?? 0;
-        if (right > screen + 0.5 && parent <= screen + 0.5 && !inScroller(el) && past.length < 5) {
-          const text = (el.textContent ?? "").trim().replace(/\s+/g, " ").slice(0, 40);
-          past.push(`<${el.tagName.toLowerCase()}> "${text}" +${Math.round(right - screen)}px`);
-        }
-      }
-      return { over: root.scrollWidth - screen, past };
-    })
+        return { over: root.scrollWidth - screen, past };
+      }),
+    { fonts }
   );
 }
 
@@ -328,10 +349,14 @@ browserDescribe(import.meta.path, NO_CHROMIUM, "pages at twice the text size", (
     db?.close();
   });
 
-  test.each(cases)(
-    "%s%s at %ipx: nothing scrolls sideways",
-    async (host, path, width) => {
-      const { over, past } = await sideways(host, path, width);
+  test.each(
+    cases.flatMap(([host, path, width]) =>
+      [true, false].map((fonts) => [host, path, width, fonts] as const)
+    )
+  )(
+    "%s%s at %ipx, web fonts %p: nothing scrolls sideways",
+    async (host, path, width, fonts) => {
+      const { over, past } = await sideways(host, path, width, fonts);
       // What sticks out is in the diff, so a failure says where to look;
       // something past the screen inside a box that scrolls is no fault.
       expect({ over, past: over > 0 ? past : [] }).toEqual({ over: 0, past: [] });

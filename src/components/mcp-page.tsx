@@ -114,7 +114,7 @@ export default function McpPage({ site, pageLinks, currentPath }: McpPageProps) 
       <div className="relative max-w-2xl mx-auto w-full mb-8">
         <Panel pad="sm">
           <Eyebrow className="mb-2">Claude Desktop · Settings → Connectors → Add</Eyebrow>
-          <div className="flex items-center gap-2">
+          <div className="flex flex-wrap items-center gap-2">
             <code className="flex-1 font-mono text-sm text-accent break-all select-all bg-base rounded px-3 py-2 border border-subtle">
               {mcpUrl}
             </code>
@@ -244,7 +244,7 @@ export default function McpPage({ site, pageLinks, currentPath }: McpPageProps) 
               <code className="block font-mono text-xs text-accent break-all select-all bg-base rounded px-3 py-2 border border-subtle">
                 {claudeCodeCommand}
               </code>
-              <p className="flex items-center gap-2 pt-1">
+              <p className="flex flex-wrap items-center gap-2 pt-1">
                 <ButtonLink href={cursorInstallUrl} size="sm">
                   Add to Cursor
                 </ButtonLink>

@@ -105,7 +105,7 @@ function Accordion({ item }: { item: FaqEntry }) {
   return (
     <details className="group py-4">
       <summary className="flex cursor-pointer list-none items-start justify-between">
-        <h3 className="font-display text-base text-secondary transition-colors group-hover:text-accent">
+        <h3 className="min-w-0 font-display text-base text-secondary wrap-break-word transition-colors group-hover:text-accent">
           {item.q}
         </h3>
         <svg
