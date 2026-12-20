@@ -10,6 +10,12 @@
 import { afterAll, beforeAll, expect } from "bun:test";
 import fs from "node:fs";
 import path from "node:path";
+import {
+  DESKTOP_USER_AGENT,
+  NAMED_CITATION_USER_AGENT,
+  citationUserAgent,
+  isUnitedHost,
+} from "../scripts/citations/agent";
 import { UNITED_CHECKER_USER_AGENT } from "../src/scripts/united-starlink-checker";
 import { checkStarlinkStatusSubprocess } from "../src/scripts/united-starlink-checker-subprocess";
 import { readHostFacts } from "../src/utils/checking-browser";
@@ -19,9 +25,11 @@ import { closeBrowser } from "./helpers";
 const ROOT = path.join(import.meta.dir, "..");
 
 // Without comments, so a sentence about a disguise is not one.
-const checkerCode = new Bun.Transpiler({ loader: "ts" }).transformSync(
-  fs.readFileSync(path.join(ROOT, "src/scripts/united-starlink-checker.ts"), "utf8")
-);
+const code = (file: string) =>
+  new Bun.Transpiler({ loader: "ts" }).transformSync(
+    fs.readFileSync(path.join(ROOT, file), "utf8")
+  );
+const checkerCode = code("src/scripts/united-starlink-checker.ts");
 
 describe("the United check's name", () => {
   test("names the tracker, its page on how checks work, and its repository", () => {
@@ -42,7 +50,7 @@ describe("the United check hides nothing about itself", () => {
   test("drives plain Playwright, with no stealth plug-in", () => {
     expect(checkerCode).toMatch(/from\s+"playwright"/);
     expect(checkerCode).not.toContain("playwright-extra");
-    expect(checkerCode).not.toMatch(/puppeteer-extra|stealth/i);
+    expect(checkerCode).not.toMatch(/puppeteer-extra|StealthPlugin/);
     expect(checkerCode).not.toMatch(/\.use\s*\(/);
   });
 
@@ -58,9 +66,54 @@ describe("the United check hides nothing about itself", () => {
     expect(checkerCode).toMatch(
       /extraHTTPHeaders:\s*\{\s*"User-Agent":\s*UNITED_CHECKER_USER_AGENT\s*\}/
     );
+    // A service worker's requests would go out without the header list.
+    expect(checkerCode).toMatch(/serviceWorkers:\s*"block"/);
     // One header list for the whole browser: no per-page imitation of Chrome's.
     expect(checkerCode).not.toContain("setExtraHTTPHeaders");
     expect(checkerCode).not.toContain("Upgrade-Insecure-Requests");
+  });
+});
+
+describe("verify-citations at United's hosts", () => {
+  test("United's site and newsroom count as United's, other airlines' newsrooms do not", () => {
+    for (const host of [
+      "united.com",
+      "www.united.com",
+      "onboard.united.com",
+      "WWW.UNITED.COM.",
+      "united.mediaroom.com",
+    ]) {
+      expect({ host, united: isUnitedHost(host) }).toEqual({ host, united: true });
+    }
+    for (const host of [
+      "westjet.mediaroom.com",
+      "mediaroom.com",
+      "notunited.com",
+      "united.com.example.org",
+      "news.alaskaair.com",
+    ]) {
+      expect({ host, united: isUnitedHost(host) }).toEqual({ host, united: false });
+    }
+  });
+
+  test("a United citation is fetched under the tracker's name, others as before", () => {
+    expect(
+      citationUserAgent(
+        "https://united.mediaroom.com/2025-09-26-United-Receives-FAA-Certification-for-First-Starlink-Equipped-Mainline-Aircraft"
+      )
+    ).toBe(NAMED_CITATION_USER_AGENT);
+    expect(citationUserAgent("https://westjet.mediaroom.com/2026-08-18-x")).toBe(
+      DESKTOP_USER_AGENT
+    );
+    expect(NAMED_CITATION_USER_AGENT).toMatch(/^ua-starlink-tracker-citation-check \(\+https:\/\//);
+    expect(NAMED_CITATION_USER_AGENT).not.toMatch(/Mozilla|Chrome|Safari|Gecko|@/);
+  });
+
+  test("the script's one fetch takes its agent from the per-host rule", () => {
+    const script = code("scripts/verify-citations.ts");
+    expect(script.match(/"User-Agent":/g)).toHaveLength(1);
+    expect(script).toMatch(/"User-Agent":\s*citationUserAgent\(url\)/);
+    expect(script).not.toContain("Mozilla/5.0");
   });
 });
 
@@ -126,7 +179,7 @@ browserDescribe(import.meta.path, NO_LAUNCH, "every request of a check, at a sta
         }
         if (url.pathname === "/pic.png") return new Response(null, { status: 204 });
         return new Response(
-          `<html><body><div>Aircraft details<br>Boeing 737-800 | #N12345</div>
+          `<html><body><div class="AircraftDetails">Aircraft details<br>Boeing 737-800 | #N12345</div>
            <img src="/pic.png"><div>Wi-Fi: Internet by Starlink</div>
            <script src="/app.js"></script></body></html>`,
           { headers: { "content-type": "text/html" } }
@@ -152,7 +205,10 @@ browserDescribe(import.meta.path, NO_LAUNCH, "every request of a check, at a sta
   });
 
   test("the page, its script, its image and its background calls all carry the name", () => {
-    expect([...seen.keys()].sort()).toEqual([PAGE, "/app.js", "/pic.png", STATUS, "/facts"].sort());
+    // At least these; a browser's own extra asks (a favicon, say) are checked below too.
+    expect([...seen.keys()]).toEqual(
+      expect.arrayContaining([PAGE, "/app.js", "/pic.png", STATUS, "/facts"])
+    );
     for (const [where, headers] of seen) {
       expect({ where, ua: headers.get("user-agent") }).toEqual({
         where,

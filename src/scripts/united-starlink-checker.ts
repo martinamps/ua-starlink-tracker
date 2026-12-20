@@ -184,9 +184,12 @@ export async function checkStarlinkStatus(
     // also make up client hints for it (platform "Windows" for a name it can't
     // parse), so the page and its hints see the browser as it is: headless
     // Chromium on Linux. Viewport, locale and clock are as they were: they
-    // shape how the page renders, not who is asking.
+    // shape how the page renders, not who is asking. No service worker: its
+    // requests would not carry the page's header list, so every request comes
+    // from the page itself.
     const context = await browser.newContext({
       extraHTTPHeaders: { "User-Agent": UNITED_CHECKER_USER_AGENT },
+      serviceWorkers: "block",
       viewport: { width: 1920, height: 1080 },
       locale: "en-US",
       timezoneId: "America/Chicago",
