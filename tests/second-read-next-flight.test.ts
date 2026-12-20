@@ -333,22 +333,6 @@ describe("the two-read rule and the sheet's listed tails stay as they were", () 
     sim.db.close();
   });
 
-  test("a tail with a reading of another provider in the window waits on three in a row, on the daily pace", async () => {
-    const sim = seed({ tails: 1 });
-    const [tail] = sim.tails;
-    sim.db
-      .query(
-        `INSERT INTO starlink_verification_log (tail_number, source, checked_at, has_starlink, wifi_provider, flight_number, route, tail_confirmed, airline)
-         VALUES (?, 'united', ?, 0, 'Viasat', 'UA3398', 'ROW-STL', 1, 'UA')`
-      )
-      .run(tail, T0 - 5 * DAY);
-    await runDiscoveryBatch(sim.db, 1, sim.deps);
-    expect(sim.checks.length).toBe(1);
-    expect(awaitingSecondRead(sim.db, tail)).toBeNull();
-    expect(row(sim.db, tail).next_check_after).toBe(T0 + 24 * HOUR);
-    sim.db.close();
-  });
-
   test("a sheet-listed tail's first read keeps the listing's daily pace, next flight or not", async () => {
     const sim = seed({ tails: 1 });
     const [tail] = sim.tails;
@@ -364,6 +348,69 @@ describe("the two-read rule and the sheet's listed tails stay as they were", () 
     expect(row(sim.db, tail).next_check_after).toBe(T0 + 24 * HOUR);
     await runDiscovery(sim, T0 + DISCOVERY_BEAT, T0 + 20 * HOUR);
     expect(sim.checks.length).toBe(1);
+    sim.db.close();
+  });
+});
+
+/** A reading of another provider `daysAgo` before T0, as a ferry out of the shop reads. */
+function readOtherProvider(sim: Sim, tail: string, daysAgo: number): void {
+  sim.db
+    .query(
+      `INSERT INTO starlink_verification_log (tail_number, source, checked_at, has_starlink, wifi_provider, flight_number, route, tail_confirmed, airline)
+       VALUES (?, 'united', ?, 0, 'Viasat', 'UA3910', 'GSO-EWR', 1, 'UA')`
+    )
+    .run(tail, T0 - daysAgo * DAY);
+}
+
+describe("after another provider's reading, the three in a row go on its next flights", () => {
+  test("N47340's shape: Viasat on the ferry, then three Starlink readings on three flights the same morning", async () => {
+    const sim = seed({ tails: 1 });
+    const [tail] = sim.tails;
+    readOtherProvider(sim, tail, 1);
+    await runDiscovery(sim, T0, T0 + 12 * HOUR);
+    expect(sim.checks.map((c) => [c.flight, (c.at - T0) / HOUR])).toEqual([
+      ["UA3395", 0],
+      ["UA3396", 2.5],
+      ["UA3397", 5],
+    ]);
+    expect(row(sim.db, tail).starlink_status).toBe("confirmed");
+    expect(isCounted(sim.db, tail)).toBe(true);
+    expect(awaitingSecondRead(sim.db, tail)).toBeNull();
+    sim.db.close();
+  });
+
+  test("three earlier Viasat readings (N17422's shape): the first Starlink reading settles nothing, the next two still come on its next flights", async () => {
+    const sim = seed({ tails: 1 });
+    const [tail] = sim.tails;
+    for (const d of [3, 9, 19]) readOtherProvider(sim, tail, d);
+    sim.db
+      .query("UPDATE united_fleet SET starlink_status = 'negative' WHERE tail_number = ?")
+      .run(tail);
+    await runDiscoveryBatch(sim.db, 1, sim.deps);
+    expect(sim.checks.length).toBe(1);
+    expect(row(sim.db, tail).starlink_status).toBe("negative");
+    expect(awaitingSecondRead(sim.db, tail)?.readAt).toBe(T0);
+    expect(row(sim.db, tail).next_check_after).toBe(firstLands);
+    await runDiscovery(sim, T0 + DISCOVERY_BEAT, T0 + 12 * HOUR);
+    expect(sim.checks.length).toBe(3);
+    expect(new Set(sim.checks.map((c) => c.flight)).size).toBe(3);
+    expect(isCounted(sim.db, tail)).toBe(true);
+    sim.db.close();
+  });
+
+  test("a late flight is not read twice in the run either", async () => {
+    const sim = seed({ tails: 1 });
+    const [tail] = sim.tails;
+    readOtherProvider(sim, tail, 1);
+    await runDiscovery(sim, T0, firstLands);
+    // The 09:30 the second reading looked at runs two hours late.
+    const second = T0 + 3.5 * HOUR;
+    await runDiscovery(sim, firstLands, second);
+    expect(sim.checks.map((c) => c.flight)).toEqual(["UA3395", "UA3396"]);
+    sim.lateUntil.set(`UA3396@${second}`, T0 + 7 * HOUR);
+    await runDiscovery(sim, second, T0 + 12 * HOUR);
+    expect(sim.checks.map((c) => c.flight)).toEqual(["UA3395", "UA3396", "UA3397"]);
+    expect(skipped).toContain("same_departure");
     sim.db.close();
   });
 });
@@ -390,6 +437,36 @@ describe("no check is added: the same checks, each as soon or sooner", () => {
       hoursSooner += (b[1] - a[1]) / HOUR;
     }
     expect(hoursSooner / next.tails.length).toBeGreaterThan(12);
+    next.db.close();
+    today.db.close();
+  });
+
+  test("40 unlisted retrofits with a Viasat reading behind them: the same three readings each, none later, the same pace after", async () => {
+    const withViasat = (opts: { pickOnly?: boolean }) => {
+      const sim = seed({ tails: 40, spreadHours: 48, ...opts });
+      for (const tail of sim.tails) readOtherProvider(sim, tail, 2);
+      return sim;
+    };
+    const next = withViasat({});
+    await runDiscovery(next, T0, T0 + 10 * DAY);
+    const today = withViasat({ pickOnly: true });
+    await runDiscovery(today, T0, T0 + 10 * DAY);
+
+    // Readings two and three move from the next two days onto the first, so a
+    // day with many such finds is busier; the ceiling still holds every day.
+    expect(busiestDay(next.checks.map((c) => c.at))).toBeLessThanOrEqual(UNITED_DAILY_CHECK_BUDGET);
+    let hoursSooner = 0;
+    for (const tail of next.tails) {
+      const a = next.checks.filter((c) => c.tail === tail).map((c) => c.at);
+      const b = today.checks.filter((c) => c.tail === tail).map((c) => c.at);
+      // Three readings count the tail in both; each comes as soon or sooner.
+      for (let i = 0; i < 3; i++) expect(a[i], `${tail} check ${i + 1}`).toBeLessThanOrEqual(b[i]);
+      expect(isCounted(next.db, tail), tail).toBe(true);
+      // After that, the counted tail's own pace: no reading in between.
+      if (a[3] !== undefined && b[3] !== undefined) expect(a[3] - a[2], tail).toBe(b[3] - b[2]);
+      hoursSooner += (b[2] - a[2]) / HOUR;
+    }
+    expect(hoursSooner / next.tails.length).toBeGreaterThan(24);
     next.db.close();
     today.db.close();
   });

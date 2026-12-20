@@ -118,6 +118,7 @@ import {
   SHEET_LISTING_BUMPS_PER_DAY,
   SHEET_LISTING_BUMPS_PER_SYNC,
   SHEET_LISTING_NOTED_SECS,
+  fitReturnReserve,
   gapChecksPerDay,
   solveRecheckDays,
   sweepsCoverGap,
@@ -149,6 +150,7 @@ import {
   lastingEquippedSql,
   likelyTakenBackSql,
   modHoldSql,
+  modNoteStandsSql,
   observedStarlinkSql,
   rowEvidence,
   settledNegativeJoin,
@@ -7186,12 +7188,14 @@ export function settleReadNotBefore(
 export const SAME_LOOK_SECS = 3600;
 
 /**
- * The one reading the two-read rule waits on, on a tail the sheet does not
- * list: no count includes the tail, and its 30-day window holds this single
- * clean reading, Starlink. The next reading is the one that can settle it.
+ * A tail the sheet does not list, whose newest clean reading is Starlink and
+ * whose readings don't yet settle it Starlink: the next reading is one the
+ * settling rule waits on. That is the second of two when this reading is the
+ * only one in its 30-day window, and the second or third of three in a row
+ * when an older reading names another provider (a retrofit transition).
  */
 export interface AwaitedSecondRead {
-  /** When the first reading was made. */
+  /** When the newest reading was made. */
   readAt: number;
   /** As the log holds them (UA123, ORD-DEN): the departure that reading looked at. */
   flightNumber: string | null;
@@ -7204,8 +7208,13 @@ export interface AwaitedSecondRead {
  * The tail's AwaitedSecondRead, or null. A sheet-listed tail is never one:
  * the verifier and the listing's daily pace (applyFirstRead) time those
  * readings, and moving them sooner waits on the owner's word on united.com's
- * terms. Nor is a tail with any other reading in the window: a reading of
- * another provider asks three Starlink readings in a row, not two.
+ * terms.
+ *
+ * The three-in-a-row readings of a retrofit transition were once left to the
+ * daily pace: N47340 read Starlink on 16 Dec 2026 at 10:14 after a Viasat read
+ * on its ferry, and counted 26 hours later, its last two readings an hour
+ * apart on the same departure. Each reading still claims its slot from the
+ * check budget; only when it is taken moves.
  */
 export function awaitingSecondRead(db: Database, tailNumber: string): AwaitedSecondRead | null {
   const fleet = db
@@ -7225,7 +7234,7 @@ export function awaitingSecondRead(db: Database, tailNumber: string): AwaitedSec
     sources: OBSERVED_WIFI_SOURCES,
     airline: "UA",
   });
-  if (consensus.verdict !== null || consensus.n !== 1 || consensus.starlinkPct !== 1) return null;
+  if (consensus.verdict === "Starlink" || consensus.n === 0) return null;
   const read = db
     .query(
       `SELECT checked_at, has_starlink, flight_number, route FROM starlink_verification_log
@@ -7604,14 +7613,29 @@ export function getNextPlanesToVerify(
 const RTS_STREAK_THRESHOLD = 10;
 const RTS_GRACE_SECS = 7 * 24 * 3600;
 
+/**
+ * For a day after a ground-gap pull, an empty flight lookup is tried again this
+ * soon, whatever the tail's run of empty lookups. The tail was just seen
+ * flying, so it is not parked; its next flights may only be hours from showing
+ * in the schedule. N37257 ran 20 empty lookups in its Miami fit and was then
+ * looked up weekly, past its return. A lookup reads no united.com page.
+ */
+const GAP_PULL_LOOKUP_RETRY_SECS = 2 * 3600;
+
 /** Discovery's wait after one of its checks, before the ±10% spread. */
 function discoveryRecheckDelaySecs(
   db: Database,
   tailNumber: string,
-  prev: { aircraft_type: string | null; check_attempts: number; airline: string | null } | null,
+  prev: {
+    aircraft_type: string | null;
+    check_attempts: number;
+    airline: string | null;
+    gap_pulled_at?: number | null;
+  } | null,
   result: {
     starlinkStatus: StarlinkStatus;
     error?: string | null;
+    noFlights?: boolean;
     needsMoreObs?: boolean;
     awaitingSettle?: boolean;
   },
@@ -7625,6 +7649,9 @@ function discoveryRecheckDelaySecs(
     // and weekly is enough to catch a return to service.
     nextCheckDelay =
       attempts >= 20 ? 7 * 24 * 3600 : Math.min(24 * 3600, 3600 * 2 ** (attempts - 1));
+    const pulledAt = prev?.gap_pulled_at ?? null;
+    if (result.noFlights && pulledAt !== null && now - pulledAt < DAY_SEC)
+      nextCheckDelay = Math.min(nextCheckDelay, GAP_PULL_LOOKUP_RETRY_SECS);
   } else if (result.needsMoreObs) {
     // Consensus is ambiguous/insufficient — re-check in ~36h so it converges
     // within a few days instead of waiting 7-14 days between observations.
@@ -7740,6 +7767,8 @@ export function updateFleetVerificationResult(
     starlinkStatus: StarlinkStatus;
     verifiedWifi: string | null;
     error?: string | null;
+    /** The error is an empty flight lookup: no united.com page was read. */
+    noFlights?: boolean;
     needsMoreObs?: boolean;
     /** This check read Starlink and the tail is not settled Starlink yet. */
     awaitingSettle?: boolean;
@@ -7754,7 +7783,7 @@ export function updateFleetVerificationResult(
 ): void {
   const prev = db
     .query(
-      "SELECT aircraft_type, check_attempts, rts_until, starlink_status, fleet, airline FROM united_fleet WHERE tail_number = ?"
+      "SELECT aircraft_type, check_attempts, rts_until, starlink_status, fleet, airline, gap_pulled_at FROM united_fleet WHERE tail_number = ?"
     )
     .get(tailNumber) as {
     aircraft_type: string | null;
@@ -7763,6 +7792,7 @@ export function updateFleetVerificationResult(
     starlink_status: string | null;
     fleet: string | null;
     airline: string | null;
+    gap_pulled_at: number | null;
   } | null;
 
   // A long error streak clearing is a return-to-service: hold a tight re-check
@@ -8750,6 +8780,45 @@ export function getFleetTailsWithStatus(
 /** A regular check this close is not worth a ground-gap check. */
 const GAP_PULL_MIN_LEAD_SECS = DAY_SEC;
 
+/** SQL: no listing of the tail stands, from the sheet or a count: our reads alone decide it. */
+function unlistedSql(tailExpr: string, airlineExpr: string): string {
+  return `NOT EXISTS (
+      SELECT 1 FROM starlink_planes _ul
+      WHERE _ul.TailNumber = ${tailExpr} AND _ul.airline = ${airlineExpr}
+        AND (${independentListingSql("_ul")} OR ${lastingEquippedSql("_ul")})
+    )`;
+}
+
+/**
+ * Negative tails the sheet doesn't list that are in a Starlink fit: by the
+ * sheet's own note on the tail's row (one that stands and whose visit has
+ * begun; a doubted "SL?" too), or by United's progress sheet. When one flies
+ * again it is the likeliest find a ground-gap check can make. A listed tail is
+ * left out: the listing times its reads, and sooner reads of listed tails wait
+ * on the owner's word on united.com's terms.
+ */
+export function fitReturnTails(db: Database, airline: string, now = unixNow()): Set<string> {
+  const today = new Date(now * 1000).toISOString().slice(0, 10);
+  const rows = db
+    .query(
+      `SELECT uf.tail_number FROM united_fleet uf
+       WHERE uf.airline = ?1 AND uf.starlink_status = 'negative'
+         AND (EXISTS (
+               SELECT 1 FROM sheet_mod_notes n
+               WHERE n.tail_number = uf.tail_number AND n.airline = uf.airline
+                 AND n.started <= ?2 AND ${modNoteStandsSql("n", "?2")}
+             )
+             OR EXISTS (
+               SELECT 1 FROM fleet_progress_tails p
+               WHERE p.tail = uf.tail_number AND p.airline = uf.airline
+                 AND p.state IN ('in_mod', 'verification_needed') AND p.fetched_at >= ?3
+             ))
+         AND ${unlistedSql("uf.tail_number", "uf.airline")}`
+    )
+    .all(airline, today, now - PIPELINE_FRESH_SECS) as { tail_number: string }[];
+  return new Set(rows.map((r) => r.tail_number));
+}
+
 /**
  * Stamp the tails an ADS-B sweep saw airborne, and pull forward the discovery
  * check of a negative tail seen again after a ground gap (the stretch a
@@ -8762,6 +8831,12 @@ const GAP_PULL_MIN_LEAD_SECS = DAY_SEC;
  * visits of families with no programme. A silence the sweeps did not cover is
  * ignored, so an aggregator outage cannot queue the fleet, and a tail's first
  * sighting only sets the stamp.
+ *
+ * A fit return (fitReturnTails) goes first, and may take the part of the
+ * allowance the others leave (fitReturnReserve). It is the one tail whose
+ * first sighting is a return: the fit began before its silence could be
+ * stamped (N37257, at Miami from 2 Nov, before the first stamp on 23 Nov), so
+ * its silence runs from the first sweep on record.
  */
 export function recordAirborneSightings(
   db: Database,
@@ -8787,26 +8862,42 @@ export function recordAirborneSightings(
     }>
   ).filter((r) => seen.has(r.tail_number));
 
-  const returned = rows
+  const candidates = rows.filter(
+    (r) => r.starlink_status === "negative" && r.next_check_after - now >= GAP_PULL_MIN_LEAD_SECS
+  );
+  const fitReturns = candidates.length > 0 ? fitReturnTails(db, airline, now) : new Set<string>();
+  const firstSweep = candidates.some(
+    (r) => r.adsb_last_airborne === null && fitReturns.has(r.tail_number)
+  )
+    ? (
+        db.query("SELECT MIN(swept_at) AS at FROM adsb_sweeps WHERE airborne > 0").get() as {
+          at: number | null;
+        }
+      ).at
+    : null;
+  const returned = candidates
+    .map((r) => ({
+      ...r,
+      fit: fitReturns.has(r.tail_number),
+      lastSeen: r.adsb_last_airborne ?? (fitReturns.has(r.tail_number) ? firstSweep : null),
+    }))
     .filter(
-      (r) =>
-        r.starlink_status === "negative" &&
-        r.adsb_last_airborne !== null &&
-        now - r.adsb_last_airborne >= GROUND_GAP_SECS &&
-        r.next_check_after - now >= GAP_PULL_MIN_LEAD_SECS
+      (r): r is typeof r & { lastSeen: number } =>
+        r.lastSeen !== null && now - r.lastSeen >= GROUND_GAP_SECS
     )
-    // Longest silence first when one sweep brings back more than the allowance.
-    .sort((a, b) => (a.adsb_last_airborne as number) - (b.adsb_last_airborne as number));
+    // Fit returns first, then longest silence when one sweep brings back more than the allowance.
+    .sort((a, b) => Number(b.fit) - Number(a.fit) || a.lastSeen - b.lastSeen);
   const pulled: string[] = [];
   db.transaction(() => {
     if (returned.length > 0) {
       const plan = negativeRecheckPlan(db, airline, now);
-      const spent = (
+      let spent = (
         db
           .query("SELECT COUNT(*) AS n FROM united_fleet WHERE airline = ? AND gap_pulled_at > ?")
           .get(airline, now - DAY_SEC) as { n: number }
       ).n;
-      let left = gapChecksPerDay(plan.negativeTails) - spent;
+      const allowance = gapChecksPerDay(plan.negativeTails);
+      const reserve = fitReturnReserve(allowance);
       const sweepsBetween = db.query(
         "SELECT COUNT(*) AS n FROM adsb_sweeps WHERE swept_at > ? AND swept_at < ? AND airborne > 0"
       );
@@ -8817,14 +8908,13 @@ export function recordAirborneSightings(
          WHERE tail_number = ? AND airline = ?`
       );
       for (const r of returned) {
-        if (left <= 0) break;
-        if (!plan.retrofitting(r.tail_number, r.aircraft_type)) continue;
-        const lastSeen = r.adsb_last_airborne as number;
-        const sweeps = (sweepsBetween.get(lastSeen, now) as { n: number }).n;
-        if (!sweepsCoverGap(sweeps, now - lastSeen, sweepIntervalSecs)) continue;
+        if (spent >= allowance - (r.fit ? 0 : reserve)) continue;
+        if (!r.fit && !plan.retrofitting(r.tail_number, r.aircraft_type)) continue;
+        const sweeps = (sweepsBetween.get(r.lastSeen, now) as { n: number }).n;
+        if (!sweepsCoverGap(sweeps, now - r.lastSeen, sweepIntervalSecs)) continue;
         pull.run(now, now, BUMPED_PRIORITY, r.tail_number, airline);
         pulled.push(r.tail_number);
-        left--;
+        spent++;
       }
     }
     const stamp = db.query(

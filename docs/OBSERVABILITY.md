@@ -1203,8 +1203,13 @@ nothing, so the count is retrofits only.
 The schedule behind it lives in `src/database/discovery-cadence.ts`. Negative tails are re-checked
 on a per-family interval (3 to 28 days, by installs found per negative tail over 30 days) that
 spends 90% of what the old flat 14 days did. The other 10% is a daily allowance of ground-gap
-checks, for negative tails of a family being retrofitted. The two never add up to more than the old
-budget, so `starlink.vendor.request{vendor:united}` should not rise because of them.
+checks, for negative tails of a family being retrofitted. A third of that allowance is kept for fit
+returns, tails the sheet doesn't list that its own note or United's progress sheet puts in a
+Starlink fit; they also go first in a sweep, and one never seen airborne since before its fit
+counts as silent from the first sweep on record. For a day after a pull, an empty flight lookup is
+tried again in two hours rather than on the parked tail's weekly pace (a lookup reads FR24, not
+united.com). The two never add up to more than the old budget, so
+`starlink.vendor.request{vendor:united}` should not rise because of them.
 
 `trigger:sheet` has a second use since the sheet sync began moving such a tail to the front of the
 discovery queue (once, on its first listing; a look already due within 36 hours is left alone; at
