@@ -147,6 +147,7 @@ import {
   getFlightHistorySummary,
   getFlightRoutePairs,
   getHubStats,
+  getInstallDayCounts,
   getInstallsBetween,
   getLastUpdated,
   getLikelyShopExits,
@@ -200,6 +201,7 @@ import {
 } from "./database";
 import { getDayCounts } from "./day-counts";
 import { isThinFlightPage, thinFlightPages } from "./flight-answers";
+import type { InstallDayCount } from "./install-days";
 import {
   type AirlineOutlook,
   ROUTE_DEPARTURES_PLACED_BY_PAIR,
@@ -286,6 +288,8 @@ export interface ScopedReader {
   countStarlinkPlanes(): number;
   getAirlineByTail(): Record<string, string>;
   getRecentInstalls(limit?: number, perAirlineCap?: number): RecentInstall[];
+  /** getRecentInstalls' rows counted per airline and found day (install-days.ts). */
+  getInstallDayCounts(): InstallDayCount[];
   /** The install log's rows dated fromDay..toDay (YYYY-MM-DD, inclusive), oldest first. */
   getInstallsBetween(fromDay: string, toDay: string): RecentInstall[];
   /** Sheet listings our check has not confirmed; disjoint from getRecentInstalls. */
@@ -741,6 +745,7 @@ function buildReader(db: Database, scope: Scope): ScopedReader {
     getAirlineByTail: () => getAirlineByTail(db, airlines),
     getRecentInstalls: (limit, perAirlineCap) =>
       getRecentInstalls(db, airlines, limit, perAirlineCap),
+    getInstallDayCounts: () => getInstallDayCounts(db, airlines),
     getInstallsBetween: (fromDay, toDay) => getInstallsBetween(db, airlines, fromDay, toDay),
     getReportedInstalls: (limit) => getReportedInstalls(db, airlines, limit),
     getListedNotCounted: () => getListedNotCounted(db, airlines),

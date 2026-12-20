@@ -76,10 +76,11 @@ export type RouteUnread = Extract<RouteLineMiss, "far" | "failed">;
 /** Why the server dropped one route it read. */
 export type RouteDropReason = Extract<RouteLineMiss, "unlisted" | "none_likely">;
 
-/** The Chrome extension line beside a United flight answer, on a desktop
+/** The Chrome extension offer beside a United flight answer, on a desktop
  * browser: `shown` once the answer it sits beside is counted as looked at,
- * `opened` its store link followed. "ext opened" fits the beacon's 16 bytes. */
-export const EXTENSION_LINE_ACTIONS = ["shown", "opened"] as const;
+ * `opened` its store link followed, `about` its link to /chrome followed.
+ * "ext opened" fits the beacon's 16 bytes. */
+export const EXTENSION_LINE_ACTIONS = ["shown", "opened", "about"] as const;
 export type ExtensionLineAction = (typeof EXTENSION_LINE_ACTIONS)[number];
 
 /** A traveller's answer on a flown flight: it had Starlink, or it didn't. */
@@ -125,6 +126,18 @@ export type FleetStep = (typeof FLEET_STEP_WORDS)[FleetStepWord];
  * word, then its screen width. "installs narrow" fits the beacon's 16 bytes. */
 export const INSTALL_LOG_WORD = "installs";
 
+/**
+ * The "since your last visit" line's link to the log carries this word as
+ * its fragment (/newly-equipped#since), and the log's view adds it as a third
+ * word ("installs narrow since"), counted as the tag `via:since`. The
+ * page's own request never carries the fragment, and the word says only
+ * that the view came through the line: no date, no visit time, no count,
+ * nothing the browser kept. A view by any other way sends no third
+ * word. "installs narrow since" fits the view beacon's 32 bytes.
+ */
+export const INSTALL_LOG_VIAS = ["since"] as const;
+export type InstallLogVia = (typeof INSTALL_LOG_VIAS)[number];
+
 /** The newly-equipped log's likely list on a screen: the beacon's first word,
  * then the screen width, counted as the log's view with the tag `part:likely`.
  * "loglikely narrow" fits the beacon's 16 bytes. */
@@ -149,11 +162,13 @@ export type HangarReplayAction = (typeof HANGAR_REPLAY_ACTIONS)[number];
  * half a screen. Focus over view is how many start a flight check, typed over
  * focus how many have a number to give, sent over typed how many finish, and
  * down over view how many read past the first screen. On a homepage with a
- * route search under the flight form (#home-route-search, United's),
+ * route search under the flight form (#home-route-search, United's and Alaska's),
  * `routefocus` is either of its airport boxes taken up and `routesent` that
  * form sent with both boxes filled: a try, counted before the airport names
  * are read, so it includes a search that stops on a box needing a choice or
- * a name we can't place. Searches that reach the planner are `plan.view`'s
+ * a name we can't place. `routedated` is such a send with a day picked
+ * under the boxes, so its plan arrives dated: route_sent less route_dated is
+ * the undated sends. Searches that reach the planner are `plan.view`'s
  * `via:link`. The second word of each pair is its `action` tag. A third
  * word, the visit's arrival (HOME_ARRIVALS), follows the screen width.
  */
@@ -165,6 +180,7 @@ export const HOME_STEP_WORDS = {
   homedown: "scrolled",
   routefocus: "route_focused",
   routesent: "route_sent",
+  routedated: "route_dated",
 } as const;
 export type HomeStepWord = keyof typeof HOME_STEP_WORDS;
 export type HomeStep = (typeof HOME_STEP_WORDS)[HomeStepWord];
@@ -192,3 +208,18 @@ export const HOME_ARRIVALS = [
   "direct",
 ] as const;
 export type HomeArrival = (typeof HOME_ARRIVALS)[number];
+
+/**
+ * A check on the paste-a-booking page (/check-trip), as the beacon's second
+ * word after TRIP_STEP_WORD: `shown` the page drew its result for a check
+ * sent with something in the box; `read` that result named at least one
+ * flight, this site's or (on an airline site) another airline's left out;
+ * `answered` at least one of its rows got an answer, not a failure.
+ * Each at most once a page view, whatever is checked again; an empty box
+ * sends nothing. Read over shown is how often a paste is read, answered over
+ * read how often a read check reaches an answer. Nothing pasted is sent:
+ * no text, no flight, no date. "trip answered" fits the beacon's 32 bytes.
+ */
+export const TRIP_STEP_WORD = "trip";
+export const CHECK_TRIP_STEPS = ["shown", "read", "answered"] as const;
+export type CheckTripStep = (typeof CHECK_TRIP_STEPS)[number];

@@ -44,7 +44,16 @@ import { oddsConversion, predictLegOrFlight } from "../src/scripts/starlink-pred
 import { createApp } from "../src/server/app";
 import type { AircraftTypePageData, FleetStats, FleetTail } from "../src/types";
 import { FLEET_SHEETS, fetchAllSheets, reconcileSheetTabs } from "../src/utils/utils";
-import { addFleet, addFlight, addPlane, makeFreshDb, readableText, req, utc } from "./helpers";
+import {
+  addFleet,
+  addFlight,
+  addPlane,
+  makeFreshDb,
+  mcpTool,
+  readableText,
+  req,
+  utc,
+} from "./helpers";
 
 const UA = "unitedstarlinktracker.com";
 const CRJ450 = conversionsFor("UA")[0];
@@ -261,6 +270,13 @@ describe("pages and flight answers (synthetic, clock set to Dec 19, 2026)", () =
     // The CRJ200 route again, with tomorrow's departure assigned a Starlink E175.
     week("UA5004", ["ORD", "SBN"], CRJ200S, "None");
     addFlight(db, E175S[0], "UA5004", "ORD", now + 20 * 3600, { arrivalAirport: "SBN" });
+    // Flown by Starlink E175s, logged each day, with only today's departure
+    // in the schedule: yesterday is a logged sighting and no schedule row.
+    week("UA5005", ["ORD", "FWA"], E175S, "Starlink");
+    addFlight(db, E175S[1], "UA5005", "ORD", now + 2 * 3600, {
+      arrivalAirport: "FWA",
+      lastUpdated: now - 2 * DAY_SEC,
+    });
     app = createApp(db);
   });
   afterAll(() => {
@@ -342,6 +358,34 @@ describe("pages and flight answers (synthetic, clock set to Dec 19, 2026)", () =
     expect(page).not.toMatch(/\d+% Starlink odds, weighted to recent UA5001/);
   });
 
+  // United's note already says when to check again; the page adds no second
+  // timing line after it, bare or asked from one end.
+  for (const path of [
+    "/check-flight/UA5001",
+    "/check-flight/UA5001?origin=ORD",
+    "/check-flight/UA5001?destination=SBN",
+    "/check-flight/UA5001?origin=ORD&destination=SBN",
+  ]) {
+    test(`the undated page states the note's timing once: ${path}`, async () => {
+      const text = readableText(
+        await (
+          await app.dispatch(
+            req(path, UA, { headers: { Accept: "text/html", "x-forwarded-for": "127.0.0.1" } })
+          )
+        ).text()
+      );
+      const h1 = text.indexOf("<h1");
+      const p = text.indexOf("<p", h1);
+      const dek = text.slice(text.indexOf(">", p) + 1, text.indexOf("</p>", p));
+      expect(dek).toStartWith("United named this route for its new CRJ450");
+      expect(dek).toEndWith(
+        "Check again once the aircraft is assigned, about 2 days before departure."
+      );
+      expect(dek.match(/about 2 days before departure/g)?.length).toBe(1);
+      expect(dek).not.toContain("A firm answer comes");
+    });
+  }
+
   test("under an assigned departure, the other dates' note keeps United's capital", async () => {
     const page = await (
       await app.dispatch(
@@ -353,6 +397,61 @@ describe("pages and flight answers (synthetic, clock set to Dec 19, 2026)", () =
     const text = readableText(page);
     expect(text).toContain("On other dates: United named this route for its new CRJ450");
     expect(text).not.toContain("united named");
+  });
+
+  // The odds tool once answered a dated ask from the number's past planes
+  // alone, and told people to wait for an aircraft already assigned.
+  test("MCP predict_flight_starlink on a day with its plane assigned answers from that plane", async () => {
+    const odds = await mcpTool(app, UA, "predict_flight_starlink", {
+      flight_number: "UA5004",
+      date: "2026-12-20",
+    });
+    const check = await mcpTool(app, UA, "check_flight", {
+      flight_number: "UA5004",
+      date: "2026-12-20",
+    });
+    expect(odds.isError).toBeFalsy();
+    expect(odds.text).toContain("already assigned");
+    expect(odds.text).toContain("check_flight");
+    expect(odds.text).toContain(E175S[0]);
+    expect(odds.text).toContain(check.text);
+    expect(odds.text).not.toMatch(/once the aircraft is assigned|check again/i);
+  });
+
+  // A past day with no schedule row but a listed tail logged on the flight:
+  // check_flight on United's site reads the schedule and a live lookup, and
+  // the odds tool reads back only a logged no in that lookup's place, so it
+  // answers as it did before, with no lookup.
+  test("MCP predict_flight_starlink on a past day with only a logged sighting keeps its odds and looks nothing up", async () => {
+    let lookups = 0;
+    setAssignmentFetcher(async () => {
+      lookups++;
+      return [];
+    });
+    try {
+      const odds = await mcpTool(app, UA, "predict_flight_starlink", {
+        flight_number: "UA5005",
+        date: "2026-12-18",
+      });
+      expect(odds.text).not.toContain("already assigned");
+      expect(odds.text).toMatch(/\*\*UA5005\*\*: ~?\d+% Starlink probability/);
+      expect(lookups).toBe(0);
+    } finally {
+      setAssignmentFetcher(async () => []);
+    }
+  });
+
+  test("MCP predict_flight_starlink with no plane on the day keeps the CRJ450 note", async () => {
+    for (const [fn, date] of [
+      ["UA5004", "2026-12-21"],
+      ["UA5001", "2026-12-20"],
+    ]) {
+      const odds = await mcpTool(app, UA, "predict_flight_starlink", { flight_number: fn, date });
+      expect(odds.text).toContain("CRJ450");
+      expect(odds.text).not.toContain("already assigned");
+    }
+    const undated = await mcpTool(app, UA, "predict_flight_starlink", { flight_number: "UA5004" });
+    expect(undated.text).not.toContain("already assigned");
   });
 
   test("the CRJ450 page is served from United's word, indexed, and claims no tail", async () => {

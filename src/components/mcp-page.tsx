@@ -128,7 +128,7 @@ export default function McpPage({ site, pageLinks, currentPath }: McpPageProps) 
             </button>
           </div>
           <div className="flex flex-wrap items-center gap-2 mt-3 pt-3 border-t border-subtle text-xs text-muted">
-            <span className="whitespace-nowrap">Using Claude.ai or mobile?</span>
+            <span>Using Claude.ai or mobile?</span>
             <ButtonLink
               href={claudeConnectorsUrl}
               target="_blank"

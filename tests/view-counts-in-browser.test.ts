@@ -455,16 +455,16 @@ browserDescribe(import.meta.path, NO_CHROMIUM, "counts sent by a browser", () =>
     });
   });
 
-  describe("the extension line beside a United answer", () => {
+  describe("the extension offer beside a United answer", () => {
     const line = (page: Page) => page.locator("#extension-line");
 
-    flow("a desktop shows it, counts it with the answer, and counts its link once", async () => {
+    flow("a desktop shows it, counts it with the answer, and counts its button once", async () => {
       const t = await open("united", `/check-flight/UA1932/${SOON}`);
       try {
         await settle(t.page);
         expect(await line(t.page).isVisible()).toBe(true);
         expect(extensionLines()).toEqual(UNITED_LINE);
-        const store = line(t.page).locator("a");
+        const store = line(t.page).locator('a[data-ext="opened"]');
         expect(await store.getAttribute("href")).toStartWith("https://chromewebstore.google.com/");
         // A right click only shows the menu; a middle click opens a new tab,
         // whose outside address the test never lets load.
@@ -488,7 +488,48 @@ browserDescribe(import.meta.path, NO_CHROMIUM, "counts sent by a browser", () =>
       }
     });
 
-    flow("the second mention lower on the page is hidden while the line shows", async () => {
+    flow("its link to the extension's page is counted apart from the store, once", async () => {
+      const t = await open("united", `/check-flight/UA1932/${SOON}`);
+      try {
+        await settle(t.page);
+        const about = line(t.page).locator('a[data-ext="about"]');
+        expect(await about.getAttribute("href")).toBe("/chrome");
+        // A middle click opens a new tab and leaves this page, so the same view can follow it twice.
+        await about.click({ button: "middle" });
+        await about.click({ button: "middle" });
+        await settle(t.page);
+        expect(extensionLines()).toEqual([...UNITED_LINE, { airline: "united", action: "about" }]);
+        // The picture beside the words is a link to nothing: a click on it counts nothing.
+        await line(t.page).locator("img").click();
+        await settle(t.page);
+        expect(extensionLines()).toHaveLength(2);
+      } finally {
+        await t.close();
+      }
+    });
+
+    flow("its picture is fetched where the offer shows and nowhere else", async () => {
+      const desktop = await open("united", `/check-flight/UA1932/${SOON}`);
+      const phone = await open("united", `/check-flight/UA1932/${SOON}`, { touch: true });
+      try {
+        await desktop.page.locator("#extension-line img").scrollIntoViewIfNeeded();
+        await settle(desktop.page);
+        await phone.page.evaluate(() => window.scrollTo(0, document.body.scrollHeight));
+        await settle(phone.page);
+        const picture = "GET /static/chrome-badges-united.webp";
+        expect(asked.filter((a) => a === picture)).toHaveLength(1);
+        expect(
+          await desktop.page
+            .locator("#extension-line img")
+            .evaluate((img: HTMLImageElement) => img.complete && img.naturalWidth > 0)
+        ).toBe(true);
+      } finally {
+        await desktop.close();
+        await phone.close();
+      }
+    });
+
+    flow("the second mention lower on the page is hidden while the offer shows", async () => {
       const t = await open("united", `/check-flight/UA1932/${SOON}`);
       try {
         const lower = t.page.locator('main li:has(a[href="/chrome"])');
@@ -969,6 +1010,62 @@ browserDescribe(import.meta.path, NO_CHROMIUM, "counts sent by a browser", () =>
         }
       }
     );
+
+    flow("a route search sent with a day picked is also route_dated", async () => {
+      const t = await open("united", "/", { touch: true });
+      try {
+        const search = t.page.locator("#home-route-search");
+        await t.page.locator("#home-route-origin").scrollIntoViewIfNeeded();
+        await t.page.locator("#home-route-origin").fill("DEN");
+        await t.page.locator("#home-route-destination").fill("ORD");
+        await search.getByRole("button", { name: "Tomorrow" }).tap();
+        const day = await t.page.locator("#home-route-date").inputValue();
+        expect(day).toMatch(/^\d{4}-\d{2}-\d{2}$/);
+        await Promise.all([
+          t.page.waitForURL(/\/route-planner\?/),
+          search.locator('[type="submit"]').tap(),
+        ]);
+        await settle(t.page);
+        expect(steps().filter((s) => s.action.startsWith("route_"))).toEqual([
+          step("united", "route_focused", "narrow"),
+          step("united", "route_sent", "narrow"),
+          step("united", "route_dated", "narrow"),
+        ]);
+        expect(new URL(t.page.url()).searchParams.get("date")).toBe(day);
+      } finally {
+        await t.close();
+      }
+    });
+
+    // Alaska's search counts under Alaska, so a read tells its sends from
+    // United's; its plan lands as a link, where the planner's own form (the
+    // text link's way before the search) counts as a form.
+    flow("Alaska's route search counts its steps and its plan under Alaska", async () => {
+      const t = await open("alaska", "/", { touch: true });
+      try {
+        const search = t.page.locator("#home-route-search");
+        await t.page.locator("#home-route-origin").scrollIntoViewIfNeeded();
+        await t.page.locator("#home-route-origin").tap();
+        await t.page.locator("#home-route-origin").fill("SEA");
+        await t.page.locator("#home-route-destination").fill("SFO");
+        await search.getByRole("button", { name: "Tomorrow" }).tap();
+        await Promise.all([
+          t.page.waitForURL(/\/route-planner\?/),
+          search.locator('[type="submit"]').tap(),
+        ]);
+        await t.page.waitForLoadState("load");
+        await settle(t.page);
+        expect(steps()).toEqual([
+          step("alaska", "shown", "narrow"),
+          step("alaska", "route_focused", "narrow"),
+          step("alaska", "route_sent", "narrow"),
+          step("alaska", "route_dated", "narrow"),
+        ]);
+        expect(plans()).toEqual([{ airline: "alaska", via: "link", found: "found" }]);
+      } finally {
+        await t.close();
+      }
+    });
 
     flow("a browser that says a program drives it sends no step", async () => {
       const t = await open("united", "/", { by: driven });

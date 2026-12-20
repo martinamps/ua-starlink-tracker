@@ -149,11 +149,20 @@ describe("one figure per flight (synthetic)", () => {
       const seen: Record<string, string | undefined> = {};
       seen.page = metaFigure(await html(`/check-flight/${fn}`));
       seen.page_leg = metaFigure(await html(`/check-flight/${fn}?origin=DEN&destination=ORD`));
+      // One end of the one leg it flies is that leg: the bare page's figure.
+      seen.page_origin = metaFigure(await html(`/check-flight/${fn}?origin=DEN`));
+      seen.page_destination = metaFigure(await html(`/check-flight/${fn}?destination=ORD`));
+      // An end it doesn't fly narrows nothing: still the bare page's figure.
+      seen.page_other_end = metaFigure(await html(`/check-flight/${fn}?origin=LAX`));
       seen.api_predict = probLabel(
         (await json(`/api/predict-flight?flight_number=${fn}`)).probability
       );
       const dated = await json(`/api/check-flight?flight_number=${fn}&date=${far()}`);
       seen.dated = probLabel(dated.prediction.probability);
+      const datedOrigin = await json(
+        `/api/check-flight?flight_number=${fn}&date=${far()}&origin=DEN`
+      );
+      seen.dated_origin = probLabel(datedOrigin.prediction.probability);
       const hub = await app.dispatch(
         req(`/api/check-any-flight?flight_number=${fn}&date=${far()}`, HUB)
       );
@@ -201,6 +210,107 @@ describe("one figure per flight (synthetic)", () => {
     expect(metaFigure(await html("/check-flight/UA488"))).toBe(
       probLabel(predictLegOrFlight(reader(), "UA488").probability)
     );
+  });
+
+  // One end on one of a through flight's legs is that leg, everywhere a leg
+  // can be asked: the page, the API and MCP price it as the pair.
+  for (const [end, query, pair] of [
+    ["origin", "origin=SFO", ["SFO", "DEN"]],
+    ["destination", "destination=DEN", ["SFO", "DEN"]],
+    ["second leg's origin", "origin=DEN", ["DEN", "IAD"]],
+    ["second leg's destination", "destination=IAD", ["DEN", "IAD"]],
+  ] as const) {
+    test(`a through flight asked by its ${end} reads that leg's figure`, async () => {
+      const [o, d] = pair;
+      const want = probLabel(predictLegOrFlight(reader(), "UA488", o, d).probability);
+      const page = await html(`/check-flight/UA488?${query}`);
+      expect(metaFigure(page)).toBe(want);
+      expect(metaFigure(page)).toBe(
+        metaFigure(await html(`/check-flight/UA488?origin=${o}&destination=${d}`))
+      );
+      const dated = await json(`/api/check-flight?flight_number=UA488&date=${far()}&${query}`);
+      const datedPair = await json(
+        `/api/check-flight?flight_number=UA488&date=${far()}&origin=${o}&destination=${d}`
+      );
+      expect(dated.prediction.probability).toBe(datedPair.prediction.probability);
+      const [k, v] = query.split("=");
+      const mcp = await tool("check_flight", { flight_number: "UA488", date: far(), [k]: v });
+      const mcpPair = await tool("check_flight", {
+        flight_number: "UA488",
+        date: far(),
+        origin: o,
+        destination: d,
+      });
+      const figure = (text: string) => text.match(/(\S+%) Starlink probability/)?.[1];
+      expect(figure(mcpPair)).toBeDefined();
+      expect(figure(mcp)).toBe(figure(mcpPair));
+    });
+  }
+
+  test("a through flight asked by an end it doesn't fly reads the bare page's figure", async () => {
+    const bare = metaFigure(await html("/check-flight/UA488"));
+    for (const query of ["origin=LAX", "destination=LAX"]) {
+      const page = await html(`/check-flight/UA488?${query}`);
+      expect(metaFigure(page), query).toBe(bare);
+      const dated = await json(`/api/check-flight?flight_number=UA488&date=${far()}&${query}`);
+      const datedBare = await json(`/api/check-flight?flight_number=UA488&date=${far()}`);
+      expect(dated.prediction.probability, query).toBe(datedBare.prediction.probability);
+    }
+  });
+
+  // UA488 tomorrow: its SFO-DEN leg is assigned, its DEN-IAD leg is not, so
+  // an ask from DEN is priced on DEN-IAD's own departures.
+  const tomorrow488 = () => departureLocalDate("SFO", at(1, 15));
+
+  test("a leg's figure is called that leg's, never the flight's overall", async () => {
+    for (const query of ["origin=DEN", "destination=IAD", "origin=DEN&destination=IAD"]) {
+      const dated = await json(
+        `/api/check-flight?flight_number=UA488&date=${tomorrow488()}&${query}`
+      );
+      expect(dated.message, query).toContain("we see it flying SFO → DEN.");
+      expect(dated.message, query).toContain("This estimate is for its DEN → IAD leg.");
+      expect(dated.message, query).not.toContain("overall");
+      const hub = await app.dispatch(
+        req(`/api/check-any-flight?flight_number=UA488&date=${tomorrow488()}&${query}`, HUB)
+      );
+      expect(JSON.stringify(await hub.json()), query).not.toContain("overall");
+      const params = Object.fromEntries(new URLSearchParams(query));
+      const mcp = await tool("check_flight", {
+        flight_number: "UA488",
+        date: tomorrow488(),
+        ...params,
+      });
+      expect(mcp, query).toContain("the DEN → IAD leg's history puts it at");
+      expect(mcp, query).not.toContain("UA488's history");
+    }
+  });
+
+  test("a leg no departure priced still reads the flight's overall figure", async () => {
+    // LAX-IAD was never flown: the number's own history answers.
+    const dated = await json(
+      `/api/check-flight?flight_number=UA488&date=${tomorrow488()}&origin=LAX&destination=IAD`
+    );
+    expect(dated.message).toContain("overall");
+  });
+
+  test("MCP's alternatives for one leg list that leg alone", async () => {
+    const rows = (text: string) => text.split("\n").filter((l) => l.includes("your flight"));
+    for (const params of [
+      { origin: "DEN" },
+      { destination: "IAD" },
+      { origin: "DEN", destination: "IAD" },
+    ]) {
+      const text = await tool("check_flight", { flight_number: "UA488", date: far(), ...params });
+      const own = rows(text);
+      const label = JSON.stringify(params);
+      // The SFO-DEN leg's row would print DEN-IAD's figure for a Starlink leg.
+      expect(text, label).not.toContain("SFO→DEN");
+      expect(own.length, label).toBe(1);
+      expect(own[0], label).toContain("DEN→IAD");
+      const headline = text.match(/(\S+%) Starlink probability/)?.[1];
+      expect(headline, label).toBeDefined();
+      expect(own[0], label).toContain(headline as string);
+    }
   });
 
   test("a leg on an assigned verified plane says Yes in the planner, as its page does", async () => {

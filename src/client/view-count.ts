@@ -14,12 +14,14 @@
  */
 import type {
   AnswerKind,
+  CheckTripStep,
   ExtensionLineAction,
   FleetPart,
   FleetStepWord,
   HangarReplayAction,
   HomeArrival,
   HomeStepWord,
+  InstallLogVia,
   PlanVia,
   RouteLineAction,
   RouteLineAnswer,
@@ -29,7 +31,9 @@ import type {
 import {
   HOME_ARRIVALS,
   INSTALL_LOG_LIKELY_WORD,
+  INSTALL_LOG_VIAS,
   INSTALL_LOG_WORD,
+  TRIP_STEP_WORD,
 } from "../observability/view-words";
 import type { AnswerTone } from "./flight-answer";
 
@@ -253,18 +257,45 @@ export function countFleetStep(word: FleetStepWord, screen: ScreenWidth): void {
   send(`${word} ${screen}`);
 }
 
+/** The log's address fragment the since-your-last-visit line links with
+ * ("#since"), as the word its view sends, or null for any other address. */
+export function installLogVia(hash: string): InstallLogVia | null {
+  return INSTALL_LOG_VIAS.find((v) => hash === `#${v}`) ?? null;
+}
+
 /**
  * The newly-equipped log, on a fresh arrival: once, the first time it is on a
  * screen, and its likely list, the first time at least SEEN_PX of `likely` is
- * on a screen after that. `narrow` is read when the log is looked at.
+ * on a screen after that. `narrow` is read when the log is looked at. `via`
+ * is the way in its address named (installLogVia), sent as the view's third
+ * word; the likely list's count carries none.
  */
-export function watchInstallLogView(narrow: () => boolean, likely: Element | null = null): void {
+export function watchInstallLogView(
+  narrow: () => boolean,
+  likely: Element | null = null,
+  via: InstallLogVia | null = null
+): void {
   if (!fresh()) return;
   onceLookedAt(() => {
     const screen: ScreenWidth = narrow() ? "narrow" : "wide";
-    send(`${INSTALL_LOG_WORD} ${screen}`);
+    send(via ? `${INSTALL_LOG_WORD} ${screen} ${via}` : `${INSTALL_LOG_WORD} ${screen}`);
     whenSeen(likely, () => send(`${INSTALL_LOG_LIKELY_WORD} ${screen}`));
   });
+}
+
+/**
+ * The paste-a-booking page's steps (src/client/check-trip.ts): a function
+ * that sends each word the first time it is given and never again on this
+ * page view, however often the visitor checks. Only the word goes: nothing
+ * pasted, no flight and no date.
+ */
+export function tripSteps(): (step: CheckTripStep) => void {
+  const sent = new Set<CheckTripStep>();
+  return (step) => {
+    if (sent.has(step)) return;
+    sent.add(step);
+    send(`${TRIP_STEP_WORD} ${step}`);
+  };
 }
 
 /** The hangar's replay: Play pressed from the first day, or a play that reached today. */
@@ -404,11 +435,13 @@ export function watchHomeSteps(
   });
 }
 
-/** The route search's two steps: a box taken up, and the search sent with
- * both boxes filled (focused first, where it went unseen). `routesent` is a
- * try: it is counted on submit, before home-route-search.ts reads the names,
- * so a search that stops for an airport choice or a name it can't place
- * still counts. Arrivals at the planner are counted there (plan.view). */
+/** The route search's steps: a box taken up, and the search sent with both
+ * boxes filled (focused first, where it went unseen), and that send with a
+ * day picked (`routedated`, after `routesent`). `routesent` is a try: it is
+ * counted on submit, before home-route-search.ts reads the names, so a
+ * search that stops for an airport choice or a name it can't place still
+ * counts. Arrivals at the planner are counted there (plan.view). Only
+ * whether the date field is empty is read, never the day. */
 function watchRouteSteps(route: HTMLFormElement | null, step: (word: HomeStepWord) => void): void {
   const boxes = route
     ? [
@@ -418,6 +451,7 @@ function watchRouteSteps(route: HTMLFormElement | null, step: (word: HomeStepWor
       ]
     : [];
   if (!route || boxes.length !== 2) return;
+  const date = route.querySelector<HTMLInputElement>('input[type="date"]');
   const focused = () => step("routefocus");
   if (boxes.some((b) => document.activeElement === b)) focused();
   for (const box of boxes) box.addEventListener("focus", focused);
@@ -425,5 +459,6 @@ function watchRouteSteps(route: HTMLFormElement | null, step: (word: HomeStepWor
     if (boxes.some((b) => !b.value.trim())) return;
     focused();
     step("routesent");
+    if (date?.value) step("routedated");
   });
 }

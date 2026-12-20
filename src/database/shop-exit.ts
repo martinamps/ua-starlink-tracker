@@ -2,7 +2,7 @@
  * A United jet leaving a Starlink fit line, as our own flight data shows it.
  *
  * When a fit is done the jet repositions out of the line on a ferry number
- * (UA3850-UA3899: MLB-IAH, IAB-ORD), and the flight lookup our checks already
+ * (UA3850-UA3918: MLB-IAH, IAB-ORD), and the flight lookup our checks already
  * make lists that ferry before united.com shows the new Wi-Fi: on the slow
  * fits of November 2026, one to four days before. The sheet usually lists the
  * jet in the same hours. sql/equipped.ts (evidence 7) counts a listed tail on
@@ -25,8 +25,15 @@ import { reconcileFitLineListings } from "./fit-line-listing";
 import { SHOP_EXIT_LINES, SHOP_EXIT_PAIRS, SHOP_EXIT_STANDS_SECS } from "./sql/equipped";
 import { unixNow } from "./sql/windows";
 
-/** United's ferry block: every exit out of a fit line in Nov 2026 flew one of these. */
-const FERRY_NUMBERS = { min: 3850, max: 3899 } as const;
+/**
+ * United's ferry block: every exit out of a fit line we have seen flew one of
+ * these. Through November all were UA3850-UA3899; from 8 Dec fits also left
+ * on UA3905 (IAB), UA3908 (SAT), UA3910 (GSO) and UA3918 (MLB), the highest
+ * we have seen leave a fit line. The UA3900s also fly ordinary repositions
+ * (LHR-EWR, SEA-SFO), so the number alone is no exit: shopExitOf keeps only
+ * a departure from a fit station, and only a measured line and type counts.
+ */
+const FERRY_NUMBERS = { min: 3850, max: 3918 } as const;
 
 /**
  * A later sighting of the same ferry, rescheduled, keeps the exit's first
@@ -65,7 +72,7 @@ export interface ShopExitFlight {
 }
 
 /**
- * UA3850-UA3899 as United itself flies it (UA3875, UAL3875). A regional
+ * UA3850-UA3918 as United itself flies it (UA3875, UAL3875). A regional
  * partner's callsign (SKW3875) is a United Express number, never a ferry out
  * of a mainline fit line.
  */

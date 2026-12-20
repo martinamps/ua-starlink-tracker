@@ -13,6 +13,11 @@
  */
 
 import type { Database } from "bun:sqlite";
+import {
+  type AnnouncedSubfleet,
+  serviceFromSec,
+  subfleetInService,
+} from "../airlines/announced-subfleets";
 import { canonicalPermalinkFor, marketingFlightNumber } from "../airlines/flight-number";
 import { AIRLINES, verifierSourceTag } from "../airlines/registry";
 import {
@@ -251,12 +256,37 @@ export interface TailChecks {
   /** Oldest check on record (unix sec); null with none. */
   since: number | null;
   /**
-   * The checks made before the airline announced the rebuild of a tail it now
-   * names as the new type (type-conversions.ts): reads of the old type, which
-   * a reader must not take for reads of the jet as it flies now. Null where
-   * the tail is no rebuilt type or no check predates the announcement.
+   * The checks made before a day from which the jet flies as something our
+   * earlier reads did not see, which a reader must not take for reads of the
+   * jet as it flies now. Null where the tail has no such day or no check
+   * predates it.
    */
-  beforeRebuild: { conv: TypeConversion; total: number; starlink: number } | null;
+  before: { boundary: ReadsBoundary; total: number; starlink: number } | null;
+}
+
+/**
+ * The day a tail's earlier reads stop describing it: the airline announced
+ * its rebuild as the type it now names (type-conversions.ts), or the subfleet
+ * the sheet lists it in, announced with Starlink, began flying
+ * (announced-subfleets.ts).
+ */
+export type ReadsBoundary = { at: number } & (
+  | { kind: "rebuild"; conv: TypeConversion }
+  | { kind: "service"; subfleet: AnnouncedSubfleet }
+);
+
+function readsBoundary(
+  airline: string,
+  types: { roster: string | null | undefined; listing: string | null | undefined },
+  sheetSubfleet: string | null | undefined,
+  nowSec: number
+): ReadsBoundary | null {
+  const conv = conversionTo(airline, [types.roster, types.listing]);
+  if (conv) return { kind: "rebuild", conv, at: conversionAnnouncedSec(conv) };
+  // Roster first, as tailAircraftTypeSql: the consensus applies the same rule.
+  const type = types.roster ?? types.listing;
+  const subfleet = subfleetInService(airline, sheetSubfleet, type, nowSec);
+  return subfleet ? { kind: "service", subfleet, at: serviceFromSec(subfleet) } : null;
 }
 
 export interface TailRecord {
@@ -475,10 +505,10 @@ function tailChecks(
   db: Database,
   airline: string,
   tail: string,
-  rebuilt: TypeConversion | null
+  boundary: ReadsBoundary | null
 ): TailChecks {
   const where = `tail_number = ? AND airline = ? AND ${TAIL_CHECK_WHERE}`;
-  const rebuiltAt = rebuilt ? conversionAnnouncedSec(rebuilt) : 0;
+  const boundaryAt = boundary?.at ?? 0;
   const agg = db
     .query(
       `SELECT COUNT(*) AS total, COALESCE(SUM(has_starlink), 0) AS starlink, MIN(checked_at) AS since,
@@ -486,7 +516,7 @@ function tailChecks(
               COALESCE(SUM(checked_at < ? AND has_starlink = 1), 0) AS before_starlink
        FROM starlink_verification_log WHERE ${where}`
     )
-    .get(rebuiltAt, rebuiltAt, tail, airline) as {
+    .get(boundaryAt, boundaryAt, tail, airline) as {
     total: number;
     starlink: number;
     since: number | null;
@@ -510,9 +540,9 @@ function tailChecks(
     total: agg.total,
     starlink: agg.starlink,
     since: agg.since,
-    beforeRebuild:
-      rebuilt && agg.before_total > 0
-        ? { conv: rebuilt, total: agg.before_total, starlink: agg.before_starlink }
+    before:
+      boundary && agg.before_total > 0
+        ? { boundary, total: agg.before_total, starlink: agg.before_starlink }
         : null,
   };
 }
@@ -533,7 +563,7 @@ export function getTailRecord(
   const row = db
     .query(
       `SELECT aircraft, OperatedBy AS operated_by, fleet, verified_wifi, verified_at,
-              DateFound AS found, sheet_gid, ${shopExitColumnsSql("starlink_planes")},
+              DateFound AS found, sheet_gid, sheet_subfleet, ${shopExitColumnsSql("starlink_planes")},
               ${shopExitTimelineColumnsSql("starlink_planes")}
        FROM starlink_planes WHERE TailNumber = ? AND airline = ?
        ORDER BY ${LISTING_ORDER} LIMIT 1`
@@ -541,6 +571,7 @@ export function getTailRecord(
     .get(tail, airline) as
     | (Omit<TailListing, "foundApprox" | "ownDiscovery" | "origin"> & {
         sheet_gid: string | null;
+        sheet_subfleet: string | null;
       } & ShopExitColumns &
         ShopExitTimelineColumns)
     | null;
@@ -603,7 +634,12 @@ export function getTailRecord(
       db,
       airline,
       tail,
-      conversionTo(airline, [fleet?.aircraft_type, listing?.aircraft])
+      readsBoundary(
+        airline,
+        { roster: fleet?.aircraft_type, listing: listing?.aircraft },
+        row?.sheet_subfleet,
+        nowSec
+      )
     ),
     pipeline,
     fitting,
