@@ -263,9 +263,9 @@ export function FlightSearchForm({
   // answer links (checkPages).
   const others = mode === "check-any" && answer === "tracked" ? otherNumbers() : null;
   // ICAO designator → IATA code, as the hub's address reads one (QTR1 is
-  // QR1, SWA123 is WN123), for the address a search puts in the bar.
-  const callsigns =
-    mode === "check-any" && answerAddress ? JSON.stringify(hubDesignators()) : undefined;
+  // QR1, SWA123 is WN123): for the address a search puts in the bar, and the
+  // airline whose statement box an answer opens, on every check-any box.
+  const callsigns = mode === "check-any" ? JSON.stringify(hubDesignators()) : undefined;
   return (
     <>
       <form

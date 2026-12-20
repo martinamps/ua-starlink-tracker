@@ -6484,12 +6484,14 @@ async function hubFlightAnswerPage(ctx: RequestContext): Promise<Response> {
   if (tail) return notFound(ctx.site, "aircraft");
   const date = parsed.date;
   // A card airline's flight typed with its ICAO code (SWA123) moves to its
-  // IATA address (WN123), the one the hub's form puts in the bar.
+  // IATA address (WN123), the one the hub's form puts in the bar; only where
+  // that address has a card to show.
   const spelled = stripFlightNumberZeros(hubFlightSpelling(parsed.raw));
   if (
     parsed.kind !== "flight" &&
     CANONICAL_FLIGHT_PERMALINK.test(spelled) &&
-    !isFlightZero(spelled)
+    !isFlightZero(spelled) &&
+    untrackedAirlineInfo(spelled) !== null
   ) {
     return Response.redirect(
       `https://${ctx.site.canonicalHost}/check-flight/${spelled}${date ? `/${date}` : ""}${ctx.url.search}`,

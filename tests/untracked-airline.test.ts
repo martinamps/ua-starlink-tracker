@@ -718,6 +718,14 @@ describe("a flight typed with its airline's ICAO code", () => {
     expect(untrackedAirlineInfo(`${icao}12`)).toEqual(untrackedAirlineInfo(`${iata}12`));
   });
 
+  test("nearly every ICAO code typed gets a card", () => {
+    const carded = Object.keys(CARD_AIRLINE_ICAO).filter(
+      (icao) => untrackedAirlineInfo(`${icao}12`) !== null
+    );
+    // Wizz Air, Volaris and JetSMART are listed with no fact of their own.
+    expect(carded.length).toBeGreaterThanOrEqual(Object.keys(CARD_AIRLINE_ICAO).length - 3);
+  });
+
   test("typed as people type it", () => {
     expect(hubFlightSpelling("swa 123")).toBe("WN123");
     expect(hubFlightSpelling("UAE-0215")).toBe("EK0215");
