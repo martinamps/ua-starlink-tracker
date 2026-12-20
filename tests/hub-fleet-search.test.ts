@@ -103,6 +103,22 @@ describe("the hub's box: what used to miss", () => {
     expect(await goes("qatar airways a350-1000")).toBe(`https://${HUB}/airlines/qatar`);
   });
 
+  test("United's Coastliner, by name or after United's, is asked on United's list", async () => {
+    // tests/coastliner-page.test.ts follows the hop onto the section.
+    for (const [typed, asked] of [
+      ["coastliner", "coastliner"],
+      [" Coastliner ", "Coastliner"],
+      ["coast liner", "coast+liner"],
+      ["united coastliner", "coastliner"],
+      ["UA Coastliner", "Coastliner"],
+    ]) {
+      expect(await goes(typed), typed).toBe(`https://${UA}/fleet?q=${asked}`);
+    }
+    // Alaska has none: its own box says so, as for "alaska a380".
+    expect(await goes("alaska coastliner")).toBe(`https://${AS}/fleet?q=coastliner`);
+    expect((await answer("coastliner", AS)).missed).toBe(true);
+  });
+
   test("every airline the box sends to answers there", async () => {
     for (const typed of ["United", "Alaska", "Emirates", "qatar", "Hawaiian", "British Airways"]) {
       const to = new URL((await goes(typed)) ?? "");

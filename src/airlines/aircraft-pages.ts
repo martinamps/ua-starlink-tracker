@@ -274,6 +274,15 @@ export function aliasFragment(def: AircraftPageDef, typed: string): string {
   return id ? `#${id}` : "";
 }
 
+/** The airlines with a type page that has a section for the typed name
+ * ("coastliner" is United's): a name of one airline's part of a type, which
+ * a box serving several airlines sends to that airline. */
+export function sectionAliasAirlines(typed: string): AircraftPageTenant[] {
+  return (Object.keys(AIRCRAFT_PAGES) as AircraftPageTenant[]).filter((code) =>
+    AIRCRAFT_PAGES[code].some((d) => aliasFragment(d, typed) !== "")
+  );
+}
+
 /** Names that the aliases leave out because they mean two types (see the
  * note above MAX8_ALIASES): a typed one is offered both pages, not one. */
 const AMBIGUOUS_TYPE_NAMES: Readonly<Record<string, readonly string[]>> = {

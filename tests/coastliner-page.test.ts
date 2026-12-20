@@ -13,11 +13,13 @@
 import type { Database } from "bun:sqlite";
 import { afterAll, beforeAll, describe, expect, setSystemTime, test } from "bun:test";
 import { announcedSubfleets } from "../src/airlines/announced-subfleets";
+import { SITES } from "../src/airlines/registry";
 import { createApp } from "../src/server/app";
 import { addFleet, makeFreshDb, readableText, req, sectionOf, utc } from "./helpers";
 
 const UA = "unitedstarlinktracker.com";
 const AS = "alaskastarlinktracker.com";
+const HUB = SITES.airline.canonicalHost;
 const HTML = { headers: { Accept: "text/html" } };
 const HEADING = "Does the United Coastliner have Starlink?";
 const [COASTLINER] = announcedSubfleets("UA", "A321");
@@ -146,6 +148,17 @@ describe("the Coastliner by name in the find box and the address bar", () => {
     const r = await app.dispatch(req("/fleet/coastliner", UA));
     expect(r.status).toBe(301);
     expect(r.headers.get("location")).toBe(`https://${UA}/fleet/a321neo#coastliner`);
+  });
+
+  test("the multi-airline site's box hands it to United's, which lands on the section", async () => {
+    for (const q of ["coastliner", "united coastliner", "United Coastliner"]) {
+      const hub = await app.dispatch(req(`/fleet?q=${encodeURIComponent(q)}`, HUB));
+      expect(hub.status, q).toBe(302);
+      const hop = new URL(hub.headers.get("location") ?? "");
+      expect(hop.host, q).toBe(UA);
+      const r = await app.dispatch(req(`${hop.pathname}${hop.search}`, UA));
+      expect(r.headers.get("location"), q).toBe(`https://${UA}/fleet/a321neo#coastliner`);
+    }
   });
 
   test("Alaska's find box sends no one to a Coastliner", async () => {
