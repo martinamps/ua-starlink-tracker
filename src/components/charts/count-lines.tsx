@@ -213,16 +213,31 @@ function SourceLink({ source }: { source: CountPoint["source"] }) {
   );
 }
 
+/** The stack-early frame's content box is 2.5rem under the table's width, so
+ * 19rem here is a 21.5rem table. */
+const WHOSE_COLUMN = "hidden sm:@min-[19rem]:table-cell";
+const WHOSE_UNDER_SOURCE = "block text-xs text-muted sm:@min-[19rem]:hidden";
+/** Once the rows stack and their headings are hidden, a count says what it
+ * counts in words of its own: real text, so find-in-page reads it, which a
+ * Td label (drawn by the stylesheet) is not. Screen readers keep the heading. */
+const STACKED_ONLY = "hidden @max-[15rem]:inline";
+
 /** What a reader without the chart gets: every count drawn, with its date,
  * whose figure it is and its source. Highest count first, then by date. */
 function CountsTable({ series, all }: { series: CountSeries[]; all: readonly CountSeries[] }) {
+  // Date, count and source side by side need about 16rem, so a 320px phone's
+  // column (15.4rem) stacks them rather than pushing the sources past the
+  // frame. With "Whose figure" too they need about 21.5rem: that column shows
+  // only from sm and where the frame gives that much, which at the default
+  // font it always does from sm; at a reader's larger font it folds back
+  // under the source instead of pushing the table past its frame.
   return (
-    <DataTable>
+    <DataTable stackEarly>
       <thead>
         <tr>
           <Th>Date</Th>
           <Th numeric>With Starlink</Th>
-          <Th optional>Whose figure</Th>
+          <Th className={WHOSE_COLUMN}>Whose figure</Th>
           <Th>Source</Th>
         </tr>
       </thead>
@@ -249,13 +264,14 @@ function CountsTable({ series, all }: { series: CountSeries[]; all: readonly Cou
               </Td>
               <Td numeric className="text-primary align-top pr-3">
                 {countWords(p)}
+                <span aria-hidden="true" className={STACKED_ONLY}>
+                  {" with Starlink"}
+                </span>
               </Td>
-              <Td optional className="text-secondary align-top pr-3">
-                {whose(p)}
-              </Td>
+              <Td className={`${WHOSE_COLUMN} text-secondary align-top pr-3`}>{whose(p)}</Td>
               <Td className="align-top">
                 <SourceLink source={p.source} />
-                <span className="block text-xs text-muted sm:hidden">{whose(p)}</span>
+                <span className={WHOSE_UNDER_SOURCE}>{whose(p)}</span>
               </Td>
             </tr>
           ))}

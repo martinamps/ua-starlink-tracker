@@ -106,7 +106,7 @@ export default function HowToCheckPage({ site, pageLinks, currentPath }: HowToCh
               <span className="w-5 shrink-0 text-right font-semibold text-accent tabular-nums">
                 {i + 1}.
               </span>
-              <div>
+              <div className="min-w-0">
                 <div className="font-semibold text-primary">{s.name}</div>
                 <p className="mt-1 text-sm leading-relaxed text-secondary">{s.body}</p>
               </div>

@@ -42,7 +42,7 @@ describe("the route comparison's tooltips", () => {
 });
 
 describe("a pill or a button that may wrap", () => {
-  test("keeps one line by default and drops the rule only when asked", () => {
+  test("a pill keeps one line by default and drops the rule only when asked; a button always may wrap", () => {
     const plain = renderToStaticMarkup(<Pill tone="success">Installing</Pill>);
     const wraps = renderToStaticMarkup(
       <Pill tone="success" wrap>
@@ -53,15 +53,11 @@ describe("a pill or a button that may wrap", () => {
     expect(wraps).not.toContain("whitespace-nowrap");
     expect(wraps).toContain("max-w-full");
 
+    // Every button: a label wider than a phone at a large font wrapped on
+    // only the two that asked, and widened /chrome, /mcp and the 404 page.
     const button = renderToStaticMarkup(<ButtonLink href="/">Go</ButtonLink>);
-    const wrapping = renderToStaticMarkup(
-      <ButtonLink href="/" wrap>
-        Go
-      </ButtonLink>
-    );
-    expect(button).toContain("whitespace-nowrap");
-    expect(wrapping).not.toContain("whitespace-nowrap");
-    expect(wrapping).toContain("max-w-full");
+    expect(button).not.toContain("whitespace-nowrap");
+    expect(button).toContain("max-w-full");
   });
 
   test("an airline page's status row wraps, and its pill and its buttons can", async () => {
