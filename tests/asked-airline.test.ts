@@ -20,6 +20,7 @@ import {
 import { UNPARSED_SHAPES, classifyUnparsedShape } from "../src/observability/metrics";
 import { tracer } from "../src/observability/tracer";
 import { createApp } from "../src/server/app";
+import { CHROME_EXTENSION_ID } from "../src/utils/chrome-extension";
 import { mcpReq, openSnapshot, req, toolText } from "./helpers";
 
 const UA_HOST = "unitedstarlinktracker.com";
@@ -335,6 +336,100 @@ describe("flight look-ups for a carrier we don't answer", () => {
     ]);
     const counted = counters.filter((c) => c.name === "starlink.flight_lookup.untracked");
     expect(counted.map((c) => c.tags.caller)).toEqual(["mcp", "mcp"]);
+  });
+});
+
+describe("a statement airline's flights people ask on the hub", () => {
+  const STATEMENT = Object.values(AIRLINES).filter((a) => a.statementRule);
+  const SK = AIRLINES.SK;
+  const date = new Date(Date.now() + 86_400_000).toISOString().slice(0, 10);
+  const fromOurPage = { "user-agent": BROWSER_UA, referer: `https://${HUB_HOST}/` };
+  const ask = (typed: string, headers: Record<string, string> = fromOurPage, extra = "") =>
+    get(
+      `/api/check-any-flight?flight_number=${encodeURIComponent(typed)}&date=${date}${extra}`,
+      HUB_HOST,
+      headers
+    );
+  const outcomes = () =>
+    counters
+      .filter((c) => c.name === "starlink.flight.lookup_result")
+      .map((c) => c.tags.outcome as string);
+
+  test("SAS, Virgin Atlantic and Aer Lingus are statement airlines", () => {
+    expect(STATEMENT.map((a) => a.code)).toEqual(expect.arrayContaining(["VS", "SK", "EI"]));
+  });
+
+  test("our own page: the canonical number, its outcome and the asker, nothing typed", async () => {
+    const r = await ask("SAS 0909");
+    expect(r.status).toBe(200);
+    expect(JSON.parse(r.text).airline).toBe(SK.name);
+    expect(lines).toEqual([
+      {
+        kind: "statement",
+        code: "SK",
+        flight: "SK909",
+        outcome: outcomes()[0],
+        route: "check_any_flight",
+        site: "ALL",
+        asker: "people",
+        caller: "page",
+        client_class: "browser",
+      },
+    ]);
+    const kept = JSON.stringify(lines);
+    for (const text of ["SAS", "0909", VISITOR_IP, "Safari", date]) {
+      expect(kept).not.toContain(text);
+    }
+    expect(counters.some((c) => c.name === "starlink.flight_lookup.untracked")).toBe(false);
+  });
+
+  test("every statement airline's number is logged by its IATA spelling", async () => {
+    for (const a of STATEMENT) await ask(`${a.icao.toLowerCase()} 12`);
+    expect(lines.map((l) => [l.kind, l.code, l.flight])).toEqual(
+      STATEMENT.map((a) => ["statement", a.iata, `${a.iata}12`])
+    );
+    expect(lines.map((l) => l.outcome)).toEqual(outcomes());
+  });
+
+  test("the outcome follows what the asker sent, as flight.lookup_result does", async () => {
+    await ask("SK909");
+    await ask("SK909", fromOurPage, `&aircraft_type=${encodeURIComponent("A320neo")}`);
+    expect(lines.map((l) => l.outcome)).toEqual(outcomes());
+    expect(lines[0].outcome).toBe("no_data");
+  });
+
+  test("our store extension is people", async () => {
+    await ask("VS3", {
+      "user-agent": BROWSER_UA,
+      origin: `chrome-extension://${CHROME_EXTENSION_ID}`,
+    });
+    expect(lines).toEqual([
+      expect.objectContaining({ kind: "statement", flight: "VS3", asker: "people" }),
+    ]);
+    expect(lines[0].caller).toBe("extension");
+  });
+
+  test("robots, browsers off our pages and assistants write nothing", async () => {
+    await ask("SK909", { "user-agent": "curl/8.5.0" });
+    await ask("SK909", { "user-agent": BROWSER_UA });
+    await tool(HUB_HOST, "check_flight", { flight_number: "SK909", date });
+    await tool(HUB_HOST, "predict_flight_starlink", { flight_number: "SK909", date });
+    expect(lines).toEqual([]);
+  });
+
+  test("a page load of the answer, a refused number and another airline write nothing", async () => {
+    await get(`/check-flight/SK909/${date}`, HUB_HOST, fromOurPage);
+    await ask("SK12345");
+    await ask("UA1736");
+    expect(lines).toEqual([]);
+  });
+
+  test("the line adds no tag to the lookup metric", async () => {
+    await ask("SK909");
+    const tags = counters.find((c) => c.name === "starlink.flight.lookup_result")?.tags ?? {};
+    expect(Object.keys(tags).sort()).toEqual(
+      ["airline", "confidence", "days_out", "endpoint", "outcome", "result"].sort()
+    );
   });
 });
 
