@@ -778,13 +778,13 @@ describe("fit returns: tails the sheet doesn't list, in a Starlink fit by its no
   test.each<[string, (db: Database) => void]>([
     [
       "the sheet lists the tail: the listing times its reads",
-      (db) =>
-        db
-          .query(
-            `INSERT INTO starlink_planes (aircraft, wifi, sheet_gid, sheet_type, DateFound, TailNumber, OperatedBy, fleet, airline)
-             VALUES ('Boeing 737-824', 'Starlink', '100', 'B737', ?, 'N300HT', 'United Airlines', 'mainline', 'UA')`
-          )
-          .run(TODAY),
+      (db) => {
+        note(db, "N300HT");
+        db.query(
+          `INSERT INTO starlink_planes (aircraft, wifi, sheet_gid, sheet_type, DateFound, TailNumber, OperatedBy, fleet, airline)
+           VALUES ('Boeing 737-824', 'Starlink', '100', 'B737', ?, 'N300HT', 'United Airlines', 'mainline', 'UA')`
+        ).run(TODAY);
+      },
     ],
     ["its visit hasn't begun", (db) => note(db, "N300HT", { started: daysFromToday(2) })],
     ["its note has lapsed", (db) => note(db, "N300HT", { holdsUntil: daysFromToday(-1) })],
@@ -845,11 +845,15 @@ describe("an empty flight lookup after a ground-gap pull", () => {
     const db = builtFleet();
     db.query("UPDATE united_fleet SET gap_pulled_at = ? WHERE tail_number = 'N100HT'").run(NOW);
     let t = NOW;
-    for (let i = 0; i < 12; i++) {
+    let lookups = 0;
+    while (t - NOW < DAY_SEC) {
       updateFleetVerificationResult(db, "N100HT", lookupFoundNothing, t);
-      t = fleetRow(db, "N100HT").next_check_after;
+      const next = fleetRow(db, "N100HT").next_check_after;
+      expect(Math.abs(next - t - 2 * 3600)).toBeLessThanOrEqual(2 * 3600 * JITTER);
+      t = next;
+      lookups++;
     }
-    expect(t - NOW).toBeLessThan(DAY_SEC + 3 * 3600);
+    expect(lookups).toBeLessThanOrEqual(13);
     expect(fleetRow(db, "N100HT").check_attempts).toBe(0);
     // Its flights show at last and it reads Viasat: back on the family's interval, not a daily week.
     updateFleetVerificationResult(

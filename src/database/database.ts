@@ -7674,8 +7674,7 @@ function discoveryRecheckDelaySecs(
     // and weekly is enough to catch a return to service.
     nextCheckDelay =
       attempts >= 20 ? 7 * 24 * 3600 : Math.min(24 * 3600, 3600 * 2 ** (attempts - 1));
-    if (gapPullRetry(prev, result, now))
-      nextCheckDelay = Math.min(nextCheckDelay, GAP_PULL_LOOKUP_RETRY_SECS);
+    if (gapPullRetry(prev, result, now)) nextCheckDelay = GAP_PULL_LOOKUP_RETRY_SECS;
   } else if (result.needsMoreObs) {
     // Consensus is ambiguous/insufficient — re-check in ~36h so it converges
     // within a few days instead of waiting 7-14 days between observations.
