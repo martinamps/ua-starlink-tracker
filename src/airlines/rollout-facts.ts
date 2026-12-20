@@ -2500,7 +2500,7 @@ export const AIRLINE_FACTS: AirlineFactsEntry[] = [
     status: "announced",
     statusLabel: "Announced, rollout from Q1 2027",
     summary:
-      "Singapore Airlines confirmed on May 4, 2026 that it had chosen Starlink for its A350-900 long-haul/ULR and A380 fleets (roughly 53 aircraft), with the rollout to run from Q1 2027 through 2029. The 737/777/787 fleets are not included. Mainly Miles reported on October 22, 2026 that the A350s were expected to get Starlink with their cabin retrofit, which the airline said on November 6, 2026 would start from the second half of 2027. Its current Wi-Fi is free in Suites, First and Business, for PPS Club members, and for KrisFlyer members in Premium Economy and Economy.",
+      "Singapore Airlines confirmed on May 4, 2026 that it had chosen Starlink for its A350-900 long-haul/ULR and A380 fleets (roughly 53 aircraft), with the rollout to run from Q1 2027 through 2029. The 737/777/787 fleets are not included. Mainly Miles reported on October 22, 2026 that the A350s were expected to get Starlink with their cabin retrofit, which the airline said on November 6, 2026 would start from the second half of 2027. Mainly Miles also reported Starlink as free and unlimited in Suites, First and Business, for PPS Club members, and for KrisFlyer members in Premium Economy and Economy.",
     facts: [
       {
         fact: "Singapore Airlines selected Starlink for its A350-900 long-haul, A350-900 ULR, and A380 aircraft, with progressive rollout beginning in the first quarter of 2027 and completing by the end of 2029.",
@@ -2521,7 +2521,7 @@ export const AIRLINE_FACTS: AirlineFactsEntry[] = [
       {
         // The expectation is Mainly Miles' reading of the airline's KrisWorld
         // reveal, not a date the airline gave for Starlink on the A350s.
-        fact: "Mainly Miles reported on October 22, 2026 that on Singapore Airlines' A350s, Starlink is expected to be installed alongside the cabin retrofit, so the first refitted aircraft should arrive with both the new KrisWorld system and the faster Wi-Fi; the A380, which gets no cabin retrofit, gets Starlink Wi-Fi from early 2027.",
+        fact: "Mainly Miles reported on October 22, 2026 that on Singapore Airlines' A350s, Starlink is expected to be installed alongside the cabin retrofit, so the first refitted aircraft should arrive with both the new KrisWorld system and the faster Wi-Fi; the A380, which gets no cabin retrofit, gets Starlink Wi-Fi from early 2027. It gave Starlink's pricing as free and unlimited for Suites, First and Business Class passengers and PPS Club members, with Premium Economy and Economy passengers needing to be KrisFlyer members.",
         asOf: "2026-10-22",
         goals: [{ by: "2027-04-30" }],
         source: {
@@ -2540,15 +2540,6 @@ export const AIRLINE_FACTS: AirlineFactsEntry[] = [
           label: "Future Travel Experience",
           url: "https://www.futuretravelexperience.com/2026/11/singapore-airlines-unveils-major-investment-in-next-generation-passenger-experience/",
           by: "report",
-        },
-      },
-      {
-        fact: "Singapore Airlines says unlimited complimentary Wi-Fi is available to Suites, First Class and Business Class passengers, PPS Club and supplementary cardholders, and KrisFlyer members in Premium Economy and Economy; streaming and voice or video calls are not supported.",
-        accessed: "2026-12-20",
-        source: {
-          label: "Singapore Airlines KrisWorld (Wi-Fi)",
-          url: "https://krisworld.singaporeair.com/wifi/tips.html",
-          by: "airline",
         },
       },
     ],
