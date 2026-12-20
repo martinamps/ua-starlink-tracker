@@ -2443,3 +2443,47 @@ describe("one plane on every leg of the number is one aircraft", () => {
     db.close();
   });
 });
+
+describe("a plane whose type only a later leg gives", () => {
+  beforeEach(() => setAssignmentFetcher(async () => []));
+  afterAll(() => setAssignmentFetcher(null));
+  // A tail missing from our fleet list, so only the live lookup types it:
+  // no model on the first leg, the type on the second.
+  const untypedThenTyped = (
+    fn: string,
+    tailNumber: string,
+    model: string,
+    route: [string, string]
+  ) => {
+    const out = leg(tailNumber, null, route);
+    const back = {
+      ...leg(tailNumber, model, [route[1], route[0]]),
+      departure_time: DEPARTS + 4 * 3600,
+      arrival_time: DEPARTS + 7 * 3600,
+    };
+    setAssignmentFetcher(async (asked) => (asked === fn ? [out, back] : []));
+  };
+
+  test("a blended band names it as the day's aircraft, of that type", async () => {
+    const db = await fleetDb();
+    const app = createApp(db);
+    const plane = "N777QQ";
+    untypedThenTyped("AS414", plane, "Boeing 737 MAX 8", ["SEA", "LAX"]);
+    const body = await datedBody(app, "AS414");
+    expect(body.message).toContain(`scheduled on ${plane}, a 737 MAX 8`);
+    expect(body.assignment).toEqual({ tail_number: plane, aircraft_type: "Boeing 737 MAX 8" });
+    db.close();
+  });
+
+  test("a fixed band reads the type the later leg gives", async () => {
+    const db = await fleetDb();
+    const app = createApp(db);
+    const plane = "N813QQ";
+    untypedThenTyped("AS812", plane, "Boeing 787-9", ["HNL", "SFO"]);
+    const body = await datedBody(app, "AS812");
+    expect(body.message).toContain(`scheduled on ${plane}, a 787-9`);
+    expect(body.message).not.toContain("we don't hold");
+    expect(body.assignment).toEqual({ tail_number: plane, aircraft_type: "Boeing 787-9" });
+    db.close();
+  });
+});
