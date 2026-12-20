@@ -71,4 +71,7 @@ export const READ_FACT_ENTERED: Record<string, Record<string, string>> = {
   singapore: {
     "9b596cb79d4d844f": "2026-12-20",
   },
+  "air-new-zealand": {
+    "78c077464df26450": "2026-12-20",
+  },
 };

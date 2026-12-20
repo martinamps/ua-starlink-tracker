@@ -2941,7 +2941,7 @@ export const AIRLINE_FACTS: AirlineFactsEntry[] = [
     statusLabel: "Announced, domestic jets from early 2027",
     trialAside: "beyond the trial it began in June 2025",
     summary:
-      "Air New Zealand said on November 30, 2026 that free Starlink Wi-Fi would come to its domestic jets from early 2027, and that installs on international jets were expected to begin from mid-2027; its ATR and Q300 turboprops are not included. It had trialled Starlink since June 2025.",
+      "Air New Zealand said on November 30, 2026 that free Starlink Wi-Fi would come to its domestic jets from early 2027, and that installs on international jets were expected to begin from mid-2027; its ATR and Q300 turboprops are not included. Its Starlink page, read December 20, 2026, said all domestic and international jets would be completed by the end of 2028. It had trialled Starlink since June 2025.",
     facts: [
       {
         fact: "Air New Zealand is bringing free Starlink Wi-Fi to its domestic jets from early 2027, operating across the airline's main trunk routes. Installation on international jet aircraft is expected to begin from mid-2027. The rollout does not include the airline's ATR or Q300 turboprop aircraft, and access to Starlink will be free to customers on equipped aircraft.",
@@ -2951,6 +2951,19 @@ export const AIRLINE_FACTS: AirlineFactsEntry[] = [
         source: {
           label: "Air New Zealand newsroom",
           url: "https://www.airnewzealandnewsroom.com/press-release-2026-air-new-zealand-takes-customer-experience-to-new-heights-with-starlink-wi-fi-new-cabins-and-more-choice",
+          by: "airline",
+        },
+      },
+      {
+        // The release cited above gives only start dates; the airline's own
+        // Starlink page adds the finish.
+        fact: "Air New Zealand says its Starlink Wi-Fi will roll out progressively across its domestic and international jet fleets from early 2027, with all domestic and international jets completed by the end of 2028.",
+        accessed: "2026-12-20",
+        // Domestic rollout "from early 2027"; all jets by "the end of 2028".
+        goals: [{ by: "2027-04-30" }, { by: "2028-12-31" }],
+        source: {
+          label: "Air New Zealand Starlink Wi-Fi page",
+          url: "https://www.airnewzealand.com/starlink-wi-fi",
           by: "airline",
         },
       },
