@@ -33,7 +33,7 @@ import {
   wifiPhaseFamilies,
 } from "../airlines/registry";
 import { conversionOddsNote } from "../airlines/type-conversions";
-import { type DayLeg, datePassed } from "../client/flight-answer";
+import { type DayLeg, datePassed, unansweredLegs } from "../client/flight-answer";
 import type { AssignmentLogRow } from "../database/assignment-log";
 import type {
   DepartureSlot,
@@ -74,15 +74,15 @@ import {
   type StoredNoOn,
   carrierPrediction,
   carrierPredictionTelemetry,
-  legAsPrediction,
   noModelConfidence,
   numberFamilies,
   oddsConversion,
   oddsFamilies,
   oddsOnDate,
-  predictFlight,
+  type predictFlight,
   predictLeg,
   predictLegOrFlight,
+  soleLeg,
 } from "../scripts/starlink-predictor";
 import { toIata } from "../utils/airport-code";
 import { airportCoords } from "../utils/airport-geo";
@@ -880,6 +880,13 @@ export interface ResolveDeps {
    * non-Starlink plane; a date that is over still answers from the flown
    * record. The hub's answers set it. */
   storedNo?: boolean;
+  /** With lookupTail unset: in place of the live lookup, read back the no the
+   * last one logged, as storedNo does, and nothing else of the hub's: no
+   * logged sighting or flown record stands in for the schedule. The answer an
+   * airline's site would give if its lookup found what the last one logged,
+   * for an ask that makes no lookup of its own. A community carrier, which
+   * never reads the log, answers from its schedule. */
+  loggedLookup?: boolean;
   predict?: typeof predictFlight;
   /** The traveller's own leg. Absent = every leg of the number (the unscoped answer). */
   leg?: LegQuery;
@@ -919,11 +926,11 @@ export async function resolveFlightVerdict(
   );
   // Community carriers hold their unequipped tails in the schedule already.
   let deps = asked;
-  if (
-    asked.lookupTail === null &&
-    (asked.storedSightings || asked.storedNo) &&
-    !cfg.communitySource
-  ) {
+  const readsLog =
+    asked.lookupTail === null
+      ? asked.storedSightings || asked.storedNo
+      : asked.lookupTail === undefined && asked.loggedLookup;
+  if (readsLog && !cfg.communitySource) {
     const scheduled = new Set(
       rows.map((r) => storedSightingKey(r.departure_airport, r.tail_number))
     );
@@ -938,6 +945,8 @@ export async function resolveFlightVerdict(
         return null;
       },
     };
+  } else if (readsLog) {
+    deps = { ...asked, lookupTail: null };
   }
 
   const leg = deps.leg;
@@ -1049,16 +1058,19 @@ export async function resolveFlightVerdict(
   if (liveLegs.length > 0) resolution.liveLegs = liveLegs;
 
   let verdict = scoped.verdict;
-  // A full leg answers from that leg's own draws, so a through flight's other
-  // legs can't lend it their aircraft (UA1922: 757 SFO-ORD, A321neo ORD-IAD).
-  // A stubbed predictor pins the per-number path in tests.
-  const legPred =
-    verdict.kind === "prediction" && leg.origin && leg.destination && !deps.predict
-      ? predictLeg(reader, normalized, leg.origin, leg.destination, now)
+  // One leg answers from that leg's own draws, so a through flight's other
+  // legs can't lend it their aircraft (UA1922: 757 SFO-ORD, A321neo ORD-IAD):
+  // the pair asked, or the one leg an asked end is on (soleLeg). The scoped
+  // prediction is already that figure (predictLegOrFlight); this says a leg
+  // priced it. A stubbed predictor pins the per-number path in tests.
+  const pricedLeg =
+    verdict.kind === "prediction" && !deps.predict
+      ? soleLeg(reader, normalized, leg.origin, leg.destination, now)
       : null;
-  if (verdict.kind === "prediction" && legPred) {
-    verdict = { ...verdict, pred: legAsPrediction(legPred) };
-  }
+  const legPred = pricedLeg
+    ? predictLeg(reader, normalized, pricedLeg.origin, pricedLeg.destination, now)
+    : null;
+  if (pricedLeg && legPred) resolution.pricedLeg = pricedLeg;
   // Otherwise the history model is per flight number, so on a through flight
   // whose legs change aircraft it says nothing firm about one leg we couldn't find.
   if (
@@ -1071,15 +1083,15 @@ export async function resolveFlightVerdict(
     resolution.multiRoute = true;
     verdict = { ...verdict, pred: { ...verdict.pred, confidence: "low" } };
   }
-  verdict = onItsDate(reader, verdict, legPred ? leg : "flight", now, leg);
+  verdict = onItsDate(reader, verdict, deps.predict ? "flight" : leg, now, leg);
   return { ...verdict, leg: resolution };
 }
 
 /**
  * A prediction for a date past tomorrow, with the installs expected by then
- * (oddsOnDate). `pricedOn` names the draws the figure came from: a leg's,
- * "flight" for the number's own model, null for whatever predictLegOrFlight
- * picked unscoped. Every other verdict, and a flight today or tomorrow, is
+ * (oddsOnDate). `pricedOn` names the ask the figure came from: the leg asked,
+ * or null unscoped, whose predictLegOrFlight figure it is; "flight" for the
+ * number's own model. Every other verdict, and a flight today or tomorrow, is
  * returned as it came.
  */
 function onItsDate(
@@ -1575,6 +1587,61 @@ export function legsHeldTogether(
     .map(({ origin, destination, heldWith }) => ({ origin, destination, heldWith }));
 }
 
+/** A leg an answer names, as the wire's flights carry it. */
+export interface AnsweredLeg {
+  departure_airport?: string | null;
+  arrival_airport?: string | null;
+}
+
+/**
+ * The date's legs an answer for the whole number has to tell its own apart
+ * from: what the dated page lists beside its card and the assistant's text
+ * names. A yes (`yes` true, `flights` its Starlink legs) keeps only the legs
+ * it does not cover, so a yes that covers the day carries none. Any other
+ * answer keeps every leg, or none when the number flies one. A no names its
+ * own aircraft; callers don't ask for it.
+ */
+export function dayLegsBeside(
+  cfg: AirlineConfig,
+  reader: ScopedReader,
+  flightNumber: string,
+  date: string,
+  flights: AnsweredLeg[],
+  yes: boolean,
+  now = unixNow()
+): DayLeg[] {
+  if (cfg.statementRule) return [];
+  const legs = flightDayLegs(cfg, reader, flightNumber, date, now);
+  // A leg we hold no row for on this date is named only where the number was
+  // held on it beside a leg of this date (legsHeldTogether): the one trace of
+  // a leg flown by a plane we hold no schedule for. With no leg held yet, the
+  // browser's re-check picks among the legs the number flies together.
+  const heldToday = new Set(legs.map(legPairKey));
+  for (const f of flights) {
+    if (!f.departure_airport || !f.arrival_airport) continue;
+    heldToday.add(
+      legPairKey({ origin: toIata(f.departure_airport), destination: toIata(f.arrival_airport) })
+    );
+  }
+  for (const c of legsHeldTogether(cfg, reader, flightNumber, date, now)) {
+    const origin = toIata(c.origin);
+    const destination = toIata(c.destination);
+    if (!/^[A-Z]{3}$/.test(origin) || !/^[A-Z]{3}$/.test(destination)) continue;
+    if (heldToday.has(legPairKey({ origin, destination }))) continue;
+    if (heldToday.size > 0 && !c.heldWith.some((k) => heldToday.has(k))) continue;
+    legs.push({
+      origin,
+      destination,
+      departure_time: null,
+      tail: null,
+      starlink: null,
+      dated: false,
+    });
+  }
+  if (yes) return unansweredLegs(flights, legs);
+  return legs.length > 1 ? legs : [];
+}
+
 /**
  * Recent routes that chain (SFO→DEN + DEN→SAN) mark a through flight; routes
  * that don't (SFO→EWR some days, SFO→IAD others) are alternative routings,
@@ -1879,13 +1946,12 @@ async function verdictFromRows(
     };
   }
 
-  // Unscoped, the flight's own figure (predictLegOrFlight), as its page and
-  // the planner print it. A scoped leg is priced by resolveFlightVerdict.
+  // The flight's own figure (predictLegOrFlight) for the legs asked, as its
+  // page and the planner print it: unscoped, the legs it flies now.
   const predict =
     deps.predict ??
-    (leg
-      ? predictFlight
-      : (r: ScopedReader, fn: string) => predictLegOrFlight(r, fn, null, null, now));
+    ((r: ScopedReader, fn: string) =>
+      predictLegOrFlight(r, fn, leg?.origin ?? null, leg?.destination ?? null, now));
   return {
     verdict: {
       kind: "prediction",
@@ -2160,6 +2226,8 @@ export interface LegResolution {
   liveAnswered?: OtherLeg;
   /** A leg we couldn't find on a through flight (chained recent routes): confidence is low. */
   multiRoute?: boolean;
+  /** The one leg whose own departures priced a prediction (soleLeg), where one did. */
+  pricedLeg?: { origin: string; destination: string };
   /** The (origin, destination) the answer is about. */
   answered: { origin: string | null; destination: string | null } | null;
   /** What the unscoped engine would have said — telemetry only, never serialized. */
@@ -2531,9 +2599,12 @@ export function legNote(verdict: AnsweredVerdict & { leg?: LegResolution }): str
   if (l.match === "unscoped") return unscopedLegNote(verdict.normalized, l.reason);
   if (verdict.kind === "prediction" || verdict.kind === "no_model") {
     const fn = verdict.normalized;
-    const overall = l.multiRoute
-      ? `this estimate is for flight ${fn} overall, a through flight whose legs can fly different aircraft, so it's low confidence for any one leg.`
-      : `this estimate is for flight ${fn} overall.`;
+    // A figure one leg's own departures priced is that leg's, not the number's.
+    const overall = l.pricedLeg
+      ? `this estimate is for its ${pairLabel(l.pricedLeg.origin, l.pricedLeg.destination)} leg.`
+      : l.multiRoute
+        ? `this estimate is for flight ${fn} overall, a through flight whose legs can fly different aircraft, so it's low confidence for any one leg.`
+        : `this estimate is for flight ${fn} overall.`;
     if (legOffRoute(verdict)) {
       return `We have no ${requestedLeg(l)} for ${fn} on this date; we see it flying ${routeChain(flownLegs(l))}. ${capitalized(overall)}`;
     }

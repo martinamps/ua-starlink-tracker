@@ -46,7 +46,8 @@ export function primaryNavLinks(site: SiteConfig): Link[] {
   const f = site.features;
   return [
     ...(f.checkFlightPage ? [{ href: "/check-flight", label: "Check a flight" }] : []),
-    // The hub has no flight page: its check is the home page's first panel.
+    // The hub's check is the home page's first panel; its answer pages
+    // (/check-flight/{number}/{date}) are reached from that form.
     ...(!f.checkFlightPage && site.scope === "ALL"
       ? [{ href: `/#${HUB_CHECK_ANCHOR}`, label: "Check a flight" }]
       : []),
@@ -126,7 +127,7 @@ function SiteBar({ site, currentPath }: { site: SiteConfig; currentPath?: string
     >
       <a
         href="/"
-        className="font-display text-lg text-primary hover:text-accent transition-colors whitespace-nowrap"
+        className="font-display text-lg text-primary hover:text-accent transition-colors"
         aria-current={currentPath === "/" ? "page" : undefined}
       >
         {brandName(site)}
@@ -171,6 +172,14 @@ export const PANEL = `${SURFACE} p-5`;
 /** Section frames for bodies that don't use <Section>: reading width and data width. */
 export const SECTION = "relative mx-auto mb-8 w-full max-w-3xl";
 export const SECTION_WIDE = "relative mx-auto mb-8 w-full max-w-6xl";
+/**
+ * For a row that holds one line beside another at the default font: it wraps
+ * once the page column is under 17rem. rem in a container query is the root's
+ * font size, so this follows a reader's larger text; at the default size the
+ * column of a 320px phone is 18rem, so the rule never fires and the row is
+ * drawn as before. The column is PageShell's <main>.
+ */
+export const WRAP_AT_LARGE_TEXT = "@max-[17rem]/main:flex-wrap";
 // wrap-break-word is the last resort for a word wider than a phone's column;
 // headingWords offers the better break first, in an airport's name.
 const H1 =
@@ -385,20 +394,22 @@ type ButtonSize = "sm" | "md" | "lg";
 // A bordered button's edge is border-neutral, like a field's: 3.2:1 on a panel
 // where border-subtle is 1.3:1 (WCAG 1.4.11 asks 3:1 of a control's boundary).
 // On hover a primary button's text goes to white: the accent on its own
-// deepened tint fell to 3.8:1.
+// deepened tint fell to 3.8:1. A label keeps one line while it fits; one wider
+// than the column, as a long label is at a reader's larger font on a phone,
+// runs to a second line (max-w-full, centered) instead of past the screen.
 const BUTTON: Record<`${ButtonVariant}-${ButtonSize}`, string> = {
   "primary-sm":
-    "inline-flex cursor-pointer items-center justify-center whitespace-nowrap rounded border border-accent bg-accent/20 px-3 py-1.5 font-display text-sm text-accent transition-colors hover:bg-accent/30 hover:text-primary",
+    "inline-flex max-w-full cursor-pointer items-center justify-center rounded text-center border border-accent bg-accent/20 px-3 py-1.5 font-display text-sm text-accent transition-colors hover:bg-accent/30 hover:text-primary",
   "primary-md":
-    "inline-flex cursor-pointer items-center justify-center whitespace-nowrap rounded border border-accent bg-accent/20 px-5 py-2 font-display text-accent transition-colors hover:bg-accent/30 hover:text-primary",
+    "inline-flex max-w-full cursor-pointer items-center justify-center rounded text-center border border-accent bg-accent/20 px-5 py-2 font-display text-accent transition-colors hover:bg-accent/30 hover:text-primary",
   "primary-lg":
-    "inline-flex cursor-pointer items-center justify-center whitespace-nowrap rounded border border-accent bg-accent/20 px-5 py-3 font-display text-accent transition-colors hover:bg-accent/30 hover:text-primary",
+    "inline-flex max-w-full cursor-pointer items-center justify-center rounded text-center border border-accent bg-accent/20 px-5 py-3 font-display text-accent transition-colors hover:bg-accent/30 hover:text-primary",
   "secondary-sm":
-    "inline-flex cursor-pointer items-center justify-center whitespace-nowrap rounded border border-neutral bg-surface-elevated px-3 py-1.5 font-display text-sm text-secondary transition-colors hover:border-accent hover:text-accent",
+    "inline-flex max-w-full cursor-pointer items-center justify-center rounded text-center border border-neutral bg-surface-elevated px-3 py-1.5 font-display text-sm text-secondary transition-colors hover:border-accent hover:text-accent",
   "secondary-md":
-    "inline-flex cursor-pointer items-center justify-center whitespace-nowrap rounded border border-neutral bg-surface-elevated px-5 py-2 font-display text-secondary transition-colors hover:border-accent hover:text-accent",
+    "inline-flex max-w-full cursor-pointer items-center justify-center rounded text-center border border-neutral bg-surface-elevated px-5 py-2 font-display text-secondary transition-colors hover:border-accent hover:text-accent",
   "secondary-lg":
-    "inline-flex cursor-pointer items-center justify-center whitespace-nowrap rounded border border-neutral bg-surface-elevated px-5 py-3 font-display text-secondary transition-colors hover:border-accent hover:text-accent",
+    "inline-flex max-w-full cursor-pointer items-center justify-center rounded text-center border border-neutral bg-surface-elevated px-5 py-3 font-display text-secondary transition-colors hover:border-accent hover:text-accent",
 };
 
 /** Classes for a <button> or a link styled as one. */
@@ -409,20 +420,15 @@ export function buttonClass(variant: ButtonVariant = "primary", size: ButtonSize
 export function ButtonLink({
   variant = "primary",
   size = "md",
-  wrap = false,
   className = "",
   children,
   ...rest
 }: React.AnchorHTMLAttributes<HTMLAnchorElement> & {
   variant?: ButtonVariant;
   size?: ButtonSize;
-  /** A long label may run to a second line instead of past the screen's edge. */
-  wrap?: boolean;
 }) {
-  const base = buttonClass(variant, size);
-  const cls = wrap ? base.replace("whitespace-nowrap", "max-w-full text-center") : base;
   return (
-    <a className={`${cls} ${className}`} {...rest}>
+    <a className={`${buttonClass(variant, size)} ${className}`} {...rest}>
       {children}
     </a>
   );
@@ -625,11 +631,13 @@ export function DataTable({
 export function Th({
   numeric = false,
   optional = false,
+  className = "",
   children,
 }: {
   numeric?: boolean;
   /** Hidden below sm — for low-priority columns. */
   optional?: boolean;
+  className?: string;
   children?: React.ReactNode;
 }) {
   // The space after a cell draws nothing in a table row, and keeps the
@@ -638,7 +646,7 @@ export function Th({
     <>
       <th
         scope="col"
-        className={`${TH} ${numeric ? "text-right" : ""} ${optional ? "hidden sm:table-cell" : ""}`}
+        className={`${TH} ${numeric ? "text-right" : ""} ${optional ? "hidden sm:table-cell" : ""}${className ? ` ${className}` : ""}`}
       >
         {children}
       </th>{" "}
@@ -836,8 +844,11 @@ export function PageShell({
 }) {
   // Above the site bar: the onboard passenger banner, where the server set one.
   const before = React.useContext(ShellBanner);
+  // wrap-break-word: a word wider than its line (a domain, a path, a long
+  // label at a reader's larger font) breaks rather than pushing the page
+  // sideways. It moves only such a word, and never changes a box's width.
   return (
-    <div className="w-full mx-auto px-4 sm:px-6 md:px-8 bg-base min-h-screen flex flex-col relative">
+    <div className="w-full mx-auto px-4 sm:px-6 md:px-8 bg-base min-h-screen flex flex-col relative wrap-break-word">
       <div className="absolute inset-0 grid-pattern opacity-50 pointer-events-none" />
       {/* First in the tab order, shown only on focus: the site bar's links
           repeat on every page, and /fleet puts hundreds more before its end. */}
@@ -856,7 +867,11 @@ export function PageShell({
       </NoSnippet>{" "}
       {/* A column like its parent, so each page's header and sections lay out
           exactly as they did as the shell's own children. */}
-      <main id="main" tabIndex={-1} className="flex w-full flex-1 flex-col outline-none">
+      <main
+        id="main"
+        tabIndex={-1}
+        className="@container/main flex w-full flex-1 flex-col outline-none"
+      >
         {children}
       </main>{" "}
       <NoSnippet>

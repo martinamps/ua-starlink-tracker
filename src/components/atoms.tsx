@@ -359,7 +359,7 @@ export function AirlineProgressList({ stats }: { stats: PerAirlineStat[] }) {
                     color={stat.accentText ?? stat.accentColor}
                     label={`${cfg.name}: ${fmt(stat.starlink)} of ${fmt(stat.total)} aircraft (${pct(stat.starlink, stat.total)})`}
                   />{" "}
-                  <span className="text-sm text-secondary tabular-nums whitespace-nowrap">
+                  <span className="text-sm text-secondary tabular-nums">
                     {fmt(stat.starlink)} of {fmt(stat.total)} · {pct(stat.starlink, stat.total)}
                   </span>
                 </div>

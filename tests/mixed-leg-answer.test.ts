@@ -30,6 +30,7 @@ import {
   jsonIsland,
   jsonOf,
   makeFreshDb,
+  mcpTool,
   readableText,
   req,
   withDay,
@@ -414,6 +415,70 @@ describe("pages whose answer already covers what it says keep their lines", () =
       "DEN-FLL",
       "FLL-ORD",
     ]);
+  });
+});
+
+describe("the assistant's check_flight on a day its yes holds for some legs only", () => {
+  const firstLine = (text: string) => text.split("\n")[0];
+  const pageClauses = (heading: string) => heading.slice(heading.indexOf(" has Starlink on "));
+
+  // The hub's flight pages redirect to the airline's site, whose page it matches.
+  test.each([
+    ["UA403", UA, UA],
+    ["UA1700", UA, UA],
+    ["UA1750", UA, UA],
+    ["UA1710", UA, UA],
+    ["UA403", SITES.airline.canonicalHost, UA],
+    ["AS1900", SITES.alaska.canonicalHost, SITES.alaska.canonicalHost],
+  ])("%s on %s opens as the page heads it, never with a yes", async (fn, host, pageHost) => {
+    const { heading } = await page(`/check-flight/${fn}/${DATE}`, pageHost);
+    const { text, isError } = await mcpTool(app, host, "check_flight", {
+      flight_number: fn,
+      date: DATE,
+    });
+    expect(isError).toBe(false);
+    expect(firstLine(text)).toBe(
+      `⚠️ Starlink on some legs only — ${fn} on ${DATE}${pageClauses(heading)}.`
+    );
+    expect(text).not.toContain("Yes!");
+    expect(text).toContain("check_flight again with its origin and destination");
+  });
+
+  test("the leg with no plane is named, and the Starlink leg keeps its aircraft line", async () => {
+    const { text } = await mcpTool(app, UA, "check_flight", { flight_number: "UA403", date: DATE });
+    expect(firstLine(text)).toBe(
+      `⚠️ Starlink on some legs only — UA403 on ${DATE} has Starlink on FLL → ORD (N1YES, verified); we have no aircraft for DEN → FLL yet.`
+    );
+    expect(text).toContain("- UA403 (FLL→ORD) on Boeing 737-900 tail N1YES");
+  });
+
+  test("an ask whose airports can't be placed answers the whole day, and still says why", async () => {
+    for (const [leg, reason] of [
+      [{ origin: "XXX", destination: "ORD" }, "unrecognized airport code"],
+      [{ origin: "FLL", destination: "FLL" }, "origin and destination are the same"],
+    ] as const) {
+      const { text } = await mcpTool(app, UA, "check_flight", {
+        flight_number: "UA403",
+        date: DATE,
+        ...leg,
+      });
+      expect(firstLine(text)).toStartWith("⚠️ Starlink on some legs only — UA403 on ");
+      expect(text).toContain(
+        `Couldn't scope to one leg (${reason}); this answer covers every leg of UA403.`
+      );
+    }
+  });
+
+  test("an ask for the Starlink leg, a one-leg day and a day all on Starlink stay a plain yes", async () => {
+    for (const args of [
+      { flight_number: "UA403", date: DATE, origin: "FLL", destination: "ORD" },
+      { flight_number: "UA1720", date: DATE },
+      { flight_number: "UA1730", date: DATE },
+    ]) {
+      const { text } = await mcpTool(app, UA, "check_flight", args);
+      expect(text).toStartWith("✈️ Yes! Flight ");
+      expect(text).not.toContain("some legs only");
+    }
   });
 });
 

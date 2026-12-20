@@ -24,26 +24,11 @@ import { AIRLINES } from "../airlines/registry";
 import { COUNTERS, metrics, normalizeAirlineTag } from "../observability/metrics";
 import { info } from "../utils/logger";
 import { upsertFleetAircraft } from "./database";
-import { DAY_SEC, TRAILING_WINDOW_DAYS, unixNow } from "./sql/windows";
+import { futureTabMetaKey, onFutureTabSql } from "./future-tails";
+import { OWN_NUMBERS, SIGHTING_WINDOW_DAYS, sightingWindow } from "./sql/sightings";
+import { unixNow } from "./sql/windows";
 
-/**
- * A sighting older than this is no sign the tail still flies for United. The
- * span recent-install surfaces count over: one window both makes a row and
- * ends it, so no tail is dropped that a run would make again.
- */
-export const SIGHTING_WINDOW_DAYS = TRAILING_WINDOW_DAYS;
-
-/**
- * The flight numbers an airline flies on its own and its Express partners'
- * aircraft. United: mainline below 3000, United Express 3000–6999 (the
- * registry's subfleets). Higher numbers include codeshares on partners'
- * aircraft, so they are no evidence the tail is United's. The log's writer
- * has already turned an operator prefix (SKW5209) into United's number. An
- * airline missing here makes no rows from sightings.
- */
-const OWN_NUMBERS: Record<string, { expressFirst: number; last: number }> = {
-  UA: { expressFirst: 3000, last: 6999 },
-};
+export { SIGHTING_WINDOW_DAYS };
 
 export interface SightedTail {
   tail_number: string;
@@ -63,8 +48,7 @@ export function getSightedTailsWithoutRow(
   const own = OWN_NUMBERS[airline];
   const iata = AIRLINES[airline]?.iata;
   if (!own || !iata) return [];
-  const since = now - SIGHTING_WINDOW_DAYS * DAY_SEC;
-  const sinceDate = new Date((since - DAY_SEC) * 1000).toISOString().slice(0, 10);
+  const { since, sinceDate } = sightingWindow(now);
   const rows = db
     .query(
       `SELECT tail_number, flight_number, dep_date FROM (
@@ -110,19 +94,19 @@ export function admitSightedTails(db: Database, airline: string, now = unixNow()
 }
 
 /**
- * Remove the rows our sightings alone still hold up, once none is left inside
- * the window: no lookup has seen the tail on any of the airline's flights for
- * SIGHTING_WINDOW_DAYS (a withdrawn one is no sighting), and the row is at
- * least that old. Kept whatever its age: a row FR24's list or the sheet has
- * named (sighting_only cleared), one any list holds (the sheet, the progress
- * sheets, a fleet guide), one with any reading of united.com that was not an
- * error, or any verdict; so nothing removed is in a count or holds a reading.
+ * Remove the rows our sightings (or the sheet's Future tab, future-tails.ts)
+ * alone still hold up, once none is left inside the window: no lookup has
+ * seen the tail on any of the airline's flights for SIGHTING_WINDOW_DAYS (a
+ * withdrawn one is no sighting), and the row is at least that old. Kept
+ * whatever its age: a row FR24's list or the sheet has named (sighting_only
+ * cleared), one any list holds (the sheet, its Future tab at a full read
+ * inside the window, the progress sheets, a fleet guide), one with any
+ * reading of united.com that was not an error, or any verdict; so nothing removed is in a count or holds a reading.
  * The tail's logs stay; a later sighting makes the row again. Returns the
  * tails removed.
  */
 export function retireStaleSightedTails(db: Database, airline: string, now = unixNow()): string[] {
-  const since = now - SIGHTING_WINDOW_DAYS * DAY_SEC;
-  const sinceDate = new Date((since - DAY_SEC) * 1000).toISOString().slice(0, 10);
+  const { since, sinceDate } = sightingWindow(now);
   const seen = (table: string) => `EXISTS (
       SELECT 1 FROM ${table} s
       WHERE s.tail_number = uf.tail_number AND s.airline = ?1 AND s.dep_date >= ?3
@@ -135,6 +119,7 @@ export function retireStaleSightedTails(db: Database, airline: string, now = uni
          AND uf.starlink_status = 'unknown' AND uf.verified_wifi IS NULL AND uf.verified_at IS NULL
          AND NOT ${seen("flight_assignment_log")}
          AND NOT ${seen("flown_assignments")}
+         AND NOT ${onFutureTabSql("uf.tail_number", "?4", "?2")}
          AND NOT EXISTS (SELECT 1 FROM starlink_planes sp WHERE sp.TailNumber = uf.tail_number)
          AND NOT EXISTS (SELECT 1 FROM fleet_progress_tails fp WHERE fp.tail = uf.tail_number)
          AND NOT EXISTS (SELECT 1 FROM fleet_guide_tails fg WHERE fg.tail_number = uf.tail_number)
@@ -144,7 +129,7 @@ export function retireStaleSightedTails(db: Database, airline: string, now = uni
              AND (v.error IS NULL OR v.has_starlink IS NOT NULL OR v.wifi_provider IS NOT NULL)
          )`
     )
-    .all(airline, since, sinceDate) as { tail_number: string }[];
+    .all(airline, since, sinceDate, futureTabMetaKey(airline)) as { tail_number: string }[];
   if (stale.length === 0) return [];
   const remove = db.query(
     "DELETE FROM united_fleet WHERE tail_number = ? AND airline = ? AND sighting_only = 1"

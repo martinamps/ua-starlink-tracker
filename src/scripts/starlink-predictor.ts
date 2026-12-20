@@ -1714,8 +1714,13 @@ export function carrierPrediction(
   } else if (sf?.families) {
     // The aircraft on the asked date, where we know it, speaks for that date;
     // the number's other departures speak only where we don't.
-    const unlisted = (ctx.scheduled ?? []).filter((a) => !a.equipped);
-    const scheduled = typedSightings(unlisted);
+    // One row per leg: a plane that flies every leg of the number is one
+    // aircraft, named once, and the answer then names it as the day's plane.
+    // A tail's first typed row is kept apart from its first row, so a plane
+    // counts as typed when any of its legs types it, whichever leg comes first.
+    const rows = (ctx.scheduled ?? []).filter((a) => !a.equipped);
+    const unlisted = oncePerTail(rows);
+    const scheduled = oncePerTail(typedSightings(rows));
     // A tail we read, don't hold as equipped and can't type is not known to
     // be the band's aircraft, and a fixed band's answer presumes it is.
     if (fixed && scheduled.length < unlisted.length) {
@@ -1924,6 +1929,11 @@ function loggedSightings(
 }
 
 type TypedSighting = AircraftSighting & { family: string };
+
+function oncePerTail<T extends AircraftSighting>(sightings: readonly T[]): T[] {
+  const seen = new Set<string>();
+  return sightings.filter((a) => !seen.has(a.tail) && seen.add(a.tail));
+}
 
 /**
  * How far back a number's own departures price it by type. The log keeps a
@@ -5757,24 +5767,66 @@ function currentLegs(
 }
 
 /**
- * An unscoped number's odds from the legs it flies now. One leg is priced as
- * predictLeg prices it. Several (a through flight) are priced from their
- * departures together, the same weighting over the planes the number flies
- * this week, rather than from its checks, which reach back to routes it has
- * left. Null, so the number's own history answers as before, when it flew no
- * leg this week, or its legs together hold too few departures to stand alone.
+ * The legs an ask is priced on. Both ends name their pair. No end, the legs
+ * the number flies now (currentLegs). One end, those of them it starts or
+ * ends: UA123 asked from LHR is its LHR-EWR leg, the same flight the bare
+ * page prices, not the number's whole history. An end none of them has
+ * narrows nothing, so the ask reads as the bare page does.
  */
-function currentLegsPrediction(
+function askedLegs(
   reader: ScopedReader,
   flightNumber: string,
+  origin: string | null | undefined,
+  destination: string | null | undefined,
+  nowSec?: number
+): Array<{ origin: string; destination: string }> {
+  if (origin && destination) return [{ origin, destination }];
+  const legs = currentLegs(reader, flightNumber, nowSec);
+  if (!origin && !destination) return legs;
+  const onEnd = legs.filter((l) => (origin ? l.origin === origin : l.destination === destination));
+  return onEnd.length > 0 ? onEnd : legs;
+}
+
+/**
+ * The one leg an ask is priced on (askedLegs), where every end it names is
+ * that leg's: both ends; one end only one leg the number flies now starts or
+ * ends; no end, a number that flew one pair this week. Null otherwise: a
+ * through flight, or an end that narrowed nothing.
+ */
+export function soleLeg(
+  reader: ScopedReader,
+  flightNumber: string,
+  origin: string | null | undefined,
+  destination: string | null | undefined,
+  nowSec?: number
+): { origin: string; destination: string } | null {
+  const legs = askedLegs(reader, flightNumber, origin, destination, nowSec);
+  if (legs.length !== 1) return null;
+  const [leg] = legs;
+  const onLeg =
+    (!origin || leg.origin === origin) && (!destination || leg.destination === destination);
+  return onLeg ? leg : null;
+}
+
+/**
+ * Odds from a set of legs a number flies. One leg is priced as predictLeg
+ * prices it. Several (a through flight) are priced from their departures
+ * together, the same weighting over the planes the number flies this week,
+ * rather than from its checks, which reach back to routes it has left. Null,
+ * so the number's own history answers as before, when there is no leg, or
+ * the legs together hold too few departures to stand alone.
+ */
+function legsPrediction(
+  reader: ScopedReader,
+  flightNumber: string,
+  legs: ReadonlyArray<{ origin: string; destination: string }>,
   nowSec = Math.floor(Date.now() / 1000)
 ): LegPrediction | null {
-  const legs = currentLegs(reader, flightNumber, nowSec);
   if (legs.length === 1)
     return predictLeg(reader, flightNumber, legs[0].origin, legs[0].destination, nowSec);
   if (legs.length === 0) return null;
   const index = legIndex(reader);
-  const key = `${flightNumber}|*`;
+  const key = `${flightNumber}|*${legs.map((l) => `|${l.origin}-${l.destination}`).join("")}`;
   const cached = index.answers.get(key);
   if (cached !== undefined) return cached;
   const draws = pooledLegDraws(index, legFleet(reader), flightNumber, legs, nowSec);
@@ -5828,22 +5880,12 @@ function pooledLegDraws(
   return out;
 }
 
-/** The one leg an unscoped number flew this week, or null when it flew several or none. */
-export function unscopedSoleLeg(
-  reader: ScopedReader,
-  flightNumber: string,
-  nowSec?: number
-): { origin: string; destination: string } | null {
-  const legs = currentLegs(reader, flightNumber, nowSec);
-  return legs.length === 1 ? legs[0] : null;
-}
-
 /**
- * A flight's odds, the one figure every surface prints for it. With a leg,
- * that leg's own draws (predictLeg); with none, the legs the number flies
- * this week (currentLegsPrediction), since the planner, the route board and
- * predict_route price each of them there; else, and for a leg never logged,
- * the number's own history.
+ * A flight's odds, the one figure every surface prints for it: the legs the
+ * ask names (askedLegs) priced together (legsPrediction), so a page asked
+ * from one end reads the bare page's figure unless that end narrows the
+ * flight to other legs; else, and for a leg never logged, the number's own
+ * history.
  * The flight page (dated and undated), /api/predict-flight, the planner's
  * edges and baseline, predict_route and MCP predict_flight all ask here.
  */
@@ -5854,12 +5896,8 @@ export function predictLegOrFlight(
   destination?: string | null,
   nowSec?: number
 ): Prediction {
-  const leg =
-    origin && destination
-      ? predictLeg(reader, flightNumber, origin, destination, nowSec)
-      : !origin && !destination
-        ? currentLegsPrediction(reader, flightNumber, nowSec)
-        : null;
+  const legs = askedLegs(reader, flightNumber, origin, destination, nowSec);
+  const leg = legsPrediction(reader, flightNumber, legs, nowSec);
   return leg ? legAsPrediction(leg) : predictFlight(reader, flightNumber);
 }
 
@@ -5875,19 +5913,10 @@ export function oddsFamilies(
   nowSec = Math.floor(Date.now() / 1000)
 ): Map<string, number> {
   if (reader.scope === "ALL") return new Map();
-  const legs =
-    origin && destination
-      ? [{ origin, destination }]
-      : !origin && !destination
-        ? currentLegs(reader, flightNumber, nowSec)
-        : [];
-  const leg =
-    origin && destination
-      ? predictLeg(reader, flightNumber, origin, destination, nowSec)
-      : legs.length
-        ? currentLegsPrediction(reader, flightNumber, nowSec)
-        : null;
-  if (!leg) return numberFamilies(reader, flightNumber, nowSec);
+  const legs = askedLegs(reader, flightNumber, origin, destination, nowSec);
+  if (!legsPrediction(reader, flightNumber, legs, nowSec)) {
+    return numberFamilies(reader, flightNumber, nowSec);
+  }
   const draws =
     legs.length === 1
       ? predictLegDraws(reader, flightNumber, legs[0].origin, legs[0].destination, nowSec)
@@ -5915,12 +5944,7 @@ export function oddsConversion(
   if (reader.scope === "ALL") return null;
   const convs = conversionsFor(reader.scope);
   if (convs.length === 0) return null;
-  const legs =
-    origin && destination
-      ? [{ origin, destination }]
-      : !origin && !destination
-        ? currentLegs(reader, flightNumber, nowSec)
-        : [];
+  const legs = askedLegs(reader, flightNumber, origin, destination, nowSec);
   if (!convs.some((c) => legs.some((l) => onConversionRoute(c, l.origin, l.destination)))) {
     return null;
   }
@@ -6318,7 +6342,7 @@ export function oddsReplay(
         const priced = legDraws?.length
           ? pricedLeg(fleet, legDraws, flightNumber, asOf, pools?.poolOf ?? null)
           : null;
-        // As currentLegsPrediction: several legs answer only from enough departures.
+        // As legsPrediction: several legs answer only from enough departures.
         const leg =
           priced?.leg && (legs.length === 1 || priced.leg.basis === "leg_history")
             ? priced.leg

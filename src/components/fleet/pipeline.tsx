@@ -13,7 +13,8 @@ import type {
 } from "../../types";
 import { STATION_NAMES, stationPhrase } from "../../utils/mod-stations";
 import { utcToday } from "../../utils/sheet-mod-note";
-import { EYEBROW, H2, LINK, PANEL, SECTION_WIDE, StatValue } from "../layout";
+import { sheetRowDated } from "../../utils/sheet-stamp";
+import { EYEBROW, H2, LINK, PANEL, SECTION_WIDE, StatValue, WRAP_AT_LARGE_TEXT } from "../layout";
 import {
   LIKELY_ID,
   LIKELY_TITLE,
@@ -185,7 +186,9 @@ export function FoldNarrowPanel({
 }) {
   return (
     <details id={id} open data-fold-narrow="" className={`${PANEL} mt-4 group/fold`}>
-      <summary className="flex cursor-pointer list-none items-baseline justify-between gap-3 group-open/fold:mb-3 [&::-webkit-details-marker]:hidden">
+      <summary
+        className={`flex cursor-pointer list-none items-baseline justify-between gap-3 group-open/fold:mb-3 [&::-webkit-details-marker]:hidden ${WRAP_AT_LARGE_TEXT}`}
+      >
         <span className={EYEBROW_TEXT}>{title}</span>{" "}
         <span className="inline-flex shrink-0 items-center gap-1.5 text-xs text-accent">
           <span className="tabular-nums">{count}</span>
@@ -226,6 +229,9 @@ export function MovementsPanel({
     movements.length === 0 ? (
       <p className="text-sm text-muted">No aircraft moved through the pipeline.</p>
     ) : (
+      // As in FittingPanel: with a large browser font on a phone, the mark,
+      // tail and date side by side were wider than the panel, and the date ran
+      // off the screen. The row then wraps its words under the tail.
       <ul className="space-y-1 max-w-xl">
         {movements.map((m) => {
           const glyph = MOVEMENT_GLYPH[m.kind];
@@ -234,7 +240,7 @@ export function MovementsPanel({
               <li>
                 <a
                   href={`${anchorBase}#t-${m.tail}`}
-                  className="flex items-baseline gap-2 px-2 py-1 rounded text-sm hover:bg-surface-elevated transition-colors group"
+                  className={`flex items-baseline gap-2 px-2 py-1 rounded text-sm hover:bg-surface-elevated transition-colors group ${WRAP_AT_LARGE_TEXT}`}
                 >
                   <span aria-hidden="true" className={`w-4 text-center shrink-0 ${glyph.cls}`}>
                     {glyph.ch}
@@ -245,7 +251,7 @@ export function MovementsPanel({
                   <span className="text-muted w-20 truncate hidden sm:inline shrink-0">
                     {sheetTypeName(m.type_code)}
                   </span>{" "}
-                  <span className="text-secondary min-w-0 flex-1 sm:truncate">
+                  <span className="text-secondary min-w-0 flex-1 sm:truncate @max-[17rem]/main:basis-full">
                     {movementText(m)}
                   </span>{" "}
                   <span className="text-muted shrink-0 tabular-nums">{monthDay(m.date)}</span>
@@ -279,13 +285,17 @@ export function FittingPanel({
       title="In the hangar, per the fleet sheet's notes"
       count={plural(fitting.length, "aircraft", "aircraft")}
     >
-      <ul className="grid sm:grid-cols-2 gap-x-6 gap-y-1">
+      {/* With a large browser font on a phone, a row's mark, tail and longest
+          word side by side were wider than the panel, and the column, sized
+          by its rows, ran off the screen. Now the row wraps its words under
+          the tail, and the column is never wider than the panel. */}
+      <ul className="grid grid-cols-1 sm:grid-cols-2 gap-x-6 gap-y-1">
         {fitting.map((n) => (
           <Fragment key={n.tail}>
             <li>
               <a
                 href={`${anchorBase}#t-${n.tail}`}
-                className="flex items-baseline gap-2 px-2 py-1 rounded text-sm hover:bg-surface-elevated transition-colors group"
+                className={`flex items-baseline gap-2 px-2 py-1 rounded text-sm hover:bg-surface-elevated transition-colors group ${WRAP_AT_LARGE_TEXT}`}
               >
                 <span
                   aria-hidden="true"
@@ -296,7 +306,7 @@ export function FittingPanel({
                 <span className="font-mono text-xs text-primary group-hover:text-accent transition-colors w-16 shrink-0">
                   {n.tail}
                 </span>{" "}
-                <span className="text-secondary min-w-0 flex-1">
+                <span className="text-secondary min-w-0 flex-1 @max-[17rem]/main:basis-full">
                   {capitalize(fittingPhrase(n))}
                 </span>
               </a>
@@ -521,7 +531,6 @@ export function InstallPipelineSection({
   }
   const tracker = AIRLINES[totals[0].airline]?.officialTracker;
   if (tracker) return <OfficialTrackerSection progress={progress} tracker={tracker} />;
-  const updated = totals.find((r) => r.sheet_updated)?.sheet_updated;
   const inModTypes = progress.filter(
     (r) => r.type_code !== "Totals" && ((r.in_mod ?? 0) > 0 || (r.verification_needed ?? 0) > 0)
   );
@@ -540,8 +549,9 @@ export function InstallPipelineSection({
     <section className={SECTION_WIDE}>
       <h2 className={H2}>Install pipeline</h2>{" "}
       <p className="mt-1 mb-4 text-sm text-secondary text-pretty">
-        Aircraft being installed now, per the community progress sheet
-        {updated ? ` (updated ${updated} ET)` : ""}. Its counts can differ slightly from ours.
+        Aircraft being installed now, per the community progress sheet. Each part of the sheet is
+        updated on its own, so each segment's panel carries the date of its part. The sheet's counts
+        can differ slightly from ours.
       </p>{" "}
       <div className="grid md:grid-cols-3 gap-4">
         {totals.map((seg) => {
@@ -549,9 +559,10 @@ export function InstallPipelineSection({
           const segTails = segRows.filter((t) => t.state !== "scheduled");
           const segQueued = segRows.length - segTails.length;
           const complete = seg.starlink_complete ?? 0;
+          const dated = sheetRowDated(seg);
           return (
             <Fragment key={seg.segment}>
-              <div className={PANEL}>
+              <div className={PANEL} data-segment={seg.segment}>
                 <div className={EYEBROW}>{SEGMENT_LABELS[seg.segment] ?? seg.segment}</div>{" "}
                 <StatValue
                   unit={`of ${seg.total !== null ? fmt(seg.total) : "?"} complete${seg.total ? ` · ${pct(complete, seg.total)}` : ""}`}
@@ -585,6 +596,7 @@ export function InstallPipelineSection({
                     </li>
                   )}{" "}
                 </ul>{" "}
+                <p className="text-xs text-muted mt-2">{`Sheet ${dated.verb} ${dated.date}`}</p>{" "}
                 {segTails.length > 0 && (
                   <div className="flex flex-wrap gap-1.5 mt-3">
                     {segTails.map((t) => (

@@ -276,7 +276,7 @@ export function paceShareAnswer(airline: string, p: PassedTarget): ShareAnswer |
     context: `${airline} Starlink count`,
     figure: fmt(at.count),
     tone: "neutral",
-    caption: "Aircraft with Starlink, count stored that day",
+    caption: "Aircraft with Starlink, count stored at end of day, UTC",
     sentence: `${stood.charAt(0).toUpperCase()}${stood.slice(1)}.`,
   };
 }

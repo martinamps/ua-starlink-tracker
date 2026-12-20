@@ -449,7 +449,7 @@ export function inTravelOrder<T extends Pair & { departure_time?: number | null 
 }
 
 /** The legs a yes does not cover, placed in travel order around the legs it does. */
-function uncoveredInOrder(flights: WireFlight[], dayLegs: DayLeg[] | undefined): DayLeg[] {
+export function uncoveredInOrder(flights: WireFlight[], dayLegs: DayLeg[] | undefined): DayLeg[] {
   const others = unansweredLegs(flights, dayLegs);
   if (others.length < 2) return others;
   const covered = flights.flatMap((f) => {
@@ -492,10 +492,20 @@ function partialHeadline(
     tails.size === 1
       ? `${[...new Set(labels)].join(" and ")} (${onlyTail}, ${status})`
       : `${flights.map((f, i) => (f.tail_number ? `${labels[i]} on ${f.tail_number}` : labels[i])).join(", ")} (${status})`;
-  const clauses = others.map((l) => otherLegClause(l, ctx.nowSec));
+  return `${on} has Starlink on ${yes}${otherLegsClauses(others, ctx.nowSec)}`;
+}
+
+/**
+ * What a partial yes says after the legs it covers: the legs without
+ * Starlink, then each leg it can't answer. The page's headline and the
+ * assistant's text both end on it, so the two never tell the legs apart
+ * differently.
+ */
+export function otherLegsClauses(others: DayLeg[], nowSec: number): string {
+  const clauses = others.map((l) => otherLegClause(l, nowSec));
   const nos = clauses.filter((c) => c.startsWith("not on "));
   const rest = clauses.filter((c) => !c.startsWith("not on "));
-  return `${on} has Starlink on ${yes}${nos.map((c) => `, ${c}`).join("")}${rest.map((c) => `; ${c}`).join("")}`;
+  return `${nos.map((c) => `, ${c}`).join("")}${rest.map((c) => `; ${c}`).join("")}`;
 }
 
 /** A leg's plane from a read too old to name it now: the read, dated, and no Wi-Fi answer. */

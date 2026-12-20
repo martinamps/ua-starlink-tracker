@@ -38,7 +38,7 @@ import type {
   FlownAnswer,
   InvalidFlightQuery,
 } from "./check-flight/types";
-import { usualAnswer, usualSummary } from "./check-flight/usual";
+import { undatedOpening, usualAnswer, usualSummary } from "./check-flight/usual";
 import { Faq, type FaqEntry, JsonLd, breadcrumbJsonLd, scriptSafeJson } from "./faq";
 import { FlightSearchForm } from "./flight-search-form";
 import { freeAccess } from "./is-starlink-free-page";
@@ -388,8 +388,8 @@ export default function CheckFlightPage({
   const viewMiss: RouteLineMiss | undefined =
     viewKind === "no" || viewKind === "likely" ? (flown ? "flown" : answer?.routeMiss) : undefined;
 
-  // Beside an answer, not an error: the reader who just checked a flight is the
-  // one who next searches Google Flights.
+  // Beside an answer, not an error: the reader who just checked one flight is
+  // the one who next searches Google Flights, where the extension marks them all.
   const extensionLine = !!answer && !flown && !dated?.body.error && offersExtensionLine(site);
 
   const accuracyCopy =
@@ -467,7 +467,7 @@ export default function CheckFlightPage({
         {lead.slice(verdict.length)}
       </span>
     ) : flight ? (
-      `${wholeDates(usualSummary(flight))}${typeSettled(flight) ? "" : ` ${undatedLine(timing, airlineName)}`}`
+      `${wholeDates(undatedOpening(flight, pageNowSec))}${typeSettled(flight) || flight.typeRule?.saysWhen ? "" : ` ${undatedLine(timing, airlineName)}`}`
     ) : fn ? (
       `Pick your travel date to check ${fn}.`
     ) : (
@@ -606,13 +606,13 @@ export default function CheckFlightPage({
             // biome-ignore lint/security/noDangerouslySetInnerHtml: renderFlightAnswer escapes every value
             dangerouslySetInnerHTML={{ __html: answer.html }}
           />
-          {extensionLine && <ExtensionLine />}
           {firmAnswerShown && score && (
             <>
               {" "}
               <FlightScoreLine figures={score} />
             </>
           )}
+          {extensionLine && <ExtensionLine />}
         </Section>
       )}
       {/* A forecast's departures sit straight under it on a wider screen. On a
@@ -653,21 +653,27 @@ export default function CheckFlightPage({
             prefillDate
             withScript={false}
           />
-          {(site.features.intentPages || site.features.freePage) && (
-            <p className="mt-4 text-sm text-muted">
-              {site.features.intentPages && (
+          <p className="mt-4 text-sm text-muted">
+            <a href="/check-trip" className={LINK} id="check-flight-trip-link">
+              Check every flight on a booking
+            </a>
+            {site.features.intentPages && (
+              <>
+                {" · "}
                 <a href="/how-to-check" className={LINK}>
                   How the check works
                 </a>
-              )}
-              {site.features.intentPages && site.features.freePage && " · "}
-              {site.features.freePage && (
+              </>
+            )}
+            {site.features.freePage && (
+              <>
+                {" · "}
                 <a href="/is-starlink-free" className={LINK}>
                   Is Starlink Wi-Fi free?
                 </a>
-              )}
-            </p>
-          )}
+              </>
+            )}
+          </p>
         </Panel>
       </Section>
       {latestUnderOdds && flight?.latestFlights && fn && (

@@ -14,6 +14,7 @@ import {
 import { watchFleetSteps } from "../fleet-steps";
 import { initHangarReplay } from "../hangar-replay";
 import { onReady } from "../ready";
+import { wireSinceVisit } from "../since-visit";
 import { HANGAR_ID, LIKELY_ID, watchFleetViews } from "../view-count";
 
 /**
@@ -36,6 +37,8 @@ function hashTarget(hash: string): HTMLElement | null {
 }
 
 const targets = (fold: HTMLDetailsElement, el: HTMLElement | null) => !!el && fold.contains(el);
+
+onReady(wireSinceVisit);
 
 onReady(() => {
   watchFleetViews(

@@ -22,7 +22,15 @@ import {
 } from "./charts/rollout-math";
 import { type CiteStat, CiteThis } from "./cite-this";
 import type { Link } from "./layout";
-import { EYEBROW, PANEL, PageHeader, PageShell, SECTION, StatInline } from "./layout";
+import {
+  EYEBROW,
+  PANEL,
+  PageHeader,
+  PageShell,
+  SECTION,
+  StatInline,
+  WRAP_AT_LARGE_TEXT,
+} from "./layout";
 import { MonthAccountLinks, type MonthSummary } from "./month-account-links";
 import {
   byDay,
@@ -212,7 +220,7 @@ function AirlineSection({ a }: { a: AirlineInstallRate }) {
   const closing = stats.paceMonthly !== null && closingTargets(stats).length > 0;
   return (
     <div className={PANEL}>
-      <div className="mb-3 flex items-center justify-between gap-2">
+      <div className={`mb-3 flex items-center justify-between gap-2 ${WRAP_AT_LARGE_TEXT}`}>
         <h2 className="flex items-center gap-2 font-display text-lg text-primary">
           <span
             className="h-2 w-2 flex-shrink-0 rounded-full"

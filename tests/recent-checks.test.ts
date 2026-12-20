@@ -42,6 +42,7 @@ import {
   forgetCheck,
   freshAnswer,
   hubAnswerHtml,
+  hubRowLink,
   hubSeen,
   hubWords,
   inShowOrder,
@@ -604,7 +605,7 @@ describe("the list's markup", () => {
     expect(recentRowHtml(rows[1], now, false)).toContain(`href="/check-flight/UA500/${SOON}"`);
   });
 
-  test("a hub row has no page of its own to link", () => {
+  test("a hub row is no link itself: its answer brings one", () => {
     expect(recentRowHtml(rows[0], now, true)).not.toContain("<a ");
   });
 
@@ -638,8 +639,28 @@ describe("the list's markup", () => {
     );
     expect(html).toContain('aria-label="Full answer for UA500 on ua.example"');
     expect(html).toContain(">Full answer →</a>");
-    // An airline the page has no site for holds no link, whatever the list says.
-    expect(recentRowHtml({ ...kept, k: "Nobody" }, now, true, pages)).not.toContain("<a ");
+    // An airline with no site of its own: the hub's own answer page, asked as the row was.
+    const hubs = recentRowHtml({ ...kept, k: "Nobody" }, now, true, pages);
+    expect(hubs).toContain(`<a href="/check-flight/UA500/${SOON}"`);
+    expect(hubs).toContain('aria-label="Full answer for UA500"');
+  });
+
+  test("a hub row's link to the hub's own page carries its leg and type, or is none", () => {
+    const leg = { ...check("QR701", SOON, { o: "DOH", a: "JFK" }), t: "A350-1000" };
+    expect(hubRowLink("Qatar Airways", {}, leg)).toContain(
+      `href="/check-flight/QR701/${SOON}?origin=DOH&amp;destination=JFK&amp;aircraft_type=A350-1000"`
+    );
+    expect(hubRowLink(undefined, {}, check("EK215"))).toContain(
+      `href="/check-flight/EK215/${SOON}"`
+    );
+    expect(hubRowLink(undefined, {}, check("EK215"), true)).toContain("<a data-recent-open href=");
+    // A one-ended leg is no leg, as the hub's form reads it.
+    expect(hubRowLink(undefined, {}, check("EK215", SOON, { o: "DXB" }))).toContain(
+      `href="/check-flight/EK215/${SOON}"`
+    );
+    // Flight 0 and a number the address can't hold have no page.
+    expect(hubRowLink(undefined, {}, check("QR0"))).toBe("");
+    expect(hubRowLink(undefined, {}, check("<b>1"))).toBe("");
   });
 
   test("the remove button names its flight for a screen reader", () => {
