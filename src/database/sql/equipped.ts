@@ -32,7 +32,8 @@
  *     from the listing.
  *  7. United only: the sheet lists the jet and our own flight data shows it
  *     leaving a measured Starlink fit line on a ferry number, within three
- *     days of the listing (shop_exit, shopExitSql). Outranks 1, 2 and 4 for
+ *     days of the listing (shop_exit, shopExitSql), from a line still open
+ *     when the ferry left (SHOP_EXIT_LINES' closedAt). Outranks 1, 2 and 4 for
  *     five days from the ferry's departure, and nothing after: then the tail
  *     is whatever the rest of this ranking says. Never outranks 3 or 5,
  *     which already count it for good.
@@ -93,18 +94,40 @@ export function isEquipped(e: TailEvidence): boolean {
  * for the tail: the pipeline named Wilmington, OH for both jets that left
  * Wichita on 7 Dec. A new line joins here once its own exits are measured;
  * the exits are kept whether they count or not (database/shop-exit.ts), so
- * the measure can be read from our own tables.
+ * the measure can be read from our own tables. A line that misses after it
+ * joins is closed (closedAt), not dropped, so the counts it made and took
+ * back keep their account: Wichita's 737-800s, 3 of 3 in the month measured,
+ * then N12221.
  */
 export const SHOP_EXIT_LINES: ReadonlyArray<{
   station: string;
   /** normalizeAircraftType's family. */
   family: string;
   record: string;
+  /**
+   * Unix seconds: the line's exits count only where the ferry left before
+   * this. Set when a line's record breaks, so the exits it counted before
+   * keep their own account, a correction included, while a later exit is an
+   * unmeasured line's: it counts nothing, and is on no likely list, until our
+   * checks of united.com read Starlink on the jet.
+   */
+  closedAt?: number;
 }> = [
   { station: "MLB", family: "B737-MAX9", record: "11 of 11" },
-  { station: "IAB", family: "B737-800", record: "3 of 3" },
+  // Closed when N12221's count was taken back, 19 Dec 2026 14:00Z: it left
+  // on UA3873 on 14 Dec and never read Starlink. N12238 left on the same
+  // flight number on 20 Dec with 0 of 33 Starlink reads, all before it.
+  {
+    station: "IAB",
+    family: "B737-800",
+    record: "3 of 3",
+    closedAt: Date.UTC(2026, 11, 19, 14) / 1000,
+  },
   { station: "IAB", family: "B737-MAX8", record: "2 of 2" },
 ];
+
+/** The lines whose exits count today: every line not closed. */
+export const OPEN_SHOP_EXIT_LINES = SHOP_EXIT_LINES.filter((l) => l.closedAt === undefined);
 
 /**
  * How far apart the sheet's listing and the ferry's departure may be for the
@@ -142,10 +165,18 @@ export interface ShopExitStamp {
   sheet_relisted_at?: number | null;
 }
 
-/** "MLB B737-MAX9": the station and family pairs whose exits count. */
-export const SHOP_EXIT_PAIRS: ReadonlySet<string> = new Set(
-  SHOP_EXIT_LINES.map((l) => `${l.station} ${l.family}`)
-);
+/**
+ * JS twin of shopExitLineSql: an exit out of `station` on a jet of `family`,
+ * its ferry leaving at `departsAt`, is from a line and type that count.
+ */
+export function shopExitLineCounts(
+  station: string | null,
+  family: string | null,
+  departsAt: number
+): boolean {
+  const line = SHOP_EXIT_LINES.find((l) => l.station === station && l.family === family);
+  return line !== undefined && (line.closedAt === undefined || departsAt < line.closedAt);
+}
 
 /**
  * JS twin of shopExitSql: the listing (its airline and sheet_gid) and the
@@ -161,7 +192,7 @@ export function shopExitCounts(
   if (["discovery", "type_deterministic"].includes(listing.sheet_gid ?? "")) return false;
   const { shop_exit_at: at, sheet_listed_at: listedAt } = stamp;
   if (at === null || listedAt === null || stamp.shop_exit_withdrawn_at != null) return false;
-  if (!SHOP_EXIT_PAIRS.has(`${stamp.shop_exit_station} ${stamp.shop_exit_family}`)) return false;
+  if (!shopExitLineCounts(stamp.shop_exit_station, stamp.shop_exit_family, at)) return false;
   const near = (t: number | null | undefined) =>
     t != null && Math.abs(at - t) <= SHOP_EXIT_LISTING_SECS;
   return (near(listedAt) || near(stamp.sheet_relisted_at)) && at + SHOP_EXIT_STANDS_SECS > nowSec;
@@ -204,10 +235,18 @@ function listingNotedSql(uf: string): string {
             ELSE COALESCE(${uf}.sheet_relisted_at, ${uf}.sheet_listed_at) END`;
 }
 
-/** SQL over the united_fleet row aliased `uf`: its stamp is from a line and type that count (SHOP_EXIT_PAIRS). */
+/**
+ * SQL over the united_fleet row aliased `uf`: its stamp is from a line and
+ * type that count, an open one or a closed one the ferry left before it
+ * closed (SHOP_EXIT_LINES).
+ */
 export function shopExitLineSql(uf: string): string {
-  const pairs = [...SHOP_EXIT_PAIRS].map((p) => `'${p}'`).join(", ");
-  return `(${uf}.shop_exit_station || ' ' || ${uf}.shop_exit_family) IN (${pairs})`;
+  const pair = `(${uf}.shop_exit_station || ' ' || ${uf}.shop_exit_family)`;
+  const open = OPEN_SHOP_EXIT_LINES.map((l) => `'${l.station} ${l.family}'`).join(", ");
+  const closed = SHOP_EXIT_LINES.filter((l) => l.closedAt !== undefined).map(
+    (l) => ` OR (${pair} = '${l.station} ${l.family}' AND ${uf}.shop_exit_at < ${l.closedAt})`
+  );
+  return `(${pair} IN (${open})${closed.join("")})`;
 }
 
 /**
