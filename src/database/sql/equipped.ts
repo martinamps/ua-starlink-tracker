@@ -112,10 +112,10 @@ export const SHOP_EXIT_LINES: ReadonlyArray<{
   /**
    * The sheet's fit note at this line ties an exit (fitNoteTiesSql), so the
    * jet can count before the sheet lists it. Not at Wichita's 737-800s: in
-   * the 18 Dec 2026 fit-line backtest the note there counted none of the 7
-   * jets it would have found earlier, and its one jet, N12221, never read
-   * Starlink and was taken back on 19 Dec. There the sheet's listing alone
-   * ties the exit.
+   * the 18 Dec 2026 fit-line backtest the note there gave none of the 6
+   * earlier finds, and its one early count, N12221, never read Starlink and
+   * was taken back on 19 Dec. The line was left out after that miss. There
+   * the sheet's listing alone ties the exit.
    */
   fitNote: boolean;
 }> = [

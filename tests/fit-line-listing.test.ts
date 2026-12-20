@@ -338,30 +338,30 @@ describe("the note and the ferry: a listing of our own, counted on the exit alon
     db.close();
   });
 
-  test("N17413: a fit note ties a ferry to a listing the sheet made over three days before", () => {
+  test("a fit note ties a ferry to a listing the sheet made over three days before", () => {
     const db = makeFreshDb();
-    rosterJet(db, "N17413");
+    rosterJet(db, "N90413");
     db.query(
       `INSERT INTO starlink_planes (aircraft, wifi, sheet_gid, DateFound, TailNumber, OperatedBy, fleet,
          verified_wifi, airline)
-       VALUES (?, 'StrLnk', '100', ?, 'N17413', 'United Airlines', 'mainline', 'Thales', 'UA')`
+       VALUES (?, 'StrLnk', '100', ?, 'N90413', 'United Airlines', 'mainline', 'Thales', 'UA')`
     ).run(MAX9, day(NOW - 4 * DAY_SEC));
-    db.query("UPDATE united_fleet SET sheet_listed_at = ? WHERE tail_number = 'N17413'").run(
+    db.query("UPDATE united_fleet SET sheet_listed_at = ? WHERE tail_number = 'N90413'").run(
       NOW - 4 * DAY_SEC
     );
-    lookup(db, "N17413", NOW - 2 * HOUR, NOW - 6 * HOUR);
-    const stamp = fleetRow(db, "N17413");
-    // Listed 3.4 days before its ferry: outside the listing's three days.
-    expect(counted(db, "N17413")).toBe(false);
+    lookup(db, "N90413", NOW - 2 * HOUR, NOW - 6 * HOUR);
+    const stamp = fleetRow(db, "N90413");
+    // Listed 4 days before its ferry: outside the listing's three days.
+    expect(counted(db, "N90413")).toBe(false);
     expect(shopExitCounts({ airline: "UA", sheet_gid: "100" }, stamp, NOW)).toBe(false);
 
-    fitNote(db, "N17413");
+    fitNote(db, "N90413");
     const note: FitNoteInput = { station: "MLB", started: day(NOW - 4 * DAY_SEC), unsure: false };
-    expect(counted(db, "N17413")).toBe(true);
+    expect(counted(db, "N90413")).toBe(true);
     expect(shopExitCounts({ airline: "UA", sheet_gid: "100" }, stamp, NOW, note)).toBe(true);
     // The sheet's listing stands: no listing of our own beside it.
     expect(reconcileFitLineListings(db, NOW).listed).toEqual([]);
-    expect(listingOf(db, "N17413")?.sheet_gid).toBe("100");
+    expect(listingOf(db, "N90413")?.sheet_gid).toBe("100");
     db.close();
   });
 });
