@@ -133,6 +133,10 @@
  *                    passed | far | failed | no_route | unlisted |
  *                    none_likely | not_better | other_route
  *                    (normalizeRouteLineMiss)                           (10)
+ *                    flight_lookup.untracked only when no airline code
+ *                    could be read from the input: number_only |
+ *                    code_only | too_long | word_number | words | other
+ *                    (classifyUnparsedShape)                             (6)
  *   via:             plan.view: link | form (normalizePlanVia)           (2)
  *                    newly_equipped.view: since, a view that came through
  *                    the "since your last visit" line's link; none on any
@@ -158,7 +162,7 @@
  *                    in server/client-ip.ts)                          (5)
  */
 
-import { detectAirline } from "../airlines/flight-number";
+import { canonicalFlightInput, detectAirline } from "../airlines/flight-number";
 import {
   AIRLINES,
   SUBFLEET_KEYS,
@@ -1542,6 +1546,40 @@ export function normalizeCarrierPrefix(flightNumber: string | null | undefined):
   return UNTRACKED_PREFIXES.has(m[1]) || AIRLINES[m[1]] ? m[1] : "other";
 }
 
+/**
+ * What an untracked look-up no airline code could be read from looked like
+ * (askedCarrierCode's "unparsed"), as one of six words; nothing typed is kept.
+ * number_only: digits alone (1736). code_only: an airline code with no number
+ * (DL, SWA). too_long: a code with five digits or more (DL12345). word_number:
+ * four letters or more then digits, as an airline's name typed for its code
+ * (EMIRATES215); spaces go, so "call me 5551234" reads so too. words: letters
+ * alone (DELTA, "flight to paris"). other: anything else.
+ */
+export const UNPARSED_SHAPES = [
+  "number_only",
+  "code_only",
+  "too_long",
+  "word_number",
+  "words",
+  "other",
+] as const;
+export type UnparsedShape = (typeof UNPARSED_SHAPES)[number];
+
+const AIRLINE_CODE = String.raw`(?:[A-Z][A-Z0-9]|\d[A-Z]|[A-Z]{3})`;
+const SHAPE_RULES: ReadonlyArray<readonly [RegExp, UnparsedShape]> = [
+  [/^\d+$/, "number_only"],
+  [new RegExp(`^${AIRLINE_CODE}$`), "code_only"],
+  [new RegExp(`^${AIRLINE_CODE}\\d{5,}[A-Z]?$`), "too_long"],
+  [/^\p{L}{4,}\d+$/u, "word_number"],
+  [/^\p{L}+$/u, "words"],
+];
+
+/** The UnparsedShape of a flight-number input (separators out, as the lookup reads it). */
+export function classifyUnparsedShape(flightNumber: string | null | undefined): UnparsedShape {
+  const fn = canonicalFlightInput(flightNumber ?? "");
+  return SHAPE_RULES.find(([rule]) => rule.test(fn))?.[1] ?? "other";
+}
+
 /** Bounded-cardinality bucket for how many calendar days ahead a flight lookup's date is. */
 export function bucketDaysOut(days: number): string {
   if (!Number.isFinite(days)) return "unknown";
@@ -1852,8 +1890,9 @@ export const COUNTERS = {
   // A flight-number lookup for a carrier we don't answer (web, REST, MCP) —
   // demand for the next airline. tags: airline (always unmapped),
   // prefix (normalizeCarrierPrefix), route (check_flight|check_any_flight|
-  // predict_flight|mcp), caller (classifyLookupCaller | mcp). The open-ended
-  // code asked is in the asked-airline log line, not a tag.
+  // predict_flight|mcp), caller (classifyLookupCaller | mcp), and reason
+  // (UnparsedShape) only when no airline code could be read from the input.
+  // The open-ended code asked is in the asked-airline log line, not a tag.
   FLIGHT_LOOKUP_UNTRACKED: "flight_lookup.untracked",
   // A request-path live FR24 assignment lookup that reached FR24 (queue sheds
   // are refunded and not counted) — each airline's share. tags: airline

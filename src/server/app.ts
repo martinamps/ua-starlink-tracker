@@ -60,6 +60,7 @@ import {
   detectMarketingCarrier,
   ensureAirlinePrefix,
   flightInputRules,
+  hubFlightSpelling,
   icaoCallsignToIata,
   isFlightZero,
   marketedRowFlightNumber,
@@ -6482,6 +6483,19 @@ async function hubFlightAnswerPage(ctx: RequestContext): Promise<Response> {
   if (tailUrl) return redirect(tailUrl);
   if (tail) return notFound(ctx.site, "aircraft");
   const date = parsed.date;
+  // A card airline's flight typed with its ICAO code (SWA123) moves to its
+  // IATA address (WN123), the one the hub's form puts in the bar.
+  const spelled = stripFlightNumberZeros(hubFlightSpelling(parsed.raw));
+  if (
+    parsed.kind !== "flight" &&
+    CANONICAL_FLIGHT_PERMALINK.test(spelled) &&
+    !isFlightZero(spelled)
+  ) {
+    return Response.redirect(
+      `https://${ctx.site.canonicalHost}/check-flight/${spelled}${date ? `/${date}` : ""}${ctx.url.search}`,
+      301
+    );
+  }
   const fn = parsed.kind === "flight" ? parsed.fn : canonicalFlightInput(parsed.raw);
   const canonicalPath = `/check-flight/${encodeURIComponent(fn)}${date ? `/${date}` : ""}`;
   const toCanonical = () =>

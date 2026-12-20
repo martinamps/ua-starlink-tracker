@@ -7,6 +7,7 @@ import {
   type FlightInputRules,
   canonicalFlightFor,
   canonicalFlightInput,
+  designatorFlight,
   stripFlightNumberZeros,
 } from "../airlines/flight-input";
 import { sisterLinkAttr } from "../airlines/sister-links";
@@ -274,18 +275,15 @@ export const HUB_ANSWER_QUERY = ["origin", "destination", "aircraft_type"] as co
  * answer there (a flight of an airline with its own site goes on to that
  * site's page). Null for a number that can't be one segment of it, or no
  * real date. `callsigns` (ICAO code → IATA, the form's data-callsigns) reads
- * a callsign as the server's address does (QTR1 is QR1), so the bar names
- * the spelling the server would move it to.
+ * a callsign as the server's address does (QTR1 is QR1, SWA123 is WN123), so
+ * the bar names the spelling the server would move it to.
  */
 export function hubAnswerPath(
   raw: string,
   asked: URLSearchParams,
   callsigns: Record<string, string> = {}
 ): string | null {
-  const typed = canonicalFlightInput(raw);
-  const callsign = typed.match(/^([A-Z]{3})(\d{1,4})$/);
-  const iata = callsign ? callsigns[callsign[1]] : undefined;
-  const fn = stripFlightNumberZeros(iata && callsign ? `${iata}${callsign[2]}` : typed);
+  const fn = stripFlightNumberZeros(designatorFlight(raw, callsigns));
   const date = asked.get("date") ?? "";
   if (!/^[A-Z0-9]{3,8}$/.test(fn) || !/^\d{4}-\d{2}-\d{2}$/.test(date)) return null;
   // Flight 0 (QR0, LX000): no airline flies it, and the server 404s its
@@ -576,7 +574,9 @@ function wireCheckAny(form: HTMLFormElement, hand: AirportReader, onChecked?: On
     out.removeAttribute("aria-busy");
     if (button) button.disabled = false;
     for (const block of [route, type]) {
-      if (block.heldFor() !== carrierCode(number?.value ?? "")) block.show(null);
+      if (block.heldFor() !== carrierCode(designatorFlight(number?.value ?? "", callsigns))) {
+        block.show(null);
+      }
     }
     const params = new URLSearchParams();
     new FormData(form).forEach((v, k) => {
@@ -626,7 +626,8 @@ function wireCheckAny(form: HTMLFormElement, hand: AirportReader, onChecked?: On
         // A route rule's key carries no `by`; a whole-fleet rule asks for
         // neither airports nor a type.
         const by = d.airline_statement?.by;
-        const code = d.airline_statement ? carrierCode(typed) : null;
+        // SAS909 typed opens SK's box, as SK909 does.
+        const code = d.airline_statement ? carrierCode(designatorFlight(typed, callsigns)) : null;
         route.show(by === undefined ? code : null);
         type.show(by === "aircraft_type" ? code : null);
         if (typeInput && by === "aircraft_type" && code) {
