@@ -32,6 +32,7 @@ import {
   Fr24UnavailableError,
   MIN_REQUEST_INTERVAL,
   lastFr24SlotOwner,
+  resetFr24SlotClock,
 } from "./flightradar24-api";
 import {
   LookupBudget,
@@ -305,7 +306,10 @@ function countShed(
   });
 }
 
+// The slot clock too: a stand-in that claimed slots on a faked clock left it
+// years ahead, and every real lookup after it was shed unseen as "queue".
 function resetFr24RequestGuards(): void {
+  resetFr24SlotClock();
   fr24Tokens = FR24_REQUEST_BUCKET_PER_MIN;
   fr24TokensAt = 0;
   fr24ThrottledUntil = 0;
