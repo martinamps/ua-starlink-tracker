@@ -181,16 +181,15 @@ import {
   airlineCountField,
   answersOtherLeg,
   carrierReader,
+  dayLegsBeside,
   decideCarrier,
   firstReadField,
-  flightDayLegs,
   fr24DegradedNote,
   isPlausibleFlightNumber,
   legField,
   legFilter,
   legNote,
   legOffRoute,
-  legPairKey,
   legPrefix,
   legSubject,
   legsHeldTogether,
@@ -6060,12 +6059,7 @@ export function shownNoticeLegs(
   return [...legs.values()].sort((x, y) => flyingOrder(asLeg(x), asLeg(y)));
 }
 
-/**
- * The date's legs a page with no leg chosen has to tell its answer apart
- * from. A yes keeps only the legs it does not cover, so a page whose yes
- * covers the day carries none. An answer the browser may still firm up keeps
- * every leg: the API's yes lists Starlink legs only. A no names its own aircraft.
- */
+/** The date's legs a page with no leg chosen names beside its answer (dayLegsBeside). */
 function datedDayLegs(
   cfg: AirlineConfig,
   reader: ScopedReader,
@@ -6074,36 +6068,15 @@ function datedDayLegs(
   body: DatedAnswer["body"],
   legParse: LegParse
 ): DayLeg[] {
-  if (legParse.leg || body.error || body.hasStarlink === false || cfg.statementRule) return [];
-  const legs = flightDayLegs(cfg, reader, flightNumber, date, unixNow());
-  // A leg we hold no row for on this date is named only where the number was
-  // held on it beside a leg of this date (legsHeldTogether): the one trace of
-  // a leg flown by a plane we hold no schedule for. With no leg held yet, the
-  // browser's re-check picks among the legs the number flies together.
-  const heldToday = new Set(legs.map(legPairKey));
-  for (const f of body.flights ?? []) {
-    if (!f.departure_airport || !f.arrival_airport) continue;
-    heldToday.add(
-      legPairKey({ origin: toIata(f.departure_airport), destination: toIata(f.arrival_airport) })
-    );
-  }
-  for (const c of legsHeldTogether(cfg, reader, flightNumber, date)) {
-    const origin = toIata(c.origin);
-    const destination = toIata(c.destination);
-    if (!/^[A-Z]{3}$/.test(origin) || !/^[A-Z]{3}$/.test(destination)) continue;
-    if (heldToday.has(legPairKey({ origin, destination }))) continue;
-    if (heldToday.size > 0 && !c.heldWith.some((k) => heldToday.has(k))) continue;
-    legs.push({
-      origin,
-      destination,
-      departure_time: null,
-      tail: null,
-      starlink: null,
-      dated: false,
-    });
-  }
-  if (body.hasStarlink === true) return unansweredLegs(body.flights, legs);
-  return legs.length > 1 ? legs : [];
+  if (legParse.leg || body.error || body.hasStarlink === false) return [];
+  return dayLegsBeside(
+    cfg,
+    reader,
+    flightNumber,
+    date,
+    body.flights ?? [],
+    body.hasStarlink === true
+  );
 }
 
 /**
