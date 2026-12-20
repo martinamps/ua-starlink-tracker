@@ -774,6 +774,20 @@ and `/api/plan-route` do.
   nothing. The dated count as it read before the two were added is
   `flight_answer.view{!surface:undated AND !surface:recent}`; the whole
   count, every answer seen, is the metric unfiltered.
+  A hub answer from an airline held by its own statement about one aircraft
+  type (Virgin Atlantic, SAS) or about routes (Aer Lingus) adds a third word,
+  counted as the `action` tag: body `answer <kind>
+  type_asked|type_entered|route_asked|route_entered`. `*_asked` is a search
+  that sent no type (or not both airports), so the form opened its box under
+  the answer ("It depends on the aircraft", "Route needed"); `*_entered` a
+  search that carried them, whatever it answered. It rides the answer's own
+  view, so the dated count is unchanged; only the step is sent, never the
+  type or the airports. So
+  `sum:starlink.flight_answer.view{airline:all,action:type_entered} by {answer}.as_count()`
+  over `{airline:all,action:type_asked}` is how many who were asked for a
+  type went on to give one, and what they were told. An answer page opened
+  at its own address (a shared or bookmarked hub answer) counts no view, so
+  a type entered there has no `type_asked` before it.
 - `plan.view` (tags: `airline`, `via`, `found`): a plan, body
   `plan link|form found|none`. `via:link` is the planner opened at an address
   that names two airports, as a link or the homepage's route search does;

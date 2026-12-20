@@ -453,6 +453,62 @@ browserDescribe(import.meta.path, NO_CHROMIUM, "counts sent by a browser", () =>
         await t.close();
       }
     });
+
+    flow("the hub's form says whether a statement's box was left or filled", async () => {
+      const t = await open("airline", "/");
+      try {
+        const form = t.page.locator('form[data-flight-search="check-any"]').first();
+        const id = (await form.getAttribute("id")) as string;
+        const answered = async (button: string) => {
+          await t.page.locator(`button[form="${id}"]`, { hasText: button }).first().click();
+          await t.page.waitForFunction((resultId) => {
+            const el = document.getElementById(resultId);
+            return !!el && !el.hasAttribute("aria-busy") && el.textContent !== "Checking…";
+          }, `${id}-result`);
+          await settle(t.page);
+        };
+        const ask = async (flight: string) => {
+          await form.locator('input[name="flight_number"]').fill(flight);
+          await form.locator('input[name="date"]').fill(SOON);
+          await form.locator('button[type="submit"]').first().click();
+          await t.page.waitForFunction((resultId) => {
+            const el = document.getElementById(resultId);
+            return !!el && !el.hasAttribute("aria-busy") && el.textContent !== "Checking…";
+          }, `${id}-result`);
+          await settle(t.page);
+        };
+        // Virgin Atlantic's statement is about one type: the box opens, then is filled.
+        await ask("VS3");
+        expect(await t.page.locator(`#${id}-type`).isVisible()).toBe(true);
+        await t.page.locator(`#${id}-aircraft-type`).fill("A350-1000");
+        await answered("Check this aircraft type");
+        // Aer Lingus's is about routes: the airports' box, then both filled.
+        await ask("EI105");
+        expect(await t.page.locator(`#${id}-route`).isVisible()).toBe(true);
+        const route = t.page.locator(`#${id}-route`);
+        await route.locator('input[name="origin"]').fill("DUB");
+        await route.locator('input[name="destination"]').fill("JFK");
+        await answered("Check this route");
+        const seen = answers();
+        expect(seen.map((v) => v.action)).toEqual([
+          "type_asked",
+          "type_entered",
+          "route_asked",
+          "route_entered",
+        ]);
+        for (const v of seen) {
+          expect(Object.keys(v).sort()).toEqual(["action", "airline", "answer"]);
+          expect(v.airline).toBe("all");
+        }
+        // The box's own question has no yes or odds: nothing was given to answer it.
+        expect(seen[0].answer).toBe("unknown");
+        expect(seen[2].answer).toBe("unknown");
+        // One beacon per answer: the step rides the answer's own view.
+        expect(asked.filter((a) => a === VIEW_TAP)).toHaveLength(4);
+      } finally {
+        await t.close();
+      }
+    });
   });
 
   describe("the extension offer beside a United answer", () => {

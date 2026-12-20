@@ -69,6 +69,28 @@ export const ROUTE_LINE_MISSES = [
 ] as const;
 export type RouteLineMiss = (typeof ROUTE_LINE_MISSES)[number];
 
+/**
+ * A hub answer from an airline held by its own statement about one aircraft
+ * type (Virgin Atlantic, SAS) or about routes (Aer Lingus): the hub's form
+ * opens a box under it for the type the booking shows, or for both airports.
+ * `type_asked` / `route_asked`: the search sent none, and the box opened
+ * under the answer ("It depends on the aircraft", "Route needed").
+ * `type_entered` / `route_entered`: the search carried what the box asked
+ * for (a type; both airports), whatever the answer to it was. Sent as the
+ * dated view's third word ("answer unknown type_asked") and counted as its
+ * `action` tag, so the dated count is the one it always was, and entered over
+ * asked is how many went on to answer the box. Only the step is sent, never
+ * the type or the airports. "answer not_found route_entered" (30 bytes) fits
+ * the beacon's 32.
+ */
+export const STATEMENT_ASK_STEPS = [
+  "type_asked",
+  "type_entered",
+  "route_asked",
+  "route_entered",
+] as const;
+export type StatementAskStep = (typeof STATEMENT_ASK_STEPS)[number];
+
 /** Why the server read no route for the line at all: the date is past the
  * route board's window, or the read threw. */
 export type RouteUnread = Extract<RouteLineMiss, "far" | "failed">;
