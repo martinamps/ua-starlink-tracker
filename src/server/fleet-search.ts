@@ -22,6 +22,7 @@ import {
   aliasFragment,
   ambiguousAircraftPages,
   ambiguousTypeFamilies,
+  sectionAliasAirlines,
 } from "../airlines/aircraft-pages";
 import {
   CANONICAL_FLIGHT_PERMALINK,
@@ -392,6 +393,11 @@ export function resolveFleetQuery(raw: string, deps: FleetSearchDeps): FleetSear
       : { kind: "none", query: echoFleetQuery(q), reason: "ship", ship: ship.ship };
   }
 
+  // On the hub, one airline's name for part of a type ("coastliner") is that
+  // airline's, asked on its own site as "united coastliner" is.
+  const section = sectionAirlineAnswer(q, deps);
+  if (section) return { kind: "go", href: section };
+
   const types = typeHits(q, deps);
   const tails = tailHits(q, deps);
   const flight = flightHit(q, deps);
@@ -459,9 +465,18 @@ function airlineAnswer(q: string, deps: FleetSearchDeps): string | null {
   if (whole) return whole;
   for (let n = words.length - 1; n >= 1; n--) {
     const rest = words.slice(n).join(" ");
-    if (!typeShape(rest)) continue;
+    if (!typeShape(rest) && sectionAliasAirlines(rest).length === 0) continue;
     const named = deps.airline(words.slice(0, n).join(" "), rest);
     if (named) return named;
   }
   return null;
+}
+
+/** A name for part of one airline's type ("coastliner"), typed on the hub:
+ * that airline's answer with the name asked there. Null on an airline's own
+ * site, whose type pages read it, and for a name two airlines share. */
+function sectionAirlineAnswer(typed: string, deps: FleetSearchDeps): string | null {
+  if (deps.pinned || !deps.airline) return null;
+  const owners = sectionAliasAirlines(typed);
+  return owners.length === 1 ? deps.airline(owners[0], typed) : null;
 }
