@@ -398,6 +398,22 @@ describe("after another provider's reading, the three in a row go on its next fl
     sim.db.close();
   });
 
+  test("a tail that went back to another provider after Starlink keeps the daily pace: no next-flight read at every flip", async () => {
+    const sim = seed({ tails: 1 });
+    const [tail] = sim.tails;
+    const log = sim.db.query(
+      `INSERT INTO starlink_verification_log (tail_number, source, checked_at, has_starlink, wifi_provider, flight_number, route, tail_confirmed, airline)
+       VALUES (?, 'united', ?, ?, ?, 'UA3398', 'ROW-STL', 1, 'UA')`
+    );
+    log.run(tail, T0 - 6 * DAY, 1, "Starlink");
+    log.run(tail, T0 - 3 * DAY, 0, "Viasat");
+    await runDiscoveryBatch(sim.db, 1, sim.deps);
+    expect(sim.checks.length).toBe(1);
+    expect(awaitingSecondRead(sim.db, tail)).toBeNull();
+    expect(row(sim.db, tail).next_check_after).toBe(T0 + 24 * HOUR);
+    sim.db.close();
+  });
+
   test("a late flight is not read twice in the run either", async () => {
     const sim = seed({ tails: 1 });
     const [tail] = sim.tails;

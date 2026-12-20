@@ -100,6 +100,7 @@ import { excludeMassWriteDays } from "../utils/install-rate";
 import type { JobStampStore } from "../utils/job-runner";
 import { debug, info, error as logError, warn } from "../utils/logger";
 import { isAirportCode, plainOperatorName, plainTypeName } from "../utils/outside-text";
+import { utcToday } from "../utils/sheet-mod-note";
 import { oldestSheetDay } from "../utils/sheet-stamp";
 import { requestMemo } from "../utils/ttl-cache";
 import { reportOddSheetCell, sheetTabKey } from "../utils/utils";
@@ -6733,6 +6734,8 @@ function calculateDiscoveryPriority(
 
 /** A pipeline read older than this has stopped; its rows no longer say "in mod". */
 const PIPELINE_FRESH_SECS = 3 * DAY_SEC;
+/** SQL over fleet_progress_tails (unqualified columns): United's progress sheet has the tail in or just out of its fit. */
+const PIPELINE_STATE_SQL = "state IN ('in_mod', 'verification_needed')";
 const PIPELINE_GROUP = "pipeline";
 
 /** Installs a family being rebuilt as an announced Starlink type counts as
@@ -6769,7 +6772,7 @@ export function negativeRecheckPlan(
       db
         .query(
           `SELECT tail FROM fleet_progress_tails
-           WHERE airline = ? AND state IN ('in_mod', 'verification_needed') AND fetched_at >= ?`
+           WHERE airline = ? AND ${PIPELINE_STATE_SQL} AND fetched_at >= ?`
         )
         .all(airline, now - PIPELINE_FRESH_SECS) as { tail: string }[]
     ).map((r) => r.tail)
@@ -7235,19 +7238,26 @@ export function awaitingSecondRead(db: Database, tailNumber: string): AwaitedSec
     airline: "UA",
   });
   if (consensus.verdict === "Starlink" || consensus.n === 0) return null;
-  const read = db
+  const reads = db
     .query(
       `SELECT checked_at, has_starlink, flight_number, route FROM starlink_verification_log
        WHERE tail_number = ? AND source = 'united' AND tail_confirmed = 1 AND ${CLEAN_OBSERVATION_WHERE}
-       ORDER BY checked_at DESC, id DESC LIMIT 1`
+         AND checked_at >= ?
+       ORDER BY checked_at DESC, id DESC`
     )
-    .get(tailNumber) as {
+    .all(tailNumber, unixNow() - TRAILING_WINDOW_SEC) as Array<{
     checked_at: number;
     has_starlink: number;
     flight_number: string | null;
     route: string | null;
-  } | null;
+  }>;
+  const read = reads[0];
   if (!read || read.has_starlink !== 1) return null;
+  // Every Starlink reading in the window is newer than every other one: a
+  // first change of provider. A tail that went back to another provider after
+  // Starlink is read on its usual pace, or it would be read at every flip.
+  const run = reads.findIndex((r) => r.has_starlink !== 1);
+  if (run >= 0 && reads.slice(run).some((r) => r.has_starlink === 1)) return null;
   return {
     readAt: read.checked_at,
     flightNumber: read.flight_number,
@@ -7622,6 +7632,21 @@ const RTS_GRACE_SECS = 7 * 24 * 3600;
  */
 const GAP_PULL_LOOKUP_RETRY_SECS = 2 * 3600;
 
+/**
+ * An empty lookup inside that day. It isn't counted in the tail's run of
+ * failures: those retries would carry a tail that flies on to ten failures
+ * within a day, and its next clean read would then open a week of daily
+ * reads meant for a jet back from storage (RTS_STREAK_THRESHOLD).
+ */
+function gapPullRetry(
+  prev: { gap_pulled_at?: number | null } | null,
+  result: { noFlights?: boolean },
+  now: number
+): boolean {
+  const pulledAt = prev?.gap_pulled_at ?? null;
+  return result.noFlights === true && pulledAt !== null && now - pulledAt < DAY_SEC;
+}
+
 /** Discovery's wait after one of its checks, before the ±10% spread. */
 function discoveryRecheckDelaySecs(
   db: Database,
@@ -7649,8 +7674,7 @@ function discoveryRecheckDelaySecs(
     // and weekly is enough to catch a return to service.
     nextCheckDelay =
       attempts >= 20 ? 7 * 24 * 3600 : Math.min(24 * 3600, 3600 * 2 ** (attempts - 1));
-    const pulledAt = prev?.gap_pulled_at ?? null;
-    if (result.noFlights && pulledAt !== null && now - pulledAt < DAY_SEC)
+    if (gapPullRetry(prev, result, now))
       nextCheckDelay = Math.min(nextCheckDelay, GAP_PULL_LOOKUP_RETRY_SECS);
   } else if (result.needsMoreObs) {
     // Consensus is ambiguous/insufficient — re-check in ~36h so it converges
@@ -7813,12 +7837,18 @@ export function updateFleetVerificationResult(
   if (result.error) {
     db.query(`
       UPDATE united_fleet
-      SET check_attempts = check_attempts + 1,
+      SET check_attempts = check_attempts + ?,
           last_check_error = ?,
           next_check_after = ?,
           discovery_priority = ?
       WHERE tail_number = ?
-    `).run(result.error, nextCheckAfter, priority, tailNumber);
+    `).run(
+      gapPullRetry(prev, result, now) ? 0 : 1,
+      result.error,
+      nextCheckAfter,
+      priority,
+      tailNumber
+    );
   } else {
     db.query(`
       UPDATE united_fleet
@@ -8798,7 +8828,7 @@ function unlistedSql(tailExpr: string, airlineExpr: string): string {
  * on the owner's word on united.com's terms.
  */
 export function fitReturnTails(db: Database, airline: string, now = unixNow()): Set<string> {
-  const today = new Date(now * 1000).toISOString().slice(0, 10);
+  const today = utcToday(now * 1000);
   const rows = db
     .query(
       `SELECT uf.tail_number FROM united_fleet uf
@@ -8809,9 +8839,9 @@ export function fitReturnTails(db: Database, airline: string, now = unixNow()): 
                  AND n.started <= ?2 AND ${modNoteStandsSql("n", "?2")}
              )
              OR EXISTS (
-               SELECT 1 FROM fleet_progress_tails p
-               WHERE p.tail = uf.tail_number AND p.airline = uf.airline
-                 AND p.state IN ('in_mod', 'verification_needed') AND p.fetched_at >= ?3
+               SELECT 1 FROM fleet_progress_tails
+               WHERE tail = uf.tail_number AND airline = uf.airline
+                 AND ${PIPELINE_STATE_SQL} AND fetched_at >= ?3
              ))
          AND ${unlistedSql("uf.tail_number", "uf.airline")}`
     )
@@ -8862,8 +8892,12 @@ export function recordAirborneSightings(
     }>
   ).filter((r) => seen.has(r.tail_number));
 
+  // A tail seen within the gap is no return whatever names it.
   const candidates = rows.filter(
-    (r) => r.starlink_status === "negative" && r.next_check_after - now >= GAP_PULL_MIN_LEAD_SECS
+    (r) =>
+      r.starlink_status === "negative" &&
+      r.next_check_after - now >= GAP_PULL_MIN_LEAD_SECS &&
+      (r.adsb_last_airborne === null || now - r.adsb_last_airborne >= GROUND_GAP_SECS)
   );
   const fitReturns = candidates.length > 0 ? fitReturnTails(db, airline, now) : new Set<string>();
   const firstSweep = candidates.some(

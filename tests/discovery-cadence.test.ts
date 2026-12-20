@@ -752,18 +752,24 @@ describe("fit returns: tails the sheet doesn't list, in a Starlink fit by its no
     db.close();
   });
 
-  test("United's progress sheet names a fit return too, and a fit return needs no retrofitting family", () => {
+  test("United's progress sheet names a fit return too", () => {
     const db = grounded();
     db.query(
       `INSERT INTO fleet_progress_tails (airline, segment, type_code, tail, state, mod_location, sheet_updated, fetched_at)
-       VALUES ('UA', 'mainline_nb', 'A319', 'N100QT', 'verification_needed', 'MLB', NULL, ?)`
+       VALUES ('UA', 'mainline_nb', 'B737', 'N300HT', 'verification_needed', 'MLB', NULL, ?)`
     ).run(NOW - 3600);
-    note(db, "N101QT", { unsure: true });
-    expect(fitReturnTails(db, "UA", NOW)).toEqual(new Set(["N100QT", "N101QT"]));
-    // Spend the others' share first: the two still get theirs.
+    expect(fitReturnTails(db, "UA", NOW)).toEqual(new Set(["N300HT"]));
     expect(recordAirborneSightings(db, "UA", hot(100, 4), NOW, SWEEP_SECS).length).toBe(4);
-    expect(recordAirborneSightings(db, "UA", ["N100QT", "N101QT"], NOW + 60, SWEEP_SECS)).toEqual([
-      "N100QT",
+    expect(recordAirborneSightings(db, "UA", ["N300HT"], NOW + 60, SWEEP_SECS)).toEqual(["N300HT"]);
+    db.close();
+  });
+
+  test("a sheet note alone makes a fit return of a family with no installs, a doubted one too", () => {
+    const db = grounded();
+    note(db, "N101QT", { unsure: true });
+    expect(negativeRecheckPlan(db, "UA", NOW).retrofitting("N101QT", TYPES.quiet)).toBe(false);
+    expect(fitReturnTails(db, "UA", NOW)).toEqual(new Set(["N101QT"]));
+    expect(recordAirborneSightings(db, "UA", ["N101QT", "N102QT"], NOW, SWEEP_SECS)).toEqual([
       "N101QT",
     ]);
     db.close();
@@ -827,11 +833,33 @@ describe("an empty flight lookup after a ground-gap pull", () => {
     updateFleetVerificationResult(db, "N100HT", lookupFoundNothing, NOW);
     const row = fleetRow(db, "N100HT");
     expect(Math.abs(row.next_check_after - NOW - 2 * 3600)).toBeLessThanOrEqual(2 * 3600 * JITTER);
-    expect(row.check_attempts).toBe(26);
+    expect(row.check_attempts).toBe(25);
 
     // A day on, the weekly pace again.
     updateFleetVerificationResult(db, "N100HT", lookupFoundNothing, NOW + DAY_SEC);
     expect(fleetRow(db, "N100HT").next_check_after - NOW - DAY_SEC).toBeGreaterThan(6 * DAY_SEC);
+    db.close();
+  });
+
+  test("a day of retries opens no return-to-service week for a tail that was flying all along", () => {
+    const db = builtFleet();
+    db.query("UPDATE united_fleet SET gap_pulled_at = ? WHERE tail_number = 'N100HT'").run(NOW);
+    let t = NOW;
+    for (let i = 0; i < 12; i++) {
+      updateFleetVerificationResult(db, "N100HT", lookupFoundNothing, t);
+      t = fleetRow(db, "N100HT").next_check_after;
+    }
+    expect(t - NOW).toBeLessThan(DAY_SEC + 3 * 3600);
+    expect(fleetRow(db, "N100HT").check_attempts).toBe(0);
+    // Its flights show at last and it reads Viasat: back on the family's interval, not a daily week.
+    updateFleetVerificationResult(
+      db,
+      "N100HT",
+      { starlinkStatus: "negative", verifiedWifi: "Viasat" },
+      t
+    );
+    const days = negativeRecheckPlan(db, "UA", t).daysFor("N100HT", TYPES.hot);
+    expect((fleetRow(db, "N100HT").next_check_after - t) / DAY_SEC).toBeGreaterThan(days * 0.89);
     db.close();
   });
 
