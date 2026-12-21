@@ -103,7 +103,7 @@ import { isAirportCode, plainOperatorName, plainTypeName } from "../utils/outsid
 import { oldestSheetDay } from "../utils/sheet-stamp";
 import { requestMemo } from "../utils/ttl-cache";
 import { reportOddSheetCell, sheetTabKey } from "../utils/utils";
-import { ensureAdsbFlightDrawsTable } from "./adsb-flight-draws";
+import { adsbDrawsFlewPair, ensureAdsbFlightDrawsTable } from "./adsb-flight-draws";
 import {
   ASSIGNMENT_LOG_DDL,
   departureLocalDate,
@@ -2939,6 +2939,11 @@ export function getRouteGraphSightings(
     .all(...q.params) as RouteGraphSighting[];
 }
 
+/** BTS's last 12 ingested months: recent enough to keep seasonal routes,
+ * bounded so the scan doesn't grow with every month bts-sync appends. */
+const BTS_RECENT_MONTHS =
+  "SELECT DISTINCT month FROM bts_monthly_routes ORDER BY month DESC LIMIT 12";
+
 /**
  * Every ORIG-DEST pair the carrier flies. Only proves absence when a route
  * census exists — that's United's BTS T-100 only (bts_monthly_routes has no
@@ -2949,14 +2954,12 @@ export function getServedRoutePairs(db: Database, airline?: AirlineFilter): Set<
   const codes = airlineCodes(airline);
   if (codes.length !== 1 || codes[0] !== "UA") return null;
 
-  // Last 12 ingested months: recent enough to keep seasonal routes, bounded
-  // so the scan doesn't grow with every month bts-sync appends.
   const pairs = new Set<string>(
     (
       db
         .query(
           `SELECT DISTINCT origin || '-' || dest AS r FROM bts_monthly_routes
-           WHERE month IN (SELECT DISTINCT month FROM bts_monthly_routes ORDER BY month DESC LIMIT 12)`
+           WHERE month IN (${BTS_RECENT_MONTHS})`
         )
         .all() as { r: string }[]
     ).map((row) => row.r)
@@ -3104,8 +3107,9 @@ export function getObservedDirectFlightNumbers(
   return [...seen];
 }
 
-/** True if the airline serves both airports — gates inferred_absent so it
- * never fires for routes the airline doesn't fly. Checks flight_routes (the
+/** True if the airline serves both airports — gates a type rule's route
+ * answer to the airline's network. Not proof it flies them as a pair: that is
+ * airlineFliesPair. Checks flight_routes (the
  * historical cache, populated by any lookup) in addition to upcoming_flights
  * (Starlink-only, ~48h) so coverage is symmetric across carriers. */
 export function airlineServesAirports(
@@ -3798,6 +3802,35 @@ export function routeHasData(
   return logged.some((r) =>
     marketed.test(slotFlightKey(r.flight_number, r.airline) ?? r.flight_number)
   );
+}
+
+/**
+ * Does the airline fly this pair nonstop, in either direction? Yes when the
+ * route board has the pair on record either way (routeHasData: the schedule,
+ * the lookup cache, the assignment log's week) or, for United, when a
+ * fleet-wide source saw it: the ADS-B sweep's draws placed at both ends (90
+ * days), or BTS's domestic census (its last 12 months). Each misses something
+ * — the schedule holds only Starlink planes, the log a week, ADS-B an end with
+ * no receiver, BTS every international pair and its last ~2 months — so a
+ * pair none of them holds is one we cannot vouch for, not one proven unflown.
+ */
+export function airlineFliesPair(
+  db: Database,
+  airline: string,
+  origin: string,
+  destination: string
+): boolean {
+  if (routeHasData(db, origin, destination, airline)) return true;
+  if (routeHasData(db, destination, origin, airline)) return true;
+  if (airline !== "UA") return false;
+  if (adsbDrawsFlewPair(db, origin, destination)) return true;
+  return !!db
+    .query(
+      `SELECT 1 FROM bts_monthly_routes
+       WHERE ((origin = ? AND dest = ?) OR (origin = ? AND dest = ?))
+         AND month IN (${BTS_RECENT_MONTHS}) LIMIT 1`
+    )
+    .get(origin, destination, destination, origin);
 }
 
 /**

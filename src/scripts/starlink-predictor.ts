@@ -2925,12 +2925,15 @@ export function compareRouteForAirline(
     };
   } else if (
     // ---- 4. Unobserved nonstop ----
-    // Gate A: airline must touch both airports (Starlink-biased; failure
-    //   mode is omission, not a wrong number — covered by footer copy).
+    // Gate A: the airline flies this pair nonstop on some record (the route
+    //   board's, or United's BTS census). Touching both airports is not
+    //   enough: United and Alaska both serve BZN and LHR, and the pair read
+    //   36.9% / 14.8% with no nonstop at all. Failure mode is omission
+    //   ("No route data yet"), never a guessed number.
     // Gate B: max subfleet penetration ≥ 0.5. With ≥50% of a subfleet tracked
     //   over ~65 days, a daily nonstop on that subfleet would have appeared
     //   with P > 1 - 0.5^65 ≈ 1. Absence ⇒ that subfleet does not fly the route.
-    reader.airlineServesAirports(prefixes, o, d) &&
+    reader.airlineFliesPair(o, d) &&
     maxPct >= 0.5 &&
     // Both subfleets ≥50% would mean BOTH are ruled out by the same
     // absence argument — i.e. the airline doesn't fly the nonstop. no_data.

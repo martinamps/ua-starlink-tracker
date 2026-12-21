@@ -119,6 +119,7 @@ import {
   type VerificationSource,
   type WifiConsensus,
   type WifiMismatch,
+  airlineFliesPair,
   airlineServedAirports,
   airlineServesAirports,
   bumpDiscoveryPriority,
@@ -412,6 +413,8 @@ export interface ScopedReader {
   getServedRoutePairs(): ReadonlySet<string> | null;
   getStarlinkEdgeRows(queryStart: number, queryEnd: number): StarlinkEdgeRow[];
   airlineServesAirports(prefixes: readonly string[], ...airports: string[]): boolean;
+  /** Flies o-d nonstop either way: the route board's records, or (UA) ADS-B and BTS. */
+  airlineFliesPair(origin: string, destination: string): boolean;
   /** Every airport airlineServesAirports would say yes to. One airline's reader only. */
   airlineServedAirports(prefixes: readonly string[]): string[];
   getSubfleetPenetration(): Map<string, SubfleetPenetration>;
@@ -871,6 +874,7 @@ function buildReader(db: Database, scope: Scope): ScopedReader {
     getServedRoutePairs: () => getServedRoutePairs(db, airlines),
     getStarlinkEdgeRows: (s, e) => getStarlinkEdgeRows(db, s, e, airlines),
     airlineServesAirports: (px, ...aps) => airlineServesAirports(db, soleAirline(), px, ...aps),
+    airlineFliesPair: (o, d) => airlineFliesPair(db, soleAirline(), o, d),
     airlineServedAirports: (px) => airlineServedAirports(db, soleAirline(), px),
     getSubfleetPenetration: () => getSubfleetPenetration(db, soleAirline()),
     getObservedDirectFlightNumbers: (px, o, d) =>

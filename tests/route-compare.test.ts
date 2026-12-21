@@ -14,11 +14,12 @@ import {
   joinSentences,
   planItinerary,
   planRoute,
+  subfleetBreakdown,
   subfleetPenetration,
 } from "../src/scripts/starlink-predictor";
 import { createReaderFactory } from "../src/server/context";
 import { airportDistanceMiles, detourBoundMiles } from "../src/utils/airport-geo";
-import { addFlight, makeSyntheticDb, openSnapshot } from "./helpers";
+import { addFlight, addPlane, makeSyntheticDb, openSnapshot } from "./helpers";
 
 let db: Database;
 let hubReader: ReturnType<ReturnType<typeof createReaderFactory>>;
@@ -119,11 +120,10 @@ describe("compareRoute", () => {
       const lowSibling = pcts.find((p) => p.key !== sf.key && p.pct < 0.5);
       return sf.pct === maxPct && lowSibling ? "observed_mixed" : "observed_single";
     }
-    // Unobserved: the absence argument only holds when the airline reaches both
-    // airports and exactly the high-pen subfleets are ruled out by absence.
-    const cfg = AIRLINES[code as keyof typeof AIRLINES];
-    const serves = getReader(code).airlineServesAirports([cfg.iata, cfg.icao], o, d);
-    return serves && maxPct >= 0.5 && minSub.pct < 0.5 ? "inferred_absent" : "no_data";
+    // Unobserved: the absence argument only holds when the airline flies the
+    // pair on some record and exactly the high-pen subfleets are ruled out by absence.
+    const flies = getReader(code).airlineFliesPair(o, d);
+    return flies && maxPct >= 0.5 && minSub.pct < 0.5 ? "inferred_absent" : "no_data";
   }
 
   type Case = {
@@ -143,7 +143,8 @@ describe("compareRoute", () => {
 
   const CASES: Case[] = [
     // SFO-AUS: primary regression guard — the route that used to read 97% via
-    // a SFO→OMA→AUS itinerary nobody books.
+    // a SFO→OMA→AUS itinerary nobody books. The fixture has no airline flying
+    // it nonstop, so it must answer empty, not a fleet share.
     { o: "SFO", d: "AUS", code: "UA", kind: "census", why: "never a routing product" },
     { o: "SFO", d: "AUS", code: "AS", kind: "census", why: "never a routing product" },
     { o: "SFO", d: "AUS", code: "HA", kind: "census", why: "neither endpoint in HI" },
@@ -186,6 +187,12 @@ describe("compareRoute", () => {
     const r = find(c.o, c.d, c.code);
     if (c.kind === "omitted") {
       expect(r).toBeUndefined();
+      return;
+    }
+    // compareRoute empties a pair every airline is no_data on.
+    if (c.kind === "census" && r === undefined) {
+      expect(expectedKind(c.code, c.o, c.d)).toBe("no_data");
+      expect(compareRoute(getReader, c.o, c.d)).toEqual([]);
       return;
     }
     expect(r).toBeDefined();
@@ -363,7 +370,6 @@ describe("compareRoute", () => {
     // flying it. Now every carrier without a routeTypeRule renders as one of
     // observed_*/inferred_absent/no_data — never silently absent.
     for (const [o, d] of [
-      ["SFO", "AUS"],
       ["SFO", "HNL"],
       ["SEA", "SFO"],
       ["ORD", "LAX"],
@@ -382,6 +388,97 @@ describe("compareRoute", () => {
         expect(r[i].kind).toBe("no_data");
       }
     }
+  });
+});
+
+// ── compareRoute: a pair the airline does not fly (synthetic) ─────────────────
+// United reaches BZN (express, from DEN) and LHR (mainline, from EWR) but has
+// no BZN-LHR nonstop. Touching both airports once let the unobserved-nonstop
+// inference price that pair at the mainline share (live: 36.9%, Alaska 14.8%).
+
+describe("compareRoute on a pair the airline does not fly nonstop", () => {
+  let sdb: Database;
+  let ua: (o: string, d: string) => RouteCompareResult | undefined;
+
+  beforeAll(() => {
+    sdb = makeSyntheticDb();
+    // A fleet with one well-equipped and one poorly-equipped subfleet, so
+    // the inference's penetration gates pass and only the pair gate decides.
+    const fleet = sdb.query(
+      `INSERT INTO united_fleet (tail_number, aircraft_type, first_seen_source, first_seen_at, last_seen_at, fleet, airline)
+       VALUES (?, ?, 'test', 1, 1, ?, 'UA')`
+    );
+    for (let i = 0; i < 10; i++) {
+      fleet.run(`N${100 + i}SK`, "Embraer ERJ-175", "express");
+      fleet.run(`N${200 + i}UA`, "Boeing 737-900", "mainline");
+    }
+    for (let i = 0; i < 8; i++) addPlane(sdb, `N${100 + i}SK`, "Starlink");
+    addPlane(sdb, "N200UA", "Starlink");
+    addFlight(sdb, "N100SK", "UA5001", "DEN", 1, { arrivalAirport: "BZN" });
+    addFlight(sdb, "N200UA", "UA14", "EWR", 1, { arrivalAirport: "LHR" });
+    const factory = createReaderFactory(sdb);
+    ua = (o, d) => compareRoute(factory, o, d).find((r) => r.airline === "UA");
+  });
+  afterAll(() => sdb.close());
+
+  test("premise: United serves both airports and the inference's fleet gates pass", () => {
+    const reader = createReaderFactory(sdb)("UA");
+    expect(reader.airlineServesAirports(["UA", "UAL"], "BZN", "LHR")).toBe(true);
+    const pcts = subfleetBreakdown(AIRLINES.UA, reader).map((p) => p.pct);
+    expect(Math.max(...pcts)).toBeGreaterThanOrEqual(0.5);
+    expect(Math.min(...pcts)).toBeLessThan(0.5);
+  });
+
+  test("no nonstop on record: no guessed odds, either direction", () => {
+    for (const [o, d] of [
+      ["BZN", "LHR"],
+      ["LHR", "BZN"],
+    ]) {
+      const r = ua(o, d);
+      // Every airline is no_data, so the whole answer is the empty state.
+      expect(r?.kind ?? "no_data").toBe("no_data");
+      expect(r?.probability ?? -1).toBeLessThan(0);
+    }
+  });
+
+  // A nonstop no Starlink plane flies (a widebody route) is still answered:
+  // each source of a nonstop gets the inferred figure. Mutates sdb, so last.
+  test("a nonstop only the assignment log holds gets the inferred figure", () => {
+    sdb
+      .query(
+        `INSERT INTO flight_assignment_log (airline, flight_number, dep_date, departure_airport, arrival_airport, tail_number, departure_time, arrival_time, first_seen, last_seen)
+         VALUES ('UA', 'UA837', '2026-05-01', 'SFO', 'NRT', 'N2140U', 1, 2, 1, 1)`
+      )
+      .run();
+    addFlight(sdb, "N201UA", "UA15", "EWR", 1, { arrivalAirport: "SFO" });
+    // Asked the other way round from the log's leg: the pair is undirected.
+    const r = ua("NRT", "SFO");
+    expect(r?.kind).toBe("inferred_absent");
+    expect(r?.probability).toBe(0.1);
+  });
+
+  test("a nonstop only the ADS-B sweep placed gets the inferred figure", () => {
+    addFlight(sdb, "N203UA", "UA17", "EWR", 1, { arrivalAirport: "EZE" });
+    addFlight(sdb, "N204UA", "UA18", "DEN", 1, { arrivalAirport: "IAH" });
+    expect(ua("EZE", "IAH")?.kind ?? "no_data").toBe("no_data");
+    sdb
+      .query(
+        `INSERT INTO adsb_flight_draws (flight_number, tail_number, first_seen, last_seen, origin, destination)
+         VALUES ('UA819', 'N2331U', 1, 2, 'IAH', 'EZE')`
+      )
+      .run();
+    expect(ua("EZE", "IAH")?.kind).toBe("inferred_absent");
+  });
+
+  test("a domestic nonstop only BTS's census holds gets the inferred figure", () => {
+    addFlight(sdb, "N202UA", "UA16", "EWR", 1, { arrivalAirport: "HDN" });
+    expect(ua("DEN", "HDN")?.kind ?? "no_data").toBe("no_data");
+    sdb
+      .query(
+        "INSERT INTO bts_monthly_routes (month, origin, dest, performed) VALUES ('2026-02', 'HDN', 'DEN', 40)"
+      )
+      .run();
+    expect(ua("DEN", "HDN")?.kind).toBe("inferred_absent");
   });
 });
 

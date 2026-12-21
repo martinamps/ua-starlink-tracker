@@ -342,6 +342,17 @@ export function getAdsbFlightDrawsOnPair(
     .all(origin, destination, sinceTs) as PlacedAdsbFlightDraw[];
 }
 
+/** Any draw seen on the ground at both ends of the pair, either way round. */
+export function adsbDrawsFlewPair(db: Database, a: string, b: string): boolean {
+  if (!hasDrawsTable(db)) return false;
+  return !!db
+    .query(
+      `SELECT 1 FROM adsb_flight_draws
+       WHERE (origin = ? AND destination = ?) OR (origin = ? AND destination = ?) LIMIT 1`
+    )
+    .get(a, b, b, a);
+}
+
 export function pruneAdsbFlightDraws(db: Database, now: number): void {
   db.query("DELETE FROM adsb_flight_draws WHERE last_seen < ?").run(
     now - ADSB_FLIGHT_DRAW_RETENTION_DAYS * DAY_SEC
