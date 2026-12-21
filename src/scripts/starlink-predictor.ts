@@ -86,7 +86,12 @@ import { newestPerDeparture } from "../database/newest-row";
 import { type ScopedReader, aggregatePenetration, createReaderFactory } from "../database/reader";
 import type { KeptFlightLeg, RouteFlightLeg } from "../database/route-flights";
 import { rowEvidence } from "../database/sql/equipped";
-import { DEPARTURE_WINDOW_SEC, isoDateDaysAgo } from "../database/sql/windows";
+import {
+  DEPARTURE_WINDOW_SEC,
+  ROUTE_RECENT_SEC,
+  isoDateDaysAgo,
+  unixNow,
+} from "../database/sql/windows";
 import {
   type PoolAhead,
   daysToProject,
@@ -2827,32 +2832,68 @@ function aircraftSubfleet(
 }
 
 /**
- * The bands seen flying a nonstop pair, either way round. A number speaks by
- * the band most of its placed departures on this pair flew (the log's week
- * and the flown record's year), so one swap doesn't add a band; by its number
- * band only where no departure is placed. United's UA3907, a 3000-range
- * number, flew SFO-HNL on a 737 MAX 8, and its band alone priced the pair
- * 36-77% with no regional jet on it.
+ * The marketing numbers a pair's route board lists, one way round: each
+ * logged on it this week or in the live schedule (with its legs), and each
+ * the route cache trusts (getRouteFlightNumbers' history rule) and sighted
+ * within ROUTE_RECENT_DAYS of the airline's newest observation (with its
+ * sighting count). The route board and the route compare both read the pair
+ * through here, so the compare never prices a number the board doesn't list.
+ */
+export function routeBoardFlights(
+  reader: ScopedReader,
+  origin: string,
+  destination: string,
+  nowSec = unixNow()
+): { legsByFlight: Map<string, RouteFlightLeg[]>; sightings: Map<string, number> } {
+  const legsByFlight = new Map<string, RouteFlightLeg[]>();
+  for (const l of reader.getRouteFlightLegs(origin, destination, nowSec)) {
+    const list = legsByFlight.get(l.flight_number);
+    if (list) list.push(l);
+    else legsByFlight.set(l.flight_number, [l]);
+  }
+  const anchor = reader.getObservationAnchor() || nowSec;
+  const lastSeen = reader.getRouteFlightLastSeen(origin, destination);
+  const sightings = new Map<string, number>();
+  for (const f of reader.getRouteFlightNumbers(origin, destination).flightNumbers) {
+    if (f.scheduled === 1 || anchor - (lastSeen.get(f.flight_number) ?? 0) <= ROUTE_RECENT_SEC) {
+      sightings.set(f.flight_number, f.times);
+    }
+  }
+  return { legsByFlight, sightings };
+}
+
+/**
+ * The bands seen flying a nonstop pair, either way round, from the numbers
+ * its route board lists. A number speaks by the band most of its placed
+ * departures on this pair flew (the log's week and the flown record's year),
+ * so one swap doesn't add a band; by its number band only where no departure
+ * is placed. United's UA3907, a 3000-range number, flew SFO-HNL on a 737 MAX
+ * 8, and its band alone priced the pair 36-77% with no regional jet on it.
+ * A number the board leaves out adds nothing: SFO-EWR and DEN-HNL read
+ * 37-78% from regional-range numbers the route cache held from before the
+ * week, on pairs no regional jet can fly.
  */
 export function observedSubfleets(
   cfg: AirlineConfig,
   reader: ScopedReader,
   origin: string,
-  destination: string
+  destination: string,
+  nowSec = unixNow()
 ): Set<string> {
   const onPair = (a: string, b: string | null) =>
     (a === origin && b === destination) || (a === destination && b === origin);
+  const numbers = new Set<string>();
+  for (const [o, d] of [
+    [origin, destination],
+    [destination, origin],
+  ]) {
+    const { legsByFlight, sightings } = routeBoardFlights(reader, o, d, nowSec);
+    for (const fn of [...legsByFlight.keys(), ...sightings.keys()]) numbers.add(fn);
+  }
   const seen = new Set<string>();
-  for (const fn of reader.getObservedDirectFlightNumbers(
-    [cfg.iata, cfg.icao],
-    origin,
-    destination
-  )) {
+  for (const fn of numbers) {
     const flown = new Map<string, number>();
-    for (const r of reader.getSightedAircraft(
-      buildAirlineFlightNumberVariants(cfg, `${cfg.iata}${fn}`),
-      ""
-    )) {
+    for (const r of reader.getSightedAircraft(buildAirlineFlightNumberVariants(cfg, fn), "")) {
       const sf = onPair(r.departure_airport, r.arrival_airport)
         ? aircraftSubfleet(cfg, r.aircraft_type)
         : undefined;

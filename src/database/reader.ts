@@ -156,7 +156,6 @@ import {
   getMeta,
   getNewestScheduleWrite,
   getObservationAnchor,
-  getObservedDirectFlightNumbers,
   getPendingFleetTails,
   getPopularFlights,
   getQatarEquipmentHistory,
@@ -415,11 +414,6 @@ export interface ScopedReader {
   /** Every airport airlineServesAirports would say yes to. One airline's reader only. */
   airlineServedAirports(prefixes: readonly string[]): string[];
   getSubfleetPenetration(): Map<string, SubfleetPenetration>;
-  getObservedDirectFlightNumbers(
-    prefixes: readonly string[],
-    origin: string,
-    destination: string
-  ): string[];
   getDirectRouteEdge(origin: string, destination: string): DirectRouteEdge | null;
 
   // flight_routes cache (airline-agnostic; PK carries IATA prefix)
@@ -873,8 +867,6 @@ function buildReader(db: Database, scope: Scope): ScopedReader {
     airlineServesAirports: (px, ...aps) => airlineServesAirports(db, soleAirline(), px, ...aps),
     airlineServedAirports: (px) => airlineServedAirports(db, soleAirline(), px),
     getSubfleetPenetration: () => getSubfleetPenetration(db, soleAirline()),
-    getObservedDirectFlightNumbers: (px, o, d) =>
-      getObservedDirectFlightNumbers(db, soleAirline(), px, o, d),
     getDirectRouteEdge: (o, d) => getDirectRouteEdge(db, o, d, airlines),
 
     getCachedFlightRoutes: (fn, after) => getCachedFlightRoutes(db, fn, after),
