@@ -68,6 +68,17 @@ describe("route compare: the band of the aircraft seen on the pair", () => {
     ).run(fn, departureLocalDate(o, dep), o, d, tail, dep, dep + 5 * 3600, dep, dep);
   }
 
+  /** A departure past the log's week, in the flown record's year. */
+  function flown(fn: string, tail: string, o: string, d: string, daysAgo: number) {
+    const dep = now - daysAgo * DAY_SEC;
+    db.query(
+      `INSERT INTO flown_assignments
+         (airline, flight_number, dep_date, departure_airport, arrival_airport, tail_number,
+          starlink, departure_time, arrival_time, first_seen, last_seen)
+       VALUES ('UA', ?, ?, ?, ?, ?, NULL, ?, ?, ?, ?)`
+    ).run(fn, departureLocalDate(o, dep), o, d, tail, dep, dep + 11 * 3600, dep, dep);
+  }
+
   beforeAll(() => {
     db = makeFreshDb();
     // Express 2 of 2 equipped, mainline 1 of 4: the bands read 100% and 25%.
@@ -122,6 +133,12 @@ describe("route compare: the band of the aircraft seen on the pair", () => {
     // SFO-NRT: a mainline number the cache last saw 40 days ago.
     route("UA837", "SFO", "NRT", { lastSeenDaysAgo: 40, seen: 5, durationSec: 39600 });
     // RNO-HNL: United serves both airports (SFO-RNO, SFO-HNL), never the pair.
+    // LAX-LHR: a 777 nonstop only lookups have seen, past the log's week, so
+    // it is on no route-cache row.
+    flown("UA935", "N203UA", "LHR", "LAX", 12);
+    flown("UA935", "N203UA", "LHR", "LAX", 30);
+    // SFO-BZN: one departure in the year, as a diversion would leave.
+    flown("UA1500", "N201UA", "SFO", "BZN", 40);
   });
   afterAll(() => db.close());
 
@@ -194,6 +211,22 @@ describe("route compare: the band of the aircraft seen on the pair", () => {
     expect(r?.breakdown.map((b) => b.key)).toEqual(["mainline"]);
     expect(r?.probability).toBeCloseTo(0.25, 6);
     expect(r?.reason).toEndWith(" · no flight seen this week");
+  });
+
+  test("a nonstop only lookups have seen reads from the flown record past the week", () => {
+    for (const [o, d] of [
+      ["LAX", "LHR"],
+      ["LHR", "LAX"],
+    ]) {
+      const r = compareRouteForAirline(AIRLINES.UA, ua(), o, d);
+      expect(r?.kind, `${o}-${d}`).toBe("observed_single");
+      expect(r?.breakdown.map((b) => b.key)).toEqual(["mainline"]);
+      expect(r?.reason).toEndWith(" · no flight seen this week");
+    }
+  });
+
+  test("one departure in the flown record, as a diversion leaves, is no nonstop", () => {
+    expect(compareRouteForAirline(AIRLINES.UA, ua(), "SFO", "BZN")?.kind).toBe("no_data");
   });
 
   test("a pair with no nonstop on record gets no figure, though United serves both ends", () => {

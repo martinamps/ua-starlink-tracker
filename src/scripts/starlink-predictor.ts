@@ -2890,8 +2890,10 @@ export function observedSubfleets(
  * The bands that fly a nonstop pair, and whether anyone was seen flying it
  * this week. The route board's week decides when it lists the pair. When it
  * doesn't (Newark-Nantucket in December, out of season), the pair is read
- * from every number it holds on record either way round, of any age, under
- * the board's history rule, so a summer-only Express route still reads as
+ * from every number it holds on record either way round: the route cache's,
+ * of any age, under the board's history rule, and the flown record's year,
+ * which alone holds a nonstop only lookups have seen (Los Angeles-London).
+ * So a summer-only Express route still reads as
  * Express rather than as the mainline share its absence would suggest. Empty
  * when the pair has no nonstop on record.
  */
@@ -2910,6 +2912,7 @@ export function pairSubfleets(
     [destination, origin],
   ]) {
     for (const f of reader.getRouteFlightNumbers(o, d).flightNumbers) numbers.add(f.flight_number);
+    for (const fn of reader.getFlownRouteNumbers(o, d)) numbers.add(fn);
   }
   return { seen: bandsFlying(cfg, reader, origin, destination, numbers), thisWeek: false };
 }

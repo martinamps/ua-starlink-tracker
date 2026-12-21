@@ -188,6 +188,45 @@ export function getRouteFlightLegs(
   ].filter((l) => marketed.test(l.flight_number));
 }
 
+/** Flown-record numbers need this many departure days on the pair: one
+ * departure is how a diversion enters the record. */
+const FLOWN_MIN_DAYS = 2;
+
+/**
+ * Marketed numbers the assignment log's week and the flown record's year hold
+ * on a pair, one way round, each on at least FLOWN_MIN_DAYS local dates. A
+ * nonstop seen only by lookups (UA935 LHR-LAX) is on no route-cache row, so
+ * past the log's week the flown record is all that holds it.
+ */
+export function getFlownRouteNumbers(
+  db: Database,
+  airline: string,
+  origin: string,
+  destination: string
+): string[] {
+  const cfg = AIRLINES[airline];
+  if (!cfg) return [];
+  const scope = slotScope(airline, true);
+  const arm = (table: string) =>
+    `SELECT uf.airline, uf.flight_number, uf.dep_date FROM ${table} uf
+     WHERE uf.departure_airport = ? AND uf.arrival_airport = ?
+       AND uf.departure_time IS NOT NULL AND ${scope.sql}`;
+  const params = [origin, destination, ...scope.params];
+  const rows = db
+    .query(`${arm("flight_assignment_log")} UNION ${arm("flown_assignments")}`)
+    .all(...params, ...params) as { airline: string; flight_number: string; dep_date: string }[];
+  const marketed = canonicalPermalinkFor(cfg);
+  const days = new Map<string, Set<string>>();
+  for (const r of rows) {
+    const fn = slotFlightKey(r.flight_number, r.airline) ?? r.flight_number;
+    if (!marketed.test(fn)) continue;
+    const seen = days.get(fn);
+    if (seen) seen.add(r.dep_date);
+    else days.set(fn, new Set([r.dep_date]));
+  }
+  return [...days].filter(([, d]) => d.size >= FLOWN_MIN_DAYS).map(([fn]) => fn);
+}
+
 /** Every logged leg of the airline, on every pair: the per-leg model's input. */
 export function getAllFlightLegs(db: Database, airline: string): RouteFlightLeg[] {
   return loggedLegs(db, airline, null);
