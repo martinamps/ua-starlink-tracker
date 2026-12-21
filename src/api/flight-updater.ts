@@ -122,7 +122,7 @@ async function pollTailFlights(
           span.setTag("flights.dropped_unconfirmed", dropped);
           info(
             dropped > 0
-              ? `No upcoming flights found for ${tailNumber}; dropped ${dropped} legs no read has listed for ${UNCONFIRMED_SCHEDULE_HOLD_SEC / 3600}h, engaging backoff`
+              ? `No upcoming flights found for ${tailNumber} again; dropped ${dropped} legs no read has listed for ${UNCONFIRMED_SCHEDULE_HOLD_SEC / 3600}h+, engaging backoff`
               : `No upcoming flights found for ${tailNumber}; preserving cache and engaging backoff`
           );
           updateLastFlightCheck(db, tailNumber, false);
