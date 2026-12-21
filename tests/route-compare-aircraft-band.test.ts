@@ -4,7 +4,8 @@
  * Seen live on 21 Dec: the hub compare priced United SFO-HNL at 36%-77%. The
  * 77% was United Express's share, credited because UA3907, a 3000-range
  * number, was on the pair, but UA3907 flew it on a 737 MAX 8 and no regional
- * jet flies the route. A number no logged aircraft places keeps its band.
+ * jet flies the route. A number reads as most of its placed departures on the
+ * pair flew; one no logged aircraft places keeps its band.
  */
 
 import type { Database } from "bun:sqlite";
@@ -69,6 +70,16 @@ describe("route compare: the band of the aircraft seen on the pair", () => {
 
     // SFO-RNO: a 3000-range number on its own band's aircraft.
     route("UA3907", "SFO", "RNO");
+    // SFO-SBP: a mainline-range number flown by a regional jet.
+    route("UA1200", "SFO", "SBP");
+    logged("UA1200", "N102EX", "SFO", "SBP", 4);
+    // SFO-PDX: a mainline number on mainline jets but for one swap.
+    route("UA1300", "SFO", "PDX");
+    for (const daysAgo of [2, 3, 5, 6]) logged("UA1300", "N201UA", "SFO", "PDX", daysAgo);
+    logged("UA1300", "N101EX", "SFO", "PDX", 4);
+    // SFO-SMF: a 5000-range number whose only aircraft we can't place.
+    route("UA5100", "SFO", "SMF");
+    logged("UA5100", "N999ZZ", "SFO", "SMF", 2);
     // SFO-MRY: a 5000-range number no logged aircraft places keeps its band.
     route("UA5500", "SFO", "MRY");
     route("UA1000", "SFO", "MRY");
@@ -91,6 +102,18 @@ describe("route compare: the band of the aircraft seen on the pair", () => {
 
   test("a number on its own band's aircraft keeps that band", () => {
     expect([...observedSubfleets(AIRLINES.UA, ua(), "SFO", "RNO")]).toEqual(["express"]);
+  });
+
+  test("a mainline-range number flown by a regional jet is Express on that pair", () => {
+    expect([...observedSubfleets(AIRLINES.UA, ua(), "SFO", "SBP")]).toEqual(["express"]);
+  });
+
+  test("one swap doesn't add a band: the number reads as most of its departures flew", () => {
+    expect([...observedSubfleets(AIRLINES.UA, ua(), "SFO", "PDX")]).toEqual(["mainline"]);
+  });
+
+  test("an aircraft we can't place leaves the number to its band", () => {
+    expect([...observedSubfleets(AIRLINES.UA, ua(), "SFO", "SMF")]).toEqual(["express"]);
   });
 
   test("a number no logged aircraft places is read by its band", () => {

@@ -2828,10 +2828,11 @@ function aircraftSubfleet(
 
 /**
  * The bands seen flying a nonstop pair, either way round. A number speaks by
- * the aircraft logged on it on this pair (the log's week and the flown
- * record's year), and by its number band only where none of them is placed:
- * United's UA3907, a 3000-range number, flew SFO-HNL on a 737 MAX 8, and its
- * band alone priced the pair 36-77% with no regional jet on it.
+ * the band most of its placed departures on this pair flew (the log's week
+ * and the flown record's year), so one swap doesn't add a band; by its number
+ * band only where no departure is placed. United's UA3907, a 3000-range
+ * number, flew SFO-HNL on a 737 MAX 8, and its band alone priced the pair
+ * 36-77% with no regional jet on it.
  */
 export function observedSubfleets(
   cfg: AirlineConfig,
@@ -2847,12 +2848,22 @@ export function observedSubfleets(
     origin,
     destination
   )) {
-    const flown = reader
-      .getSightedAircraft(buildAirlineFlightNumberVariants(cfg, `${cfg.iata}${fn}`), "")
-      .filter((r) => onPair(r.departure_airport, r.arrival_airport))
-      .flatMap((r) => aircraftSubfleet(cfg, r.aircraft_type) ?? []);
-    const bands = flown.length > 0 ? flown : cfg.subfleets.filter((s) => s.match(fn)).slice(0, 1);
-    for (const sf of bands) seen.add(sf.key);
+    const flown = new Map<string, number>();
+    for (const r of reader.getSightedAircraft(
+      buildAirlineFlightNumberVariants(cfg, `${cfg.iata}${fn}`),
+      ""
+    )) {
+      const sf = onPair(r.departure_airport, r.arrival_airport)
+        ? aircraftSubfleet(cfg, r.aircraft_type)
+        : undefined;
+      if (sf) flown.set(sf.key, (flown.get(sf.key) ?? 0) + 1);
+    }
+    const most = Math.max(0, ...flown.values());
+    if (most === 0) {
+      const band = cfg.subfleets.find((s) => s.match(fn));
+      if (band) seen.add(band.key);
+    }
+    for (const [key, n] of flown) if (n === most) seen.add(key);
   }
   return seen;
 }
