@@ -4,7 +4,8 @@
  * Flightradar24 read of either plane says otherwise. The cases are the ones
  * in the 21 Dec 2026 report: a late swap onto a Viasat plane (UA1205), the
  * wrong no (UA1318), a third plane already stored (UA2189), and discovery
- * checking one swapped departure three times (UA929).
+ * checking one swapped departure three times (UA929). United's plane goes on
+ * only where our evidence on it is empty or agrees with the page's reading.
  *
  * Seeded through the real writers on a fresh database; the check is a stub
  * and the request-path lookup finds nothing, so no outside request is made.
@@ -219,6 +220,58 @@ describe("a United check that finds another plane on the flight", () => {
       await verifierChecks(db, OLD, page);
       expect(onD(db).map((r) => [r.tail_number, r.placed_by])).toEqual([[OLD, null]]);
     }
+  });
+});
+
+describe("United's plane goes on only where our evidence on it agrees with the page", () => {
+  type Ours = "Starlink" | "Viasat" | "none";
+  /** Our plane held the flight; our evidence on United's plane is `ours`. */
+  function seeded(ours: Ours, oldWifi = "Starlink"): Database {
+    const db = makeFreshDb();
+    addPlane(db, OLD, oldWifi);
+    if (ours !== "none") addPlane(db, SITE, ours);
+    tailRead(db, OLD, [D, NEXT], NOW - 5 * HOUR);
+    return db;
+  }
+
+  test.each([
+    ["Starlink", "Starlink", true],
+    ["Viasat", "Viasat", true],
+    ["none", "Viasat", true],
+    ["none", "Starlink", true],
+    ["Starlink", "Viasat", false],
+    ["Viasat", "Starlink", false],
+  ] as const)("ours %s, the page %s: put on %p, and ours comes off", async (ours, page, on) => {
+    const db = seeded(ours);
+    await verifierChecks(db, OLD, pageShows(SITE, page));
+
+    expect(onD(db).map((r) => [r.tail_number, r.placed_by])).toEqual(on ? [[SITE, "united"]] : []);
+    expect(logged(db, OLD).withdrawn_at).not.toBeNull();
+    if (on) expect(logged(db, SITE).withdrawn_at).toBeNull();
+    else expect(logged(db, SITE)).toBeNull();
+  });
+
+  test("a listed Starlink plane the page read as Viasat gives odds, not a yes", async () => {
+    const db = seeded("Starlink", "Viasat");
+    expect((await answer(db, "/api/check-flight", UA_SITE)).hasStarlink).toBe(false);
+
+    await verifierChecks(db, OLD, pageShows(SITE, "Viasat"));
+
+    // Neither plane answers: the flight reads as one whose aircraft we don't
+    // know, odds on both sites.
+    const site = await answer(db, "/api/check-flight", UA_SITE);
+    expect(site.hasStarlink).toBeNull();
+    expect(site.flights ?? []).toEqual([]);
+    expect((await answer(db, "/api/check-any-flight", HUB)).hasStarlink).toBeNull();
+  });
+
+  test("a plane settled off Starlink that the page read as Starlink gives odds, not a firm no", async () => {
+    const db = seeded("Viasat");
+    await verifierChecks(db, OLD, pageShows(SITE, "Starlink"));
+
+    // Not the firm "verified Viasat" no that our evidence on it would give.
+    expect((await answer(db, "/api/check-flight", UA_SITE)).hasStarlink).toBeNull();
+    expect((await answer(db, "/api/check-any-flight", HUB)).hasStarlink).toBeNull();
   });
 });
 

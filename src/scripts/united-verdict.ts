@@ -12,6 +12,7 @@
 
 import type { Database } from "bun:sqlite";
 import { AIRLINES, OBSERVED_WIFI_SOURCES, verifierSourceTag } from "../airlines/registry";
+import { tailStarlinkFlag } from "../database/assignment-log";
 import {
   type FirstReadEvent,
   type WifiConsensus,
@@ -256,7 +257,7 @@ export function applyUnitedObservation(
         tag: " (swap-captured)",
         clearOnAmbiguous: false,
       });
-      if (opts.leg) placeSwap(db, opts.leg, verdict.swapCapture.tail_number, log);
+      if (opts.leg) placeSwap(db, opts.leg, verdict.swapCapture, log);
     }
 
     if (!verdict.trusted) {
@@ -278,14 +279,31 @@ export function applyUnitedObservation(
 /**
  * The page's aircraft goes on the departure in place of the plane we held
  * there (site-swap.ts), so the answers read it from the check on, not from
- * that plane's next Flightradar24 read.
+ * that plane's next Flightradar24 read. It answers by our own evidence on it
+ * (sql/equipped.ts), which one swap-captured reading doesn't settle, so it goes
+ * on only where that evidence is empty or agrees with the page: a listed
+ * Starlink plane the page read as Viasat would otherwise answer yes. Our plane
+ * comes off either way, since the page says it isn't on the flight.
  */
-function placeSwap(db: Database, leg: CheckedLeg, tail: string, log: VerdictLog): void {
-  const placement = placeSiteAircraft(db, "UA", leg, tail, UNITED_SOURCE);
+function placeSwap(
+  db: Database,
+  leg: CheckedLeg,
+  seen: NonNullable<UnitedVerdict["swapCapture"]>,
+  log: VerdictLog
+): void {
+  const ours = tailStarlinkFlag(db, seen.tail_number, "UA");
+  const agrees =
+    ours === null || (seen.has_starlink !== null && (ours === 1) === seen.has_starlink);
+  const placement = placeSiteAircraft(db, "UA", leg, seen.tail_number, UNITED_SOURCE, {
+    putOn: agrees,
+  });
   if (!placement || (!placement.placed && placement.takenOff.length === 0)) return;
   const off = placement.takenOff.length > 0 ? placement.takenOff.join(", ") : "no plane";
+  const on = agrees
+    ? `${seen.tail_number} put on the departure`
+    : `${seen.tail_number} not put on it (the page read ${seen.wifi_provider}, our evidence ${ours === 1 ? "Starlink" : "not Starlink"})`;
   log.info(
-    `${leg.flight_number} ${leg.departure_airport}-${leg.arrival_airport} at ${new Date(leg.departure_time * 1000).toISOString()}: ${tail} put on the departure, ${off} taken off`
+    `${leg.flight_number} ${leg.departure_airport}-${leg.arrival_airport} at ${new Date(leg.departure_time * 1000).toISOString()}: ${on}, ${off} taken off`
   );
 }
 

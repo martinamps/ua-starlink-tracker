@@ -21,6 +21,11 @@
  * by, and is marked with the checking source in placed_by: it is no read of
  * its plane's schedule, so what dates a tail's last read skips it
  * (scheduleReadRow).
+ *
+ * With putOn false the other tails still come off but the site's aircraft
+ * isn't put on: the caller's choice where the page's reading of that aircraft
+ * contradicts our own, so the departure answers as one whose aircraft we
+ * don't know rather than from evidence the page has just gainsaid.
  */
 
 import type { Database } from "bun:sqlite";
@@ -48,7 +53,7 @@ export interface CheckedLeg {
 export interface SitePlacement {
   /** Tails whose rows for the departure came off. */
   takenOff: string[];
-  /** False where the site's aircraft already held the departure. */
+  /** False where the site's aircraft already held the departure, or putOn was false. */
   placed: boolean;
 }
 
@@ -63,8 +68,9 @@ export function placeSiteAircraft(
   leg: CheckedLeg,
   tail: string,
   source: string,
-  now = unixNow()
+  opts: { putOn?: boolean; now?: number } = {}
 ): SitePlacement | null {
+  const { putOn = true, now = unixNow() } = opts;
   const cfg = AIRLINES[airline];
   if (
     !cfg ||
@@ -103,7 +109,7 @@ export function placeSiteAircraft(
       departureLocalDate(r.departure_airport, r.departure_time) === depDate
   );
   const stale = onDeparture.filter((r) => r.tail_number !== tail);
-  const placed = !onDeparture.some((r) => r.tail_number === tail);
+  const placed = putOn && !onDeparture.some((r) => r.tail_number === tail);
 
   db.transaction(() => {
     if (stale.length > 0) {
@@ -128,8 +134,8 @@ export function placeSiteAircraft(
         source
       );
     }
-    // The aircraft log as a lookup of the flight would leave it: the site's
-    // tail seen on the departure, and every other tail there withdrawn.
+    // The aircraft log as a lookup of the flight would leave it: every other
+    // tail there withdrawn, and the site's tail, where it goes on, seen there.
     withdrawUnreturnedSightings(
       db,
       [airline],
@@ -137,7 +143,7 @@ export function placeSiteAircraft(
       [{ origin: leg.departure_airport, departure_time: leg.departure_time, tail_number: tail }],
       now
     );
-    logFlightAssignments(db, airline, tail, [leg], now, now, "check");
+    if (putOn) logFlightAssignments(db, airline, tail, [leg], now, now, "check");
   })();
 
   return { takenOff: [...new Set(stale.map((r) => r.tail_number))], placed };
