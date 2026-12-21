@@ -5896,9 +5896,24 @@ export function predictLegOrFlight(
   destination?: string | null,
   nowSec?: number
 ): Prediction {
-  const legs = askedLegs(reader, flightNumber, origin, destination, nowSec);
-  const leg = legsPrediction(reader, flightNumber, legs, nowSec);
+  const leg = oddsLeg(reader, flightNumber, origin, destination, nowSec);
   return leg ? legAsPrediction(leg) : predictFlight(reader, flightNumber);
+}
+
+/**
+ * The leg answer predictLegOrFlight's figure is, with what graded it (its
+ * recency-weighted sample, n_effective); null when the number's own history
+ * priced it, graded by its age instead (decayedConfidence).
+ */
+export function oddsLeg(
+  reader: ScopedReader,
+  flightNumber: string,
+  origin?: string | null,
+  destination?: string | null,
+  nowSec?: number
+): LegPrediction | null {
+  const legs = askedLegs(reader, flightNumber, origin, destination, nowSec);
+  return legsPrediction(reader, flightNumber, legs, nowSec);
 }
 
 /**
