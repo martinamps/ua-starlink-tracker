@@ -47,8 +47,12 @@ const leg = (fn: string, dep: string, arr: string, at: number) => ({
 });
 type Leg = ReturnType<typeof leg>;
 
-const D = leg("UA1205", "KEWR", "KFLL", NOW + 3 * HOUR);
-const NEXT = leg("UA1206", "KFLL", "KEWR", NOW + 7 * HOUR);
+// IATA codes, as Flightradar24 stores them. The dated answer finds a
+// departure's local date by that code and reads an ICAO one by its UTC day,
+// so a KEWR row leaving after 00:00Z (19:00 at Newark) answers the next day:
+// these tests then failed whenever they ran between 21:00Z and 02:00Z.
+const D = leg("UA1205", "EWR", "FLL", NOW + 3 * HOUR);
+const NEXT = leg("UA1206", "FLL", "EWR", NOW + 7 * HOUR);
 const DATE = departureLocalDate(D.departure_airport, D.departure_time);
 
 /** The flight updater's read of one tail at `at`, as it runs it. */
@@ -179,7 +183,7 @@ describe("a United check that finds another plane on the flight", () => {
     addPlane(db, OLD, "Viasat");
     addPlane(db, SITE, "Starlink");
     tailRead(db, OLD, [D, NEXT], NOW - 5 * HOUR);
-    tailRead(db, SITE, [leg("UA700", "KIAH", "KDEN", NOW + 20 * HOUR)], NOW - 4 * HOUR);
+    tailRead(db, SITE, [leg("UA700", "IAH", "DEN", NOW + 20 * HOUR)], NOW - 4 * HOUR);
     expect((await answer(db, "/api/check-flight", UA_SITE)).hasStarlink).toBe(false);
 
     await verifierChecks(db, OLD, pageShows(SITE, "Starlink"));
@@ -193,7 +197,12 @@ describe("a United check that finds another plane on the flight", () => {
   test("a third plane stored on the departure, under another spelling, comes off too (UA2189)", async () => {
     const db = lateSwap();
     addPlane(db, THIRD, "Starlink");
-    tailRead(db, THIRD, [{ ...D, flight_number: "UAL1205", departure_airport: "EWR" }], NOW - HOUR);
+    tailRead(
+      db,
+      THIRD,
+      [{ ...D, flight_number: "UAL1205", departure_airport: "KEWR" }],
+      NOW - HOUR
+    );
     await verifierChecks(db, OLD, pageShows(SITE, "Viasat"));
 
     expect(onD(db).map((r) => r.tail_number)).toEqual([SITE]);
@@ -300,7 +309,7 @@ describe("until a newer Flightradar24 read of either plane", () => {
     await verifierChecks(db, OLD, pageShows(SITE, "Viasat"));
     expect(onD(db).map((r) => r.tail_number)).toEqual([SITE]);
 
-    tailRead(db, SITE, [leg("UA700", "KIAH", "KDEN", NOW + 20 * HOUR)], NOW + 60);
+    tailRead(db, SITE, [leg("UA700", "IAH", "DEN", NOW + 20 * HOUR)], NOW + 60);
     expect(onD(db)).toEqual([]);
   });
 });
@@ -321,7 +330,7 @@ describe("a placed row is no read of its plane's schedule", () => {
   test("United's plane's other flights are not read as taken off it", async () => {
     const db = lateSwap();
     addPlane(db, SITE, "Viasat");
-    const later = leg("UA700", "KIAH", "KDEN", NOW + 20 * HOUR);
+    const later = leg("UA700", "IAH", "DEN", NOW + 20 * HOUR);
     tailRead(db, SITE, [later], NOW - 4 * HOUR);
     await verifierChecks(db, OLD, pageShows(SITE, "Viasat"));
 
