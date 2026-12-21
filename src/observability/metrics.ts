@@ -2305,6 +2305,11 @@ export const DISTRIBUTIONS = {
   // Past-dated upcoming_flights rows pruned per sweep (graph as sum) — tags: airline
   UPCOMING_PRUNED: "upcoming.pruned",
 
+  // Legs one schedule read held back because they overlap another leg of the
+  // same plane (withoutOverlappingLegs); one point per read that held any.
+  // Graph as sum — tags: airline
+  UPCOMING_OVERLAP_HELD: "upcoming.overlap_held",
+
   // A stored onboard speed check's medians' inputs, one point per stored
   // result: download in Mbps and round trip in ms, to our server.
   // tags: airline, tied (yes|no, as on speed.check)
