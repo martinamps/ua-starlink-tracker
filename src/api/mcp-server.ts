@@ -2165,8 +2165,12 @@ function buildAlternativesBlock(
     // tradeoff ("nonstop ~16% of 5.7h → connection 87% of 6.6h") is the answer.
     // Its duration comes from the shared baseline so it never reads "~0 / —".
     const base = plan.baseline;
+    // A great-circle baseline is a distance estimate on a pair United has never
+    // been seen flying nonstop: no row may stand for it (BZN-LHR read
+    // "nonstop · direct — baseline · ~36%", the mainline fleet share).
+    const noNonstop = base?.duration_source === "great_circle";
     const observed = r.duration_hours ?? null;
-    const durH = base && base.duration_source !== "great_circle" ? base.duration_hours : observed;
+    const durH = base && !noNonstop ? base.duration_hours : observed;
     const hours = durH ?? base?.duration_hours ?? null;
     const approx = durH === null ? "~" : "";
     const totalH = hours !== null ? `${approx}${fmtH(hours)}` : "?";
@@ -2192,6 +2196,10 @@ function buildAlternativesBlock(
         starlinkH: hours !== null ? approxShare(p, hours, fmtH) : "?",
         totalH,
       });
+    } else if (noNonstop) {
+      notes.push(
+        `${segment}: no ${cfg.shortName} nonstop has been observed, so every option connects.`
+      );
     } else if (!its.some((it) => it.via.length === 0)) {
       const directProb = base?.probability ?? 0;
       rows.push({
@@ -2237,7 +2245,7 @@ function buildAlternativesBlock(
         notes.push(`${segment}: ${emptyPlanMessage(better, r.destination)}`);
       } else if (unplaced.length === 0) {
         notes.push(
-          hours !== null && ENFORCE_ITINERARY_TIME_BUDGET
+          hours !== null && !noNonstop && ENFORCE_ITINERARY_TIME_BUDGET
             ? `${segment}: no Starlink routing within +${fmtH(itineraryHourBudget(hours) - hours)} of the nonstop.`
             : `${segment}: no Starlink routing found.`
         );

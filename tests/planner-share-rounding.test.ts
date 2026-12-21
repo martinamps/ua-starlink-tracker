@@ -54,6 +54,8 @@ const hoursOf = (a: string, b: string) => HOURS[`${a}-${b}`] ?? HOURS[`${b}-${a}
 /** A pair with a flown duration and no flight on the schedule: its baseline is
  * the mainline share itself, with no flight number. */
 const NO_SCHEDULE: [string, string] = ["SEA", "BOS"];
+/** Never flown nonstop; connects over DEN. */
+const NO_NONSTOP: [string, string] = ["LAX", "EWR"];
 
 type Kind = "unseen" | "history" | "leg" | "leg-thin";
 const kindOf = new Map<string, Kind>();
@@ -389,6 +391,32 @@ describe("a flight number with no history prints one percent everywhere", () => 
     renderResults(out, body as never, false);
     expect(out.innerHTML).toContain(`~${mainline} Starlink`);
     expect(out.innerHTML).not.toContain("37%");
+  });
+
+  // BZN-LHR read "| nonstop | direct — baseline | 0 | ~36% |": the mainline
+  // share printed for a nonstop United doesn't fly.
+  test("a pair with no United nonstop gets no nonstop row", async () => {
+    const [o, d] = NO_NONSTOP;
+    const base = routeBaseline(createReaderFactory(db)("UA"), o, d);
+    expect(base).toMatchObject({ flight_number: null, duration_source: "great_circle" });
+
+    const { text } = await mcpTool(app, UA, "predict_route_starlink", {
+      origin: o,
+      destination: d,
+    });
+    const rows = text.split("\n").filter((l) => l.startsWith(`| ${o}→${d} |`));
+    expect(rows.length, text).toBeGreaterThan(0);
+    // Every row connects: its Via names an airport, and it has a stop.
+    for (const row of rows) {
+      const [, , via, stops] = row.split(" | ");
+      expect(via, row).toMatch(/^[A-Z]{3}(→[A-Z]{3})*$/);
+      expect(Number(stops), row).toBeGreaterThan(0);
+    }
+    expect(text).not.toContain("direct — baseline");
+    expect(text).not.toContain("of the nonstop");
+    expect(text).toContain(
+      `${o}→${d}: no United nonstop has been observed, so every option connects.`
+    );
   });
 
   test("a baseline carries its flight's observations, and history keeps its odds", async () => {
