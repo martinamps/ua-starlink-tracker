@@ -2,7 +2,7 @@ import type { Database } from "bun:sqlite";
 import { canonicalPermalinkFor, slotFlightKey } from "../airlines/flight-number";
 import { AIRLINES } from "../airlines/registry";
 import { departureLocalDate } from "./assignment-log";
-import { getDepartureSlots, slotScope } from "./database";
+import { getDepartureSlots, historyCorroborated, slotScope } from "./database";
 import { listedVerifiedSql, settledNegativeJoin, tailEquippedSql } from "./sql/equipped";
 import { SUPERSEDED_FUTURE_LEG, tailAircraftTypeSql } from "./sql/fragments";
 import { DEPARTURE_WINDOW_SEC } from "./sql/windows";
@@ -188,13 +188,11 @@ export function getRouteFlightLegs(
   ].filter((l) => marketed.test(l.flight_number));
 }
 
-/** Flown-record numbers need this many departure days on the pair: one
- * departure is how a diversion enters the record. */
-const FLOWN_MIN_DAYS = 2;
-
 /**
  * Marketed numbers the assignment log's week and the flown record's year hold
- * on a pair, one way round, each on at least FLOWN_MIN_DAYS local dates. A
+ * on a pair, one way round, under the route cache's own history rule with each
+ * local date as one sighting: a mainline number stands on one, since a daily
+ * long-haul is often looked up once; a regional or charter one needs two. A
  * nonstop seen only by lookups (UA935 LHR-LAX) is on no route-cache row, so
  * past the log's week the flown record is all that holds it.
  */
@@ -208,23 +206,32 @@ export function getFlownRouteNumbers(
   if (!cfg) return [];
   const scope = slotScope(airline, true);
   const arm = (table: string) =>
-    `SELECT uf.airline, uf.flight_number, uf.dep_date FROM ${table} uf
+    `SELECT uf.airline, uf.flight_number, uf.dep_date,
+            uf.arrival_time - uf.departure_time AS block FROM ${table} uf
      WHERE uf.departure_airport = ? AND uf.arrival_airport = ?
        AND uf.departure_time IS NOT NULL AND ${scope.sql}`;
   const params = [origin, destination, ...scope.params];
   const rows = db
     .query(`${arm("flight_assignment_log")} UNION ${arm("flown_assignments")}`)
-    .all(...params, ...params) as { airline: string; flight_number: string; dep_date: string }[];
+    .all(...params, ...params) as {
+    airline: string;
+    flight_number: string;
+    dep_date: string;
+    block: number | null;
+  }[];
   const marketed = canonicalPermalinkFor(cfg);
-  const days = new Map<string, Set<string>>();
+  const held = new Map<string, { days: Set<string>; block: number | null }>();
   for (const r of rows) {
     const fn = slotFlightKey(r.flight_number, r.airline) ?? r.flight_number;
     if (!marketed.test(fn)) continue;
-    const seen = days.get(fn);
-    if (seen) seen.add(r.dep_date);
-    else days.set(fn, new Set([r.dep_date]));
+    const seen = held.get(fn) ?? { days: new Set<string>(), block: null };
+    seen.days.add(r.dep_date);
+    seen.block ??= r.block;
+    held.set(fn, seen);
   }
-  return [...days].filter(([, d]) => d.size >= FLOWN_MIN_DAYS).map(([fn]) => fn);
+  return [...held]
+    .filter(([fn, h]) => historyCorroborated(cfg, fn, { times: h.days.size, durationSec: h.block }))
+    .map(([fn]) => fn);
 }
 
 /** Every logged leg of the airline, on every pair: the per-leg model's input. */

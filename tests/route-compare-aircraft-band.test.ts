@@ -69,14 +69,14 @@ describe("route compare: the band of the aircraft seen on the pair", () => {
   }
 
   /** A departure past the log's week, in the flown record's year. */
-  function flown(fn: string, tail: string, o: string, d: string, daysAgo: number) {
+  function flown(fn: string, tail: string, o: string, d: string, daysAgo: number, blockH = 11) {
     const dep = now - daysAgo * DAY_SEC;
     db.query(
       `INSERT INTO flown_assignments
          (airline, flight_number, dep_date, departure_airport, arrival_airport, tail_number,
           starlink, departure_time, arrival_time, first_seen, last_seen)
        VALUES ('UA', ?, ?, ?, ?, ?, NULL, ?, ?, ?, ?)`
-    ).run(fn, departureLocalDate(o, dep), o, d, tail, dep, dep + 11 * 3600, dep, dep);
+    ).run(fn, departureLocalDate(o, dep), o, d, tail, dep, dep + blockH * 3600, dep, dep);
   }
 
   beforeAll(() => {
@@ -137,8 +137,10 @@ describe("route compare: the band of the aircraft seen on the pair", () => {
     // it is on no route-cache row.
     flown("UA935", "N203UA", "LHR", "LAX", 12);
     flown("UA935", "N203UA", "LHR", "LAX", 30);
-    // SFO-BZN: one departure in the year, as a diversion would leave.
-    flown("UA1500", "N201UA", "SFO", "BZN", 40);
+    // IAH-AMS: a daily 777 nonstop one lookup caught, once in the record.
+    flown("UA20", "N203UA", "IAH", "AMS", 21);
+    // SFO-BZN: a regional number held once, as a lookup miss leaves.
+    flown("UA4801", "N101EX", "SFO", "BZN", 40, 2);
   });
   afterAll(() => db.close());
 
@@ -225,7 +227,13 @@ describe("route compare: the band of the aircraft seen on the pair", () => {
     }
   });
 
-  test("one departure in the flown record, as a diversion leaves, is no nonstop", () => {
+  test("a mainline nonstop held once in the flown record reads mainline", () => {
+    const r = compareRouteForAirline(AIRLINES.UA, ua(), "AMS", "IAH");
+    expect(r?.breakdown.map((b) => b.key)).toEqual(["mainline"]);
+    expect(r?.reason).toEndWith(" · no flight seen this week");
+  });
+
+  test("a regional number held once in the flown record is no nonstop", () => {
     expect(compareRouteForAirline(AIRLINES.UA, ua(), "SFO", "BZN")?.kind).toBe("no_data");
   });
 

@@ -3916,7 +3916,7 @@ const MAX_PLAUSIBLE_BLOCK_SEC = 20 * 3600;
  * number on a transatlantic block time (UA3893 EWR-CDG, 7h40m) is a
  * mis-attributed row, whatever its count.
  */
-function historyCorroborated(
+export function historyCorroborated(
   cfg: AirlineConfig,
   flightNumber: string,
   seen: { times: number; durationSec: number | null }
