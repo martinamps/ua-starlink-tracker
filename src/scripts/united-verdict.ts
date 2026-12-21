@@ -25,6 +25,7 @@ import {
   logVerification,
   updateVerifiedWifi,
 } from "../database/database";
+import { type CheckedLeg, placeSiteAircraft } from "../database/site-swap";
 import { failureKindOf, recordSourceFailure, recordSourceSuccess } from "../database/source-health";
 import { debug, info, warn } from "../utils/logger";
 import { pingFirstRead } from "./indexnow";
@@ -202,6 +203,8 @@ export function applyUnitedObservation(
     route?: string | null;
     aircraftType: string | null;
     log?: VerdictLog;
+    /** The leg as we hold it, for a swap to put the page's aircraft on. */
+    leg?: CheckedLeg | null;
   }
 ): WifiConsensus | null {
   const log = opts.log ?? ownLog;
@@ -253,6 +256,7 @@ export function applyUnitedObservation(
         tag: " (swap-captured)",
         clearOnAmbiguous: false,
       });
+      if (opts.leg) placeSwap(db, opts.leg, verdict.swapCapture.tail_number, log);
     }
 
     if (!verdict.trusted) {
@@ -269,6 +273,20 @@ export function applyUnitedObservation(
     // scrape can't hide a plane.
     return settleConsensus(db, verdict.expectedTail, log);
   })();
+}
+
+/**
+ * The page's aircraft goes on the departure in place of the plane we held
+ * there (site-swap.ts), so the answers read it from the check on, not from
+ * that plane's next Flightradar24 read.
+ */
+function placeSwap(db: Database, leg: CheckedLeg, tail: string, log: VerdictLog): void {
+  const placement = placeSiteAircraft(db, "UA", leg, tail, UNITED_SOURCE);
+  if (!placement || (!placement.placed && placement.takenOff.length === 0)) return;
+  const off = placement.takenOff.length > 0 ? placement.takenOff.join(", ") : "no plane";
+  log.info(
+    `${leg.flight_number} ${leg.departure_airport}-${leg.arrival_airport} at ${new Date(leg.departure_time * 1000).toISOString()}: ${tail} put on the departure, ${off} taken off`
+  );
 }
 
 function settleConsensus(

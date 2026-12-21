@@ -175,6 +175,7 @@ import {
   isCleanAirportPair,
   placeholders,
   prefixGlob,
+  scheduleReadRow,
   sheetSaysStarlink,
   tailAircraftTypeSql,
   tailHash,
@@ -1019,6 +1020,9 @@ export function setupTables(db: Database) {
   // When a lookup last returned the row's departure with no unread aircraft
   // on it (noteUnreadAircraft).
   addColumn(db, "unread_aircraft_log", "cleared_at", "INTEGER");
+  // The source of the airline-site check that put the row's tail on its
+  // departure (site-swap.ts); NULL on a row from a read of the tail's schedule.
+  addColumn(db, "upcoming_flights", "placed_by", "TEXT");
 
   // Per-tail marks from a curated community fleet guide (AF: FlyerTalk). The
   // section only gates the type and names the operator; the guide's seat and
@@ -2715,7 +2719,9 @@ export function getUpcomingFlights(
  */
 export function getNewestScheduleWrite(db: Database, airline: string): number | null {
   const row = db
-    .query("SELECT MAX(last_updated) AS ts FROM upcoming_flights WHERE airline = ?")
+    .query(
+      `SELECT MAX(last_updated) AS ts FROM upcoming_flights WHERE airline = ? AND ${scheduleReadRow()}`
+    )
     .get(airline) as { ts: number | null } | null;
   return row?.ts && row.ts > 0 ? row.ts : null;
 }
@@ -4605,7 +4611,7 @@ export function getNextCommunityFleetTailNeedingFlights(
           WHERE f.tail_number = uf.tail_number AND f.departure_time > ?
         )
       ORDER BY (SELECT MAX(f.last_updated) FROM upcoming_flights f
-                WHERE f.tail_number = uf.tail_number) ASC, uf.tail_number
+                WHERE f.tail_number = uf.tail_number AND ${scheduleReadRow("f")}) ASC, uf.tail_number
     `)
     .all(...codes, now) as { tail_number: string; aircraft_type: string | null; airline: string }[];
   const next = rows.find((r) => {
@@ -7526,6 +7532,13 @@ export function postponeDiscoveryCheck(db: Database, tailNumber: string, at: num
   );
 }
 
+/** Keep the tail's next discovery check from coming before `at`; a later one stands. */
+export function holdDiscoveryCheckUntil(db: Database, tailNumber: string, at: number): void {
+  db.query(
+    "UPDATE united_fleet SET next_check_after = MAX(COALESCE(next_check_after, ?1), ?1) WHERE tail_number = ?2"
+  ).run(at, tailNumber);
+}
+
 // How long discovery leaves a confirmed tail before looking again (±10%):
 // updateFleetVerificationResult's own figure for a clean confirmed check.
 const CONFIRMED_RECHECK_SECS = 7 * 24 * 3600;
@@ -10338,8 +10351,11 @@ function computeAircraftTypePages(
   // different cadences, and "next 48 hours" must not include flights gone.
   const upClock = Math.min(
     nowSec,
-    maxOf(db, "SELECT MAX(last_updated) AS t FROM upcoming_flights WHERE airline = ?", airline) ??
-      nowSec
+    maxOf(
+      db,
+      `SELECT MAX(last_updated) AS t FROM upcoming_flights WHERE airline = ? AND ${scheduleReadRow()}`,
+      airline
+    ) ?? nowSec
   );
   const legs = db
     .query(TYPE_PAGE_ROUTES_SQL)

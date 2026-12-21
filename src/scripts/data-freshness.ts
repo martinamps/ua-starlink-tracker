@@ -13,6 +13,7 @@ import {
   getFleetGuideTails,
 } from "../database/database";
 import { type DayCountState, dayCountStates, recordDayCounts } from "../database/day-counts";
+import { scheduleReadRow } from "../database/sql/fragments";
 import {
   GAUGES,
   metrics,
@@ -43,9 +44,11 @@ function sheetOwnedAirlines(): string[] {
 // disabled airline must go quiet, not page forever.
 export function buildFreshnessQueries(qrEnabled = AIRLINES.QR.enabled): Record<string, string> {
   const queries: Record<string, string> = {
+    // A row our check of an airline's site placed is no write of the updater's.
     flight_updater: `
     SELECT airline, MAX(last_updated) AS ts
     FROM upcoming_flights
+    WHERE ${scheduleReadRow()}
     GROUP BY airline`,
     // Any log row counts: the gauge answers "is the verifier checking?", not
     // "is it extracting wifi?". Filtering on has_starlink muted the gauge
@@ -377,7 +380,7 @@ export function cappedFutureShareByAirline(
        FROM (
          SELECT airline, tail_number, COUNT(*) AS n, MIN(departure_time) AS first_dep,
                 MAX(last_updated) AS refreshed
-         FROM upcoming_flights GROUP BY airline, tail_number
+         FROM upcoming_flights WHERE ${scheduleReadRow()} GROUP BY airline, tail_number
        ) GROUP BY airline`
     )
     .all(cap) as Array<{ airline: string; share: number }>;

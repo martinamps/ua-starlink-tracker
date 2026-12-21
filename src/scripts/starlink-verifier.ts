@@ -370,6 +370,7 @@ async function readPlaneStarlink(
           route: `${origin}-${destination}`,
           aircraftType: result.aircraftType,
           log: verdictLog,
+          leg: flight,
         });
         // A discovery turn not taken because this job has just read the tail:
         // the same fact discovery counts as just_read.

@@ -31,6 +31,7 @@ import {
   getFleetEntryByTail,
   getMeta,
   getNextPlanesToVerify,
+  holdDiscoveryCheckUntil,
   initializeDatabase,
   isSettledStarlink,
   knowsDeparture,
@@ -379,6 +380,22 @@ function announceSameLookFind(db: Database, plane: FleetAircraft, find: SameLook
   });
 }
 
+/** The leg a check looked at, as the lookup returned it. */
+function checkedLeg(
+  read: { flightNumber: string; date: string; origin: string; destination: string },
+  flights: readonly FlightInfo["raw"][]
+): FlightInfo["raw"] | null {
+  return (
+    flights.find(
+      (f) =>
+        extractFlightNumber(f.flight_number) === read.flightNumber &&
+        icaoToIata(f.departure_airport) === read.origin &&
+        icaoToIata(f.arrival_airport) === read.destination &&
+        unitedLookupDate(f.departure_time, f.departure_airport) === read.date
+    ) ?? null
+  );
+}
+
 export interface VerifyPlaneDeps {
   checker?: typeof checkStarlinkStatusSubprocess;
   getFlights?: typeof getUpcomingFlightsForPlane;
@@ -534,6 +551,7 @@ export async function verifyPlane(
         // attribute it.
         const verdict = classifyUnitedCheck(db, result, plane.tail_number, verdictLog);
         const { tailMismatch, resolvedTail } = verdict;
+        const leg = checkedLeg(forVerification, allFlights);
 
         // Discovery mode settles united_fleet.starlink_status from the same
         // consensus the shared writer computes; one transaction over the log
@@ -549,6 +567,7 @@ export async function verifyPlane(
             route: `${forVerification.origin}-${forVerification.destination}`,
             aircraftType: result.aircraftType || plane.aircraft_type,
             log: verdictLog,
+            leg,
           });
 
           if (verdict.trusted) {
@@ -638,6 +657,12 @@ export async function verifyPlane(
           },
           allFlights,
         });
+
+        // United has another plane on the departure the lookup gave this tail,
+        // and the lookup can go on listing it there until it flies: on the
+        // error backoff alone, UA929 on 20 Dec 2026 was checked three times
+        // in three hours. The next check waits for it to land.
+        if (tailMismatch && leg) holdDiscoveryCheckUntil(db, plane.tail_number, leg.arrival_time);
 
         if (result.error) {
           warn(`${plane.tail_number} error: ${result.error}`);
