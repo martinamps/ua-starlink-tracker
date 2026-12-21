@@ -130,6 +130,17 @@ export const DISPUTED_RECHECK_HOURS = 24;
  */
 export const LISTED_OLD_PROVIDER_RECHECK_HOURS = 6;
 
+/**
+ * How long after the sheet lists a tail the shorter paces last, both of them:
+ * past it the tail is back on its own pace, so a listing that never turns
+ * costs about 4 checks a day for two weeks, not for as long as it stands
+ * (N38446 read Viasat on all 38 checks from 17 Nov 2026). Of the listings
+ * that turned in 7-20 Dec 2026, N32404 read Thales for 9.5 days after it was
+ * listed, N94750 sat 13 days in its fit with no flight to read it by, and the
+ * rest turned within about 3.3 days.
+ */
+export const LISTED_FAST_PACE_DAYS = 14;
+
 // How far back the per-tail "last checked" read looks. Longer than any
 // re-check window, so a tail it does not return is due whatever its window.
 const LAST_CHECK_LOOKBACK_SECS = 8 * 24 * 3600;
@@ -206,13 +217,14 @@ function getPlanesNeedingVerification(
 
   // Pull ALL planes from starlink_planes (including mismatches) — UA only;
   // HA is type-deterministic and AS uses alaska-json, neither needs united.com checks.
-  // Disputed tails (sheet vs verified_wifi mismatch), and listed tails no count
-  // includes whose newest read failed or named another provider, go first on
+  // Disputed tails (sheet vs verified_wifi mismatch), and tails listed in the
+  // last LISTED_FAST_PACE_DAYS that no count includes and whose newest read
+  // failed or named another provider, go first on
   // their shorter paces so they self-heal ahead of routine re-checks; then
   // due-time order (verifierOrder). A checked tail's due moves a window on, so
   // no fixed head of the list is re-read for ever.
   const disputed = new Set(getWifiMismatches(db, "UA").map((m) => m.TailNumber));
-  const uncounted = getListedUncountedLastReads(db, "UA");
+  const uncounted = getListedUncountedLastReads(db, "UA", now - LISTED_FAST_PACE_DAYS * 24 * 3600);
   const lastCheck = getLastCheckTimes(db, UNITED_SOURCE, now - LAST_CHECK_LOOKBACK_SECS);
   const recheckOf = (tail: string): number | undefined => {
     const last = uncounted.get(tail);

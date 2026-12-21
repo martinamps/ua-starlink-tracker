@@ -209,7 +209,7 @@ their own. One-shot CLI scripts call `initializeDatabase()` (open + migrate).
 |-----|----------|---------|
 | Spreadsheet scrape | 1 hour | Update Starlink plane list from Google Sheets |
 | Flight updater | 22.5 sec | Keep flight data fresh (smart caching: 1-8hr based on proximity) |
-| Starlink verifier | 60 sec | Verify planes against United.com (48-96 h per plane; 16-32 h while the sheet disagrees or after a failed read of a listed, uncounted plane; 4-8 h while such a plane last read its old provider) |
+| Starlink verifier | 60 sec | Verify planes against United.com (48-96 h per plane; 16-32 h while the sheet disagrees; for 14 days after the sheet lists a plane we don't count, 4-8 h while its newest read names its old provider and 16-32 h after a failed read) |
 | Fleet discovery | 90 sec | Find new Starlink planes across entire fleet |
 | Fleet sync | 24 hours | Sync full fleet from FlightRadar24 |
 

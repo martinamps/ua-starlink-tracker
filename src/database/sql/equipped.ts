@@ -419,7 +419,7 @@ export const UNITED_STARLINK_READ_WHERE = `tail_confirmed = 1 AND has_starlink =
   AND source = 'united' AND error IS NULL`;
 
 /** The same for a clean read of something other than Starlink on united.com. */
-const UNITED_OTHER_READ_WHERE = `tail_confirmed = 1 AND has_starlink = 0
+export const UNITED_OTHER_READ_WHERE = `tail_confirmed = 1 AND has_starlink = 0
   AND source = 'united' AND error IS NULL`;
 
 /**

@@ -35,6 +35,7 @@ import {
 } from "../src/database/database";
 import {
   DISPUTED_RECHECK_HOURS,
+  LISTED_FAST_PACE_DAYS,
   LISTED_OLD_PROVIDER_RECHECK_HOURS,
   runVerifierTick,
 } from "../src/scripts/starlink-verifier";
@@ -84,14 +85,25 @@ const readAt = (
       read.confirmed === undefined ? 1 : read.confirmed
     );
 
-/** The sheet lists `tail` as Starlink; `verified` is our verdict on the listing. */
-const list = (db: Database, tail: string, verified: string | null) =>
-  db
-    .query(
-      `INSERT INTO starlink_planes (aircraft, wifi, DateFound, TailNumber, OperatedBy, fleet, verified_wifi, verified_at, airline)
-       VALUES ('Boeing 737-900', 'StrLnk', '2026-12-10', ?, 'United Airlines', 'mainline', ?, ?, 'UA')`
-    )
-    .run(tail, verified, verified ? T0 - 2 * DAY : null);
+/**
+ * The sheet lists `tail` as Starlink, noted by the hourly sheet read at
+ * `listedAt` (null: a listing from before that stamp); `verified` is our
+ * verdict on the listing.
+ */
+const list = (
+  db: Database,
+  tail: string,
+  verified: string | null,
+  listedAt: number | null = T0 - 2 * DAY
+) => {
+  db.query(
+    `INSERT INTO starlink_planes (aircraft, wifi, DateFound, TailNumber, OperatedBy, fleet, verified_wifi, verified_at, airline)
+     VALUES ('Boeing 737-900', 'StrLnk', '2026-12-10', ?, 'United Airlines', 'mainline', ?, ?, 'UA')`
+  ).run(tail, verified, verified ? T0 - 2 * DAY : null);
+  db.query("UPDATE united_fleet SET sheet_listed_at = ? WHERE tail_number = ?").run(listedAt, tail);
+};
+/** The verifier's cut-off for the shorter paces, at `now`. */
+const fastSince = (now = T0) => now - LISTED_FAST_PACE_DAYS * DAY;
 
 /** The sheet's own hangar note: the jet is in for its fit (evidence 4, "fit_pending"). */
 const inForFit = (db: Database, tail: string) => {
@@ -150,10 +162,11 @@ describe("which listed tails get a shorter pace", () => {
     // Counted: its newest read of another provider changes no pace of this rule.
     readAt(db, counted, T0 - HOUR / 2, { provider: "Viasat" });
 
-    expect(Object.fromEntries(getListedUncountedLastReads(db, "UA"))).toEqual({
+    expect(Object.fromEntries(getListedUncountedLastReads(db, "UA", fastSince()))).toEqual({
       [oldProvider]: "old_provider",
       [failed]: "failed",
-      [mismatch]: "failed",
+      // Another aircraft on the page says nothing of this one: its Viasat read before speaks.
+      [mismatch]: "old_provider",
     });
     // The same tails the public uncounted list names, for the reasons it gives.
     const reasons = Object.fromEntries(
@@ -169,7 +182,7 @@ describe("which listed tails get a shorter pace", () => {
     const { db, fleet } = fixture();
     readAt(db, fleet.unequipped[0], T0 - HOUR, { provider: "Viasat" });
     readAt(db, fleet.unequipped[1], T0 - HOUR, { provider: null, error: "Flight not found" });
-    expect(getListedUncountedLastReads(db, "UA").size).toBe(0);
+    expect(getListedUncountedLastReads(db, "UA", fastSince()).size).toBe(0);
     db.close();
   });
 });
@@ -245,6 +258,80 @@ describe("the verifier's tick", () => {
     expect(await runVerifierTick(db, fleet.verifier)).toEqual({ checked: 0, held: null });
     db.close();
   });
+});
+
+describe("the shorter paces end", () => {
+  test("a swap read keeps the 6 h pace: 9 h after it, the tail is due", async () => {
+    const { db, fleet } = fixture();
+    const tail = fleet.unequipped[0];
+    list(db, tail, "Viasat");
+    readAt(db, tail, T0 - 15 * HOUR, { provider: "Viasat" });
+    readAt(db, tail, T0 - 9 * HOUR, {
+      provider: null,
+      error: "Aircraft mismatch: flight has N99999",
+      confirmed: 0,
+    });
+    fleet.scheduleFlight(db, tail, T0);
+    expect(windowAt(tail, LISTED_OLD_PROVIDER_RECHECK_HOURS)).toBeLessThan(9);
+    expect(windowAt(tail, DISPUTED_RECHECK_HOURS)).toBeGreaterThan(9);
+
+    expect(await runVerifierTick(db, fleet.verifier)).toEqual({ checked: 1, held: null });
+    expect(fleet.checks.map((c) => c.tail)).toEqual([tail]);
+    db.close();
+  });
+
+  test("a listing older than the fast-pace days, or never stamped, is back on its own pace", async () => {
+    for (const listedAt of [T0 - (LISTED_FAST_PACE_DAYS + 1) * DAY, null]) {
+      const { db, fleet } = fixture();
+      const [oldProvider, failed] = fleet.unequipped;
+      list(db, oldProvider, "Viasat", listedAt);
+      readAt(db, oldProvider, T0 - 9 * HOUR, { provider: "Viasat" });
+      fleet.scheduleFlight(db, oldProvider, T0);
+      list(db, failed, null, listedAt);
+      inForFit(db, failed);
+      readAt(db, failed, T0 - 33 * HOUR, { provider: null, error: "Flight not found" });
+      fleet.scheduleFlight(db, failed, T0);
+
+      expect(getListedUncountedLastReads(db, "UA", fastSince()).size).toBe(0);
+      expect(await runVerifierTick(db, fleet.verifier)).toEqual({ checked: 0, held: null });
+      db.close();
+    }
+  });
+
+  /**
+   * One listing that never turns, as N38446 (Viasat on every read), from its
+   * listing for three weeks: the 6 h pace for its first fortnight, then the
+   * daily one it had on main (it is disputed: listed, read on another provider).
+   */
+  test("a listing that never turns: ~4 reads a day for its fortnight, then daily", async () => {
+    const db = makeFreshDb();
+    const fleet = seedFleet(db, T0, { equipped: 0, unequipped: 1, noFlightEvery: 0 });
+    setMeta(db, "united_check_budget", "[]", "UA");
+    const [tail] = fleet.unequipped;
+    list(db, tail, "Viasat", T0);
+    readAt(db, tail, T0, { provider: "Viasat" });
+    fleet.scheduleFlight(db, tail, T0);
+
+    await runClock({
+      db,
+      fleet,
+      fromSec: T0 + 60,
+      toSec: T0 + 21 * DAY,
+      verifierEverySec: 300,
+      discoveryEverySec: 300,
+      verifierTick: () => runVerifierTick(db, fleet.verifier),
+      discoveryTick: async () => {},
+    });
+    const end = T0 + LISTED_FAST_PACE_DAYS * DAY;
+    const fast = fleet.checks.filter((c) => c.at < end).length;
+    const after = fleet.checks.filter((c) => c.at >= end + DAY).length;
+    const perDay = (hours: number) => 24 / windowAt(tail, hours);
+    // Inside the fortnight: on its own 6 h window (a 5-minute beat late at most).
+    expect(fast).toBeGreaterThanOrEqual(Math.floor(LISTED_FAST_PACE_DAYS * perDay(6) * 0.95));
+    // The six days after its first day back: on the daily pace, one more at most.
+    expect(after).toBeLessThanOrEqual(Math.ceil(6 * perDay(DISPUTED_RECHECK_HOURS)) + 1);
+    db.close();
+  }, 60_000);
 });
 
 describe("inside the daily budget", () => {
