@@ -10,7 +10,12 @@
 
 import { afterEach, beforeEach, describe, expect, setSystemTime, test } from "bun:test";
 import { setAssignmentFetcher } from "../src/api/flight-verdict";
-import { updateFlights, withoutOverlappingLegs } from "../src/database/database";
+import {
+  archivePastDepartures,
+  recordFirstFlights,
+  updateFlights,
+  withoutOverlappingLegs,
+} from "../src/database/database";
 import { createApp } from "../src/server/app";
 import { addFleet, addPlane, jsonOf, makeSyntheticDb, utc } from "./helpers";
 
@@ -219,5 +224,96 @@ describe("a flight on a held leg is never a yes from that leg", () => {
     );
     expect(hub.hasStarlink).not.toBe(true);
     expect(JSON.stringify(hub.flights ?? [])).not.toContain("N142SY");
+  });
+});
+
+// The first-flight watch names a new plane's earliest stored departure and is
+// kept for good, refuted only by an earlier one in departure_log. A held leg
+// is never stored, so never archived: the plane may have flown it, and the
+// watch has to abstain rather than name a later leg as the first.
+describe("the first-flight watch abstains over a held stretch", () => {
+  afterEach(() => setSystemTime());
+
+  // Found by our checks on 20 Dec, the day of the read above.
+  function newPlane() {
+    const db = makeSyntheticDb();
+    db.query(
+      `INSERT INTO starlink_planes (aircraft, wifi, sheet_gid, sheet_type, DateFound, TailNumber, OperatedBy, fleet, verified_wifi, airline)
+       VALUES ('ERJ-175', 'Starlink', 'discovery', 'UA-express', '2026-12-20', 'N142SY', 'SkyWest', 'express', 'Starlink', 'UA')`
+    ).run();
+    // Scheduled pairs, so the watch's ferry rule has no say here.
+    for (const [from, to] of [
+      ["RDD", "DEN"],
+      ["MFR", "SFO"],
+    ]) {
+      db.query(
+        "INSERT INTO bts_monthly_routes (month, origin, dest, performed) VALUES ('2026-06', ?, ?, 30)"
+      ).run(from, to);
+    }
+    return db;
+  }
+  const readAt = (db: ReturnType<typeof newPlane>, at: string, legs: Leg[]) => {
+    setSystemTime(new Date(utc(at) * 1000));
+    return updateFlights(db, "N142SY", legs);
+  };
+  const named = (db: ReturnType<typeof newPlane>, at: string) =>
+    recordFirstFlights(db, utc(at)).map((f) => f.flight_number);
+
+  // After the doubled 22 Dec, a read lists one day: the plane is at Medford.
+  const fromMedford = leg("OO5707", "MFR", "SFO", "23T14:00", "23T15:30");
+
+  test("a leg held between the install and the first stored departure: no first flight", () => {
+    const db = newPlane();
+    expect(readAt(db, "2026-12-20T18:38:00Z", [...wichitaDay, ...sanFranciscoDay])).toBe(8);
+    expect(readAt(db, "2026-12-23T03:00:00Z", [fromMedford])).toBe(0);
+    expect(named(db, "2026-12-23T15:00:00Z")).toEqual([]);
+    // The held legs alone stop it: without them, Medford would be named.
+    db.query("DELETE FROM overlap_held_legs").run();
+    expect(named(db, "2026-12-23T15:00:00Z")).toEqual(["OO5707"]);
+    db.close();
+  });
+
+  test("held legs after the first stored departure don't stop it", () => {
+    const db = newPlane();
+    expect(readAt(db, "2026-12-20T18:38:00Z", n142sy)).toBe(8);
+    expect(named(db, "2026-12-21T21:00:00Z")).toEqual(["OO6038"]);
+    db.close();
+  });
+
+  test("a leg held before the install date is no evidence", () => {
+    const db = newPlane();
+    db.query(
+      "UPDATE starlink_planes SET DateFound = '2026-12-23' WHERE TailNumber = 'N142SY'"
+    ).run();
+    // The legs of both days that leave on 22 Dec, before the install date.
+    const before22 = [...wichitaDay.slice(0, 3), ...sanFranciscoDay.slice(0, 3)];
+    expect(readAt(db, "2026-12-20T18:38:00Z", before22)).toBe(6);
+    expect(readAt(db, "2026-12-23T03:00:00Z", [fromMedford])).toBe(0);
+    expect(named(db, "2026-12-23T15:00:00Z")).toEqual(["OO5707"]);
+    db.close();
+  });
+
+  test("another airline's held legs never stop this one's", () => {
+    const db = newPlane();
+    db.query(
+      "INSERT INTO overlap_held_legs (tail_number, airline, departure_time, held_at) VALUES (?, 'HA', ?, ?)"
+    ).run("N142SY", wichitaDay[0].departure_time, NOW);
+    expect(readAt(db, "2026-12-23T03:00:00Z", [fromMedford])).toBe(0);
+    expect(named(db, "2026-12-23T15:00:00Z")).toEqual(["OO5707"]);
+    db.close();
+  });
+
+  test("held legs are trimmed with the departure log", () => {
+    const db = newPlane();
+    readAt(db, "2026-12-20T18:38:00Z", [...wichitaDay, ...sanFranciscoDay]);
+    const count = () =>
+      (db.query("SELECT COUNT(*) AS n FROM overlap_held_legs").get() as { n: number }).n;
+    // Two legs leave Wichita and San Francisco at the same minute: one row.
+    expect(count()).toBe(7);
+    archivePastDepartures(db, utc("2027-01-10T00:00:00Z"));
+    expect(count()).toBe(7);
+    archivePastDepartures(db, utc("2027-01-30T00:00:00Z"));
+    expect(count()).toBe(0);
+    db.close();
   });
 });
