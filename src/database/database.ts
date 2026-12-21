@@ -109,6 +109,7 @@ import {
   departureLocalDate,
   logFlightAssignments,
   pruneAssignmentLog,
+  withdrawTailLegsAhead,
 } from "./assignment-log";
 import {
   BASELINE_RECHECK_DAYS,
@@ -2658,6 +2659,55 @@ export function updateFlights(db: Database, tailNumber: string, given: FlightWri
           : null;
       cacheFlightRoute(db, normalized, flight.departure_airport, flight.arrival_airport, dur, now);
     }
+  })();
+}
+
+/**
+ * How long a tail's legs still ahead stand after its last read that listed
+ * them, while every read since has found nothing ahead: needsFlightCheck's
+ * longest wait between two reads of a tail with flights, so no read on the
+ * normal clock has yet been missed.
+ */
+export const UNCONFIRMED_SCHEDULE_HOLD_SEC = 8 * 3600;
+
+/**
+ * A read of the tail that lists nothing ahead keeps its stored legs, since one
+ * empty answer may be the vendor's blank. Kept past the hold, they are the
+ * plane's old day: when United moves a flight to a plane we don't follow, no
+ * newer row ever replaces the old plane's, and its leg answered "yes" for the
+ * flight on every surface. N37551 read empty for 54 hours from 19 Dec 2026
+ * while its UA1518 flew on N57466, a Viasat plane, by united.com. A read that
+ * lists anything rewrites the tail whole (updateFlights); this is the empty
+ * read's turn, so it takes off only legs from a read older than the hold.
+ * Returns how many legs came off.
+ */
+export function dropUnconfirmedSchedule(db: Database, tailNumber: string, now = unixNow()): number {
+  const readBy = now - UNCONFIRMED_SCHEDULE_HOLD_SEC;
+  return db.transaction(() => {
+    const dropped = db
+      .query(
+        `SELECT id, flight_number, departure_airport, departure_time FROM upcoming_flights
+         WHERE tail_number = ? AND departure_time > ? AND last_updated <= ?`
+      )
+      .all(tailNumber, now, readBy) as Array<{
+      id: number;
+      flight_number: string;
+      departure_airport: string;
+      departure_time: number;
+    }>;
+    if (dropped.length === 0) return 0;
+    noteAssignmentWrites(
+      db,
+      dropped.map((f) => ({
+        flight_number: f.flight_number,
+        dep_date: departureLocalDate(f.departure_airport, f.departure_time),
+      }))
+    );
+    db.query(`DELETE FROM upcoming_flights WHERE id IN (${placeholders(dropped)})`).run(
+      ...dropped.map((f) => f.id)
+    );
+    withdrawTailLegsAhead(db, tailNumber, readBy, now);
+    return dropped.length;
   })();
 }
 

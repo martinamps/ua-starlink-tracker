@@ -367,6 +367,24 @@ export function logResolvedAssignments(
   } catch {}
 }
 
+/**
+ * The tail's own schedule no longer holds its legs still ahead that the log
+ * last saw at or before `seenBy` (dropUnconfirmedSchedule): stamped as a
+ * lookup's withdrawal is, so no route board or stored answer reads them, and
+ * the tail seen there again clears the stamp.
+ */
+export function withdrawTailLegsAhead(
+  db: Database,
+  tail: string,
+  seenBy: number,
+  now: number
+): void {
+  db.query(
+    `UPDATE flight_assignment_log SET withdrawn_at = ?
+     WHERE tail_number = ? AND departure_time > ? AND last_seen <= ? AND withdrawn_at IS NULL`
+  ).run(now, tail, now, seenBy);
+}
+
 /** A departure a lookup returned, with the aircraft it named there, if any. */
 export interface ReturnedDeparture {
   /** "" when the lookup's origin was not shaped like an airport. */
