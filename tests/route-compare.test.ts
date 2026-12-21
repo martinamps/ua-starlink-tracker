@@ -12,6 +12,7 @@ import {
   carrierPrediction,
   compareRoute,
   joinSentences,
+  observedSubfleets,
   planItinerary,
   planRoute,
   subfleetPenetration,
@@ -81,19 +82,13 @@ describe("compareRoute", () => {
 
   /**
    * Which of the airline's subfleets are OBSERVED flying this nonstop, read
-   * from the same census compareRouteForAirline reads. The verdict `kind` is a
-   * function of this count, so the test derives it instead of pinning a
-   * route-composition fact that a single new flight_routes row can flip.
+   * from the same census compareRouteForAirline reads (its own cases are in
+   * route-compare-aircraft-band.test.ts). The verdict `kind` is a function of
+   * this count, so the test derives it instead of pinning a route-composition
+   * fact that a single new flight_routes row can flip.
    */
   function seenSubfleets(code: string, o: string, d: string): Set<string> {
-    const cfg = AIRLINES[code as keyof typeof AIRLINES];
-    const fns = getReader(code).getObservedDirectFlightNumbers([cfg.iata, cfg.icao], o, d);
-    const seen = new Set<string>();
-    for (const fn of fns) {
-      const sf = cfg.subfleets.find((s) => s.match(fn));
-      if (sf) seen.add(sf.key);
-    }
-    return seen;
+    return observedSubfleets(AIRLINES[code as keyof typeof AIRLINES], getReader(code), o, d);
   }
 
   /**

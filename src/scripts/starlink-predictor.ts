@@ -2809,6 +2809,55 @@ export function subfleetBreakdown(cfg: AirlineConfig, reader: ScopedReader): Sub
 }
 
 /**
+ * The band an aircraft type belongs to: by the types each band lists, where
+ * the airline lists them (Alaska, whose numbers partner metal also flies), else
+ * by the classifier that sorts the roster into the bands the rates count.
+ */
+function aircraftSubfleet(
+  cfg: AirlineConfig,
+  aircraftType: string | null
+): SubfleetDef | undefined {
+  if (!aircraftType) return undefined;
+  if (cfg.subfleets.some((sf) => sf.families)) {
+    const family = normalizeAircraftType(aircraftType);
+    return cfg.subfleets.find((sf) => sf.families?.includes(family));
+  }
+  const key = cfg.classifyFleet?.(aircraftType);
+  return cfg.subfleets.find((sf) => sf.key === key);
+}
+
+/**
+ * The bands seen flying a nonstop pair, either way round. A number speaks by
+ * the aircraft logged on it on this pair (the log's week and the flown
+ * record's year), and by its number band only where none of them is placed:
+ * United's UA3907, a 3000-range number, flew SFO-HNL on a 737 MAX 8, and its
+ * band alone priced the pair 36-77% with no regional jet on it.
+ */
+export function observedSubfleets(
+  cfg: AirlineConfig,
+  reader: ScopedReader,
+  origin: string,
+  destination: string
+): Set<string> {
+  const onPair = (a: string, b: string | null) =>
+    (a === origin && b === destination) || (a === destination && b === origin);
+  const seen = new Set<string>();
+  for (const fn of reader.getObservedDirectFlightNumbers(
+    [cfg.iata, cfg.icao],
+    origin,
+    destination
+  )) {
+    const flown = reader
+      .getSightedAircraft(buildAirlineFlightNumberVariants(cfg, `${cfg.iata}${fn}`), "")
+      .filter((r) => onPair(r.departure_airport, r.arrival_airport))
+      .flatMap((r) => aircraftSubfleet(cfg, r.aircraft_type) ?? []);
+    const bands = flown.length > 0 ? flown : cfg.subfleets.filter((s) => s.match(fn)).slice(0, 1);
+    for (const sf of bands) seen.add(sf.key);
+  }
+  return seen;
+}
+
+/**
  * One airline's Starlink odds on a NONSTOP O-D pair.
  *
  * Reports the install rate across the subfleet(s) the carrier flies nonstop
@@ -2870,12 +2919,7 @@ export function compareRouteForAirline(
   );
 
   // ---- 3. Which subfleet(s) fly this nonstop? ----
-  const fns = reader.getObservedDirectFlightNumbers(prefixes, o, d);
-  const seen = new Set<string>();
-  for (const fn of fns) {
-    const sf = cfg.subfleets.find((s) => s.match(fn));
-    if (sf) seen.add(sf.key);
-  }
+  const seen = observedSubfleets(cfg, reader, o, d);
 
   let result: RouteCompareResult;
   if (seen.size === 1) {
