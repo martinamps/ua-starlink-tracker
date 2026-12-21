@@ -34,7 +34,7 @@ type Database = ReturnType<typeof openDatabase>;
 type FlightUpdate = Pick<
   Flight,
   "flight_number" | "departure_airport" | "arrival_airport" | "departure_time" | "arrival_time"
->;
+> & { departed_at?: number };
 
 interface FlightAPI {
   getUpcomingFlights(
