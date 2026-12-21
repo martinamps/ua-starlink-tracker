@@ -277,7 +277,10 @@ type PredictionMethod =
   /** Priced from a confirmed same-day assignment, discounted by the swap rate —
    * not from history or a prior. Route-planner legs only. Additive: these legs
    * previously omitted `method` entirely, so no consumer can be relying on it. */
-  | "confirmed_assignment";
+  | "confirmed_assignment"
+  /** An "(any)" positioning leg priced from the pair's logged nonstops
+   * (positioningLeg), not the fleet share. Route-planner legs only. */
+  | "route_nonstops";
 
 interface Prediction {
   flight_number: string;
@@ -3655,6 +3658,45 @@ function makePositioningLeg(route: string, probability: number): ItineraryLeg {
 }
 
 /**
+ * An "(any)" leg flies one of the pair's nonstops, so it is priced from them:
+ * each logged nonstop (the regular ones, else every logged one, as
+ * bestNonstop picks) at its own odds, weighted by the days it was logged, the
+ * departures a traveller connecting there picks from. Not the best of them:
+ * the leg names no flight. The fleet share stands in only for a pair with
+ * nothing logged (the hub, an airline without the flight-history model). It
+ * used to stand in for every pair: ORD→LHR "~36%" while its nonstops ran
+ * 3-9%, so a connection through ORD read 46% of the trip on Starlink.
+ */
+function positioningLeg(
+  reader: ScopedReader,
+  origin: string,
+  destination: string,
+  prior: number
+): ItineraryLeg {
+  const route = `${origin}-${destination}`;
+  const days = loggedDays(loggedNonstopLegs(reader, origin, destination));
+  const regular = [...days].filter(([fn, n]) =>
+    establishedOnLeg(reader, fn, origin, destination, n)
+  );
+  const pool = regular.length > 0 ? regular : [...days];
+  if (pool.length === 0) return makePositioningLeg(route, prior);
+  let weight = 0;
+  let sum = 0;
+  let observations = 0;
+  for (const [fn, n] of pool) {
+    const pred = predictLegOrFlight(reader, fn, origin, destination);
+    weight += n;
+    sum += n * pred.probability;
+    observations += pred.n_observations;
+  }
+  return {
+    ...makePositioningLeg(route, sum / weight),
+    method: "route_nonstops",
+    n_observations: observations,
+  };
+}
+
+/**
  * Find the best Starlink-maximizing itineraries from origin to destination.
  *
  * Multi-stop graph search over edges where a Starlink plane has flown or is
@@ -4238,22 +4280,30 @@ export function planRoute(
       return bH - aH;
     });
 
-    const partials = candidates.map(
-      (c): Itinerary => ({
-        ...build(
-          c.direction === "in"
-            ? [makePositioningLeg(`${orig}-${c.hub}`, positioningPrior), c.starlinkLeg]
-            : [c.starlinkLeg, makePositioningLeg(`${c.hub}-${dest}`, positioningPrior)],
-          "partial"
-        ),
-        schedule: "unknown",
-        connection_minutes: [null],
-        elapsed_hours: null,
-      })
+    const partialOf = (c: PartialCandidate, positioningLeg: ItineraryLeg): Itinerary => ({
+      ...build(
+        c.direction === "in" ? [positioningLeg, c.starlinkLeg] : [c.starlinkLeg, positioningLeg],
+        "partial"
+      ),
+      schedule: "unknown",
+      connection_minutes: [null],
+      elapsed_hours: null,
+    });
+    const positioningRoute = (c: PartialCandidate): [string, string] =>
+      c.direction === "in" ? [orig, c.hub] : [c.hub, dest];
+    const partials = candidates.map((c) =>
+      partialOf(c, makePositioningLeg(positioningRoute(c).join("-"), positioningPrior))
     );
     const partialsEmptied = itineraries.length === 0 && !partials.some(withinBudget);
     if (!firmNonstop && (budgetHours === null || partialsEmptied)) budgetFromFastest(partials);
-    itineraries.push(...partials.filter(withinBudget).slice(0, partialLimit));
+    // Which partials are kept reads their hours alone, so only those kept are
+    // priced from their pair's nonstops: a query and a few predictions each.
+    itineraries.push(
+      ...candidates
+        .filter((_, i) => withinBudget(partials[i]))
+        .slice(0, partialLimit)
+        .map((c) => partialOf(c, positioningLeg(reader, ...positioningRoute(c), positioningPrior)))
+    );
     if (partials.some((it) => !withinBudget(it))) overBudget = true;
   }
 

@@ -2895,7 +2895,11 @@ function toolPlanStarlinkItinerary(
       const [from, to] = leg.route.split("-");
       const dur =
         leg.duration_hours !== null ? `~${fmtHours(leg.duration_hours)} est.` : "duration unknown";
-      return `position ${from}→${to} (mainline, ${approxShareLabel(leg.probability)} Starlink, ${dur})`;
+      const basis =
+        leg.method === "route_nonstops"
+          ? `any of its nonstops, ${approxShareLabel(leg.probability)} Starlink by their logged flights`
+          : `mainline, ${approxShareLabel(leg.probability)} Starlink`;
+      return `position ${from}→${to} (${basis}, ${dur})`;
     }
     const fleetTag = inferSubfleet(cfg, leg.flight_number) === "mainline" ? " [Mainline]" : "";
     const dur = leg.duration_hours !== null ? ` ~${fmtHours(leg.duration_hours)}` : "";
