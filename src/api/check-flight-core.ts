@@ -253,6 +253,31 @@ export function recordUntrackedLookup(
 }
 
 /**
+ * A person's ask of a flight of an airline held only by its statement: which
+ * canonical number, and what the answer said, on the asked-airline log. A
+ * number is an open space, so it is a log line and never a tag. Robots,
+ * assistants and askers off our pages write nothing: the read names the
+ * flights people ask, which one crawler's sweep would swamp.
+ */
+export function recordStatementFlightAsk(
+  cfg: AirlineConfig,
+  normalized: string,
+  outcome: VerdictTelemetry["outcome"],
+  by: AskedBy
+): void {
+  if (!cfg.statementRule || by.asker !== "people") return;
+  logAskedAirline({
+    kind: "statement",
+    code: cfg.iata,
+    flight: normalized,
+    outcome,
+    route: "check_any_flight",
+    site: "ALL",
+    by,
+  });
+}
+
+/**
  * Is this a shape a real flight number could take for `cfg`?
  *
  * Exactly `{IATA}` + 1-4 digits. An unbounded number would let callers drive

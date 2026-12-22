@@ -201,6 +201,7 @@ import {
   recordFlightLookup,
   recordLegScope,
   recordPrediction,
+  recordStatementFlightAsk,
   recordUntrackedLookup,
   resolveFlightVerdict,
   scheduledFlights,
@@ -1982,6 +1983,7 @@ async function checkAnyFlight(
     const t = verdictTelemetry(verdict);
     recordFlightLookup("api_check", t.outcome, t.confidence, cfg.code, verdict.window.daysOut);
     recordLegScope("api_check_any", verdict, cfg.code, requestClientTags(req, url));
+    recordStatementFlightAsk(cfg, verdict.normalized, t.outcome, askedByRequest(req, url));
   }
 
   const summary = verdictSummary(verdict);

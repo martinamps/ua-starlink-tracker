@@ -550,13 +550,17 @@ carrier the asked site doesn't answer (`flight_lookup.untracked`, every
 surface), and each `get_airline_starlink_status` call that names nothing held
 (`reason:not_held` on the hub; any unheld name on an airline's own server),
 writes one `info` line, logger `asked-airline` (`src/observability/asked-airline.ts`).
+So does a person's hub check of a flight of an airline held only by its own
+statement (`statementRule`: Virgin Atlantic, SAS, Aer Lingus, ZIPAIR), which
+no stored row names a plane for: `kind:statement`, below.
 The code space is open (any two letters), so it is a log attribute, never a
 metric tag. `data` holds:
 
 | Key | Values |
 |---|---|
-| `kind` | `flight` (a flight number) or `status` (the airline-status tool) |
-| `code` | `flight` only: the designator typed, three letters as ICAO (`DAL`), else two characters as IATA (`DY`, `3K`); `unparsed` when the input isn't a flight number's shape. Never the number or the raw input. An ICAO code the hub reads (`SWA`, `UAE`: `hubDesignators`) stays as typed here, though the hub answers it with that airline's card |
+| `kind` | `flight` (a flight number), `status` (the airline-status tool) or `statement` (a statement airline's flight, people only) |
+| `flight`, `outcome` | `statement` only: the canonical number answered (`SAS909` and `sk 0909` typed are both `SK909`; never the raw input), and `flight.lookup_result`'s outcome for it: `no_data` is the hub's "depends on the aircraft", `type_yes` / `type_no` an answer from the type sent, `predicted` one from the route sent |
+| `code` | `statement`: the airline's IATA code (`VS`, `SK`, `EI`, `ZG`). `flight` only: the designator typed, three letters as ICAO (`DAL`), else two characters as IATA (`DY`, `3K`); `unparsed` when the input isn't a flight number's shape. Never the number or the raw input. An ICAO code the hub reads (`SWA`, `UAE`: `hubDesignators`) stays as typed here, though the hub answers it with that airline's card |
 | `shape` | only with `code:unparsed`: what the input looked like, `number_only` (`1736`), `code_only` (`DL`, `SWA`), `too_long` (a code and five digits or more), `word_number` (four letters or more then digits, as `Emirates 215`), `words` (letters alone) or `other` (`classifyUnparsedShape`). Never the input itself |
 | `name` | `status` only: the name asked, lowercased, letters, digits and `space - ' & .` only, a run of four or more digits as `#`, at most 40 characters; `blank` (empty after cleaning, or holding an `@` or a domain such as `example.com`) or `non_string` |
 | `route` | `check_flight`, `check_any_flight`, `predict_flight` or `mcp` |
@@ -596,6 +600,28 @@ held-codes:    -@data.code:(AF OR AFR OR AS OR ASA OR ASH OR AWI OR C5 OR EI OR 
 
 In the Log Explorer the same filter, grouped by `@data.site`, `@data.code` and
 `@data.asker`, draws it.
+
+**Most-asked statement-airline flights.** A `statement` line is written only
+for `asker:people` (the hub's own form, or our store extension), from
+`/api/check-any-flight` alone: the hub answer page's own load, a
+`/check-trip` row and MCP calls write none, as they record no
+`flight.lookup_result`. That metric counts every caller's asks and this
+log only people's, so the log's total for an airline is at most the metric's.
+Read a week, from `now-7d`:
+
+```
+filter:        service:ua-starlink-tracker @logger:asked-airline @data.kind:statement
+extra_columns: @data.code, @data.flight, @data.outcome (varchar)
+SELECT "@data.code", "@data.flight", "@data.outcome", count(*)
+FROM logs
+GROUP BY "@data.code", "@data.flight", "@data.outcome"
+ORDER BY count(*) DESC
+```
+
+Add `@data.outcome:no_data` to the filter for the asks answered "depends on
+the aircraft" alone. If a handful of numbers per airline carry most of the
+rows, a per-flight source for those numbers is worth a brief; if the asks
+spread over many numbers, only the booking's aircraft type answers them.
 
 ### MCP answer tag
 

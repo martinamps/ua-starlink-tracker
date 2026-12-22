@@ -229,6 +229,30 @@ browserDescribe(import.meta.path, NO_CHROMIUM, "the hub answer's address", () =>
     }
   }, 30_000);
 
+  test("an airline typed by its ICAO code opens its own type box, with its own example", async () => {
+    const { page, context } = await open("/airlines/sas");
+    const box = () =>
+      page.$eval("#airline-check-flight-type", (el) => ({
+        for: (el as HTMLElement).dataset.routeFor,
+        hidden: el.classList.contains("hidden"),
+      }));
+    try {
+      const examples: Record<string, string> = JSON.parse(
+        (await page.getAttribute("#airline-check-flight", "data-type-examples")) ?? "{}"
+      );
+      expect(examples.SK, "SAS has a type example of its own").toBeString();
+      await check(page, "airline-check-flight", "SAS909");
+      expect(await box()).toEqual({ for: "SK", hidden: false });
+      expect(await page.getAttribute("#airline-check-flight-aircraft-type", "placeholder")).toBe(
+        examples.SK
+      );
+      await check(page, "airline-check-flight", "VIR3");
+      expect(await box()).toEqual({ for: "VS", hidden: false });
+    } finally {
+      await context.close();
+    }
+  }, 30_000);
+
   test("an airline page's box leaves its own address alone", async () => {
     const { page, context } = await open("/airlines/sas");
     try {
