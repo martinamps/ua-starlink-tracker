@@ -5943,6 +5943,35 @@ export function bumpDiscoveryPriority(
   }
 }
 
+/**
+ * bumpDiscoveryPriority for a tail a page, feed or flight lookup named
+ * (resolveTailVerdict), unless the newest check of the tail on the airline's
+ * site, by either job, failed within the day. That failure set discovery's
+ * back-off (an hour, doubling, at most a day: updateFleetVerificationResult),
+ * and a request in between brought it back to the next tick, where the flight
+ * lookup gave the same departure and the check failed the same way. A failed
+ * check moves neither the roster's status nor its verified_at, so the request
+ * that queued the tail before the check still queues it after.
+ * N13954, 18 Dec 2026: discovery found N29984 on UA3818, a calendar feed for
+ * UA32 named N13954 23 seconds later, and the next tick read the UA3818 page
+ * again. A clean reading is no bar: the hour after one is takeTurnFromSameLook's.
+ */
+export function requeueNamedTail(
+  db: Database,
+  tailNumber: string,
+  airline?: AirlineFilter,
+  now = unixNow()
+): void {
+  const newest = db
+    .query(
+      `SELECT checked_at, (${CLEAN_OBSERVATION_WHERE}) AS clean FROM starlink_verification_log
+       WHERE tail_number = ? ORDER BY checked_at DESC, id DESC LIMIT 1`
+    )
+    .get(tailNumber) as { checked_at: number; clean: number } | null;
+  if (newest && !newest.clean && newest.checked_at > now - DAY_SEC) return;
+  bumpDiscoveryPriority(db, tailNumber, airline);
+}
+
 /** Registrations move between carriers, so a listing is keyed by (tail, airline).
  * verified_at moves on every settle, a re-read of the same value included;
  * starlink_settled_at moves only when the listing turns Starlink, so it is
