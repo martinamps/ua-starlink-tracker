@@ -120,7 +120,8 @@
  *                    flight_notice: subscribed | unsubscribed | sent | gone |
  *                    failed | expired (normalizeNoticeAction)            (6)
  *                    fleet_page.hangar_replay: started | linked |
- *                    finished (normalizeHangarReplayAction)              (3)
+ *                    finished | auto | autoend | autostop
+ *                    (normalizeHangarReplayAction)                       (6)
  *                    home_page.step: shown | focused | typed | sent |
  *                    scrolled | route_focused | route_sent | route_dated
  *                    (normalizeHomeStepWord)                             (8)
@@ -2005,12 +2006,17 @@ export const COUNTERS = {
   //   (client/hangar-replay.ts) — tags: airline, action (started: Play
   //   pressed from the first day; linked: the first Play on a page opened at
   //   the replay's own address /fleet/replay, from its year's first frame or
-  //   the first day, counted instead of started; finished: a play that
-  //   reached today, not a scrub to it). Each at most once a page load, so
-  //   started + linked over the fleet_page.view part:hangar count is the
-  //   share of visits that played, linked the plays shared links brought,
-  //   and finished over both how many watched to the end. Never the page,
-  //   a tail, a date or the visitor.
+  //   the first day, counted instead of started; finished: a pressed play
+  //   that reached today, not a scrub to it; auto: a replay that began on its
+  //   own when the hangar came into view, never counted as started; autoend:
+  //   one that reached today untouched; autostop: one the visitor stopped
+  //   first, by Pause, Done or the slider). Each at most once a page load,
+  //   so started + linked over the fleet_page.view part:hangar count is the
+  //   share of visits that pressed Play, auto the share that saw it move
+  //   unasked, autostop over auto how many turned that away, linked the
+  //   plays shared links brought, and finished over started + linked how
+  //   many watched a pressed play to the end. Never the page, a tail, a
+  //   date or the visitor.
   HANGAR_REPLAY: "fleet_page.hangar_replay",
   // The newly-equipped log (/newly-equipped) looked at in a browser
   //   (client/entries/newly-equipped.ts) — tags: airline (the site: the hub

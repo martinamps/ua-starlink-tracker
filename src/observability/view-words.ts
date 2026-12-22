@@ -166,12 +166,22 @@ export type InstallLogVia = (typeof INSTALL_LOG_VIAS)[number];
 export const INSTALL_LOG_LIKELY_WORD = "loglikely";
 
 /** The hangar's replay of the rollout (src/client/hangar-replay.ts):
- * `started` a play from the first day, `linked` the first play on a page
- * opened at the replay's own address (/fleet/replay), in place of `started`,
- * `finished` a play that reached today. Each at most once a page load, so
- * every play is `started` + `linked`. "replay finished" fits the beacon's 16
- * bytes. */
-export const HANGAR_REPLAY_ACTIONS = ["started", "linked", "finished"] as const;
+ * `started` Play pressed from the first day, `linked` the first press on a
+ * page opened at the replay's own address (/fleet/replay), in place of
+ * `started`, `finished` a pressed play that reached today. Each at most once
+ * a page load, so every pressed play is `started` + `linked`. A replay that
+ * began on its own, the hangar having come into view, is never one of those:
+ * `auto` it began, `autoend` it reached today untouched, `autostop` the
+ * visitor stopped it first (Pause, Done or the slider). "replay finished"
+ * fits the beacon's 16 bytes. */
+export const HANGAR_REPLAY_ACTIONS = [
+  "started",
+  "linked",
+  "finished",
+  "auto",
+  "autoend",
+  "autostop",
+] as const;
 export type HangarReplayAction = (typeof HANGAR_REPLAY_ACTIONS)[number];
 
 /**

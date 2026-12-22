@@ -351,11 +351,15 @@
   accent-color: var(--color-accent);
   min-height: 2.75rem;
 }
+/* A replay that started on its own keeps today's figures in the type
+   headings: the running count can take another line at large text, and
+   every block under it would move with no tap. It swaps in once the reader
+   takes the replay over. */
 .fam-replay-figure,
-.replaying .fam-figure {
+.replaying:not(.replay-unasked) .fam-figure {
   display: none;
 }
-.replaying .fam-replay-figure {
+.replaying:not(.replay-unasked) .fam-replay-figure {
   display: inline;
 }
 .replaying .fam-grid > a:not(.replay-lit) {
