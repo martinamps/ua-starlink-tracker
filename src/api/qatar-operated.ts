@@ -42,18 +42,22 @@ const PAGE = {
 } as const;
 
 /**
- * Routes the Doha flights page (read on PAGE.checked) says are not flying
- * yet: "Brisbane and Perth services scheduled to resume in December 2026",
- * with "Flight numbers: VA15 and VA16" and "VA21 and VA22". It gives the
- * month only, so a date before it is "not flying yet" by the airline's word,
- * and a date inside it is unknown. The page names no other number, so no
- * other number is held to a route.
+ * Routes that were suspended in 2026 and flew again in December. The Doha
+ * flights page gives their numbers ("VA15 and VA16", "VA21 and VA22") and only
+ * the month; Australian Aviation (the entry's December 10 fact) dates the
+ * first flight of each: VA16 left Doha for Brisbane on the Tuesday, VA22 for
+ * Perth on the Wednesday. A date before `resumed` has no flight to check. No
+ * other number is named, so no other is held to a route.
  */
-const NOT_YET_RESUMED: ReadonlyArray<{ numbers: readonly number[]; city: string; month: string }> =
-  [
-    { numbers: [15, 16], city: "Brisbane", month: "2026-12" },
-    { numbers: [21, 22], city: "Perth", month: "2026-12" },
-  ];
+const RESUMED: ReadonlyArray<{ numbers: readonly number[]; city: string; resumed: string }> = [
+  { numbers: [15, 16], city: "Brisbane", resumed: "2026-12-08" },
+  { numbers: [21, 22], city: "Perth", resumed: "2026-12-09" },
+];
+const RESUMED_REPORT = {
+  asOf: "2026-12-10",
+  source: "Australian Aviation",
+  url: "https://australianaviation.com.au/2026/12/virgins-doha-flights-resume-to-brisbane-and-perth/",
+} as const;
 
 export interface Qatar777Share {
   total: number;
@@ -103,7 +107,7 @@ const NO_SCHEDULE =
 export interface QatarOperatedAnswer {
   number: string;
   date: string;
-  /** "not_resumed": the airline's own page says the route isn't flying yet on this date. */
+  /** "not_resumed": the date is before the suspended route flew again. */
   kind: "share" | "not_resumed";
   share: Qatar777Share;
   reason: string;
@@ -138,37 +142,35 @@ export function qatarOperatedAnswer(
 ): QatarOperatedAnswer {
   const share = qatar777Share(roster);
   const n = Number(number.slice(2));
-  const route = NOT_YET_RESUMED.find((r) => r.numbers.includes(n));
+  const route = RESUMED.find((r) => r.numbers.includes(n));
   const pair = route ? route.numbers.map((x) => `VA${x}`).join(" and ") : "";
-  const due = route ? formatFactDate(route.month) : "";
-  const pageWords = route
-    ? `Virgin Australia's Doha flights page, read ${formatFactDate(PAGE.checked)}, says its ${route.city}–Doha flights (${pair}) are scheduled to resume in ${due} (${PAGE.url}).`
+  const resumedWords = route
+    ? `Virgin Australia's ${route.city}–Doha flights (${pair}), suspended in March 2026, resumed on ${formatFactDate(route.resumed)}, ${RESUMED_REPORT.source} reported on ${formatFactDate(RESUMED_REPORT.asOf)} (${RESUMED_REPORT.url}).`
     : "";
   const leg = legOf(parsedLeg);
   const legNote =
     leg?.match === "unscoped" && leg.reason ? unscopedLegNote(number, leg.reason) : "";
   const withNote = (s: string) => (legNote ? `${s} ${legNote}` : s);
 
-  if (route && date.slice(0, 7) < route.month) {
+  if (route && date < route.resumed) {
     return {
       number,
       date,
       kind: "not_resumed",
       share,
       reason: withNote(
-        `${OPERATED(number)} ${pageWords} By its own word ${number} isn't flying on this date, so there is no flight to check.`
+        `${OPERATED(number)} ${resumedWords} This date is before that, so there is no flight to check.`
       ),
       ...(leg ? { leg } : {}),
     };
   }
-  const resuming = route ? ` ${pageWords} We can't tell whether it has resumed by this date.` : "";
   return {
     number,
     date,
     kind: "share",
     share,
     reason: withNote(
-      `${OPERATED(number)} ${SAYS} ${shareSentence(share)} ${NO_SCHEDULE}${resuming}`
+      `${OPERATED(number)} ${SAYS} ${shareSentence(share)} ${NO_SCHEDULE}${resumedWords ? ` ${resumedWords}` : ""}`
     ),
     ...(leg ? { leg } : {}),
   };
@@ -198,8 +200,7 @@ export function qatarOperatedBody(a: QatarOperatedAnswer): Record<string, unknow
  * partly-fitted answer uses, never a yes. */
 export function qatarOperatedText(a: QatarOperatedAnswer): string {
   const subject = `${a.number} on ${a.date}`;
-  if (a.kind === "not_resumed")
-    return `${subject}: not flying yet, by Virgin Australia's own word. ${a.reason}`;
+  if (a.kind === "not_resumed") return `${subject}: not flying yet on that date. ${a.reason}`;
   const p = a.share.share;
   const head =
     p !== null

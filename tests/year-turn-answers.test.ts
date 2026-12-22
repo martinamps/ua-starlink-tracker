@@ -810,6 +810,10 @@ describe("an airline's statement names its year", () => {
       expect(answer.sentence, iso).toContain(
         "with further installations planned before the end of 2026."
       );
+      // The plan's time runs out with 2026, so the answer says what came of it.
+      expect(answer.sentence, iso).toContain(
+        "On Dec 8, 2026, as Drive Tesla Canada reported, SAS said that its first A350 had completed its Starlink installation."
+      );
     }
   });
 
@@ -822,7 +826,8 @@ describe("an airline's statement names its year", () => {
         rule.claim,
         rule.by === "fleet" ? "" : rule.beyond,
         rule.by === "type" ? (rule.unclearNote ?? "") : "",
-        ("caution" in rule ? rule.caution : "") ?? "",
+        (rule.by === "type" ? rule.caution : "") ?? "",
+        (rule.by === "fleet" ? rule.except?.notice : "") ?? "",
         rule.validThroughReason,
       ];
       for (const w of words) if (YEARLESS.test(w)) yearless.push(`${cfg.iata}: ${w}`);

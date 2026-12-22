@@ -125,13 +125,6 @@ describe("goals in the facts file", () => {
     alaska: [{ opens: "On Starlink-equipped Alaska", why: "a change of terms, not a goal" }],
     hawaiian: [{ opens: "On Starlink-equipped Hawaiian", why: "a change of terms, not a goal" }],
     lufthansa: [{ opens: "Austrian Airlines' first", why: "a flight that was scheduled, past" }],
-    iberia: [{ opens: "IAG announced", why: "left for the owner's open Iberia pull request" }],
-    "virgin-atlantic": [
-      {
-        opens: "Virgin Atlantic's Boeing 787",
-        why: "left for the owner's open Virgin Atlantic pull request",
-      },
-    ],
     "jin-air": [{ opens: "", why: "left for the owner's open Jin Air pull request" }],
     "gulf-air": [
       {

@@ -57,8 +57,8 @@ interface AirlineInfo {
 }
 
 /** The server's leads that a label already says (statement-rule.ts): for a
- * route or type its airline's statement covers, and for a type rule with no
- * type stated. The sentence printed after the label drops them. */
+ * route or type its airline's statement covers, and where the answer turns on
+ * the aircraft. The sentence printed after the label drops them. */
 const SAID_BY_LABEL = ["Likely yes. ", "It depends on the aircraft. "];
 
 const STATEMENT_LABELS: Record<string, [string, string]> = {
@@ -81,6 +81,9 @@ export interface CheckAnyBody {
     /** "aircraft_type" when the statement is about one type, "fleet" when
      * it is about the whole fleet; absent for a statement about routes. */
     by?: string;
+    /** The newer aircraft a whole-fleet statement leaves out, and the source
+     * of what the airline said of it. */
+    exception?: { source: { label: string; url: string } };
   };
   hasStarlink?: boolean | null;
   probability?: number;
@@ -185,7 +188,9 @@ export function checkAnyHtml(d: CheckAnyBody, community: boolean, tracked: strin
     const reason = d.reason ?? "";
     const lead = SAID_BY_LABEL.find((l) => reason.startsWith(l)) ?? "";
     const rest = reason.slice(lead.length);
-    return `<span class="${stated[1]}">${stated[0]}</span> · ${esc(d.airline || "")} · ${esc(plainWords(rest))} (${sourceLink(d.airline_statement.source)})`;
+    const { source, exception } = d.airline_statement;
+    const links = [source, ...(exception ? [exception.source] : [])].map(sourceLink).join("; ");
+    return `<span class="${stated[1]}">${stated[0]}</span> · ${esc(d.airline || "")} · ${esc(plainWords(rest))} (${links})`;
   }
   const { label, cls } = verdictLabel(d);
   return `<span class="${cls}">${label}</span> · ${esc(d.airline || "")} · ${sentence}`;

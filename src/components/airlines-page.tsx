@@ -844,8 +844,8 @@ function Dated({ text }: { text: string }) {
  * roster with counts sets none: folded, its only other column is the date,
  * which never wraps, so the name's column takes the rest of the frame and the
  * pill wraps only where its line doesn't fit, in whatever font draws it. A cut
- * at 17.75rem, measured in Inter, still held ZIPAIR's "Complete (8 787s, May
- * 2026)" to one line in DejaVu Sans, a fallback that is wider, and set that
+ * at 17.75rem, measured in Inter, still held a label like "Complete (8 787s,
+ * May 2026)" to one line in DejaVu Sans, a fallback that is wider, and set that
  * roster 3px past a 360px phone's frame. */
 const FIT = {
   tracked: {
@@ -871,9 +871,9 @@ type StageInfo = ReturnType<typeof factsStage>;
 /** A stage pill in a roster. It may take two lines where its column is
  * narrow, but as one box (a wrapping inline pill drew each line as its own
  * strip of highlight) and, beside the name, only before its scope:
- * "Complete" over "(8 787s, May 2026)", where free to wrap anywhere ZIPAIR's
- * took three lines. Under the name a stacked row at large text is narrower
- * than "(8 787s, May 2026)", so there it may wrap at any space. Its label as
+ * "Complete" over "(first 8 787s)", where free to wrap anywhere it took more
+ * lines. Under the name a stacked row at large text can be narrower than the
+ * scope, so there it may wrap at any space. Its label as
  * one line was what set the roster wider than a 320px phone's panel, cutting
  * off the "As of" date. */
 function RosterStagePill({ info, beside = false }: { info: StageInfo; beside?: boolean }) {

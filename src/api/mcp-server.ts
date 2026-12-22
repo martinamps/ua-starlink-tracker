@@ -1829,7 +1829,7 @@ const HUB_LOOKUP_INSTRUCTION = [
       a.statementRule?.by === "type"
         ? `• ${a.name} (${a.iata}…): use check_flight with aircraft_type, the type the traveller's booking shows — it answers for that type from ${a.name}'s own dated statement, and says so; without a stated type it can only ask for one. Never guess the type.\n`
         : a.statementRule?.by === "fleet"
-          ? `• ${a.name} (${a.iata}…): use check_flight with the flight number and date — it repeats one dated statement about ${a.name}'s whole fleet, names who said it, and says so; it reads no schedule and names no aircraft.\n`
+          ? `• ${a.name} (${a.iata}…): use check_flight with the flight number and date — it repeats dated statements about ${a.name}'s fleet, names who said them, and says so; it reads no schedule, so it can't say which aircraft flies${a.statementRule.except ? `, and the answer turns on that: ${a.name} expected no in-flight internet on its ${a.statementRule.except.registration} at first` : ""}.\n`
           : `• ${a.name} (${a.iata}…): use check_flight with origin and destination — it answers by route from ${a.name}'s own dated statement, and says so; without both airports it can only ask for them.\n`
     ),
 ].join("");
@@ -2359,7 +2359,7 @@ function formatCarrierPrediction(
           cfg.statementRule?.by === "type"
           ? `${cfg.name} is answered by aircraft type, from its own dated statement: call check_flight with this flight number, its date, and aircraft_type, the type the traveller's booking shows.`
           : cfg.statementRule?.by === "fleet"
-            ? `${cfg.name} is answered from one dated statement about its whole fleet: call check_flight with this flight number and its date.`
+            ? `${cfg.name} is answered from dated statements about its fleet: call check_flight with this flight number and its date.`
             : `${cfg.name} is answered by route, from its own dated statement: call check_flight with this flight number, its date, and the origin and destination airports.`
         : joinSentences(
             describeCarrierPrediction(cfg, answer),

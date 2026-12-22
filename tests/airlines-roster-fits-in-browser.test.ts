@@ -273,8 +273,8 @@ browserDescribe(import.meta.path, NO_CHROMIUM, "hub /airlines rosters", () => {
 
   // Phones most readers use: at the default text the rosters read as they did
   // before the fit, each stage pill and tracker link on one line, wherever
-  // that line fits. ZIPAIR's at 360px fits in Inter, and not in DejaVu Sans:
-  // there it takes two lines rather than push the date past the frame.
+  // that line fits. A long one that fits at 360px in Inter may not in DejaVu
+  // Sans: there it takes two lines rather than push the date past the frame.
   test.each([360, 375, 390])(
     "at %ipx, default text: every pill and tracker link keeps one line where it fits",
     async (width) => {
@@ -283,8 +283,8 @@ browserDescribe(import.meta.path, NO_CHROMIUM, "hub /airlines rosters", () => {
     30_000
   );
 
-  // Wider, a pill may break before its scope ("Complete" over "(8 787s, May
-  // 2026)"), but as one box of two lines, never strips of highlight.
+  // Wider, a pill may break before its scope ("Complete" over "(first 8
+  // 787s)"), but as one box of two lines, never strips of highlight.
   test.each([320, 640, 1024, 1280])(
     "at %ipx, default text: a stage pill is one box of at most two lines",
     async (width) => {

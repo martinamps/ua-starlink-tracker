@@ -102,12 +102,13 @@ describe("hub facts", () => {
     expect(head).not.toContain("Announced for");
   });
 
-  test("ZIPAIR is not called complete without the aircraft and the month it rests on", () => {
+  test("ZIPAIR is not called complete without the aircraft it is true of", () => {
     const zipair = entry("zipair");
-    expect(factsStage(zipair).label).toBe("Complete (8 787s, May 2026)");
-    expect(factsPageStage(zipair).label).toBe("Complete (8 787s, May 2026)");
-    expect(factsHeadline(zipair)).not.toContain("Rollout Complete");
-    expect(factsHeadline(zipair)).toContain("Whole Fleet Fitted by May 2026");
+    expect(factsStage(zipair).label).toBe("Complete (first 8 787s)");
+    expect(factsPageStage(zipair).label).toBe("Complete (first 8 787s)");
+    expect(factsHeadline(zipair)).not.toMatch(/Rollout Complete|Whole Fleet/);
+    expect(factsHeadline(zipair)).toContain("Most of Its 787s");
+    expect(zipair.summary).toContain("May 2026 announcement");
     // The month is the one ZIPAIR announced the finish in, not a later repeat.
     const finished = zipair.facts.filter((f) => /finished|completed/.test(f.fact) && f.asOf);
     const first = finished.map((f) => f.asOf as string).sort()[0];
@@ -138,7 +139,7 @@ describe("hub pages", () => {
   test("ZIPAIR's row on /airlines and its hub page name the scope of its complete", async () => {
     for (const path of ["/airlines", "/airlines/zipair"]) {
       const { text } = await bodyOf(app, path, HUB);
-      expect(readableText(text), path).toContain("Complete (8 787s, May 2026)");
+      expect(readableText(text), path).toContain("Complete (first 8 787s)");
     }
   });
 });

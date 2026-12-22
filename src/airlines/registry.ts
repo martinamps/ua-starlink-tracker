@@ -248,8 +248,9 @@ export interface TypeStatementRule extends StatementRuleBase {
  * A statement about the airline's whole fleet, counted. Every flight under
  * the airline's own number gets the same answer, so the caller is asked for
  * nothing. The count is part of the claim: it is what lets a reader see that
- * the statement has aged once the fleet outgrows it, and `validThrough` ends
- * the answer before aircraft the statement never counted are due.
+ * the statement has aged once the fleet outgrows it. An aircraft that joined
+ * later and that the airline said would lack the service is `except`: from its
+ * first day in service the answer is that it depends on the aircraft.
  */
 export interface FleetStatementRule extends Omit<StatementRuleBase, "beyond"> {
   by: "fleet";
@@ -259,9 +260,20 @@ export interface FleetStatementRule extends Omit<StatementRuleBase, "beyond"> {
    * names `reportedBy` ("CAPA") as a report, and `quote` is the report's
    * sentence. */
   saidBy?: { who: string; reportedBy: string };
-  /** What the statement does not speak for, as a sentence: the yes ends on
-   * it. */
-  caution?: string;
+  /** A newer aircraft the statement never counted, which the airline said
+   * would fly without the service. */
+  except?: {
+    registration: string;
+    /** Its first day in service, YYYY-MM-DD: flights before it keep the
+     * statement's own answer. */
+    since: string;
+    /** What the airline said of it and when, as sentences. It is dated word,
+     * never today's state of the aircraft. */
+    notice: string;
+    /** The day the airline said it. */
+    asOf: string;
+    source: { label: string; url: string };
+  };
 }
 
 export type StatementRule = RouteStatementRule | TypeStatementRule | FleetStatementRule;
@@ -1132,9 +1144,11 @@ const AIRLINE_DEFS = {
       // the remaining aircraft types and further installations planned before
       // the end of the year". It names no regional or partner-flown aircraft.
       // The year is written in: "the end of the year" in an answer given
-      // after December 31 reads as the year of the answer.
+      // after December 31 reads as the year of the answer. The A350 is the
+      // one installation SAS has reported since (its December 8 fact in
+      // rollout-facts.ts), so the plan never stands alone once 2026 is over.
       beyond:
-        "It called the A320neo the first aircraft type in its fleet to be fully equipped, and said that for the remaining types installation preparations were progressing, with further installations planned before the end of 2026",
+        "It called the A320neo the first aircraft type in its fleet to be fully equipped, and said that for the remaining types installation preparations were progressing, with further installations planned before the end of 2026. On Dec 8, 2026, as Drive Tesla Canada reported, SAS said that its first A350 had completed its Starlink installation",
       typeName: "an A320neo",
       matchType: sasA320neo,
       typeExample: "Airbus A320neo",
@@ -1202,26 +1216,33 @@ const AIRLINE_DEFS = {
         url: "https://centreforaviation.com/news/zipair-ceo-we-completed-installation-of-starlink-inflight-connectivity-on-entire-fleet-1367868",
       },
       saidBy: { who: "ZIPAIR's chief executive", reportedBy: "CAPA" },
-      // "eight" stays: once ZIPAIR flies a ninth aircraft the sentence shows
-      // its own age.
+      // "eight" stays: it is what tells a reader the statement is older than
+      // the aircraft below.
       claim: "it completed Starlink installation across its entire fleet of eight Boeing 787s",
-      // Aviation Wire, October 12, 2026: two new-build 787-8s are to be
-      // received within the fiscal year (to March 31, 2027), making ten. The
-      // same page says, in the reporter's words, that they arrive fitted;
-      // that is not ZIPAIR's sentence, so it carries no answer here.
-      caution:
-        "Aviation Wire reported on Oct 12, 2026 that ZIPAIR is due two more 787s by the end of March 2027, and the statement does not speak for them",
+      // The first of the two new-build 787-8s due by March 31, 2027 (Aviation
+      // Wire, October 12, 2026). Sky-budget carried ZIPAIR's notice the day it
+      // came out; Aviation Wire's report is cited because it holds both the
+      // notice and the first day in service. No report of the certification
+      // was found on December 22, 2026: once one is, this goes, and a report
+      // of the second new aircraft needs its own line here.
+      except: {
+        registration: "JA852J",
+        since: "2026-11-27",
+        notice:
+          "A newer 787, registered JA852J, has flown since Nov 27, 2026. ZIPAIR said on Nov 5, 2026 that it expected no in-flight internet on it until a delayed Starlink certification was granted, and we hold no later word",
+        asOf: "2026-11-05",
+        source: { label: "Aviation Wire", url: "https://www.aviationwire.jp/archives/356319" },
+      },
       // The last day of the winter 2026-27 schedule, and before the fiscal
-      // year in which the two aircraft are due runs out. Sooner if a ninth
-      // aircraft is reported in service: the rule is then removed by hand.
+      // year in which the second new aircraft is due runs out.
       validThrough: "2027-03-27",
       validThroughReason: "the end of the winter schedule we last read it in",
     },
     rollout: {
       status: "in_progress",
-      statusLabel: "Whole fleet, per its chief executive",
+      statusLabel: "First eight 787s, per its chief executive",
       phaseNote:
-        "ZIPAIR's chief executive said on July 29, 2026 that it completed Starlink installation across its entire fleet of eight Boeing 787s, as CAPA reported. Two more 787s are due by the end of March 2027, and the statement does not speak for them.",
+        "ZIPAIR's chief executive said on July 29, 2026 that it completed Starlink installation across its entire fleet of eight Boeing 787s, as CAPA reported. ZIPAIR said on November 5, 2026 that it expected no in-flight internet on a newer 787, JA852J, until a delayed Starlink certification was granted, as Aviation Wire reported.",
       // No roster at all, so no count is ever shown beside a denominator.
       rosterIsProgramScope: true,
     },
@@ -1231,10 +1252,10 @@ const AIRLINE_DEFS = {
       title: "ZIPAIR Starlink",
       siteTitle: "Does ZIPAIR Have Starlink?",
       description:
-        "ZIPAIR's chief executive said it completed Starlink installation across its entire fleet of eight Boeing 787s.",
+        "Most of ZIPAIR's Boeing 787s have Starlink, by its chief executive's word of July 2026. One newer aircraft may not.",
       ogTitle: "ZIPAIR Starlink",
       ogDescription:
-        "ZIPAIR's chief executive said it completed Starlink installation across its entire fleet of eight Boeing 787s.",
+        "Most of ZIPAIR's Boeing 787s have Starlink, by its chief executive's word of July 2026. One newer aircraft may not.",
       keywords: "zipair starlink, zipair wifi",
       accentColor: "#0ea5e9",
       accentColorDim: "#0284c7",
@@ -1870,7 +1891,7 @@ export const HUB_BRAND: PageBrand = {
   // United ~86% on the same impressions).
   title: "Which Airlines Have Starlink Wi-Fi?",
   heading: "Which airlines have Starlink Wi-Fi?",
-  siteTitle: "Starlink Wi-Fi by Airline: Which Airlines Have Starlink in 2026?",
+  siteTitle: "Starlink Wi-Fi by Airline: Which Airlines Have Starlink?",
   description:
     "Starlink Wi-Fi by airline. United, Alaska, Hawaiian and Qatar are tracked here, and every other announced rollout has a dated source.",
   ogTitle: "Which Airlines Have Starlink Wi-Fi? Full List and Comparison",
