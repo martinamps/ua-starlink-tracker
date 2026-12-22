@@ -1,6 +1,8 @@
 import "dotenv/config";
 import { AIRLINES } from "../airlines/registry";
 import {
+  UNCONFIRMED_SCHEDULE_HOLD_SEC,
+  dropUnconfirmedSchedule,
   getAllStarlinkPlanes,
   getNextCommunityFleetTailNeedingFlights,
   getNextFleetTailNeedingFlights,
@@ -116,8 +118,12 @@ async function pollTailFlights(
         span.setTag("flights.count", flights.length);
 
         if (flights.length === 0) {
+          const dropped = dropUnconfirmedSchedule(db, tailNumber);
+          span.setTag("flights.dropped_unconfirmed", dropped);
           info(
-            `No upcoming flights found for ${tailNumber}; preserving cache and engaging backoff`
+            dropped > 0
+              ? `No upcoming flights found for ${tailNumber} again; dropped ${dropped} legs no read has listed for ${UNCONFIRMED_SCHEDULE_HOLD_SEC / 3600}h+, engaging backoff`
+              : `No upcoming flights found for ${tailNumber}; preserving cache and engaging backoff`
           );
           updateLastFlightCheck(db, tailNumber, false);
           // A parked tail legitimately has no schedule, so one empty answer
