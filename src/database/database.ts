@@ -8685,8 +8685,8 @@ export function getPipelineEvents(
     .all(...q.params, limit) as PipelineEventRow[];
 }
 
-// Movements feed: sheet-observed transitions merged with confirmed-live
-// installs (the same filtered source the homepage installs feed uses). News,
+// Movements feed: sheet-observed transitions merged with newly counted planes
+// (the same filtered source, and tier, the homepage installs feed uses). News,
 // not archive: 14 days or 10 rows, whichever cuts first.
 const MOVEMENTS_WINDOW_DAYS = 14;
 const MOVEMENTS_MAX_ROWS = 10;
@@ -8708,19 +8708,18 @@ export function computeFleetMovements(db: Database, airline?: AirlineFilter): Fl
           date: (i.DateFound ?? "").slice(0, 10),
           tail: i.TailNumber,
           type_code: i.Aircraft,
-          kind: "confirmed" as const,
+          kind: i.tier === "verified" ? ("confirmed" as const) : ("listed" as const),
           mod_location: null,
         }))
         .filter((m) => m.date >= cutoffIso)
     : [];
   const merged = [...fromEvents, ...fromInstalls].filter((m) => m.date >= cutoffIso);
-  // A transition and a confirmed-live row landing the same day for one tail
-  // would say the same thing twice — the live row wins.
-  const confirmedSameDay = new Set(
-    merged.filter((m) => m.kind === "confirmed").map((m) => `${m.tail}|${m.date}`)
-  );
+  // A transition and a counted row landing the same day for one tail would
+  // say the same thing twice — the counted row wins.
+  const counted = (m: FleetMovement) => m.kind === "confirmed" || m.kind === "listed";
+  const countedSameDay = new Set(merged.filter(counted).map((m) => `${m.tail}|${m.date}`));
   return merged
-    .filter((m) => m.kind === "confirmed" || !confirmedSameDay.has(`${m.tail}|${m.date}`))
+    .filter((m) => counted(m) || !countedSameDay.has(`${m.tail}|${m.date}`))
     .sort((a, b) => b.date.localeCompare(a.date) || a.tail.localeCompare(b.tail))
     .slice(0, MOVEMENTS_MAX_ROWS);
 }

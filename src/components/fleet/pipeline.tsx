@@ -25,6 +25,7 @@ import {
 import { EYEBROW_TEXT } from "../ui/box-classes";
 import { capitalize, fmt, monthDay, pct, shortDate } from "../ui/format";
 import { Meter } from "../ui/meter";
+import { PROVIDER_LABEL } from "./providers";
 
 export type PipelineMap = Map<string, FleetProgressTailRow>;
 
@@ -148,6 +149,8 @@ const MOVEMENT_GLYPH: Record<FleetMovement["kind"], { ch: string; cls: string }>
   to_verification: { ch: "◎", cls: "dot-verif" },
   queued: { ch: "◌", cls: "text-muted" },
   confirmed: { ch: "◉", cls: "text-accent" },
+  // The registry's half-filled mark for the same tier.
+  listed: { ch: "◍", cls: "text-accent" },
 };
 
 function movementText(m: FleetMovement): string {
@@ -160,6 +163,8 @@ function movementText(m: FleetMovement): string {
       return pipelinePhrase("scheduled", m.mod_location);
     case "confirmed":
       return "Starlink verified";
+    case "listed":
+      return PROVIDER_LABEL.starlink_listed;
   }
 }
 
