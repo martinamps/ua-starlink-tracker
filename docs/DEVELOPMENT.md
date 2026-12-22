@@ -176,6 +176,12 @@ day (`bun src/scripts/alaska-tracker.ts` runs it once by hand):
   any dated fact in `rollout-facts.ts`, the tracker on a tie).
 - A type marked "Update complete" settles every roster tail of that type as a
   type-rule listing, unless our roster holds more of it than Alaska counts.
+- The registry's standing type rule (every E175, and Hawaiian's A321neos and
+  A330s) is held to the same figure: while the roster holds more of a type
+  than the chart's connected count, the hourly reconcile and the verifier name
+  no further tail of it, and those tails wait unconfirmed
+  (`typeRuleCounts`, gauge `starlink.fleet_progress.type_rule_over_chart`).
+  With no chart readable today the rule counts as before and logs why.
 
 The tracker's percentage covers Alaska's E175s, 737s and 787s plus Hawaiian's
 A321neo and A330s (stored under the `partner` segment). The Alaska site's
