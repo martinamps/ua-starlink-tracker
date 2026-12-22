@@ -11,6 +11,7 @@ import {
   assignmentPill,
   boardDek,
   hasVerifiedRow,
+  rowAircraft,
   rowMarker,
 } from "../components/route-flights-copy";
 import { TABLE, TABLE_FRAME_EARLY } from "../components/ui/box-classes";
@@ -29,8 +30,9 @@ function row(r: RouteFlightRow, board: RouteFlightBoard, lazy: boolean): string 
   const time = r.departure_label
     ? `<span class="text-muted"> · ${esc(r.departure_label)}</span>`
     : "";
-  const type = r.aircraft_types[0]
-    ? `<span class="text-muted sm:hidden"> · ${esc(r.aircraft_types[0])}</span>`
+  const aircraft = rowAircraft(r);
+  const type = aircraft[0]
+    ? `<span class="text-muted sm:hidden"> · ${esc(aircraft[0])}</span>`
     : "";
   const marker = rowMarker(r, board);
   const mark = marker ? `<span class="text-xs text-muted"> · ${esc(marker)}</span>` : "";
@@ -39,7 +41,7 @@ function row(r: RouteFlightRow, board: RouteFlightBoard, lazy: boolean): string 
   const assigned = pill
     ? `<div class="mt-1"><span class="shrink-0 whitespace-nowrap rounded-full px-2 py-0.5 text-xs font-medium" style="${pillStyle(toneColor(tone))}">${esc(pill)}</span></div>`
     : "";
-  const types = r.aircraft_types.length ? esc(r.aircraft_types.join(", ")) : "—";
+  const types = esc(aircraft.join(", ")) || "—";
   return `<tr class="align-top"><td class="${TD} pr-3"><a href="${esc(rowPage(r, board))}" class="font-mono text-primary hover:text-accent transition-colors">${esc(r.flight_number)}</a>${time}${type}${mark}${assigned}</td><td class="${TD} hidden sm:table-cell pr-3 text-secondary">${types}</td><td class="${TD} text-right">${oddsCellHtml(r, { lazy })}</td></tr>`;
 }
 

@@ -10,6 +10,7 @@ import {
   boardDek,
   emptyBoardMessage,
   hasVerifiedRow,
+  rowAircraft,
   rowMarker,
 } from "./route-flights-copy";
 import { Pill } from "./ui/tone";
@@ -17,15 +18,14 @@ import { Pill } from "./ui/tone";
 function FlightCell({ row, board }: { row: RouteFlightRow; board: RouteFlightBoard }) {
   const pill = assignmentPill(row);
   const marker = rowMarker(row, board);
+  const [type] = rowAircraft(row);
   return (
     <Td className="pr-3">
       <a href={row.page} className="font-mono text-primary hover:text-accent transition-colors">
         {row.flight_number}
       </a>
       {row.departure_label && <span className="text-muted"> · {row.departure_label}</span>}
-      {row.aircraft_types[0] && (
-        <span className="text-muted sm:hidden"> · {row.aircraft_types[0]}</span>
-      )}
+      {type && <span className="text-muted sm:hidden"> · {type}</span>}
       {marker && <span className="text-xs text-muted"> · {marker}</span>}
       {pill && " "}
       {pill && (
@@ -109,7 +109,7 @@ export function RouteFlightsSection({
               <tr key={row.flight_number} className="align-top">
                 <FlightCell row={row} board={board} />
                 <Td optional className="pr-3 text-secondary">
-                  {row.aircraft_types.length ? row.aircraft_types.join(", ") : "—"}
+                  {rowAircraft(row).join(", ") || "—"}
                 </Td>
                 <Td numeric>
                   <div
