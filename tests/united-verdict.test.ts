@@ -12,10 +12,12 @@ import type { Database } from "bun:sqlite";
 import { describe, expect, test } from "bun:test";
 import {
   cascadeSubfleetDiscovery,
+  computeWifiConsensus,
   logVerification,
   updateFleetVerificationResult,
   updateShipNumber,
 } from "../src/database/database";
+import { equippedSql } from "../src/database/sql/equipped";
 import { metrics } from "../src/observability";
 import { type VerifyPlaneDeps, verifyPlane } from "../src/scripts/fleet-discovery";
 import { verifyPlaneStarlink } from "../src/scripts/starlink-verifier";
@@ -468,6 +470,80 @@ describe("verifyPlaneStarlink write paths (injected checker)", () => {
     const tags = await captureLoggerTags(() => run(db, starlinkOn(SWAP_TAIL)));
     expect(tags.has("starlink-verifier")).toBe(true);
     expect(tags.has("united-verdict")).toBe(false);
+    db.close();
+  });
+});
+
+describe("an unsettled check clears a verdict only on a Starlink read", () => {
+  const DAY = 86400;
+  const FLIGHT = {
+    tail_number: TAIL,
+    flight_number: "UA100",
+    departure_airport: "KSFO",
+    arrival_airport: "KEWR",
+    departure_time: Math.floor(Date.now() / 1000) + 6 * 3600,
+    arrival_time: Math.floor(Date.now() / 1000) + 11 * 3600,
+  };
+  const noneOn = (tail: string) =>
+    checkResult({ hasStarlink: false, tailNumber: tail, wifiProvider: "None" });
+  const run = (db: Database, result: StarlinkCheckResult) =>
+    verifyPlaneStarlink(db, TAIL, FLIGHT, true, undefined, { checker: async () => result });
+  const storedRead = (db: Database, daysAgo: number, provider: string) =>
+    db
+      .query(
+        `INSERT INTO starlink_verification_log (tail_number, source, checked_at, has_starlink, wifi_provider, tail_confirmed, airline)
+         VALUES (?, 'united', ?, ?, ?, 1, 'UA')`
+      )
+      .run(
+        TAIL,
+        Math.round(Date.now() / 1000 - daysAgo * DAY),
+        provider === "Starlink" ? 1 : 0,
+        provider
+      );
+  const counted = (db: Database) =>
+    db
+      .query(`SELECT 1 FROM starlink_planes sp WHERE sp.TailNumber = ? AND ${equippedSql("sp")}`)
+      .get(TAIL) != null;
+
+  // The review's N1N: three Starlink reads over six days, four months back,
+  // then "None" every three days. The settle drops every "None" as the
+  // regional flap, so no read is left; clearing the listing put the jet on
+  // the count with no evidence for it.
+  test("a None listing on an established Starlink history stays None on a flap read", async () => {
+    const db = makeSyntheticDb();
+    addPlane(db, TAIL, "None");
+    addFleet(db, TAIL, "unknown");
+    for (const d of [130, 127, 124]) storedRead(db, d, "Starlink");
+    for (let d = 100; d >= 1; d -= 3) storedRead(db, d, "None");
+    expect(counted(db)).toBe(false);
+    await run(db, noneOn(TAIL));
+    expect(computeWifiConsensus(db, TAIL, { airline: "UA" })).toMatchObject({
+      verdict: null,
+      rule: "regional_flap",
+    });
+    expect(planeWifi(db, TAIL)).toBe("None");
+    expect(counted(db)).toBe(false);
+    db.close();
+  });
+
+  test("a read that agrees with the verdict leaves it, too few to settle or not", async () => {
+    const db = makeSyntheticDb();
+    addPlane(db, TAIL, "Viasat");
+    addFleet(db, TAIL, "unknown");
+    await run(db, viasatOn(TAIL));
+    expect(planeWifi(db, TAIL)).toBe("Viasat");
+    expect(counted(db)).toBe(false);
+    db.close();
+  });
+
+  test("a Starlink read still clears a verdict of another provider", async () => {
+    const db = makeSyntheticDb();
+    addPlane(db, TAIL, "Viasat");
+    addFleet(db, TAIL, "unknown");
+    storedRead(db, 2, "Viasat");
+    await run(db, starlinkOn(TAIL));
+    expect(planeWifi(db, TAIL)).toBeNull();
+    expect(counted(db)).toBe(true);
     db.close();
   });
 });
