@@ -34,7 +34,7 @@ type Database = ReturnType<typeof openDatabase>;
 type FlightUpdate = Pick<
   Flight,
   "flight_number" | "departure_airport" | "arrival_airport" | "departure_time" | "arrival_time"
->;
+> & { departed_at?: number };
 
 interface FlightAPI {
   getUpcomingFlights(
@@ -127,7 +127,13 @@ async function pollTailFlights(
           outcome = "empty";
         } else {
           debug(`Found ${flights.length} upcoming flights for ${tailNumber}`);
-          updateFlights(db, tailNumber, flights);
+          const held = updateFlights(db, tailNumber, flights);
+          span.setTag("flights.held_overlapping", held);
+          if (held > 0) {
+            metrics.distribution(DISTRIBUTIONS.UPCOMING_OVERLAP_HELD, held, {
+              airline: normalizeAirlineTag(airline),
+            });
+          }
           updateLastFlightCheck(db, tailNumber, true);
           debug(`Successfully updated ${flights.length} upcoming flights for ${tailNumber}`);
           recordSourceSuccess(db, "flight_schedule", "ALL");
