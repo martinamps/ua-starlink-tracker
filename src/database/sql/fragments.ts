@@ -128,6 +128,17 @@ export function firstReadStampSql(sp: string): string {
 }
 
 /**
+ * An upcoming_flights row from a read of its own tail's schedule, not one a
+ * check of the airline's site put on a departure (database/site-swap.ts). A
+ * tail's last read, and the updater's, are dated by these rows alone: a
+ * placed row is news of one departure, not a read of its plane's schedule.
+ * `alias` is the table's alias, "" for none.
+ */
+export function scheduleReadRow(alias = ""): string {
+  return `${alias ? `${alias}.` : ""}placed_by IS NULL`;
+}
+
+/**
  * A future leg the log still holds after its tail's schedule was refreshed
  * without it: the plane was swapped off. The updater only follows equipped
  * tails, so nothing newer replaces the row, and the board kept showing the
@@ -141,7 +152,7 @@ export const SUPERSEDED_FUTURE_LEG = `uf.departure_time > ?
     EXISTS (
       SELECT 1 FROM upcoming_flights r
       WHERE r.tail_number = uf.tail_number AND r.airline = uf.airline
-        AND r.last_updated > uf.last_seen
+        AND r.last_updated > uf.last_seen AND ${scheduleReadRow("r")}
     )
     AND NOT EXISTS (
       SELECT 1 FROM upcoming_flights m

@@ -18,7 +18,10 @@
  * usually gets; on the roster lap, which polls every unlisted plane of a band
  * alike, they do. A lookup picks the flight, whatever flies it. The odds price
  * a number's types by a lookup's rows and the lap's (unbiasedSighting in
- * starlink-predictor.ts), never by a listed plane's polls.
+ * starlink-predictor.ts), never by a listed plane's polls. A check of the
+ * airline's site that finds another plane on the flight it looked at
+ * (site-swap.ts) writes that plane's row as a poll does: the flight was
+ * picked for the plane checked, not for itself.
  */
 
 import type { Database } from "bun:sqlite";
@@ -47,7 +50,7 @@ import {
   tailEquippedSql,
   tailEvidence,
 } from "./sql/equipped";
-import { airlineIn, firstReadStampSql, placeholders } from "./sql/fragments";
+import { airlineIn, firstReadStampSql, placeholders, scheduleReadRow } from "./sql/fragments";
 import { DAY_SEC } from "./sql/windows";
 
 export const ASSIGNMENT_LOG_DDL = `
@@ -239,9 +242,10 @@ const NEWER = "excluded.last_seen >= last_seen";
 // took before departure is kept, and a row first written after it says when.
 const READ_BEFORE_DEPARTURE = "excluded.starlink_read_at <= excluded.departure_time";
 
-/** Who wrote a sighting: the flight updater reading a tail it follows, or a
- * lookup of the flight number. */
-export type AssignmentSource = "poll" | "lookup";
+/** Who wrote a sighting: the flight updater reading a tail it follows, a
+ * lookup of the flight number, or a check of the airline's site that found
+ * another aircraft on the flight it looked at (site-swap.ts). */
+export type AssignmentSource = "poll" | "lookup" | "check";
 
 /**
  * Upsert one row per scheduled leg; first_seen survives, last_seen moves
@@ -1127,7 +1131,7 @@ export function getLoggedDepartureTimes(
       `SELECT l.dep_date, l.departure_airport, l.arrival_airport, l.departure_time,
               l.withdrawn_at, l.starlink, l.last_seen,
               (SELECT MAX(uf.last_updated) FROM upcoming_flights uf
-                WHERE uf.tail_number = l.tail_number) AS schedule_read_at
+                WHERE uf.tail_number = l.tail_number AND ${scheduleReadRow("uf")}) AS schedule_read_at
        FROM flight_assignment_log l
        WHERE ${a.sql} AND l.flight_number IN (${placeholders(variants)})
          AND l.dep_date >= ? AND l.dep_date <= ?

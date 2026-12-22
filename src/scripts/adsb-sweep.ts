@@ -27,6 +27,7 @@ import {
   recordAirborneSightings,
   setMeta,
 } from "../database/database";
+import { scheduleReadRow } from "../database/sql/fragments";
 import { DAY_SEC } from "../database/sql/windows";
 import {
   COUNTERS,
@@ -748,7 +749,12 @@ function emitShadowKpis(
 ): void {
   const tracked = new Set(
     (
-      db.query("SELECT DISTINCT tail_number FROM upcoming_flights WHERE airline = 'UA'").all() as {
+      db
+        .query(
+          `SELECT DISTINCT tail_number FROM upcoming_flights
+            WHERE airline = 'UA' AND ${scheduleReadRow()}`
+        )
+        .all() as {
         tail_number: string;
       }[]
     ).map((r) => r.tail_number)
