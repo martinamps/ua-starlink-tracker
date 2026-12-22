@@ -121,7 +121,6 @@ import {
   type WifiMismatch,
   airlineServedAirports,
   airlineServesAirports,
-  bumpDiscoveryPriority,
   cacheFlightRoute,
   computeWifiConsensus,
   countStarlinkPlanes,
@@ -194,6 +193,7 @@ import {
   getVerificationSummary,
   getWifiMismatches,
   isRosterLapTail,
+  requeueNamedTail,
   routeHasData,
   routeIsRecent,
   warmFleetPageData,
@@ -918,13 +918,13 @@ function buildReader(db: Database, scope: Scope): ScopedReader {
     getFleetEntryByTail: (tail) => getFleetEntryByTail(db, tail, airlines),
     computeWifiConsensus: (tail, opts) =>
       computeWifiConsensus(db, tail, { ...opts, airline: airlines }),
-    bumpDiscoveryPriority: (tail) => bumpDiscoveryPriority(db, tail, airlines),
+    bumpDiscoveryPriority: (tail) => requeueNamedTail(db, tail, airlines),
     assignedTails: {
       getStarlinkPlaneByTail: (tail) => getStarlinkPlaneByTail(db, tail, flown),
       getFleetEntryByTail: (tail) => getFleetEntryByTail(db, tail, flown),
       computeWifiConsensus: (tail, opts) =>
         computeWifiConsensus(db, tail, { ...opts, airline: flown }),
-      bumpDiscoveryPriority: (tail) => bumpDiscoveryPriority(db, tail, flown),
+      bumpDiscoveryPriority: (tail) => requeueNamedTail(db, tail, flown),
     },
 
     getQatarScheduleByFlight: (v, s, e) => getQatarScheduleByFlight(db, v, s, e),
