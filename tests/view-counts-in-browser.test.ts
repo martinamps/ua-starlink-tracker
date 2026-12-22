@@ -423,7 +423,8 @@ browserDescribe(import.meta.path, NO_CHROMIUM, "counts sent by a browser", () =>
         await settle(t.page);
         await t.page.reload({ waitUntil: "load" });
         await settle(t.page);
-        expect(answers()).toEqual([{ airline: "united", answer: "unknown", surface: "undated" }]);
+        // No history of its own: the new-number estimate, counted as odds.
+        expect(answers()).toEqual([{ airline: "united", answer: "likely", surface: "undated" }]);
         expect(asked.filter((a) => a === VIEW_TAP)).toHaveLength(1);
       } finally {
         await t.close();

@@ -2,6 +2,8 @@ import type { AnswerKind } from "../../observability/view-words";
 import {
   bandLabel,
   capitalize,
+  coldEstimate,
+  flightLabel,
   flightShare,
   fmt,
   longDate,
@@ -28,8 +30,9 @@ export interface UsualAnswer {
   kind: AnswerKind;
   /** What the answer rests on: the flight's own history, the aircraft seen on
    * it, its flight-number band's share (the same for every number in the
-   * band), raw checks, or nothing yet. */
-  basis: "flight_history" | "aircraft" | "band" | "checks" | "none";
+   * band), raw checks, the model's estimate for a number with no history, or
+   * nothing yet. */
+  basis: "flight_history" | "aircraft" | "band" | "checks" | "estimate" | "none";
 }
 
 const QUESTION = "Does this flight have Starlink?";
@@ -95,6 +98,18 @@ export function usualAnswer(flight: FlightFacts): UsualAnswer {
       tone: "neutral",
       kind: "likely",
       basis: "checks",
+    };
+  }
+  // No history of its own, but the model still prices a new number: the same
+  // estimate and sentence the dated answer gives, labelled as ours.
+  if (pred) {
+    return {
+      sentence: coldEstimate(pred.probability, pred.method, fn),
+      figure: flightLabel(pred.probability, pred.n_observations),
+      caption: "Our estimate for a new flight number",
+      tone: PROB_TIER_TONE[probTier(pred.probability)],
+      kind: "likely",
+      basis: "estimate",
     };
   }
   return {
