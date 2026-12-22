@@ -714,6 +714,12 @@ function buildTools(scope: Scope) {
             description: "Destination airport IATA code (e.g. 'LAX', 'DEN'). Case-insensitive.",
             examples: ["LAX"],
           },
+          date: {
+            type: "string",
+            description:
+              "Optional YYYY-MM-DD: only departures on that day, by the departure airport's local calendar. Pass it whenever the user names a day; a busy airport has more flights in one day than one answer can list.",
+            examples: ["2026-05-15"],
+          },
           limit: {
             type: "integer",
             minimum: 1,
@@ -3548,9 +3554,12 @@ function approxShare(
 
 function toolSearchStarlinkFlights(
   reader: ScopedReader,
-  args: { origin?: unknown; destination?: unknown; limit?: unknown }
+  args: { origin?: unknown; destination?: unknown; limit?: unknown; date?: unknown }
 ): ToolResult {
-  const limit = typeof args.limit === "number" && args.limit > 0 ? Math.min(args.limit, 100) : 20;
+  const limit = typeof args.limit === "number" && args.limit >= 1 ? Math.min(args.limit, 100) : 20;
+  const sentDate = typeof args.date === "string" ? args.date.trim() : "";
+  const read = sentDate ? readToolDate(sentDate) : null;
+  if (read?.kind === "invalid") return invalidDateError(read);
   const airports = airportArgs("search_starlink_flights", args, "either");
   if ("content" in airports) return airports;
   const { origin, destination } = airports;
@@ -3576,23 +3585,51 @@ function toolSearchStarlinkFlights(
   if (origin) flights = flights.filter((f) => f.departure_airport.toUpperCase() === origin);
   if (destination) flights = flights.filter((f) => f.arrival_airport.toUpperCase() === destination);
 
+  // The day is each departure airport's own: an evening flight's UTC day is
+  // already the next one.
+  const dated = read ? datedAs(read, () => origin ?? null, "the departure airport") : null;
+  noteDateLine(dated?.line ?? null);
+  const localDay = (f: (typeof flights)[number]) =>
+    airportLocalDate(f.departure_airport, f.departure_time) ??
+    `${new Date(f.departure_time * 1000).toISOString().slice(0, 10)} UTC`;
+  if (dated) flights = flights.filter((f) => localDay(f).startsWith(dated.date));
+  // With no origin, "today" is the last place on Earth still on it, so a day is
+  // past only once it is past everywhere.
+  const today =
+    airportLocalDate(origin ?? "", now) ??
+    new Date((now - 12 * 3600) * 1000).toISOString().slice(0, 10);
+  // One early assignment anywhere stretches dataHorizon over a day that is
+  // hardly filled, so these days are told how planes are assigned instead.
+  const unfilled = dated !== null && dated.date >= addDaysISO(today, 2);
+
   flights.sort((a, b) => a.departure_time - b.departure_time);
   const total = flights.length;
   const shown = flights.slice(0, limit);
 
   noteAnswer(total === 0 ? "empty" : "firm");
   if (total === 0) {
+    const when = dated ? `on ${dated.date}` : "in the next ~2 days";
     const routeDesc = origin && destination ? `${origin}→${destination}` : origin || destination;
+    if (dated && dated.date < today) {
+      return textResult(
+        `${dated.date} is past, and this tool lists only flights still to leave, so it can't say which flights for ${routeDesc} had Starlink that day.`
+      );
+    }
     // Sending an airport the tracker has never met on to the route tools would
     // dead-end there, so it gets the reason in place of that advice.
     const unseen = pinnedCfg ? unseenAirports(pinnedCfg, reader, origin, destination) : [];
     if (pinnedCfg && unseen.length > 0) {
       return textResult(
-        `No scheduled Starlink flights found for ${routeDesc} in the next ~2 days.\n\n${noFlightsOnRecordNote(pinnedCfg, unseen)}`
+        `No scheduled Starlink flights found for ${routeDesc} ${when}.\n\n${noFlightsOnRecordNote(pinnedCfg, unseen)}`
+      );
+    }
+    if (unfilled) {
+      return textResult(
+        `No scheduled Starlink flights found yet for ${routeDesc} ${when}.\n\nNote: planes are assigned to flights only about two days ahead, so the list for ${dated.date} is incomplete or not published yet. For that day, use predict_route_starlink or plan_starlink_itinerary for probability-based planning instead — absence from this tool does NOT mean no Starlink.`
       );
     }
     return textResult(
-      `No scheduled Starlink flights found for ${routeDesc} in the next ~2 days.\n\nNote: this tool only sees published aircraft assignments through ~${dataHorizon}. If you need dates beyond that, use predict_route_starlink or plan_starlink_itinerary for probability-based planning instead — absence from this tool does NOT mean no Starlink.`
+      `No scheduled Starlink flights found for ${routeDesc} ${when}.\n\nNote: this tool only sees published aircraft assignments through ~${dataHorizon}. If you need dates beyond that, use predict_route_starlink or plan_starlink_itinerary for probability-based planning instead — absence from this tool does NOT mean no Starlink.`
     );
   }
 
@@ -3602,12 +3639,26 @@ function toolSearchStarlinkFlights(
     const rowCfg = pinnedCfg ?? AIRLINES[f.airline] ?? null;
     const fn = rowCfg ? marketingFlightNumber(rowCfg, f.flight_number) : f.flight_number;
     const dep = new Date(f.departure_time * 1000).toISOString().slice(0, 16).replace("T", " ");
-    return `${toolCell(fn)} ${toolCell(f.departure_airport)}→${toolCell(f.arrival_airport)} dep ${dep}Z (tail ${toolCell(f.tail_number)})`;
+    return `${toolCell(fn)} ${toolCell(f.departure_airport)}→${toolCell(f.arrival_airport)} dep ${dep}Z (tail ${toolCell(f.tail_number)}), departure date ${localDay(f)}`;
   });
 
-  const routeDesc = origin && destination ? `${origin}→${destination}` : origin || destination;
+  const routeDesc = `${origin && destination ? `${origin}→${destination}` : origin || destination}${dated ? ` on ${dated.date}` : ""}`;
+  const last = shown[shown.length - 1];
+  const narrower = [
+    dated ? null : "date (YYYY-MM-DD)",
+    destination ? null : "a destination",
+    origin ? null : "an origin",
+    limit < 100 ? "a higher limit (100 at most)" : null,
+  ].filter((w) => w !== null);
+  const cut =
+    total > shown.length
+      ? `\n\nThis list stops at a departure on ${localDay(last)}; ${total - shown.length} later departures are not shown.${narrower.length > 0 ? ` To see them, pass any of: ${narrower.join(", ")}.` : ""}`
+      : "";
+  const reach = unfilled
+    ? `Planes are assigned to flights only about two days ahead, so the list for ${dated.date} is still incomplete. For that day's odds, use predict_route_starlink or plan_starlink_itinerary.`
+    : `Schedule data extends through ~${dataHorizon}. For dates beyond that, use predict_route_starlink or plan_starlink_itinerary.`;
   return textResult(
-    `Found ${total} scheduled Starlink flight${total === 1 ? "" : "s"} for ${routeDesc} (showing ${shown.length}):\n\n${lines.join("\n")}\n\nScheduled = the currently assigned aircraft is Starlink-equipped (verified or listed); an aircraft swap can still change it. Schedule data extends through ~${dataHorizon}. For dates beyond that, use predict_route_starlink or plan_starlink_itinerary.`
+    `Found ${total} scheduled Starlink flight${total === 1 ? "" : "s"} for ${routeDesc}${unfilled ? " so far" : ""} (showing ${shown.length}):\n\n${lines.join("\n")}${cut}\n\nScheduled = the currently assigned aircraft is Starlink-equipped (verified or listed); an aircraft swap can still change it. ${reach}`
   );
 }
 
