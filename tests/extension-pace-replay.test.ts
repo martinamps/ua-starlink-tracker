@@ -605,29 +605,36 @@ describe("the store extension's busy sittings, 20 to 22 Dec 2026", () => {
   // and how many of them wanted a live lookup (given, or refused by share or
   // queue). A page ends at a gap of more than ten seconds or past 35 cards;
   // which cards wanted a lookup was not counted, so they are spread evenly.
-  const SITTINGS: [number, number, number][][] = [
+  //
+  // First, how many checks the caller had open at once. One tab of 1.2.0 has
+  // one, but sampled traces show checks starting while another was open in
+  // most of these sittings: two tabs, two people behind one address, or
+  // another program. A trace names no caller, so each count is the one whose
+  // refusals at six in a row come nearest to those counted.
+  type Page = [sec: number, cards: number, lookups: number];
+  const SITTINGS: [number, Page[]][] = [
     // biome-ignore format: one sitting a line
-    [[0,22,14],[60,23,14],[100,25,15],[150,35,8],[190,12,0],[230,19,2]],
+    [2, [[0,22,14],[60,23,14],[100,25,15],[150,35,8],[190,12,0],[230,19,2]]],
     // biome-ignore format: one sitting a line
-    [[0,27,14],[90,32,10],[110,19,14],[160,27,13],[220,2,0]],
+    [1, [[0,27,14],[90,32,10],[110,19,14],[160,27,13],[220,2,0]]],
     // biome-ignore format: one sitting a line
-    [[0,8,3],[20,35,8],[40,19,5]],
+    [1, [[0,8,3],[20,35,8],[40,19,5]]],
     // biome-ignore format: one sitting a line
-    [[0,30,28],[50,34,13],[80,30,16]],
+    [1, [[0,30,28],[50,34,13],[80,30,16]]],
     // biome-ignore format: one sitting a line
-    [[0,26,15]],
+    [1, [[0,26,15]]],
     // biome-ignore format: one sitting a line
-    [[0,31,9],[10,31,7],[70,30,13],[80,32,6],[110,6,3],[140,4,2],[210,4,2],[230,34,11],[260,31,3],[270,28,20],[280,57,0],[300,5,0]],
+    [2, [[0,31,9],[10,31,7],[70,30,13],[80,32,6],[110,6,3],[140,4,2],[210,4,2],[230,34,11],[260,31,3],[270,28,20],[280,57,0],[300,5,0]]],
     // biome-ignore format: one sitting a line
-    [[0,29,0],[30,28,0],[100,29,20],[160,31,11],[230,32,0],[260,35,27],[290,29,20],[370,33,15],[420,3,3],[470,29,0],[520,36,14],[530,1,1],[550,28,6],[580,25,9]],
+    [4, [[0,29,0],[30,28,0],[100,29,20],[160,31,11],[230,32,0],[260,35,27],[290,29,20],[370,33,15],[420,3,3],[470,29,0],[520,36,14],[530,1,1],[550,28,6],[580,25,9]]],
     // biome-ignore format: one sitting a line
-    [[0,26,19],[150,31,10]],
+    [1, [[0,26,19],[150,31,10]]],
     // biome-ignore format: one sitting a line
-    [[0,22,18]],
+    [4, [[0,22,18]]],
     // biome-ignore format: one sitting a line
-    [[0,31,9]],
+    [4, [[0,31,9]]],
     // biome-ignore format: one sitting a line
-    [[0,18,18],[30,6,6],[50,3,3],[90,2,2],[110,2,2],[130,2,2]],
+    [1, [[0,18,18],[30,6,6],[50,3,3],[90,2,2],[110,2,2],[130,2,2]]],
   ];
   const PAGE_READ_SEC = 60;
 
@@ -640,11 +647,12 @@ describe("the store extension's busy sittings, 20 to 22 Dec 2026", () => {
   }
 
   /**
-   * One sitting as 1.2.0 plays it (content.js at 1.2.0): one card at a time,
-   * in page order, and no pass for a page searched while another still runs.
+   * One sitting as 1.2.0 plays it (content.js at 1.2.0): cards in page order,
+   * `open` at a time, and no pass for a page searched while another still runs.
    */
   async function sitting(
-    pages: [number, number, number][],
+    open: number,
+    pages: Page[],
     asker: LookupAsker,
     updaterFromMs: number
   ): Promise<Seen> {
@@ -660,13 +668,15 @@ describe("the store extension's busy sittings, 20 to 22 Dec 2026", () => {
       const startMs = T0_MS + sec * 1000;
       const untilMs = T0_MS + (pages[p + 1]?.[0] ?? sec + PAGE_READ_SEC) * 1000;
       const wanted = (n: number) => Math.floor((n * lookups) / cards);
-      const card = (n: number) => {
-        if (n === cards) {
-          passing = false;
+      let dealt = 0;
+      let idle = 0;
+      const lane = () => {
+        if (dealt === cards) {
+          if (++idle === open) passing = false;
           return;
         }
-        const next = () =>
-          replay.at(replay.nowMs + replay.nextCardMs, ORDER.call, () => card(n + 1));
+        const n = dealt++;
+        const next = () => replay.at(replay.nowMs + replay.nextCardMs, ORDER.call, lane);
         const inTime = () => (replay.nowMs <= untilMs ? 1 : 0);
         if (wanted(n + 1) === wanted(n)) {
           seen.stored += inTime();
@@ -682,7 +692,7 @@ describe("the store extension's busy sittings, 20 to 22 Dec 2026", () => {
       replay.at(startMs, ORDER.call, () => {
         if (passing) return;
         passing = true;
-        card(0);
+        for (let i = 0; i < open; i++) lane();
       });
     });
     await replay.run();
@@ -694,8 +704,8 @@ describe("the store extension's busy sittings, 20 to 22 Dec 2026", () => {
     const sum: Seen = { live: 0, stored: 0, refused: 0, updaterWaitMs: 0 };
     const starts = Array.from({ length: 8 }, (_, i) => 1_000 + i * 3_000);
     for (const from of starts) {
-      for (const pages of SITTINGS) {
-        const one = await sitting(pages, asker, from);
+      for (const [open, pages] of SITTINGS) {
+        const one = await sitting(open, pages, asker, from);
         sum.live += one.live / starts.length;
         sum.stored += one.stored / starts.length;
         sum.refused += one.refused / starts.length;
@@ -705,15 +715,18 @@ describe("the store extension's busy sittings, 20 to 22 Dec 2026", () => {
     return sum;
   }
 
-  test("sixteen in a row gives them half as many live answers again, and costs the updater no longer a wait", async () => {
+  test("sixteen in a row gives them over a third more live answers, and costs the updater no longer a wait", async () => {
     const now = await allSittings(store);
     // `other` still has the six in a row that 1.2.0 had.
     const before = await allSittings({ caller: "other", key: `api:${ME}` });
     const said = (s: Seen) =>
       `${Math.round(s.live)} live, ${Math.round(s.stored)} stored, ${Math.round(s.refused)} refused, updater waits ${s.updaterWaitMs} ms at most`;
     console.log(`store sittings, 20 to 22 Dec: before ${said(before)}; now ${said(now)}`);
-    expect(now.live).toBeGreaterThan(1.45 * before.live);
-    expect(now.refused).toBeLessThan(0.55 * before.refused);
+    // The gain is the one-at-a-time sittings'. With two or more open, the
+    // queue refuses a caller before its share does, and a longer share gives
+    // it nothing.
+    expect(now.live).toBeGreaterThan(1.35 * before.live);
+    expect(now.refused).toBeLessThan(0.8 * before.refused);
     // A longer pass can outlast the next search, which 1.2.0 then skips:
     // at twenty in a row and more, stored answers go missing that way.
     expect(now.stored).toBeGreaterThan(0.99 * before.stored);

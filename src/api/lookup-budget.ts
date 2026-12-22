@@ -75,15 +75,19 @@ export const SINGLE_ALLOWANCE: LookupAllowance = { atOnce: 2, burst: 6, perMin: 
 // A browser, on our page or not, holds no more at once and gets no more a
 // minute, but takes sixteen in a row. The store's extension (1.2.0) is one: it
 // names itself in no way, and asks the thirty or so cards of a results page
-// one after another, up to 28 of them needing a lookup. At six in a row, its
-// share refused 232 of the 483 lookups its busy sittings wanted from 20 to 22
-// Dec 2026, and a refused card shows no badge.
+// one after another, up to 28 of them needing a lookup. At six in a row, the
+// share refused 232 of the 483 lookups that callers in its dress wanted in
+// their busy sittings from 20 to 22 Dec 2026, and a refused card shows no
+// badge.
 //
 // Sixteen, not the pass's whole need, because 1.2.0 starts no new pass while
 // one is running: a search made meanwhile gets no badge at all. Places are 2s
 // apart, so sixteen lookups are half a minute. Those sittings replayed, 6 / 16
-// / 20 / 34 in a row: live answers in before the next search 189 / 285 / 304 /
-// 336, stored ones 667 / 663 / 620 / 563 (tests/extension-pace-replay.test.ts).
+// / 20 / 34 in a row: live answers in before the next search 148 / 204 / 211 /
+// 223, stored ones 746 / 742 / 721 / 721 (tests/extension-pace-replay.test.ts).
+// The gain is all in the sittings that asked one card at a time. In the rest,
+// traces show two or more checks open at once: there the queue refuses first,
+// and a longer share gives nothing.
 //
 // 1 Dec's burst came in the same dress. With the updater at nine points of its
 // round, 2,070 seconds in all, it shed a person at 27 against 25 with six in a
