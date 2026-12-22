@@ -3008,7 +3008,11 @@ function toolPlanStarlinkItinerary(
     if (it.total_flight_hours !== null && it.expected_starlink_hours !== null) {
       const ratio =
         it.coverage_ratio !== null ? ` (${unseen ?? probLabel(it.coverage_ratio)})` : "";
-      timeSummary = ` · **~${fmtHours(it.expected_starlink_hours)} Starlink** / ~${fmtHours(it.total_flight_hours)} flying${ratio}`;
+      const wholeTrip =
+        it.via.length > 0 && typeof it.elapsed_hours === "number"
+          ? ` · ~${fmtHours(it.elapsed_hours)} total trip`
+          : "";
+      timeSummary = ` · **~${fmtHours(it.expected_starlink_hours)} Starlink** / ~${fmtHours(it.total_flight_hours)} flying${ratio}${wholeTrip}`;
     } else if (it.coverage === "partial") {
       const knownStarlink = it.legs.reduce(
         (s, l) => (l.duration_hours !== null ? s + l.probability * l.duration_hours : s),
