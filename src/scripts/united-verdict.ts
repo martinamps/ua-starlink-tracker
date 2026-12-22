@@ -318,7 +318,7 @@ function settleConsensus(
     if (getFleetEntryByTail(db, tail)?.starlink_status !== status) {
       bumpDiscoveryPriority(db, tail, "UA");
     }
-  } else if (clearOnAmbiguous) {
+  } else if (clearOnAmbiguous && unsettledMayClear(listing?.verified_wifi ?? null, consensus)) {
     // Ambiguous — clear to NULL so the check-flight filter
     // (IS NULL OR = 'Starlink') falls through to spreadsheet trust.
     updateVerifiedWifi(db, tail, "UA", null);
@@ -332,8 +332,30 @@ function settleConsensus(
       );
     }
     log.info(`${tail}${tag}: consensus ambiguous, verified_wifi cleared (${consensus.reason})`);
+  } else if (clearOnAmbiguous) {
+    (log.debug ?? log.info)(
+      `${tail}${tag}: consensus unsettled with no Starlink read, verified_wifi stays ${listing?.verified_wifi} (${consensus.reason})`
+    );
   }
   return consensus;
+}
+
+/**
+ * Whether an unsettled consensus may clear the listing's verdict. A cleared
+ * listing counts (sql/equipped.ts, evidence 5), so clearing a verdict of
+ * another provider or of no Wi-Fi puts the tail on the count. That takes a
+ * Starlink read among the reads the settle weighed. A window of united.com
+ * "None" reads after a Starlink one (the regional flap, which the settle
+ * drops as no evidence either way) has none, nor do reads that agree with
+ * the verdict: neither may count a tail our reads settled off Starlink,
+ * whatever its Starlink history. The hourly reconcile writes nothing on an
+ * unsettled consensus; this
+ * keeps a check's settle from doing more on the same reads. A Starlink
+ * verdict still clears, which leaves the tail counted, unverified.
+ */
+function unsettledMayClear(listingWifi: string | null, consensus: WifiConsensus): boolean {
+  if (listingWifi === null || listingWifi === "Starlink") return true;
+  return consensus.starlinkPct > 0;
 }
 
 /**
