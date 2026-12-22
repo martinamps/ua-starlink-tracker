@@ -79,8 +79,18 @@ const planned = async (origin: string, destination: string) =>
     message: string;
   };
 
+/** Alaska's row on the hub's route comparison, which prints its reason. */
+const compared = async (origin: string, destination: string) => {
+  const { results } = (await jsonOf(
+    app,
+    `/api/compare-route?origin=${origin}&destination=${destination}`,
+    HUB
+  )) as { results: Array<Record<string, unknown>> };
+  return results.find((r) => r.airline === "AS") as Record<string, unknown>;
+};
+
 const ONE_KIND =
-  "~100% Starlink — Hawaiian-operated (A330/A321neo) on the flights seen here. " +
+  "~100% Starlink — Hawaiian-operated (A330/A321neo) on the flights seen here this week. " +
   "Mainline (737/787), if it flies this route too: ~16%.";
 const TWO_KINDS =
   "16%–100% Starlink — Depends on flight number. " +
@@ -138,17 +148,46 @@ describe("Alaska's planner on a route with more than one kind", () => {
   });
 
   test("the route compare's service sends the keys it did", async () => {
-    const { results } = (await jsonOf(
-      app,
-      "/api/compare-route?origin=LAX&destination=HNL",
-      HUB
-    )) as { results: Array<Record<string, unknown>> };
-    const alaska = results.find((r) => r.airline === "AS") as Record<string, unknown>;
+    const alaska = await compared("LAX", "HNL");
     expect(Object.keys(alaska).sort()).toEqual(
       [
         ...["accentColor", "accentText", "airline", "breakdown", "canonicalHost", "hi", "kind"],
         ...["lo", "name", "page", "probability", "reason", "routePlannerBase", "shortName"],
       ].sort()
     );
+  });
+});
+
+describe("the hub's route comparison and the assistants, by the same rule", () => {
+  const asked = async (host: string, origin: string, destination: string) =>
+    (await mcpTool(app, host, "predict_route_starlink", { origin, destination })).text;
+
+  test("the best-equipped kind alone seen: each gives the other as a possibility", async () => {
+    const tenant = await asked(AS, "LAX", "HNL");
+    expect(tenant).toContain(`: ${ONE_KIND} For a specific flight`);
+    const hub = await asked(HUB, "LAX", "HNL");
+    expect(hub).toContain(`- **Alaska Airlines**: ${ONE_KIND.replace(/\.$/, "")}\n`);
+    for (const text of [tenant, hub]) {
+      expect(text).not.toMatch(/depends on flight number/i);
+      expect(text).not.toContain("16%–100%");
+    }
+
+    const row = await compared("LAX", "HNL");
+    expect(`~100% Starlink — ${row.reason}.`).toBe(ONE_KIND);
+    // The figures and the rows under the reason are what they were.
+    expect(row).toMatchObject({ kind: "observed_mixed", lo: 1 / 6, hi: 1 });
+    expect(row.probability).toBeCloseTo((1 / 6 + 1) / 2, 9);
+    expect((row.breakdown as Array<{ key: string }>).map((b) => b.key)).toEqual([
+      "hawaiian_metal",
+      "mainline",
+    ]);
+  });
+
+  test("both kinds seen: the range, and that it depends on the flight number", async () => {
+    expect(await asked(AS, "SEA", "PDX")).toContain("16%–100% Starlink — depends on flight number");
+    expect(await asked(HUB, "SEA", "PDX")).toContain(
+      "- **Alaska Airlines**: 16%–100% Starlink — Depends on flight number"
+    );
+    expect((await compared("SEA", "PDX")).reason).toBe("Depends on flight number");
   });
 });

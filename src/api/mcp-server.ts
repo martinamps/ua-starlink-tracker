@@ -109,6 +109,7 @@ import { daysToProject } from "../outlook/odds-ahead";
 import {
   ENFORCE_ITINERARY_TIME_BUDGET,
   type RouteBaseline,
+  type RouteCompareResult,
   type RouteFlightPrediction,
   carrierPrediction,
   carrierPredictionTelemetry,
@@ -2447,6 +2448,16 @@ function formatCarrierPrediction(
   return textResult(text);
 }
 
+/**
+ * The odds a route answer leads with: the range over the kinds seen, or the
+ * one kind's share where one alone was (`reason` then says what is known of
+ * the other). Never `probability` on a mixed pair, a midpoint no flight has.
+ */
+export function routeOdds({ oneKindSeen, lo, hi, probability }: RouteCompareResult): string {
+  if (lo === undefined || hi === undefined) return approxFleetPct(probability);
+  return oneKindSeen || lo === hi ? approxFleetPct(hi) : `${shareLabel(lo)}–${shareLabel(hi)}`;
+}
+
 /** Format carrierRouteAnswer for MCP — model-less carriers' route answer. */
 function formatCarrierRoute(
   cfg: AirlineConfig,
@@ -2470,13 +2481,13 @@ function formatCarrierRoute(
   const route = `${origin}→${destination}`;
   const footer = "For a specific flight, use check_flight with the flight number and date.";
   let text: string;
-  if (r.kind === "observed_mixed" && r.lo != null && r.hi != null) {
+  if (r.kind === "observed_mixed" && !r.oneKindSeen) {
     const breakdown = r.breakdown
       .map((b) => `- ${b.label}${b.hint ? ` (${b.hint})` : ""}: ${approxFleetPct(b.pct)}`)
       .join("\n");
-    text = `**${route} (${cfg.name})**: ${shareLabel(r.lo)}–${shareLabel(r.hi)} Starlink — ${r.reason.toLowerCase()}:\n${breakdown}\n${footer}`;
+    text = `**${route} (${cfg.name})**: ${routeOdds(r)} Starlink — ${r.reason.toLowerCase()}:\n${breakdown}\n${footer}`;
   } else {
-    text = `**${route} (${cfg.name})**: ${joinSentences(`${approxFleetPct(r.probability)} Starlink — ${r.reason}`, footer)}`;
+    text = `**${route} (${cfg.name})**: ${joinSentences(`${routeOdds(r)} Starlink — ${r.reason}`, footer)}`;
   }
   return textResult(text);
 }
@@ -2540,11 +2551,7 @@ function formatHubRouteComparison(
   }
   const lines = results.map((r) => {
     if (r.kind === "no_data") return `- **${r.name}**: no route data yet`;
-    const range =
-      r.lo != null && r.hi != null
-        ? `${shareLabel(r.lo)}–${shareLabel(r.hi)}`
-        : approxFleetPct(r.probability);
-    return `- **${r.name}**: ${range} Starlink${r.reason ? ` — ${r.reason}` : ""}`;
+    return `- **${r.name}**: ${routeOdds(r)} Starlink${r.reason ? ` — ${r.reason}` : ""}`;
   });
   lines.push(...lookupLines);
   return textResult(

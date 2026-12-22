@@ -239,6 +239,7 @@ import {
   approxFleetPct,
   handleMcpRequest,
   mcpToolIndex,
+  routeOdds,
   unseenAirports,
 } from "../api/mcp-server";
 import { OPENAPI_PATH, openApiDocument } from "../api/openapi";
@@ -421,7 +422,6 @@ import {
   monthDay,
   pct as pctLabel,
   pctWhole,
-  shareLabel,
   sharePhrase,
   shortDate,
   zonedDeparture,
@@ -2359,17 +2359,11 @@ function kindWithNumbers({ label, hint }: SubfleetBreakdown): string {
  * LAX-HNL read "~57%" under a list of flights at ~100%.
  */
 function routeAnswerSentence(r: RouteCompareResult): string {
-  if (r.oneKindSeen && r.hi !== undefined) {
-    return joinSentences(`${approxFleetPct(r.hi)} Starlink — ${r.oneKindSeen}`);
-  }
-  if (r.kind !== "observed_mixed" || r.lo === undefined || r.hi === undefined || r.lo === r.hi) {
-    return joinSentences(`${approxFleetPct(r.probability)} Starlink — ${r.reason}`);
-  }
-  const kinds = r.breakdown.map((b) => `${kindWithNumbers(b)}: ${approxFleetPct(b.pct)}`);
-  return joinSentences(
-    `${shareLabel(r.lo)}–${shareLabel(r.hi)} Starlink — ${r.reason}`,
-    kinds.join("; ")
-  );
+  const kinds =
+    r.kind === "observed_mixed" && !r.oneKindSeen
+      ? r.breakdown.map((b) => `${kindWithNumbers(b)}: ${approxFleetPct(b.pct)}`)
+      : [];
+  return joinSentences(`${routeOdds(r)} Starlink — ${r.reason}`, kinds.join("; "));
 }
 
 function planRouteAnswer(

@@ -127,6 +127,17 @@ describe("route compare: the band of the aircraft seen on the pair", () => {
     logged("UA384", "N203UA", "DEN", "HNL", 3);
     route("UA3920", "DEN", "HNL", { seen: 4, durationSec: 27000 });
 
+    // ORD-OMA: regional jets this week; United's own planes, which we don't
+    // poll without Starlink, were last looked up 12 days ago.
+    route("UA5300", "ORD", "OMA", { seen: 4, durationSec: 5400 });
+    logged("UA5300", "N101EX", "ORD", "OMA", 2);
+    flown("UA1800", "N204UA", "OMA", "ORD", 12, 2);
+    // DEN-ASE: regional jets this week, and on the one older number too,
+    // though it is a mainline-range one.
+    route("UA5400", "DEN", "ASE", { seen: 4, durationSec: 3600 });
+    logged("UA5400", "N102EX", "DEN", "ASE", 2);
+    flown("UA1900", "N101EX", "DEN", "ASE", 12, 1);
+
     // EWR-ACK: a summer Express route, last flown five months ago.
     route("UA5700", "EWR", "ACK", { lastSeenDaysAgo: 150, seen: 30, durationSec: 4800 });
     route("UA5701", "ACK", "EWR", { lastSeenDaysAgo: 150, seen: 28, durationSec: 4800 });
@@ -203,8 +214,31 @@ describe("route compare: the band of the aircraft seen on the pair", () => {
     expect(r?.breakdown.map((b) => b.key)).toEqual(["express", "mainline"]);
     expect(r?.lo).toBeCloseTo(0.25, 6);
     expect(r?.hi).toBeCloseTo(1, 6);
-    expect(r?.reason).toBe("Depends on flight number · no flight seen this week");
+    expect(r?.reason).toBe(
+      "United Express on the flights seen here · no flight seen this week. United mainline, if it flies this route too: ~25%"
+    );
     expect(compareRouteForAirline(AIRLINES.UA, ua(), "ACK", "EWR")).toEqual(r);
+  });
+
+  test("Express alone this week: mainline on record earlier is said to be", () => {
+    for (const [o, d] of [
+      ["ORD", "OMA"],
+      ["OMA", "ORD"],
+    ]) {
+      const r = compareRouteForAirline(AIRLINES.UA, ua(), o, d);
+      expect(r?.reason, `${o}-${d}`).toBe(
+        "United Express on the flights seen here this week. United mainline, seen here earlier: ~25%"
+      );
+      // The words alone: the week still decides the figures.
+      expect(r).toMatchObject({ kind: "observed_mixed", lo: 0.25, hi: 1, probability: 0.625 });
+    }
+  });
+
+  test("Express alone this week and on record: mainline is only a possibility", () => {
+    const r = compareRouteForAirline(AIRLINES.UA, ua(), "DEN", "ASE");
+    expect(r?.reason).toBe(
+      "United Express on the flights seen here this week. United mainline, if it flies this route too: ~25%"
+    );
   });
 
   test("a mainline pair nobody flew this week reads mainline, and says so", () => {

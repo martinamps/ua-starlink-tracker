@@ -1414,11 +1414,12 @@ export interface RouteCompareResult {
   breakdown: SubfleetBreakdown[];
   reason: string;
   /**
-   * Set on an observed_mixed pair where flights of one kind alone were seen,
-   * the best-equipped: the words for it, which give the other kind as a
-   * possibility. /api/compare-route leaves it out.
+   * Set on an observed_mixed pair where flights of one kind alone were seen
+   * this week (or, with none this week, ever), the best-equipped: `reason`
+   * says whether the other kind was seen earlier or only may fly it, and
+   * routeOdds gives the share of the one seen. /api/compare-route leaves it out.
    */
-  oneKindSeen?: string;
+  oneKindSeen?: true;
 }
 
 const fmt = (n: number) => n.toLocaleString("en-US");
@@ -2929,6 +2930,17 @@ export function observedSubfleets(
   destination: string,
   nowSec = unixNow()
 ): Set<string> {
+  const numbers = boardNumbers(reader, origin, destination, nowSec);
+  return bandsFlying(cfg, reader, origin, destination, numbers);
+}
+
+/** Every number the route board lists on a pair, either way round. */
+function boardNumbers(
+  reader: ScopedReader,
+  origin: string,
+  destination: string,
+  nowSec: number
+): Set<string> {
   const numbers = new Set<string>();
   for (const [o, d] of [
     [origin, destination],
@@ -2937,7 +2949,39 @@ export function observedSubfleets(
     const { legsByFlight, sightings } = routeBoardFlights(reader, o, d, nowSec);
     for (const fn of [...legsByFlight.keys(), ...sightings.keys()]) numbers.add(fn);
   }
-  return bandsFlying(cfg, reader, origin, destination, numbers);
+  return numbers;
+}
+
+/** Every number on record for a pair, either way round and of any age. */
+function recordNumbers(reader: ScopedReader, origin: string, destination: string): Set<string> {
+  const numbers = new Set<string>();
+  for (const [o, d] of [
+    [origin, destination],
+    [destination, origin],
+  ]) {
+    for (const f of reader.getRouteFlightNumbers(o, d).flightNumbers) numbers.add(f.flight_number);
+    for (const fn of reader.getFlownRouteNumbers(o, d)) numbers.add(fn);
+  }
+  return numbers;
+}
+
+/**
+ * Whether a band this week's board doesn't show was seen flying the pair
+ * earlier. Each number costs a read of its year, so this week's, already
+ * read, are left out, and the first that flew the band ends it.
+ */
+function seenEarlier(
+  cfg: AirlineConfig,
+  reader: ScopedReader,
+  origin: string,
+  destination: string,
+  band: string
+): boolean {
+  const week = boardNumbers(reader, origin, destination, unixNow());
+  for (const fn of recordNumbers(reader, origin, destination)) {
+    if (!week.has(fn) && bandsFlying(cfg, reader, origin, destination, [fn]).has(band)) return true;
+  }
+  return false;
 }
 
 /**
@@ -2960,14 +3004,7 @@ export function pairSubfleets(
 ): { seen: Set<string>; thisWeek: boolean } {
   const week = observedSubfleets(cfg, reader, origin, destination, nowSec);
   if (week.size > 0) return { seen: week, thisWeek: true };
-  const numbers = new Set<string>();
-  for (const [o, d] of [
-    [origin, destination],
-    [destination, origin],
-  ]) {
-    for (const f of reader.getRouteFlightNumbers(o, d).flightNumbers) numbers.add(f.flight_number);
-    for (const fn of reader.getFlownRouteNumbers(o, d)) numbers.add(fn);
-  }
+  const numbers = recordNumbers(reader, origin, destination);
   return { seen: bandsFlying(cfg, reader, origin, destination, numbers), thisWeek: false };
 }
 
@@ -3134,6 +3171,11 @@ export function compareRouteForAirline(
     const lowSibling = inferable.find((p) => p.key !== sf.key && p.pct < 0.5);
     if (sf.pct === maxPct && lowSibling) {
       const bd = [sf, lowSibling].sort((a, b) => b.pct - a.pct);
+      // A week without the other kind proves little: United's planes without
+      // Starlink are seen only when someone looks their flight up. So say it
+      // is this week's flights, and whether older records hold the other kind.
+      const seenHere = `${shortLabel(sf.label)} on the flights seen here`;
+      const heldBefore = thisWeek && seenEarlier(cfg, reader, o, d, lowSibling.key);
       result = {
         ...brand(cfg),
         kind: "observed_mixed",
@@ -3141,8 +3183,8 @@ export function compareRouteForAirline(
         lo: lowSibling.pct,
         hi: sf.pct,
         breakdown: bd,
-        reason: dated("Depends on flight number"),
-        oneKindSeen: `${dated(`${shortLabel(sf.label)} on the flights seen here`)}. ${shortLabel(lowSibling.label)}, if it flies this route too: ${approxShare(lowSibling.pct)}`,
+        oneKindSeen: true,
+        reason: `${thisWeek ? `${seenHere} this week` : dated(seenHere)}. ${shortLabel(lowSibling.label)}, ${heldBefore ? "seen here earlier" : "if it flies this route too"}: ${approxShare(lowSibling.pct)}`,
       };
     } else {
       result = {
