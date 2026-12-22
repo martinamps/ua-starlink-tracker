@@ -1983,12 +1983,17 @@ async function verdictFromRows(
     deps.predict ??
     ((r: ScopedReader, fn: string) =>
       predictLegOrFlight(r, fn, leg?.origin ?? null, leg?.destination ?? null, now));
+  const pred = predict(reader, normalized);
   return {
     verdict: {
       kind: "prediction",
       window,
       normalized,
-      pred: predict(reader, normalized),
+      // The date is near enough to look up, our own list holds no Starlink
+      // plane for the flight, and the lookup that would have named its plane
+      // was refused or failed. The odds count neither, so the figure stands
+      // and its grade does not: our extension shows no badge on a low grade.
+      pred: fr24Error ? { ...pred, confidence: "low" } : pred,
       fr24Error,
       ...(fr24Shed ? { fr24Shed } : {}),
     },

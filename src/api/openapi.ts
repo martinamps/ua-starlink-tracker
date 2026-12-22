@@ -187,7 +187,9 @@ const SCHEMAS: Record<string, Schema> = {
       prediction: obj(
         {
           probability: num("0 to 1"),
-          confidence: str(),
+          confidence: str(
+            "The model's grade: `high`, `medium` or `low`. Also `low` for a near date whose live lookup was refused or failed; `message` then says so."
+          ),
           n_observations: int("Past departures the odds rest on."),
           n_recent_observations: int(),
         },
