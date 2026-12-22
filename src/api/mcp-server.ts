@@ -3728,7 +3728,7 @@ function handleInitialize(
     ].filter((l) => l !== null);
     fleetParagraph =
       scope === "UA"
-        ? `Fleet reality:\n• Express/regional (UA3000-6999): ${expressPct} Starlink\n• Mainline (UA1-2999, 737/787/etc): only ${mainlinePct} Starlink\n\n`
+        ? `Fleet reality:\n• Express/regional (UA3000-6999): ${expressPct} Starlink\n• Mainline (UA1-2999, 737/787/etc): ${mainlinePct} Starlink\n\n`
         : lines.length > 0
           ? `Fleet reality (${carrier}):\n${lines.join("\n")}\n\n`
           : "";

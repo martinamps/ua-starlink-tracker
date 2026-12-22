@@ -203,6 +203,8 @@ describe("every surface states the rule's percent", () => {
       };
       const reality = init.result.instructions.match(/Fleet reality[\s\S]*?\n\n/)?.[0] ?? "";
       expect(reality).not.toMatch(/\d\.\d%|~/);
+      // A share is given, never judged: "only 37%" can't stand past half.
+      expect(reality).not.toMatch(/\bonly\b/i);
     }
     expect(seen).toBeGreaterThan(0);
   });
