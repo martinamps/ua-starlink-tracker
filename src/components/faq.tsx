@@ -101,15 +101,19 @@ export function homeFaqJsonLd(
   return jsonLdBlock(faqJsonLd(homeFaqItems(entries, stats), dateModified));
 }
 
+/** In a column under 17rem (a phone at large text) the toggle moves into the
+ * panel's right padding, so a question keeps the row's whole width and no
+ * word breaks unless it is wider than the row: beside the toggle, a long
+ * word in the fallback font pushed the toggle past the screen. */
 function Accordion({ item }: { item: FaqEntry }) {
   return (
     <details className="group py-4">
-      <summary className="flex cursor-pointer list-none items-start justify-between">
-        <h3 className="font-display text-base text-secondary transition-colors group-hover:text-accent">
+      <summary className="relative flex cursor-pointer list-none items-start justify-between">
+        <h3 className="font-display text-base text-secondary transition-colors group-hover:text-accent @max-[17rem]/main:min-w-0 @max-[17rem]/main:wrap-break-word">
           {item.q}
         </h3>
         <svg
-          className="ml-4 h-4 w-4 flex-shrink-0 text-muted transition-transform group-open:rotate-45"
+          className="ml-4 h-4 w-4 flex-shrink-0 text-muted transition-transform group-open:rotate-45 @max-[17rem]/main:absolute @max-[17rem]/main:-right-4 @max-[17rem]/main:ml-0"
           fill="none"
           viewBox="0 0 24 24"
           stroke="currentColor"
