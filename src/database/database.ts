@@ -3183,50 +3183,6 @@ export function getSubfleetPenetration(
   return out;
 }
 
-/**
- * All flight numbers observed flying NONSTOP between two airports (either
- * direction) for a given marketing carrier. Union of upcoming_flights
- * (operator-correct, ~48h window) and flight_routes (longer history,
- * filtered by carrier-prefix GLOB since it has no airline column).
- * Returns bare numeric strings so OO5579/SKW5579/UA5579 dedupe.
- */
-export function getObservedDirectFlightNumbers(
-  db: Database,
-  airline: string,
-  prefixes: readonly string[],
-  origin: string,
-  destination: string
-): string[] {
-  const upcoming = db
-    .query(
-      `SELECT DISTINCT flight_number FROM upcoming_flights
-       WHERE airline = ?
-         AND ((departure_airport = ? AND arrival_airport = ?)
-           OR (departure_airport = ? AND arrival_airport = ?))`
-    )
-    .all(airline, origin, destination, destination, origin) as { flight_number: string }[];
-
-  const glob = flightNumberGlob(prefixes);
-  const cached = glob.clause
-    ? (db
-        .query(
-          `SELECT DISTINCT flight_number FROM flight_routes
-           WHERE ((origin = ? AND destination = ?) OR (origin = ? AND destination = ?))
-             AND (${glob.clause})`
-        )
-        .all(origin, destination, destination, origin, ...glob.params) as {
-        flight_number: string;
-      }[])
-    : [];
-
-  const seen = new Set<string>();
-  for (const r of [...upcoming, ...cached]) {
-    const m = r.flight_number.match(/(\d+)$/);
-    if (m) seen.add(m[1]);
-  }
-  return [...seen];
-}
-
 /** True if the airline serves both airports — gates inferred_absent so it
  * never fires for routes the airline doesn't fly. Checks flight_routes (the
  * historical cache, populated by any lookup) in addition to upcoming_flights

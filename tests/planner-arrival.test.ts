@@ -13,7 +13,11 @@ import type { RouteFlightBoard } from "../src/api/route-flights";
 import { renderRouteFlights } from "../src/client/route-flights";
 import { wireRoutePlanner } from "../src/client/route-planner";
 import { createReaderFactory } from "../src/database/reader";
-import { compareRouteForAirline, subfleetBreakdown } from "../src/scripts/starlink-predictor";
+import {
+  compareRouteForAirline,
+  observedSubfleets,
+  subfleetBreakdown,
+} from "../src/scripts/starlink-predictor";
 import { createApp } from "../src/server/app";
 import { airportPlaceName } from "../src/utils/airport-names";
 import { resolveAirport } from "../src/utils/airport-search";
@@ -358,12 +362,7 @@ describe("a search named in the planner's address", () => {
       for (const pair of asPairs) {
         const r = compareRouteForAirline(cfg, reader, pair.origin, pair.destination);
         const label = `${pair.origin}-${pair.destination}`;
-        const seen = new Set(
-          reader
-            .getObservedDirectFlightNumbers([cfg.iata, cfg.icao], pair.origin, pair.destination)
-            .map((fn) => cfg.subfleets.find((s) => s.match(fn))?.key)
-            .filter(Boolean)
-        );
+        const seen = observedSubfleets(cfg, reader, pair.origin, pair.destination);
         if (r?.kind !== "observed_mixed") {
           // No midpoint: one kind's own share, or no figure at all.
           if (r && r.probability >= 0) {
