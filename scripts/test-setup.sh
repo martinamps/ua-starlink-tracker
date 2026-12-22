@@ -42,9 +42,9 @@ INSERT OR IGNORE INTO upcoming_flights (tail_number, flight_number, departure_ai
          ('N999HA', 'HA0013', 'HNL', 'KOA', 1774200000, 1774206000, 1774190000, 'HA'),
          ('N644AS', 'AS118',  'SEA', 'SAN', 1774200000, 1774215000, 1774190000, 'AS'),
          ('A7-TST', 'QR9999', 'DOH', 'LHR', 1774200000, 1774230000, 1774190000, 'QR'),
-         -- compareRoute fixtures: UA must touch SEA + AUS (no direct SFO-AUS so
-         -- inferred_absent fires); SEA-SFO needs both mainline and express flight
-         -- numbers; ORD-LAX needs mainline only. AS needs SFO + AUS reach.
+         -- compareRoute fixtures: UA touches SFO + AUS but flies no SFO-AUS, so
+         -- that pair answers empty rather than a guessed share; SEA-SFO needs
+         -- both mainline and express flight numbers; ORD-LAX needs mainline only.
          ('N12345', 'UA499',  'SEA', 'SFO', 1774200000, 1774206000, 1774190000, 'UA'),
          ('N12345', 'UA5301', 'SEA', 'SFO', 1774200000, 1774206000, 1774190000, 'UA'),
          ('N12345', 'UA1967', 'ORD', 'LAX', 1774200000, 1774215000, 1774190000, 'UA'),

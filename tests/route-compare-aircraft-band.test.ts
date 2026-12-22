@@ -12,6 +12,11 @@
  * numbers on mainline jets: the compare also took route-cache rows the board
  * leaves out, last seen before the week or failing its history rule, and
  * priced them by number range on pairs no regional jet can fly.
+ *
+ * A pair the board lists nothing on this week is read from its records, not
+ * from its absence. Newark-Nantucket, a summer Express route, read mainline's
+ * 37% in December: nobody flew it, so the Express share it "lacked" proved
+ * nothing.
  */
 
 import type { Database } from "bun:sqlite";
@@ -63,6 +68,17 @@ describe("route compare: the band of the aircraft seen on the pair", () => {
     ).run(fn, departureLocalDate(o, dep), o, d, tail, dep, dep + 5 * 3600, dep, dep);
   }
 
+  /** A departure past the log's week, in the flown record's year. */
+  function flown(fn: string, tail: string, o: string, d: string, daysAgo: number, blockH = 11) {
+    const dep = now - daysAgo * DAY_SEC;
+    db.query(
+      `INSERT INTO flown_assignments
+         (airline, flight_number, dep_date, departure_airport, arrival_airport, tail_number,
+          starlink, departure_time, arrival_time, first_seen, last_seen)
+       VALUES ('UA', ?, ?, ?, ?, ?, NULL, ?, ?, ?, ?)`
+    ).run(fn, departureLocalDate(o, dep), o, d, tail, dep, dep + blockH * 3600, dep, dep);
+  }
+
   beforeAll(() => {
     db = makeFreshDb();
     // Express 2 of 2 equipped, mainline 1 of 4: the bands read 100% and 25%.
@@ -110,6 +126,21 @@ describe("route compare: the band of the aircraft seen on the pair", () => {
     route("UA384", "DEN", "HNL", { durationSec: 27000 });
     logged("UA384", "N203UA", "DEN", "HNL", 3);
     route("UA3920", "DEN", "HNL", { seen: 4, durationSec: 27000 });
+
+    // EWR-ACK: a summer Express route, last flown five months ago.
+    route("UA5700", "EWR", "ACK", { lastSeenDaysAgo: 150, seen: 30, durationSec: 4800 });
+    route("UA5701", "ACK", "EWR", { lastSeenDaysAgo: 150, seen: 28, durationSec: 4800 });
+    // SFO-NRT: a mainline number the cache last saw 40 days ago.
+    route("UA837", "SFO", "NRT", { lastSeenDaysAgo: 40, seen: 5, durationSec: 39600 });
+    // RNO-HNL: United serves both airports (SFO-RNO, SFO-HNL), never the pair.
+    // LAX-LHR: a 777 nonstop only lookups have seen, past the log's week, so
+    // it is on no route-cache row.
+    flown("UA935", "N203UA", "LHR", "LAX", 12);
+    flown("UA935", "N203UA", "LHR", "LAX", 30);
+    // IAH-AMS: a daily 777 nonstop one lookup caught, once in the record.
+    flown("UA20", "N203UA", "IAH", "AMS", 21);
+    // SFO-BZN: a regional number held once, as a lookup miss leaves.
+    flown("UA4801", "N101EX", "SFO", "BZN", 40, 2);
   });
   afterAll(() => db.close());
 
@@ -163,6 +194,65 @@ describe("route compare: the band of the aircraft seen on the pair", () => {
       const r = compareRouteForAirline(AIRLINES.UA, ua(), o, d);
       expect(r?.kind, `${o}-${d}`).toBe("observed_single");
       expect(r?.probability, `${o}-${d}`).toBeCloseTo(0.25, 6);
+    }
+  });
+
+  test("a pair nobody flew this week reads its records, not an absent Express share", () => {
+    const r = compareRouteForAirline(AIRLINES.UA, ua(), "EWR", "ACK");
+    expect(r?.kind).toBe("observed_mixed");
+    expect(r?.breakdown.map((b) => b.key)).toEqual(["express", "mainline"]);
+    expect(r?.lo).toBeCloseTo(0.25, 6);
+    expect(r?.hi).toBeCloseTo(1, 6);
+    expect(r?.reason).toBe("Depends on flight number · no flight seen this week");
+    expect(compareRouteForAirline(AIRLINES.UA, ua(), "ACK", "EWR")).toEqual(r);
+  });
+
+  test("a mainline pair nobody flew this week reads mainline, and says so", () => {
+    const r = compareRouteForAirline(AIRLINES.UA, ua(), "SFO", "NRT");
+    expect(r?.kind).toBe("observed_single");
+    expect(r?.breakdown.map((b) => b.key)).toEqual(["mainline"]);
+    expect(r?.probability).toBeCloseTo(0.25, 6);
+    expect(r?.reason).toEndWith(" · no flight seen this week");
+  });
+
+  test("a nonstop only lookups have seen reads from the flown record past the week", () => {
+    for (const [o, d] of [
+      ["LAX", "LHR"],
+      ["LHR", "LAX"],
+    ]) {
+      const r = compareRouteForAirline(AIRLINES.UA, ua(), o, d);
+      expect(r?.kind, `${o}-${d}`).toBe("observed_single");
+      expect(r?.breakdown.map((b) => b.key)).toEqual(["mainline"]);
+      expect(r?.reason).toEndWith(" · no flight seen this week");
+    }
+  });
+
+  test("a mainline nonstop held once in the flown record reads mainline", () => {
+    const r = compareRouteForAirline(AIRLINES.UA, ua(), "AMS", "IAH");
+    expect(r?.breakdown.map((b) => b.key)).toEqual(["mainline"]);
+    expect(r?.reason).toEndWith(" · no flight seen this week");
+  });
+
+  test("a regional number held once in the flown record is no nonstop", () => {
+    expect(compareRouteForAirline(AIRLINES.UA, ua(), "SFO", "BZN")?.kind).toBe("no_data");
+  });
+
+  test("a pair with no nonstop on record gets no figure, though United serves both ends", () => {
+    expect(ua().airlineServesAirports(["UA", "UAL"], "RNO", "HNL")).toBe(true);
+    const r = compareRouteForAirline(AIRLINES.UA, ua(), "RNO", "HNL");
+    expect(r?.kind).toBe("no_data");
+    expect(r?.probability).toBe(-1);
+    expect(r?.breakdown).toEqual([]);
+  });
+
+  test("a pair flown this week keeps its reading, with no note", () => {
+    for (const [o, d] of [
+      ["SFO", "HNL"],
+      ["SFO", "EWR"],
+      ["SFO", "MRY"],
+    ]) {
+      const r = compareRouteForAirline(AIRLINES.UA, ua(), o, d);
+      expect(r?.reason, `${o}-${d}`).not.toContain("this week");
     }
   });
 

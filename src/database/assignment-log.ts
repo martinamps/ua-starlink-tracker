@@ -98,6 +98,8 @@ export const ASSIGNMENT_LOG_DDL = `
     PRIMARY KEY (airline, flight_number, dep_date, departure_airport, tail_number)
   );
   CREATE INDEX IF NOT EXISTS idx_fa_dep_date ON flown_assignments(dep_date);
+  CREATE INDEX IF NOT EXISTS idx_fa_route
+    ON flown_assignments(departure_airport, arrival_airport);
   CREATE TABLE IF NOT EXISTS unread_aircraft_log (
     airline TEXT NOT NULL,
     flight_number TEXT NOT NULL,

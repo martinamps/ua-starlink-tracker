@@ -15,7 +15,7 @@ import { wireRoutePlanner } from "../src/client/route-planner";
 import { createReaderFactory } from "../src/database/reader";
 import {
   compareRouteForAirline,
-  observedSubfleets,
+  pairSubfleets,
   subfleetBreakdown,
 } from "../src/scripts/starlink-predictor";
 import { createApp } from "../src/server/app";
@@ -362,7 +362,7 @@ describe("a search named in the planner's address", () => {
       for (const pair of asPairs) {
         const r = compareRouteForAirline(cfg, reader, pair.origin, pair.destination);
         const label = `${pair.origin}-${pair.destination}`;
-        const seen = observedSubfleets(cfg, reader, pair.origin, pair.destination);
+        const { seen } = pairSubfleets(cfg, reader, pair.origin, pair.destination);
         if (r?.kind !== "observed_mixed") {
           // No midpoint: one kind's own share, or no figure at all.
           if (r && r.probability >= 0) {
