@@ -463,6 +463,8 @@ export interface ScopedReader {
     fromDate: string,
     nowSec: number
   ): string[];
+  /** The operating partner's own reader, for what only its planes can answer. */
+  partnerReader(code: AirlineCode): ScopedReader;
   getFlightHistorySummary(variants: string[]): FlightHistorySummary;
   getFlightRoutePairs(variants: string[]): FlightRoutePair[];
   /** Newest observation for the airline (unix sec), the reference point for
@@ -898,6 +900,7 @@ function buildReader(db: Database, scope: Scope): ScopedReader {
     getFlownRouteNumbers: (o, d) => getFlownRouteNumbers(db, soleAirline(), o, d),
     getStarlinkPairDates: (o, d, from, now) =>
       getStarlinkPairDates(db, soleAirline(), o, d, from, now),
+    partnerReader: (code) => buildReader(db, code),
     getFlightHistorySummary: (v) => getFlightHistorySummary(db, v, airlines),
     getFlightRoutePairs: (v) => getFlightRoutePairs(db, v, airlines),
     getObservationAnchor: () => (scope === "ALL" ? 0 : getObservationAnchor(db, scope)),

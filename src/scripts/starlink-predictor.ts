@@ -2871,7 +2871,8 @@ export function routeBoardFlights(
  * 8, and its band alone priced the pair 36-77% with no regional jet on it.
  * A number the board leaves out adds nothing: SFO-EWR and DEN-HNL read
  * 37-78% from regional-range numbers the route cache held from before the
- * week, on pairs no regional jet can fly.
+ * week, on pairs no regional jet can fly. A band an operating partner flies
+ * also needs the partner's own route rule to say yes (typeRuleAnswer).
  */
 export function observedSubfleets(
   cfg: AirlineConfig,
@@ -2931,21 +2932,36 @@ function bandsFlying(
 ): Set<string> {
   const onPair = (a: string, b: string | null) =>
     (a === origin && b === destination) || (a === destination && b === origin);
+  // The partner's rule decides its band here as it decides the partner's own
+  // line: Lihue-Oakland read "Hawaiian-operated 100%" on Alaska's line from old
+  // AS800s, and Honolulu-Kahului from one-off Airbus flights (AS9922).
+  const partnerFlies = new Map<string, boolean>();
+  const credited = (sf: SubfleetDef): boolean => {
+    if (!sf.flownBy) return true;
+    let flies = partnerFlies.get(sf.flownBy);
+    if (flies === undefined) {
+      const partner = AIRLINES[sf.flownBy];
+      const own = reader.partnerReader(partner.code);
+      flies = (typeRuleAnswer(partner, own, origin, destination)?.probability ?? 0) > 0;
+      partnerFlies.set(sf.flownBy, flies);
+    }
+    return flies;
+  };
   const seen = new Set<string>();
+  const add = (sf: SubfleetDef | undefined) => {
+    if (sf && credited(sf)) seen.add(sf.key);
+  };
   for (const fn of numbers) {
-    const flown = new Map<string, number>();
+    const flown = new Map<SubfleetDef, number>();
     for (const r of reader.getSightedAircraft(buildAirlineFlightNumberVariants(cfg, fn), "")) {
       const sf = onPair(r.departure_airport, r.arrival_airport)
         ? aircraftSubfleet(cfg, r.aircraft_type)
         : undefined;
-      if (sf) flown.set(sf.key, (flown.get(sf.key) ?? 0) + 1);
+      if (sf) flown.set(sf, (flown.get(sf) ?? 0) + 1);
     }
     const most = Math.max(0, ...flown.values());
-    if (most === 0) {
-      const band = cfg.subfleets.find((s) => s.match(fn));
-      if (band) seen.add(band.key);
-    }
-    for (const [key, n] of flown) if (n === most) seen.add(key);
+    if (most === 0) add(cfg.subfleets.find((s) => s.match(fn)));
+    for (const [sf, n] of flown) if (n === most) add(sf);
   }
   return seen;
 }

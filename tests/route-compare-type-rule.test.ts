@@ -6,7 +6,9 @@
  * Kona-Seattle and Kahului-San Diego, which only Alaska's 737s fly. The rule
  * says yes for any pair with one end in Hawaii, and the only check was that
  * Hawaiian serves each airport. Its Airbuses fly under Alaska's numbers, so
- * the sightings are read by the plane.
+ * the sightings are read by the plane. Alaska's line answers for the same
+ * planes under its own numbers, so its Hawaiian-operated band rests on the rule
+ * too.
  */
 
 import type { Database } from "bun:sqlite";
@@ -46,16 +48,23 @@ describe("Hawaiian's route rule needs its Airbus seen on the pair", () => {
     o: string,
     d: string,
     daysAgo: number,
-    { table = "flight_assignment_log", tail = "N380HA", airline = "HA", withdrawn = false } = {}
+    {
+      table = "flight_assignment_log",
+      tail = "N380HA",
+      airline = "HA",
+      number = "AS810",
+      withdrawn = false,
+    } = {}
   ) {
     const dep = now - daysAgo * DAY_SEC;
     db.query(
       `INSERT INTO ${table}
          (airline, flight_number, dep_date, departure_airport, arrival_airport, tail_number,
           starlink, departure_time, arrival_time, first_seen, last_seen, withdrawn_at)
-       VALUES (?, 'AS810', ?, ?, ?, ?, NULL, ?, ?, ?, ?, ?)`
+       VALUES (?, ?, ?, ?, ?, ?, NULL, ?, ?, ?, ?, ?)`
     ).run(
       airline,
+      number,
       departureLocalDate(o, dep),
       o,
       d,
@@ -178,6 +187,80 @@ describe("Hawaiian's route rule needs its Airbus seen on the pair", () => {
       expect(r?.reason).toContain("717");
     }
     expectNothing("LAX", "SEA");
+  });
+
+  describe("Alaska's line follows the same rule for its Hawaiian-operated flights", () => {
+    const AS = AIRLINES.AS;
+    const alaska = () => createReaderFactory(db)("AS");
+    const bands = (o: string, d: string) =>
+      compareRouteForAirline(AS, alaska(), o, d)?.breakdown.map((b) => b.key);
+    const cached = (fn: string, o: string, d: string, daysAgo: number, durationSec: number) =>
+      db
+        .query(
+          `INSERT INTO flight_routes (flight_number, origin, destination, duration_sec,
+             first_seen_at, last_seen_at, seen_count) VALUES (?, ?, ?, ?, ?, ?, 5)`
+        )
+        .run(fn, o, d, durationSec, now - 200 * DAY_SEC, now - daysAgo * DAY_SEC);
+
+    test("its Airbuses fly the pair, this week or in the 30 days: the band stays", () => {
+      expect(bands("KOA", "LAX")).toContain("hawaiian_metal");
+      flown("LIH", "LAX", 10);
+      flown("LAX", "LIH", 12);
+      expect(bands("LIH", "LAX")).toContain("hawaiian_metal");
+    });
+
+    test("an old AS800 number on a pair they left: no Hawaiian-operated 100%", () => {
+      cached("AS851", "LIH", "OAK", 60, 5 * 3600);
+      flown("LIH", "OAK", 60);
+      flown("OAK", "LIH", 62);
+      expect(compareRouteForAirline(AS, alaska(), "LIH", "OAK")).toMatchObject({
+        kind: "no_data",
+        breakdown: [],
+      });
+    });
+
+    test("an Airbus ferried between two islands is not the island flight", () => {
+      for (const daysAgo of [1, 3, 5]) seen("HNL", "OGG", daysAgo);
+      cached("AS1055", "HNL", "OGG", 20, 45 * 60);
+      expect(compareRouteForAirline(AS, alaska(), "HNL", "OGG")).toMatchObject({
+        kind: "observed_single",
+        probability: 0,
+        breakdown: [{ key: "hawaiian_interisland" }],
+      });
+    });
+
+    test("nor one ferried between two mainland cities, and Alaska's own jets still count", () => {
+      for (const daysAgo of [1, 3]) seen("LAX", "SMF", daysAgo);
+      seen("LAX", "SMF", 2, { tail: "N983AK", airline: "AS", number: "AS1234" });
+      expect(bands("LAX", "SMF")).toEqual(["mainline"]);
+    });
+
+    test("the compare API, both assistants and Alaska's planner follow", async () => {
+      const app = createApp(db);
+      const hub = SITES.airline.canonicalHost;
+      const as = SITES.alaska.canonicalHost;
+      cached("AS851", "LIH", "OAK", 60, 5 * 3600);
+      const answers = async (origin: string, destination: string) => [
+        JSON.stringify(
+          await jsonOf(app, `/api/compare-route?origin=${origin}&destination=${destination}`, hub)
+        ),
+        (await mcpTool(app, as, "predict_route_starlink", { origin, destination })).text,
+      ];
+      for (const said of await answers("KOA", "LAX")) expect(said).toContain("Hawaiian-operated");
+      for (const said of await answers("LIH", "OAK")) {
+        expect(said).not.toContain("Hawaiian-operated");
+        expect(said).not.toContain("100%");
+      }
+      const plan = JSON.stringify(
+        await jsonOf(app, "/api/plan-route?origin=LIH&destination=OAK", as)
+      );
+      expect(plan).toContain("determined by aircraft type");
+      const { text } = await mcpTool(app, hub, "predict_route_starlink", {
+        origin: "LIH",
+        destination: "OAK",
+      });
+      expect(text).not.toContain("100%");
+    });
   });
 
   test("the compare API and the assistant route tool follow", async () => {

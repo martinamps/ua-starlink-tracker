@@ -66,6 +66,10 @@ export interface SubfleetDef {
    * number only implies the aircraft: a flight we know is on another family
    * is answered for that aircraft, not for the band. */
   families?: readonly string[];
+  /** The operating partner whose planes fly the band, one with a routeTypeRule:
+   * a route credits the band only where that rule says yes for the partner
+   * itself (bandsFlying in starlink-predictor.ts). */
+  flownBy?: string;
 }
 
 export interface PageBrand {
@@ -702,6 +706,7 @@ const AIRLINE_DEFS = {
         flightNumberHint: "AS800-999",
         penetrationOverride: 1,
         families: ["A330", "A321"],
+        flownBy: "HA",
         match: (fn) => isHaMetal(flightNum(fn)),
       },
       {
