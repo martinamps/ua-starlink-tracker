@@ -141,6 +141,7 @@ import { capToQuietSources, readSourceState } from "./source-health";
 import { SPEED_SAMPLES_ADDED_COLUMNS, SPEED_SAMPLES_DDL } from "./speed-samples";
 import {
   SHOP_EXIT_STANDS_SECS,
+  UNITED_STARLINK_READ_WHERE,
   equippedSql,
   equippedTier,
   fleetStatusFromWifi,
@@ -181,9 +182,9 @@ import {
   withAirline,
 } from "./sql/fragments";
 import {
-  UNITED_STARLINK_READ_WHERE,
   independentListingSql,
   listedNotCountedSql,
+  regionalFlapSql,
   uncountedReason,
 } from "./sql/listed-not-counted";
 import { heldOnFutureTabSql } from "./sql/sightings";
@@ -5127,10 +5128,16 @@ export interface WifiConsensus {
 /**
  * united.com flaps Starlink↔"Not offered" on regionals: in the Aug-29 snapshot
  * every one of 34 runs of 3+ consecutive None after a Starlink observation
- * went back to Starlink. So once a tail has ever been seen with Starlink on
- * united.com, a later united "None" is not evidence — only a named competing
- * provider (Viasat, Panasonic, Thales, Gogo) can flip it negative. Tails with
- * no Starlink history (N786SK: 20× None) keep None as a real verdict.
+ * went back to Starlink. So while regionalFlapSql holds (a Starlink read on
+ * united.com, and not yet REGIONAL_FLAP_ENDS since the last one), a united
+ * "None" is not evidence — only a named competing provider (Viasat,
+ * Panasonic, Thales, Gogo) can flip it negative. Tails with no Starlink
+ * history (N786SK: 20× None) keep None as a real verdict, and so does a tail
+ * whose flap has ended (N641SY), unless its Starlink history is established
+ * (ESTABLISHED_STARLINK). There None stays no evidence either way: only
+ * SUSTAINED_OTHER's named reads overturn such a history, and a month of None
+ * fed to holdEstablishedStarlink would come out a Starlink verdict, counting
+ * a listing our reads had settled off Starlink.
  */
 const DISCOUNT_UNITED_NONE_AFTER_STARLINK = true;
 
@@ -5146,14 +5153,25 @@ function isUnitedNoneObservation(o: {
   );
 }
 
-function hasPriorUnitedStarlink(db: Database, tailNumber: string, airline: AirlineFilter): boolean {
-  const q = withAirline(`tail_number = ? AND ${UNITED_STARLINK_READ_WHERE}`, airline, "", [
-    tailNumber,
-  ]);
-  return (
-    db.query(`SELECT 1 FROM starlink_verification_log WHERE ${q.sql} LIMIT 1`).get(...q.params) !=
-    null
-  );
+function regionalFlapHolds(
+  db: Database,
+  tailNumber: string,
+  airline: AirlineFilter,
+  now: number
+): boolean {
+  const ofTail =
+    airline === undefined
+      ? "tail_number = _q.tail"
+      : "tail_number = _q.tail AND airline IN (SELECT value FROM json_each(_q.airlines))";
+  const row = db
+    .query(
+      `SELECT ${regionalFlapSql(ofTail, "_q.now")} AS flap
+       FROM (SELECT ? AS tail, ? AS airlines, ? AS now) _q`
+    )
+    .get(tailNumber, JSON.stringify(airline === undefined ? [] : airlineCodes(airline)), now) as {
+    flap: number;
+  };
+  return row.flap === 1;
 }
 
 type ConsensusObservation = {
@@ -5183,14 +5201,16 @@ const NONE_ONLY_AFTER_STARLINK: WifiConsensus = {
   rule: "regional_flap",
 };
 
-/** United "None" flaps dropped on a tail seen on Starlink before; null when
- * nothing named survives (see DISCOUNT_UNITED_NONE_AFTER_STARLINK). */
+/** United "None" flaps dropped while the tail's regional flap holds, or on an
+ * established Starlink history; null when nothing named survives (see
+ * DISCOUNT_UNITED_NONE_AFTER_STARLINK). */
 function discountRegionalFlaps(
   obs: ConsensusObservation[],
-  priorUnitedStarlink: () => boolean
+  flapHolds: () => boolean,
+  history: () => StarlinkHistory | null
 ): ConsensusObservation[] | null {
   if (!DISCOUNT_UNITED_NONE_AFTER_STARLINK || !obs.some(isUnitedNoneObservation)) return obs;
-  if (!priorUnitedStarlink()) return obs;
+  if (!flapHolds() && !establishedStarlink(history())) return obs;
   const named = obs.filter((o) => !isUnitedNoneObservation(o));
   return named.length === 0 ? null : named;
 }
@@ -5311,6 +5331,14 @@ type HistoryRow = Omit<StarlinkHistory, "independentListing" | "settledOff"> & {
   tail_number: string;
 };
 
+function establishedStarlink(h: StarlinkHistory | null): h is StarlinkHistory {
+  return (
+    h !== null &&
+    h.starlinkObs >= ESTABLISHED_STARLINK.minObs &&
+    h.lastStarlinkAt - h.firstStarlinkAt >= ESTABLISHED_STARLINK.minSpanSec
+  );
+}
+
 const SETTLED_OFF_WHERE = "starlink_status = 'negative'";
 
 /** All-time Starlink history per tail over the rows the settle reads (clean,
@@ -5384,13 +5412,7 @@ function holdEstablishedStarlink(
 ): WifiConsensus {
   if (c.rule !== "majority_other" && c.rule !== "ambiguous") return c;
   const h = history();
-  if (
-    !h ||
-    h.starlinkObs < ESTABLISHED_STARLINK.minObs ||
-    h.lastStarlinkAt - h.firstStarlinkAt < ESTABLISHED_STARLINK.minSpanSec
-  ) {
-    return c;
-  }
+  if (!establishedStarlink(h)) return c;
   const sustained =
     now - h.lastStarlinkAt >= SUSTAINED_OTHER.quietSec &&
     h.otherSince >= SUSTAINED_OTHER.minOtherObs &&
@@ -5452,22 +5474,24 @@ export function computeWifiConsensus(
     [tailNumber, ...sources, cutoff, ...preService.params]
   );
 
+  let history: StarlinkHistory | null | undefined;
+  const historyOf = () => {
+    if (history === undefined) history = starlinkHistory(db, tailNumber, sources, opts.airline);
+    return history;
+  };
   // Primary: only tail_confirmed=1 (post-fix clean data)
   const confirmed = discountRegionalFlaps(
     db
       .query(`SELECT has_starlink, wifi_provider, source, checked_at FROM starlink_verification_log
       WHERE ${base.sql} AND tail_confirmed = 1 ORDER BY checked_at DESC`)
       .all(...base.params) as ConsensusObservation[],
-    () => hasPriorUnitedStarlink(db, tailNumber, opts.airline)
+    () => regionalFlapHolds(db, tailNumber, opts.airline, now),
+    historyOf
   );
   if (confirmed === null) return NONE_ONLY_AFTER_STARLINK;
   if (confirmed.length > 0) {
     return withFirstRead(
-      holdEstablishedStarlink(
-        settleConsensus(confirmed, rule),
-        () => starlinkHistory(db, tailNumber, sources, opts.airline),
-        now
-      ),
+      holdEstablishedStarlink(settleConsensus(confirmed, rule), historyOf, now),
       confirmed,
       rule,
       now,
@@ -6188,7 +6212,11 @@ function reconcileAirlineConsensus(
   const heal = listed.flatMap(({ tail, current, current_at, sheet_row, sheet_gid, fleet }) => {
     const window = obsByTail.get(tail);
     if (!window) return [];
-    const obs = discountRegionalFlaps(window, () => hasPriorUnitedStarlink(db, tail, airline));
+    const obs = discountRegionalFlaps(
+      window,
+      () => regionalFlapHolds(db, tail, airline, now),
+      () => historyOf(tail)
+    );
     if (!obs?.length) return [];
     const settled = withFirstRead(
       holdEstablishedStarlink(settleConsensus(obs, rule), () => historyOf(tail), now),
@@ -6558,7 +6586,7 @@ type ListedNotCountedRow = Omit<ReportedInstall, "reason" | "observed_wifi" | "o
   listing_at: number | null;
   settled_wifi: string | null;
   settled_at: number | null;
-  ever_starlink: number;
+  regional_flap: number;
   dated: number;
   note_holds: number;
   shop_exit_ended: number;
@@ -6593,8 +6621,7 @@ export function getListedNotCounted(
             verified_wifi AS listing_wifi, verified_at AS listing_at,
             ${settled("verified_wifi")} AS settled_wifi,
             ${settled("verified_at")} AS settled_at,
-            EXISTS (SELECT 1 FROM starlink_verification_log
-                    WHERE ${ofTail} AND ${UNITED_STARLINK_READ_WHERE}) AS ever_starlink,
+            ${regionalFlapSql(ofTail, String(opts.now ?? unixNow()))} AS regional_flap,
             (SELECT COUNT(*) FROM starlink_verification_log
              WHERE ${ofTail} AND tail_confirmed = 1 AND ${CLEAN_OBSERVATION_WHERE}
                AND checked_at >= COALESCE(
@@ -6645,7 +6672,7 @@ export function getListedNotCounted(
     const why = uncountedReason({
       listingWifi: r.listing_wifi,
       settledWifi: r.settled_wifi,
-      everReadStarlink: r.ever_starlink === 1,
+      regionalFlap: r.regional_flap === 1,
       noteHolds: r.note_holds === 1,
     });
     if (!why) continue;

@@ -12,6 +12,7 @@
 
 import { UNITED_STARLINK_READ_WHERE, equippedSql, tailEquippedSql } from "./equipped";
 import { sheetSaysStarlink } from "./fragments";
+import { TRAILING_WINDOW_SEC } from "./windows";
 
 export type UncountedReason =
   /** No verdict of ours stands on the listing: never read since it appeared, or too few reads. */
@@ -31,14 +32,47 @@ export function independentListingSql(sp = ""): string {
   AND ${sheetSaysStarlink(col("wifi"))}`;
 }
 
+/** SQL over starlink_verification_log (unqualified columns): a clean "no Wi-Fi" read on united.com. */
+const UNITED_NONE_READ_WHERE = `tail_confirmed = 1 AND has_starlink = 0
+  AND source = 'united' AND error IS NULL AND wifi_provider = 'None'`;
+
 /**
- * UNITED_STARLINK_READ_WHERE (equipped.ts) is the consensus's own flap line:
- * united.com flips regional jets between Starlink and "not offered", and in
- * the Aug-2026 log every one of 34 runs of 3+ "None" after a Starlink read
- * went back to Starlink, while tails with no Starlink read kept "None" for
- * good (N786SK, 20 of 20). So "no Wi-Fi" is lasting exactly when it matches no row.
+ * When the flap is over. In our checks of united.com from 20 Nov to 20 Dec
+ * 2026 (verify_plane spans, budget-held turns left out: they read nothing),
+ * no tail read "None" after a Starlink read, and of the 125 tails that read
+ * "None" only N641SY had ever read Starlink: 2 of its 58 checks since
+ * 7 September, and every one of its 19 from 22 Nov read "None". The
+ * unbounded flap kept it counted. The August runs kept no lengths, so nothing measured
+ * sizes the end. It takes the bar SUSTAINED_OTHER (database.ts) already sets
+ * for a named provider to overturn a Starlink history: a month with no
+ * Starlink read and ten "None" reads since the last one. Past it, "None" is
+ * evidence again. Counted, not spanned, so a burst of re-reads can't end it.
  */
-export { UNITED_STARLINK_READ_WHERE };
+const REGIONAL_FLAP_ENDS = { quietSec: TRAILING_WINDOW_SEC, minNoneObs: 10 };
+
+/**
+ * SQL, true while united.com's regional flap holds for a tail: united.com
+ * flips regional jets between Starlink and "not offered", and in the Aug-2026
+ * log every one of 34 runs of 3+ "None" after a Starlink read went back to
+ * Starlink, while tails with no Starlink read kept "None" for good (N786SK,
+ * 20 of 20). So a "None" read is no evidence on a tail with a Starlink read
+ * on united.com, until REGIONAL_FLAP_ENDS. The consensus discounts by it (and
+ * on an established Starlink history whatever it says, database.ts
+ * DISCOUNT_UNITED_NONE_AFTER_STARLINK) and uncountedReason hides by it: "no
+ * Wi-Fi" is lasting exactly when it is false.
+ *
+ * `ofTail` scopes the log's unqualified columns to the tail (and its airline);
+ * `now` is a SQL expression in unix seconds. Both may be correlated.
+ */
+export function regionalFlapSql(ofTail: string, now: string): string {
+  const lastStarlink = `(SELECT MAX(checked_at) FROM starlink_verification_log
+      WHERE ${ofTail} AND ${UNITED_STARLINK_READ_WHERE})`;
+  return `(${lastStarlink} IS NOT NULL AND (
+      ${lastStarlink} > ${now} - ${REGIONAL_FLAP_ENDS.quietSec}
+      OR (SELECT COUNT(*) FROM starlink_verification_log
+          WHERE ${ofTail} AND ${UNITED_NONE_READ_WHERE} AND checked_at > ${lastStarlink})
+        < ${REGIONAL_FLAP_ENDS.minNoneObs}))`;
+}
 
 /** SQL: the starlink_planes row aliased `sp` is an independent listing of a tail no listing equips. */
 export function listedNotCountedSql(sp: string): string {
@@ -54,8 +88,8 @@ export interface UncountedInput {
   listingWifi: string | null;
   /** The roster's reading when it settled the tail 'negative', else null. */
   settledWifi: string | null;
-  /** A row matches UNITED_STARLINK_READ_WHERE. */
-  everReadStarlink: boolean;
+  /** regionalFlapSql holds: a "None" read on the tail is no evidence yet. */
+  regionalFlap: boolean;
   /** A hangar or induction note holds the listing (modHoldSql). */
   noteHolds?: boolean;
 }
@@ -74,7 +108,7 @@ export function uncountedReason(i: UncountedInput): {
   reason: UncountedReason;
   observedWifi: string | null;
 } | null {
-  const flap = (wifi: string | null) => !!wifi && isNoWifi(wifi) && i.everReadStarlink;
+  const flap = (wifi: string | null) => !!wifi && isNoWifi(wifi) && i.regionalFlap;
   if (i.listingWifi === null) {
     if (flap(i.settledWifi)) return null;
     return { reason: i.noteHolds ? "fit_pending" : "awaiting_check", observedWifi: null };
