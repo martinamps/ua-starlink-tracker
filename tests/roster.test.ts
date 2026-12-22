@@ -13,6 +13,7 @@ import {
   getTypeProgress,
   refreshFleetMeta,
 } from "../src/database/database";
+import { admitFutureTabTails } from "../src/database/future-tails";
 import { LEFT_FLEET_AFTER_SEC, fleetRoster, programmeRoster } from "../src/database/roster";
 import { makeSyntheticDb } from "./helpers";
 
@@ -139,6 +140,18 @@ describe("a tail that left the fleet source leaves the roster", () => {
       ["N803UA", NOW, true, "spreadsheet"],
     ]);
     expect(fleetRoster(db, "UA").map((t) => t.tail_number)).toEqual(["N801UA", "N802UA", "N803UA"]);
+    db.close();
+  });
+
+  test("nor does a tail the sheet's Future tab names during one", () => {
+    const old = NOW - 90 * DAY;
+    const db = withLastSeen([
+      ["N801UA", old, false],
+      ["N802UA", old, false],
+    ]);
+    // The row as the hourly sheet read makes it, stamped with today's clock.
+    expect(admitFutureTabTails(db, "UA", ["N690SK"], "express")).toEqual(["N690SK"]);
+    expect(fleetRoster(db, "UA").map((t) => t.tail_number)).toEqual(["N801UA", "N802UA"]);
     db.close();
   });
 });

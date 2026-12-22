@@ -52,10 +52,10 @@ export function fleetRoster(db: Database, airline: AirlineFilter): RosterTail[] 
  * has left the source's fleet: retired, sold, or moved to another airline
  * (Republic's E170s fly for American; N27602 is Boeing's own MAX 10).
  * Measured against the airline's newest stamp, not the clock, so a sync
- * outage drops nobody. That stamp leaves out rows the sheet or a sighting
- * created: they are stamped once, the day they arrive, and would otherwise
- * move it while the sync is down. A tail a Starlink list names stays: the
- * sheet is evidence too.
+ * outage drops nobody. That stamp leaves out rows the sheet (its Future tab
+ * too) or a sighting created: they are stamped once, the day they arrive, and
+ * would otherwise move it while the sync is down. A tail a Starlink list
+ * names stays: the sheet is evidence too.
  */
 export const LEFT_FLEET_AFTER_SEC = 14 * 24 * 3600;
 
@@ -69,7 +69,7 @@ function readFleetRoster(db: Database, airline: AirlineFilter): RosterTail[] {
   const q = withAirline(
     `WITH newest AS (
        SELECT airline, MAX(last_seen_at) AS seen FROM united_fleet
-       WHERE COALESCE(first_seen_source, '') NOT IN ('spreadsheet', 'sighting')
+       WHERE COALESCE(first_seen_source, '') NOT IN ('spreadsheet', 'sighting', 'sheet_future')
        GROUP BY airline
      )
      SELECT uf.airline, uf.tail_number, uf.aircraft_type, uf.fleet, uf.operated_by,
