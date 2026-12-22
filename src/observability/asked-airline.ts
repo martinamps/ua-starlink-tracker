@@ -11,7 +11,7 @@
  */
 
 import { info, warn } from "../utils/logger";
-import { classifyLookupCaller, classifyRequest } from "./metrics";
+import { type UnparsedShape, classifyLookupCaller, classifyRequest } from "./metrics";
 
 /** people: our own pages or our store extension (a script can forge either).
  * unsure: a browser's agent off our pages (the API opened directly, another
@@ -98,6 +98,8 @@ export type AskedAirline =
   | {
       kind: "flight";
       code: string;
+      /** Only with code "unparsed": what the input looked like (classifyUnparsedShape). */
+      shape?: UnparsedShape;
       /** check_flight | check_any_flight | predict_flight | mcp */
       route: string;
       /** the tenant or MCP scope asked: UA | HA | AS | QR | ALL … */
@@ -146,7 +148,7 @@ export function logAskedAirline(ask: AskedAirline, now: number = Date.now()): vo
   const { by, ...rest } = ask;
   askedAirlineLog.write({
     ...(rest.kind === "flight"
-      ? { kind: rest.kind, code: rest.code }
+      ? { kind: rest.kind, code: rest.code, ...(rest.shape ? { shape: rest.shape } : {}) }
       : { kind: rest.kind, name: rest.name }),
     route: rest.route,
     site: rest.site,

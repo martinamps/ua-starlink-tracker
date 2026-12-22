@@ -437,6 +437,48 @@ describe("the form and the address bar", () => {
     expect(hubAnswerPath("SKW5212", asked, callsigns)).toBe(`/check-flight/SKW5212/${SOON}`);
   });
 
+  test("an airline the hub answers with a card, typed by its ICAO code, has its IATA address", async () => {
+    // Its own app: the callsign walk above spends this caller's request budget.
+    const own = createApp(db);
+    const get = (path: string) => fetchFrom(own, path);
+    const home = elementAttrs((await get("/")).text, "hub-check-flight");
+    const callsigns = JSON.parse(home["data-callsigns"] ?? "{}");
+    const asked = new URLSearchParams({ date: SOON });
+    expect(hubAnswerPath("swa 0123", asked, callsigns)).toBe(`/check-flight/WN123/${SOON}`);
+    expect(hubAnswerPath("UAE215", asked, callsigns)).toBe(`/check-flight/EK215/${SOON}`);
+    // The card makes the answer one with an address, so the server must serve it.
+    const body: CheckAnyBody = await jsonOf(
+      own,
+      `/api/check-any-flight?flight_number=SWA123&date=${SOON}`,
+      HUB
+    );
+    expect(answerHasAddress(body, 200)).toBe(true);
+    const moved = await get(`/check-flight/SWA123/${SOON}?origin=DAL`);
+    expect(moved.status).toBe(301);
+    expect(moved.headers.get("location")).toBe(
+      `https://${HUB}/check-flight/WN123/${SOON}?origin=DAL`
+    );
+    expect((await get(`/check-flight/WN123/${SOON}`)).status).toBe(200);
+    const undated = await get("/check-flight/UAE215");
+    expect(undated.headers.get("location")).toBe(`https://${HUB}/check-flight/EK215`);
+    // Flight 0 is no address, however it is typed; an unknown code moves nowhere.
+    expect((await get(`/check-flight/SWA0/${SOON}`)).status).toBe(404);
+    expect((await get(`/check-flight/RYR812/${SOON}`)).status).toBe(404);
+    // Wizz Air is listed with no fact of its own: its ICAO code moves nowhere.
+    expect((await get(`/check-flight/WZZ12/${SOON}`)).status).toBe(404);
+  });
+
+  test("every check-any box reads a typed ICAO code's airline for its statement box", async () => {
+    const own = createApp(db);
+    for (const [path, id] of [
+      ["/", "hub-check-flight"],
+      ["/airlines/sas", "airline-check-flight"],
+    ] as const) {
+      const attrs = elementAttrs((await fetchFrom(own, path)).text, id);
+      expect(JSON.parse(attrs["data-callsigns"] ?? "{}").SAS, path).toBe("SK");
+    }
+  });
+
   test("only an answer the server serves goes in the bar", () => {
     expect(answerHasAddress({ hasStarlink: null, airline: "Qatar Airways" }, 200)).toBe(true);
     expect(

@@ -17,6 +17,7 @@ import {
   logAskedAirline,
   resetAskedAirlineCap,
 } from "../src/observability/asked-airline";
+import { UNPARSED_SHAPES, classifyUnparsedShape } from "../src/observability/metrics";
 import { tracer } from "../src/observability/tracer";
 import { createApp } from "../src/server/app";
 import { mcpReq, openSnapshot, req, toolText } from "./helpers";
@@ -95,6 +96,42 @@ describe("askedCarrierCode", () => {
     [null, "unparsed"],
   ])("%p → %p", (input, code) => {
     expect(askedCarrierCode(input)).toBe(code);
+  });
+});
+
+describe("classifyUnparsedShape", () => {
+  test.each([
+    ["1736", "number_only"],
+    [" 1 736 ", "number_only"],
+    ["DL", "code_only"],
+    ["swa", "code_only"],
+    ["B6", "code_only"],
+    ["DY12345", "too_long"],
+    ["SWA 123456", "too_long"],
+    ["Emirates 215", "word_number"],
+    ["delta123", "word_number"],
+    ["Delta", "words"],
+    ["flight to paris", "words"],
+    ["Lufthansa München", "words"],
+    ["call me 5551234", "word_number"],
+    ["call +1 555", "other"],
+    ["ABC12D", "other"],
+    ["me@example.com", "other"],
+    ["", "other"],
+    [null, "other"],
+  ])("%p → %p", (input, shape) => {
+    expect(classifyUnparsedShape(input)).toBe(shape as (typeof UNPARSED_SHAPES)[number]);
+  });
+
+  test("its words are a fixed six", () => {
+    expect([...UNPARSED_SHAPES]).toEqual([
+      "number_only",
+      "code_only",
+      "too_long",
+      "word_number",
+      "words",
+      "other",
+    ]);
   });
 });
 
@@ -193,6 +230,49 @@ describe("flight look-ups for a carrier we don't answer", () => {
       caller: "page",
       route: "check_any_flight",
     });
+  });
+
+  test("an ask no code could be read from carries its shape, never its text", async () => {
+    const asked: Array<[string, string]> = [
+      ["Emirates 215", "word_number"],
+      ["1736", "number_only"],
+      ["DL", "code_only"],
+      ["DL12345", "too_long"],
+      ["delta", "words"],
+      ["call 5551234!", "other"],
+    ];
+    for (const [typed] of asked) {
+      const r = await get(
+        `/api/check-any-flight?flight_number=${encodeURIComponent(typed)}&date=2026-12-03`,
+        HUB_HOST,
+        { "user-agent": BROWSER_UA, referer: `https://${HUB_HOST}/` }
+      );
+      expect(r.status).toBe(200);
+    }
+    expect(lines.map((l) => [l.code, l.shape])).toEqual(
+      asked.map(([, shape]) => ["unparsed", shape])
+    );
+    const counted = counters.filter((c) => c.name === "starlink.flight_lookup.untracked");
+    expect(counted.map((c) => c.tags.reason)).toEqual(asked.map(([, shape]) => shape));
+    const kept = JSON.stringify([lines, counted]).toLowerCase();
+    for (const text of ["emirates", "1736", "12345", "delta", "5551234"]) {
+      expect(kept).not.toContain(text);
+    }
+  });
+
+  test("an ask with a code carries no shape", async () => {
+    await get("/api/check-any-flight?flight_number=DY1234&date=2026-12-03", HUB_HOST);
+    await tool(HUB_HOST, "check_flight", { flight_number: "RYR812", date: "2026-12-03" });
+    expect(lines.map((l) => "shape" in l)).toEqual([false, false]);
+    const counted = counters.filter((c) => c.name === "starlink.flight_lookup.untracked");
+    expect(counted.map((c) => "reason" in c.tags)).toEqual([false, false]);
+  });
+
+  test("MCP counts an unread ask's shape too", async () => {
+    await tool(HUB_HOST, "check_flight", { flight_number: "Emirates 215", date: "2026-12-03" });
+    expect(lines).toEqual([expect.objectContaining({ code: "unparsed", shape: "word_number" })]);
+    const counted = counters.filter((c) => c.name === "starlink.flight_lookup.untracked");
+    expect(counted[0]?.tags).toMatchObject({ route: "mcp", reason: "word_number" });
   });
 
   test("a bare script is a robot; an ICAO code is kept as typed", async () => {

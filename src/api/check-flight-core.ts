@@ -57,6 +57,7 @@ import {
   type LookupCaller,
   type Tags,
   bucketDaysOut,
+  classifyUnparsedShape,
   metrics,
   normalizeAirlineTag,
   normalizeCarrierPrefix,
@@ -231,20 +232,24 @@ function malformedNumberCarrier(
 /** Count a not_tracked lookup by the prefix asked for — every renderer of a
  * not_tracked decision calls this, so REST and MCP demand land in one series.
  * The metric's prefix is bounded; the asked-airline log line keeps every code,
- * with who asked, for the by-airline read. */
+ * with who asked, for the by-airline read. An input no code could be read
+ * from carries its shape (classifyUnparsedShape) on both, never its text. */
 export function recordUntrackedLookup(
   flightNumber: string,
   route: "check_flight" | "check_any_flight" | "predict_flight" | "mcp",
   site: string,
   by: AskedBy
 ): void {
+  const code = askedCarrierCode(flightNumber);
+  const shape = code === "unparsed" ? classifyUnparsedShape(flightNumber) : undefined;
   metrics.increment(COUNTERS.FLIGHT_LOOKUP_UNTRACKED, {
     airline: "unmapped",
     prefix: normalizeCarrierPrefix(flightNumber),
     route,
     caller: by.caller,
+    ...(shape ? { reason: shape } : {}),
   });
-  logAskedAirline({ kind: "flight", code: askedCarrierCode(flightNumber), route, site, by });
+  logAskedAirline({ kind: "flight", code, shape, route, site, by });
 }
 
 /**
