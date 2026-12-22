@@ -8,8 +8,9 @@
  * was in the pool. Found on 2026-11-27: Guam to Newark showed Houston third
  * on one checkout and San Juan third on another, though neither had changed.
  *
- * The line: options rank by score band, then legs, then hours, then exact
- * score, then the legs themselves, each a key of the option alone. Any input
+ * The line: options rank by score band, then legs, then time door to door,
+ * then Starlink hours, then exact score, then the legs themselves, each a key
+ * of the option alone. Any input
  * order gives the same output, and an option more than one band better than
  * another always ranks above it.
  */

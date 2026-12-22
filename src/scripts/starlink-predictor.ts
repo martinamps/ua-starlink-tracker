@@ -4711,12 +4711,13 @@ const itineraryKey = (it: Itinerary) =>
 
 /**
  * The planner's final order. Full coverage first, then score band, then fewer
- * legs, then more expected Starlink hours, then the exact score, then the legs
- * themselves. Every step is a key of the itinerary alone, so this is a total
- * order: two options rank the same way whatever else was weighed. It replaces
- * a pairwise "within 0.02 is tied" test, which is not transitive: with three
- * near-equal options, which one came third depended on the rest of the pool.
- * Two options more than one band apart keep the order their scores give.
+ * legs, then the shorter trip door to door, then more expected Starlink hours,
+ * then the exact score, then the legs themselves. Every step is a key of the
+ * itinerary alone, so this is a total order: two options rank the same way
+ * whatever else was weighed. It replaces a pairwise "within 0.02 is tied" test,
+ * which is not transitive: with three near-equal options, which one came third
+ * depended on the rest of the pool. Two options more than one band apart keep
+ * the order their scores give.
  */
 export function compareItineraries(a: Itinerary, b: Itinerary): number {
   if (a.coverage !== b.coverage) return a.coverage === "full" ? -1 : 1;
@@ -4730,6 +4731,12 @@ export function compareItineraries(a: Itinerary, b: Itinerary): number {
   }
 
   if (a.legs.length !== b.legs.length) return a.legs.length - b.legs.length;
+
+  // Near-equal odds: the shorter trip door to door, before the one with more
+  // hours in the air. A trip whose times aren't on record comes after.
+  const aT = a.elapsed_hours ?? Number.POSITIVE_INFINITY;
+  const bT = b.elapsed_hours ?? Number.POSITIVE_INFINITY;
+  if (aT !== bT) return aT < bT ? -1 : 1;
 
   const aE = a.expected_starlink_hours ?? 0;
   const bE = b.expected_starlink_hours ?? 0;
