@@ -6,7 +6,7 @@
  * routes, "last seen 5:45 PM" with no date and mostly above flights that go.
  * A flight page counted them too: "See 11 ORD → GRR flights likely to have
  * Starlink", four of them gone. Pinned on a seeded database: a number that
- * missed three departures the ADS-B sweep saw it make the week before goes
+ * missed four departures the ADS-B sweep saw it make the week before goes
  * last with its date, and a flight that may still go is never marked.
  */
 
