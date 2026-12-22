@@ -5111,10 +5111,10 @@ const maxAirborne = (blockSec: number) =>
 const THROUGH_TURN_MIN_SEC = 30 * 60;
 const WEEK_SEC = 7 * 86400;
 /** Departures of its week a number must miss before a leg reads stopped
- * (legStoppedAt). On 203 United route boards read on 22 Dec 2026, days after a
- * change of timetable, three marked 157 of 911 numbers, none of them among the
- * 529 with a plane coming. Two would have marked more flights that came back. */
-const STOPPED_MIN_MISSED = 3;
+ * (legStoppedAt). A daily flight can skip three days and go on: of 960 numbers
+ * on 273 United boards read on 22 Dec 2026, three weeks back, three missed
+ * would have marked about seven such flights, four about one. */
+const STOPPED_MIN_MISSED = 4;
 /** A departure counts as missed half a day late, once a delayed one has flown. */
 const STOPPED_SETTLE_SEC = 12 * 3600;
 /** The sweep was working at an hour if it saw at least this share of the
@@ -5932,7 +5932,7 @@ function maybeRetimed(
  * still fly. The log keeps a leg for a week after its last departure, so for
  * days after a change of timetable a board lists numbers that have gone.
  *
- * A number is gone once it has missed three departures that the ADS-B sweep
+ * A number is gone once it has missed four departures that the ADS-B sweep
  * saw it make in the week to its last one, each at the same hour a week later.
  * Weekday by weekday, so a Saturday flight, or one that flies Monday to
  * Wednesday, is never late on the days it doesn't fly, which a plain count of

@@ -194,12 +194,13 @@ describe("a flight that may still go is not marked", () => {
   const marked = (db: Database, fn: string, nowSec = now, o = "ORD", d = "GRR") =>
     rowOf(boardOf(db, nowSec, o, d), fn).not_seen_since;
 
-  test("a daily flight is marked from its fourth day away, not before", () => {
+  test("a daily flight is marked from its fifth day away, not before", () => {
     for (const [last, gone] of [
       [1, false],
       [2, false],
       [3, false],
-      [4, true],
+      [4, false],
+      [5, true],
       [6, true],
     ] as const) {
       const db = freshDb();
@@ -208,23 +209,41 @@ describe("a flight that may still go is not marked", () => {
     }
   });
 
-  test("one that goes only on some weekdays is never late on the others", () => {
-    // Every run of flying days in a week, asked on every day of the week after.
-    for (const run of [1, 2, 3, 4, 5]) {
-      const db = freshDb();
-      const { log, seen } = flights(db);
-      const flew = (n: number) => (((20 - n) % 7) + 7) % 7 < run;
-      for (let n = 20; n >= 0; n--) {
-        if (!flew(n)) continue;
-        seen("UA2010", ago(n, -2), { origin: "ORD", destination: "GRR" });
-        log("UA2010", ago(n, -2));
-      }
-      for (let back = 0; back < 7; back++) {
-        const asked = ago(back);
-        const b = boardOf(db, asked);
-        for (const f of b.flights) expect(f.not_seen_since, `${run} days, ${back} ago`).toBeNull();
-      }
+  /** Is UA3498 marked now, if it flew on the days `flew` says, `h` hours after
+   * this time of day? */
+  const markedNow = (flew: (daysAgo: number) => boolean, h = -2) => {
+    const db = freshDb();
+    const { log, seen } = flights(db);
+    for (let n = 20; n >= 0; n--) {
+      const t = ago(n, h);
+      if (!flew(n) || t > now) continue;
+      seen("UA3498", t, { origin: "ORD", destination: "GRR" });
+      if (n <= 6) log("UA3498", t);
     }
+    return marked(db, "UA3498");
+  };
+
+  test("a daily flight that misses three days and comes back is never marked", () => {
+    // At any hour, from its last flight before the break to a week after it.
+    for (const h of [-20, -13, -2, 2])
+      for (let back = -3; back <= 7; back++)
+        expect(
+          markedNow((n) => n <= back || n > back + 3, h),
+          `back ${back} days ago, ${h} h`
+        ).toBeNull();
+    // Four missed is where the mark starts, and one flight takes it off.
+    expect(markedNow((n) => n >= 5)).not.toBeNull();
+    expect(markedNow((n) => n >= 5 || n === 0)).toBeNull();
+  });
+
+  test("one that goes only on some weekdays is never late on the others", () => {
+    // Every run of flying days in a week, asked on every day of that week.
+    for (const run of [1, 2, 3, 4, 5, 6])
+      for (let phase = 0; phase < 7; phase++)
+        expect(
+          markedNow((n) => (n + phase) % 7 < run),
+          `${run} days a week, phase ${phase}`
+        ).toBeNull();
   });
 
   test("one the log lost but ADS-B saw yesterday", () => {
@@ -268,7 +287,7 @@ describe("a flight that may still go is not marked", () => {
     // Starlink planes flew it for a week; the next ones the log doesn't
     // follow, and no sighting says that they flew.
     const db = freshDb();
-    for (const n of [10, 9, 8, 7, 6, 5, 4])
+    for (const n of [11, 10, 9, 8, 7, 6, 5])
       flights(db).log("UA190", ago(n, -2), ["MNL", "GUM"], STARLINK[0]);
     expect(marked(db, "UA190", now, "MNL", "GUM")).toBeNull();
   });
