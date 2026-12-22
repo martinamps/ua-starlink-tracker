@@ -30,6 +30,7 @@ import {
   normalizeAirlineFlightNumber,
   toolFlightInput,
 } from "../airlines/flight-number";
+import { freeLineLimit, freeTermsFor } from "../airlines/free-terms";
 import {
   BY_TYPE_METHOD,
   byTypeSumBasis,
@@ -1468,6 +1469,20 @@ async function unmatchedLegText(
  * same clauses (otherLegsClauses) lead here. Null when the yes covers every
  * leg we hold, or the ask named a leg we placed.
  */
+/**
+ * Who the Wi-Fi is free for, in the held terms' own words (free-terms.ts): the
+ * line the airline's page and get_airline_starlink_status carry. A plain
+ * "free" dropped the membership United, Alaska and Hawaiian ask for. "" where
+ * no held source says, rather than a price nobody stated.
+ */
+function freeTermsSentence(code: string): string {
+  const slug = factsForCode(code)?.slug;
+  const terms = slug ? freeTermsFor(slug) : null;
+  if (!slug || !terms) return "";
+  const where = freeLineLimit(slug);
+  return `Starlink WiFi is free for ${terms.freeFor}.${where ? ` ${where}.` : ""}`;
+}
+
 function partialYesText(
   cfg: AirlineConfig,
   reader: ScopedReader,
@@ -1516,7 +1531,8 @@ function partialYesText(
     : siteLimit
       ? ` The Starlink listing is not confirmed: ${siteLimit}.`
       : ` Check ${cfg.verifySite} or the flight status 24h out to confirm.`;
-  return `⚠️ Starlink on some legs only — ${legSubject(verdict)} on ${date} has Starlink on ${yes}${otherLegsClauses(others, unixNow())}.\n\n${rows.join("\n")}\n\nThis is not a yes for the whole flight: say which leg has Starlink. To answer the leg the traveller flies, call check_flight again with its origin and destination.${firstRead ? ` ${firstRead}` : ""}${unconfirmed} Starlink WiFi is free on all equipped ${cfg.shortName} flights.`;
+  const free = freeTermsSentence(cfg.code);
+  return `⚠️ Starlink on some legs only — ${legSubject(verdict)} on ${date} has Starlink on ${yes}${otherLegsClauses(others, unixNow())}.\n\n${rows.join("\n")}\n\nThis is not a yes for the whole flight: say which leg has Starlink. To answer the leg the traveller flies, call check_flight again with its origin and destination.${firstRead ? ` ${firstRead}` : ""}${unconfirmed}${free ? ` ${free}` : ""}`;
 }
 
 /** check_flight text for a resolved verdict — exported so AF answers can be
@@ -1566,6 +1582,7 @@ export async function renderCheckFlightVerdict(
     return `- ${normalized} (${s.origin}→${s.destination}) on ${ac} tail ${s.tail_number} — ${conf}. Departs ${dep}.`;
   };
 
+  const free = freeTermsSentence(cfg.code);
   switch (verdict.kind) {
     case "scheduled": {
       // Firm YES: united.com-verified tail. Likely YES: spreadsheet says
@@ -1575,7 +1592,7 @@ export async function renderCheckFlightVerdict(
       if (verdict.verified.length > 0) {
         return textResult(
           withLegNote(
-            `✈️ Yes! Flight ${legSubject(verdict)} on ${date} is scheduled on a verified Starlink aircraft:\n\n${verdict.verified.map(renderAssignment).join("\n")}\n\nStarlink WiFi is free on all equipped ${cfg.shortName} flights.`,
+            `✈️ Yes! Flight ${legSubject(verdict)} on ${date} is scheduled on a verified Starlink aircraft:\n\n${verdict.verified.map(renderAssignment).join("\n")}${free ? `\n\n${free}` : ""}`,
             verdict
           )
         );
@@ -1662,7 +1679,12 @@ export async function renderCheckFlightVerdict(
             : `Likely yes — ${legSubject(verdict)} on ${date} is assigned to a Starlink-listed aircraft not yet verified against ${cfg.verifySite} (via live tail lookup):`;
       return textResult(
         withLegNote(
-          `${lead}\n\n${verdict.starlink.map(renderSeg).join("\n")}\n\n${firstRead ? `${firstRead} ` : ""}Starlink WiFi is free on all equipped ${cfg.shortName} flights.`,
+          [
+            `${lead}\n\n${verdict.starlink.map(renderSeg).join("\n")}`,
+            [firstRead, free].filter(Boolean).join(" "),
+          ]
+            .filter(Boolean)
+            .join("\n\n"),
           verdict
         )
       );
@@ -3384,7 +3406,7 @@ ${lines.join("\n")}`;
     subfleetLines.join("\n"),
     familyLines.length > 0 ? `**By Aircraft Type**:\n${familyLines.join("\n")}` : null,
     `**Rollout**: ${cfg.rollout.statusLabel} — ${cfg.rollout.phaseNote}`,
-    "Starlink WiFi is free for passengers on equipped aircraft.",
+    freeTermsSentence(cfg.code),
     fleetSpeedLine(cfg, speed, hostScope),
   ]
     .filter(Boolean)
