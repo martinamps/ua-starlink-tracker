@@ -1162,14 +1162,19 @@ function migrateMultiAirline(db: Database) {
  */
 const SCHEMA_META_PREFIX = "schema:";
 
-/** Run a one-off data migration once per database, recorded in meta. */
+/**
+ * Run a one-off data migration once per database, recorded in meta. Takes the
+ * write lock up front, which waits its turn: a step that reads before it
+ * writes would otherwise fail at once ("database is locked", busy_timeout or
+ * not) while the previous deploy's process is mid-write, and the boot with it.
+ */
 function runOnce(db: Database, name: string, fn: () => unknown): void {
   const key = `${SCHEMA_META_PREFIX}${name}`;
   if (db.query("SELECT 1 FROM meta WHERE key = ?").get(key)) return;
   db.transaction(() => {
     fn();
     db.query("INSERT OR REPLACE INTO meta (key, value) VALUES (?, ?)").run(key, String(unixNow()));
-  })();
+  }).immediate();
 }
 
 function ensureIndexes(db: Database): void {
