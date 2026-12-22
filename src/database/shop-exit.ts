@@ -22,9 +22,10 @@ import { airportLocalDate, icaoToIata } from "../utils/airport-tz";
 import { error, info } from "../utils/logger";
 import { STATION_NAMES, stationPhrase } from "../utils/mod-stations";
 import {
+  OPEN_SHOP_EXIT_LINES,
   SHOP_EXIT_LINES,
-  SHOP_EXIT_PAIRS,
   SHOP_EXIT_STANDS_SECS,
+  shopExitLineCounts,
   shopExitStandsSql,
 } from "./sql/equipped";
 import { unixNow } from "./sql/windows";
@@ -191,7 +192,7 @@ function keepShopExit(
   const family = normalizeAircraftType(roster.aircraft_type ?? roster.listed_type);
   // An exit from a line that counts nothing never replaces one that counts
   // while it stands: the count would end early, with no correction.
-  const keepsCounting = SHOP_EXIT_PAIRS.has(`${exit.station} ${family}`)
+  const keepsCounting = shopExitLineCounts(exit.station, family, exit.departsAt)
     ? ""
     : `AND NOT COALESCE(${shopExitStandsSql("united_fleet", "?4")}, 0)`;
   // The first sighting of an exit keeps its time; a rescheduled ferry moves
@@ -342,11 +343,11 @@ export function shopExitTakenBackNote(e: ShopExitFacts, site = "united.com"): st
   return `Correction (${ended}): we counted this aircraft on the community sheet's listing and our flight data showing it leave the Starlink installation line on ${exitPhrase(e)}. Our checks of ${site} had not read Starlink on it by ${ended}, five days after that flight, so the count was taken back.`;
 }
 
-/** "Melbourne, FL for the 737 MAX 9, and Wichita, KS for the 737-800 and 737 MAX 8":
- * the lines that count, from SHOP_EXIT_LINES, for the methodology page. */
+/** "Melbourne, FL for the 737 MAX 9, and Wichita, KS for the 737 MAX 8":
+ * the lines that count, from OPEN_SHOP_EXIT_LINES, for the methodology page. */
 export function shopExitLinesPhrase(): string {
   const byStation = new Map<string, string[]>();
-  for (const l of SHOP_EXIT_LINES) {
+  for (const l of OPEN_SHOP_EXIT_LINES) {
     byStation.set(l.station, [...(byStation.get(l.station) ?? []), aircraftName(l.family)]);
   }
   return [...byStation]
@@ -476,10 +477,11 @@ export function likelyShopExitDays(
 
 /**
  * The lines whose exits make a plane likely, each with its record: "737 MAX 9s
- * from Melbourne, FL: 11 of 11; 737-800s from Wichita, KS: 3 of 3; ...".
+ * from Melbourne, FL: 11 of 11; 737 MAX 8s from Wichita, KS: 2 of 2". A
+ * closed line makes no plane likely, so it is left out.
  */
 export function shopExitRecordsPhrase(): string {
-  return SHOP_EXIT_LINES.map(
+  return OPEN_SHOP_EXIT_LINES.map(
     (l) => `${aircraftName(l.family)}s from ${STATION_NAMES[l.station] ?? l.station}: ${l.record}`
   ).join("; ");
 }

@@ -56,7 +56,8 @@ const NOTE_HOLDS = new Set<(typeof NOTES)[number]>(["holds", "induction", "induc
 // to it: none, and one that holds. Every 737-800 here: Wichita counts it,
 // Melbourne's 737-800s are unmeasured. "discovery" is a counting exit on a
 // listing our own discovery wrote.
-const EXITS = ["none", "counts", "lapsed", "unmeasured", "untied", "discovery"] as const;
+// "closed": a Wichita 737-800 exit, its line closed before the ferry left.
+const EXITS = ["none", "counts", "lapsed", "unmeasured", "closed", "untied", "discovery"] as const;
 const EXIT_NOTES = new Set<(typeof NOTES)[number]>(["none", "holds"]);
 
 function seeded() {
@@ -152,7 +153,7 @@ function seeded() {
       stamp = {
         shop_exit_at: at,
         shop_exit_station: exit === "unmeasured" ? "MLB" : "IAB",
-        shop_exit_family: "B737-800",
+        shop_exit_family: exit === "closed" ? "B737-800" : "B737-MAX8",
         sheet_listed_at: exit === "untied" ? at - 4 * DAY_SEC : at - 3600,
       };
       stampShopExit(db, tail, {
