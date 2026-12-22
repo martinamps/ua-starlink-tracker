@@ -3,7 +3,7 @@
  * "more than half of daily flights" on 12 Nov 2026 and "more than half of
  * United planes" on 16 Dec 2026, while the page shows ~48% of its roster.
  * Both can hold: United's figure is of its own fleet (~1,600 in its Q3 2026
- * investor update); ours holds planes United no longer counts and leaves out
+ * investor update); ours holds planes United's doesn't and leaves out
  * the ERJ-145s it does. The answer names both sides of that gap, never one.
  */
 import { describe, expect, test } from "bun:test";
@@ -41,8 +41,9 @@ describe("United's planes claim beside our share", () => {
 
   test("it names both sides of the gap, and no one-sided count", () => {
     expect(visible).toContain("about 1,600 planes");
-    expect(visible).toMatch(/A319s and A320s/);
-    expect(visible).toContain("CRJ-200s");
+    expect(visible).toContain("mostly CRJ-200s, many of them parked");
+    // Planes that left United leave our total too (roster.ts LEFT_FLEET_AFTER_SEC).
+    expect(visible).not.toMatch(/A319s|A320s/);
     expect(visible).toContain("It leaves out the ERJ-145s");
     expect(visible).toContain("aren't expected to get Starlink");
     expect(visible).not.toContain("aren't getting Starlink");

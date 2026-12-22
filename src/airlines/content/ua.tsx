@@ -187,9 +187,9 @@ export const content: AirlineContent = {
             more than half of its daily flights, since its regional jets, most of which have
             Starlink, fly more trips a day. United's own fleet is about 1,600 planes in its
             third-quarter 2026 investor update. Our total holds planes United's count doesn't,
-            mostly A319s and A320s leaving the fleet and CRJ-200s, many of them parked. It leaves
-            out the ERJ-145s, which are in United's fleet but aren't expected to get Starlink. So
-            the Starlink planes are a smaller share of our total.
+            mostly CRJ-200s, many of them parked. It leaves out the ERJ-145s, which are in United's
+            fleet but aren't expected to get Starlink. So the Starlink planes are a smaller share of
+            our total.
           </p>
         </>
       ),
