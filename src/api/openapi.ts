@@ -427,13 +427,7 @@ const SCHEMAS: Record<string, Schema> = {
             routePlannerBase: orNull(str()),
             kind: {
               type: "string",
-              enum: [
-                "type_rule",
-                "observed_single",
-                "observed_mixed",
-                "inferred_absent",
-                "no_data",
-              ],
+              enum: ["type_rule", "observed_single", "observed_mixed", "no_data"],
             },
             probability: num("0 to 1; -1 with `no_data`."),
             lo: num(),

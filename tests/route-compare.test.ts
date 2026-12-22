@@ -12,7 +12,7 @@ import {
   carrierPrediction,
   compareRoute,
   joinSentences,
-  observedSubfleets,
+  pairSubfleets,
   planItinerary,
   planRoute,
   subfleetPenetration,
@@ -69,32 +69,22 @@ describe("compareRoute", () => {
     return penetrations(code).map((p) => p.pct);
   }
 
-  /** Rates absence-based inference may credit: route-scoped subfleets (HA 717
-   * interisland) only answer routes they are observed on. */
-  function inferablePcts(code: string): number[] {
-    const cfg = AIRLINES[code as keyof typeof AIRLINES];
-    return penetrations(code)
-      .filter((p) => !cfg.subfleets.find((sf) => sf.key === p.key)?.routeScoped)
-      .map((p) => p.pct);
-  }
-
   const isMember = (n: number, pcts: number[]) => pcts.some((p) => Math.abs(p - n) < 1e-9);
 
   /**
-   * Which of the airline's subfleets are OBSERVED flying this nonstop, read
-   * from the same census compareRouteForAirline reads (its own cases are in
-   * route-compare-aircraft-band.test.ts). The verdict `kind` is a function of
+   * Which of the airline's subfleets fly this nonstop, read from the same
+   * census compareRouteForAirline reads: the board's week, else the pair's
+   * records (its own cases are in route-compare-aircraft-band.test.ts). The verdict `kind` is a function of
    * this count, so the test derives it instead of pinning a route-composition
    * fact that a single new flight_routes row can flip.
    */
   function seenSubfleets(code: string, o: string, d: string): Set<string> {
-    return observedSubfleets(AIRLINES[code as keyof typeof AIRLINES], getReader(code), o, d);
+    return pairSubfleets(AIRLINES[code as keyof typeof AIRLINES], getReader(code), o, d).seen;
   }
 
   /**
-   * The ONE verdict this route's own inputs admit, re-derived from the census,
-   * the penetration map and the network-reach gate rather than asserted as a
-   * data fact. Deriving beats listing: an admissible-set assertion cannot
+   * The ONE verdict this route's own inputs admit, re-derived from the census
+   * and the penetration map rather than asserted as a data fact. Deriving beats listing: an admissible-set assertion cannot
    * distinguish "unobserved and honestly no_data" from "unobserved, credited
    * with the wrong subfleet, and fell through to no_data" — which is how a
    * predictor picking the HIGHEST-penetration subfleet instead of the lowest
@@ -104,7 +94,6 @@ describe("compareRoute", () => {
     const pcts = penetrations(code);
     const seen = seenSubfleets(code, o, d);
     const maxPct = Math.max(...pcts.map((p) => p.pct));
-    const minSub = pcts.reduce((a, b) => (a.pct <= b.pct ? a : b));
 
     if (seen.size >= 2) return "observed_mixed";
     if (seen.size === 1) {
@@ -114,11 +103,8 @@ describe("compareRoute", () => {
       const lowSibling = pcts.find((p) => p.key !== sf.key && p.pct < 0.5);
       return sf.pct === maxPct && lowSibling ? "observed_mixed" : "observed_single";
     }
-    // Unobserved: the absence argument only holds when the airline reaches both
-    // airports and exactly the high-pen subfleets are ruled out by absence.
-    const cfg = AIRLINES[code as keyof typeof AIRLINES];
-    const serves = getReader(code).airlineServesAirports([cfg.iata, cfg.icao], o, d);
-    return serves && maxPct >= 0.5 && minSub.pct < 0.5 ? "inferred_absent" : "no_data";
+    // No nonstop on record: no subfleet's share is credited by its absence.
+    return "no_data";
   }
 
   type Case = {
@@ -138,7 +124,8 @@ describe("compareRoute", () => {
 
   const CASES: Case[] = [
     // SFO-AUS: primary regression guard — the route that used to read 97% via
-    // a SFO→OMA→AUS itinerary nobody books.
+    // a SFO→OMA→AUS itinerary nobody books. The fixture has no airline flying
+    // it nonstop, so it must answer empty, not a fleet share.
     { o: "SFO", d: "AUS", code: "UA", kind: "census", why: "never a routing product" },
     { o: "SFO", d: "AUS", code: "AS", kind: "census", why: "never a routing product" },
     { o: "SFO", d: "AUS", code: "HA", kind: "census", why: "neither endpoint in HI" },
@@ -183,6 +170,12 @@ describe("compareRoute", () => {
       expect(r).toBeUndefined();
       return;
     }
+    // compareRoute empties a pair every airline is no_data on.
+    if (c.kind === "census" && r === undefined) {
+      expect(expectedKind(c.code, c.o, c.d)).toBe("no_data");
+      expect(compareRoute(getReader, c.o, c.d)).toEqual([]);
+      return;
+    }
     expect(r).toBeDefined();
 
     if (c.kind === "type_rule") {
@@ -224,7 +217,7 @@ describe("compareRoute", () => {
       expect(r!.lo!).toBe(Math.min(...r!.breakdown.map((b) => b.pct)));
       expect(r!.hi!).toBeLessThanOrEqual(ceiling + 1e-9);
     } else {
-      // observed_single | inferred_absent: one subfleet, one honest rate.
+      // observed_single: one subfleet, one honest rate.
       expect(r!.breakdown.length).toBe(1);
       expect(
         isMember(r!.probability, pcts),
@@ -232,10 +225,6 @@ describe("compareRoute", () => {
       ).toBe(true);
       expect(r!.probability).toBe(r!.breakdown[0].pct);
       expect(r!.probability).toBeLessThanOrEqual(ceiling + 1e-9);
-      // An unobserved nonstop may only be credited with the LOWEST rate the
-      // airline has — never a high-penetration subfleet we cannot prove flies it.
-      if (r!.kind === "inferred_absent")
-        expect(r!.probability).toBe(Math.min(...inferablePcts(c.code)));
     }
   });
 
@@ -249,7 +238,7 @@ describe("compareRoute", () => {
   // hawaiian_metal subfleet at ~100%, NOT mainline 0%.
   test("AS SFO-HNL: maps to hawaiian_metal subfleet, not mainline", () => {
     const r = find("SFO", "HNL", "AS");
-    if (r && r.kind !== "no_data" && r.kind !== "inferred_absent") {
+    if (r && r.kind !== "no_data") {
       // hawaiian_metal observed: AS800-999 should resolve to ≥90%
       const ha = r.breakdown.find((b) => b.key === "hawaiian_metal");
       expect(ha).toBeDefined();
@@ -261,12 +250,11 @@ describe("compareRoute", () => {
     expect(find("OGG", "KOA", "HA")?.reason).toMatch(/717/);
   });
 
-  test("rows sort: confident → inferred → no_data", () => {
+  test("rows sort: answered → no_data", () => {
     const rank = {
-      type_rule: 2,
-      observed_single: 2,
-      observed_mixed: 2,
-      inferred_absent: 1,
+      type_rule: 1,
+      observed_single: 1,
+      observed_mixed: 1,
       no_data: 0,
     };
     for (const [o, d] of [
@@ -328,7 +316,7 @@ describe("compareRoute", () => {
     ["BOI", "SEA"],
   ])("OO collision guard: UA on %s-%s is not observed_*", (o, d) => {
     const r = find(o, d, "UA");
-    expect(["no_data", "inferred_absent", undefined]).toContain(r?.kind);
+    expect(["no_data", undefined]).toContain(r?.kind);
   });
 
   // SEA-ANC overstatement regression: AS flies it on ~10x daily mainline 737
@@ -356,9 +344,8 @@ describe("compareRoute", () => {
   test("symmetry: every non-routeTypeRule carrier appears on every real route", () => {
     // The bug this guards: AS shows on SFO-HNL but UA doesn't, despite both
     // flying it. Now every carrier without a routeTypeRule renders as one of
-    // observed_*/inferred_absent/no_data — never silently absent.
+    // observed_*/no_data — never silently absent.
     for (const [o, d] of [
-      ["SFO", "AUS"],
       ["SFO", "HNL"],
       ["SEA", "SFO"],
       ["ORD", "LAX"],

@@ -215,6 +215,7 @@ import {
   type KeptFlightLeg,
   type RouteFlightLeg,
   getAllFlightLegs,
+  getFlownRouteNumbers,
   getKeptFlightLegs,
   getRouteFlightLegs,
 } from "./route-flights";
@@ -451,6 +452,8 @@ export interface ScopedReader {
    * flown_assignments' year included, with when the log first held it (the
    * odds replay's log as of a past ask). */
   getKeptFlightLegs(fromDate: string): KeptFlightLeg[];
+  /** Marketed numbers the log's week and the flown record's year hold on a pair, one way round, on two days or more. */
+  getFlownRouteNumbers(origin: string, destination: string): string[];
   getFlightHistorySummary(variants: string[]): FlightHistorySummary;
   getFlightRoutePairs(variants: string[]): FlightRoutePair[];
   /** Newest observation for the airline (unix sec), the reference point for
@@ -883,6 +886,7 @@ function buildReader(db: Database, scope: Scope): ScopedReader {
     getRouteFlightLegs: (o, d, now) => getRouteFlightLegs(db, soleAirline(), o, d, now),
     getAllFlightLegs: () => getAllFlightLegs(db, soleAirline()),
     getKeptFlightLegs: (from) => getKeptFlightLegs(db, soleAirline(), from),
+    getFlownRouteNumbers: (o, d) => getFlownRouteNumbers(db, soleAirline(), o, d),
     getFlightHistorySummary: (v) => getFlightHistorySummary(db, v, airlines),
     getFlightRoutePairs: (v) => getFlightRoutePairs(db, v, airlines),
     getObservationAnchor: () => (scope === "ALL" ? 0 : getObservationAnchor(db, scope)),
