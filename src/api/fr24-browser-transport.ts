@@ -176,6 +176,17 @@ async function ensurePage(): Promise<Page> {
   return launching;
 }
 
+// A lookup that waited for its place has as little as a second left to fetch
+// (flight-verdict.ts, FR24_REQUEST_DEADLINE_MS). Cut off that soon, it says
+// that FR24 was slow, not that the browser is broken. Three in a row used to
+// relaunch the browser that every lookup and the flight updater share. Any
+// other caller's lookup has just under five seconds at least, and counts.
+const FAIR_FETCH_MS = 4_500;
+
+function cutOffEarly(err: unknown, timeoutMs: number): boolean {
+  return timeoutMs < FAIR_FETCH_MS && String(err).includes("AbortError");
+}
+
 /**
  * Fetch a URL via the headless browser's network stack. Returns the response
  * status and body text. Throws on browser/protocol failures (caller's existing
@@ -213,7 +224,7 @@ export async function fr24Fetch(url: string, timeoutMs = 15000): Promise<FR24Fet
     consecutiveFailures = 0;
     return result;
   } catch (err) {
-    consecutiveFailures++;
+    if (!cutOffEarly(err, timeoutMs)) consecutiveFailures++;
     // Likely a dead/navigated/hung page. Tear down so the next call relaunches —
     // unless a relaunch is already underway (teardown would be a no-op anyway).
     if ((consecutiveFailures >= 3 || !isAlive()) && !launching) {
