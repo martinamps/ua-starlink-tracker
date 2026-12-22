@@ -989,6 +989,7 @@ export function setupTables(db: Database) {
   ensureIndexes(db);
   dropRedundantIndexes(db);
   runOnce(db, "backfill_alaska_regional_operators", () => backfillAlaskaRegionalOperators(db));
+  runOnce(db, "clear_alaska_forum_wifi_marks", () => clearAlaskaForumWifiMarks(db));
   runOnce(db, "drop_flown_launch_test_reports", () => {
     const n = dropLaunchTestReports(db);
     if (n > 0) info(`Database migration: ${n} flown-report test rows dropped`);
@@ -1121,6 +1122,41 @@ export function backfillAlaskaRegionalOperators(db: Database): number {
   }
   if (changes > 0) info(`Backfilled operator on ${changes} Alaska regional tail rows`);
   return changes;
+}
+
+/**
+ * Takes back the verified mark on Alaska tails that only a forum thread named.
+ * The import retired in Oct 2026 stamped verified_wifi as if we had read their
+ * Wi-Fi, so their flights answered "verified"; no check of ours can read it, so
+ * nothing cleared the mark. The listing and the roster's status stay: each tail
+ * still counts and still answers yes, as "likely". The roster's copy goes too,
+ * since syncSpreadsheetToFleet keeps it over a NULL listing; its verified_at
+ * stays, as the Alaska checker's place in the queue. Runs once (migrate), so a
+ * mark that a real reading makes later stands. Returns the listings cleared.
+ */
+export function clearAlaskaForumWifiMarks(db: Database): number {
+  if (!tableExists(db, "starlink_planes") || !tableExists(db, "united_fleet")) return 0;
+  const forumListed = "airline = 'AS' AND sheet_gid LIKE 'flyertalk\\_%' ESCAPE '\\'";
+  const roster = db
+    .query(
+      `UPDATE united_fleet SET verified_wifi = NULL
+       WHERE airline = 'AS' AND verified_wifi = 'Starlink'
+         AND tail_number IN (SELECT TailNumber FROM starlink_planes WHERE ${forumListed})`
+    )
+    .run().changes;
+  const listings = db
+    .query(
+      `UPDATE starlink_planes
+       SET verified_wifi = NULL, verified_at = NULL, starlink_settled_at = NULL
+       WHERE ${forumListed} AND verified_wifi = 'Starlink'`
+    )
+    .run().changes;
+  if (listings + roster > 0) {
+    info(
+      `Database migration: cleared the verified Wi-Fi mark on ${listings} forum-listed Alaska tails (${roster} roster rows)`
+    );
+  }
+  return listings;
 }
 
 function hasColumn(db: Database, table: string, column: string): boolean {
@@ -6925,9 +6961,9 @@ export function upsertFleetAircraft(
   // Seed verdicts settle starlink_status without the verifier loop. Applied on
   // insert only — re-runs do NOT clobber an existing status (avoids the
   // documented starlink_status tug-of-war between writers). Evidence tiers:
-  //  - "observed" (community-spotted tails, e.g. FlyerTalk): the wifi was seen
-  //    on this tail, so verified_wifi/verified_at are stamped and the tail is
-  //    parked out of the verifier queue for a year.
+  //  - "observed": a check of ours read the wifi on this tail, never a forum
+  //    post, so verified_wifi/verified_at are stamped and the tail is parked
+  //    out of the verifier queue for a year.
   //  - "type_rule": the status is a fleet-program inference, not a per-tail
   //    observation. Mirrors reconcileTypeDeterministicFleets: verified stamps
   //    stay NULL and the tail stays verifier-eligible (no parking), so the
