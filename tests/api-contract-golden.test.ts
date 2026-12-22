@@ -31,6 +31,9 @@ const NOW = utc("2026-09-19T08:00:00Z");
 const TODAY = "2026-09-19";
 const D1 = addDaysISO(TODAY, 1);
 const FAR = addDaysISO(TODAY, 10);
+// Inside the 2-6 days a dated answer projects at the number's lighter pool:
+// no pinned case asks there, so its shape is held to FAR's below.
+const AHEAD = addDaysISO(TODAY, 4);
 const PAST = addDaysISO(TODAY, -5);
 // Inside the dates Aer Lingus's statement is applied to (the clock here is before it).
 const EI_DAY = "2026-12-01";
@@ -360,7 +363,11 @@ const caseName = {
 };
 const CASE_NAMES = [...CASES.map(caseName.http), ...MCP_CASES.map(caseName.mcp)];
 
-async function capture(app: ReturnType<typeof createApp>): Promise<Record<string, Captured>> {
+async function capture(
+  app: ReturnType<typeof createApp>,
+  cases: readonly Case[] = CASES,
+  mcpCases: readonly (typeof MCP_CASES)[number][] = MCP_CASES
+): Promise<Record<string, Captured>> {
   const out: Record<string, Captured> = {};
   const send = async (name: string, req: Request) => {
     const r = await app.dispatch(req);
@@ -371,7 +378,7 @@ async function capture(app: ReturnType<typeof createApp>): Promise<Record<string
     }
     out[name] = { status: r.status, headers, body: await r.text() };
   };
-  for (const c of CASES) {
+  for (const c of cases) {
     await send(
       caseName.http(c),
       new Request(`http://x${c.path}`, {
@@ -380,7 +387,7 @@ async function capture(app: ReturnType<typeof createApp>): Promise<Record<string
       })
     );
   }
-  for (const c of MCP_CASES) {
+  for (const c of mcpCases) {
     await send(
       caseName.mcp(c),
       mcpReq(
@@ -394,7 +401,32 @@ async function capture(app: ReturnType<typeof createApp>): Promise<Record<string
   return out;
 }
 
+/** The FAR prediction cases again, AHEAD; each keeps the shape of its pinned FAR answer. */
+const AHEAD_CASES: Case[] = CASES.filter(
+  (c) => c.path.endsWith(`&date=${FAR}`) && /flight_number=UA10(09|10)&/.test(c.path)
+).map((c) => ({
+  ...c,
+  name: c.name.replace(FAR, AHEAD),
+  path: c.path.replace(FAR, AHEAD),
+}));
+const AHEAD_MCP_CASES = MCP_CASES.filter(
+  (c) => c.args.date === FAR && /^UA10(09|10)$/.test(c.args.flight_number)
+).map((c) => ({ ...c, args: { ...c.args, date: AHEAD } }));
+
+/** A JSON value's keys and value types, all the way down; an array by its first element. */
+function shapeOf(v: unknown): unknown {
+  if (v === null) return "null";
+  if (Array.isArray(v)) return v.length ? [shapeOf(v[0])] : [];
+  if (typeof v === "object") {
+    return Object.fromEntries(
+      Object.entries(v as Record<string, unknown>).map(([k, x]) => [k, shapeOf(x)])
+    );
+  }
+  return typeof v;
+}
+
 let live: Record<string, Captured>;
+let ahead: Record<string, Captured>;
 let pinned: Record<string, Pinned>;
 const realFetch = globalThis.fetch;
 
@@ -408,6 +440,7 @@ beforeAll(async () => {
     return (legs ?? []).map((l) => ({ ...l, flight_number: fn })) as never;
   });
   live = await capture(createApp(seed()));
+  ahead = await capture(createApp(seed()), AHEAD_CASES, AHEAD_MCP_CASES);
   if (process.env.UPDATE_GOLDEN === "1") {
     const out = Object.fromEntries(Object.entries(live).map(([k, v]) => [k, pin(v)]));
     writeFileSync(FIXTURE, `${JSON.stringify(out, null, 2)}\n`);
@@ -459,6 +492,41 @@ describe("public flight-lookup contracts", () => {
         bodies.some((b) => b.includes(marker)),
         marker
       ).toBe(true);
+    }
+  });
+});
+
+describe("a dated answer 2-6 days out keeps the pinned shape", () => {
+  const pairs = [
+    ...AHEAD_CASES.map((c) => [caseName.http(c), c.name.replace(AHEAD, FAR)]),
+    ...AHEAD_MCP_CASES.map((c) => [
+      caseName.mcp(c),
+      caseName.mcp({ ...c, args: { ...c.args, date: FAR } }),
+    ]),
+  ];
+
+  test("each contract is asked 4 days out: check-flight on both hosts, check-any-flight, MCP", () => {
+    const names = pairs.map(([name]) => name);
+    expect(names.filter((n) => n.includes("/api/check-flight "))).toHaveLength(4);
+    expect(names.filter((n) => n.includes("/api/check-any-flight "))).toHaveLength(2);
+    expect(names.filter((n) => n.includes(" mcp check_flight "))).toHaveLength(2);
+  });
+
+  test.each(pairs)("%s", (name, farName) => {
+    const got = ahead[name];
+    const want = pinned[farName];
+    expect(want, `no fixture entry for ${farName}`).toBeDefined();
+    expect({ status: got.status, headers: got.headers }).toEqual({
+      status: want.status,
+      headers: want.headers,
+    });
+    const body = JSON.parse(got.body);
+    expect(shapeOf(body)).toEqual(shapeOf(want.json));
+    if (name.includes(" mcp ")) {
+      const fn = /"flight_number":"(\w+)"/.exec(name)?.[1];
+      expect(body.result.content[0].text.startsWith(`**${fn} on ${AHEAD}**`)).toBe(true);
+    } else {
+      expect(body.hasStarlink).toBeNull();
     }
   });
 });

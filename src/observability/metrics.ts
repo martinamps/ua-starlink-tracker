@@ -2314,7 +2314,7 @@ export const GAUGES = {
   // (src/scripts/odds-calibration.ts): the share of ADS-B departures that flew
   // Starlink minus the mean odds shown for them, in points (positive = the
   // odds ran low), and how many departures that pools.
-  // tags: airline, subfleet (mainline|express|all), horizon (3d|7d|14d|21d),
+  // tags: airline, subfleet (mainline|express|all), horizon (2d|3d|7d|14d|21d),
   //   arm (shown: as served | projected: with each type's install pace
   //   carried to the departure; gap only)
   ODDS_CALIBRATION_GAP_POINTS: "odds_calibration.gap_points",
