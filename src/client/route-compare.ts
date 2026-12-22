@@ -80,7 +80,7 @@ function renderResult(a: CompareResult, O: string, D: string): string {
     probPct(a.probability) < 50 && a.kind !== "type_rule" && rp
       ? pill(rp, "try a connection", color)
       : "";
-  return `<div class="mb-3"><div class="flex justify-between items-center font-mono text-xs"><span class="text-primary">${esc(a.name)}${chip}</span>${tip("text-accent tip-l", pctTip, shareLabel(a.probability))}</div><div class="font-mono text-xs text-muted">${esc(a.reason)}</div>${meterHtml(a.probability, { color, dotted: a.kind === "inferred_absent" })}</div>`;
+  return `<div class="mb-3"><div class="flex justify-between items-center font-mono text-xs"><span class="text-primary">${esc(a.name)}${chip}</span>${tip("text-accent tip-l", pctTip, shareLabel(a.probability))}</div><div class="font-mono text-xs text-muted">${esc(a.reason)}</div>${meterHtml(a.probability, { color })}</div>`;
 }
 
 export function wireRouteCompare(): void {

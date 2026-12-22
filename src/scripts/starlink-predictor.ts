@@ -1372,12 +1372,7 @@ export function predictRoute(
 // Route comparison (per-airline subfleet penetration on a nonstop)
 // ============================================================================
 
-export type RouteCompareKind =
-  | "type_rule"
-  | "observed_single"
-  | "observed_mixed"
-  | "inferred_absent"
-  | "no_data";
+export type RouteCompareKind = "type_rule" | "observed_single" | "observed_mixed" | "no_data";
 
 /**
  * Per-subfleet penetration row. `synthetic` rows come from penetrationOverride
@@ -2883,8 +2878,6 @@ export function observedSubfleets(
   destination: string,
   nowSec = unixNow()
 ): Set<string> {
-  const onPair = (a: string, b: string | null) =>
-    (a === origin && b === destination) || (a === destination && b === origin);
   const numbers = new Set<string>();
   for (const [o, d] of [
     [origin, destination],
@@ -2893,6 +2886,49 @@ export function observedSubfleets(
     const { legsByFlight, sightings } = routeBoardFlights(reader, o, d, nowSec);
     for (const fn of [...legsByFlight.keys(), ...sightings.keys()]) numbers.add(fn);
   }
+  return bandsFlying(cfg, reader, origin, destination, numbers);
+}
+
+/**
+ * The bands that fly a nonstop pair, and whether anyone was seen flying it
+ * this week. The route board's week decides when it lists the pair. When it
+ * doesn't (Newark-Nantucket in December, out of season), the pair is read
+ * from every number it holds on record either way round: the route cache's,
+ * of any age, under the board's history rule, and the flown record's year,
+ * which alone holds a nonstop only lookups have seen (Los Angeles-London).
+ * So a summer-only Express route still reads as
+ * Express rather than as the mainline share its absence would suggest. Empty
+ * when the pair has no nonstop on record.
+ */
+export function pairSubfleets(
+  cfg: AirlineConfig,
+  reader: ScopedReader,
+  origin: string,
+  destination: string,
+  nowSec = unixNow()
+): { seen: Set<string>; thisWeek: boolean } {
+  const week = observedSubfleets(cfg, reader, origin, destination, nowSec);
+  if (week.size > 0) return { seen: week, thisWeek: true };
+  const numbers = new Set<string>();
+  for (const [o, d] of [
+    [origin, destination],
+    [destination, origin],
+  ]) {
+    for (const f of reader.getRouteFlightNumbers(o, d).flightNumbers) numbers.add(f.flight_number);
+    for (const fn of reader.getFlownRouteNumbers(o, d)) numbers.add(fn);
+  }
+  return { seen: bandsFlying(cfg, reader, origin, destination, numbers), thisWeek: false };
+}
+
+function bandsFlying(
+  cfg: AirlineConfig,
+  reader: ScopedReader,
+  origin: string,
+  destination: string,
+  numbers: Iterable<string>
+): Set<string> {
+  const onPair = (a: string, b: string | null) =>
+    (a === origin && b === destination) || (a === destination && b === origin);
   const seen = new Set<string>();
   for (const fn of numbers) {
     const flown = new Map<string, number>();
@@ -2919,6 +2955,8 @@ export function observedSubfleets(
  * on this route — equipped tails ÷ all tails in that subfleet, from the full
  * fleet roster. NOT a best-case-routing optimizer (the previous planItinerary
  * approach returned 97% for UA SFO-AUS via OMA, which nobody books).
+ * A pair with no nonstop on record reads no_data: the subfleets we never see
+ * on it can't be inferred from that absence, since nothing says it is flown.
  * Returns null when the roster has no penetration data for the carrier.
  */
 export function compareRouteForAirline(
@@ -2969,12 +3007,10 @@ export function compareRouteForAirline(
   // A route-scoped subfleet (HA 717 interisland) is only credited where it is
   // observed — never as the "lowest sibling" of an unrelated route.
   const inferable = penArr.filter((p) => !defOf(p.key)?.routeScoped);
-  const minSub = (inferable.length > 0 ? inferable : penArr).reduce((a, b) =>
-    a.pct <= b.pct ? a : b
-  );
 
   // ---- 3. Which subfleet(s) fly this nonstop? ----
-  const seen = observedSubfleets(cfg, reader, o, d);
+  const { seen, thisWeek } = pairSubfleets(cfg, reader, o, d);
+  const dated = (reason: string) => (thisWeek ? reason : `${reason} · no flight seen this week`);
 
   let result: RouteCompareResult;
   if (seen.size === 1) {
@@ -2993,7 +3029,7 @@ export function compareRouteForAirline(
         lo: lowSibling.pct,
         hi: sf.pct,
         breakdown: bd,
-        reason: "Depends on flight number",
+        reason: dated("Depends on flight number"),
       };
     } else {
       result = {
@@ -3001,9 +3037,11 @@ export function compareRouteForAirline(
         kind: "observed_single",
         probability: sf.pct,
         breakdown: [sf],
-        reason: sf.synthetic
-          ? `${shortLabel(sf.label)} on this route — ${defOf(sf.key)?.overrideReason ?? "Starlink-equipped fleet"}`
-          : `${shortLabel(sf.label)} on this route — ${fmt(sf.equipped)} of ${fmt(sf.total)} equipped`,
+        reason: dated(
+          sf.synthetic
+            ? `${shortLabel(sf.label)} on this route — ${defOf(sf.key)?.overrideReason ?? "Starlink-equipped fleet"}`
+            : `${shortLabel(sf.label)} on this route — ${fmt(sf.equipped)} of ${fmt(sf.total)} equipped`
+        ),
       };
     }
   } else if (seen.size >= 2) {
@@ -3020,29 +3058,7 @@ export function compareRouteForAirline(
       lo,
       hi,
       breakdown: bd,
-      reason: "Depends on flight number",
-    };
-  } else if (
-    // ---- 4. Unobserved nonstop ----
-    // Gate A: airline must touch both airports (Starlink-biased; failure
-    //   mode is omission, not a wrong number — covered by footer copy).
-    // Gate B: max subfleet penetration ≥ 0.5. With ≥50% of a subfleet tracked
-    //   over ~65 days, a daily nonstop on that subfleet would have appeared
-    //   with P > 1 - 0.5^65 ≈ 1. Absence ⇒ that subfleet does not fly the route.
-    reader.airlineServesAirports(prefixes, o, d) &&
-    maxPct >= 0.5 &&
-    // Both subfleets ≥50% would mean BOTH are ruled out by the same
-    // absence argument — i.e. the airline doesn't fly the nonstop. no_data.
-    minSub.pct < 0.5
-  ) {
-    result = {
-      ...brand(cfg),
-      kind: "inferred_absent",
-      probability: minSub.pct,
-      breakdown: [minSub],
-      reason: minSub.synthetic
-        ? `${shortLabel(minSub.label)} subfleet`
-        : `${fmt(minSub.equipped)} of ${fmt(minSub.total)} aircraft equipped`,
+      reason: dated("Depends on flight number"),
     };
   } else {
     // Always render every public airline so the panel is symmetric — a
@@ -3085,9 +3101,8 @@ export function compareRoute(
   // covers it). If ANY carrier has data, keep the no_data rows for symmetry.
   if (out.every((r) => r.kind === "no_data")) return [];
 
-  // Sort: confident kinds by upper bound desc; inferred_absent then no_data last.
-  const rank = (r: RouteCompareResult) =>
-    r.kind === "no_data" ? -1 : r.kind === "inferred_absent" ? 0 : 1;
+  // Sort: by upper bound desc, no_data last.
+  const rank = (r: RouteCompareResult) => (r.kind === "no_data" ? 0 : 1);
   return out.sort((a, b) => rank(b) - rank(a) || (b.hi ?? b.probability) - (a.hi ?? a.probability));
 }
 
