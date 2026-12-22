@@ -3211,8 +3211,8 @@ export function getSubfleetPenetration(
   return out;
 }
 
-/** True if the airline serves both airports — gates a type rule's route
- * answer to the airline's network. Checks flight_routes (the
+/** True if the airline serves both airports — gates a type rule's no to the
+ * airline's network (its yes needs the pair itself seen flown). Checks flight_routes (the
  * historical cache, populated by any lookup) in addition to upcoming_flights
  * (Starlink-only, ~48h) so coverage is symmetric across carriers. */
 export function airlineServesAirports(

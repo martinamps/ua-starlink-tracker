@@ -88,7 +88,9 @@ import type { KeptFlightLeg, RouteFlightLeg } from "../database/route-flights";
 import { rowEvidence } from "../database/sql/equipped";
 import {
   DEPARTURE_WINDOW_SEC,
+  ROUTE_RECENT_DAYS,
   ROUTE_RECENT_SEC,
+  TRAILING_WINDOW_DAYS,
   isoDateDaysAgo,
   unixNow,
 } from "../database/sql/windows";
@@ -2948,6 +2950,51 @@ function bandsFlying(
   return seen;
 }
 
+/** Said after a route answer whose pair has records, none of them this week. */
+const UNSEEN_THIS_WEEK = " · no flight seen this week";
+
+/** Days a Starlink plane must be seen on a pair before the type rule says yes
+ * there: a diversion or a one-off swap is one day. */
+const TYPE_RULE_MIN_DAYS = 2;
+
+/**
+ * The airline's type rule for a pair (Hawaiian's), null where it says nothing.
+ * The rule knows only the two airports, so a yes also needs the airline's
+ * Starlink planes seen on the pair, either way round: Kona-Seattle read
+ * Hawaiian 100% while only Alaska's 737s flew it. A week unseen (a gap in our
+ * reads, a pause between seasons) keeps the yes and says so; a pair unseen for
+ * TRAILING_WINDOW_DAYS loses it until its flights are scheduled again. Both
+ * run back from the airline's newest observation, so a stalled feed ages
+ * nothing out. A no needs no sighting: we don't poll the 717s it rests on.
+ */
+function typeRuleAnswer(
+  cfg: AirlineConfig,
+  reader: ScopedReader,
+  o: string,
+  d: string
+): RouteCompareResult | null {
+  const rule = cfg.routeTypeRule?.(o, d);
+  if (!rule) return null;
+  let reason = rule.reason;
+  if (rule.probability > 0) {
+    const nowSec = unixNow();
+    const anchor = reader.getObservationAnchor() || nowSec;
+    const from = isoDateDaysAgo(TRAILING_WINDOW_DAYS, anchor);
+    const days = reader.getStarlinkPairDates(o, d, from, nowSec);
+    if (days.length < TYPE_RULE_MIN_DAYS) return null;
+    if (days[days.length - 1] < isoDateDaysAgo(ROUTE_RECENT_DAYS, anchor)) {
+      reason += UNSEEN_THIS_WEEK;
+    }
+  }
+  return {
+    ...brand(cfg),
+    kind: "type_rule",
+    probability: rule.probability,
+    breakdown: [],
+    reason,
+  };
+}
+
 /**
  * One airline's Starlink odds on a NONSTOP O-D pair.
  *
@@ -2985,17 +3032,11 @@ export function compareRouteForAirline(
 
   // ---- 1. Type-deterministic carriers (HA today) ----
   if (cfg.routeTypeRule) {
-    const rule = cfg.routeTypeRule(o, d);
-    if (rule && reader.airlineServesAirports(prefixes, o, d)) {
-      return {
-        ...brand(cfg),
-        kind: "type_rule",
-        probability: rule.probability,
-        breakdown: [],
-        reason: rule.reason,
-      };
+    const answer = typeRuleAnswer(cfg, reader, o, d);
+    if (answer && (answer.probability > 0 || reader.airlineServesAirports(prefixes, o, d))) {
+      return answer;
     }
-    // Symmetry: HA renders no_data on mainland-mainland instead of vanishing.
+    // Symmetry: HA renders no_data on a pair it isn't seen on instead of vanishing.
     return { ...brand(cfg), kind: "no_data", probability: -1, breakdown: [], reason: "" };
   }
 
@@ -3010,7 +3051,7 @@ export function compareRouteForAirline(
 
   // ---- 3. Which subfleet(s) fly this nonstop? ----
   const { seen, thisWeek } = pairSubfleets(cfg, reader, o, d);
-  const dated = (reason: string) => (thisWeek ? reason : `${reason} · no flight seen this week`);
+  const dated = (reason: string) => (thisWeek ? reason : reason + UNSEEN_THIS_WEEK);
 
   let result: RouteCompareResult;
   if (seen.size === 1) {
@@ -3107,11 +3148,11 @@ export function compareRoute(
 }
 
 /**
- * Route answer for carriers without a flight-history model. Unlike
- * compareRoute, the type rule answers WITHOUT the serves-this-route gate:
- * it encodes "IF this carrier flies o→d, the equipment class decides", which
- * is the right answer to a direct question even when our route observations
- * haven't seen the pair. Null = nothing better than "no model" to say.
+ * Route answer for carriers without a flight-history model. The type rule's
+ * yes needs the pair seen flown, as in compareRoute (typeRuleAnswer); its no
+ * (interisland 717s) answers without compareRoute's serves-both-airports gate,
+ * since the equipment class decides it wherever the carrier flies. Null =
+ * nothing better than "no model" to say.
  */
 export function carrierRouteAnswer(
   cfg: AirlineConfig,
@@ -3121,18 +3162,7 @@ export function carrierRouteAnswer(
 ): RouteCompareResult | null {
   const o = origin.toUpperCase().trim();
   const d = destination.toUpperCase().trim();
-  if (cfg.routeTypeRule) {
-    const rule = cfg.routeTypeRule(o, d);
-    return rule
-      ? {
-          ...brand(cfg),
-          kind: "type_rule",
-          probability: rule.probability,
-          breakdown: [],
-          reason: rule.reason,
-        }
-      : null;
-  }
+  if (cfg.routeTypeRule) return typeRuleAnswer(cfg, reader, o, d);
   // A split-phase carrier without a route rule (QR): the route doesn't pin
   // the family either, so a roster-penetration number would be the same
   // dishonest blend the predict path refuses — say no-model instead.

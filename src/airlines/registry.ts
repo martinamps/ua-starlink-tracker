@@ -379,7 +379,9 @@ export interface AirlineConfig {
   /** Tails named as exceptions to their type's rule, with the evidence. Pages
    * read it to say why a "done" type counts fewer aircraft than it flies. */
   heldBackTail?: (tailNumber: string | null | undefined) => HeldBackTail | null;
-  /** Type-deterministic route rule for airlines whose Starlink status depends only on aircraft type / route class, not per-tail observation. */
+  /** Type-deterministic route rule for airlines whose Starlink status depends only on aircraft type / route class, not per-tail observation.
+   * It knows the two airports, not whether the airline flies between them: the
+   * callers check that (typeRuleAnswer in starlink-predictor.ts). */
   routeTypeRule?: (
     origin: string,
     destination: string

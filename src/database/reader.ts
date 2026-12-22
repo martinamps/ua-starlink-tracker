@@ -218,6 +218,7 @@ import {
   getFlownRouteNumbers,
   getKeptFlightLegs,
   getRouteFlightLegs,
+  getStarlinkPairDates,
 } from "./route-flights";
 import { getRouteFlightLastSeen } from "./route-history";
 import type { ShopExitColumns } from "./shop-exit";
@@ -454,6 +455,14 @@ export interface ScopedReader {
   getKeptFlightLegs(fromDate: string): KeptFlightLeg[];
   /** Marketed numbers the log's week and the flown record's year hold on a pair, one way round, on two days or more. */
   getFlownRouteNumbers(origin: string, destination: string): string[];
+  /** Local dates from `fromDate` on when the airline's own Starlink planes flew
+   * a pair or are due to, either way round, whatever number they flew under. */
+  getStarlinkPairDates(
+    origin: string,
+    destination: string,
+    fromDate: string,
+    nowSec: number
+  ): string[];
   getFlightHistorySummary(variants: string[]): FlightHistorySummary;
   getFlightRoutePairs(variants: string[]): FlightRoutePair[];
   /** Newest observation for the airline (unix sec), the reference point for
@@ -887,6 +896,8 @@ function buildReader(db: Database, scope: Scope): ScopedReader {
     getAllFlightLegs: () => getAllFlightLegs(db, soleAirline()),
     getKeptFlightLegs: (from) => getKeptFlightLegs(db, soleAirline(), from),
     getFlownRouteNumbers: (o, d) => getFlownRouteNumbers(db, soleAirline(), o, d),
+    getStarlinkPairDates: (o, d, from, now) =>
+      getStarlinkPairDates(db, soleAirline(), o, d, from, now),
     getFlightHistorySummary: (v) => getFlightHistorySummary(db, v, airlines),
     getFlightRoutePairs: (v) => getFlightRoutePairs(db, v, airlines),
     getObservationAnchor: () => (scope === "ALL" ? 0 : getObservationAnchor(db, scope)),

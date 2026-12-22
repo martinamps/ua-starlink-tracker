@@ -234,6 +234,38 @@ export function getFlownRouteNumbers(
     .map(([fn]) => fn);
 }
 
+/**
+ * Local dates from `fromDate` on, oldest first, on which the airline's own
+ * Starlink planes flew a pair or are due to, either way round: the log's week
+ * and the flown record past it. Read by the plane, not the flight number,
+ * since Hawaiian's Airbuses fly under Alaska's numbers (AS810) and a reader
+ * that keeps only HA numbers finds no Hawaiian flight anywhere. The updater
+ * polls every listed Starlink plane and logs each schedule it reads, so a
+ * route those planes fly is here; an unlisted plane's route (a 717's) need
+ * not be, and its absence says nothing. Assignments taken back don't count.
+ */
+export function getStarlinkPairDates(
+  db: Database,
+  airline: string,
+  origin: string,
+  destination: string,
+  fromDate: string,
+  nowSec: number
+): string[] {
+  const arm = (table: string) =>
+    `SELECT uf.dep_date FROM ${table} uf
+     WHERE ((uf.departure_airport = ? AND uf.arrival_airport = ?)
+         OR (uf.departure_airport = ? AND uf.arrival_airport = ?))
+       AND uf.airline = ? AND uf.dep_date >= ? AND uf.withdrawn_at IS NULL
+       AND NOT (${SUPERSEDED_FUTURE_LEG})
+       AND ${tailEquippedSql("uf.tail_number", "uf.airline")}`;
+  const params = [origin, destination, destination, origin, airline, fromDate, nowSec];
+  const rows = db
+    .query(`${arm("flight_assignment_log")} UNION ${arm("flown_assignments")} ORDER BY 1`)
+    .all(...params, ...params) as { dep_date: string }[];
+  return rows.map((r) => r.dep_date);
+}
+
 /** Every logged leg of the airline, on every pair: the per-leg model's input. */
 export function getAllFlightLegs(db: Database, airline: string): RouteFlightLeg[] {
   return loggedLegs(db, airline, null);

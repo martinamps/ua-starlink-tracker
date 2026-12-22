@@ -135,7 +135,7 @@ describe("compareRoute", () => {
     { o: "SEA", d: "SFO", code: "AS", kind: "census", why: "honest floor is the mainline rate" },
     { o: "SEA", d: "SFO", code: "HA", kind: "census", why: "routeTypeRule null on mainland-only" },
 
-    // SFO-HNL: HA's type rule fires regardless of census.
+    // SFO-HNL: HA's type rule, on the Airbus the fixture logs on the pair.
     {
       o: "SFO",
       d: "HNL",
