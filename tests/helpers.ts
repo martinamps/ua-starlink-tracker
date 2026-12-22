@@ -10,7 +10,7 @@ import { join } from "node:path";
 import { AIRPORT_INDEX_MIN_DEPARTURES } from "../src/api/airport-board";
 import { handleMcpRequest } from "../src/api/mcp-server";
 import { logFlightAssignments } from "../src/database/assignment-log";
-import { migrate, setupTables } from "../src/database/database";
+import { migrate, openDatabase, setupTables } from "../src/database/database";
 import type { Scope, ScopedReader } from "../src/database/reader";
 import type { predictFlight } from "../src/scripts/starlink-predictor";
 import { sleep } from "../src/utils/sleep";
@@ -88,9 +88,12 @@ export function makeSyntheticDb(): Database {
 }
 
 /** An empty database built by the real migration alone: no snapshot, no
- * test:setup, so a test that seeds everything itself stays hermetic. */
+ * test:setup, so a test that seeds everything itself stays hermetic. Opened
+ * as the server opens its own: on a bare handle Bun 1.3 keeps only the first
+ * 20 statements prepared, migrate() uses those up, and every query after it is
+ * prepared again on each call. */
 export function makeFreshDb(): Database {
-  const db = new Database(":memory:");
+  const db = openDatabase(":memory:");
   migrate(db);
   return db;
 }
