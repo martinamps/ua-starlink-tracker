@@ -126,6 +126,10 @@
  *                    (normalizeHomeStepWord)                             (8)
  *                    check_trip.step: shown | read | answered
  *                    (normalizeCheckTripStep)                            (3)
+ *                    flight_answer.view: type_asked | type_entered |
+ *                    route_asked | route_entered, on a hub answer whose
+ *                    airline's statement asks for a type or a route
+ *                    (normalizeStatementAskStep)                         (4)
  *   answer:          flight_answer.view: yes | no | likely | unknown |
  *                    not_found (normalizeAnswerKind)                     (5)
  *   reason:          flight_answer.view only on a dated no or likely
@@ -204,7 +208,9 @@ import {
   type RouteLineAnswer,
   type RouteLineMiss,
   SCREEN_WIDTHS,
+  STATEMENT_ASK_STEPS,
   type ScreenWidth,
+  type StatementAskStep,
 } from "./view-words";
 
 export type Tags = Record<string, string | number>;
@@ -1375,6 +1381,11 @@ export function normalizeRouteLineMiss(raw: string | null | undefined): RouteLin
   return ROUTE_LINE_MISSES.find((m) => m === raw) ?? null;
 }
 
+/** A hub answer's step at the box its airline's statement opens, or null. */
+export function normalizeStatementAskStep(raw: string | null | undefined): StatementAskStep | null {
+  return STATEMENT_ASK_STEPS.find((s) => s === raw) ?? null;
+}
+
 // flight_answer.extension_line (server/view-count.ts): a word a browser sends.
 export function normalizeExtensionLineAction(
   raw: string | null | undefined
@@ -1908,6 +1919,8 @@ export const COUNTERS = {
   //   two were counted. A dated no or likely answer on an airline site that
   //   drew no route line also carries reason (RouteLineMiss: why not); one
   //   that drew it carries none, and its route_line{action:shown} says so.
+  //   A hub answer whose airline's statement asks for an aircraft type or a
+  //   route carries action (StatementAskStep: the box opened, or answered).
   //   Sent by our own script once per view, wherever the
   //   answer was drawn: the dated page, with or without its live re-check,
   //   and the hub's form. Never for a preload, a reload or a step back.

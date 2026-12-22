@@ -27,6 +27,7 @@ import type {
   RouteLineAnswer,
   RouteLineMiss,
   ScreenWidth,
+  StatementAskStep,
 } from "../observability/view-words";
 import {
   HOME_ARRIVALS,
@@ -62,7 +63,7 @@ export function checkAnyKind(d: {
   error?: string;
   hasStarlink?: boolean | null;
   probability?: number;
-  airline_statement?: { answer: string };
+  airline_statement?: { answer: string; by?: string };
 }): AnswerKind {
   if (d.error) return "not_found";
   if (d.hasStarlink === true) return "yes";
@@ -71,6 +72,39 @@ export function checkAnyKind(d: {
     return "likely";
   }
   return "unknown";
+}
+
+/**
+ * Where a hub answer stands to the box its airline's statement opens under it
+ * (wireCheckAny shows it on the same `by`): a type rule's box for the type,
+ * a route rule's (no `by`) for both airports. `entered` when the search
+ * carried what the box asks for, else `asked`; undefined for an answer with
+ * no statement or a whole-fleet one, which opens no box. A type picked on a
+ * community airline's page rides an answer with no statement, so it counts
+ * nothing here. Only whether the fields were filled is read.
+ */
+export function statementAskStep(
+  asked: URLSearchParams,
+  d: { airline_statement?: { by?: string } }
+): StatementAskStep | undefined {
+  const by = d.airline_statement ? d.airline_statement.by : "none";
+  const filled = (key: string) => !!asked.get(key)?.trim();
+  if (by === "aircraft_type") return filled("aircraft_type") ? "type_entered" : "type_asked";
+  if (by === undefined) {
+    return filled("origin") && filled("destination") ? "route_entered" : "route_asked";
+  }
+  return undefined;
+}
+
+/** A hub search's answer view line: the answer, then its step at a
+ * statement's box where it has one. */
+export function hubAnswerViewLine(kind: AnswerKind, step?: StatementAskStep): string {
+  return step ? `answer ${kind} ${step}` : `answer ${kind}`;
+}
+
+/** A hub search's answer, now on the screen (hubAnswerViewLine). */
+export function countHubAnswerView(kind: AnswerKind, step?: StatementAskStep): void {
+  send(hubAnswerViewLine(kind, step));
 }
 
 /**
@@ -150,7 +184,7 @@ export function answerViewLine(kind: AnswerKind, miss?: RouteLineMiss): string {
 }
 
 /** A dated flight answer the visitor asked for on this page, now on the screen. */
-export function countAnswerView(kind: AnswerKind, miss?: RouteLineMiss): void {
+function countAnswerView(kind: AnswerKind, miss?: RouteLineMiss): void {
   send(answerViewLine(kind, miss));
 }
 
