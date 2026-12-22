@@ -57,6 +57,7 @@ import {
   shopExitTimelineOf,
 } from "./shop-exit";
 import {
+  FIT_LINE_GID,
   equippedTier,
   foundDay,
   isEquipped,
@@ -102,7 +103,7 @@ export type TailAnswerKind =
   | "unchecked";
 
 interface TailClassInput {
-  listing: { verified_wifi: string | null } | null;
+  listing: { verified_wifi: string | null; origin?: TailListingOrigin } | null;
   fleet: { starlink_status: string | null; verified_wifi: string | null } | null;
   /** In getListedNotCounted's "tail" scope: a sheet listing no count includes. */
   reported: boolean;
@@ -116,7 +117,7 @@ interface TailClassInput {
  * tier is equippedTier, as on the /fleet grid and in the feeds. */
 export function classifyTail(i: TailClassInput): TailAnswerKind {
   const evidence = tailEvidence({
-    listed: i.listing,
+    listed: listedEvidence(i.listing),
     fleet: i.fleet,
     inMod: i.inMod,
     shopExit: i.shopExit,
@@ -138,9 +139,18 @@ function namedOtherProvider(raw: string | null | undefined): boolean {
   return ["viasat", "panasonic", "thales", "none"].includes(normalizeWifiProvider(raw));
 }
 
+/** The listing as the one ranking reads it: our own fit-line listing says so. */
+function listedEvidence(
+  listing: TailClassInput["listing"]
+): { verified_wifi: string | null; fitLine: boolean } | null {
+  return (
+    listing && { verified_wifi: listing.verified_wifi, fitLine: listing.origin === "fit_line" }
+  );
+}
+
 /** The provider a non-equipped tail was read on, when a reading names one. */
 export function otherProvider(i: Omit<TailClassInput, "reported">): string | null {
-  const evidence = tailEvidence({ listed: i.listing, fleet: i.fleet });
+  const evidence = tailEvidence({ listed: listedEvidence(i.listing), fleet: i.fleet });
   const raw =
     evidence === "verified_other" && namedOtherProvider(i.listing?.verified_wifi)
       ? i.listing?.verified_wifi
@@ -206,13 +216,15 @@ export interface TailListing {
 
 /**
  * Who named the plane: the fleet sheet, our discovery, a rule that settles a
- * whole type (Alaska's E175s: "type_deterministic", or a seed's "*_seed"), or
- * a curated community list ("flyertalk_*").
+ * whole type (Alaska's E175s: "type_deterministic", or a seed's "*_seed"), a
+ * curated community list ("flyertalk_*"), or our own fit-line listing (the
+ * sheet's fit note and our flight data's ferry out of that line).
  */
-export type TailListingOrigin = "sheet" | "discovery" | "type_rule" | "community";
+export type TailListingOrigin = "sheet" | "discovery" | "type_rule" | "community" | "fit_line";
 
 export function listingOrigin(sheetGid: string | null): TailListingOrigin {
   if (sheetGid === "discovery") return "discovery";
+  if (sheetGid === FIT_LINE_GID) return "fit_line";
   if (sheetGid === "type_deterministic" || /_seed$/.test(sheetGid ?? "")) return "type_rule";
   if (/^flyertalk_/.test(sheetGid ?? "")) return "community";
   return "sheet";
@@ -836,7 +848,7 @@ export function getTailIndex(db: Database, airline: string, nowSec = unixNow()):
     .map((tail) => {
       const listing = listings.get(tail) ?? null;
       const kind = classifyTail({
-        listing,
+        listing: listing && { ...listing, origin: listingOrigin(listing.sheet_gid) },
         fleet: fleet.get(tail) ?? null,
         reported: reported.has(tail),
         inMod: fitting.has(tail),

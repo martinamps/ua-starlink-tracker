@@ -51,6 +51,7 @@ describe("the read of a listed plane by tail", () => {
       "fleet",
       "shop_exit",
       "shop_exit_at",
+      "shop_exit_fit_line",
       "shop_exit_flight",
       "shop_exit_station",
       "shop_exit_to",

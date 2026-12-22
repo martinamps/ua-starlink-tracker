@@ -200,8 +200,8 @@ export const UA_REPORTED_CASES: readonly ReportedCase[] = [
   {
     // sql/equipped.ts, evidence 7: it outranks a settled reading of another
     // system, so the case carries one, and the five days are its own end.
-    when: `Our own flight data shows it leaving a Starlink installation line on a ferry flight within three days of the listing, from a line where every such departure we have measured turned out to have Starlink (${shopExitLinesPhrase()})`,
-    readme: `the tracker's own flight data shows it leaving a Starlink installation line on a ferry flight within three days of the listing, from a line where every such departure measured so far turned out to have Starlink (${shopExitLinesPhrase()}), for five days from that flight`,
+    when: `Our own flight data shows it leaving a Starlink installation line on a ferry flight, from a line where every such departure we have measured turned out to have Starlink (${shopExitLinesPhrase()}), within three days of the listing, or while the spreadsheet's own note has it being fitted at that line (only on these: ${shopExitLinesPhrase({ fitNote: true })})`,
+    readme: `the tracker's own flight data shows it leaving a Starlink installation line on a ferry flight, from a line where every such departure measured so far turned out to have Starlink (${shopExitLinesPhrase()}), within three days of the listing, or while the sheet's own note has it being fitted at that line (only on these: ${shopExitLinesPhrase({ fitNote: true })}), for five days from that flight`,
     evidence: {
       listed: { verified_wifi: "Thales" },
       fleet: { starlink_status: "negative" },
@@ -235,6 +235,13 @@ export function reportedCasesReadme(cases: readonly ReportedCase[] = UA_REPORTED
 }
 
 /**
+ * United's sentence on our own fit-line listing (database/fit-line-listing.ts):
+ * the sheet's fit note and our ferry sighting count a jet the sheet does not
+ * list yet, through the shop-exit count alone (sql/equipped.ts, evidence 7).
+ */
+export const UA_FIT_LINE_SENTENCE = `An aircraft the spreadsheet does not list yet is in our count too, shown as "Yes, not yet verified", when the spreadsheet's own note has it being fitted with Starlink at one of these lines (${shopExitLinesPhrase({ fitNote: true })}) and our own flight data shows it leaving that same line on a ferry flight. It stays in for five days from that flight at most: once the spreadsheet lists it, the cases above apply, and once our checks settle on Starlink for it, it is verified. It comes out at once if the spreadsheet drops its note or our checks read another Wi-Fi system on it.`;
+
+/**
  * United's "Verified" sentence. "Settled" is the tier rule's word
  * (equippedTier): a read that has not settled leaves the tail "listed", so the
  * page may not say one sighting verifies. tests/verified-words.test.ts runs
@@ -256,13 +263,20 @@ export const UA_RECONCILE_SENTENCE =
  * site shows each aircraft's Wi-Fi, Alaska's shows only its type. */
 const CHECKS: Record<
   string,
-  { verified: string; reported: string; reportedCases?: readonly ReportedCase[]; reconcile: string }
+  {
+    verified: string;
+    reported: string;
+    reportedCases?: readonly ReportedCase[];
+    fitLine?: string;
+    reconcile: string;
+  }
 > = {
   UA: {
     verified: UA_VERIFIED_SENTENCE,
     reported:
       "The community spreadsheet lists it with Starlink, and our own check has not confirmed it. Whether it counts depends on what our checks hold:",
     reportedCases: UA_REPORTED_CASES,
+    fitLine: UA_FIT_LINE_SENTENCE,
     reconcile: UA_RECONCILE_SENTENCE,
   },
   AS: {
@@ -346,6 +360,7 @@ export default function MethodologyPage({
               )}
             </li>
           </ul>
+          {checks?.fitLine && <p>{checks.fitLine}</p>}
           <p>
             A flight more than about 2 days out has no aircraft yet, so its answer is a probability
             {cfg.flightHistoryModel
