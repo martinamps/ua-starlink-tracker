@@ -181,8 +181,14 @@ describe("a past flight on United's dated page", () => {
     expect(text).toContain(steps);
     expect(readableText(free)).toContain(steps);
     expect(note).toContain('href="/is-starlink-free"');
+    // The page's words, not its markup: the stylesheet's content-hashed name
+    // ("tailwind.3sp22bymdvpnj.css") once matched /VPN/i.
+    const words = readableText(
+      p.html.replace(/<(script|style)\b[\s\S]*?<\/\1>/g, " ").replace(/<[^>]+>/g, " ")
+    );
+    expect(words).toContain(steps);
     for (const advice of [/VPN/i, /Mbps/i, /restart/i, /airplane mode/i]) {
-      expect(p.text).not.toMatch(advice);
+      expect(words).not.toMatch(advice);
     }
   });
 
