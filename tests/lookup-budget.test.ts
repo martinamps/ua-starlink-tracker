@@ -13,6 +13,7 @@ import {
 } from "../src/api/flight-verdict";
 import {
   FR24_QUEUE_SHED_MESSAGE,
+  FR24_TURN_LINE_PER_ADDRESS,
   Fr24UnavailableError,
   MIN_REQUEST_INTERVAL,
   reserveFr24Slot,
@@ -20,6 +21,7 @@ import {
 } from "../src/api/flightradar24-api";
 import {
   BROWSER_ALLOWANCE,
+  EXTENSION_ALLOWANCE,
   FAN_OUT_ALLOWANCE,
   FULL_REACH_LOOKUPS,
   LOOKUP_IN_HAND_MAX_SEC,
@@ -443,19 +445,15 @@ describe("the share is sized from how the extension calls", () => {
     return Number(m[1]);
   };
 
-  test("the largest pass the extension can make is never cut, at the pace the queue allows", async () => {
+  test("the extension's three cards all fit, a connection's two flights each, and it takes no more in a row or a minute than 1.2.0", async () => {
     const cards = await extensionNumber("CARD_CONCURRENCY");
-    const perPass = await extensionNumber("MAX_NEW_LOOKUPS_PER_PASS");
-    expect(FAN_OUT_ALLOWANCE.atOnce).toBeGreaterThanOrEqual(cards);
-
-    // Every flight of the pass needs a live lookup, and each takes the next
-    // place, one MIN_REQUEST_INTERVAL after the last: the fastest FR24 is asked.
-    const budget = new LookupBudget();
-    const stepSec = MIN_REQUEST_INTERVAL / 1000;
-    for (let i = 0; i < perPass; i++) {
-      expect(budget.take("ext:a", FAN_OUT_ALLOWANCE, T0 + i * stepSec)).toBe(true);
-      budget.settle("ext:a", { asked: true });
-    }
+    expect(lookupAllowance("extension")).toBe(EXTENSION_ALLOWANCE);
+    expect(EXTENSION_ALLOWANCE.atOnce).toBe(cards * 2);
+    // One has a slot, the rest wait in line.
+    expect(FR24_TURN_LINE_PER_ADDRESS).toBe(EXTENSION_ALLOWANCE.atOnce - 1);
+    // 1.2.0 names itself in no way, so it has the browser's share.
+    const { burst, perMin } = lookupAllowance("api");
+    expect(EXTENSION_ALLOWANCE).toMatchObject({ burst, perMin });
   });
 
   test("a long run of refusals is more than one pass of the extension can be refused", async () => {
@@ -465,7 +463,7 @@ describe("the share is sized from how the extension calls", () => {
     );
   });
 
-  test("anyone else holds fewer places than the queue has, so one is always left", () => {
+  test("a browser holds fewer places than the queue has, so one is always left", () => {
     expect(BROWSER_ALLOWANCE.atOnce).toBeLessThan(QUEUE_PLACES);
     expect(FAN_OUT_ALLOWANCE.atOnce).toBeLessThanOrEqual(QUEUE_PLACES);
     // One key serves both, so one allowance does (lookupShareKey).
@@ -475,9 +473,7 @@ describe("the share is sized from how the extension calls", () => {
     expect(lookupAllowance("other")).toBe(SINGLE_ALLOWANCE);
     // A browser takes more in a row, never more at once or more a minute.
     expect(BROWSER_ALLOWANCE).toEqual({ ...SINGLE_ALLOWANCE, burst: BROWSER_ALLOWANCE.burst });
-    for (const caller of ["extension", "mcp"] as const) {
-      expect(lookupAllowance(caller)).toBe(FAN_OUT_ALLOWANCE);
-    }
+    expect(lookupAllowance("mcp")).toBe(FAN_OUT_ALLOWANCE);
     // Nobody's steady rate reaches what all callers share.
     expect(SINGLE_ALLOWANCE.perMin).toBeLessThan(FR24_REQUEST_BUCKET_PER_MIN / 2);
     expect(FAN_OUT_ALLOWANCE.perMin).toBeLessThan(FR24_REQUEST_BUCKET_PER_MIN / 2);

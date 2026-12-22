@@ -22,14 +22,23 @@ import {
 import {
   FR24_ASSIGNMENT_FETCH_TIMEOUT_MS,
   FR24_QUEUE_SHED_MESSAGE,
+  FR24_TURN_LINE_MAX,
+  FR24_TURN_LINE_PER_ADDRESS,
   FlightRadar24API,
   Fr24UnavailableError,
   MIN_REQUEST_INTERVAL,
   assignmentFetchTimeoutMs,
+  claimFr24SlotInTurn,
   reserveFr24Slot,
   resetFr24SlotClock,
 } from "../src/api/flightradar24-api";
 import type { FR24FetchResult } from "../src/api/fr24-browser-transport";
+import {
+  NO_STANDING,
+  asLookupAsker,
+  lookupAllowance,
+  queueReachMs,
+} from "../src/api/lookup-budget";
 import { createReaderFactory } from "../src/database/reader";
 import {
   COUNTERS,
@@ -329,6 +338,142 @@ describe("request-path FR24 queue and retry caps", () => {
 
 // The extension checks three cards at a time (CARD_CONCURRENCY in
 // chrome-extension/content.js) and gives each check FETCH_TIMEOUT_MS.
+describe("a lookup that waits its turn", () => {
+  // A clock the test owns: sleepers wake in time order, and nothing else moves it.
+  function heldClock() {
+    let nowMs = 1_000_000;
+    let sleepers: { atMs: number; wake: () => void }[] = [];
+    return {
+      now: () => nowMs,
+      sleep: (ms: number) =>
+        new Promise<void>((wake) => void sleepers.push({ atMs: nowMs + ms, wake })),
+      async advance(ms: number) {
+        const until = nowMs + ms;
+        for (;;) {
+          await Bun.sleep(0);
+          const next = sleepers.sort((a, b) => a.atMs - b.atMs)[0];
+          if (!next || next.atMs > until) break;
+          sleepers = sleepers.slice(1);
+          nowMs = next.atMs;
+          next.wake();
+        }
+        nowMs = until;
+      },
+    };
+  }
+  const TURN_MS = 6000;
+  // Everyone asks from one address unless a test says whose the lookup is.
+  const inTurn = (clock: ReturnType<typeof heldClock>, key = "ext:one") =>
+    asLookupAsker({ caller: "extension", key }, () =>
+      claimFr24SlotInTurn(TURN_MS, MIN_REQUEST_INTERVAL, clock)
+    );
+  beforeEach(() => resetFr24SlotClock());
+  afterEach(() => resetFr24SlotClock());
+
+  test("those waiting are served in the order they came, and hold no slot against a person", async () => {
+    const clock = heldClock();
+    const startMs = clock.now();
+    const served: [string, number][] = [];
+    for (const name of ["first", "second", "third"]) {
+      inTurn(clock).then((waitMs) => {
+        if (waitMs !== null) served.push([name, clock.now() + waitMs - startMs]);
+      });
+    }
+    await clock.advance(100);
+    expect(served).toEqual([["first", 0]]);
+    // A person arriving takes the next slot, though two were waiting first.
+    expect(reserveFr24Slot(clock.now(), FR24_REQUEST_MAX_QUEUE_MS)).toBe(
+      MIN_REQUEST_INTERVAL - 100
+    );
+    await clock.advance(TURN_MS);
+    expect(served).toEqual([
+      ["first", 0],
+      ["second", 2 * MIN_REQUEST_INTERVAL],
+      ["third", 3 * MIN_REQUEST_INTERVAL],
+    ]);
+  });
+
+  test("its turn over, it takes the next place if that is free, and is refused if not", async () => {
+    for (const [others, expected] of [
+      [4, MIN_REQUEST_INTERVAL],
+      [5, null],
+    ] as const) {
+      resetFr24SlotClock();
+      const clock = heldClock();
+      let last = 0;
+      for (let i = 0; i < others; i++) last = reserveFr24Slot(clock.now()) as number;
+      let answer: number | null | undefined;
+      inTurn(clock).then((waitMs) => {
+        answer = waitMs;
+      });
+      await clock.advance(TURN_MS - 1);
+      // With four slots taken, the next is free 8s in: past the turn.
+      expect(answer).toBeUndefined();
+      await clock.advance(1);
+      await Bun.sleep(0);
+      expect(answer).toBe(expected);
+      // Refused, it claimed nothing: the next slot is one after the others'.
+      const taken = expected === null ? last : last + MIN_REQUEST_INTERVAL;
+      expect(reserveFr24Slot(clock.now())).toBe(taken + MIN_REQUEST_INTERVAL - TURN_MS);
+    }
+  });
+
+  test("addresses take turns: each has its first lookup before any has a second", async () => {
+    const clock = heldClock();
+    const startMs = clock.now();
+    const served: [string, number][] = [];
+    const ask = (name: string, key: string) =>
+      inTurn(clock, key).then((waitMs) => {
+        if (waitMs !== null) served.push([name, clock.now() + waitMs - startMs]);
+      });
+    // One address fills its part of the line, then two others arrive.
+    for (const name of ["a1", "a2", "a3", "a4", "a5"]) ask(name, "ext:a");
+    await clock.advance(500);
+    for (const name of ["b1", "b2"]) ask(name, "ext:b");
+    ask("c1", "ext:c");
+    await clock.advance(TURN_MS + 2 * MIN_REQUEST_INTERVAL);
+    expect(served).toEqual([
+      ["a1", 0],
+      ["b1", MIN_REQUEST_INTERVAL],
+      ["c1", 2 * MIN_REQUEST_INTERVAL],
+      ["a2", 3 * MIN_REQUEST_INTERVAL],
+      ["b2", 4 * MIN_REQUEST_INTERVAL],
+    ]);
+  });
+
+  test("one address cannot fill the line, and the whole line has an end", async () => {
+    const clock = heldClock();
+    expect(await inTurn(clock, "ext:a")).toBe(0);
+    const fill = (key: string) =>
+      Array.from({ length: FR24_TURN_LINE_PER_ADDRESS }, () => inTurn(clock, key));
+    const waiting = [...fill("ext:a")];
+    expect(await inTurn(clock, "ext:a")).toBeNull();
+    waiting.push(...fill("ext:b"));
+    expect(waiting.length).toBe(FR24_TURN_LINE_MAX);
+    expect(await inTurn(clock, "ext:c")).toBeNull();
+    await clock.advance(TURN_MS + 2 * MIN_REQUEST_INTERVAL);
+    const got = await Promise.all(waiting);
+    // Whoever filled it first, both addresses are served.
+    expect(got.slice(0, FR24_TURN_LINE_PER_ADDRESS)).toContain(0);
+    expect(got.slice(FR24_TURN_LINE_PER_ADDRESS)).toContain(0);
+    expect(await inTurn(clock, "ext:c")).toBe(0);
+  });
+
+  test("past its part of the line a lookup is refused at once, and the line empties again", async () => {
+    const clock = heldClock();
+    // The first has its slot at once and leaves the line before the next asks.
+    expect(await inTurn(clock)).toBe(0);
+    const waiting = Array.from({ length: FR24_TURN_LINE_PER_ADDRESS }, () => inTurn(clock));
+    expect(await inTurn(clock)).toBeNull();
+    await clock.advance(TURN_MS);
+    // Three slots come free in the turn and the fourth takes the next place;
+    // the fifth has waited in vain.
+    expect(await Promise.all(waiting)).toEqual([0, 0, 0, MIN_REQUEST_INTERVAL, null]);
+    await clock.advance(2 * MIN_REQUEST_INTERVAL);
+    expect(await inTurn(clock)).toBe(0);
+  });
+});
+
 describe("request-path lookups wait two slots inside the extension's timeout", () => {
   beforeEach(() => resetFr24SlotClock());
 
@@ -340,6 +485,22 @@ describe("request-path lookups wait two slots inside the extension's timeout", (
     if (!m) throw new Error("FETCH_TIMEOUT_MS not found in the extension");
     return Number(m[1].replaceAll("_", ""));
   };
+  test("a lookup that waits its whole turn still has a second to fetch, inside the same deadline", () => {
+    const allowance = lookupAllowance("extension");
+    const lastPlaceMs = queueReachMs(
+      allowance,
+      NO_STANDING,
+      FR24_REQUEST_MAX_QUEUE_MS,
+      MIN_REQUEST_INTERVAL
+    );
+    const longestMs = (allowance.turnMs as number) + lastPlaceMs;
+    expect(assignmentFetchTimeoutMs(FR24_REQUEST_DEADLINE_MS, longestMs)).toBe(1000);
+    // Only the extension waits: a person or an assistant is answered at once.
+    for (const caller of ["page", "api", "mcp", "other"] as const) {
+      expect(lookupAllowance(caller).turnMs).toBeUndefined();
+    }
+  });
+
   const cardConcurrency = async () => {
     const src = await Bun.file(
       new URL("../chrome-extension/content.js", import.meta.url).pathname

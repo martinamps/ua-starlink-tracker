@@ -35,12 +35,14 @@ import {
   FR24_QUEUE_SHED_MESSAGE,
   Fr24UnavailableError,
   MIN_REQUEST_INTERVAL,
+  claimFr24SlotInTurn,
   reserveFr24Slot,
   resetFr24SlotClock,
 } from "../src/api/flightradar24-api";
 import * as lookupBudget from "../src/api/lookup-budget";
 import {
   BROWSER_ALLOWANCE,
+  EXTENSION_ALLOWANCE,
   FAN_OUT_ALLOWANCE,
   type LookupAsker,
   asLookupAsker,
@@ -132,9 +134,16 @@ async function replay(
   let nowMs = T0_MS;
   const due: { atMs: number; run: () => void }[] = [];
   const askedAtMs: number[] = [];
-  setAssignmentFetcher((_flight, _date, maxWaitMs = FR24_REQUEST_MAX_QUEUE_MS) => {
-    const wait = reserveFr24Slot(nowMs, maxWaitMs);
-    if (wait === null) return Promise.reject(new Fr24UnavailableError(FR24_QUEUE_SHED_MESSAGE));
+  const clock = {
+    now: () => nowMs,
+    sleep: (ms: number) =>
+      new Promise<void>((resolve) => void due.push({ atMs: nowMs + ms, run: resolve })),
+  };
+  setAssignmentFetcher(async (_flight, _date, maxWaitMs, turnMs) => {
+    const wait = turnMs
+      ? await claimFr24SlotInTurn(turnMs, maxWaitMs, clock)
+      : reserveFr24Slot(nowMs, maxWaitMs);
+    if (wait === null) throw new Fr24UnavailableError(FR24_QUEUE_SHED_MESSAGE);
     askedAtMs.push(nowMs + wait - T0_MS);
     return new Promise((resolve) => {
       due.push({ atMs: nowMs + wait + FETCH_MS, run: () => resolve([]) });
@@ -185,7 +194,9 @@ async function replay(
     step.run();
     await drain();
   }
-  for (const done of due.sort((a, b) => a.atMs - b.atMs)) {
+  for (;;) {
+    const done = due.sort((a, b) => a.atMs - b.atMs).shift();
+    if (!done) break;
     nowMs = done.atMs;
     done.run();
     await drain();
@@ -496,19 +507,12 @@ describe("hostile shapes of the same burst", () => {
     expect(shedAt.length).toBeLessThanOrEqual(one);
   }, 120_000);
 
-  test("a burst in our extension's dress sheds a person at most a second more than 1 Dec's own, from one address or split", async () => {
-    // `client=ext-` is a parameter anyone can send, and buys the fan-out
-    // allowance: three at once and a burst of 34. Before the hold, with the
-    // updater, such a burst shed a person at 95 seconds of 230 from one
-    // address and at 121 split over two, three or ten. From one address it
-    // fills the queue with its own lookups, which says nothing about a
-    // caller, so it went unheld between the refusals the updater's slot
-    // brought on (34 seconds); refused for a long run it is held whatever it
-    // holds (REFUSED_RUN_SEC, REFUSED_RUN_COUNT). Split, each address is
-    // refused behind the others' places. Either way 5 against 1 Dec's own 4:
-    // the opening seconds both shed, and one where the updater's slot lands
-    // behind the held burst's two places. Held, a single caller takes only a
-    // slot free now, and leaves that one.
+  test("a burst in our extension's dress sheds a person no more often than 1 Dec's own, from one address or split", async () => {
+    // `client=ext-` is a parameter anyone can send, and buys the extension's
+    // allowance: lookups that wait their turn, and hold the later queue places
+    // against nobody. When it bought the
+    // assistants' share, with the updater, such a burst shed a person at 5
+    // seconds of 230. Now at one of them at most, from one address or split.
     const own = (await personAtEachSecond(burster, { updater: true })).shedAt.length;
     const dressed: LookupAsker = { caller: "extension", key: `ext:${BURSTER}` };
     const one = (await personAtEachSecond(dressed, { updater: true })).shedAt.length;
@@ -521,24 +525,19 @@ describe("hostile shapes of the same burst", () => {
     console.log(
       `burst replay in our extension's dress, page lookup at each of ${BURST_SEC} seconds with the updater: one address ${one}, split ${JSON.stringify(split)}, 1 Dec's own ${own}`
     );
-    expect(one).toBeLessThanOrEqual(own + 1);
-    for (const count of [2, 3, 10]) expect(split[count]).toBeLessThanOrEqual(own + 1);
+    expect(one).toBeLessThan(own);
+    for (const count of [2, 3, 10]) expect(split[count]).toBeLessThan(own);
   }, 120_000);
 
-  test("with nothing else refusing it, a burst in our extension's dress is held by its own long run", async () => {
-    // Without the updater only the person's slot ever refuses it: nearly every
-    // refusal finds the queue full of its own lookups, and once held, behind
-    // its own slot. Before the long run counted, it shed a person at 85
-    // seconds of 230; now only until its opening run has lasted
-    // REFUSED_RUN_SEC, by when it has been refused far more than
-    // REFUSED_RUN_COUNT times.
+  test("without the updater, a burst in our extension's dress sheds nobody", async () => {
+    // As a fan-out caller it shed a person until its opening run had lasted
+    // REFUSED_RUN_SEC, at 16 seconds of 230.
     const dressed: LookupAsker = { caller: "extension", key: `ext:${BURSTER}` };
     const { shedAt } = await personAtEachSecond(dressed);
     console.log(
       `burst replay in our extension's dress, no updater: shed at seconds [${shedAt.join(",")}]`
     );
-    expect(shedAt.length).toBeLessThanOrEqual(lookupBudget.REFUSED_RUN_SEC + 1);
-    expect(shedAt.filter((second) => second > lookupBudget.REFUSED_RUN_SEC)).toEqual([]);
+    expect(shedAt).toEqual([]);
   }, 120_000);
 
   test("a burst that keeps asking, with pauses or without, never leaves a person refused by the shared bucket", async () => {
@@ -624,7 +623,7 @@ describe("hostile shapes of the same burst", () => {
     expect(sorted.length).toBe(counts.asked);
   });
 
-  test("our own extension and an assistant keep the whole queue: three cards at once", () => {
+  test("an assistant keeps the whole queue: three flights at once", () => {
     for (const inHand of [0, 1, 2]) {
       for (const taken of [0, 2, 3, FAN_OUT_ALLOWANCE.burst]) {
         expect(queueReachMs(FAN_OUT_ALLOWANCE, inHand, taken)).toBe(FR24_REQUEST_MAX_QUEUE_MS);
@@ -633,11 +632,27 @@ describe("hostile shapes of the same burst", () => {
     expect(FAN_OUT_ALLOWANCE.atOnce).toBe(QUEUE_PLACES);
   });
 
-  test("an extension pass refused by its own cards is not held: its next pass gets all three places", async () => {
-    // Build 2.x asks three cards at once and the next as each answers. Its
-    // fourth card, with the second and third still waiting, finds the queue
-    // full of its own lookups (SELF_FILLED_PLACES). Half a minute on, the
-    // next pass of three is asked as the first was.
+  test("our extension reaches one place of wait, whatever it holds and held or not", () => {
+    for (const inHand of [0, 1, 2]) {
+      for (const taken of [0, 2, 3, EXTENSION_ALLOWANCE.burst]) {
+        for (const held of [false, true]) {
+          expect(
+            lookupBudget.queueReachMs(
+              EXTENSION_ALLOWANCE,
+              { inHand, taken, held },
+              FR24_REQUEST_MAX_QUEUE_MS,
+              MIN_REQUEST_INTERVAL
+            )
+          ).toBe(MIN_REQUEST_INTERVAL);
+        }
+      }
+    }
+  });
+
+  test("an extension's fourth card waits its turn behind its first three, and is asked", async () => {
+    // Build 2.x asks three cards at once and the next as each answers. As a
+    // fan-out caller its fourth, with the second and third still waiting,
+    // found the queue full of its own lookups and was refused at once.
     const ext: LookupAsker = { caller: "extension", key: `ext:${PERSON}` };
     const card = (atMs: number, n: number): Call => ({ atMs, asker: ext, flight: `UA${n}` });
     const calls = [
@@ -650,8 +665,8 @@ describe("hostile shapes of the same burst", () => {
       card(T0_MS + 30_000, 7),
     ];
     const { outcomes, askedAtMs } = await replay(calls);
-    expect(outcomes).toEqual(["asked", "asked", "asked", "queue", "asked", "asked", "asked"]);
-    expect(askedAtMs).toEqual([0, 2000, 4000, 30_000, 32_000, 34_000]);
+    expect(outcomes).toEqual(Array(7).fill("asked"));
+    expect(askedAtMs).toEqual([0, 2000, 4000, 6000, 30_000, 32_000, 34_000]);
   });
 
   test("a store build user refused once is not held by its own pace: its next pass is asked as before", async () => {

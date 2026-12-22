@@ -50,29 +50,35 @@ type AssignmentFetcher = (
   flightNumber: string,
   targetDateUnix: number,
   /** How long this lookup may wait for a queue place (queueReachMs). */
-  maxWaitMs: number
+  maxWaitMs: number,
+  /** Set for a lookup that first waits its turn (claimFr24SlotInTurn): how long. */
+  turnMs?: number
 ) => Promise<Assignment>;
 
 // Request path: no inline retry, since a throttled FR24 answers again minutes
 // later, not after a 30s sleep the caller is stuck waiting on. Likewise no deep
 // queue: slots are 2s apart and the bucket admits a burst of 15, so uncapped the
 // last of a burst (plus any slots the background jobs hold) waits ~30s — past
-// the extension's 10s fetch timeout. Two slots of wait, because the extension
-// checks three cards at a time: the first goes now, the second waits 2s, the
-// third 4s. With one slot the third was shed (636 of 3,837 lookups, 18-24 Nov
-// 2026). The wait is longer; the slots stay 2s apart, so FR24 is asked no
-// more often.
+// the extension's 10s fetch timeout. Two slots of wait, for three flights asked
+// together: the first goes now, the second waits 2s, the third 4s. With one
+// slot the third was shed (636 of 3,837 lookups, 18-24 Nov 2026). The wait is
+// longer; the slots stay 2s apart, so FR24 is asked no more often. Our
+// extension keeps asking three together, and waits its turn instead
+// (lookup-budget.ts, EXTENSION_ALLOWANCE).
 export const FR24_REQUEST_MAX_QUEUE_MS = 2 * MIN_REQUEST_INTERVAL;
 // Wait and fetch together end inside this, so the answer still beats the
 // extension's 10s timeout (FETCH_TIMEOUT_MS, chrome-extension/background.js)
 // with 1s left for the trip there and back: a lookup that waited the full 4s
 // has 5s to fetch (FR24 answers in 2.1s at p99), one that waited nothing
-// keeps the usual 8s. tests/flight-verdict-budget.test.ts pins the sum.
+// keeps the usual 8s. An extension lookup that waited its whole turn (6s, then
+// 2s for its place) has 1s; FR24 answers at least 98% of the updater's
+// lookups within that. tests/flight-verdict-budget.test.ts pins the sums.
 export const FR24_REQUEST_DEADLINE_MS = 9000;
-const defaultFetcher: AssignmentFetcher = (flightNumber, targetDateUnix, maxWaitMs) =>
+const defaultFetcher: AssignmentFetcher = (flightNumber, targetDateUnix, maxWaitMs, turnMs) =>
   fr24.getFlightAssignments(flightNumber, targetDateUnix, {
     maxRetries: 0,
     maxWaitMs,
+    turnMs,
     deadlineMs: FR24_REQUEST_DEADLINE_MS,
   });
 let fetchAssignments: AssignmentFetcher = defaultFetcher;
@@ -88,6 +94,8 @@ export function setAssignmentFetcher(fetcher: AssignmentFetcher | null): void {
 
 const ASSIGNMENT_CACHE_TTL = 3600;
 const assignmentCache = memoPromise<Assignment>({ ttlSec: ASSIGNMENT_CACHE_TTL, maxEntries: 500 });
+// Lookups that wait their turn (LookupAllowance.turnMs) and may be refused after it.
+const inTurn = new WeakSet<Promise<Assignment>>();
 // During an outage, replay the rejection briefly instead of re-running the
 // full retry ladder on every request.
 export const ASSIGNMENT_FAILURE_TTL = 60;
@@ -104,15 +112,23 @@ export function cachedFlightAssignments(
 ): Promise<Assignment> {
   const key = `${flightNumber}:${Math.floor(targetDateUnix / 86400)}`;
   const now = nowSec;
-  const cached = assignmentCache.get(key, now);
-  if (cached) return cached;
-
-  // Joining a lookup already under way (above) costs a caller nothing; only a
-  // lookup of its own counts against its share.
+  // Joining a lookup already under way costs a caller nothing; only a lookup
+  // of its own counts against its share.
   const asker = currentLookupAsker();
   const caller = callerOverride ?? asker?.caller ?? "other";
   const shareKey = asker?.key ?? null;
   const allowance = lookupAllowance(caller);
+  const cached = assignmentCache.get(key, now);
+  if (cached && (allowance.turnMs || !inTurn.has(cached))) return cached;
+  // A person goes before the extension's line, so one who joined a lookup in
+  // it is not refused with it: they ask for themselves.
+  if (cached) {
+    return cached.catch((err) => {
+      if (!isQueueShed(err)) throw err;
+      return cachedFlightAssignments(flightNumber, targetDateUnix, now, callerOverride);
+    });
+  }
+
   // Read before the claim: what this caller already holds and has taken,
   // and whether it is held for a refusal, decide how far into the queue this
   // lookup may reach.
@@ -148,7 +164,8 @@ export function cachedFlightAssignments(
 
   let promise: Promise<Assignment>;
   try {
-    promise = fetchAssignments(flightNumber, targetDateUnix, maxWaitMs).then((raw) => {
+    const { turnMs } = allowance;
+    promise = fetchAssignments(flightNumber, targetDateUnix, maxWaitMs, turnMs).then((raw) => {
       const legs = readableLegs(raw);
       fetchedAt.set(legs, now);
       return legs;
@@ -157,6 +174,7 @@ export function cachedFlightAssignments(
     settleShare(true);
     throw err;
   }
+  if (allowance.turnMs) inTurn.add(promise);
   // A failure replays briefly instead of re-running the retry ladder per
   // request. A queue shed never reached FR24, so there is no outage to replay:
   // the next ask may find a free slot. An empty answer near departure is

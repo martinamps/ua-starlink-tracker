@@ -132,6 +132,74 @@ export function reserveFr24Slot(
   return slot - nowMs;
 }
 
+// One search of our extension has up to six lookups open (lookup-budget.ts,
+// EXTENSION_ALLOWANCE): one with a slot and five in line. So an address may
+// have five in line, and the line holds two such searches. With five places
+// for everybody, a search for connections filled it, and a second person's
+// cards were refused one after another: about one live answer of ten.
+//
+// It is no longer than that because each lookup in it has already claimed one
+// of the fifteen a minute that everyone shares (flight-verdict.ts, fr24Bucket):
+// with no limit a burst spread over ten addresses held all fifteen while a
+// person arriving was refused.
+export const FR24_TURN_LINE_PER_ADDRESS = 5;
+export const FR24_TURN_LINE_MAX = 2 * FR24_TURN_LINE_PER_ADDRESS;
+
+interface InLine {
+  /** Whose it is (lookupShareKey); null for a local call. */
+  key: string | null;
+}
+// Lookups waiting their turn for a slot, oldest first.
+let turnLine: InLine[] = [];
+// The addresses that had a turn lately, the latest last. As many as the line
+// holds are enough: one forgotten counts as one that had none.
+let hadTurn: InLine["key"][] = [];
+
+// Addresses take turns: next is the oldest lookup of the address that has gone
+// longest without one, so each has its first before any has a second.
+function nextInLine(): InLine {
+  return turnLine.reduce((next, one) =>
+    hadTurn.indexOf(one.key) < hadTurn.indexOf(next.key) ? one : next
+  );
+}
+
+/**
+ * Claims a slot for a caller that would sooner wait than be refused, and lets
+ * everybody else go first. For `turnMs` it takes a slot only once one is free
+ * now, so it holds no later one that a caller arriving could have had. Then,
+ * rather than be refused, it takes one within `maxWaitMs`. Addresses take turns
+ * (nextInLine), and an address's lookups are served in the order they came: a
+ * job's slot would otherwise let a later one wake ahead of an earlier one,
+ * which then ran out of time. Returns the wait for its slot, or null when none
+ * was to be had, or the line has no room for it.
+ */
+export async function claimFr24SlotInTurn(
+  turnMs: number,
+  maxWaitMs: number,
+  clock: { now: () => number; sleep: (ms: number) => Promise<void> } = { now: Date.now, sleep }
+): Promise<number | null> {
+  const me: InLine = { key: currentLookupAsker()?.key ?? null };
+  const mine = turnLine.filter((one) => one.key === me.key).length;
+  if (mine >= FR24_TURN_LINE_PER_ADDRESS || turnLine.length >= FR24_TURN_LINE_MAX) return null;
+  const endsAt = clock.now() + turnMs;
+  turnLine.push(me);
+  try {
+    for (;;) {
+      const now = clock.now();
+      const over = now >= endsAt;
+      const waitMs = nextInLine() === me ? reserveFr24Slot(now, over ? maxWaitMs : 0) : null;
+      if (waitMs !== null) {
+        hadTurn = [...hadTurn.filter((key) => key !== me.key), me.key].slice(-FR24_TURN_LINE_MAX);
+      }
+      if (waitMs !== null || over) return waitMs;
+      const freeInMs = lastRequestTime + MIN_REQUEST_INTERVAL - now;
+      await clock.sleep(Math.min(endsAt - now, Math.max(1, freeInMs)));
+    }
+  } finally {
+    turnLine = turnLine.filter((one) => one !== me);
+  }
+}
+
 /** The share key whose lookup took the last slot claimed; null for a job's own, or none yet. */
 export function lastFr24SlotOwner(): string | null {
   return lastSlotOwner;
@@ -142,6 +210,8 @@ export function lastFr24SlotOwner(): string | null {
 export function resetFr24SlotClock(): void {
   lastRequestTime = 0;
   lastSlotOwner = null;
+  turnLine = [];
+  hadTurn = [];
 }
 
 export const FR24_QUEUE_SHED_MESSAGE = "shed: queue";
@@ -181,8 +251,10 @@ export class FlightRadar24API {
 
   // Uncapped, the Nth concurrent caller sleeps ~2s×(N-1) behind every slot
   // already claimed in this process — past the extension's 10s fetch timeout.
-  private async waitForRateLimit(maxWaitMs?: number) {
-    const waitMs = reserveFr24Slot(Date.now(), maxWaitMs);
+  private async waitForRateLimit(maxWaitMs?: number, turnMs?: number) {
+    const waitMs = turnMs
+      ? await claimFr24SlotInTurn(turnMs, maxWaitMs ?? 0)
+      : reserveFr24Slot(Date.now(), maxWaitMs);
     if (waitMs === null) throw new Fr24UnavailableError(FR24_QUEUE_SHED_MESSAGE);
     if (waitMs > 0) await sleep(waitMs);
   }
@@ -194,11 +266,18 @@ export class FlightRadar24API {
       maxRetries = 3,
       requestType = "flights",
       maxWaitMs,
-    }: { airline: string; maxRetries?: number; requestType?: string; maxWaitMs?: number }
+      turnMs,
+    }: {
+      airline: string;
+      maxRetries?: number;
+      requestType?: string;
+      maxWaitMs?: number;
+      turnMs?: number;
+    }
   ): Promise<T> {
     for (let attempt = 0; attempt <= maxRetries; attempt++) {
       try {
-        await this.waitForRateLimit(maxWaitMs);
+        await this.waitForRateLimit(maxWaitMs, turnMs);
         return await operation();
       } catch (error: any) {
         if (error instanceof Fr24UnavailableError) throw error;
@@ -410,6 +489,8 @@ export class FlightRadar24API {
     opts: {
       maxRetries?: number;
       maxWaitMs?: number;
+      /** Waits its turn this long before it queues (claimFr24SlotInTurn). */
+      turnMs?: number;
       /** Queue wait plus fetch must end inside this; the fetch timeout shrinks by the wait. */
       deadlineMs?: number;
     } = {}
@@ -485,6 +566,7 @@ export class FlightRadar24API {
           maxRetries: opts.maxRetries ?? 1,
           requestType: "assignments",
           maxWaitMs: opts.maxWaitMs,
+          turnMs: opts.turnMs,
         }
       );
     } catch (err) {
