@@ -125,6 +125,7 @@ import {
   sweepsCoverGap,
 } from "./discovery-cadence";
 import { type FirstReadRule, type FirstReadTakeBackReason, firstReadDecision } from "./first-read";
+import { reconcileFitLineListings } from "./fit-line-listing";
 import { fleetRejectReason, recordFleetRejection } from "./fleet-admission";
 import { FLIGHT_ANSWERS_DDL, flightAnswerChanges } from "./flight-answers";
 import { FLIGHT_NOTICE_DDL, noteAssignmentWrites } from "./flight-notice";
@@ -142,12 +143,15 @@ import { type ShopExitColumns, modStations, noteShopExit, shopExitTakenBackOf } 
 import { capToQuietSources, readSourceState } from "./source-health";
 import { SPEED_SAMPLES_ADDED_COLUMNS, SPEED_SAMPLES_DDL } from "./speed-samples";
 import {
+  FIT_LINE_GID,
   SHOP_EXIT_STANDS_SECS,
   UNITED_STARLINK_READ_WHERE,
   equippedSql,
   equippedTier,
+  fitLineToDiscoverySql,
   fleetStatusFromWifi,
-  inModListingSql,
+  heldBackListingSql,
+  idleFitLineListingSql,
   isStarlinkProvider,
   lastingEquippedSql,
   likelyTakenBackSql,
@@ -482,6 +486,9 @@ export function setupTables(db: Database) {
   addColumn(db, "united_fleet", "shop_exit_family", "TEXT");
   // A lookup made before the ferry was due no longer listed it (noteShopExit).
   addColumn(db, "united_fleet", "shop_exit_withdrawn_at", "INTEGER");
+  // When we wrote our own fit-line listing of the tail for its exit
+  // (fit-line-listing.ts); cleared when that listing is taken away.
+  addColumn(db, "united_fleet", "fit_listed_at", "INTEGER");
   // When the tail's last listing of any source went (noteListingsDropped):
   // a dropped listing keeps a plane off the likely list (likelyTakenBackSql).
   addColumn(db, "united_fleet", "listing_dropped_at", "INTEGER");
@@ -1310,9 +1317,14 @@ function rosterReplaceRefusal(newCount: number, existingCount: number): string |
   return null;
 }
 
-/** Sheet-roster rows for one airline (discovery rows excluded). Shared by the
- * floor COUNT and the destructive DELETE so they can never drift apart. */
-export const SHEET_ROSTER_WHERE = "sheet_gid != 'discovery' AND airline = ?";
+/** Sheet-roster rows for one airline (our own rows excluded: discovery's and
+ * our fit-line listings). Shared by the floor COUNT and the destructive DELETE
+ * so they can never drift apart. */
+export const SHEET_ROSTER_WHERE = `sheet_gid NOT IN ('discovery', '${FIT_LINE_GID}') AND airline = ?`;
+
+/** Our own listings, which the sheet's read keeps and, once the sheet lists
+ * the tail, makes the sheet's. */
+const OWN_LISTING_GIDS = `('discovery', '${FIT_LINE_GID}')`;
 
 /** The tails United's community sheet lists, as the last accepted scrape
  * stored them, and when that scrape landed. Read from the table rather than
@@ -1399,6 +1411,8 @@ export function updateDatabase(
 
   const listedBefore = new Set<string>();
   const sheetListedBefore = new Set<string>();
+  // Our own fit-line listings: the sheet listing such a tail is its own news.
+  const fitLineBefore = new Set<string>();
   const newlyListed: Array<{ tail: string; fleet: string }> = [];
   let operatorOverrides: OperatorOverride[] = [];
   db.transaction(() => {
@@ -1440,7 +1454,10 @@ export function updateDatabase(
     for (const plane of existingPlanes) {
       if (plane.TailNumber) {
         listedBefore.add(plane.TailNumber);
-        if (plane.sheet_gid !== "discovery") sheetListedBefore.add(plane.TailNumber);
+        if (plane.sheet_gid !== "discovery" && plane.sheet_gid !== FIT_LINE_GID) {
+          sheetListedBefore.add(plane.TailNumber);
+        }
+        if (plane.sheet_gid === FIT_LINE_GID) fitLineBefore.add(plane.TailNumber);
         if (plane.DateFound) {
           existingDates.set(plane.TailNumber, plane.DateFound);
         }
@@ -1551,12 +1568,12 @@ export function updateDatabase(
       }
     }
 
-    // Get discovered planes so we don't duplicate them
+    // Get our own rows (discovery's, our fit-line listings) so we don't duplicate them
     const discoveredTails = new Set(
       (
         db
           .query(
-            "SELECT TailNumber FROM starlink_planes WHERE sheet_gid = 'discovery' AND airline = ?"
+            `SELECT TailNumber FROM starlink_planes WHERE sheet_gid IN ${OWN_LISTING_GIDS} AND airline = ?`
           )
           .all(airline) as {
           TailNumber: string;
@@ -1570,13 +1587,14 @@ export function updateDatabase(
       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
     `);
 
-    // Sheet now lists a plane that discovery found first: promote the row with
-    // sheet metadata but keep DateFound/verified_wifi/last_flight_check intact.
+    // Sheet now lists a plane that discovery, or our fit-line listing, found
+    // first: promote the row with sheet metadata but keep
+    // DateFound/verified_wifi/last_flight_check intact.
     const updateDiscoveredStmt = db.query(`
       UPDATE starlink_planes
       SET aircraft = ?, OperatedBy = ?, fleet = ?, sheet_gid = ?, sheet_type = ?, wifi = ?,
           sheet_subfleet = ?
-      WHERE TailNumber = ? AND sheet_gid = 'discovery' AND airline = ?
+      WHERE TailNumber = ? AND sheet_gid IN ${OWN_LISTING_GIDS} AND airline = ?
     `);
 
     // The sheet can carry one tail on two rows (N89349 sat on two E175 rows,
@@ -1634,6 +1652,11 @@ export function updateDatabase(
           tailNumber,
           airline
         );
+        // Our fit-line listing stood on the sheet's note alone: the sheet's
+        // listing is noted as any new listing is, so the exit ties to it.
+        if (fitLineBefore.has(tailNumber)) {
+          newlyListed.push({ tail: tailNumber, fleet: aircraft.fleet ?? "express" });
+        }
         continue;
       }
 
@@ -1795,6 +1818,9 @@ export function updateDatabase(
       tails: movedToFront,
     });
   }
+  // The read's notes may tie an exit we have seen, or no longer tie one our
+  // own listing stands on.
+  if (airline === "UA") reconcileFitLineListings(db, now);
   return null;
 }
 
@@ -3107,9 +3133,11 @@ export function getServedRoutePairs(db: Database, airline?: AirlineFilter): Set<
 }
 
 /** A schedule row whose listed tail is not under a mod hold while still
- * unverified; getFlightAssignments drops the rest, so they never answer. */
+ * unverified, nor our own fit-line listing past its count
+ * (heldBackListingSql); getFlightAssignments drops the rest, so they never
+ * answer. */
 function notModHeldSql(sp: string, neg: string): string {
-  return `NOT ${inModListingSql(sp, neg)}`;
+  return `NOT ${heldBackListingSql(sp, neg)}`;
 }
 
 export interface StarlinkEdgeRow {
@@ -4310,9 +4338,12 @@ export function getStarlinkPlaneByTail(
 ): ({ Aircraft: string; OperatedBy: string; fleet: string } & ShopExitColumns) | null {
   // The column is declared `aircraft`, and a row is keyed by the declared
   // name: without the alias the row has no `Aircraft`, and the type is lost.
+  // Our own fit-line listing past its count is no listing, as every count
+  // reads it, for the minutes until it is taken away.
   const q = withAirline(
     `SELECT aircraft AS Aircraft, OperatedBy, fleet, ${shopExitColumnsSql("starlink_planes")}
-     FROM starlink_planes WHERE TailNumber = ?`,
+     FROM starlink_planes WHERE TailNumber = ?
+       AND NOT ${idleFitLineListingSql("starlink_planes")}`,
     airline,
     "",
     [tail]
@@ -6013,7 +6044,9 @@ export function requeueNamedTail(
 /** Registrations move between carriers, so a listing is keyed by (tail, airline).
  * verified_at moves on every settle, a re-read of the same value included;
  * starlink_settled_at moves only when the listing turns Starlink, so it is
- * the moment our checks settled on Starlink (the feed's date for the entry). */
+ * the moment our checks settled on Starlink (the feed's date for the entry).
+ * A settle on Starlink makes our own fit-line listing discovery's
+ * (fitLineToDiscoverySql). */
 export function updateVerifiedWifi(
   db: Database,
   tailNumber: string,
@@ -6026,7 +6059,8 @@ export function updateVerifiedWifi(
            WHEN ?1 IS NOT 'Starlink' THEN NULL
            WHEN verified_wifi IS 'Starlink' THEN starlink_settled_at
            ELSE ?2 END,
-         verified_wifi = ?1, verified_at = ?2
+         verified_wifi = ?1, verified_at = ?2,
+         ${fitLineToDiscoverySql("?1")}
      WHERE TailNumber = ?3 AND airline = ?4`
   ).run(verifiedWifi, unixNow(), tailNumber, airline);
 }
@@ -6761,6 +6795,7 @@ export interface WifiMismatch {
 const SHEET_YES_VERIFIED_NO = `(${sheetSaysStarlink("wifi")} AND verified_wifi != 'Starlink')`;
 const WIFI_MISMATCH_PREDICATE = `verified_wifi IS NOT NULL
        AND verified_wifi != 'None'
+       AND COALESCE(sheet_gid, '') <> '${FIT_LINE_GID}'
        AND (
          ${SHEET_YES_VERIFIED_NO}
          OR
