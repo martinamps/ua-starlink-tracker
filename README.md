@@ -33,7 +33,7 @@ Not every site has every page: each one serves only the pages its data supports.
 
 ## Use it from your own code
 
-Everything below is open: no key, no account, CORS enabled, rate-limited per IP. Responses are served from the database; a request never triggers a scrape.
+Everything below is open: no key, no account, CORS enabled, rate-limited per IP. Responses are served from the database, with one exception. For a flight in the next few days, `/api/check-flight` and the `check_flight` tool may look up the aircraft on Flightradar24 as they answer. `check_flight` and `predict_flight_starlink` may also look up a flight's route there. These lookups are limited, and past the limit an answer rests on the database alone.
 
 ### MCP server
 
