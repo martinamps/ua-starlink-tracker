@@ -1013,7 +1013,8 @@ function expectedCalibrationError(scored: ReadonlyArray<{ pred: Prediction; actu
   return n === 0 ? 0 : bins.reduce((e, b) => e + (b.n ? Math.abs(b.p - b.y) : 0), 0) / n;
 }
 
-/** The Chrome extension's badge rule: p ≥ 0.8 and a confidence it will show. */
+/** The Chrome extension's general badge rule: p ≥ 0.8 and a confidence it will show.
+ * One United mainline flight's own odds show from 0.6 there (badgeBar in lib.js); not scored here. */
 function badgeStats(scored: readonly ScoredDraw[]) {
   let badged = 0;
   let badgedTrue = 0;

@@ -12,6 +12,8 @@
 import type { Database } from "bun:sqlite";
 import { afterAll, beforeAll, describe, expect, setSystemTime, test } from "bun:test";
 import extLib from "../chrome-extension/lib.js";
+import { inferSubfleet } from "../src/airlines/flight-number";
+import { AIRLINES } from "../src/airlines/registry";
 import { dohDateISO } from "../src/api/qatar-status";
 import { type QatarVerdict, addDaysISO, qatarHistoryReason } from "../src/api/qatar-verdict";
 import { probLabel, shareLabel, sharePhrase } from "../src/components/ui/format";
@@ -295,6 +297,69 @@ describe("badging policy", () => {
     expect(extLib.shouldBadge(predicted(extLib.PREDICTION_BADGE_THRESHOLD))).toBe(true);
     expect(extLib.shouldBadge(predicted(0.79))).toBe(false);
     expect(extLib.shouldBadge(predicted(0.95, "low"))).toBe(false);
+  });
+
+  // What content.js adds to the claim of a card whose itinerary data holds one flight.
+  const oneFlight = (claim: object, flightNumber = "UA1234") => ({
+    ...extLib.combineClaims([{ ...claim, flightNumber }]),
+    oneFlight: true,
+  });
+
+  test("a United mainline flight's own history badges from 60%, on a one-flight card only", () => {
+    const answer = (probability: number, confidence = "high", n_observations = 20) =>
+      extLib.normalizeClaim({
+        hasStarlink: null,
+        confidence: "predicted",
+        prediction: { probability, confidence, n_observations },
+        flights: [],
+      });
+    expect(extLib.FLIGHT_ODDS_BADGE_THRESHOLD).toBe(0.6);
+    expect(extLib.shouldBadge(oneFlight(answer(0.6)))).toBe(true);
+    expect(extLib.filterTier(oneFlight(answer(0.6)))).toBe("starlink");
+    expect(extLib.badgeLabel(oneFlight(answer(0.64)))).toBe("Starlink ~64%");
+    expect(extLib.shouldBadge(oneFlight(answer(0.59)))).toBe(false);
+    // A low grade, and a number with no history (its subfleet's share), stay off.
+    expect(extLib.shouldBadge(oneFlight(answer(0.7, "low")))).toBe(false);
+    expect(extLib.shouldBadge(oneFlight(answer(0.7, "high", 0)))).toBe(false);
+
+    // United Express keeps the 80% bar, by the site's own number rule.
+    for (const n of [1, 999, 2999, 3000, 5212, 6999]) {
+      const express = inferSubfleet(AIRLINES.UA, `UA${n}`) === "express";
+      expect(extLib.shouldBadge(oneFlight(answer(0.79), `UA${n}`))).toBe(!express);
+      expect(extLib.shouldBadge(oneFlight(answer(0.8), `UA${n}`))).toBe(true);
+    }
+
+    // A connection, or a card not known to hold one flight, keeps the 80% bar.
+    const connection = extLib.combineClaims([answer(0.7), answer(0.75)]);
+    expect(extLib.shouldBadge(connection)).toBe(false);
+    expect(extLib.filterTier(connection)).toBe("maybe");
+    expect(extLib.shouldBadge(extLib.combineClaims([answer(0.7)]))).toBe(false);
+    expect(extLib.shouldBadge(extLib.combineClaims([answer(0.85), answer(0.99)]))).toBe(true);
+  });
+
+  test("a share of aircraft keeps the 80% bar: no replay has tested it", () => {
+    const alaska = (probability: number) =>
+      extLib.normalizeClaim({
+        hasStarlink: null,
+        airline: "Alaska Airlines",
+        probability,
+        confidence: "type",
+        flights: [],
+      });
+    const qatar = (probability: number) =>
+      extLib.normalizeClaim({
+        hasStarlink: null,
+        airline: "Qatar Airways",
+        probability,
+        confidence: "high",
+        basis: "history",
+        n_recent_observations: 20,
+        flights: [],
+      });
+    for (const claimOf of [alaska, qatar]) {
+      expect(extLib.shouldBadge(oneFlight(claimOf(0.79)))).toBe(false);
+      expect(extLib.shouldBadge(oneFlight(claimOf(0.8)))).toBe(true);
+    }
   });
 
   test("Starlink only sorts settled answers into three tiers, never unknowns", () => {

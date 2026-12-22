@@ -702,6 +702,27 @@ const StarlinkTrackerLib = (() => {
   // "likely" badge beats silence, below it silence beats a coin-flip badge.
   const PREDICTION_BADGE_THRESHOLD = 0.8;
 
+  // A lower bar for one kind of answer only: a United mainline flight number's
+  // own history, on a card whose own itinerary data holds that one flight
+  // (`oneFlight`, set by content.js). United's mainline odds stop near 78%, so
+  // at 80% none of them showed, and they are the only odds replayed daily
+  // against the planes that flew (src/scripts/odds-calibration.ts): flights
+  // given 60-80% flew Starlink 60-68% of the time. A fleet's or a type's share
+  // has no such test, and on a connection the figure is only the weakest leg's,
+  // so both keep the 80% bar. So does a flight number read from the card's
+  // text, which can be one leg of a connection, and so does United Express
+  // (UA3000-6999, the site's own rule in src/airlines/registry.ts): given
+  // about 70%, it flew Starlink only 52% of the time three days ahead.
+  const FLIGHT_ODDS_BADGE_THRESHOLD = 0.6;
+  const UNITED_MAINLINE_RE = /^UA0*[12]?\d{1,3}$/;
+
+  function badgeBar(claim) {
+    const ownHistory = claim.nObservations > 0 && !claim.basis && !claim.typeShare;
+    return ownHistory && claim.oneFlight === true && UNITED_MAINLINE_RE.test(claim.flightNumber)
+      ? FLIGHT_ODDS_BADGE_THRESHOLD
+      : PREDICTION_BADGE_THRESHOLD;
+  }
+
   function shouldBadge(claim) {
     if (!claim) return false;
     if (claim.status === "verified" || claim.status === "installed") return true;
@@ -709,7 +730,7 @@ const StarlinkTrackerLib = (() => {
     return (
       claim.status === "predicted" &&
       typeof claim.probability === "number" &&
-      claim.probability >= PREDICTION_BADGE_THRESHOLD &&
+      claim.probability >= badgeBar(claim) &&
       claim.predictionConfidence !== "low"
     );
   }
@@ -1097,6 +1118,7 @@ const StarlinkTrackerLib = (() => {
     TRACKED_CARRIERS,
     CACHE_TTL,
     PREDICTION_BADGE_THRESHOLD,
+    FLIGHT_ODDS_BADGE_THRESHOLD,
     detectCarrier,
     isValidDate,
     endpointFor,

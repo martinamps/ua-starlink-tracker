@@ -31,9 +31,10 @@ three were checked against the live tracker on **2026-11-23**:
   only if United moves the route to another aircraft type.
 - **Chicago O'Hare → Newark (ORD → EWR)**, the mixed route for step 12. It
   is flown by partly fitted mainline types, so some United cards get a badge
-  and some don't. On the day checked, two weeks out: 4 of its 11 flight
-  numbers were at 80% or more (UA1856 87%, UA1273 86%, UA2475 82%, UA1236
-  81%) and 7 below (down to UA2151 at 45%).
+  and some don't. On 22 December 2026 the tracker's route page gave 13 of its
+  24 flight numbers 60% or more (UA2042 76%, UA1856 75%), 8 less (down to
+  UA424 at 37%), and 3 no history of their own. None with a history was at
+  80%, so this route shows whether the 60% bar works.
 - **Honolulu → Los Angeles (HNL → LAX)**, for Alaska. The Hawaiian-operated
   AS800-999 flights are a fully fitted subfleet, answered as Starlink on any
   date.
@@ -52,7 +53,8 @@ route, not a failed build.
 ahead. A departure **today or tomorrow** gets a blue "Starlink" (verified) or
 green "Starlink (installed)" badge from the assigned aircraft. A departure
 **three or more days out** has no aircraft yet and gets a gray "Starlink
-~NN%" badge from the flight number's history, and only at 80% or more. Use
+~NN%" badge from the flight number's history, from 60% on a card with
+one mainline flight (UA1-2999) and from 80% on anything else. Use
 about two weeks out wherever a step asks for gray badges.
 
 ### The steps
@@ -136,8 +138,8 @@ about two weeks out wherever a step asks for gray badges.
         goes to full, a clearly dimmed one brightens but stays a little
         faded. To see a card's odds, enter its flight number and date at
         `unitedstarlinktracker.com/check-flight`. When checked on
-        2026-11-23 seven of the route's flight numbers were under 80%, the
-        lowest at 45% (UA2151, which would dim clearly); if no card is under
+        2026-12-22 five of the route's flight numbers were at 50-59%, and
+        three at 37-47% (which would dim clearly); if no card is under
         50% on your date, every unbadged United card dims lightly, and the
         clearer dim shows on the HNL → LAX page below. If every United card has a
         badge, there is nothing to dim: try another date. Press the chip
@@ -166,7 +168,7 @@ about two weeks out wherever a step asks for gray badges.
 
 `bun test tests/extension.test.ts` covers the extension's logic: which host
 and address each airline's lookup goes to, the `client` tag, itinerary
-decoding, the badge ladder and the 80% bar, the weakest-leg and mixed-carrier
+decoding, the badge ladder and its 60% and 80% bars, the weakest-leg and mixed-carrier
 rules, leg-scoped lookups, which of its three levels "Starlink only" gives a
 card, the wording of every tooltip, retry scheduling, the manifest's
 permissions and the package's contents.
@@ -217,7 +219,8 @@ The reference list, section by section.
       "Routes and dates" above). Blue "Starlink" or green "Starlink
       (installed)" badges appear on some results within a few seconds
 - [ ] Search the same route ~2 weeks out. Gray "Starlink ~NN%" badges appear
-      only on flights at ≥80%; no badge on the rest
+      only on mainline nonstops (UA1-2999) at ≥60%, and on connections and
+      UA3000-6999 at ≥80%; no badge on the rest
 - [ ] Hover each badge tier — tooltip explains verified / installed / predicted
       wording and (for predictions) observation count
 - [ ] A gray United badge's tooltip is worded as in 2.2.0: "~NN% chance this
