@@ -24,6 +24,7 @@ import { SITES } from "../src/airlines/registry";
 import { setAssignmentFetcher } from "../src/api/flight-verdict";
 import {
   type FirstReadEvent,
+  applyFirstRead,
   computeWifiConsensus,
   getFlightAssignments,
   getListedNotCounted,
@@ -793,6 +794,9 @@ describe("a correction is worded by why the count was taken back", () => {
     expect(other).toContain("A later check read another provider");
     expect(delisted).toContain("dropped its listing");
     expect(delisted).not.toContain("another provider");
+    const noWifi = firstReadTakenBackNote(at0, "no_wifi");
+    expect(noWifi).toContain("settled on no Wi-Fi");
+    expect(noWifi).not.toContain("another provider");
     expect(firstReadTakenBackNote(at0, null)).not.toContain("another provider");
   });
 
@@ -874,6 +878,74 @@ describe("a read of no Wi-Fi neither confirms a count nor takes it back", () => 
     read(db, "N16234", "Viasat");
     expect(counted(db, "N16234")).toBe(false);
     expect(outcomes()).toEqual(["counted:first_read", "taken_back:other_provider"]);
+    db.close();
+  });
+});
+
+// On main no read path settles a stamped tail on "no Wi-Fi": every "None"
+// after its Starlink read is dropped as the regional flap. A settle that stops
+// dropping them once the flap is over reaches applyFirstRead with a None
+// verdict, so it is fed here as that settle would give it.
+describe("a settle on no Wi-Fi takes the count back with it", () => {
+  const settledNone = {
+    verdict: "None",
+    n: 10,
+    starlinkPct: 0,
+    reason: "10/10 recent obs NOT Starlink (100%), provider: None",
+    rule: "majority_other" as const,
+  };
+
+  test("the stamp goes with the count, and the reason is stored", () => {
+    const db = makeFreshDb();
+    retrofit(db, "N16234");
+    later(HOUR);
+    read(db, "N16234", "Starlink");
+    expect(counted(db, "N16234")).toBe(true);
+    later(30 * DAY);
+    hourlySheet(db, ["N16234"]);
+    const event = applyFirstRead(db, "N16234", "UA", settledNone, "verifier", clock);
+    expect(event).toMatchObject({ outcome: "taken_back", reason: "no_wifi" });
+    expect(roster(db, "N16234")).toMatchObject({
+      starlink_status: "negative",
+      verified_wifi: "None",
+      first_read_counted_at: null,
+      first_read_taken_back_at: clock,
+      first_read_taken_back_reason: "no_wifi",
+    });
+    expect(listing(db, "N16234")?.verified_wifi).toBe("None");
+    expect(counted(db, "N16234")).toBe(false);
+    expect(outcomes()).toEqual(["counted:first_read", "taken_back:no_wifi"]);
+    db.close();
+  });
+
+  test("a later Starlink read makes a new count, dated by that read", () => {
+    const db = makeFreshDb();
+    retrofit(db, "N16234");
+    later(HOUR);
+    read(db, "N16234", "Starlink");
+    later(30 * DAY);
+    hourlySheet(db, ["N16234"]);
+    applyFirstRead(db, "N16234", "UA", settledNone, "verifier", clock);
+    later(DAY);
+    hourlySheet(db, ["N16234"]);
+    read(db, "N16234", "Starlink");
+    expect(counted(db, "N16234")).toBe(true);
+    expect(roster(db, "N16234")).toMatchObject({
+      first_read_counted_at: clock,
+      first_read_taken_back_at: null,
+    });
+    db.close();
+  });
+
+  test("a settle on another provider with our newest read Starlink still leaves it standing", () => {
+    const db = makeFreshDb();
+    retrofit(db, "N16234");
+    later(HOUR);
+    read(db, "N16234", "Starlink");
+    const stamp = roster(db, "N16234").first_read_counted_at;
+    const outvoted = { ...settledNone, verdict: "Viasat", reason: "older Viasat reads" };
+    expect(applyFirstRead(db, "N16234", "UA", outvoted, "verifier", clock)).toBeNull();
+    expect(roster(db, "N16234").first_read_counted_at).toBe(stamp);
     db.close();
   });
 });
