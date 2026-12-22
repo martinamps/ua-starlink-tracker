@@ -17,10 +17,8 @@ import { AIRLINES } from "../airlines/registry";
 import type { MainlineEvidence } from "../airlines/rollout-evidence";
 import { requestMemo } from "../utils/ttl-cache";
 import {
-  CHART_MAX_HEADLINE_AGE_DAYS,
   type ChartProblem,
   chartCountProblem,
-  chartDateProblem,
   chartRosterProblem,
   isCalendarDay,
   reportChartRejected,
@@ -36,59 +34,15 @@ import {
   programmeRoster,
   tenantProgrammeRoster,
 } from "./roster";
+import { type ChartRead, type StoredChart, chartFromRows } from "./stored-chart";
 
-export interface ChartType {
-  family: string;
-  /** The tracker's own grouping: express, mainline_nb, mainline_wb, partner. */
-  segment: string;
-  connected: number;
-  total: number;
-}
-
-export interface StoredChart {
-  asOf: string;
-  types: ChartType[];
-}
-
-type ChartRead =
-  | { chart: StoredChart; problem: null }
-  | { chart: null; problem: ChartProblem | null };
-
-/**
- * The stored chart by family. `chart` is null without a tracker or rows
- * (nothing to report), and null with a `problem` when the stored rows carry
- * no date or fail the date or count bounds.
- */
+/** The stored chart by family (stored-chart.ts), for an airline that publishes one. */
 function storedChart(db: Database, code: string, today: string): ChartRead {
-  return requestMemo(db, `storedChart:${code}:${today}`, () => readStoredChart(db, code, today));
-}
-
-function readStoredChart(db: Database, code: string, today: string): ChartRead {
-  const none: ChartRead = { chart: null, problem: null };
-  if (!AIRLINES[code]?.officialTracker) return none;
-  const rows = getFleetProgress(db, code).filter((r) => r.type_code !== "Totals");
-  const asOf = rows.find((r) => r.sheet_updated)?.sheet_updated ?? null;
-  if (rows.length === 0) return none;
-  // A chart whose date line was missing or unreadable is stored undated.
-  if (!asOf) return { chart: null, problem: { reason: "date_invalid", detail: "no chart date" } };
-  const dated = chartDateProblem(asOf, today, CHART_MAX_HEADLINE_AGE_DAYS);
-  if (dated) return { chart: null, problem: dated };
-  const byFamily = new Map<string, ChartType>();
-  for (const r of rows) {
-    const family = SHEET_CODE_TO_FAMILY[r.type_code];
-    if (!family) continue;
-    // A null or negative stored count fails the row, never reads as zero.
-    const sized = { family, connected: r.starlink_complete ?? -1, total: r.total ?? -1 };
-    const bad = chartCountProblem([sized]);
-    if (bad) return { chart: null, problem: bad };
-    const t = byFamily.get(family) ?? { family, segment: r.segment, connected: 0, total: 0 };
-    t.connected += sized.connected;
-    t.total += sized.total;
-    byFamily.set(family, t);
-  }
-  return byFamily.size > 0
-    ? { chart: { asOf, types: [...byFamily.values()] }, problem: null }
-    : none;
+  return requestMemo(db, `storedChart:${code}:${today}`, () =>
+    AIRLINES[code]?.officialTracker
+      ? chartFromRows(getFleetProgress(db, code), today)
+      : { chart: null, problem: null }
+  );
 }
 
 /** The stored chart, checked against the calendar and the fleet list. */

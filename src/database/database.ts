@@ -110,6 +110,7 @@ import {
   logFlightAssignments,
   pruneAssignmentLog,
 } from "./assignment-log";
+import { utcDay } from "./chart-bounds";
 import {
   BASELINE_RECHECK_DAYS,
   type CadenceGroup,
@@ -198,6 +199,7 @@ import {
   isoDateDaysAgo,
   unixNow,
 } from "./sql/windows";
+import { type ChartRead, chartFromRows, chartOwnerOf } from "./stored-chart";
 
 export type { AirlineFilter };
 export { DEPARTURE_WINDOW_HOURS, ROUTE_AIRPORT_RE };
@@ -5946,10 +5948,105 @@ export function updateVerifiedWifi(
   ).run(verifiedWifi, unixNow(), tailNumber, airline);
 }
 
+/** One aircraft family the type rule names as equipped, beside the airline's
+ * own count of it. */
+export interface TypeRuleCount {
+  family: string;
+  /** Roster tails of the family the rule names as equipped. */
+  roster: number;
+  /** The airline's own connected count and the chart's date; null where no
+   * chart can be read today, with the reason in `unchecked`. */
+  chart: { owner: string; connected: number; asOf: string } | null;
+  unchecked: string | null;
+  /** The roster holds more of the family than the airline counts connected. */
+  over: boolean;
+}
+
+/**
+ * The type rule counts every roster tail of a type with no Wi-Fi read of its
+ * own, on the airline's word that the whole type is done, and that word comes
+ * with a figure: Alaska's chart says 93 of its E175s are connected. Where our
+ * roster holds more of the type than that figure (a new delivery, a misfiled
+ * or stored jet), the rule can't tell which of ours the airline left out, so
+ * it names none it hasn't named already; the rest wait unconfirmed, as
+ * settleOfficiallyCompleteType holds a complete type. The roster is every row
+ * the rule would name, sighting-only ones included, since it names those too;
+ * not programmeRoster. A family with no chart that can be read today (none
+ * published, no line for the type, undated, past its age bound) keeps the
+ * rule as it was, and says why in `unchecked`. Families no airline charts
+ * (Qatar's) are left out. The headline's check of the chart against the
+ * fleet list (chartRosterProblem) is not applied: a roster grown past the
+ * chart is the case this is here to catch.
+ */
+export function typeRuleCounts(db: Database, airline: string, today = utcDay()): TypeRuleCount[] {
+  const rule = AIRLINES[airline as AirlineCode]?.typeDeterministicWifi;
+  if (!rule) return [];
+  const rows = db
+    .query(
+      "SELECT tail_number, aircraft_type FROM united_fleet WHERE airline = ? AND aircraft_type IS NOT NULL"
+    )
+    .all(airline) as Array<{ tail_number: string; aircraft_type: string }>;
+  const roster = new Map<string, number>();
+  for (const r of rows) {
+    if (rule(r.aircraft_type, r.tail_number) !== "confirmed") continue;
+    const family = normalizeAircraftType(r.aircraft_type);
+    roster.set(family, (roster.get(family) ?? 0) + 1);
+  }
+  const charts = new Map<string, ChartRead>();
+  const out: TypeRuleCount[] = [];
+  for (const [family, n] of roster) {
+    const owner = chartOwnerOf(airline, family);
+    if (!owner) continue;
+    let read = charts.get(owner);
+    if (!read) {
+      read = chartFromRows(getFleetProgress(db, owner), today);
+      charts.set(owner, read);
+    }
+    const line = read.chart?.types.find((t) => t.family === family);
+    if (!read.chart || !line) {
+      out.push({
+        family,
+        roster: n,
+        chart: null,
+        unchecked: read.problem
+          ? `${owner} chart refused (${read.problem.reason}): ${read.problem.detail}`
+          : read.chart
+            ? `no ${family} line on ${owner}'s chart`
+            : `no ${owner} chart stored`,
+        over: false,
+      });
+      continue;
+    }
+    out.push({
+      family,
+      roster: n,
+      chart: { owner, connected: line.connected, asOf: read.chart.asOf },
+      unchecked: null,
+      over: n > line.connected,
+    });
+  }
+  return out;
+}
+
 export function reconcileTypeDeterministicFleets(db: Database): number {
   let total = 0;
   for (const a of enabledAirlines()) {
     if (!a.typeDeterministicWifi) continue;
+    const counts = typeRuleCounts(db, a.code);
+    for (const c of counts) {
+      if (c.chart) {
+        metrics.gauge(GAUGES.TYPE_RULE_OVER_CHART, Math.max(0, c.roster - c.chart.connected), {
+          aircraft_type: normalizeAircraftType(c.family),
+          airline: normalizeAirlineTag(a.code),
+        });
+      } else {
+        info(
+          `Type rule: ${a.code} ${c.family} counted without the airline's figure: ${c.unchecked}`
+        );
+      }
+    }
+    const overChart = new Set(counts.filter((c) => c.over).map((c) => c.family));
+    const waiting = new Map<string, string[]>();
     const rows = db
       .query(
         "SELECT tail_number, aircraft_type, starlink_status, fleet, airline FROM united_fleet WHERE airline = ? AND aircraft_type IS NOT NULL"
@@ -6011,9 +6108,23 @@ export function reconcileTypeDeterministicFleets(db: Database): number {
         // A held-back tail is always passed on: its status may already read
         // "unknown" while a listing from before the exception still stands.
         if (next === "unknown") return [{ ...r, next }];
+        if (next === "confirmed" && overChart.has(normalizeAircraftType(r.aircraft_type))) {
+          if (r.starlink_status !== "confirmed") {
+            const family = normalizeAircraftType(r.aircraft_type);
+            waiting.set(family, [...(waiting.get(family) ?? []), r.tail_number]);
+          }
+          return [];
+        }
         return next === null || next === r.starlink_status ? [] : [{ ...r, next }];
       })
     );
+    for (const c of counts) {
+      if (!c.over || !c.chart) continue;
+      const tails = waiting.get(c.family) ?? [];
+      warn(
+        `Type rule: ${a.code} ${c.family} roster ${c.roster} is over ${c.chart.owner}'s chart (${c.chart.connected} connected, ${c.chart.asOf}); ${tails.length} tails wait unconfirmed${tails.length > 0 ? `: ${tails.slice(0, 10).join(", ")}${tails.length > 10 ? ` and ${tails.length - 10} more` : ""}` : ""}`
+      );
+    }
     if (changed > 0) info(`Type-deterministic reconcile: ${a.code} ${changed} tails updated`);
     total += changed;
   }
