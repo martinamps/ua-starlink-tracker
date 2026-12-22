@@ -41,7 +41,7 @@
  */
 
 import { Database } from "bun:sqlite";
-import { CLEAN_OBSERVATION_WHERE } from "../database/database";
+import { CLEAN_OBSERVATION_WHERE, UNITED_MISMATCH_ERROR_PREFIX } from "../database/database";
 import { type StoredCallCounts, storePrecisionScore } from "../database/precision-store";
 import { GAUGES, metrics, normalizeAirlineTag } from "../observability/metrics";
 import { info } from "../utils/logger";
@@ -97,9 +97,6 @@ export interface PrecisionResult {
   newestCheckAt: number | null;
 }
 
-// classifyCheckResult's error text for another tail on the flight; the tail
-// after it is the only record of which aircraft the swap-captured row belongs to.
-const MISMATCH_PREFIX = "Aircraft mismatch: flight has ";
 // The mismatch row and its swap-captured row are written in one transaction,
 // each stamped with its own clock read: the same second, or the next.
 const CAPTURE_PAIR_SECS = 2;
@@ -133,8 +130,8 @@ function pairSwapCaptures(rows: Row[]): { captureOf: Map<number, Row>; captured:
   const captured = new Set<number>();
   for (let i = 0; i < rows.length; i++) {
     const m = rows[i];
-    if (m.tail_confirmed !== 0 || !m.error?.startsWith(MISMATCH_PREFIX)) continue;
-    const actual = m.error.slice(MISMATCH_PREFIX.length).trim().toUpperCase();
+    if (m.tail_confirmed !== 0 || !m.error?.startsWith(UNITED_MISMATCH_ERROR_PREFIX)) continue;
+    const actual = m.error.slice(UNITED_MISMATCH_ERROR_PREFIX.length).trim().toUpperCase();
     for (let j = i + 1; j < rows.length; j++) {
       const c = rows[j];
       if (c.checked_at > m.checked_at + CAPTURE_PAIR_SECS) break;
