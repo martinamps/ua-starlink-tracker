@@ -85,7 +85,7 @@ const isoDay = (ms: number) => new Date(ms).toISOString().slice(0, 10);
  *   clock: /routes' airport ranking ("Houston Bush Intercontinental").
  * - The progress sheet's express part with one E175 in the hangar: /fleet
  *   then draws its install pipeline, whose "Last 14 days" list (the E175s
- *   above) put its dates past the screen.
+ *   above, one not yet verified) put its dates past the screen.
  */
 function liveShaped(db: Database): Database {
   const now = Date.now();
@@ -114,6 +114,14 @@ function liveShaped(db: Database): Database {
       "Starlink",
       nowSec
     );
+  }
+  // One of the newest day's, counted before our checks have settled: the list's
+  // longest words for a counted plane.
+  for (const sql of [
+    "UPDATE starlink_planes SET verified_wifi = NULL, verified_at = NULL WHERE TailNumber = ?",
+    "UPDATE united_fleet SET starlink_status = 'unknown', verified_wifi = NULL, verified_at = NULL WHERE tail_number = ?",
+  ]) {
+    db.query(sql).run(e175s[0]);
   }
   const note = db.query(
     `INSERT INTO sheet_mod_notes (airline, tail_number, station, started, due_back, unsure, holds_until, read_at, induction)
