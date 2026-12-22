@@ -5109,6 +5109,18 @@ const maxAirborne = (blockSec: number) =>
   ADSB_MAX_AIRBORNE_SHARE * blockSec + ADSB_MAX_AIRBORNE_SLACK_SEC;
 /** The least a through flight spends on the ground between its two legs. */
 const THROUGH_TURN_MIN_SEC = 30 * 60;
+const WEEK_SEC = 7 * 86400;
+/** Departures of its week a number must miss before a leg reads stopped
+ * (legStoppedAt). On 203 United route boards read on 22 Dec 2026, days after a
+ * change of timetable, three marked 157 of 911 numbers, none of them among the
+ * 529 with a plane coming. Two would have marked more flights that came back. */
+const STOPPED_MIN_MISSED = 3;
+/** A departure counts as missed half a day late, once a delayed one has flown. */
+const STOPPED_SETTLE_SEC = 12 * 3600;
+/** The sweep was working at an hour if it saw at least this share of the
+ * departures it saw a week before; a holiday's thinner schedule still passes. */
+const SWEEP_UP_SHARE = 0.5;
+const SWEEP_SPAN_HOURS = 6;
 /** Unseen this long, a sighting has landed and its airborne time is final. */
 const ADSB_LANDED_SEC = 30 * 60;
 /** A leg the route cache first and last held this far apart flew on more than
@@ -5170,6 +5182,8 @@ interface LegIndex {
   pairs: Map<string, LoggedPair> | null;
   /** Mainline swap pools from `adsb`, and the moment they were read at. */
   pools: { at: number; pools: SwapPools } | null;
+  /** Departures in `adsb` by hour (sweepUp), built on first ask. */
+  hourly?: Map<number, number>;
   /** The route cache's legs of a number, their durations by origin: a through
    * flight's next leg the week's log may not hold. Absent in the odds replay,
    * which can't read the cache as it stood then, as is `recurs`. */
@@ -5853,6 +5867,102 @@ export function predictLegDraws(
   const draws = computeLegDraws(index, legFleet(reader), flightNumber, origin, destination, nowSec);
   index.draws.set(key, draws);
   return draws;
+}
+
+/** Was the sweep working around `t`, against the same hours a week before? */
+function sweepUp(index: LegIndex, t: number): boolean {
+  if (!index.hourly) {
+    index.hourly = new Map();
+    for (const draws of index.adsb.values())
+      for (const d of draws) {
+        const h = Math.floor(d.first_seen / 3600);
+        index.hourly.set(h, (index.hourly.get(h) ?? 0) + 1);
+      }
+  }
+  const around = (sec: number) => {
+    const h = Math.floor(sec / 3600);
+    let n = 0;
+    for (let i = -SWEEP_SPAN_HOURS; i <= SWEEP_SPAN_HOURS; i++) n += index.hourly?.get(h + i) ?? 0;
+    return n;
+  };
+  return around(t) >= SWEEP_UP_SHARE * around(t - WEEK_SEC);
+}
+
+/**
+ * Has the number been seen since `since` on a flight that may be this leg at
+ * another hour? A sighting is matched to a leg by its clock, so a leg moved by
+ * three hours reads as gone. Any sighting speaks for the leg unless its
+ * airports or its length rule that out, or another logged leg explains it. So
+ * does a draw that landed at the leg's origin and flew on: the leg is now the
+ * second half of a through flight.
+ */
+function maybeRetimed(
+  index: LegIndex,
+  flightNumber: string,
+  target: string,
+  since: number,
+  nowSec: number
+): boolean {
+  const schedule = legSchedule(index.legs.get(flightNumber) ?? []);
+  const block = schedule.block.get(target);
+  const [origin] = target.split("-");
+  const onItsAirports = (d: AdsbFlightDraw, pair: string) => {
+    const [from, to] = pair.split("-");
+    return (!d.origin || d.origin === from) && (!d.destination || d.destination === to);
+  };
+  return (index.adsb.get(flightNumber) ?? []).some((d) => {
+    if (d.first_seen <= since || d.first_seen > nowSec) return false;
+    if (d.landed_at && d.destination === origin)
+      return d.last_seen - d.landed_at >= THROUGH_TURN_MIN_SEC;
+    if (!onItsAirports(d, target)) return false;
+    if (block !== undefined && nowSec - d.last_seen >= ADSB_LANDED_SEC) {
+      if (d.last_seen - d.first_seen < minAirborne(block)) return false;
+      if ((d.landed_at ?? d.last_seen) - d.first_seen > maxAirborne(block)) return false;
+    }
+    const sod = secOfDay(d.first_seen);
+    return ![...schedule.clock].some(
+      ([pair, clock]) =>
+        pair !== target && clockDistance(sod, clock) <= ADSB_LEG_MATCH_SEC && onItsAirports(d, pair)
+    );
+  });
+}
+
+/**
+ * When a number that no longer flies a leg last flew it, or null while it may
+ * still fly. The log keeps a leg for a week after its last departure, so for
+ * days after a change of timetable a board lists numbers that have gone.
+ *
+ * A number is gone once it has missed three departures that the ADS-B sweep
+ * saw it make in the week to its last one, each at the same hour a week later.
+ * Weekday by weekday, so a Saturday flight, or one that flies Monday to
+ * Wednesday, is never late on the days it doesn't fly, which a plain count of
+ * days since would get wrong. Only the sweep's own sightings set what to
+ * expect: it covers every plane, where the log follows the Starlink ones, so a
+ * leg the sweep can't see (out of Manila) is never called gone for a run of
+ * planes the log doesn't follow. An hour when the sweep was down counts for
+ * nothing. The caller has checked that no departure is scheduled.
+ */
+export function legStoppedAt(
+  reader: ScopedReader,
+  flightNumber: string,
+  origin: string,
+  destination: string,
+  nowSec = Math.floor(Date.now() / 1000)
+): number | null {
+  const draws = predictLegDraws(reader, flightNumber, origin, destination, nowSec);
+  const last = draws?.at(-1)?.t;
+  if (!draws || last === undefined) return null;
+  const index = legIndex(reader);
+  const missed = draws.filter(
+    (d) =>
+      d.source === "adsb" &&
+      d.t > last - WEEK_SEC + LEG_DUPLICATE_SEC &&
+      d.t + WEEK_SEC + STOPPED_SETTLE_SEC <= nowSec &&
+      sweepUp(index, d.t + WEEK_SEC)
+  );
+  if (missed.length < STOPPED_MIN_MISSED) return null;
+  const target = `${origin}-${destination}`;
+  return maybeRetimed(index, flightNumber, target, last + LEG_DUPLICATE_SEC, nowSec) ? null : last;
 }
 
 function computeLeg(

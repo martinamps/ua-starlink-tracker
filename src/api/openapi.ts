@@ -356,6 +356,9 @@ const SCHEMAS: Record<string, Schema> = {
       weekdays: arr(str()),
       departures_logged: int(),
       established: bool(),
+      not_seen_since: orNull(
+        str("The local date the number last flew this leg, when it no longer does; else null.")
+      ),
       operates_on_date: orNull(bool()),
       probability: orNull(num("0 to 1")),
       n_observations: orNull(int()),

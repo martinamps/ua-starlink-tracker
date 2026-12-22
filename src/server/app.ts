@@ -391,7 +391,7 @@ import {
 import Page, { buildContentStats, widebodyCount } from "../components/page";
 import { pageStamp } from "../components/page-stamp";
 import { PassengerBanner } from "../components/passenger-banner";
-import { bestOddsRow, upcomingStarlink } from "../components/route-flights-copy";
+import { bestOddsRow, stillFlying, upcomingStarlink } from "../components/route-flights-copy";
 import RoutePage, { type RouteTypeCount, noLikelyNonstop } from "../components/route-page";
 import RoutePlannerPage, { type PlannerSearch } from "../components/route-planner-page";
 import { BASEMAP_SVG } from "../components/routes-map/basemap-svg";
@@ -7451,7 +7451,8 @@ const MAX_ROUTE_TYPE_COUNTS = 4;
  * answer is "none" (757 0 of 61, 777 8 of 96). A type with no page here, or
  * whose page gives no count of ours, is left out.
  */
-function routeTypeCounts(ctx: RequestContext, board: RouteFlightBoard): RouteTypeCount[] {
+function routeTypeCounts(ctx: RequestContext, listed: RouteFlightBoard): RouteTypeCount[] {
+  const board = stillFlying(listed);
   if (!noLikelyNonstop(board)) return [];
   const families = [
     ...new Set(board.flights.flatMap((f) => f.aircraft_types.map(normalizeAircraftType))),

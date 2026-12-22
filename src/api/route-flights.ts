@@ -30,6 +30,7 @@ import {
   approxShare,
   bandLabel,
   flightLabel,
+  monthDay,
   probLabel,
   zonedClock,
   zonedDeparture,
@@ -56,6 +57,7 @@ import {
   isBandShare,
   legAsPrediction,
   legOddsOnDate,
+  legStoppedAt,
   oddsConversion,
   predictLeg,
   predictLegDraws,
@@ -123,7 +125,8 @@ export interface RouteFlightRow {
   flight_number: string;
   /** Local clock time at the origin, no zone name: "8:15 AM". */
   typical_departure: string | null;
-  /** "usually 8:15 AM", "next 2:30 PM" or "last seen 2:30 PM". */
+  /** "usually 8:15 AM", "next 2:30 PM" or "last seen 2:30 PM"; for a number
+   * that no longer flies the leg, "not seen since Dec 16" in place of a clock. */
   departure_label: string | null;
   /** Weekdays it was seen departing on this leg ("Mon"…"Sun"). */
   weekdays: string[];
@@ -131,7 +134,11 @@ export interface RouteFlightRow {
   departures_logged: number;
   /** Logged on this leg on two or more days; one-offs are listed last. */
   established: boolean;
-  /** With a date: seen on that weekday (true), only on others (false, listed last), unknown (null). */
+  /** Set when the number has stopped flying this leg (legStoppedAt): the
+   * origin-local date it last did. Listed after everything else. */
+  not_seen_since: string | null;
+  /** With a date: seen on that weekday (true), only on others (false,
+   * listed last), unknown or no longer flown (null). */
   operates_on_date: boolean | null;
   probability: number | null;
   /** Departures behind the odds, counted plainly. */
@@ -533,8 +540,10 @@ export function rankOdds(r: RouteFlightRow): number {
   return r.probability ?? -1;
 }
 
-/** Listed first to last: regulars, flights not seen on the asked weekday, one-offs. */
+/** Listed first to last: regulars, flights not seen on the asked weekday,
+ * one-offs, numbers that no longer fly the leg. */
 export function rankGroup(r: RouteFlightRow): number {
+  if (r.not_seen_since) return 3;
   if (!r.established) return 2;
   return r.operates_on_date === false ? 1 : 0;
 }
@@ -553,6 +562,7 @@ function summaryOf(r: Omit<RouteFlightRow, "summary">): string {
           : r.flown_share
             ? `${said} from ${flownLabel(r.flown_share)}.`
             : `${said} by aircraft type.`;
+  if (r.not_seen_since) return `${odds} Not seen since ${monthDay(r.not_seen_since)}.`;
   const a = r.assignment;
   if (!a) return odds;
   return `${odds} ${a.label} · ${assignedWords(a)}.`;
@@ -595,7 +605,8 @@ export function buildRouteFlightBoard(
   const { legsByFlight, sightings } = routeBoardFlights(reader, origin, destination, nowSec);
   const numbers = new Set<string>([...legsByFlight.keys(), ...sightings.keys()]);
 
-  const today = zone ? zonedIsoDate(nowSec, zone) : isoDateDaysAgo(0, nowSec);
+  const localDate = (t: number) => (zone ? zonedIsoDate(t, zone) : isoDateDaysAgo(0, t));
+  const today = localDate(nowSec);
   const rebuilt =
     conversionsFor(cfg.code).find((c) => onConversionRoute(c, origin, destination)) ?? null;
   let chartDate: string | null = null;
@@ -605,15 +616,24 @@ export function buildRouteFlightBoard(
     const upcoming = days.find((d) => d.departure_time > nowSec);
     const newest = upcoming ?? days.at(-1);
     const clock = newest ? zonedClock(newest.departure_time, zone) : null;
+    const stoppedAt =
+      cfg.flightHistoryModel && !upcoming
+        ? legStoppedAt(reader, fn, origin, destination, nowSec)
+        : null;
+    const notSeenSince = stoppedAt === null ? null : localDate(stoppedAt);
     const departureLabel = !newest
       ? null
-      : days.length >= USUAL_TIME_DAYS
-        ? `usually ${clock}`
-        : newest.departure_time > nowSec
-          ? `next ${clock}`
-          : `last seen ${clock}`;
+      : notSeenSince
+        ? `not seen since ${monthDay(notSeenSince)}`
+        : days.length >= USUAL_TIME_DAYS
+          ? `usually ${clock}`
+          : newest.departure_time > nowSec
+            ? `next ${clock}`
+            : `last seen ${clock}`;
     const weekdays = [...new Set(days.map((d) => zonedWeekday(d.departure_time, zone)))];
-    const operates = weekday === null || days.length === 0 ? null : weekdays.includes(weekday);
+    // Last week's weekdays promise nothing of a number that no longer flies.
+    const operates =
+      weekday === null || days.length === 0 || notSeenSince ? null : weekdays.includes(weekday);
 
     const shown = date
       ? days.find((d) => d.dep_date === date)
@@ -645,6 +665,7 @@ export function buildRouteFlightBoard(
       established:
         establishedOnLeg(reader, fn, origin, destination, days.length, nowSec) ||
         (days.length === 0 && (sightings.get(fn) ?? 0) >= 2),
+      not_seen_since: notSeenSince,
       operates_on_date: operates,
       probability: odds.probability,
       n_observations: odds.n_observations,

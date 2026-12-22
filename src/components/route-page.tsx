@@ -12,7 +12,7 @@ import {
   followSentence,
 } from "./outlook-copy";
 import { RouteFlightsSection } from "./route-flights";
-import { bestOddsRow, upcomingStarlink } from "./route-flights-copy";
+import { bestOddsRow, stillFlying, upcomingStarlink } from "./route-flights-copy";
 import { fmt, monthYear, pct, probTier } from "./ui/format";
 import { Meter } from "./ui/meter";
 
@@ -266,10 +266,10 @@ export default function RoutePage({
     <PageShell site={site} currentPath={currentPath} pageLinks={pageLinks}>
       <PageHeader title={`Which ${pair} flights have Starlink?`} dek={lead ?? undefined}>
         {typeCounts.length > 0 && (
-          <RouteTypeCounts types={typeCounts} one={board.flights.length === 1} />
+          <RouteTypeCounts types={typeCounts} one={stillFlying(board).flights.length === 1} />
         )}
       </PageHeader>
-      <PhoneConnections board={board} href={plannerHref} />{" "}
+      <PhoneConnections board={stillFlying(board)} href={plannerHref} />{" "}
       <RouteFlightsSection
         board={board}
         path={routePlannerPath(origin, destination)}

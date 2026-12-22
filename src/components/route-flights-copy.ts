@@ -47,7 +47,8 @@ export function oddsCell(row: RouteFlightRow): string {
 export function oddsTone(row: RouteFlightRow): Tone {
   const a = row.assignment;
   if (a) return assignedTone(a);
-  return row.enough_history && row.probability !== null
+  // A forecast for a flight we no longer see is no good news in green.
+  return row.enough_history && row.probability !== null && !row.not_seen_since
     ? PROB_TIER_TONE[probTier(row.probability)]
     : "neutral";
 }
@@ -114,6 +115,13 @@ export function emptyBoardMessage(board: RouteFlightBoard): string | null {
   return board.flights.length > 0 ? null : "No nonstop seen this week.";
 }
 
+/** The board without the numbers that no longer fly the leg: what a sentence
+ * about a reader's choice of nonstops speaks of. */
+export const stillFlying = (board: RouteFlightBoard): RouteFlightBoard => ({
+  ...board,
+  flights: board.flights.filter((f) => !f.not_seen_since),
+});
+
 /** The board's flights with a Starlink plane assigned that hasn't left yet,
  * soonest first: what the route's description and lead sentence count. */
 export function upcomingStarlink(board: RouteFlightBoard): { fn: string; t: number }[] {
@@ -133,7 +141,7 @@ export function upcomingStarlink(board: RouteFlightBoard): { fn: string; t: numb
  * history of its own can be the route's best bet. */
 export function bestOddsRow(board: RouteFlightBoard): RouteFlightRow | null {
   let best: RouteFlightRow | null = null;
-  for (const f of board.flights) {
+  for (const f of stillFlying(board).flights) {
     if (f.assignment && !f.assignment.past) continue;
     if (f.probability === null || f.probability <= 0) continue;
     if (!/^~?[<>≥]?\d/.test(f.odds_label)) continue;
