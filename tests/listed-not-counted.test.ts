@@ -68,6 +68,7 @@ const SHOWN: Record<string, UncountedReason> = {
   N79PRK: "awaiting_check",
   N5OLDA: "awaiting_check",
   N71NON: "no_wifi",
+  N74END: "no_wifi",
   N3OTH: "other_provider",
   N4OLD: "other_provider",
   N4OLDN: "no_wifi",
@@ -120,6 +121,12 @@ beforeAll(() => {
   addFleet(db, "N73FLP", "negative", { verifiedWifi: "None", verifiedAt: now - DAY });
   read("N73FLP", "Starlink", 12);
   read("N73FLP", "None", 1);
+
+  // A flap that ended: two Starlink reads in September, then a season of "None".
+  list("N74END", { verified: "None", foundDaysAgo: 10, aircraft: "Embraer E175" });
+  addFleet(db, "N74END", "negative", { verifiedWifi: "None", verifiedAt: now - DAY });
+  for (const d of [105, 104]) read("N74END", "Starlink", d);
+  for (let d = 100; d >= 1; d -= 3) read("N74END", "None", d);
 
   list("N3OTH", { verified: "Viasat", foundDaysAgo: 4 });
   addFleet(db, "N3OTH", "negative", { verifiedWifi: "Viasat", verifiedAt: now - DAY });
@@ -185,47 +192,47 @@ describe("uncountedReason", () => {
   const cases: Array<[string, UncountedInput, UncountedReason | null]> = [
     [
       "no verdict, older settle on another provider",
-      { listingWifi: null, settledWifi: "Viasat", everReadStarlink: false },
+      { listingWifi: null, settledWifi: "Viasat", regionalFlap: false },
       "awaiting_check",
     ],
     [
       "no verdict, nothing settled",
-      { listingWifi: null, settledWifi: null, everReadStarlink: false },
+      { listingWifi: null, settledWifi: null, regionalFlap: false },
       "awaiting_check",
     ],
     [
       "a named provider",
-      { listingWifi: "Thales", settledWifi: "Thales", everReadStarlink: true },
+      { listingWifi: "Thales", settledWifi: "Thales", regionalFlap: true },
       "other_provider",
     ],
     [
       "no Wi-Fi, never Starlink",
-      { listingWifi: "None", settledWifi: "None", everReadStarlink: false },
+      { listingWifi: "None", settledWifi: "None", regionalFlap: false },
       "no_wifi",
     ],
     [
-      "no Wi-Fi after a Starlink read: the flap",
-      { listingWifi: "None", settledWifi: "None", everReadStarlink: true },
+      "no Wi-Fi while the flap holds",
+      { listingWifi: "None", settledWifi: "None", regionalFlap: true },
       null,
     ],
     [
-      "no verdict, settled no Wi-Fi after a Starlink read: the flap",
-      { listingWifi: null, settledWifi: "None", everReadStarlink: true },
+      "no verdict, settled no Wi-Fi while the flap holds",
+      { listingWifi: null, settledWifi: "None", regionalFlap: true },
       null,
     ],
     [
       "listing reads Starlink under a negative settle: the settle stands",
-      { listingWifi: "Starlink", settledWifi: "Viasat", everReadStarlink: true },
+      { listingWifi: "Starlink", settledWifi: "Viasat", regionalFlap: true },
       "other_provider",
     ],
     [
       "no verdict, the sheet's note holds the listing",
-      { listingWifi: null, settledWifi: null, everReadStarlink: false, noteHolds: true },
+      { listingWifi: null, settledWifi: null, regionalFlap: false, noteHolds: true },
       "fit_pending",
     ],
     [
       "a verdict of ours outranks the note",
-      { listingWifi: "Viasat", settledWifi: "Viasat", everReadStarlink: false, noteHolds: true },
+      { listingWifi: "Viasat", settledWifi: "Viasat", regionalFlap: false, noteHolds: true },
       "other_provider",
     ],
   ];

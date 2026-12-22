@@ -213,6 +213,57 @@ describe("computeWifiConsensus — regional None flap", () => {
     expect(verdictOf(db, "N2")).toBeNull();
   });
 
+  // N641SY: Starlink twice in early September, then "None" at every check into December.
+  const ended = (starlinkAges: number[], noneAges: number[]) =>
+    seed("N641SY", [...noneAges.map(() => "None"), ...starlinkAges.map(() => "Starlink")], {
+      ageDays: [...noneAges, ...starlinkAges],
+    });
+  const everyFewDays = (from: number, to: number, step: number) =>
+    Array.from({ length: Math.floor((from - to) / step) + 1 }, (_, i) => to + i * step);
+
+  test("the flap ends a month after the last Starlink read, ten None reads on", () => {
+    const db = ended([105, 104], everyFewDays(100, 1, 3));
+    const c = computeWifiConsensus(db, "N641SY", { airline: "UA" });
+    db.close();
+    expect(c).toMatchObject({ verdict: "None", rule: "majority_other" });
+  });
+
+  test("ten None reads in a burst inside the month are still the flap", () => {
+    const burst = Array.from({ length: 12 }, (_, i) => 2 + i / 48);
+    expect(verdictOf(ended([20, 19], burst), "N641SY")).toBe("Starlink");
+  });
+
+  test("a quiet month with fewer than ten None reads is still the flap", () => {
+    expect(verdictOf(ended([60, 59], [40, 30, 20, 12, 9, 6, 3, 1]), "N641SY")).toBeNull();
+  });
+
+  test("one Starlink read after the end brings the flap back; a second settles Starlink", () => {
+    const db = ended([105, 104], everyFewDays(100, 3, 3));
+    const ins = db.query(
+      `INSERT INTO starlink_verification_log
+         (tail_number, source, checked_at, has_starlink, wifi_provider, tail_confirmed, airline)
+       VALUES ('N641SY', 'united', ?, 1, 'Starlink', 1, 'UA')`
+    );
+    const now = Math.floor(Date.now() / 1000);
+    ins.run(now - 2 * DAY);
+    expect(computeWifiConsensus(db, "N641SY", { airline: "UA" }).verdict).toBeNull();
+    ins.run(now - DAY);
+    expect(verdictOf(db, "N641SY")).toBe("Starlink");
+  });
+
+  test("an established Starlink history keeps the flap: None settles nothing either way", () => {
+    const db = ended([110, 105, 100], everyFewDays(95, 1, 3));
+    const c = computeWifiConsensus(db, "N641SY", { airline: "UA" });
+    db.close();
+    expect(c).toMatchObject({ verdict: null, rule: "regional_flap" });
+  });
+
+  test("a parked tail with only old Starlink reads has nothing to settle", () => {
+    expect(
+      verdictOf(seed("N501GJ", ["Starlink", "Starlink"], { ageDays: [114, 120] }), "N501GJ")
+    ).toBeNull();
+  });
+
   test("alaska-source None rows are not discounted", () => {
     const db = makeSyntheticDb();
     const now = Math.floor(Date.now() / 1000);
