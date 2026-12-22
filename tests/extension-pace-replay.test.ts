@@ -77,8 +77,19 @@ class Replay {
   private flights = 0;
   /** Queue refusals by caller, in whole seconds. */
   private refusedSec = new Map<string, number[]>();
+  /** The longest the updater waited for its slot. */
+  updaterWaitMs = 0;
 
-  constructor(opts: { updater?: boolean; slotsAtMs?: number[]; nextCardMs?: number } = {}) {
+  constructor(
+    opts: {
+      updater?: boolean;
+      /** The updater's first slot and the last moment it may ask, from T0. */
+      updaterFromMs?: number;
+      updaterToMs?: number;
+      slotsAtMs?: number[];
+      nextCardMs?: number;
+    } = {}
+  ) {
     this.nextCardMs = opts.nextCardMs ?? NEXT_CARD_MS;
     resetFr24SlotClock();
     setAssignmentFetcher((_flight, _date, maxWaitMs = FR24_REQUEST_MAX_QUEUE_MS) => {
@@ -89,8 +100,11 @@ class Replay {
       );
     });
     if (opts.updater) {
-      for (let at = T0_MS + 1_000; at <= END_MS; at += UPDATER_EVERY_MS) {
-        this.at(at, ORDER.updater, () => void reserveFr24Slot(this.nowMs));
+      const to = opts.updaterToMs === undefined ? END_MS : T0_MS + opts.updaterToMs;
+      for (let at = T0_MS + (opts.updaterFromMs ?? 1_000); at <= to; at += UPDATER_EVERY_MS) {
+        this.at(at, ORDER.updater, () => {
+          this.updaterWaitMs = Math.max(this.updaterWaitMs, reserveFr24Slot(this.nowMs) ?? 0);
+        });
       }
     }
     for (const at of opts.slotsAtMs ?? []) {
@@ -322,7 +336,8 @@ describe("our extension and assistants at their own pace", () => {
       (r, o) => {
         for (const at of every(15_000)) pass(r, store, at, 10, o, { lanes: 1 });
       },
-      ["25 of 140", "25 of 140"],
+      // Its share alone refuses the rest: 25 at six in a row.
+      ["35 of 140", "35 of 140"],
     ],
     [
       "a person with three tabs every 30 s",
@@ -370,7 +385,7 @@ describe("our extension and assistants at their own pace", () => {
   ][] = [
     ["a 2.x user", extension(), (r, at, o) => pass(r, extension(), at, 6, o), "15 of 37"],
     ["an assistant", assistant, (r, at, o) => together(r, assistant, at, 3, o), "15 of 19"],
-    ["a 1.2.0 user", store, (r, at, o) => pass(r, store, at, 10, o, { lanes: 1 }), "13 of 61"],
+    ["a 1.2.0 user", store, (r, at, o) => pass(r, store, at, 10, o, { lanes: 1 }), "23 of 61"],
   ];
   for (const [who, asker, onePass, before] of REFUSED_ONCE) {
     test(`${who} refused once: no long run, and the lookups it got before`, async () => {
@@ -578,5 +593,143 @@ describe("our extension on a slower connection", () => {
     expect(five.run.long).toBe(true);
     expect(together.lookups).toEqual(["53 of 200", "48 of 200"]);
     expect(five.lookups).toEqual(["55 of 880", "55 of 880"]);
+  }, 60_000);
+});
+
+describe("the store extension's busy sittings, 20 to 22 Dec 2026", () => {
+  // Every sitting of build 1.2.0 whose share refused a lookup, and one more
+  // whose queue did, from Datadog's ten-second counts
+  // (starlink.http.request{route:/api/check-flight,client_class:browser,
+  // visit_source:direct}, starlink.vendor.request{vendor:fr24} by status and
+  // reason). Each row is one results page: seconds into the sitting, its cards,
+  // and how many of them wanted a live lookup (given, or refused by share or
+  // queue). A page ends at a gap of more than ten seconds or past 35 cards;
+  // which cards wanted a lookup was not counted, so they are spread evenly.
+  //
+  // First, how many checks the caller had open at once. One tab of 1.2.0 has
+  // one, but sampled traces show checks starting while another was open in
+  // most of these sittings: two tabs, two people behind one address, or
+  // another program. A trace names no caller, so each count is the one whose
+  // refusals at six in a row come nearest to those counted.
+  type Page = [sec: number, cards: number, lookups: number];
+  const SITTINGS: [number, Page[]][] = [
+    // biome-ignore format: one sitting a line
+    [2, [[0,22,14],[60,23,14],[100,25,15],[150,35,8],[190,12,0],[230,19,2]]],
+    // biome-ignore format: one sitting a line
+    [1, [[0,27,14],[90,32,10],[110,19,14],[160,27,13],[220,2,0]]],
+    // biome-ignore format: one sitting a line
+    [1, [[0,8,3],[20,35,8],[40,19,5]]],
+    // biome-ignore format: one sitting a line
+    [1, [[0,30,28],[50,34,13],[80,30,16]]],
+    // biome-ignore format: one sitting a line
+    [1, [[0,26,15]]],
+    // biome-ignore format: one sitting a line
+    [2, [[0,31,9],[10,31,7],[70,30,13],[80,32,6],[110,6,3],[140,4,2],[210,4,2],[230,34,11],[260,31,3],[270,28,20],[280,57,0],[300,5,0]]],
+    // biome-ignore format: one sitting a line
+    [4, [[0,29,0],[30,28,0],[100,29,20],[160,31,11],[230,32,0],[260,35,27],[290,29,20],[370,33,15],[420,3,3],[470,29,0],[520,36,14],[530,1,1],[550,28,6],[580,25,9]]],
+    // biome-ignore format: one sitting a line
+    [1, [[0,26,19],[150,31,10]]],
+    // biome-ignore format: one sitting a line
+    [4, [[0,22,18]]],
+    // biome-ignore format: one sitting a line
+    [4, [[0,31,9]]],
+    // biome-ignore format: one sitting a line
+    [1, [[0,18,18],[30,6,6],[50,3,3],[90,2,2],[110,2,2],[130,2,2]]],
+  ];
+  const PAGE_READ_SEC = 60;
+
+  interface Seen {
+    /** Answers in before the next page's search (or PAGE_READ_SEC): from FR24, and from our own data. */
+    live: number;
+    stored: number;
+    refused: number;
+    updaterWaitMs: number;
+  }
+
+  /**
+   * One sitting as 1.2.0 plays it (content.js at 1.2.0): cards in page order,
+   * `open` at a time, and no pass for a page searched while another still runs.
+   */
+  async function sitting(
+    open: number,
+    pages: Page[],
+    asker: LookupAsker,
+    updaterFromMs: number
+  ): Promise<Seen> {
+    const lastSec = pages[pages.length - 1][0];
+    const replay = new Replay({
+      updater: true,
+      updaterFromMs,
+      updaterToMs: (lastSec + 2 * PAGE_READ_SEC) * 1000,
+    });
+    const seen: Seen = { live: 0, stored: 0, refused: 0, updaterWaitMs: 0 };
+    let passing = false;
+    pages.forEach(([sec, cards, lookups], p) => {
+      const startMs = T0_MS + sec * 1000;
+      const untilMs = T0_MS + (pages[p + 1]?.[0] ?? sec + PAGE_READ_SEC) * 1000;
+      const wanted = (n: number) => Math.floor((n * lookups) / cards);
+      let dealt = 0;
+      let idle = 0;
+      const lane = () => {
+        if (dealt === cards) {
+          if (++idle === open) passing = false;
+          return;
+        }
+        const n = dealt++;
+        const next = () => replay.at(replay.nowMs + replay.nextCardMs, ORDER.call, lane);
+        const inTime = () => (replay.nowMs <= untilMs ? 1 : 0);
+        if (wanted(n + 1) === wanted(n)) {
+          seen.stored += inTime();
+          next();
+          return;
+        }
+        replay.ask(asker, (outcome) => {
+          if (outcome === "asked") seen.live += inTime();
+          else seen.refused++;
+          next();
+        });
+      };
+      replay.at(startMs, ORDER.call, () => {
+        if (passing) return;
+        passing = true;
+        for (let i = 0; i < open; i++) lane();
+      });
+    });
+    await replay.run();
+    seen.updaterWaitMs = replay.updaterWaitMs;
+    return seen;
+  }
+
+  async function allSittings(asker: LookupAsker): Promise<Seen> {
+    const sum: Seen = { live: 0, stored: 0, refused: 0, updaterWaitMs: 0 };
+    const starts = Array.from({ length: 8 }, (_, i) => 1_000 + i * 3_000);
+    for (const from of starts) {
+      for (const [open, pages] of SITTINGS) {
+        const one = await sitting(open, pages, asker, from);
+        sum.live += one.live / starts.length;
+        sum.stored += one.stored / starts.length;
+        sum.refused += one.refused / starts.length;
+        sum.updaterWaitMs = Math.max(sum.updaterWaitMs, one.updaterWaitMs);
+      }
+    }
+    return sum;
+  }
+
+  test("sixteen in a row gives them over a third more live answers, and costs the updater no longer a wait", async () => {
+    const now = await allSittings(store);
+    // `other` still has the six in a row that 1.2.0 had.
+    const before = await allSittings({ caller: "other", key: `api:${ME}` });
+    const said = (s: Seen) =>
+      `${Math.round(s.live)} live, ${Math.round(s.stored)} stored, ${Math.round(s.refused)} refused, updater waits ${s.updaterWaitMs} ms at most`;
+    console.log(`store sittings, 20 to 22 Dec: before ${said(before)}; now ${said(now)}`);
+    // The gain is the one-at-a-time sittings'. With two or more open, the
+    // queue refuses a caller before its share does, and a longer share gives
+    // it nothing.
+    expect(now.live).toBeGreaterThan(1.35 * before.live);
+    expect(now.refused).toBeLessThan(0.8 * before.refused);
+    // A longer pass can outlast the next search, which 1.2.0 then skips:
+    // at twenty in a row and more, stored answers go missing that way.
+    expect(now.stored).toBeGreaterThan(0.99 * before.stored);
+    expect(now.updaterWaitMs).toBeLessThanOrEqual(before.updaterWaitMs);
   }, 60_000);
 });
