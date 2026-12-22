@@ -137,6 +137,9 @@ browserDescribe(import.meta.path, NO_CHROMIUM, "counts sent by a browser", () =>
       verifiedAt: now - DAY,
     });
     addFlight(db, "N37529", "UA1932", "DEN", SOON_DEP, { arrivalAirport: "ORD" });
+    // A week out: SOON_DEP is under 48 hours away from 18:00 UTC on, and an
+    // undated page then opens on that departure, not on the number's estimate.
+    addFlight(db, "N37529", "UA1934", "DEN", SOON_DEP + 5 * DAY, { arrivalAirport: "ORD" });
     addPlane(db, "N644AS", "Starlink", { airline: "AS", aircraft: "737-700" });
     addFleet(db, "N644AS", "confirmed", {
       airline: "AS",
@@ -418,7 +421,7 @@ browserDescribe(import.meta.path, NO_CHROMIUM, "counts sent by a browser", () =>
     });
 
     flow("an undated page's verdict is counted once, under its own surface", async () => {
-      const t = await open("united", "/check-flight/UA1932");
+      const t = await open("united", "/check-flight/UA1934");
       try {
         await settle(t.page);
         await t.page.reload({ waitUntil: "load" });

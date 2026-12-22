@@ -77,7 +77,9 @@ const HUB = SITES.airline.canonicalHost;
 const DAY = 86400;
 const now = Math.floor(Date.now() / 1000);
 const isoDay = (sec: number) => new Date(sec * 1000).toISOString().slice(0, 10);
-const SOON = isoDay(now + 2 * DAY);
+// Three days, not two: from 18:00 UTC on, a departure two days out is under 48
+// hours away, and the undated page opens on it instead of on its estimate.
+const SOON = isoDay(now + 3 * DAY);
 const FAR = isoDay(now + 40 * DAY);
 const SOON_DEP = Date.parse(`${SOON}T18:00:00Z`) / 1000;
 const BROWSER =
