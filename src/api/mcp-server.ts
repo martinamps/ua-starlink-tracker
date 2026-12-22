@@ -109,6 +109,7 @@ import { daysToProject } from "../outlook/odds-ahead";
 import {
   ENFORCE_ITINERARY_TIME_BUDGET,
   type RouteBaseline,
+  type RouteFlightPrediction,
   carrierPrediction,
   carrierPredictionTelemetry,
   carrierRouteAnswer,
@@ -1542,6 +1543,61 @@ function partialYesText(
   return `⚠️ Starlink on some legs only — ${legSubject(verdict)} on ${date} has Starlink on ${yes}${otherLegsClauses(others, unixNow())}.\n\n${rows.join("\n")}\n\nThis is not a yes for the whole flight: say which leg has Starlink. To answer the leg the traveller flies, call check_flight again with its origin and destination.${firstRead ? ` ${firstRead}` : ""}${unconfirmed}${free ? ` ${free}` : ""}`;
 }
 
+const CHECK_BOOKING_LEG = "If the number or an airport may be wrong, check the booking.";
+
+/** What a number with no history lacks. Said of the leg asked for: the number
+ * may fly another. "Recent … to go by", since we may hold it for a day still
+ * to come, or have dropped its old departures. */
+function noDepartures(flightNumber: string, leg?: { origin: string; destination: string }): string {
+  return `We have no recent departures of ${flightNumber}${leg ? ` ${leg.origin}→${leg.destination}` : ""} to go by`;
+}
+
+/** What the figure beside a number with no history is, and what to do. */
+function neverSeenNote(
+  cfg: AirlineConfig,
+  flightNumber: string,
+  leg?: { origin: string; destination: string }
+): string {
+  const fleet = inferSubfleet(cfg, flightNumber);
+  const estimate =
+    fleet === "unknown"
+      ? "general estimate"
+      : `general ${fleet === "express" ? "express (regional)" : "mainline"} estimate`;
+  const next = leg
+    ? CHECK_BOOKING_LEG
+    : "If the number may be wrong, check the booking. If you know the airports, predict_route_starlink gives the odds of the flights we do see between them.";
+  return `${noDepartures(flightNumber, leg)}, so this is our ${estimate}, not a figure for this flight. ${next}`;
+}
+
+/**
+ * For a number with no history, asked with both airports: the regular nonstops
+ * we do see there, as the route tool lists them, in place of the general
+ * estimate. That one read 37% for "UA328" Denver-Honolulu, where every flight
+ * we see is at 6-7%. Same kind of number only (mainline or express). Null when
+ * we see none.
+ */
+function seenOnRoute(
+  cfg: AirlineConfig,
+  reader: ScopedReader,
+  flightNumber: string,
+  leg: { origin: string; destination: string }
+): string | null {
+  if (!cfg.flightHistoryModel) return null;
+  const fleet = inferSubfleet(cfg, flightNumber);
+  if (fleet === "unknown") return null;
+  const seen = predictRoute(reader, leg.origin, leg.destination).flights.filter(
+    (f) =>
+      f.n_observations > 0 &&
+      f.established !== false &&
+      inferSubfleet(cfg, f.flight_number) === fleet
+  );
+  if (seen.length === 0) return null;
+  const lines = seen.slice(0, ROUTE_ROWS).map((f) => routeFlightLine(cfg, f));
+  const more = seen.length - lines.length;
+  if (more > 0) lines.push(`  …and ${more} more, none with higher odds`);
+  return `${noDepartures(flightNumber, leg)}, so we have no figure for it. The ${fleet} nonstop${seen.length === 1 ? "" : "s"} we do see there, with ${seen.length === 1 ? "its" : "their"} Starlink probability:\n\n${lines.join("\n")}\n\n${CHECK_BOOKING_LEG}`;
+}
+
 /** check_flight text for a resolved verdict — exported so AF answers can be
  * rendered before AF is public on the hub. */
 export async function renderCheckFlightVerdict(
@@ -1758,10 +1814,14 @@ export async function renderCheckFlightVerdict(
       // No assignment data at all — probability fallback. If low, look up the
       // route from FR24 (cached) so we can give the agent a concrete next step.
       const pred = verdict.pred;
-      recordPrediction(pred, reader.scope);
 
       const position = lookupWindowPosition(startOfDay, endOfDay, now);
       const isPast = position === "past";
+      const neverSeen = pred.n_observations === 0 && !isPast && !legOffRoute(verdict);
+      const { origin: from, destination: to } = verdict.leg ?? {};
+      const askedLeg = from && to ? { origin: from, destination: to } : undefined;
+      const onRoute = neverSeen && askedLeg ? seenOnRoute(cfg, reader, normalized, askedLeg) : null;
+      if (!onRoute) recordPrediction(pred, reader.scope);
       // During an FR24 outage we genuinely don't know whether an assignment
       // exists — don't claim it isn't published yet.
       // A past date's assignment isn't "not yet published" — it's gone.
@@ -1780,16 +1840,18 @@ export async function renderCheckFlightVerdict(
               ? "Aircraft assignment not yet published — that happens ~2 days out. Check again 1-2 days before departure for a firm answer."
               : opts.liveLookup === false
                 ? `No assignment on file — this multi-airline server only sees Starlink-tracked aircraft and doesn't run a live tail lookup.${liveSite ? ` For a live check, use ${liveSite}/mcp.` : ""}`
-                : "No assignment published — this is unusual for a near-term flight. The tail may not be in our Starlink-tracked set yet.";
-
-      // Probability context FIRST, alternatives table LAST. Recency bias: the
-      // agent's final impression is "here's the table to present", not "no data".
-      const probLine = withLegNote(
-        `**${normalized} on ${date}**: ${flightPct(pred.probability, pred.n_observations)} Starlink probability ${pred.n_observations > 0 ? `(${pred.n_observations} historical obs)` : "(no flight history)"}.${assignmentNote ? ` ${assignmentNote}` : ""}`,
-        verdict
-      );
+                : neverSeen
+                  ? "No assignment published."
+                  : "No assignment published — this is unusual for a near-term flight. The tail may not be in our Starlink-tracked set yet.";
+      if (onRoute) {
+        return textResult(
+          `**${normalized} on ${date}**: ${onRoute}${assignmentNote ? ` ${assignmentNote}` : ""}`
+        );
+      }
 
       let altBlock = "";
+      // A lookup that finds the number's route has seen it, and the table shows it.
+      let routeFound = false;
       if (pred.probability < 0.2 && !isPast) {
         const routes = await lookupFlightRoutes(cfg, reader, normalized, mid, {
           liveAssignments: opts.liveLookup !== false,
@@ -1805,6 +1867,7 @@ export async function renderCheckFlightVerdict(
               ) ?? priced,
             ]
           : routes;
+        routeFound = legRoutes.length > 0;
         const alt = buildAlternativesBlock(cfg, reader, legRoutes, mid, {
           flightNumber: normalized,
           probability: pred.probability,
@@ -1812,6 +1875,15 @@ export async function renderCheckFlightVerdict(
         });
         if (alt) altBlock = `\n\n${alt}`;
       }
+
+      // Probability context FIRST, alternatives table LAST. Recency bias: the
+      // agent's final impression is "here's the table to present", not "no data".
+      const unseenNote =
+        neverSeen && !routeFound ? ` ${neverSeenNote(cfg, normalized, askedLeg)}` : "";
+      const probLine = withLegNote(
+        `**${normalized} on ${date}**: ${flightPct(pred.probability, pred.n_observations)} Starlink probability ${pred.n_observations > 0 ? `(${pred.n_observations} historical obs)` : "(no flight history)"}.${unseenNote}${assignmentNote ? ` ${assignmentNote}` : ""}`,
+        verdict
+      );
 
       return textResult(`${probLine}${altBlock}`);
     }
@@ -2643,9 +2715,7 @@ async function toolPredictFlightStarlink(
 
   let details: string;
   if (pred.method !== "flight_history_smoothed") {
-    const fleet = inferSubfleet(cfg, forPredict);
-    const fleetLabel = fleet === "express" ? "express (regional)" : "mainline";
-    details = `No history for this flight number; our ${fleetLabel} estimate for flights not yet seen on a Starlink aircraft — not flight-specific.`;
+    details = neverSeenNote(cfg, forPredict);
   } else {
     details = sampleLine(pred, oddsLeg(reader, forPredict));
   }
@@ -3086,12 +3156,33 @@ ${baselineSection}${sections.join("\n\n---\n\n")}${timingNote}${unplacedNote ? `
   return textResult(text);
 }
 
+/** Nonstops predict_route_starlink lists when no limit is sent. */
+const ROUTE_ROWS = 10;
+
+/** One nonstop as the route tool lists it: its odds, and the departures and
+ * confidence behind them. */
+function routeFlightLine(cfg: AirlineConfig, f: RouteFlightPrediction): string {
+  const pct = listedPct(f.probability, f.n_observations);
+  const fleet = inferSubfleet(cfg, f.flight_number);
+  const fleetTag = fleet === "mainline" ? "[Mainline]" : "          "; // align columns
+  // Distinguish "observed and confirmed 0%" from "unobserved (fleet prior)"
+  const obsNote =
+    f.n_observations === 0
+      ? "(unobserved — fleet prior)"
+      : confidenceTag(f.n_observations, f.confidence);
+  // The route board's "seen once": a diversion or one-off, listed after the regulars.
+  const once =
+    f.established === false ? "  [seen once this week — may not be a regular nonstop]" : "";
+  return `  ${f.flight_number.padEnd(8)} ${fleetTag} (${f.route})  ${pct.padStart(4)}  ${obsNote}${once}`;
+}
+
 function toolPredictRouteStarlink(
   reader: ScopedReader,
   getReader: GetReader,
   args: { origin?: unknown; destination?: unknown; limit?: unknown }
 ): ToolResult {
-  const limit = typeof args.limit === "number" && args.limit > 0 ? Math.min(args.limit, 50) : 10;
+  const limit =
+    typeof args.limit === "number" && args.limit > 0 ? Math.min(args.limit, 50) : ROUTE_ROWS;
   const airports = airportArgs("predict_route_starlink", args, "either");
   if ("content" in airports) return airports;
   const { origin, destination } = airports;
@@ -3146,20 +3237,7 @@ function toolPredictRouteStarlink(
   // probability distribution so MCP-served route predictions are visible.
   recordFlightLookup("mcp", "predicted", shown[0].confidence, reader.scope);
   for (const f of shown) recordPrediction(f, reader.scope);
-  const lines = shown.map((f) => {
-    const pct = listedPct(f.probability, f.n_observations);
-    const fleet = inferSubfleet(cfg, f.flight_number);
-    const fleetTag = fleet === "mainline" ? "[Mainline]" : "          "; // align columns
-    // Distinguish "observed and confirmed 0%" from "unobserved (fleet prior)"
-    const obsNote =
-      f.n_observations === 0
-        ? "(unobserved — fleet prior)"
-        : confidenceTag(f.n_observations, f.confidence);
-    // The route board's "seen once": a diversion or one-off, listed after the regulars.
-    const once =
-      f.established === false ? "  [seen once this week — may not be a regular nonstop]" : "";
-    return `  ${f.flight_number.padEnd(8)} ${fleetTag} (${f.route})  ${pct.padStart(4)}  ${obsNote}${once}`;
-  });
+  const lines = shown.map((f) => routeFlightLine(cfg, f));
 
   const routeDesc =
     result.origin && result.destination
