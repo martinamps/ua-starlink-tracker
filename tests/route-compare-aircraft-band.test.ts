@@ -6,6 +6,12 @@
  * number, was on the pair, but UA3907 flew it on a 737 MAX 8 and no regional
  * jet flies the route. A number reads as most of its placed departures on the
  * pair flew; one no logged aircraft places keeps its band.
+ *
+ * The numbers are the ones the pair's route board lists. SFO-EWR and DEN-HNL
+ * still read 37-78% after that, though their boards list only mainline
+ * numbers on mainline jets: the compare also took route-cache rows the board
+ * leaves out, last seen before the week or failing its history rule, and
+ * priced them by number range on pairs no regional jet can fly.
  */
 
 import type { Database } from "bun:sqlite";
@@ -14,7 +20,11 @@ import { AIRLINES } from "../src/airlines/registry";
 import { departureLocalDate } from "../src/database/assignment-log";
 import { createReaderFactory } from "../src/database/reader";
 import { DAY_SEC, unixNow } from "../src/database/sql/windows";
-import { compareRouteForAirline, observedSubfleets } from "../src/scripts/starlink-predictor";
+import {
+  compareRouteForAirline,
+  observedSubfleets,
+  routeBoardFlights,
+} from "../src/scripts/starlink-predictor";
 import { addPlane, makeFreshDb } from "./helpers";
 
 describe("route compare: the band of the aircraft seen on the pair", () => {
@@ -31,11 +41,16 @@ describe("route compare: the band of the aircraft seen on the pair", () => {
     if (starlink) addPlane(db, tail, "Starlink", { aircraft: type });
   }
 
-  function route(fn: string, o: string, d: string) {
+  function route(
+    fn: string,
+    o: string,
+    d: string,
+    { lastSeenDaysAgo = 1, seen = 1, durationSec = 18000 } = {}
+  ) {
     db.query(
-      `INSERT INTO flight_routes (flight_number, origin, destination, duration_sec, first_seen_at, last_seen_at)
-       VALUES (?, ?, ?, 18000, ?, ?)`
-    ).run(fn, o, d, now - 3 * DAY_SEC, now - DAY_SEC);
+      `INSERT INTO flight_routes (flight_number, origin, destination, duration_sec, first_seen_at, last_seen_at, seen_count)
+       VALUES (?, ?, ?, ?, ?, ?, ?)`
+    ).run(fn, o, d, durationSec, now - 90 * DAY_SEC, now - lastSeenDaysAgo * DAY_SEC, seen);
   }
 
   function logged(fn: string, tail: string, o: string, d: string, daysAgo: number) {
@@ -80,9 +95,21 @@ describe("route compare: the band of the aircraft seen on the pair", () => {
     // SFO-SMF: a 5000-range number whose only aircraft we can't place.
     route("UA5100", "SFO", "SMF");
     logged("UA5100", "N999ZZ", "SFO", "SMF", 2);
-    // SFO-MRY: a 5000-range number no logged aircraft places keeps its band.
-    route("UA5500", "SFO", "MRY");
+    // SFO-MRY: a 5000-range number no logged aircraft places keeps its band
+    // (seen twice, as the route board's history rule asks of a regional number).
+    route("UA5500", "SFO", "MRY", { seen: 2 });
     route("UA1000", "SFO", "MRY");
+
+    // SFO-EWR: a mainline number on a 757 this week, and a 5000-range number
+    // the route cache last saw two months ago, with no aircraft logged.
+    route("UA2480", "SFO", "EWR", { durationSec: 19800 });
+    logged("UA2480", "N204UA", "SFO", "EWR", 2);
+    route("UA5600", "EWR", "SFO", { lastSeenDaysAgo: 60, seen: 6, durationSec: 19800 });
+    // DEN-HNL: a mainline number on a 777, and a 3000-range number the cache
+    // holds this week on a block time no regional jet flies.
+    route("UA384", "DEN", "HNL", { durationSec: 27000 });
+    logged("UA384", "N203UA", "DEN", "HNL", 3);
+    route("UA3920", "DEN", "HNL", { seen: 4, durationSec: 27000 });
   });
   afterAll(() => db.close());
 
@@ -125,5 +152,28 @@ describe("route compare: the band of the aircraft seen on the pair", () => {
     expect(r?.kind).toBe("observed_mixed");
     expect(r?.lo).toBeCloseTo(0.25, 6);
     expect(r?.hi).toBeCloseTo(1, 6);
+  });
+
+  test("a regional-range number the board leaves out adds no Express share", () => {
+    for (const [o, d] of [
+      ["SFO", "EWR"],
+      ["DEN", "HNL"],
+    ]) {
+      expect([...observedSubfleets(AIRLINES.UA, ua(), o, d)], `${o}-${d}`).toEqual(["mainline"]);
+      const r = compareRouteForAirline(AIRLINES.UA, ua(), o, d);
+      expect(r?.kind, `${o}-${d}`).toBe("observed_single");
+      expect(r?.probability, `${o}-${d}`).toBeCloseTo(0.25, 6);
+    }
+  });
+
+  test("the compare reads the numbers the route board lists", () => {
+    const listed = (o: string, d: string) => {
+      const { legsByFlight, sightings } = routeBoardFlights(ua(), o, d, now);
+      return [...new Set([...legsByFlight.keys(), ...sightings.keys()])].sort();
+    };
+    expect(listed("SFO", "EWR")).toEqual(["UA2480"]);
+    expect(listed("EWR", "SFO")).toEqual([]);
+    expect(listed("DEN", "HNL")).toEqual(["UA384"]);
+    expect(listed("SFO", "MRY")).toEqual(["UA1000", "UA5500"]);
   });
 });

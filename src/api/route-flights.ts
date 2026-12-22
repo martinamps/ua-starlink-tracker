@@ -39,13 +39,7 @@ import {
 } from "../components/ui/format";
 import type { ScopedReader } from "../database/reader";
 import type { RouteFlightLeg } from "../database/route-flights";
-import {
-  DAY_SEC,
-  DEPARTURE_WINDOW_SEC,
-  ROUTE_RECENT_SEC,
-  isoDateDaysAgo,
-  unixNow,
-} from "../database/sql/windows";
+import { DAY_SEC, DEPARTURE_WINDOW_SEC, isoDateDaysAgo, unixNow } from "../database/sql/windows";
 import {
   LEG_MIN_DRAWS,
   type LegDraw,
@@ -65,6 +59,7 @@ import {
   oddsConversion,
   predictLeg,
   predictLegDraws,
+  routeBoardFlights,
   sightedLegShare,
 } from "../scripts/starlink-predictor";
 import { airportCity } from "../utils/airport-places";
@@ -591,23 +586,7 @@ export function buildRouteFlightBoard(
   const originCity = airportCity(origin);
   const weekday = date ? zonedWeekday(Date.parse(`${date}T12:00:00Z`) / 1000, "UTC") : null;
 
-  const legsByFlight = new Map<string, RouteFlightLeg[]>();
-  for (const l of reader.getRouteFlightLegs(origin, destination, nowSec)) {
-    const list = legsByFlight.get(l.flight_number);
-    if (list) list.push(l);
-    else legsByFlight.set(l.flight_number, [l]);
-  }
-
-  // Recent = logged this week or in the live schedule, or sighted in the
-  // route cache within the week before the airline's newest observation.
-  const anchor = reader.getObservationAnchor() || nowSec;
-  const lastSeen = reader.getRouteFlightLastSeen(origin, destination);
-  const sightings = new Map<string, number>();
-  for (const f of reader.getRouteFlightNumbers(origin, destination).flightNumbers) {
-    if (f.scheduled === 1 || anchor - (lastSeen.get(f.flight_number) ?? 0) <= ROUTE_RECENT_SEC) {
-      sightings.set(f.flight_number, f.times);
-    }
-  }
+  const { legsByFlight, sightings } = routeBoardFlights(reader, origin, destination, nowSec);
   const numbers = new Set<string>([...legsByFlight.keys(), ...sightings.keys()]);
 
   const today = zone ? zonedIsoDate(nowSec, zone) : isoDateDaysAgo(0, nowSec);
