@@ -13,7 +13,7 @@ import {
 } from "./outlook-copy";
 import { RouteFlightsSection } from "./route-flights";
 import { bestOddsRow, stillFlying, upcomingStarlink } from "./route-flights-copy";
-import { fmt, monthYear, pct, probTier } from "./ui/format";
+import { fmt, monthDay, monthYear, pct, probTier } from "./ui/format";
 import { Meter } from "./ui/meter";
 
 interface RoutePageProps {
@@ -213,22 +213,35 @@ export function noneLikelySentence(board: RouteFlightBoard): string {
     : `The best of these nonstops has ${maybe} Starlink odds.`;
 }
 
+/** Every nonstop on the board has stopped flying the route, by the date of the
+ * last one seen; null while any still flies, or with none listed. */
+export function allStoppedSentence(board: RouteFlightBoard): string | null {
+  const last = board.flights.map((f) => f.not_seen_since ?? "").sort();
+  if (!last[0]) return null;
+  const since = monthDay(last[last.length - 1]);
+  return last.length === 1
+    ? `We haven't seen this nonstop since ${since}.`
+    : `We haven't seen any of these nonstops since ${since}.`;
+}
+
 /**
  * On a phone, where no nonstop is likely, or none can be told, the way to
  * connections comes straight after the answer. The page's own link to them
  * sits under the board and the month list, about two screens down at 390 px,
  * and a reader told "none" mostly stops there. A reader told "we can't tell"
  * has no nonstop to bet on either, and the planner may find a trip whose
- * legs have known odds. A board with both says each part. It keeps the
- * board's day, which the planner reads. From `sm` up the page is drawn as
- * before.
+ * legs have known odds. A board with both says each part, and so does one
+ * whose nonstops have all stopped; the other answers speak only of those that
+ * still fly. It keeps the board's day, which the planner reads. From `sm` up
+ * the page is drawn as before.
  */
-function PhoneConnections({ board, href }: { board: RouteFlightBoard; href: string }) {
+function PhoneConnections({ board: listed, href }: { board: RouteFlightBoard; href: string }) {
+  const board = stillFlying(listed);
   const answer = noLikelyNonstop(board)
     ? (mixedOddsSentence(board) ?? noneLikelySentence(board))
     : nonstopOddsUnknown(board)
       ? unknownOddsSentence(board)
-      : null;
+      : allStoppedSentence(listed);
   if (!answer) return null;
   const dated = board.date ? `${href}&date=${board.date}` : href;
   return (
@@ -269,7 +282,7 @@ export default function RoutePage({
           <RouteTypeCounts types={typeCounts} one={stillFlying(board).flights.length === 1} />
         )}
       </PageHeader>
-      <PhoneConnections board={stillFlying(board)} href={plannerHref} />{" "}
+      <PhoneConnections board={board} href={plannerHref} />{" "}
       <RouteFlightsSection
         board={board}
         path={routePlannerPath(origin, destination)}
