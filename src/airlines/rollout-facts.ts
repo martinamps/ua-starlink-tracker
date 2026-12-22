@@ -4271,6 +4271,13 @@ const UA_TIMELINE_SOURCES = {
     url: "https://united.mediaroom.com/2026-02-02-United-Spotlights-Starlink-Wi-Fi-in-New-Big-Game-Ad-as-Airline-Completes-Installation-on-300-Regional-Aircraft",
     published: "2026-02-02",
   },
+  // The article embeds United's X post of May 28: "By the end of this year, we
+  // expect that 880+…".
+  mediasat880: {
+    label: "@united on X, quoted by Mediasat (in Ukrainian)",
+    url: "https://mediasat.info/uk/2026/05/29/united-airlines-do-kinczya-2026-roku-vstanovyt-starlink-na-880-litakiv/",
+    published: "2026-05-29",
+  },
   firstWidebodyFlight: {
     label: "United",
     url: "https://www.prnewswire.com/news-releases/united-accelerates-starlink-wi-fi-rollout-with-first-widebody-transatlantic-flight-302806746.html",
@@ -4338,6 +4345,12 @@ export const ROLLOUT_TIMELINES: Partial<Record<KnownAirlineCode, RolloutTimeline
         title: "300+ regional aircraft equipped",
         fact: "Most of the two-cabin regional fleet, more than 300 aircraft, had Starlink in less than a year.",
         source: UA_TIMELINE_SOURCES.regional300,
+      },
+      {
+        date: "2026-05-28",
+        title: "End-of-2026 target: 880+ aircraft",
+        fact: "United said on X that it expected 880+ aircraft to have Starlink by the end of 2026.",
+        source: UA_TIMELINE_SOURCES.mediasat880,
       },
       {
         date: "2026-06-22",
