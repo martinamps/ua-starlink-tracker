@@ -3482,7 +3482,11 @@ function toolListStarlinkAircraft(
       ? `${total} ${noun} in the ${carrier} ${fleet} fleet`
       : `${total} ${noun} (${carrier})`;
 
-  return textResult(`${header} (showing ${shown.length}):\n\n${lines.join("\n")}`);
+  const cut =
+    shown.length < planes.length
+      ? `\n\n${planes.length - shown.length} more are not shown: a tail missing from this list may still have Starlink.${planes.length > 500 ? " Ask for each fleet (express, mainline) with limit 500 to see them." : " Ask with a higher limit to see them."}`
+      : "";
+  return textResult(`${header} (showing ${shown.length}):\n\n${lines.join("\n")}${cut}`);
 }
 
 /**
