@@ -46,6 +46,7 @@ import {
   updateFlights,
 } from "../database/database";
 import { noteShopExit } from "../database/shop-exit";
+import { FIT_LINE_GID } from "../database/sql/equipped";
 import {
   COUNTERS,
   DISTRIBUTIONS,
@@ -305,10 +306,12 @@ function announceSettled(
 
   // Sheet-independence KPI: flag whenever the crawler's consensus
   // disagrees with what the Google Sheet claims. Exclude rows we added
-  // ourselves via discovery — those aren't sheet claims.
+  // ourselves, via discovery or a fit-line exit — those aren't sheet claims.
   if (consensus?.verdict) {
     const sheetClaim = db
-      .query("SELECT wifi FROM starlink_planes WHERE TailNumber = ? AND sheet_gid != 'discovery'")
+      .query(
+        `SELECT wifi FROM starlink_planes WHERE TailNumber = ? AND sheet_gid NOT IN ('discovery', '${FIT_LINE_GID}')`
+      )
       .get(plane.tail_number) as { wifi: string } | null;
     if (sheetClaim) {
       const sheetSaysStarlink = sheetClaim.wifi === "StrLnk" || sheetClaim.wifi === "Starlink";
@@ -337,7 +340,7 @@ function announceSettled(
     // sheet's find, and its lag was emitted when the sheet listed it.
     const sheetListed = db
       .query(
-        "SELECT 1 FROM starlink_planes WHERE TailNumber = ? AND airline = 'UA' AND sheet_gid != 'discovery'"
+        `SELECT 1 FROM starlink_planes WHERE TailNumber = ? AND airline = 'UA' AND sheet_gid NOT IN ('discovery', '${FIT_LINE_GID}')`
       )
       .get(plane.tail_number);
     if (!sheetListed) recordDiscoveryLag(db, plane.tail_number, "UA", "own", plane.fleet);

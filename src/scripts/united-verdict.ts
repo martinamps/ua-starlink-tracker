@@ -27,8 +27,10 @@ import {
   logVerification,
   updateVerifiedWifi,
 } from "../database/database";
+import { reconcileFitLineListings } from "../database/fit-line-listing";
 import { type CheckedLeg, placeSiteAircraft } from "../database/site-swap";
 import { failureKindOf, recordSourceFailure, recordSourceSuccess } from "../database/source-health";
+import { unixNow } from "../database/sql/windows";
 import { debug, info, warn } from "../utils/logger";
 import { pingFirstRead } from "./indexnow";
 import type { StarlinkCheckResult } from "./united-starlink-checker";
@@ -218,7 +220,7 @@ export function applyUnitedObservation(
   else if (!verdict.wifiProvider) recordSourceFailure(db, "united_site", "UA", "empty");
   else recordSourceSuccess(db, "united_site", "UA");
 
-  return db.transaction(() => {
+  const consensus = db.transaction(() => {
     if (verdict.tailMismatch) {
       log.warn(
         `Aircraft mismatch: expected ${verdict.expectedTail} but flight has ${verdict.resolvedTail} — skipping verification update`
@@ -275,6 +277,12 @@ export function applyUnitedObservation(
     // scrape can't hide a plane.
     return settleConsensus(db, verdict.expectedTail, log);
   })();
+  // A read of another provider takes our own fit-line listing of the jet
+  // away at once; a settle on Starlink keeps it (fit-line-listing.ts).
+  for (const tail of new Set([verdict.expectedTail, verdict.swapCapture?.tail_number])) {
+    if (tail) reconcileFitLineListings(db, unixNow(), tail);
+  }
+  return consensus;
 }
 
 /**
