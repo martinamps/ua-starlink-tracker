@@ -8,7 +8,7 @@ import type { RolloutStatus, StarlinkStatus } from "../types";
 import { airportCountry } from "../utils/airport-geo";
 import { deadlinePassed } from "../utils/deadline";
 import { isFreighterFamily, normalizeAircraftType } from "./aircraft-families";
-import { alaskaPhaseNote } from "./rollout-evidence";
+import { alaska787Label, alaskaPhaseNote } from "./rollout-evidence";
 import { type StatedTypeMatch, sasA320neo, virginAtlanticA350 } from "./stated-type";
 
 // Registration patterns are stored as unanchored bodies; the anchored
@@ -1496,10 +1496,12 @@ export function qatar787GoalPassed(nowMs: number = Date.now()): boolean {
 const QATAR_787_INSTALLS_AFTER_GOAL = `installs were ${QATAR_787_GOAL_SAID}, and ${QATAR_787_NO_LATER_WORD}`;
 
 /** What a by-type flight answer says of an airline's "rolling" types in place
- * of the shared "mid-installation", or null to keep it, as Hawaiian's 787s
- * do. That word names no date, but said of Qatar's 787-9 after the day Qatar
- * named it claims an install nobody has told us is still going. */
+ * of the shared "mid-installation", or null to keep it. That word names no
+ * date, but said of Qatar's 787-9 after the day Qatar named it claims an
+ * install nobody has told us is still going. Hawaiian's 787s fly for Alaska,
+ * whose chart counts them, so they get that count while we hold one. */
 export function rollingLabelOverride(code: AirlineCode, nowMs: number = Date.now()): string | null {
+  if (code === "HA") return alaska787Label();
   return code === "QR" && qatar787GoalPassed(nowMs) ? QATAR_787_INSTALLS_AFTER_GOAL : null;
 }
 

@@ -10,6 +10,7 @@
  */
 
 import { AsyncLocalStorage } from "node:async_hooks";
+import { longDate } from "../components/ui/format";
 
 export interface MainlineEvidence {
   /**
@@ -71,4 +72,17 @@ export function alaskaPhaseNote(e: MainlineEvidence | null = mainlineEvidence())
   return unstarted.length > 0
     ? `${started}; no ${orList(unstarted)} is connected yet.`
     : `${started}.`;
+}
+
+/**
+ * What a Hawaiian flight answer says of the 787s: Alaska's stored count, with
+ * its date. The shared word there is "mid-installation", which nothing we hold
+ * says of them: the charts of 25 Sep, 26 Oct and 1 Dec 2026 count none
+ * connected. Null keeps that word: no chart that passes its bounds, no 787 row
+ * on it, or a 787 named here that it doesn't count.
+ */
+export function alaska787Label(e: MainlineEvidence | null = mainlineEvidence()): string | null {
+  const row = e?.charted?.types.find((t) => t.family === "B787");
+  if (!e?.charted || !row || (e.named.get("B787") ?? 0) > row.connected) return null;
+  return `${row.connected === 0 ? "none" : row.connected} of ${row.total} connected (Alaska's chart, ${longDate(e.charted.asOf)})`;
 }
