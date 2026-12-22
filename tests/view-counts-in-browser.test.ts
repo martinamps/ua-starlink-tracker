@@ -8,13 +8,15 @@
  *
  * No address is opened but 127.0.0.1: the guard preloaded for every test
  * (tests/no-outside-hosts.ts) lets the browser resolve no other name and
- * fails the test on any attempt.
+ * fails the test on any attempt. The home form sends today's date, which no
+ * row here answers, so the server's live plane lookup gets a stand-in.
  */
 
 import type { Database } from "bun:sqlite";
 import { afterAll, afterEach, beforeAll, expect, spyOn } from "bun:test";
 import { type Browser, type BrowserContext, type Page, type Route, chromium } from "playwright";
 import { SITES } from "../src/airlines/registry";
+import { setAssignmentFetcher } from "../src/api/flight-verdict";
 import { COUNTERS, metrics } from "../src/observability/metrics";
 import { createApp } from "../src/server/app";
 import { CHROMIUM, NO_CHROMIUM, browserDescribe, describe, test } from "./browser";
@@ -126,6 +128,7 @@ const settle = (page: Page) => page.waitForTimeout(400);
 
 browserDescribe(import.meta.path, NO_CHROMIUM, "counts sent by a browser", () => {
   beforeAll(async () => {
+    setAssignmentFetcher(async () => []);
     db = makeFreshDb();
     addPlane(db, "N37529", "Starlink", { aircraft: "Boeing 737 MAX 9" });
     addFleet(db, "N37529", "confirmed", {
@@ -160,6 +163,7 @@ browserDescribe(import.meta.path, NO_CHROMIUM, "counts sent by a browser", () =>
   });
 
   afterAll(async () => {
+    setAssignmentFetcher(null);
     await closeBrowser(browser);
     await closeBrowser(driven);
     await closeBrowser(headless);
