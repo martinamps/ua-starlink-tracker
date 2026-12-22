@@ -2589,7 +2589,10 @@ const MIN_VALID_DEPARTURE_TS = 946684800; // 2000-01-01
 type FlightWrite = Pick<
   Flight,
   "flight_number" | "departure_airport" | "arrival_airport" | "departure_time" | "arrival_time"
->;
+> & {
+  /** When the leg left, from the lookup's real departure; absent before. */
+  departed_at?: number | null;
+};
 
 /**
  * The airports are the aircraft lookup's text, and route pages, /api/routes,
@@ -2611,7 +2614,8 @@ function withAirportCodes(flights: readonly FlightWrite[]): FlightWrite[] {
   return out;
 }
 
-export function updateFlights(db: Database, tailNumber: string, given: FlightWrite[]) {
+/** Returns how many legs were held back for overlapping another of the tail's legs. */
+export function updateFlights(db: Database, tailNumber: string, given: FlightWrite[]): number {
   const now = unixNow();
   const flights = withAirportCodes(given);
   if (flights.length < given.length) {
@@ -2636,7 +2640,12 @@ export function updateFlights(db: Database, tailNumber: string, given: FlightWri
     )?.airline ??
     "UA";
 
-  const valid = collapseTailDepartures(airline, dated);
+  const collapsed = collapseTailDepartures(airline, dated);
+  const valid = withoutOverlappingLegs(collapsed);
+  const held = collapsed.length - valid.length;
+  if (held > 0) {
+    info(`updateFlights ${tailNumber}: held back ${held} legs that overlap another of its legs`);
+  }
   const cfg = AIRLINES[airline];
   db.transaction(() => {
     // Before the assignment log reads the tail's flag: a ferry out of an
@@ -2689,7 +2698,7 @@ export function updateFlights(db: Database, tailNumber: string, given: FlightWri
     // Stored under the marketing-carrier code (UA123) — that's what
     // getCachedFlightRoutes is queried with. All rows with valid airports feed
     // it: a half-parsed departure_time invalidates the schedule row, not the
-    // route knowledge.
+    // route knowledge, and so does a leg held back for overlapping another.
     for (const flight of flights) {
       if (!flight.flight_number || !flight.departure_airport || !flight.arrival_airport) continue;
       const normalized = cfg
@@ -2703,6 +2712,7 @@ export function updateFlights(db: Database, tailNumber: string, given: FlightWri
       cacheFlightRoute(db, normalized, flight.departure_airport, flight.arrival_airport, dur, now);
     }
   })();
+  return held;
 }
 
 // Archive departed flights into departure_log before they're deleted from
@@ -9180,6 +9190,33 @@ export function collapseTailDepartures<
   }
   const keep = new Set(best.values());
   return flights.filter((f) => keep.has(f));
+}
+
+/**
+ * A plane flies one leg at a time. Flightradar24 sometimes lists two days of
+ * one plane at once (N142SY's list for 22 Dec 2026 held ICT-DEN-PSC-SFO and
+ * SFO-PSP-SFO-BOI-DEN over the same hours), and nothing in the list says which
+ * is the plane's: often both start where it last landed. So a leg whose hours
+ * overlap another of the tail's legs is held back from the schedule, and its
+ * flight is answered as one with no stored plane until a read lists one day.
+ * A leg that has left is the plane's for certain: it stays, and only the
+ * unflown legs it overlaps are held back. A leg with no arrival after its
+ * departure has no hours to compare and stays.
+ */
+export function withoutOverlappingLegs<
+  F extends { departure_time: number; arrival_time: number; departed_at?: number | null },
+>(flights: readonly F[]): F[] {
+  const timed = flights.filter((f) => f.arrival_time > f.departure_time);
+  const left = (f: F) => (f.departed_at ?? 0) > 0;
+  const held = new Set<F>();
+  timed.forEach((a, i) => {
+    for (const b of timed.slice(i + 1)) {
+      if (a.departure_time >= b.arrival_time || b.departure_time >= a.arrival_time) continue;
+      if (!left(a) || left(b)) held.add(a);
+      if (!left(b) || left(a)) held.add(b);
+    }
+  });
+  return flights.filter((f) => !held.has(f));
 }
 
 export type DepartureSlot = Flight & {
