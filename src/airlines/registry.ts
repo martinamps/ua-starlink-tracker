@@ -1354,9 +1354,7 @@ export type HeldBackEvidence =
   /** Passengers on these aircraft report paid Wi-Fi, and Qatar's own count leaves them out. */
   | "passenger_reports"
   /** Qatar's own count leaves the group out; nothing names the tails. */
-  | "count_only"
-  /** A fleet site reports them parked; whether they are fitted has no source. The thinnest. */
-  | "reported_parked";
+  | "count_only";
 
 export interface HeldBackTail {
   /** The IATA equipment code Qatar publishes for this airframe's type. */
@@ -1385,16 +1383,15 @@ const EX_VIRGIN_AUSTRALIA: HeldBackTail = {
   reason:
     "Second-hand from Virgin Australia, still in Virgin Australia's cabin (Australian Frequent Flyer, 2026-03-12). Outside Qatar's count of 54 fitted 777s; no passenger report found either way.",
 };
-// Thinner than the 777s: the lease is well sourced, "parked since 03/2026" is
-// a fleet site's remark we could not open ourselves, and nothing says whether
-// they are fitted. Qatar's August 2026 count of 150 leaves no room for them.
+// The lease is well sourced, and nothing says whether they are fitted. That
+// they fly is no evidence either way: only the count keeps them out.
 const OMAN_AIR_LEASE: HeldBackTail = {
   equipment: "788",
   group: "leased",
-  evidence: "reported_parked",
-  asOf: "2026-03",
+  evidence: "count_only",
+  asOf: "2026-08-21",
   reason:
-    "Leased from Oman Air, in Oman Air's cabin. Reported parked since March 2026 (Airfleets, read second-hand); fitted or not is unsourced, and Qatar's count of 150 in August 2026 leaves no room for them.",
+    "Leased from Oman Air, in Oman Air's cabin. Fitted or not is unsourced, and Qatar's count of 150 (its release of 2026-08-21) leaves no room for them. Both fly for Qatar: A7-BUA on 2026-12-19, A7-BUB on 2026-12-21 (adsb.lol flight tracks).",
 };
 
 // QR tails their type's phase does not settle. Qatar publishes no tail list,
