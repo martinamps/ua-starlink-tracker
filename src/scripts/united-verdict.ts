@@ -15,6 +15,7 @@ import { AIRLINES, OBSERVED_WIFI_SOURCES, verifierSourceTag } from "../airlines/
 import { tailStarlinkFlag } from "../database/assignment-log";
 import {
   type FirstReadEvent,
+  UNITED_MISMATCH_ERROR_PREFIX,
   type WifiConsensus,
   applyFirstRead,
   bumpDiscoveryPriority,
@@ -151,7 +152,7 @@ export function classifyCheckResult(
       wifi_provider: tailMismatch || untrustedNonStarlink ? null : result.wifiProvider,
       tail_confirmed: tailMismatch ? 0 : tailUnknown ? null : 1,
       error: tailMismatch
-        ? `Aircraft mismatch: flight has ${resolvedTail}`
+        ? `${UNITED_MISMATCH_ERROR_PREFIX}${resolvedTail}`
         : untrustedNonStarlink
           ? "Tail not extracted — cannot attribute non-Starlink result"
           : result.error || null,

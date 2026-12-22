@@ -5060,16 +5060,35 @@ export function getLastCheckTimes(
   return new Map(rows.map((r) => [r.tail_number, r.last]));
 }
 
-/** When each united.com check logged since `sinceSec` was made (unix seconds, oldest first). */
+/**
+ * The error of a united.com row whose page showed another aircraft on the
+ * flight; the tail it names follows. Such a check writes a second row, for
+ * that aircraft (the swap capture), in the same transaction, so it is the
+ * very next row of the log.
+ */
+export const UNITED_MISMATCH_ERROR_PREFIX = "Aircraft mismatch: flight has ";
+
+/**
+ * When each united.com check logged since `sinceSec` was made (unix seconds,
+ * oldest first): one per check. A swap capture's row is the same check as the
+ * mismatch row before it, so it is left out; the check budget's boot read
+ * took each one as a check its ledger missed (18 on 19 Dec 2026).
+ */
 export function getRecentUnitedCheckTimes(db: Database, sinceSec: number): number[] {
   return (
     db
       .query(
-        `SELECT checked_at FROM starlink_verification_log
-         WHERE airline = 'UA' AND source = 'united' AND checked_at > ?
-         ORDER BY checked_at`
+        `SELECT v.checked_at FROM starlink_verification_log v
+         WHERE v.airline = 'UA' AND v.source = 'united' AND v.checked_at > ?
+           AND NOT EXISTS (
+             SELECT 1 FROM starlink_verification_log m
+             WHERE m.id = v.id - 1 AND m.airline = v.airline AND m.source = v.source
+               AND m.flight_number IS v.flight_number
+               AND m.error = ? || v.tail_number
+           )
+         ORDER BY v.checked_at`
       )
-      .all(sinceSec) as { checked_at: number }[]
+      .all(sinceSec, UNITED_MISMATCH_ERROR_PREFIX) as { checked_at: number }[]
   ).map((r) => r.checked_at);
 }
 
