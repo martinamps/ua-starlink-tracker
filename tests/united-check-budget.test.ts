@@ -461,17 +461,23 @@ describe("the ledger", () => {
       const dir = mkdtempSync(join(tmpdir(), "united-list-"));
       let added = 0;
       try {
+        // Making the tables takes most of a new file's time: made once, copied after.
+        const blank = join(dir, "blank.sqlite");
+        withBoot(blank, () => {});
         for (let run = 0; run < 60; run++) {
           const path = join(dir, `${run}.sqlite`);
+          copyFileSync(blank, path);
           const starts = Array.from({ length: Math.floor(rand() * 300) }, () =>
             Math.floor(now - rand() * 26 * HOUR * 1000)
           ).sort((a, b) => a - b);
           withBoot(path, (handle) => {
             setMeta(handle, "united_check_budget", JSON.stringify(starts), "UA");
             const rows = Math.floor(rand() * 400);
-            for (let i = 0; i < rows; i++) {
-              logCheck(handle, Math.floor((now - rand() * 26 * HOUR * 1000) / 1000), i);
-            }
+            handle.transaction(() => {
+              for (let i = 0; i < rows; i++) {
+                logCheck(handle, Math.floor((now - rand() * 26 * HOUR * 1000) / 1000), i);
+              }
+            })();
           });
           const without = withBoot(path, (handle) => unitedBudgetState(handle, now).used);
           const picked = starts.filter(() => rand() < 0.1);

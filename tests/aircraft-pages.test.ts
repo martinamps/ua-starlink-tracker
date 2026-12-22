@@ -15,6 +15,7 @@ import {
 } from "../src/airlines/aircraft-families";
 import {
   AIRCRAFT_PAGES,
+  type AircraftAnswer,
   type AircraftPageDef,
   MIN_TYPE_TAILS,
   type OfficialCount,
@@ -1397,13 +1398,31 @@ describe("answerFor edge verdicts", () => {
       // The grid's sheet was fetched on 31 Aug 2026: one day is that day.
       const days = ["May 5, 2026", "Aug 31, 2026", "Dec 14, 2026"];
       const seen = { dated: 0, undated: 0, short: 0, leftOff: 0, invited: 0 };
+      // The figures a sentence gives, read once for each of the grid's sentences.
+      const read = new Map<string, Set<string>>();
+      const figures = (t: string) => {
+        const known = read.get(t);
+        if (known) return known;
+        const found = new Set(
+          t
+            .replace(/\b[Oo]ne\b|\bfirst install\b/g, "1")
+            .replace(/\bnone\b/, "0")
+            .match(/\d+/g)
+        );
+        read.set(t, found);
+        return found;
+      };
+      // Over a million checks: an expect() costs more than what it checks here,
+      // so one is made only for a check that failed, to print it.
+      const holds = (ok: boolean, rule: string, where: string) => {
+        if (!ok) expect(ok, `${rule}: ${where}`).toBe(true);
+      };
       const check = (
         data: AircraftTypePageData,
         def: AircraftPageDef,
-        o: OfficialCount | null,
+        a: AircraftAnswer,
         pageDay: string
       ) => {
-        const a = answerFor(data, def, o);
         const day = countDay(a, pageDay) as string;
         const clause = pipelineClauseForms(data.pipeline, a.kind, day);
         const text = `${answerSummary(data, def, a)}${clause ? ` ${clause[0]}` : ""}`;
@@ -1422,15 +1441,17 @@ describe("answerFor edge verdicts", () => {
         // Dated exactly when the sentence that names the type can follow the day.
         const naming = all.findIndex((f) => f[0].includes(def.short));
         const throughNaming = all.slice(0, naming + 1).reduce((n, f) => n + f[0].length + 1, -1);
-        expect(snippet !== null, where).toBe(naming >= 0 && throughNaming <= MAX);
+        const canDate = naming >= 0 && throughNaming <= MAX;
+        holds((snippet !== null) === canDate, "dated when the type's name fits", where);
         if (snippet === null) {
           seen.undated++;
           return;
         }
         seen.dated++;
-        expect(snippet.length, where).toBeLessThanOrEqual(MAX);
-        expect(snippet, where).toMatch(/\.$/);
-        expect(snippet, where).toContain(def.short);
+        const shown = `${where} -> ${snippet}`;
+        holds(snippet.length <= MAX, "within the limit", shown);
+        holds(snippet.endsWith("."), "ends on a full stop", shown);
+        holds(snippet.includes(def.short), "names the type", shown);
         const invited = snippet.endsWith(TYPE_INVITATION);
         const body = invited ? snippet.slice(0, -TYPE_INVITATION.length) : snippet;
         // The answer's sentences in order, each in one of its own forms.
@@ -1442,19 +1463,17 @@ describe("answerFor edge verdicts", () => {
           kept.push(form);
           rest = rest.slice(form.length).trimStart();
         }
-        expect(rest, where).toBe("");
+        holds(rest === "", "only the answer's sentences, in order", shown);
         // The opening sentence, which carries the count or the verdict, whole.
-        expect(kept[0], where).toBe(all[0][0]);
+        holds(kept[0] === all[0][0], "opens on the whole first sentence", shown);
         const length = (sentences: string[]) => sentences.reduce((n, x) => n + x.length + 1, -1);
         const shortest = (f: SentenceForms) => f[f.length - 1];
         // A sentence is left off only when no form of it fits behind the
         // others at their shortest.
         if (kept.length < all.length) {
           seen.leftOff++;
-          expect(
-            length(all.slice(0, kept.length + 1).map(shortest)),
-            `${where} -> ${snippet}`
-          ).toBeGreaterThan(MAX);
+          const withNext = length(all.slice(0, kept.length + 1).map(shortest));
+          holds(withNext > MAX, "left off only what can't fit", shown);
         }
         // A sentence is short only when its next longer form would not fit
         // with those after it at their shortest.
@@ -1467,22 +1486,16 @@ describe("answerFor edge verdicts", () => {
             all[i][at - 1],
             ...all.slice(i + 1, kept.length).map(shortest),
           ];
-          expect(length(longer), `${where} -> ${snippet}`).toBeGreaterThan(MAX);
+          holds(length(longer) > MAX, "short only where the longer form can't fit", shown);
         });
         // The invitation whenever it fits behind them, and only then.
-        expect(invited, where).toBe(body.length + TYPE_INVITATION.length <= MAX);
+        const roomToInvite = body.length + TYPE_INVITATION.length <= MAX;
+        holds(invited === roomToInvite, "invites whenever it fits", shown);
         if (invited) seen.invited++;
         // A short form gives no figure its own long sentence doesn't.
-        const figures = (t: string) =>
-          new Set(
-            t
-              .replace(/\b[Oo]ne\b|\bfirst install\b/g, "1")
-              .replace(/\bnone\b/, "0")
-              .match(/\d+/g)
-          );
         kept.forEach((form, i) => {
           const given = figures(all[i][0]);
-          for (const n of figures(form)) expect(given.has(n), `${n} in ${form}`).toBe(true);
+          for (const n of figures(form)) holds(given.has(n), `${n} is in the long form`, shown);
         });
       };
 
@@ -1522,7 +1535,8 @@ describe("answerFor edge verdicts", () => {
                     listedAwaitingVerification: tails(listed),
                     pipeline: sheet,
                   });
-                  for (const day of days) check(data, def, null, day);
+                  const a = answerFor(data, def, null);
+                  for (const day of days) check(data, def, a, day);
                 }
               }
             }
@@ -1547,7 +1561,8 @@ describe("answerFor edge verdicts", () => {
                 // The airline's own date leads its figure: a short day and a long one.
                 for (const asOf of count === null ? [null] : ["2026-12-01", "2026-10-26"]) {
                   const o = asOf === null ? null : official(count as number, asOf, all);
-                  for (const day of days) check(data, def, o, day);
+                  const a = answerFor(data, def, o);
+                  for (const day of days) check(data, def, a, day);
                 }
               }
             }
