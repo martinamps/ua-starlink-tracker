@@ -37,6 +37,8 @@ const UA_DAILY_FLIGHTS_RELEASE =
 // "More than half of United planes currently have Starlink". United's own
 // fleet table (Q3 2026 investor update: 1,575 at end of September, 1,607
 // planned for year-end) is smaller than our roster, so the FAQ names both.
+// It never says whose share is higher: "more than half" can't be ranked
+// against ours once ours is past half too.
 const UA_PLANES_RELEASE =
   "https://www.prnewswire.com/news-releases/uniteds-most-premium-regional-jet-takes-flight-this-month-302969689.html";
 
@@ -171,7 +173,8 @@ export const content: AirlineContent = {
             flights (UA3000 to UA6999) are the likeliest to have it.
           </p>{" "}
           <p className="mt-2">
-            United's own figures are higher, and both can be true. In a{" "}
+            United's figures and ours can differ, and both can be true: we don't count the same
+            planes. In a{" "}
             <a href={UA_PLANES_RELEASE} target="_blank" rel="noopener noreferrer" className={LINK}>
               December 16, 2026 release
             </a>
@@ -187,9 +190,8 @@ export const content: AirlineContent = {
             more than half of its daily flights, since its regional jets, most of which have
             Starlink, fly more trips a day. United's own fleet is about 1,600 planes in its
             third-quarter 2026 investor update. Our total holds planes United's count doesn't,
-            mostly CRJ-200s, many of them parked. It leaves out the ERJ-145s, which are in United's
-            fleet but aren't expected to get Starlink. So the Starlink planes are a smaller share of
-            our total.
+            mostly CRJ-200s without Starlink, many of them parked. It leaves out the ERJ-145s, which
+            are in United's fleet but aren't expected to get Starlink.
           </p>
         </>
       ),
