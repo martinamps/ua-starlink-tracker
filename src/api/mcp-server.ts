@@ -119,6 +119,7 @@ import {
   noModelConfidence,
   oddsConversion,
   oddsFamilies,
+  oddsLeg,
   oddsOnDate,
   planRoute,
   predictLegOrFlight,
@@ -2609,13 +2610,17 @@ async function toolPredictFlightStarlink(
     const fleetLabel = fleet === "express" ? "express (regional)" : "mainline";
     details = `No history for this flight number; our ${fleetLabel} estimate for flights not yet seen on a Starlink aircraft — not flight-specific.`;
   } else {
-    // The grade already folds in staleness: plenty of departures can still be
-    // medium or low when most of them are old, and the sentence must agree.
+    // Plenty of departures can still grade medium, and the sentence names
+    // why: the number's own history is hedged when most of it is old; a
+    // leg's, when its recency-weighted sample weighs under five, however new
+    // (UA876: 6 flights, 5 of them that week).
     details =
       pred.confidence === "high"
         ? "Sample size is solid."
         : pred.n_observations >= 5
-          ? "Most of its history is old, so the estimate may lag recent installs."
+          ? oddsLeg(reader, forPredict)
+            ? "It is priced from its recent flights, newest weighted most, and together they weigh as fewer than 5, so the estimate may move with the next few."
+            : "Most of its history is old, so the estimate may lag recent installs."
           : "Limited data — estimate may drift.";
   }
 
