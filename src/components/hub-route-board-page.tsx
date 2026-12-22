@@ -214,7 +214,7 @@ export default function HubRouteBoardPage({
     ? `Which ${routePairLabel(board.origin, board.destination).replaceAll(" (", " (")} flights have Starlink?`
     : "Starlink on every flight between two airports";
   const withFlights = board?.airlines.filter((a) => a.board.flights.length > 0) ?? [];
-  const without = board?.airlines.filter((a) => a.board.flights.length === 0) ?? [];
+  const without = board?.airlines.filter((a) => a.notSeen) ?? [];
   const verified = board?.rows.some((r) => r.row.assignment?.starlink === "verified");
   return (
     <PageShell site={site} currentPath={currentPath} pageLinks={pageLinks}>
