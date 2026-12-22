@@ -151,6 +151,7 @@ interface FlightInfo {
     arrival_airport: string;
     departure_time: number;
     arrival_time: number;
+    departed_at?: number;
   };
 }
 
@@ -193,13 +194,7 @@ async function getUpcomingFlightsForPlane(
         origin: icaoToIata(verifiable.departure_airport),
         destination: icaoToIata(verifiable.arrival_airport),
       },
-      allFlights: flights.map((f) => ({
-        flight_number: f.flight_number,
-        departure_airport: f.departure_airport,
-        arrival_airport: f.arrival_airport,
-        departure_time: f.departure_time,
-        arrival_time: f.arrival_time,
-      })),
+      allFlights: flights,
     };
   } catch (err) {
     logError(`Error getting flights for ${tailNumber}`, err);

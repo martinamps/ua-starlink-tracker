@@ -16,9 +16,10 @@ type FlightUpdate = Pick<
   Flight,
   "flight_number" | "departure_airport" | "arrival_airport" | "departure_time" | "arrival_time"
 > & {
-  /** When the leg left, once it has; absent before. Only the shop-exit clock
-   * reads it. An estimate is no departure: a ferry stored at a late estimate
-   * that then left on time would look withdrawn to the next lookup. */
+  /** When the leg left, once it has; absent before. The shop-exit clock and
+   * the overlap hold (withoutOverlappingLegs) read it. An estimate is no
+   * departure: a ferry stored at a late estimate that then left on time would
+   * look withdrawn to the next lookup. */
   departed_at?: number;
 };
 
