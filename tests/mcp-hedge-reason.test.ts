@@ -1,9 +1,10 @@
 /**
- * predict_flight_starlink's reason for a medium grade on five or more flights
- * names what lowered it. A number priced from its own history is graded on
- * the age of that history; one priced from its route's flights is graded on
- * their recency-weighted size. UA876 (HND-SFO, 6 flights, 5 of them that
- * week) was once told its history was old.
+ * predict_flight_starlink's sentence on the sample is worded from what set
+ * the grade. A number priced from its own history is graded on its count and
+ * the age of that history; one priced from its route's flights, on their
+ * recency-weighted size. UA876 (HND-SFO, 6 flights, 5 of them that week) was
+ * once told its history was old, and UA853 (SFO-TPE, 6 flights, weighing as
+ * 5.8, high) that its sample was solid.
  */
 
 import type { Database } from "bun:sqlite";
@@ -22,8 +23,10 @@ const STARLINK = ["N801UA", "N802UA", "N803UA"];
 const OTHER = ["N901UA", "N902UA"];
 const OLD_HISTORY = "Most of its history is old";
 const WEIGHTED_SAMPLE = "newest weighted most, and together they weigh as fewer than 5";
+const SOLID = "Sample size is solid.";
+const WEIGHTED_FEW = "together they weigh as 5 to 10: enough for high confidence";
 
-describe("predict_flight_starlink: the reason a figure is graded medium", () => {
+describe("predict_flight_starlink: the sentence on the sample under its figure", () => {
   const now = unixNow();
   let db: Database;
   let app: ReturnType<typeof createApp>;
@@ -83,6 +86,24 @@ describe("predict_flight_starlink: the reason a figure is graded medium", () => 
       const yes = k !== 3;
       checked("UA902", (yes ? STARLINK : OTHER)[k % 2], now - (42 + 2 * k) * DAY_SEC, yes);
     }
+
+    // Route-priced high: six departures in the past week, on one pair.
+    for (const d of [1, 2, 3, 4, 5, 6]) {
+      const yes = d !== 3;
+      flown("UA853", (yes ? STARLINK : OTHER)[d % 2], now - d * DAY_SEC, ["SFO", "TPE"]);
+      checked("UA853", (yes ? STARLINK : OTHER)[d % 2], now - d * DAY_SEC, yes);
+    }
+    // Route-priced high on twelve departures in the past twelve days.
+    for (let d = 1; d <= 12; d++) {
+      const yes = d % 4 !== 0;
+      flown("UA7", (yes ? STARLINK : OTHER)[d % 2], now - d * DAY_SEC, ["SFO", "NRT"]);
+      checked("UA7", (yes ? STARLINK : OTHER)[d % 2], now - d * DAY_SEC, yes);
+    }
+    // Number-priced high: no departure logged, seven checks in the past week.
+    for (let k = 1; k <= 7; k++) {
+      const yes = k !== 4;
+      checked("UA907", (yes ? STARLINK : OTHER)[k % 2], now - k * DAY_SEC, yes);
+    }
     app = createApp(db);
   });
   afterAll(() => setAssignmentFetcher(null));
@@ -126,5 +147,43 @@ describe("predict_flight_starlink: the reason a figure is graded medium", () => 
     expect(text).toContain("medium confidence");
     expect(text).toContain(`${OLD_HISTORY}, so the estimate may lag recent installs.`);
     expect(text).not.toContain(WEIGHTED_SAMPLE);
+  });
+
+  test("route-priced high odds on 5-10 weighted flights don't call the sample solid", async () => {
+    const leg = oddsLeg(reader(), "UA853");
+    expect(leg?.confidence).toBe("high");
+    expect(leg?.n_observations).toBe(6);
+    expect(leg?.n_effective).toBeGreaterThanOrEqual(5);
+    expect(leg?.n_effective).toBeLessThan(10);
+
+    const text = await predict("UA853");
+    expect(text).toContain("6 observed departures · high confidence");
+    expect(text).toContain(WEIGHTED_FEW);
+    expect(text).not.toContain(SOLID);
+  });
+
+  test("route-priced high odds weighing 10 or more call the sample solid", async () => {
+    const leg = oddsLeg(reader(), "UA7");
+    expect(leg?.confidence).toBe("high");
+    expect(leg?.n_effective).toBeGreaterThanOrEqual(10);
+
+    const text = await predict("UA7");
+    expect(text).toContain("high confidence");
+    expect(text).toContain(SOLID);
+    expect(text).not.toContain(WEIGHTED_FEW);
+  });
+
+  test("number-priced high odds on fewer than 10 flights name the count", async () => {
+    expect(oddsLeg(reader(), "UA907")).toBeNull();
+    const pred = predictLegOrFlight(reader(), "UA907");
+    expect(pred.method).toBe("flight_history_smoothed");
+    expect(pred.confidence).toBe("high");
+    expect(pred.n_observations).toBe(7);
+
+    const text = await predict("UA907");
+    expect(text).toContain(
+      "Its history is recent enough for high confidence, but 7 flights are few, so the estimate may still move with the next few."
+    );
+    expect(text).not.toContain(SOLID);
   });
 });

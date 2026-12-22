@@ -2610,18 +2610,7 @@ async function toolPredictFlightStarlink(
     const fleetLabel = fleet === "express" ? "express (regional)" : "mainline";
     details = `No history for this flight number; our ${fleetLabel} estimate for flights not yet seen on a Starlink aircraft — not flight-specific.`;
   } else {
-    // Plenty of departures can still grade medium, and the sentence names
-    // why: the number's own history is hedged when most of it is old; a
-    // leg's, when its recency-weighted sample weighs under five, however new
-    // (UA876: 6 flights, 5 of them that week).
-    details =
-      pred.confidence === "high"
-        ? "Sample size is solid."
-        : pred.n_observations >= 5
-          ? oddsLeg(reader, forPredict)
-            ? "It is priced from its recent flights, newest weighted most, and together they weigh as fewer than 5, so the estimate may move with the next few."
-            : "Most of its history is old, so the estimate may lag recent installs."
-          : "Limited data — estimate may drift.";
+    details = sampleLine(pred, oddsLeg(reader, forPredict));
   }
 
   // A fleet prior is a share of aircraft, and rounds down as the fleet page does.
@@ -2641,6 +2630,38 @@ async function toolPredictFlightStarlink(
   }
 
   return withLivePageNoted(textResult(`${probLine}${altBlock}`), livePage);
+}
+
+/** Five flights grade high; until twice that, one more can still move the
+ * figure by up to a tenth, so the line vouches for the sample only from ten. */
+const SOLID_SAMPLE = 10;
+
+/**
+ * predict_flight's sentence on the sample under its figure, worded from what
+ * set the grade. A number priced from its own history is graded on its raw
+ * count and the age of that history; a leg priced from its route, on the
+ * recency-weighted (Kish effective) size of its flights. So a medium grade on
+ * plenty of departures names why (UA876: 6 flights, 5 of them that week, weigh
+ * under five), and a high grade calls the sample solid only from ten (UA853:
+ * 6 flights, high, was once told so).
+ */
+function sampleLine(
+  pred: ReturnType<typeof predictLegOrFlight>,
+  leg: ReturnType<typeof oddsLeg>
+): string {
+  if (pred.confidence === "high") {
+    if (leg)
+      return leg.n_effective >= SOLID_SAMPLE
+        ? "Sample size is solid."
+        : `It is priced from its recent flights, newest weighted most, and together they weigh as 5 to ${SOLID_SAMPLE}: enough for high confidence, but the estimate may still move with the next few.`;
+    return pred.n_observations >= SOLID_SAMPLE
+      ? "Sample size is solid."
+      : `Its history is recent enough for high confidence, but ${pred.n_observations} flights are few, so the estimate may still move with the next few.`;
+  }
+  if (pred.n_observations < 5) return "Limited data — estimate may drift.";
+  return leg
+    ? "It is priced from its recent flights, newest weighted most, and together they weigh as fewer than 5, so the estimate may move with the next few."
+    : "Most of its history is old, so the estimate may lag recent installs.";
 }
 
 const AIRPORT_KEYS = ["origin", "destination"] as const;
