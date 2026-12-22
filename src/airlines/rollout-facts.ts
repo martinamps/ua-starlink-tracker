@@ -4347,6 +4347,12 @@ export const ROLLOUT_TIMELINES: Partial<Record<KnownAirlineCode, RolloutTimeline
         source: UA_TIMELINE_SOURCES.regional300,
       },
       {
+        date: "2026-02-02",
+        title: "End-of-2026 target: more than 800 aircraft",
+        fact: "United said it expected to equip more than 500 mainline aircraft by the end of 2026, bringing its total with Starlink to more than 800.",
+        source: UA_TIMELINE_SOURCES.regional300,
+      },
+      {
         date: "2026-05-28",
         title: "End-of-2026 target: 880+ aircraft",
         fact: "United said on X that it expected 880+ aircraft to have Starlink by the end of 2026.",
