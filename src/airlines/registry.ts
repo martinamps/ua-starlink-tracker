@@ -67,8 +67,9 @@ export interface SubfleetDef {
    * is answered for that aircraft, not for the band. */
   families?: readonly string[];
   /** The operating partner whose planes fly the band, one with a routeTypeRule:
-   * a route credits the band only where that rule says yes for the partner
-   * itself (bandsFlying in starlink-predictor.ts). */
+   * a route, or a flight number asked for one, credits the band only where
+   * that rule says yes for the partner itself (partnerFlies in
+   * starlink-predictor.ts). */
   flownBy?: string;
 }
 

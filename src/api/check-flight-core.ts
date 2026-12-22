@@ -1962,6 +1962,7 @@ async function verdictFromRows(
           nowMs: now * 1000,
           scheduled: scheduledAircraft(cfg, reader, normalized, date, live, leg),
           onLeg: legFilter(leg),
+          route: leg,
           // With no lookup's answer in hand, the mark the last one left stands in.
           unreadAircraft:
             unreadAircraft(raw) > 0 ||

@@ -360,6 +360,7 @@ function legOdds(
   }
   const answer = carrierPrediction(cfg, reader, flightNumber, {
     onLeg: (o, d) => normalizeAirportCode(o) === origin && normalizeAirportCode(d) === destination,
+    route: { origin, destination },
   });
   const s = verdictSummary({
     kind: "no_model",

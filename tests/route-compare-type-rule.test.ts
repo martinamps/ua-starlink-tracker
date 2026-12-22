@@ -24,7 +24,8 @@ import {
   compareRouteForAirline,
 } from "../src/scripts/starlink-predictor";
 import { createApp } from "../src/server/app";
-import { addFlight, addPlane, jsonOf, makeFreshDb, mcpTool } from "./helpers";
+import { addFlight, addPlane, jsonOf, makeFreshDb, mcpTool, req } from "./helpers";
+import { plain } from "./target-fixture";
 
 const HA = AIRLINES.HA;
 const YES = "All Hawaiian A330/A321neo have Starlink";
@@ -78,6 +79,13 @@ describe("Hawaiian's route rule needs its Airbus seen on the pair", () => {
   }
   const flown = (o: string, d: string, daysAgo: number) =>
     seen(o, d, daysAgo, { table: "flown_assignments" });
+  const cached = (fn: string, o: string, d: string, daysAgo: number, durationSec: number) =>
+    db
+      .query(
+        `INSERT INTO flight_routes (flight_number, origin, destination, duration_sec,
+           first_seen_at, last_seen_at, seen_count) VALUES (?, ?, ?, ?, ?, ?, 5)`
+      )
+      .run(fn, o, d, durationSec, now - 200 * DAY_SEC, now - daysAgo * DAY_SEC);
 
   function expectYes(o: string, d: string, reason = YES) {
     for (const r of [compare(o, d), carrierRouteAnswer(HA, reader(), o, d)]) {
@@ -194,13 +202,6 @@ describe("Hawaiian's route rule needs its Airbus seen on the pair", () => {
     const alaska = () => createReaderFactory(db)("AS");
     const bands = (o: string, d: string) =>
       compareRouteForAirline(AS, alaska(), o, d)?.breakdown.map((b) => b.key);
-    const cached = (fn: string, o: string, d: string, daysAgo: number, durationSec: number) =>
-      db
-        .query(
-          `INSERT INTO flight_routes (flight_number, origin, destination, duration_sec,
-             first_seen_at, last_seen_at, seen_count) VALUES (?, ?, ?, ?, ?, ?, 5)`
-        )
-        .run(fn, o, d, durationSec, now - 200 * DAY_SEC, now - daysAgo * DAY_SEC);
 
     test("its Airbuses fly the pair, this week or in the 30 days: the band stays", () => {
       expect(bands("KOA", "LAX")).toContain("hawaiian_metal");
@@ -260,6 +261,74 @@ describe("Hawaiian's route rule needs its Airbus seen on the pair", () => {
         destination: "OAK",
       });
       expect(text).not.toContain("100%");
+    });
+  });
+
+  describe("a number of theirs asked for a pair they don't fly", () => {
+    const date = new Date((now + 20 * DAY_SEC) * 1000).toISOString().slice(0, 10);
+    const ask = (host: string, path: string, leg: string, fn = "AS851") =>
+      jsonOf(createApp(db), `${path}?flight_number=${fn}&date=${date}${leg}`, host);
+    const hub = SITES.airline.canonicalHost;
+    const as = SITES.alaska.canonicalHost;
+    const LIH_OAK = "&origin=LIH&destination=OAK";
+
+    test("both flight answers give no figure, and say why", async () => {
+      for (const body of [
+        await ask(hub, "/api/check-any-flight", LIH_OAK),
+        await ask(as, "/api/check-flight", LIH_OAK),
+      ]) {
+        const said = JSON.stringify(body);
+        expect(body).toMatchObject({ hasStarlink: null, confidence: "type", flights: [] });
+        expect(said).not.toContain("100%");
+        expect(said).not.toContain('"probability":1');
+        expect(said).toContain("can't confirm that one flies LIH-OAK");
+      }
+    });
+
+    test("the assistant tool and the flight's page follow", async () => {
+      const app = createApp(db);
+      const { text } = await mcpTool(app, as, "check_flight", {
+        flight_number: "AS851",
+        date,
+        origin: "LIH",
+        destination: "OAK",
+      });
+      expect(text).toContain("can't confirm that one flies LIH-OAK");
+      expect(text).not.toContain("100%");
+      // The page opens on a leg only where the number has it on record.
+      cached("AS851", "LIH", "OAK", 60, 5 * 3600);
+      cached("AS810", "KOA", "LAX", 1, 5 * 3600);
+      const page = async (fn: string, leg: string) =>
+        plain(await (await app.dispatch(req(`/check-flight/${fn}?${leg}`, as))).text());
+      const old = await page("AS851", "origin=LIH&destination=OAK");
+      expect(old).toContain("can't confirm that one flies LIH-OAK");
+      expect(old).not.toContain("Yes");
+      expect(await page("AS810", "origin=KOA&destination=LAX")).not.toContain("can't confirm");
+    });
+
+    test("a pair they fly, no pair, or one end of it: the answer it had", async () => {
+      for (const leg of ["&origin=KOA&destination=LAX", "", "&origin=LIH"]) {
+        expect(await ask(hub, "/api/check-any-flight", leg)).toMatchObject({ probability: 1 });
+      }
+    });
+
+    test("the number itself seen on the pair on their Airbus, once: it stands", async () => {
+      seen("LIH", "OAK", 3, { number: "AS851" });
+      expect(await ask(hub, "/api/check-any-flight", LIH_OAK)).toMatchObject({ probability: 1 });
+      // Another number seen there once is a diversion, not this flight.
+      const other = await ask(hub, "/api/check-any-flight", LIH_OAK, "AS852");
+      expect(other.probability).toBeUndefined();
+    });
+
+    test("their plane on the day answers for itself, whatever the pair", async () => {
+      const near = departureLocalDate("LIH", now + DAY_SEC);
+      seen("LIH", "OAK", -1, { number: "AS851", tail: "N475HA" });
+      const body = await jsonOf(
+        createApp(db),
+        `/api/check-any-flight?flight_number=AS851&date=${near}${LIH_OAK}`,
+        hub
+      );
+      expect(JSON.stringify(body)).toContain("N475HA");
     });
   });
 

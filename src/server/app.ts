@@ -5500,7 +5500,10 @@ function permalinkTypeRule(
       : null;
   }
   try {
-    const answer = carrierPrediction(cfg, reader, flightNumber, { onLeg: legFilter(leg) });
+    const answer = carrierPrediction(cfg, reader, flightNumber, {
+      onLeg: legFilter(leg),
+      route: leg,
+    });
     if (answer.kind === "penetration") {
       const { aircraft, pen } = answer;
       const chart = !pen.synthetic ? pen.chart : undefined;
@@ -5592,7 +5595,10 @@ function flightMetaAnswer(
       // Model-less carriers: only a uniform subfleet penetration is an honest
       // number for meta copy; split/no-model carriers get none. Scoped to the
       // page's leg, as its own answer is.
-      const answer = carrierPrediction(cfg, reader, flightNumber, { onLeg: legFilter(leg) });
+      const answer = carrierPrediction(cfg, reader, flightNumber, {
+        onLeg: legFilter(leg),
+        route: leg,
+      });
       if (answer.kind === "penetration" && answer.pen.pct > 0) {
         const per = !answer.pen.synthetic && answer.pen.chart ? `, per ${cfg.shortName}` : "";
         return ` ${capitalize(sharePhrase(answer.pen.pct))} of the aircraft that fly it have Starlink${per}.`;

@@ -1669,8 +1669,8 @@ export function carrierPrediction(
     scheduled?: readonly AircraftSighting[];
     /** The lookup named an aircraft for the asked date that we could not read. */
     unreadAircraft?: boolean;
-    /** The traveller's own airports and date, for an airline answered by its
-     * statement: only the route places such a flight. */
+    /** The traveller's own airports: an airline answered by its statement
+     * places a flight by them alone, and a partner's band is held to them. */
     route?: { origin?: string; destination?: string };
     date?: string;
     /** The asked leg: the number's logged departures off it say nothing of it. */
@@ -1751,6 +1751,8 @@ export function carrierPrediction(
           : null;
     if (byAircraft) return byAircraft;
     if (scheduled.length > 0) return blendOrNoModel(cfg, reader, sf, noModel);
+    const offRoute = partnerOffRoute(cfg, reader, flightNumber, sf, ctx);
+    if (offRoute) return offRoute;
   }
   // A blended band's number with no aircraft for the day: priced by the types
   // it has flown on the asked leg, each at its share on the airline's chart,
@@ -1919,6 +1921,46 @@ function untypedAircraftAnswer(
       sentence,
       count: null,
     },
+  };
+}
+
+/**
+ * The number implies a partner's planes only where the partner flies: AS851
+ * asked for Lihue-Oakland read "~100%", every Hawaiian Airbus having Starlink,
+ * on a pair they don't fly. The answer for a pair the partner's own rule
+ * doesn't credit, unless the number itself was seen there on the band's
+ * aircraft; null where the band stands.
+ */
+function partnerOffRoute(
+  cfg: AirlineConfig,
+  reader: ScopedReader,
+  flightNumber: string,
+  sf: SubfleetDef,
+  ctx: {
+    route?: { origin?: string; destination?: string };
+    onLeg?: (departure: string, arrival: string | null) => boolean;
+    nowMs?: number;
+  }
+): CarrierPrediction | null {
+  const { origin, destination } = ctx.route ?? {};
+  if (!sf.flownBy || !origin || !destination) return null;
+  if (partnerFlies(sf.flownBy, reader, origin, destination)) return null;
+  const window = sightedWindow(reader, ctx.nowMs ?? Date.now());
+  const seenThere = sightedAircraft(cfg, reader, flightNumber, window).some(
+    (r) =>
+      ctx.onLeg?.(r.departure_airport, r.arrival_airport) &&
+      aircraftSubfleet(cfg, r.aircraft_type)?.key === sf.key
+  );
+  if (seenThere) return null;
+  const hint = sf.flightNumberHint ? ` (${sf.flightNumberHint})` : "";
+  const sentence = joinSentences(
+    `${flightNumber}'s number${hint} usually means ${bandLabel(sf.label)} aircraft, and we can't confirm that one flies ${origin}-${destination}`,
+    "Starlink depends on which aircraft flies yours"
+  );
+  return {
+    kind: "no_model",
+    reason: sentence,
+    aircraft: { basis: "logged", tail: null, aircraftType: null, sentence, count: null },
   };
 }
 
@@ -2935,17 +2977,12 @@ function bandsFlying(
   // The partner's rule decides its band here as it decides the partner's own
   // line: Lihue-Oakland read "Hawaiian-operated 100%" on Alaska's line from old
   // AS800s, and Honolulu-Kahului from one-off Airbus flights (AS9922).
-  const partnerFlies = new Map<string, boolean>();
-  const credited = (sf: SubfleetDef): boolean => {
-    if (!sf.flownBy) return true;
-    let flies = partnerFlies.get(sf.flownBy);
-    if (flies === undefined) {
-      const partner = AIRLINES[sf.flownBy];
-      const own = reader.partnerReader(partner.code);
-      flies = (typeRuleAnswer(partner, own, origin, destination)?.probability ?? 0) > 0;
-      partnerFlies.set(sf.flownBy, flies);
-    }
-    return flies;
+  const flies = new Map<string, boolean>();
+  const credited = ({ flownBy }: SubfleetDef): boolean => {
+    if (!flownBy) return true;
+    const known = flies.get(flownBy) ?? partnerFlies(flownBy, reader, origin, destination);
+    flies.set(flownBy, known);
+    return known;
   };
   const seen = new Set<string>();
   const add = (sf: SubfleetDef | undefined) => {
@@ -3009,6 +3046,18 @@ function typeRuleAnswer(
     breakdown: [],
     reason,
   };
+}
+
+/** Does an operating partner's own rule say yes for the pair? */
+function partnerFlies(
+  code: string,
+  reader: ScopedReader,
+  origin: string,
+  destination: string
+): boolean {
+  const partner = AIRLINES[code];
+  const own = reader.partnerReader(partner.code);
+  return (typeRuleAnswer(partner, own, origin, destination)?.probability ?? 0) > 0;
 }
 
 /**
