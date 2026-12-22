@@ -234,7 +234,13 @@ import {
   discoveryResponse,
   servesDiscovery,
 } from "../api/mcp-discovery";
-import { VALID_SCOPES, handleMcpRequest, mcpToolIndex, unseenAirports } from "../api/mcp-server";
+import {
+  VALID_SCOPES,
+  approxFleetPct,
+  handleMcpRequest,
+  mcpToolIndex,
+  unseenAirports,
+} from "../api/mcp-server";
 import { OPENAPI_PATH, openApiDocument } from "../api/openapi";
 import { PLAN_MAX_STOPS, planStops } from "../api/plan-stops";
 import { QATAR_PUBLISHED_DAYS_FORWARD, qatarEquipmentName } from "../api/qatar-status";
@@ -415,6 +421,7 @@ import {
   monthDay,
   pct as pctLabel,
   pctWhole,
+  shareLabel,
   sharePhrase,
   shortDate,
   zonedDeparture,
@@ -456,6 +463,8 @@ import {
 import { askedByRequest } from "../observability/asked-airline";
 import { indexNowKeyFile, readIndexNowKey } from "../scripts/indexnow";
 import {
+  type RouteCompareResult,
+  type SubfleetBreakdown,
   carrierPrediction,
   carrierPredictionTelemetry,
   carrierRouteAnswer,
@@ -2135,7 +2144,7 @@ const apiCompareRoute: Handler = ({ url, getReader, tenant, site }) => {
       ? `/routes/${origin}-${destination}`
       : null;
   // Additive `page` on each airline: the pair's route page on its own site.
-  const results = compareRoute(getReader, origin, destination).map((r) => {
+  const results = compareRoute(getReader, origin, destination).map(({ oneKindSeen: _, ...r }) => {
     const cfg = AIRLINES[r.airline as AirlineCode];
     const page = cfg ? routeAnswerPage(cfg, getReader(cfg.code), origin, destination) : null;
     return { ...r, page: apiPageField(site, page) };
@@ -2334,6 +2343,35 @@ interface PlanRouteAsk {
   maxStops: number;
 }
 
+/** "Mainline (737/787, AS1-799 and AS1300-1999)": the kind and its numbers in one bracket. */
+function kindWithNumbers({ label, hint }: SubfleetBreakdown): string {
+  if (!hint) return label;
+  const numbers = hint.replace(/, (?=[^,]*$)/, " and ");
+  return label.endsWith(")") ? `${label.slice(0, -1)}, ${numbers})` : `${label} (${numbers})`;
+}
+
+/**
+ * The planner's sentence for an airline answered by aircraft type. A route
+ * where more than one kind was seen gives the range and each kind's own share,
+ * as the assistants' route answer does; one where the best-equipped kind alone
+ * was seen gives its share, and the other kind's as a possibility.
+ * `probability` on both is the midpoint, a sort key no flight there has:
+ * LAX-HNL read "~57%" under a list of flights at ~100%.
+ */
+function routeAnswerSentence(r: RouteCompareResult): string {
+  if (r.oneKindSeen && r.hi !== undefined) {
+    return joinSentences(`${approxFleetPct(r.hi)} Starlink — ${r.oneKindSeen}`);
+  }
+  if (r.kind !== "observed_mixed" || r.lo === undefined || r.hi === undefined || r.lo === r.hi) {
+    return joinSentences(`${approxFleetPct(r.probability)} Starlink — ${r.reason}`);
+  }
+  const kinds = r.breakdown.map((b) => `${kindWithNumbers(b)}: ${approxFleetPct(b.pct)}`);
+  return joinSentences(
+    `${shareLabel(r.lo)}–${shareLabel(r.hi)} Starlink — ${r.reason}`,
+    kinds.join("; ")
+  );
+}
+
 function planRouteAnswer(
   { reader, tenant }: Pick<RequestContext, "reader" | "tenant">,
   { origin, destination, date: dateParam, maxStops }: PlanRouteAsk
@@ -2409,7 +2447,7 @@ function planRouteAnswer(
   if (!cfg.flightHistoryModel) {
     const r = carrierRouteAnswer(cfg, reader, from, to);
     const message = r
-      ? joinSentences(`${approxShare(r.probability)} Starlink — ${r.reason}`)
+      ? routeAnswerSentence(r)
       : joinSentences(
           `Route predictions for ${cfg.name} are determined by aircraft type`,
           cfg.rollout.phaseNote

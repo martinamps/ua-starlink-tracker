@@ -1413,6 +1413,12 @@ export interface RouteCompareResult {
   hi?: number;
   breakdown: SubfleetBreakdown[];
   reason: string;
+  /**
+   * Set on an observed_mixed pair where flights of one kind alone were seen,
+   * the best-equipped: the words for it, which give the other kind as a
+   * possibility. /api/compare-route leaves it out.
+   */
+  oneKindSeen?: string;
 }
 
 const fmt = (n: number) => n.toLocaleString("en-US");
@@ -3136,6 +3142,7 @@ export function compareRouteForAirline(
         hi: sf.pct,
         breakdown: bd,
         reason: dated("Depends on flight number"),
+        oneKindSeen: `${dated(`${shortLabel(sf.label)} on the flights seen here`)}. ${shortLabel(lowSibling.label)}, if it flies this route too: ${approxShare(lowSibling.pct)}`,
       };
     } else {
       result = {
