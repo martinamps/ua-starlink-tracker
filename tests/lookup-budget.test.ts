@@ -19,6 +19,7 @@ import {
   resetFr24SlotClock,
 } from "../src/api/flightradar24-api";
 import {
+  BROWSER_ALLOWANCE,
   FAN_OUT_ALLOWANCE,
   FULL_REACH_LOOKUPS,
   LOOKUP_IN_HAND_MAX_SEC,
@@ -140,9 +141,9 @@ describe("one caller's batch and the next person's lookup", () => {
       await Promise.all(batch);
     });
 
-    expect(fr24.asked.filter((fn) => fn !== "UA9300")).toHaveLength(SINGLE_ALLOWANCE.atOnce);
+    expect(fr24.asked.filter((fn) => fn !== "UA9300")).toHaveLength(BROWSER_ALLOWANCE.atOnce);
     expect(fr24.asked).toContain("UA9300");
-    expect(seen).toHaveLength(15 - SINGLE_ALLOWANCE.atOnce);
+    expect(seen).toHaveLength(15 - BROWSER_ALLOWANCE.atOnce);
     for (const t of seen) {
       expect(t.reason).toBe("budget");
       expect(t.caller).toBe("api");
@@ -201,7 +202,7 @@ describe("one caller's batch and the next person's lookup", () => {
     const queueShed = await ask(PERSON);
 
     const fr24 = queuedFetcher();
-    const held = Array.from({ length: SINGLE_ALLOWANCE.atOnce }, (_, i) =>
+    const held = Array.from({ length: BROWSER_ALLOWANCE.atOnce }, (_, i) =>
       app.dispatch(checkFlight(`UA${9410 + i}`, BATCH))
     );
     await settle();
@@ -326,7 +327,7 @@ describe("a caller walking flight numbers for minutes", () => {
 
   test("it is held to its burst and six a minute, and FR24 is asked less, never more", async () => {
     const reached = await walk(asBatch);
-    expect(reached).toBe(SINGLE_ALLOWANCE.burst + 2 * SINGLE_ALLOWANCE.perMin - 1);
+    expect(reached).toBe(BROWSER_ALLOWANCE.burst + 2 * BROWSER_ALLOWANCE.perMin - 1);
     // The shared bucket alone let the same walk through 15 + 15 a minute.
     const unbudgeted = await walk((run) => run());
     expect(reached).toBeLessThan(unbudgeted);
@@ -352,12 +353,12 @@ describe("a caller walking flight numbers for minutes", () => {
   test("a lookup shed by the queue is given back: it took nobody's place", async () => {
     setAssignmentFetcher(() => Promise.reject(new Fr24UnavailableError(FR24_QUEUE_SHED_MESSAGE)));
     const seen = await sheds(async () => {
-      for (let i = 0; i < 3 * SINGLE_ALLOWANCE.burst; i++) {
+      for (let i = 0; i < 3 * BROWSER_ALLOWANCE.burst; i++) {
         await asBatch(() => cachedFlightAssignments(`UA${2000 + i}`, TARGET, T0)).catch(() => {});
         await Bun.sleep(0);
       }
     });
-    expect(seen).toHaveLength(3 * SINGLE_ALLOWANCE.burst);
+    expect(seen).toHaveLength(3 * BROWSER_ALLOWANCE.burst);
     expect(seen.every((t) => t.reason === "queue")).toBe(true);
   });
 
@@ -417,7 +418,7 @@ describe("the shared bucket's last lookups", () => {
     const budget = new LookupBudget();
     const [held, other] = ["api:203.0.113.1", "api:198.51.100.23"];
     for (const key of [held, other]) {
-      budget.take(key, SINGLE_ALLOWANCE, T0);
+      budget.take(key, BROWSER_ALLOWANCE, T0);
       budget.settle(key, { asked: false });
     }
     budget.refused(held, T0);
@@ -465,11 +466,15 @@ describe("the share is sized from how the extension calls", () => {
   });
 
   test("anyone else holds fewer places than the queue has, so one is always left", () => {
-    expect(SINGLE_ALLOWANCE.atOnce).toBeLessThan(QUEUE_PLACES);
+    expect(BROWSER_ALLOWANCE.atOnce).toBeLessThan(QUEUE_PLACES);
     expect(FAN_OUT_ALLOWANCE.atOnce).toBeLessThanOrEqual(QUEUE_PLACES);
-    for (const caller of ["page", "api", "other"] as const) {
-      expect(lookupAllowance(caller)).toBe(SINGLE_ALLOWANCE);
+    // One key serves both, so one allowance does (lookupShareKey).
+    for (const caller of ["page", "api"] as const) {
+      expect(lookupAllowance(caller)).toBe(BROWSER_ALLOWANCE);
     }
+    expect(lookupAllowance("other")).toBe(SINGLE_ALLOWANCE);
+    // A browser takes more in a row, never more at once or more a minute.
+    expect(BROWSER_ALLOWANCE).toEqual({ ...SINGLE_ALLOWANCE, burst: BROWSER_ALLOWANCE.burst });
     for (const caller of ["extension", "mcp"] as const) {
       expect(lookupAllowance(caller)).toBe(FAN_OUT_ALLOWANCE);
     }
@@ -481,7 +486,7 @@ describe("the share is sized from how the extension calls", () => {
   test("a person checking a handful of flights in a minute is never cut", () => {
     const budget = new LookupBudget();
     for (let i = 0; i < 6; i++) {
-      expect(budget.take("api:p", SINGLE_ALLOWANCE, T0 + i * 10)).toBe(true);
+      expect(budget.take("api:p", BROWSER_ALLOWANCE, T0 + i * 10)).toBe(true);
       budget.settle("api:p", { asked: true });
     }
   });
