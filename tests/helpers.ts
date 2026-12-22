@@ -303,9 +303,12 @@ export function addFleet(
     verifiedWifi = null,
     verifiedAt = 1,
   } = opts;
+  // Seen with the airline's newest planes, as one still in its fleet is: a plane
+  // two weeks behind them has left the roster (roster.ts, LEFT_FLEET_AFTER_SEC).
   db.query(
     `INSERT INTO united_fleet (tail_number, aircraft_type, first_seen_source, first_seen_at, last_seen_at, starlink_status, verified_wifi, verified_at, airline)
-     VALUES (?, ?, 'test', 1, 1, ?, ?, ?, ?)`
+     VALUES (?1, ?2, 'test', 1,
+       (SELECT COALESCE(MAX(last_seen_at), 1) FROM united_fleet WHERE airline = ?6), ?3, ?4, ?5, ?6)`
   ).run(tail, aircraftType, status, verifiedWifi, verifiedAt, airline);
 }
 
