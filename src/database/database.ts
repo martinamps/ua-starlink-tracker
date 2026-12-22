@@ -109,6 +109,7 @@ import {
   departureLocalDate,
   logFlightAssignments,
   pruneAssignmentLog,
+  withdrawTailLegsAhead,
 } from "./assignment-log";
 import { utcDay } from "./chart-bounds";
 import {
@@ -2717,6 +2718,68 @@ export function updateFlights(db: Database, tailNumber: string, given: FlightWri
     }
   })();
   return held;
+}
+
+/**
+ * The least age of a tail's legs still ahead, since the read that listed
+ * them, before an empty read may take them off: needsFlightCheck's longest
+ * wait between reads of a tail with flights. In production the saturated
+ * queue comes round every tail about every 8.3 hours (18-21 Dec 2026), so
+ * the read count below is what holds a blank answer; this floor holds it
+ * where reads come faster.
+ */
+export const UNCONFIRMED_SCHEDULE_HOLD_SEC = 8 * 3600;
+
+/**
+ * A read of a listed tail that lists nothing ahead keeps its stored legs, since
+ * one empty answer may be the vendor's blank: of 54 first empty reads after a
+ * listing (18-21 Dec 2026), the next read listed flights again 22 times. A
+ * second failed read in a row, its legs older than the hold, ends them: they
+ * are the plane's old day. When United moves a flight to a plane we don't
+ * follow, no newer row ever replaces the old plane's, and its leg answered
+ * "yes" for the flight on every surface: N37551 read empty for 54 hours from
+ * 19 Dec 2026 while its UA1518 flew on N57466, a Viasat plane, by united.com.
+ * A read that lists anything rewrites the tail whole (updateFlights); this is
+ * the empty read's turn. Call it before updateLastFlightCheck counts this
+ * read. Returns how many legs came off.
+ */
+export function dropUnconfirmedSchedule(db: Database, tailNumber: string, now = unixNow()): number {
+  const failedBefore =
+    (
+      db
+        .query(
+          "SELECT MAX(COALESCE(consecutive_failures, 0)) AS n FROM starlink_planes WHERE TailNumber = ?"
+        )
+        .get(tailNumber) as { n: number | null } | null
+    )?.n ?? 0;
+  if (failedBefore < 1) return 0;
+  const readBy = now - UNCONFIRMED_SCHEDULE_HOLD_SEC;
+  return db.transaction(() => {
+    const dropped = db
+      .query(
+        `SELECT id, flight_number, departure_airport, departure_time FROM upcoming_flights
+         WHERE tail_number = ? AND departure_time > ? AND last_updated <= ?`
+      )
+      .all(tailNumber, now, readBy) as Array<{
+      id: number;
+      flight_number: string;
+      departure_airport: string;
+      departure_time: number;
+    }>;
+    if (dropped.length === 0) return 0;
+    noteAssignmentWrites(
+      db,
+      dropped.map((f) => ({
+        flight_number: f.flight_number,
+        dep_date: departureLocalDate(f.departure_airport, f.departure_time),
+      }))
+    );
+    db.query(`DELETE FROM upcoming_flights WHERE id IN (${placeholders(dropped)})`).run(
+      ...dropped.map((f) => f.id)
+    );
+    withdrawTailLegsAhead(db, tailNumber, readBy, now);
+    return dropped.length;
+  })();
 }
 
 // Archive departed flights into departure_log before they're deleted from
