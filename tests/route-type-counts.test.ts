@@ -67,9 +67,9 @@ beforeAll(() => {
   }
   addPlane(db, "N700UA", "Starlink", { aircraft: "Boeing 777-200" });
   for (let d = 1; d <= 6; d++) {
-    // SFO-EWR: a 757 number and a 777 number on the 777s without Starlink.
-    fly("UA1", `N5${d % 6}0UA`, "SFO", "EWR", now - d * DAY);
-    fly("UA2", `N7${(d % 5) + 1}0UA`, "SFO", "EWR", now - d * DAY + 3 * HOUR);
+    // SFO-BOS, a route without a Coastliner note: a 757 number and a 777 number on the 777s without Starlink.
+    fly("UA1", `N5${d % 6}0UA`, "SFO", "BOS", now - d * DAY);
+    fly("UA2", `N7${(d % 5) + 1}0UA`, "SFO", "BOS", now - d * DAY + 3 * HOUR);
     // SFO-IAD: the one Starlink 777.
     fly("UA3", "N700UA", "SFO", "IAD", now - d * DAY);
   }
@@ -80,7 +80,7 @@ beforeAll(() => {
 
 describe("route page: the types behind a 'none is likely' answer", () => {
   test("names each type with its count", async () => {
-    const t = await text("/route-planner/SFO/EWR");
+    const t = await text("/route-planner/SFO/BOS");
     expect(t).toContain("none of the 2 United nonstops");
     expect(typeLine(t)).toBe("These nonstops fly the 777 (1 of 6 have Starlink) and 757 (0 of 6).");
   });
