@@ -14,6 +14,7 @@ import {
   needsFlightCheck,
   type openDatabase,
   pruneStaleUpcomingFlights,
+  scheduleSourceBlank,
   stampFlightsPolled,
   updateFlights,
   updateLastFlightCheck,
@@ -118,12 +119,14 @@ async function pollTailFlights(
         span.setTag("flights.count", flights.length);
 
         if (flights.length === 0) {
-          const dropped = dropUnconfirmedSchedule(db, tailNumber);
+          const blank = scheduleSourceBlank(db, tailNumber);
+          const dropped = blank ? 0 : dropUnconfirmedSchedule(db, tailNumber);
+          span.setTag("flights.source_blank", blank);
           span.setTag("flights.dropped_unconfirmed", dropped);
           info(
             dropped > 0
               ? `No upcoming flights found for ${tailNumber} again; dropped ${dropped} legs no read has listed for ${UNCONFIRMED_SCHEDULE_HOLD_SEC / 3600}h+, engaging backoff`
-              : `No upcoming flights found for ${tailNumber}; preserving cache and engaging backoff`
+              : `No upcoming flights found for ${tailNumber}${blank ? ", nor for much of its airline" : ""}; preserving cache and engaging backoff`
           );
           updateLastFlightCheck(db, tailNumber, false);
           // A parked tail legitimately has no schedule, so one empty answer

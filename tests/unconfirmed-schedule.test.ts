@@ -174,3 +174,80 @@ describe("a second empty read in a row, a lap after the first", () => {
     db.close();
   });
 });
+
+describe("a second empty read while the source answers much of the airline with nothing", () => {
+  const FLEET = 60;
+  /** The airline's other listed planes, read in the hour before `when`, `empty` of them with nothing. */
+  function fleetRead(db: Database, empty: number, when: number, airline = "UA"): void {
+    for (let i = 0; i < FLEET; i++) {
+      const tail = `${airline}-${i}`;
+      if (!db.query("SELECT 1 FROM starlink_planes WHERE TailNumber = ?").get(tail)) {
+        addPlane(db, tail, "Starlink", { airline });
+      }
+      at(when - 60 - i * 50);
+      updateLastFlightCheck(db, tail, i >= empty);
+    }
+  }
+  /** The plane listed two laps ago and read empty a lap ago, then `others` read, then its second empty read. */
+  async function secondEmptyRead(others: (db: Database) => void): Promise<Database> {
+    const db = listed(NOW - 2 * LAP);
+    await emptyRead(db, NOW - LAP);
+    others(db);
+    expect(await emptyRead(db, NOW)).toEqual([TAIL]);
+    return db;
+  }
+
+  test("keeps the plane's legs, and the answer that names it", async () => {
+    const db = await secondEmptyRead((db) => fleetRead(db, FLEET, NOW));
+    expect(legsLeft(db)).toBe(2);
+    expect(withdrawnAt(db)).toBeNull();
+    expect((await answer(db, "/api/check-flight", UA_SITE)).hasStarlink).toBe(true);
+    db.close();
+  });
+
+  test("keeps them when half the reads are empty", async () => {
+    const db = await secondEmptyRead((db) => fleetRead(db, FLEET / 2, NOW));
+    expect(legsLeft(db)).toBe(2);
+    db.close();
+  });
+
+  test("keeps them at the first read after hours without any", async () => {
+    const db = await secondEmptyRead((db) => fleetRead(db, FLEET, NOW - 5 * HOUR));
+    expect(legsLeft(db)).toBe(2);
+    db.close();
+  });
+
+  test("keeps them when only this airline's reads are empty", async () => {
+    const db = await secondEmptyRead((db) => {
+      fleetRead(db, FLEET, NOW);
+      for (const other of ["HA", "AS", "QR"]) fleetRead(db, 0, NOW, other);
+    });
+    expect(legsLeft(db)).toBe(2);
+    db.close();
+  });
+
+  test("ends them when only another airline's reads are empty", async () => {
+    const db = await secondEmptyRead((db) => {
+      fleetRead(db, 0, NOW);
+      for (const other of ["HA", "AS", "QR"]) fleetRead(db, FLEET, NOW, other);
+    });
+    expect(legsLeft(db)).toBe(0);
+    db.close();
+  });
+
+  test("ends them when an ordinary share of the airline is parked", async () => {
+    const db = await secondEmptyRead((db) => fleetRead(db, FLEET / 5, NOW));
+    expect(legsLeft(db)).toBe(0);
+    db.close();
+  });
+
+  test("ends them at the plane's next empty read once the source is back", async () => {
+    const db = await secondEmptyRead((db) => fleetRead(db, FLEET, NOW));
+    const later = NOW + 2 * HOUR;
+    fleetRead(db, 0, later);
+    // The plane's fourth-hour leg is still ahead; its backoff has run out.
+    expect(await emptyRead(db, later)).toEqual([TAIL]);
+    expect(legsLeft(db)).toBe(0);
+    db.close();
+  });
+});

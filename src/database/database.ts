@@ -2756,6 +2756,35 @@ export function updateFlights(db: Database, tailNumber: string, given: FlightWri
  */
 export const UNCONFIRMED_SCHEDULE_HOLD_SEC = 8 * 3600;
 
+/** At this share of an airline's listed tails with nothing from their latest
+ * read, the source is taken to be at fault, not the planes parked. Over any
+ * lap of 8 to 22 Dec 2026 the most was 9% for United, 9% for Alaska, 8% for
+ * Hawaiian, 28% for Air France and 33% for Qatar. */
+const BLANK_SOURCE_SHARE = 0.4;
+/** An airline with fewer tails read than this is too small to judge. */
+const BLANK_SOURCE_MIN_TAILS = 20;
+
+/**
+ * Whether the schedule source has stopped answering for much of this tail's
+ * airline: a second empty read then says nothing about the plane itself. An
+ * errored read counts like an empty one, as neither lists a flight.
+ *
+ * Each tail counts once, by its latest read. A first blank read takes nothing
+ * off, so a blank source is seen while the queue is on its first lap through
+ * it, before second reads come. The reads are stored, so a restart loses none.
+ */
+export function scheduleSourceBlank(db: Database, tailNumber: string): boolean {
+  const { tails, failed } = db
+    .query(
+      `SELECT COUNT(*) AS tails, COALESCE(SUM(last_check_successful = 0), 0) AS failed
+       FROM starlink_planes
+       WHERE last_flight_check > 0
+         AND airline IN (SELECT airline FROM starlink_planes WHERE TailNumber = ?)`
+    )
+    .get(tailNumber) as { tails: number; failed: number };
+  return tails >= BLANK_SOURCE_MIN_TAILS && failed / tails >= BLANK_SOURCE_SHARE;
+}
+
 /**
  * A read of a listed tail that lists nothing ahead keeps its stored legs, since
  * one empty answer may be the vendor's blank: of 54 first empty reads after a
@@ -2767,7 +2796,7 @@ export const UNCONFIRMED_SCHEDULE_HOLD_SEC = 8 * 3600;
  * 19 Dec 2026 while its UA1518 flew on N57466, a Viasat plane, by united.com.
  * A read that lists anything rewrites the tail whole (updateFlights); this is
  * the empty read's turn. Call it before updateLastFlightCheck counts this
- * read. Returns how many legs came off.
+ * read, and not while scheduleSourceBlank. Returns how many legs came off.
  */
 export function dropUnconfirmedSchedule(db: Database, tailNumber: string, now = unixNow()): number {
   const failedBefore =
