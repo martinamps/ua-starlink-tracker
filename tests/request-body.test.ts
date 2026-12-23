@@ -11,6 +11,7 @@ import { readFileSync } from "node:fs";
 import net from "node:net";
 import { join } from "node:path";
 import { SITES } from "../src/airlines/registry";
+import { FR24_REQUEST_DEADLINE_MS } from "../src/api/flight-verdict";
 import { COUNTERS, metrics } from "../src/observability";
 import { createApp } from "../src/server/app";
 import { arrivalPath } from "../src/server/client-ip";
@@ -212,14 +213,22 @@ describe("the server's options", () => {
     );
     expect(serve).toContain("...SERVE_OPTIONS,");
     expect(serve).toMatch(/fetch: sizedBodies\(\(req, srv\) => lifecycle\.health\(req\) \?\? /);
-    // Nothing after the spread may set either option back.
-    expect(serve.split("...SERVE_OPTIONS,")[1]).not.toMatch(/maxRequestBodySize|development/);
+    // Nothing after the spread may set an option back.
+    expect(serve.split("...SERVE_OPTIONS,")[1]).not.toMatch(
+      /maxRequestBodySize|development|idleTimeout/
+    );
   });
 
   test("a 64 KB body limit, and Bun's development mode off whatever NODE_ENV says", () => {
     expect(SERVE_OPTIONS.maxRequestBodySize).toBe(64 * 1024);
     expect(MAX_REQUEST_BODY_BYTES).toBe(64 * 1024);
     expect(SERVE_OPTIONS.development).toBe(false);
+  });
+
+  test("a connection outlives the longest wait for a live lookup", () => {
+    // Bun may close up to four seconds early, on 1.3.13 and 1.4.5 alike.
+    const surelyOpenMs = (SERVE_OPTIONS.idleTimeout - 4) * 1000;
+    expect(surelyOpenMs).toBeGreaterThan(FR24_REQUEST_DEADLINE_MS + 5000);
   });
 
   test("an error no handler caught is answered without its text, stack or source", async () => {
