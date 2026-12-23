@@ -2224,6 +2224,9 @@ export function getDailyInstalls(
  * bulk seeds would fire dozens of fake scoops) whose earliest post-install
  * departure in upcoming_flights has now actually departed.
  *
+ * A mainline ferry (mainlineFerrySql) is passed over: the first flight after it
+ * is the plane's first with passengers.
+ *
  * Two independent bounds, because `upcoming_flights` cannot answer "first" on
  * its own — it is a forward-only ~47h cache that updateFlights DELETEs per
  * tail, so its earliest row is simply the earliest flight still cached:
@@ -2234,6 +2237,8 @@ export function getDailyInstalls(
  *     production snapshot before this veto existed: 14 of 14 inserted rows
  *     were wrong, each skipping 3–41 real departures. The table is kept
  *     forever, so a wrong claim never self-corrects — abstain instead.
+ *     departure_log holds no flight number, so a departure is let off as a
+ *     ferry only where the assignment log, kept for a week, has it as one.
  *  2. The 14-day DateFound gate, which keeps candidates inside departure_log's
  *     own 30-day retention. Past that the veto has nothing left to see and
  *     could not refute a fabricated first even in principle.
@@ -2262,7 +2267,7 @@ export function recordFirstFlights(db: Database, now = unixNow()): FirstFlight[]
                 uf.flight_number, uf.departure_airport AS origin,
                 uf.arrival_airport AS destination, uf.arrival_time AS arrives_at,
                 uf.last_updated AS read_at,
-                MIN(uf.departure_time) AS departed_at
+                MIN(uf.departure_time) AS departed_at, sp.fleet AS fleet
          FROM starlink_planes sp
          JOIN upcoming_flights uf
            ON uf.tail_number = sp.TailNumber AND uf.airline = sp.airline
@@ -2276,6 +2281,7 @@ export function recordFirstFlights(db: Database, now = unixNow()): FirstFlight[]
            AND uf.arrival_airport IS NOT NULL
            AND uf.departure_time >= strftime('%s', sp.DateFound)
            AND uf.departure_time <= ?
+           AND NOT ${mainlineFerrySql("uf.flight_number", "sp.fleet")}
            AND NOT EXISTS (
              SELECT 1 FROM first_flights ff
              WHERE ff.tail_number = sp.TailNumber AND ff.airline = sp.airline
@@ -2287,11 +2293,18 @@ export function recordFirstFlights(db: Database, now = unixNow()): FirstFlight[]
          WHERE dl.tail_number = c.tail_number AND dl.airline = c.airline
            AND dl.departed_at >= strftime('%s', c.date_found)
            AND dl.departed_at < c.departed_at
+           AND NOT EXISTS (
+             SELECT 1 FROM flight_assignment_log fal
+             WHERE fal.tail_number = dl.tail_number AND fal.departure_time = dl.departed_at
+               AND fal.airline = dl.airline AND fal.departure_airport = dl.airport
+               AND fal.withdrawn_at IS NULL
+               AND ${mainlineFerrySql("fal.flight_number", "c.fleet")}
+           )
        )`
     )
     .all(...enabled, now, now) as FirstFlightCandidate[];
-  // A non-scheduled earliest leg means abstain, not "try the next one": the
-  // ferry is itself a departure the departure_log veto would then have to see.
+  // An earliest leg that isScheduledLeg refuses means abstain, not "try the next
+  // one": only its airports speak against it, and they can be wrong.
   const candidates = raw.filter(
     (c) => isScheduledLeg(db, c.airline, c.origin, c.destination) && seenOnFlight(db, c)
   );
@@ -2423,7 +2436,8 @@ export function getFirstFlights(
      WHERE ff.withdrawn_at IS NULL AND ff.tail_number IN (${ph})
        AND NOT EXISTS (
          SELECT 1 FROM starlink_planes sp
-         WHERE sp.TailNumber = ff.tail_number AND NOT (${NOT_FORUM_DATED})
+         WHERE sp.TailNumber = ff.tail_number
+           AND (NOT (${NOT_FORUM_DATED}) OR ${mainlineFerrySql("ff.flight_number", "sp.fleet")})
        )`,
     airline,
     "ff",
@@ -2437,6 +2451,25 @@ export function getFirstFlights(
 // A FlyerTalk DateFound is the day a forum post named the tail, not an install
 // date, so "first departure after it" is just the next flight.
 const NOT_FORUM_DATED = `(sp.sheet_gid IS NULL OR sp.sheet_gid NOT LIKE 'flyertalk\\_%' ESCAPE '\\')`;
+
+/**
+ * A flight of United's own jets under a number from its Express range
+ * (UA3000-6999, the express subfleet in registry.ts): a ferry or a delivery,
+ * which nobody can book. Not UA3000-3099, though: United puts replacement
+ * flights there, with passengers (UA3010 took UA875's from Fairbanks to San
+ * Francisco on 9 Dec 2026).
+ *
+ * isScheduledLeg goes by airports and misses the ferries: San Antonio-San
+ * Francisco (N78013's UA3908) is also sold, and abroad there is no census. On
+ * 22 Dec 2026 none of our Starlink jets' 3,007 coming flights had such a number,
+ * and 10 of the 72 first flights shown did. The number alone won't do: it is
+ * Express's own, and a partner's flight can be stored as UA5352
+ * (pickFlightNumber).
+ */
+const mainlineFerrySql = (flightNumber: string, fleet: string) =>
+  `(${fleet} IS 'mainline' AND (${flightNumber} GLOB 'UA[3-6][0-9][0-9][0-9]'
+     OR ${flightNumber} GLOB 'UAL[3-6][0-9][0-9][0-9]')
+     AND ${flightNumber} NOT GLOB '*30[0-9][0-9]')`;
 
 /**
  * Is this a leg the airline schedules? A tail leaving a mod station positions
