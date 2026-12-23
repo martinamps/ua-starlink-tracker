@@ -229,9 +229,7 @@ describe("the dated page of a day whose no is for one leg", () => {
       const p = await dated(fn);
       expect(p.description).toContain(p.heading);
       // Whole, odds included: a preview's line is cut at a length.
-      expect(p.description).toMatch(
-        / If flown, MCO → SFO about \d+% chance\. Aircraft can be swapped/
-      );
+      expect(p.description).toMatch(/ If flown, MCO → SFO: about \d+%\. Aircraft can be swapped/);
       expect(p.flights).toEqual(["LAX-MCO", "MCO-SFO"]);
     });
 

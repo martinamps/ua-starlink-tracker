@@ -667,8 +667,8 @@ const restInBrief = (rest: DayLeg[]): string =>
       const leg = pairLabel(l);
       if (l.tail) return `${leg}: ${l.tail}, not checked.`;
       if (!l.odds) return l.dated ? `${leg}: no aircraft yet.` : `${leg} may fly: no aircraft yet.`;
-      const chance = `${flightPhrase(l.odds.probability, l.odds.n_observations)} chance.`;
-      return l.dated ? `${leg}: ${chance}` : `If flown, ${leg} ${chance}`;
+      const odds = flightPhrase(l.odds.probability, l.odds.n_observations);
+      return l.dated ? `${leg}: ${odds} chance.` : `If flown, ${leg}: ${odds}.`;
     })
     .join(" ");
 
