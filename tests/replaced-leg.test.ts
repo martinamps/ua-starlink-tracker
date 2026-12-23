@@ -267,16 +267,32 @@ describe("dropped, then listed again", () => {
 });
 
 describe("the same flight moved to a plane we do follow", () => {
-  test("is told on the new plane, whichever was read last", () => {
-    const db = freshDb();
-    read(db, "22 12:30", [UA793, ONWARD], OTHER);
-    read(db, "22 12:40", [INTO, UA793, ONWARD]);
-    read(db, "22 17:10", [TO_HOUSTON, LATER]);
+  /** What every page says of UA793 once it has flown, with OTHER's row still standing. */
+  function said(db: Database) {
     expect(takenOff(db, UA793)).toBe(true);
     expect(takenOff(db, UA793, undefined, OTHER)).toBe(false);
+    const [dated] = flownDepartureRecords(history(db, UA793));
     const row = boardRow(db, UA793, "23 02:00");
-    expect(row.assignment?.label).toEndWith(`flew on ${OTHER}`);
-    expect(row.n_observations).toBe(1);
+    return { label: row.assignment?.label, draws: row.n_observations, dated: dated.confirmed };
+  }
+
+  test("is told on the new plane, read on it last", () => {
+    const db = freshDb();
+    read(db, "22 12:30", [INTO, UA793, ONWARD]);
+    read(db, "22 12:40", [UA793, ONWARD], OTHER);
+    read(db, "22 17:10", [TO_HOUSTON, LATER]);
+    const { label, ...rest } = said(db);
+    expect(label).toEndWith(`flew on ${OTHER}`);
+    expect(rest).toEqual({ draws: 1, dated: true });
+    db.close();
+  });
+
+  test("is told on neither, when the plane read on it last was taken off", () => {
+    const db = freshDb();
+    read(db, "22 12:30", [UA793, ONWARD], OTHER);
+    read(db, "22 16:00", [INTO, UA793, ONWARD]);
+    read(db, "22 17:10", [TO_HOUSTON, LATER]);
+    expect(said(db)).toEqual({ label: undefined, draws: 0, dated: false });
     db.close();
   });
 });

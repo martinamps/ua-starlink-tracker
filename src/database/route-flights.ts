@@ -37,10 +37,11 @@ export interface RouteFlightLeg {
   withdrawn: boolean;
 }
 
-/** Which of two rows speaks for one departure: a plane still on it over one
- * taken off, then the one seen last. */
+/** Which of two rows speaks for one departure: the plane seen on it last, even
+ * one since taken off. That sighting already showed the flight leave the other
+ * plane, and nobody has seen it go back. */
 export const outranks = (a: RouteFlightLeg, b: RouteFlightLeg): boolean =>
-  a.withdrawn === b.withdrawn ? a.last_seen > b.last_seen : b.withdrawn;
+  a.last_seen > b.last_seen;
 
 type LegFilter = { origin: string; destination: string } | null;
 
