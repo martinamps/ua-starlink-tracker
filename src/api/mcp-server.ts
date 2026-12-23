@@ -186,6 +186,7 @@ import {
   wifiLabel,
   withLeg,
   withLegNote,
+  yesLegs,
 } from "./check-flight-core";
 import {
   type FallbackSegment,
@@ -1476,20 +1477,7 @@ function partialYesText(
   renderSeg: (s: FallbackSegment) => string
 ): string | null {
   if (verdict.leg && verdict.leg.match !== "unscoped") return null;
-  const covered =
-    verdict.kind === "scheduled"
-      ? scheduledFlights(verdict).map((f) => ({
-          departure_airport: f.departure_airport,
-          arrival_airport: f.arrival_airport,
-          departure_time: f.departure_time,
-          tail_number: f.tail_number,
-        }))
-      : verdict.starlink.map((s) => ({
-          departure_airport: s.origin,
-          arrival_airport: s.destination,
-          departure_time: s.departure_time,
-          tail_number: s.tail_number,
-        }));
+  const covered = yesLegs(verdict);
   const others = uncoveredInOrder(
     covered,
     dayLegsBeside(cfg, reader, verdict.normalized, date, covered, true)

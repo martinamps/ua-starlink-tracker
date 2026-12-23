@@ -354,6 +354,23 @@ export function scheduledFlights(
   return inFlyingOrder([...verdict.verified, ...verdict.unverified]);
 }
 
+/** The legs a firm yes covers, one spelling for both kinds. */
+export function yesLegs(verdict: Extract<FlightVerdict, { kind: "scheduled" } | { kind: "fr24" }>) {
+  return verdict.kind === "scheduled"
+    ? scheduledFlights(verdict).map((f) => ({
+        departure_airport: f.departure_airport,
+        arrival_airport: f.arrival_airport,
+        departure_time: f.departure_time,
+        tail_number: f.tail_number,
+      }))
+    : verdict.starlink.map((s) => ({
+        departure_airport: s.origin,
+        arrival_airport: s.destination,
+        departure_time: s.departure_time,
+        tail_number: s.tail_number,
+      }));
+}
+
 /** Response-facing confidence label for firm-yes verdicts. */
 export function verdictConfidence(
   verdict: Extract<FlightVerdict, { kind: "scheduled" } | { kind: "fr24" }>

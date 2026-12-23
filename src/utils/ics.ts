@@ -9,6 +9,7 @@
  */
 
 import type { SiteConfig } from "../airlines/registry";
+import { type DayLeg, otherLegsClauses } from "../client/flight-answer";
 import { capitalize, coldShare, flightLabel, flightShare } from "../components/ui/format";
 import type { AssignmentLogRow, SameDayAlternative } from "../database/assignment-log";
 import { toIata } from "./airport-code";
@@ -54,6 +55,8 @@ export interface WatchIcsInput {
   verdict: WatchVerdict;
   history: readonly AssignmentLogRow[];
   alternatives: readonly SameDayAlternative[];
+  /** A yes for some of the date's legs: the ones it covers, and the rest. */
+  partial?: { covered: readonly { origin: string; destination: string }[]; others: DayLeg[] };
   dep: string | null;
   arr: string | null;
   depUnix: number | null;
@@ -143,7 +146,9 @@ export function watchSummary(input: WatchIcsInput): string {
     case "yes": {
       const route = dep && arr ? ` ${toIata(dep)}→${toIata(arr)}` : "";
       const aircraft = verdict.aircraft ? ` (${verdict.aircraft})` : "";
-      body = `${fn}${route} · Starlink ✅ ${verdict.tail}${aircraft}`;
+      body = input.partial
+        ? `${fn} · Starlink ✅ ${partialTitle(input.partial)} · ${verdict.tail}`
+        : `${fn}${route} · Starlink ✅ ${verdict.tail}${aircraft}`;
       break;
     }
     case "no":
@@ -157,6 +162,13 @@ export function watchSummary(input: WatchIcsInput): string {
       break;
   }
   return isSwap(history, verdict, dep) ? `Swapped: ${body}` : body;
+}
+
+/** A yes for some legs says which in the title, which a traveller on another one reads too. */
+function partialTitle({ covered, others }: NonNullable<WatchIcsInput["partial"]>): string {
+  const pair = (l: { origin: string; destination: string }) => `${l.origin}→${l.destination}`;
+  const rest = others.map((l) => (l.starlink === false ? `not ${pair(l)}` : `${pair(l)} unknown`));
+  return `${[...new Set(covered.map(pair))].join(" and ")}, ${rest.join(", ")}`;
 }
 
 // Date and time are formatted separately: ICU versions disagree on how to
@@ -204,6 +216,12 @@ export function watchDescription(input: WatchIcsInput): string[] {
       lines.push(
         `Aircraft: ${verdict.tail}${verdict.aircraft ? ` (${verdict.aircraft})` : ""} — Starlink ${verdict.confidence === "verified" ? "verified" : (verdict.listedStatus ?? "listed, not yet verified")}.`
       );
+      if (input.partial) {
+        const legs = input.partial.covered.map((l) => `${l.origin} → ${l.destination}`);
+        lines.push(
+          `Not the whole flight: the yes is for ${[...new Set(legs)].join(" and ")}${otherLegsClauses(input.partial.others, input.now)}.`
+        );
+      }
       break;
     case "no":
       lines.push(
