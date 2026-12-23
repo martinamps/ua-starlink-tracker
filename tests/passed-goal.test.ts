@@ -412,7 +412,6 @@ describe("a hub line names a date from 2027 on only as said", () => {
     );
   /** An entry an open pull request of the owner's rewrites: its words are theirs. */
   const LEFT: Record<string, string> = {
-    "virgin-atlantic": "left for the owner's open Virgin Atlantic pull request",
     "jin-air": "left for the owner's open Jin Air pull request",
   };
 

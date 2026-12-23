@@ -24,6 +24,9 @@ export const READ_FACT_ENTERED: Record<string, Record<string, string>> = {
     "5c5e6ee91b6982ad": "2026-11-25",
     a30dee323b31224e: "2026-11-25",
   },
+  "virgin-atlantic": {
+    "44263dab46cb9cde": "2026-12-23",
+  },
   "virgin-australia": {
     "172679331734a85a": "2026-11-30",
     af6e5c32fd11096f: "2026-11-30",

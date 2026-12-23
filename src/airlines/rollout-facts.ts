@@ -1813,14 +1813,15 @@ export const AIRLINE_FACTS: AirlineFactsEntry[] = [
     status: "installing",
     statusLabel: "A350 fleet done",
     summary:
-      "All 12 A350s done June 2, 2026, five months early. 787 installs began in early November 2026 and are due to finish in early 2027; until then only some 787 flights have it. A330neo installs follow in 2027, when Virgin plans to finish the fleet.",
+      "All 12 A350s done June 2, 2026, five months early. Virgin Atlantic's own page, read on December 23, 2026, dates the start of the 787 installs to early November 2026 and expected them to be completed in early 2027, with only some 787 flights having Starlink before that. As reported on June 2, 2026, the A330neos were to follow in 2027, when Virgin planned to finish the fleet.",
     facts: [
       {
         // Virgin's own 787 Wi-Fi page. It carries no date, and still words the
         // November start in the future tense while saying some 787 flights are
         // already switched on.
-        fact: "Virgin Atlantic says Starlink installations on its Boeing 787 fleet begin in early November 2026 and are expected to be completed in early 2027. Until then, some 787 flights have Starlink and others keep the existing Wi-Fi, which is paid, with a full-flight messaging pass from £2.99.",
-        accessed: "2026-11-30",
+        fact: "Virgin Atlantic gives early November 2026 for the start of Starlink installations on its Boeing 787 fleet and expects them to be completed in early 2027. Until then, it says, some 787 flights have Starlink and others keep the existing Wi-Fi, which is paid, with a full-flight messaging pass from £2.99.",
+        accessed: "2026-12-23",
+        goals: [{ by: "2027-04-30" }],
         source: {
           label: "Virgin Atlantic (B787 connectivity)",
           url: "https://www.virginatlantic.com/en-US/experience/inflight-entertainment/connectivity/b787",
@@ -1840,7 +1841,14 @@ export const AIRLINE_FACTS: AirlineFactsEntry[] = [
         // said they complete by then, inverting it.
         fact: "As reported on June 2, 2026, Virgin Atlantic's Boeing 787 Starlink project was not expected to start until the second half of 2026, with A330neo installs then expected to commence at some point in 2027, after the 787 project. The airline said it planned to deliver 100% Starlink connectivity across its fleet in 2027.",
         asOf: "2026-06-02",
-        goals: [{ by: "2026-12-31" }, { by: "2027-12-31" }],
+        goals: [
+          {
+            by: "2026-12-31",
+            since:
+              "Virgin Atlantic's own page gives early November 2026 for the start of the 787 installs.",
+          },
+          { by: "2027-12-31" },
+        ],
         source: {
           label: "One Mile at a Time",
           url: "https://onemileatatime.com/news/virgin-atlantic-free-starlink-wi-fi/",

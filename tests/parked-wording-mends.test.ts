@@ -194,6 +194,9 @@ describe("a summary that would read stale from 1 Jan 2027", () => {
     const vs = AIRLINE_FACTS.find((e) => e.iata === "VS");
     expect(vs?.summary).toBeDefined();
     expect(vs?.summary).not.toContain("787 installs start in the second half of 2026");
-    expect(vs?.summary).toContain("As reported that day");
+    expect(vs?.summary).toMatch(
+      /own page, read on \w+ \d+, 2026, dates the start of the 787 installs/
+    );
+    expect(vs?.summary).toContain("As reported on June 2, 2026, the A330neos");
   });
 });
