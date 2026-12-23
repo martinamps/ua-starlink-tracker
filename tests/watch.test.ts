@@ -693,6 +693,34 @@ describe("feed agrees with check-flight without its own FR24 call (synthetic)", 
     );
   });
 
+  test("a leg known from the number's other days is not stated as flying in the title", async () => {
+    const db = seed();
+    const put = db.query(
+      `INSERT INTO flight_assignment_log
+         (airline, flight_number, dep_date, departure_airport, arrival_airport, tail_number,
+          departure_time, arrival_time, first_seen, last_seen)
+       VALUES ('UA', 'UA675', ?, ?, ?, 'N14502', ?, ?, ?, ?)`
+    );
+    for (const daysAgo of [2, 3]) {
+      for (const [from, to, dep] of [
+        ["DEN", "ORD", denDep],
+        ["ORD", "MSP", ordDep],
+      ] as const) {
+        const t = dep - daysAgo * 86400;
+        const day = new Date(Date.parse(`${date}T00:00:00Z`) - daysAgo * 86_400_000)
+          .toISOString()
+          .slice(0, 10);
+        put.run(day, from, to, t, t + 7200, t, t);
+      }
+    }
+    updateFlights(db, "N64809", [leg("UA675", "ORD", "MSP", ordDep)]);
+    const ics = await bodyOf(createApp(db), `/cal/UA675/${date}.ics`, UA_HOST);
+    expectWellFormedIcs(ics.text);
+    expect(prop(ics.text, "SUMMARY")).toContain(
+      "Starlink ✅ ORD→MSP\\, DEN→ORD unknown if flown · N64809"
+    );
+  });
+
   test("with nothing resolved yet: first leg, and a tail that moved off is not 'no aircraft assigned'", async () => {
     setAssignmentFetcher(async () => {
       throw new Error("the feed must not call FR24");

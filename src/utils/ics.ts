@@ -219,7 +219,8 @@ function partialTitle(partial: PartialYes): string {
   const rest = partial.others.map((l) => {
     const pair = `${l.origin}→${l.destination}`;
     if (l.cancelled) return `${pair} ${cancelledClause([l])}`;
-    return l.starlink === false ? `not ${pair}` : `${pair} unknown`;
+    if (l.starlink === false) return `not ${pair}`;
+    return l.dated ? `${pair} unknown` : `${pair} unknown if flown`;
   });
   const plane = onePlane(partial) ? ` · ${partial.covered[0].tail}` : "";
   return `${[coveredLegs(partial, "→"), ...rest].join(", ")}${plane}`;
