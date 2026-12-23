@@ -237,17 +237,22 @@ export function allStoppedSentence(board: RouteFlightBoard): string | null {
  */
 function PhoneConnections({ board: listed, href }: { board: RouteFlightBoard; href: string }) {
   const board = stillFlying(listed);
-  const answer = noLikelyNonstop(board)
-    ? (mixedOddsSentence(board) ?? noneLikelySentence(board))
-    : nonstopOddsUnknown(board)
-      ? unknownOddsSentence(board)
-      : allStoppedSentence(listed);
-  if (!answer) return null;
+  const noneLikely = noLikelyNonstop(board);
+  // Odds too low for a plane now flying the route say nothing of "none".
+  const lagging = noneLikely && !!listed.odds_note;
+  const answer = lagging
+    ? null
+    : noneLikely
+      ? (mixedOddsSentence(board) ?? noneLikelySentence(board))
+      : nonstopOddsUnknown(board)
+        ? unknownOddsSentence(board)
+        : allStoppedSentence(listed);
+  if (!answer && !lagging) return null;
   const dated = board.date ? `${href}&date=${board.date}` : href;
   return (
     <div id="phone-connections" className="mx-auto mb-6 w-full max-w-3xl text-center sm:hidden">
       <p className="text-sm text-secondary text-pretty">
-        {`${answer} The planner ranks connections by how much of the trip is on Starlink.`}
+        {`${answer ? `${answer} ` : ""}The planner ranks connections by how much of the trip is on Starlink.`}
       </p>{" "}
       <ButtonLink href={dated} variant="secondary" className="mt-2 min-h-11 w-full">
         Compare connections

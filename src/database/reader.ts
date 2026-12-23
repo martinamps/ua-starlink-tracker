@@ -184,6 +184,7 @@ import {
   getStarlinkPlaneByTail,
   getStarlinkPlanes,
   getSubfleetPenetration,
+  getSubfleetTails,
   getTotalCount,
   getTypeProgress,
   getUnequippedAssignments,
@@ -642,6 +643,8 @@ export interface ScopedReader {
   getAircraftTypePage(slug: string): AircraftTypePageData | null;
   /** Existence + Starlink count for the served gate, without the full page pass. */
   getAircraftTypeGate(slug: string): { total: number; starlink: number } | null;
+  /** Tails the fleet sheet lists in a subfleet, by its code; none on the hub. */
+  getSubfleetTails(code: string): string[];
 
   /** Per-type install pace and outlook; null on the hub and for an airline
    * whose install dates were never backtested. */
@@ -980,6 +983,7 @@ function buildReader(db: Database, scope: Scope): ScopedReader {
     getAircraftTypePage: (slug) =>
       scope === "ALL" ? null : getAircraftTypePageData(db, scope, slug),
     getAircraftTypeGate: (slug) => (scope === "ALL" ? null : getAircraftTypeGate(db, scope, slug)),
+    getSubfleetTails: (code) => (scope === "ALL" ? [] : getSubfleetTails(db, scope, code)),
     getRolloutOutlook: rolloutOutlook,
     getListingTimes: () =>
       scope === "ALL" || !hasBacktestedOutlook(scope)

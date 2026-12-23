@@ -73,6 +73,7 @@ import {
 } from "../utils/airport-tz";
 import { flownConfirmed } from "../utils/ics";
 import { normalizeAirportCode, verdictSummary } from "./check-flight-core";
+import { type OddsNote, routeOddsNote } from "./odds-note";
 
 /** Below this many draws on the leg, its odds are the share of its aircraft types. */
 export const ROUTE_BOARD_MIN_OBSERVATIONS = LEG_MIN_DRAWS;
@@ -202,6 +203,9 @@ export interface RouteFlightBoard {
    * board's "Times local to" line names the place, not the bare code. Absent
    * for a code nobody named. */
   origin_city?: string;
+  /** Beside odds that rest mostly on other planes than one the airline
+   * flies here by the board's day (odds-note.ts). Absent on every other board. */
+  odds_note?: OddsNote;
 }
 
 /** Yesterday through ~11 months out; anything else is a typo or a scrape. */
@@ -706,6 +710,17 @@ export function buildRouteFlightBoard(
       a.flight_number.localeCompare(b.flight_number)
   );
 
+  // A row with a plane assigned answers from that plane, not from the odds.
+  const byOdds = rows.filter((r) => r.probability !== null && !r.not_seen_since && !r.assignment);
+  const oddsNote = routeOddsNote(
+    cfg,
+    reader,
+    byOdds.map((r) => r.flight_number),
+    origin,
+    destination,
+    date,
+    nowSec
+  );
   const bases = new Set(rows.map((r) => r.basis));
   const source =
     bases.size === 2
@@ -727,5 +742,6 @@ export function buildRouteFlightBoard(
       : `Odds come from ${source}. Planes can be swapped before departure.`,
     ...(zone ? {} : { utc_times: true as const }),
     ...(originCity ? { origin_city: originCity } : {}),
+    ...(oddsNote ? { odds_note: oddsNote } : {}),
   };
 }

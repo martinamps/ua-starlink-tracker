@@ -26,6 +26,7 @@
 
 import { Database } from "bun:sqlite";
 import { aircraftName, normalizeAircraftType } from "../airlines/aircraft-families";
+import { type SubfleetOnRoute, subfleetOnRoutes } from "../airlines/announced-subfleets";
 import {
   buildAirlineFlightNumberVariants,
   ensureAirlinePrefix,
@@ -71,6 +72,7 @@ import {
   ASSIGNMENT_LOG_RETENTION_DAYS,
   type LoggedDepartureRow,
   type SightedAircraft,
+  departureLocalDate,
 } from "../database/assignment-log";
 import {
   type FleetRosterEntry,
@@ -6357,19 +6359,23 @@ export function oddsFamilies(
   flightNumber: string,
   origin?: string | null,
   destination?: string | null,
-  nowSec = Math.floor(Date.now() / 1000)
+  nowSec = Math.floor(Date.now() / 1000),
+  /** What a plane is summed under, where not its family. */
+  labelOf?: DrawLabel
 ): Map<string, number> {
   if (reader.scope === "ALL") return new Map();
   const legs = askedLegs(reader, flightNumber, origin, destination, nowSec);
   if (!legsPrediction(reader, flightNumber, legs, nowSec)) {
-    return numberFamilies(reader, flightNumber, nowSec);
+    return numberFamilies(reader, flightNumber, nowSec, labelOf);
   }
   const draws =
     legs.length === 1
       ? predictLegDraws(reader, flightNumber, legs[0].origin, legs[0].destination, nowSec)
       : pooledLegDraws(legIndex(reader), legFleet(reader), flightNumber, legs, nowSec);
-  return legDrawFamilies(draws ?? [], nowSec);
+  return legDrawFamilies(draws ?? [], nowSec, labelOf);
 }
+
+type DrawLabel = (tail: string, family: string) => string;
 
 /**
  * The type conversion that leaves a flight's odds unknowable
@@ -6404,29 +6410,99 @@ export function oddsConversion(
   );
 }
 
+/** A flight's odds no longer rest "mostly" on other planes at or above this weight share. */
+const SUBFLEET_DRAW_SHARE = 0.5;
+/** Nor are they "too low" while planes without Starlink carry less than this one. */
+const UNEQUIPPED_DRAW_SHARE = 0.1;
+
+/**
+ * The subfleet the airline announced with Starlink (announced-subfleets.ts)
+ * that flies a leg the ask is priced on, by `day` (null for an undated ask),
+ * where the odds still rest mostly on other planes: the figure is then too low
+ * for a flight one of its planes flies, and the surfaces that print it say so
+ * beside it. Null once the subfleet carries half the weight behind the
+ * number's own odds, or planes with Starlink nearly all of it; for a pair the
+ * number doesn't fly, though it flew others this week; and from the `seenFrom`
+ * day while none of the subfleet's planes was seen on the leg in the week the
+ * log keeps. A figure is never changed here.
+ */
+export function oddsSubfleet(
+  reader: ScopedReader,
+  flightNumber: string,
+  origin: string | null | undefined,
+  destination: string | null | undefined,
+  day: string | null,
+  nowSec = Math.floor(Date.now() / 1000)
+): SubfleetOnRoute | null {
+  if (reader.scope === "ALL") return null;
+  const legs = askedLegs(reader, flightNumber, origin, destination, nowSec);
+  const on = subfleetOnRoutes(reader.scope, legs, day, (from) => departureLocalDate(from, nowSec));
+  if (!on) return null;
+  const flown = currentLegs(reader, flightNumber, nowSec);
+  const flies = (l: { origin: string; destination: string }) =>
+    l.origin === on.origin && l.destination === on.destination;
+  if (flown.length > 0 && !flown.some(flies)) return null;
+  const { sub } = on;
+  const listed = new Set(reader.getSubfleetTails(sub.code));
+  // A tail of the type only: the sheet's code alone could name another type's row.
+  const inSubfleet = (tail: string, family: string) => family === sub.family && listed.has(tail);
+  const { tails } = legFleet(reader);
+  if (on.today >= sub.onRoutes.seenFrom) {
+    const seen = reader
+      .getRouteFlightLegs(on.origin, on.destination, nowSec)
+      .some(
+        (l) =>
+          !l.withdrawn &&
+          inSubfleet(
+            l.tail_number,
+            tails.get(l.tail_number)?.family ?? normalizeAircraftType(l.aircraft_type)
+          )
+      );
+    if (!seen) return null;
+  }
+  const weights = oddsFamilies(reader, flightNumber, origin, destination, nowSec, (tail, family) =>
+    inSubfleet(tail, family) ? "subfleet" : tails.get(tail)?.equipped ? "equipped" : "unequipped"
+  );
+  const all = [...weights.values()].reduce((sum, w) => sum + w, 0);
+  if (all === 0) return on;
+  const share = (label: string) => (weights.get(label) ?? 0) / all;
+  return share("subfleet") >= SUBFLEET_DRAW_SHARE || share("unequipped") < UNEQUIPPED_DRAW_SHARE
+    ? null
+    : on;
+}
+
 /** The families behind predictFlight's figure: the number's ADS-B draws.
  * Empty for a number priced from none, whose figure no install moves. */
 export function numberFamilies(
   reader: ScopedReader,
   flightNumber: string,
-  nowSec = Math.floor(Date.now() / 1000)
+  nowSec = Math.floor(Date.now() / 1000),
+  labelOf?: DrawLabel
 ): Map<string, number> {
   if (reader.scope === "ALL") return new Map();
   const { tails } = legFleet(reader);
   return adsbDrawFamilies(
     legIndex(reader).adsb.get(flightNumber) ?? [],
-    (tail) => tails.get(tail)?.family,
+    (tail) => {
+      const family = tails.get(tail)?.family;
+      return family && labelOf ? labelOf(tail, family) : family;
+    },
     nowSec
   );
 }
 
 /** A leg's draws in its weighting window, summed by family at their weight at `at`. */
-function legDrawFamilies(draws: readonly LegDraw[], at: number): Map<string, number> {
+function legDrawFamilies(
+  draws: readonly LegDraw[],
+  at: number,
+  labelOf?: DrawLabel
+): Map<string, number> {
   const families = new Map<string, number>();
   for (const d of draws) {
     if (d.t > at || d.t < at - LEG_WEIGHTING.windowDays * 86400) continue;
     const w = drawWeight(at - d.t, LEG_WEIGHTING);
-    families.set(d.family, (families.get(d.family) ?? 0) + w);
+    const label = labelOf ? labelOf(d.tail, d.family) : d.family;
+    families.set(label, (families.get(label) ?? 0) + w);
   }
   return families;
 }

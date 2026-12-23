@@ -415,6 +415,15 @@ const SCHEMAS: Record<string, Schema> = {
       note: str(),
       utc_times: bool("Present only when every clock time on the board is UTC."),
       origin_city: str("The origin's city, where one is known; absent otherwise."),
+      odds_note: obj(
+        {
+          text: str("Why the odds are too low for the plane it names."),
+          name: str("That plane's name, as the text has it."),
+          href: orNull(str("Its section on this site, which cites the airline.")),
+        },
+        ["text", "name", "href"],
+        "Beside odds that rest mostly on other planes than one the airline flies on this route by the asked day; absent otherwise."
+      ),
       page: orNull(str("This host's route page for the pair, on the date asked.")),
     },
     ["origin", "destination", "airline", "date", "nonstop", "flights", "note"]

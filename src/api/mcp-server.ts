@@ -228,6 +228,7 @@ import {
   routeLivePage,
 } from "./mcp-live-page";
 import { type ProbeKind, createSweepWatch, isProbeToolName, sweepCallerKey } from "./mcp-probe";
+import { type OddsNote, flightOddsNote, routeOddsNote } from "./odds-note";
 import { planStops } from "./plan-stops";
 import {
   QATAR_PUBLISHED_DAYS_FORWARD,
@@ -1886,7 +1887,13 @@ export async function renderCheckFlightVerdict(
         verdict
       );
 
-      return textResult(`${probLine}${altBlock}`);
+      const planes =
+        isPast || legOffRoute(verdict)
+          ? ""
+          : noteBlock(
+              flightOddsNote(cfg, reader, normalized, verdict.leg?.pricedLeg ?? askedLeg, date)
+            );
+      return textResult(`${probLine}${planes}${altBlock}`);
     }
 
     default: {
@@ -2743,7 +2750,8 @@ async function toolPredictFlightStarlink(
     altBlock = `\n\n${buildAlternativesBlock(cfg, reader, routes, dateUnix, own)}`;
   }
 
-  return withLivePageNoted(textResult(`${probLine}${altBlock}`), livePage);
+  const planes = noteBlock(flightOddsNote(cfg, reader, forPredict, null, givenDate || null));
+  return withLivePageNoted(textResult(`${probLine}${planes}${altBlock}`), livePage);
 }
 
 /** Five flights grade high; until twice that, one more can still move the
@@ -2968,13 +2976,26 @@ function toolPlanStarlinkItinerary(
     ? `${flightPct(baseline.probability, baseline.n_observations)} Starlink · ${approxShare(baseline.probability, baseline.duration_hours, fmtBaseH, baseline.expected_starlink_hours)} Starlink / ~${fmtBaseH(baseline.duration_hours)} flying`
     : "";
   const dayNote = baseline ? nonstopDayNote(baseline) : "";
-  const baselineLine = !baseline
+  // Beside the nonstop's odds, the baseline's or a listed one's, unless the
+  // day's assigned plane answers in their place.
+  const planned = baseline?.on_date?.basis;
+  const byOdds = [
+    ...(baseline?.flight_number && planned !== "starlink" && planned !== "no_starlink"
+      ? [baseline.flight_number]
+      : []),
+    ...itineraries.flatMap((it) =>
+      it.via.length === 0 && !it.legs[0].confirmed ? [it.legs[0].flight_number] : []
+    ),
+  ];
+  const nonstopNote = routeOddsNote(cfg, reader, byOdds, orig, dest, dateStr || null)?.text;
+  const baselineOdds = !baseline
     ? ""
     : sparseNonstop
       ? `**Occasional nonstop** (${sparseFlight ?? "United nonstop"}, seen only occasionally — it may not operate on the requested date${dayNote}): ${nonstopStats}`
       : hasNonstop
         ? `**Nonstop baseline** (${baseline.flight_number ?? "typical nonstop"}${baseline.established === false ? ", seen once this week — may not be a regular nonstop" : ""}${dayNote}): ${nonstopStats}`
         : `**No United nonstop** ${orig}→${dest} has been observed, so every option connects (straight-line flying time ~${fmtBaseH(baseline.duration_hours)} for reference).`;
+  const baselineLine = [baselineOdds, nonstopNote].filter(Boolean).join("\n\n");
 
   // The planner searched nonstops alone for such a trip: say connections went
   // unchecked, never that no routing exists or that the nonstop is the answer.
@@ -3152,7 +3173,8 @@ ${partialItins.map((it, i) => renderItin(it, fullItins.length + i)).join("\n\n")
         : `\n\n⚠️ ${unchecked === multiLeg.length ? "Connection" : `${unchecked} of ${multiLeg.length} connections'`} timing NOT validated (a leg's time isn't on record, or it's an any-flight leg) — verify those legs connect same-day on ${cfg.verifySite}. The others leave at least an hour after the previous leg lands${thinTimes ? ", by the times on record (some seen on only one or two days)" : ""}.`;
 
   const hasDirect = itineraries.some((it) => it.via.length === 0);
-  const baselineSection = baselineLine && !hasDirect ? `${baselineLine}\n\n` : "";
+  const aboveList = hasDirect ? nonstopNote : baselineLine;
+  const baselineSection = aboveList ? `${aboveList}\n\n` : "";
 
   const text = `**Starlink routings: ${origin.toUpperCase()} → ${destination.toUpperCase()}**
 
@@ -3162,6 +3184,9 @@ ${baselineSection}${sections.join("\n\n---\n\n")}${timingNote}${unplacedNote ? `
 
   return textResult(text);
 }
+
+/** The note beside odds that rest mostly on other planes, as its own paragraph; "" for none. */
+const noteBlock = (note: OddsNote | null): string => (note ? `\n\n${note.text}` : "");
 
 /** Nonstops predict_route_starlink lists when no limit is sent. */
 const ROUTE_ROWS = 10;
@@ -3262,9 +3287,15 @@ function toolPredictRouteStarlink(
         ])}`
       : "";
 
+  const notes = [...new Set(shown.map((f) => f.route))].map((route) => {
+    const [from, to] = route.split("-");
+    const numbers = shown.filter((f) => f.route === route).map((f) => f.flight_number);
+    return noteBlock(routeOddsNote(cfg, reader, numbers, from, to, null));
+  });
+
   const text = `**Starlink probability ${routeDesc}** (ranked highest-first):
 
-${lines.join("\n")}
+${lines.join("\n")}${notes.join("")}
 
 ${result.coverage_note}
 

@@ -242,6 +242,7 @@ import {
   routeOdds,
   unseenAirports,
 } from "../api/mcp-server";
+import { type OddsNote, flightOddsNote } from "../api/odds-note";
 import { OPENAPI_PATH, openApiDocument } from "../api/openapi";
 import { PLAN_MAX_STOPS, planStops } from "../api/plan-stops";
 import { QATAR_PUBLISHED_DAYS_FORWARD, qatarEquipmentName } from "../api/qatar-status";
@@ -5349,6 +5350,7 @@ function buildFlightFacts(
     upcoming,
     nextAssigned,
     ...(unheld.length > 0 ? { unheld } : {}),
+    ...withOddsNote(flightOddsNote(cfg, reader, flightNumber, leg, null)),
     siblings,
     notObservedSince: notObservedSince(reader, routes, slots.length > 0, now),
   };
@@ -5438,6 +5440,8 @@ function permalinkConversion(
     return null;
   }
 }
+
+const withOddsNote = (note: OddsNote | null) => (note ? { oddsNote: note } : {});
 
 /** The flight's figure for the permalink, its asked leg's when the page is
  * scoped to one, so the page, the planner and the APIs quote one figure.
@@ -5994,6 +5998,11 @@ async function datedShown(
       ),
       ...(legSwaps.length > 0 ? { legSwaps } : {}),
       ...(assigned ? { assignedLeg: assigned } : {}),
+      ...withOddsNote(
+        verdict.kind === "prediction" && !legOffRoute(verdict)
+          ? flightOddsNote(cfg, reader, flightNumber, verdict.leg?.pricedLeg ?? legParse.leg, date)
+          : null
+      ),
     };
     return { verdict, dated };
   } catch (err) {
@@ -7491,7 +7500,8 @@ const MAX_ROUTE_TYPE_COUNTS = 4;
  */
 function routeTypeCounts(ctx: RequestContext, listed: RouteFlightBoard): RouteTypeCount[] {
   const board = stillFlying(listed);
-  if (!noLikelyNonstop(board)) return [];
+  // "These nonstops fly the 757" is last month's planes where some now fly another.
+  if (!noLikelyNonstop(board) || listed.odds_note) return [];
   const families = [
     ...new Set(board.flights.flatMap((f) => f.aircraft_types.map(normalizeAircraftType))),
   ];

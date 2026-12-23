@@ -3,6 +3,7 @@ import type { RouteFlightBoard, RouteFlightRow } from "../api/route-flights";
 import { FIELD_CLASS } from "./flight-search-form";
 import { ClientScriptTag, DataTable, LINK, Section, Td, Th, buttonClass } from "./layout";
 import { oddsCellHtml } from "./odds-history";
+import { OddsNoteLine } from "./odds-note";
 import {
   VERIFIED_LEGEND,
   assignedTone,
@@ -87,6 +88,12 @@ export function RouteFlightsSection({
             </a>
           )}
         </form>
+      )}{" "}
+      {board.odds_note && (
+        <OddsNoteLine
+          note={board.odds_note}
+          className="mb-4 max-w-2xl text-sm text-secondary text-pretty"
+        />
       )}{" "}
       {empty ? (
         <p className="text-sm text-secondary">

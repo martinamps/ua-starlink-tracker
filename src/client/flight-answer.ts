@@ -9,6 +9,7 @@
  */
 import { aircraftName } from "../airlines/aircraft-families";
 import { AIRLINE_ASSIGNS, type AircraftTiming, checkAgainNote } from "../airlines/aircraft-timing";
+import type { OddsNote } from "../api/odds-note";
 import {
   ageLabel,
   capitalize,
@@ -30,6 +31,7 @@ import { toIata } from "../utils/airport-code";
 import { inFlyingOrder } from "../utils/leg-order";
 import { esc } from "./esc";
 import { meterHtml } from "./meter";
+import { oddsNoteHtml } from "./odds-note";
 import { shareControlHtml } from "./share";
 
 interface WireFlight {
@@ -189,6 +191,9 @@ export interface AnswerContext {
   routeDropped?: RouteDropped[];
   /** Why no route was read for the line at all; absent where they were read. */
   routeUnread?: RouteUnread;
+  /** Said under a forecast's basis where its odds rest mostly on other planes
+   * than one now flying the route (src/api/odds-note.ts); absent elsewhere. */
+  oddsNote?: OddsNote;
   /** The answer's aircraft is a logged sighting read back, last seen then
    * (unix seconds); absent for an answer made now. */
   seenAt?: number;
@@ -1076,7 +1081,12 @@ function answerCard(body: CheckFlightBody, ctx: AnswerContext): FlightAnswer {
     ? ""
     : `${probabilityBar(pred.probability, tone, n)} <p class="mt-3 text-sm text-secondary">${esc(basis)} ${esc(note)}</p>`;
   const next = typeRule ? null : routeLine(ctx, { odds: pred.probability });
-  const html = card(tone, headline, `${detail}${next?.html ?? ""}${watchRow(ctx, false)}`);
+  // Beside odds alone: a type's share, or a named plane, answers another way.
+  const planes =
+    body.confidence === "predicted" && !body.assignment?.tail_number
+      ? oddsNoteHtml(ctx.oddsNote, "mt-3 text-sm text-secondary")
+      : "";
+  const html = card(tone, headline, `${detail}${planes}${next?.html ?? ""}${watchRow(ctx, false)}`);
   return typeRule
     ? { tone, headline, html, firm: false }
     : {

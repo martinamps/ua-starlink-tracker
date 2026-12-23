@@ -10785,6 +10785,18 @@ function statedCheckClock(db: Database, airline: string): number | null {
   return held ? Math.floor(Date.parse(held) / 1000) : answered;
 }
 
+/** Tails the fleet sheet lists in a subfleet ("21C"), of whatever type: a
+ * caller keeps those of the subfleet's own type (announced-subfleets.ts). */
+export function getSubfleetTails(db: Database, airline: string, code: string): string[] {
+  const rows = db
+    .query(
+      `SELECT DISTINCT TailNumber AS tail FROM starlink_planes
+       WHERE airline = ? AND sheet_subfleet = ? ORDER BY TailNumber`
+    )
+    .all(airline, code) as Array<{ tail: string }>;
+  return rows.map((r) => r.tail);
+}
+
 function computeAircraftTypePages(
   db: Database,
   airline: string
@@ -10912,11 +10924,6 @@ function computeAircraftTypePages(
     debug(`${airline}: unmapped fleet-progress type codes: ${unmapped.join(", ")}`);
   }
 
-  // A tail of the type only: the sheet's code alone could name another type's row.
-  const subfleetTails = db.query(
-    `SELECT DISTINCT TailNumber AS tail FROM starlink_planes
-     WHERE airline = ? AND sheet_subfleet = ? ORDER BY TailNumber`
-  );
   for (const def of defs) {
     const fam = families.get(def.family);
     if (!fam || fam.total < minTypeTails(airline, def)) continue;
@@ -11064,9 +11071,8 @@ function computeAircraftTypePages(
       ...(fam.outsideProgramme ? { outsideProgramme: fam.outsideProgramme } : {}),
       subfleets: announcedSubfleets(airline, def.family).map((sub) => ({
         code: sub.code,
-        tails: (subfleetTails.all(airline, sub.code) as Array<{ tail: string }>)
-          .map((r) => r.tail)
-          .filter((t) => memberTails.has(t)),
+        // A tail of the type only: the sheet's code alone could name another type's row.
+        tails: getSubfleetTails(db, airline, sub.code).filter((t) => memberTails.has(t)),
       })),
     });
   }

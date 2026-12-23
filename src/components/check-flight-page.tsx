@@ -52,6 +52,7 @@ import {
   Section,
   SectionTitle,
 } from "./layout";
+import { OddsNoteLine } from "./odds-note";
 import {
   longDate,
   lowerFirst,
@@ -172,6 +173,7 @@ export function answerContext(
     ...(dated.routeNext?.length ? { routeNext: dated.routeNext } : {}),
     ...(dated.routeDropped?.length ? { routeDropped: dated.routeDropped } : {}),
     ...(dated.routeUnread ? { routeUnread: dated.routeUnread } : {}),
+    ...(dated.oddsNote ? { oddsNote: dated.oddsNote } : {}),
   };
 }
 
@@ -499,6 +501,16 @@ export default function CheckFlightPage({
       ? `On other dates: ${midLine(usualSummary(flight), [cfg.shortName, cfg.name, airlineName])}`
       : null;
 
+  // Beside the undated odds, in the dek or as "On other dates"; a dated
+  // forecast's card draws its own.
+  const undatedNote =
+    !invalid && !answer && !flown && flight?.oddsNote ? (
+      <OddsNoteLine
+        note={flight.oddsNote}
+        className="mx-auto mt-2 max-w-2xl text-sm text-secondary text-pretty"
+      />
+    ) : null;
+
   const scheduledOnDate = answer?.firm === true;
   // The undated page prints odds where its usual answer is the prediction: in
   // the dek, or as "On other dates" under an assigned departure's lead.
@@ -532,7 +544,7 @@ export default function CheckFlightPage({
       <PageHeader title={title} dek={dek}>
         {/* One child or none: PageHeader wraps any truthy children in a
             spaced block, so a list of empty slots would print an empty one. */}
-        {assigned && (
+        {assigned ? (
           <>
             <p id="assignment-caveat" className="mx-auto max-w-2xl text-sm text-muted text-pretty">
               {unheld && fn && (
@@ -562,6 +574,7 @@ export default function CheckFlightPage({
                 </>
               )}
             </p>
+            {otherDates && undatedNote}
             {score && " "}
             {score && (
               <FlightScoreLine
@@ -570,6 +583,8 @@ export default function CheckFlightPage({
               />
             )}
           </>
+        ) : (
+          undatedNote
         )}
       </PageHeader>
 

@@ -114,7 +114,7 @@ export function conversionAnnouncedSec(conv: TypeConversion): number {
 
 /** The pair is one the airline named for the new type, in either direction. */
 export function onConversionRoute(
-  conv: TypeConversion,
+  conv: Pick<TypeConversion, "routes">,
   origin: string | null | undefined,
   destination: string | null | undefined
 ): boolean {
