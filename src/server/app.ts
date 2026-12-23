@@ -176,6 +176,7 @@ import {
   routeAnswerPage,
 } from "../api/answer-page";
 import {
+  DATED_PAGE_READS,
   type LegParse,
   type LegQuery,
   type LegResolution,
@@ -6071,7 +6072,7 @@ async function datedShown(
       reader,
       flightNumber,
       date,
-      withLeg({ lookupTail: null, storedSightings: true }, legParse)
+      withLeg(DATED_PAGE_READS, legParse)
     );
     if (
       verdict.kind === "invalid_date" ||

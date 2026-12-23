@@ -114,6 +114,9 @@
  *   confidence:      high | medium | low | none                      (4)
  *   outcome:         verified_yes | verified_no | type_yes | type_no |
  *                    predicted | no_data | error                     (7)
+ *                    answer_record.flights: right | wrong |
+ *                    unplaced_right | unplaced_wrong | unheard |
+ *                    unclear | late (normalizeAnswerOutcome)         (7)
  *   tool:            8 MCP tool names (TOOL_NAMES) | unknown         (~9)
  *   probe:           mcp.tool_call only: none | name | sweep, a directory's
  *                    or health checker's probe (normalizeMcpProbe)    (3)
@@ -1759,6 +1762,21 @@ export function normalizeSightingOutcome(raw: string | null | undefined): string
   return raw && SIGHTING_OUTCOMES.has(raw) ? raw : "other";
 }
 
+const ANSWER_OUTCOME_WORDS = new Set([
+  "right",
+  "wrong",
+  "unplaced_right",
+  "unplaced_wrong",
+  "unheard",
+  "unclear",
+  "late",
+]);
+
+/** What became of a day-ahead yes (answer_record.flights). */
+export function normalizeAnswerOutcome(raw: string | null | undefined): string {
+  return raw && ANSWER_OUTCOME_WORDS.has(raw) ? raw : "other";
+}
+
 // ============ Metric Names ============
 
 /**
@@ -2407,6 +2425,13 @@ export const GAUGES = {
   //   carried to the departure; gap only)
   ODDS_CALIBRATION_GAP_POINTS: "odds_calibration.gap_points",
   ODDS_CALIBRATION_DEPARTURES: "odds_calibration.departures",
+
+  // The yes that stood a day before each United departure of one local date,
+  // by what then flew (src/scripts/answer-record.ts), once a day about two
+  // days after the date. The outcomes add up to the answers kept.
+  // tags: airline, outcome (right | wrong, and not checked: unplaced_right |
+  //   unplaced_wrong | unheard | unclear | late, normalizeAnswerOutcome)
+  ANSWER_RECORD_FLIGHTS: "answer_record.flights",
 
   // Exited children of the server not yet reaped (state Z, parent = server).
   // 0 under the image's tini init; a climb means the server is PID 1 again and

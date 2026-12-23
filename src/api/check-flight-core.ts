@@ -1066,6 +1066,13 @@ export interface ResolveDeps {
   oddsOnly?: boolean;
 }
 
+/**
+ * How a dated flight page answers as it opens, with no live lookup made. The
+ * day-ahead record (src/scripts/answer-record.ts) asks the same way, so what
+ * it keeps is what a visitor was shown.
+ */
+export const DATED_PAGE_READS = { lookupTail: null, storedSightings: true } satisfies ResolveDeps;
+
 export async function resolveFlightVerdict(
   cfg: AirlineConfig,
   reader: ScopedReader,
