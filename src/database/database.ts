@@ -8735,8 +8735,13 @@ export function getShipToTailMap(db: Database): Map<string, string> {
 }
 
 /** Rows whose ship number actually changed — 0 for an unknown tail or a
- * re-sync of the same value, so callers can tell "fetched" from "changed". */
-export function updateShipNumber(db: Database, tailNumber: string, shipNumber: string): number {
+ * re-sync of the same value, so callers can tell "fetched" from "changed".
+ * Null takes the number away. */
+export function updateShipNumber(
+  db: Database,
+  tailNumber: string,
+  shipNumber: string | null
+): number {
   return db
     .query("UPDATE united_fleet SET ship_number = ? WHERE tail_number = ? AND ship_number IS NOT ?")
     .run(shipNumber, tailNumber, shipNumber).changes;
