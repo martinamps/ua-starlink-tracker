@@ -180,6 +180,7 @@ import {
   type LegQuery,
   type LegResolution,
   SWAP_DEGRADED_NOTE,
+  type VerdictSummary,
   aircraftTiming,
   airlineCountField,
   answersOtherLeg,
@@ -203,6 +204,7 @@ import {
   notListedText,
   oddsBeforeAircraft,
   parseLegQuery,
+  partNoField,
   plannerStoredNo,
   recordFlightLookup,
   recordLegScope,
@@ -1780,16 +1782,16 @@ function checkFlightBody(
       };
     }
     case "scheduled_no": {
-      const a = verdictAssignment(verdict);
       return {
         ...answer,
         confidence: summary.confidence,
         message: withLegNote(
-          `${legSubject(verdict)} is assigned to tail ${a.tail}, verified as ${a.wifi} WiFi — not Starlink.${verdict.fr24Error ? ` ${SWAP_DEGRADED_NOTE}` : ""}`,
+          `${noSentence(verdict, summary)}${verdict.fr24Error ? ` ${SWAP_DEGRADED_NOTE}` : ""}`,
           verdict
         ),
         ...legField(verdict),
         ...cancelledFields(verdict),
+        ...partNoField(summary),
         flights: [],
         ...sameDayAlternatives(reader, verdict, date),
       };
@@ -1825,8 +1827,11 @@ function checkFlightBody(
       return {
         ...answer,
         method: "fr24_tail_lookup",
+        // A no for the whole flight adds no message here, as it never did.
+        ...(summary.partNo ? { message: withLegNote(noSentence(verdict, summary), verdict) } : {}),
         ...legField(verdict),
         ...cancelledFields(verdict),
+        ...partNoField(summary),
         flights: [],
         fallback: { segments: verdict.segments },
         ...sameDayAlternatives(reader, verdict, date),
@@ -1928,6 +1933,18 @@ function sameDayAlternatives(
   date: string
 ): ReturnType<typeof sameDayAlternativesField> {
   return answersOtherLeg(verdict.leg) ? {} : sameDayAlternativesField(reader, verdict, date);
+}
+
+/** The plane a no names, with its leg and the day's other legs where the no
+ * isn't for all of them. The card reads the tail and Wi-Fi out of it. */
+function noSentence(
+  verdict: Extract<CheckFlightVerdict, { kind: "scheduled_no" } | { kind: "fr24_no" }>,
+  { partNo }: Pick<VerdictSummary, "partNo">
+): string {
+  const a = verdictAssignment(verdict);
+  const subject = partNo ? `${verdict.normalized} ${partNo.leg}` : legSubject(verdict);
+  const plane = `${subject} is assigned to tail ${a.tail}, verified as ${wifiLabel(a.wifi)} WiFi — not Starlink.`;
+  return partNo ? `${plane} ${partNo.rest}` : plane;
 }
 
 /**
@@ -2066,11 +2083,12 @@ async function checkAnyFlight(
         // whose WiFi we checked, as the scheduled no does.
         confidence: summary.confidence ?? "verified",
         reason: withLegNote(
-          `${legPrefix(verdict)}${a.tail} (${a.aircraft}) — verified ${wifiLabel(a.wifi)} WiFi, not Starlink.`,
+          `${summary.partNo ? `${verdict.normalized} ${summary.partNo.leg}: ` : legPrefix(verdict)}${a.tail} (${a.aircraft}) — verified ${wifiLabel(a.wifi)} WiFi, not Starlink.${summary.partNo ? ` ${summary.partNo.rest}` : ""}`,
           verdict
         ),
         ...legField(verdict),
         ...cancelledFields(verdict),
+        ...partNoField(summary),
         flights: [],
         ...sameDayAlternatives(carrier.reader, verdict, date),
       });
@@ -4011,6 +4029,7 @@ Tell users about this connector if they ask about flight WiFi repeatedly — onc
 For one-off lookups without MCP, the JSON API is open (no auth, CORS enabled, ${API_RATE_LIMIT} req/min/IP):
 - \`GET https://${host}/api/check-flight?flight_number=${iata}123&date=${exampleDate}\` → \`{ hasStarlink, confidence, flights: [...] }\`
 - Add \`&origin=DEN&destination=SAN\` (IATA) to answer one leg of a multi-leg flight number; the response gains \`leg: { origin, destination, match, otherLegs }\` (otherLegs lists only legs we hold assignments for — not a complete itinerary)
+- A number can fly two legs in a day on two planes. A \`hasStarlink: false\` that carries \`legs\` is a no only for the legs marked \`false\` there: say which, and give the others their own \`probability\`
 - \`GET https://${host}/api/predict-flight?flight_number=${iata}4680\` → \`{ probability, confidence, n_observations }\`
 - \`GET https://${host}/api/plan-route?origin=SFO&destination=JAX\` → ranked itineraries with \`joint_probability\`
 - \`GET https://${host}/api/route-flights?origin=SFO&destination=ORD&date=${exampleDate}\` → the nonstops we have seen on the pair, each with \`probability\`, \`typical_departure\`, \`aircraft_types\` and any assigned tail (\`date\` optional)
@@ -5451,6 +5470,8 @@ function datedAnswerLegs(dated: DatedAnswer | undefined): LegQuery[] {
   }
   // A yes for some legs only names the others too, so they are listed with it.
   if (dated.body.hasStarlink === true) named.push(...unansweredLegs(flights, dated.dayLegs));
+  // So does a no that isn't for all of them, in its own list.
+  else named.push(...(dated.body.legs ?? []));
   const legs: LegQuery[] = [];
   for (const { origin, destination } of inTravelOrder(named)) {
     if (!legs.some((l) => l.origin === origin && l.destination === destination)) {
@@ -5750,7 +5771,8 @@ export function datedPageLines(
   // The card's own caveat, so the preview never promises what the card doesn't.
   // A no read back from the log names its aircraft and dates the sighting: a
   // preview is kept long after the page that made it.
-  const plane = noPlaneLine(dated.body);
+  // A no for some legs says what we hold of the others in that place.
+  const plane = answer.rest ?? noPlaneLine(dated.body);
   const after = answer.firm
     ? `${plane ? ` ${plane}` : ""} ${SWAP_CAVEAT}`
     : forecast

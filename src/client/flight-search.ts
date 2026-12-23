@@ -23,6 +23,7 @@ import {
 } from "../utils/typed-route";
 import { localDay, wireDayChips } from "./day-chips";
 import { esc } from "./esc";
+import type { WireDayLeg } from "./flight-answer";
 import { shareControlHtml } from "./share";
 
 export function permalinkFor(rules: FlightInputRules, raw: string, date: string): string {
@@ -93,6 +94,8 @@ export interface CheckAnyBody {
   reason?: string;
   message?: string;
   flights?: unknown;
+  /** Every leg of the date, on a no that isn't for all of them. */
+  legs?: WireDayLeg[];
 }
 
 /**
@@ -210,7 +213,13 @@ export interface AnswerLead {
 function verdictLabel(d: CheckAnyBody): AnswerLead {
   const p = typeof d.probability === "number" ? d.probability : null;
   if (d.hasStarlink === true) return { label: "Starlink", cls: "text-success" };
-  if (d.hasStarlink === false) return { label: "No Starlink", cls: "text-muted" };
+  if (d.hasStarlink === false) {
+    // A no for some of the date's legs names them: the label stands alone in
+    // "Your flights", where a traveller on another leg reads it too.
+    const nos = (d.legs ?? []).filter((l) => l.hasStarlink === false);
+    const on = nos.map((l) => `${l.origin} → ${l.destination}`).join(" or ");
+    return { label: on ? `No Starlink on ${on}` : "No Starlink", cls: "text-muted" };
+  }
   if (p !== null && d.basis && p === 0) return { label: "Unlikely", cls: "text-muted" };
   if (p !== null) {
     const odds = d.basis

@@ -161,7 +161,11 @@ export function watchVerdictFrom(
     };
   }
   if (a && s.hasStarlink === false) {
-    return { verdict: { state: "no", tail: a.tail, aircraft: a.aircraft, wifi: a.wifi }, leg };
+    const part = s.partNo ? { part: { leg: s.partNo.leg, rest: s.partNo.rest } } : {};
+    return {
+      verdict: { state: "no", tail: a.tail, aircraft: a.aircraft, wifi: a.wifi, ...part },
+      leg,
+    };
   }
   if (s.probability !== null && s.observations !== null) {
     return {

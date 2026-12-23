@@ -64,6 +64,20 @@ interface WireAlternative {
   aircraft_type?: string | null;
 }
 
+/** One leg of `legs`, the wire's list on a no that leaves out a leg of its date. */
+export interface WireDayLeg {
+  origin: string;
+  destination: string;
+  departure_time: number | null;
+  /** Null while we hold no plane for the leg. */
+  tail_number: string | null;
+  hasStarlink: boolean | null;
+  /** The leg's own odds, where its plane is unknown and we have them. */
+  probability?: number;
+  /** Past departures those odds rest on. */
+  n_observations?: number;
+}
+
 /** The subset of the /api/check-flight body the card reads. */
 export interface CheckFlightBody {
   hasStarlink?: boolean | null;
@@ -73,6 +87,8 @@ export interface CheckFlightBody {
   error?: string;
   prediction?: { probability: number; confidence?: string; n_observations?: number };
   flights?: WireFlight[];
+  /** Every leg of the date, on a no that isn't for all of them. */
+  legs?: WireDayLeg[];
   fallback?: { segments?: WireSegment[] };
   /** The scheduled aircraft a type answer names. */
   assignment?: { tail_number?: string | null };
@@ -145,6 +161,8 @@ export interface DayLeg {
   /** A plane a read too old to name it now found on the leg (tail is then
    * null): what that read said, and when it was made (unix seconds). */
   lastRead?: { tail: string; starlink: boolean | null; at: number };
+  /** Beside a no, for a leg with no plane known: the odds its own page gives. */
+  odds?: { probability: number; n_observations: number };
 }
 
 /**
@@ -259,6 +277,10 @@ export interface FlightAnswer {
   firm: boolean;
   /** A partial answer's Starlink legs ("ORD → FLL"), for surfaces that print a figure. */
   yesLegs?: string[];
+  /** The legs a no is for ("LAX → MCO"), where it isn't for the whole day. */
+  noLegs?: string[];
+  /** What we hold of the legs that no leaves out, short enough for a preview. */
+  rest?: string;
   /** A forecast's figure as its headline prints it ("74%", "<1%"). */
   odds?: string;
   /** A no or odds card that drew no route line: why, for its view count.
@@ -591,13 +613,83 @@ export function otherLegsClauses(
   return `${nos.map((c) => `, ${c}`).join("")}${rest.map((c) => `; ${c}`).join("")}`;
 }
 
+const oddsWords = (o: NonNullable<DayLeg["odds"]>) =>
+  `${flightPhrase(o.probability, o.n_observations)} chance of Starlink`;
+
+/**
+ * What a no for some of the date's legs says of each other leg: the APIs'
+ * sentence, the assistant's text and the calendar event all print this. The
+ * card's rows and the page's preview (restInBrief) say the same from `legs`.
+ */
+export function restOfDaySentences(rest: DayLeg[]): string {
+  return rest
+    .map((l) => {
+      const leg = pairLabel(l);
+      if (!l.tail) {
+        return `We have no aircraft for ${leg} yet${l.odds ? `: ${oddsWords(l.odds)}` : ""}.`;
+      }
+      if (l.starlink === null) return `${leg} is on ${l.tail}, which we haven't checked.`;
+      return `${leg} is on ${l.tail}, ${l.starlink ? "with" : "without"} Starlink.`;
+    })
+    .join(" ");
+}
+
+/** The same for a link's preview, whose line is cut at a length: the legs the
+ * headline doesn't name, each in a few words. */
+const restInBrief = (rest: DayLeg[]): string =>
+  rest
+    .filter((l) => l.starlink !== false)
+    .map((l) => {
+      const held = l.tail
+        ? `${l.tail}, not checked`
+        : l.odds
+          ? `${flightPhrase(l.odds.probability, l.odds.n_observations)} chance`
+          : "no aircraft yet";
+      return `${pairLabel(l)}: ${held}.`;
+    })
+    .join(" ");
+
+/** The date's legs on a no that isn't for all of them, split by what the card
+ * says of them: the plane it describes (`named`), the no's legs, the rest. */
+function partNo(body: CheckFlightBody, named: (l: DayLeg) => boolean) {
+  const legs = (body.legs ?? []).map(
+    (l): DayLeg => ({
+      origin: toIata(l.origin),
+      destination: toIata(l.destination),
+      departure_time: l.departure_time,
+      tail: l.tail_number,
+      starlink: l.hasStarlink,
+      dated: true,
+      ...(typeof l.probability === "number"
+        ? { odds: { probability: l.probability, n_observations: l.n_observations ?? 0 } }
+        : {}),
+    })
+  );
+  const nos = legs.filter((l) => l.starlink === false);
+  if (nos.length === 0 || nos.length === legs.length) return null;
+  const rest = legs.filter((l) => !named(l));
+  return {
+    noLegs: [...new Set(nos.map(pairLabel))],
+    others: rest,
+    rest: restInBrief(rest),
+  };
+}
+
+/** The headline of a no: for the flight, or for the legs it is about. */
+const noHeadline = (ctx: AnswerContext, part: ReturnType<typeof partNo>): string => {
+  const day = monthDay(ctx.date, ctx.nowSec);
+  return part
+    ? `No Starlink on ${ctx.flightNumber} ${listed(part.noLegs, "or")} on ${day}`
+    : `No — ${ctx.flightNumber} on ${day} doesn't have Starlink`;
+};
+
 /** A leg's plane from a read too old to name it now: the read, dated, and no Wi-Fi answer. */
 function lastReadHtml(r: NonNullable<DayLeg["lastRead"]>): string {
   const plane = r.starlink === false ? `${tail(r.tail)}, a plane without Starlink` : tail(r.tail);
   return `Not confirmed now. Our last read, ${esc(utcDayTime(r.at))}, had ${plane}`;
 }
 
-/** The legs a partial yes does not cover, each with what we hold and its own page. */
+/** The legs a partial answer does not cover, each with what we hold and its own page. */
 function otherLegsHtml(others: DayLeg[], ctx: AnswerContext): string {
   const blocks = others
     .map((l) => {
@@ -612,6 +704,7 @@ function otherLegsHtml(others: DayLeg[], ctx: AnswerContext): string {
           l.tail ? tail(l.tail) : l.lastRead ? lastReadHtml(l.lastRead) : "Not known to us yet"
         ),
         ...(l.tail ? [row("Wi-Fi", l.starlink === false ? "No Starlink" : unreadWifi(ctx))] : []),
+        ...(l.odds ? [row("Odds", esc(capitalize(oddsWords(l.odds))))] : []),
       ];
       return ` <dl class="mt-3 space-y-1.5 text-sm">${rows.join("")}</dl> <p class="mt-3 text-sm"><a href="${esc(href)}" rel="nofollow" class="text-accent hover:underline">Check ${esc(pairLabel(l))} on its own</a></p>`;
     })
@@ -1098,9 +1191,10 @@ function answerCard(body: CheckFlightBody, ctx: AnswerContext): FlightAnswer {
   if (body.hasStarlink === false && segments.length > 0) {
     const firmNo = segments.every((s) => s.hasStarlink === false);
     const first = segments[0];
-    const headline = firmNo
-      ? `No — ${on} doesn't have Starlink`
-      : uncheckedHeadline(on, segments, ctx);
+    const part = partNo(body, (l) =>
+      segments.some((s) => toIata(s.origin) === l.origin && toIata(s.destination) === l.destination)
+    );
+    const headline = firmNo ? noHeadline(ctx, part) : uncheckedHeadline(on, segments, ctx);
     const segHtml = segments
       .map((s) => {
         const rows = [row("Aircraft", `${tail(s.tail_number)}${typeName(s.aircraft_model)}`)];
@@ -1125,14 +1219,29 @@ function answerCard(body: CheckFlightBody, ctx: AnswerContext): FlightAnswer {
     const html = card(
       tone,
       headline,
-      `${segHtml}${next?.html ?? ""}${swapNote(ctx)}${alternativesHtml(body.sameDayAlternatives, ctx, first.origin ?? ctx.origin)}`
+      `${segHtml}${part?.others.length ? otherLegsHtml(part.others, ctx) : ""}${next?.html ?? ""}${swapNote(ctx)}${alternativesHtml(body.sameDayAlternatives, ctx, first.origin ?? ctx.origin)}`
     );
-    return { tone, headline, html, firm: true, ...missOf(next) };
+    return {
+      tone,
+      headline,
+      html,
+      firm: true,
+      ...(firmNo && part ? { noLegs: part.noLegs, rest: part.rest } : {}),
+      ...missOf(next),
+    };
   }
 
   if (body.hasStarlink === false) {
     const m = body.message?.match(/assigned to tail (\S+), verified as (.+?) WiFi/);
-    const headline = `No — ${on} doesn't have Starlink`;
+    const assigned = body.legs?.find((l) => l.hasStarlink === false && l.tail_number === m?.[1]);
+    const part = partNo(
+      body,
+      (l) =>
+        l.starlink === false &&
+        l.origin === assigned?.origin &&
+        l.destination === assigned?.destination
+    );
+    const headline = noHeadline(ctx, part);
     const detail = m
       ? `The assigned aircraft, ${tail(m[1])}, has ${esc(wifiPhrase(m[2]))}.`
       : esc(body.message ?? body.reason ?? "The assigned aircraft doesn't have Starlink.");
@@ -1142,15 +1251,28 @@ function answerCard(body: CheckFlightBody, ctx: AnswerContext): FlightAnswer {
         : "";
     // Only for the plane the sentence names: a re-check that found another
     // plane draws no route the server read for the first one.
-    const leg = m && ctx.assignedLeg?.tail === m[1] ? ctx.assignedLeg : null;
+    const leg: AssignedLeg | null = !m
+      ? null
+      : ctx.assignedLeg?.tail === m[1]
+        ? ctx.assignedLeg
+        : assigned
+          ? { ...assigned, tail: m[1] }
+          : null;
     const origin = body.flights?.[0]?.departure_airport ?? leg?.origin ?? ctx.origin;
     const next = routeLine(ctx, { no: true, origin: leg?.origin, destination: leg?.destination });
     const html = card(
       "no",
       headline,
-      `<p class="mt-2 text-sm text-secondary">${detail}${degraded}</p>${leg ? assignedRows(leg, ctx) : ""}${next.html}${swapNote(ctx)}${alternativesHtml(body.sameDayAlternatives, ctx, origin)}`
+      `<p class="mt-2 text-sm text-secondary">${detail}${degraded}</p>${leg ? assignedRows(leg, ctx) : ""}${part ? otherLegsHtml(part.others, ctx) : ""}${next.html}${swapNote(ctx)}${alternativesHtml(body.sameDayAlternatives, ctx, origin)}`
     );
-    return { tone: "no", headline, html, firm: true, ...missOf(next) };
+    return {
+      tone: "no",
+      headline,
+      html,
+      firm: true,
+      ...(part ? { noLegs: part.noLegs, rest: part.rest } : {}),
+      ...missOf(next),
+    };
   }
 
   const pred = body.prediction;

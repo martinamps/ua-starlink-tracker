@@ -40,7 +40,14 @@ export type WatchVerdict =
       /** listedWording's status for this airline; the united wording when absent. */
       listedStatus?: string;
     }
-  | { state: "no"; tail: string | null; aircraft: string | null; wifi: string | null }
+  | {
+      state: "no";
+      tail: string | null;
+      aircraft: string | null;
+      wifi: string | null;
+      /** A no for one leg of the date: that leg, and what we hold of the rest. */
+      part?: { leg: string; rest: string };
+    }
   /** Every leg of the flight that day is listed as cancelled, or without
    * `confirmed` may be; `message` says so. */
   | { state: "cancelled"; confirmed: boolean; message: string }
@@ -172,10 +179,9 @@ export function watchSummary(input: WatchIcsInput): string {
       break;
     }
     case "no":
-      body = `${fn} · No Starlink${aircraftSuffix([
-        verdict.tail,
-        isNoWifi(verdict.wifi) ? "no WiFi" : (verdict.wifi?.trim() ?? null),
-      ])}`;
+      body = `${fn} · No Starlink${verdict.part ? ` on ${verdict.part.leg.replace(" → ", "→")}` : ""}${aircraftSuffix(
+        [verdict.tail, isNoWifi(verdict.wifi) ? "no WiFi" : (verdict.wifi?.trim() ?? null)]
+      )}`;
       break;
     case "cancelled":
       body = cancelledSummary(fn, dep, arr, verdict.confirmed);
@@ -263,6 +269,9 @@ export function watchDescription(input: WatchIcsInput): string[] {
       lines.push(
         `Aircraft: ${verdict.tail ?? "assigned"}${verdict.aircraft ? ` (${verdict.aircraft})` : ""} — ${describeNonStarlinkWifi(verdict.wifi)}, not Starlink.`
       );
+      if (verdict.part) {
+        lines.push(`That is the ${verdict.part.leg} leg only. ${verdict.part.rest}`);
+      }
       break;
     case "none":
       lines.push(verdict.message ?? pending);

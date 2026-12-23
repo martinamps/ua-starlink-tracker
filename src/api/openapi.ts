@@ -66,6 +66,9 @@ const obj = (
 
 const UNIX = "Unix time, seconds";
 
+const PART_NO_LEGS =
+  "Set beside `hasStarlink` `false` when the number flies more than one leg that day and the no is not for all of them: every leg we know of, in the order they fly. Absent on a no for the whole flight.";
+
 const SCHEMAS: Record<string, Schema> = {
   Error: obj(
     {
@@ -110,6 +113,20 @@ const SCHEMAS: Record<string, Schema> = {
     },
     ["origin", "destination", "match", "otherLegs"],
     "Present only when `origin` or `destination` was sent."
+  ),
+  DayLeg: obj(
+    {
+      origin: str("IATA code"),
+      destination: str("IATA code"),
+      departure_time: orNull(int(UNIX)),
+      tail_number: orNull(str("`null` while we hold no aircraft for the leg.")),
+      hasStarlink: orNull(
+        bool("`false`: its aircraft has no Starlink. `null`: no aircraft yet, or one not checked.")
+      ),
+      probability: num("0 to 1: the leg's own odds, where its aircraft is not known yet."),
+      n_observations: int("Past departures those odds rest on."),
+    },
+    ["origin", "destination", "departure_time", "tail_number", "hasStarlink"]
   ),
   CheckFlightFlight: obj(
     {
@@ -237,6 +254,7 @@ const SCHEMAS: Record<string, Schema> = {
         "Set when a live lookup lists the flight number on days before and after the date asked and not on it, with the nearest of each. The flight may not run that day, so no odds are given. Absent otherwise."
       ),
       leg: ref("Leg"),
+      legs: arr(ref("DayLeg"), PART_NO_LEGS),
       flights: arr(
         ref("CheckFlightFlight"),
         "Starlink-equipped aircraft assigned to the flight; empty when there is none, or none yet."
@@ -279,7 +297,7 @@ const SCHEMAS: Record<string, Schema> = {
         "What an answer by type or odds rests on, such as `schedule` or `history` for Qatar Airways, or `airline_statement` for a Virgin Australia number Qatar Airways flies."
       ),
       n_recent_observations: int(),
-      reason: str("The answer in one sentence."),
+      reason: str("The answer in one sentence, or one for each leg beside `legs`."),
       cancelled: bool(
         "`true`: the flight, or the leg asked for, is listed as cancelled that date; no aircraft and no odds apply. Absent otherwise."
       ),
@@ -302,6 +320,7 @@ const SCHEMAS: Record<string, Schema> = {
         "The flight's legs listed as cancelled that date. Without `cancelled` or `possibly_cancelled`, the answer is about its other legs. Absent when there are none."
       ),
       leg: ref("Leg"),
+      legs: arr(ref("DayLeg"), PART_NO_LEGS),
       flights: arr(ref("AnyFlightLeg")),
       flight_number_note: str("Which number is sold today, for a retired flight-number code."),
     },
