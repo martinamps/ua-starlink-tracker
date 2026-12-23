@@ -17,7 +17,7 @@ import {
   statedCountSeries,
   statesFloor,
 } from "../src/airlines/count-history";
-import { statesCount } from "../src/airlines/published-count";
+import { statedLead, statesCount } from "../src/airlines/published-count";
 import {
   AIRLINE_FACTS,
   type AirlineFactsEntry,
@@ -115,11 +115,16 @@ describe("the counts the chart reads", () => {
     }
   });
 
-  test("an entry named for several airlines credits one of them", () => {
+  test("an entry named for several airlines credits one of them, or all where its count is theirs", () => {
     for (const s of series) {
       const e = entryOf(s.slug);
       if (!e.brandCodes && !e.sharedCodeBrands?.length) continue;
-      if (e.statedCount?.of === "group") continue;
+      if (statedLead(e)?.of === "group") {
+        for (const b of [e.shortName, ...Object.values(e.brandCodes ?? {}).map((x) => x.name)]) {
+          expect(s.name, s.slug).toContain(b.replace(/ Airlines$/, ""));
+        }
+        continue;
+      }
       expect(s.name, s.slug).not.toBe(e.name);
       expect(s.name, s.slug).not.toContain("&");
     }
@@ -191,6 +196,16 @@ describe("the counts the chart reads", () => {
       ["2026-08-01", 12, "airline"],
       ["2026-10-01", 30, "report"],
     ]);
+  });
+
+  // Korean Air's 15 of October 26, 2026 on the line it shares with Asiana.
+  test("what a source leaves open about a count is said beside its point", () => {
+    const noted = points.filter(({ point }) => point.note);
+    expect(noted.length).toBeGreaterThan(0);
+    const html = readableText(renderToStaticMarkup(createElement(StatedCountsSection, { series })));
+    for (const { point } of noted) {
+      expect(html.split(`. ${point.note}`).length, point.note).toBeGreaterThan(1);
+    }
   });
 
   test("an earlier count whose fact no longer says so is dropped, not drawn", () => {
@@ -656,7 +671,8 @@ describe("the chart as drawn", () => {
         const text = readableText(lineOf(svg, s.slug).match(/<text[\s\S]*<\/text>/)?.[0] ?? "")
           .replace(/<[^>]+>/g, "")
           .trim();
-        expect(text).toBe(`${s.name} ${countLabel(s.points[s.points.length - 1])}`);
+        const name = svg.includes('data-count-chart="phone"') ? (s.short ?? s.name) : s.name;
+        expect(text).toBe(`${name} ${countLabel(s.points[s.points.length - 1])}`);
       }
     }
   });

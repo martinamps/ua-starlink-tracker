@@ -124,15 +124,16 @@ describe("untrackedAirlineInfo", () => {
       LX: "SWISS",
       OS: "Austrian Airlines",
       SN: "Brussels Airlines",
-      OZ: "25 by Asiana Airlines",
+      OZ: "Asiana Airlines became part of Korean Air",
       VY: "Vueling",
     };
     for (const [code, words] of Object.entries(quotes)) {
       expect(untrackedAirlineInfo(`${code}100`)?.fact, code).toContain(words);
     }
-    // The two airlines' December 10 count is newer than Asiana's own page,
-    // and names Asiana's share.
-    expect(untrackedAirlineInfo("OZ100")?.source.url).toContain("news1.kr");
+    // The merger is Asiana's news: a Korean Air number still answers with the
+    // count, which names each airline's share.
+    expect(untrackedAirlineInfo("OZ100")?.source.url).toContain("news.koreanair.com");
+    expect(untrackedAirlineInfo("KE100")?.fact).toContain("25 at Asiana Airlines");
     // Lufthansa's own code still answers with its newest word.
     expect(untrackedAirlineInfo("LH100")?.fact).toContain(
       "Lufthansa Group said on December 17, 2026"

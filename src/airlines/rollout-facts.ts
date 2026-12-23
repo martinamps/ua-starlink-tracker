@@ -2175,7 +2175,7 @@ export const AIRLINE_FACTS: AirlineFactsEntry[] = [
     // Asiana only: Jin Air, Air Busan and Air Seoul have their own entry
     // (jin-air), dated by Korean Air's December 5, 2025 release.
     summary:
-      "Korean Air began free Starlink on September 15, 2026 with three Airbus A350-900s and one Boeing 777-300ER, and said on October 26, 2026 that 15 aircraft were fitted and that its goal was to finish fitting most aircraft, Asiana's included, by the first half of 2027. Korean Air and Asiana had it on 55 aircraft as of December 10, 2026, 30 at Korean Air and 25 at Asiana, as reported by News1.",
+      "Korean Air began free Starlink on September 15, 2026. On December 10, 2026 it counted 55 aircraft with it, 30 at Korean Air and 25 at Asiana Airlines; its goal was to finish fitting most aircraft, Asiana's included, by the first half of 2027. Asiana became part of Korean Air on December 17, 2026, and its flights now carry Korean Air numbers.",
     // Korean Air's own words only: nothing held says how Asiana's portal works.
     flyerCheck: {
       text: "On a Korean Air aircraft with Starlink, you join the cabin network (wifi.koreanair.com) and the Korean Air Wi-Fi portal lets you on once you enter the name and seat number on your boarding pass and watch an advert. A Korean Air aircraft not yet converted keeps the airline's older paid Wi-Fi for the time being.",
@@ -2260,8 +2260,10 @@ export const AIRLINE_FACTS: AirlineFactsEntry[] = [
         // "Most" (대부분), not all: the September report above says all by
         // the end of 2027, and the airline's later words do not repeat that.
         // The article's own count is older than the November one below.
+        // Said again on December 10, in the report cited for the 55 below.
         fact: "Korean Air says its goal is to finish fitting most aircraft, Asiana's included, by the first half of 2027.",
         asOf: "2026-10-26",
+        goals: [{ by: "2027-06-30" }],
         source: {
           label: "Korean Air newsroom (interview, in Korean)",
           url: "https://news.koreanair.com/%ec%9d%b8%ed%84%b0%eb%b7%b0-%eb%8c%80%ed%95%9c%ed%95%ad%ea%b3%b5%ec%9d%98-%ec%8a%a4%ed%83%80%eb%a7%81%ed%81%ac-%ea%b8%b0%eb%b0%98-%ea%b8%b0%eb%82%b4-%ec%99%80%ec%9d%b4%ed%8c%8c%ec%9d%b4%eb%8a%94/",
@@ -2275,9 +2277,8 @@ export const AIRLINE_FACTS: AirlineFactsEntry[] = [
         // aircraft are among the 15, so the fact speaks for no one brand.
         fact: "Korean Air said equipment had been fitted on 15 aircraft a month and ten days after the service began, at two to three days of work per aircraft on average, and that fitted aircraft would fly domestic routes as well as short-, medium- and long-haul international ones.",
         asOf: "2026-10-26",
-        // Korean Air's own count. The interview does not say whether Asiana's
-        // aircraft are among the 15. No `of`, for that reason: the list, where
-        // this entry carries both names, prints no count.
+        // Korean Air's own count, with no `of`: the interview does not say
+        // whether Asiana's aircraft are among the 15.
         statedCount: {
           count: 15,
           counts: "aircraft",
@@ -2292,16 +2293,17 @@ export const AIRLINE_FACTS: AirlineFactsEntry[] = [
       {
         fact: "Korean Air and Asiana have expanded free Starlink from 14 to 42 aircraft, 20.2% of their combined fleet of 208.",
         accessed: "2026-11-17",
+        superseded: true,
+        replacedBy: { asOf: "2026-12-10", opens: "Korean Air said on December 10, 2026" },
         source: {
           label: "Aju Press",
           url: "https://www.ajupress.com/view/20261117160470611",
         },
       },
       {
-        // News1's English edition, from Korean Air's press day of December 10:
-        // "As of Dec. 10, 55 aircraft were equipped with Starlink Wi-Fi: 30
-        // operated by Korean Air and 25 by Asiana Airlines."
-        fact: "As of December 10, 2026, 55 aircraft were equipped with Starlink Wi-Fi: 30 operated by Korean Air and 25 by Asiana Airlines.",
+        // In Korean: "아시아나항공을 포함해 총 55대의 항공기에서 운영 중이라고
+        // 밝혔다", then each airline's aircraft by type.
+        fact: "Korean Air said on December 10, 2026 that its Starlink Wi-Fi was running on 55 aircraft, Asiana's included: 30 at Korean Air (21 Boeing 777-300ERs, two 737-800s, three Airbus A350-900s and four A330-300s) and 25 at Asiana Airlines (14 A350-900s and 11 A330-300s).",
         asOf: "2026-12-10",
         statedCount: {
           count: 55,
@@ -2310,18 +2312,25 @@ export const AIRLINE_FACTS: AirlineFactsEntry[] = [
           of: "group",
         },
         source: {
-          label: "News1",
-          url: "https://www.news1.kr/en/industry/1000021118",
+          label: "Sisa Magazine (in Korean)",
+          url: "https://www.sisamagazine.co.kr/article/1000000001506",
           by: "report",
         },
       },
       {
-        fact: "Asiana offers Starlink on select routes flown by 14 A350s and 7 A330s, and says it cannot confirm in advance whether a given flight will have it because aircraft assignments can change.",
-        accessed: "2026-11-17",
+        // Korean Air's release: "이날부터 기존 아시아나항공 항공편(OZ)은
+        // 대한항공 항공편(KE)으로 모두 변경된다" and "스타링크 기반 기내
+        // 와이파이는 통합 항공사 출범 이후 더 많은 항공기에서 이용할 수 있다".
+        // Held for Asiana's code, so that a lookup under OZ says it first.
+        // Asiana's own Wi-Fi page, which this entry cited for 14 A350s and
+        // seven A330s, went with its site.
+        fact: "Asiana Airlines became part of Korean Air on December 17, 2026, and from that day its flights carry Korean Air (KE) numbers. Korean Air said its Starlink Wi-Fi would be on more aircraft after the merger.",
+        asOf: "2026-12-17",
         brands: ["OZ"],
         source: {
-          label: "Asiana Airlines",
-          url: "https://flyasiana.com/C/US/EN/contents/inflight-wi-fi",
+          label: "Korean Air newsroom (in Korean)",
+          url: "https://news.koreanair.com/2026%eb%85%84-12%ec%9b%94-17%ec%9d%bc-%ed%86%b5%ed%95%a9-%eb%8c%80%ed%95%9c%ed%95%ad%ea%b3%b5-%ec%b6%9c%eb%b2%94-%eb%8c%80%ed%95%9c%eb%af%bc%ea%b5%ad-%ed%95%ad%ea%b3%b5%ec%82%b0%ec%97%85/",
+          by: "airline",
         },
       },
     ],

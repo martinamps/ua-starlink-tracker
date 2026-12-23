@@ -101,8 +101,6 @@ describe("rollout-facts structure", () => {
   // A release can truly be dated the day it is added; such a fact is named
   // here by its URL, and the entry is inert once that day has passed.
   const RELEASED_THE_DAY_ADDED = new Set([
-    // News1's report of Korean Air's December 10, 2026 count, added the same day.
-    "https://www.news1.kr/en/industry/1000021118",
     // Air New Zealand's release of November 30, 2026, added the same day.
     "https://www.airnewzealandnewsroom.com/press-release-2026-air-new-zealand-takes-customer-experience-to-new-heights-with-starlink-wi-fi-new-cabins-and-more-choice",
     // ANA's Starlink (Boeing 787) and SES (E190-E2) releases of December 25, 2026, added the same day.

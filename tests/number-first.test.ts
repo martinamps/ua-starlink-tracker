@@ -19,6 +19,7 @@ import {
   leadCountCredit,
   leadCountOwner,
   leadCountUnit,
+  listed,
   listedLead,
   ownCountAsOf,
   statedLead,
@@ -594,7 +595,7 @@ describe("the hub's /airlines list", () => {
 
 // The list's row carries the entry's whole name. Under "Korean Air & Asiana
 // Airlines" a bare 15 read as the two airlines' count, beside a summary that
-// says 42 for the two.
+// said 42 for the two.
 describe("a count under a name of several airlines", () => {
   const several = (e: AirlineFactsEntry) => Boolean(e.brandCodes || e.sharedCodeBrands?.length);
   const group = AIRLINE_FACTS.find((e) => several(e) && statedLead(e));
@@ -642,7 +643,7 @@ describe("a count under a name of several airlines", () => {
     }
   });
 
-  // Korean Air's 15 led a page whose next paragraph gives 42 for Korean Air
+  // Korean Air's 15 once led a page whose next paragraph gave 42 for Korean Air
   // and Asiana together, in the same words as a one-airline page's figure.
   test("on its own page, a count that does not say whose aircraft it counts says who counted", () => {
     const bare = withOf(undefined);
@@ -663,7 +664,14 @@ describe("a count under a name of several airlines", () => {
       const said = withOf(of);
       const saidLead = statedLead(said) as LeadCount;
       expect(leadCountOwner(said, saidLead), of).toBeNull();
-      expect(leadCountUnit(said, saidLead), of).toBe(`${lead.counts} with Starlink`);
+      // The page's heading names one airline: the group's count says it is
+      // everyone's.
+      const names = Object.values(group.brandCodes ?? {}).map((b) => b.name);
+      expect(leadCountUnit(said, saidLead), of).toBe(
+        of === "group"
+          ? `${lead.counts} with Starlink, ${listed([group.shortName, ...names])} together`
+          : `${lead.counts} with Starlink`
+      );
       expect(leadCountCredit(said, saidLead), of).toStartWith(`per ${group.shortName} `);
     }
     const reported = withLeadFact(group, () => ({ statedCount: { ...held, by: "report" } }));

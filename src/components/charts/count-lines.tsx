@@ -47,6 +47,8 @@ const MARK_R = 4;
 
 const whose = (p: CountPoint) =>
   p.by === "airline" ? "The airline's own" : "A publisher's report";
+/** The same, with what the source leaves open about the count. */
+const whoseInFull = (p: CountPoint) => `${whose(p)}${p.note ? `. ${p.note}` : ""}`;
 
 function Line({ placed }: { placed: PlacedSeries }) {
   const { series, color, marks, label } = placed;
@@ -65,7 +67,7 @@ function Line({ placed }: { placed: PlacedSeries }) {
       {marks.map((m) => (
         <g key={m.point.on}>
           <title>
-            {`${series.name}: ${countWords(m.point)} on ${formatFactDate(m.point.on)}. ${whose(m.point)}, ${m.point.source.label}.`}
+            {`${series.name}: ${countWords(m.point)} on ${formatFactDate(m.point.on)}. ${whose(m.point)}, ${m.point.source.label}.${m.point.note ? ` ${m.point.note}.` : ""}`}
           </title>
           {/* A wider target than the mark, so the browser's own tooltip is easy to reach. */}
           <circle cx={m.x} cy={m.y} r={MARK_R * 2.5} fill="transparent" />
@@ -268,10 +270,10 @@ function CountsTable({ series, all }: { series: CountSeries[]; all: readonly Cou
                   {" with Starlink"}
                 </span>
               </Td>
-              <Td className={`${WHOSE_COLUMN} text-secondary align-top pr-3`}>{whose(p)}</Td>
+              <Td className={`${WHOSE_COLUMN} text-secondary align-top pr-3`}>{whoseInFull(p)}</Td>
               <Td className="align-top">
                 <SourceLink source={p.source} />
-                <span className={WHOSE_UNDER_SOURCE}>{whose(p)}</span>
+                <span className={WHOSE_UNDER_SOURCE}>{whoseInFull(p)}</span>
               </Td>
             </tr>
           ))}
