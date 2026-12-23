@@ -94,7 +94,7 @@ export interface CheckAnyBody {
   reason?: string;
   message?: string;
   flights?: unknown;
-  /** Every leg of the date, on a no that isn't for all of them. */
+  /** Every leg of the date, on a yes or no that isn't for all of them. */
   legs?: WireDayLeg[];
 }
 
@@ -184,7 +184,8 @@ export function checkAnyHtml(d: CheckAnyBody, community: boolean, tracked: strin
   }
   const sentence = esc(plainWords(d.reason || d.message || ""));
   if (community) {
-    return `${d.hasStarlink === true ? '<span class="text-success">Starlink (listed, not confirmed)</span> · ' : ""}${sentence}`;
+    const { label, cls } = verdictLabel(d);
+    return `${d.hasStarlink === true ? `<span class="${cls}">${esc(label)} (listed, not confirmed)</span> · ` : ""}${sentence}`;
   }
   const stated = d.airline_statement ? STATEMENT_LABELS[d.airline_statement.answer] : undefined;
   if (d.airline_statement && stated) {
@@ -196,11 +197,11 @@ export function checkAnyHtml(d: CheckAnyBody, community: boolean, tracked: strin
     return `<span class="${stated[1]}">${stated[0]}</span> · ${esc(d.airline || "")} · ${esc(plainWords(rest))} (${links})`;
   }
   const { label, cls } = verdictLabel(d);
-  return `<span class="${cls}">${label}</span> · ${esc(d.airline || "")} · ${sentence}`;
+  return `<span class="${cls}">${esc(label)}</span> · ${esc(d.airline || "")} · ${sentence}`;
 }
 
 /** The colours a check-any label takes; "Your flights" keeps one by name. */
-export const LEAD_CLASSES = ["text-success", "text-muted", "text-accent"] as const;
+export const LEAD_CLASSES = ["text-success", "text-warn", "text-muted", "text-accent"] as const;
 export type LeadClass = (typeof LEAD_CLASSES)[number];
 
 export interface AnswerLead {
@@ -212,13 +213,21 @@ export interface AnswerLead {
 
 function verdictLabel(d: CheckAnyBody): AnswerLead {
   const p = typeof d.probability === "number" ? d.probability : null;
-  if (d.hasStarlink === true) return { label: "Starlink", cls: "text-success" };
-  if (d.hasStarlink === false) {
-    // A no for some of the date's legs names them: the label stands alone in
-    // "Your flights", where a traveller on another leg reads it too.
-    const nos = (d.legs ?? []).filter((l) => l.hasStarlink === false);
-    const on = nos.map((l) => `${l.origin} → ${l.destination}`).join(" or ");
-    return { label: on ? `No Starlink on ${on}` : "No Starlink", cls: "text-muted" };
+  if (typeof d.hasStarlink === "boolean") {
+    // An answer for some of the date's legs names them: the label stands alone
+    // in "Your flights", where a traveller on another leg reads it too. A yes
+    // for some takes the colour the flight page gives it, not a yes's green.
+    const on = (d.legs ?? [])
+      .filter((l) => l.hasStarlink === d.hasStarlink)
+      .map((l) => `${l.origin} → ${l.destination}`);
+    return d.hasStarlink
+      ? on.length > 0
+        ? { label: `Starlink on ${on.join(" and ")}`, cls: "text-warn" }
+        : { label: "Starlink", cls: "text-success" }
+      : {
+          label: on.length > 0 ? `No Starlink on ${on.join(" or ")}` : "No Starlink",
+          cls: "text-muted",
+        };
   }
   if (p !== null && d.basis && p === 0) return { label: "Unlikely", cls: "text-muted" };
   if (p !== null) {

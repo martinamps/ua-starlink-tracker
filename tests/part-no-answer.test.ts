@@ -189,7 +189,10 @@ const api = (fn: string, leg = "") =>
 const any = (fn: string) =>
   jsonOf(app, `/api/check-any-flight?flight_number=${fn}&date=${DATE}`, HUB);
 
-const NO_PLANE = /We have no aircraft for MCO → SFO yet: (about \d+%) chance of Starlink\./;
+/** The other leg, held for other days only: never told as a leg of this one. */
+const NO_PLANE =
+  /This number may also fly MCO → SFO that day, as on some other days\. We have no aircraft for that leg yet: (about \d+%) chance of Starlink if it flies\./;
+const MAY_FLY = "Another leg it may fly that day";
 
 describe("the dated page of a day whose no is for one leg", () => {
   for (const fn of ["UA1621", "UA1616"]) {
@@ -204,7 +207,9 @@ describe("the dated page of a day whose no is for one leg", () => {
 
     test(`${fn}: the other leg stands in the card with the odds its own page gives`, async () => {
       const p = await dated(fn);
-      expect(p.text).toContain("The other leg that day");
+      expect(p.text).toContain(MAY_FLY);
+      expect(p.text).toContain("May not fly. We know this leg from other days");
+      expect(p.text).toMatch(/About \d+% chance of Starlink, if it flies/);
       const odds = p.text.match(/(About \d+%) chance of Starlink/)?.[1] ?? "";
       expect(odds).not.toBe("");
       const own = "?origin=MCO&destination=SFO";
@@ -216,7 +221,9 @@ describe("the dated page of a day whose no is for one leg", () => {
       const p = await dated(fn);
       expect(p.description).toContain(p.heading);
       // Whole, odds included: a preview's line is cut at a length.
-      expect(p.description).toMatch(/ MCO → SFO: about \d+% chance\. Aircraft can be swapped/);
+      expect(p.description).toMatch(
+        / If flown, MCO → SFO about \d+% chance\. Aircraft can be swapped/
+      );
       expect(p.flights).toEqual(["LAX-MCO", "MCO-SFO"]);
     });
 
@@ -230,7 +237,7 @@ describe("the dated page of a day whose no is for one leg", () => {
       const redrawn = renderFlightAnswer((await api(fn)) as CheckFlightBody, ctx);
       expect(redrawn.headline).toBe(p.heading);
       expect(redrawn.noLegs).toEqual(["LAX → MCO"]);
-      expect(readableText(redrawn.html)).toContain("The other leg that day");
+      expect(readableText(redrawn.html)).toContain(MAY_FLY);
     });
   }
 
@@ -246,8 +253,14 @@ describe("the dated page of a day whose no is for one leg", () => {
   test("a plane read too long ago is not named on the other leg: it has its odds", async () => {
     const p = await dated("UA1632");
     expect(p.heading).toContain("LAX → MCO");
-    expect(p.text).toMatch(/About \d+% chance of Starlink/);
+    // Held for this date, on a plane not named now: a leg of the day, no "may".
+    expect(p.text).toContain("The other leg that day");
+    expect(p.text).toMatch(/About \d+% chance of Starlink(?!, if)/);
     expect(p.text).not.toContain("N2NO");
+    const body = await api("UA1632");
+    expect(body.message).toMatch(/We have no aircraft for MCO → SFO yet: about \d+% chance/);
+    expect(body.message).not.toContain("may also fly");
+    expect(body.legs.map((l: { scheduled: boolean }) => l.scheduled)).toEqual([true, true]);
   });
 
   test("an unchecked plane on the other leg is named, with no odds and no no", async () => {
@@ -292,12 +305,18 @@ describe("the APIs on such a day only add", () => {
         expect(body.flights).toEqual([]);
         expect(body.legs).toHaveLength(2);
         const [no, other] = body.legs;
-        expect(no).toMatchObject({ origin: "LAX", destination: "MCO", hasStarlink: false });
+        expect(no).toMatchObject({
+          origin: "LAX",
+          destination: "MCO",
+          scheduled: true,
+          hasStarlink: false,
+        });
         expect(no.tail_number).toMatch(/^N/);
         expect(no).not.toHaveProperty("probability");
         expect(other).toMatchObject({
           origin: "MCO",
           destination: "SFO",
+          scheduled: false,
           tail_number: null,
           hasStarlink: null,
         });
@@ -348,7 +367,7 @@ describe("a no that covers the day keeps its words and its keys", () => {
       }
       const p = await dated(fn);
       expect(p.heading).toMatch(withDay(/^No — UA16\d\d on <day> doesn't have Starlink$/, DATE));
-      expect(p.text).not.toContain("The other leg that day");
+      expect(p.text).not.toMatch(/The other leg that day|it may fly that day/);
       const { text } = await mcpTool(app, UA, "check_flight", { flight_number: fn, date: DATE });
       expect(text).toStartWith(`❌ No Starlink: ${fn} on `);
     });
@@ -359,7 +378,7 @@ describe("a no that covers the day keeps its words and its keys", () => {
     expect(body.hasStarlink).toBe(false);
     expect(body).not.toHaveProperty("legs");
     const p = await dated("UA1621", "?origin=LAX&destination=MCO");
-    expect(p.text).not.toContain("The other leg that day");
+    expect(p.text).not.toMatch(/The other leg that day|it may fly that day/);
   });
 });
 
@@ -385,7 +404,7 @@ describe("the other surfaces name the leg too", () => {
   test("the hub's label and its row in Your flights", async () => {
     const body = await any("UA1621");
     expect(checkAnyLead(body, false)?.label).toBe("No Starlink on LAX → MCO");
-    expect(checkAnyHtml(body, false)).toContain("We have no aircraft for MCO → SFO yet");
+    expect(checkAnyHtml(body, false)).toMatch(NO_PLANE);
     expect(checkAnyLead(await any("UA1640"), false)?.label).toBe("No Starlink");
   });
 
@@ -396,7 +415,9 @@ describe("the other surfaces name the leg too", () => {
         .replace(/\\,/g, ",");
     const part = await event("UA1621");
     expect(part).toMatch(/SUMMARY:UA1621 · No Starlink on LAX→MCO \(N1NO, Viasat\)/);
-    expect(part).toMatch(/That is the LAX → MCO leg only\. We have no aircraft for MCO → SFO yet/);
+    expect(part).toMatch(
+      /That is the LAX → MCO leg only\. This number may also fly MCO → SFO that day/
+    );
     expect(await event("UA1640")).toMatch(/SUMMARY:UA1640 · No Starlink \(N1NO, Viasat\)/);
   });
 });

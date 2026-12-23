@@ -173,7 +173,7 @@ import {
   type FlightVerdict,
   type LegResolution,
   type OtherLeg,
-  type PartNo,
+  type PartAnswer,
   type ResolveDeps,
   SWAP_DEGRADED_NOTE,
   answersOtherLeg,
@@ -997,7 +997,7 @@ function partNoText(
   date: string,
   unchecked: NamedLeg[],
   checked: { leg: NamedLeg; plane: string }[],
-  /** The date's legs, where the lookup's own are not all of them (PartNo). */
+  /** The date's legs, where the lookup's own are not all of them (PartAnswer). */
   day: DayLeg[] | undefined
 ): string {
   const label = legLabeller([...unchecked, ...checked.map((c) => c.leg)]);
@@ -1015,7 +1015,7 @@ function partNoText(
 function legNoText(
   normalized: string,
   date: string,
-  { leg, rest }: PartNo,
+  { leg, rest }: PartAnswer,
   plane: string,
   degraded: string
 ): string {

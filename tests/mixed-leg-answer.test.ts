@@ -267,7 +267,7 @@ describe("a dated page, no leg chosen, whose yes holds for one leg only", () => 
   test("the other leg has no plane on record: the answer names its leg and says so", async () => {
     const p = await page(`/check-flight/UA403/${DATE}`);
     const answer = withDay(
-      /^UA403 on <day> has Starlink on FLL → ORD \(N1YES, verified\); we have no aircraft for DEN → FLL yet$/,
+      /^UA403 on <day> has Starlink on FLL → ORD \(N1YES, verified\); it may also fly DEN → FLL \(no aircraft yet\)$/,
       DATE
     );
     expect(p.heading).toMatch(answer);
@@ -288,7 +288,10 @@ describe("a dated page, no leg chosen, whose yes holds for one leg only", () => 
 
   test("the card shows the other leg and links its own page", async () => {
     const p = await page(`/check-flight/UA403/${DATE}`);
-    expect(p.text).toContain("The other leg that day");
+    // Held for other days only: never told as a leg of this one.
+    expect(p.text).toContain("Another leg it may fly that day");
+    expect(p.text).toContain("May not fly. We know this leg from other days");
+    expect(p.text).not.toContain("The other leg that day");
     expect(p.text).toContain("Not known to us yet");
     expect(decode(p.html)).toContain(
       `href="/check-flight/UA403/${DATE}?origin=DEN&destination=FLL"`
@@ -348,7 +351,7 @@ describe("a dated page, no leg chosen, whose yes holds for one leg only", () => 
 
   test("two routings into one airport count as one leg, the more usual one", async () => {
     const p = await page(`/check-flight/UA1740/${DATE}`);
-    expect(p.heading).toContain("we have no aircraft for DEN → FLL yet");
+    expect(p.heading).toContain("it may also fly DEN → FLL (no aircraft yet)");
     expect(p.heading).not.toContain("IAD");
   });
 
@@ -356,7 +359,7 @@ describe("a dated page, no leg chosen, whose yes holds for one leg only", () => 
     const p = await page(`/check-flight/AS1900/${DATE}`, SITES.alaska.canonicalHost);
     expect(p.heading).toMatch(
       withDay(
-        /^AS1900 on <day> has Starlink on SEA → PDX \(N1ASYES, [^)]+\); we have no aircraft for PDX → SFO yet$/,
+        /^AS1900 on <day> has Starlink on SEA → PDX \(N1ASYES, [^)]+\); it may also fly PDX → SFO \(no aircraft yet\)$/,
         DATE
       )
     );
@@ -401,10 +404,11 @@ describe("pages whose answer already covers what it says keep their lines", () =
     expect(p.html).not.toContain("dayLegs");
   });
 
-  test("the API body of the mixed day is the one it was: no new key", async () => {
+  test("the API body of the mixed day keeps every key it had, and adds legs alone", async () => {
     const json = await jsonOf(app, `/api/check-flight?flight_number=UA403&date=${DATE}`, UA);
-    expect(Object.keys(json)).toEqual(["hasStarlink", "confidence", "flights"]);
+    expect(Object.keys(json)).toEqual(["hasStarlink", "confidence", "legs", "flights"]);
     expect(json.hasStarlink).toBe(true);
+    expect(json.flights.map((f: { tail_number: string }) => f.tail_number)).toEqual(["N1YES"]);
   });
 
   test("a date with no aircraft yet hands the browser the number's legs, and prints none", async () => {
@@ -450,7 +454,7 @@ describe("the assistant's check_flight on a day its yes holds for some legs only
   test("the leg with no plane is named, and the Starlink leg keeps its aircraft line", async () => {
     const { text } = await mcpTool(app, UA, "check_flight", { flight_number: "UA403", date: DATE });
     expect(firstLine(text)).toBe(
-      `⚠️ Starlink on some legs only — UA403 on ${DATE} has Starlink on FLL → ORD (N1YES, verified); we have no aircraft for DEN → FLL yet.`
+      `⚠️ Starlink on some legs only — UA403 on ${DATE} has Starlink on FLL → ORD (N1YES, verified); it may also fly DEN → FLL (no aircraft yet).`
     );
     expect(text).toContain("- UA403 (FLL→ORD) on Boeing 737-900 tail N1YES");
   });
@@ -545,7 +549,7 @@ describe("the answer card's partial yes, from the API body and the page's legs",
     });
     expect(answer.tone).toBe("partial");
     expect(answer.headline).toMatch(
-      /has Starlink on FLL → ORD \(N1YES, verified\); we have no aircraft for DEN → FLL yet$/
+      /has Starlink on FLL → ORD \(N1YES, verified\); it may also fly DEN → FLL \(no aircraft yet\)$/
     );
     expect(answer.yesLegs).toEqual(["FLL → ORD"]);
     // Trimmed to the uncovered legs, as the server stores them, it reads the same.
@@ -564,7 +568,7 @@ describe("the answer card's partial yes, from the API body and the page's legs",
       dayLegs,
     });
     expect(answer.headline).toMatch(
-      /; we have no aircraft for DEN → FLL yet; we have no aircraft for ORD → IAD yet$/
+      /; it may also fly DEN → FLL \(no aircraft yet\); it may also fly ORD → IAD \(no aircraft yet\)$/
     );
     expect(inTravelOrder([...dayLegs]).map((l) => `${l.origin}-${l.destination}`)).toEqual([
       "DEN-FLL",

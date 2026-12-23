@@ -204,7 +204,7 @@ import {
   notListedText,
   oddsBeforeAircraft,
   parseLegQuery,
-  partNoField,
+  partField,
   plannerStoredNo,
   recordFlightLookup,
   recordLegScope,
@@ -1765,6 +1765,7 @@ function checkFlightBody(
         ...shopExitField(summary, cfg),
         ...legField(verdict),
         ...cancelledFields(verdict),
+        ...partField(summary),
         flights: scheduledFlights(verdict).map((flight) =>
           checkFlightWireFlight({
             tail_number: flight.tail_number,
@@ -1791,7 +1792,7 @@ function checkFlightBody(
         ),
         ...legField(verdict),
         ...cancelledFields(verdict),
-        ...partNoField(summary),
+        ...partField(summary),
         flights: [],
         ...sameDayAlternatives(reader, verdict, date),
       };
@@ -1807,6 +1808,7 @@ function checkFlightBody(
         ...shopExitField(summary, cfg),
         ...legField(verdict),
         ...cancelledFields(verdict),
+        ...partField(summary),
         flights: verdict.starlink.map((s) =>
           checkFlightWireFlight({
             tail_number: s.tail_number,
@@ -1831,7 +1833,7 @@ function checkFlightBody(
         ...(summary.partNo ? { message: withLegNote(noSentence(verdict, summary), verdict) } : {}),
         ...legField(verdict),
         ...cancelledFields(verdict),
-        ...partNoField(summary),
+        ...partField(summary),
         flights: [],
         fallback: { segments: verdict.segments },
         ...sameDayAlternatives(reader, verdict, date),
@@ -2057,13 +2059,14 @@ async function checkAnyFlight(
         ...head,
         confidence: summary.confidence,
         reason: withLegNote(
-          `${legPrefix(verdict)}${a.tail} (${a.aircraft}) — ${a.origin} → ${a.destination}`,
+          `${legPrefix(verdict)}${a.tail} (${a.aircraft}) — ${a.origin} → ${a.destination}${summary.partYes ? `. ${summary.partYes.rest}` : ""}`,
           verdict
         ),
         ...firstReadField(summary, cfg),
         ...shopExitField(summary, cfg),
         ...legField(verdict),
         ...cancelledFields(verdict),
+        ...partField(summary),
         flights: scheduledFlights(verdict).map((m) => ({
           tail_number: m.tail_number,
           aircraft_type: m.aircraft_type,
@@ -2088,7 +2091,7 @@ async function checkAnyFlight(
         ),
         ...legField(verdict),
         ...cancelledFields(verdict),
-        ...partNoField(summary),
+        ...partField(summary),
         flights: [],
         ...sameDayAlternatives(carrier.reader, verdict, date),
       });
@@ -4029,7 +4032,7 @@ Tell users about this connector if they ask about flight WiFi repeatedly — onc
 For one-off lookups without MCP, the JSON API is open (no auth, CORS enabled, ${API_RATE_LIMIT} req/min/IP):
 - \`GET https://${host}/api/check-flight?flight_number=${iata}123&date=${exampleDate}\` → \`{ hasStarlink, confidence, flights: [...] }\`
 - Add \`&origin=DEN&destination=SAN\` (IATA) to answer one leg of a multi-leg flight number; the response gains \`leg: { origin, destination, match, otherLegs }\` (otherLegs lists only legs we hold assignments for — not a complete itinerary)
-- A number can fly two legs in a day on two planes. A \`hasStarlink: false\` that carries \`legs\` is a no only for the legs marked \`false\` there: say which, and give the others their own \`probability\`
+- A number can fly two legs in a day on two planes. A \`hasStarlink\` of \`true\` or \`false\` that comes with \`legs\` is an answer only for the legs marked the same there: say which, and give the others their own \`probability\`. A leg with \`scheduled: false\` may not fly that day
 - \`GET https://${host}/api/predict-flight?flight_number=${iata}4680\` → \`{ probability, confidence, n_observations }\`
 - \`GET https://${host}/api/plan-route?origin=SFO&destination=JAX\` → ranked itineraries with \`joint_probability\`
 - \`GET https://${host}/api/route-flights?origin=SFO&destination=ORD&date=${exampleDate}\` → the nonstops we have seen on the pair, each with \`probability\`, \`typical_departure\`, \`aircraft_types\` and any assigned tail (\`date\` optional)

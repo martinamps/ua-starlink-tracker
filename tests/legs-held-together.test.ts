@@ -224,7 +224,7 @@ describe("a leg held beside the day's leg on one date is the other leg", () => {
     const p = await page("UA2130");
     expect(p.heading).toMatch(
       withDay(
-        /^UA2130 on <day> has Starlink on DEN → SFO \(N5YES, verified\); we have no aircraft for SFO → CVG yet$/,
+        /^UA2130 on <day> has Starlink on DEN → SFO \(N5YES, verified\); it may also fly SFO → CVG \(no aircraft yet\)$/,
         DATE
       )
     );
@@ -235,7 +235,7 @@ describe("a leg held beside the day's leg on one date is the other leg", () => {
   test("first held together on the day after (UA2391): the honest partial stays", async () => {
     const p = await page("UA2150");
     expect(p.heading).toContain("has Starlink on DEN → SFO and SFO → CVG");
-    expect(p.heading).toContain("we have no aircraft for CVG → ORD yet");
+    expect(p.heading).toContain("it may also fly CVG → ORD (no aircraft yet)");
     expect(p.heading).not.toMatch(/^Yes/);
   });
 
@@ -254,7 +254,7 @@ describe("a leg held beside the day's leg on one date is the other leg", () => {
       .query("SELECT COUNT(*) AS n FROM flight_assignment_log WHERE flight_number = 'UA2170'")
       .get() as { n: number };
     expect(inLog.n).toBe(0);
-    expect((await page("UA2170")).heading).toContain("we have no aircraft for SFO → CVG yet");
+    expect((await page("UA2170")).heading).toContain("it may also fly SFO → CVG (no aircraft yet)");
   });
 });
 

@@ -64,10 +64,12 @@ interface WireAlternative {
   aircraft_type?: string | null;
 }
 
-/** One leg of `legs`, the wire's list on a no that leaves out a leg of its date. */
+/** One leg of `legs`, the wire's list on a yes or no that leaves out a leg of its date. */
 export interface WireDayLeg {
   origin: string;
   destination: string;
+  /** False for a leg we know only from the number's other days: it may not fly on this one. */
+  scheduled: boolean;
   departure_time: number | null;
   /** Null while we hold no plane for the leg. */
   tail_number: string | null;
@@ -87,7 +89,7 @@ export interface CheckFlightBody {
   error?: string;
   prediction?: { probability: number; confidence?: string; n_observations?: number };
   flights?: WireFlight[];
-  /** Every leg of the date, on a no that isn't for all of them. */
+  /** Every leg of the date, on a yes or no that isn't for all of them. */
   legs?: WireDayLeg[];
   fallback?: { segments?: WireSegment[] };
   /** The scheduled aircraft a type answer names. */
@@ -161,7 +163,7 @@ export interface DayLeg {
   /** A plane a read too old to name it now found on the leg (tail is then
    * null): what that read said, and when it was made (unix seconds). */
   lastRead?: { tail: string; starlink: boolean | null; at: number };
-  /** Beside a no, for a leg with no plane known: the odds its own page gives. */
+  /** Beside a yes or no, for a leg with no plane known: the odds its own page gives. */
   odds?: { probability: number; n_observations: number };
 }
 
@@ -570,6 +572,8 @@ function otherLegClause(l: DayLeg, nowSec: number, unread: string): string {
   if (!l.tail && l.lastRead) {
     return `${leg} was on ${l.lastRead.tail} when we last read it, ${ageLabel(l.lastRead.at, nowSec)}`;
   }
+  // Not held for this date: the number flew it beside these legs on another.
+  if (!l.dated) return `it may also fly ${leg} (no aircraft yet)`;
   if (!l.tail) return `we have no aircraft for ${leg} yet`;
   return l.starlink === false ? `not on ${leg} (${l.tail})` : `${leg} is on ${l.tail}, ${unread}`;
 }
@@ -617,14 +621,19 @@ const oddsWords = (o: NonNullable<DayLeg["odds"]>) =>
   `${flightPhrase(o.probability, o.n_observations)} chance of Starlink`;
 
 /**
- * What a no for some of the date's legs says of each other leg: the APIs'
- * sentence, the assistant's text and the calendar event all print this. The
- * card's rows and the page's preview (restInBrief) say the same from `legs`.
+ * What an answer for some of the date's legs says of each other leg: the
+ * APIs' sentence, the assistant's no and the calendar event all print this.
+ * The card's rows and the page's preview (restInBrief) say the same from
+ * `legs`. A leg not held for this date is never said to fly on it: of those we
+ * name, about six in ten do (legsHeldTogether).
  */
 export function restOfDaySentences(rest: DayLeg[]): string {
   return rest
     .map((l) => {
       const leg = pairLabel(l);
+      if (!l.dated) {
+        return `This number may also fly ${leg} that day, as on some other days. We have no aircraft for that leg yet${l.odds ? `: ${oddsWords(l.odds)} if it flies` : ""}.`;
+      }
       if (!l.tail) {
         return `We have no aircraft for ${leg} yet${l.odds ? `: ${oddsWords(l.odds)}` : ""}.`;
       }
@@ -634,20 +643,24 @@ export function restOfDaySentences(rest: DayLeg[]): string {
     .join(" ");
 }
 
-/** The same for a link's preview, whose line is cut at a length: the legs the
- * headline doesn't name, each in a few words. */
+/** The same for a link's preview, whose line is cut at 158 characters: the
+ * legs the headline doesn't name, each in as few words as keep its odds whole. */
 const restInBrief = (rest: DayLeg[]): string =>
   rest
     .filter((l) => l.starlink !== false)
     .map((l) => {
-      const held = l.tail
-        ? `${l.tail}, not checked`
-        : l.odds
-          ? `${flightPhrase(l.odds.probability, l.odds.n_observations)} chance`
-          : "no aircraft yet";
-      return `${pairLabel(l)}: ${held}.`;
+      const leg = pairLabel(l);
+      if (l.tail) return `${leg}: ${l.tail}, not checked.`;
+      if (!l.odds) return l.dated ? `${leg}: no aircraft yet.` : `${leg} may fly: no aircraft yet.`;
+      const chance = `${flightPhrase(l.odds.probability, l.odds.n_observations)} chance.`;
+      return l.dated ? `${leg}: ${chance}` : `If flown, ${leg} ${chance}`;
     })
     .join(" ");
+
+const wireOdds = (l: WireDayLeg | undefined): Pick<DayLeg, "odds"> =>
+  typeof l?.probability === "number"
+    ? { odds: { probability: l.probability, n_observations: l.n_observations ?? 0 } }
+    : {};
 
 /** The date's legs on a no that isn't for all of them, split by what the card
  * says of them: the plane it describes (`named`), the no's legs, the rest. */
@@ -659,10 +672,8 @@ function partNo(body: CheckFlightBody, named: (l: DayLeg) => boolean) {
       departure_time: l.departure_time,
       tail: l.tail_number,
       starlink: l.hasStarlink,
-      dated: true,
-      ...(typeof l.probability === "number"
-        ? { odds: { probability: l.probability, n_observations: l.n_observations ?? 0 } }
-        : {}),
+      dated: l.scheduled,
+      ...wireOdds(l),
     })
   );
   const nos = legs.filter((l) => l.starlink === false);
@@ -699,17 +710,24 @@ function otherLegsHtml(others: DayLeg[], ctx: AnswerContext): string {
       const href = `/check-flight/${encodeURIComponent(ctx.flightNumber)}/${encodeURIComponent(ctx.date)}?origin=${encodeURIComponent(l.origin)}&destination=${encodeURIComponent(l.destination)}`;
       const rows = [
         row("Route", esc(pairLabel(l))),
+        ...(l.dated ? [] : [row("That day", "May not fly. We know this leg from other days")]),
         row(
           "Aircraft",
           l.tail ? tail(l.tail) : l.lastRead ? lastReadHtml(l.lastRead) : "Not known to us yet"
         ),
         ...(l.tail ? [row("Wi-Fi", l.starlink === false ? "No Starlink" : unreadWifi(ctx))] : []),
-        ...(l.odds ? [row("Odds", esc(capitalize(oddsWords(l.odds))))] : []),
+        ...(l.odds
+          ? [row("Odds", esc(`${capitalize(oddsWords(l.odds))}${l.dated ? "" : ", if it flies"}`))]
+          : []),
       ];
       return ` <dl class="mt-3 space-y-1.5 text-sm">${rows.join("")}</dl> <p class="mt-3 text-sm"><a href="${esc(href)}" rel="nofollow" class="text-accent hover:underline">Check ${esc(pairLabel(l))} on its own</a></p>`;
     })
     .join("");
-  return ` <div class="mt-4"><h3 class="text-sm font-semibold text-primary">${others.length === 1 ? "The other leg" : "The other legs"} that day</h3>${blocks}</div>`;
+  const one = others.length === 1;
+  const heading = others.some((l) => l.dated)
+    ? `The other ${one ? "leg" : "legs"} that day`
+    : `${one ? "Another leg" : "Other legs"} it may fly that day`;
+  return ` <div class="mt-4"><h3 class="text-sm font-semibold text-primary">${heading}</h3>${blocks}</div>`;
 }
 
 /** Live TV goes by aircraft type: legs on types that differ each get their own line. */
@@ -1166,7 +1184,10 @@ function answerCard(body: CheckFlightBody, ctx: AnswerContext): FlightAnswer {
     const flights = body.flights ?? [];
     const first = flights[0] ?? {};
     const status = yesStatus(flights, body.confidence !== "likely", ctx);
-    const others = uncoveredInOrder(flights, ctx.dayLegs);
+    // The page's legs say when a plane was last read; the answer's have the odds.
+    const others = uncoveredInOrder(flights, ctx.dayLegs).map((l) =>
+      l.tail ? l : { ...l, ...wireOdds(body.legs?.find((w) => samePair(w, l))) }
+    );
     const partial = others.length > 0;
     const headline = partial
       ? partialHeadline(on, flights, others, status, ctx)
