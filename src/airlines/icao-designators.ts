@@ -20,6 +20,7 @@
 export const CARD_AIRLINE_ICAO: Readonly<Record<string, string>> = {
   AAL: "AA",
   AAR: "OZ",
+  AAY: "G4",
   ABL: "BX",
   ACA: "AC",
   AMX: "AM",
@@ -52,6 +53,7 @@ export const CARD_AIRLINE_ICAO: Readonly<Record<string, string>> = {
   IBE: "IB",
   ITY: "AZ",
   JAT: "JA",
+  JBU: "B6",
   JNA: "LJ",
   JST: "JQ",
   JSX: "XE",
