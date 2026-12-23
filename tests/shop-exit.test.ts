@@ -439,7 +439,7 @@ describe("the count stands for five days from the ferry's departure", () => {
              departure_time, arrival_time, last_updated, airline)
            VALUES (?, ?, 'KIAH', 'KEWR', ?, ?, ?, 'UA')`
         )
-        .run(tail, fn, NOW - HOUR, NOW + 2 * HOUR, NOW - 2 * HOUR);
+        .run(tail, fn, NOW - HOUR, NOW + 2 * HOUR, NOW);
     // Listed yesterday; the ferry left the day before; a revenue leg has just flown.
     listedJet(db, "N37513", { listedAt: NOW - DAY_SEC });
     ferry(db, "N37513", NOW - 2 * DAY_SEC);

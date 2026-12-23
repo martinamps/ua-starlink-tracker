@@ -103,7 +103,7 @@ import { isAirportCode, plainOperatorName, plainTypeName } from "../utils/outsid
 import { oldestSheetDay } from "../utils/sheet-stamp";
 import { requestMemo } from "../utils/ttl-cache";
 import { reportOddSheetCell, sheetTabKey } from "../utils/utils";
-import { ensureAdsbFlightDrawsTable } from "./adsb-flight-draws";
+import { ensureAdsbFlightDrawsTable, getAdsbFlightDrawsOfTail } from "./adsb-flight-draws";
 import {
   ASSIGNMENT_LOG_DDL,
   departureLocalDate,
@@ -2235,6 +2235,10 @@ export function getDailyInstalls(
  * a shop exit alone can be taken back five days on, and a row here would
  * outlive it.
  *
+ * And only a flight the plane is known to have made (seenOnFlight): a plane
+ * swapped off after our last read of it still holds the row at departure
+ * time. The claim waits, on this job's next runs, for as long as the row does.
+ *
  * Returns only the rows inserted by THIS call, so the caller can notify
  * exactly once per tail.
  */
@@ -2243,11 +2247,13 @@ export function recordFirstFlights(db: Database, now = unixNow()): FirstFlight[]
   const ph = placeholders(enabled);
   const raw = db
     .query(
-      `SELECT c.tail_number, c.airline, c.flight_number, c.origin, c.destination, c.departed_at
+      `SELECT c.tail_number, c.airline, c.flight_number, c.origin, c.destination, c.departed_at,
+              c.arrives_at, c.read_at
        FROM (
          SELECT sp.TailNumber AS tail_number, sp.airline AS airline, sp.DateFound AS date_found,
                 uf.flight_number, uf.departure_airport AS origin,
-                uf.arrival_airport AS destination,
+                uf.arrival_airport AS destination, uf.arrival_time AS arrives_at,
+                uf.last_updated AS read_at,
                 MIN(uf.departure_time) AS departed_at
          FROM starlink_planes sp
          JOIN upcoming_flights uf
@@ -2275,10 +2281,12 @@ export function recordFirstFlights(db: Database, now = unixNow()): FirstFlight[]
            AND dl.departed_at < c.departed_at
        )`
     )
-    .all(...enabled, now, now) as Omit<FirstFlight, "recorded_at">[];
+    .all(...enabled, now, now) as FirstFlightCandidate[];
   // A non-scheduled earliest leg means abstain, not "try the next one": the
   // ferry is itself a departure the departure_log veto would then have to see.
-  const candidates = raw.filter((c) => isScheduledLeg(db, c.airline, c.origin, c.destination));
+  const candidates = raw.filter(
+    (c) => isScheduledLeg(db, c.airline, c.origin, c.destination) && seenOnFlight(db, c)
+  );
   if (candidates.length === 0) return [];
 
   const insert = db.query(
@@ -2298,10 +2306,36 @@ export function recordFirstFlights(db: Database, now = unixNow()): FirstFlight[]
         c.departed_at,
         now
       );
-      if (res.changes > 0) recorded.push({ ...c, recorded_at: now });
+      if (res.changes > 0) {
+        const { arrives_at: _, read_at: __, ...first } = c;
+        recorded.push({ ...first, recorded_at: now });
+      }
     }
   })();
   return recorded;
+}
+
+type FirstFlightCandidate = Omit<FirstFlight, "recorded_at"> & {
+  arrives_at: number;
+  read_at: number;
+};
+
+/**
+ * Did the plane make the flight, not just hold it on our last read? Either a
+ * schedule read made after the departure time listed the flight still, or the
+ * ADS-B sweep saw the plane under the flight's number within its scheduled
+ * time. A number can go on to a second leg after that time, on a plane that
+ * flew only that one. On the evening of 22 Dec 2026, 9 of 124 United planes'
+ * next departures were flown by another plane. The sweep follows United's
+ * fleet alone, so for the other airlines only the read can tell.
+ */
+function seenOnFlight(db: Database, c: FirstFlightCandidate): boolean {
+  if (c.read_at >= c.departed_at) return true;
+  if (c.airline !== "UA") return false;
+  const flight = slotFlightKey(c.flight_number, c.airline);
+  return getAdsbFlightDrawsOfTail(db, c.tail_number, c.departed_at, c.arrives_at).some(
+    (d) => d.flight_number === flight
+  );
 }
 
 /** First observed post-install departures for a set of tails. Rows recorded
