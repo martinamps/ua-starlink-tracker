@@ -108,8 +108,6 @@ describe("rollout-facts structure", () => {
     "https://www.ana.co.jp/group/en/pr/202612/20261225-2.pdf",
     // Paddle Your Own Kanoo's report of British Airways' fitted tails, December 12, 2026, added the same day.
     "https://www.paddleyourownkanoo.com/2026/12/12/british-airways-has-now-installed-superfast-starlink-wi-fi-on-its-entire-boeing-787-8-dreamliner-fleet/",
-    // Iberia's 17-aircraft count, reported by Europa Press on December 1, 2026.
-    "https://www.europapress.es/economia/noticia-iberia-instala-starlink-17-aviones-preve-completar-despliegue-toda-flota-primavera-2027-20261201142202.html",
   ]);
   test("no asOf is the build date — asOf is the claim's date, not the access date", () => {
     const today = new Date().toISOString().slice(0, 10);

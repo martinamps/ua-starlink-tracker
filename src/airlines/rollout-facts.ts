@@ -1481,36 +1481,56 @@ export const AIRLINE_FACTS: AirlineFactsEntry[] = [
     shortName: "Iberia",
     iata: "IB",
     status: "installing",
-    statusLabel: "17 aircraft; short-haul under way",
+    statusLabel: "A321XLR fleet done, short-haul started",
     // Iberia gives a count (17) but no fleet total, so the headline names the
-    // count rather than a share; the summary carries the spring 2027 date.
-    headline: "Does Iberia Have Starlink? On 17 Aircraft So Far",
+    // count and its month rather than a share; the summary carries the spring
+    // 2027 date.
+    headline: "Does Iberia Have Starlink? 17 Aircraft as of December 2026",
     // Iberia's own release (grupo.iberia.com, which 403s every automated
     // client) also gives a flight number and an end-2026 fleet share; neither
     // appears on a readable copy, so neither is published here.
     summary:
-      "Free Starlink in every cabin on 17 aircraft as of December 1, 2026 (all eight A321XLRs, five A330-300s, three A350s and the first A320neo), with the whole fleet due by spring 2027. First flight June 23, 2026 (A330-300 EC-MAA, Madrid to Sao Paulo); part of IAG's 500+ aircraft Starlink deal. Iberia Express switched it on November 26, 2026 on its first two A320-family jets.",
+      "Free Starlink in every cabin on 17 aircraft as of December 1, 2026 (all eight A321XLRs, five A330-300s, three A350s and the first A320neo), when Iberia planned to finish the whole fleet in spring 2027. First flight June 23, 2026 (A330-300 EC-MAA, Madrid to Sao Paulo); part of IAG's 500+ aircraft Starlink deal. Its sister airline Iberia Express began on November 26, 2026 and had it on eight A320-family aircraft of its own as of December 15, 2026.",
     facts: [
       {
         fact: "Iberia has Starlink installed and switched on in 17 aircraft: eight A321XLRs, five A330-300s, three A350s and one A320neo (EC-NZP), its first short-haul aircraft with it. It plans to finish the whole fleet in spring 2027. Free for every passenger regardless of cabin or fare, at up to 500 Mbps.",
         asOf: "2026-12-01",
+        goals: [{ by: "2027-06-20" }],
         source: {
-          label: "Europa Press (in Spanish)",
-          url: "https://www.europapress.es/economia/noticia-iberia-instala-starlink-17-aviones-preve-completar-despliegue-toda-flota-primavera-2027-20261201142202.html",
+          label: "ON Economia (in Spanish)",
+          url: "https://www.elnacional.cat/oneconomia/es/empresas/iberia-wifi-elon-musk-17-aviones-toda-flota-primavera-2027_1734224_102.html",
+          by: "report",
         },
       },
       {
-        fact: "Iberia Express switched on free Starlink Wi-Fi on its first two aircraft on November 26, 2026, on flights to Mallorca and Gran Canaria. It plans to fit its whole Airbus A320-family fleet in the coming months, free for every passenger regardless of cabin.",
+        // Iberia Express's own count, on its own aircraft: never added to
+        // Iberia's 17, which is two weeks older.
+        fact: "Iberia Express had Starlink on eight Airbus A320-family aircraft as reported on December 15, 2026, with installs on more of them scheduled. Almost 40,000 customers had connected since it began on November 26, 2026.",
+        asOf: "2026-12-15",
+        source: {
+          label: "Forbes España (in Spanish)",
+          url: "https://forbes.es/ultima-hora/1089344/iberia-express-roza-los-40-000-pasajeros-conectados-al-wifi-gratuito-de-starlink-en-tres-semanas/",
+          by: "report",
+        },
+      },
+      {
+        fact: "Iberia Express switched on free Starlink Wi-Fi on its first two aircraft on November 26, 2026, on flights to Mallorca and Gran Canaria. It said it planned to fit its whole Airbus A320-family fleet, free for every passenger regardless of cabin.",
         asOf: "2026-11-26",
         source: {
-          label: "Europa Press (in Spanish)",
-          url: "https://www.europapress.es/economia/noticia-iberia-express-estrena-jueves-vuelos-canarias-baleares-conexion-wifi-starlink-20261126172913.html",
+          label: "Mallorca.com",
+          url: "https://www.mallorca.com/en/magazin/news/iberia-express-free-wifi-mallorca",
+          by: "report",
         },
       },
       {
         fact: "Iberia Express said on November 18, 2026 that it was about to start installing Starlink on its first aircraft and expected to equip 16 of its Airbus A321neo and A320ceo within two months of that date, free for every passenger regardless of cabin, on routes linking Madrid with the Canary and Balearic Islands.",
         asOf: "2026-11-18",
-        goals: [{ by: "2027-01-18" }],
+        goals: [
+          {
+            by: "2027-01-18",
+            since: "Iberia Express had Starlink on eight aircraft as of December 15, 2026.",
+          },
+        ],
         source: {
           label: "Europa Press",
           url: "https://www.europapress.es/economia/noticia-iberia-express-inicia-instalacion-conexion-starlink-espera-transformar-16-aviones-dos-meses-20261118115042.html",
