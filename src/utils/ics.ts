@@ -276,7 +276,9 @@ export function watchDescription(input: WatchIcsInput): string[] {
         `Aircraft: ${verdict.tail}${verdict.aircraft ? ` (${verdict.aircraft})` : ""} — Starlink ${verdict.confidence === "verified" ? "verified" : (verdict.listedStatus ?? "listed, not yet verified")}.`
       );
       if (input.partial) {
-        const others = otherLegsClauses(input.partial.others, input.now);
+        const others = otherLegsClauses(input.partial.others, input.now, undefined, (l) =>
+          formatLocal(l.lastRead.at, l.origin)
+        );
         lines.push(
           `Not the whole flight: the yes is for ${coveredLegs(input.partial, " → ")}${others}.`
         );

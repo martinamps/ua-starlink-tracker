@@ -570,12 +570,15 @@ function yesStatus(flights: WireFlight[], verified: boolean, ctx: AnswerContext)
   return why.length > 0 && why.every((w) => w === why[0]) ? why[0] : listed;
 }
 
+type LastReadLeg = DayLeg & Required<Pick<DayLeg, "lastRead">>;
+const hasLastRead = (l: DayLeg): l is LastReadLeg => !!l.lastRead;
+
 /** What we hold of a leg the yes does not cover, as a clause of the headline. */
-function otherLegClause(l: DayLeg, nowSec: number, unread: string): string {
+function otherLegClause(l: DayLeg, unread: string, readWhen: (l: LastReadLeg) => string): string {
   const leg = pairLabel(l);
   if (l.cancelled) return `${leg} ${cancelledClause([l])}`;
-  if (!l.tail && l.lastRead) {
-    return `${leg} was on ${l.lastRead.tail} when we last read it, ${ageLabel(l.lastRead.at, nowSec)}`;
+  if (!l.tail && hasLastRead(l)) {
+    return `${leg} was on ${l.lastRead.tail} when we last read it, ${readWhen(l)}`;
   }
   // Not held for this date: the number flew it beside these legs on another.
   if (!l.dated) {
@@ -617,14 +620,16 @@ function partialHeadline(
  * What a partial yes says after the legs it covers: the legs without
  * Starlink, then each leg it can't answer. The page's headline and the
  * assistant's text both end on it, so the two never tell the legs apart
- * differently.
+ * differently. An old read is told by its age, unless `readWhen` words it:
+ * a calendar keeps the text for hours, and "25 hours ago" would go stale there.
  */
 export function otherLegsClauses(
   others: DayLeg[],
   nowSec: number,
-  unread: string = UNREAD_PLANE
+  unread: string = UNREAD_PLANE,
+  readWhen = (l: LastReadLeg) => ageLabel(l.lastRead.at, nowSec)
 ): string {
-  const clauses = others.map((l) => otherLegClause(l, nowSec, unread));
+  const clauses = others.map((l) => otherLegClause(l, unread, readWhen));
   const nos = clauses.filter((c) => c.startsWith("not on "));
   const rest = clauses.filter((c) => !c.startsWith("not on "));
   return `${nos.map((c) => `, ${c}`).join("")}${rest.map((c) => `; ${c}`).join("")}`;

@@ -664,6 +664,20 @@ describe("feed agrees with check-flight without its own FR24 call (synthetic)", 
     );
   });
 
+  test("an old read of the other leg's plane is dated, not aged: a calendar keeps the text", async () => {
+    const db = seed();
+    updateFlights(db, "N14502", [leg("UA675", "DEN", "ORD", denDep)]);
+    updateFlights(db, "N64809", [leg("UA675", "ORD", "MSP", ordDep)]);
+    const old = Math.floor(Date.now() / 1000) - 30 * 3600;
+    db.query("UPDATE upcoming_flights SET last_updated = ? WHERE tail_number = 'N14502'").run(old);
+    const ics = await bodyOf(createApp(db), `/cal/UA675/${date}.ics`, UA_HOST);
+    const text = prop(ics.text, "DESCRIPTION");
+    expect(text).toMatch(
+      /DEN → ORD was on N14502 when we last read it\\, [A-Z][a-z]{2} \d{1,2}\\, \d{1,2}:\d{2} [AP]M M[SD]T\./
+    );
+    expect(text).not.toContain("ago");
+  });
+
   test("with nothing resolved yet: first leg, and a tail that moved off is not 'no aircraft assigned'", async () => {
     setAssignmentFetcher(async () => {
       throw new Error("the feed must not call FR24");
