@@ -125,6 +125,7 @@ import { DAY_AHEAD_ANSWERS_DDL } from "./day-ahead-answers";
 import {
   BASELINE_RECHECK_DAYS,
   type CadenceGroup,
+  FIT_LABEL_RECHECK_SECS,
   GROUND_GAP_SECS,
   INTERVAL_BUDGET_SHARE,
   SHEET_LISTING_BUMPS_PER_DAY,
@@ -148,6 +149,7 @@ import {
   faaRegistrant,
 } from "./operator-evidence";
 import { countRoster, fleetRoster, programmeRoster, tenantProgrammeRoster } from "./roster";
+import { getSheetFitLabels } from "./sheet-fit-labels";
 import { type TailModNote, getSheetModNotes, replaceSheetModNotes } from "./sheet-mod-notes";
 import {
   type ShopExitColumns,
@@ -8223,6 +8225,13 @@ function discoveryRecheckDelaySecs(
   // hours for its second read); an undecided one would wait a day and a half.
   if (!result.error && result.awaitingSettle)
     nextCheckDelay = Math.min(nextCheckDelay, AWAITING_SETTLE_RECHECK_SECS);
+  if (
+    !result.error &&
+    result.starlinkStatus !== "confirmed" &&
+    prev?.airline &&
+    getSheetFitLabels(db, prev.airline).has(tailNumber)
+  )
+    nextCheckDelay = Math.min(nextCheckDelay, FIT_LABEL_RECHECK_SECS);
   return nextCheckDelay;
 }
 
@@ -9372,13 +9381,18 @@ export function recordAirborneSightings(
     }>
   ).filter((r) => seen.has(r.tail_number));
 
+  // A tail the sheet labels is on the daily pace, so its turn is nearly always
+  // inside the lead below: without its own, that pace would put off the look at
+  // the very jets a return matters most for.
+  const labelled = getSheetFitLabels(db, airline);
+  const minLead = (tail: string) => (labelled.has(tail) ? SAME_LOOK_SECS : GAP_PULL_MIN_LEAD_SECS);
   const returned = rows
     .filter(
       (r) =>
         r.starlink_status === "negative" &&
         r.adsb_last_airborne !== null &&
         now - r.adsb_last_airborne >= GROUND_GAP_SECS &&
-        r.next_check_after - now >= GAP_PULL_MIN_LEAD_SECS
+        r.next_check_after - now >= minLead(r.tail_number)
     )
     // Longest silence first when one sweep brings back more than the allowance.
     .sort((a, b) => (a.adsb_last_airborne as number) - (b.adsb_last_airborne as number));

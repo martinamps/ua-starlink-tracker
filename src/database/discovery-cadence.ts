@@ -163,3 +163,29 @@ export const SHEET_LISTING_BUMPS_PER_DAY = 10;
  * and a moved tail has had its three readings well inside it.
  */
 export const SHEET_LISTING_NOTED_SECS = 7 * 24 * 3600;
+
+// ── The sheet's "SL MOD" and "SL unvrfd" labels ─────────────────────────────
+
+/**
+ * How soon a tail the sheet labels is looked at again (sheet-fit-labels.ts):
+ * the verifier's pace for a listing our reads dispute, which these tails were
+ * on until the sheet changed its words. It is outside the interval plan's
+ * budget, as that pace is, and inside the united.com ceiling.
+ */
+export const FIT_LABEL_RECHECK_SECS = 24 * 3600;
+
+/**
+ * The most labelled tails the daily pace is given to. The sheet had 34 on 23
+ * Dec 2026, 29 of them in the shop and so not looked at. Anyone can edit the
+ * sheet: past this the labels are ignored, and every tail keeps the pace it
+ * has without them.
+ */
+export const SHEET_FIT_LABELS_MAX = 60;
+
+/**
+ * The most tails a day whose turn a label may move up. The cap above is on one
+ * read: labels put on 60 other tails every hour would otherwise make them all
+ * due, and take the day's checks from every other tail. The sheet relabelled
+ * eight at once on 22 Dec 2026.
+ */
+export const FIT_LABEL_MOVES_PER_DAY = 10;

@@ -1263,6 +1263,14 @@ discovery queue (once, on its first listing; a look already due within 36 hours 
 most 10 tails a read). That changes how soon the tail is read, not this number: the point is still
 emitted at the listing, from our last non-Starlink reading.
 
+Tails the sheet's Wi-Fi column marks "SL MOD" (in the shop) or "SL unvrfd" (fit not confirmed) are
+not listed and not counted. Each is looked at daily instead of on its family's interval while the
+label stands, as it was when the sheet listed it (`src/database/sheet-fit-labels.ts`; at most 60
+tails, past which every label is ignored and a warning is logged; a label moves at most 10 turns up
+a day). These looks are on top of the
+interval plan's budget, as the verifier's daily look at a disputed listing is, and under the
+ceiling below.
+
 ### The united.com check ceiling
 
 Both jobs that check united.com (the verifier and fleet discovery) claim a slot from one budget
