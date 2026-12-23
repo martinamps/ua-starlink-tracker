@@ -692,6 +692,38 @@ describe("wiring", () => {
     expect(stamps.read("answer_record")).toBeGreaterThan(0);
   });
 
+  test("passes in one hour build the odds model once between them", async () => {
+    // Listed, never read, and held by a hangar note, which SQL reads by the
+    // real clock: answered with odds.
+    addFleet(db, "N100", "unknown");
+    addPlane(db, "N100");
+    db.query(
+      `INSERT INTO sheet_mod_notes (airline, tail_number, station, started, holds_until, read_at)
+       VALUES ('UA', 'N100', 'GSO', '2026-06-01', '2099-01-01', ?)`
+    ).run(NOW);
+    addFlight(db, "N100", "UA100", "IAH", DEP);
+    addFlight(db, "N100", "UA101", "EWR", DEP + 10 * 60, { arrivalAirport: "IAH" });
+    const query = db.query.bind(db);
+    let builds = 0;
+    const spy = spyOn(db, "query").mockImplementation(((sql: string) => {
+      if (/^SELECT flight_number, tail_number, has_starlink, checked_at\s/.test(sql)) builds++;
+      return query(sql);
+    }) as typeof db.query);
+    const jobs = startAnswerRecordJobs(db, metaJobStamps(db));
+    try {
+      await jobs[0].tick();
+      expect(builds).toBe(1);
+      setSystemTime(new Date((NOW + 10 * 60) * 1000));
+      await jobs[0].tick();
+      expect(builds).toBe(1);
+    } finally {
+      for (const j of jobs) j.stop();
+      spy.mockRestore();
+    }
+    expect(getMeta(db, ASKED_TO_KEY, "UA")).toBe(String(NOW + DAY + 10 * 60));
+    expect(rows()).toEqual([]);
+  });
+
   test("the table comes with the ordinary migration, twice over, and is empty", () => {
     setupTables(db);
     expect(rows()).toEqual([]);

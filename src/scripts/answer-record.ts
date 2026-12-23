@@ -85,10 +85,10 @@ const isoMinute = (sec: number) => new Date(sec * 1000).toISOString().slice(0, 1
 export async function askDayAhead(
   db: Database,
   airline = "UA",
-  now = unixNow()
+  now = unixNow(),
+  reader = createReaderFactory(db)(AIRLINES[airline].code)
 ): Promise<{ asked: number; kept: number }> {
   const cfg = AIRLINES[airline];
-  const reader = createReaderFactory(db)(cfg.code);
   const to = now + DAY_SEC;
   const stored = Number(getMeta(db, ASKED_TO_KEY, airline)) || null;
   if (stored !== null && stored < now) {
@@ -333,12 +333,16 @@ function report(airline: string, day: AnswerRecordDay): void {
 }
 
 export function startAnswerRecordJobs(db: Database, stamps: JobStampStore): JobHandle[] {
+  // One reader for the job's life: it keeps the odds model for an hour. With a
+  // new one each pass, a flight answered with odds had the model built again,
+  // 0.6 s in which the server answers nobody.
+  const reader = createReaderFactory(db)("UA");
   return [
     startJob({
       name: "day_ahead_answers",
       intervalMs: ASK_INTERVAL_SEC * 1000,
       initialDelayMs: 90 * 1000,
-      run: () => askDayAhead(db),
+      run: () => askDayAhead(db, undefined, undefined, reader),
     }),
     startJob({
       name: "answer_record",
