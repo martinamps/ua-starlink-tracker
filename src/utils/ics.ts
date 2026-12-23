@@ -200,13 +200,18 @@ type PartialYes = NonNullable<WatchIcsInput["partial"]>;
 
 const onePlane = ({ covered }: PartialYes) => new Set(covered.map((l) => l.tail)).size === 1;
 
-/** The legs the yes covers, each with its own plane where they fly on more than one. */
+/** The legs the yes covers, each with its own plane where they fly on more than
+ * one. A leg held on two planes, an old one and its swap, is still one leg. */
 function coveredLegs(partial: PartialYes, arrow: string): string {
+  const planes = new Map<string, Set<string>>();
+  for (const { origin, destination, tail } of partial.covered) {
+    const leg = `${origin}${arrow}${destination}`;
+    planes.set(leg, (planes.get(leg) ?? new Set()).add(tail));
+  }
   const one = onePlane(partial);
-  const legs = partial.covered.map(
-    (l) => `${l.origin}${arrow}${l.destination}${one ? "" : ` on ${l.tail}`}`
-  );
-  return [...new Set(legs)].join(" and ");
+  return [...planes]
+    .map(([leg, tails]) => (one ? leg : `${leg} on ${[...tails].join(" or ")}`))
+    .join(" and ");
 }
 
 /** A yes for some legs says which in the title, which a traveller on another one reads too. */

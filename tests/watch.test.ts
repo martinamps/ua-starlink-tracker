@@ -678,6 +678,21 @@ describe("feed agrees with check-flight without its own FR24 call (synthetic)", 
     expect(text).not.toContain("ago");
   });
 
+  test("a leg held on two Starlink planes after a swap is named once", async () => {
+    const db = seed();
+    addPlane(db, "N11111", "Starlink");
+    updateFlights(db, "N11111", [leg("UA675", "ORD", "MSP", ordDep - 600)]);
+    updateFlights(db, "N64809", [leg("UA675", "ORD", "MSP", ordDep)]);
+    updateFlights(db, "N36476", [leg("UA675", "MSP", "FAR", ordDep + 4 * 3600)]);
+    const ics = await bodyOf(createApp(db), `/cal/UA675/${date}.ics`, UA_HOST);
+    expect(prop(ics.text, "SUMMARY")).toBe(
+      "UA675 · Starlink ✅ ORD→MSP on N11111 or N64809\\, not MSP→FAR"
+    );
+    expect(prop(ics.text, "DESCRIPTION")).toContain(
+      "the yes is for ORD → MSP on N11111 or N64809\\, not on MSP → FAR (N36476)."
+    );
+  });
+
   test("with nothing resolved yet: first leg, and a tail that moved off is not 'no aircraft assigned'", async () => {
     setAssignmentFetcher(async () => {
       throw new Error("the feed must not call FR24");
