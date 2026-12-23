@@ -275,29 +275,32 @@ export function migrate(db: Database): void {
 }
 
 /**
- * A full ANALYZE reads every index (~0.6s on production data) and ran before
- * the server listened and on every CLI start. It is only needed when there
- * are no statistics yet or the index set changed; otherwise PRAGMA optimize
- * re-analyzes just the tables whose row counts drifted, with a bounded scan.
+ * A full ANALYZE reads every index, and holds the write lock while it does: on
+ * the live size (some 12M adsb_observations) about 10 s before the server
+ * listens, in which the previous deploy's process stands still whenever one of
+ * its jobs writes. So it runs only on a database without statistics. A new
+ * index costs its own table's ANALYZE; PRAGMA optimize then re-analyzes the
+ * tables whose row counts drifted, with a bounded scan.
  */
 function refreshPlannerStats(db: Database): void {
-  const indexes = (
-    db
-      .query(
-        "SELECT name FROM sqlite_master WHERE type = 'index' AND name NOT LIKE 'sqlite_%' ORDER BY name"
-      )
-      .values() as [string][]
-  )
-    .map(([n]) => n)
-    .join(",");
+  const indexes = db
+    .query(
+      "SELECT name, tbl_name AS tbl FROM sqlite_master WHERE type = 'index' AND name NOT LIKE 'sqlite_%' ORDER BY name"
+    )
+    .all() as { name: string; tbl: string }[];
+  const names = indexes.map((i) => i.name).join(",");
   const key = `${SCHEMA_META_PREFIX}analyzed_indexes`;
   const analyzed = db.query("SELECT value FROM meta WHERE key = ?").get(key) as MetaRow | null;
-  if (tableExists(db, "sqlite_stat1") && analyzed?.value === indexes) {
+  if (tableExists(db, "sqlite_stat1") && analyzed) {
+    const known = new Set(analyzed.value.split(","));
+    const tables = new Set(indexes.filter((i) => !known.has(i.name)).map((i) => i.tbl));
+    for (const table of tables) db.exec(`ANALYZE "${table}"`);
     db.exec("PRAGMA analysis_limit = 1000; PRAGMA optimize;");
-    return;
+    if (analyzed.value === names) return;
+  } else {
+    db.exec("ANALYZE");
   }
-  db.exec("ANALYZE");
-  db.query("INSERT OR REPLACE INTO meta (key, value) VALUES (?, ?)").run(key, indexes);
+  db.query("INSERT OR REPLACE INTO meta (key, value) VALUES (?, ?)").run(key, names);
 }
 
 /** openDatabase + migrate, for one-shot CLI entrypoints. */
