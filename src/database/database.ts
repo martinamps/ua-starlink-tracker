@@ -246,6 +246,16 @@ type MetaRow = { value: string };
 export const QUERY_CACHE_SIZE = 1000;
 
 /**
+ * True when a production start finds no database, as when the data folder isn't
+ * attached. Opening it would make an empty one that passes for a site with no
+ * planes. A first install says so with NEW_DATABASE=1.
+ */
+export function storedDatabaseMissing(path = DB_PATH, env = process.env): boolean {
+  // Bun gives a file that isn't there the size 0.
+  return env.NODE_ENV === "production" && env.NEW_DATABASE !== "1" && Bun.file(path).size === 0;
+}
+
+/**
  * Open a connection, no schema work. A process opens one handle and shares
  * it: every open re-prepares statements.
  */

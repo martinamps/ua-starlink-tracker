@@ -14,6 +14,7 @@ import {
   prunePassengerReports,
   recordFirstFlights,
   refreshSheetOwnedFleetMeta,
+  storedDatabaseMissing,
   warmAircraftTypePages,
 } from "./src/database/database";
 import { reconcileFitLineListings } from "./src/database/fit-line-listing";
@@ -75,6 +76,12 @@ process.on("uncaughtException", (err) => logError("Uncaught Exception", err));
 const PORT = process.env.PORT ? Number.parseInt(process.env.PORT, 10) : 3000;
 const JOBS_ENABLED = process.env.DISABLE_JOBS !== "1";
 
+if (storedDatabaseMissing()) {
+  logError(
+    `No database at ${DB_PATH}, so not starting: is the data folder attached? For a first install, start once with NEW_DATABASE=1.`
+  );
+  process.exit(1);
+}
 // One handle for the server and every in-process job; migrations run once, here.
 const db = openDatabase();
 migrate(db);

@@ -305,6 +305,11 @@ docker build -t ua-starlink-tracker .
 docker run -p 3000:3000 -v /path/to/data:/srv/ua-starlink-tracker ua-starlink-tracker
 ```
 
+The first start on an empty data folder needs `-e NEW_DATABASE=1`; take it away
+after that. Without it, a production server that finds no database logs an
+error and exits, so that a data folder that isn't attached is never taken for a
+new, empty site.
+
 ### The browser's own user
 
 The image runs the server as root. The browser that reads other sites' pages
