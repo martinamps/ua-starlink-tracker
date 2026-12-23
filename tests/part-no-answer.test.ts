@@ -152,6 +152,14 @@ beforeAll(() => {
   scheduled("N3NEG", "UA1660", ["LAX", "DEN"], 19);
   logged("N1YES", "UA1660", ["LAX", "ORD"], 22);
 
+  // UA1670 and UA1671: one leg a day, moved to a plane no check has read. Our
+  // schedule still has the old plane for the first; for the second the lookup
+  // returns both, the unread one first.
+  scheduled("N3NEG", "UA1670", LAX_MCO, 15);
+  logged("N7UNK", "UA1670", LAX_MCO, 15);
+  logged("N7UNK", "UA1671", LAX_MCO, 15);
+  logged("N1NO", "UA1671", LAX_MCO, 18);
+
   app = createApp(db);
 });
 afterAll(() => setAssignmentFetcher(null));
@@ -370,6 +378,19 @@ describe("a no that covers the day keeps its words and its keys", () => {
       expect(p.text).not.toMatch(/The other leg that day|it may fly that day/);
       const { text } = await mcpTool(app, UA, "check_flight", { flight_number: fn, date: DATE });
       expect(text).toStartWith(`❌ No Starlink: ${fn} on `);
+    });
+  }
+
+  for (const fn of ["UA1670", "UA1671"]) {
+    test(`${fn}: one leg on two planes, one of them unchecked, is still one leg`, async () => {
+      // Setting it again gives back the live look-ups the tests above used up.
+      setAssignmentFetcher(async (n) => live.get(n) ?? []);
+      const body = await api(fn);
+      expect(body.hasStarlink).toBe(false);
+      expect(body).not.toHaveProperty("legs");
+      expect(body.message ?? "").not.toContain("LAX → MCO");
+      expect(await any(fn)).not.toHaveProperty("legs");
+      expect((await dated(fn)).text).not.toContain("The other leg that day");
     });
   }
 

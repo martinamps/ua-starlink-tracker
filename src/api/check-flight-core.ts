@@ -1579,7 +1579,13 @@ function legsOfPart(
   now: number
 ): DayLeg[] | null {
   const held: DayLeg[] = [];
-  for (const f of legsHeldBy(verdict)) {
+  // One pair is one leg, whatever number of planes stand on it. After a swap
+  // our schedule and a lookup can name two; the answer's own is kept, or that
+  // leg would be told as the day's other one.
+  const answersFirst = legsHeldBy(verdict).sort(
+    (a, b) => Number(b.starlink === isYes(verdict)) - Number(a.starlink === isYes(verdict))
+  );
+  for (const f of answersFirst) {
     const leg: DayLeg = {
       origin: toIata(f.origin),
       destination: toIata(f.destination),
@@ -1588,11 +1594,7 @@ function legsOfPart(
       starlink: f.starlink,
       dated: true,
     };
-    // A leg held on two planes keeps the first, the one the answer names, unless
-    // the second is one we haven't checked: that is no part of a no.
-    if (!held.some((h) => legPairKey(h) === legPairKey(leg) && h.starlink === leg.starlink)) {
-      held.push(leg);
-    }
+    if (!held.some((h) => legPairKey(h) === legPairKey(leg))) held.push(leg);
   }
   if (held.some((l) => !l.origin || !l.destination)) return null;
   const covered = held.map((l) => ({
