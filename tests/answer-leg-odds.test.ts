@@ -19,8 +19,11 @@ import {
   routeNextLine,
 } from "../src/client/flight-answer";
 import { departureLocalDate } from "../src/database/assignment-log";
+import { createReaderFactory } from "../src/database/reader";
 import { DAY_SEC, isoDateDaysAgo, unixNow } from "../src/database/sql/windows";
+import { predictLeg } from "../src/scripts/starlink-predictor";
 import { createApp } from "../src/server/app";
+import { chainedLegs } from "../src/utils/leg-order";
 import { addFleet, addFlight, addPlane, jsonIsland, makeFreshDb, req } from "./helpers";
 
 const UA = SITES.united.canonicalHost;
@@ -59,7 +62,10 @@ const odds: CheckFlightBody = {
   prediction: { probability: 0.45, n_observations: 226 },
 };
 
-const TWO_LEGS = [leg("SFO", "LAX", { p: 0.72, n: 13 }), leg("LAX", "DEN", { p: 0.94, n: 67 })];
+const TWO_LEGS = [
+  leg("SFO", "LAX", { probability: 0.72, n_observations: 13 }),
+  leg("LAX", "DEN", { probability: 0.94, n_observations: 67 }),
+];
 
 describe("legOddsHtml", () => {
   test("each leg's figure, linked to its own page", () => {
@@ -100,6 +106,28 @@ describe("legOddsHtml", () => {
     expect(routeNextLine(ctxWith({ routeNext: [route] }), { odds: 0.45 })).toContain(
       "See 2 LAX → DEN flights"
     );
+  });
+});
+
+describe("chainedLegs", () => {
+  const pairs = (legs: DayLeg[]) => chainedLegs(legs).map((l) => `${l.origin}-${l.destination}`);
+
+  test("a leg follows the one that lands where it leaves", () => {
+    expect(pairs([leg("DEN", "BOS"), leg("LAX", "DEN"), leg("SFO", "LAX")])).toEqual([
+      "SFO-LAX",
+      "LAX-DEN",
+      "DEN-BOS",
+    ]);
+  });
+
+  test("timed legs, round trips and legs that don't meet keep their order", () => {
+    const timed = [
+      { ...leg("ORD", "IAD"), departure_time: 1 },
+      { ...leg("SFO", "ORD"), departure_time: 2 },
+    ];
+    expect(pairs(timed)).toEqual(["ORD-IAD", "SFO-ORD"]);
+    expect(pairs([leg("ORD", "SFO"), leg("SFO", "ORD")])).toEqual(["ORD-SFO", "SFO-ORD"]);
+    expect(pairs([leg("SFO", "EWR"), leg("LAX", "DEN")])).toEqual(["SFO-EWR", "LAX-DEN"]);
   });
 });
 
@@ -160,15 +188,18 @@ describe("the page (synthetic)", () => {
     const page = await html(`/check-flight/UA500/${FAR}`);
     const card = page.slice(page.indexOf('id="flight-answer"'));
     expect(card).toContain("data-leg-odds");
+    // In the order they fly: with no schedule for the date there are no times to go by.
+    expect(card.indexOf("SFO → ORD</a>")).toBeGreaterThan(0);
+    expect(card.indexOf("SFO → ORD</a>")).toBeLessThan(card.indexOf("ORD → IAD</a>"));
     const legs = jsonIsland<{ dayLegs?: DayLeg[] }>(page, "check-flight-config").dayLegs ?? [];
-    const by = new Map(legs.map((l) => [`${l.origin}-${l.destination}`, l.odds?.p]));
+    const by = new Map(legs.map((l) => [`${l.origin}-${l.destination}`, l.odds?.probability]));
     expect(by.get("SFO-ORD")).toBeLessThan(0.5);
     expect(by.get("ORD-IAD")).toBeGreaterThan(0.5);
     for (const l of legs) {
       const own = await html(
         `/check-flight/UA500/${FAR}?origin=${l.origin}&destination=${l.destination}`
       );
-      const label = Math.round((l.odds?.p ?? 0) * 100);
+      const label = Math.round((l.odds?.probability ?? 0) * 100);
       expect(own).toContain(`${label}% chance UA500`);
     }
   });
@@ -176,5 +207,76 @@ describe("the page (synthetic)", () => {
   test("a leg's own page lists no legs", async () => {
     const page = await html(`/check-flight/UA500/${FAR}?origin=ORD&destination=IAD`);
     expect(page).not.toContain("data-leg-odds");
+  });
+});
+
+// ── synthetic: a type still getting installs, so a date ahead adds to the odds ──
+
+describe("the page, weeks ahead on a type still getting installs (synthetic)", () => {
+  const TAILS = 120;
+  const EQUIPPED = 60;
+  const MAX_9 = "Boeing 737 MAX 9";
+  const now = unixNow();
+  const dayStart = Math.floor(now / DAY_SEC) * DAY_SEC;
+  let db: Database;
+  let app: ReturnType<typeof createApp>;
+
+  beforeAll(() => {
+    db = makeFreshDb();
+    const listed = db.query("UPDATE starlink_planes SET DateFound = ? WHERE TailNumber = ?");
+    for (let i = 0; i < TAILS; i++) {
+      const tail = `N${2000 + i}`;
+      const on = i % 2 === 0;
+      addFleet(db, tail, on ? "confirmed" : "unknown", {
+        aircraftType: MAX_9,
+        verifiedWifi: on ? "Starlink" : null,
+      });
+      if (!on) continue;
+      addPlane(db, tail, "Starlink", { aircraft: MAX_9 });
+      // Half of the installs in the last 30 days: the pace the page projects on.
+      listed.run(isoDateDaysAgo(i < EQUIPPED ? 5 + (i % 20) : 90), tail);
+    }
+    const row = db.query(
+      `INSERT INTO flight_assignment_log
+         (airline, flight_number, dep_date, departure_airport, arrival_airport, tail_number,
+          starlink, departure_time, arrival_time, first_seen, last_seen)
+       VALUES ('UA', 'UA600', ?, ?, ?, ?, NULL, ?, ?, ?, ?)`
+    );
+    for (let d = 14; d >= 1; d--) {
+      for (const [k, [from, to]] of [
+        ["SFO", "ORD"],
+        ["ORD", "IAD"],
+      ].entries()) {
+        const dep = dayStart - d * DAY_SEC + (14 + k * 5) * 3600;
+        const tail = `N${2000 + ((d * 7 + k) % TAILS)}`;
+        row.run(departureLocalDate(from, dep), from, to, tail, dep, dep + 3 * 3600, now, now);
+      }
+    }
+    app = createApp(db);
+  });
+
+  const html = async (path: string) =>
+    (
+      await app.dispatch(
+        req(path, UA, { headers: { Accept: "text/html", "x-forwarded-for": "127.0.0.1" } })
+      )
+    ).text();
+
+  test("each leg reads its own page's figure for that date, installs by then included", async () => {
+    const page = await html(`/check-flight/UA600/${FAR}`);
+    const legs = (
+      jsonIsland<{ dayLegs?: DayLeg[] }>(page, "check-flight-config").dayLegs ?? []
+    ).filter((l) => l.odds);
+    expect(legs.map((l) => `${l.origin}-${l.destination}`).sort()).toEqual(["ORD-IAD", "SFO-ORD"]);
+    const reader = createReaderFactory(db)("UA");
+    for (const l of legs) {
+      const p = l.odds?.probability ?? 0;
+      const today = predictLeg(reader, "UA600", l.origin, l.destination)?.probability ?? 1;
+      expect(p).toBeGreaterThan(today + 0.02);
+      const own = await html(
+        `/check-flight/UA600/${FAR}?origin=${l.origin}&destination=${l.destination}`
+      );
+      expect(own).toContain(`${Math.round(p * 100)}% chance UA600`);
+    }
   });
 });

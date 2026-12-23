@@ -61,3 +61,24 @@ export function legsInFlyingOrder<T extends FlyingLeg>(rows: readonly T[]): T[] 
   }
   return [...legs.values()].sort((a, b) => flyingOrder(a[0], b[0])).flat();
 }
+
+/**
+ * Legs of one number with no schedule yet, each after the leg it follows on
+ * from (SFO→ORD, then ORD→IAD): with no times, flyingOrder has only the
+ * airports' names to go by. Timed legs keep their order, and so does a round
+ * trip's first leg, since either end could be where the day starts.
+ */
+export function chainedLegs<
+  T extends { origin: string; destination: string; departure_time?: number | null },
+>(legs: readonly T[]): T[] {
+  const left = [...legs];
+  if (left.some((l) => l.departure_time != null)) return left;
+  const out: T[] = [];
+  while (left.length > 0) {
+    const from = out.at(-1)?.destination;
+    let next = left.findIndex((l) => l.origin === from);
+    if (next < 0) next = left.findIndex((l) => !left.some((o) => o.destination === l.origin));
+    out.push(...left.splice(Math.max(next, 0), 1));
+  }
+  return out;
+}
