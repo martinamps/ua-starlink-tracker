@@ -480,6 +480,7 @@ export async function watchFeed(ctx: RequestContext): Promise<Response> {
         covered: covered.map((l) => ({
           origin: toIata(l.departure_airport),
           destination: toIata(l.arrival_airport),
+          tail: l.tail_number,
         })),
         others,
       };

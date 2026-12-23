@@ -79,7 +79,10 @@ export interface WatchIcsInput {
   history: readonly AssignmentLogRow[];
   alternatives: readonly SameDayAlternative[];
   /** A yes for some of the date's legs: the ones it covers, and the rest. */
-  partial?: { covered: readonly { origin: string; destination: string }[]; others: DayLeg[] };
+  partial?: {
+    covered: readonly { origin: string; destination: string; tail: string }[];
+    others: DayLeg[];
+  };
   /** The number's legs that are listed as cancelled, beside the one the event is about. */
   cancelledNote?: string;
   /** How often our word on its cancellation changed, and when last. */
@@ -174,7 +177,7 @@ export function watchSummary(input: WatchIcsInput): string {
       const route = dep && arr ? ` ${toIata(dep)}→${toIata(arr)}` : "";
       const aircraft = verdict.aircraft ? ` (${verdict.aircraft})` : "";
       body = input.partial
-        ? `${fn} · Starlink ✅ ${partialTitle(input.partial)} · ${verdict.tail}`
+        ? `${fn} · Starlink ✅ ${partialTitle(input.partial)}`
         : `${fn}${route} · Starlink ✅ ${verdict.tail}${aircraft}`;
       break;
     }
@@ -193,14 +196,28 @@ export function watchSummary(input: WatchIcsInput): string {
   return isSwap(history, verdict, dep) ? `Swapped: ${body}` : body;
 }
 
+type PartialYes = NonNullable<WatchIcsInput["partial"]>;
+
+const onePlane = ({ covered }: PartialYes) => new Set(covered.map((l) => l.tail)).size === 1;
+
+/** The legs the yes covers, each with its own plane where they fly on more than one. */
+function coveredLegs(partial: PartialYes, arrow: string): string {
+  const one = onePlane(partial);
+  const legs = partial.covered.map(
+    (l) => `${l.origin}${arrow}${l.destination}${one ? "" : ` on ${l.tail}`}`
+  );
+  return [...new Set(legs)].join(" and ");
+}
+
 /** A yes for some legs says which in the title, which a traveller on another one reads too. */
-function partialTitle({ covered, others }: NonNullable<WatchIcsInput["partial"]>): string {
-  const pair = (l: { origin: string; destination: string }) => `${l.origin}→${l.destination}`;
-  const rest = others.map((l) => {
-    if (l.cancelled) return `${pair(l)} ${cancelledClause([l])}`;
-    return l.starlink === false ? `not ${pair(l)}` : `${pair(l)} unknown`;
+function partialTitle(partial: PartialYes): string {
+  const rest = partial.others.map((l) => {
+    const pair = `${l.origin}→${l.destination}`;
+    if (l.cancelled) return `${pair} ${cancelledClause([l])}`;
+    return l.starlink === false ? `not ${pair}` : `${pair} unknown`;
   });
-  return `${[...new Set(covered.map(pair))].join(" and ")}, ${rest.join(", ")}`;
+  const plane = onePlane(partial) ? ` · ${partial.covered[0].tail}` : "";
+  return `${coveredLegs(partial, "→")}, ${rest.join(", ")}${plane}`;
 }
 
 function cancelledSummary(
@@ -259,9 +276,9 @@ export function watchDescription(input: WatchIcsInput): string[] {
         `Aircraft: ${verdict.tail}${verdict.aircraft ? ` (${verdict.aircraft})` : ""} — Starlink ${verdict.confidence === "verified" ? "verified" : (verdict.listedStatus ?? "listed, not yet verified")}.`
       );
       if (input.partial) {
-        const legs = input.partial.covered.map((l) => `${l.origin} → ${l.destination}`);
+        const others = otherLegsClauses(input.partial.others, input.now);
         lines.push(
-          `Not the whole flight: the yes is for ${[...new Set(legs)].join(" and ")}${otherLegsClauses(input.partial.others, input.now)}.`
+          `Not the whole flight: the yes is for ${coveredLegs(input.partial, " → ")}${others}.`
         );
       }
       break;
