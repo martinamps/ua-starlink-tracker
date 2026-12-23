@@ -12,6 +12,7 @@
     accent         hex color e.g. 0ea5e9
     count          hero number (count layout)
     sub            caption under the number (count layout)
+    note           optional second line under the caption (count layout)
     series         comma-separated cumulative install counts for the sparkline (count layout)
     cards          JSON array [{name,pct,accent}], or {name,count,accent} for an
                    airline with no share to state (grid layout)
@@ -77,6 +78,7 @@
   }
   .underline { width: 480px; height: 5px; background: var(--accent); margin: 26px 0 24px 6px; border-radius: 3px; }
   .sub { font-size: 24px; letter-spacing: 0.26em; color: var(--muted); text-transform: uppercase; padding-left: 6px; }
+  .note { font-size: 19px; letter-spacing: 0.2em; color: var(--muted); text-transform: uppercase; padding-left: 6px; margin-top: 14px; }
   .chart { position: absolute; right: 0; bottom: 0; }
 
   /* ── grid layout ── */
@@ -136,6 +138,7 @@ const layout = q.get("layout") || "count";
 if (layout === "count") {
   const count = esc(q.get("count") || "—");
   const sub = esc(q.get("sub") || "AIRCRAFT WITH STARLINK");
+  const note = esc(q.get("note") || "");
   const series = (q.get("series") || "").split(",").map(Number).filter((n) => !Number.isNaN(n));
 
   let chartSvg = "";
@@ -173,6 +176,7 @@ if (layout === "count") {
       <div class="count">${count}</div>
       <div class="underline"></div>
       <div class="sub">${sub}</div>
+      ${note ? `<div class="note">${note}</div>` : ""}
     </div>${chartSvg}`;
 } else {
   let cards = [];
