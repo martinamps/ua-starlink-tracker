@@ -103,7 +103,11 @@ import { isAirportCode, plainOperatorName, plainTypeName } from "../utils/outsid
 import { oldestSheetDay } from "../utils/sheet-stamp";
 import { requestMemo } from "../utils/ttl-cache";
 import { reportOddSheetCell, sheetTabKey } from "../utils/utils";
-import { ensureAdsbFlightDrawsTable, getAdsbFlightDrawsOfTail } from "./adsb-flight-draws";
+import {
+  ADSB_FLIGHT_DRAW_RETENTION_DAYS,
+  ensureAdsbFlightDrawsTable,
+  getAdsbFlightDrawsOfTail,
+} from "./adsb-flight-draws";
 import {
   ASSIGNMENT_LOG_DDL,
   departureLocalDate,
@@ -320,6 +324,7 @@ const FIRST_FLIGHTS_DDL = `
     destination TEXT NOT NULL,
     departed_at INTEGER NOT NULL,
     recorded_at INTEGER NOT NULL,
+    withdrawn_at INTEGER,
     PRIMARY KEY (tail_number, airline)
   );
   CREATE INDEX IF NOT EXISTS idx_ff_airline ON first_flights(airline, departed_at);
@@ -539,6 +544,8 @@ export function setupTables(db: Database) {
 
   if (!tableExists(db, "first_flights")) db.exec(FIRST_FLIGHTS_DDL);
   migrateFirstFlightsKey(db);
+  // When takeBackFirstFlights found the claim wrong; NULL while it stands.
+  addColumn(db, "first_flights", "withdrawn_at", "INTEGER");
 
   // Persistent FR24 route lookup cache. Append-only: builds route knowledge over
   // time (which routes a flight number operates, durations) and reduces FR24 calls.
@@ -2243,6 +2250,7 @@ export function getDailyInstalls(
  * exactly once per tail.
  */
 export function recordFirstFlights(db: Database, now = unixNow()): FirstFlight[] {
+  takeBackFirstFlights(db, now);
   const enabled = enabledAirlines().map((a) => a.code);
   const ph = placeholders(enabled);
   const raw = db
@@ -2338,6 +2346,67 @@ function seenOnFlight(db: Database, c: FirstFlightCandidate): boolean {
   );
 }
 
+/** A flight the plane hasn't flown this long after its time, it didn't fly. */
+const FIRST_FLIGHT_LATEST_SEC = DAY_SEC;
+/** Airborne under another number this near the departure time, it can't have made the flight. */
+const FIRST_FLIGHT_CLASH_SEC = 2 * 3600;
+/** The sweep's sightings expire one by one at their retention, the claimed
+ * flight's own first: a claim is judged only while all of them are there. */
+const FIRST_FLIGHT_JUDGED_SEC = (ADSB_FLIGHT_DRAW_RETENTION_DAYS - 1) * DAY_SEC;
+/** The first run judges some 60 stored claims, of which swaps explain about
+ * four (9 of 124 on 22 Dec 2026). Far more than that at once means the sweep
+ * missed a stretch, not that the planes were swapped. */
+const FIRST_FLIGHTS_TAKEN_BACK_MAX = 10;
+
+/**
+ * Take back a United first flight that the ADS-B sweep contradicts: in the two
+ * hours after its departure time the plane was in the air under another
+ * number, and in the day after it never flew the claimed one. Claims made
+ * before seenOnFlight rested on the schedule alone. One the sweep saw nothing
+ * of stays. So does one stored under a partner's ticket code (OO5786): FR24
+ * gave no callsign for it or one with a letter in it (pickFlightNumber), which
+ * the sweep never keeps. The row is marked and not deleted, so it can be shown
+ * again and the tail is not claimed a second time.
+ */
+function takeBackFirstFlights(db: Database, now: number): void {
+  const claims = db
+    .query(
+      `SELECT tail_number, airline, flight_number, origin, destination, departed_at, recorded_at
+       FROM first_flights
+       WHERE airline = 'UA' AND withdrawn_at IS NULL AND departed_at < ? AND departed_at > ?`
+    )
+    .all(now - FIRST_FLIGHT_LATEST_SEC, now - FIRST_FLIGHT_JUDGED_SEC) as FirstFlight[];
+  const wrong: Array<{ claim: FirstFlight; flew: string }> = [];
+  for (const c of claims) {
+    if (!/^(UA|[A-Z]{3})\d+$/.test(c.flight_number)) continue;
+    const flight = slotFlightKey(c.flight_number, c.airline);
+    const seen = getAdsbFlightDrawsOfTail(
+      db,
+      c.tail_number,
+      c.departed_at - FIRST_FLIGHT_CLASH_SEC,
+      c.departed_at + FIRST_FLIGHT_LATEST_SEC
+    );
+    if (seen.some((d) => d.flight_number === flight)) continue;
+    const other = seen.find(
+      (d) => d.last_seen >= c.departed_at && d.first_seen < c.departed_at + FIRST_FLIGHT_CLASH_SEC
+    );
+    if (other) wrong.push({ claim: c, flew: other.flight_number });
+  }
+  if (wrong.length > FIRST_FLIGHTS_TAKEN_BACK_MAX) {
+    info(`First flights: ${wrong.length} contradicted at once, so none taken back`);
+    return;
+  }
+  const mark = db.query(
+    "UPDATE first_flights SET withdrawn_at = ? WHERE tail_number = ? AND airline = ?"
+  );
+  for (const { claim: c, flew } of wrong) {
+    mark.run(now, c.tail_number, c.airline);
+    info(
+      `First flight taken back for ${c.tail_number} (${c.airline}): ${c.flight_number} ${c.origin}→${c.destination} at ${c.departed_at}, but it flew ${flew}`
+    );
+  }
+}
+
 /** First observed post-install departures for a set of tails. Rows recorded
  * before the ferry/charter and forum-date rules are held to them on read. */
 export function getFirstFlights(
@@ -2351,7 +2420,7 @@ export function getFirstFlights(
     `SELECT ff.tail_number, ff.airline, ff.flight_number, ff.origin, ff.destination,
             ff.departed_at, ff.recorded_at
      FROM first_flights ff
-     WHERE ff.tail_number IN (${ph})
+     WHERE ff.withdrawn_at IS NULL AND ff.tail_number IN (${ph})
        AND NOT EXISTS (
          SELECT 1 FROM starlink_planes sp
          WHERE sp.TailNumber = ff.tail_number AND NOT (${NOT_FORUM_DATED})
