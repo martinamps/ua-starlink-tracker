@@ -844,6 +844,120 @@ describe("a past-dated feed answers from the stored record alone (synthetic)", (
     );
   });
 
+  // Rows as [from, to, tail, flag, hours after 19:00Z, hours last seen before leaving].
+  type LegRow = [string, string, string, number | null, number, number?];
+  const flownEntry = async (legs: LegRow[]) => {
+    const db = makeSyntheticDb();
+    const date = isoDaysFromNow(-3);
+    for (const [from, to, tail, starlink, after, quiet = 1] of legs) {
+      const leaves = dep(date) + after * 3600;
+      db.query(
+        `INSERT INTO flight_assignment_log (airline, flight_number, dep_date, departure_airport, arrival_airport, tail_number, starlink, departure_time, arrival_time, first_seen, last_seen)
+         VALUES ('UA', 'UA675', ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+      ).run(
+        date,
+        from,
+        to,
+        tail,
+        starlink,
+        leaves,
+        leaves + 2 * 3600,
+        leaves - 90 * 3600,
+        leaves - quiet * 3600
+      );
+    }
+    const { text } = await bodyOf(createApp(db), `/cal/UA675/${date}.ics`, UA_HOST);
+    expectWellFormedIcs(text);
+    return { ics: text, summary: prop(text, "SUMMARY"), text: prop(text, "DESCRIPTION") ?? "" };
+  };
+
+  test("Starlink on the second leg only: the entry names both legs, and its time stays the first's", async () => {
+    const { ics, summary, text } = await flownEntry([
+      ["DEN", "ORD", "N14502", 0, 0],
+      ["KORD", "KMSP", "N64809", 1, 4],
+    ]);
+    expect(summary).toBe("Flown: UA675 · Starlink ✅ ORD→MSP\\, not DEN→ORD · N64809");
+    expect(text).toContain(
+      "Not the whole flight: the yes is for ORD → MSP\\, not on DEN → ORD (N14502)."
+    );
+    expect(text).toContain(
+      "DEN → ORD: Last aircraft we saw assigned: N14502\\; it was not a Starlink aircraft at the time."
+    );
+    expect(text).toContain(
+      "ORD → MSP: Last aircraft we saw assigned: N64809\\; it was listed with Starlink at the time."
+    );
+    expect(text).toContain("ORD → MSP: N64809 first seen assigned");
+    expect(prop(ics, "UID")).toBe(`UA675-${isoDaysFromNow(-3)}@${UA_HOST}`);
+    expect(prop(ics, "DTSTART")).toMatch(/T190000Z$/);
+    // One aircraft a leg: above the 1001 of the entry that told the first alone.
+    expect(prop(ics, "SEQUENCE")).toBe("1002");
+  });
+
+  test.each<[string, LegRow[], string]>([
+    [
+      "both legs on two planes",
+      [
+        ["DEN", "ORD", "N11111", 1, 0],
+        ["ORD", "MSP", "N64809", 1, 4],
+      ],
+      "Flown: UA675 · Starlink ✅ DEN→ORD on N11111 and ORD→MSP on N64809",
+    ],
+    [
+      "both legs on one plane",
+      [
+        ["DEN", "ORD", "N11111", 1, 0],
+        ["ORD", "MSP", "N11111", 1, 4],
+      ],
+      "Flown: UA675 · Starlink ✅ DEN→ORD and ORD→MSP · N11111",
+    ],
+    [
+      "no Starlink on either",
+      [
+        ["DEN", "ORD", "N14502", 0, 0],
+        ["ORD", "MSP", "N36476", 0, 4],
+      ],
+      "Flown: UA675 · No Starlink: DEN→ORD on N14502 and ORD→MSP on N36476",
+    ],
+    [
+      "a no, and a leg whose plane went quiet a day before",
+      [
+        ["DEN", "ORD", "N14502", 0, 0],
+        ["ORD", "MSP", "N64809", 1, 4, 30],
+      ],
+      "Flown: UA675 · No Starlink: DEN→ORD\\, ORD→MSP unknown · N14502",
+    ],
+    [
+      "no status stored for the first leg's plane",
+      [
+        ["DEN", "ORD", "N14502", null, 0],
+        ["ORD", "MSP", "N64809", 1, 4],
+      ],
+      "Flown: UA675 · Starlink ✅ ORD→MSP\\, DEN→ORD unknown · N64809",
+    ],
+    [
+      "neither leg's plane confirmed",
+      [
+        ["DEN", "ORD", "N14502", 0, 0, 30],
+        ["ORD", "MSP", "N64809", 1, 4, 30],
+      ],
+      "Date passed: UA675 · Starlink unknown for DEN→ORD and ORD→MSP",
+    ],
+  ])("each leg held is in the title: %s", async (_name, legs, want) => {
+    expect((await flownEntry(legs)).summary).toBe(want);
+  });
+
+  test("an unconfirmed other leg is a dated last read, and never says the plane flew it", async () => {
+    const { text } = await flownEntry([
+      ["DEN", "ORD", "N14502", 0, 0, 30],
+      ["ORD", "MSP", "N64809", 1, 4],
+    ]);
+    expect(text).toMatch(
+      /the yes is for ORD → MSP\\; DEN → ORD was on N14502 when we last read it\\, [A-Z][a-z]{2} \d{1,2}\\, \d{1,2}:\d{2} [AP]M M[SD]T\./
+    );
+    expect(text).toContain("DEN → ORD: We could not confirm which aircraft flew it");
+    expect(text).not.toContain("ago");
+  });
+
   test("a known number with no row for the date: 200 and no claim; an unknown number: 404", async () => {
     const db = makeSyntheticDb();
     const date = isoDaysFromNow(-60);

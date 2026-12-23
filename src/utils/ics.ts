@@ -217,7 +217,7 @@ function partialTitle(partial: PartialYes): string {
     return l.starlink === false ? `not ${pair}` : `${pair} unknown`;
   });
   const plane = onePlane(partial) ? ` · ${partial.covered[0].tail}` : "";
-  return `${coveredLegs(partial, "→")}, ${rest.join(", ")}${plane}`;
+  return `${[coveredLegs(partial, "→"), ...rest].join(", ")}${plane}`;
 }
 
 function cancelledSummary(
@@ -240,6 +240,14 @@ function formatLocal(unixSec: number, airport: string | null): string {
 
 function formatLocalTime(unixSec: number, airport: string | null): string {
   return airportClock(airport, unixSec).time;
+}
+
+/** What a yes for some legs doesn't cover, said before the flight and after it. */
+function notWholeFlight(partial: PartialYes, now: number): string {
+  const others = otherLegsClauses(partial.others, now, undefined, (l) =>
+    formatLocal(l.lastRead.at, l.origin)
+  );
+  return `Not the whole flight: the yes is for ${coveredLegs(partial, " → ")}${others}.`;
 }
 
 export function watchDescription(input: WatchIcsInput): string[] {
@@ -276,12 +284,7 @@ export function watchDescription(input: WatchIcsInput): string[] {
         `Aircraft: ${verdict.tail}${verdict.aircraft ? ` (${verdict.aircraft})` : ""} — Starlink ${verdict.confidence === "verified" ? "verified" : (verdict.listedStatus ?? "listed, not yet verified")}.`
       );
       if (input.partial) {
-        const others = otherLegsClauses(input.partial.others, input.now, undefined, (l) =>
-          formatLocal(l.lastRead.at, l.origin)
-        );
-        lines.push(
-          `Not the whole flight: the yes is for ${coveredLegs(input.partial, " → ")}${others}.`
-        );
+        lines.push(notWholeFlight(input.partial, input.now));
       }
       break;
     case "no":
@@ -478,32 +481,38 @@ const TAKEN_BACK_SEQUENCE = 500;
 
 /** The start (UTC) of the day a shop-exit count was taken back, or 0: never
  * later than the take-back itself, which a US station's day starts after. */
-function takenBackModified(record: AssignmentLogRow | null): number {
-  const on = record?.starlink_taken_back_on;
-  if (!record?.starlink_taken_back || !on) return 0;
+function takenBackModified(record: AssignmentLogRow): number {
+  const on = record.starlink_taken_back_on;
+  if (!record.starlink_taken_back || !on) return 0;
   const day = Date.parse(`${on}T00:00:00Z`);
   return Number.isNaN(day) ? 0 : Math.floor(day / 1000);
 }
 
 /**
- * The record of a flown flight: on its first leg, the aircraft we last saw
- * assigned, with the Starlink flag stored beside it at the time; whether that
- * aircraft flew it is flownConfirmed's to say. Nothing here
+ * The records of a flown flight, one per leg in departure order: the aircraft
+ * we last saw assigned to it, with the Starlink flag stored beside it at the
+ * time; whether that aircraft flew it is flownConfirmed's to say. Nothing here
  * reads today's fleet tables, so a later install never rewrites the past.
  */
-export function flownRecord(history: readonly AssignmentLogRow[]): AssignmentLogRow | null {
-  const first = [...history].sort(
+function flownLegs(history: readonly AssignmentLogRow[]): AssignmentLogRow[] {
+  const byDeparture = [...history].sort(
     (a, b) =>
       (a.departure_time ?? Number.POSITIVE_INFINITY) -
       (b.departure_time ?? Number.POSITIVE_INFINITY)
-  )[0];
-  if (!first) return null;
-  return legRows(history, first.departure_airport).reduce((best, h) =>
-    h.last_seen > best.last_seen ||
-    (h.last_seen === best.last_seen && h.first_seen > best.first_seen)
-      ? h
-      : best
   );
+  return [...new Set(byDeparture.map((h) => toIata(h.departure_airport)))].map((dep) =>
+    legRows(history, dep).reduce((best, h) =>
+      h.last_seen > best.last_seen ||
+      (h.last_seen === best.last_seen && h.first_seen > best.first_seen)
+        ? h
+        : best
+    )
+  );
+}
+
+/** The first leg's record, which sets the entry's time. */
+export function flownRecord(history: readonly AssignmentLogRow[]): AssignmentLogRow | null {
+  return flownLegs(history)[0] ?? null;
 }
 
 export function flownFeedState(
@@ -556,6 +565,48 @@ export function flownSummary(fn: string, record: AssignmentLogRow | null): strin
     : `Flown: ${fn} · ${tail}, Starlink not recorded`;
 }
 
+/**
+ * A flown leg in the shape the live entry tells a flight's other legs in, so
+ * both use the same words. One whose aircraft or Starlink status we can't
+ * vouch for is told as our last read of it, never as a no.
+ */
+function flownLeg(r: AssignmentLogRow): DayLeg {
+  const leg = {
+    origin: toIata(r.departure_airport),
+    destination: r.arrival_airport ? toIata(r.arrival_airport) : "?",
+    departure_time: r.departure_time,
+    dated: true,
+  };
+  return flownConfirmed(r) && r.starlink !== null
+    ? { ...leg, tail: r.tail_number, starlink: r.starlink === 1 }
+    : {
+        ...leg,
+        tail: null,
+        starlink: null,
+        lastRead: { tail: r.tail_number, starlink: null, at: r.last_seen },
+      };
+}
+
+/** The legs with one Starlink answer, and the rest of the flight; null when none has it. */
+function legsAnswering(legs: readonly DayLeg[], starlink: boolean): PartialYes | null {
+  const covered = legs.flatMap((l) =>
+    l.tail && l.starlink === starlink ? [{ ...l, tail: l.tail }] : []
+  );
+  const others = legs.filter((l) => l.starlink !== starlink);
+  return covered.length > 0 ? { covered, others } : null;
+}
+
+/** flownSummary for a flight we hold several legs of: each is named. */
+function flownLegsSummary(fn: string, records: readonly AssignmentLogRow[]): string {
+  const legs = records.map(flownLeg);
+  const yes = legsAnswering(legs, true);
+  if (yes) return `Flown: ${fn} · Starlink ✅ ${partialTitle(yes)}`;
+  const no = legsAnswering(legs, false);
+  if (no) return `Flown: ${fn} · No Starlink: ${partialTitle(no)}`;
+  const pairs = legs.map((l) => `${l.origin}→${l.destination}`).join(" and ");
+  return `${records.some(flownConfirmed) ? "Flown" : "Date passed"}: ${fn} · Starlink unknown for ${pairs}`;
+}
+
 /** "about 30 hours" / "about 3 days": how long before departure a row went quiet. */
 function gapBeforeDeparture(record: AssignmentLogRow): string | null {
   if (record.departure_time === null) return null;
@@ -564,44 +615,53 @@ function gapBeforeDeparture(record: AssignmentLogRow): string | null {
   return `about ${Math.round(hours / 24)} days`;
 }
 
+/** What our stored row says of one leg's aircraft and its Starlink. */
+function flownAircraft(record: AssignmentLogRow): string[] {
+  const had =
+    record.starlink === 1
+      ? "it was listed with Starlink at the time"
+      : record.starlink === 0
+        ? "it was not a Starlink aircraft at the time"
+        : record.starlink_taken_back
+          ? `we counted it as Starlink at the time on the community sheet's listing and its exit from the installation line, a count since taken back${record.starlink_taken_back_on ? ` on ${record.starlink_taken_back_on}` : ""}, so we can't say whether the flight had Starlink`
+          : "we stored no Starlink status for it";
+  if (flownConfirmed(record)) {
+    return [`Last aircraft we saw assigned: ${record.tail_number}; ${had}.`];
+  }
+  const gap = gapBeforeDeparture(record);
+  return [
+    "We could not confirm which aircraft flew it, so we can't say whether it had Starlink.",
+    `Last aircraft we saw assigned: ${record.tail_number}${gap ? `, ${gap} before departure` : ""}; ${had}. Another aircraft may have flown the flight.`,
+  ];
+}
+
 export function flownDescription(input: FlownWatchInput): string[] {
-  const { fn, history, canonicalHost, cancelled } = input;
-  const record = flownRecord(history);
-  const lines: string[] = [];
-  if (cancelled) {
-    lines.push(cancelled.message);
-  } else if (!record) {
+  const { fn, history, canonicalHost, now, cancelled } = input;
+  const legs = flownLegs(history);
+  const lines: string[] = [cancelled ? cancelled.message : "This flight's date has passed."];
+  if (!cancelled && legs.length === 0) {
     lines.push(
-      "This flight's date has passed.",
       "We hold no record of the aircraft that flew it, so we can't say whether it had Starlink."
     );
-  } else {
-    const had =
-      record.starlink === 1
-        ? "it was listed with Starlink at the time"
-        : record.starlink === 0
-          ? "it was not a Starlink aircraft at the time"
-          : record.starlink_taken_back
-            ? `we counted it as Starlink at the time on the community sheet's listing and its exit from the installation line, a count since taken back${record.starlink_taken_back_on ? ` on ${record.starlink_taken_back_on}` : ""}, so we can't say whether the flight had Starlink`
-            : "we stored no Starlink status for it";
-    if (flownConfirmed(record)) {
-      lines.push(
-        "This flight's date has passed.",
-        `Last aircraft we saw assigned: ${record.tail_number}; ${had}.`
-      );
-    } else {
-      const gap = gapBeforeDeparture(record);
-      lines.push(
-        "This flight's date has passed.",
-        "We could not confirm which aircraft flew it, so we can't say whether it had Starlink.",
-        `Last aircraft we saw assigned: ${record.tail_number}${gap ? `, ${gap} before departure` : ""}; ${had}. Another aircraft may have flown the flight.`
-      );
+  } else if (!cancelled) {
+    const yes = legsAnswering(legs.map(flownLeg), true);
+    if (yes && yes.others.length > 0) lines.push(notWholeFlight(yes, now));
+    const several = legs.length > 1;
+    const label = (r: AssignmentLogRow) => {
+      const { origin, destination } = flownLeg(r);
+      return several ? `${origin} → ${destination}: ` : "";
+    };
+    for (const record of legs) {
+      const said = flownAircraft(record);
+      lines.push(...(several ? [`${label(record)}${said.join(" ")}`] : said));
     }
     lines.push("", "Assignment history:");
-    for (const r of legRows(history, record.departure_airport)) {
-      lines.push(
-        `${r.tail_number} first seen assigned ${formatLocal(r.first_seen, record.departure_airport)}`
-      );
+    for (const record of legs) {
+      for (const r of legRows(history, record.departure_airport)) {
+        lines.push(
+          `${label(record)}${r.tail_number} first seen assigned ${formatLocal(r.first_seen, record.departure_airport)}`
+        );
+      }
     }
   }
   lines.push(
@@ -623,8 +683,11 @@ function flownPermalink(canonicalHost: string, fn: string): string {
  */
 export function buildFlownWatchIcs(input: FlownWatchInput): string {
   const { canonicalHost, fn, date, history, now, cancelled } = input;
-  const record = flownRecord(history);
-  const legTailCount = record ? legTails(history, record.departure_airport).length : 0;
+  const legs = flownLegs(history);
+  const [record = null] = legs;
+  // Counted leg by leg, so a calendar that holds an entry written from the
+  // first leg alone takes the one that names them all.
+  const legTailCount = legs.reduce((n, r) => n + legTails(history, r.departure_airport).length, 0);
   return renderCalendar({
     canonicalHost,
     fn,
@@ -642,16 +705,18 @@ export function buildFlownWatchIcs(input: FlownWatchInput): string {
       input.cancellation?.changedAt ?? 0,
       // A flight held back for being late can have changed planes after that.
       ...history.map((h) => h.first_seen),
-      takenBackModified(record)
+      ...legs.map(takenBackModified)
     ),
     sequence:
       FLOWN_SEQUENCE_BASE +
       legTailCount +
       cancellationSequence(input.cancellation) +
-      (record?.starlink_taken_back ? TAKEN_BACK_SEQUENCE : 0),
+      (legs.some((r) => r.starlink_taken_back) ? TAKEN_BACK_SEQUENCE : 0),
     summary: cancelled
       ? cancelledSummary(fn, cancelled.dep, cancelled.arr, cancelled.confirmed)
-      : flownSummary(fn, record),
+      : legs.length > 1
+        ? flownLegsSummary(fn, legs)
+        : flownSummary(fn, record),
     description: flownDescription(input),
     url: flownPermalink(canonicalHost, fn),
   });
