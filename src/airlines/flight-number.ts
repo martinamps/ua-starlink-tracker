@@ -100,15 +100,20 @@ export function normalizeAirlineFlightNumber(cfg: AirlineConfig, flightNumber: s
  * The marketed number for a row already known to belong to `cfg`. Unlike
  * normalizeAirlineFlightNumber this also maps shared operators (SkyWest flies
  * for several carriers), which is only safe once the row's airline is settled —
- * never on user input.
+ * never on user input. A flight the airline's aircraft fly for another airline
+ * keeps that airline's number (VOZ22 on a Qatar row is VA22).
  */
 export function marketedRowFlightNumber(cfg: AirlineConfig, flightNumber: string): string {
   const normalized = normalizeAirlineFlightNumber(cfg, flightNumber);
   if (normalized !== flightNumber) return normalized;
-  for (const op of cfg.sharedOperators ?? []) {
+  const soldUnder = [
+    ...(cfg.sharedOperators ?? []).map((op) => ({ op, iata: cfg.iata })),
+    ...(cfg.fliesFor ?? []).map((op) => ({ op, iata: op.iata })),
+  ];
+  for (const { op, iata } of soldUnder) {
     for (const prefix of [op.icao, op.iata]) {
       const digits = flightNumber.slice(prefix.length);
-      if (flightNumber.startsWith(prefix) && /^\d+$/.test(digits)) return `${cfg.iata}${digits}`;
+      if (flightNumber.startsWith(prefix) && /^\d+$/.test(digits)) return `${iata}${digits}`;
     }
   }
   return flightNumber;
@@ -222,15 +227,14 @@ export function permalinkFlightNumber(cfg: AirlineConfig, raw: string): string {
 /**
  * A stored row's number as the marketing number it's sold under: the row's own
  * carrier when its prefix maps there, else whichever tracked marketing carrier
- * owns the prefix, else the row carrier's IATA over the digits.
+ * owns the prefix. Any other airline's number stays that airline's: its digits
+ * under the row carrier's code would name a different flight.
  */
 export function marketingFlightNumber(rowCfg: AirlineConfig, raw: string): string {
-  const fn = normalizeAirlineFlightNumber(rowCfg, raw);
+  const fn = marketedRowFlightNumber(rowCfg, raw);
   if (iataExact(rowCfg).test(fn)) return fn;
   const marketing = detectMarketingCarrier(raw);
-  if (marketing) return normalizeAirlineFlightNumber(marketing, raw);
-  const digits = raw.match(/^[A-Z]{2,3}(\d{1,4})$/)?.[1];
-  return digits ? `${rowCfg.iata}${digits}` : raw;
+  return marketing ? normalizeAirlineFlightNumber(marketing, raw) : fn;
 }
 
 /**

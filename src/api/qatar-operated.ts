@@ -8,7 +8,7 @@
  *
  * Why not Qatar's schedule: Qatar's flight status lists only QR numbers on
  * these routes and answers FS_NOT_FOUND for a VA number, and the schedule
- * ingester keeps only Qatar's own operated QR flights, so no stored row ever
+ * ingester keeps only Qatar's own operated QR flights, so no schedule row
  * carries a VA number. Every other VA number is Virgin Australia's own flight
  * and keeps the answer it had before this file.
  */
