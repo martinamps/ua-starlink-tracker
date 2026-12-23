@@ -7112,12 +7112,15 @@ export function getListedNotCounted(
     `(SELECT uf.${column} FROM united_fleet uf
       WHERE uf.tail_number = ${sp}.TailNumber AND uf.airline = ${sp}.airline
         AND uf.starlink_status = 'negative')`;
+  // Bound as ?1, never written into the text: db.query() keeps every distinct
+  // text prepared (QUERY_CACHE_SIZE), and a clock in it mints one a second.
+  const now = opts.now ?? unixNow();
   const q = withAirline(
     `SELECT airline, TailNumber, aircraft as Aircraft, OperatedBy, DateFound,
             verified_wifi AS listing_wifi, verified_at AS listing_at,
             ${settled("verified_wifi")} AS settled_wifi,
             ${settled("verified_at")} AS settled_at,
-            ${regionalFlapSql(ofTail, String(opts.now ?? unixNow()))} AS regional_flap,
+            ${regionalFlapSql(ofTail, "?1")} AS regional_flap,
             (SELECT COUNT(*) FROM starlink_verification_log
              WHERE ${ofTail} AND tail_confirmed = 1 AND ${CLEAN_OBSERVATION_WHERE}
                AND checked_at >= COALESCE(
@@ -7144,8 +7147,8 @@ export function getListedNotCounted(
   // A tail listed twice speaks through the row that carries a verdict.
   const rows = db
     .query(`${q.sql} ORDER BY airline, TailNumber, verified_wifi IS NULL, id`)
-    .all(...q.params) as ListedNotCountedRow[];
-  const cutoff = new Date(((opts.now ?? unixNow()) - REPORTED_MAX_AGE_DAYS * DAY_SEC) * 1000)
+    .all(now, ...q.params) as ListedNotCountedRow[];
+  const cutoff = new Date((now - REPORTED_MAX_AGE_DAYS * DAY_SEC) * 1000)
     .toISOString()
     .slice(0, 10);
   // A tab load stamps its day on every row under an ordinary gid; only the

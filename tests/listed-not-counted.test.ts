@@ -307,6 +307,46 @@ describe("getListedNotCounted", () => {
     expect(page).not.toContain("N4OLD");
   });
 
+  test("asks the database the same text whatever the clock says", () => {
+    const texts = new Set<string>();
+    const real = db.query;
+    db.query = ((sql: string) => {
+      texts.add(sql);
+      return real.call(db, sql);
+    }) as typeof db.query;
+    try {
+      getListedNotCounted(db, "UA", { now });
+      const first = texts.size;
+      expect(first).toBeGreaterThan(0);
+      for (let s = 1; s <= 5; s++) getListedNotCounted(db, "UA", { now: now + s });
+      expect(texts.size).toBe(first);
+    } finally {
+      db.query = real;
+    }
+  });
+
+  test("the regional flap ends by the clock it is given", () => {
+    const tail = "N75CLK";
+    list(tail, { verified: "None", foundDaysAgo: 10 });
+    addFleet(db, tail, "negative", { verifiedWifi: "None", verifiedAt: now - DAY });
+    try {
+      read(tail, "Starlink", 40);
+      for (let d = 39; d >= 30; d--) read(tail, "None", d);
+      const shownAt = (sec: number) =>
+        getListedNotCounted(db, "UA", { now: sec }).some((r) => r.TailNumber === tail);
+      expect(shownAt(now - 25 * DAY)).toBe(false);
+      expect(shownAt(now)).toBe(true);
+    } finally {
+      for (const [table, column] of [
+        ["starlink_planes", "TailNumber"],
+        ["starlink_verification_log", "tail_number"],
+        ["united_fleet", "tail_number"],
+      ]) {
+        db.query(`DELETE FROM ${table} WHERE ${column} = ?`).run(tail);
+      }
+    }
+  });
+
   test("an airline without a sheet has nothing to report", () => {
     expect(getListedNotCounted(db, "AS")).toEqual([]);
     expect(getListedNotCounted(db, undefined).every((r) => r.airline === "UA")).toBe(true);
