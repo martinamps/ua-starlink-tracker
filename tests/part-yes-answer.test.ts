@@ -14,7 +14,7 @@ import type { Database } from "bun:sqlite";
 import { afterAll, beforeAll, describe, expect, setSystemTime, test } from "bun:test";
 import { SITES } from "../src/airlines/registry";
 import { STORED_SIGHTING_MAX_AGE_SEC, setAssignmentFetcher } from "../src/api/flight-verdict";
-import { type WireDayLeg, restOfDaySentences } from "../src/client/flight-answer";
+import { type WireDayLeg, otherLegsClauses, restOfDaySentences } from "../src/client/flight-answer";
 import { type CheckAnyBody, checkAnyHtml, checkAnyLead } from "../src/client/flight-search";
 import { hubWords } from "../src/client/recent-checks";
 import { logFlightAssignments } from "../src/database/assignment-log";
@@ -138,6 +138,13 @@ beforeAll(() => {
   starlink("N1YES", "UA1710", LAX_MCO, 15);
   starlink("N1YES", "UA1711", LAX_MCO, 15);
   starlink("N2YES", "UA1711", MCO_SFO, 18);
+
+  // UA1720: its schedule row for a date long over is still held, one leg on a
+  // plane without Starlink. The number flew both legs on later days.
+  addPlane(db, "N3NEG");
+  addFleet(db, "N3NEG", "negative", { verifiedWifi: "Panasonic", verifiedAt: now - DAY });
+  flownTogether("UA1720", [LAX_MCO, MCO_SFO]);
+  starlink("N3NEG", "UA1720", LAX_MCO, 15 - 7 * 24);
 
   app = createApp(db);
 });
@@ -310,6 +317,36 @@ describe("a leg known from other days only is never stated as flying", () => {
       expect(said).not.toContain("we have no aircraft for MCO → SFO yet");
       expect(said).not.toContain("The other leg that day");
     }
+  });
+
+  test("once the date is over, it may have flown, and no plane is still to come", async () => {
+    const past = new Date((at(15) - 7 * DAY) * 1000).toISOString().slice(0, 10);
+    const ask = `flight_number=UA1720&date=${past}`;
+    const { text: assistant } = await mcpTool(app, UA, "check_flight", {
+      flight_number: "UA1720",
+      date: past,
+    });
+    for (const said of [
+      (await jsonOf(app, `/api/check-flight?${ask}`, UA)).message,
+      (await jsonOf(app, `/api/check-any-flight?${ask}`, HUB)).reason,
+      assistant,
+    ]) {
+      expect(said).toContain(
+        "This number may also have flown MCO → SFO that day, as on some other days. We have no aircraft on record for that leg."
+      );
+      expect(said).not.toMatch(/may also fly|for that leg yet/);
+    }
+    const leg = { origin: "MCO", destination: "SFO", departure_time: null, starlink: null };
+    const over = { ...leg, tail: null, over: true as const };
+    expect(restOfDaySentences([{ ...over, dated: true }])).toBe(
+      "We have no aircraft on record for MCO → SFO."
+    );
+    expect(otherLegsClauses([{ ...over, dated: false }], now)).toBe(
+      "; it may also have flown MCO → SFO (no aircraft on record)"
+    );
+    expect(otherLegsClauses([{ ...over, dated: true }], now)).toBe(
+      "; we have no aircraft on record for MCO → SFO"
+    );
   });
 
   test("a leg held for the date is stated plainly", () => {

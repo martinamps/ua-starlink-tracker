@@ -1609,6 +1609,12 @@ function legsOfPart(
   return inTravelOrder([...held, ...beside]);
 }
 
+/** Whether a local date has ended at the airport a leg leaves. */
+function dateOver(origin: string, date: string, now: number): boolean {
+  const today = airportLocalDate(origin, now);
+  return !!today && date < today;
+}
+
 /** The odds a leg's own page gives for the date while its plane is unknown;
  * null where that page gives a count, a rule or a date already over. */
 async function legOdds(
@@ -1620,8 +1626,7 @@ async function legOdds(
   deps: ResolveDeps,
   now: number
 ): Promise<DayLeg["odds"] | null> {
-  const today = airportLocalDate(leg.origin, now);
-  if (today && date < today) return null;
+  if (dateOver(leg.origin, date, now)) return null;
   const own = await resolveFlightVerdict(cfg, reader, normalized, date, {
     lookupTail: null,
     storedSightings: true,
@@ -2202,8 +2207,9 @@ export function dayLegsBeside(
       dated: false,
     });
   }
-  if (yes) return unansweredLegs(flights, legs);
-  return legs.length > 1 ? legs : [];
+  const told = legs.map((l) => (dateOver(l.origin, date, now) ? { ...l, over: true as const } : l));
+  if (yes) return unansweredLegs(flights, told);
+  return told.length > 1 ? told : [];
 }
 
 /**

@@ -163,6 +163,8 @@ export interface DayLeg {
   /** A plane a read too old to name it now found on the leg (tail is then
    * null): what that read said, and when it was made (unix seconds). */
   lastRead?: { tail: string; starlink: boolean | null; at: number };
+  /** Its date is over where it leaves: no plane is still to come for it. */
+  over?: true;
   /** Beside a yes or no, for a leg with no plane known: the odds its own page gives. */
   odds?: { probability: number; n_observations: number };
 }
@@ -573,8 +575,16 @@ function otherLegClause(l: DayLeg, nowSec: number, unread: string): string {
     return `${leg} was on ${l.lastRead.tail} when we last read it, ${ageLabel(l.lastRead.at, nowSec)}`;
   }
   // Not held for this date: the number flew it beside these legs on another.
-  if (!l.dated) return `it may also fly ${leg} (no aircraft yet)`;
-  if (!l.tail) return `we have no aircraft for ${leg} yet`;
+  if (!l.dated) {
+    return l.over
+      ? `it may also have flown ${leg} (no aircraft on record)`
+      : `it may also fly ${leg} (no aircraft yet)`;
+  }
+  if (!l.tail) {
+    return l.over
+      ? `we have no aircraft on record for ${leg}`
+      : `we have no aircraft for ${leg} yet`;
+  }
   return l.starlink === false ? `not on ${leg} (${l.tail})` : `${leg} is on ${l.tail}, ${unread}`;
 }
 
@@ -631,6 +641,11 @@ export function restOfDaySentences(rest: DayLeg[]): string {
   return rest
     .map((l) => {
       const leg = pairLabel(l);
+      if (!l.tail && l.over) {
+        return l.dated
+          ? `We have no aircraft on record for ${leg}.`
+          : `This number may also have flown ${leg} that day, as on some other days. We have no aircraft on record for that leg.`;
+      }
       if (!l.dated) {
         return `This number may also fly ${leg} that day, as on some other days. We have no aircraft for that leg yet${l.odds ? `: ${oddsWords(l.odds)} if it flies` : ""}.`;
       }
