@@ -122,6 +122,18 @@ export function gapChecksPerDay(negativeTails: number): number {
 }
 
 /**
+ * The part of the day's ground-gap checks only a fit return may take: a tail
+ * the sheet doesn't list, whose own sheet note or United's progress sheet
+ * puts it in a Starlink fit. Pulls are first come, first served across the
+ * day, so without it widebodies back from maintenance spent the allowance
+ * before the fit returns flew: 5 to 20 Dec 2026 it sat full about 59% of the
+ * time, and its one Starlink find in 84 pulls was a fit return (N37449).
+ */
+export function fitReturnReserve(gapChecks: number): number {
+  return Math.floor(gapChecks / 3);
+}
+
+/**
  * Whether enough sweeps ran during a silence to call it the aircraft's and
  * not ours. An aggregator outage or a stopped job makes the whole fleet
  * "return" at once; half the expected sweeps is the floor because any revenue
