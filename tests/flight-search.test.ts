@@ -4,7 +4,7 @@
  * pages reference is actually served.
  */
 import { describe, expect, test } from "bun:test";
-import { canonicalFlightFor } from "../src/airlines/flight-input";
+import { canonicalFlightFor, isFlightOf } from "../src/airlines/flight-input";
 import { flightInputRules } from "../src/airlines/flight-number";
 import { AIRLINES, SITES } from "../src/airlines/registry";
 import { checkPageLink, shapeHint } from "../src/client/flight-search";
@@ -36,6 +36,27 @@ describe("canonicalFlightFor", () => {
     const fn = canonicalFlightFor(rules, "ua 0544") as string;
     const res = await app.dispatch(req(`/check-flight/${fn}`, UA));
     expect(res.status).toBe(200);
+  });
+});
+
+describe("isFlightOf", () => {
+  test.each([
+    [
+      "UA",
+      ["ua 544", "0544", "UAL-544", "United 544", "united airlines 0544", "G74174", "skw 5212"],
+    ],
+    ["AS", ["as.123", "123", "ASA123", "Alaska 123", "QX2304", "OO3440"]],
+  ] as const)("%s's own flights, however typed", (code, typed) => {
+    const rules = flightInputRules(AIRLINES[code]);
+    for (const t of typed) expect(isFlightOf(rules, t), t).toBe(true);
+  });
+
+  test("another airline's flight, a tail, a route and other text are not", () => {
+    const rules = flightInputRules(AIRLINES.UA);
+    const others = ["AS123", "Alaska 123", "UA12345", "N37502", "SFO-EWR", "DEN", "#3237"];
+    for (const t of [...others, "United", "hello", "someone@example.com", ""]) {
+      expect(isFlightOf(rules, t), t).toBe(false);
+    }
   });
 });
 

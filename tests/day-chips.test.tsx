@@ -287,6 +287,94 @@ browserDescribe(import.meta.path, NO_CHROMIUM, "the chips in a browser", () => {
     await close();
   }, 30_000);
 
+  test("a route typed in the flight box is sent on, and counted as no flight check", async () => {
+    const { page, close } = await open("united", "/check-flight");
+    // Every hop stays on this machine: the server answers a route with a redirect.
+    await page.route("**/check-flight/**", (route) =>
+      route.fulfill({ contentType: "text/html", body: "<title>answer</title>" })
+    );
+    await page.locator("#check-flight-form-number").fill("SFO-EWR");
+    await Promise.all([
+      page.waitForURL((url) => url.pathname !== "/check-flight"),
+      page.locator("#check-flight-form button[type=submit]").click(),
+    ]);
+    expect(page.url()).toContain("SFO");
+    expect(await sent(page)).toEqual([]);
+    await close();
+  }, 30_000);
+
+  test("a flight typed by the airline's name or its regional airline's code is counted, once", async () => {
+    for (const typed of ["United 544", "SKW5212"]) {
+      const { page, close } = await open("united", "/check-flight");
+      // Every hop stays on this machine: the server answers a name with a redirect.
+      await page.route("**/check-flight/**", (route) =>
+        route.fulfill({ contentType: "text/html", body: "<title>answer</title>" })
+      );
+      await page.locator("#check-flight-form-number").fill(typed);
+      await Promise.all([
+        page.waitForURL(/\/check-flight\/[A-Z]+\d+/),
+        page.locator("#check-flight-form button[type=submit]").dblclick(),
+      ]);
+      expect(await sent(page), typed).toEqual([
+        {
+          name: "Check",
+          options: { props: { form: "check-flight-form", day: expect.any(String) } },
+        },
+      ]);
+      await close();
+    }
+  }, 30_000);
+
+  test("on the hub, an airport typed alone is no flight check either", async () => {
+    const { page, close } = await open("airline", "/");
+    await page.locator("#hub-check-flight-number").fill("DEN");
+    await page.locator("#hub-check-flight button[type=submit]").first().click();
+    await page.waitForFunction(() =>
+      document.getElementById("hub-check-flight-result")?.textContent?.includes("DEN")
+    );
+    expect(await sent(page)).toEqual([]);
+    await close();
+  }, 30_000);
+
+  test("on the hub, only a code and a number is counted, and what was typed is never sent", async () => {
+    const { page, close } = await open("airline", "/");
+    await page.route("**/api/check-any-flight?*", (route) =>
+      route.fulfill({ json: { hasStarlink: null, error: "test" } })
+    );
+    const check = async (typed: string) => {
+      await page.locator("#hub-check-flight-number").fill(typed);
+      await Promise.all([
+        page.waitForResponse("**/api/check-any-flight?*"),
+        page.locator("#hub-check-flight button[type=submit]").first().click(),
+      ]);
+    };
+    const noFlights = ["hello", "someone@example.com", "1736", "UA", "UA12345"];
+    for (const typed of noFlights) await check(typed);
+    expect(await sent(page)).toEqual([]);
+    for (const typed of ["ua 544", "5J123"]) await check(typed);
+    const event = {
+      name: "Check",
+      options: { props: { form: "hub-check-flight", day: expect.any(String) } },
+    };
+    expect(await sent(page)).toEqual([event, event]);
+    await close();
+  }, 30_000);
+
+  test("the form still goes to its answer when Plausible never answers, or never loaded", async () => {
+    for (const plausible of ["silent", "absent"]) {
+      const { page, close } = await open("united", "/check-flight");
+      await page.evaluate((how) => {
+        Object.assign(window, { plausible: how === "silent" ? () => {} : undefined });
+      }, plausible);
+      await page.locator("#check-flight-form-number").fill("ua 544");
+      await Promise.all([
+        page.waitForURL(/\/check-flight\/UA544/),
+        page.locator("#check-flight-form button[type=submit]").click(),
+      ]);
+      await close();
+    }
+  }, 30_000);
+
   test("with scripts off, the chips are hidden and the date field remains", async () => {
     const { page, close } = await open("united", "/check-flight", false);
     expect(await page.locator("#check-flight-form-days").isVisible()).toBe(false);

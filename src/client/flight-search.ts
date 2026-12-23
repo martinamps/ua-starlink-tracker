@@ -9,6 +9,7 @@ import {
   canonicalFlightFor,
   canonicalFlightInput,
   designatorFlight,
+  isFlightOf,
   stripFlightNumberZeros,
 } from "../airlines/flight-input";
 import { sisterLinkAttr } from "../airlines/sister-links";
@@ -34,9 +35,11 @@ type Plausible = (
 
 /**
  * Counts a flight check in Plausible as "Check", with the form's id and the
- * day chip its date is ("none" when undated). A form that leaves the page
- * passes `then`, run once the event is sent, or after 250 ms at most, so a
- * slow or blocked script never holds the answer back.
+ * day chip its date is ("none" when undated). Called for a flight number sent
+ * to be answered, never for a route, an airport, a tail or a ship number. A
+ * form that leaves the page passes `then`, run once the event is sent, or
+ * after 250 ms at most, so a slow or blocked script never holds the answer
+ * back.
  */
 function countCheck(form: HTMLFormElement, date: HTMLInputElement | null, then?: () => void) {
   const plausible = (window as unknown as { plausible?: Plausible }).plausible;
@@ -444,6 +447,12 @@ export function carrierCode(raw: string): string {
   return canonicalFlightInput(raw).match(/^([A-Z][A-Z0-9]|\d[A-Z])/)?.[1] ?? "";
 }
 
+/** Whether an entry is an airline's code and a number (UA544, SKW5212, 5J123).
+ * Any other text gets "not an airline we check", which is no flight check, and
+ * so does a number too long to be a flight's (UA12345). */
+const isFlightNumber = (raw: string) =>
+  /^(?:[A-Z][A-Z0-9]|\d[A-Z]|[A-Z]{3})0*\d{1,4}$/.test(canonicalFlightInput(raw));
+
 /** An error on an entry that isn't code-plus-number shaped ("hello", "1736")
  * gets a worked example; a well-formed number of an untracked airline does not. */
 export function shapeHint(raw: string, example: string): string {
@@ -655,7 +664,7 @@ function wireCheckAny(form: HTMLFormElement, hand: AirportReader, onChecked?: On
       if (v) params.set(k, String(v));
     });
     const typed = params.get("flight_number") ?? "";
-    if (typed) countCheck(form, form.querySelector('input[name="date"]'));
+    const date = form.querySelector<HTMLInputElement>('input[name="date"]');
     // Submitting from the keyboard leaves it open over the answer on a phone.
     if (document.activeElement instanceof HTMLElement) document.activeElement.blur();
     out.classList.remove("hidden");
@@ -664,7 +673,11 @@ function wireCheckAny(form: HTMLFormElement, hand: AirportReader, onChecked?: On
     const elsewhere = other ?? readNotAFlight(typed, !!comparer, airport, example || undefined);
     if (elsewhere?.kind === "go") {
       out.textContent = "Looking it up…";
-      window.location.assign(elsewhere.href);
+      const leave = () => window.location.assign(elsewhere.href);
+      // A regional airline's flight goes to the page that answers it; a ship
+      // number, a tail or a route is no flight check.
+      if (elsewhere === other && !readShipNumber(typed)) countCheck(form, date, leave);
+      else leave();
       return;
     }
     if (elsewhere?.kind === "say") {
@@ -689,6 +702,7 @@ function wireCheckAny(form: HTMLFormElement, hand: AirportReader, onChecked?: On
       comparer.scrollIntoView({ block: "start" });
       return;
     }
+    if (isFlightNumber(typed)) countCheck(form, date);
     out.textContent = "Checking…";
     out.setAttribute("aria-busy", "true");
     if (button) button.disabled = true;
@@ -762,17 +776,32 @@ export function wireFlightSearchForms(
     } catch {
       continue;
     }
+    // The answer last counted, and whether that count is still being sent:
+    // pressing twice while the answer loads is one check.
+    let counted = "";
+    let sending = false;
     form.addEventListener("submit", (e: Event) => {
       e.preventDefault();
+      if (sending) return;
       const raw = number.value.trim();
       if (!raw) {
         number.focus();
         return;
       }
       const href = permalinkFor(rules, raw, date?.value ?? "");
-      countCheck(form, date, () => {
+      const leave = () => {
         window.location.href = href;
-      });
+      };
+      // The box takes routes, airports and tails too: only one of this
+      // airline's flight numbers is a flight check.
+      if (href !== counted && isFlightOf(rules, raw)) {
+        counted = href;
+        sending = true;
+        countCheck(form, date, () => {
+          sending = false;
+          leave();
+        });
+      } else leave();
     });
   }
 }

@@ -1003,6 +1003,17 @@ and `/api/plan-route` do.
   a week. Taps on the day chips reach Plausible as the "Day chip" event from
   both the flight box and this search, so read its taps split by the `form`
   property: `home-route-search` is this search, any other value a flight box.
+  A flight number sent from a flight box to be answered reaches Plausible as
+  the "Check" event, with the box's id in `form` and `today`, `tomorrow`,
+  `other` or `none` (undated) in `day`. An airline's own site counts its own
+  flights, its regional airlines' codes (`SKW5212`) and its name ("United
+  544") included; the all-airlines site counts any airline's code and number.
+  A route, an airport, a tail, a ship number or any other text typed there
+  sends none, and neither does this search. The text typed is not put in the
+  event. Like every page view, the event carries the address of the page it
+  is sent from: an answer's own page has its flight there
+  (`/check-flight/UA544/2027-01-03`), and a page reached by typing something
+  else has that text.
 - `check_trip.step` (tags: `airline`, `action`): a check on the
   paste-a-booking page (`/check-trip`, every airline site and the hub, where
   `airline` is `all`), body `trip shown|read|answered`, each word at most

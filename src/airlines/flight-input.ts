@@ -44,6 +44,9 @@ export interface FlightInputRules {
   iata: string;
   icao: string;
   permalink: string;
+  /** What else its flights are typed under: its regional airlines' codes
+   * (SKW5212) and its own name ("United 544"). */
+  also: readonly string[];
 }
 
 /**
@@ -59,4 +62,17 @@ export function canonicalFlightFor(rules: FlightInputRules, input: string): stri
   }
   fn = stripFlightNumberZeros(fn);
   return new RegExp(rules.permalink).test(fn) ? fn : null;
+}
+
+/**
+ * Whether an entry is one of this carrier's flight numbers, in any spelling
+ * its check page reads as one: canonicalFlightFor's, or a code or name from
+ * `also` with a number.
+ */
+export function isFlightOf(rules: FlightInputRules, input: string): boolean {
+  if (canonicalFlightFor(rules, input)) return true;
+  const fn = canonicalFlightInput(input);
+  return rules.also.some(
+    (code) => fn.startsWith(code) && /^0*\d{1,4}$/.test(fn.slice(code.length))
+  );
 }
