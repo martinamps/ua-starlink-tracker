@@ -133,7 +133,8 @@ const LEFT_LOOKBACK_SEC = 26 * 3600;
  * refreshed, so both tails can be archived for one flight. `newer` lists the
  * numbers other tails were seen on, for the same leg and time, after this
  * tail last was (the (airport, time) index finds them): the newest sighting
- * is the plane that flew it.
+ * is the plane that flew it. A tail taken off the leg (withdrawn_at) flew
+ * nothing, and is neither.
  */
 const starlinkFlownSql = (
   scope: string
@@ -143,11 +144,13 @@ const starlinkFlownSql = (
          WHERE fal2.departure_airport = fal.departure_airport
            AND fal2.departure_time = fal.departure_time
            AND fal2.arrival_airport = fal.arrival_airport AND fal2.airline = fal.airline
-           AND fal2.tail_number <> fal.tail_number AND fal2.last_seen > fal.last_seen) AS newer
+           AND fal2.tail_number <> fal.tail_number AND fal2.last_seen > fal.last_seen
+           AND fal2.withdrawn_at IS NULL) AS newer
   FROM departure_log dl
   CROSS JOIN flight_assignment_log fal
     ON fal.tail_number = dl.tail_number AND fal.departure_time = dl.departed_at
    AND fal.departure_airport = dl.airport AND fal.airline = dl.airline
+   AND fal.withdrawn_at IS NULL
   WHERE ${scope} AND dl.departed_at >= ? AND dl.departed_at < ?
     AND ${tailEquippedSql("dl.tail_number", "dl.airline")}`;
 

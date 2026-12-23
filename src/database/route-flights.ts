@@ -33,7 +33,14 @@ export interface RouteFlightLeg {
   settled_negative: boolean;
   /** When this tail was last seen on the leg; the newest tail per day wins a swap. */
   last_seen: number;
+  /** The tail was taken off the leg (withdrawn_at): the leg stands and its plane doesn't. */
+  withdrawn: boolean;
 }
+
+/** Which of two rows speaks for one departure: a plane still on it over one
+ * taken off, then the one seen last. */
+export const outranks = (a: RouteFlightLeg, b: RouteFlightLeg): boolean =>
+  a.withdrawn === b.withdrawn ? a.last_seen > b.last_seen : b.withdrawn;
 
 type LegFilter = { origin: string; destination: string } | null;
 
@@ -46,7 +53,7 @@ export interface KeptFlightLeg extends RouteFlightLeg {
 type LegSource = "log" | "kept";
 
 const KEPT_COLUMNS = `airline, flight_number, dep_date, departure_airport, arrival_airport,
-  departure_time, arrival_time, tail_number, first_seen, last_seen`;
+  departure_time, arrival_time, tail_number, first_seen, last_seen, withdrawn_at`;
 
 const LEG_TABLES: Record<LegSource, string> = {
   log: "flight_assignment_log",
@@ -85,6 +92,7 @@ function loggedLegs(
     .query(
       `SELECT uf.airline, uf.flight_number, uf.departure_airport, uf.arrival_airport, uf.dep_date,
               uf.departure_time, uf.arrival_time, uf.tail_number, uf.last_seen, uf.first_seen,
+              uf.withdrawn_at,
               ${tailAircraftTypeSql("uf.tail_number", "uf.airline")} AS aircraft_type,
               CASE WHEN ${tailEquippedSql("uf.tail_number", "uf.airline")} THEN 1 ELSE 0 END
                 AS equipped,
@@ -107,6 +115,7 @@ function loggedLegs(
     tail_number: string;
     last_seen: number;
     first_seen: number;
+    withdrawn_at: number | null;
     aircraft_type: string | null;
     equipped: number;
     listed_verified: number;
@@ -125,6 +134,7 @@ function loggedLegs(
     verified: r.equipped === 1 && r.listed_verified === 1,
     settled_negative: r.settled_negative === 1,
     last_seen: r.last_seen,
+    withdrawn: r.withdrawn_at !== null,
     ...(source === "kept" ? { first_seen: r.first_seen } : {}),
   }));
 }
@@ -164,6 +174,7 @@ function scheduledLegs(
             verified: s.equipped === 1 && s.verified_wifi === "Starlink",
             settled_negative: s.settled_negative === 1,
             last_seen: s.last_updated,
+            withdrawn: false,
           },
         ]
       : []

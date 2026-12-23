@@ -109,6 +109,7 @@ import {
   departureLocalDate,
   logFlightAssignments,
   pruneAssignmentLog,
+  withdrawReplacedLegs,
   withdrawTailLegsAhead,
 } from "./assignment-log";
 import { utcDay } from "./chart-bounds";
@@ -2722,6 +2723,7 @@ export function updateFlights(db: Database, tailNumber: string, given: FlightWri
         );
       }
       logFlightAssignments(db, airline, tailNumber, valid, now, now, "poll");
+      noteAssignmentWrites(db, withdrawReplacedLegs(db, tailNumber, dated, valid, now));
     }
 
     // Mirror routes into the long-lived flight_routes cache so it accumulates

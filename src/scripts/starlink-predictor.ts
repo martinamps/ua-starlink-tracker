@@ -84,7 +84,7 @@ import {
 } from "../database/database";
 import { newestPerDeparture } from "../database/newest-row";
 import { type ScopedReader, aggregatePenetration, createReaderFactory } from "../database/reader";
-import type { KeptFlightLeg, RouteFlightLeg } from "../database/route-flights";
+import { type KeptFlightLeg, type RouteFlightLeg, outranks } from "../database/route-flights";
 import { rowEvidence } from "../database/sql/equipped";
 import {
   DEPARTURE_WINDOW_SEC,
@@ -5575,7 +5575,7 @@ function legSchedule(legs: readonly RouteFlightLeg[]): LegSchedule {
   for (const l of legs) {
     const k = `${pairOf(l)}|${l.dep_date}`;
     const prev = latest.get(k);
-    if (!prev || l.last_seen > prev.last_seen) latest.set(k, l);
+    if (!prev || outranks(l, prev)) latest.set(k, l);
   }
   const perDay = [...latest.values()].sort((a, b) => a.departure_time - b.departure_time);
   const clock = new Map<string, number>();
@@ -5938,17 +5938,20 @@ function legDrawsAndSightings(
   const onLeg = schedule.perDay.filter((l) => pairOf(l) === target && l.departure_time <= nowSec);
   if (onLeg.length === 0) return null;
 
-  const draws: LegDraw[] = onLeg.map((l) => {
-    const known = fleet.tails.get(l.tail_number);
-    return {
-      t: l.departure_time,
-      tail: l.tail_number,
-      equipped: l.equipped,
-      family: known?.family ?? normalizeAircraftType(l.aircraft_type),
-      type: known?.type ?? l.aircraft_type ?? "",
-      source: "log",
-    };
-  });
+  // A plane taken off the leg flew no draw of it, though the leg still stands.
+  const draws: LegDraw[] = onLeg
+    .filter((l) => !l.withdrawn)
+    .map((l) => {
+      const known = fleet.tails.get(l.tail_number);
+      return {
+        t: l.departure_time,
+        tail: l.tail_number,
+        equipped: l.equipped,
+        family: known?.family ?? normalizeAircraftType(l.aircraft_type),
+        type: known?.type ?? l.aircraft_type ?? "",
+        source: "log",
+      };
+    });
 
   const sightings = legSightings(index, fleet, schedule, flightNumber, target, nowSec);
   for (const s of sightings) {
@@ -6072,9 +6075,16 @@ export function legStoppedAt(
   nowSec = Math.floor(Date.now() / 1000)
 ): number | null {
   const draws = predictLegDraws(reader, flightNumber, origin, destination, nowSec);
-  const last = draws?.at(-1)?.t;
-  if (!draws || last === undefined) return null;
+  if (!draws) return null;
   const index = legIndex(reader);
+  const target = `${origin}-${destination}`;
+  // A departure whose plane was taken off is no draw, and still one we held.
+  const last = Math.max(
+    draws.at(-1)?.t ?? 0,
+    ...(index.legs.get(flightNumber) ?? [])
+      .filter((l) => l.withdrawn && l.departure_time <= nowSec && pairOf(l) === target)
+      .map((l) => l.departure_time)
+  );
   const missed = draws.filter(
     (d) =>
       d.source === "adsb" &&
@@ -6083,7 +6093,6 @@ export function legStoppedAt(
       sweepUp(index, d.t + WEEK_SEC)
   );
   if (missed.length < STOPPED_MIN_MISSED) return null;
-  const target = `${origin}-${destination}`;
   return maybeRetimed(index, flightNumber, target, last + LEG_DUPLICATE_SEC, nowSec) ? null : last;
 }
 

@@ -190,6 +190,26 @@ describe("a number that no longer flies the route", () => {
   });
 });
 
+test("a departure whose plane was taken off is still one we held", () => {
+  const db = freshDb();
+  daily(db, "UA3498", 5);
+  daily(db, "UA5838", 0);
+  expect(rowOf(boardOf(db), "UA3498").not_seen_since).toBe(day(ago(5, -2)));
+  db.close();
+
+  const held = freshDb();
+  daily(held, "UA3498", 5);
+  daily(held, "UA5838", 0);
+  flights(held).log("UA3498", ago(1, -2), ["ORD", "GRR"], STARLINK[0]);
+  held
+    .query(
+      "UPDATE flight_assignment_log SET withdrawn_at = ? WHERE dep_date = ? AND flight_number = 'UA3498'"
+    )
+    .run(now, day(ago(1, -2)));
+  expect(rowOf(boardOf(held), "UA3498").not_seen_since).toBeNull();
+  held.close();
+});
+
 describe("a flight that may still go is not marked", () => {
   const marked = (db: Database, fn: string, nowSec = now, o = "ORD", d = "GRR") =>
     rowOf(boardOf(db, nowSec, o, d), fn).not_seen_since;

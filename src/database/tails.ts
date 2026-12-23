@@ -700,14 +700,15 @@ export function getTailUpcomingFlights(
 /**
  * Departures the tail really flew over the last TAIL_RECENT_DAYS, newest
  * first. The assignment log names the flight and the pair; departure_log says
- * the plane left on it (a leg swapped away before departure is never
- * archived). One row per departure, however many spellings logged it.
+ * the plane left on it. A leg swapped away before departure is never archived,
+ * and one the next read found the plane had not left on is withdrawn. One row
+ * per departure, however many spellings logged it.
  */
 export const TAIL_RECENT_SQL = `SELECT fal.flight_number, fal.departure_airport AS origin,
        fal.arrival_airport AS destination, fal.departure_time
   FROM flight_assignment_log fal
   WHERE fal.tail_number = ? AND fal.departure_time > ? AND fal.departure_time <= ?
-    AND fal.airline = ?
+    AND fal.airline = ? AND fal.withdrawn_at IS NULL
     AND EXISTS (
       SELECT 1 FROM departure_log dl
       WHERE dl.tail_number = fal.tail_number AND dl.departed_at = fal.departure_time

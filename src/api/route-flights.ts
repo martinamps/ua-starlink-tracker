@@ -39,7 +39,7 @@ import {
   zonedWeekday,
 } from "../components/ui/format";
 import type { ScopedReader } from "../database/reader";
-import type { RouteFlightLeg } from "../database/route-flights";
+import { type RouteFlightLeg, outranks } from "../database/route-flights";
 import { DAY_SEC, DEPARTURE_WINDOW_SEC, isoDateDaysAgo, unixNow } from "../database/sql/windows";
 import {
   LEG_MIN_DRAWS,
@@ -71,6 +71,7 @@ import {
   isHandPlacedAirportPair,
   isRealIsoDate,
 } from "../utils/airport-tz";
+import { flownConfirmed } from "../utils/ics";
 import { normalizeAirportCode, verdictSummary } from "./check-flight-core";
 
 /** Below this many draws on the leg, its odds are the share of its aircraft types. */
@@ -100,7 +101,9 @@ export interface RouteFlightAssignment {
   starlink: AssignedStarlink;
   /** Already departed: the plane that flew, not one that will. */
   past: boolean;
-  /** "Thu Oct 9 · N37525", or "Sat Oct 3 · flew on N37525". */
+  /** "Thu Oct 9 · N37525", or "Sat Oct 3 · flew on N37525", or "was assigned
+   * N37525" where our last sighting is too long before departure to say it
+   * flew (flownConfirmed, the dated page's own test). */
   label: string;
 }
 
@@ -215,7 +218,7 @@ function latestPerDay(legs: readonly RouteFlightLeg[]): RouteFlightLeg[] {
   const best = new Map<string, RouteFlightLeg>();
   for (const l of legs) {
     const prev = best.get(l.dep_date);
-    if (!prev || l.last_seen > prev.last_seen) best.set(l.dep_date, l);
+    if (!prev || outranks(l, prev)) best.set(l.dep_date, l);
   }
   return [...best.values()].sort((a, b) => a.departure_time - b.departure_time);
 }
@@ -246,7 +249,9 @@ function assignmentOf(
         : aircraftName(leg.aircraft_type),
     starlink,
     past,
-    label: past ? `${day} · flew on ${leg.tail_number}` : `${day} · ${leg.tail_number}`,
+    label: past
+      ? `${day} · ${flownConfirmed(leg) ? "flew on" : "was assigned"} ${leg.tail_number}`
+      : `${day} · ${leg.tail_number}`,
   };
 }
 
@@ -637,7 +642,7 @@ export function buildRouteFlightBoard(
       weekday === null || days.length === 0 || notSeenSince ? null : weekdays.includes(weekday);
 
     const shown = date
-      ? days.find((d) => d.dep_date === date)
+      ? days.find((d) => d.dep_date === date && !d.withdrawn)
       : days.find(
           (d) => d.departure_time > nowSec && d.departure_time <= nowSec + DEPARTURE_WINDOW_SEC
         );
