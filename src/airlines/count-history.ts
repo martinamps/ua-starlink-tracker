@@ -90,6 +90,16 @@ export const EARLIER_COUNTS: Readonly<Record<string, readonly EarlierCount[]>> =
       fact: { asOf: "2026-09-11", opens: "Korean Air said its free Starlink Wi-Fi would begin" },
     },
   ],
+  southwest: [
+    {
+      count: 47,
+      by: "report",
+      fact: {
+        asOf: "2026-10-15",
+        opens: "Southwest Airlines expects to install Starlink on every aircraft",
+      },
+    },
+  ],
   zipair: [
     {
       count: 8,

@@ -95,7 +95,9 @@ describe("hub facts", () => {
 
   test("Southwest's headline says what Southwest's own results say: expected, in fall 2027", () => {
     const southwest = entry("southwest");
-    const own = southwest.facts.find((f) => f.source.by === "airline" && !f.superseded);
+    const own = southwest.facts.find(
+      (f) => f.source.by === "airline" && !f.superseded && f.fact.includes("results")
+    );
     expect(own?.fact).toContain("expected to be complete in fall 2027");
     const head = factsHeadline(southwest);
     expect(head).toContain("Expected in Fall 2027");
