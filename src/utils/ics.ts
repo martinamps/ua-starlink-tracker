@@ -24,7 +24,13 @@ export function watchFeedEnabled(site: Pick<SiteConfig, "features" | "scope">): 
 }
 
 export type WatchVerdict =
-  | { state: "prediction"; probability: number | null; observations: number }
+  | {
+      state: "prediction";
+      probability: number | null;
+      observations: number;
+      /** The odds and why they are lower than usual (unassignedAnswer), where they are. */
+      lowered?: string;
+    }
   | {
       state: "yes";
       tail: string;
@@ -182,11 +188,12 @@ export function watchDescription(input: WatchIcsInput): string[] {
   switch (verdict.state) {
     case "prediction":
       lines.push(
-        verdict.probability === null
-          ? pending
-          : verdict.observations > 0
-            ? `${pending} ${capitalize(flightShare(verdict.probability, fn, verdict.observations))}.`
-            : `${pending} ${coldShare(verdict.probability, fn)}.`
+        verdict.lowered ??
+          (verdict.probability === null
+            ? pending
+            : verdict.observations > 0
+              ? `${pending} ${capitalize(flightShare(verdict.probability, fn, verdict.observations))}.`
+              : `${pending} ${coldShare(verdict.probability, fn)}.`)
       );
       break;
     case "yes":

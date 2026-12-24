@@ -68,11 +68,13 @@ import {
 } from "../observability";
 import { type AskedBy, askedCarrierCode, logAskedAirline } from "../observability/asked-airline";
 import { daysToProject } from "../outlook/odds-ahead";
+import type { Unassigned } from "../outlook/unassigned-odds";
 import {
   type AircraftSighting,
   type CarrierPrediction,
   type QuotedCount,
   type StoredNoOn,
+  askedLegs,
   carrierPrediction,
   carrierPredictionTelemetry,
   noModelConfidence,
@@ -80,6 +82,7 @@ import {
   oddsConversion,
   oddsFamilies,
   oddsOnDate,
+  oddsWithoutPlane,
   type predictFlight,
   predictLeg,
   predictLegOrFlight,
@@ -372,6 +375,8 @@ export type AnsweredVerdict =
       window: FlightDateWindow;
       normalized: string;
       pred: Prediction;
+      /** Set where `pred` is lower than the flight's usual odds, and why. */
+      unassigned?: Unassigned;
       fr24Error: boolean;
       fr24Shed?: boolean;
     }
@@ -915,7 +920,8 @@ export interface ResolveDeps {
    * logged sighting or flown record stands in for the schedule. The answer an
    * airline's site would give if its lookup found what the last one logged,
    * for an ask that makes no lookup of its own. A community carrier, which
-   * never reads the log, answers from its schedule. */
+   * never reads the log, answers from its schedule. Beside a lookupTail that
+   * itself reads the log (the calendar feed's), it says no live lookup is made. */
   loggedLookup?: boolean;
   predict?: typeof predictFlight;
   /** The traveller's own leg. Absent = every leg of the number (the unscoped answer). */
@@ -927,6 +933,30 @@ export interface ResolveDeps {
 }
 
 export async function resolveFlightVerdict(
+  cfg: AirlineConfig,
+  reader: ScopedReader,
+  flightNumber: string,
+  date: string,
+  asked: ResolveDeps = {}
+): Promise<FlightVerdict> {
+  const now = asked.now ?? unixNow();
+  const verdict = await usualVerdict(cfg, reader, flightNumber, date, { ...asked, now });
+  // For every caller at once, a prediction is lowered where no Starlink plane
+  // is down to fly it that date. Not after a live lookup that ran and
+  // found no plane either: that leaves the usual odds the better guess.
+  if (verdict.kind !== "prediction" || asked.predict) return verdict;
+  const lookupRan = asked.lookupTail !== null && !asked.loggedLookup && !verdict.fr24Error;
+  if (lookupRan) return verdict;
+  const ask = verdict.leg?.match === "unscoped" ? undefined : asked.leg;
+  const legs = askedLegs(reader, verdict.normalized, ask?.origin, ask?.destination, now);
+  return {
+    ...verdict,
+    ...oddsWithoutPlane(reader, verdict.pred, verdict.normalized, legs, date, now),
+  };
+}
+
+/** The verdict for a flight on a date, a prediction with its usual odds. */
+async function usualVerdict(
   cfg: AirlineConfig,
   reader: ScopedReader,
   flightNumber: string,

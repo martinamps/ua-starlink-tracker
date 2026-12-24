@@ -31,6 +31,7 @@ import {
 } from "../database/assignment-log";
 import { unixNow } from "../database/sql/windows";
 import { COUNTERS, metrics, normalizeAirlineTag } from "../observability/metrics";
+import { unassignedAnswer } from "../outlook/unassigned-odds";
 import { toIata } from "../utils/airport-code";
 import { flightDateWindow, isRealIsoDate, localDayEndSec } from "../utils/airport-tz";
 import {
@@ -352,6 +353,7 @@ export async function watchFeed(ctx: RequestContext): Promise<Response> {
   const verdict = await resolveFlightVerdict(cfg, ctx.reader, parsed.fn, parsed.date, {
     now,
     lookupTail: loggedTailLookup(history),
+    loggedLookup: true,
   });
   if (verdict.kind === "invalid_date" || verdict.kind === "invalid_flight_number") {
     return watchNotFound();
@@ -359,7 +361,22 @@ export async function watchFeed(ctx: RequestContext): Promise<Response> {
 
   const { verdict: seen, leg } = watchVerdictFrom(verdict, history);
   const watch: WatchVerdict =
-    seen.state === "yes" ? { ...seen, listedStatus: listedWording(cfg).status } : seen;
+    seen.state === "yes"
+      ? { ...seen, listedStatus: listedWording(cfg).status }
+      : seen.state === "prediction" &&
+          seen.probability !== null &&
+          verdict.kind === "prediction" &&
+          verdict.unassigned
+        ? {
+            ...seen,
+            lowered: unassignedAnswer(
+              seen.probability,
+              verdict.normalized,
+              verdict.unassigned,
+              cfg.shortName
+            ),
+          }
+        : seen;
   const alternatives = sameDayAlternativesFor(ctx.reader, verdict, parsed.date) ?? [];
 
   metrics.increment(COUNTERS.WATCH_FEED_FETCH, {

@@ -462,6 +462,7 @@ import {
   withSpan,
 } from "../observability";
 import { askedByRequest } from "../observability/asked-airline";
+import { unassignedAnswer, unassignedNote } from "../outlook/unassigned-odds";
 import { indexNowKeyFile, readIndexNowKey } from "../scripts/indexnow";
 import {
   type RouteCompareResult,
@@ -1872,9 +1873,11 @@ function checkFlightBody(
           n_recent_observations: pred.n_recent_observations,
         },
         message: withLegNote(
-          pred.n_observations > 0
-            ? `${assignmentNote}${capitalize(flightShare(pred.probability, verdict.normalized, pred.n_observations))}.`
-            : `${assignmentNote}${coldEstimate(pred.probability, pred.method, verdict.normalized)}`,
+          verdict.unassigned
+            ? `${verdict.fr24Error ? assignmentNote : ""}${unassignedAnswer(pred.probability, verdict.normalized, verdict.unassigned, cfg.shortName)}`
+            : pred.n_observations > 0
+              ? `${assignmentNote}${capitalize(flightShare(pred.probability, verdict.normalized, pred.n_observations))}.`
+              : `${assignmentNote}${coldEstimate(pred.probability, pred.method, verdict.normalized)}`,
           verdict
         ),
         ...legField(verdict),
@@ -2058,13 +2061,16 @@ async function checkAnyFlight(
       const pred = verdict.pred;
       if (record) recordPrediction(pred, cfg.code);
       const informative = pred.n_observations > 0;
-      const history = informative
-        ? `${flightShare(pred.probability, verdict.normalized, pred.n_observations)}.`
-        : coldEstimate(pred.probability, pred.method, verdict.normalized);
+      const history = verdict.unassigned
+        ? unassignedAnswer(pred.probability, verdict.normalized, verdict.unassigned, cfg.shortName)
+        : informative
+          ? `${flightShare(pred.probability, verdict.normalized, pred.n_observations)}.`
+          : coldEstimate(pred.probability, pred.method, verdict.normalized);
       // Other legs of the number are scheduled; the leg note names them.
-      const lead = legOffRoute(verdict)
-        ? ""
-        : `No schedule data for this date${informative ? ";" : "."} `;
+      const lead =
+        legOffRoute(verdict) || verdict.unassigned
+          ? ""
+          : `No schedule data for this date${informative ? ";" : "."} `;
       // This surface publishes the model's own grade, not the REST "predicted".
       return json({
         ...head,
@@ -5998,6 +6004,9 @@ async function datedShown(
       ),
       ...(legSwaps.length > 0 ? { legSwaps } : {}),
       ...(assigned ? { assignedLeg: assigned } : {}),
+      ...(verdict.kind === "prediction" && verdict.unassigned
+        ? { lowOddsNote: unassignedNote(verdict.unassigned, cfg.shortName) }
+        : {}),
       ...withOddsNote(
         verdict.kind === "prediction" && !legOffRoute(verdict)
           ? flightOddsNote(cfg, reader, flightNumber, verdict.leg?.pricedLeg ?? legParse.leg, date)

@@ -6,7 +6,10 @@
  * with the time it was seen. The API never reads that log: when its own live
  * lookup is shed or fails it answers with odds. Odds drawn over a plane we
  * still hold would take back an answer for no reason, so only a lookup that
- * ran may replace a read-back answer.
+ * ran may replace a read-back answer. Odds the page lowered, no Starlink plane
+ * being down to fly the flight, stand the same way, with the reason beside
+ * them, until a lookup has run: one that finds no plane named yet gives the
+ * usual odds back.
  */
 import { FR24_OUTAGE_NOTE, FR24_SHED_NOTE } from "../api/lookup-notes";
 import type { CheckFlightBody } from "./flight-answer";
@@ -65,10 +68,13 @@ export function lookupDidNotAnswer(body: CheckFlightBody): boolean {
 
 /**
  * Whether the answer sent stays on the page. Only a read-back answer (one
- * with a seen time) is held, and only against a lookup that did not answer:
- * a lookup that ran replaces it whatever it found, since a swap is exactly
- * what the re-check is for. The held answer keeps its seen time on the page.
+ * with a seen time) or lowered odds are held, and only against a lookup that
+ * did not answer: a lookup that ran replaces it whatever it found, since a swap
+ * is exactly what the re-check is for. The held answer keeps its seen time on the page.
  */
-export function sentAnswerStands(sent: { seenAt?: number }, body: CheckFlightBody): boolean {
-  return sent.seenAt !== undefined && lookupDidNotAnswer(body);
+export function sentAnswerStands(
+  sent: { seenAt?: number; lowOddsNote?: string },
+  body: CheckFlightBody
+): boolean {
+  return (sent.seenAt !== undefined || !!sent.lowOddsNote) && lookupDidNotAnswer(body);
 }

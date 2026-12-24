@@ -283,6 +283,9 @@ export interface DatedAnswer {
   /** Said under odds that rest mostly on other planes than one now flying the
    * route (src/api/odds-note.ts); never beside a plane's own answer. */
   oddsNote?: OddsNote;
+  /** Why the odds are lower than the flight's usual ones: no Starlink plane is
+   * down to fly it (src/outlook/unassigned-odds.ts). */
+  lowOddsNote?: string;
 }
 
 /** "gained"/"lost" when one side is known to have Starlink and the other known

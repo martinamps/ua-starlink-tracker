@@ -105,6 +105,13 @@ import {
 } from "../outlook/odds-ahead";
 import { PROJECTION_WINDOW_DAYS } from "../outlook/pace";
 import { scheduleHeld } from "../outlook/schedule-held";
+import {
+  SETTLED_SEC,
+  type Unassigned,
+  type UnassignedWhy,
+  unassignedNote,
+  unassignedOdds,
+} from "../outlook/unassigned-odds";
 import type { Flight } from "../types";
 import {
   airportCoords,
@@ -3345,6 +3352,11 @@ export type ItineraryLeg = BasePrediction & {
    * in yet, and on a leg that isn't offered for its Starlink odds.
    */
   seen_on_date?: boolean;
+  /** The flight's usual odds, where `probability` is lower because no Starlink
+   * plane is down to fly it on `date` (oddsWithoutPlane). */
+  usual_probability?: number;
+  /** Beside usual_probability: why the odds are lower, in a sentence. */
+  odds_note?: string;
 };
 
 export type TimeBasis = "usual" | "next" | "last_seen";
@@ -3851,11 +3863,12 @@ type DatedOdds = (
 ) => Prediction;
 
 /** An option's odds on the day it flies, and whether its plane that day is a
- * verified Starlink one. */
+ * verified Starlink one. `floor` as LegOnDay takes it. */
 type DayOdds = (
   option: EdgeOption,
-  date: string | null
-) => { pred: BasePrediction; confirmed: boolean };
+  date: string | null,
+  floor: number
+) => LegDayOdds<BasePrediction> & { confirmed: boolean };
 
 /**
  * The confirmed tier: the MAX of the odds and the swap-adjusted confirmed
@@ -3894,23 +3907,30 @@ interface LegSlot {
   hours?: number;
 }
 
-/** Within this of leaving, a mainline flight a Starlink plane was taken off seldom gets another. */
-const SETTLED_SEC = 18 * 3600;
-
-/** The option's odds on the day it flies (`dayOdds`). Null when below the floor. */
+/**
+ * The option's odds on the day it flies (`dayOdds`). Null when below the
+ * floor: a flight with no Starlink plane yet is held to it by its usual odds,
+ * so its trip is still offered, at the lower ones, where nothing is surer.
+ */
 function datedLeg(
   option: EdgeOption,
   date: string | null,
   dayOdds: DayOdds,
   minLegProb: number
 ): ItineraryLeg | null {
-  const { pred, confirmed } = dayOdds(option, date);
-  if (pred.probability < minLegProb) return null;
+  const { pred, confirmed, unassigned } = dayOdds(option, date, minLegProb);
+  if ((unassigned?.usual ?? pred.probability) < minLegProb) return null;
   return {
     ...pred,
     route: option.route,
     duration_hours: option.duration_hours,
     confirmed,
+    ...(unassigned
+      ? {
+          usual_probability: unassigned.usual,
+          odds_note: unassignedNote(unassigned, UA_CFG.shortName),
+        }
+      : {}),
   };
 }
 
@@ -4276,11 +4296,21 @@ function searchRoute(
         tail: no.tail_number,
       };
     }
+    const day = oddsWithoutPlane(
+      reader,
+      pred,
+      flight,
+      [{ origin: from, destination: to }],
+      date,
+      nowSec,
+      planesOn(date).planned
+    );
+    if (day.unassigned) return { ...day, basis: "unassigned" };
     return { pred, basis: pred === hist ? null : "projected" };
   };
   const nonstopOnDay: NonstopOnDay = (slotFlight, flight, hist, date) =>
     legOnDay(slotFlight, flight, hist, orig, dest, date);
-  const dayOdds: DayOdds = (option, date) => {
+  const dayOdds: DayOdds = (option, date, floor) => {
     if (!date) return { pred: option.hist, confirmed: false };
     const day = legOnDay(
       slotFlightOf(option.slot),
@@ -4289,9 +4319,13 @@ function searchRoute(
       option.departure,
       option.arrival,
       date,
-      minLegProb
+      floor
     );
-    return { pred: day.pred, confirmed: day.basis === "starlink" };
+    return {
+      pred: day.pred,
+      confirmed: day.basis === "starlink",
+      ...(day.unassigned ? { unassigned: day.unassigned } : {}),
+    };
   };
   const graph = buildRouteGraph(reader, minLegProb, planesOn, searchedDate, datedOdds);
   // Usual times are clock times; an undated search lays them on today.
@@ -4812,7 +4846,8 @@ function searchRoute(
       const { seen_on_date, ...timed } = timedLeg(leg, option, slot);
       // Planes we don't follow aren't on the schedule we hold, so a flight that
       // seldom has Starlink is not missing from it.
-      return seen_on_date === undefined || (!seen_on_date && leg.probability < minLegProb)
+      const usual = leg.usual_probability ?? leg.probability;
+      return seen_on_date === undefined || (!seen_on_date && usual < minLegProb)
         ? timed
         : { ...timed, seen_on_date };
     };
@@ -5192,7 +5227,10 @@ interface LoggedPair {
   departures: Map<string, Map<string, LoggedDeparture>>;
 }
 
-type LoggedDeparture = Pick<RouteFlightLeg, "departure_time" | "arrival_time" | "equipped">;
+type LoggedDeparture = Pick<
+  RouteFlightLeg,
+  "departure_time" | "arrival_time" | "equipped" | "withdrawn"
+>;
 
 interface LoggedSchedule {
   pairs: Map<string, LoggedPair>;
@@ -5297,6 +5335,113 @@ function heldAround(reader: ScopedReader, departs: number): boolean {
   return scheduleHeld(starlinkDepartures, readAt, departs);
 }
 
+/** A leg's odds, and why they are lower than its usual ones where they are. */
+export interface LegDayOdds<P extends BasePrediction> {
+  pred: P;
+  unassigned?: Unassigned;
+}
+
+interface Leg {
+  origin: string;
+  destination: string;
+}
+
+/**
+ * `pred` for a flight on `date`, lowered where no Starlink plane is down to fly
+ * it (src/outlook/unassigned-odds.ts). The one place that decides it: the
+ * dated flight page, the route boards, the planner and the assistants' tools
+ * all read it here, and only for an answer no live lookup stands behind. A
+ * lookup that ran and found no plane at all is news of its own, that the
+ * airline hasn't assigned one yet, and the usual odds stand.
+ *
+ * `legs` are the ones the odds are for (askedLegs). A number that flies several
+ * is priced on them together, so it is lowered only when none of them has a
+ * Starlink plane, and by the least that any of them calls for.
+ *
+ * United mainline alone: nothing of the kind was found on Express, and no
+ * other airline was measured.
+ */
+export function oddsWithoutPlane<P extends BasePrediction>(
+  reader: ScopedReader,
+  pred: P,
+  flightNumber: string,
+  legs: readonly Leg[],
+  date: string,
+  nowSec = Math.floor(Date.now() / 1000),
+  /** The date's Starlink departures (DayPlanes.planned), from a caller that holds them. */
+  planned?: ReadonlySet<string>
+): LegDayOdds<P> {
+  let day: LegDayOdds<P> = { pred };
+  if (reader.scope !== "UA" || uaSubfleet(flightNumber) !== "mainline") return day;
+  for (const leg of legs) {
+    const without = legWithoutPlane(reader, flightNumber, leg, date, nowSec, planned);
+    if (!without) return { pred };
+    const unassigned: Unassigned = {
+      why: without.why,
+      usual: pred.probability,
+      tracked: pred.n_observations,
+    };
+    const probability = unassignedOdds(unassigned, without.lead);
+    if (probability === null) return { pred };
+    if (!day.unassigned || probability > day.pred.probability)
+      day = { pred: { ...pred, probability }, unassigned };
+  }
+  return day;
+}
+
+/**
+ * Whether a leg has no Starlink plane down for it on `date`, why, and the time
+ * from our last read to its departure. Null wherever the schedule can't tell:
+ * a departure whose hours we haven't read (heldAround), a flight with no time
+ * on record for the leg, one that has left, one another plane was found on, and
+ * one still on the log with a Starlink plane, whose missing schedule row may be
+ * a short read.
+ */
+function legWithoutPlane(
+  reader: ScopedReader,
+  flightNumber: string,
+  { origin, destination }: Leg,
+  date: string,
+  nowSec: number,
+  planned: ReadonlySet<string> | undefined
+): { why: UnassignedWhy; lead: number } | null {
+  const slot = slotFlightKey(flightNumber, reader.scope) ?? flightNumber;
+  const own = loggedPair(reader, origin, destination)?.departures.get(slot)?.get(date);
+  if (own && !(own.equipped && own.withdrawn)) return null;
+  const departs = departureOn(reader, flightNumber, origin, destination, date);
+  if (departs === null || departs <= nowSec || !heldAround(reader, departs)) return null;
+  const isPlanned = planned
+    ? planned.has(edgeKey(slot, origin, destination))
+    : starlinkPlanePlanned(reader, flightNumber, origin, destination, date);
+  if (isPlanned) return null;
+  return { why: own ? "removed" : "never", lead: departs - loggedSchedule(reader).readAt };
+}
+
+/** Does a Starlink plane's schedule, or a lookup since it was read, hold the leg on `date`? */
+function starlinkPlanePlanned(
+  reader: ScopedReader,
+  flightNumber: string,
+  origin: string,
+  destination: string,
+  date: string
+): boolean {
+  const window = flightDateWindow(date);
+  if (!window) return false;
+  const variants = buildAirlineFlightNumberVariants(UA_CFG, flightNumber);
+  const onLeg = (r: {
+    departure_airport: string;
+    arrival_airport: string;
+    departure_time: number;
+  }) =>
+    icaoToIata(r.departure_airport) === origin &&
+    icaoToIata(r.arrival_airport) === destination &&
+    onLocalDate(date, window, r);
+  return (
+    reader.getFlightAssignments(variants, window.queryStart, window.queryEnd).some(onLeg) ||
+    reader.getListedSightings(variants, window.queryStart, window.queryEnd).some(onLeg)
+  );
+}
+
 /**
  * A pair's nonstop block time. The assignment log comes first: it holds every
  * aircraft's departures, so a nonstop no Starlink plane flies this week
@@ -5365,7 +5510,7 @@ function greatCircleHours(origin: string, destination: string): number | null {
 }
 
 /** What a dated plan's nonstop reads beside its logged days (RouteBaseline.on_date). */
-type NonstopDayBasis = "starlink" | "no_starlink" | "projected";
+type NonstopDayBasis = "starlink" | "no_starlink" | "unassigned" | "projected";
 
 /**
  * A leg's odds on one day, as its dated flight page scoped to the leg reads
@@ -5374,9 +5519,10 @@ type NonstopDayBasis = "starlink" | "no_starlink" | "projected";
  * Starlink (StoredNoOn), only the chance of a swap onto one, the same measured
  * swap rate, which sits under the leg floor, so the plan drops the leg as it
  * drops such a nonstop; else its logged odds with the installs expected by
- * then. `slotFlight` is the number as departure slots key it. A leg under
- * `floor` with no Starlink plane assigned is dropped whatever its plane, so
- * its plane is not read: its odds come back as they are, with no basis.
+ * then, lowered where no Starlink plane is down to fly it (oddsWithoutPlane).
+ * `slotFlight` is the number as departure slots key it. A leg under `floor`
+ * with no Starlink plane assigned is dropped whatever its plane, so its plane
+ * is not read: its odds come back as they are, with no basis.
  */
 type LegOnDay = (
   slotFlight: string,
@@ -5386,7 +5532,7 @@ type LegOnDay = (
   to: string,
   date: string,
   floor?: number
-) => { pred: BasePrediction; basis: NonstopDayBasis | null; tail?: string };
+) => LegDayOdds<BasePrediction> & { basis: NonstopDayBasis | null; tail?: string };
 
 /** LegOnDay for the trip's own nonstop. */
 type NonstopOnDay = (
@@ -5432,11 +5578,12 @@ export interface RouteBaseline {
   /**
    * On a dated plan, what `probability` reads for that day besides the logged
    * days: "starlink", a verified Starlink plane is assigned; "no_starlink",
-   * the flight check reads `tail` on it, verified without Starlink; "projected",
-   * the installs expected by then. Absent undated, and where the day changes
-   * nothing.
+   * the flight check reads `tail` on it, verified without Starlink;
+   * "unassigned", no Starlink plane is down to fly it, for the reason `note`
+   * gives; "projected", the installs expected by then. Absent undated, and
+   * where the day changes nothing.
    */
-  on_date?: { date: string; basis: NonstopDayBasis; tail?: string };
+  on_date?: { date: string; basis: NonstopDayBasis; tail?: string; note?: string };
 }
 
 /**
@@ -5481,7 +5628,13 @@ function bestNonstop(
         established: establishedOnLeg(reader, fn, origin, destination, days.get(fn) ?? 0),
         departed,
         onDay: onDay?.basis
-          ? { basis: onDay.basis, ...(onDay.tail ? { tail: onDay.tail } : {}) }
+          ? {
+              basis: onDay.basis,
+              ...(onDay.tail ? { tail: onDay.tail } : {}),
+              ...(onDay.unassigned
+                ? { note: unassignedNote(onDay.unassigned, UA_CFG.shortName) }
+                : {}),
+            }
           : null,
       };
     }
@@ -5502,7 +5655,7 @@ interface BestNonstop {
   pred: BasePrediction;
   established: boolean;
   departed: boolean;
-  onDay: { basis: NonstopDayBasis; tail?: string } | null;
+  onDay: { basis: NonstopDayBasis; tail?: string; note?: string } | null;
 }
 
 /**
@@ -6575,7 +6728,7 @@ function currentLegs(
  * page prices, not the number's whole history. An end none of them has
  * narrows nothing, so the ask reads as the bare page does.
  */
-function askedLegs(
+export function askedLegs(
   reader: ScopedReader,
   flightNumber: string,
   origin: string | null | undefined,

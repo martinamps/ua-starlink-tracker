@@ -106,11 +106,15 @@ import {
   normalizeMcpProbe,
 } from "../observability/metrics";
 import { daysToProject } from "../outlook/odds-ahead";
+import { unassignedNote } from "../outlook/unassigned-odds";
 import {
   ENFORCE_ITINERARY_TIME_BUDGET,
+  type LegDayOdds,
+  type Prediction,
   type RouteBaseline,
   type RouteCompareResult,
   type RouteFlightPrediction,
+  askedLegs,
   carrierPrediction,
   carrierPredictionTelemetry,
   carrierRouteAnswer,
@@ -125,6 +129,7 @@ import {
   oddsFamilies,
   oddsLeg,
   oddsOnDate,
+  oddsWithoutPlane,
   planRoute,
   predictLegOrFlight,
   predictRoute,
@@ -1883,7 +1888,7 @@ export async function renderCheckFlightVerdict(
       const unseenNote =
         neverSeen && !routeFound ? ` ${neverSeenNote(cfg, normalized, askedLeg)}` : "";
       const probLine = withLegNote(
-        `**${normalized} on ${date}**: ${flightPct(pred.probability, pred.n_observations)} Starlink probability ${pred.n_observations > 0 ? `(${pred.n_observations} historical obs)` : "(no flight history)"}.${unseenNote}${assignmentNote ? ` ${assignmentNote}` : ""}`,
+        `**${normalized} on ${date}**: ${flightPct(pred.probability, pred.n_observations)} Starlink probability ${pred.n_observations > 0 ? `(${pred.n_observations} historical obs)` : "(no flight history)"}.${verdict.unassigned ? ` ${unassignedNote(verdict.unassigned, cfg.shortName)}` : ""}${unseenNote}${assignmentNote ? ` ${assignmentNote}` : ""}`,
         verdict
       );
 
@@ -2371,10 +2376,11 @@ function buildAlternativesBlock(
         .join(" + ");
       const via = it.via.length === 0 ? "direct" : it.via.join("→");
       for (const l of it.legs) {
-        if (l.seen_on_date !== false) continue;
-        notes.push(
-          `${l.flight_number} (${l.route}): no Starlink aircraft is assigned to it on ${l.date} so far. It may fly on another aircraft or not at all.`
-        );
+        if (l.odds_note) notes.push(`${l.flight_number} (${l.route}) on ${l.date}: ${l.odds_note}`);
+        else if (l.seen_on_date === false)
+          notes.push(
+            `${l.flight_number} (${l.route}): no Starlink aircraft is assigned to it on ${l.date} so far. It may fly on another aircraft or not at all.`
+          );
       }
 
       if (it.expected_starlink_hours !== null && it.total_flight_hours !== null) {
@@ -2722,10 +2728,15 @@ async function toolPredictFlightStarlink(
     );
   }
   const undated = predictLegOrFlight(reader, forPredict);
-  const pred =
+  const expected =
     daysOut === undefined || daysToProject(daysOut) === 0
       ? undated
       : oddsOnDate(reader, undated, oddsFamilies(reader, forPredict), daysOut);
+  // No Starlink aircraft down to fly it that day: lower odds, and why.
+  const legs = givenDate ? askedLegs(reader, forPredict, null, null) : [];
+  const { pred, unassigned }: LegDayOdds<Prediction> = givenDate
+    ? oddsWithoutPlane(reader, expected, forPredict, legs, givenDate)
+    : { pred: expected };
   recordFlightLookup(
     "mcp",
     pred.n_observations > 0 ? "predicted" : "no_data",
@@ -2742,18 +2753,25 @@ async function toolPredictFlightStarlink(
     details = sampleLine(pred, oddsLeg(reader, forPredict));
   }
 
+  const lowered = unassigned
+    ? ` ${unassignedNote(unassigned, cfg.shortName)}${hostReader.scope === "ALL" ? "" : " check_flight looks its aircraft up live."}`
+    : "";
+
   // A fleet prior is a share of aircraft, and rounds down as the fleet page does.
   const tracked = pred.method === "flight_history_smoothed" ? Math.max(1, pred.n_observations) : 0;
-  const probLine = `**${forPredict}**: ${flightPct(pred.probability, tracked)} Starlink probability ${pred.method === "flight_history_smoothed" ? confidenceTag(pred.n_observations, pred.confidence) : "(fleet prior)"}. ${details}`;
+  const probLine = `**${forPredict}**: ${flightPct(pred.probability, tracked)} Starlink probability ${pred.method === "flight_history_smoothed" ? confidenceTag(pred.n_observations, pred.confidence) : "(fleet prior)"}. ${details}${lowered}`;
 
   // Alternatives LAST so it's the agent's final impression (recency bias).
   let altBlock = "";
   if (pred.probability < 0.2) {
     const window = givenDate ? flightDateWindow(givenDate) : null;
     const dateUnix = window ? window.mid : undefined;
-    const routes = await lookupFlightRoutes(cfg, reader, forPredict, dateUnix, {
-      liveAssignments: hostReader.scope !== "ALL",
-    });
+    // Lowered odds are for legs we know: nothing to look up.
+    const routes = unassigned
+      ? legs
+      : await lookupFlightRoutes(cfg, reader, forPredict, dateUnix, {
+          liveAssignments: hostReader.scope !== "ALL",
+        });
     const own = { flightNumber: forPredict, probability: pred.probability, tracked };
     altBlock = `\n\n${buildAlternativesBlock(cfg, reader, routes, dateUnix, own)}`;
   }
@@ -3009,7 +3027,8 @@ function toolPlanStarlinkItinerary(
         : hasNonstop
           ? `**Nonstop baseline** (${baseline.flight_number ?? "typical nonstop"}${baseline.established === false ? ", seen once this week — may not be a regular nonstop" : ""}${dayNote}): ${nonstopStats}`
           : `**No United nonstop** ${orig}→${dest} has been observed, so every option connects (straight-line flying time ~${fmtBaseH(baseline.duration_hours)} for reference).`;
-  const baselineLine = [baselineOdds, nonstopNote].filter(Boolean).join("\n\n");
+  const lowOdds = baseline?.departed ? null : baseline?.on_date?.note;
+  const baselineLine = [baselineOdds, lowOdds, nonstopNote].filter(Boolean).join("\n\n");
 
   // The planner searched nonstops alone for such a trip: say connections went
   // unchecked, never that no routing exists or that the nonstop is the answer.
@@ -3089,9 +3108,10 @@ function toolPlanStarlinkItinerary(
         ? `; not seen flying on a ${weekdayName(leg.date)}, check it runs`
         : "";
     const unassigned =
-      leg.seen_on_date === false && leg.date
+      leg.seen_on_date === false && leg.date && !leg.odds_note
         ? `; no Starlink aircraft is assigned to it on ${leg.date} so far: it may fly on another aircraft or not at all`
         : "";
+    const lowered = leg.odds_note ? `. ${leg.odds_note}` : "";
     const when = !leg.typical_departure
       ? ""
       : leg.seen_on_date === true
@@ -3099,7 +3119,7 @@ function toolPlanStarlinkItinerary(
         : leg.time_basis === undefined || leg.time_basis === "usual"
           ? `, usually ${times}${offDay}${unassigned}`
           : `, ${times} (${seenOnDays(leg.days_seen)}, not yet a usual time${offDay}${unassigned})`;
-    return `${leg.flight_number}${fleetTag} (${leg.route}${dur}${when}) — ${odds}`;
+    return `${leg.flight_number}${fleetTag} (${leg.route}${dur}${when}) — ${odds}${lowered}`;
   };
 
   const renderItin = (it: (typeof itineraries)[number]): string => {
@@ -3684,6 +3704,8 @@ function nonstopDayNote(base: RouteBaseline): string {
       return `; on ${day.date} it is assigned to a verified Starlink aircraft — planes can be swapped`;
     case "no_starlink":
       return `; on ${day.date} our latest read has it on ${day.tail ?? "an aircraft"}, which has no Starlink — planes can be swapped`;
+    case "unassigned":
+      return `; no Starlink aircraft is assigned to it on ${day.date} so far`;
     case "projected":
       return `; odds for ${day.date}, with the Starlink installs expected by then`;
   }

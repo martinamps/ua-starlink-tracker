@@ -49,6 +49,8 @@ interface Leg {
   runs_on_date?: boolean;
   /** True: the times are `date`'s own. False: `date`'s schedule is in, and no Starlink plane has the flight. */
   seen_on_date?: boolean;
+  usual_probability?: number;
+  odds_note?: string;
   route: string;
   flight_number: string;
   probability: number;
@@ -88,7 +90,11 @@ interface Baseline {
   /** Today's nonstops on record were all due to leave by now. */
   departed?: true;
   /** On a dated search, what the figure reads for that day: its assigned plane, or installs by then. */
-  on_date?: { date: string; basis: "starlink" | "no_starlink" | "projected"; tail?: string };
+  on_date?: {
+    date: string;
+    basis: "starlink" | "no_starlink" | "unassigned" | "projected";
+    tail?: string;
+  };
 }
 
 /** /api/plan-route's body, as far as the page draws it. */
@@ -148,9 +154,11 @@ function renderLeg(leg: Leg): string {
   const checks = `${leg.n_observations} check${leg.n_observations === 1 ? "" : "s"}`;
   const basis = leg.confirmed
     ? "Starlink plane assigned · planes can be swapped"
-    : leg.seen_on_date === false
-      ? `Its usual odds, based on ${checks}${conf}`
-      : `Based on ${checks}${conf}`;
+    : leg.usual_probability !== undefined
+      ? `Usually ${flightLabel(leg.usual_probability, leg.n_observations)}, based on ${checks}${conf}`
+      : leg.seen_on_date === false
+        ? `Its usual odds, based on ${checks}${conf}`
+        : `Based on ${checks}${conf}`;
   return `<div class="flex items-center justify-between py-2 border-l-2 pl-3 ml-1" style="border-color:${color}"><div class="text-sm"><div class="font-mono text-secondary">${legFlight(leg)} <span class="text-muted">${from} → ${to}</span></div><div class="text-xs text-muted">${basis}</div></div>${odds}</div>`;
 }
 
@@ -173,10 +181,12 @@ function legTimes(leg: Leg, tripDate: string | undefined): string {
   // runs_on_date is only sent beside the leg's date.
   const off =
     leg.runs_on_date === false ? ` · not seen on ${weekdayName(leg.date as string)}s` : "";
-  const unassigned =
-    leg.seen_on_date === false && leg.date
-      ? `<div class="${TIMING_ROW}">No Starlink plane is assigned to it on ${esc(monthDay(leg.date))} so far. It may fly on another plane, or not at all.</div>`
+  const said = leg.odds_note
+    ? esc(leg.odds_note)
+    : leg.seen_on_date === false && leg.date
+      ? `No Starlink plane is assigned to it on ${esc(monthDay(leg.date))} so far. It may fly on another plane, or not at all.`
       : "";
+  const unassigned = said ? `<div class="${TIMING_ROW}">${said}</div>` : "";
   return `<div class="${TIMING_ROW}">${own || thin ? "L" : "Usually l"}eaves ${esc(leg.typical_departure)}${lands}${day}${seen}${off}</div>${unassigned}`;
 }
 
@@ -308,7 +318,9 @@ function baselineDay(b: Baseline): string {
   const plane =
     d.basis === "starlink"
       ? "a Starlink plane is assigned"
-      : `on ${esc(d.tail ?? "a plane")}, no Starlink`;
+      : d.basis === "unassigned"
+        ? "no Starlink plane so far"
+        : `on ${esc(d.tail ?? "a plane")}, no Starlink`;
   return ` · ${esc(monthDay(d.date))}: ${plane}`;
 }
 

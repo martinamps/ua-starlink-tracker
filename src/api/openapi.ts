@@ -293,6 +293,10 @@ const SCHEMAS: Record<string, Schema> = {
       seen_on_date: bool(
         "True: an aircraft is down to fly it on `date`, and the times are that day's. False: the Starlink aircraft's schedule is in for the hours it leaves in and none is down to fly it: it may fly on another aircraft or not at all. Absent undated and while those hours aren't in."
       ),
+      usual_probability: num(
+        "The flight's usual odds, 0 to 1, where `probability` is lower because no Starlink aircraft is down to fly it on `date`."
+      ),
+      odds_note: str("Beside `usual_probability`: why the odds are lower, in a sentence."),
       page: str("This host's answer page for the leg's flight."),
     },
     ["flight_number", "route", "probability"]
@@ -374,6 +378,10 @@ const SCHEMAS: Record<string, Schema> = {
       basis: { type: "string", enum: ["flight_history", "aircraft_type"] },
       enough_history: bool(),
       odds_label: str("The odds as shown, such as `93%` or `Not enough history`."),
+      usual_probability: num(
+        "With a date: the flight's usual odds, where `probability` is lower because no Starlink aircraft is down to fly it that day."
+      ),
+      odds_note: str("Beside `usual_probability`: why the odds are lower, in a sentence."),
       aircraft_types: arr(str(), "Most frequent first."),
       assignment: orNull(
         obj(

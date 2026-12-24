@@ -16,6 +16,7 @@
 import type { Database } from "bun:sqlite";
 import { afterAll, beforeAll, beforeEach, describe, expect, setSystemTime, test } from "bun:test";
 import { SITES } from "../src/airlines/registry";
+import { esc } from "../src/client/esc";
 import { renderResults } from "../src/client/route-planner";
 import { departureLocalDate } from "../src/database/assignment-log";
 import { createReaderFactory } from "../src/database/reader";
@@ -255,9 +256,8 @@ describe("when no trip is sure", () => {
 
     const out = { innerHTML: "" };
     renderResults(out, body, false);
-    expect(out.innerHTML).toContain(
-      "No Starlink plane is assigned to it on Dec 24 so far. It may fly"
-    );
+    const [, unseen] = body.itineraries[0].legs;
+    expect(out.innerHTML).toContain(esc(unseen.odds_note as string));
     expect(out.innerHTML).toContain(">Leaves 10:00 AM");
 
     const { text } = await mcpTool(app, UA, "plan_starlink_itinerary", {
@@ -266,7 +266,7 @@ describe("when no trip is sure", () => {
       date: TOMORROW,
     });
     expect(text).toContain("UA1003");
-    expect(text).toContain(`no Starlink aircraft is assigned to it on ${TOMORROW} so far: it may`);
+    expect(text).toContain(unseen.odds_note as string);
   });
 
   test("an Express leg says it may not fly, never that its odds are low", async () => {
