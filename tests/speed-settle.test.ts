@@ -8,15 +8,21 @@
 
 import type { Database } from "bun:sqlite";
 import { describe, expect, test } from "bun:test";
+import { mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { SITES } from "../src/airlines/registry";
 import { logFlightAssignments } from "../src/database/assignment-log";
 import { replaceStarlinkPrefixes } from "../src/database/database";
+import { emptyWriteAheadLog } from "../src/database/erased-bytes";
 import { createReaderFactory } from "../src/database/reader";
 import {
   type SpeedSampleRow,
   holdUnplacedFlight,
   pruneSpeedSamples,
   recordSpeedSample,
+  releaseUnplacedFlight,
+  settleSpeedSample,
   speedStats,
 } from "../src/database/speed-samples";
 import { parseGeofeed } from "../src/scripts/starlink-geofeed";
@@ -32,7 +38,7 @@ import {
   SPEED_TOKEN_HEADER,
 } from "../src/server/speed-check";
 import { eraseLapsedSpeedHolds, settleSpeedSamples } from "../src/server/speed-settle";
-import { addFleet, addPlane, makeSyntheticDb } from "./helpers";
+import { addFleet, addPlane, makeSyntheticDb, openFileDb } from "./helpers";
 
 const HOUR = 3600;
 const DAY = 86400;
@@ -434,13 +440,14 @@ describe("a held flight is erased within the banner's two days", () => {
       flight_number: string;
     }[];
 
-  test("the window plus the sweep's interval fits inside the promise", () => {
-    expect(SPEED_SETTLE_WINDOW_SEC + DEDUPE_KEY_SWEEP_INTERVAL_SEC).toBeLessThanOrEqual(
-      SPEED_HOLD_MAX_LIFE_SEC
-    );
+  test("the window and two sweeps fit inside the promise with room", () => {
+    // Two: one sweep may fail and the next still keeps the promise.
+    expect(
+      SPEED_SETTLE_WINDOW_SEC + 2 * DEDUPE_KEY_SWEEP_INTERVAL_SEC + 2 * HOUR
+    ).toBeLessThanOrEqual(SPEED_HOLD_MAX_LIFE_SEC);
   });
 
-  test("whatever the sweep's phase, a hold that never finds a plane is gone by two days", () => {
+  test("whatever the sweep's phase, and with the one that was due to erase it lost, a hold that never finds a plane is gone by two days", () => {
     const db = makeSyntheticDb();
     starlinkPlane(db, "N37510");
     const sent = NOW - 4 * DAY;
@@ -451,8 +458,10 @@ describe("a held flight is erased within the banner's two days", () => {
       db.query("DELETE FROM speed_unplaced_flights").run();
       unplacedCheck(db, "UA2026", sent);
       let goneAt: number | null = null;
+      let lost = false;
       for (let at = sent + phase; at <= sent + SPEED_HOLD_MAX_LIFE_SEC + DAY; ) {
-        settle(db, at);
+        if (!lost && at - sent > SPEED_SETTLE_WINDOW_SEC) lost = true;
+        else settle(db, at);
         if (held(db).length === 0) {
           goneAt = at;
           break;
@@ -463,8 +472,52 @@ describe("a held flight is erased within the banner's two days", () => {
       latest = Math.max(latest, (goneAt as number) - sent);
     }
     expect(latest).toBeLessThanOrEqual(SPEED_HOLD_MAX_LIFE_SEC);
-    expect(latest).toBeGreaterThan(SPEED_SETTLE_WINDOW_SEC);
+    expect(latest).toBeGreaterThan(SPEED_SETTLE_WINDOW_SEC + DEDUPE_KEY_SWEEP_INTERVAL_SEC);
     db.close();
+  });
+
+  const plane = { tail: "N37510", family: "B737-MAX9", ourAnswer: "yes" } as const;
+  test.each<[string, (db: Database, ids: number[]) => void]>([
+    ["lapsed", (db) => eraseLapsedSpeedHolds(db, NOW)],
+    [
+      "found its plane",
+      (db, ids) => {
+        for (const id of ids) settleSpeedSample(db, id, plane, "flight_log", NOW);
+      },
+    ],
+    [
+      "was let go",
+      (db, ids) => {
+        for (const id of ids) releaseUnplacedFlight(db, id);
+      },
+    ],
+    [
+      "lost its check",
+      (db) => {
+        pruneSpeedSamples(db, 1, 0);
+        eraseLapsedSpeedHolds(db, NOW - 3 * DAY);
+      },
+    ],
+  ])("the database's files keep no copy of a held flight that %s", (_, letGo) => {
+    const dir = mkdtempSync(join(tmpdir(), "speed-settle-"));
+    const path = join(dir, "plane-data.sqlite");
+    const db = openFileDb(path);
+    db.exec("PRAGMA journal_mode = WAL");
+    db.exec("PRAGMA secure_delete = OFF");
+    // Enough to fill the table's first page, so that SQLite splits it.
+    const ids = Array.from({ length: 400 }, (_, i) =>
+      unplacedCheck(db, `UA${i}-SECRET`, NOW - 2 * DAY)
+    );
+    unplacedCheck(db, "UA1-STILL-HELD", NOW);
+    letGo(db, ids);
+    expect(held_(db)).toEqual([{ flight_number: "UA1-STILL-HELD" }]);
+    expect(emptyWriteAheadLog(db)).toBe(true);
+    const left = readFileSync(path).toString("latin1");
+    expect(left).toContain("UA1-STILL-HELD");
+    expect(left).not.toContain("SECRET");
+    expect(db.query("PRAGMA secure_delete").values()).toEqual([[0]]);
+    db.close();
+    rmSync(dir, { recursive: true, force: true });
   });
 
   test("a read that throws for one hold: the lapsed holds are still erased, and the rest still named", () => {

@@ -25,6 +25,7 @@
  */
 
 import type { Database } from "bun:sqlite";
+import { withSecureDelete } from "./erased-bytes";
 
 export const SPEED_SAMPLES_DDL = `
   CREATE TABLE IF NOT EXISTS speed_samples (
@@ -126,7 +127,26 @@ export interface UnplacedSpeedFlight {
 
 const minuteOf = (sec: number) => Math.floor(sec / 60) * 60;
 
-/** Keeps the flight a stored check named, until its plane is named or the hold lapses. */
+/**
+ * The one way a held flight goes, with secure_delete on: SQLite otherwise
+ * leaves the old bytes in the file, and nothing may cover them for months.
+ * Returns the airline of each.
+ */
+function eraseHeldFlights(db: Database, where: string, ...params: number[]): string[] {
+  return withSecureDelete(db, () =>
+    (
+      db
+        .query(`DELETE FROM speed_unplaced_flights WHERE ${where} RETURNING airline`)
+        .all(...params) as { airline: string }[]
+    ).map((r) => r.airline)
+  );
+}
+
+/**
+ * Keeps the flight a stored check named, until its plane is named or the hold
+ * lapses. secure_delete here too: when a page fills up and is split, SQLite
+ * otherwise leaves copies of the flights already on it.
+ */
 export function holdUnplacedFlight(
   db: Database,
   sampleId: number,
@@ -134,10 +154,14 @@ export function holdUnplacedFlight(
   flightNumber: string,
   sentSec: number
 ): void {
-  db.query(
-    `INSERT OR REPLACE INTO speed_unplaced_flights (sample_id, airline, flight_number, sent_minute)
-     VALUES (?, ?, ?, ?)`
-  ).run(sampleId, airline, flightNumber, minuteOf(sentSec));
+  withSecureDelete(db, () =>
+    db
+      .query(
+        `INSERT OR REPLACE INTO speed_unplaced_flights (sample_id, airline, flight_number, sent_minute)
+         VALUES (?, ?, ?, ?)`
+      )
+      .run(sampleId, airline, flightNumber, minuteOf(sentSec))
+  );
 }
 
 /** Every held flight whose check still names no plane, oldest first. */
@@ -155,23 +179,15 @@ export function unplacedSpeedFlights(db: Database): UnplacedSpeedFlight[] {
 
 /** Erases the held flights sent before `beforeSec`; returns the airline of each. */
 export function dropLapsedUnplacedFlights(db: Database, beforeSec: number): string[] {
-  return (
-    db
-      .query("DELETE FROM speed_unplaced_flights WHERE sent_minute < ? RETURNING airline")
-      .all(beforeSec) as { airline: string }[]
-  ).map((r) => r.airline);
+  return eraseHeldFlights(db, "sent_minute < ?", beforeSec);
 }
 
 /** Erases the held flights whose check the row sweep took or that already names a plane. */
 export function dropOrphanedUnplacedFlights(db: Database): number {
-  return db
-    .query(
-      `DELETE FROM speed_unplaced_flights
-       WHERE NOT EXISTS (
-         SELECT 1 FROM speed_samples s WHERE s.id = sample_id AND s.tail_number IS NULL
-       )`
-    )
-    .run().changes;
+  return eraseHeldFlights(
+    db,
+    "NOT EXISTS (SELECT 1 FROM speed_samples s WHERE s.id = sample_id AND s.tail_number IS NULL)"
+  ).length;
 }
 
 /**
@@ -195,14 +211,14 @@ export function settleSpeedSample(
          WHERE id = ? AND tail_number IS NULL`
       )
       .run(plane.tail, plane.family, plane.ourAnswer, hourOf(nowSec), from, sampleId).changes;
-    db.query("DELETE FROM speed_unplaced_flights WHERE sample_id = ?").run(sampleId);
+    eraseHeldFlights(db, "sample_id = ?", sampleId);
     return changed > 0;
   })();
 }
 
 /** Lets go of a check's held flight, leaving the check without a plane. */
 export function releaseUnplacedFlight(db: Database, sampleId: number): void {
-  db.query("DELETE FROM speed_unplaced_flights WHERE sample_id = ?").run(sampleId);
+  eraseHeldFlights(db, "sample_id = ?", sampleId);
 }
 
 /**
