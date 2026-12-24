@@ -1,5 +1,5 @@
 /**
- * The "Last 14 days" list on /fleet, and on each type's page, says of a newly
+ * The "Latest changes" list on /fleet, and on each type's page, says of a newly
  * counted plane what the plane's own page says: "Starlink verified" only once
  * our checks have settled on Starlink. It used to say so of every plane the
  * day it was counted, those standing on a ferry out of a fit line or on one
@@ -85,9 +85,9 @@ function seed(): Database {
   return db;
 }
 
-/** The words of the tail's row in the page's "Last 14 days" list. */
+/** The words of the tail's row in the page's "Latest changes" list. */
 function rowOf(html: string, tail: string): string {
-  const list = html.slice(html.indexOf(">Last 14 days<"));
+  const list = html.slice(html.indexOf(">Latest changes<"));
   const row = new RegExp(`<a href="[^"]*#t-${tail}"[^>]*>([\\s\\S]*?)</a>`).exec(list);
   return readableText((row?.[1] ?? "").replace(/<[^>]+>/g, " ")).replace(/\s+/g, " ");
 }

@@ -100,6 +100,7 @@ import { DB_PATH } from "../utils/constants";
 import { excludeMassWriteDays } from "../utils/install-rate";
 import type { JobStampStore } from "../utils/job-runner";
 import { debug, info, error as logError, warn } from "../utils/logger";
+import { workbookStation } from "../utils/mod-stations";
 import { isAirportCode, plainOperatorName, plainTypeName } from "../utils/outside-text";
 import { oldestSheetDay } from "../utils/sheet-stamp";
 import { requestMemo } from "../utils/ttl-cache";
@@ -145,7 +146,13 @@ import {
 } from "./operator-evidence";
 import { countRoster, fleetRoster, programmeRoster, tenantProgrammeRoster } from "./roster";
 import { type TailModNote, getSheetModNotes, replaceSheetModNotes } from "./sheet-mod-notes";
-import { type ShopExitColumns, modStations, noteShopExit, shopExitTakenBackOf } from "./shop-exit";
+import {
+  type ShopExitColumns,
+  modStations,
+  noteShopExit,
+  shopExitTakenBackOf,
+  shopStays,
+} from "./shop-exit";
 import { capToQuietSources, readSourceState } from "./source-health";
 import { SPEED_SAMPLES_ADDED_COLUMNS, SPEED_SAMPLES_DDL } from "./speed-samples";
 import {
@@ -8804,9 +8811,10 @@ export function getFleetProgressTails(
      FROM fleet_progress_tails WHERE 1=1`,
     airline
   );
-  return db
+  const rows = db
     .query(`${q.sql} ORDER BY segment, state, type_code, tail`)
     .all(...q.params) as FleetProgressTailRow[];
+  return rows.map((r) => ({ ...r, mod_location: workbookStation(r.mod_location) }));
 }
 
 /** Record pipeline transitions, skipping any (tail, event) already seen in the
@@ -8848,9 +8856,10 @@ export function getPipelineEvents(
      FROM pipeline_events WHERE 1=1`,
     airline
   );
-  return db
+  const rows = db
     .query(`${q.sql} ORDER BY observed_at DESC, tail LIMIT ?`)
     .all(...q.params, limit) as PipelineEventRow[];
+  return rows.map((r) => ({ ...r, mod_location: workbookStation(r.mod_location) }));
 }
 
 // Movements feed: sheet-observed transitions merged with newly counted planes
@@ -10013,6 +10022,7 @@ function computeFleetPageData(
   // Tenant readers pass a one-element array, direct callers pass a string code.
   const soleAirline =
     typeof airline === "string" ? airline : airline?.length === 1 ? airline[0] : null;
+  const stays = soleAirline ? shopStays(db, soleAirline) : null;
   const installPace = soleAirline
     ? computeInstallPace(db, airline, getFleetStats(db, soleAirline))
     : null;
@@ -10034,15 +10044,19 @@ function computeFleetPageData(
     // The community sheet lags united.com, so it still carries tails we have
     // already settled as equipped. Showing one as "in mod" or "awaiting
     // verification" contradicts the same page's own equipped count, so the
-    // pipeline only speaks for tails that are not equipped yet.
-    progressTails: soleAirline
-      ? getFleetProgressTails(db, airline).filter((r) => !equippedTails.has(r.tail))
+    // pipeline only speaks for tails that are not equipped yet, nor for one
+    // our flight data has seen leave the shop since.
+    progressTails: stays
+      ? getFleetProgressTails(db, airline).filter((r) => !equippedTails.has(r.tail) && stays.row(r))
       : [],
     movements: soleAirline ? computeFleetMovements(db, airline) : [],
     sheetReported: soleAirline ? getListedNotCounted(db, soleAirline) : [],
-    sheetFitting: soleAirline
-      ? getSheetModNotes(db, soleAirline).filter((n) => !equippedTails.has(n.tail))
-      : [],
+    sheetFitting:
+      soleAirline && stays
+        ? getSheetModNotes(db, soleAirline).filter(
+            (n) => !equippedTails.has(n.tail) && stays.note(n)
+          )
+        : [],
     shopExits: soleAirline ? getRecentShopExits(db, soleAirline) : [],
     likelyExits: soleAirline ? getLikelyShopExits(db, soleAirline) : [],
   };

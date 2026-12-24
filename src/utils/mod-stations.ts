@@ -42,6 +42,17 @@ export const STATION_NAMES: Record<string, string> = {
   PDX: "Portland, OR",
 };
 
+/**
+ * The station a progress-workbook row may be said to be at, or null when the
+ * workbook's label is not to be repeated. Its legend calls one line ILN, yet
+ * every jet it put there that we could place was at Wichita: of 13 from 28 Nov
+ * to 24 Dec 2026, 8 flew their ferry out of IAB, 1 flew in there, and the fleet
+ * sheet's own shop notes put 2 more there. So those rows name no place.
+ */
+export function workbookStation(code: string | null): string | null {
+  return code === "ILN" ? null : code;
+}
+
 // "MLB (Melbourne, FL)" — the code stays first so the vocabulary gets taught,
 // not replaced; an unknown code renders bare.
 export function stationPhrase(code: string): string {
