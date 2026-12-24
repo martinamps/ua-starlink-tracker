@@ -405,7 +405,7 @@ had no answer for it and it rightly got no badge.
       show no badge (with "Starlink only" on it dims lightly); before that
       it shows a gray badge like the A350's (QR5, 7, 15 and 109 at 93% and
       QR105 at 88% on 2026-11-23)
-- [ ] A flight scheduled on a 787-9 gets no badge (installs under way)
+- [ ] A flight scheduled on a 787-9 gets no badge (not confirmed finished)
 - [ ] JFK → DOH → BKK on QR+QR: one badge only when both legs qualify
 - [ ] A QR + British Airways itinerary gets no badge and no lookup
 - [ ] A date in the next schedule season: from 2027-03-28 through

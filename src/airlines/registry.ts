@@ -6,7 +6,6 @@
 import type { VerificationSource } from "../database/database";
 import type { RolloutStatus, StarlinkStatus } from "../types";
 import { airportCountry } from "../utils/airport-geo";
-import { deadlinePassed } from "../utils/deadline";
 import { isFreighterFamily, normalizeAircraftType } from "./aircraft-families";
 import { alaska787Label, alaskaPhaseNote } from "./rollout-evidence";
 import { type StatedTypeMatch, sasA320neo, virginAtlanticA350 } from "./stated-type";
@@ -1340,7 +1339,7 @@ export function withOperatingPartners(codes: readonly AirlineCode[]): readonly A
  * nor a no, and no install is said to be under way. */
 export type WifiPhase = "confirmed" | "rolling" | "unconfirmed" | "negative";
 
-// QR program truth. 787-9 completion (Qatar's goal below): flip B787-9 to
+// QR program truth. 787-9 completion (QATAR_787_INSTALLS below): flip B787-9 to
 // "confirmed" — both the FR24-name path (typeDeterministicWifi) and the
 // IATA-code path (qatarEquipment) read this table. There is deliberately no
 // bare B787 row: a type string without the sub-variant resolves to no phase
@@ -1349,7 +1348,7 @@ const QATAR_PHASE_BY_FAMILY: Record<string, WifiPhase> = {
   B777: "confirmed", // rollout complete Q2 2025
   A350: "confirmed", // rollout complete Dec 2025
   "B787-8": "confirmed", // sub-fleet complete Aug 2026 (QR release 269475)
-  "B787-9": "rolling", // mid-install — per-flight equipment alone can't decide
+  "B787-9": "rolling", // not confirmed finished — per-flight equipment alone can't decide
   B777F: "negative", // Qatar Cargo — no passenger service
   B747F: "negative",
   A380: "negative", // no installation plan announced
@@ -1442,7 +1441,7 @@ export interface QatarProgrammeState {
   done: string[];
   /** Finished types with aircraft held back, and how many of each. */
   doneExcept: Array<{ name: string; held: number }>;
-  /** Types mid-install. */
+  /** Types begun and not confirmed finished. */
   installing: string[];
   /** Types with a report and no word from Qatar. */
   unconfirmed: string[];
@@ -1481,39 +1480,30 @@ export function qatarProgrammeState(
   };
 }
 
-// Qatar's goal for the 787-9, the one type still "rolling". Its release of
-// August 2026 (Zawya's copy is stamped the 20th and our entry dates it the
-// 21st, so the words name the month): "Qatar Airways remains on track to
-// complete the Starlink rollout across its Boeing 787 fleet by the end of
-// 2026", with the 787-8s already complete. Nothing newer on the 787-9 is
-// held: Qatar's count of November 16, 2026 gives no figure by type. So the
-// goal is said as Qatar's, with its month, never as this site's "due", and
-// once its day is over each place that prints it says no later word is held.
-// "(due end-2026)" stood in every 787-9 flight answer and would have gone on
-// naming a passed date as ahead until someone flipped the phase table.
-const QATAR_787_GOAL_BY = "2026-12-31";
-export const QATAR_787_GOAL_SAID =
-  "on track to finish by the end of 2026, Qatar said in August 2026";
-/** Said after the goal's day, of the installs. True of what this file holds
- * while the 787-9 is "rolling" in the phase table: the count of November 16,
- * 2026 is later than the goal and says nothing of the 787-9s being done. */
-export const QATAR_787_NO_LATER_WORD = "we hold no later word from Qatar that they are finished";
-
-/** The day Qatar named for its 787s is over. */
-export function qatar787GoalPassed(nowMs: number = Date.now()): boolean {
-  return deadlinePassed(QATAR_787_GOAL_BY, nowMs);
-}
-
-const QATAR_787_INSTALLS_AFTER_GOAL = `installs were ${QATAR_787_GOAL_SAID}, and ${QATAR_787_NO_LATER_WORD}`;
+// The 787-9, the one type still "rolling". Qatar's release of August 2026
+// (Zawya's copy is stamped the 20th and our entry dates it the 21st, so the
+// words name the month): "Qatar Airways remains on track to complete the
+// Starlink rollout across its Boeing 787 fleet by the end of 2026", with the
+// 787-8s already complete. Qatar's count of November 16, 2026 gives no figure
+// by type. One Mile at a Time wrote on December 23, 2026 that all the 787s have
+// it, 787-8s and 787-9s, and names no source, so it is said as its report and
+// settles no answer. Every place that speaks of the installs says these three
+// things and none says they are going on now, so the words are as true after
+// 2026 ends as before, with no clock.
+/** What is held of the 787-9's installs, said wherever a 787-9 is answered. */
+export const QATAR_787_INSTALLS =
+  "installs were on track to finish by the end of 2026, Qatar said in August 2026, and One Mile at a Time reported on December 23, 2026 that all of Qatar's 787s have Starlink, but we hold no word from Qatar that they are finished";
+/** The same where there is room for a label only. */
+export const QATAR_787_LABEL = "not confirmed finished";
 
 /** What a by-type flight answer says of an airline's "rolling" types in place
- * of the shared "mid-installation", or null to keep it. That word names no
- * date, but said of Qatar's 787-9 after the day Qatar named it claims an
- * install nobody has told us is still going. Hawaiian's 787s fly for Alaska,
- * whose chart counts them, so they get that count while we hold one. */
-export function rollingLabelOverride(code: AirlineCode, nowMs: number = Date.now()): string | null {
+ * of the shared "mid-installation", or null to keep it. Said of Qatar's 787-9
+ * that word would claim an install nobody has told us is still going.
+ * Hawaiian's 787s fly for Alaska, whose chart counts them, so they get that
+ * count while we hold one. */
+export function rollingLabelOverride(code: AirlineCode): string | null {
   if (code === "HA") return alaska787Label();
-  return code === "QR" && qatar787GoalPassed(nowMs) ? QATAR_787_INSTALLS_AFTER_GOAL : null;
+  return code === "QR" ? QATAR_787_INSTALLS : null;
 }
 
 /** What is held on Qatar's new A321neo, said wherever the type is named while
@@ -1527,21 +1517,14 @@ export const listedTypes = (names: readonly string[]) =>
 
 /** Qatar's rollout in one line, for the hub, llms.txt, MCP and descriptions.
  * A type is called done only while none of its aircraft is held back. */
-export function qatarPhaseNote(
-  state: QatarProgrammeState = qatarProgrammeState(),
-  nowMs: number = Date.now()
-): string {
+export function qatarPhaseNote(state: QatarProgrammeState = qatarProgrammeState()): string {
   const fleets = (names: string[]) => `${listedTypes(names)} fleet${names.length === 1 ? "" : "s"}`;
   const parts = [
     state.done.length > 0 ? `${fleets(state.done)} done` : null,
     state.doneExcept.length > 0
       ? `${fleets(state.doneExcept.map((t) => t.name))} done except ${state.held} ${state.heldGroups} aircraft that aren't confirmed`
       : null,
-    state.installing.length > 0
-      ? qatar787GoalPassed(nowMs)
-        ? `${listedTypes(state.installing)} ${QATAR_787_INSTALLS_AFTER_GOAL}`
-        : `${listedTypes(state.installing)} installs under way (${QATAR_787_GOAL_SAID})`
-      : null,
+    state.installing.length > 0 ? `${listedTypes(state.installing)} ${QATAR_787_INSTALLS}` : null,
   ].filter((p) => p !== null);
   const unconfirmed =
     state.unconfirmed.length > 0

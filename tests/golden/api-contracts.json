@@ -888,7 +888,7 @@
       "airline": "Qatar Airways",
       "confidence": "type",
       "basis": "schedule",
-      "reason": "Scheduled Boeing 787-9 DOH→LHR. Qatar's 787-9 Starlink installs are under way (on track to finish by the end of 2026, Qatar said in August 2026); this aircraft may or may not be equipped yet.",
+      "reason": "Scheduled Boeing 787-9 DOH→LHR. Qatar's 787-9 Starlink installs were on track to finish by the end of 2026, Qatar said in August 2026, and One Mile at a Time reported on December 23, 2026 that all of Qatar's 787s have Starlink, but we hold no word from Qatar that they are finished; this aircraft may or may not be equipped.",
       "flights": [
         {
           "tail_number": null,
@@ -970,7 +970,7 @@
       "airline": "Qatar Airways",
       "confidence": "no_data",
       "basis": "schedule",
-      "reason": "We haven't observed QR8888 on the Qatar routes we track yet (selected Qatar routes only; Qatar publishes the aircraft type about 6 days before departure). Qatar reports its 777, A350 and 787-8 fleets fitted; 787-9 installs are under way; its new A321neo (A321LR) isn't confirmed either way; A380, A330, A320 and 737 aren't in the program.",
+      "reason": "We haven't observed QR8888 on the Qatar routes we track yet (selected Qatar routes only; Qatar publishes the aircraft type about 6 days before departure). Qatar reports its 777, A350 and 787-8 fleets fitted; its 787-9s aren't all confirmed; its new A321neo (A321LR) isn't confirmed either way; A380, A330, A320 and 737 aren't in the program.",
       "flights": []
     }
   },
@@ -989,7 +989,7 @@
       "airline": "Qatar Airways",
       "confidence": "no_data",
       "basis": "history",
-      "reason": "We haven't observed QR8888 on the Qatar routes we track yet (selected Qatar routes only; Qatar publishes the aircraft type about 6 days before departure). Qatar reports its 777, A350 and 787-8 fleets fitted; 787-9 installs are under way; its new A321neo (A321LR) isn't confirmed either way; A380, A330, A320 and 737 aren't in the program.",
+      "reason": "We haven't observed QR8888 on the Qatar routes we track yet (selected Qatar routes only; Qatar publishes the aircraft type about 6 days before departure). Qatar reports its 777, A350 and 787-8 fleets fitted; its 787-9s aren't all confirmed; its new A321neo (A321LR) isn't confirmed either way; A380, A330, A320 and 737 aren't in the program.",
       "flights": []
     }
   },
@@ -1522,7 +1522,7 @@
       "hasStarlink": null,
       "airline": "Qatar Airways",
       "confidence": "rolling",
-      "reason": "Scheduled Boeing 787-9 DOH→LHR. Qatar's 787-9 Starlink installs are under way (on track to finish by the end of 2026, Qatar said in August 2026); this aircraft may or may not be equipped yet.",
+      "reason": "Scheduled Boeing 787-9 DOH→LHR. Qatar's 787-9 Starlink installs were on track to finish by the end of 2026, Qatar said in August 2026, and One Mile at a Time reported on December 23, 2026 that all of Qatar's 787s have Starlink, but we hold no word from Qatar that they are finished; this aircraft may or may not be equipped.",
       "flights": [
         {
           "flight_number": "QR9",
@@ -1619,7 +1619,7 @@
       "hasStarlink": null,
       "airline": "Qatar Airways",
       "confidence": "no_data",
-      "reason": "We haven't observed QR8888 on the Qatar routes we track yet (selected Qatar routes only; Qatar publishes the aircraft type about 6 days before departure). Qatar reports its 777, A350 and 787-8 fleets fitted; 787-9 installs are under way; its new A321neo (A321LR) isn't confirmed either way; A380, A330, A320 and 737 aren't in the program.",
+      "reason": "We haven't observed QR8888 on the Qatar routes we track yet (selected Qatar routes only; Qatar publishes the aircraft type about 6 days before departure). Qatar reports its 777, A350 and 787-8 fleets fitted; its 787-9s aren't all confirmed; its new A321neo (A321LR) isn't confirmed either way; A380, A330, A320 and 737 aren't in the program.",
       "flights": []
     }
   },
@@ -2611,7 +2611,7 @@
         "content": [
           {
             "type": "text",
-            "text": "Maybe — QR9 on 2026-09-20. Scheduled Boeing 787-9 DOH→LHR. Qatar's 787-9 Starlink installs are under way (on track to finish by the end of 2026, Qatar said in August 2026); this aircraft may or may not be equipped yet.\n\n- QR9 (DOH→LHR) on Boeing 787-9. Departs 2026-09-20T06:40:00.000Z."
+            "text": "Maybe — QR9 on 2026-09-20. Scheduled Boeing 787-9 DOH→LHR. Qatar's 787-9 Starlink installs were on track to finish by the end of 2026, Qatar said in August 2026, and One Mile at a Time reported on December 23, 2026 that all of Qatar's 787s have Starlink, but we hold no word from Qatar that they are finished; this aircraft may or may not be equipped.\n\n- QR9 (DOH→LHR) on Boeing 787-9. Departs 2026-09-20T06:40:00.000Z."
           }
         ]
       }
@@ -2677,7 +2677,7 @@
         "content": [
           {
             "type": "text",
-            "text": "QR8888 on 2026-09-20: We haven't observed QR8888 on the Qatar routes we track yet (selected Qatar routes only; Qatar publishes the aircraft type about 6 days before departure). Qatar reports its 777, A350 and 787-8 fleets fitted; 787-9 installs are under way; its new A321neo (A321LR) isn't confirmed either way; A380, A330, A320 and 737 aren't in the program."
+            "text": "QR8888 on 2026-09-20: We haven't observed QR8888 on the Qatar routes we track yet (selected Qatar routes only; Qatar publishes the aircraft type about 6 days before departure). Qatar reports its 777, A350 and 787-8 fleets fitted; its 787-9s aren't all confirmed; its new A321neo (A321LR) isn't confirmed either way; A380, A330, A320 and 737 aren't in the program."
           }
         ]
       }
