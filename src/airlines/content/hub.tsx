@@ -481,9 +481,9 @@ export const content: AirlineContent = {
           q: "How accurate is this?",
           a: () => (
             <p>
-              For United we check answers against united.com continuously. Type-based answers
-              (Hawaiian, Qatar) are as good as the airline's own type list. Aircraft swaps close to
-              departure are the main source of error on any airline.
+              For United we check the aircraft on our list against united.com every few days.
+              Type-based answers (Hawaiian, Qatar) are as good as the airline's own type list.
+              Aircraft swaps close to departure are the main source of error on any airline.
             </p>
           ),
         },

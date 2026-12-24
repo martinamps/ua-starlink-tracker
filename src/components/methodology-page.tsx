@@ -60,7 +60,7 @@ export function cadenceWords(everyMs: number): string | null {
 
 /** Said under /api/data where the daily fleet sync owns lastUpdated. */
 export const FLEET_SYNC_STAMP_SENTENCE =
-  "On this site that time moves once a day, with our daily pull of the fleet list, so a time up to a day old is normal: the checks behind the Starlink count run all day.";
+  "On this site that time moves once a day, with our daily pull of the fleet list, so a time up to a day old is normal.";
 
 // Source lists mirror what actually runs per airline (registry verifierBackend
 // + server.ts jobs) at the level the public README already describes — what we
@@ -118,16 +118,18 @@ const SOURCES: Record<string, DataSource[]> = {
   ],
   AS: [
     {
+      // The job ticks every 90 seconds, but reads a plane only when it is due:
+      // a week after its last read (ALASKA_VERIFY_THRESHOLD_HOURS), on its next flight.
       name: "Alaskaair.com",
-      cadence: "every 90 seconds",
+      cadence: "each listed aircraft about once a week",
       detail:
-        "We look up which aircraft is flying each upcoming flight. For Alaska this shows the aircraft type, not the Wi-Fi, so an aircraft's Wi-Fi comes from where its type stands in the rollout.",
+        "We look up an aircraft's next flight to see whether that aircraft is the one flying it. The site shows the aircraft and its type, not its Wi-Fi, so whether it has Starlink comes from Alaska's own tracker and community reports.",
     },
     {
       name: "Flightradar24 fleet and schedules",
       cadence: "fleet daily, schedules continuously",
       detail:
-        "The fleet lists for Alaska and Horizon give us the total and each aircraft's type. Schedules tell us which aircraft flies which flight.",
+        "The fleet list, regional E175s included, gives us our total and each aircraft's type. Schedules tell us which aircraft flies which flight.",
     },
     {
       name: "Alaska's own Starlink tracker",
@@ -200,8 +202,8 @@ export const UA_REPORTED_CASES: readonly ReportedCase[] = [
   {
     // sql/equipped.ts, evidence 7: it outranks a settled reading of another
     // system, so the case carries one, and the five days are its own end.
-    when: `Our own flight data shows it leaving a Starlink installation line on a ferry flight, from a line where every such departure we have measured turned out to have Starlink (${shopExitLinesPhrase()}), within three days of the listing, or while the spreadsheet's own note has it being fitted at that line (only on these: ${shopExitLinesPhrase({ fitNote: true })})`,
-    readme: `the tracker's own flight data shows it leaving a Starlink installation line on a ferry flight, from a line where every such departure measured so far turned out to have Starlink (${shopExitLinesPhrase()}), within three days of the listing, or while the sheet's own note has it being fitted at that line (only on these: ${shopExitLinesPhrase({ fitNote: true })}), for five days from that flight`,
+    when: `Our own flight data shows it leaving a Starlink installation line on a ferry flight, from a line where every such departure we measured before this rule began turned out to have Starlink (${shopExitLinesPhrase()}), within three days of the listing, or while the spreadsheet's own note has it being fitted at that line (only on these: ${shopExitLinesPhrase({ fitNote: true })})`,
+    readme: `the tracker's own flight data shows it leaving a Starlink installation line on a ferry flight, from a line where every such departure measured before this rule began turned out to have Starlink (${shopExitLinesPhrase()}), within three days of the listing, or while the sheet's own note has it being fitted at that line (only on these: ${shopExitLinesPhrase({ fitNote: true })}), for five days from that flight`,
     evidence: {
       listed: { verified_wifi: "Thales" },
       fleet: { starlink_status: "negative" },
@@ -254,10 +256,11 @@ export const UA_VERIFIED_SENTENCE =
 /**
  * United's reconcile sentence. What takes a listed aircraft out is a settled
  * reading (sql/equipped.ts, evidence 1 and 2), never a read that has not
- * settled. Held to the one definition by the same test.
+ * settled. The exception is holdEstablishedStarlink's (database.ts), with its
+ * own numbers. Both held by the same test.
  */
 export const UA_RECONCILE_SENTENCE =
-  "Once an hour we reconcile the sources. A settled reading of ours wins: once our checks settle on another Wi-Fi system for an aircraft, or on none, it comes out of the total, whatever the spreadsheet says.";
+  "Once an hour we reconcile the sources. A settled reading of ours wins: once our checks settle on another Wi-Fi system for an aircraft, or on none, it comes out of the total, whatever the spreadsheet says. Apart from the ferry flights above, there is one exception, because united.com has at times named another system on aircraft it had listed with Starlink for weeks. An aircraft that has read Starlink at least three times, over three days or more, stays in while the spreadsheet lists it, even if later checks read another system or none. Without that listing it comes out after 30 days with no Starlink read and at least ten reads of another system.";
 
 /** What "verified" means and how the sources settle, per airline: United's
  * site shows each aircraft's Wi-Fi, Alaska's shows only its type. */
@@ -282,8 +285,13 @@ const CHECKS: Record<
   AS: {
     verified:
       "Alaskaair.com showed the aircraft on a flight, and it's an E175, a type where every aircraft has Starlink.",
-    reported: "A community source says it has Starlink. It counts toward the total.",
-    reconcile: "Once an hour we reconcile the sources.",
+    reported:
+      "It's an E175 that alaskaair.com has not shown us on a flight yet, or a community source says it has Starlink. It counts toward the total.",
+    // The hourly job only applies the type rule here: no reading of Wi-Fi
+    // exists to settle one source against another. The rule stops at the
+    // tracker's own count (typeRuleCounts).
+    reconcile:
+      "An E175 counts by its type, because Alaska's own tracker counts every E175 as connected. If our fleet list has more of them than that tracker, the new ones wait until it counts them too.",
   },
 };
 
@@ -293,7 +301,7 @@ const CHECKS: Record<
  * learns what "expected" and "United showed" mean and what the score leaves out.
  */
 export const UA_FLIGHT_SCORE_PASSAGE = [
-  `"Expected" is our last reading, on United's site, of the plane listed for the flight.`,
+  `"Expected" is our last reading, on United's site, of the plane listed for the flight, not the answer or the odds a page gave.`,
   "We check each flight in the last day or two before it leaves, so a plane swapped in after that isn't seen.",
   "The flights scored are the ones our checker picks, to re-check planes we know and to find new ones: not every United flight.",
   "Both readings are United's site, not what passengers got on board.",
@@ -322,12 +330,26 @@ export default function MethodologyPage({
   const sources = SOURCES[cfg.code] ?? [];
   const checks = CHECKS[cfg.code];
   const dateLabel = longDate(lastUpdated);
+  const allRead = sources.every((s) => s.cadence !== NO_LONGER_READ);
+  // What lastUpdated dates: the job that stamps it, never the newest check.
+  const stamped =
+    lastUpdatedOwner(cfg.code) === "sheet-scrape"
+      ? "We last read the community spreadsheet on"
+      : "We last pulled the fleet list on";
+  const partners = cfg.programmePartners?.partners.map((p) => p.label).join(" and ");
 
   return (
     <PageShell site={site} currentPath={currentPath} pageLinks={pageLinks}>
       <PageHeader title={`How we verify ${cfg.shortName} Starlink data`} />
 
-      <Section title="Where the data comes from" dek={`We cross-check ${sources.length} sources:`}>
+      <Section
+        title="Where the data comes from"
+        dek={
+          allRead
+            ? `We cross-check ${sources.length} sources:`
+            : "Our data comes from these sources:"
+        }
+      >
         <ul className="space-y-4 text-sm leading-relaxed">
           {sources.map((s) => (
             <li key={s.name}>
@@ -367,7 +389,7 @@ export default function MethodologyPage({
               ? cfg.code === "UA"
                 ? " from the aircraft it has used before and, for a mainline flight, how often the planes it could be swapped to have Starlink, adding for a date more than a day ahead the planes of those types likely to get Starlink by then, counted up to 21 days ahead, at each type's pace over the last 30 days, and leaning more on the planes it could be swapped to for a date over a week ahead"
                 : " from the aircraft it has used before"
-              : " from the share of its aircraft type with Starlink"}
+              : " from the types of aircraft that fly it and the share of each type with Starlink"}
             . Predictions never change the fleet count.
           </p>
           <p>{checks?.reconcile}</p>
@@ -388,9 +410,14 @@ export default function MethodologyPage({
       <Section title="How fresh it is">
         <Prose>
           <p>
-            Checks and schedule updates run all day, and every page reads the live database, so a
-            change shows up on the next page load.
-            {dateLabel && <> Last updated {dateLabel}.</>}
+            Checks and schedule updates run all day, and most pages show a change within a minute or
+            two. Flight odds, route plans and some aircraft look-ups can be up to an hour old.
+            {dateLabel && (
+              <>
+                {" "}
+                {stamped} {dateLabel}.
+              </>
+            )}
           </p>
         </Prose>
       </Section>
@@ -403,8 +430,8 @@ export default function MethodologyPage({
             </li>
             <li>We track aircraft, not connection quality or outages on a given flight.</li>
             <li>
-              An install date is the day we first saw Starlink on the aircraft, which can be a few
-              days after the work was done.
+              Where we give an install date, it is the day the aircraft joined our list, which can
+              be well after the work was done.
             </li>
           </ul>
         </Prose>
@@ -440,10 +467,13 @@ export default function MethodologyPage({
             (type, operator
             {cfg.verifierBackend === "united"
               ? ", date found, and the Wi-Fi the community sheet lists"
-              : " and date found"}
-            ), the fleet totals behind the headline percentage, the last-updated time, and upcoming
-            flights for each of those aircraft. Read <code className="font-mono">lastUpdated</code>{" "}
-            with the counts.
+              : " and, where we have one, the date found"}
+            ),{" "}
+            {partners
+              ? `fleet totals without the ${partners} aircraft our headline adds`
+              : "the fleet totals behind the headline percentage"}
+            , the last-updated time, and upcoming flights for each of those aircraft. Read{" "}
+            <code className="font-mono">lastUpdated</code> with the counts.
             {/* Only the daily fleet sync stamps a fleet-meta airline's time, so
                 it nears a day old before the next sync while the checks behind
                 the count keep running; unsaid, readers and assistants comparing
@@ -451,7 +481,8 @@ export default function MethodologyPage({
             {lastUpdatedOwner(cfg.code) === "fleet-meta" && ` ${FLEET_SYNC_STAMP_SENTENCE}`}
           </p>
           <p>
-            The same aircraft with the date each was found, as a spreadsheet:{" "}
+            The same aircraft with the date each was found{partners && ", where we have one"}, as a
+            spreadsheet:{" "}
             <a href="/data/starlink-tails.csv" className="font-mono text-accent hover:underline">
               /data/starlink-tails.csv
             </a>
@@ -460,8 +491,8 @@ export default function MethodologyPage({
               " Its dates are UTC days, and each is the found date the newly equipped log and the plane's own page give. Their other dates for a plane that left a Starlink fit line, such as the ferry out and the day we counted it, are that line's local days."}
           </p>
           <p>
-            Every endpoint of the JSON API, with its parameters and answers, is described in OpenAPI
-            3.1 at{" "}
+            The JSON API's main endpoints, with their parameters and answers, are described in
+            OpenAPI 3.1 at{" "}
             <a href={OPENAPI_PATH} className="font-mono text-accent hover:underline">
               {OPENAPI_PATH}
             </a>
@@ -477,10 +508,12 @@ export default function MethodologyPage({
             <a href="/" className="text-accent hover:underline">
               homepage
             </a>{" "}
-            (element id <code className="font-mono">starlink-stat</code>), which gives the{" "}
-            {cfg.name} count, the fleet total and the percentage. The numbers change as installs are
-            verified, so include the date from the page's "Data last updated" line. Credit to{" "}
-            {site.canonicalHost} is appreciated. The{" "}
+            (element id <code className="font-mono">starlink-stat</code>), which gives{" "}
+            {partners
+              ? `${cfg.shortName}'s own count and ours, each with its fleet total`
+              : `the ${cfg.name} count, the fleet total and the percentage`}
+            . The numbers change, so include the date from the page's "Data last updated" line.
+            Credit to {site.canonicalHost} is appreciated. The{" "}
             <a
               href="https://github.com/martinamps/ua-starlink-tracker"
               target="_blank"

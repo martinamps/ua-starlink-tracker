@@ -28,12 +28,26 @@ import {
   reportedCasesReadme,
 } from "../src/components/methodology-page";
 import {
-  LISTED_DATE_NOTE,
+  FOUND_DATE_NOTE,
   listedNotYetVerified,
   listedNote,
 } from "../src/components/newly-equipped-page";
-import { countStarlinkPlanes, getFleetStats, getRecentInstalls } from "../src/database/database";
-import { equippedTier, isEquipped, tailEvidence } from "../src/database/sql/equipped";
+import { utcDay } from "../src/database/chart-bounds";
+import {
+  computeWifiConsensus,
+  countStarlinkPlanes,
+  getDailyInstalls,
+  getFleetStats,
+  getRecentInstalls,
+  reconcileTypeDeterministicFleets,
+  replaceFleetProgress,
+} from "../src/database/database";
+import {
+  type TailEvidenceInput,
+  equippedTier,
+  isEquipped,
+  tailEvidence,
+} from "../src/database/sql/equipped";
 import { ALASKA_TRACKER_INTERVAL_MS } from "../src/scripts/alaska-tracker";
 import { applyUnitedObservation, classifyCheckResult } from "../src/scripts/united-verdict";
 import { createApp } from "../src/server/app";
@@ -180,6 +194,49 @@ describe("United's methodology: whose word wins", () => {
     // So "our own checks win" is too wide, and "a settled reading" is the rule.
     expect(UA_RECONCILE_SENTENCE).toMatch(/A settled reading of ours wins/);
     expect(UA_RECONCILE_SENTENCE).not.toMatch(/Our own checks win/);
+  });
+
+  test("the exception: three Starlink reads over three days hold a listed aircraft, and no fewer", () => {
+    // Reads at the given days from the first; the verdict a moment after the last.
+    const verdictAfter = (starlinkDays: number[], listed: boolean, otherDays: number[]) => {
+      const db = makeFreshDb();
+      listedTail(db, TAIL);
+      const readOn = (day: number, provider: string) => {
+        clock = T0 + (day - 1) * DAY;
+        read(db, TAIL, provider);
+      };
+      for (const day of starlinkDays) readOn(day, "Starlink");
+      if (!listed) db.query("DELETE FROM starlink_planes WHERE TailNumber = ?").run(TAIL);
+      for (const day of otherDays) readOn(day, "Viasat");
+      const { verdict } = computeWifiConsensus(db, TAIL, { airline: "UA", now: clock });
+      db.close();
+      return verdict;
+    };
+    const daily = (from: number, n: number) => Array.from({ length: n }, (_, i) => from + i);
+
+    expect(verdictAfter([0, 1, 3], true, daily(4, 40))).toBe("Starlink");
+    // Two reads, or three inside two days, hold nothing.
+    expect(verdictAfter([0, 3], true, daily(4, 40))).toBe("Viasat");
+    expect(verdictAfter([0, 1, 2], true, daily(4, 40))).toBe("Viasat");
+
+    // Unlisted: out at ten other reads and 30 days without Starlink, not at
+    // nine, and not at 29 days.
+    expect(verdictAfter([0, 1, 3], false, daily(24, 10))).toBe("Viasat");
+    expect(verdictAfter([0, 1, 3], false, daily(25, 9))).toBe("Starlink");
+    expect(verdictAfter([0, 1, 3], false, daily(23, 10))).toBe("Starlink");
+    expect(UA_RECONCILE_SENTENCE).toContain(
+      "read Starlink at least three times, over three days or more, stays in while the spreadsheet lists it"
+    );
+    expect(UA_RECONCILE_SENTENCE).toContain(
+      "comes out after 30 days with no Starlink read and at least ten reads of another system"
+    );
+  });
+
+  test("the ferry flights are named beside the exception: they too outrank a settled reading", () => {
+    const ferry = UA_REPORTED_CASES.find((c) => c.evidence.shopExit);
+    expect(ferry?.evidence.fleet?.starlink_status).toBe("negative");
+    expect(isEquipped(tailEvidence(ferry?.evidence as TailEvidenceInput))).toBe(true);
+    expect(UA_RECONCILE_SENTENCE).toContain("Apart from the ferry flights above, there is one");
   });
 
   test("the one definition agrees: settled out, unsettled in", () => {
@@ -346,7 +403,7 @@ describe("/newly-equipped: the 'listed, not yet verified' mark", () => {
     expect(listed).toContain(MARK);
     expect(listed).toContain(listedNote("united.com"));
     expect(rowOf(page, "N12345", "N777ZZ")).not.toContain(MARK);
-    expect(page).toContain(LISTED_DATE_NOTE);
+    expect(page).toContain(FOUND_DATE_NOTE);
     // The same words as /fleet's square for the same tail.
     expect(await text(db, "/fleet")).toContain(MARK);
   });
@@ -381,7 +438,7 @@ describe("/newly-equipped: the 'listed, not yet verified' mark", () => {
     expect(rowOf(page, "N12345", "N777ZZ")).not.toContain(MARK);
     expect(rowOf(page, "N778ZZ")).not.toContain(MARK);
     expect(page.split(MARK).length - 1).toBe(capped.filter(listedNotYetVerified).length);
-    expect(page).toContain(LISTED_DATE_NOTE);
+    expect(page).toContain(FOUND_DATE_NOTE);
   });
 
   test("on the snapshot every row's tier is the rule's, and no verified row is marked", async () => {
@@ -408,6 +465,30 @@ describe("/newly-equipped: the 'listed, not yet verified' mark", () => {
   });
 });
 
+describe("/install-rate: the months say which aircraft they leave out", () => {
+  test("a list's first import and a type count are in no month, a later listing is", async () => {
+    const db = makeSyntheticDb();
+    const add = (tail: string, gid: string, found: string | null) => {
+      addPlane(db, tail, null, { airline: "AS" });
+      db.query("UPDATE starlink_planes SET sheet_gid = ?, DateFound = ? WHERE TailNumber = ?").run(
+        gid,
+        found,
+        tail
+      );
+    };
+    add("N801AK", "flyertalk_as", "2026-05-18");
+    add("N802AK", "flyertalk_as", "2026-05-18");
+    add("N803AK", "flyertalk_as", "2026-09-20");
+    add("N601QX", "type_deterministic", null);
+    expect(countStarlinkPlanes(db, "AS")).toBe(4);
+    expect(getDailyInstalls(db, "AS")).toEqual([{ day: "2026-09-20", installs: 1 }]);
+    const page = await text(db, "/install-rate", AS_HOST);
+    expect(page).toContain("An aircraft counts in the month it joined our list.");
+    expect(page).toContain("the ones we count by aircraft type");
+    expect(page).toContain("the ones that came with a list's first import");
+  });
+});
+
 describe("Alaska's methodology: each cadence is a job's own", () => {
   const sources = methodologySources("AS");
 
@@ -415,6 +496,41 @@ describe("Alaska's methodology: each cadence is a job's own", () => {
     const page = await text(openSnapshot(), "/methodology", AS_HOST);
     expect(page).not.toContain("checked continuously");
     for (const s of sources) expect(page).toContain(`${s.name} · ${s.cadence}`);
+  });
+
+  test("alaskaair.com is read once a week for each aircraft, not at the job's tick", () => {
+    const site = sources.find((s) => s.name === "Alaskaair.com");
+    expect(site?.cadence).toBe("each listed aircraft about once a week");
+    const code = readFileSync(join(ROOT, "src", "database", "database.ts"), "utf8");
+    expect(code).toMatch(/ALASKA_VERIFY_THRESHOLD_HOURS = 168;/);
+  });
+
+  test("an E175 counts by its type up to the tracker's own count, and the page says the rest wait", async () => {
+    const db = makeSyntheticDb();
+    const add = (tail: string) =>
+      addFleet(db, tail, "unknown", {
+        airline: "AS",
+        aircraftType: "Embraer E175LR",
+        verifiedAt: null,
+      });
+    const line = { segment: "express", in_mod: 0, verification_needed: 0 };
+    const chart = { ...line, type_code: "E175", total: 2, starlink_complete: 2 };
+    replaceFleetProgress(db, "AS", [{ ...chart, sheet_updated: utcDay(Date.now()) }], {
+      wholeAirline: true,
+    });
+    const counted = () => {
+      reconcileTypeDeterministicFleets(db);
+      return countStarlinkPlanes(db, "AS");
+    };
+    add("N601QX");
+    add("N602QX");
+    expect(counted()).toBe(2);
+    add("N603QX");
+    expect(counted()).toBe(2);
+    const page = await text(db, "/methodology", AS_HOST);
+    expect(page).toContain("An E175 counts by its type");
+    expect(page).toContain("the new ones wait until it counts them too");
+    expect(page).not.toContain("Every E175 on our fleet list counts");
   });
 
   test("a source read by one job states that job's interval", () => {

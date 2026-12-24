@@ -2992,7 +2992,7 @@ const SITE_PAGES: SitePage[] = [
     priority: "0.8",
     navLabel: "Route planner",
     llmsLine: (h) =>
-      `- [Route planner](https://${h}/route-planner) — best Starlink routing between two cities`,
+      `- [Route planner](https://${h}/route-planner) — flights between two cities and their odds of Starlink`,
   },
   {
     path: "/fleet",
@@ -3001,7 +3001,7 @@ const SITE_PAGES: SitePage[] = [
     priority: "0.7",
     navLabel: "Fleet",
     llmsLine: (h) =>
-      `- [Fleet rollout](https://${h}/fleet) — every aircraft, colored by Wi-Fi provider`,
+      `- [Fleet rollout](https://${h}/fleet) — every aircraft, and which have Starlink`,
   },
   {
     path: "/airlines",
@@ -3597,15 +3597,21 @@ const markdownResponse = (body: string) =>
   text(body, "text/markdown; charset=utf-8", { cache: CACHE.day });
 
 // Key-facts section shared by the hub and airline llms.txt variants — only
-// the subject lead, the rollout bullet(s), the call rules and when the
-// aircraft is known (aircraft-timing.ts) differ per tenant.
+// the subject lead, the rollout bullet(s), the call rules, when the aircraft
+// is known (aircraft-timing.ts) and the site our own checks read Wi-Fi on
+// differ per tenant.
 function llmsKeyFacts(
   subject: string,
   rolloutBullets: string,
-  callCodes: string[],
+  codes: string[],
   timingLine: string
 ): string {
-  const calls = callCodes.flatMap((code) => CALL_POLICY[code] ?? []);
+  const calls = codes.flatMap((code) => CALL_POLICY[code] ?? []);
+  const checkedSites = codes
+    .flatMap((code) => AIRLINES[code] ?? [])
+    .filter(verifierReadsWifi)
+    .map((cfg) => ` our own checks of ${cfg.verifySite},`)
+    .join("");
   const callLine = calls.length
     ? `\n- ${calls.join(" ")} Call rules are the airline's, not Starlink's; check them before planning a call.`
     : "";
@@ -3615,12 +3621,12 @@ function llmsKeyFacts(
 - Whether a *specific flight* has it depends on the *aircraft* assigned, not the route or flight number. ${timingLine}
 ${rolloutBullets}
 - "WiFi" is not the same as "Starlink." Many aircraft still have older Viasat/Panasonic/Thales systems that are slower and usually paid. This site distinguishes them.
-- This tracker is independent, community-oriented and open source, cross-referencing airline schedules, aircraft registries, and live verification, refreshed continuously.`;
+- This tracker is independent, community-oriented and open source, built from public flight and fleet data, what each airline publishes,${checkedSites} and community reports, and updated through the day.`;
 }
 
 /** The API's machine-readable description, for tools that import one. */
 function llmsOpenApiLine(host: string): string {
-  return `Every endpoint, with its parameters and answers, is described in OpenAPI 3.1 at https://${host}${OPENAPI_PATH} (for custom GPT actions, agent frameworks and API clients).`;
+  return `The main endpoints, with their parameters and answers, are described in OpenAPI 3.1 at https://${host}${OPENAPI_PATH} (for custom GPT actions, agent frameworks and API clients).`;
 }
 
 // /chrome serves on every host (canonical on United's), so each llms.txt links
@@ -3905,17 +3911,19 @@ The homepage element with HTML id \`starlink-stat\` gives the count: how many ${
   // Only an airline with a per-flight model prices a row by its own flights;
   // the rest price every row by aircraft type (legOdds).
   const oddsSource = cfg.flightHistoryModel
-    ? "from its own recent flights, or by aircraft type where it has too few"
+    ? "from each flight's own recent history, or by aircraft type where it has too little"
     : "by aircraft type";
   const howToAnswerEntries = [
     features.checkFlightPage
       ? `**"Does flight ${sampleFlight ?? `${iata}123`} on ${exampleDateLabel} have Starlink?"** → ${guideDatedAnswerLine(timing, name, checkFlightExampleUrl)} Link the page so the user can re-check.`
       : null,
-    features.routePlannerPage
+    // Connections are planned on the flight-history model; without one the
+    // planner lists a pair's nonstops, which the next line says.
+    features.routePlannerPage && cfg.flightHistoryModel
       ? `**"Best Starlink flight from SFO to Newark?"** → https://${host}/route-planner compares the nonstop with Starlink connections (up to 2 stops, only when the extra travel time is modest), ranked by the share of flying time expected on Starlink.`
       : null,
     boardPair
-      ? `**"Which ${boardPair.origin} to ${boardPair.destination} flight should I book for Starlink?"** → https://${host}/route-planner/${boardPair.origin}/${boardPair.destination} lists every nonstop seen in the past week with its Starlink odds (${oddsSource}), departure time, aircraft and any ${starlinkPlane} assigned (\`GET https://${host}/api/route-flights?origin=${boardPair.origin}&destination=${boardPair.destination}\`, optional \`&date=YYYY-MM-DD\`). Planes can be swapped before departure.`
+      ? `**"Which ${boardPair.origin} to ${boardPair.destination} flight should I book for Starlink?"** → https://${host}/route-planner/${boardPair.origin}/${boardPair.destination} lists the nonstops we saw in the past week with their Starlink odds (${oddsSource}), departure time, aircraft and any ${starlinkPlane} assigned (\`GET https://${host}/api/route-flights?origin=${boardPair.origin}&destination=${boardPair.destination}\`, optional \`&date=YYYY-MM-DD\`). Planes can be swapped before departure.`
       : null,
     boardAirport
       ? `**"Which flights from ${boardAirport} have Starlink?"** → https://${host}/routes/${boardAirport} lists every ${name} departure from ${boardAirport} with a ${starlinkPlane} assigned in the next ${DEPARTURE_WINDOW_HOURS} hours, by destination, and how many Starlink planes flew from there in the last few days.`
@@ -3928,7 +3936,7 @@ The homepage element with HTML id \`starlink-stat\` gives the count: how many ${
     features.flownAnswer && features.checkFlightPage
       ? `**"Starlink wasn't working on my flight"** → https://${host}/check-flight/${sampleFlight ?? `${iata}123`}/YYYY-MM-DD, with the date flown, names the aircraft we last saw assigned to that flight, whether our records from that day show it as a Starlink plane, and any change of aircraft, from our stored records (they reach back days to months, and the page says when it has none). It cannot say whether the service was down on board: say that, and don't guess a cause.`
       : null,
-    `**"How is the rollout going?"** → https://${host}/ has the live count and a chart over time.${features.fleetPage ? ` https://${host}/fleet shows every aircraft and its WiFi provider.` : ""}`,
+    `**"How is the rollout going?"** → https://${host}/ has the live count and a chart over time.${features.fleetPage ? ` https://${host}/fleet shows every aircraft and ${verifierReadsWifi(cfg) ? "its WiFi provider" : "which have Starlink"}.` : ""}`,
     // The access sentence comes from the same per-airline copy /is-starlink-free
     // renders, so agents and readers can't be told different fine print (this
     // line used to say "no account" while the page said "sign in with your
@@ -3960,7 +3968,7 @@ For one-off lookups without MCP, the JSON API is open (no auth, CORS enabled, ${
 - Add \`&origin=DEN&destination=SAN\` (IATA) to answer one leg of a multi-leg flight number; the response gains \`leg: { origin, destination, match, otherLegs }\` (otherLegs lists only legs we hold assignments for — not a complete itinerary)
 - \`GET https://${host}/api/predict-flight?flight_number=${iata}4680\` → \`{ probability, confidence, n_observations }\`
 - \`GET https://${host}/api/plan-route?origin=SFO&destination=JAX\` → ranked itineraries with \`joint_probability\`
-- \`GET https://${host}/api/route-flights?origin=SFO&destination=ORD&date=${exampleDate}\` → every nonstop on the pair with \`probability\`, \`typical_departure\`, \`aircraft_types\` and any assigned tail (\`date\` optional)
+- \`GET https://${host}/api/route-flights?origin=SFO&destination=ORD&date=${exampleDate}\` → the nonstops we have seen on the pair, each with \`probability\`, \`typical_departure\`, \`aircraft_types\` and any assigned tail (\`date\` optional)
 - ${llmsOpenApiLine(host)}
 `
     : `## JSON API
@@ -3976,7 +3984,7 @@ The JSON API is open (no auth, CORS enabled, ${API_RATE_LIMIT} req/min/IP). ${ll
 
 > ${description}
 
-Tracks the ${name} Starlink WiFi rollout aircraft-by-aircraft and answers "does my flight have Starlink?" with live data.
+Tracks the ${name} Starlink WiFi rollout${verifierReadsWifi(cfg) ? " aircraft-by-aircraft" : ""} and answers "does my flight have Starlink?" with live data.
 
 ${llmsOpeningSection(ctx)}${whenToUse}
 

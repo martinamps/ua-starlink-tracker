@@ -384,7 +384,7 @@ function PaceSection({
       {target && <p className="text-sm text-secondary leading-relaxed mt-4">{target}</p>}{" "}
       {peak > 0 && (
         <p className="text-xs text-muted mt-3">
-          Counted by the day we first saw Starlink on each aircraft.
+          Counted by the day each aircraft joined our list.
           {o.status === "projected" && o.next60Days && o.next60Days.high < o.remaining
             ? " Our two-month range held in about two of three past checks."
             : ""}{" "}
@@ -421,7 +421,7 @@ function RecentSection({
         ))}
       </ul>{" "}
       <p className="text-xs text-muted mt-3">
-        Date we first saw Starlink on each.
+        The day each joined our list.
         {data.firstSeen &&
         !data.recentInstalls.some((r) => r.date.slice(0, 10) === data.firstSeen?.slice(0, 10))
           ? ` The first ${def.short} was ${shortDate(data.firstSeen.slice(0, 10))}.`

@@ -390,9 +390,9 @@ export const content: AirlineContent = {
           q: "How is this data collected?",
           a: () => (
             <p>
-              The fleet roster comes from public aviation data. Starlink status per aircraft comes
-              from Alaska's flight-status systems, Alaska's own rollout tracker and community
-              reports. The{" "}
+              The fleet roster comes from public aviation data. Starlink status comes from Alaska's
+              own rollout tracker, by aircraft type, and from community reports of single aircraft.
+              The{" "}
               <a href="/methodology" className={LINK}>
                 methodology page
               </a>{" "}
