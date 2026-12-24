@@ -14,6 +14,7 @@ import {
   chartModel,
   cumulativeSeries,
   measuredPaceText,
+  monthKey,
   nearestPaceGap,
   paceWindowSpan,
   requiredMonthlyPace,
@@ -113,6 +114,53 @@ describe("computeInstallRate", () => {
       nowMs: NOW,
     });
     expect(stats.projections[0].verdict).toBe("behind");
+  });
+
+  test("the month and the verdict agree with the chart's line and the needed rate, on any day", () => {
+    // The month was whole months added to the current one: up to a month past
+    // where the chart's line crosses, and "behind" beside a pace above the
+    // rate the same page says the target needs.
+    const deadline = "2027-12-31";
+    const listed = daily(["2026-09", 66], ["2026-10", 69], ["2026-11", 72], ["2026-12", 69]);
+    const verdicts = new Set<string>();
+    for (let day = 0; day < 62; day++) {
+      const nowMs = Date.parse("2026-12-01T09:00:00Z") + day * 86_400_000;
+      for (const equipped of [700, 745, 790, 816, 835, 860, 900]) {
+        const stats = computeInstallRate({
+          daily: listed.filter((d) => Date.parse(d.day) < nowMs - 86_400_000),
+          equipped,
+          total: 1616,
+          targets: [{ ...TARGET, deadline, count: undefined, fractionOfTracked: 1 }],
+          nowMs,
+        });
+        const [p] = stats.projections;
+        const needed = requiredMonthlyPace(p, nowMs) as number;
+        const line = chartModel(stats)?.projection?.[1] ?? [];
+        const said = `${new Date(nowMs).toISOString().slice(0, 10)}, ${equipped} equipped`;
+        expect(p.verdict, said).toBe(
+          (stats.paceMonthly as number) > needed ? "on_track" : "behind"
+        );
+        // The line stops at the fleet's size, or at the chart's edge short of it.
+        if (line[1] === 1616) expect(p.projectedMonth, said).toBe(monthKey(line[0] as number));
+        else expect(p.verdict, said).toBe("behind");
+        verdicts.add(p.verdict);
+      }
+    }
+    expect([...verdicts].sort()).toEqual(["behind", "on_track"]);
+  });
+
+  test("a year's work at the needed pace on 1 January is on track, done that December", () => {
+    const stats = computeInstallRate({
+      daily: daily(["2026-10", 56], ["2026-11", 79], ["2026-12", 72]),
+      equipped: 818,
+      total: 1616,
+      targets: [{ ...TARGET, deadline: "2027-12-31", count: undefined, fractionOfTracked: 1 }],
+      nowMs: Date.parse("2027-01-01T12:00:00Z"),
+    });
+    const [p] = stats.projections;
+    expect(stats.paceMonthly).toBe(69); // 798 to go: 11.6 months
+    expect(p.verdict).toBe("on_track");
+    expect(p.projectedMonth).toBe("2027-12");
   });
 
   test("reached targets never project", () => {
