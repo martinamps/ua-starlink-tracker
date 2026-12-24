@@ -54,6 +54,16 @@ RUN groupadd --gid 10001 browser && useradd --uid 10001 --gid 10001 --create-hom
 
 COPY . .
 
+# Local times and dates at airports are read from Debian's time zone table, not
+# from the one built into Bun (src/utils/zone-table.ts). Below COPY, so a deploy
+# that changes any file copied above asks for the newest: after a country's
+# clock change, deploy a new commit or build without the cache. The same files
+# built again reuse this step, and the table it held then. A mirror that is
+# down, silent or slow keeps the table already in the image and never fails the
+# build: the download gets two minutes a step, since apt's own limit is only per
+# try. tests/zone-table.test.ts keeps this line.
+RUN (timeout 120 apt-get -o Acquire::http::Timeout=20 update && timeout 120 apt-get -o Acquire::http::Timeout=20 install -y --only-upgrade --download-only tzdata && apt-get install -y --no-download --only-upgrade tzdata) || echo "tzdata not refreshed"; rm -rf /var/lib/apt/lists/*
+
 # Tailwind is compiled here rather than committed: the CSS is derived from the
 # markup in this image, so a branch that adds a page can never ship without the
 # utilities it uses. server.ts refuses to boot in production if this is missing.

@@ -197,6 +197,55 @@ function formatter(timeZone: string, options: Intl.DateTimeFormatOptions): Intl.
   return f;
 }
 
+type ZoneOffset = (zone: string, epochSec: number) => number | null;
+let zoneOffset: ZoneOffset = () => null;
+
+/**
+ * Where a zone's offset comes from. The server hands in the operating
+ * system's table (utils/zone-table.ts), which is newer than Bun's; a browser
+ * has only its own, and leaves this alone.
+ */
+export function setZoneOffsets(source: ZoneOffset): void {
+  zoneOffset = source;
+}
+
+/** The zone as a fixed offset at an instant ("-07:00"), or its name where no table was handed in. */
+function zoneAt(zone: string, epochSec: number): string {
+  const offset = zone === "UTC" ? null : zoneOffset(zone, epochSec);
+  if (offset === null) return zone;
+  const minutes = Math.abs(Math.round(offset / 60));
+  const two = (n: number) => String(n).padStart(2, "0");
+  return `${offset < 0 ? "-" : "+"}${two(Math.floor(minutes / 60))}:${two(minutes % 60)}`;
+}
+
+/** A formatter for a zone as it stands at `epochSec`. */
+const zoned = (zone: string, epochSec: number, options: Intl.DateTimeFormatOptions) =>
+  formatter(zoneAt(zone, epochSec), options);
+
+const CLOCK = { hour: "numeric", minute: "2-digit" } as const;
+const HALF_YEAR_SEC = 182 * 86_400;
+
+/**
+ * "8:00 AM PDT". Only Intl knows a zone's short name, and only for the offset
+ * its own table gives. Where that table is behind, the name is the one it has
+ * half a year away for the offset now in force: Vancouver's in January is
+ * "PDT", as newer tables print it. Failing that, the offset names itself.
+ */
+function zonedTime(epochSec: number, zone: string): string {
+  const withName = { ...CLOCK, timeZoneName: "short" } as const;
+  const offset = zoneAt(zone, epochSec);
+  const now = new Date(epochSec * 1000);
+  for (const shift of [0, HALF_YEAR_SEC, -HALF_YEAR_SEC]) {
+    const at = new Date((epochSec + shift) * 1000);
+    const clock = formatter(offset, CLOCK).format(at);
+    const named = formatter(zone, withName).format(at);
+    if (named.startsWith(clock)) {
+      return formatter(offset, CLOCK).format(now) + named.slice(clock.length);
+    }
+  }
+  return formatter(offset, withName).format(now);
+}
+
 /** Unix seconds, an ISO timestamp, or a bare YYYY-MM-DD (read as that UTC day). */
 type DateInput = number | string;
 
@@ -302,11 +351,8 @@ export const monthYear = (month: string) => utc(`${month}-01`, { month: "short",
 export function formatPillTime(epochSec: number, zone: string | null | undefined): string {
   const tz = zone ?? "UTC";
   const d = new Date(epochSec * 1000);
-  const day = formatter(tz, { weekday: "short" }).format(d).toUpperCase();
-  const time = formatter(tz, { hour: "numeric", minute: "2-digit", timeZoneName: "short" }).format(
-    d
-  );
-  return `${day} ${time}`;
+  const day = zoned(tz, epochSec, { weekday: "short" }).format(d).toUpperCase();
+  return `${day} ${zonedTime(epochSec, tz)}`;
 }
 
 /**
@@ -320,12 +366,10 @@ export function zonedDeparture(
 ): { date: string; day: string; time: string; full: string } {
   const tz = zone ?? "UTC";
   const d = new Date(sec * 1000);
-  const day = formatter(tz, { weekday: "short", month: "short", day: "numeric" }).format(d);
-  const time = formatter(tz, { hour: "numeric", minute: "2-digit", timeZoneName: "short" }).format(
-    d
-  );
+  const day = zoned(tz, sec, { weekday: "short", month: "short", day: "numeric" }).format(d);
+  const time = zonedTime(sec, tz);
   return {
-    date: formatter(tz, { month: "short", day: "numeric" }).format(d),
+    date: zoned(tz, sec, { month: "short", day: "numeric" }).format(d),
     day,
     time,
     // Joined here, not by Intl: ICU versions differ on "at" vs ",".
@@ -336,7 +380,7 @@ export function zonedDeparture(
 /** "Thursday, November 26, 2026" at `zone`: a departure's date in a sentence
  * that has to stay true when quoted without the page around it. */
 export function zonedLongDate(sec: number, zone: string): string {
-  return formatter(zone, {
+  return zoned(zone, sec, {
     weekday: "long",
     month: "long",
     day: "numeric",
@@ -347,7 +391,7 @@ export function zonedLongDate(sec: number, zone: string): string {
 /** "Nov 26, 2026" at `zone`: the same day as zonedLongDate, for copy with a
  * length budget (a search description). */
 export function zonedShortDate(sec: number, zone: string): string {
-  return formatter(zone, { month: "short", day: "numeric", year: "numeric" }).format(
+  return zoned(zone, sec, { month: "short", day: "numeric", year: "numeric" }).format(
     new Date(sec * 1000)
   );
 }
@@ -357,9 +401,9 @@ export function zonedShortDate(sec: number, zone: string): string {
 export function zonedMonthDay(sec: number, zone: string, nowSec?: number): string {
   const otherYear =
     nowSec !== undefined &&
-    formatter(zone, { year: "numeric" }).format(new Date(sec * 1000)) !==
-      formatter(zone, { year: "numeric" }).format(new Date(nowSec * 1000));
-  return formatter(zone, {
+    zoned(zone, sec, { year: "numeric" }).format(new Date(sec * 1000)) !==
+      zoned(zone, nowSec, { year: "numeric" }).format(new Date(nowSec * 1000));
+  return zoned(zone, sec, {
     month: "short",
     day: "numeric",
     ...(otherYear ? { year: "numeric" } : {}),
@@ -369,14 +413,12 @@ export function zonedMonthDay(sec: number, zone: string, nowSec?: number): strin
 /** "8:15 AM" at `zone`, no zone name: for lists whose header names the zone
  * once, so a row never carries a daylight label from the wrong season. */
 export function zonedClock(sec: number, zone: string | null | undefined): string {
-  return formatter(zone ?? "UTC", { hour: "numeric", minute: "2-digit" }).format(
-    new Date(sec * 1000)
-  );
+  return zoned(zone ?? "UTC", sec, CLOCK).format(new Date(sec * 1000));
 }
 
 /** Minutes after local midnight at `zone`, for ordering by time of day. */
 export function zonedMinutes(sec: number, zone: string | null | undefined): number {
-  const parts = formatter(zone ?? "UTC", {
+  const parts = zoned(zone ?? "UTC", sec, {
     hour: "2-digit",
     minute: "2-digit",
     hourCycle: "h23",
@@ -387,12 +429,12 @@ export function zonedMinutes(sec: number, zone: string | null | undefined): numb
 
 /** "Mon" at `zone`. */
 export function zonedWeekday(sec: number, zone: string | null | undefined): string {
-  return formatter(zone ?? "UTC", { weekday: "short" }).format(new Date(sec * 1000));
+  return zoned(zone ?? "UTC", sec, { weekday: "short" }).format(new Date(sec * 1000));
 }
 
 /** YYYY-MM-DD at `zone` for an epoch: the calendar day a traveller there is on. */
 export function zonedIsoDate(sec: number, zone: string): string {
-  const parts = formatter(zone, {
+  const parts = zoned(zone, sec, {
     year: "numeric",
     month: "2-digit",
     day: "2-digit",

@@ -11,10 +11,16 @@
  * never a guessed zone.
  */
 
+import { setZoneOffsets, zonedDeparture } from "../components/ui/format";
 import { unixNow } from "../database/sql/windows";
 import { toIata } from "./airport-code";
 import { registerAirport } from "./airport-register";
 import { debug } from "./logger";
+import { zoneOffsetSec } from "./zone-table";
+
+// Every airport's zone on the server comes from this file, so whoever prints a
+// time in one has loaded it, and the printed clock and the dates here agree.
+setZoneOffsets(zoneOffsetSec);
 
 export const AIRPORT_TZ: Record<string, string> = {
   // Hawaii (no DST)
@@ -647,22 +653,6 @@ export const AIRPORT_TZ: Record<string, string> = {
   RAR: "Pacific/Rarotonga",
 };
 
-const fmtCache = new Map<string, Intl.DateTimeFormat>();
-
-function formatterFor(timeZone: string): Intl.DateTimeFormat {
-  let fmt = fmtCache.get(timeZone);
-  if (!fmt) {
-    fmt = new Intl.DateTimeFormat("en-CA", {
-      timeZone,
-      year: "numeric",
-      month: "2-digit",
-      day: "2-digit",
-    });
-    fmtCache.set(timeZone, fmt);
-  }
-  return fmt;
-}
-
 /**
  * The airport's zone: the hand table's, else the register's
  * (airport-register.ts) for a code the table lacks. Undefined when neither
@@ -697,9 +687,14 @@ export function isHandPlacedAirportPair(origin: string, destination: string): bo
 
 export { toIata as icaoToIata } from "./airport-code";
 
-/** YYYY-MM-DD in the given zone (en-CA locale formats ISO-style). */
+/** An instant as the airport's own clock reads it; UTC, named, where it has no zone. */
+export const airportClock = (airport: string | null, epochSec: number) =>
+  zonedDeparture(epochSec, airport ? airportTimezone(toIata(airport)) : null);
+
+/** YYYY-MM-DD in the given zone. */
 export function localDateISO(epochSec: number, timeZone: string): string {
-  return formatterFor(timeZone).format(new Date(epochSec * 1000));
+  const wall = epochSec + zoneOffsetSec(timeZone, epochSec);
+  return new Date(wall * 1000).toISOString().slice(0, 10);
 }
 
 /** Local calendar date at the airport, or null when the airport is unmapped. */
@@ -876,27 +871,9 @@ export function legsOnFlightDate<T extends DatedLeg>(
 const legPair = (l: DatedLeg) =>
   `${toIata(l.departure_airport)}>${l.arrival_airport ? toIata(l.arrival_airport) : ""}`;
 
-const wallCache = new Map<string, Intl.DateTimeFormat>();
-
 /** Minutes after the UTC epoch day's midnight, as the zone's wall clock reads `sec`. */
-function wallMinutes(sec: number, timeZone: string): number {
-  let fmt = wallCache.get(timeZone);
-  if (!fmt) {
-    fmt = new Intl.DateTimeFormat("en-US", {
-      timeZone,
-      hourCycle: "h23",
-      year: "numeric",
-      month: "2-digit",
-      day: "2-digit",
-      hour: "2-digit",
-      minute: "2-digit",
-    });
-    wallCache.set(timeZone, fmt);
-  }
-  const parts = fmt.formatToParts(new Date(sec * 1000));
-  const get = (t: string) => Number(parts.find((p) => p.type === t)?.value ?? 0);
-  return Date.UTC(get("year"), get("month") - 1, get("day"), get("hour"), get("minute")) / 60000;
-}
+const wallMinutes = (sec: number, timeZone: string): number =>
+  Math.floor((sec + zoneOffsetSec(timeZone, sec)) / 60);
 
 /**
  * The UTC instant of a wall-clock time (minutes after midnight) on `date` in

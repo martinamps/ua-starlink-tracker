@@ -12,7 +12,7 @@ import type { SiteConfig } from "../airlines/registry";
 import { capitalize, coldShare, flightLabel, flightShare } from "../components/ui/format";
 import type { AssignmentLogRow, SameDayAlternative } from "../database/assignment-log";
 import { toIata } from "./airport-code";
-import { airportTimezone } from "./airport-tz";
+import { airportClock } from "./airport-tz";
 
 /**
  * Tenants whose check-flight answers come from upcoming_flights. Qatar's come
@@ -163,23 +163,12 @@ export function watchSummary(input: WatchIcsInput): string {
 // join them ("Sep 19 at 3:00 AM" vs "Sep 19, 3:00 AM"), and feeds must not
 // change with the host's ICU.
 function formatLocal(unixSec: number, airport: string | null): string {
-  const timeZone = (airport && airportTimezone(toIata(airport))) || "UTC";
-  const date = new Intl.DateTimeFormat("en-US", {
-    timeZone,
-    month: "short",
-    day: "numeric",
-  }).format(new Date(unixSec * 1000));
-  return `${date}, ${formatLocalTime(unixSec, airport)}`;
+  const { date, time } = airportClock(airport, unixSec);
+  return `${date}, ${time}`;
 }
 
 function formatLocalTime(unixSec: number, airport: string | null): string {
-  const timeZone = (airport && airportTimezone(toIata(airport))) || "UTC";
-  return new Intl.DateTimeFormat("en-US", {
-    timeZone,
-    hour: "numeric",
-    minute: "2-digit",
-    timeZoneName: "short",
-  }).format(new Date(unixSec * 1000));
+  return airportClock(airport, unixSec).time;
 }
 
 export function watchDescription(input: WatchIcsInput): string[] {
