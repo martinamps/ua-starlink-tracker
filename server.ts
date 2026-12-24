@@ -17,6 +17,7 @@ import {
   warmAircraftTypePages,
 } from "./src/database/database";
 import { reconcileFitLineListings } from "./src/database/fit-line-listing";
+import { clearOldReportsFromLog } from "./src/database/old-reports";
 import { createReaderFactory } from "./src/database/reader";
 import { admitSightedTails, retireStaleSightedTails } from "./src/database/sighted-tails";
 import { startSourceHealthJob } from "./src/database/source-health";
@@ -354,6 +355,9 @@ if (JOBS_ENABLED) {
             `Onboard speed checks with no plane: ${settled.placed} named from the flight log, ${settled.full} past their plane's day, ${settled.lapsed} lapsed, ${settled.failed} failed, ${settled.waiting} waiting`
           );
         }
+        // Last, so nothing above waits on it. Here and not at boot, when the
+        // previous process may still have the database open.
+        clearOldReportsFromLog(db);
       },
     })
   );
