@@ -5457,13 +5457,18 @@ function buildFlightFacts(
 }
 
 /**
- * The legs a dated answer names an aircraft on, in departure order; none for
- * a page scoped to one leg, which already answers for that leg alone.
+ * The legs a dated answer names, in departure order, a no's own legs first; none
+ * for a page scoped to one leg, which already answers for that leg alone.
  */
 function datedAnswerLegs(dated: DatedAnswer | undefined): LegQuery[] {
   if (!dated || dated.leg) return [];
   const flights = dated.body.flights ?? [];
-  const named: { origin: string; destination: string; departure_time?: number | null }[] = [];
+  const named: {
+    origin: string;
+    destination: string;
+    departure_time?: number | null;
+    hasStarlink?: boolean | null;
+  }[] = [];
   for (const f of flights) {
     if (!f.departure_airport || !f.arrival_airport) continue;
     named.push({
@@ -5476,8 +5481,12 @@ function datedAnswerLegs(dated: DatedAnswer | undefined): LegQuery[] {
   if (dated.body.hasStarlink === true) named.push(...unansweredLegs(flights, dated.dayLegs));
   // So does a no that isn't for all of them, in its own list.
   else named.push(...(dated.body.legs ?? []));
+  // The legs the no is for lead: the page lists other flights on its first
+  // route, and a traveller told no needs those, not another leg's.
+  const isNo = (l: (typeof named)[number]) => Number(l.hasStarlink === false);
+  const ordered = inTravelOrder(named).sort((a, b) => isNo(b) - isNo(a));
   const legs: LegQuery[] = [];
-  for (const { origin, destination } of inTravelOrder(named)) {
+  for (const { origin, destination } of ordered) {
     if (!legs.some((l) => l.origin === origin && l.destination === destination)) {
       legs.push({ origin, destination });
     }

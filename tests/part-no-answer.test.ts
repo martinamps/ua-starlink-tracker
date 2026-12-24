@@ -146,6 +146,10 @@ beforeAll(() => {
   logged("N1NO", "UA1650", ["DEN", "LAX"], 13);
   logged("N2NO", "UA1650", LAX_MCO, 16);
 
+  // UA1655: the no is for the second leg; the first we know from other days only.
+  flownTogether("UA1655", [LAX_MCO, MCO_SFO]);
+  logged("N1NO", "UA1655", MCO_SFO, 18);
+
   // UA1660: two planes without Starlink leave LAX for two airports, and the log
   // holds a third leg out of LAX whose plane moved off it.
   scheduled("N3NEG", "UA1660", LAX_MCO, 15);
@@ -254,6 +258,15 @@ describe("the dated page of a day whose no is for one leg", () => {
     );
     expect(p.text).toMatch(/About \d+% chance of Starlink/);
     expect(p.flights).toEqual(["DEN-LAX", "LAX-MCO", "MCO-SFO"]);
+  });
+
+  test("the other flights it lists are on the leg with no Starlink, not one that may fly", async () => {
+    const p = await dated("UA1655");
+    expect(p.heading).toMatch(withDay(/^No Starlink on UA1655 MCO → SFO on <day>$/, DATE));
+    expect(p.text).toContain(MAY_FLY);
+    expect(p.text).toContain("Other MCO → SFO flights");
+    expect(p.text).not.toContain("Other LAX → MCO flights");
+    expect(p.flights).toEqual(["MCO-SFO", "LAX-MCO"]);
   });
 
   test("a plane read too long ago is not named on the other leg: it has its odds", async () => {
