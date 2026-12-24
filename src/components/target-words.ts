@@ -116,6 +116,22 @@ export function standingSentence(
   return stood ? sentence(withSince(stood, reachedSince(p))) : null;
 }
 
+/** "by Dec 31, 2027" beside a target's day. Where the airline's own words
+ * are stored (`statedWords`) and name only a year, the day is our reading of
+ * them ("by 2027" read to its last day), so the year comes first and the day
+ * is said as ours: "by 2027 (read as Dec 31, 2027)". It once read "counted
+ * to Dec 2027", which beside a figure ("379 counted to Dec 2027") read as a
+ * count so far, and after the day as "379 was counted to". `verb` replaces
+ * "by" ("targeted by"). */
+export function byDay(
+  target: Pick<RolloutTargetDef, "statedWords" | "deadline">,
+  day: string,
+  verb = "by"
+): string {
+  if (!target.statedWords || !target.deadline.endsWith("-12-31")) return `${verb} ${day}`;
+  return `${verb} ${target.deadline.slice(0, 4)} (read as ${day})`;
+}
+
 /** "the end of 2027" for a year-end deadline, as the statements say it. */
 export const deadlineWords = (deadline: string) =>
   deadline.endsWith("-12-31") ? `the end of ${deadline.slice(0, 4)}` : formatFactDate(deadline);
@@ -251,14 +267,15 @@ export function storedDeadlineTarget<T extends PassedTarget>(
 /**
  * The stored count for a passed target's day as a citation, for a line that
  * ends with the site's name: "802 United Airlines aircraft with Starlink on
- * Dec 31, 2026 (count stored that day), 78 short of United's more than 880".
+ * Dec 31, 2026 (count stored at the end of that day, UTC), 78 short of
+ * United's more than 880". The day is a UTC day, as every stored day is.
  * Null where the count for the day is not a stored one.
  */
 export function citedStanding(p: PassedTarget, shortName: string, noun: string): string | null {
   const at = p.atDeadline;
   if (!at || at.basis !== "stored") return null;
   const quantity = targetQuantity(p, shortName);
-  return `${fmt(at.count)} ${noun} with Starlink on ${formatFactDate(p.target.deadline)} (count stored that day), ${
+  return `${fmt(at.count)} ${noun} with Starlink on ${formatFactDate(p.target.deadline)} (count stored at the end of that day, UTC), ${
     at.short > 0 ? `${fmt(at.short)} short of ${quantity}` : `against ${quantity}`
   }`;
 }

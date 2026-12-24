@@ -3,7 +3,13 @@
  * server-rendered route page and the planner's browser bundle so the two
  * never phrase a row differently. No JSX: browser bundles import it.
  */
-import type { RouteFleetShare, RouteFlightBoard, RouteFlightRow } from "../api/route-flights";
+import type {
+  AssignedStarlink,
+  RouteFleetShare,
+  RouteFlightAssignment,
+  RouteFlightBoard,
+  RouteFlightRow,
+} from "../api/route-flights";
 import { fmt, probTier } from "./ui/format";
 import { PROB_TIER_TONE, type Tone } from "./ui/tone-classes";
 
@@ -17,24 +23,43 @@ const WEEKDAY_NAME: Record<string, string> = {
   Sun: "Sunday",
 };
 
+/** The assigned plane's answer in words, where it isn't Starlink. */
+const NOT_STARLINK: Partial<Record<AssignedStarlink, string>> = {
+  none: "No Starlink",
+  unknown: "Not checked yet",
+};
+
+export function assignedWords(a: RouteFlightAssignment): string {
+  return NOT_STARLINK[a.starlink] ?? "Starlink";
+}
+
+export function assignedTone(a: RouteFlightAssignment | null | undefined): Tone {
+  return a && a.starlink in NOT_STARLINK ? "neutral" : "success";
+}
+
 /** The big cell: the assigned plane's answer, else the forecast. */
 export function oddsCell(row: RouteFlightRow): string {
   const a = row.assignment;
-  if (a) return a.starlink === "none" ? "No Starlink" : "Starlink";
+  if (a) return NOT_STARLINK[a.starlink] ?? "Starlink";
   return row.odds_label;
 }
 
 export function oddsTone(row: RouteFlightRow): Tone {
   const a = row.assignment;
-  if (a) return a.starlink === "none" ? "neutral" : "success";
+  if (a) return assignedTone(a);
   return row.enough_history && row.probability !== null
     ? PROB_TIER_TONE[probTier(row.probability)]
     : "neutral";
 }
 
-/** "53 flights, weighted to recent": the plain count, and that it isn't an even average. */
+/** "53 flights, weighted to recent": the plain count, and that it isn't an
+ * even average. A row with nothing weighed says "too few flights" rather than
+ * "0 flights, weighted to recent". Not "no flights logged": a departure can be
+ * logged on the route and still leave nothing to weigh (DEN-COS UA6038 read
+ * "last seen 7:11 PM" with one departure logged). */
 export function recentFlights(r: Pick<RouteFlightRow, "n_observations">): string {
   const n = r.n_observations ?? 0;
+  if (n === 0) return "too few flights on this route yet";
   return `${fmt(n)} flight${n === 1 ? "" : "s"}, weighted to recent`;
 }
 
@@ -80,9 +105,41 @@ export function emptyBoardMessage(board: RouteFlightBoard): string | null {
   return board.flights.length > 0 ? null : "No nonstop seen this week.";
 }
 
+/** The board's flights with a Starlink plane assigned that hasn't left yet,
+ * soonest first: what the route's description and lead sentence count. */
+export function upcomingStarlink(board: RouteFlightBoard): { fn: string; t: number }[] {
+  return board.flights
+    .flatMap((f) =>
+      f.assignment && !f.assignment.past && f.assignment.starlink !== "none"
+        ? [{ fn: f.flight_number, t: f.assignment.departure_time }]
+        : []
+    )
+    .sort((a, b) => a.t - b.t);
+}
+
+/** The row with the best odds printed as a figure, among flights whose next
+ * departure has no plane assigned yet: an assigned row's big cell already
+ * answers for it, and "None" or "Depends on aircraft" is no figure to quote.
+ * A figure priced by aircraft type ("~>99%") counts: a new flight with no
+ * history of its own can be the route's best bet. */
+export function bestOddsRow(board: RouteFlightBoard): RouteFlightRow | null {
+  let best: RouteFlightRow | null = null;
+  for (const f of board.flights) {
+    if (f.assignment && !f.assignment.past) continue;
+    if (f.probability === null || f.probability <= 0) continue;
+    if (!/^~?[<>≥]?\d/.test(f.odds_label)) continue;
+    if (!best || f.probability > (best.probability ?? 0)) best = f;
+  }
+  return best;
+}
+
+/** "St. Kitts (SKB)": the origin as the server named it, else its code. */
+export const originPlace = (board: Pick<RouteFlightBoard, "origin" | "origin_city">): string =>
+  board.origin_city ? `${board.origin_city} (${board.origin})` : board.origin;
+
 export function boardDek(board: RouteFlightBoard): string {
   const n = board.flights.length;
-  const head = `${fmt(n)} ${board.airline} nonstop${n === 1 ? "" : "s"} seen on this route in the past week, best Starlink odds first. ${board.utc_times ? "Times in UTC" : `Times local to ${board.origin}`}.`;
+  const head = `${fmt(n)} ${board.airline} nonstop${n === 1 ? "" : "s"} seen on this route in the past week, best Starlink odds first. ${board.utc_times ? "Times in UTC" : `Times local to ${originPlace(board)}`}.`;
   const day = board.weekday ? WEEKDAY_NAME[board.weekday] : null;
   return day ? `${head} Flights not seen on a ${day} are listed last.` : head;
 }

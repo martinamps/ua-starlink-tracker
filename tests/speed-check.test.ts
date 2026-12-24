@@ -32,17 +32,20 @@ import {
   SAMPLES_PER_DAY,
   SAMPLES_PER_NETWORK_PER_DAY,
   SAMPLES_PER_PLANE_PER_DAY,
+  SPEED_CHECK_KEEPS,
   SPEED_CHECK_NOTICE,
   SPEED_CHECK_PRIVACY_NOTE,
   SPEED_CHECK_WHAT,
   SPEED_COLUMN_DISCLOSURE,
   SPEED_DOWN_PATH,
+  SPEED_HOLD_MAX_LIFE_SEC,
   SPEED_KEEP_DAYS,
   SPEED_PAYLOAD_BYTES,
   SPEED_PING_PATH,
   SPEED_SAMPLE_PATH,
   SPEED_TOKEN_HEADER,
   SPEED_TOKEN_LIFE_MS,
+  SPEED_UNPLACED_DISCLOSURE,
   SPEED_WINDOW_DAYS,
   TYPE_MIN_SAMPLES,
   createSpeedFigures,
@@ -417,8 +420,21 @@ describe("what a stored row may hold", () => {
       if (phrase) expect(SPEED_CHECK_PRIVACY_NOTE).toContain(phrase);
     }
     expect(SPEED_CHECK_PRIVACY_NOTE).toContain(
-      "Never your address, the flight number or anything else about your browser"
+      "Never your address or anything else about your browser"
     );
+    // The flight is held apart, and the sentence says when and for how long.
+    const held = (
+      db.query("PRAGMA table_info(speed_unplaced_flights)").all() as { name: string }[]
+    ).map((c) => c.name);
+    expect(held.sort()).toEqual(Object.keys(SPEED_UNPLACED_DISCLOSURE).sort());
+    for (const phrase of Object.values(SPEED_UNPLACED_DISCLOSURE)) {
+      if (phrase) expect(SPEED_CHECK_PRIVACY_NOTE).toContain(phrase);
+    }
+    expect(SPEED_CHECK_PRIVACY_NOTE).toContain(
+      "The flight number is kept only when our schedule can't name your plane as you send"
+    );
+    expect(SPEED_CHECK_PRIVACY_NOTE).toContain("at most two days");
+    expect(SPEED_HOLD_MAX_LIFE_SEC).toBe(2 * 86400);
     db.close();
   });
 
@@ -438,8 +454,18 @@ describe("what a stored row may hold", () => {
     expect(html).toContain('id="psgr-speed-run"');
     expect(html).toContain("Test my Wi-Fi speed");
     expect(html).toContain(SPEED_CHECK_WHAT);
+    expect(html).toContain(SPEED_CHECK_KEEPS);
+    // The whole note is one tap away, inside the box, never left out.
+    expect(html).toMatch(
+      new RegExp(
+        `<details id="psgr-speed-privacy"[^>]*>.*<summary[^>]*>What a check keeps</summary>.*${SPEED_CHECK_PRIVACY_NOTE.slice(0, 60).replace(/[()]/g, "\\$&")}`
+      )
+    );
     expect(html).toContain(SPEED_CHECK_PRIVACY_NOTE);
     expect(SPEED_CHECK_WHAT).toContain("runs only when you tap");
+    // The gist says nothing the note doesn't.
+    expect(SPEED_CHECK_KEEPS).toBe("It never keeps your address.");
+    expect(SPEED_CHECK_PRIVACY_NOTE).toContain("Never your address");
     // No inline script: its one script is the banner's own bundle, which waits for the tap.
     const scripts = html.match(/<script\b[^>]*>/g) ?? [];
     expect(scripts).toEqual([`<script src="${clientScriptSrc("onboard")}" defer="">`]);
@@ -566,6 +592,24 @@ describe("when a figure shows", () => {
   test("a database without the table shows nothing rather than failing", () => {
     const db = makeSyntheticDb();
     db.exec("DROP TABLE speed_samples");
+    expect(createSpeedFigures(db).forAirline("UA")).toBeNull();
+    expect(createSpeedFigures(db).progress("UA")).toBeNull();
+    db.close();
+  });
+
+  test("progress counts the airline's counted checks below the gates too, and nothing else", () => {
+    const db = makeSyntheticDb();
+    expect(createSpeedFigures(db).progress("UA")).toEqual({ samples: 0, planes: 0, days: 0 });
+    seed(db, 6);
+    // Kept, never counted: untied, a plane held as no, too old, another airline.
+    seed(db, 3, { tail: null, ourAnswer: "none" });
+    seed(db, 3, { ourAnswer: "no" });
+    seed(db, 3, {}, () => (SPEED_WINDOW_DAYS + 1) * 24);
+    seed(db, 3, { airline: "AS" });
+    const p = createSpeedFigures(db).progress("UA");
+    expect(p?.samples).toBe(6);
+    expect(p?.planes).toBe(6);
+    expect(p?.days).toBeGreaterThanOrEqual(1);
     expect(createSpeedFigures(db).forAirline("UA")).toBeNull();
     db.close();
   });

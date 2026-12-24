@@ -178,6 +178,8 @@ describe("Alaska route board: odds by aircraft type from Alaska's chart", () => 
     const r = row(board(db), "AS200");
     expect(r.probability).toBe(0);
     expect(r.odds_label).toBe("None");
+    // Not "None Starlink odds by aircraft type.", which read as a typo.
+    expect(r.summary).toBe("No Starlink from its flights and Alaska's chart.");
   });
 
   test("a 737-8 MAX leg reads a named tail's departure, and none for the MAX 8s we don't name", () => {
@@ -329,7 +331,7 @@ describe("Alaska flight answers match the route board's odds", () => {
     expect(html).toContain("About 40% of the aircraft that fly it have Starlink.");
     const text = readableText(html);
     expect(text).toContain(
-      `The 737 MAX 9 is on all 3 departures looked up since ${formatFactDate(day(-3))} whose aircraft type we know.`
+      `The 737 MAX 9 is on all 3 departures since ${formatFactDate(day(-3))} whose aircraft type we know.`
     );
     expect(text).toContain("counts 2 of its 5 737 MAX 9s as connected");
   });

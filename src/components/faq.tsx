@@ -178,7 +178,7 @@ export function Faq({
   return (
     <Section bare wide={wide} id={id} className="scroll-mt-4" title={title}>
       {variant === "accordion" && sections ? (
-        <div className={wide ? "grid items-start gap-4 lg:grid-cols-2" : "space-y-4"}>
+        <div className={wide ? "grid grid-cols-1 items-start gap-4 lg:grid-cols-2" : "space-y-4"}>
           {sections.map((s) => (
             <Fragment key={s.title}>
               <div>

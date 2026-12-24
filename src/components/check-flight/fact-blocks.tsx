@@ -10,9 +10,10 @@ import { routePlannerPath } from "../../utils/airport-renames";
 import { airportTimezone } from "../../utils/airport-tz";
 import { Chip, LINK, Section, StatInline } from "../layout";
 import { countSentence, followSentence } from "../outlook-copy";
-import { tailHref } from "../tail-link";
+import { tailHref, tailOrRowHref } from "../tail-link";
 import { fmt, formatDuration, shortDate, zonedDeparture } from "../ui/format";
 import { unheldDateHref } from "./firm-lead";
+import { LatestFlights } from "./latest-flights";
 import type { FlightFacts, FlightUpcomingDeparture, UnheldDeparture } from "./types";
 
 function lastSeenLabel(sec: number | null): string | null {
@@ -24,10 +25,13 @@ export function FlightFactBlocks({
   site,
   flight,
   scheduledOnDate,
+  latestShown = false,
 }: {
   site: SiteConfig;
   flight: FlightFacts;
   scheduledOnDate: boolean;
+  /** The page already printed the latest departures, under its forecast. */
+  latestShown?: boolean;
 }) {
   const fn = flight.flightNumber;
   const flown = flight.starlinkFlown ?? null;
@@ -137,6 +141,16 @@ export function FlightFactBlocks({
             )}
           </div>
         </Section>
+      )}
+
+      {!latestShown && flight.latestFlights && flight.latestFlights.length > 0 && (
+        <LatestFlights
+          site={site}
+          fn={fn}
+          flights={flight.latestFlights}
+          belowOdds={false}
+          nowSec={Math.floor(Date.now() / 1000)}
+        />
       )}
 
       {flight.routes.length > 0 && (
@@ -303,7 +317,7 @@ function StarlinkFlownLine({
   site: SiteConfig;
   flown: NonNullable<FlightFacts["starlinkFlown"]>;
 }) {
-  const href = tailHref(site, flown.tail);
+  const href = tailOrRowHref(site, flown.tail, flown.airline);
   const tail = <span className="font-mono">{flown.tail}</span>;
   const type = flown.aircraftType ? aircraftName(flown.aircraftType) : null;
   const what = type ? `${/^[AE]/.test(type) ? "an" : "a"} ${type}` : "a plane";

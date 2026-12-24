@@ -39,7 +39,9 @@
 
   // ── page/card parsing ──────────────────────────────────────────────────────
 
-  function extractPageDate() {
+  /** The date the page itself shows, or null: a badge link to a dated page
+   * needs a date the page gave, never today's stand-in. */
+  function pageDateShown() {
     try {
       for (const el of document.querySelectorAll(`[${TIM_ATTR}]`)) {
         const segments = lib.parseTimSegments(el.getAttribute(TIM_ATTR) || "");
@@ -48,9 +50,9 @@
       const hashMatch = window.location.hash.match(/;d:(\d{4}-\d{2}-\d{2})/);
       if (hashMatch) return hashMatch[1];
     } catch {
-      // fall through to today
+      // no date shown
     }
-    return lib.localTodayIso();
+    return null;
   }
 
   /**
@@ -199,27 +201,85 @@
 
   // ── badge rendering ────────────────────────────────────────────────────────
 
-  function buildBadge(claim, title) {
+  /**
+   * The badge: a link to the flight's page when `href` is one, else plain.
+   * The link opens in a new tab, on a click or Enter only, and sends no
+   * referrer; the result row it sits in never sees the click (see
+   * keepFromRow).
+   */
+  function buildBadge(claim, title, href) {
     const colors = lib.badgeColors(claim);
-    const badge = document.createElement("span");
+    const badge = document.createElement(href ? "a" : "span");
     badge.className = lib.badgeClass(claim);
-    badge.title = title;
+    const fullTitle = href ? lib.linkTitle(title, href) : title;
+    badge.title = fullTitle;
     badge.textContent = lib.badgeLabel(claim);
-    // A title tooltip never reaches keyboard, touch or screen-reader users.
-    badge.setAttribute("role", "img");
-    badge.setAttribute("aria-label", `${badge.textContent}. ${title}`);
-    badge.style.cssText = [
-      "margin-left: 12px",
-      "display: inline-flex",
-      "align-items: center",
-      "font-size: 13px",
-      `color: ${colors.fg}`,
-      `background: ${colors.bg}`,
-      "padding: 2px 10px",
-      "border-radius: 12px",
-      "font-weight: 500",
-    ].join("; ");
+    if (href) {
+      badge.href = href;
+      badge.target = "_blank";
+      badge.rel = "noopener noreferrer";
+    } else {
+      // A title tooltip never reaches keyboard, touch or screen-reader users.
+      badge.setAttribute("role", "img");
+    }
+    badge.setAttribute("aria-label", `${badge.textContent}. ${fullTitle}`);
+    badge.style.cssText = badgeStyle(
+      [
+        "margin-left: 12px",
+        "display: inline-flex",
+        "align-items: center",
+        "font-size: 13px",
+        `color: ${colors.fg}`,
+        `background: ${colors.bg}`,
+        "padding: 2px 10px",
+        "border-radius: 12px",
+        "font-weight: 500",
+      ],
+      href
+    );
     return badge;
+  }
+
+  // A link keeps the badge's look: no underline, the pointer that says it
+  // can be clicked.
+  function badgeStyle(rules, isLink) {
+    return (isLink ? [...rules, "text-decoration: none", "cursor: pointer"] : rules).join("; ");
+  }
+
+  const BADGE_LINK_SELECTOR = "a.starlink-wifi-badge";
+  // Everything a result row may answer to by expanding or selecting itself.
+  // Enter and Space are the keys that act; Tab and the rest pass.
+  const ROW_EVENTS = [
+    "click",
+    "auxclick",
+    "dblclick",
+    "mousedown",
+    "mouseup",
+    "pointerdown",
+    "pointerup",
+    "touchstart",
+    "touchend",
+    "keydown",
+    "keyup",
+    "keypress",
+  ];
+
+  /**
+   * Stops an event on our badge link before any of the page's own listeners,
+   * capturing ones included, can see it: this listener sits on the window,
+   * the first stop of every event's path. Only propagation stops, never the
+   * default action, so the browser still opens the link (and a middle or
+   * modified click still opens it as the person asked).
+   */
+  function keepFromRow(event) {
+    try {
+      const target = event.target;
+      if (!target || target.nodeType !== 1 || !target.closest(BADGE_LINK_SELECTOR)) return;
+      if (event.type.startsWith("key") && event.key !== "Enter" && event.key !== " ") return;
+      event.stopPropagation();
+    } catch {
+      // never throw into the page
+    }
   }
 
   // v1's exact insertion point, kept as a fast path while the classes exist.
@@ -245,22 +305,25 @@
     const row = canonicalCard(card);
     const colors = lib.badgeColors(claim);
     row.style.position = "relative";
-    badge.style.cssText = [
-      "position: absolute",
-      "top: -3px",
-      "left: -6px",
-      "display: inline-flex",
-      "align-items: center",
-      "font-size: 9px",
-      `color: ${colors.fg}`,
-      `background: ${colors.bg}`,
-      "padding: 1px 5px",
-      "border-radius: 8px",
-      "font-weight: 500",
-      "white-space: nowrap",
-      "z-index: 10",
-      "box-shadow: 0 1px 2px rgba(0,0,0,0.08)",
-    ].join("; ");
+    badge.style.cssText = badgeStyle(
+      [
+        "position: absolute",
+        "top: -3px",
+        "left: -6px",
+        "display: inline-flex",
+        "align-items: center",
+        "font-size: 9px",
+        `color: ${colors.fg}`,
+        `background: ${colors.bg}`,
+        "padding: 1px 5px",
+        "border-radius: 8px",
+        "font-weight: 500",
+        "white-space: nowrap",
+        "z-index: 10",
+        "box-shadow: 0 1px 2px rgba(0,0,0,0.08)",
+      ],
+      badge.tagName === "A"
+    );
     row.insertBefore(badge, row.firstChild);
   }
 
@@ -281,7 +344,7 @@
 
   /** `key` names the itinerary the badge answers for, so a card Google
    * patches in place with a different flight never keeps the old answer. */
-  function addBadge(card, claim, key, title) {
+  function addBadge(card, claim, key, title, href) {
     try {
       const existing = card.querySelector(".starlink-wifi-badge");
       if (existing) {
@@ -293,7 +356,7 @@
         }
         retire(existing);
       }
-      const badge = buildBadge(claim, title);
+      const badge = buildBadge(claim, title, href);
       badge.dataset.starlinkKey = key;
       badge.dataset.starlinkStatus = claim.status;
       const wantInline = window.innerWidth >= 1024;
@@ -367,7 +430,7 @@
   const CARD_CONCURRENCY = 3;
 
   /** True when the card needs no further passes. */
-  async function processCard(card, pageDate, budget, gen) {
+  async function processCard(card, pageDate, shownDate, budget, gen) {
     const signature = cardSignature(card);
     const { segments, complete, decoded } = extractSegments(card);
     if (segments.length === 0 || !complete) {
@@ -411,17 +474,32 @@
     // that is no longer on screen, and settledCards is a new map.
     if (gen !== generation) return true;
 
+    // `segment` rides through combineClaims, which copies the leg it picks,
+    // so the link opens the leg that set the badge.
     const claims = outcomes.map((outcome, i) => ({
       ...outcome.claim,
       flightNumber: segments[i].flightNumber,
+      segment: i,
     }));
     const combined = lib.combineClaims(claims);
     const badged = lib.shouldBadge(combined);
+    const linked = segments[combined.segment];
     const badge = badged
-      ? { claim: combined, key: keys.join("+"), title: lib.cardBadgeTitle(combined, claims) }
+      ? {
+          claim: combined,
+          key: keys.join("+"),
+          title: lib.cardBadgeTitle(combined, claims),
+          href: linked
+            ? lib.flightPageUrl(
+                linked.flightNumber,
+                linked.date || shownDate,
+                legs[combined.segment]
+              )
+            : null,
+        }
       : null;
     if (badge) {
-      addBadge(card, badge.claim, badge.key, badge.title);
+      addBadge(card, badge.claim, badge.key, badge.title, badge.href);
       log("badged", badge.key, combined.status);
     } else {
       removeBadge(card);
@@ -473,7 +551,7 @@
         ? "process"
         : lib.settledCardAction(entry, cardSignature(card), hasBadge);
       if (action === "restore") {
-        addBadge(card, entry.badge.claim, entry.badge.key, entry.badge.title);
+        addBadge(card, entry.badge.claim, entry.badge.key, entry.badge.title, entry.badge.href);
       } else if (action === "process") {
         settledCards.delete(card);
         removeBadge(card);
@@ -514,7 +592,8 @@
     let unsettled = false;
     let newCards = 0;
     try {
-      const pageDate = extractPageDate();
+      const shownDate = pageDateShown();
+      const pageDate = shownDate ?? lib.localTodayIso();
       const budget = { remaining: MAX_NEW_LOOKUPS_PER_PASS };
       const pending = cardsNeedingWork();
       newCards = pending.length;
@@ -522,7 +601,7 @@
       await lib.runPool(pending, CARD_CONCURRENCY, async (card) => {
         if (gen !== generation) return;
         try {
-          if (!(await processCard(card, pageDate, budget, gen))) unsettled = true;
+          if (!(await processCard(card, pageDate, shownDate, budget, gen))) unsettled = true;
         } catch (err) {
           // One broken card must not stop the pass or reach the page.
           log("card failed", err);
@@ -578,6 +657,7 @@
   }
 
   function initialize() {
+    for (const type of ROW_EVENTS) window.addEventListener(type, keepFromRow, true);
     setTimeout(processFlights, 1000);
     const debouncedProcess = debounce(processFlights, 2000);
 

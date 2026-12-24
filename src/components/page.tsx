@@ -19,7 +19,9 @@ import {
 } from "../airlines/registry";
 import { oddsBeforeAircraft } from "../api/check-flight-core";
 import type { PopularFlight } from "../database/database";
+import type { InstallDays } from "../database/install-days";
 import type { ProgrammeHeadline } from "../database/roster";
+import type { HomeArrival } from "../observability/view-words";
 import type {
   Aircraft,
   AirportDepartures,
@@ -42,6 +44,7 @@ import { ToolsSection } from "./home/tools";
 import { ClientScriptTag } from "./layout";
 import type { Link } from "./layout";
 import { Eyebrow, LINK, PageHeader, PageShell, Panel, Section, StatInline } from "./layout";
+import { SinceVisitLine } from "./since-visit";
 import { fmt, longDate, pct } from "./ui/format";
 
 interface PageProps {
@@ -75,6 +78,9 @@ interface PageProps {
   /** Pairs with the most Starlink departures — inlinks into the route pages. */
   popularRoutes?: Array<{ origin: string; destination: string }>;
   hubLinks?: HubHomeLinks;
+  /** Hub only: the flight form's number, as typed (hubFormNumber). */
+  typedFlightNumber?: string;
+  flownAirports?: HeroProps["flownAirports"];
   /** The tenant's programme headline (with partner fleets); replaces the
    * starlink/total pair in every count the page states. */
   programme?: ProgrammeHeadline | null;
@@ -85,6 +91,11 @@ interface PageProps {
   /** The planner's busy airports, where the homepage has the route search. */
   routeSearchAirports?: string[];
   routeSearchServedAirports?: string[];
+  /** How this visit arrived, for the count of its first steps
+   * (client/view-count.ts watchHomeSteps). */
+  arrival?: HomeArrival;
+  /** The log's day counts for the returning reader's line (SinceVisitLine). */
+  sinceVisit?: InstallDays | null;
 }
 
 /** The one ContentStats the homepage body and its FAQPage JSON-LD both render from. */
@@ -240,11 +251,15 @@ export default function Page({
   popularFlights = [],
   popularRoutes = [],
   hubLinks,
+  typedFlightNumber,
+  flownAirports,
   programme,
   fleetTypes,
   inAir,
   routeSearchAirports,
   routeSearchServedAirports,
+  arrival,
+  sinceVisit,
 }: PageProps) {
   const aircraft = orderedAircraft(starlink, flightsByTail);
   const stats = buildContentStats({
@@ -273,7 +288,7 @@ export default function Page({
         dek={content.intro(stats)}
         phoneLead={
           airline && (
-            <div className="relative max-w-xl mx-auto w-full mb-6">
+            <div className="relative max-w-xl mx-auto w-full mb-6" data-arrival={arrival}>
               <Panel pad="sm">
                 <Eyebrow as="h2" className="mb-0.5 text-center">
                   Does your flight have Starlink?
@@ -297,9 +312,15 @@ export default function Page({
                     {content.flightFormNote}
                   </p>
                 )}{" "}
+                <p className="mt-2 text-center text-xs">
+                  <a href="/check-trip" className={LINK} id="home-trip-link">
+                    Several flights? Paste your whole booking →
+                  </a>
+                </p>{" "}
                 {features.routePlannerPage &&
                   (content.homeRouteSearch ? (
                     <HomeRouteSearch
+                      placeholders={content.homeRouteSearch}
                       busyAirports={routeSearchAirports}
                       servedAirports={routeSearchServedAirports}
                     />
@@ -323,6 +344,7 @@ export default function Page({
           }
         />
         {inAir && <HomeInAir data={inAir} />}
+        <SinceVisitLine days={sinceVisit} className="mt-3 text-center" />
       </PageHeader>
 
       <content.Hero
@@ -332,6 +354,8 @@ export default function Page({
         perAirlineStats={perAirlineStats}
         recentInstalls={recentInstalls}
         hubLinks={hubLinks}
+        typedFlightNumber={typedFlightNumber}
+        flownAirports={flownAirports}
         fleetTypes={fleetTypes}
         statSentence={site.scope !== "ALL" ? <StatSentence site={site} stats={stats} /> : null}
       />

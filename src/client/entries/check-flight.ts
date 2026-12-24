@@ -1,10 +1,16 @@
+import type { ExtensionLineAction, RouteLineMiss } from "../../observability/view-words";
 /**
  * /check-flight: the shared search form, plus a live re-check of a dated
  * permalink whose server-rendered answer was only a prediction. The server
  * answers from the database alone; /api/check-flight may also find the tail
  * from a live schedule lookup close to departure, which can firm the answer up.
  */
-import { type AnswerContext, answerShown, renderFlightAnswer } from "../flight-answer";
+import {
+  type AnswerContext,
+  CALENDAR_OFFER_ID,
+  answerShown,
+  renderFlightAnswer,
+} from "../flight-answer";
 import { wireFlightNotice } from "../flight-notice";
 import { wireFlightSearchForms } from "../flight-search";
 import { wireFlownReports } from "../flown-report";
@@ -33,6 +39,25 @@ interface CheckFlightConfig extends Omit<AnswerContext, "zoneFor" | "nowSec"> {
   seen?: Shown;
   /** The served answer as the view count's word (src/client/view-count.ts). */
   kind?: AnswerKind;
+  /** Why the served no or odds answer drew no route line, sent with its view. */
+  miss?: RouteLineMiss;
+}
+
+/** The calendar offer's fold: one row on a phone, drawn open from sm up. */
+const calendarFold = () =>
+  document.getElementById(CALENDAR_OFFER_ID)?.querySelector<HTMLDetailsElement>("details") ?? null;
+
+/**
+ * Opens the fold where it should read open: on a wider screen, whose
+ * stylesheet already shows it (this makes its state say so too, and shows it
+ * in a browser that can't style ::details-content), on arrival from a link to
+ * the offer, and after a re-check if the visitor had opened it.
+ */
+function settleCalendarFold(wasOpen = false): void {
+  const fold = calendarFold();
+  if (!fold) return;
+  const wide = window.matchMedia?.("(min-width: 40rem)").matches ?? false;
+  if (wasOpen || wide || location.hash === `#${CALENDAR_OFFER_ID}`) fold.open = true;
 }
 
 /** The notice control, where the card carries one (its switch is on). */
@@ -97,8 +122,9 @@ function extensionLineShown(): HTMLElement | null {
   return line && getComputedStyle(line).display !== "none" ? line : null;
 }
 
-/** The extension line's store link was followed on this view; counted once. */
-let extensionOpened = false;
+/** The offer's links followed on this view, each counted once: its store
+ * button (`opened`) and its /chrome link (`about`), by their data-ext word. */
+const extensionFollowed = new Set<ExtensionLineAction>();
 
 function wireExtensionLine(): void {
   const line = extensionLineShown();
@@ -106,11 +132,13 @@ function wireExtensionLine(): void {
   const opened = (e: MouseEvent) => {
     // A middle click opens it too; a right click only shows the menu.
     if (e.type === "auxclick" && e.button !== 1) return;
-    if (extensionOpened || !(e.target as Element | null)?.closest?.("a")) return;
+    const said = (e.target as Element | null)?.closest?.("a[data-ext]")?.getAttribute("data-ext");
+    const word = said === "opened" || said === "about" ? said : null;
+    if (!word || extensionFollowed.has(word)) return;
     // On the shown count's rules: once per view, never on a reload or a step back.
     if (!freshArrival()) return;
-    extensionOpened = true;
-    countExtensionLine("opened");
+    extensionFollowed.add(word);
+    countExtensionLine(word);
   };
   line.addEventListener("click", opened);
   line.addEventListener("auxclick", opened);
@@ -150,8 +178,10 @@ function refreshAnswer(
       // already names: the server's answer stands, with its own seen time.
       if (!body || sentAnswerStands(config, body)) return;
       const answer = renderFlightAnswer(body, ctx);
+      const wasOpen = calendarFold()?.open ?? false;
       target.innerHTML = answer.html;
-      view?.settle(answerKind(answer.tone, false));
+      settleCalendarFold(wasOpen);
+      view?.settle({ kind: answerKind(answer.tone, false), miss: answer.routeMiss });
       notice(config);
       if (config.seen) {
         remember(config, answerShown(answer, body));
@@ -182,6 +212,7 @@ function init(): void {
   // The dated page is the answer shared, so its title goes to the share sheet.
   wireShareControls(() => document.title);
   wireFlownReports();
+  settleCalendarFold();
   const answer = document.getElementById("flight-answer");
   answer?.addEventListener("click", (e) => {
     const next = (e.target as Element | null)?.closest?.("[data-route-next] a");
@@ -207,7 +238,7 @@ function init(): void {
     notice(config);
     // The line is read when the view is counted: after a re-check, it is the one it drew.
     const view = config.kind
-      ? arrivedAnswerView(config.kind, !config.refresh, () => {
+      ? arrivedAnswerView({ kind: config.kind, miss: config.miss }, !config.refresh, () => {
           const said = routeLineAnswer();
           if (said) countRouteLine("shown", said);
           if (extensionLineShown()) countExtensionLine("shown");

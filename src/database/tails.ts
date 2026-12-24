@@ -13,8 +13,18 @@
  */
 
 import type { Database } from "bun:sqlite";
+import {
+  type AnnouncedSubfleet,
+  serviceFromSec,
+  subfleetInService,
+} from "../airlines/announced-subfleets";
 import { canonicalPermalinkFor, marketingFlightNumber } from "../airlines/flight-number";
 import { AIRLINES, verifierSourceTag } from "../airlines/registry";
+import {
+  type TypeConversion,
+  conversionAnnouncedSec,
+  conversionTo,
+} from "../airlines/type-conversions";
 import { normalizeWifiProvider } from "../observability/metrics";
 import type {
   FaaRegistryRow,
@@ -27,7 +37,7 @@ import { type NoVerifiableFlightReason, noVerifiableFlightReason } from "../util
 import { excludeMassWriteDays } from "../utils/install-rate";
 import { modNoteHolds, utcToday } from "../utils/sheet-mod-note";
 import {
-  CLEAN_OBSERVATION_WHERE,
+  TAIL_CHECK_WHERE,
   flyertalkFirstSyncDays,
   getDailyInstalls,
   getDepartureSlots,
@@ -164,6 +174,20 @@ export function resolveTail(db: Database, airline: string, segment: string): str
   return found ? tail : null;
 }
 
+/** The tail a ship number names (United's own fleet number: 4041 is
+ * N841UA), as the fleet sync stores it; null when no plane of the airline
+ * carries it. Three digits read as four with a leading zero. */
+export function resolveShip(db: Database, airline: string, ship: string): string | null {
+  if (!/^\d{1,4}$/.test(ship)) return null;
+  const row = db
+    .query(
+      `SELECT tail_number FROM united_fleet WHERE ship_number = ?1 AND airline = ?2
+       ORDER BY tail_number LIMIT 1`
+    )
+    .get(ship.padStart(4, "0"), airline) as { tail_number: string } | null;
+  return row?.tail_number ?? null;
+}
+
 export interface TailListing {
   aircraft: string | null;
   operated_by: string | null;
@@ -219,6 +243,38 @@ export interface TailChecks {
   starlink: number;
   /** Oldest check on record (unix sec); null with none. */
   since: number | null;
+  /**
+   * The checks made before a day from which the jet flies as something our
+   * earlier reads did not see, which a reader must not take for reads of the
+   * jet as it flies now. Null where the tail has no such day or no check
+   * predates it.
+   */
+  before: { boundary: ReadsBoundary; total: number; starlink: number } | null;
+}
+
+/**
+ * The day a tail's earlier reads stop describing it: the airline announced
+ * its rebuild as the type it now names (type-conversions.ts), or the subfleet
+ * the sheet lists it in, announced with Starlink, began flying
+ * (announced-subfleets.ts).
+ */
+export type ReadsBoundary = { at: number } & (
+  | { kind: "rebuild"; conv: TypeConversion }
+  | { kind: "service"; subfleet: AnnouncedSubfleet }
+);
+
+function readsBoundary(
+  airline: string,
+  types: { roster: string | null | undefined; listing: string | null | undefined },
+  sheetSubfleet: string | null | undefined,
+  nowSec: number
+): ReadsBoundary | null {
+  const conv = conversionTo(airline, [types.roster, types.listing]);
+  if (conv) return { kind: "rebuild", conv, at: conversionAnnouncedSec(conv) };
+  // Roster first, as tailAircraftTypeSql: the consensus applies the same rule.
+  const type = types.roster ?? types.listing;
+  const subfleet = subfleetInService(airline, sheetSubfleet, type, nowSec);
+  return subfleet ? { kind: "service", subfleet, at: serviceFromSec(subfleet) } : null;
 }
 
 export interface TailRecord {
@@ -257,9 +313,6 @@ export interface TailRecord {
 function massImportDays(db: Database, airline: string): Set<string> {
   return new Set(excludeMassWriteDays(getDailyInstalls(db, airline)).excluded.map((d) => d.day));
 }
-
-/** A check a tail's page counts: clean, and confirmed to be this plane. */
-const TAIL_CHECK_WHERE = `tail_confirmed = 1 AND ${CLEAN_OBSERVATION_WHERE}`;
 
 /**
  * Each tail's newest check (unix sec), by the rule its page's "Latest check"
@@ -436,14 +489,28 @@ export function getListedCheckFlightStates(
 }
 
 /** The verifier's own readings of the tail: clean, and confirmed to be this plane. */
-function tailChecks(db: Database, airline: string, tail: string): TailChecks {
+function tailChecks(
+  db: Database,
+  airline: string,
+  tail: string,
+  boundary: ReadsBoundary | null
+): TailChecks {
   const where = `tail_number = ? AND airline = ? AND ${TAIL_CHECK_WHERE}`;
+  const boundaryAt = boundary?.at ?? 0;
   const agg = db
     .query(
-      `SELECT COUNT(*) AS total, COALESCE(SUM(has_starlink), 0) AS starlink, MIN(checked_at) AS since
+      `SELECT COUNT(*) AS total, COALESCE(SUM(has_starlink), 0) AS starlink, MIN(checked_at) AS since,
+              COALESCE(SUM(checked_at < ?), 0) AS before_total,
+              COALESCE(SUM(checked_at < ? AND has_starlink = 1), 0) AS before_starlink
        FROM starlink_verification_log WHERE ${where}`
     )
-    .get(tail, airline) as { total: number; starlink: number; since: number | null };
+    .get(boundaryAt, boundaryAt, tail, airline) as {
+    total: number;
+    starlink: number;
+    since: number | null;
+    before_total: number;
+    before_starlink: number;
+  };
   const last = db
     .query(
       `SELECT checked_at, has_starlink, wifi_provider, flight_number
@@ -461,6 +528,10 @@ function tailChecks(db: Database, airline: string, tail: string): TailChecks {
     total: agg.total,
     starlink: agg.starlink,
     since: agg.since,
+    before:
+      boundary && agg.before_total > 0
+        ? { boundary, total: agg.before_total, starlink: agg.before_starlink }
+        : null,
   };
 }
 
@@ -480,7 +551,7 @@ export function getTailRecord(
   const row = db
     .query(
       `SELECT aircraft, OperatedBy AS operated_by, fleet, verified_wifi, verified_at,
-              DateFound AS found, sheet_gid, ${shopExitColumnsSql("starlink_planes")},
+              DateFound AS found, sheet_gid, sheet_subfleet, ${shopExitColumnsSql("starlink_planes")},
               ${shopExitTimelineColumnsSql("starlink_planes")}
        FROM starlink_planes WHERE TailNumber = ? AND airline = ?
        ORDER BY ${LISTING_ORDER} LIMIT 1`
@@ -488,6 +559,7 @@ export function getTailRecord(
     .get(tail, airline) as
     | (Omit<TailListing, "foundApprox" | "ownDiscovery" | "origin"> & {
         sheet_gid: string | null;
+        sheet_subfleet: string | null;
       } & ShopExitColumns &
         ShopExitTimelineColumns)
     | null;
@@ -546,7 +618,17 @@ export function getTailRecord(
     sheetListing,
     listing,
     fleet,
-    checks: tailChecks(db, airline, tail),
+    checks: tailChecks(
+      db,
+      airline,
+      tail,
+      readsBoundary(
+        airline,
+        { roster: fleet?.aircraft_type, listing: listing?.aircraft },
+        row?.sheet_subfleet,
+        nowSec
+      )
+    ),
     pipeline,
     fitting,
     shopExit: equipped ? shopExitFactsOf(row) : null,

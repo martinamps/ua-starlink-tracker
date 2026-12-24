@@ -5,11 +5,13 @@
  * reads one download of SPEED_PAYLOAD_BYTES for at most
  * SPEED_DOWNLOAD_CAP_MS, shows the result at once, and posts it with the
  * download's token and the flight number the passenger sent in the banner,
- * if they sent one. A browser that declares itself automated measures but
- * posts nothing. The check keeps nothing in the browser; the banner, told
- * of a saved result, notes the flight so later pages don't offer it again.
+ * or typed there and didn't send, if any. A browser that declares itself
+ * automated measures but posts nothing. The check keeps nothing in the
+ * browser; the banner, told of a saved result, notes the flight: one sent is
+ * not offered a check again, one only typed is still asked for its report.
  */
 import { fmt, mbps } from "../components/ui/format";
+import { meterWidth } from "./meter";
 
 /** Shared with the server, which holds the payload to the same numbers. */
 export const SPEED_PAYLOAD_BYTES = 4 * 1024 * 1024;
@@ -138,6 +140,9 @@ export interface SpeedKept {
   counts: boolean;
   /** Toward its type's figure too: that plane's type has a page. */
   type: boolean;
+  /** Kept with no plane yet: the server holds the flight to name one from
+   * its flight records within SPEED_SETTLE_WINDOW_SEC. Absent otherwise. */
+  later?: true;
 }
 
 async function post(r: SpeedResult, flight: string | null): Promise<SpeedKept | null> {
@@ -162,6 +167,7 @@ async function post(r: SpeedResult, flight: string | null): Promise<SpeedKept | 
       recorded: body.recorded === true,
       counts: body.counts === true,
       type: body.type === true,
+      ...(body.later === true ? { later: true as const } : {}),
     };
   } catch {
     return null;
@@ -173,14 +179,34 @@ function savedLine(kept: SpeedKept | null, flight: string | null) {
   if (kept.type) return "Saved. It counts toward your plane type's figure on this site.";
   if (kept.counts) return "Saved. It counts toward this site's fleet-wide figure.";
   if (!flight)
-    return "Saved. Send your flight number above first, and your next check can count toward your plane type's figure.";
+    return "Saved. Type your flight number above, and your next check can count toward a figure.";
+  if (kept.later)
+    return "Saved. Our schedule doesn't show your flight's plane yet. If our flight records name it within two days and it has Starlink on our record, this check counts then.";
   return "Saved, but our records couldn't tie it to a Starlink plane, so it won't count toward a figure.";
 }
 
-/** `sentFlight` gives the flight the banner sent, or null; `onSaved` hears
- * of each result the server kept, with the flight it named. */
+/** The box's count of the airline's checks, one up for a check of theirs
+ * that counts: the server drew it before this check was kept. */
+function countOneMore(): void {
+  const box = document.getElementById("psgr-speed-progress");
+  const count = document.getElementById("psgr-speed-count");
+  if (!box || !count) return;
+  const n = Number(box.dataset.samples) + 1;
+  const needed = Number(box.dataset.needed);
+  if (!Number.isFinite(n) || !(needed > 0)) return;
+  box.dataset.samples = String(n);
+  count.textContent = `${fmt(n)}, yours included`;
+  const bar = document.querySelector<HTMLElement>("#psgr-speed-meter [role=img]");
+  bar?.setAttribute("aria-label", `${fmt(n)} of ${fmt(needed)} checks`);
+  const fill = bar?.firstElementChild as HTMLElement | null;
+  if (fill) fill.style.width = meterWidth(n / needed);
+}
+
+/** `flightFor` gives the flight the banner sent, else one typed in it and
+ * not sent, or null; `onSaved` hears of each result the server kept, with
+ * the flight it named. */
 export function wireSpeedCheck(
-  sentFlight: () => string | null,
+  flightFor: () => string | null,
   onSaved?: (flight: string | null) => void
 ): void {
   try {
@@ -201,10 +227,11 @@ export function wireSpeedCheck(
         show(result, FAILED[outcome.failed]);
       } else {
         show(result, resultLine(outcome.result));
-        const flight = sentFlight();
+        const flight = flightFor();
         const kept = await post(outcome.result, flight);
         show(saved, savedLine(kept, flight));
         if (kept?.recorded) onSaved?.(flight);
+        if (kept?.counts) countOneMore();
       }
       button.disabled = false;
     });

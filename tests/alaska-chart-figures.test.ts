@@ -220,6 +220,9 @@ describe("the assistant connection on Alaska's host", () => {
     expect(text).toMatch(
       /\*\*Mainline Fleet\*\*: 2 of 14 aircraft \(14%\) named by tail; Alaska's own chart counts 4 of 14 aircraft \(28%\)/
     );
+    // The group's name mid-sentence, in prose case: not "of its Mainline (737/787) group".
+    expect(text).toContain("of its mainline 737/787 group");
+    expect(text).not.toContain("of its Mainline (");
     expect(text).toMatch(
       /B737-MAX9: 0 of 5 \(0%\) named by tail; Alaska counts 2 of its 5 \(40%\)/
     );

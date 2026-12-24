@@ -136,6 +136,33 @@ describe("hub /routes/{origin}-{destination}", () => {
     expect(text.split("Planes can be swapped before departure.").length).toBe(2);
   });
 
+  test("the clock line names the origin's city beside its code", async () => {
+    const text = readableText(await (await page("/routes/SFO-ORD")).text()).replace(
+      /<!-- -->/g,
+      ""
+    );
+    expect(text).toContain("Times local to San Francisco (SFO).");
+    expect(text).not.toContain("Times local to SFO.");
+  });
+
+  test("the route-flights answer adds origin_city and keeps every earlier key", async () => {
+    const board = (await routeBoard(UA, "SFO", "ORD")) as Record<string, unknown>;
+    expect(board.origin_city).toBe("San Francisco");
+    for (const key of [
+      "origin",
+      "destination",
+      "airline",
+      "date",
+      "weekday",
+      "nonstop",
+      "min_observations",
+      "flights",
+      "note",
+    ]) {
+      expect(board, key).toHaveProperty(key);
+    }
+  });
+
   test("a row links its flight's page on its airline's own site", async () => {
     const html = await (await page("/routes/SFO-ORD")).text();
     expect(html).toContain(`href="https://${UA}/check-flight/UA100"`);
@@ -196,7 +223,12 @@ describe("hub /routes/{origin}-{destination}", () => {
   });
 
   test("airline sites keep their airport pages and get no pair page", async () => {
-    expect((await page("/routes/SFO-ORD", UA)).status).toBe(404);
+    // The hub's pair address on an airline's site: no page of its own there,
+    // one hop to the airline's route page for the pair.
+    const pair = await page("/routes/SFO-ORD", UA);
+    expect(pair.status).toBe(301);
+    expect(pair.headers.get("location")).toBe(`https://${UA}/route-planner/SFO/ORD`);
+    expect((await page("/route-planner/SFO/ORD", UA)).status).toBe(200);
     expect((await page("/routes/SFO", UA)).status).not.toBe(500);
   });
 });
@@ -215,8 +247,10 @@ describe("hub route search", () => {
     const k = await page("/routes/?from=ksfo&to=KORD");
     expect(k.status).toBe(302);
     expect(k.headers.get("location")).toBe("/routes/SFO-ORD");
+    // Read as SFO and HNL, a pair nobody here flies: answered in place.
     const p = await page("/routes/?from=KSFO&to=phnl");
-    expect(p.headers.get("location")).toBe("/routes/SFO-HNL");
+    expect(p.status).toBe(200);
+    expect(readableText(await p.text())).toContain("(SFO) to Honolulu (HNL)");
   });
 
   test("the same airport in both boxes says why", async () => {

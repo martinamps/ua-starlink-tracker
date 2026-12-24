@@ -5,6 +5,8 @@ import {
   siteAirline,
 } from "../airlines/registry";
 import { factsForCode } from "../airlines/rollout-facts";
+import { SERVER_CARD_PATH, servesDiscovery } from "../api/mcp-discovery";
+import { OPENAPI_PATH } from "../api/openapi";
 import { ClientScriptTag } from "./layout";
 import type { Link } from "./layout";
 import {
@@ -126,7 +128,7 @@ export default function McpPage({ site, pageLinks, currentPath }: McpPageProps) 
             </button>
           </div>
           <div className="flex flex-wrap items-center gap-2 mt-3 pt-3 border-t border-subtle text-xs text-muted">
-            <span className="whitespace-nowrap">Using Claude.ai or mobile?</span>
+            <span>Using Claude.ai or mobile?</span>
             <ButtonLink
               href={claudeConnectorsUrl}
               target="_blank"
@@ -224,6 +226,16 @@ export default function McpPage({ site, pageLinks, currentPath }: McpPageProps) 
               >
                 MCP spec →
               </a>
+              {servesDiscovery(site) && (
+                <>
+                  {" "}
+                  Clients that discover servers can read its{" "}
+                  <a href={SERVER_CARD_PATH} className="text-accent hover:underline">
+                    Server Card
+                  </a>
+                  .
+                </>
+              )}
             </p>
             <div className="pt-2 border-t border-subtle space-y-2">
               <p>
@@ -244,6 +256,14 @@ export default function McpPage({ site, pageLinks, currentPath }: McpPageProps) 
           </div>
         </details>
       </div>
+
+      <p className="relative mx-auto mb-8 w-full max-w-2xl text-center text-sm text-muted">
+        Building a tool that doesn't speak MCP? The same answers are open JSON, no key needed, and{" "}
+        <a href={OPENAPI_PATH} className="text-accent hover:underline">
+          described in OpenAPI 3.1
+        </a>{" "}
+        for custom GPT actions, agent frameworks and API clients.
+      </p>
 
       {(site.features.checkFlightPage || site.features.routePlannerPage) && (
         <p className="relative mx-auto mb-8 w-full max-w-2xl text-center text-sm text-secondary">

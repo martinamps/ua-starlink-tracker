@@ -53,8 +53,9 @@ const get = (path: string, host: string) =>
 // escapes them on the way out, so assert against the escaped form rather than
 // forbidding the character in content.
 const html = (s: string) => s.replace(/&/g, "&amp;");
-// Prose also carries apostrophes, which React writes as an entity.
-const prose = (s: string) => html(s).replace(/'/g, "&#x27;");
+// Prose also carries apostrophes and quotation marks, which React writes as
+// entities.
+const prose = (s: string) => html(s).replace(/'/g, "&#x27;").replace(/"/g, "&quot;");
 
 // The tracked roster on /airlines — the registry's declared hub CONTENT
 // population (publicInHub, plus hubContentOnly airlines like QR).

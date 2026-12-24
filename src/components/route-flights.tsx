@@ -5,6 +5,7 @@ import { ClientScriptTag, DataTable, LINK, Section, Td, Th, buttonClass } from "
 import { oddsCellHtml } from "./odds-history";
 import {
   VERIFIED_LEGEND,
+  assignedTone,
   assignmentPill,
   boardDek,
   emptyBoardMessage,
@@ -29,7 +30,7 @@ function FlightCell({ row, board }: { row: RouteFlightRow; board: RouteFlightBoa
       {pill && " "}
       {pill && (
         <div className="mt-1">
-          <Pill tone={row.assignment?.starlink === "none" ? "neutral" : "success"}>{pill}</Pill>
+          <Pill tone={assignedTone(row.assignment)}>{pill}</Pill>
         </div>
       )}
     </Td>
@@ -66,7 +67,7 @@ export function RouteFlightsSection({
           className="mb-4 flex flex-wrap items-end gap-2"
           aria-label="Filter by date"
         >
-          <label className="text-xs text-muted" htmlFor="board-date">
+          <label className="min-w-0 text-xs text-muted" htmlFor="board-date">
             Date
             <input
               id="board-date"
@@ -76,7 +77,8 @@ export function RouteFlightsSection({
               className={`${FIELD_CLASS} mt-1 sm:w-auto`}
             />
           </label>{" "}
-          <button type="submit" className={buttonClass("secondary", "sm")}>
+          {/* On a phone the button is as tall as the 44px field beside it. */}
+          <button type="submit" className={`${buttonClass("secondary", "sm")} max-sm:min-h-11`}>
             Filter
           </button>{" "}
           {board.date && (

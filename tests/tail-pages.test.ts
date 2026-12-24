@@ -13,6 +13,7 @@ import { beforeAll, describe, expect, test } from "bun:test";
 import { AIRLINES, SITES } from "../src/airlines/registry";
 import { buildTailPage, tailMetaDescription, tailPageTitle } from "../src/api/tail-page";
 import { type AnswerContext, renderFlightAnswer } from "../src/client/flight-answer";
+import { shortDate } from "../src/components/ui/format";
 import { logFlightAssignments } from "../src/database/assignment-log";
 import { logVerification } from "../src/database/database";
 import { createReaderFactory } from "../src/database/reader";
@@ -126,12 +127,22 @@ beforeAll(() => {
   addFleet(db, "N4VIA", "negative", { verifiedWifi: "Viasat", verifiedAt: now - 3 * DAY });
   // N5NEW: on the roster, never read.
   addFleet(db, "N5NEW", "unknown", { verifiedAt: null });
+  // N5ONE: on the roster, one clean read of Viasat, nothing settled yet.
+  addFleet(db, "N5ONE", "unknown", { verifiedAt: null });
+  addCheck("N5ONE", "Viasat", 0.2);
+  // N5SKY: no list names it; read Starlink once, then Viasat, nothing settled.
+  addFleet(db, "N5SKY", "unknown", { verifiedAt: null });
+  addCheck("N5SKY", "Starlink", 3);
+  addCheck("N5SKY", "Viasat", 1);
   // N6MOD: not equipped, but the install pipeline names it.
   addFleet(db, "N6MOD", "unknown", { verifiedAt: null });
+  // Its tab stamped as the sheet types it, month/day with no year, nine days
+  // before we read it.
+  const stamped = new Date((now - 9 * DAY) * 1000);
   db.query(
     `INSERT INTO fleet_progress_tails (airline, segment, type_code, tail, state, mod_location, sheet_updated, fetched_at)
-     VALUES ('UA', 'mainline', '739', 'N6MOD', 'in_mod', 'MLB', '2026-11-20', ?)`
-  ).run(now);
+     VALUES ('UA', 'mainline', '739', 'N6MOD', 'in_mod', 'MLB', ?, ?)`
+  ).run(`${stamped.getUTCMonth() + 1}/${stamped.getUTCDate()} 1am`, now);
   // N9FIT, N9DON, N9QUE: read on another provider while the pipeline has them
   // in mod, finished and awaiting verification, and queued.
   for (const [tail, state, loc] of [
@@ -269,6 +280,8 @@ describe("/fleet/{tail}", () => {
       N3REP: "Not confirmed",
       N4VIA: "No",
       N5NEW: "Not checked yet",
+      N5ONE: "No Starlink read yet",
+      N5SKY: "Not confirmed",
       N6MOD: "Not yet",
       N8NEG: "No",
     };
@@ -348,7 +361,16 @@ describe("/fleet/{tail}", () => {
   test("a tail in the install pipeline says where the sheet has it", async () => {
     const body = await page("/fleet/N6MOD");
     expect(body).toContain("Install status");
-    expect(body).toContain("Being installed at MLB");
+    // Dated by its tab's own stamp, as a day, never the stamp as typed.
+    const stamped = shortDate(new Date((now - 9 * DAY) * 1000).toISOString());
+    expect(body).toContain(
+      `Being installed at MLB (Melbourne, FL), per the community progress sheet (updated ${stamped})`
+    );
+    expect(body).not.toContain(" 1am)");
+    // An ISO stamp reads as its day too.
+    expect(await page("/fleet/N9FIT")).toContain(
+      "Being installed at RFD (Rockford, IL), per the community progress sheet (updated Nov 20, 2026)"
+    );
   });
 
   test("a tail being fitted says so in the answer, the title and the description", async () => {
@@ -392,6 +414,29 @@ describe("/fleet/{tail}", () => {
     expect(unread.answer).toBe(
       "N6MOD is being fitted with Starlink, per the community progress sheet. Not in our count yet."
     );
+  });
+
+  test("a plane our checks have read never says it is unchecked", async () => {
+    const one = model("N5ONE");
+    expect(one.kind).toBe("unchecked");
+    expect(one.answer).toBe(
+      "Our one check of united.com read Viasat Wi-Fi on N5ONE, and our checks have not settled on a reading for it yet."
+    );
+    expect(model("N5SKY").answer).toStartWith("Our latest check of united.com read Viasat Wi-Fi");
+    // The class, not the one plane: every page with a "Latest check" row.
+    let checked = 0;
+    for (const { tail } of getTailIndex(db, "UA")) {
+      const m = model(tail);
+      if (!m.evidence.some((f) => f.label === "Latest check")) continue;
+      checked++;
+      expect(m.verdict, tail).not.toBe("Not checked yet");
+      expect(`${m.answer} ${m.note ?? ""}`, tail).not.toMatch(/no Wi-Fi reading|not checked/i);
+      expect(tailMetaDescription(m), tail).not.toMatch(/not checked yet|no Wi-Fi reading/i);
+    }
+    expect(checked).toBeGreaterThanOrEqual(2);
+    const body = await page("/fleet/N5ONE");
+    expect(verdict(body)).toBe("No Starlink read yet");
+    expect(body).not.toContain("We have no Wi-Fi reading");
   });
 
   test("no answer words a provider as what the plane has", () => {
@@ -542,9 +587,20 @@ describe("links into the family", () => {
     }
   });
 
-  test("a host without tail pages keeps the registry on FlightAware", async () => {
+  test("the hub's registry links each tail to its page on the airline's own site", async () => {
     const body = await (await get("/fleet", SITES.airline.canonicalHost)).text();
+    // The hub serves no tail page, so never a relative one.
     expect(body).not.toMatch(/href="\/fleet\/N[A-Z0-9]+"/);
+    expect(body).toContain(`id="t-N1VER" href="https://${UA}/fleet/N1VER"`);
+    expect(body).toContain(`id="t-N7AS" href="https://${SITES.alaska.canonicalHost}/fleet/N7AS"`);
+    expect(body).not.toContain("flightaware.com/live/flight/N1VER");
+    expect((await get("/fleet/N1VER", UA)).status).toBe(200);
+    expect((await get("/fleet/N7AS", SITES.alaska.canonicalHost)).status).toBe(200);
+  });
+
+  test("the hub's find box lists a partial match at the tail's own page", async () => {
+    const body = await (await get("/fleet?q=N1V", SITES.airline.canonicalHost)).text();
+    expect(body).toContain(`https://${UA}/fleet/N1VER`);
   });
 
   test("a flight answer links the listed plane only where the host has tail pages", () => {

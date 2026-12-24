@@ -6,21 +6,25 @@
  * aircraft, not this site. Where the answer can't be had, or is slow, the
  * report still goes out as a beacon and the banner thanks, and it stays up
  * with its speed check. That check (speed-check.ts) names the flight sent
- * here, and runs only on its own tap.
+ * here, or one typed here and not sent, and runs only on its own tap.
  *
  * What this browser remembers (OnboardState) decides what each page offers:
  * nothing yet asks for the flight; a flight sent asks only about its speed,
  * naming it, with a way to change it; a close, or a saved check for that
- * flight, shows nothing. Each holds until the UTC day turns, and at least
- * HOLD_MS, so a flight that crosses midnight UTC isn't asked again in the air.
+ * flight, shows nothing. A check that named a flight typed but never sent
+ * still asks for the flight, with that number already in the box. Each holds
+ * until the UTC day turns, and at least HOLD_MS, so a flight that crosses
+ * midnight UTC isn't asked again in the air.
  * A different flight sent starts over.
  *
  * Starlink's address list covers homes as well as planes, and the page-load
  * portal check (PROBE_SNIPPET) is what tells them apart. Its answers are kept
- * here too (QuietState): "not reached", or "no answer" MISSES_TO_QUIET times
- * running, leaves the banner out of later pages for QUIET_MS, and "reached"
- * lifts that at once, on the page that hears it. A close from before per-day
- * state was meant for good, so it starts the same long quiet.
+ * here too (QuietState): "not reached" leaves the banner out of later pages
+ * for QUIET_MS after the last such answer. "No answer" is weaker evidence (a
+ * portal can be slow in the air), so MISSES_TO_QUIET of them running quiet it
+ * for NO_ANSWER_QUIET_MS in turn: a day, then a week, then QUIET_MS.
+ * "Reached" lifts any quiet at once, on the page that hears it. A close from
+ * before per-day state was meant for good, so it starts the long quiet.
  *
  * A browser that can't write localStorage (legacy Safari private mode, a full
  * quota) or can't read it is never shown the banner: a close it couldn't
@@ -37,11 +41,18 @@ export const LEGACY_KEY = "psgr_banner_v1";
 export const HOLD_MS = 12 * 60 * 60 * 1000;
 /** The portal check's answers, kept apart from the per-day state they outlast. */
 export const QUIET_KEY = "psgr_quiet_v1";
+const DAY_MS = 24 * 60 * 60 * 1000;
 /** How long a portal that isn't there keeps the banner away: someone on
  * Starlink at home. Each later answer that isn't "reached" starts it again. */
-export const QUIET_MS = 28 * 24 * 60 * 60 * 1000;
-/** "No answer" this many times running counts as not on board. */
+export const QUIET_MS = 28 * DAY_MS;
+/** "No answer" this many times running starts a quiet. */
 export const MISSES_TO_QUIET = 3;
+/** How long the first, second and third run of "no answer" keeps the banner
+ * away, from the last such answer. A passenger on a slow portal loses the rest
+ * of that day's flight at most; a home that never answers settles into the
+ * same four weeks as "not reached" by its third run. Once that lapses nothing
+ * is kept (quietLive), so a later run starts again at a day. */
+export const NO_ANSWER_QUIET_MS = [DAY_MS, 7 * DAY_MS, QUIET_MS] as const;
 /** What PROBE_SNIPPET leaves for this script: the global holds its latest
  * answer, the event carries each one after. */
 export const PORTAL_GLOBAL = "__psgrPortal";
@@ -60,6 +71,9 @@ export interface OnboardState {
   closed: boolean;
   /** A speed check naming `flight` was saved. */
   tested: boolean;
+  /** A flight a saved check named that this browser didn't send: typed in
+   * the box, so no report went for it. */
+  checked: string | null;
 }
 
 /** What a page shows: the flight question (with the speed check under it),
@@ -84,22 +98,34 @@ export function offerFor(s: OnboardState | null, now: number): Offer {
   return held.flight ? "speed" : "ask";
 }
 
+/** A flight already checked, typed and now sent, needs no check again. */
 export function afterSend(s: OnboardState | null, flight: string, now: number): OnboardState {
   const held = live(s, now);
   return {
     at: now,
     flight,
     closed: false,
-    tested: held?.flight === flight ? held.tested : false,
+    tested: held?.flight === flight ? held.tested : held?.checked === flight,
+    checked: null,
   };
 }
 
 export function afterClose(s: OnboardState | null, now: number): OnboardState {
   const held = live(s, now);
-  return { at: now, flight: held?.flight ?? null, closed: true, tested: held?.tested ?? false };
+  return {
+    at: now,
+    flight: held?.flight ?? null,
+    closed: true,
+    tested: held?.tested ?? false,
+    checked: held?.checked ?? null,
+  };
 }
 
-/** A saved check counts only when it named a flight this browser sent. */
+/** A saved check marks the flight tested only when this browser sent it
+ * (afterSend keeps every flight the banner sends, before any check that
+ * follows). One typed and not sent is kept as checked alone, so later pages
+ * still ask for its report; it replaces a different flight sent before, as
+ * the passenger's newer word on which flight they are on. */
 export function afterSaved(
   s: OnboardState | null,
   flight: string | null,
@@ -107,26 +133,46 @@ export function afterSaved(
 ): OnboardState | null {
   if (!flight) return null;
   const held = live(s, now);
-  return { at: now, flight, closed: held?.closed ?? false, tested: true };
+  const closed = held?.closed ?? false;
+  if (held?.flight === flight) return { at: now, flight, closed, tested: true, checked: null };
+  return { at: now, flight: null, closed, tested: false, checked: flight };
+}
+
+/** The number to put in the box when it asks for the flight: one a check
+ * named today without a report. */
+export function checkedFlight(s: OnboardState | null, now: number): string | null {
+  return offerFor(s, now) === "ask" ? (live(s, now)?.checked ?? null) : null;
 }
 
 export interface QuietState {
   /** When the portal last answered other than "reached", epoch ms. */
   at: number;
-  /** "No answer" in a row since the last "reached". */
+  /** "No answer" in a row since the last "reached" or the last run's quiet. */
   misses: number;
-  /** The banner stays out of pages until QUIET_MS after `at`. */
-  quiet: boolean;
+  /** "Not reached" since the last "reached": QUIET_MS from `at`. */
+  home: boolean;
+  /** Runs of "no answer" that have quieted it since the last "reached". */
+  runs: number;
 }
 
 const quietLive = (q: QuietState | null, now: number) =>
   q && q.at <= now + 60_000 && now - q.at < QUIET_MS ? q : null;
 
-export function isQuiet(q: QuietState | null, now: number): boolean {
-  return quietLive(q, now)?.quiet === true;
+/** How long `q` keeps the banner away from `q.at`; 0 for not at all. */
+function quietFor(q: QuietState): number {
+  if (q.home) return QUIET_MS;
+  if (q.misses < MISSES_TO_QUIET || q.runs < 1) return 0;
+  return NO_ANSWER_QUIET_MS[Math.min(q.runs, NO_ANSWER_QUIET_MS.length) - 1];
 }
 
-/** Null once the portal is reached: nothing is left to keep. */
+export function isQuiet(q: QuietState | null, now: number): boolean {
+  const held = quietLive(q, now);
+  return held !== null && now - held.at < quietFor(held);
+}
+
+/** Null once the portal is reached: nothing is left to keep. A run of "no
+ * answer" whose quiet has lapsed counts afresh, so the next run needs
+ * MISSES_TO_QUIET of its own. */
 export function afterPortal(
   q: QuietState | null,
   answer: PortalAnswer,
@@ -134,12 +180,12 @@ export function afterPortal(
 ): QuietState | null {
   if (answer === "onboard_reachable") return null;
   const held = quietLive(q, now);
-  const misses = (held?.misses ?? 0) + (answer === "timeout" ? 1 : 0);
-  return {
-    at: now,
-    misses,
-    quiet: answer === "onboard_unreachable" || misses >= MISSES_TO_QUIET || held?.quiet === true,
-  };
+  const home = held?.home === true || answer === "onboard_unreachable";
+  const quiet = isQuiet(held, now);
+  const lapsed = held !== null && !home && held.misses >= MISSES_TO_QUIET && !quiet;
+  const misses = (lapsed ? 0 : (held?.misses ?? 0)) + (answer === "timeout" ? 1 : 0);
+  const runs = (held?.runs ?? 0) + (!home && !quiet && misses >= MISSES_TO_QUIET ? 1 : 0);
+  return { at: now, misses, home, runs };
 }
 
 interface Store {
@@ -157,6 +203,7 @@ function parse(raw: string): OnboardState | null {
       flight: typeof o.flight === "string" && FLIGHT.test(o.flight) ? o.flight : null,
       closed: o.closed === true,
       tested: o.tested === true,
+      checked: typeof o.checked === "string" && FLIGHT.test(o.checked) ? o.checked : null,
     };
   } catch {
     return null;
@@ -194,7 +241,7 @@ export function writeQuiet(store: Store, q: QuietState | null): boolean {
 export function readQuiet(store: Store, now: number): QuietState | null {
   const legacy = store.getItem(LEGACY_KEY);
   if (legacy !== null) {
-    const q = legacy === "dismissed" ? { at: now, misses: 0, quiet: true } : null;
+    const q = legacy === "dismissed" ? { at: now, misses: 0, home: true, runs: 0 } : null;
     if (!q || writeQuiet(store, q)) {
       try {
         store.removeItem(LEGACY_KEY);
@@ -208,7 +255,13 @@ export function readQuiet(store: Store, now: number): QuietState | null {
     > | null;
     if (!o || typeof o.at !== "number" || !Number.isFinite(o.at)) return null;
     const misses = typeof o.misses === "number" && o.misses > 0 ? Math.floor(o.misses) : 0;
-    return { at: o.at, misses, quiet: o.quiet === true };
+    const runs = typeof o.runs === "number" && o.runs > 0 ? Math.floor(o.runs) : 0;
+    if (typeof o.home === "boolean") return { at: o.at, misses, home: o.home, runs };
+    // Kept before "no answer" got its own quiet: one flag for both. Read with
+    // misses enough for a run as that run, the gentler of the two.
+    const quiet = (o as { quiet?: unknown }).quiet === true;
+    const ran = quiet && misses >= MISSES_TO_QUIET;
+    return { at: o.at, misses, home: quiet && !ran, runs: ran ? 1 : 0 };
   } catch {
     return null;
   }
@@ -231,11 +284,17 @@ const isPortalAnswer = (v: unknown): v is PortalAnswer =>
 
 const byId = (id: string) => document.getElementById(id);
 
-/** On a dated flight page for today, the page's own flight goes in the box;
- * nothing is sent until Send is tapped. */
-function prefill(input: HTMLInputElement | null): void {
+/** A flight checked today without a report goes in the box; else, on a
+ * dated flight page for today, the page's own flight. Nothing is sent until
+ * Send is tapped. */
+function prefill(input: HTMLInputElement | null, checked: string | null): void {
+  if (!input || input.value) return;
+  if (checked) {
+    input.value = checked;
+    return;
+  }
   const raw = byId("check-flight-config")?.textContent;
-  if (!input || input.value || !raw) return;
+  if (!raw) return;
   try {
     const { flightNumber, date } = JSON.parse(raw) as { flightNumber?: unknown; date?: unknown };
     const now = new Date();
@@ -243,6 +302,13 @@ function prefill(input: HTMLInputElement | null): void {
     if (typeof flightNumber === "string" && FLIGHT.test(flightNumber) && today.includes(`${date}`))
       input.value = flightNumber;
   } catch {}
+}
+
+const SEPARATORS = new RegExp(FLIGHT_INPUT_SEPARATORS.source, "g");
+
+/** The field's number as the box sends it: upper case, separators out. */
+export function typedFlight(input: { value: string } | null): string {
+  return (input?.value || "").toUpperCase().replace(SEPARATORS, "");
 }
 
 export function wirePassengerBanner(): void {
@@ -305,12 +371,21 @@ function drawBanner(banner: HTMLElement, form: HTMLFormElement, store: Store): v
       sent = state.flight;
       askSpeed(state.flight);
     } else {
-      prefill(input);
+      prefill(input, checkedFlight(state, Date.now()));
     }
     banner.classList.remove("hidden");
 
+    // A number typed but not sent yet goes with the check, so the check can
+    // count: it is the passenger's flight, typed where the box asks for it.
+    // It names the plane for the check alone; no report is sent for it, and
+    // afterSaved keeps it apart from a sent one, so the ask comes again.
+    const typed = () => {
+      if (byId("psgr-ask")?.classList.contains("hidden")) return null;
+      const flight = typedFlight(input);
+      return flight && FLIGHT.test(flight) ? flight : null;
+    };
     wireSpeedCheck(
-      () => sent,
+      () => sent ?? typed(),
       (flight) => save(afterSaved(state, flight, Date.now()))
     );
     byId("psgr-change")?.addEventListener("click", () => {
@@ -322,10 +397,9 @@ function drawBanner(banner: HTMLElement, form: HTMLFormElement, store: Store): v
       banner.classList.add("hidden");
       save(afterClose(state, Date.now()));
     });
-    const sep = new RegExp(FLIGHT_INPUT_SEPARATORS.source, "g");
     form.addEventListener("submit", (e) => {
       e.preventDefault();
-      const flight = (input?.value || "").toUpperCase().replace(sep, "");
+      const flight = typedFlight(input);
       if (!FLIGHT.test(flight)) return;
       const button = form.querySelector("button");
       if (button) button.disabled = true;

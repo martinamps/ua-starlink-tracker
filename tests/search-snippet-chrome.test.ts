@@ -205,7 +205,7 @@ describe("page chrome stays out of search snippets", () => {
     }
     expect(end).toBeGreaterThan(at);
     const banner = text.slice(at, end);
-    expect(plain(banner)).toContain("Are you on a Starlink flight?");
+    expect(plain(banner)).toContain("How fast is the Wi-Fi on your flight?");
 
     // No marked element holds any of it, and it holds none.
     const ranges = marked(text);

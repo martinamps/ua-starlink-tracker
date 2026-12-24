@@ -686,6 +686,7 @@ function FlightBoxPanel({ site, box }: { site: SiteConfig; box: FlightBox }) {
           prefillDate
           hideLabels
           withScript={false}
+          notePrinted={box.hint}
         />
         {/* Under the form: above it, five lines of method stood between a
             phone's reader and the field. */}
@@ -792,11 +793,7 @@ function TrackerCta({ overview }: { overview: AirlineOverview }) {
   const label = trackerHost
     ? `${cfg.shortName} Starlink Tracker →`
     : `${cfg.shortName} flights on the homepage →`;
-  return (
-    <ButtonLink href={href} wrap>
-      {label}
-    </ButtonLink>
-  );
+  return <ButtonLink href={href}>{label}</ButtonLink>;
 }
 
 // Programmes first, in how far along they are; negatives get their own table

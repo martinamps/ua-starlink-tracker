@@ -4,6 +4,7 @@ import {
   RecentInstallsFeed,
   type Stage,
   completeScope,
+  factsCompleteScope,
   factsStage,
 } from "../../components/atoms";
 import { FlightSearchForm } from "../../components/flight-search-form";
@@ -20,7 +21,7 @@ import {
   buttonClass,
   chipClass,
 } from "../../components/layout";
-import type { Link } from "../../components/layout";
+import { HUB_COMPARE_ANCHOR, type Link } from "../../components/layout";
 import { TrackerLinks } from "../../components/tracker-links";
 import { fmt, longSourceDate } from "../../components/ui/format";
 import type { PerAirlineStat } from "../../types";
@@ -53,7 +54,7 @@ function namesAt(stage: Stage): string[] {
   return AIRLINE_FACTS.filter((e: AirlineFactsEntry) => factsStage(e).stage === stage).map((e) => {
     const scope =
       stage === "Complete"
-        ? completeScope(e.trackedCode)
+        ? (completeScope(e.trackedCode) ?? factsCompleteScope(e.statusLabel))
         : stage === "Mostly done"
           ? e.statusLabel.slice(stage.length).match(/^ \((.+)\)$/)?.[1]
           : stage === "Announced"
@@ -169,7 +170,7 @@ function RouteComparePanel() {
       <div className="text-xs font-mono text-muted leading-relaxed mb-3">
         Share of each airline's planes on this nonstop route that have Starlink today.
       </div>{" "}
-      <form id="hub-compare-route" className="flex flex-col sm:flex-row gap-2">
+      <form id={HUB_COMPARE_ANCHOR} className="flex flex-col sm:flex-row gap-2">
         <input
           type="text"
           name="origin"
@@ -227,7 +228,14 @@ function RouteComparePanel() {
   );
 }
 
-const HubHero = ({ site, perAirlineStats = [], recentInstalls = [], hubLinks }: HeroProps) => {
+const HubHero = ({
+  site,
+  perAirlineStats = [],
+  recentInstalls = [],
+  hubLinks,
+  typedFlightNumber,
+  flownAirports,
+}: HeroProps) => {
   return (
     <div className={`${SECTION_WIDE} space-y-6`}>
       {/* First: most visitors come to ask about one flight, and on a phone the
@@ -245,11 +253,19 @@ const HubHero = ({ site, perAirlineStats = [], recentInstalls = [], hubLinks }: 
           site={site}
           id="hub-check-flight"
           mode="check-any"
+          flightNumber={typedFlightNumber}
+          flownAirports={flownAirports}
           prefillDate
           hideLabels
           showNumberCue
           withScript={false}
+          answerAddress
         />
+        <p className="mt-2 text-center text-xs">
+          <a href="/check-trip" className={LINK} id="hub-trip-link">
+            Several flights? Paste your whole booking →
+          </a>
+        </p>
       </Panel>
       <section>
         <SectionTitle>Where each tracked rollout stands</SectionTitle>

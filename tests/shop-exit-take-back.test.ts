@@ -11,7 +11,7 @@
  */
 
 import type { Database } from "bun:sqlite";
-import { afterAll, beforeAll, describe, expect, test } from "bun:test";
+import { afterAll, beforeAll, describe, expect, setSystemTime, test } from "bun:test";
 import { SITES } from "../src/airlines/registry";
 import { setAssignmentFetcher } from "../src/api/flight-verdict";
 import { parseUpcomingFlights } from "../src/api/flightradar24-api";
@@ -42,6 +42,9 @@ import { buildFlownWatchIcs, flownDescription, flownSummary } from "../src/utils
 import { makeFreshDb, readableText, req } from "./helpers";
 
 const HOUR = 3600;
+// The counts and pages read SQLite's clock, which a faked Bun clock doesn't
+// move. Hold Bun's to the real one, so NOW is the same instant to both.
+setSystemTime();
 const NOW = unixNow();
 const HOST = SITES.united.canonicalHost;
 const utcDay = (sec: number) => new Date(sec * 1000).toISOString().slice(0, 10);

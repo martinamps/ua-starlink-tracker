@@ -5,6 +5,7 @@
  * script draws the planes and the rest of the board from the same data, so a
  * busy hour (400+ planes) costs the page tens of kilobytes, not a megabyte.
  */
+import { sisterLinkAttr } from "../airlines/sister-links";
 import { zonedDeparture } from "../components/ui/format";
 import { esc } from "./esc";
 import { meterHtml } from "./meter";
@@ -93,6 +94,7 @@ export function expandAir(data: AirData): AirLeg[] {
 
 /** The leg's flight page: on its airline's own site where this one has none. */
 const flightHref = (l: AirLeg) => `${esc(l.flightSite ?? "")}/check-flight/${esc(l.flight)}`;
+const flightLink = (l: AirLeg) => `href="${flightHref(l)}"${sisterLinkAttr(l.flightSite ?? "")}`;
 
 export const airAloft = (l: AirLeg, now: number) => l.departure <= now && now < l.arrival;
 
@@ -115,7 +117,7 @@ export function airRowHtml(l: AirLeg, zones: Record<string, string>, at: number)
   const due = zonedDeparture(l.arrival, zones[l.destination]).time;
   const left = zonedDeparture(l.departure, zones[l.origin]).time;
   const flight = l.flightPage
-    ? `<a href="${flightHref(l)}" class="text-accent hover:underline">${esc(l.flight)}</a>`
+    ? `<a ${flightLink(l)} class="text-accent hover:underline">${esc(l.flight)}</a>`
     : esc(l.flight);
   const plane = l.tailPage
     ? `<a href="/fleet/${esc(l.tail)}" class="font-mono text-secondary hover:text-accent">${esc(l.tail)}</a>`
@@ -234,7 +236,7 @@ function airMarkSvg(m: AirMark, size: AirGlyph): string {
   const title = `<title>${esc(legTitle(l))}</title>`;
   const glyph = `<use href="#air-plane-${size}"/>`;
   const body = l.flightPage
-    ? `<a href="${flightHref(l)}" tabindex="-1" class="pointer-events-none sm:pointer-events-auto">${title}<circle r="14" class="fill-transparent stroke-none"/>${glyph}</a>`
+    ? `<a ${flightLink(l)} tabindex="-1" class="pointer-events-none sm:pointer-events-auto">${title}<circle r="14" class="fill-transparent stroke-none"/>${glyph}</a>`
     : `${title}${glyph}`;
   return `<g transform="${at} rotate(${m.deg})">${body}</g>`;
 }

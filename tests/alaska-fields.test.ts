@@ -23,7 +23,7 @@ import {
 } from "../src/scripts/alaska-field-report";
 import { checkOne } from "../src/scripts/alaska-verifier";
 import * as logger from "../src/utils/logger";
-import { addFleet, addFlight, makeFreshDb } from "./helpers";
+import { addFleet, addFlight, addPlane, makeFreshDb } from "./helpers";
 
 const SECRET_TAIL = "N999ZZ";
 const SECRET_WIFI = "Starlink-High-Speed";
@@ -297,6 +297,8 @@ describe("the verifier", () => {
       aircraftType: "737-800",
       verifiedAt: soon - 40 * DAY,
     });
+    // The site check reads an Alaska mainline plane only where we list it.
+    addPlane(db, "N644AS", null, { airline: "AS", aircraft: "Boeing 737-800" });
     addFlight(db, "N644AS", "AS123", "SEA", soon, { arrivalAirport: "PDX", airline: "AS" });
     let calls = 0;
     const stub = (async (

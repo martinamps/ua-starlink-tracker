@@ -213,7 +213,7 @@ export function airportShareAnswer(board: AirportBoard): ShareAnswer | null {
     figure: fmt(n),
     tone: n > 0 ? "success" : "neutral",
     // While the chart counts planes we can't name, the figure is ours alone.
-    caption: `Starlink ${n === 1 ? "departure" : "departures"}${board.unnamed ? " we can name" : ""} assigned in the next ${board.windowHours} hours`,
+    caption: `${board.unnamed ? "Known Starlink" : "Starlink"} ${n === 1 ? "departure" : "departures"} assigned in the next ${board.windowHours} hours`,
     sentence: airportDek(board),
   };
 }
@@ -276,7 +276,7 @@ export function paceShareAnswer(airline: string, p: PassedTarget): ShareAnswer |
     context: `${airline} Starlink count`,
     figure: fmt(at.count),
     tone: "neutral",
-    caption: "Aircraft with Starlink, count stored that day",
+    caption: "Aircraft with Starlink, count stored at end of day, UTC",
     sentence: `${stood.charAt(0).toUpperCase()}${stood.slice(1)}.`,
   };
 }

@@ -11,7 +11,7 @@
  */
 
 import { Database } from "bun:sqlite";
-import { afterAll, afterEach, beforeAll, describe, expect, spyOn, test } from "bun:test";
+import { afterAll, afterEach, beforeAll, expect, spyOn } from "bun:test";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
@@ -50,6 +50,7 @@ import {
   readHostFacts,
   useHostFacts,
 } from "../src/utils/checking-browser";
+import { type WhyNot, browserDescribe, describe, test } from "./browser";
 import { closeBrowser, makeFreshDb } from "./helpers";
 
 chromium.use(StealthPlugin());
@@ -720,14 +721,20 @@ function headlessShell(): string | null {
 }
 
 const SHELL = headlessShell();
-if (!SHELL) {
-  if (process.env.CI) {
-    throw new Error("no Chromium for tests/checking-browser.test.ts: install Playwright's browser");
-  }
-  console.warn(
-    "SKIPPED the browser half of tests/checking-browser.test.ts: no Chromium. Run `bun run install-browser`."
-  );
-}
+
+/** Why the launcher's browser blocks can't run here, or null when they can. */
+const NO_LAUNCH: WhyNot = !LINUX
+  ? `not Linux (${process.platform}): the launcher drops to the browser user through Linux-only calls`
+  : SHELL
+    ? null
+    : "no headless shell at the revision Playwright pins under PLAYWRIGHT_BROWSERS_PATH (the launcher runs only that build)";
+
+/** The block that plants a browser under another user needs to be someone other than that user. */
+const NO_OTHER_USER: WhyNot =
+  NO_LAUNCH ??
+  (process.getuid?.() === BROWSER_USER.uid
+    ? `running as the browser's own user (uid ${BROWSER_USER.uid}), so no other user to plant a browser under`
+    : null);
 
 interface Proc {
   pid: number;
@@ -900,7 +907,7 @@ const dropStandIns = () => {
   delete process.env[STAND_IN_SETTING];
 };
 
-describe.skipIf(!SHELL || !LINUX)("a browser started through the launcher", () => {
+browserDescribe(import.meta.path, NO_LAUNCH, "a browser started through the launcher", () => {
   let site: ReturnType<typeof Bun.serve>;
   let browser: Browser | undefined;
   let held: ReturnType<typeof holdOpen>;
@@ -964,7 +971,7 @@ describe.skipIf(!SHELL || !LINUX)("a browser started through the launcher", () =
   }, 30_000);
 });
 
-describe.skipIf(!SHELL || !LINUX)("the United check against a stand-in page", () => {
+browserDescribe(import.meta.path, NO_LAUNCH, "the United check against a stand-in page", () => {
   const equipment = {
     Amenities: { WifiPrvdr: "Starlink" },
     TailNumber: "N12345",
@@ -1096,7 +1103,9 @@ function brokenSwitch(): { dir: string; facts: () => HostFacts } {
 
 const RUNS_AS_ANOTHER = /^Checking browser: (.+) runs as uid (\d+), not as the browser user/;
 
-describe.skipIf(!SHELL || !LINUX || process.getuid?.() === BROWSER_USER.uid)(
+browserDescribe(
+  import.meta.path,
+  NO_OTHER_USER,
   "a browser or helper found under another user",
   () => {
     let broken: ReturnType<typeof brokenSwitch>;

@@ -12,6 +12,11 @@ import {
   targetFact,
   tenantCopy,
 } from "../airlines/aircraft-pages";
+import {
+  type AnnouncedSubfleet,
+  announcedSubfleets,
+  serviceFromSec,
+} from "../airlines/announced-subfleets";
 import { passedGoalSuffix } from "../airlines/fact-goal";
 import {
   type ProgrammeExclusionCaveat,
@@ -20,9 +25,11 @@ import {
   siteAirline,
 } from "../airlines/registry";
 import { type RolloutFact, formatFactDate } from "../airlines/rollout-facts";
+import { conversionFrom } from "../airlines/type-conversions";
+import { isStarlinkProvider } from "../database/sql/equipped";
 import { MIN_INSTALLS_FOR_PACE } from "../outlook/pace";
 import { type SpeedFigure, speedMethodHref } from "../server/speed-check";
-import type { AircraftTypePageData, AircraftVerdictKind, WifiProvider } from "../types";
+import type { AircraftTypePageData, AircraftVerdictKind, FleetTail, WifiProvider } from "../types";
 import type { AircraftSpec } from "../utils/aircraft-specs";
 import { article } from "../utils/grammar";
 import { Faq } from "./faq";
@@ -35,7 +42,7 @@ import {
   sheetTypeName,
   stationKey,
 } from "./fleet/pipeline";
-import { ProviderLegend, providerLabels } from "./fleet/providers";
+import { ProviderLegend, legendLabels, providerLabels, tailLabel } from "./fleet/providers";
 import { type AirlineTypeCount, ShareBarRow, providerCounts } from "./fleet/type-bars";
 import { FlightSearchForm } from "./flight-search-form";
 import type { Link } from "./layout";
@@ -145,7 +152,7 @@ function TailMatrix({
         Wi-Fi on {airline} {def.short}s
       </div>{" "}
       <TailGrid tails={data.tails} size="lg" labels={labels} />
-      <ProviderLegend counts={counts} labels={labels} className="mt-3" />
+      <ProviderLegend counts={counts} labels={legendLabels(data.tails, labels)} className="mt-3" />
       <p className="text-xs text-muted mt-2">
         {copy.checksEveryTail
           ? "One square per aircraft, as last checked on united.com."
@@ -215,6 +222,7 @@ function Header({
           {`, updated ${formatFactDate(official.asOf)}.`}
         </p>
       )}{" "}
+      <RebuildNote def={def} data={data} airline={airline} />{" "}
       {target?.asOf && (
         <p className="text-sm text-muted mt-3">
           {airline}'s stated target ({formatFactDate(target.asOf)}): {factText(target)}
@@ -224,6 +232,30 @@ function Header({
       )}{" "}
       <TailMatrix def={def} data={data} airline={airline} official={official} />
     </section>
+  );
+}
+
+/** On a type the airline is rebuilding as a Starlink type: the "no" above is
+ * this type's today, not what a flight on it will get once the new type flies. */
+function RebuildNote({
+  def,
+  data,
+  airline,
+}: {
+  def: AircraftPageDef;
+  data: AircraftTypePageData;
+  airline: string;
+}) {
+  const conv = conversionFrom(data.airline, def.family);
+  if (!conv) return null;
+  return (
+    <p className="text-sm text-secondary mt-3">
+      {airline} is rebuilding {def.short}s as {conv.short}s with Starlink. The first {conv.short}{" "}
+      flight is {conv.firstRouteWords} on {formatFactDate(conv.firstFlight)}, per {airline}.{" "}
+      <a href={`/fleet/${conv.slug}`} className={LINK}>
+        The {airline} {conv.short} →
+      </a>
+    </p>
   );
 }
 
@@ -487,15 +519,20 @@ function FlightsSection({
   if (data.flightNumbers.length < (starlinkOnly ? 3 : 1)) return null;
   const expect = dominantOther(data);
   const a = article(def.short);
+  const rebuilt = conversionFrom(data.airline, def.family);
   const caption = starlinkOnly
     ? `Flights that recently had a Starlink ${def.short}.`
     : SHARE_KINDS.has(answer.kind)
       ? "Most frequent in the last 30 days."
-      : expect === "none"
-        ? `Flights that usually get ${a} ${def.short}, so expect no Wi-Fi.`
-        : expect
-          ? `Flights that usually get ${a} ${def.short}, so expect ${PROVIDER_NAMES[expect]} Wi-Fi rather than Starlink.`
-          : `Flights that usually get ${a} ${def.short}.`;
+      : rebuilt
+        ? // A rebuilt one may fly these with Starlink, and nothing we read
+          // tells the two apart until its tail is checked.
+          `Flights that usually get ${a} ${def.short}. Some may get a rebuilt ${rebuilt.short} with Starlink instead, so check your flight.`
+        : expect === "none"
+          ? `Flights that usually get ${a} ${def.short}, so expect no Wi-Fi.`
+          : expect
+            ? `Flights that usually get ${a} ${def.short}, so expect ${PROVIDER_NAMES[expect]} Wi-Fi rather than Starlink.`
+            : `Flights that usually get ${a} ${def.short}.`;
   return (
     <section className={CARD}>
       <h2 className={H2_CARD}>
@@ -529,6 +566,113 @@ function CaveatReport({ caveat }: { caveat: ProgrammeExclusionCaveat }) {
   );
 }
 
+/** A dated fact as the page states it: its day, its words, its source, and
+ * what we hold since any day it named has passed. */
+function FactLine({ fact }: { fact: RolloutFact }) {
+  return (
+    <>
+      {fact.asOf && <span className="text-muted">{formatFactDate(fact.asOf)} · </span>}
+      {capitalize(factText(fact))}{" "}
+      <a href={fact.source.url} className={LINK} rel="noopener noreferrer" target="_blank">
+        {fact.source.label}
+      </a>
+      {passedGoalSuffix(fact)}
+    </>
+  );
+}
+
+/** A subfleet of the type the airline announced with Starlink, with the
+ * release that says so. */
+interface SubfleetAnswer {
+  sub: AnnouncedSubfleet;
+  fact: RolloutFact;
+  /** Our tails of the type the fleet sheet lists in it, in the squares' order. */
+  tails: FleetTail[];
+}
+
+/** The release is found by its source: one release, one stored fact. */
+function subfleetAnswers(
+  data: AircraftTypePageData,
+  facts: readonly RolloutFact[]
+): SubfleetAnswer[] {
+  return announcedSubfleets(data.airline, data.family).flatMap((sub) => {
+    const fact = facts.find((f) => f.source.url === sub.source.url);
+    if (!fact) return [];
+    const listed = new Set(data.subfleets?.find((s) => s.code === sub.code)?.tails ?? []);
+    return [{ sub, fact, tails: data.tails.filter((t) => listed.has(t.tail)) }];
+  });
+}
+
+/**
+ * United's Coastliner, by its own name: whether it has Starlink in the
+ * airline's dated words, which of our planes the fleet sheet puts in it and
+ * what each answers today, and how a flight on one gets its answer. Our
+ * checks of these planes before the subfleet flew can read another provider,
+ * which the code stops counting from its service day (announced-subfleets.ts);
+ * the note under the list says which side of that day the page is on.
+ */
+function SubfleetSection({
+  site,
+  def,
+  answer: { sub, fact, tails },
+  airline,
+  flightHref,
+}: {
+  site: SiteConfig;
+  def: AircraftPageDef;
+  answer: SubfleetAnswer;
+  airline: string;
+  flightHref: string;
+}) {
+  const labels = providerLabels("tail");
+  const unlit = tails.filter((t) => !isStarlinkProvider(t.provider)).length;
+  const serviceDay = formatFactDate(sub.serviceFrom);
+  const inService = Date.now() / 1000 >= serviceFromSec(sub);
+  return (
+    <section className={`${CARD} scroll-mt-4`} id={sub.name.toLowerCase()}>
+      <h2 className={H2_CARD}>{`Does the ${airline} ${sub.name} have Starlink?`}</h2>{" "}
+      <p className="text-sm text-secondary leading-relaxed">
+        <strong className="text-primary">{`Yes, per ${airline}.`}</strong> <FactLine fact={fact} />
+      </p>{" "}
+      {tails.length > 0 && (
+        <>
+          <p className="text-sm text-secondary leading-relaxed mt-3">
+            {`The fleet sheet lists ${tails.length === 1 ? "one" : fmt(tails.length)} of our ${def.short}s as ${sub.name}s. What each answers on this site today:`}
+          </p>{" "}
+          <ul className="text-sm text-secondary grid sm:grid-cols-2 gap-x-4 gap-y-1 mt-2">
+            {tails.map((t) => (
+              <Fragment key={t.tail}>
+                <li>
+                  <a
+                    href={tailHref(site, t.tail) ?? `/fleet#t-${t.tail}`}
+                    className={`${LINK} font-mono text-xs`}
+                  >
+                    {t.tail}
+                  </a>{" "}
+                  <span className="text-muted">{tailLabel(t, labels)}</span>
+                </li>{" "}
+              </Fragment>
+            ))}
+          </ul>{" "}
+          {unlit > 0 && (
+            <p className="text-xs text-muted mt-3">
+              {inService
+                ? `A reading of another Wi-Fi provider from our checks before ${serviceDay} no longer counts against a ${sub.name}.`
+                : `Our checks of these planes so far were made before ${sub.name} service. From ${serviceDay}, a reading of another Wi-Fi provider made before that day no longer counts against a ${sub.name}.`}
+            </p>
+          )}
+        </>
+      )}{" "}
+      <p className="text-sm text-secondary leading-relaxed mt-3">
+        {`${airline}'s release names no flight numbers. Once ${article(sub.name)} ${sub.name} is assigned to a flight, a day or two ahead, our flight check answers from that plane's own status; before then, it gives odds from the planes that flew that flight recently.`}{" "}
+        <a href={flightHref} className={LINK}>
+          Check your flight →
+        </a>
+      </p>
+    </section>
+  );
+}
+
 function FactsSection({
   facts,
   airline,
@@ -549,12 +693,7 @@ function FactsSection({
             key={f.source.url + (f.asOf ?? "")}
             className="text-sm text-secondary leading-relaxed"
           >
-            {f.asOf && <span className="text-muted">{formatFactDate(f.asOf)} · </span>}
-            {capitalize(factText(f))}{" "}
-            <a href={f.source.url} className={LINK} rel="noopener noreferrer" target="_blank">
-              {f.source.label}
-            </a>
-            {passedGoalSuffix(f)}{" "}
+            <FactLine fact={f} />{" "}
           </li>
         ))}
       </ul>{" "}
@@ -650,6 +789,8 @@ export default function AircraftTypePage({
   // The flight form's card, as the answer's line jumps to it.
   const flightCardId =
     answer.shareLine && checkFlight && hasFleetAnswerNote(site) ? FLIGHT_CARD_ID : null;
+  // Each states its release, which then leaves the facts list.
+  const subfleets = subfleetAnswers(data, facts);
   return (
     <PageShell site={site} currentPath={currentPath} pageLinks={pageLinks}>
       <PageHeader
@@ -701,6 +842,17 @@ export default function AircraftTypePage({
             )}
           </section>
         )}{" "}
+        {subfleets.map((a) => (
+          <Fragment key={a.sub.code}>
+            <SubfleetSection
+              site={site}
+              def={def}
+              answer={a}
+              airline={airline}
+              flightHref={flightCardId ? `#${flightCardId}` : "/check-flight"}
+            />{" "}
+          </Fragment>
+        ))}
         {speed && (
           <section className={CARD}>
             <h2 className={H2_CARD}>Passengers' speed checks</h2>{" "}
@@ -716,7 +868,7 @@ export default function AircraftTypePage({
         <RecentSection site={site} def={def} data={data} /> <RoutesSection def={def} data={data} />{" "}
         <FlightsSection def={def} data={data} answer={answer} />{" "}
         <FactsSection
-          facts={facts.filter((f) => f !== headerTarget)}
+          facts={facts.filter((f) => f !== headerTarget && !subfleets.some((a) => a.fact === f))}
           airline={airline}
           caveat={
             answer.kind === "not_in_programme"

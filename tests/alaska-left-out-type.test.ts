@@ -137,7 +137,7 @@ describe("a number flown only on a type the chart leaves out, and we name none o
 
   test("says what each list holds, and never that Alaska's chart counts the type", () => {
     const said = share(db, "AS710").aircraft?.sentence ?? "";
-    expect(said).toContain("The 737-700 is on all 3 departures looked up since");
+    expect(said).toContain("The 737-700 is on all 3 departures since");
     expect(said).toContain(
       `Alaska's own chart (${formatFactDate(day(-2))}) has no line for the 737-700, and we hold none of Alaska's 3 737-700s as having Starlink`
     );

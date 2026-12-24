@@ -102,6 +102,9 @@ export interface PublishedTarget {
    * end of 2027". Absent where the deadline has no plain reading, and then no
    * page sentence is built on it. */
   says?: string;
+  /** The airline's own words for the target, quoted in place of `says` where
+   * `deadline` is only our reading of them ("by 2027" read to its last day). */
+  statedWords?: string;
   source: { title: string; url: string };
 }
 

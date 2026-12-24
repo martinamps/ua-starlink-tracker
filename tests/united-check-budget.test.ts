@@ -159,6 +159,24 @@ describe("the ledger", () => {
     expect(claimUnitedCheck(db, "reconfirm", at + 60 * 60_000)).toBe(true);
   });
 
+  test("a sighted tail's check goes through the re-confirmation gate", () => {
+    const db = makeFreshDb();
+    fill(db, RECONFIRM_LINE - 1, T0_MS);
+    expect(claimUnitedCheck(db, "sighted", T0_MS)).toBe(true);
+    // At the line the reserve is left to listed tails a check could settle.
+    expect(unitedBudgetState(db, T0_MS).open).toEqual({ settle: true, reconfirm: false });
+    expect(claimUnitedCheck(db, "sighted", T0_MS)).toBe(false);
+    expect(claimUnitedCheck(db, "settle", T0_MS)).toBe(true);
+
+    // Under the line it keeps the hourly pace, as a re-confirmation does.
+    const paced = makeFreshDb();
+    let granted = 0;
+    for (let min = 0; min < 60; min++) {
+      if (claimUnitedCheck(paced, "sighted", T0_MS + min * 60_000)) granted++;
+    }
+    expect(granted).toBe(UNITED_RECONFIRM_HOURLY_PACE);
+  });
+
   test("a hand-forced check is counted and never refused; the jobs make room for it", () => {
     const db = makeFreshDb();
     fill(db, UNITED_DAILY_CHECK_BUDGET, T0_MS);
@@ -1161,6 +1179,35 @@ describe("the jobs under the ceiling", () => {
     expect(fleetRow(settled).next_check_after).toBe(0);
   });
 
+  test("a sighted tail yields to listed ones: past the line discovery checks a listed tail in its place", async () => {
+    setup({ equipped: 0, unequipped: 2, noFlightEvery: 0 });
+    const [sighted, listed] = fleet.unequipped;
+    // Held on our sightings alone and never read; it sorts ahead of the listed negative.
+    db.query(
+      `UPDATE united_fleet SET sighting_only = 1, starlink_status = 'unknown', verified_wifi = NULL,
+         verified_at = NULL WHERE tail_number = ?`
+    ).run(sighted);
+    db.query("DELETE FROM starlink_verification_log WHERE tail_number = ?").run(sighted);
+    db.query("UPDATE united_fleet SET next_check_after = 0").run();
+    expect(getNextPlanesToVerify(db, 2, "UA").map((p) => p.tail_number)).toEqual([sighted, listed]);
+    fill(db, RECONFIRM_LINE, T0_MS);
+
+    const stats = await runDiscoveryBatch(db, 1, fleet.discovery);
+    expect(stats).toMatchObject({ checked: 1, held: null });
+    expect(fleet.checks.map((c) => c.tail)).toEqual([listed]);
+    expect(fleetRow(sighted).next_check_after).toBe(0);
+
+    // With only the sighted tail due, the tick is sat out under its own class.
+    const sat = await runDiscoveryBatch(db, 1, fleet.discovery);
+    expect(sat).toMatchObject({ checked: 0, held: "sighted" });
+    expect(fleet.checks).toHaveLength(1);
+
+    // Under the line it is read like any other tail.
+    setMeta(db, "united_check_budget", "[]", "UA");
+    expect((await runDiscoveryBatch(db, 1, fleet.discovery)).checked).toBe(1);
+    expect(fleet.checks.map((c) => c.tail)).toEqual([listed, sighted]);
+  });
+
   test("with the whole budget spent discovery checks nothing and looks no flight up", async () => {
     setup({ equipped: 0, unequipped: 3 });
     db.query("UPDATE united_fleet SET next_check_after = 0").run();
@@ -1253,6 +1300,21 @@ describe("the jobs under the ceiling", () => {
       expect(state().open).toEqual({ settle: false, reconfirm: false });
       const stats = await runDiscoveryBatch(db, 1, fleet.discovery);
       expect(stats).toMatchObject({ checked: 0, deferred: 1, held: null });
+    });
+
+    // A sighted tail discovery equipped keeps its sighting_only flag until a
+    // list names it; settled Starlink, it is re-confirmed like any other.
+    test("a sighting-only tail found equipped is put off the same way", async () => {
+      setup({ equipped: 1, unequipped: 0 });
+      const [tail] = fleet.equipped;
+      db.query("UPDATE united_fleet SET sighting_only = 1 WHERE tail_number = ?").run(tail);
+      dueNow(tail);
+      lastReadAt(tail, T0 - 20 * HOUR);
+      const usedBefore = state().used;
+      const stats = await runDiscoveryBatch(db, 1, fleet.discovery);
+      expect(stats).toMatchObject({ checked: 0, deferred: 1, held: null });
+      expect(fleet.checks).toHaveLength(0);
+      expect(state().used).toBe(usedBefore);
     });
 
     test.each<[string, (tail: string) => void]>([

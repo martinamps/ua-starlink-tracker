@@ -26,7 +26,8 @@ import type { AircraftTypePageData } from "../src/types";
 import { mcpDirect, openSnapshot, readableText, req, toolText } from "./helpers";
 
 const DEFAULT_NOTE = "A date named here has passed, and we hold no later word on it.";
-const SAS_NOTE = "We hold no later statement from SAS that another aircraft type has Starlink.";
+const SAS_NOTE =
+  "SAS said on December 8, 2026 that its first A350 had completed its Starlink installation.";
 const BEFORE_TURN = "2026-12-31T23:59:59Z";
 /** A word that calls a goal missed. Whole words only: "short-haul" and
  * "shortly" judge nothing, and a bare "short" in them failed a true summary. */
@@ -156,6 +157,7 @@ describe("the status tool and the hub pages", () => {
       checked: 0,
       knownOther: 0,
       unchecked: 6,
+      unsettled: 0,
       tails: [],
       starlinkTails: [],
       variants: null,
@@ -213,6 +215,7 @@ describe("United's goals for the end of 2026", () => {
       checked: 0,
       knownOther: 0,
       unchecked: total,
+      unsettled: 0,
       tails: [],
       starlinkTails: [],
       variants: null,

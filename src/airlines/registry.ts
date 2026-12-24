@@ -425,6 +425,14 @@ export interface AirlineConfig {
    * when the airline gets a per-flight surface
    * (tests/flight-updater-schedule.test.ts refuses the combination). */
   flightPollLapHours?: number;
+  /** The roster's planes of one subfleet that no list of ours names, each
+   * polled once per `hours`, spread over the lap like flightPollLapHours and
+   * ahead of the main queue, so the lap is a fixed share of the updater's
+   * ticks and no tail of it waits on the main queue running dry. Their
+   * flights get a dated answer from the airline's own count for their type,
+   * and they stay off the airline-site check (getNextAlaskaVerifyTarget),
+   * which reads the aircraft and not its Wi-Fi, so could settle none of them. */
+  rosterPollLap?: { hours: number; subfleet: string };
   /** Anchored registration format for tails operated by this airline. Used to
    * reject sheet typos at ingest and gate cleanup scripts. Built by
    * tailPatterns() from the same body as tailScanPattern. */
@@ -730,6 +738,11 @@ const AIRLINE_DEFS = {
     minFleetSanity: 200,
     verifierBackend: "alaska-json",
     flightHistoryModel: false,
+    // Sized 10 Dec 2026: we polled 12 of 255 mainline planes, the Starlink
+    // MAX 8s, and held about 5% of the coming mainline departures. The other
+    // 243 once a day is 243 of the updater's 3,840 daily requests; the
+    // listed planes' lap goes from about 7.5 h to 8 h to make room.
+    rosterPollLap: { hours: 24, subfleet: "mainline" },
     verifySite: "alaskaair.com",
     officialTracker: {
       label: "Alaska Airlines newsroom — Starlink tracker",
@@ -987,7 +1000,10 @@ const AIRLINE_DEFS = {
       coversLabel: "flights between Ireland and North America",
       // The last day of the winter 2026-27 schedule season, the one the
       // statement was made in. The summer schedule (from March 28, 2027) can
-      // bring routes and leased aircraft the statement never saw.
+      // bring routes and leased aircraft the statement never saw. Read again
+      // on Dec 18, 2026: same words. Newer releases (Nov 23, Dec 2) mention
+      // Starlink but don't narrow the transatlantic statement.
+      // A read in the same season can't speak for the next, so the day stays.
       validThrough: "2027-03-27",
       validThroughReason: "the end of the winter schedule it was made in",
     },
@@ -1056,7 +1072,9 @@ const AIRLINE_DEFS = {
       caution: "The same page says that availability may vary depending on your aircraft and route",
       // Our own choice, as for Aer Lingus: the page is undated and promises
       // change ("more aircraft … over time"), so it is read again before the
-      // summer schedule (from March 28, 2027).
+      // summer schedule (from March 28, 2027). Read again on Dec 18, 2026:
+      // the same sentence. `asOf` keeps the first reading: moving it would
+      // drop flights between the two reads, and the season is the same.
       validThrough: "2027-03-27",
       validThroughReason: "the end of the winter schedule we read it in",
     },
@@ -1123,7 +1141,9 @@ const AIRLINE_DEFS = {
       unclearNote:
         "A booking that says only A320 can mean an A320neo or an older A320, and SAS's statement is about the A320neo alone: check whether yours says A320neo",
       // Our own choice: the release counts the A320neos of September 1, 2026,
-      // and an aircraft that joins later was not among them.
+      // and an aircraft that joins later was not among them. Read again on Dec
+      // 18, 2026: same words, and no newer Starlink release. That read is in
+      // the same winter schedule, so the day stays.
       validThrough: "2027-03-27",
       validThroughReason: "the end of the winter schedule we last read it in",
     },
@@ -2027,6 +2047,16 @@ export const SITES: Record<string, SiteConfig> = {
     },
   },
 };
+
+/** Every host a live site of ours answers on, www aliases included. A site
+ * that is built but not live (Hawaiian and Qatar today) is left out: a
+ * redirect toward it keeps no-referrer and a referrer from it is not ours,
+ * until its `live` flag flips and it joins with no other change. */
+export const LIVE_SITE_HOSTS: ReadonlySet<string> = new Set(
+  Object.values(SITES)
+    .filter((site) => site.live)
+    .flatMap((site) => site.hosts.map((host) => host.toLowerCase()))
+);
 
 function allSites(): SiteConfig[] {
   return Object.values(SITES);

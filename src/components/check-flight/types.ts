@@ -1,4 +1,12 @@
-import type { AssignedLeg, CheckFlightBody, DayLeg, RouteNext } from "../../client/flight-answer";
+import type { LatestFlight } from "../../api/latest-flights";
+import type {
+  AssignedLeg,
+  CheckFlightBody,
+  DayLeg,
+  RouteDropped,
+  RouteNext,
+} from "../../client/flight-answer";
+import type { RouteUnread } from "../../observability/view-words";
 import type { TypeOutlookRef } from "../outlook-copy";
 
 export interface FlightRouteFact {
@@ -50,6 +58,28 @@ export interface AssignedDeparture {
   departureZone: string;
   /** When our data last showed this aircraft on the departure (unix seconds). */
   seenAt: number;
+  /** Set where no list of ours names the aircraft and the airline's own count
+   * for its type is the answer (an unlisted Alaska 737 or 787): then
+   * hasStarlink and verified are false and wifi is null, and the page words
+   * it as that count, never as a no of our own. */
+  byType?: {
+    /** The type's share, below 1: none connected is 0. */
+    probability: number;
+    /** What the count says of this aircraft, in sentences. */
+    counted: string;
+    /** The airline's own line for the type that `counted` quotes; null where
+     * its chart has no line for the type. For the search snippet, which has
+     * no room for `counted` whole. */
+    count: {
+      airline: string;
+      aircraft: string;
+      connected: number;
+      total: number;
+      /** Of the type, how many our list names. */
+      named: number;
+      asOf: string;
+    } | null;
+  };
 }
 
 /**
@@ -114,6 +144,9 @@ export interface FlightFacts {
     aircraft?: string;
     /** The airline's own count behind `probability`, with the chart's date. */
     count?: { connected: number; total: number; asOf: string };
+    /** Set when `aircraft` already says when to check again (the CRJ450
+     * route note), so the page adds no timing line of its own. */
+    saysWhen?: true;
     /** Set when `probability` is the band's own share, the same for every
      * number in the band: `per` names the airline whose chart counted it, on
      * `asOf`, or is null where the share is the tails we list. */
@@ -125,6 +158,7 @@ export interface FlightFacts {
    * Set only where the answer is priced by the airline's chart. */
   starlinkFlown?: {
     tail: string;
+    airline: string;
     aircraftType: string | null;
     flightNumber: string;
     depDate: string;
@@ -153,6 +187,14 @@ export interface FlightFacts {
   /** The rollout outlook of the type seen on this number most recently, where
    * that type is still being fitted and its pace was backtested. */
   typeOutlook?: TypeOutlookRef | null;
+  /** The number's latest departures, newest first, with the plane last seen
+   * on each: the departures its odds rest on. Page only, history model only. */
+  latestFlights?: LatestFlight[];
+  /** The odds are priced from one leg's departures, those latestFlights lists. */
+  oddsFromLatest?: boolean;
+  /** The leg the undated page was asked about (?origin=&destination=), set
+   * only where that leg priced the odds: the opening then names it. */
+  oddsLeg?: { origin: string; destination: string };
 }
 
 /** A permalink segment that is not a flight number this site can answer for.
@@ -160,8 +202,25 @@ export interface FlightFacts {
  * trusted — React escapes it at render. */
 export interface InvalidFlightQuery {
   query: string | null;
-  /** "tail": a registration, and not one of this site's aircraft. */
-  reason: "not-a-flight-number" | "other-carrier" | "tail";
+  /** "tail": a registration, and not one of this site's aircraft. "place":
+   * a route or an airport, read, that this site has no flights on record for,
+   * or an airport whose board doesn't cover the typed day. "ship": a ship
+   * number no plane of ours carries. */
+  reason: "not-a-flight-number" | "other-carrier" | "tail" | "place" | "ship";
+  /** For "place": what the text was read as, and its codes (IATA); `board`,
+   * the airport's page, when it has one but not for the typed `date`. */
+  place?: {
+    kind: "route" | "airport";
+    codes: string[];
+    board?: { href: string; date: string };
+  };
+  /** For "ship": the digits read. */
+  ship?: string;
+  /** A regional airline's own code for this site's flight (G74174), with no
+   * stored flight under it: the site's number with the same digits and its
+   * page (the typed day kept), offered as a link. `sole` when no other airline
+   * we track flies under that code, so the number is surely the site's. */
+  operatedAs?: { flight: string; href: string; sole: boolean };
   airportHint: boolean;
   /** Another airline's flight: the page of ours that answers it or lists who we track. */
   elsewhere?: FlightElsewhere;
@@ -210,6 +269,10 @@ export interface DatedAnswer {
   /** Routes with flights likely to have Starlink, for the line under a no or
    * odds answer (src/api/route-next.ts); pages only, absent where none has one. */
   routeNext?: RouteNext[];
+  /** Routes read for that line and left out, with why; absent where none was. */
+  routeDropped?: RouteDropped[];
+  /** Why no route was read for the line; absent where they were read. */
+  routeUnread?: RouteUnread;
 }
 
 /** "gained"/"lost" when one side is known to have Starlink and the other known

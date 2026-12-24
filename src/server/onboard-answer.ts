@@ -82,7 +82,10 @@ const onlyOne = <T>(xs: readonly T[]): T | null => (xs.length === 1 ? xs[0] : nu
  * boarding hour and a late landing count. Two legs that still both qualify
  * name none: we can't tell which plane the visitor is on.
  */
-export function legInAir(slots: readonly DepartureSlot[], now: number): DepartureSlot | null {
+export function legInAir<T extends Pick<DepartureSlot, "departure_time" | "arrival_time">>(
+  slots: readonly T[],
+  now: number
+): T | null {
   const flying = slots.filter((s) => s.departure_time <= now && now <= s.arrival_time);
   if (flying.length > 0) return onlyOne(flying);
   return onlyOne(
@@ -182,7 +185,7 @@ export function onboardAnswer(
     const type = typeClause(slot.aircraft_type);
     const listed = reader.assignedTails.getStarlinkPlaneByTail(slot.tail_number) !== null;
     const status = listed
-      ? "It is on our Starlink list, but our records don't count it as equipped yet."
+      ? "It is on our Starlink list, but our records don't count it as equipped."
       : "It is not on our Starlink list.";
     return answer(
       "plane",

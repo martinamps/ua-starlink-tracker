@@ -44,7 +44,15 @@ import { runSheetScrape } from "../src/scripts/sheet-scrape";
 import type { FleetStats } from "../src/types";
 import { createOutageBreaker } from "../src/utils/job-runner";
 import type { fetchAllSheets } from "../src/utils/utils";
-import { addFleet, addFlight, addQatarRow, makeSyntheticDb, stubPredict, utc } from "./helpers";
+import {
+  addFleet,
+  addFlight,
+  addPlane,
+  addQatarRow,
+  makeSyntheticDb,
+  stubPredict,
+  utc,
+} from "./helpers";
 
 function fleetRow(db: Database, tail: string) {
   return db
@@ -152,6 +160,9 @@ describe("alaska-verifier checkOne", () => {
 
   function setupTarget(db: Database, airline: "AS" | "HA", tail: string, type: string) {
     addFleet(db, tail, "unknown", { airline, aircraftType: type, verifiedAt: STALE_AT });
+    // Alaska's site check reads a mainline plane only where we list it: the
+    // roster lap's unlisted planes are left out of it.
+    if (airline === "AS") addPlane(db, tail, null, { airline, aircraft: type });
     addFlight(db, tail, `${airline}123`, "SEA", Math.floor(Date.now() / 1000) + 6 * 3600, {
       arrivalAirport: "PDX",
       airline,

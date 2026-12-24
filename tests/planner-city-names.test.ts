@@ -243,9 +243,13 @@ describe("the planner page", () => {
     // 600 bytes), a refused plan call's own words and the search button's
     // press (some 430 bytes), the count of a plan looked at (some 800
     // bytes), a band share's row naming whose count it is (some 60 bytes),
-    // and a row priced from its own flights naming whose chart (some 50
-    // bytes) alone; the names table would add some 17 KB.
-    expect(ownCode.length).toBeLessThan(24_500);
+    // a row priced from its own flights naming whose chart (some 50
+    // bytes), and a route typed whole in one box split across both, with an
+    // empty box's own line in place of the browser's bubble (some 700 bytes),
+    // the nonstop baseline's plane on the searched day (some 210 bytes), and
+    // the clock line naming the origin's city from the answer (some 65 bytes)
+    // alone; the names table would add some 17 KB.
+    expect(ownCode.length).toBeLessThan(25_600);
   });
 
   test("the airports the airline flies lead the list: codes only, from the page's own routes", () => {

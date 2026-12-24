@@ -8,6 +8,7 @@
 import { beforeAll, describe, expect, test } from "bun:test";
 import { createReaderFactory } from "../src/database/reader";
 import { createApp, renderHtml } from "../src/server/app";
+import { AIRPORT_TZ } from "../src/utils/airport-tz";
 import { openSnapshot, req } from "./helpers";
 
 describe("renderHtml", () => {
@@ -119,10 +120,19 @@ describe("flight permalink gate + normalization", () => {
   const HOST = "unitedstarlinktracker.com";
   let app: ReturnType<typeof createApp>;
   let ghostFlight: string;
+  // An airport United has no departures from in this snapshot: one with them
+  // goes to the planner rather than a notice.
+  let quietAirport: string;
 
   beforeAll(() => {
     const db = openSnapshot();
     app = createApp(db);
+    const reader = createReaderFactory(db)("UA");
+    quietAirport =
+      ["PHX", ...Object.keys(AIRPORT_TZ).sort()].find(
+        (code) => /^[A-Z]{3}$/.test(code) && !reader.airportHasData(code)
+      ) ?? "";
+    expect(quietAirport).toMatch(/^[A-Z]{3}$/);
     // A number whose digits appear in NO schedule/route row (any prefix or
     // zero-padding) — guaranteed to fail the gate regardless of data drift.
     const used = new Set(
@@ -187,11 +197,11 @@ describe("flight permalink gate + normalization", () => {
   // A 404 must still be usable: the segment users actually mistype (an airport
   // code from the homepage form) explains itself and offers the lookup again.
   test("non-flight-number segment → 404 page with notice, form, and route-planner hint", async () => {
-    const res = await app.dispatch(req("/check-flight/PHX", HOST));
+    const res = await app.dispatch(req(`/check-flight/${quietAirport}`, HOST));
     expect(res.status).toBe(404);
     const html = await res.text();
-    expect(html).toContain("isn&#x27;t a flight number");
-    expect(html).toContain("PHX");
+    expect(html).toContain("reads as an airport code");
+    expect(html).toContain(`no United departures on record from ${quietAirport}`);
     expect(html).toContain('id="check-flight-form"');
     expect(html).toContain("Looking for an airport or a route?");
     expect(html).not.toContain("The page you&#x27;re looking for doesn&#x27;t exist");

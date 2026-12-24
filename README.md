@@ -69,6 +69,8 @@ returns `{ "hasStarlink": true, "flights": [...] }`. The main endpoints are belo
 | `/api/routes` | Routes flown by Starlink aircraft in the current schedule window |
 | `/api/data`, `/api/fleet-summary` | The equipped fleet and its totals |
 
+Each site describes the endpoints it answers in OpenAPI 3.1 at `/static/openapi.json` ([United's](https://unitedstarlinktracker.com/static/openapi.json), [the hub's](https://airlinestarlinktracker.com/static/openapi.json)), for custom GPT actions, agent frameworks and API clients; `tests/openapi.test.ts` holds it to the handlers.
+
 `/api/check-flight` and `/api/check-any-flight` accept optional `origin` and `destination` to answer one leg of a multi-leg flight number. Each site's [`/llms.txt`](https://unitedstarlinktracker.com/llms.txt) carries current examples. The shapes of `check-flight`, `check-any-flight` and the MCP tools are pinned byte-for-byte by tests (`tests/golden/`) and only ever gain fields.
 
 ### Chrome extension
@@ -85,7 +87,7 @@ The full account, per airline, is the [methodology page](https://unitedstarlinkt
 - **Alaska and Horizon** — alaskaair.com shows which aircraft flies a flight; Alaska's own newsroom tracker gives counts per aircraft type.
 - **Hawaiian and Qatar Airways** — Starlink follows the aircraft type, so the answer comes from the type scheduled on the flight. Qatar publishes that about 6 days before departure.
 - **Schedules and fleet lists** — [Flightradar24](https://www.flightradar24.com/), for every airline.
-- **Which aircraft flew which flight** — the ADS-B feeds of [adsb.fi](https://adsb.fi/), airplanes.live and [adsb.lol](https://adsb.lol/), read every 5 minutes for United's fleet. The tracker uses the flight number each aircraft broadcasts to check schedule assignments, to build the flight history behind predictions, and to see whether a flight number usually changes aircraft on the way. When an aircraft without Starlink flies again after a long time on the ground, the tracker may check it for a new install sooner. It never shows the positions. adsb.lol's data is made available under the [Open Database License (ODbL) 1.0](https://opendatacommons.org/licenses/odbl/1-0/).
+- **Which aircraft flew which flight** — the ADS-B feed of [adsb.fi](https://adsb.fi/), read every 5 minutes for United's fleet, with [adsb.lol](https://adsb.lol/) as a backup for the aircraft in or near the air when adsb.fi doesn't answer. The tracker uses the flight number each aircraft broadcasts to check schedule assignments, to build the flight history behind predictions, and to see whether a flight number usually changes aircraft on the way. When an aircraft without Starlink flies again after a long time on the ground, the tracker may check it for a new install sooner. It never shows the positions. adsb.lol's data is made available under the [Open Database License (ODbL) 1.0](https://opendatacommons.org/licenses/odbl/1-0/).
 
 "Equipped" has one definition in the code, `src/database/sql/equipped.ts`, which the pages, the API and the MCP server share.
 
