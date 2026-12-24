@@ -8,8 +8,9 @@
  * afternoon still led with trips that had left in the morning.
  *
  * What a flight's absence means was measured on eleven reads of the schedule
- * (offSchedule in the predictor): one never logged on a day that is in gets a
- * Starlink plane about one time in seven.
+ * (offSchedule in the predictor): one never logged at hours that are in gets a
+ * Starlink plane about one time in seven. On mainline that is a flight on
+ * another plane; on Express it is mostly one that doesn't run that day.
  */
 
 import type { Database } from "bun:sqlite";
@@ -18,7 +19,7 @@ import { SITES } from "../src/airlines/registry";
 import { renderResults } from "../src/client/route-planner";
 import { departureLocalDate } from "../src/database/assignment-log";
 import { createReaderFactory } from "../src/database/reader";
-import { type Itinerary, planRoute } from "../src/scripts/starlink-predictor";
+import { type Itinerary, emptyPlanMessage, planRoute } from "../src/scripts/starlink-predictor";
 import { createApp } from "../src/server/app";
 import { addFleet, addPlane, makeFreshDb, mcpTool, req } from "./helpers";
 
@@ -91,11 +92,15 @@ function takenOff(f: Flight, offset: number) {
   ).run(f.fn, at(offset, 0));
 }
 
-/** The day's schedule is in: as many Starlink departures logged as on any day. */
-function dayIn(...offsets: number[]) {
+/** The day's schedule is in: as many Starlink departures logged as on any day,
+ * from `from` hours after midnight UTC to `to`. */
+function dayIn(offsets: number[], from = 12, to = 32, anHour = 6) {
   for (const d of offsets)
-    for (let n = 0; n < 120; n++)
-      log({ fn: `UA${3000 + n}`, pair: ["GRB", "ORD"], hour: 15, hours: 1, tail: "N333UA" }, d);
+    for (let n = 0; n < anHour * (to - from); n++) {
+      const hour = from + n / anHour;
+      const fn = `UA${3000 + Math.round(hour * 12)}`;
+      log({ fn, pair: ["GRB", "ORD"], hour, hours: 1, tail: "N333UA" }, d);
+    }
 }
 
 // Omaha to Seattle by way of Denver or Salt Lake City; no nonstop.
@@ -131,7 +136,7 @@ beforeEach(() => {
     verifiedWifi: "None",
     verifiedAt: NOW - DAY,
   });
-  dayIn(-2, -1, 0, 1);
+  dayIn([-3, -2, -1, 0, 1]);
 });
 
 describe("a flight that isn't on the searched day's schedule", () => {
@@ -185,6 +190,47 @@ describe("a flight that isn't on the searched day's schedule", () => {
   });
 });
 
+describe("how far ahead the schedule is read", () => {
+  const EXPRESS_ON: Flight = { ...SLC_SEA, fn: "UA4003", tail: "N333UA" };
+  beforeEach(() => {
+    db.query("DELETE FROM flight_assignment_log WHERE departure_airport = 'GRB'").run();
+    for (const f of [OMA_DEN, DEN_SEA, OMA_SLC, EXPRESS_ON]) flown(f);
+    for (const f of [OMA_DEN, DEN_SEA, OMA_SLC]) plan(f, 1);
+    plan(EXPRESS_ON, 3);
+  });
+  const both = ["UA1000+UA1001", "UA1002+UA4003"];
+
+  // Green Bay's day is 06:00 to 06:00 UTC: three quarters of it leaves by 18:00.
+  const morning = (offsets: number[]) => dayIn(offsets, 6, 18, 12);
+  const evening = (offsets: number[]) => dayIn(offsets, 18, 30, 4);
+  const legOf = (its: Itinerary[], fn: string) =>
+    its.flatMap((it) => it.legs).find((l) => l.flight_number === fn);
+
+  test("a day read only to its afternoon doesn't rule out a later flight", () => {
+    morning([-3, -2, -1, 0, 1]);
+    evening([-4, -3, -2, -1, 0]);
+    const { itineraries } = search(TOMORROW);
+    expect(flights(itineraries).sort()).toEqual(both);
+    expect(legOf(itineraries, "UA4003")?.seen_on_date).toBeUndefined();
+  });
+
+  test("the same day read to its end does", () => {
+    morning([-3, -2, -1, 0, 1]);
+    evening([-4, -3, -2, -1, 0, 1]);
+    expect(flights(search(TOMORROW).itineraries)).toEqual(["UA1000+UA1001"]);
+  });
+
+  test("36 hours and more ahead nothing is ruled out, however full the day", () => {
+    morning([-3, -2, -1, 0, 1, 2]);
+    evening([-4, -3, -2, -1, 0, 1, 2]);
+    for (const f of [OMA_DEN, DEN_SEA, OMA_SLC]) plan(f, 2);
+    // Christmas Day's 19:00 UTC departure is 53 hours off.
+    const { itineraries } = search("2026-12-25");
+    expect(flights(itineraries).sort()).toEqual(both);
+    expect(legOf(itineraries, "UA4003")?.seen_on_date).toBeUndefined();
+  });
+});
+
 describe("when no trip is sure", () => {
   beforeEach(() => {
     for (const f of [OMA_SLC, SLC_SEA]) flown(f);
@@ -210,7 +256,7 @@ describe("when no trip is sure", () => {
     const out = { innerHTML: "" };
     renderResults(out, body, false);
     expect(out.innerHTML).toContain(
-      "No Starlink plane is assigned to it on Dec 24 so far, so its odds that day are lower"
+      "No Starlink plane is assigned to it on Dec 24 so far. It may fly"
     );
     expect(out.innerHTML).toContain(">Leaves 10:00 AM");
 
@@ -220,7 +266,31 @@ describe("when no trip is sure", () => {
       date: TOMORROW,
     });
     expect(text).toContain("UA1003");
-    expect(text).toContain(`no Starlink aircraft is assigned to it on ${TOMORROW} so far`);
+    expect(text).toContain(`no Starlink aircraft is assigned to it on ${TOMORROW} so far: it may`);
+  });
+
+  test("an Express leg says it may not fly, never that its odds are low", async () => {
+    for (const table of ["flight_assignment_log", "upcoming_flights"])
+      db.query(
+        `UPDATE ${table} SET flight_number = 'UA4003', tail_number = 'N333UA' WHERE flight_number = 'UA1003'`
+      ).run();
+    const app = createApp(db);
+    const res = await app.dispatch(
+      req(`/api/plan-route?origin=OMA&destination=SEA&date=${TOMORROW}`, UA)
+    );
+    const body = (await res.json()) as { itineraries: Itinerary[] };
+    const out = { innerHTML: "" };
+    renderResults(out, body, false);
+    expect(out.innerHTML).toContain(
+      "No Starlink plane is assigned to it on Dec 24 so far. It may fly on another plane, or not at all."
+    );
+    const { text } = await mcpTool(app, UA, "plan_starlink_itinerary", {
+      origin: "OMA",
+      destination: "SEA",
+      date: TOMORROW,
+    });
+    expect(text).toContain(`no Starlink aircraft is assigned to it on ${TOMORROW} so far: it may`);
+    for (const said of [out.innerHTML, text]) expect(said).not.toContain("lower than");
   });
 });
 
@@ -360,5 +430,77 @@ describe("a search for today", () => {
 
   test("a search for yesterday is left as it is", () => {
     expect(flights(search("2026-12-22").itineraries)).toEqual(["UA1000+UA1001"]);
+  });
+});
+
+describe("a nonstop that has left", () => {
+  // The best trip of the day until 19:00 UTC; the connection leaves at 21:00.
+  const NONSTOP: Flight = { fn: "UA1020", pair: ["OMA", "SEA"], hour: 19, hours: 3.5 };
+  const LATER: Flight = { ...NONSTOP, fn: "UA1021", hour: 23 };
+  const FIRST: Flight = { ...OMA_DEN, fn: "UA1030", hour: 21 };
+  const SECOND: Flight = { ...DEN_SEA, fn: "UA1031", hour: 24 };
+  const at20 = () => setSystemTime(new Date(at(0, 20) * 1000));
+
+  beforeEach(() => {
+    flown(NONSTOP);
+    for (const f of [FIRST, SECOND]) {
+      // Starlink on four days of six, against the nonstop's six.
+      for (let d = -6; d <= -1; d++) log({ ...f, tail: d % 3 === 0 ? "N900UA" : "N111UA" }, d);
+      plan(f, 2);
+    }
+  });
+
+  const dayPlan = (date = TODAY) =>
+    planRoute(reader(), "OMA", "SEA", {
+      maxItineraries: 12,
+      targetDateUnix: Date.parse(`${date}T12:00:00Z`) / 1000,
+    });
+
+  test("is the better trip until it leaves, and no trip after", () => {
+    expect(dayPlan().empty).toMatchObject({ kind: "nonstop_better", flight_number: "UA1020" });
+    expect(dayPlan().baseline?.departed).toBeUndefined();
+    at20();
+    const { itineraries, empty, baseline } = dayPlan();
+    expect(empty).toBeNull();
+    expect(flights(itineraries)).toEqual(["UA1030+UA1031"]);
+    expect(baseline).toMatchObject({ flight_number: "UA1020", departed: true });
+    // Tomorrow's has not left.
+    expect(dayPlan(TOMORROW).empty).toMatchObject({ kind: "nonstop_better" });
+  });
+
+  test("is still the better trip where the connection has no plane yet", () => {
+    db.query("DELETE FROM flight_assignment_log WHERE departure_airport = 'GRB'").run();
+    expect(dayPlan().empty).toMatchObject({ kind: "nonstop_better" });
+    dayIn([-3, -2, -1, 0, 1]);
+    expect(dayPlan().empty).toMatchObject({ kind: "nonstop_better" });
+  });
+
+  test("gives way to one still to leave", () => {
+    for (let d = -6; d <= -1; d++) log({ ...LATER, tail: d < -4 ? "N900UA" : "N111UA" }, d);
+    at20();
+    const { baseline } = dayPlan();
+    expect(baseline?.flight_number).toBe("UA1021");
+    expect(baseline?.departed).toBeUndefined();
+  });
+
+  test("a late one's page and tool never say it has left, only that it was due to", async () => {
+    at20();
+    const app = createApp(db);
+    const body = (await (
+      await app.dispatch(req(`/api/plan-route?origin=OMA&destination=SEA&date=${TODAY}`, UA))
+    ).json()) as Parameters<typeof renderResults>[1];
+    const out = { innerHTML: "" };
+    renderResults(out, body, false);
+    expect(out.innerHTML).toContain("nonstops that we know of were due to leave already");
+    expect(out.innerHTML).not.toContain("Nonstop baseline");
+    const ask = { origin: "OMA", destination: "SEA", date: TODAY };
+    const { text } = await mcpTool(app, UA, "plan_starlink_itinerary", ask);
+    expect(text).toContain("were due to leave already");
+    expect(text).not.toContain("UA1020");
+
+    setSystemTime(new Date(at(0, 27) * 1000));
+    expect(emptyPlanMessage({ kind: "departed" }, "SEA")).toContain("were due to leave already");
+    const none = await mcpTool(app, UA, "plan_starlink_itinerary", ask);
+    expect(none.text).not.toMatch(/book(ing)? the/i);
   });
 });

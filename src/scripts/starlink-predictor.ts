@@ -104,6 +104,7 @@ import {
   typeInstallChance,
 } from "../outlook/odds-ahead";
 import { PROJECTION_WINDOW_DAYS } from "../outlook/pace";
+import { scheduleHeld } from "../outlook/schedule-held";
 import type { Flight } from "../types";
 import {
   airportCoords,
@@ -3339,9 +3340,9 @@ export type ItineraryLeg = BasePrediction & {
   runs_on_date?: boolean;
   /**
    * True: a plane is down to fly the flight on `date`, and the times are that
-   * day's. False: that day's schedule of the Starlink planes is in, and none
-   * is down to fly it. Absent undated, on a day not in yet, and on a leg that
-   * isn't offered for its Starlink odds.
+   * day's. False: the Starlink planes' schedule is in for the hours it leaves
+   * in (scheduleHeld), and none is down to fly it. Absent undated, on hours not
+   * in yet, and on a leg that isn't offered for its Starlink odds.
    */
   seen_on_date?: boolean;
 };
@@ -4070,7 +4071,7 @@ export interface StoredNoLeg {
  * Why a plan came back empty, so a page can say so instead of showing nothing:
  * "over_budget" — connections exist but all take too long against the nonstop;
  * "departed" — the searched day is today, and flights that would start a trip
- * have left;
+ * were due to leave by now (a late one may still be there);
  * "no_same_day" — Starlink flights reach `hubs`, but none flies on within
  * MAX_CONNECTION_HOURS of landing; "no_route" — no Starlink legs join the pair;
  * "unplaced_airport" — the trip starts or ends at `airports`, which have no
@@ -4155,7 +4156,8 @@ export function planRoute(
     { ...options, maxItineraries: few },
     true
   );
-  return unsure.itineraries.length > 0 ? unsure : plan;
+  // Empty too, it knows of the trips left out, so its reason is the truer one.
+  return unsure;
 }
 
 function searchRoute(
@@ -4315,14 +4317,26 @@ function searchRoute(
     reader,
     orig,
     dest,
-    searchedDate ? { date: searchedDate, odds: nonstopOnDay } : undefined
+    searchedDate
+      ? {
+          date: searchedDate,
+          odds: nonstopOnDay,
+          left: (flight) => {
+            if (searchedDate !== zoneDate(nowSec, airportTimezone(orig) ?? "UTC")) return false;
+            const departs = departureOn(reader, flight, orig, dest, searchedDate);
+            return departs !== null && departs <= nowSec;
+          },
+        }
+      : undefined
   );
-  const hasNonstop = baseline !== null && baseline.duration_source !== "great_circle";
+  // One that has left can't be taken: connections are weighed among themselves.
+  const hasNonstop =
+    baseline !== null && baseline.duration_source !== "great_circle" && !baseline.departed;
   // A sparse history (charter, diversion, seasonal or new route) is a nonstop
   // that may not run: its budget holds while some connection fits it, and
   // yields to the fastest connection instead of emptying the result.
   const firmNonstop =
-    baseline !== null &&
+    hasNonstop &&
     (baseline.duration_source === "schedule" || baseline.duration_source === "route_history");
   // Without a United nonstop every option connects, so the great-circle
   // estimate is unreachable; measure against the fastest connection instead.
@@ -4339,13 +4353,13 @@ function searchRoute(
     fitsHourBudget(it, budgetHours);
   const hubAllowed = (hub: string) => isPlaced(hub) && hubAllowedForTrip(orig, dest, hub);
 
-  const { pairs: loggedOn, daysIn } = loggedSchedule(reader);
+  const loggedOn = loggedSchedule(reader).pairs;
   const originZone = airportTimezone(orig);
   const today = zoneDate(nowSec, originZone ?? "UTC");
   // What a schedule lacks, and what has left, says something of a trip still to
   // fly: a search for a day gone by is left as it is.
-  const dayIn = (date: string) =>
-    searchedDate !== null && searchedDate >= today && daysIn.has(date);
+  const held = (depart: number) =>
+    searchedDate !== null && searchedDate >= today && heldAround(reader, depart);
   let leftOut = false;
   // A flight that would start the trip today has left already.
   let startsGone = false;
@@ -4390,21 +4404,23 @@ function searchRoute(
       depart,
       arrive: hours === null ? null : depart + hours * 3600,
       date,
-      ...(seen || dayIn(date) ? { seen } : {}),
+      ...(seen || held(depart) ? { seen } : {}),
       logged: own !== undefined,
       ...(ownHours !== undefined ? { hours: ownHours } : {}),
     };
   };
 
   /**
-   * No Starlink plane is down for the flight on a day whose schedule is in,
-   * and its chance of getting one is under the odds floor. Measured on eleven
-   * reads of our schedule, 17-24 Dec 2026, by whether a later read gave the
-   * flight a Starlink plane before it left: 15% of the mainline flights never
-   * logged for the day (704 of 4,630) and 13% of the Express ones (184 of
-   * 1,421), whatever the time left. A flight logged for the day whose plane
-   * was taken off since is likelier to get another: 79% on Express and 40% on
-   * mainline, but 14% (39 of 277) within SETTLED_SEC.
+   * No Starlink plane is down for the flight at hours whose schedule is in,
+   * so it can't be offered for its Starlink. Measured on eleven reads of our
+   * schedule, 17-24 Dec 2026, by whether a later read gave the flight a
+   * Starlink plane before it left: 15% of the mainline flights never logged for
+   * the day (704 of 4,630) and 13% of the Express ones (184 of 1,421). The two
+   * mean different things. Mainline mostly flies, on another plane. Express
+   * mostly doesn't run that day: of 22 that did and usually have Starlink, 19
+   * had it. A flight logged for the day whose plane was taken off since is
+   * likelier to get another: 79% on Express and 40% on mainline, but 14% (39
+   * of 277) within SETTLED_SEC.
    */
   const offSchedule = (option: TimedOption, slot: LegSlot): boolean =>
     slot.seen === false &&
@@ -4958,7 +4974,7 @@ export function emptyPlanMessage(why: EmptyPlanReason, destination: string): str
         ? `Every connection with Starlink odds takes far longer than the ${hours(why.nonstop_hours)} nonstop (over ${hours(why.budget_hours)} of flying and stops, or a long wait), so none is listed. The nonstop is the quicker trip.`
         : `Every connection with Starlink odds runs over ${hours(why.budget_hours)} of flying and stops, or waits long between flights, so none is listed.`;
     case "departed":
-      return "No trip with Starlink odds still leaves today: flights that would start one have left. Try a later date.";
+      return "No trip with Starlink odds still leaves today: flights that would start one were due to leave already. Try a later date.";
     case "no_same_day":
       return `Flights with Starlink odds reach ${why.hubs.join(", ")}, but none flies on to ${destination} between 1 and ${MAX_CONNECTION_HOURS} hours after landing, so there is no same-day connection.`;
     case "no_route": {
@@ -5180,26 +5196,24 @@ type LoggedDeparture = Pick<RouteFlightLeg, "departure_time" | "arrival_time" | 
 
 interface LoggedSchedule {
   pairs: Map<string, LoggedPair>;
-  /** Local days whose schedule of the Starlink planes is in (SCHEDULE_IN_SHARE). */
-  daysIn: ReadonlySet<string>;
+  /** Every departure a Starlink plane was logged on, in order (scheduleHeld). */
+  starlinkDepartures: readonly number[];
+  /** When those planes' schedules were last read. */
+  readAt: number;
 }
 
 /**
- * A day's schedule is in once the log holds this share of the departures that
- * Starlink planes had on its fullest day. Those planes are read a few times a
- * day, about two days ahead: on 24 Dec 2026 at 06:00 UTC the log held 92% of
- * that for the 24th, 78% for the 25th and 24% for the 26th. The share is short
- * of 1 because planes swapped through a day add departures to it.
+ * The schedule was last read at its READS_IN_STEP-th newest sighting: polls
+ * make that many in a few minutes, while the odd lookup of one flight, which
+ * goes on when the polls have stopped, doesn't pass for a read of them all.
  */
-const SCHEDULE_IN_SHARE = 0.75;
-/** Fewer departures than this on the fullest day (a new database) say nothing. */
-const SCHEDULE_MIN_DEPARTURES = 100;
+const READS_IN_STEP = 50;
 
 // No scheduled passenger leg is shorter or longer than this (database.ts holds the same bounds).
 const MIN_BLOCK_SEC = 15 * 60;
 const MAX_BLOCK_SEC = 20 * 3600;
 
-const NO_SCHEDULE: LoggedSchedule = { pairs: new Map(), daysIn: new Set() };
+const NO_SCHEDULE: LoggedSchedule = { pairs: new Map(), starlinkDepartures: [], readAt: 0 };
 
 /**
  * Every pair in the assignment log, from the leg index (rebuilt at most every
@@ -5210,19 +5224,22 @@ function loggedSchedule(reader: ScopedReader): LoggedSchedule {
   const index = legIndex(reader);
   if (index.schedule) return index.schedule;
   const perDay = new Map<string, RouteFlightLeg>();
-  const starlink = new Set<string>();
+  // One departure is one, however many Starlink planes were logged on it.
+  const starlink = new Map<string, number>();
+  const reads: number[] = [];
   for (const list of index.legs.values()) {
     for (const l of list) {
       const k = `${pairOf(l)}|${l.flight_number}|${l.dep_date}`;
-      if (l.equipped) starlink.add(k);
+      if (l.equipped) {
+        starlink.set(k, l.departure_time);
+        reads.push(l.last_seen);
+      }
       const prev = perDay.get(k);
       if (!prev || l.last_seen > prev.last_seen) perDay.set(k, l);
     }
   }
-  const perDate = new Map<string, number>();
   const acc = new Map<string, { blocks: number[]; departures: LoggedPair["departures"] }>();
-  for (const [k, l] of perDay) {
-    if (starlink.has(k)) perDate.set(l.dep_date, (perDate.get(l.dep_date) ?? 0) + 1);
+  for (const l of perDay.values()) {
     const pair = pairOf(l);
     const a = acc.get(pair) ?? { blocks: [], departures: new Map() };
     const byDate = a.departures.get(l.flight_number) ?? new Map<string, LoggedDeparture>();
@@ -5243,18 +5260,41 @@ function loggedSchedule(reader: ScopedReader): LoggedSchedule {
       departures: a.departures,
     });
   }
-  const fullest = Math.max(0, ...perDate.values());
-  const daysIn = new Set(
-    fullest < SCHEDULE_MIN_DEPARTURES
-      ? []
-      : [...perDate].filter(([, n]) => n >= SCHEDULE_IN_SHARE * fullest).map(([date]) => date)
-  );
-  index.schedule = { pairs, daysIn };
+  index.schedule = {
+    pairs,
+    starlinkDepartures: [...starlink.values()].sort((a, b) => a - b),
+    readAt: reads.sort((a, b) => b - a)[READS_IN_STEP - 1] ?? 0,
+  };
   return index.schedule;
 }
 
 function loggedPair(reader: ScopedReader, origin: string, destination: string): LoggedPair | null {
   return loggedSchedule(reader).pairs.get(`${origin}-${destination}`) ?? null;
+}
+
+/** When a flight leaves the leg on `date`: the log's own time for that day, else
+ * its newest departure's clock. Null when the log never held it there. */
+function departureOn(
+  reader: ScopedReader,
+  flightNumber: string,
+  origin: string,
+  destination: string,
+  date: string
+): number | null {
+  const slot = slotFlightKey(flightNumber, reader.scope) ?? flightNumber;
+  const onDay = loggedPair(reader, origin, destination)?.departures.get(slot);
+  const zone = airportTimezone(origin);
+  if (!onDay || !zone) return null;
+  const own = onDay.get(date);
+  if (own) return own.departure_time;
+  const newest = Math.max(...[...onDay.values()].map((d) => d.departure_time));
+  return wallTimeSec(date, departureClock(newest, zone).minutes, zone);
+}
+
+/** Is the Starlink planes' schedule in for the hours around `departs` (scheduleHeld)? */
+function heldAround(reader: ScopedReader, departs: number): boolean {
+  const { starlinkDepartures, readAt } = loggedSchedule(reader);
+  return scheduleHeld(starlinkDepartures, readAt, departs);
 }
 
 /**
@@ -5385,6 +5425,10 @@ export interface RouteBaseline {
    */
   duration_source: DurationSource;
   expected_starlink_hours: number;
+  /** On a search for today: every nonstop on record was due to leave by now, so
+   * this one is no trip to take. While one is still to leave, the best of
+   * those is the baseline. Absent otherwise. */
+  departed?: true;
   /**
    * On a dated plan, what `probability` reads for that day besides the logged
    * days: "starlink", a verified Starlink plane is assigned; "no_starlink",
@@ -5418,7 +5462,9 @@ function bestNonstop(
   const edge = reader.getDirectRouteEdge(origin, destination);
   if (edge) candidates.add(uaPrefix(edge.flight_number));
   let best: BestNonstop | null = null;
-  for (const fn of candidates) {
+  const toLeave = day ? [...candidates].filter((fn) => !day.left(fn)) : [];
+  const departed = day !== undefined && candidates.size > 0 && toLeave.length === 0;
+  for (const fn of toLeave.length > 0 ? toLeave : candidates) {
     const logged = predictLegOrFlight(reader, fn, origin, destination);
     const onDay = day
       ? day.odds(slotFlightKey(fn, reader.scope) ?? fn, fn, logged, day.date)
@@ -5433,6 +5479,7 @@ function bestNonstop(
         flightNumber: fn,
         pred,
         established: establishedOnLeg(reader, fn, origin, destination, days.get(fn) ?? 0),
+        departed,
         onDay: onDay?.basis
           ? { basis: onDay.basis, ...(onDay.tail ? { tail: onDay.tail } : {}) }
           : null,
@@ -5446,12 +5493,15 @@ function bestNonstop(
 interface BaselineDay {
   date: string;
   odds: NonstopOnDay;
+  /** Was the flight due to leave the pair's origin on `date` by now? */
+  left: (flightNumber: string) => boolean;
 }
 
 interface BestNonstop {
   flightNumber: string;
   pred: BasePrediction;
   established: boolean;
+  departed: boolean;
   onDay: { basis: NonstopDayBasis; tail?: string } | null;
 }
 
@@ -5514,6 +5564,7 @@ export function routeBaseline(
     duration_hours: duration.hours,
     duration_source: source,
     expected_starlink_hours: probability * duration.hours,
+    ...(best?.departed ? { departed: true } : {}),
     ...(day && best?.onDay ? { on_date: { date: day.date, ...best.onDay } } : {}),
   };
 }

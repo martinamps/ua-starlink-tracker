@@ -291,7 +291,7 @@ const SCHEMAS: Record<string, Schema> = {
       typical_arrival: str(),
       date: str("Local date the leg flies on, given a searched date."),
       seen_on_date: bool(
-        "True: an aircraft is down to fly it on `date`, and the times are that day's. False: that day's schedule of the Starlink aircraft is in and none is down to fly it, so its odds that day are lower than its usual ones here: it may fly on another aircraft or not at all. Absent undated and while the day's schedule isn't in."
+        "True: an aircraft is down to fly it on `date`, and the times are that day's. False: the Starlink aircraft's schedule is in for the hours it leaves in and none is down to fly it: it may fly on another aircraft or not at all. Absent undated and while those hours aren't in."
       ),
       page: str("This host's answer page for the leg's flight."),
     },
@@ -341,6 +341,9 @@ const SCHEMAS: Record<string, Schema> = {
             n_observations: int(),
             duration_hours: num(),
             expected_starlink_hours: num(),
+            departed: bool(
+              "Only true, on a search for today: every nonstop on record was due to leave by now."
+            ),
           },
           ["route", "probability", "duration_hours"],
           "The nonstop every connection is measured against."

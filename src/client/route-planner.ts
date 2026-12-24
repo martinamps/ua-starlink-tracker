@@ -85,6 +85,8 @@ interface Baseline {
   expected_starlink_hours: number;
   /** false: the nonstop it names was seen on one day only (the route board's "seen once"). */
   established?: boolean | null;
+  /** Today's nonstops on record were all due to leave by now. */
+  departed?: true;
   /** On a dated search, what the figure reads for that day: its assigned plane, or installs by then. */
   on_date?: { date: string; basis: "starlink" | "no_starlink" | "projected"; tail?: string };
 }
@@ -173,7 +175,7 @@ function legTimes(leg: Leg, tripDate: string | undefined): string {
     leg.runs_on_date === false ? ` · not seen on ${weekdayName(leg.date as string)}s` : "";
   const unassigned =
     leg.seen_on_date === false && leg.date
-      ? `<div class="${TIMING_ROW}">No Starlink plane is assigned to it on ${esc(monthDay(leg.date))} so far, so its odds that day are lower than usual. It may fly on another plane, or not at all.</div>`
+      ? `<div class="${TIMING_ROW}">No Starlink plane is assigned to it on ${esc(monthDay(leg.date))} so far. It may fly on another plane, or not at all.</div>`
       : "";
   return `<div class="${TIMING_ROW}">${own || thin ? "L" : "Usually l"}eaves ${esc(leg.typical_departure)}${lands}${day}${seen}${off}</div>${unassigned}`;
 }
@@ -286,6 +288,9 @@ function baselineHtml(b: Baseline | null | undefined): string {
   if (!b || typeof b.duration_hours !== "number") return "";
   if (b.duration_source === "great_circle") {
     return `<div class="text-xs text-muted mb-3 leading-relaxed">No United nonstop on this pair, so every option connects (~${fmtHours(b.duration_hours)} straight-line for reference).</div>`;
+  }
+  if (b.departed) {
+    return `<div class="text-xs text-muted mb-3 leading-relaxed">Today's nonstops that we know of were due to leave already.</div>`;
   }
   const label =
     b.duration_source === "sparse_history"

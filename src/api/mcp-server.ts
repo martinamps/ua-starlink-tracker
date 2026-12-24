@@ -2310,6 +2310,8 @@ function buildAlternativesBlock(
       notes.push(
         `${segment}: no ${cfg.shortName} nonstop has been observed, so every option connects.`
       );
+    } else if (base?.departed) {
+      notes.push(`${segment}: today's nonstops on record were due to leave already.`);
     } else if (!its.some((it) => it.via.length === 0)) {
       const directProb = base?.probability ?? 0;
       rows.push({
@@ -2371,7 +2373,7 @@ function buildAlternativesBlock(
       for (const l of it.legs) {
         if (l.seen_on_date !== false) continue;
         notes.push(
-          `${l.flight_number} (${l.route}): no Starlink aircraft is assigned to it on ${l.date} so far, so its odds that day are lower than usual: it may fly on another aircraft or not at all.`
+          `${l.flight_number} (${l.route}): no Starlink aircraft is assigned to it on ${l.date} so far. It may fly on another aircraft or not at all.`
         );
       }
 
@@ -2969,10 +2971,11 @@ function toolPlanStarlinkItinerary(
   if (itineraries.length > 0) noteAnswer("estimate");
 
   const fmtBaseH = (h: number) => (h >= 1 ? `${h.toFixed(1)}h` : `${Math.round(h * 60)}m`);
-  const hasNonstop = baseline !== null && baseline.duration_source !== "great_circle";
+  const hasNonstop =
+    baseline !== null && baseline.duration_source !== "great_circle" && !baseline.departed;
   const orig = origin.toUpperCase();
   const dest = destination.toUpperCase();
-  const sparseNonstop = baseline?.duration_source === "sparse_history";
+  const sparseNonstop = baseline?.duration_source === "sparse_history" && !baseline.departed;
   const sparseFlight = sparseNonstop
     ? (baseline.flight_number ??
       reader.getRouteFlightNumbers(orig, dest).flightNumbers[0]?.flight_number ??
@@ -2986,7 +2989,10 @@ function toolPlanStarlinkItinerary(
   // day's assigned plane answers in their place.
   const planned = baseline?.on_date?.basis;
   const byOdds = [
-    ...(baseline?.flight_number && planned !== "starlink" && planned !== "no_starlink"
+    ...(baseline?.flight_number &&
+    !baseline.departed &&
+    planned !== "starlink" &&
+    planned !== "no_starlink"
       ? [baseline.flight_number]
       : []),
     ...itineraries.flatMap((it) =>
@@ -2996,11 +3002,13 @@ function toolPlanStarlinkItinerary(
   const nonstopNote = routeOddsNote(cfg, reader, byOdds, orig, dest, dateStr || null)?.text;
   const baselineOdds = !baseline
     ? ""
-    : sparseNonstop
-      ? `**Occasional nonstop** (${sparseFlight ?? "United nonstop"}, seen only occasionally — it may not operate on the requested date${dayNote}): ${nonstopStats}`
-      : hasNonstop
-        ? `**Nonstop baseline** (${baseline.flight_number ?? "typical nonstop"}${baseline.established === false ? ", seen once this week — may not be a regular nonstop" : ""}${dayNote}): ${nonstopStats}`
-        : `**No United nonstop** ${orig}→${dest} has been observed, so every option connects (straight-line flying time ~${fmtBaseH(baseline.duration_hours)} for reference).`;
+    : baseline.departed
+      ? `**No nonstop left today**: those on record from ${orig} to ${dest} were due to leave already.`
+      : sparseNonstop
+        ? `**Occasional nonstop** (${sparseFlight ?? "United nonstop"}, seen only occasionally — it may not operate on the requested date${dayNote}): ${nonstopStats}`
+        : hasNonstop
+          ? `**Nonstop baseline** (${baseline.flight_number ?? "typical nonstop"}${baseline.established === false ? ", seen once this week — may not be a regular nonstop" : ""}${dayNote}): ${nonstopStats}`
+          : `**No United nonstop** ${orig}→${dest} has been observed, so every option connects (straight-line flying time ~${fmtBaseH(baseline.duration_hours)} for reference).`;
   const baselineLine = [baselineOdds, nonstopNote].filter(Boolean).join("\n\n");
 
   // The planner searched nonstops alone for such a trip: say connections went
@@ -3042,7 +3050,7 @@ function toolPlanStarlinkItinerary(
       ? `otherwise advise checking whether the occasional nonstop${sparseFlight ? ` (${sparseFlight})` : ""} operates on the date, else the fastest United connection`
       : hasNonstop
         ? "otherwise advise booking the nonstop — no Starlink routing meaningfully improves odds on mainline-only routes"
-        : "otherwise advise the fastest United connection — there is no nonstop to fall back on";
+        : `otherwise advise the fastest United connection — ${baseline?.departed ? "today's nonstops on record were due to leave already" : "there is no nonstop to fall back on"}`;
     const why = empty ? `\n\n${emptyPlanMessage(empty, dest)}` : "";
     return textResult(
       `${headline}${baselineLine ? `\n\n${baselineLine}` : ""}${why}\n\nNo reasonable path through the Starlink route graph connects these airports. This may be a mainline-only route, where fleet-wide coverage is much lower than on express.\n\n**Fallbacks**: (1) \`search_starlink_flights\` with just \`destination="${dest}"\` or \`origin="${orig}"\` — near-term assignments to Starlink aircraft may exist even when historical probability is low; (2) if the user has a specific flight, \`predict_flight_starlink\` for a per-flight estimate; (3) ${lastResort}.`
@@ -3082,7 +3090,7 @@ function toolPlanStarlinkItinerary(
         : "";
     const unassigned =
       leg.seen_on_date === false && leg.date
-        ? `; no Starlink aircraft is assigned to it on ${leg.date} so far, so its odds that day are lower than usual: it may fly on another aircraft or not at all`
+        ? `; no Starlink aircraft is assigned to it on ${leg.date} so far: it may fly on another aircraft or not at all`
         : "";
     const when = !leg.typical_departure
       ? ""

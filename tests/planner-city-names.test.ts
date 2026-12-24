@@ -250,9 +250,9 @@ describe("the planner page", () => {
     // the clock line naming the origin's city from the answer (some 65 bytes),
     // grey odds on a flight that no longer goes (some 20 bytes), and the note
     // beside odds that rest mostly on other planes (some 320 bytes), and what a
-    // plan doesn't know of the day (some 600 bytes) alone; the
-    // names table would add some 17 KB.
-    expect(ownCode.length).toBeLessThan(26_700);
+    // plan doesn't know of the day (some 600 bytes) or of a nonstop that has
+    // left (some 90 bytes) alone; the names table would add some 17 KB.
+    expect(ownCode.length).toBeLessThan(26_800);
   });
 
   test("the airports the airline flies lead the list: codes only, from the page's own routes", () => {
