@@ -114,7 +114,7 @@ describe("the programme state is read from the phase table and the held-back lis
     // The 787-9's wording at each clock is held in year-turn-answers.test.ts.
     expect(qatarPhaseNote(full)).toStartWith("777, A350 and 787-8 fleets done; 787-9 installs ");
     expect(qatarPhaseNote(full)).toEndWith(
-      ". The A380, A330, narrowbodies and freighters are not in the announced programme."
+      ". The A380, A330, A320, 737 and freighters are not in the announced programme."
     );
     const finished = qatarProgrammeState({ ...phases, "B787-9": "confirmed" }, []);
     expect(finished.installing).toEqual([]);

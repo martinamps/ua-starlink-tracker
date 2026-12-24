@@ -15,8 +15,8 @@
  * not a per-tail wifi source like the United verifier.
  *
  * For Qatar that's enough: B777 + A350 + 787-8 are 100% Starlink (complete
- * Q2 2025 / Dec 2025 / Aug 2026), 787-9 is rolling, A380/A330/narrowbody have
- * no plan. The
+ * Q2 2025 / Dec 2025 / Aug 2026), 787-9 is rolling, the A321neo is unconfirmed,
+ * A380/A330/A320/737 have no plan. The
  * equipment code per scheduled flight + date is the verdict.
  *
  * No auth, no captcha observed (10 rapid requests all returned 200), 500-1500ms
@@ -240,7 +240,7 @@ export type QatarWifi = "Starlink" | "Rolling" | "None";
 export function qatarEquipmentToWifi(equipmentCode: string | null | undefined): QatarWifi {
   const phase = qatarStarlinkPhase(qatarEquipment(equipmentCode)?.family ?? null);
   if (phase === "confirmed") return "Starlink";
-  if (phase === "rolling") return "Rolling";
+  if (phase === "rolling" || phase === "unconfirmed") return "Rolling";
   return "None";
 }
 
@@ -249,7 +249,8 @@ export type QatarClass = "yes" | "rolling" | "no" | "unknown";
 /**
  * Read-time answer class for an equipment code. Unlike qatarEquipmentToWifi,
  * an unmapped or missing code is "unknown", never "no", so a new Qatar code
- * can't silently become a confident negative. A phase-table edit reclassifies
+ * can't silently become a confident negative. A type we know but nobody has
+ * confirmed (the A321neo) is "unknown" too. A phase-table edit reclassifies
  * every stored row on the next read.
  */
 export function qatarEquipmentClass(equipmentCode: string | null | undefined): QatarClass {

@@ -5,6 +5,7 @@ import { BY_TYPE_SUM_LABEL, ownCountAsOf, ownFigureNote } from "../published-cou
 import {
   QATAR_787_GOAL_SAID,
   QATAR_787_NO_LATER_WORD,
+  QATAR_A321_REPORT,
   type QatarProgrammeState,
   listedTypes,
   qatar787GoalPassed,
@@ -32,6 +33,13 @@ const rolling787Line = () =>
   qatar787GoalPassed()
     ? `A 787-9 may or may not: its installs were ${QATAR_787_GOAL_SAID}, and ${QATAR_787_NO_LATER_WORD}.`
     : `A 787-9 may or may not yet: its installs were ${QATAR_787_GOAL_SAID}.`;
+
+/** The new A321neo, while the phase table lists it unconfirmed: the report as a
+ * report. One text node, for the reason given below. */
+const a321Line = (s: QatarProgrammeState) =>
+  s.unconfirmed.length > 0
+    ? ` The new A321neo (A321LR) isn't confirmed: ${QATAR_A321_REPORT}.`
+    : "";
 
 // The page's other words on the type still installing turn by the same rule.
 // "Installing", "is fitting … now" and "is being fitted now" name no date, but
@@ -94,7 +102,7 @@ function NewestReport() {
   );
 }
 
-// No fleet percentage: the roster includes A380s, A330s, narrowbodies and
+// No fleet percentage: the roster includes A380s, A330s, A320s and
 // freighters the programme excludes (rosterIsProgramScope false), so a blended
 // share would understate a 777 passenger's odds and overstate an A380's.
 const QRHero = ({ stats, statSentence }: HeroProps) => {
@@ -198,7 +206,7 @@ export const content: AirlineContent = {
           </>
         )}
         {s.installing.length > 0 && !passed && <>, and is fitting its {plural(s.installing)} now</>}
-        {`.${s.installing.length > 0 && passed ? ` Its ${installsAfterGoal(listedTypes(s.installing))}.` : ""} The A380, A330 and narrowbodies are not in the programme.`}
+        {`.${s.installing.length > 0 && passed ? ` Its ${installsAfterGoal(listedTypes(s.installing))}.` : ""}${a321Line(s)} The A380, A330, A320 and 737 are not in the programme.`}
       </>
     );
   },
@@ -221,7 +229,7 @@ export const content: AirlineContent = {
                 qatar787GoalPassed()
                   ? `The ${installsAfterGoal("787-9")}.`
                   : "The 787-9 fleet is being fitted now."
-              } The A380, A330, A320-family narrowbodies and freighters are not in the programme.`}
+              }${a321Line(qatarProgrammeState())} The A380, A330, A320, 737 and freighters are not in the programme.`}
               <HeldBackNote />
             </p>
           ),
@@ -239,8 +247,9 @@ export const content: AirlineContent = {
           q: "Does my Qatar Airways flight have Starlink?",
           a: () => (
             <p>
-              It depends on the aircraft type. <FittedTypes /> {rolling787Line()} The A380, A330 and
-              narrowbodies don't. Check your flight number and date to see the scheduled type.
+              It depends on the aircraft type. <FittedTypes />{" "}
+              {`${rolling787Line()}${a321Line(qatarProgrammeState())}`} The A380, A330, A320 and 737
+              don't. Check your flight number and date to see the scheduled type.
             </p>
           ),
         },

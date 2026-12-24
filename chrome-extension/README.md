@@ -146,11 +146,11 @@ depends on the airline:
   instead: a few named aircraft of each type aren't confirmed fitted, Qatar
   publishes the type and not the aircraft, so the badge gives the fitted share
   of that type, rounded down (~84% and ~93% when this was written). A 787-9
-  (installs under way), A380, A330 or narrowbody shows no badge. Further out,
-  a gray "Starlink ~NN%" appears only when the flight number flew a fitted
-  type on nearly all (~93%+) of its recent operating days; the number is a
-  conservative lower bound, rounded down, and a flight that often swaps
-  aircraft gets no badge.
+  (installs under way), A321neo (not confirmed), A380, A330, A320 or 737 shows
+  no badge. Further out, a gray "Starlink ~NN%" appears only when the flight
+  number flew a fitted type on nearly all (~93%+) of its recent operating
+  days; the number is a conservative lower bound, rounded down, and a flight
+  that often swaps aircraft gets no badge.
 
 ## How it works
 

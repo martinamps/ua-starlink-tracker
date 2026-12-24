@@ -10109,6 +10109,9 @@ function passengerPhases(code: AirlineCode, reader: ScopedReader): TypePhase[] |
       .map(([family, phase]) => {
         const c = counts.get(family);
         const held = heldBack.get(family);
+        // A fleet list names aircraft before the airline takes them, so a type
+        // whose first has just arrived gets its row and no count.
+        if (c && phase === "unconfirmed") return { family, label: c.label, phase };
         return c
           ? {
               family,

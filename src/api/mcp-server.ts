@@ -53,6 +53,7 @@ import {
   mcpScopeAirlines,
   siteForAirline,
   verifierReadsWifi,
+  wifiPhaseFamilies,
 } from "../airlines/registry";
 import {
   type AirlineOwnCount,
@@ -245,6 +246,7 @@ import {
   type QatarLeg,
   type QatarVerdict,
   addDaysISO,
+  qatarA321RouteWords,
   qatarHistoryReason,
   qatarNoDataReason,
   qatarRollingRouteWords,
@@ -2536,8 +2538,9 @@ function hubLookupRouteLines(getReader: GetReader, origin: string, destination: 
   const flights = [...new Set(rows.map((r) => r.flight_number))];
   const shown = flights.slice(0, 5).join(", ") + (flights.length > 5 ? ", …" : "");
   const rollingWords = qatarRollingRouteWords(rolling);
+  const a321Words = qatarA321RouteWords(rows.map((r) => r.equipment_code));
   return [
-    `- **Qatar Airways**: ${yes} of ${rows.length} scheduled departures in the next ~${QATAR_PUBLISHED_DAYS_FORWARD} days on Starlink-fitted aircraft types${rollingWords.count} (${shown}).${rollingWords.sentence} Starlink follows the aircraft type, so use check_flight with the QR flight number and date for a per-flight answer.`,
+    `- **Qatar Airways**: ${yes} of ${rows.length} scheduled departures in the next ~${QATAR_PUBLISHED_DAYS_FORWARD} days on Starlink-fitted aircraft types${rollingWords.count}${a321Words.count} (${shown}).${rollingWords.sentence}${a321Words.sentence} Starlink follows the aircraft type, so use check_flight with the QR flight number and date for a per-flight answer.`,
   ];
 }
 
@@ -3540,11 +3543,15 @@ ${lines.join("\n")}`;
   // A type the chart counts more of than we name: both, each said as whose.
   const gaps = programme?.chartGaps;
   const chartTypes = new Map((gaps?.types ?? []).map((t) => [t.family, t]));
+  const typePhases = wifiPhaseFamilies(cfg.code);
   const familyLines = reader
     .getFleetPageData()
     .families.filter((f) => f.family !== "unknown")
     .map((f) => {
       if (f.outsideProgramme) return `- ${f.family}: ${f.outsideProgramme.label} (${f.total})`;
+      // "0 of 7 (0%)" would read as a no.
+      if (typePhases?.[f.family] === "unconfirmed")
+        return `- ${f.family}: not confirmed either way`;
       const line = `- ${f.family}: ${f.starlink} of ${f.total} (${pctLabel(f.starlink, f.total)})`;
       const c = chartTypes.get(f.family);
       return c && gaps

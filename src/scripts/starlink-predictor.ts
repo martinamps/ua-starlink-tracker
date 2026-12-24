@@ -1652,7 +1652,7 @@ function communityPrediction(
   return { kind: "type_progress", types, guideUpdated, guideStale };
 }
 
-const PHASE_ORDER: readonly WifiPhase[] = ["confirmed", "rolling", "negative"];
+const PHASE_ORDER: readonly WifiPhase[] = ["confirmed", "rolling", "unconfirmed", "negative"];
 
 /**
  * Phase groups when the carrier's family table spans BOTH confirmed and
@@ -2683,6 +2683,7 @@ export function carrierPredictionTelemetry(answer: CarrierPrediction | RouteComp
 const PHASE_LABEL: Record<WifiPhase, string> = {
   confirmed: "Starlink (rollout complete)",
   rolling: "mid-installation",
+  unconfirmed: "not confirmed either way",
   negative: "no Starlink",
 };
 

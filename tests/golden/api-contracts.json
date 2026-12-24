@@ -970,7 +970,7 @@
       "airline": "Qatar Airways",
       "confidence": "no_data",
       "basis": "schedule",
-      "reason": "We haven't observed QR8888 on the Qatar routes we track yet (selected Qatar routes only; Qatar publishes the aircraft type about 6 days before departure). Qatar reports its 777, A350 and 787-8 fleets fitted; 787-9 installs are under way; A380, A330 and narrowbodies aren't in the program.",
+      "reason": "We haven't observed QR8888 on the Qatar routes we track yet (selected Qatar routes only; Qatar publishes the aircraft type about 6 days before departure). Qatar reports its 777, A350 and 787-8 fleets fitted; 787-9 installs are under way; its new A321neo (A321LR) isn't confirmed either way; A380, A330, A320 and 737 aren't in the program.",
       "flights": []
     }
   },
@@ -989,7 +989,7 @@
       "airline": "Qatar Airways",
       "confidence": "no_data",
       "basis": "history",
-      "reason": "We haven't observed QR8888 on the Qatar routes we track yet (selected Qatar routes only; Qatar publishes the aircraft type about 6 days before departure). Qatar reports its 777, A350 and 787-8 fleets fitted; 787-9 installs are under way; A380, A330 and narrowbodies aren't in the program.",
+      "reason": "We haven't observed QR8888 on the Qatar routes we track yet (selected Qatar routes only; Qatar publishes the aircraft type about 6 days before departure). Qatar reports its 777, A350 and 787-8 fleets fitted; 787-9 installs are under way; its new A321neo (A321LR) isn't confirmed either way; A380, A330, A320 and 737 aren't in the program.",
       "flights": []
     }
   },
@@ -1619,7 +1619,7 @@
       "hasStarlink": null,
       "airline": "Qatar Airways",
       "confidence": "no_data",
-      "reason": "We haven't observed QR8888 on the Qatar routes we track yet (selected Qatar routes only; Qatar publishes the aircraft type about 6 days before departure). Qatar reports its 777, A350 and 787-8 fleets fitted; 787-9 installs are under way; A380, A330 and narrowbodies aren't in the program.",
+      "reason": "We haven't observed QR8888 on the Qatar routes we track yet (selected Qatar routes only; Qatar publishes the aircraft type about 6 days before departure). Qatar reports its 777, A350 and 787-8 fleets fitted; 787-9 installs are under way; its new A321neo (A321LR) isn't confirmed either way; A380, A330, A320 and 737 aren't in the program.",
       "flights": []
     }
   },
@@ -2677,7 +2677,7 @@
         "content": [
           {
             "type": "text",
-            "text": "QR8888 on 2026-09-20: We haven't observed QR8888 on the Qatar routes we track yet (selected Qatar routes only; Qatar publishes the aircraft type about 6 days before departure). Qatar reports its 777, A350 and 787-8 fleets fitted; 787-9 installs are under way; A380, A330 and narrowbodies aren't in the program."
+            "text": "QR8888 on 2026-09-20: We haven't observed QR8888 on the Qatar routes we track yet (selected Qatar routes only; Qatar publishes the aircraft type about 6 days before departure). Qatar reports its 777, A350 and 787-8 fleets fitted; 787-9 installs are under way; its new A321neo (A321LR) isn't confirmed either way; A380, A330, A320 and 737 aren't in the program."
           }
         ]
       }

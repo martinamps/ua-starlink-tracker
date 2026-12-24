@@ -13,6 +13,7 @@ import {
   AIRLINES,
   QATAR_787_GOAL_SAID,
   QATAR_787_NO_LATER_WORD,
+  QATAR_A321_REPORT,
   SITES,
   qatar787GoalPassed,
   qatarPhaseNote,
@@ -48,6 +49,8 @@ import { jsonOf, makeFreshDb, mcpReq, mcpTool, readableText, req, toolText, utc 
 const BEFORE_TURN = "2026-12-31T23:59:59Z";
 const AFTER_TURN = "2027-01-01T00:00:00Z";
 const ms = (iso: string) => Date.parse(iso);
+/** The A321neo's sentence, which follows the 787-9's wherever types are listed. */
+const A321_LINE = `The new A321neo (A321LR) isn't confirmed: ${QATAR_A321_REPORT}.`;
 const DEFAULT_NOTE = "A date named here has passed, and we hold no later word on it.";
 /** A time named with no year, which reads as another year once one turns. */
 const YEARLESS =
@@ -123,11 +126,11 @@ describe("Qatar's 787 goal is said as Qatar's, and as passed from January 1, 202
 
   test("the rollout line", () => {
     expect(qatarPhaseNote(full, ms(BEFORE_TURN))).toBe(
-      "777, A350 and 787-8 fleets done; 787-9 installs under way (on track to finish by the end of 2026, Qatar said in August 2026). The A380, A330, narrowbodies and freighters are not in the announced programme."
+      `777, A350 and 787-8 fleets done; 787-9 installs under way (on track to finish by the end of 2026, Qatar said in August 2026). ${A321_LINE} The A380, A330, A320, 737 and freighters are not in the announced programme.`
     );
     const after = qatarPhaseNote(full, ms(AFTER_TURN));
     expect(after).toBe(
-      "777, A350 and 787-8 fleets done; 787-9 installs were on track to finish by the end of 2026, Qatar said in August 2026, and we hold no later word from Qatar that they are finished. The A380, A330, narrowbodies and freighters are not in the announced programme."
+      `777, A350 and 787-8 fleets done; 787-9 installs were on track to finish by the end of 2026, Qatar said in August 2026, and we hold no later word from Qatar that they are finished. ${A321_LINE} The A380, A330, A320, 737 and freighters are not in the announced programme.`
     );
     expect(after).not.toMatch(AHEAD);
   });
@@ -186,12 +189,12 @@ describe("Qatar's 787 goal is said as Qatar's, and as passed from January 1, 202
     for (const [iso, said, not] of [
       [
         BEFORE_TURN,
-        `A 787-9 may or may not yet: its installs were ${QATAR_787_GOAL_SAID}. The A380`,
+        `A 787-9 may or may not yet: its installs were ${QATAR_787_GOAL_SAID}. ${A321_LINE} The A380`,
         QATAR_787_NO_LATER_WORD,
       ],
       [
         AFTER_TURN,
-        `A 787-9 may or may not: its installs were ${QATAR_787_GOAL_SAID}, and ${QATAR_787_NO_LATER_WORD}. The A380`,
+        `A 787-9 may or may not: its installs were ${QATAR_787_GOAL_SAID}, and ${QATAR_787_NO_LATER_WORD}. ${A321_LINE} The A380`,
         "may or may not yet",
       ],
     ] as const) {
@@ -226,10 +229,9 @@ describe("Qatar's 787 goal is said as Qatar's, and as passed from January 1, 202
 
     const before = await page(qatarApp(BEFORE_TURN, "2027-01-01").app, "/", qrHost);
     expect(before.text).toContain(
-      "aren't confirmed, and is fitting its 787-9s now. The A380, A330 and narrowbodies are not in the programme."
+      `aren't confirmed, and is fitting its 787-9s now. ${A321_LINE} The A380, A330, A320 and 737 are not in the programme.`
     );
-    const beforeAnswer =
-      "its Boeing 787-8 fleet since August 2026. The 787-9 fleet is being fitted now. The A380, A330, A320-family narrowbodies and freighters are not in the programme.";
+    const beforeAnswer = `its Boeing 787-8 fleet since August 2026. The 787-9 fleet is being fitted now. ${A321_LINE} The A380, A330, A320, 737 and freighters are not in the programme.`;
     expect(before.text).toContain(beforeAnswer);
     expect(structured(before.html)).toContain(beforeAnswer);
     expect(count(before.text, "787-9 installing")).toBe(2);
@@ -238,9 +240,9 @@ describe("Qatar's 787 goal is said as Qatar's, and as passed from January 1, 202
 
     const after = await page(qatarApp(AFTER_TURN, "2027-01-01").app, "/", qrHost);
     expect(after.text).toContain(
-      `aren't confirmed. Its ${dated} The A380, A330 and narrowbodies are not in the programme.`
+      `aren't confirmed. Its ${dated} ${A321_LINE} The A380, A330, A320 and 737 are not in the programme.`
     );
-    const afterAnswer = `its Boeing 787-8 fleet since August 2026. The ${dated} The A380, A330, A320-family narrowbodies and freighters are not in the programme.`;
+    const afterAnswer = `its Boeing 787-8 fleet since August 2026. The ${dated} ${A321_LINE} The A380, A330, A320, 737 and freighters are not in the programme.`;
     expect(after.text).toContain(afterAnswer);
     expect(structured(after.html)).toContain(afterAnswer);
     expect(count(after.text, "787-9 not confirmed finished")).toBe(2);
@@ -273,7 +275,9 @@ describe("Qatar's 787 goal is said as Qatar's, and as passed from January 1, 202
       []
     );
     for (const iso of [BEFORE_TURN, AFTER_TURN]) {
-      expect(qatarPhaseNote(finished, ms(iso)), iso).not.toContain("2026");
+      const note = qatarPhaseNote(finished, ms(iso));
+      expect(note, iso).toContain(A321_LINE);
+      expect(note.replace(A321_LINE, ""), iso).not.toContain("2026");
     }
   });
 });
@@ -442,10 +446,10 @@ describe("Qatar's other 787-9 lines turn with the same clock", () => {
 
   test("the three lines, word for word, either side of the turn", () => {
     expect(qatarFamilySentence(ms(BEFORE_TURN))).toBe(
-      "Qatar reports its 777, A350 and 787-8 fleets fitted; 787-9 installs are under way; A380, A330 and narrowbodies aren't in the program."
+      "Qatar reports its 777, A350 and 787-8 fleets fitted; 787-9 installs are under way; its new A321neo (A321LR) isn't confirmed either way; A380, A330, A320 and 737 aren't in the program."
     );
     expect(qatarFamilySentence(ms(AFTER_TURN))).toBe(
-      `Qatar reports its 777, A350 and 787-8 fleets fitted; 787-9 ${DATED_NOTE}; A380, A330 and narrowbodies aren't in the program.`
+      `Qatar reports its 777, A350 and 787-8 fleets fitted; 787-9 ${DATED_NOTE}; its new A321neo (A321LR) isn't confirmed either way; A380, A330, A320 and 737 aren't in the program.`
     );
     expect(qatarSomeRollingNote(ms(BEFORE_TURN))).toBe("787-9 installs are mid-rollout.");
     expect(qatarSomeRollingNote(ms(AFTER_TURN))).toBe(`787-9 ${DATED_NOTE}.`);
@@ -574,10 +578,10 @@ describe("Qatar's other 787-9 lines turn with the same clock", () => {
       expect(b.any.reason).toStartWith(opens);
       expect(a.any.reason).toStartWith(opens);
       expect(b.any.reason).toEndWith(
-        "787-9 installs are under way; A380, A330 and narrowbodies aren't in the program."
+        "787-9 installs are under way; its new A321neo (A321LR) isn't confirmed either way; A380, A330, A320 and 737 aren't in the program."
       );
       expect(a.any.reason).toEndWith(
-        `787-9 ${DATED_NOTE}; A380, A330 and narrowbodies aren't in the program.`
+        `787-9 ${DATED_NOTE}; its new A321neo (A321LR) isn't confirmed either way; A380, A330, A320 and 737 aren't in the program.`
       );
     }
   );
@@ -691,7 +695,7 @@ describe("Qatar's forecast by type turns with the same clock; Hawaiian's does no
     const lead =
       "Starlink on Qatar Airways is determined by aircraft type — B777/A350/B787-8: Starlink (rollout complete); B787-9: ";
     const rest =
-      "; B777F/B747F/A380/A330/A320/B737: no Starlink. Check a specific flight and date to see which aircraft type is scheduled.";
+      "; A321: not confirmed either way; B777F/B747F/A380/A330/A320/B737: no Starlink. Check a specific flight and date to see which aircraft type is scheduled.";
     expect((await qatarDoors(BEFORE_TURN)).undated.message).toBe(`${lead}${WORD}${rest}`);
     expect((await qatarDoors(AFTER_TURN)).undated.message).toBe(
       `${lead}installs were on track to finish by the end of 2026, Qatar said in August 2026, and we hold no later word from Qatar that they are finished${rest}`
@@ -728,7 +732,7 @@ describe("Qatar's forecast by type turns with the same clock; Hawaiian's does no
     const table = wifiPhaseFamilies("QR") ?? {};
     const answer: CarrierPrediction = {
       kind: "type_split",
-      groups: (["confirmed", "rolling", "negative"] as const)
+      groups: (["confirmed", "rolling", "unconfirmed", "negative"] as const)
         .map((phase) => ({
           phase,
           families: Object.keys(table).filter((f) => table[f] === phase),

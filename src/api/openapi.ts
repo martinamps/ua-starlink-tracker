@@ -222,7 +222,7 @@ const SCHEMAS: Record<string, Schema> = {
     {
       hasStarlink: orNull(
         bool(
-          "By the scheduled aircraft type: `true` for a type fully fitted, `false` for a type outside Qatar's Starlink programme, `null` for a type still being fitted, mixed equipment, or an answer by odds."
+          "By the scheduled aircraft type: `true` for a type fully fitted, `false` for a type outside Qatar's Starlink programme, `null` for a type still being fitted or not confirmed, mixed equipment, or an answer by odds."
         )
       ),
       airline: str(),

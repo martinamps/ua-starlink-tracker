@@ -23,11 +23,13 @@ import { zeroPaddedVariants } from "../airlines/flight-number";
 import {
   QATAR_787_GOAL_SAID,
   QATAR_787_NO_LATER_WORD,
+  QATAR_A321_REPORT,
   qatar787GoalPassed,
   qatarEquipment,
   qatarEquipmentCodeOfType,
   qatarHeldBackTails,
 } from "../airlines/registry";
+import { longDate } from "../components/ui/format";
 import type { QatarHistoryRow, QatarScheduleRow } from "../database/database";
 import type { ScopedReader } from "../database/reader";
 import {
@@ -68,6 +70,28 @@ const WILSON_Z_90 = 1.645;
 // ends inside the horizon of the fetch that recorded it.
 const TRUSTED_ABSENCE_DAYS = QATAR_PUBLISHED_DAYS_FORWARD - 1;
 const PUBLISH_HORIZON_DAYS = 6;
+
+/**
+ * Flights reported to get Qatar's new A321neo, and from which day. Past
+ * days can't show a change of aircraft that hasn't flown, and Qatar publishes
+ * the type only about six days ahead, so until then a number that flew A320s
+ * for weeks read "0%, high confidence" on a date its aircraft is due to change.
+ * Kept by flight number, as the sources name them: the other flights on these
+ * routes have no reported change and keep their odds. A row stops counting by
+ * itself once a whole history window has passed since its day, because every
+ * past day read then is from after the change. Left out: QR185/186, due to fly
+ * it on January 4 alone, and QR1054/1055 to Abu Dhabi, a route we don't read.
+ */
+const REPORTED_A321_FLIGHTS: ReadonlyArray<{
+  flights: readonly string[];
+  from: string;
+  by: string;
+}> = [
+  // https://simpleflying.com/qatar-airways-adds-1st-ever-airbus-a321lr-routes/
+  { flights: ["QR189", "QR190"], from: "2027-01-05", by: "Simple Flying, November 23, 2026" },
+  // https://terminair.com/story/236657-qatar-airways-receives-its-first-airbus-a321neo
+  { flights: ["QR93", "QR94"], from: "2027-02-17", by: "Terminair, December 16, 2026" },
+];
 
 export interface QatarLeg {
   flight_number: string;
@@ -210,6 +234,10 @@ export type QatarVerdict =
       season: { query: string | null; used: string; shifted: boolean; tooFar: boolean };
       mostlyRolling: boolean;
       partly?: QatarTypeShare[];
+      undecided: boolean;
+      /** The A321neo is reported to fly this number by the asked
+       * date, so its past days give no odds. */
+      reportedChange?: { from: string; by: string };
       swapRisk?: boolean;
       /** swapRisk: flown days first published on a fitted type, and how many
        * of those Qatar moved off one before departure. */
@@ -317,6 +345,9 @@ export interface QatarHistoryStats {
   /** 787-9 (installs under way) is the most common type: a maybe, so no
    * yes-share floor is reported. */
   mostlyRolling: boolean;
+  /** Too many days on a type we can call neither way: counting them as a no
+   * would turn "not known" into "unlikely", so no floor is reported. */
+  undecided: boolean;
   /** Fitted types among the yes days that have held-back aircraft; the
    * probability is already scaled by their fitted share. Absent when none. */
   partly?: QatarTypeShare[];
@@ -393,6 +424,8 @@ export function qatarHistoryStats(
   const mostlyRolling =
     rollingDays > 0 && rollingDays >= yesDays && rollingDays >= noDays + unknownDays;
 
+  const undecided = unknownDays >= yesDays && unknownDays > nDays * SWAP_RISK_SHARE;
+
   // A yes day on a partly fitted type is a yes only for its fitted share. The
   // Wilson bound covers which type flies; the share is a known proportion of
   // that type, so it scales the bound rather than entering the sample.
@@ -420,13 +453,14 @@ export function qatarHistoryStats(
     noDays,
     unknownDays,
     probability:
-      !season.tooFar && !mostlyRolling && nDays >= MIN_PROBABILITY_DAYS
+      !season.tooFar && !mostlyRolling && !undecided && nDays >= MIN_PROBABILITY_DAYS
         ? wilsonLowerBound(yesDays, nDays) * fittedShare
         : null,
     grade,
     mix: [...mixMap.values()].sort((a, b) => b.count - a.count),
     season,
     mostlyRolling,
+    undecided,
     ...(partly.size > 0 ? { partly: [...partly.values()] } : {}),
   };
 }
@@ -647,7 +681,7 @@ export function qatarFamilySentence(nowMs: number = Date.now()): string {
   const installs = qatar787GoalPassed(nowMs)
     ? `787-9 ${INSTALLS_AFTER_GOAL}`
     : "787-9 installs are under way";
-  return `Qatar reports its 777, A350 and 787-8 fleets fitted; ${installs}; A380, A330 and narrowbodies aren't in the program.`;
+  return `Qatar reports its 777, A350 and 787-8 fleets fitted; ${installs}; its new A321neo (A321LR) isn't confirmed either way; A380, A330, A320 and 737 aren't in the program.`;
 }
 
 export const QATAR_LOOKUP_LLMS_LINE =
@@ -667,6 +701,38 @@ export function qatarSomeRollingNote(nowMs: number = Date.now()): string {
   return qatar787GoalPassed(nowMs)
     ? `787-9 ${INSTALLS_AFTER_GOAL}.`
     : "787-9 installs are mid-rollout.";
+}
+
+const isA321 = (code: string | null) => qatarEquipment(code)?.family === "A321";
+
+/** What an A321neo answer says: the report as a report, and no yes or no. */
+export const QATAR_A321_NOTE = `Qatar's new A321neo (A321LR) isn't confirmed: ${QATAR_A321_REPORT}.`;
+
+/** The A321neo's part of the assistant's route line, as for the 787-9 below. */
+export function qatarA321RouteWords(codes: ReadonlyArray<string | null>): {
+  count: string;
+  sentence: string;
+} {
+  const n = codes.filter(isA321).length;
+  return n > 0
+    ? { count: `, ${n} more on the A321neo`, sentence: ` ${QATAR_A321_NOTE}` }
+    : { count: "", sentence: "" };
+}
+
+/** The reported change that covers this flight on this date, if any. */
+function reportedA321Change(
+  normalized: string,
+  date: string,
+  today: string
+): { from: string; by: string } | null {
+  return (
+    REPORTED_A321_FLIGHTS.find(
+      (c) =>
+        date >= c.from &&
+        today < addDaysISO(c.from, QATAR_HISTORY_WINDOW_DAYS) &&
+        c.flights.some((f) => qatarFlightVariants(f).includes(normalized))
+    ) ?? null
+  );
 }
 
 /** A route's departures on the 787-9, for the assistant's route line: `count`
@@ -709,9 +775,20 @@ function scheduleAnswer(
   );
   const withAirspace = (reason: string) => (airspace ? `${reason} ${airspace}` : reason);
   if (classes.has("unknown")) {
+    const unknown = active.filter((r) => r.klass === "unknown");
     const codes = [
-      ...new Set(active.filter((r) => r.klass === "unknown").map((r) => r.equipment_code)),
+      ...new Set(unknown.map((r) => r.equipment_code).filter((c) => !qatarEquipment(c))),
     ];
+    if (codes.length === 0) {
+      return {
+        ...base,
+        hasStarlink: null,
+        qclass: "unknown",
+        reason: withAirspace(
+          `Scheduled ${types} ${routeText(active)}. ${QATAR_A321_NOTE} This aircraft may or may not be equipped.`
+        ),
+      };
+    }
     for (const c of codes) noteUnknownCode(c);
     return {
       ...base,
@@ -876,6 +953,7 @@ export function resolveQatarVerdict(
         : "not_observed"
     );
   }
+  const change = reportedA321Change(normalized, date, today);
   return {
     kind: "qatar_history",
     window,
@@ -883,6 +961,7 @@ export function resolveQatarVerdict(
     daysOut,
     basis: "history",
     ...stats,
+    ...(change ? { probability: null, reportedChange: change } : {}),
     ...(notFetched ? { notFetched: true } : {}),
     ...(partlyPublished ? { partlyPublished: true } : {}),
   };
@@ -921,6 +1000,13 @@ export function qatarHistoryReason(
 ): string {
   const notes: string[] = [];
   if (v.rollingDays > 0 && !v.mostlyRolling) notes.push(qatarSomeRollingNote(nowMs));
+  if (v.reportedChange) {
+    const { from, by } = v.reportedChange;
+    notes.push(
+      `From ${longDate(from)}, Qatar is reported to fly its new A321neo as ${v.normalized} (${by}), so past days don't settle this one.`
+    );
+  }
+  if (v.reportedChange || v.mix.some((m) => isA321(m.equipment_code))) notes.push(QATAR_A321_NOTE);
   const seasonStart = v.season.query ? iataSeasonStart(v.season.query) : null;
   if (v.season.shifted && seasonStart) {
     notes.push(`Schedule season changes ${seasonStart}; equipment may shift.`);
@@ -952,6 +1038,10 @@ export function qatarHistoryReason(
       v.scheduledRow.arrival_airport,
     ]);
     return `Scheduled ${qatarEquipmentName(v.scheduledRow.equipment_code)} (Starlink-fitted type), but Qatar moved ${v.normalized} off a fitted type after publishing it on ${v.swapDays ?? 0} of its last ${n} flown day${n === 1 ? "" : "s"}; ${odds}.${partly}${tail}${airspace ? ` ${airspace}` : ""}`;
+  }
+  if (v.reportedChange) return `${PUBLISHES}. ${lastDays}.${tail}`;
+  if (v.undecided) {
+    return `${PUBLISHES}. ${lastDays} — ${v.unknownDays} on a type we can't answer for.${tail}`;
   }
   if (v.probability === null) {
     return `${PUBLISHES}. ${lastDays} — too few to estimate yet.${tail}`;

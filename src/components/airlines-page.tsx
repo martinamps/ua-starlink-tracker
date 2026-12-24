@@ -101,10 +101,10 @@ export interface TrackedLink {
 }
 
 /** One row of a type-determined program's answer: the whole family is in, out,
- * or mid-install. */
+ * mid-install, or not confirmed either way. */
 export interface TypePhase {
   family: string;
-  /** The roster's name for the row ("787-8", "A320 and A321neo"); aircraftName(family) otherwise. */
+  /** The roster's name for the row ("787-8", "A321neo"); aircraftName(family) otherwise. */
   label?: string;
   phase: WifiPhase;
   /** Roster counts for the family, when known. */
@@ -118,6 +118,7 @@ export interface TypePhase {
 const PHASE_LABEL: Record<WifiPhase, { text: string; tone: Tone }> = {
   confirmed: { text: "Starlink on every one", tone: "success" },
   rolling: { text: "Installing", tone: "warn" },
+  unconfirmed: { text: "Not confirmed", tone: "warn" },
   // "No Starlink planned" claims the airline ruled the type out. For some of
   // these it did (HA's 717s); for others it has simply never said (QR's A380s
   // and A330s — the registry's own note is "no installation plan announced").
