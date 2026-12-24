@@ -93,6 +93,7 @@ import type {
   WifiProvider,
 } from "../types";
 import type { AircraftTypePageData } from "../types";
+import { airborneWindow, isAirborneAt } from "../utils/airborne-window";
 import { airportCountry } from "../utils/airport-geo";
 import { isHandPlacedAirportPair } from "../utils/airport-tz";
 import { DB_PATH } from "../utils/constants";
@@ -10134,7 +10135,7 @@ export function computePulse(
         aircraftType: f.aircraft,
       };
     });
-  const airborneNow = legs.filter((l) => l.departure <= nowSec && l.arrival > nowSec).length;
+  const airborneNow = legs.filter((l) => isAirborneAt(l, nowSec)).length;
 
   if (rows.length === 0) {
     return {
@@ -10152,15 +10153,18 @@ export function computePulse(
 
   const events: Array<[number, number]> = [];
   let totalSec = 0;
-  let lastArrival = 0;
+  // The last second any stored leg is off the ground: the line ends there, so
+  // its low is a real one and not the end of the schedule.
+  let lastAloft = 0;
   for (const f of rows) {
-    events.push([f.d, 1], [f.a + 1, -1]);
+    const { liftoff, landing } = airborneWindow(f.d, f.a);
+    events.push([liftoff, 1], [landing, -1]);
     totalSec += f.a - f.d;
-    if (f.a > lastArrival) lastArrival = f.a;
+    if (landing - 1 > lastAloft) lastAloft = landing - 1;
   }
   events.sort((a, b) => a[0] - b[0] || b[1] - a[1]);
 
-  const winEnd = Math.min(lastArrival, winCap);
+  const winEnd = Math.min(lastAloft, winCap);
   const step = PULSE_STEP_SEC;
   const sparkline: number[] = [];
   let airborne = 0;
