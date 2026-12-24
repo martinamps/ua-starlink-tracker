@@ -95,7 +95,7 @@ import type {
 import type { AircraftTypePageData } from "../types";
 import { airborneWindow, isAirborneAt } from "../utils/airborne-window";
 import { airportCountry } from "../utils/airport-geo";
-import { isHandPlacedAirportPair } from "../utils/airport-tz";
+import { icaoToIata, isHandPlacedAirportPair } from "../utils/airport-tz";
 import { DB_PATH } from "../utils/constants";
 import { excludeMassWriteDays } from "../utils/install-rate";
 import type { JobStampStore } from "../utils/job-runner";
@@ -2259,6 +2259,10 @@ export function getDailyInstalls(
  * swapped off after our last read of it still holds the row at departure
  * time. The claim waits, on this job's next runs, for as long as the row does.
  *
+ * Nor after a flight our own check had already read Starlink on
+ * (readOnEarlierFlight): departure_log follows only the planes we count, so a
+ * plane found on one flight and counted hours later has none of them there.
+ *
  * Returns only the rows inserted by THIS call, so the caller can notify
  * exactly once per tail.
  */
@@ -2314,7 +2318,10 @@ export function recordFirstFlights(db: Database, now = unixNow()): FirstFlight[]
   // An earliest leg that isScheduledLeg refuses means abstain, not "try the next
   // one": only its airports speak against it, and they can be wrong.
   const candidates = raw.filter(
-    (c) => isScheduledLeg(db, c.airline, c.origin, c.destination) && seenOnFlight(db, c)
+    (c) =>
+      isScheduledLeg(db, c.airline, c.origin, c.destination) &&
+      seenOnFlight(db, c) &&
+      !readOnEarlierFlight(db, c)
   );
   if (candidates.length === 0) return [];
 
@@ -2364,6 +2371,40 @@ function seenOnFlight(db: Database, c: FirstFlightCandidate): boolean {
   const flight = slotFlightKey(c.flight_number, c.airline);
   return getAdsbFlightDrawsOfTail(db, c.tail_number, c.departed_at, c.arrives_at).some(
     (d) => d.flight_number === flight
+  );
+}
+
+/**
+ * Did united.com already show Starlink on this plane, for another flight, when
+ * we checked it before this one left? A check looks at the plane's next flight
+ * the site has a page for, so the other flight was nearly always the earlier
+ * one. N37325 was read on UA393 on 10 Dec 2026, counted that night, and claimed
+ * first on UA693: 3 of the 24 claims of the 30 days to 24 Dec. The read holds
+ * no departure time, so an earlier day of the same number and route is not told
+ * apart, nor is a later flight: one read before another was put in ahead of it
+ * (N78003 on UA917 out of San Francisco, the day before its ferry in), or on a
+ * check of the plane it was swapped with. Those claims are lost, since a wrong
+ * one never self-corrects. A claim under a number the site has no page for is
+ * not judged: the check would have passed it over for a later flight.
+ */
+function readOnEarlierFlight(db: Database, c: Omit<FirstFlight, "recorded_at">): boolean {
+  const flight = slotFlightKey(c.flight_number, c.airline);
+  if (c.airline !== "UA" || !flight || !/^UA\d+$/.test(flight)) return false;
+  const route = `${icaoToIata(c.origin)}-${icaoToIata(c.destination)}`;
+  const reads = db
+    .query(
+      `SELECT r.flight_number, r.route FROM starlink_verification_log r
+       WHERE r.tail_number = ? AND r.airline = 'UA' AND r.checked_at < ?
+         AND r.flight_number IS NOT NULL AND ${UNITED_STARLINK_READ_WHERE}
+         AND NOT EXISTS (
+           SELECT 1 FROM starlink_planes sp
+           WHERE sp.TailNumber = r.tail_number AND sp.airline = r.airline
+             AND ${mainlineFerrySql("r.flight_number", "sp.fleet")})`
+    )
+    .all(c.tail_number, c.departed_at) as Array<{ flight_number: string; route: string | null }>;
+  return reads.some(
+    (r) =>
+      slotFlightKey(r.flight_number, "UA") !== flight || (r.route !== null && r.route !== route)
   );
 }
 
@@ -2429,7 +2470,7 @@ function takeBackFirstFlights(db: Database, now: number): void {
 }
 
 /** First observed post-install departures for a set of tails. Rows recorded
- * before the ferry/charter and forum-date rules are held to them on read. */
+ * before the ferry/charter, forum-date and earlier-read rules are held to them on read. */
 export function getFirstFlights(
   db: Database,
   tails: readonly string[],
@@ -2451,8 +2492,8 @@ export function getFirstFlights(
     "ff",
     [...tails]
   );
-  return (db.query(q.sql).all(...q.params) as FirstFlight[]).filter((f) =>
-    isScheduledLeg(db, f.airline, f.origin, f.destination)
+  return (db.query(q.sql).all(...q.params) as FirstFlight[]).filter(
+    (f) => isScheduledLeg(db, f.airline, f.origin, f.destination) && !readOnEarlierFlight(db, f)
   );
 }
 
