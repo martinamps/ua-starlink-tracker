@@ -1425,9 +1425,13 @@ HTTP spans:
 `web.request` carries the requested path as `http.url`, without its query. Under
 `/check-flight/` a text that is no flight number is kept as `/check-flight/(not a
 flight number)`: it can be anything a visitor typed, an email address included.
+On any path, a part with an `@`, a space or a broken escape is kept as `(text)`,
+and so is what follows a flight number and is no date.
 A page that answers such a text puts its plain address in the address bar before
 the analytics script reads it (`plainAddress`, `src/server/app.ts`;
-`tests/typed-text-stays-out.test.ts`).
+`tests/typed-text-stays-out.test.ts`), and so does every page asked for with
+such a part, an email address in its query, or an airport or flight number there
+that nothing reads as one (`textFreeAddress`).
 
 A visitor on a Starlink address (`starlink_ip`) leaves less: every part of the
 path with a digit in it is kept as `(number)`, dates aside, so the span can't say

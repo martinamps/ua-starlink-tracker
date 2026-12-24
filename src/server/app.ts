@@ -1099,11 +1099,51 @@ function analyticsSnippet(site: SiteConfig): string {
  * deferred, reads it: a page answering text that is no flight, plane or
  * airport (an email address, a name) then counts as a visit to the plain page,
  * and that text is in no address to reload, share or go back to. Inline, since
- * a script that failed to load would leave the text to be sent.
+ * a script that failed to load would leave the text to be sent. The page's own
+ * script finds the query as it came in window.askedSearch.
  */
 function plainAddress(path: string): string {
   const js = JSON.stringify(path).replace(/</g, "\\u003c");
-  return `<script>history.replaceState(null,"",${js}+location.hash)</script>`;
+  return `<script>window.askedSearch=location.search;history.replaceState(null,"",${js}+location.hash)</script>`;
+}
+
+const analyticsWithPlainAddress = (site: SiteConfig, path: string | null): string =>
+  (path === null ? "" : plainAddress(path)) + analyticsSnippet(site);
+
+const NAMES_A_PLACE = new Set(["origin", "destination", "from", "to"]);
+
+/** Whether a page's own reader could make something of a query value. Every
+ * other name is ours or a link maker's, and only an email address is told
+ * from those. */
+function readableParam(name: string, value: string): boolean {
+  const typed = value.trim();
+  if (!typed) return true;
+  if (typed.includes("@")) return false;
+  if (NAMES_A_PLACE.has(name)) return resolveAirport(typed).kind !== "none";
+  if (name === "flight_number") {
+    return /^\d{1,4}$/.test(typed) || CANONICAL_FLIGHT_PERMALINK.test(hubFlightSpelling(typed));
+  }
+  return true;
+}
+
+/**
+ * The address of a page without what somebody typed that nothing here reads,
+ * or null when it holds none. A box sends such text along when Enter comes
+ * before the page's script, and a link can bring it to any page; a page that
+ * answers the text itself says its own plain address (shownAddress).
+ */
+export function textFreeAddress(url: URL): string | null {
+  const plain = new URL(url);
+  for (const name of new Set(url.searchParams.keys())) {
+    if (!url.searchParams.getAll(name).every((v) => readableParam(name, v))) {
+      plain.searchParams.delete(name);
+    }
+  }
+  const parts = url.pathname.split("/");
+  const text = parts.findIndex((_, i) => isTextPart(parts, i));
+  if (text > 0) plain.pathname = parts.slice(0, text).join("/") || "/";
+  const path = plain.pathname + plain.search;
+  return path === url.pathname + url.search ? null : path;
 }
 
 // llms.txt's brand-description resolver. Its vocabulary is deliberately just
@@ -5011,7 +5051,7 @@ function buildBaseTemplateVars(
     robotsMeta: "index, follow",
     ogType: "website",
     openSearchName: openSearchName(site),
-    analyticsSnippet: analyticsSnippet(site),
+    analyticsSnippet: analyticsWithPlainAddress(site, textFreeAddress(ctx.url)),
     // Feed autodiscovery rides the headSnippet var so index.html stays
     // placeholder-stable; only advertised where the feed actually serves —
     // same flag AND same data test the /feed.xml handler applies.
@@ -5100,7 +5140,7 @@ async function renderSubPage<P extends { site: SiteConfig }>(
   };
   if (analytics === false) htmlVariables.analyticsSnippet = "";
   if (shownAddress) {
-    htmlVariables.analyticsSnippet = plainAddress(shownAddress) + htmlVariables.analyticsSnippet;
+    htmlVariables.analyticsSnippet = analyticsWithPlainAddress(ctx.site, shownAddress);
   }
   // 404s go to shared caches (see notFoundHtml), so nothing that varies by
   // client IP may ride along. The onboard probe is a live-visitor affordance
@@ -5258,12 +5298,37 @@ export function noJsPermalink(pinned: AirlineConfig | null, params: URLSearchPar
   return `/check-flight/${encodeURIComponent(fn)}${isRealIsoDate(date) ? `/${date}` : ""}${query}`;
 }
 
+/** An email address, words with spaces, or an escape nobody can read: no
+ * address of ours holds one. */
+function holdsWords(part: string): boolean {
+  try {
+    return /[@\s]/.test(decodeURIComponent(part));
+  } catch {
+    return true;
+  }
+}
+
+/** Whether a part of a path is text and no address: words, or whatever stands
+ * after a flight number where only a date does. */
+function isTextPart(parts: readonly string[], i: number): boolean {
+  const part = parts[i];
+  if (holdsWords(part)) return true;
+  return parts[1] === "check-flight" && i > 2 && part !== "" && !DATE_PART.test(part);
+}
+
 /** The path our own traces and logs keep of a request: what follows
  * /check-flight/ and is no flight number can be anything somebody typed. */
-const keptPath = (pathname: string): string =>
-  pathname.startsWith("/check-flight/") && parseCheckFlightPath(pathname).kind === "invalid"
-    ? "/check-flight/(not a flight number)"
-    : pathname;
+const keptPath = (pathname: string): string => {
+  const flightPage = pathname.startsWith("/check-flight/");
+  if (flightPage && parseCheckFlightPath(pathname).kind === "invalid") {
+    return "/check-flight/(not a flight number)";
+  }
+  // What was just read as a flight is one, space and all ("ua 544").
+  return pathname
+    .split("/")
+    .map((part, i, parts) => (!(flightPage && i === 2) && isTextPart(parts, i) ? "(text)" : part))
+    .join("/");
+};
 
 const DATE_PART = /^\d{4}-\d{2}-\d{2}(\.ics)?$/;
 
@@ -11261,16 +11326,6 @@ function hubFormDate(url: URL): string | undefined {
   return isRealIsoDate(day) ? day : undefined;
 }
 
-/** The home page's address without a ?flight_number= that is no flight
- * number, for the address bar; null when there is none to take out. */
-function hubHomeAddress(url: URL): string | null {
-  const typed = hubFormNumber(url);
-  if (!typed || CANONICAL_FLIGHT_PERMALINK.test(hubFlightSpelling(typed))) return null;
-  const plain = new URL(url);
-  plain.searchParams.delete("flight_number");
-  return plain.pathname + plain.search;
-}
-
 const homePage: Handler = async (ctx) => {
   const { reader, tenant, site } = ctx;
   const content = getContent(tenant);
@@ -11397,7 +11452,6 @@ const homePage: Handler = async (ctx) => {
     starlinkCount: stats.starlinkCount,
     lastUpdated: lastUpdated ?? "",
   });
-  const plainHome = isHub ? hubHomeAddress(ctx.url) : null;
   const meta = homeMeta(site, stats);
   const pageVars = meta
     ? {
@@ -11416,9 +11470,6 @@ const homePage: Handler = async (ctx) => {
       withClampedMeta({
         ...baseVars,
         ...pageVars,
-        ...(plainHome
-          ? { analyticsSnippet: plainAddress(plainHome) + baseVars.analyticsSnippet }
-          : {}),
         faqJsonLd: homeFaqJsonLd(allFaqEntries(content), stats, stampedIso(reader.getCountedAt())),
       })
     )

@@ -296,7 +296,11 @@ describe("the planner page", () => {
     expect(status).toBe(200);
     expect(text).not.toContain("alert(1)");
     expect(text).not.toContain("<b>Chicago");
-    expect(text).toBe(page);
+    // The address loses the text too, before the analytics script reads it.
+    const plain =
+      '<script>window.askedSearch=location.search;history.replaceState(null,"","/route-planner"+location.hash)</script>';
+    expect(text).toContain(plain);
+    expect(text.replace(plain, "")).toBe(page);
   });
 
   test("the picker writes typed text as text, never as markup", () => {

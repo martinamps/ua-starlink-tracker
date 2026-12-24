@@ -32,7 +32,9 @@ async function get(path: string, host: string) {
 
 /** The path the page puts in the address bar, before the analytics script. */
 function shown(html: string): string | null {
-  const at = html.match(/<script>history\.replaceState\(null,"",("[^"]*")\+location\.hash\)/);
+  const at = html.match(
+    /<script>window\.askedSearch=location\.search;history\.replaceState\(null,"",("[^"]*")\+location\.hash\)/
+  );
   if (!at) return null;
   const analytics = html.indexOf("/js/script.js");
   if (analytics >= 0) expect(at.index).toBeLessThan(analytics);
@@ -113,6 +115,53 @@ describe("the page of a text nobody could read", () => {
   });
 });
 
+describe("text that reaches a page which doesn't answer it", () => {
+  // A form sent before its page's script has loaded, and links that carry it.
+  const cases: Array<[string, (typed: string) => string, string]> = [
+    [UA, (t) => `/route-planner?origin=${t}&destination=SFO`, "/route-planner?destination=SFO"],
+    [AS, (t) => `/route-planner?origin=&destination=${t}`, "/route-planner?origin="],
+    [HUB, (t) => `/?origin=${t}&destination=SFO`, "/?destination=SFO"],
+    [HUB, (t) => `/airlines/qatar?flight_number=${t}&date=${DAY}`, `/airlines/qatar?date=${DAY}`],
+    [HUB, (t) => `/check-flight/VS3/${DAY}?flight_number=${t}`, `/check-flight/VS3/${DAY}`],
+    [UA, (t) => `/check-flight/UA544/${DAY}?origin=${t}`, `/check-flight/UA544/${DAY}`],
+    [AS, (t) => `/check-flight/UA544/${t}`, "/check-flight/UA544"],
+  ];
+  for (const [host, path, plain] of cases) {
+    test(`${host}${path("…")} shows ${plain}`, async () => {
+      for (const typed of TYPED) {
+        const { html } = await get(path(encodeURIComponent(typed)), host);
+        expect(html, typed).toContain("/js/script.js");
+        expect(shown(html), typed).toBe(plain);
+      }
+    });
+  }
+
+  test("an email address leaves any page's address, whatever its name there", async () => {
+    const mail = encodeURIComponent(TYPED[0]);
+    for (const path of ["/", "/fleet", "/how-to-check", "/chrome"]) {
+      const { html } = await get(`${path}?utm_source=letter&to_whom=${mail}`, UA);
+      expect(shown(html), path).toBe(`${path}?utm_source=letter`);
+    }
+  });
+
+  test("an address of ours stays as it is", async () => {
+    const own: Array<[string, string]> = [
+      [UA, "/"],
+      [UA, "/?q=boeing%20737&filter=express"],
+      [UA, "/route-planner?origin=San%20Francisco&destination=lax"],
+      [UA, "/route-planner?origin=KSFO&destination=springfield"],
+      [UA, `/check-flight/UA544/${DAY}?origin=SFO&destination=KLAX`],
+      [UA, "/fleet?utm_source=x&utm_campaign=winter%20sale"],
+      [HUB, "/?flight_number=vs%203"],
+      [HUB, "/routes/?from=SFO&to=LAX"],
+    ];
+    for (const [host, path] of own) {
+      const r = await get(path, host);
+      if (r.status === 200) expect(shown(r.html), path).toBeNull();
+    }
+  });
+});
+
 test("a typed aircraft type is in the hub answer's address only once it is read", () => {
   const asked = new URLSearchParams({ date: DAY, aircraft_type: "Maria Garcia", origin: "LHR" });
   const said = (answer: string) => ({ airline_statement: { answer } }) as unknown as CheckAnyBody;
@@ -139,5 +188,32 @@ describe("our own traces and logs", () => {
       new Set(["/check-flight/(not a flight number)", "/fleet", `/check-flight/UA544/${DAY}`])
     );
     for (const typed of TYPED) expect(JSON.stringify(spans)).not.toContain(typed);
+  });
+
+  test("and of words anywhere in a path, only that there were some", async () => {
+    const mail = encodeURIComponent(TYPED[0]);
+    const name = encodeURIComponent(TYPED[1]);
+    const spans = await spansOf(async () => {
+      for (const path of [
+        `/${mail}`,
+        `/routes/${name}`,
+        `/cal/UA544/${mail}.ics`,
+        `/check-flight/UA544/${TYPED[2]}`,
+        "/fleet/%E0%A4%A",
+        "/no-such-page",
+        "/fleet/e175",
+      ]) {
+        await get(path, UA);
+      }
+    });
+    expect(spans.map((s) => s["http.url"]).filter(Boolean)).toEqual([
+      "/(text)",
+      "/routes/(text)",
+      "/cal/UA544/(text)",
+      "/check-flight/UA544/(text)",
+      "/fleet/(text)",
+      "/no-such-page",
+      "/fleet/e175",
+    ]);
   });
 });

@@ -1357,6 +1357,12 @@ export function normalizeMcpCalledAs(raw: string | null | undefined): string {
   return raw && MCP_CALLED_AS.has(raw) ? raw : "listed";
 }
 
+/** An MCP tool's name for a tag or an analytics event: the name when it is one
+ * of `listed`, else `unknown`. /mcp is public, so a caller can send any text. */
+export function normalizeMcpTool(raw: unknown, listed: readonly string[]): string {
+  return typeof raw === "string" && listed.includes(raw) ? raw : "unknown";
+}
+
 const MCP_PROBES = new Set(["none", "name", "sweep"]);
 
 /** `probe` on mcp.tool_call: `name` or `sweep` for a directory's or health

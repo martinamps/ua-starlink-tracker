@@ -294,4 +294,30 @@ browserDescribe(import.meta.path, NO_CHROMIUM, "typed text stays out of every ad
       }
     }
   }, 60_000);
+
+  test("the planner's boxes still hold what a link brought, and say why it is no airport", async () => {
+    for (const [host, query, box] of [
+      [UA, "origin=Maria+Garcia&destination=SFO", "#origin"],
+      [AS, "origin=SFO&destination=Maria+Garcia", "#destination"],
+    ]) {
+      sent = [];
+      const page = await open(host, `/route-planner?${query}`, true);
+      try {
+        await page.getByText(/No airport matches “Maria Garcia”/i).waitFor();
+        expect((await page.inputValue(box)).toLowerCase()).toBe("maria garcia");
+        expect(holds(page.url(), "Maria Garcia")).toBe(false);
+        await page.goto("about:blank");
+        expect(sent.filter((a) => holds(a, "Maria Garcia"))).toEqual([]);
+      } finally {
+        await page.context().close();
+      }
+    }
+    // A whole route in one box, sent before the script split it.
+    const page = await open(UA, "/route-planner?origin=SFO-EWR&destination=", true);
+    try {
+      expect(await page.inputValue("#origin")).toBe("SFO-EWR");
+    } finally {
+      await page.context().close();
+    }
+  }, 60_000);
 });
