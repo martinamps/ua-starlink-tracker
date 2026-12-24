@@ -12,7 +12,7 @@ import { fmt } from "../ui/format";
 
 /** What a tap keeps, said where the tap is made. */
 export const FLOWN_REPORT_NOTE =
-  "A tap keeps the flight, the date, the leg, the plane we named and your answer, and nothing about you. We count one answer per leg from each connection.";
+  "A tap keeps the flight, the date, the leg, the plane we named, our answer, yours and the hour, and nothing about you. We count one answer per leg from each connection.";
 
 const people = (n: number) => `${fmt(n)} ${n === 1 ? "traveller" : "travellers"}`;
 

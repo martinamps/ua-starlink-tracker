@@ -436,6 +436,10 @@ import {
 import Page, { buildContentStats, widebodyCount } from "../components/page";
 import { pageStamp } from "../components/page-stamp";
 import { PassengerBanner } from "../components/passenger-banner";
+import PrivacyPage, {
+  PRIVACY_PAGE_UPDATED,
+  privacyMetaDescription,
+} from "../components/privacy-page";
 import { bestOddsRow, stillFlying, upcomingStarlink } from "../components/route-flights-copy";
 import RoutePage, { type RouteTypeCount, noLikelyNonstop } from "../components/route-page";
 import RoutePlannerPage, { type PlannerSearch } from "../components/route-planner-page";
@@ -3314,6 +3318,15 @@ const SITE_PAGES: SitePage[] = [
     changefreq: "monthly",
     priority: "0.6",
     lastmod: CHROME_PAGE_UPDATED,
+  },
+  {
+    path: "/privacy",
+    feature: null,
+    changefreq: "yearly",
+    priority: "0.2",
+    lastmod: PRIVACY_PAGE_UPDATED,
+    llmsLine: (h) =>
+      `- [Privacy](https://${h}/privacy) — what the site collects, who gets it and how long it is kept`,
   },
   {
     path: "/live-tv",
@@ -10316,6 +10329,25 @@ const chromePage: Handler = (ctx) =>
     CHROME_PAGE_UPDATED
   );
 
+/** What the site collects, on every host: the page draws only what that host runs. */
+const privacyPage: Handler = (ctx) => {
+  const description = privacyMetaDescription();
+  return renderSubPage(
+    ctx,
+    PrivacyPage,
+    "/privacy",
+    {
+      siteTitle: `Privacy: What the ${ctx.site.scope === "ALL" ? "Airline" : siteAirline(ctx.site).shortName} Starlink Tracker Collects`,
+      siteDescription: description,
+      keywords: null,
+      ogTitle: "Privacy",
+      ogDescription: description,
+      ogType: "article",
+    },
+    { notices: ctx.site.features.checkFlightPage && Boolean(ctx.noticeKey?.()) }
+  );
+};
+
 /** The hub's page under the same address: every airline's stated terms, one
  * row each, in place of one airline's access story. */
 const hubFreeTermsPage: Handler = (ctx) => {
@@ -11970,6 +12002,8 @@ export function createApp(
     "/live-tv": read(liveTvPage, "liveTvPage"),
     // Every host serves the extension page; it is multi-airline.
     "/chrome": read(chromePage),
+    // No feature gate: every host collects something, so every host says what.
+    "/privacy": read(privacyPage),
     "/data/starlink-tails.csv": read(starlinkTailsCsv),
     "/airlines": read(airlinesIndexPage, "airlinesPages"),
     "/compare": read(comparePage, "comparePages"),

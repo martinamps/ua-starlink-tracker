@@ -36,6 +36,7 @@ export const LANDING_FAMILIES: ReadonlySet<string> = new Set([
   "/is-starlink-free",
   "/live-tv",
   "/chrome",
+  "/privacy",
   "/airlines",
   "/compare",
   "/newly-equipped",
