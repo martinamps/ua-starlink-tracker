@@ -378,12 +378,15 @@ export const HUB_ANSWER_QUERY = ["origin", "destination", "aircraft_type"] as co
  * site's page). Null for a number that can't be one segment of it, or no
  * real date. `callsigns` (ICAO code → IATA, the form's data-callsigns) reads
  * a callsign as the server's address does (QTR1 is QR1, SWA123 is WN123), so
- * the bar names the spelling the server would move it to.
+ * the bar names the spelling the server would move it to. A typed aircraft
+ * type is in it unless `d`, the answer, could place no such type: that text
+ * can be anything.
  */
 export function hubAnswerPath(
   raw: string,
   asked: URLSearchParams,
-  callsigns: Record<string, string> = {}
+  callsigns: Record<string, string> = {},
+  d?: CheckAnyBody
 ): string | null {
   const fn = stripFlightNumberZeros(designatorFlight(raw, callsigns));
   const date = asked.get("date") ?? "";
@@ -392,7 +395,9 @@ export function hubAnswerPath(
   // address (isFlightZero), though the API answers it.
   if (FLIGHT_ZERO.test(fn)) return null;
   const query = new URLSearchParams();
+  const typeUnread = /^(?:needs|other)_type$/.test(d?.airline_statement?.answer ?? "");
   for (const key of HUB_ANSWER_QUERY) {
+    if (key === "aircraft_type" && typeUnread) continue;
     const v = asked.get(key)?.trim();
     if (v) query.set(key, v);
   }
@@ -744,7 +749,7 @@ function wireCheckAny(form: HTMLFormElement, hand: AirportReader, onChecked?: On
         if (typeInput && by === "aircraft_type" && code) {
           typeInput.placeholder = typeExamples[code] ?? servedTypeExample;
         }
-        const path = hubAnswerPath(typed, params, callsigns);
+        const path = hubAnswerPath(typed, params, callsigns, d);
         out.innerHTML = checkAnyAnswerHtml(
           d,
           { community, tracked, notes, pages, example },

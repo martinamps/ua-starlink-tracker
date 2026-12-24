@@ -811,6 +811,9 @@ interface PageMeta {
    * visit (a not-found page served in the site's own shell, as notFound's
    * bare page loads none). */
   analytics?: false;
+  /** The path the address bar shows instead of the one asked for, on a page
+   * answering text it could not read (plainAddress). */
+  shownAddress?: string;
 }
 
 // ─────────────────────────────────────────────────────────────────────────────
@@ -1084,6 +1087,18 @@ function analyticsSnippet(site: SiteConfig): string {
   const analytics = site.analytics;
   if (!analytics) return "";
   return `<script defer data-domain="${analytics.dataDomain}" src="${analytics.scriptSrc}"></script>`;
+}
+
+/**
+ * Puts `path` in the address bar before the analytics script, which is
+ * deferred, reads it: a page answering text that is no flight, plane or
+ * airport (an email address, a name) then counts as a visit to the plain page,
+ * and that text is in no address to reload, share or go back to. Inline, since
+ * a script that failed to load would leave the text to be sent.
+ */
+function plainAddress(path: string): string {
+  const js = JSON.stringify(path).replace(/</g, "\\u003c");
+  return `<script>history.replaceState(null,"",${js}+location.hash)</script>`;
 }
 
 // llms.txt's brand-description resolver. Its vocabulary is deliberately just
@@ -5063,13 +5078,16 @@ async function renderSubPage<P extends { site: SiteConfig }>(
       status
     )
   );
-  const { keywords, analytics, ...pageMeta } = meta;
+  const { keywords, analytics, shownAddress, ...pageMeta } = meta;
   const htmlVariables: Record<string, string> = {
     ...buildBaseTemplateVars(ctx, reactHtml, canonicalPath),
     ...pageMeta,
     ...(keywords === null ? {} : { keywords }),
   };
   if (analytics === false) htmlVariables.analyticsSnippet = "";
+  if (shownAddress) {
+    htmlVariables.analyticsSnippet = plainAddress(shownAddress) + htmlVariables.analyticsSnippet;
+  }
   // 404s go to shared caches (see notFoundHtml), so nothing that varies by
   // client IP may ride along. The onboard probe is a live-visitor affordance
   // and has no business on a dead URL anyway.
@@ -5225,6 +5243,13 @@ export function noJsPermalink(pinned: AirlineConfig | null, params: URLSearchPar
   const query = leg.size ? `?${leg}` : "";
   return `/check-flight/${encodeURIComponent(fn)}${isRealIsoDate(date) ? `/${date}` : ""}${query}`;
 }
+
+/** The path our own traces and logs keep of a request: what follows
+ * /check-flight/ and is no flight number can be anything somebody typed. */
+const keptPath = (pathname: string): string =>
+  pathname.startsWith("/check-flight/") && parseCheckFlightPath(pathname).kind === "invalid"
+    ? "/check-flight/(not a flight number)"
+    : pathname;
 
 /** Cap what an invalid segment can echo back into the page. React escapes it;
  * this only keeps a pasted essay from wrecking the layout. */
@@ -6959,6 +6984,12 @@ function siteWideSearch(ctx: RequestContext, typed: string): Response {
   return to(home.href);
 }
 
+/** /check-flight as the address bar shows it, whatever text the page answers. */
+function plainCheckAddress(ctx: RequestContext): string {
+  const { pathname, search } = new URL(withAddressBarMark(ctx, "/check-flight"));
+  return pathname + search;
+}
+
 /**
  * GET /check-flight?q=…: what a browser sends when a traveller searches this
  * site from the address bar (the template in /opensearch.xml). A flight of
@@ -6991,7 +7022,7 @@ function addressBarSearch(ctx: RequestContext): Response | Promise<Response> {
     ctx,
     CheckFlightPage,
     `/check-flight?${new URLSearchParams({ q: typed })}`,
-    invalidFlightMeta(ctx, invalid),
+    { ...invalidFlightMeta(ctx, invalid), shownAddress: plainCheckAddress(ctx) },
     { invalid, typed, noindex: true }
   );
 }
@@ -7179,7 +7210,7 @@ async function hubFlightAnswerPage(ctx: RequestContext): Promise<Response> {
   const question = hubAnswerQuestion(fn, date ?? undefined);
   // A 404 here is a refusal that names no airline: a mistyped address, which
   // counts no visit, as notFound's bare page counts none.
-  const meta = (description: string, status: number): PageMeta => ({
+  const meta = (description: string, status: number, shownAddress?: string): PageMeta => ({
     siteTitle: question,
     siteDescription: description,
     keywords: null,
@@ -7187,18 +7218,20 @@ async function hubFlightAnswerPage(ctx: RequestContext): Promise<Response> {
     ogDescription: description,
     robotsMeta: "noindex, follow",
     ...(status === 404 ? { analytics: false as const } : {}),
+    ...(shownAddress ? { shownAddress } : {}),
   });
   const render = (
     answerHtml: string | undefined,
     description: string,
     status = 200,
-    askFor?: HubAnswerAsk
+    askFor?: HubAnswerAsk,
+    shownAddress?: string
   ) =>
     renderSubPage(
       ctx,
       HubFlightAnswerPage,
       canonicalPath,
-      meta(description, status),
+      meta(description, status, shownAddress),
       { flightNumber: fn, ...(date ? { date } : {}), answerHtml, askFor },
       status
     );
@@ -7235,7 +7268,7 @@ async function hubFlightAnswerPage(ctx: RequestContext): Promise<Response> {
     return render(html, answerText(html), 503);
   }
   const { status, body } = answer;
-  const ownAddress = hubAnswerPath(fn, new URLSearchParams([...asked, ["date", date]]));
+  const ownAddress = hubAnswerPath(fn, new URLSearchParams([...asked, ["date", date]]), {}, body);
   const answerHtml = checkAnyAnswerHtml(
     body,
     print,
@@ -7253,7 +7286,8 @@ async function hubFlightAnswerPage(ctx: RequestContext): Promise<Response> {
     answerHtml,
     said,
     found ? 200 : 404,
-    found ? hubAskFor(asked, body, fn) : undefined
+    found ? hubAskFor(asked, body, fn) : undefined,
+    typeAsked && ownAddress && !ownAddress.includes("aircraft_type=") ? ownAddress : undefined
   );
 }
 
@@ -7291,13 +7325,17 @@ const checkFlightPage: Handler = async (ctx) => {
   // noindex response that canonicalizes to /check-flight aims the noindex at
   // the conversion page. The numeric 404 is what gives it notFoundHtml's edge
   // caching.
+  const unread = parsed.kind === "invalid" ? echoQuery(parsed.raw) : null;
   const invalidPage = (invalid: InvalidFlightQuery) =>
     renderSubPage(
       ctx,
       CheckFlightPage,
       ctx.url.pathname,
-      invalidFlightMeta(ctx, invalid),
-      { invalid, noindex: true },
+      {
+        ...invalidFlightMeta(ctx, invalid),
+        ...(unread ? { shownAddress: plainCheckAddress(ctx) } : {}),
+      },
+      { invalid, ...(unread ? { typed: unread } : {}), noindex: true },
       404
     );
   const pinned = tenantConfig(ctx.tenant);
@@ -8725,6 +8763,7 @@ function renderFleet(
           pageJsonLd: fleetItemListJsonLd(ctx, data, ldLinks, airlineCounts),
           // A search answer is the fleet page under a query: one indexed /fleet.
           ...(search ? { robotsMeta: "noindex, follow" } : {}),
+          ...(search?.kind === "none" ? { shownAddress: "/fleet" } : {}),
         },
     {
       data,
@@ -9826,7 +9865,9 @@ function hubRouteSearch(ctx: RequestContext): Response | Promise<Response> {
             }))
           : [],
     }));
-  return renderSubPage(ctx, HubRouteBoardPage, "/routes/", hubRouteSearchMeta, {
+  const unread = sides.some((s) => s.found.kind === "none");
+  const meta = unread ? { ...hubRouteSearchMeta, shownAddress: "/routes/" } : hubRouteSearchMeta;
+  return renderSubPage(ctx, HubRouteBoardPage, "/routes/", meta, {
     values,
     choices,
     sameAirport: from && from === to ? from : undefined,
@@ -11175,6 +11216,16 @@ function hubFormDate(url: URL): string | undefined {
   return isRealIsoDate(day) ? day : undefined;
 }
 
+/** The home page's address without a ?flight_number= that is no flight
+ * number, for the address bar; null when there is none to take out. */
+function hubHomeAddress(url: URL): string | null {
+  const typed = hubFormNumber(url);
+  if (!typed || CANONICAL_FLIGHT_PERMALINK.test(hubFlightSpelling(typed))) return null;
+  const plain = new URL(url);
+  plain.searchParams.delete("flight_number");
+  return plain.pathname + plain.search;
+}
+
 const homePage: Handler = async (ctx) => {
   const { reader, tenant, site } = ctx;
   const content = getContent(tenant);
@@ -11301,6 +11352,7 @@ const homePage: Handler = async (ctx) => {
     starlinkCount: stats.starlinkCount,
     lastUpdated: lastUpdated ?? "",
   });
+  const plainHome = isHub ? hubHomeAddress(ctx.url) : null;
   const meta = homeMeta(site, stats);
   const pageVars = meta
     ? {
@@ -11319,6 +11371,9 @@ const homePage: Handler = async (ctx) => {
       withClampedMeta({
         ...baseVars,
         ...pageVars,
+        ...(plainHome
+          ? { analyticsSnippet: plainAddress(plainHome) + baseVars.analyticsSnippet }
+          : {}),
         faqJsonLd: homeFaqJsonLd(allFaqEntries(content), stats, stampedIso(reader.getCountedAt())),
       })
     )
@@ -12047,7 +12102,7 @@ export function createApp(
 
       return finalizeResponse(await dispatchTenant(req, url, server), true, url);
     } catch (err) {
-      logError(`Unhandled error dispatching ${req.method} ${url.pathname}`, err);
+      logError(`Unhandled error dispatching ${req.method} ${keptPath(url.pathname)}`, err);
       // API-shaped headers (incl. CORS) on every path: /api/* consumers need
       // ACAO to even see the failure; on pages the JSON body is still honest.
       return finalizeResponse(
@@ -12234,7 +12289,7 @@ export function createApp(
         // URLs are 404ing" is unanswerable — the span only carried the matched
         // prefix, and an unmatched path carried "/*". Pathname only: query
         // strings can hold caller-supplied values and this tag is high-volume.
-        span.setTag("http.url", url.pathname);
+        span.setTag("http.url", keptPath(url.pathname));
 
         // A throw leaves as dispatch()'s finalized 500, so that is the status
         // counted. Counting only after a successful await made every handler

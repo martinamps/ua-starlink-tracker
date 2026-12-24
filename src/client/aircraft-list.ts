@@ -68,7 +68,9 @@ function wireSearch(): void {
     }
     clear?.classList.toggle("hidden", !query);
     const url = new URL(window.location.href);
-    if (query) url.searchParams.set("q", query);
+    // Only a search that finds a plane has an address to share or come back
+    // to; other text stays in the box, out of the address the analytics sends.
+    if (query && visible > 0) url.searchParams.set("q", query);
     else url.searchParams.delete("q");
     if (filter !== "all") url.searchParams.set("filter", filter);
     else url.searchParams.delete("filter");

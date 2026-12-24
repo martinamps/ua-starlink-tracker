@@ -1420,6 +1420,13 @@ HTTP spans:
 
 ### No visitor addresses
 
+`web.request` carries the requested path as `http.url`, without its query. Under
+`/check-flight/` a text that is no flight number is kept as `/check-flight/(not a
+flight number)`: it can be anything a visitor typed, an email address included.
+A page that answers such a text puts its plain address in the address bar before
+the analytics script reads it (`plainAddress`, `src/server/app.ts`;
+`tests/typed-text-stays-out.test.ts`).
+
 No span, log line or metric carries a visitor's IP address or raw user agent.
 `web.request` spans carry `client_class` (plus `ext_version` for the extension
 and `fetch_purpose` for an assistant company's fetchers) from
