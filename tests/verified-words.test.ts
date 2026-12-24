@@ -441,6 +441,22 @@ describe("/newly-equipped: the 'listed, not yet verified' mark", () => {
     expect(page).toContain(FOUND_DATE_NOTE);
   });
 
+  test("the search description names the same date as the page: the day a plane joined our list", async () => {
+    const db = makeSyntheticDb();
+    addPlane(db, "N777ZZ", "Starlink");
+    // The page's own sentence, so that neither can change alone.
+    const date = /^Dates are (the day each) aircraft (joined our list)\.$/.exec(FOUND_DATE_NOTE);
+    expect(date).not.toBeNull();
+    for (const host of [UA_HOST, HUB_HOST]) {
+      const res = await createApp(db).dispatch(req("/newly-equipped", host));
+      const page = await res.text();
+      const said = /<meta name="description" content="([^"]*)"/.exec(page)?.[1] ?? "";
+      expect(said).toContain(`tail, type and ${date?.[1]} ${date?.[2]}.`);
+      expect(said).not.toContain("first seen");
+      expect(page).toContain(FOUND_DATE_NOTE);
+    }
+  });
+
   test("on the snapshot every row's tier is the rule's, and no verified row is marked", async () => {
     const db = openSnapshot();
     const rows = getRecentInstalls(db, "UA", 250);

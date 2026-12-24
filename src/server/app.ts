@@ -4295,7 +4295,7 @@ const newlyEquippedPage: Handler = (ctx) => {
   const meta: PageMeta = short
     ? {
         siteTitle: `Which ${short} Aircraft Just Got Starlink? Newly Equipped Log`,
-        siteDescription: `${cfg.name} aircraft newly found with Starlink, newest first: tail, type and date first seen. Atom feed included.`,
+        siteDescription: `${cfg.name} aircraft newly found with Starlink, newest first: tail, type and the day each joined our list. Atom feed included.`,
         keywords: `${cfg.name.toLowerCase()} new starlink aircraft, ${short.toLowerCase()} starlink installs, ${short.toLowerCase()} starlink rss feed, newly equipped starlink`,
         ogTitle: `Newly Equipped ${short} Starlink Aircraft`,
         ogDescription: `${cfg.name} aircraft newly found with Starlink, newest first.`,
@@ -4303,7 +4303,7 @@ const newlyEquippedPage: Handler = (ctx) => {
     : {
         siteTitle: "Which Aircraft Just Got Starlink? New Installs Across Airlines",
         siteDescription:
-          "Aircraft newly found with Starlink across every tracked airline, newest first: tail, type and date first seen. Atom feed included.",
+          "Aircraft newly found with Starlink across every tracked airline, newest first: tail, type and the day each joined our list. Atom feed included.",
         keywords:
           "new starlink aircraft, starlink install log, airline starlink rss feed, newly equipped starlink",
         ogTitle: "Newly Equipped Starlink Aircraft",
