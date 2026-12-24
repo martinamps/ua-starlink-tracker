@@ -334,7 +334,7 @@ const SCHEMAS: Record<string, Schema> = {
       destination: str(),
       itineraries: arr(
         ref("Itinerary"),
-        "The nonstop first where there is one, then connections by coverage ratio less a little per stop and per hour of the trip: up to 12 in all, then up to 3 with Starlink odds on one leg only (`coverage` `partial`). A leg with no connecting flight on record has the flight number `(any)` and is offered only when nothing else is."
+        "The nonstop first when its Starlink odds are 30% or more, then connections by coverage ratio less a little per stop and per hour of the trip: up to 12 in all, then up to 3 with Starlink odds on one leg only (`coverage` `partial`). A leg with no connecting flight on record has the flight number `(any)` and is offered only when nothing else is."
       ),
       baseline: orNull(
         obj(
@@ -726,7 +726,7 @@ const OPS: Op[] = [
     operationId: "planRoute",
     summary: "Itineraries between two airports, ranked by Starlink coverage",
     description:
-      "Nonstops and connections ranked by the expected share of flying time on Starlink. Times are each flight's usual ones from its history, or the searched day's where it is on record: confirm them with the airline before booking.",
+      "The nonstop first when its Starlink odds are 30% or more, then connections ranked by the expected share of flying time on Starlink, less a little for each stop and hour of the trip. Times are each flight's usual ones from its history, or the searched day's where it is on record: confirm them with the airline before booking.",
     on: (site) => !isHub(site),
     parameters: () => [
       ...pairParams("Departure"),

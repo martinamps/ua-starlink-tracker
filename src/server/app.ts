@@ -3922,7 +3922,7 @@ The homepage element with HTML id \`starlink-stat\` gives the count: how many ${
     // Connections are planned on the flight-history model; without one the
     // planner lists a pair's nonstops, which the next line says.
     features.routePlannerPage && cfg.flightHistoryModel
-      ? `**"Best Starlink flight from SFO to Newark?"** → https://${host}/route-planner compares the nonstop with Starlink connections (up to 2 stops, only when the extra travel time is modest), ranked by the share of flying time expected on Starlink.`
+      ? `**"Best Starlink flight from SFO to Newark?"** → https://${host}/route-planner compares the nonstop with Starlink connections (up to 2 stops, only when the extra travel time is modest), ranked by the share of flying time expected on Starlink, less a little for each stop and hour of the trip.`
       : null,
     boardPair
       ? `**"Which ${boardPair.origin} to ${boardPair.destination} flight should I book for Starlink?"** → https://${host}/route-planner/${boardPair.origin}/${boardPair.destination} lists the nonstops we saw in the past week with their Starlink odds (${oddsSource}), departure time, aircraft and any ${starlinkPlane} assigned (\`GET https://${host}/api/route-flights?origin=${boardPair.origin}&destination=${boardPair.destination}\`, optional \`&date=YYYY-MM-DD\`). Planes can be swapped before departure.`
@@ -4935,11 +4935,11 @@ function subPageMeta(
       // find Starlink-equipped flights between airports.
       siteTitle: `Find ${short} Flights With Starlink Between Airports`,
       siteDescription: cfg?.flightHistoryModel
-        ? `Pick two airports to see which ${name} nonstops and connections are most likely to have Starlink, ranked by the odds on each leg.`
+        ? `Pick two airports to see which ${name} nonstops and connections are most likely to have Starlink, with the odds on each leg.`
         : `Pick two airports to see which ${name} nonstops are most likely to have Starlink.`,
       keywords: `starlink flights between airports, ${cfg?.iata ?? "airline"} starlink route finder, find starlink equipped flights, ${name} starlink connections`,
       ogTitle: `Find ${short} Flights With Starlink`,
-      ogDescription: `Search ${short} flights between any two airports, ranked by the odds of Starlink.`,
+      ogDescription: `Search ${short} flights between any two airports, with the odds of Starlink on each.`,
     };
   // The hub's fleet page stays multi-airline: "which united planes have
   // starlink" belongs to the United site, which the hub used to outrank.
