@@ -1427,6 +1427,15 @@ A page that answers such a text puts its plain address in the address bar before
 the analytics script reads it (`plainAddress`, `src/server/app.ts`;
 `tests/typed-text-stays-out.test.ts`).
 
+A visitor on a Starlink address (`starlink_ip`) leaves less: every part of the
+path with a digit in it is kept as `(number)`, dates aside, so the span can't say
+which flight or plane somebody on board looked up. `/check-flight/(number)/2026-12-24`
+is a dated flight page, `/fleet/(number)` a plane's or a type's page. The route, the
+status, the class and the counts are as for anyone (`keptPathOnStarlink`,
+`src/server/app.ts`; `tests/starlink-paths.test.ts`). Log lines written while such a
+request is answered carry no `dd.trace_id`, since a line can name the flight
+(`withUnlinkedLogs`, `src/observability/tracer.ts`).
+
 No span, log line or metric carries a visitor's IP address or raw user agent.
 `web.request` spans carry `client_class` (plus `ext_version` for the extension
 and `fetch_purpose` for an assistant company's fetchers) from

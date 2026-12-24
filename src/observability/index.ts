@@ -5,7 +5,7 @@
  *   import { withSpan, metrics, COUNTERS } from "../observability";
  */
 
-export { tracer, withSpan, getActiveSpan, injectTraceContext } from "./tracer";
+export { tracer, withSpan, withUnlinkedLogs, getActiveSpan, injectTraceContext } from "./tracer";
 export type { Span } from "./tracer";
 export {
   metrics,

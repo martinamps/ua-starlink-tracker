@@ -504,6 +504,7 @@ import {
   normalizeScopeTag,
   requestClientTags,
   withSpan,
+  withUnlinkedLogs,
 } from "../observability";
 import { askedByRequest } from "../observability/asked-airline";
 import { unassignedAnswer, unassignedNote } from "../outlook/unassigned-odds";
@@ -5250,6 +5251,18 @@ const keptPath = (pathname: string): string =>
   pathname.startsWith("/check-flight/") && parseCheckFlightPath(pathname).kind === "invalid"
     ? "/check-flight/(not a flight number)"
     : pathname;
+
+const DATE_PART = /^\d{4}-\d{2}-\d{2}(\.ics)?$/;
+
+/** keptPath for a visitor on a Starlink address. Its span says so, and beside a
+ * flight number or a tail that would say which flight somebody on board asked
+ * about. Every part with a digit goes, so no new page can bring one back; a
+ * date stays, for the reads that count same-day answers. */
+const keptPathOnStarlink = (pathname: string): string =>
+  keptPath(pathname)
+    .split("/")
+    .map((part) => (/\d/.test(part) && !DATE_PART.test(part) ? "(number)" : part))
+    .join("/");
 
 /** Cap what an invalid segment can echo back into the page. React escapes it;
  * this only keeps a pasted essay from wrecking the layout. */
@@ -12289,7 +12302,10 @@ export function createApp(
         // URLs are 404ing" is unanswerable — the span only carried the matched
         // prefix, and an unmatched path carried "/*". Pathname only: query
         // strings can hold caller-supplied values and this tag is high-volume.
-        span.setTag("http.url", keptPath(url.pathname));
+        span.setTag(
+          "http.url",
+          onStarlinkIp ? keptPathOnStarlink(url.pathname) : keptPath(url.pathname)
+        );
 
         // A throw leaves as dispatch()'s finalized 500, so that is the status
         // counted. Counting only after a successful await made every handler
@@ -12303,7 +12319,10 @@ export function createApp(
           const discovery = m || keyFile ? null : discoveryKind(url.pathname);
           const readOnly = req.method === "GET" || req.method === "HEAD";
           const handle = (entry: Route) => {
-            const run = () => serve(entry, ctx);
+            // A log line can name the flight asked about, and a trace id would
+            // join it to this span's Starlink mark.
+            const run = () =>
+              onStarlinkIp ? withUnlinkedLogs(() => serve(entry, ctx)) : serve(entry, ctx);
             const memoed = () => (readOnly ? withRequestMemo(run) : run());
             // Every method: MCP answers are POSTs and quote the same line.
             const scoped = () =>
