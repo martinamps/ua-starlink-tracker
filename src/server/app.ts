@@ -136,6 +136,7 @@ import {
   latestFactDate,
 } from "../airlines/rollout-facts";
 import { markSisterLinks } from "../airlines/sister-links";
+import { aircraftOnlySite, starlinkBasis } from "../airlines/starlink-basis";
 import { rolloutTargets } from "../airlines/targets";
 import {
   type TypeConversion,
@@ -317,6 +318,7 @@ import {
   flownPlaneLine,
   flownVerdict,
 } from "../components/check-flight/flown-answer";
+import { sightingsShort } from "../components/check-flight/sightings";
 import type { FlownAnswer } from "../components/check-flight/types";
 import CheckTripPage from "../components/check-trip-page";
 import ChromePage, {
@@ -4180,6 +4182,8 @@ const feedXml: Handler = (ctx) => {
         : "";
     const timelineLine = timeline ? ` ${shopExitTimelineSentence(timeline, verifySite)}` : "";
     const aircraft = `${name} aircraft ${i.TailNumber} (${i.Aircraft}${operated})`;
+    // Nothing we read there shows Wi-Fi, so the entry is a listing's.
+    const listing = aircraftOnlySite(AIRLINES[i.airline]);
     // The found day is the listing's, as the tail file gives it (foundDay);
     // the day we counted a shop-exit plane is its own fact, in the line's clock.
     const counted = timeline ? dayOf(timeline.countedAt) : null;
@@ -4218,7 +4222,7 @@ const feedXml: Handler = (ctx) => {
     <updated>${updated}</updated>
     <category term="confirmed"/>
     <summary>${escapeXml(
-      `${aircraft} was first observed with Starlink on ${found} — the date this tracker found it equipped, not necessarily the install date.${timelineLine}${firstFlightLine}${firstRead}`
+      `${listing ? `${aircraft} joined this tracker's list of Starlink aircraft on ${found}, not necessarily the install date.` : `${aircraft} was first observed with Starlink on ${found} — the date this tracker found it equipped, not necessarily the install date.`}${timelineLine}${firstFlightLine}${firstRead}`
     )}</summary>
   </entry>`,
     };
@@ -4260,10 +4264,15 @@ const feedXml: Handler = (ctx) => {
   // (servedIso), so this one is never ahead of the clock either.
   const updated = sorted[0]?.day ?? emptyFeedUpdated(reader.getLastUpdatedRaw(), nowMs);
 
+  const cfg = tenantConfig(ctx.tenant);
+  const about =
+    cfg && aircraftOnlySite(cfg)
+      ? "Aircraft as they join this tracker's list of Starlink aircraft, newest first. Each entry is dated by the day the aircraft joined the list, not when the antenna went on."
+      : `Aircraft as this tracker first observes them with Starlink, newest first. An entry titled "now has Starlink" is dated by when this tracker's checks settled on Starlink, or by the day the install was found where no such time is kept, not when the antenna went on.${installs.some(listedNotYetVerified) ? ` Entries titled "${FEED_LISTED_TITLE}" are aircraft in the count that this tracker's own checks have not settled on Starlink, dated by when this tracker first saw the listing.` : ""}${reported.length ? ' Entries titled "reported" are community listings this tracker has not confirmed, dated by when this tracker first read the listing.' : ""}`;
   const body = `<?xml version="1.0" encoding="utf-8"?>
 <feed xmlns="http://www.w3.org/2005/Atom">
   <title>${escapeXml(`${site.brand.title} — Newly Equipped Aircraft`)}</title>
-  <subtitle>${escapeXml(`Aircraft as this tracker first observes them with Starlink, newest first. An entry titled "now has Starlink" is dated by when this tracker's checks settled on Starlink, or by the day the install was found where no such time is kept, not when the antenna went on.${installs.some(listedNotYetVerified) ? ` Entries titled "${FEED_LISTED_TITLE}" are aircraft in the count that this tracker's own checks have not settled on Starlink, dated by when this tracker first saw the listing.` : ""}${reported.length ? ' Entries titled "reported" are community listings this tracker has not confirmed, dated by when this tracker first read the listing.' : ""}`)}</subtitle>
+  <subtitle>${escapeXml(about)}</subtitle>
   <link href="https://${host}/feed.xml" rel="self"/>
   <link href="https://${host}/newly-equipped"/>
   <id>https://${host}/feed.xml</id>
@@ -5035,9 +5044,18 @@ function assignedDeparture(
   const departureZone = airportTimezone(slot.departure_airport);
   if (hasStarlink === null || !assignment || !departureZone) return null;
   if (!AIRPORT_CODE_RE.test(assignment.destination)) return null;
+  const basis =
+    hasStarlink && aircraftOnlySite(cfg)
+      ? starlinkBasis(
+          AIRLINES[slot.airline as AirlineCode] ?? cfg,
+          assignment.aircraft,
+          reader.getUnfinishedTypes()
+        )
+      : null;
   return {
     hasStarlink,
     verified: confidence !== "likely",
+    ...(basis ? { basis } : {}),
     tail: assignment.tail,
     aircraft: assignment.aircraft,
     wifi: assignment.wifi,
@@ -5340,6 +5358,7 @@ function buildFlightFacts(
     routes.sort((a, b) => rank(a) - rank(b));
   }
   const primary = routes[0] ?? null;
+  const aircraftSite = aircraftOnlySite(cfg);
   const siblings = primary
     ? reader
         .getRouteFlightNumbers(primary.departure_airport, primary.arrival_airport)
@@ -5353,6 +5372,7 @@ function buildFlightFacts(
     observedTotal: history.total,
     observedStarlink: history.starlink,
     observedSince: history.first_checked_at,
+    ...(aircraftSite ? { aircraftSite } : {}),
     prediction: permalinkPrediction(reader, cfg, flightNumber, leg),
     typeRule: permalinkTypeRule(reader, cfg, flightNumber, leg),
     ...withStarlinkFlown(permalinkStarlinkFlown(reader, cfg, flightNumber, leg)),
@@ -5629,11 +5649,15 @@ function flightMetaAnswer(
   if (modelled && modelled.n_observations > 0) {
     return ` ${capitalize(flightShare(modelled.probability, flightNumber))}.`;
   }
-  if (facts.observedStarlink > 0) {
-    return ` Starlink found on ${facts.observedStarlink} of ${facts.observedTotal} aircraft checks.`;
-  }
-  if (facts.observedTotal > 0) {
-    return " None of the aircraft we checked on it had Starlink.";
+  // Where our readings show no Wi-Fi, they come last, after the answer the
+  // page itself opens with.
+  if (!facts.aircraftSite) {
+    if (facts.observedStarlink > 0) {
+      return ` Starlink found on ${facts.observedStarlink} of ${facts.observedTotal} aircraft checks.`;
+    }
+    if (facts.observedTotal > 0) {
+      return " None of the aircraft we checked on it had Starlink.";
+    }
   }
   try {
     if (cfg.flightHistoryModel) {
@@ -5657,7 +5681,7 @@ function flightMetaAnswer(
   } catch {
     // Best-effort — meta still works without a probability.
   }
-  return "";
+  return facts.aircraftSite && facts.observedTotal > 0 ? ` ${sightingsShort(facts)}` : "";
 }
 
 /** What a dated page says about its own date, for its title and description:
@@ -5996,10 +6020,12 @@ async function datedShown(
     const dayLegs = datedDayLegs(cfg, reader, flightNumber, date, body, legParse);
     const legSwaps = otherLegSwaps(reader, verdict, history, shownLegs(body, dayLegs));
     const assigned = assignedNoLeg(verdict, body);
+    const unfinished = aircraftOnlySite(cfg) ? reader.getUnfinishedTypes() : [];
     const dated: DatedAnswer = {
       flightNumber,
       date,
       daysOut: verdict.window.daysOut,
+      ...(unfinished.length > 0 ? { unfinishedTypes: unfinished } : {}),
       ...(legParse.leg ? { leg: legParse.leg } : {}),
       body,
       ...(dayLegs.length > 0 ? { dayLegs } : {}),

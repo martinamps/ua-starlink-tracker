@@ -42,6 +42,7 @@ import {
   verifierReadsWifi,
   verifierSourceTag,
 } from "../airlines/registry";
+import { aircraftOnlySite } from "../airlines/starlink-basis";
 import { conversionAnnouncedSec, conversionsFor } from "../airlines/type-conversions";
 import { instrumentDatabase } from "../observability/db-timing";
 import {
@@ -6289,7 +6290,7 @@ export interface TypeRuleCount {
   roster: number;
   /** The airline's own connected count and the chart's date; null where no
    * chart can be read today, with the reason in `unchecked`. */
-  chart: { owner: string; connected: number; asOf: string } | null;
+  chart: { owner: string; connected: number; total: number; asOf: string } | null;
   unchecked: string | null;
   /** The roster holds more of the family than the airline counts connected. */
   over: boolean;
@@ -6353,12 +6354,25 @@ export function typeRuleCounts(db: Database, airline: string, today = utcDay()):
     out.push({
       family,
       roster: n,
-      chart: { owner, connected: line.connected, asOf: read.chart.asOf },
+      chart: { owner, connected: line.connected, total: line.total, asOf: read.chart.asOf },
       unchecked: null,
       over: n > line.connected,
     });
   }
   return out;
+}
+
+/**
+ * The families the type rule names of which "every one has Starlink" can't be
+ * said today: our roster holds more than the airline counts connected, or its
+ * own chart has some still to do. Both come with a new delivery.
+ */
+export function unfinishedRuleTypes(db: Database, airlines: readonly string[]): string[] {
+  return airlines.flatMap((a) =>
+    typeRuleCounts(db, a)
+      .filter((c) => c.over || (c.chart !== null && c.chart.connected < c.chart.total))
+      .map((c) => c.family)
+  );
 }
 
 export function reconcileTypeDeterministicFleets(db: Database): number {
@@ -9874,7 +9888,8 @@ function noteUnsettledReads(db: Database, tails: FleetTail[], sole: string | nul
   const byAirline = new Map<string, FleetTail[]>();
   for (const t of tails) {
     const airline = t.airline ?? sole;
-    if (t.provider !== "unknown" || !airline) continue;
+    // A reading that shows no Wi-Fi is no check to quote on the square.
+    if (t.provider !== "unknown" || !airline || aircraftOnlySite(AIRLINES[airline])) continue;
     byAirline.set(airline, [...(byAirline.get(airline) ?? []), t]);
   }
   for (const [airline, group] of byAirline) {

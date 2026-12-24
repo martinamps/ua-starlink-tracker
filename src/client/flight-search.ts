@@ -181,7 +181,7 @@ export function checkAnyHtml(d: CheckAnyBody, community: boolean, tracked: strin
   }
   const sentence = esc(plainWords(d.reason || d.message || ""));
   if (community) {
-    return `${d.hasStarlink === true ? '<span class="text-success">Starlink (listed, not yet verified)</span> · ' : ""}${sentence}`;
+    return `${d.hasStarlink === true ? '<span class="text-success">Starlink (listed, not confirmed)</span> · ' : ""}${sentence}`;
   }
   const stated = d.airline_statement ? STATEMENT_LABELS[d.airline_statement.answer] : undefined;
   if (d.airline_statement && stated) {

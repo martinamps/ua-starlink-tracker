@@ -698,12 +698,11 @@ describe("answerFor edge verdicts", () => {
       expect(snippets).toBeGreaterThan(200);
     });
 
-    // Live on 4 Dec 2026: 24 of 80, Alaska's chart of Dec 1. Dated, the
-    // answer is two characters over the limit. A count of ours behind
-    // Alaska's earlier date is left off whole, as it has no short form.
+    // How many we can name has no short form: behind Alaska's date, where it
+    // runs past the limit, it is left off whole.
     test("Alaska's own count just over the limit ends on its last whole sentence", () => {
-      const data = input({ airline: "AS", total: 80, starlink: 3, checked: 3, unchecked: 77 });
-      const a = answerFor(data, AS_MAX9, official(24, "2026-12-01"));
+      const data = input({ airline: "AS", total: 180, equipped: 100, checked: 0, unchecked: 180 });
+      const a = answerFor(data, AS_MAX9, official(100, "2026-12-01"));
       const summary = answerSummary(data, AS_MAX9, a);
       const day = countDay(a, DAY) as string;
       const dated = `As of ${day}, ${summary}`;
@@ -968,18 +967,6 @@ describe("answerFor edge verdicts", () => {
         UA("737-max-9"),
         null,
       ],
-      [
-        "Alaska's count with none confirmed by us",
-        input({ airline: "AS", total: 80, checked: 0, unchecked: 80 }),
-        AS_MAX9,
-        official(24, "2026-12-01"),
-      ],
-      [
-        "Alaska's count over a short roster, none confirmed by us",
-        input({ airline: "AS", total: 20, checked: 0, unchecked: 20 }),
-        AS_MAX9,
-        official(24, "2026-12-01"),
-      ],
     ];
 
     test.each(carriers)(
@@ -1010,11 +997,9 @@ describe("answerFor edge verdicts", () => {
               fetched === undefined || fetched === DAY ? undefined : fetched
             );
             expect(short, short).not.toMatch(/ on [A-Z][a-z]{2} \d/);
-            // The same figures, bar that day; "none" is the long form's 0.
+            // The same figures, bar that day.
             const dateless = (t: string) => (fetched ? t.replace(fetched, "") : t);
-            expect(numbers(dateless(short).replace(/\bnone\b/, "0")), short).toEqual(
-              numbers(dateless(long))
-            );
+            expect(numbers(dateless(short)), short).toEqual(numbers(dateless(long)));
             // A source it names is the long form's own, by words of its name,
             // and it never names the airline or the airline's site.
             const source =
@@ -1299,18 +1284,19 @@ describe("answerFor edge verdicts", () => {
       }
     });
 
-    test("a count of ours behind the airline's earlier date has no short form", () => {
+    test("how many we can name, behind the airline's earlier date, has no short form", () => {
       for (const starlink of [1, 3, 12]) {
         const data = input({
           airline: "AS",
           total: 80,
           starlink,
+          equipped: starlink,
           checked: starlink,
           unchecked: 80 - starlink,
         });
         const a = answerFor(data, AS_MAX9, official(24, "2026-12-01"));
         expect(a.perAirline).toBe(true);
-        expect(a.sentence).toContain(`We've confirmed ${starlink} on flights.`);
+        expect(a.sentence).toContain(`We can name ${starlink} of them.`);
         expect(shortFormsFor(a, DAY)).toEqual([]);
       }
     });
@@ -1326,7 +1312,7 @@ describe("answerFor edge verdicts", () => {
       }
     });
 
-    // The six live pages of 4 Dec 2026 that left a sentence off behind their
+    // The live pages of 4 Dec 2026 that left a sentence off behind their
     // day, by their real wording.
     test.each<[string, number, string]>([
       [
@@ -1348,11 +1334,6 @@ describe("answerFor edge verdicts", () => {
         "United's 737 MAX 9: the install news whole, without the sheet's name",
         6,
         "As of Dec 4, 2026, 72 of United's 193 737 MAX 9s have Starlink (37%). 2 tails not checked yet. 5 more being installed and 2 awaiting verification.",
-      ],
-      [
-        "Alaska's 737 MAX 9: none confirmed by us, behind Alaska's date",
-        7,
-        "As of Dec 1, 2026, 24 of Alaska's 80 737 MAX 9s have Starlink (30%), per Alaska. Alaska reports 24 of its 80 737 MAX 9s connected. We've confirmed none.",
       ],
     ])("%s", (_what, at, expected) => {
       const [, data, def, o] = carriers[at];

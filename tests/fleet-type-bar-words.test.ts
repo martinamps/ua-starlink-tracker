@@ -124,10 +124,13 @@ describe("/fleet: a type bar names its planes as their squares do", () => {
     });
   }
 
-  for (const [key, scope] of [
-    ["alaska", "type"],
-    ["hub", "mixed"],
-  ] as const) {
+  // Alaska's readings show which aircraft flies, never its Wi-Fi.
+  test("alaska: a plane its site named is no plane we checked", () => {
+    expect(barWords(pages.alaska)).toContain(providerLabels("type").unknown);
+    expect(pages.alaska.toLowerCase()).not.toContain(UNSETTLED_LABEL);
+  });
+
+  for (const [key, scope] of [["hub", "mixed"]] as const) {
     test(`${key}: beside "${capital(UNSETTLED_LABEL)}", a never-read plane keeps the page's words`, () => {
       const unknown = providerLabels(scope).unknown;
       expect(unknown).not.toBe(PROVIDER_LABEL.unknown);

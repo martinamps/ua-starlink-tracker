@@ -435,7 +435,9 @@ export function minTypeTails(code: string, def: AircraftPageDef): number {
 interface TenantCopy {
   airline: string;
   possessive: string;
-  evidence: string;
+  /** What our check read behind the count; null where it reads no Wi-Fi, and
+   * the count is then the type rule's and our list's. */
+  evidence: string | null;
   /** The verifier records non-Starlink tails too, so "unchecked" means something. */
   checksEveryTail: boolean;
   /** When to check a flight: only where our check reads the airline's own
@@ -455,7 +457,7 @@ const TENANT_COPY: Record<AircraftPageTenant, TenantCopy> = {
   AS: {
     airline: "Alaska",
     possessive: "Alaska's",
-    evidence: "each confirmed on a flight",
+    evidence: null,
     checksEveryTail: false,
     swapNote: "We usually see the aircraft 1–2 days before departure. Check your flight then.",
   },
@@ -661,7 +663,7 @@ export function answerFor(
       : [];
   // "each verified against united.com" cannot be said of a count that carries
   // listed tails; listedTail then does the attributing.
-  const verifiedNote = L > 0 ? "" : `, ${copy.evidence}`;
+  const verifiedNote = L > 0 || !copy.evidence ? "" : `, ${copy.evidence}`;
   const uncheckedTail = copy.checksEveryTail && U > 0 ? ` ${uncheckedWords(U, R, "tail")}.` : "";
   const staleOfficial =
     O && data.logClock && Date.parse(O.asOf) < (data.logClock - OFFICIAL_STALE_DAYS * 86400) * 1000
@@ -689,11 +691,10 @@ export function answerFor(
     installNews,
   });
 
-  // Shortened only at zero, where "none" says all the long sentence does. A
-  // bare "We've confirmed 12." would drop how they were confirmed, which is
-  // what sets our count apart from the airline's figure just before it.
-  const confirmed = `We've confirmed ${s} on flights.`;
-  const confirmedForms: SentenceForms[] = s === 0 ? [[confirmed, "We've confirmed none."]] : [];
+  // Said after the airline's count: how many of those aircraft we can name,
+  // whether a list or the type rule names them. No check of ours stands behind
+  // either, so it is never "confirmed".
+  const byTail = `We can name ${data.equipped || "none"} of them.`;
 
   if (data.outsideProgramme) {
     return build(
@@ -710,20 +711,20 @@ export function answerFor(
     return build(
       "most",
       `${O.count} do, per ${copy.airline}.`,
-      `${copy.airline} reports ${connected}, but we list only ${T}, so no share is shown. ${confirmed}`,
-      `${copy.airline} reports ${connected} (${oDate}). We've confirmed ${s} on flights. ${copy.swapNote}`,
-      confirmedForms
+      `${copy.airline} reports ${connected}, but we list only ${T}, so no share is shown. ${byTail}`,
+      `${copy.airline} reports ${connected} (${oDate}). ${byTail} ${copy.swapNote}`
     );
   }
 
   const attributedShare = () =>
-    `${copy.airline} reports ${O?.count} of its ${T} ${shorts} connected (${oDate}), about ${share}. We've confirmed ${s} on flights. ${copy.swapNote}`;
+    `${copy.airline} reports ${O?.count} of its ${T} ${shorts} connected (${oDate}), about ${share}. ${byTail} ${copy.swapNote}`;
 
   const everyTail = copy.checksEveryTail ? K === 0 && U === 0 : s === T || O?.all === true;
   if (E > 0 && E === T && everyTail) {
     if (O?.all && attributed) {
-      const ours =
-        s === T
+      const ours = !copy.evidence
+        ? `we list ${T} by tail`
+        : s === T
           ? `all ${T} we list are ${copy.evidence}`
           : `${s} of the ${T} we list are ${copy.evidence}`;
       return build(
@@ -771,9 +772,8 @@ export function answerFor(
       return build(
         kind,
         `${E} of ${T} (${share}), per ${copy.airline}.`,
-        `${copy.airline} reports ${O?.count} of its ${T} ${shorts} connected. ${confirmed}`,
-        attributedShare(),
-        confirmedForms
+        `${copy.airline} reports ${O?.count} of its ${T} ${shorts} connected. ${byTail}`,
+        attributedShare()
       );
     }
     return build(
@@ -1316,7 +1316,7 @@ export function aircraftTypeFaq(
   ) {
     items.push({
       q: `Why does this page use ${copy.possessive} own count?`,
-      a: `${copy.airline} doesn't publish Wi-Fi per aircraft, so this page uses ${copy.possessive} own count. We've confirmed ${data.starlink} ${plural(data.starlink, short, shorts)} on flights.`,
+      a: `${copy.airline} doesn't publish Wi-Fi per aircraft, so this page uses ${copy.possessive} own count. ${official.count > 0 ? `We can name ${data.equipped || "none"} of its Starlink ${shorts} by tail.` : `It shows no ${short} connected yet.`}`,
     });
   }
 

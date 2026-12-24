@@ -470,10 +470,11 @@ export const content: AirlineContent = {
           a: () => (
             <p>
               Fleet rosters and flight schedules come from public aviation data.{" "}
-              {countingMethodSentences(publicAirlines(), "tracked")} An aircraft checked on its own
-              is checked against its airline's own systems. Airlines that have finished whole types
-              are tracked by aircraft type (Hawaiian, Qatar). Other airlines get a status page with
-              dated sources.
+              {countingMethodSentences(publicAirlines(), "tracked")} A United aircraft's Wi-Fi is
+              checked on united.com. Alaska's site shows which aircraft flies, not its Wi-Fi, so the
+              mainline jets we list there come from community reports. Airlines that have finished
+              whole types are tracked by aircraft type (Hawaiian, Qatar). Other airlines get a
+              status page with dated sources.
             </p>
           ),
         },

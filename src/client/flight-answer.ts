@@ -7,7 +7,7 @@
  * React; every interpolated value goes through esc(). Keep imports
  * dependency-free: this file is bundled for the browser.
  */
-import { aircraftName } from "../airlines/aircraft-families";
+import { aircraftName, normalizeAircraftType } from "../airlines/aircraft-families";
 import { AIRLINE_ASSIGNS, type AircraftTiming, checkAgainNote } from "../airlines/aircraft-timing";
 import type { OddsNote } from "../api/odds-note";
 import {
@@ -167,6 +167,10 @@ export interface AnswerContext {
   /** How a listed, unsettled tail reads for this airline (listedWording's
    * status); the united wording when absent. */
   listedStatus?: string;
+  /** Set where the airline's site shows a flight's aircraft and never its
+   * Wi-Fi, so no answer here rests on a check: the aircraft families every
+   * one of which has Starlink, with whose they are (wholeStarlinkTypes). */
+  wholeTypes?: Record<string, string>;
   /** Who names what the answer reads, and about when (aircraftTiming);
    * United's when absent. */
   aircraftTiming?: AircraftTiming;
@@ -469,16 +473,40 @@ export function uncoveredInOrder(flights: WireFlight[], dayLegs: DayLeg[] | unde
   );
 }
 
+/** Why a leg's plane has no answer: no check of it, or, where nothing we read
+ * shows Wi-Fi, no list that names it. */
+const UNREAD_PLANE = "which we haven't checked";
+const UNLISTED_PLANE = "which isn't on our list of Starlink aircraft";
+const unreadPlane = (ctx: Pick<AnswerContext, "wholeTypes">) =>
+  ctx.wholeTypes ? UNLISTED_PLANE : UNREAD_PLANE;
+/** The same, for the Wi-Fi row. */
+const unreadWifi = (ctx: Pick<AnswerContext, "wholeTypes">) =>
+  ctx.wholeTypes ? "Not on our list of Starlink aircraft" : "Not checked yet";
+
+/**
+ * How sure a yes is, in the words after its plane. "Verified" is a check that
+ * read the plane's Wi-Fi; where no check can, it says why the plane counts:
+ * its type, or our list.
+ */
+function yesStatus(flights: WireFlight[], verified: boolean, ctx: AnswerContext): string {
+  const listed = ctx.listedStatus ?? "listed, not yet verified";
+  const { wholeTypes } = ctx;
+  if (!wholeTypes) return verified ? "verified" : listed;
+  const why = flights.map((f) => {
+    const owner = f.aircraft_type && wholeTypes[normalizeAircraftType(f.aircraft_type)];
+    return owner ? `every ${owner} ${aircraftName(f.aircraft_type)} has it` : listed;
+  });
+  return why.length > 0 && why.every((w) => w === why[0]) ? why[0] : listed;
+}
+
 /** What we hold of a leg the yes does not cover, as a clause of the headline. */
-function otherLegClause(l: DayLeg, nowSec: number): string {
+function otherLegClause(l: DayLeg, nowSec: number, unread: string): string {
   const leg = pairLabel(l);
   if (!l.tail && l.lastRead) {
     return `${leg} was on ${l.lastRead.tail} when we last read it, ${ageLabel(l.lastRead.at, nowSec)}`;
   }
   if (!l.tail) return `we have no aircraft for ${leg} yet`;
-  return l.starlink === false
-    ? `not on ${leg} (${l.tail})`
-    : `${leg} is on ${l.tail}, which we haven't checked`;
+  return l.starlink === false ? `not on ${leg} (${l.tail})` : `${leg} is on ${l.tail}, ${unread}`;
 }
 
 /**
@@ -500,7 +528,7 @@ function partialHeadline(
     tails.size === 1
       ? `${[...new Set(labels)].join(" and ")} (${onlyTail}, ${status})`
       : `${flights.map((f, i) => (f.tail_number ? `${labels[i]} on ${f.tail_number}` : labels[i])).join(", ")} (${status})`;
-  return `${on} has Starlink on ${yes}${otherLegsClauses(others, ctx.nowSec)}`;
+  return `${on} has Starlink on ${yes}${otherLegsClauses(others, ctx.nowSec, unreadPlane(ctx))}`;
 }
 
 /**
@@ -509,8 +537,12 @@ function partialHeadline(
  * assistant's text both end on it, so the two never tell the legs apart
  * differently.
  */
-export function otherLegsClauses(others: DayLeg[], nowSec: number): string {
-  const clauses = others.map((l) => otherLegClause(l, nowSec));
+export function otherLegsClauses(
+  others: DayLeg[],
+  nowSec: number,
+  unread: string = UNREAD_PLANE
+): string {
+  const clauses = others.map((l) => otherLegClause(l, nowSec, unread));
   const nos = clauses.filter((c) => c.startsWith("not on "));
   const rest = clauses.filter((c) => !c.startsWith("not on "));
   return `${nos.map((c) => `, ${c}`).join("")}${rest.map((c) => `; ${c}`).join("")}`;
@@ -533,7 +565,7 @@ function otherLegsHtml(others: DayLeg[], ctx: AnswerContext): string {
           "Aircraft",
           l.tail ? tail(l.tail) : l.lastRead ? lastReadHtml(l.lastRead) : "Not known to us yet"
         ),
-        ...(l.tail ? [row("Wi-Fi", l.starlink === false ? "No Starlink" : "Not checked yet")] : []),
+        ...(l.tail ? [row("Wi-Fi", l.starlink === false ? "No Starlink" : unreadWifi(ctx))] : []),
       ];
       return ` <dl class="mt-3 space-y-1.5 text-sm">${rows.join("")}</dl> <p class="mt-3 text-sm"><a href="${esc(href)}" rel="nofollow" class="text-accent hover:underline">Check ${esc(pairLabel(l))} on its own</a></p>`;
     })
@@ -788,7 +820,7 @@ function uncheckedHeadline(on: string, segments: WireSegment[], ctx: AnswerConte
             nos.map(([t]) => t),
             "and"
           )} ${nos.length === 1 ? "doesn't" : "don't"} have Starlink`;
-  return `Not sure yet — ${on} is on ${listed(unchecked, "and")}, which we haven't checked${no}`;
+  return `Not sure yet — ${on} is on ${listed(unchecked, "and")}, ${unreadPlane(ctx)}${no}`;
 }
 
 function card(answer: AnswerTone, headline: string, body: string): string {
@@ -944,8 +976,7 @@ function answerCard(body: CheckFlightBody, ctx: AnswerContext): FlightAnswer {
   if (body.hasStarlink === true) {
     const flights = body.flights ?? [];
     const first = flights[0] ?? {};
-    const verified = body.confidence !== "likely";
-    const status = verified ? "verified" : (ctx.listedStatus ?? "listed, not yet verified");
+    const status = yesStatus(flights, body.confidence !== "likely", ctx);
     const others = uncoveredInOrder(flights, ctx.dayLegs);
     const partial = others.length > 0;
     const headline = partial
@@ -983,8 +1014,9 @@ function answerCard(body: CheckFlightBody, ctx: AnswerContext): FlightAnswer {
           row(
             "Wi-Fi",
             s.hasStarlink === false
-              ? `${esc(wifiPhrase(s.verified_wifi))}${s.verified_at ? `, checked ${esc(ageLabel(s.verified_at, ctx.nowSec))}` : ""}`
-              : "Not checked yet"
+              ? // Without a Wi-Fi check the no is its type's, and dates to no reading.
+                `${esc(wifiPhrase(s.verified_wifi))}${s.verified_at && !ctx.wholeTypes ? `, checked ${esc(ageLabel(s.verified_at, ctx.nowSec))}` : ""}`
+              : unreadWifi(ctx)
           )
         );
         return ` <dl class="mt-3 space-y-1.5 text-sm">${rows.join("")}</dl>`;

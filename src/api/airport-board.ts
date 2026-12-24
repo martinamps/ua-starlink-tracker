@@ -14,6 +14,7 @@ import { aircraftName } from "../airlines/aircraft-families";
 import { TITLE_MAX } from "../airlines/aircraft-pages";
 import { listed, typeGapSentences } from "../airlines/published-count";
 import type { AirlineConfig } from "../airlines/registry";
+import { aircraftOnlySite } from "../airlines/starlink-basis";
 import { fmt, zonedDeparture } from "../components/ui/format";
 import { countOnLocalDay, nextLocalDay } from "../database/airports";
 import type { ScopedReader } from "../database/reader";
@@ -132,7 +133,7 @@ export function buildAirportBoard(
         time: at.time,
         tail_number: d.tail_number,
         aircraft: d.aircraft_type ? aircraftName(d.aircraft_type) : null,
-        starlink: d.verified ? "verified" : "listed",
+        starlink: d.verified && !aircraftOnlySite(cfg) ? "verified" : "listed",
         ...(d.airline !== cfg.code ? { partner: true as const } : {}),
       };
     });

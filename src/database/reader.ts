@@ -196,6 +196,7 @@ import {
   requeueNamedTail,
   routeHasData,
   routeIsRecent,
+  unfinishedRuleTypes,
   warmFleetPageData,
   warmPopularFlights,
 } from "./database";
@@ -582,6 +583,9 @@ export interface ScopedReader {
   /** A family the stored chart has no line for and we name no tail of, at
    * none of its listed aircraft; null on the hub and otherwise. */
   getLeftOutType(family: string): AirlineTypeCount | null;
+  /** Aircraft families, a partner's included, that count by their type and are
+   * not whole today (unfinishedRuleTypes); none on the hub. */
+  getUnfinishedTypes(): string[];
   /** Aircraft of the family this site lists as equipped; 0 on the hub. */
   getNamedOfType(family: string): number;
   /** The airline's roster lap polls this tail (rosterPollLap): a plane of
@@ -957,6 +961,7 @@ function buildReader(db: Database, scope: Scope): ScopedReader {
       getListedSightings(db, withOperatingPartners(airlines), v, s, e),
     getFlaggedLogRows: (v, d) => getFlaggedLogRows(db, withOperatingPartners(airlines), v, d),
     getListedSightingsBetween: (s, e) => getListedSightingsBetween(db, airlines, s, e),
+    getUnfinishedTypes: () => (scope === "ALL" ? [] : unfinishedRuleTypes(db, flown)),
     getAirlineTypeCount: (family) => (scope === "ALL" ? null : airlineTypeCount(db, scope, family)),
     getLeftOutType: (family) => (scope === "ALL" ? null : leftOutTypeCount(db, scope, family)),
     getNamedOfType: (family) => (scope === "ALL" ? 0 : namedOfType(db, scope, family)),

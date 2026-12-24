@@ -1,3 +1,4 @@
+import type { StarlinkBasis } from "../../airlines/starlink-basis";
 import type { LatestFlight } from "../../api/latest-flights";
 import type { OddsNote } from "../../api/odds-note";
 import type {
@@ -48,6 +49,9 @@ export interface AssignedDeparture {
   hasStarlink: boolean;
   /** Observed on Starlink, as against listed and not yet observed. Always true on a no. */
   verified: boolean;
+  /** What a yes rests on where the airline's site never shows Wi-Fi; absent
+   * on a no, and where our check reads the Wi-Fi (United). */
+  basis?: StarlinkBasis;
   tail: string;
   aircraft: string | null;
   /** The Wi-Fi a no names ("Panasonic", "no", "non-Starlink"); null on a yes. */
@@ -127,6 +131,11 @@ export interface FlightFacts {
   observedStarlink: number;
   /** Earliest check counted in observedTotal (unix seconds). */
   observedSince?: number | null;
+  /** The site read, set where those readings show which aircraft flies and never its Wi-Fi:
+   * observedStarlink then counts sightings of an aircraft whose type has Starlink
+   * and the rest sightings of one whose type doesn't. A type still being fitted is
+   * in neither, so the two never add up to "every time we looked". */
+  aircraftSite?: string;
   /** The per-flight model's answer: the same number /api/predict-flight and
    * MCP predict_flight_starlink give. Null for carriers without a model. */
   prediction?: {
@@ -257,6 +266,9 @@ export interface DatedAnswer {
   flightNumber: string;
   date: string;
   daysOut: number;
+  /** Aircraft families that count by their type and are not whole today
+   * (getUnfinishedTypes), so the card never says "every one"; absent for none. */
+  unfinishedTypes?: string[];
   /** The leg the page was asked about (?origin=&destination=), when it parsed;
    * the browser re-check asks the API for the same leg. */
   leg?: { origin?: string; destination?: string };

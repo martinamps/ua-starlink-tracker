@@ -167,7 +167,9 @@ function TailMatrix({
                 official?.all
                 ? `${airline} counts every ${def.short} as connected, so the ${fmt(listed)} listed ${listed === 1 ? "tail is" : "tails are"} lit by aircraft type, not checked one by one.`
                 : `${airline} doesn't publish Wi-Fi per aircraft, so the ${fmt(listed)} listed ${listed === 1 ? "tail is" : "tails are"} on our list from reports, not confirmed.`
-              : `${airline} doesn't publish Wi-Fi per aircraft, so only tails we've confirmed are lit.`}
+              : official?.all
+                ? `${airline} counts every ${def.short} as connected, so the tails are lit by aircraft type, not checked one by one.`
+                : `${airline} doesn't publish Wi-Fi per aircraft, so only tails we can name are lit.`}
       </p>
     </div>
   );
