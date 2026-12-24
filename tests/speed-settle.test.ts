@@ -21,6 +21,7 @@ import {
 } from "../src/database/speed-samples";
 import { parseGeofeed } from "../src/scripts/starlink-geofeed";
 import { createApp } from "../src/server/app";
+import { LATE_ARRIVAL_SEC } from "../src/server/onboard-answer";
 import { DEDUPE_KEY_SWEEP_INTERVAL_SEC } from "../src/server/passenger-report-fields";
 import {
   SAMPLES_PER_PLANE_PER_DAY,
@@ -219,6 +220,46 @@ describe("naming the plane later", () => {
     expect(settle(db)).toMatchObject({ placed: 0, waiting: 0 });
     twin.close();
     db.close();
+  });
+
+  // A flight is held when our schedule has no plane for it, so the log's row
+  // usually comes with the plane's next read, while the flight is in the air.
+  describe("the plane's row is first written after departure", () => {
+    const DEP = SENT - HOUR;
+    const ARR = SENT + 2 * HOUR;
+    function settledAfterReadAt(readAt: number, wifi = "Starlink") {
+      const db = makeSyntheticDb();
+      starlinkPlane(db, "N37510", undefined, wifi);
+      const id = unplacedCheck(db, "UA2026");
+      logLeg(db, "N37510", "UA2026", DEP, ARR, DEP - readAt);
+      expect(settle(db).placed).toBe(1);
+      const row = sample(db, id);
+      const counted = speedStats(db, "UA", 0)?.samples ?? 0;
+      db.close();
+      return { tail: row.tail_number, answer: row.our_answer, counted };
+    }
+
+    test("read in the air, or as it lands late: the check counts", () => {
+      for (const readAt of [DEP, SENT + 30 * 60, ARR, ARR + LATE_ARRIVAL_SEC]) {
+        expect(settledAfterReadAt(readAt)).toEqual({ tail: "N37510", answer: "yes", counted: 1 });
+      }
+    });
+
+    test("read in the air as another system: named as such, and doesn't count", () => {
+      expect(settledAfterReadAt(SENT + 30 * 60, "Viasat")).toEqual({
+        tail: "N37510",
+        answer: "no",
+        counted: 0,
+      });
+    });
+
+    test("read once the plane could have left for the shop: nothing is said of its Wi-Fi", () => {
+      expect(settledAfterReadAt(ARR + LATE_ARRIVAL_SEC + 60)).toEqual({
+        tail: "N37510",
+        answer: "unsaid",
+        counted: 0,
+      });
+    });
   });
 
   test("a regional leg logged under its operator's number is found from the marketed number", () => {

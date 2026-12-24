@@ -27,7 +27,7 @@ import type { ScopedReader } from "./context";
 
 /** A leg counts as the one a visitor is on from boarding until a late arrival. */
 const BOARDING_LEAD_SEC = 60 * 60;
-const LATE_ARRIVAL_SEC = 90 * 60;
+export const LATE_ARRIVAL_SEC = 90 * 60;
 /** The longest leg we look back over for a departure still in the air. */
 const LONGEST_LEG_SEC = 20 * 60 * 60;
 /** The updater re-reads every listed tail's schedule within one lap (about
