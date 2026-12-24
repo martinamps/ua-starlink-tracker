@@ -139,6 +139,7 @@ import {
   solveRecheckDays,
   sweepsCoverGap,
 } from "./discovery-cadence";
+import { withSecureDelete } from "./erased-bytes";
 import { type FirstReadRule, type FirstReadTakeBackReason, firstReadDecision } from "./first-read";
 import { reconcileFitLineListings } from "./fit-line-listing";
 import { fleetRejectReason, recordFleetRejection } from "./fleet-admission";
@@ -9857,12 +9858,18 @@ export function expirePassengerDedupeKeys(
   windowSec: number,
   nowSec = unixNow()
 ): number {
-  return db
-    .query(
-      `UPDATE passenger_reports SET ip_prefix = ''
-       WHERE ip_prefix >= 'h:' AND ip_prefix < 'h;' AND reported_at <= ?`
-    )
-    .run(nowSec - windowSec).changes;
+  // These rows still hold their flight, and rewriting one can leave a copy of
+  // it in the file (report-flights.ts).
+  return withSecureDelete(
+    db,
+    () =>
+      db
+        .query(
+          `UPDATE passenger_reports SET ip_prefix = ''
+           WHERE ip_prefix >= 'h:' AND ip_prefix < 'h;' AND reported_at <= ?`
+        )
+        .run(nowSec - windowSec).changes
+  );
 }
 
 export function isFlightAirborne(

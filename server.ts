@@ -16,9 +16,11 @@ import {
   refreshSheetOwnedFleetMeta,
   warmAircraftTypePages,
 } from "./src/database/database";
+import { emptyWriteAheadLog } from "./src/database/erased-bytes";
 import { reconcileFitLineListings } from "./src/database/fit-line-listing";
 import { clearOldReportsFromLog } from "./src/database/old-reports";
 import { createReaderFactory } from "./src/database/reader";
+import { eraseReportFlights } from "./src/database/report-flights";
 import { admitSightedTails, retireStaleSightedTails } from "./src/database/sighted-tails";
 import { startSourceHealthJob } from "./src/database/source-health";
 import { pruneSpeedSamples } from "./src/database/speed-samples";
@@ -56,6 +58,7 @@ import {
   DEDUPE_KEY_SWEEP_INTERVAL_SEC,
   DEDUPE_WINDOW_SEC,
   MAX_REPORT_ROWS,
+  REPORT_FLIGHT_WINDOW_SEC,
 } from "./src/server/passenger-report-fields";
 import { SERVE_OPTIONS, sizedBodies } from "./src/server/request-body";
 import { MAX_SPEED_SAMPLE_ROWS, SPEED_KEEP_DAYS } from "./src/server/speed-check";
@@ -320,18 +323,27 @@ if (JOBS_ENABLED) {
   // row limits, drops speed checks older than a year, and names the plane of
   // each check stored without one, once our flight log holds its flight
   // (src/server/speed-settle.ts).
-  // The held flights of speed checks are erased first, here at boot and at
-  // the top of each run, so the banner's two days hold however long the
-  // server was down or whatever fails later in the run.
+  // The held flights of speed checks and the flights of reports are erased
+  // first, here at boot and at the top of each run, so the banner's two days
+  // hold however long the server was down or whatever fails later in the run.
   const speedReaders = createReaderFactory(db);
   const eraseSpeedHolds = () => {
     const lapsed = eraseLapsedSpeedHolds(db, Math.floor(Date.now() / 1000));
     if (lapsed > 0) info(`Erased ${lapsed} onboard speed checks' held flights past their window`);
   };
+  const eraseOldReportFlights = () => {
+    const erased = eraseReportFlights(db, REPORT_FLIGHT_WINDOW_SEC);
+    if (erased > 0) info(`Erased the flight from ${erased} on-flight reports past their window`);
+  };
   try {
     eraseSpeedHolds();
   } catch (err) {
     logError("Could not erase lapsed speed-check holds at boot", err);
+  }
+  try {
+    eraseOldReportFlights();
+  } catch (err) {
+    logError("Could not erase the flights of old on-flight reports at boot", err);
   }
   track(
     startJob({
@@ -339,8 +351,16 @@ if (JOBS_ENABLED) {
       intervalMs: DEDUPE_KEY_SWEEP_INTERVAL_SEC * 1000,
       initialDelayMs: 5 * 60 * 1000,
       run: () => {
-        eraseSpeedHolds();
+        // Neither waits on the other: one that throws still lets the other run.
+        try {
+          eraseSpeedHolds();
+        } finally {
+          eraseOldReportFlights();
+        }
         expirePassengerDedupeKeys(db, DEDUPE_WINDOW_SEC);
+        // The log can still hold what this run erased. It never waits: if the
+        // database is busy, the next run empties it.
+        emptyWriteAheadLog(db);
         const pruned = prunePassengerReports(db, MAX_REPORT_ROWS);
         if (pruned > 0) info(`Pruned ${pruned} passenger reports past the row limit`);
         const samples = pruneSpeedSamples(
