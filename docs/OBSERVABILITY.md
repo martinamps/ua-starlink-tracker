@@ -1115,6 +1115,15 @@ API or MCP answer changes with them. A forger with many addresses can move a
 leg's shown count up to twenty and no further; read `stored` beside browser
 page loads of past dated pages, as for the view counts.
 
+The onboard banner's answer to a typed flight feeds `passenger.answer` (tags:
+`airline`, `answer` plane|none|stale|invalid|not_tracked, `leg`
+in_air|next|landed|several|none), never the flight. `answer:none` by `leg` is
+why no plane was named: `next` and `landed` are a flight that isn't in the air
+by our stored times (the answer then names the plane on that leg instead),
+`several` more than one leg around now, `none` a flight we can name no plane
+for: none stored, only an old read, or rows that disagree. Nobody but a visitor
+on a Starlink address is answered, and a flight sent twice counts twice.
+
 The onboard banner's speed check (`src/server/speed-check.ts`,
 `src/client/speed-check.ts`, `src/database/speed-samples.ts`) rides the same
 family and tag with three addresses: `GET /static/speed/ping` (an empty 204,

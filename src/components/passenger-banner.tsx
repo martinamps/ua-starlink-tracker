@@ -102,9 +102,9 @@ export function PassengerBanner({ site, speed }: { site: SiteConfig; speed?: Ban
           </p>
           <div id="psgr-ask" className="mb-4 border-b border-subtle pb-3">
             <p className="mb-2 text-sm text-secondary">
-              Type your flight number first, and your result can count toward our passengers' speed
-              figure. Send it, and we'll show the plane our stored record has on it, which helps
-              confirm this aircraft's Wi-Fi for other travelers.
+              First type the number of the flight you're on, and your result can count toward our
+              passengers' speed figure. Send it, and we'll show the plane our stored record has on
+              it.
             </p>
             <FlightSearchForm
               site={site}

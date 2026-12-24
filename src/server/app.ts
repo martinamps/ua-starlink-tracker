@@ -11038,10 +11038,13 @@ export function createApp(
     ) {
       return empty(202, SECURITY_HEADERS.api);
     }
-    return json(
-      { answer: onboardAnswer(cfg, ctx.site, ctx.reader, body.claimed_flight, unixNow()) },
-      { cache: CACHE.noStore }
-    );
+    const answer = onboardAnswer(cfg, ctx.site, ctx.reader, body.claimed_flight, unixNow());
+    metrics.increment(COUNTERS.PASSENGER_ANSWER, {
+      airline: normalizeAirlineTag(cfg.code),
+      answer: answer.status,
+      leg: answer.leg ?? "none",
+    });
+    return json({ answer }, { cache: CACHE.noStore });
   };
 
   // Keyed by capBucket, like the lookup share: an IPv6 caller is its /64, so

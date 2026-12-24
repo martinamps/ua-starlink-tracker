@@ -1898,6 +1898,12 @@ export const COUNTERS = {
   //   fetch_error|timeout|onboard_http_*|onboard_noflight|unknown), in_geofeed (0|1), airline,
   //   airborne_match (yes|no|none: a listed tail is flying the claimed flight now)
   PASSENGER_PROBE: "passenger.probe",
+  // What the onboard box answered a typed flight, never the flight itself —
+  // tags: airline, answer (OnboardStatus), leg (OnboardLeg, or none where no
+  // stored leg could be told). answer:none by leg is why no plane was named:
+  // next and landed are a flight that isn't in the air by our times, none is
+  // one our stored schedule can't name a plane for.
+  PASSENGER_ANSWER: "passenger.answer",
 
   // A flight-number lookup for a carrier we don't answer (web, REST, MCP) —
   // demand for the next airline. tags: airline (always unmapped),
