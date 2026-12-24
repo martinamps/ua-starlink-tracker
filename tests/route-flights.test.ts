@@ -484,13 +484,14 @@ describe("board behavior (synthetic)", () => {
       "UA530",
     ]);
 
-    // Behind a positioning leg, the first real flight is a later leg too.
-    const behindPositioning = (await itinerariesOf(`origin=SFO&destination=IAD&date=${date}`)).find(
-      (it) => it.legs[0].flight_number === "(any)"
+    // A leg without Starlink odds is a flight on record too, and links its page.
+    const viaOrd = (await itinerariesOf(`origin=SFO&destination=IAD&date=${date}`)).find(
+      (it) => it.legs[0].route === "SFO-ORD"
     );
-    expect(behindPositioning?.legs.map((l) => l.page)).toEqual([
-      undefined,
-      behindPositioning ? datedPage(behindPositioning.legs[1], 1) : undefined,
+    expect(viaOrd?.legs[0].flight_number).toMatch(/^UA\d+$/);
+    expect(viaOrd?.legs.map((l) => l.page)).toEqual([
+      `/check-flight/${viaOrd?.legs[0].flight_number}/${date}${onLeg("SFO-ORD")}`,
+      viaOrd ? datedPage(viaOrd.legs[1], 1) : undefined,
     ]);
 
     for (const query of [

@@ -460,6 +460,21 @@ describe("planItinerary geographic gates", () => {
     // LAX is genuinely on the way OGG→SFO (1.12x); its Starlink LAX→SFO leg
     // is the one partial the gates should keep.
     edge("LAX", "SFO");
+    // The flights that would lead to each: 6 AM at OGG, five hours, on two days.
+    const log = sdb.query(
+      `INSERT INTO flight_assignment_log
+         (airline, flight_number, dep_date, departure_airport, arrival_airport, tail_number,
+          departure_time, arrival_time, first_seen, last_seen)
+       VALUES ('UA', ?, ?, 'OGG', ?, 'N700UA', ?, ?, ?, ?)`
+    );
+    for (const day of ["2026-05-04", "2026-05-05"]) {
+      const dep = Date.parse(`${day}T16:00:00Z`) / 1000;
+      for (const [fn, to] of [
+        ["UA701", "LAX"],
+        ["UA702", "SAT"],
+      ])
+        log.run(fn, day, to, dep, dep + 5 * 3600, dep, dep);
+    }
     reader = createReaderFactory(sdb)("UA");
   });
   afterAll(() => sdb.close());

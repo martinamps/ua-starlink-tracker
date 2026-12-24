@@ -191,15 +191,17 @@ describe("a connection leg the check says has no Starlink that day", () => {
     expect(viaOf(plan.itineraries, "DEN")).toBeDefined();
   });
 
-  test("with no later flight on the pair, no connection through SFO is offered", () => {
+  test("with no later flight on the pair, no connection through SFO is offered as Starlink on every leg", () => {
     const db = seed("no_starlink");
     db.query("DELETE FROM upcoming_flights WHERE flight_number = 'UA222'").run();
     const only = createReaderFactory(db)("UA");
     const plan = planOn(only, tomorrow);
-    expect(legsOf(plan.itineraries).some((l) => l.flight_number === "UA220")).toBe(false);
     expect(plan.itineraries.some((it) => it.coverage === "full" && it.via.join() === "SFO")).toBe(
       false
     );
+    // It may still be named as the leg without Starlink, never at its usual odds.
+    for (const l of legsOf(plan.itineraries).filter((l) => l.flight_number === "UA220"))
+      expect(l.probability).toBeLessThan(0.1);
     expect(viaOf(plan.itineraries, "DEN")).toBeDefined();
   });
 

@@ -47,6 +47,8 @@ interface Leg {
   days_seen?: number;
   /** False when the flight was logged, but never on `date`'s weekday. */
   runs_on_date?: boolean;
+  /** True: the times are `date`'s own. False: `date`'s schedule is in, and no Starlink plane has the flight. */
+  seen_on_date?: boolean;
   route: string;
   flight_number: string;
   probability: number;
@@ -138,13 +140,15 @@ function renderLeg(leg: Leg): string {
   const label = leg.confirmed ? "Yes" : flightLabel(leg.probability, leg.n_observations);
   const odds = `<div class="flex items-center gap-2">${probBars(p, color)}<span class="text-xs w-10 text-right tabular-nums" style="color:${color}">${label}</span></div>`;
   if (leg.flight_number === "(any)") {
-    return `<div class="flex items-center justify-between py-2 border-l-2 border-subtle pl-3 ml-1"><div class="text-sm"><div class="font-mono text-muted">${from} → ${to}</div><div class="text-xs text-muted">Any flight works for this leg</div></div>${odds}</div>`;
+    return `<div class="flex items-center justify-between py-2 border-l-2 border-subtle pl-3 ml-1"><div class="text-sm"><div class="font-mono text-muted">${from} → ${to}</div><div class="text-xs text-muted">We know no flight here that connects. Find one before you count on this trip.</div></div>${odds}</div>`;
   }
   const conf = leg.confidence === "low" ? " · low confidence" : "";
   const checks = `${leg.n_observations} check${leg.n_observations === 1 ? "" : "s"}`;
   const basis = leg.confirmed
     ? "Starlink plane assigned · planes can be swapped"
-    : `Based on ${checks}${conf}`;
+    : leg.seen_on_date === false
+      ? `Its usual odds, based on ${checks}${conf}`
+      : `Based on ${checks}${conf}`;
   return `<div class="flex items-center justify-between py-2 border-l-2 pl-3 ml-1" style="border-color:${color}"><div class="text-sm"><div class="font-mono text-secondary">${legFlight(leg)} <span class="text-muted">${from} → ${to}</span></div><div class="text-xs text-muted">${basis}</div></div>${odds}</div>`;
 }
 
@@ -152,19 +156,26 @@ const TIMING_ROW = "text-xs text-muted pl-3 ml-1";
 
 /**
  * The leg's times, dated when it flies on another day than the trip starts.
- * "Usually" only for a time seen on several days, as the route board says it;
- * a flight never seen on the leg's weekday says that too.
+ * "Usually" only for a time seen on several days, as the route board says it,
+ * and never for the day's own time; a flight never seen on the leg's weekday
+ * says that too, and one no Starlink plane is down for that day says what
+ * that leaves open.
  */
 function legTimes(leg: Leg, tripDate: string | undefined): string {
   if (!leg.typical_departure) return "";
   const day = leg.date && leg.date !== tripDate ? ` · ${esc(monthDay(leg.date))}` : "";
   const lands = leg.typical_arrival ? `, lands ${esc(leg.typical_arrival)}` : "";
-  const thin = leg.time_basis !== undefined && leg.time_basis !== "usual";
+  const own = leg.seen_on_date === true;
+  const thin = !own && leg.time_basis !== undefined && leg.time_basis !== "usual";
   const seen = thin ? ` · ${seenOnDays(leg.days_seen)}` : "";
   // runs_on_date is only sent beside the leg's date.
   const off =
     leg.runs_on_date === false ? ` · not seen on ${weekdayName(leg.date as string)}s` : "";
-  return `<div class="${TIMING_ROW}">${thin ? "L" : "Usually l"}eaves ${esc(leg.typical_departure)}${lands}${day}${seen}${off}</div>`;
+  const unassigned =
+    leg.seen_on_date === false && leg.date
+      ? `<div class="${TIMING_ROW}">No Starlink plane is assigned to it on ${esc(monthDay(leg.date))} so far, so its odds that day are lower than usual. It may fly on another plane, or not at all.</div>`
+      : "";
+  return `<div class="${TIMING_ROW}">${own || thin ? "L" : "Usually l"}eaves ${esc(leg.typical_departure)}${lands}${day}${seen}${off}</div>${unassigned}`;
 }
 
 /**
@@ -296,6 +307,14 @@ function baselineDay(b: Baseline): string {
   return ` · ${esc(monthDay(d.date))}: ${plane}`;
 }
 
+/** A dated plan no leg of which is on that day's schedule yet rests on what each flight usually does. */
+function scheduleNote(itins: Itinerary[]): string {
+  const legs = itins.flatMap((it) => it.legs);
+  const date = legs.find((l) => l.date)?.date;
+  if (!date || legs.some((l) => l.seen_on_date !== undefined)) return "";
+  return `<div class="text-xs text-muted mb-3 leading-relaxed">We don't have the ${esc(monthDay(date))} schedule yet. Times and odds are what each flight usually has, so check that it flies that day before you book.</div>`;
+}
+
 /** The card a one-sentence answer is drawn in. */
 const NOTE_CARD = '<div class="bg-surface border border-subtle rounded-lg p-6 text-center"';
 
@@ -329,7 +348,7 @@ export function renderResults(
     return;
   }
   const baseline = itins.some((i) => i.via.length === 0) ? "" : baselineHtml(data.baseline);
-  out.innerHTML = `${baseline}${itins.map((it, i) => renderItinerary(it, i + 1)).join("")}`;
+  out.innerHTML = `${baseline}${scheduleNote(itins)}${itins.map((it, i) => renderItinerary(it, i + 1)).join("")}`;
 }
 
 /** The status the server answers past its per-minute cap on API calls from one address. */

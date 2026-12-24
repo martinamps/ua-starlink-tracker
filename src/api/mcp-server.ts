@@ -2365,9 +2365,15 @@ function buildAlternativesBlock(
 
     for (const it of its) {
       const legs = it.legs
-        .map((l) => (l.flight_number === "(any)" ? "any flight" : l.flight_number))
+        .map((l) => (l.flight_number === "(any)" ? "(no known flight)" : l.flight_number))
         .join(" + ");
       const via = it.via.length === 0 ? "direct" : it.via.join("→");
+      for (const l of it.legs) {
+        if (l.seen_on_date !== false) continue;
+        notes.push(
+          `${l.flight_number} (${l.route}): no Starlink aircraft is assigned to it on ${l.date} so far, so its odds that day are lower than usual: it may fly on another aircraft or not at all.`
+        );
+      }
 
       if (it.expected_starlink_hours !== null && it.total_flight_hours !== null) {
         rows.push({
@@ -3058,9 +3064,9 @@ function toolPlanStarlinkItinerary(
         leg.duration_hours !== null ? `~${fmtHours(leg.duration_hours)} est.` : "duration unknown";
       const basis =
         leg.method === "route_nonstops"
-          ? `any of its nonstops, ${approxShareLabel(leg.probability)} Starlink by their logged flights`
+          ? `its nonstops average ${approxShareLabel(leg.probability)} Starlink by their logged flights`
           : `mainline, ${approxShareLabel(leg.probability)} Starlink`;
-      return `position ${from}→${to} (${basis}, ${dur})`;
+      return `position ${from}→${to} (no connecting flight on record: find one before relying on this trip; ${basis}, ${dur})`;
     }
     const fleetTag = inferSubfleet(cfg, leg.flight_number) === "mainline" ? " [Mainline]" : "";
     const dur = leg.duration_hours !== null ? ` ~${fmtHours(leg.duration_hours)}` : "";
@@ -3074,15 +3080,22 @@ function toolPlanStarlinkItinerary(
       leg.runs_on_date === false && leg.date
         ? `; not seen flying on a ${weekdayName(leg.date)}, check it runs`
         : "";
+    const unassigned =
+      leg.seen_on_date === false && leg.date
+        ? `; no Starlink aircraft is assigned to it on ${leg.date} so far, so its odds that day are lower than usual: it may fly on another aircraft or not at all`
+        : "";
     const when = !leg.typical_departure
       ? ""
-      : leg.time_basis === undefined || leg.time_basis === "usual"
-        ? `, usually ${times}${offDay}`
-        : `, ${times} (${seenOnDays(leg.days_seen)}, not yet a usual time${offDay})`;
+      : leg.seen_on_date === true
+        ? `, ${times}`
+        : leg.time_basis === undefined || leg.time_basis === "usual"
+          ? `, usually ${times}${offDay}${unassigned}`
+          : `, ${times} (${seenOnDays(leg.days_seen)}, not yet a usual time${offDay}${unassigned})`;
     return `${leg.flight_number}${fleetTag} (${leg.route}${dur}${when}) — ${odds}`;
   };
 
-  const renderItin = (it: (typeof itineraries)[number], i: number): string => {
+  const renderItin = (it: (typeof itineraries)[number]): string => {
+    const i = itineraries.indexOf(it);
     // One decimal so displayed ranking matches sort order, except past 99%,
     // where probLabel's ">99%" keeps a joint short of certain from reading
     // "100.0%". A nonstop with no history is that flight's fleet share, and
@@ -3144,6 +3157,9 @@ function toolPlanStarlinkItinerary(
   };
 
   const sections: string[] = [];
+  // The plan puts connections with an unassigned flight last, so one with
+  // Starlink odds on one leg only can lead it, and then leads the text.
+  const partialLeads = itineraries[0].coverage === "partial";
   if (fullItins.length > 0) {
     sections.push(`**Starlink flight on every leg** (predicted odds per leg, not a guarantee):
 
@@ -3153,9 +3169,12 @@ ${fullItins.map(renderItin).join("\n\n")}`);
     const header =
       fullItins.length === 0
         ? `**No all-Starlink path found within ${maxStops} stops.** Partial coverage options (one low-probability positioning leg, one Starlink leg):\n`
-        : "**Baseline: 1-stop positioning + Starlink connection** (for comparison — what a 'normal' routing gets you):\n";
-    sections.push(`${header}
-${partialItins.map((it, i) => renderItin(it, fullItins.length + i)).join("\n\n")}`);
+        : partialLeads
+          ? "**Starlink odds on one leg only**:\n"
+          : "**Baseline: 1-stop positioning + Starlink connection** (for comparison — what a 'normal' routing gets you):\n";
+    const section = `${header}\n${partialItins.map(renderItin).join("\n\n")}`;
+    if (partialLeads) sections.unshift(section);
+    else sections.push(section);
   }
 
   // Connections are picked from each flight's usual times; one with a leg
@@ -3163,14 +3182,19 @@ ${partialItins.map((it, i) => renderItin(it, fullItins.length + i)).join("\n\n")
   const multiLeg = itineraries.filter((it) => it.legs.length > 1);
   const unchecked = multiLeg.filter((it) => it.schedule !== "same_day").length;
   const thinTimes = multiLeg.some((it) =>
-    it.legs.some((l) => l.time_basis !== undefined && l.time_basis !== "usual")
+    it.legs.some((l) => !l.seen_on_date && l.time_basis !== undefined && l.time_basis !== "usual")
   );
+  const dayTimes = multiLeg.every((it) => it.legs.every((l) => l.seen_on_date));
   const timingNote =
     multiLeg.length === 0
       ? ""
       : unchecked === 0
-        ? `\n\nEach connection leaves at least an hour after the previous leg lands, by ${thinTimes ? "the times on record (some seen on only one or two days)" : "usual departure times"} — confirm the day's schedule on ${cfg.verifySite} before booking.`
-        : `\n\n⚠️ ${unchecked === multiLeg.length ? "Connection" : `${unchecked} of ${multiLeg.length} connections'`} timing NOT validated (a leg's time isn't on record, or it's an any-flight leg) — verify those legs connect same-day on ${cfg.verifySite}. The others leave at least an hour after the previous leg lands${thinTimes ? ", by the times on record (some seen on only one or two days)" : ""}.`;
+        ? `\n\nEach connection leaves at least an hour after the previous leg lands, by ${dayTimes ? "that day's times as we last read them" : thinTimes ? "the times on record (some seen on only one or two days)" : "usual departure times"} — confirm the day's schedule on ${cfg.verifySite} before booking.`
+        : `\n\n⚠️ ${unchecked === multiLeg.length ? "Connection" : `${unchecked} of ${multiLeg.length} connections'`} timing NOT validated (a leg's time isn't on record, or no connecting flight is on record) — verify those legs connect same-day on ${cfg.verifySite}. The others leave at least an hour after the previous leg lands${thinTimes ? ", by the times on record (some seen on only one or two days)" : ""}.`;
+
+  const unassignedLast = itineraries.some((it) => it.legs.some((l) => l.seen_on_date === false))
+    ? "; connections with a flight no Starlink aircraft is assigned to that day come last"
+    : "";
 
   const hasDirect = itineraries.some((it) => it.via.length === 0);
   const aboveList = hasDirect ? nonstopNote : baselineLine;
@@ -3180,7 +3204,7 @@ ${partialItins.map((it, i) => renderItin(it, fullItins.length + i)).join("\n\n")
 
 ${baselineSection}${sections.join("\n\n---\n\n")}${timingNote}${unplacedNote ? `\n\n${unplacedNote}` : ""}
 
-**Ranking**: by coverage ratio (expected Starlink hours / total hours), with a small penalty per stop. Connections are limited to ${ENFORCE_ITINERARY_TIME_BUDGET ? "a modest time premium over the nonstop (1h per layover on top of flying time, and where times are known, real waits no more than 2h a stop past that)" : "the geographic detour bound"}. "~1.8h Starlink / ~7h flying (26%)" = 26% of flight time expected on Starlink.`;
+**Ranking**: by coverage ratio (expected Starlink hours / total hours), with a small penalty per stop and per hour of the trip${unassignedLast}. Connections are limited to ${ENFORCE_ITINERARY_TIME_BUDGET ? "a modest time premium over the nonstop (1h per layover on top of flying time, and where times are known, real waits no more than 2h a stop past that)" : "the geographic detour bound"}. "~1.8h Starlink / ~7h flying (26%)" = 26% of flight time expected on Starlink.`;
 
   return textResult(text);
 }
