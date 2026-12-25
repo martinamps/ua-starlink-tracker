@@ -421,7 +421,9 @@ describe("hub home page", () => {
         // report of the airline's figure names that publisher as the link.
         expect(row).toMatch(
           own.reportedBy
-            ? /aircraft with Starlink, the airline(&#x27;|')s own figure as of \w+ \d[^<]*, as reported by <a /
+            ? cfg.rollout.phaseBrief
+              ? /aircraft with Starlink, [^<]+(&#x27;|')s own figure as of \w+ \d[^<]*, per <a /
+              : /aircraft with Starlink, the airline(&#x27;|')s own figure as of \w+ \d[^<]*, as reported by <a /
             : /aircraft with Starlink, per [^<]+ as of \w+ \d/
         );
         if (own.reportedBy) expect(row).not.toContain(`per ${cfg.name}`);
@@ -454,7 +456,7 @@ describe("Qatar's own figure on the hub home page", () => {
     const row = text.slice(at, text.indexOf("</li>", at)).replace(/<!-- -->/g, "");
     expect(own?.reportedBy).toBe("The Peninsula");
     expect(row.replace(/<[^>]+>/g, "").replace(/&#x27;/g, "'")).toContain(
-      "170 aircraft with Starlink, the airline's own figure as of Nov 16, 2026, as reported by The Peninsula."
+      "170 aircraft with Starlink, Qatar's own figure as of Nov 16, 2026, per The Peninsula."
     );
     expect(row).not.toContain("per Qatar Airways");
     expect(row).toContain(`href="${own?.url}"`);

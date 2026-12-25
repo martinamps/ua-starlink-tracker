@@ -341,6 +341,14 @@ export function ownCountCredit(cfg: AirlineConfig, own: AirlineOwnCount): string
     : `per ${cfg.name} ${ownCountAsOf(own)}`;
 }
 
+/** ownCountCredit for a row that keeps its text short: the same date and the
+ * same publisher, "Qatar's own figure as of Nov 16, 2026, per", then the link. */
+export function ownCountCreditShort(cfg: AirlineConfig, own: AirlineOwnCount): string {
+  return own.reportedBy
+    ? `${cfg.shortName}'s own figure ${ownCountAsOf(own)}, per`
+    : ownCountCredit(cfg, own);
+}
+
 /** The one figure a hub airline page sets apart, and /airlines repeats: the
  * airline's own count as one of its current dated facts states it. */
 export interface LeadCount {
