@@ -103,7 +103,8 @@ const RETRY_BACKOFF_MS = 1_500;
 async function postStatus(
   body: object,
   queryType: "flight" | "route",
-  site: string
+  site: string,
+  retries = MAX_RETRIES
 ): Promise<RawResponse | null> {
   const start = Date.now();
   const tags = {
@@ -114,7 +115,7 @@ async function postStatus(
   };
   try {
     let lastErr: unknown;
-    for (let attempt = 0; attempt <= MAX_RETRIES; attempt++) {
+    for (let attempt = 0; attempt <= retries; attempt++) {
       if (attempt > 0) {
         await sleep(RETRY_BACKOFF_MS);
       }
@@ -132,7 +133,7 @@ async function postStatus(
         const answer = await readUnlessRefused(res);
         if (!res.ok) {
           // A 5xx is worth retrying; a 4xx won't change.
-          if (attempt < MAX_RETRIES && res.status >= 500) {
+          if (attempt < retries && res.status >= 500) {
             lastErr = new Error(`HTTP ${res.status}`);
             continue;
           }
@@ -158,7 +159,7 @@ async function postStatus(
           throw err;
         }
         lastErr = err;
-        if (attempt < MAX_RETRIES) {
+        if (attempt < retries) {
           warn(`qatar-status attempt ${attempt + 1} failed, retrying: ${(err as Error)?.message}`);
         }
       }
@@ -224,7 +225,8 @@ export async function fetchByRoute(
   origin: string,
   destination: string,
   dateISO: string,
-  site = QATAR_STATUS_SITE
+  site = QATAR_STATUS_SITE,
+  retries?: number
 ): Promise<QatarFlight[] | null> {
   const r = await postStatus(
     {
@@ -233,7 +235,8 @@ export async function fetchByRoute(
       scheduledDate: dateISO,
     },
     "route",
-    site
+    site,
+    retries
   );
   if (!r) return null;
   const err = inBandError(r, `by-route ${origin}-${destination}/${dateISO}`);

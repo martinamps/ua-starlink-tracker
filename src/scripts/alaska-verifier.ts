@@ -29,6 +29,7 @@ import {
   mayAskSite,
   recordAnswer,
   recordRefusal,
+  recordSilentRun,
 } from "../database/reader-hold";
 import { recordSourceFailure, recordSourceSuccess } from "../database/source-health";
 import {
@@ -106,13 +107,30 @@ export async function checkOne(
     return "no_flight";
   }
 
-  if (!(await mayAskSite(db, "alaska_site", fetchRobots))) return "paused";
+  const sourceTag = verifierSourceTag(AIRLINES[airline]);
+  const countRefusal = () => {
+    recordSourceFailure(db, "alaska_site", airline, "blocked");
+    metrics.increment(COUNTERS.VERIFICATION_CHECK, {
+      fleet: normalizeFleet(target.fleet),
+      aircraft_type: normalizeAircraftType(target.aircraft_type),
+      wifi_provider: normalizeWifiProvider(null),
+      result: "refused",
+      source: sourceTag,
+      airline: normalizeAirlineTag(airline),
+    });
+  };
+
+  const leave = await mayAskSite(db, "alaska_site", fetchRobots);
+  if (leave === "held") return "paused";
+  if (leave === "refused") {
+    countRefusal();
+    return "refused";
+  }
 
   const flightNum = flight.flight_number.replace(/[^0-9]/g, "");
   const mappedTz = airportTimezone(flight.departure_airport);
   // Default to AS's home tz for unmapped airports (pre-existing behavior).
   const tz = mappedTz ?? "America/Los_Angeles";
-  const sourceTag = verifierSourceTag(AIRLINES[airline]);
   const dateLocal = localDateISO(flight.departure_time, tz);
 
   // The answer's field names alone, so a new one is noticed (alaska-fields.ts).
@@ -149,18 +167,13 @@ export async function checkOne(
       // Nothing was learned about this plane: no log row, no stamp, and it is
       // the first one due when the site is asked again.
       recordRefusal(db, "alaska_site", e, Date.now(), askedAt);
-      recordSourceFailure(db, "alaska_site", airline, "blocked");
-      metrics.increment(COUNTERS.VERIFICATION_CHECK, {
-        fleet: normalizeFleet(target.fleet),
-        aircraft_type: normalizeAircraftType(target.aircraft_type),
-        wifi_provider: normalizeWifiProvider(null),
-        result: "refused",
-        source: sourceTag,
-        airline: normalizeAirlineTag(airline),
-      });
+      countRefusal();
       return "refused";
     }
     fetchFailed = true;
+    // A site can refuse by dropping the connection: enough checks in a row
+    // without an answer pause the reader too.
+    recordSilentRun(db, "alaska_site");
     logError(`alaska-verifier ${airline} fetch failed for ${flightNum}@${dateLocal}`, e);
   }
 

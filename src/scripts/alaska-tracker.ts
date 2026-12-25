@@ -230,7 +230,18 @@ export async function runAlaskaTrackerSync(
     async (span): Promise<AlaskaTrackerResult> => {
       span.setTag("job.type", "background");
       const airlineTag = normalizeAirlineTag("AS");
-      if (!(await mayAskSite(db, "alaska_tracker", fetchRobots))) {
+      const refusedNow = (): AlaskaTrackerResult => {
+        metrics.increment(COUNTERS.SCRAPER_SYNC, {
+          source: "alaska_tracker",
+          airline: airlineTag,
+          status: "refused",
+        });
+        span.setTag("result", "refused");
+        return { outcome: "refused", rows: 0, settled: 0, withheld: 0 };
+      };
+      const leave = await mayAskSite(db, "alaska_tracker", fetchRobots);
+      if (leave === "refused") return refusedNow();
+      if (leave === "held") {
         info("alaska-tracker: the newsroom refused us; not asking it now, keeping the last chart");
         span.setTag("result", "paused");
         return { outcome: "paused", rows: 0, settled: 0, withheld: 0 };
@@ -244,13 +255,7 @@ export async function runAlaskaTrackerSync(
       } catch (err) {
         if (err instanceof SiteRefusedError) {
           recordRefusal(db, "alaska_tracker", err, Date.now(), askedAt);
-          metrics.increment(COUNTERS.SCRAPER_SYNC, {
-            source: "alaska_tracker",
-            airline: airlineTag,
-            status: "refused",
-          });
-          span.setTag("result", "refused");
-          return { outcome: "refused", rows: 0, settled: 0, withheld: 0 };
+          return refusedNow();
         }
         if (err instanceof ChartRejected) reportChartRejected("AS", "parse", err.problem);
         warn("alaska-tracker: fetch/parse failed; keeping the last stored chart", err);

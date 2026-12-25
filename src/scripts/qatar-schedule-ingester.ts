@@ -109,6 +109,11 @@ const SCHEDULE_GLOBAL_PRUNE_SEC = 48 * 3600;
 // a full 384-call outage would run into the job's 2h stuck escape. A healthy
 // run with a clustered regional error streak must NOT trip it.
 const BREAKER_NULL_STREAK = 15;
+// The same once some calls were answered, ten routes long, more than a
+// regional error is: the site has stopped answering us partway.
+const BREAKER_LATE_NULL_STREAK = 30;
+// After this many unanswered calls in a row each further one is made once.
+const RETRY_UNTIL_NULL_STREAK = 3;
 const BREAKER_MIN_ATTEMPTS = 60;
 const BREAKER_FAILURE_RATIO = 0.5;
 const READ_PROGRESS_META = "qatarReadProgress";
@@ -473,15 +478,15 @@ interface IngestStats {
   pruned: number;
   far_offset: number;
   breaker_tripped: boolean;
-  /** Qatar's site refused a call of this run, which ended the read there. */
+  /** Qatar's site, or its robots.txt, refused this run, which ended it there. */
   refused: boolean;
   /** Calls already taken when this run took the read over; null on a run that
    * started the read. routes_attempted and routes_failed count the whole read. */
   resumed_at: number | null;
   /** "yielded": the read is another run's (a resume found nothing to finish,
    * or a successor took this run's read over); nothing more was written.
-   * "held": the site refused us before, and it was not asked
-   * (database/reader-hold.ts); nothing was written. */
+   * "held": the site refused us before, or its robots.txt does now, and no
+   * call was made (database/reader-hold.ts); nothing was written. */
   outcome: "success" | "partial" | "error" | "abandoned" | "yielded" | "held";
 }
 
@@ -531,12 +536,17 @@ export async function ingestQatarSchedule(
   };
 
   const { fetchRobots = fetchRoute === fetchByRoute ? fetchRobotsTxt : null } = opts;
-  if (!(await mayAskSite(db, "qatar_schedule", fetchRobots, liveMs()))) {
+  const leave = await mayAskSite(db, "qatar_schedule", fetchRobots, liveMs());
+  if (leave !== "ask") {
+    stats.refused = leave === "refused";
     stats.outcome = "held";
     return stats;
   }
-  // The day's one try after a refusal: the read goes on only once answered.
-  let trying = readerStatus(db, "qatar_schedule").state !== "reading";
+  const { state, silentRuns } = readerStatus(db, "qatar_schedule");
+  let held = state !== "reading";
+  // The day's one try after a refusal, or the read after one that went
+  // unanswered: it goes on only once its first call, made once, is answered.
+  let trying = held || silentRuns > 0;
 
   const processId = opts.processId ?? PROCESS_ID;
   const runId = `${processId}/${randomUUID()}`;
@@ -612,7 +622,7 @@ export async function ingestQatarSchedule(
       return stats;
     }
     // Refused while this run waited: its unfinished read is not ours to go on with.
-    if (!trying && readerStatus(db, "qatar_schedule").state !== "reading") {
+    if (!held && readerStatus(db, "qatar_schedule").state !== "reading") {
       stats.outcome = "held";
       return stats;
     }
@@ -648,6 +658,9 @@ export async function ingestQatarSchedule(
     }
   }
   let nullStreak = 0;
+  // The site stopped answering and the read ended there.
+  let brokenOff = false;
+  let answeredAt: number | null = null;
   // The runner's next run can be due before the read's own hour ends, when
   // the read was started by something that writes no job stamp (the CLI).
   const resumeEnds = Math.min(
@@ -692,7 +705,8 @@ export async function ingestQatarSchedule(
       let refusal: SiteRefusedError | null = null;
       const askedAt = liveMs();
       try {
-        flights = await fetchRoute(origin, destination, date);
+        const once = trying || nullStreak >= RETRY_UNTIL_NULL_STREAK;
+        flights = await fetchRoute(origin, destination, date, undefined, once ? 0 : undefined);
       } catch (err) {
         if (!(err instanceof SiteRefusedError)) throw err;
         refusal = err;
@@ -718,15 +732,17 @@ export async function ingestQatarSchedule(
           break fetching;
         }
         if (trying) {
-          warn("qatar-schedule-ingester: the day's one try met an outage; no further calls");
+          warn("qatar-schedule-ingester: this read's one try was not answered; no further calls");
+          brokenOff = true;
           break fetching;
         }
         if (
-          (nullStreak >= BREAKER_NULL_STREAK && ok === 0) ||
+          nullStreak >= (ok === 0 ? BREAKER_NULL_STREAK : BREAKER_LATE_NULL_STREAK) ||
           (stats.routes_attempted >= BREAKER_MIN_ATTEMPTS &&
             stats.routes_failed / stats.routes_attempted > BREAKER_FAILURE_RATIO)
         ) {
           stats.breaker_tripped = true;
+          brokenOff = true;
           warn(
             `qatar-schedule-ingester: breaker tripped after ${stats.routes_failed}/${stats.routes_attempted} failed fetches; stopping this run`
           );
@@ -735,7 +751,9 @@ export async function ingestQatarSchedule(
         continue;
       }
       nullStreak = 0;
-      if (trying || ok === 0) recordAnswer(db, "qatar_schedule", askedAt, liveMs());
+      answeredAt = askedAt;
+      if (held) recordAnswer(db, "qatar_schedule", askedAt, liveMs());
+      held = false;
       trying = false;
       ok++;
       fetchedRoutes.set(`${origin}-${destination}`, [origin, destination]);
@@ -795,12 +813,18 @@ export async function ingestQatarSchedule(
     return stats;
   }
 
+  // Only a read the site answered to its end clears the count of silent ones:
+  // one that answers a few calls and then drops the rest is turning us away.
+  if (!stats.refused) {
+    if (ok === 0 || brokenOff) recordSilentRun(db, "qatar_schedule", liveMs());
+    else if (answeredAt !== null) recordAnswer(db, "qatar_schedule", answeredAt, liveMs());
+  }
+
   // Total fetch failure = an outage, not an observation: no prune (would
   // drain the table) and no lastUpdated stamp (would mask staleness).
   if (stats.outcome === "error") {
     // Ended, so a restart doesn't resume an outage's read call by call.
     changeOwnRead(db, runId, (p) => ({ ...p, done: true }));
-    if (!stats.refused) recordSilentRun(db, "qatar_schedule", liveMs());
     logError(
       `qatar-schedule-ingester: all ${stats.routes_attempted} route fetches failed; leaving qatar_schedule and meta untouched`
     );
@@ -889,6 +913,7 @@ export function startQatarScheduleIngester(
           }
           if (stats.outcome === "held") {
             span.setTag("held", true);
+            if (stats.refused) recordSourceFailure(db, "qatar_schedule", "QR", "blocked");
             info("qatar-schedule-ingester: Qatar's site refused us; not asking it now");
             return;
           }

@@ -12,8 +12,9 @@
  *
  * A site can also refuse without a word, by dropping every connection
  * (www.qatarairways.com does, scripts/citations/allowlist.ts). That looks the
- * same as an outage, so after SILENT_RUNS runs with no answer at all the
- * reader is paused in the same way, but never stopped for good by it.
+ * same as an outage, so after SILENT_RUNS reads in a row that the site left
+ * unanswered or broke off, the reader is paused in the same way, but never
+ * stopped for good by it.
  *
  * One try a day, because a refusal can be a passing one (a limit reached, a
  * rule put up during an incident) and the reader is of use to people; three,
@@ -48,7 +49,8 @@ const PAUSE_MAX_MS = 30 * 24 * HOUR_MS;
  * site that answers a few requests and then refuses, day after day, is
  * refusing the reader. */
 const READING_AGAIN_MS = 24 * HOUR_MS;
-/** Runs in a row without a single answer that pause a reader. */
+/** Reads in a row, left unanswered or broken off, that pause a reader: hourly
+ * reads of Qatar's site, single checks at Alaska's. */
 export const SILENT_RUNS = 6;
 const ROBOTS_EVERY_MS = 24 * HOUR_MS;
 /** How soon a robots.txt that could not be read is asked for again. */
@@ -96,7 +98,7 @@ interface HoldRow {
   reason: RefusalReason | null;
   /** When an answer last ended a pause. */
   resumedAt: number | null;
-  /** Runs in a row that got no answer at all. */
+  /** Reads in a row that the site left unanswered or broke off. */
   silentRuns: number;
   /** While held: no request before this. Null while the reader reads. */
   nextTryAt: number | null;
@@ -158,15 +160,23 @@ export type ReaderState = "reading" | "paused" | "stopped";
 export interface ReaderStatus {
   state: ReaderState;
   refusals: number;
+  silentRuns: number;
   reason: RefusalReason | null;
   refusedAt: number | null;
   nextTryAt: number | null;
 }
 
 export function readerStatus(db: Database, reader: HeldReader): ReaderStatus {
-  const { refusals, reason, refusedAt, nextTryAt, stopped } = readHold(db, reader);
+  const { refusals, silentRuns, reason, refusedAt, nextTryAt, stopped } = readHold(db, reader);
   const state = stopped ? "stopped" : nextTryAt !== null ? "paused" : "reading";
-  return { state, refusals, reason, refusedAt, nextTryAt: stopped ? null : nextTryAt };
+  return {
+    state,
+    refusals,
+    silentRuns,
+    reason,
+    refusedAt,
+    nextTryAt: stopped ? null : nextTryAt,
+  };
 }
 
 const stamp = (ms: number) => `${new Date(ms).toISOString().slice(0, 16).replace("T", " ")} UTC`;
@@ -195,8 +205,12 @@ export const fetchRobotsTxt: RobotsFetcher = async (origin, userAgent) => {
   }
 };
 
+/** "held": refused before, and nothing was asked. "refused": its robots.txt
+ * said no just now, which the caller counts like any other refusal. */
+export type Leave = "ask" | "held" | "refused";
+
 /**
- * Whether the reader may ask its site now. False while it is held, else true
+ * Whether the reader may ask its site now: not while it is held, and only
  * after a look at robots.txt once a day. A due try is taken before it is made,
  * so a run cut in the middle of it doesn't make another. `fetchRobots` null:
  * the caller reads a stand-in with no robots.txt of its own.
@@ -206,7 +220,7 @@ export async function mayAskSite(
   reader: HeldReader,
   fetchRobots: RobotsFetcher | null,
   now = Date.now()
-): Promise<boolean> {
+): Promise<Leave> {
   const verdict = changeHold(db, reader, (h) => {
     if (h.stopped || (h.nextTryAt !== null && now < h.nextTryAt)) {
       return { hold: null, result: { ask: false, robotsDue: false } };
@@ -217,8 +231,8 @@ export async function mayAskSite(
       result: { ask: true, robotsDue: trying || now >= h.robotsDueAt },
     };
   });
-  if (!verdict.ask) return false;
-  if (!verdict.robotsDue || !fetchRobots) return true;
+  if (!verdict.ask) return "held";
+  if (!verdict.robotsDue || !fetchRobots) return "ask";
 
   const site = READER_SITES[reader];
   let robots: string | null;
@@ -227,7 +241,7 @@ export async function mayAskSite(
   } catch (err) {
     if (!(err instanceof SiteRefusedError)) throw err;
     recordRefusal(db, reader, err, now);
-    return false;
+    return "refused";
   }
   const barred = changeHold(db, reader, (h) => {
     // Not learned this time: the last rules read stand, and it is asked again
@@ -239,11 +253,21 @@ export async function mayAskSite(
     const robotsDueAt = now + (robots === null ? ROBOTS_RETRY_MS : ROBOTS_EVERY_MS);
     return { hold: { ...h, robotsBarred, robotsDueAt }, result: robotsBarred };
   });
-  // A held try that couldn't read the file again is no second refusal.
-  if (barred && robots !== null) {
-    recordRefusal(db, reader, new SiteRefusedError("robots", `robots.txt bars ${site.path}`), now);
+  if (!barred) {
+    info(
+      `reader-hold: ${reader}: ${site.origin}/robots.txt ${robots === null ? "could not be read; going on" : robots === "" ? "has no rules" : `allows ${site.path}`}`
+    );
+    return "ask";
   }
-  return !barred;
+  // A held try that couldn't read the file again is no second refusal.
+  if (robots === null) return "held";
+  recordRefusal(
+    db,
+    reader,
+    new SiteRefusedError("robots", `${site.origin}/robots.txt bars ${site.path}`),
+    now
+  );
+  return "refused";
 }
 
 /** The site refused the reader: pause it, or stop it for good. `askedAt`: when
@@ -267,6 +291,7 @@ export function recordRefusal(
       refusals,
       refusedAt: now,
       reason: refusal.reason,
+      silentRuns: 0,
       nextTryAt: now + pauseMs,
       stopped: refusals >= REFUSALS_BEFORE_STOP,
     };
@@ -281,7 +306,7 @@ export function recordRefusal(
   } else {
     warn(`${what}: no requests before ${stamp(now + pauseMs)}, then one try`);
   }
-  emitHold(reader, held.stopped ? "stopped" : "paused");
+  emitHold(db, reader);
 }
 
 /** The site answered a request made at `askedAt`: a held reader reads again,
@@ -303,11 +328,11 @@ export function recordAnswer(
   });
   if (!back) return;
   info(`reader-hold: ${reader}: the site answered; reading again`);
-  emitHold(reader, "reading");
+  emitHold(db, reader);
 }
 
-/** A whole run got no answer from the site. Enough of them in a row pause the
- * reader; a held one is already down to its try a day. */
+/** The site left a whole read unanswered, or broke it off. Enough of them in a
+ * row pause the reader; a held one is already down to its try a day. */
 export function recordSilentRun(db: Database, reader: HeldReader, now = Date.now()): void {
   const paused = changeHold(db, reader, (h) => {
     if (h.stopped || h.nextTryAt !== null) return { hold: null, result: false };
@@ -317,9 +342,9 @@ export function recordSilentRun(db: Database, reader: HeldReader, now = Date.now
   });
   if (!paused) return;
   warn(
-    `reader-hold: ${reader}: ${SILENT_RUNS} runs in a row without one answer, which may be a refusal: no requests before ${stamp(now + PAUSE_MS)}, then one try a day`
+    `reader-hold: ${reader}: the site left ${SILENT_RUNS} reads in a row unanswered or broke them off, which may be a refusal: no requests before ${stamp(now + PAUSE_MS)}, then one try a day`
   );
-  emitHold(reader, "paused");
+  emitHold(db, reader);
 }
 
 /** A person's word that the reader may ask again. */
@@ -329,9 +354,12 @@ export function clearHold(db: Database, reader: HeldReader): void {
 
 const HOLD_VALUE: Readonly<Record<ReaderState, number>> = { reading: 0, paused: 1, stopped: 2 };
 
-function emitHold(reader: HeldReader, state: ReaderState): void {
+function emitHold(db: Database, reader: HeldReader): void {
+  const { state, silentRuns, reason } = readerStatus(db, reader);
+  const why = silentRuns >= SILENT_RUNS ? "silence" : reason;
   metrics.gauge(GAUGES.SOURCE_HOLD, HOLD_VALUE[state], {
     source: reader,
+    reason: state === "reading" ? "none" : (why ?? "none"),
     airline: normalizeAirlineTag(READER_SITES[reader].airline),
   });
 }
@@ -339,6 +367,6 @@ function emitHold(reader: HeldReader, state: ReaderState): void {
 /** Every reader's state, sampled by the source-health sweep. */
 export function emitReaderHolds(db: Database): void {
   for (const reader of Object.keys(READER_SITES) as HeldReader[]) {
-    emitHold(reader, readerStatus(db, reader).state);
+    emitHold(db, reader);
   }
 }

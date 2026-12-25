@@ -146,6 +146,7 @@ import {
   applyExpressOperatorsFromFlights,
   faaRegistrant,
 } from "./operator-evidence";
+import { readerStatus } from "./reader-hold";
 import { countRoster, fleetRoster, programmeRoster, tenantProgrammeRoster } from "./roster";
 import { type TailModNote, getSheetModNotes, replaceSheetModNotes } from "./sheet-mod-notes";
 import {
@@ -5152,6 +5153,13 @@ export function getNextAlaskaVerifyTarget(
   const cfg = AIRLINES[airline];
   const lapped = cfg ? rosterLapTails(db, cfg).map((t) => t.tail_number) : [];
   const skip = lapped.length ? `AND uf.tail_number NOT IN (${placeholders(lapped)})` : "";
+  // A paused reader makes one try a day (reader-hold.ts), and a tail whose
+  // flight has no page would use up every one: a failed tail is then left out
+  // for as long as one that was answered.
+  const failedHoldHours =
+    readerStatus(db, "alaska_site").state === "reading"
+      ? ALASKA_FETCH_FAILED_HOLD_HOURS
+      : ALASKA_VERIFY_THRESHOLD_HOURS;
   return db
     .query(`
       SELECT uf.tail_number, uf.aircraft_type, uf.fleet
@@ -5171,7 +5179,7 @@ export function getNextAlaskaVerifyTarget(
       airline,
       now - ALASKA_VERIFY_THRESHOLD_HOURS * 3600,
       now,
-      now - ALASKA_FETCH_FAILED_HOLD_HOURS * 3600,
+      now - failedHoldHours * 3600,
       ...lapped
     ) as {
     tail_number: string;
@@ -10933,13 +10941,18 @@ function computeAircraftTypePages(
   // window and the two staleness rules (the install sheet's here, the
   // airline's own tracker's in answerFor) measure against it; the page
   // states statedCheckClock instead.
-  const logClock = maxOf(
-    db,
-    "SELECT MAX(checked_at) AS t FROM starlink_verification_log WHERE airline = ?",
-    airline
-  );
-  const dataClock = statedCheckClock(db, airline);
+  // A reader its site refused writes no rows, so its log's clock has stopped.
   const nowSec = unixNow();
+  const readerHeld =
+    cfg.verifierBackend === "alaska-json" && readerStatus(db, "alaska_site").state !== "reading";
+  const logClock = readerHeld
+    ? nowSec
+    : maxOf(
+        db,
+        "SELECT MAX(checked_at) AS t FROM starlink_verification_log WHERE airline = ?",
+        airline
+      );
+  const dataClock = statedCheckClock(db, airline);
   const clock = logClock ?? nowSec;
 
   // A sheet-tab import stamps one DateFound on a hundred tails under an

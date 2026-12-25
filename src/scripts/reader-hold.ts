@@ -29,8 +29,9 @@ try {
   for (const r of readers) {
     const s = readerStatus(db, r);
     const why = s.reason ? `, last refusal ${s.reason} at ${time(s.refusedAt)}` : "";
+    const silent = s.silentRuns ? `, ${s.silentRuns} reads in a row unanswered or broken off` : "";
     const next = s.state === "paused" ? `, one try after ${time(s.nextTryAt)}` : "";
-    console.log(`${r}: ${s.state}${why}${next}`);
+    console.log(`${r}: ${s.state}${why}${silent}${next}`);
   }
 } finally {
   db.close();

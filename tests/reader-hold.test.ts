@@ -8,6 +8,7 @@
 import type { Database } from "bun:sqlite";
 import { afterEach, beforeEach, describe, expect, setSystemTime, test } from "bun:test";
 import fs from "node:fs";
+import net from "node:net";
 import path from "node:path";
 import {
   DESKTOP_USER_AGENT,
@@ -20,7 +21,11 @@ import { fetchAlaskaFlightStatus } from "../src/api/alaska-status";
 import { resolveFlightVerdict, verdictSummary } from "../src/api/check-flight-core";
 import { fetchByFlight, fetchByRoute } from "../src/api/qatar-status";
 import { qatarHistoryReason, qatarNoDataReason } from "../src/api/qatar-verdict";
-import { upsertQatarEquipmentHistory } from "../src/database/database";
+import {
+  getAircraftTypePageData,
+  logVerification,
+  upsertQatarEquipmentHistory,
+} from "../src/database/database";
 import { createReaderFactory } from "../src/database/reader";
 import {
   type HeldReader,
@@ -39,7 +44,7 @@ import {
 import { readSourceState } from "../src/database/source-health";
 import { COUNTERS, GAUGES, metrics } from "../src/observability/metrics";
 import { fetchTrackerHtml, runAlaskaTrackerSync } from "../src/scripts/alaska-tracker";
-import { checkOne } from "../src/scripts/alaska-verifier";
+import { checkOne, makeAlaskaTick } from "../src/scripts/alaska-verifier";
 import { ROUTES, ingestQatarSchedule } from "../src/scripts/qatar-schedule-ingester";
 import { createApp } from "../src/server/app";
 import { SiteRefusedError, readUnlessRefused, robotsAllow } from "../src/utils/site-refusal";
@@ -448,6 +453,23 @@ describe("a refusal", () => {
       db.close();
     });
 
+    test(`${r.id}: a robots.txt that bars the path at the first run is told at once`, async () => {
+      const site = standIn(r.good);
+      site.robots = () => new Response("User-agent: *\nDisallow: /\n");
+      const db = r.db();
+      const run = await capture(() => r.read(db, site));
+      expect(run.gauges.filter((g) => g.name === GAUGES.SOURCE_HOLD)).toMatchObject([
+        { value: 1, tags: { source: r.id, reason: "robots" } },
+      ]);
+      const told = run.result as string | { outcome: string; refused?: boolean };
+      if (r.id === "qatar_schedule") expect(told).toMatchObject({ outcome: "held", refused: true });
+      else expect(typeof told === "string" ? told : told.outcome).toBe("refused");
+      if (r.id === "alaska_site") {
+        expect(readSourceState(db, ...r.health)?.lastFailureKind).toBe("blocked");
+      }
+      db.close();
+    });
+
     test(`${r.id}: is counted, logged as blocked and shown by the gauge`, async () => {
       const site = standIn(refused["a 403"]);
       const db = r.db();
@@ -515,12 +537,12 @@ describe("a refusal", () => {
     const no = new SiteRefusedError("forbidden", "HTTP 403");
     recordRefusal(a, "alaska_site", no, T0);
     expect(readerStatus(b, "alaska_site").state).toBe("paused");
-    expect(await mayAskSite(b, "alaska_site", null, T0 + HOUR)).toBe(false);
+    expect(await mayAskSite(b, "alaska_site", null, T0 + HOUR)).toBe("held");
     const both = await Promise.all([
       mayAskSite(a, "alaska_site", null, T0 + DAY),
       mayAskSite(b, "alaska_site", null, T0 + DAY),
     ]);
-    expect(both.sort()).toEqual([false, true]);
+    expect(both.sort()).toEqual(["ask", "held"]);
     a.close();
     b.close();
     fs.rmSync(path.dirname(file), { recursive: true, force: true });
@@ -530,8 +552,8 @@ describe("a refusal", () => {
     const db = makeSyntheticDb();
     const no = (ms: number) => new SiteRefusedError("rate_limited", "HTTP 429", ms);
     recordRefusal(db, "qatar_schedule", no(5 * DAY), T0);
-    expect(await mayAskSite(db, "qatar_schedule", null, T0 + 4 * DAY)).toBe(false);
-    expect(await mayAskSite(db, "qatar_schedule", null, T0 + 5 * DAY)).toBe(true);
+    expect(await mayAskSite(db, "qatar_schedule", null, T0 + 4 * DAY)).toBe("held");
+    expect(await mayAskSite(db, "qatar_schedule", null, T0 + 5 * DAY)).toBe("ask");
     clearHold(db, "qatar_schedule");
     recordRefusal(db, "qatar_schedule", no(900 * DAY), T0);
     expect(readerStatus(db, "qatar_schedule").nextTryAt).toBe(T0 + 30 * DAY);
@@ -578,13 +600,171 @@ describe("a refusal", () => {
       }
       perDay.push(site.pages().length - before);
     }
-    expect(perDay[0]).toBe(SILENT_RUNS * 15);
-    for (const n of perDay.slice(2)) expect(n).toBeLessThanOrEqual(2);
+    // One read finds the silence; each one after it makes a single call.
+    expect(perDay[0]).toBe(15 + SILENT_RUNS - 1);
+    for (const n of perDay.slice(1)) expect(n).toBeLessThanOrEqual(2);
     expect(readerStatus(db, "qatar_schedule")).toMatchObject({ state: "paused", refusals: 0 });
     site.answer = (_p, body) => qatarAnswer(body);
     setNow(T0 + 9 * DAY);
     await readQatar(db, site);
     expect(readerStatus(db, "qatar_schedule").state).toBe("reading");
+    db.close();
+  });
+
+  /** A site that takes each request and cuts the connection, as one that turns
+   * a named reader away may do: no status, no page. The first `answered` calls
+   * of each read get their answer. */
+  async function cutting(answered = 0) {
+    const asked = { pages: 0, robots: 0, inRead: 0 };
+    const site = net.createServer((c) => {
+      c.on("error", () => {});
+      c.once("data", (d) => {
+        const request = d.toString();
+        if (request.startsWith("GET /robots.txt")) asked.robots++;
+        else {
+          asked.pages++;
+          if (++asked.inRead <= answered) {
+            const body = JSON.stringify({ flights: [] });
+            c.end(
+              `HTTP/1.1 200 OK\r\ncontent-type: application/json\r\ncontent-length: ${body.length}\r\nconnection: close\r\n\r\n${body}`
+            );
+            return;
+          }
+        }
+        c.resetAndDestroy();
+      });
+    });
+    await new Promise<void>((up) => site.listen(0, "127.0.0.1", up));
+    const origin = `http://127.0.0.1:${(site.address() as net.AddressInfo).port}`;
+    return { asked, origin, close: () => site.close() };
+  }
+
+  test.each([
+    ["every call", 0, 21 + SILENT_RUNS - 1],
+    ["all but a read's first calls", 50, SILENT_RUNS * (50 + 36)],
+  ])(
+    "Qatar's site dropping %s brings the reads down to one try a day",
+    async (_what, answered, firstDay) => {
+      const site = await cutting(answered);
+      const db = makeSyntheticDb();
+      const perDay: number[] = [];
+      for (let day = 0; day < 3; day++) {
+        const before = site.asked.pages;
+        for (let h = 0; h < 24; h++) {
+          // Answered again tomorrow or not, one try is all that is made.
+          site.asked.inRead = day === 0 ? 0 : answered;
+          setNow(T0 + day * DAY + h * HOUR);
+          await ingestQatarSchedule(
+            db,
+            (o, d, date, _site, retries) => fetchByRoute(o, d, date, site.origin, retries),
+            undefined,
+            {
+              delayMs: 0,
+              clock: () => nowMs,
+              fetchRobots: (_origin, agent) => fetchRobotsTxt(site.origin, agent),
+            }
+          );
+        }
+        perDay.push(site.asked.pages - before);
+      }
+      expect(perDay[0]).toBeLessThanOrEqual(firstDay);
+      for (const n of perDay.slice(1)) expect(n).toBeLessThanOrEqual(2);
+      expect(readerStatus(db, "qatar_schedule")).toMatchObject({ state: "paused", refusals: 0 });
+      const { gauges } = await capture(async () => emitReaderHolds(db));
+      expect(gauges.find((g) => g.tags.source === "qatar_schedule")).toMatchObject({
+        value: 1,
+        tags: { reason: "silence" },
+      });
+      site.close();
+      db.close();
+    },
+    60_000
+  );
+
+  test("one bad hour costs Qatar's reader nothing: the next read is whole again", async () => {
+    const db = makeSyntheticDb();
+    const site = standIn(() => new Response("gone", { status: 404 }));
+    await readQatar(db, site);
+    site.answer = (_p, body) => qatarAnswer(body);
+    setNow(T0 + HOUR);
+    expect(await readQatar(db, site)).toMatchObject({ outcome: "success", routes_failed: 0 });
+    expect(readerStatus(db, "qatar_schedule")).toMatchObject({ state: "reading", silentRuns: 0 });
+    db.close();
+  });
+
+  test("a region's errors in the middle of a read don't end it", async () => {
+    let n = 0;
+    const site = standIn((_p, body) =>
+      ++n > 100 && n <= 121
+        ? Response.json({ errorObject: [{ errorName: "FS_UNAVAILABLE" }] })
+        : qatarAnswer(body)
+    );
+    const db = makeSyntheticDb();
+    expect(await readQatar(db, site)).toMatchObject({
+      routes_attempted: ROUTES.length * 3,
+      routes_failed: 21,
+      breaker_tripped: false,
+    });
+    expect(readerStatus(db, "qatar_schedule").silentRuns).toBe(0);
+    db.close();
+  });
+
+  test("Alaska's site dropping every connection comes down to one try a day too", async () => {
+    const { asked, origin, close } = await cutting();
+    const db = alaskaDb();
+    for (let i = 0; i < 20; i++) {
+      addFleet(db, `N9${i + 10}AK`, "unknown", { airline: "AS", aircraftType: "Embraer E170SE" });
+      for (let d = 0; d < 6; d++) {
+        const dep = (T0 + d * DAY) / 1000 + 6 * 3600;
+        addFlight(db, `N9${i + 10}AK`, `AS${200 + i}`, "SEA", dep, { airline: "AS" });
+      }
+    }
+    const tick = makeAlaskaTick(db, ["AS", "HA"], {
+      check: (d, airline) =>
+        checkOne(
+          d,
+          airline,
+          (n, date, a, names) => fetchAlaskaFlightStatus(n, date, a, names, origin),
+          (_origin, agent) => fetchRobotsTxt(origin, agent)
+        ),
+    });
+    const perDay: number[] = [];
+    for (let day = 0; day < 4; day++) {
+      const before = asked.pages;
+      for (let t = 0; t < DAY; t += 90_000) {
+        setNow(T0 + day * DAY + t);
+        await tick();
+      }
+      perDay.push(asked.pages - before);
+    }
+    expect(perDay[0]).toBeLessThanOrEqual(SILENT_RUNS + 1);
+    for (const n of perDay.slice(1)) expect(n).toBeLessThanOrEqual(2);
+    expect(readerStatus(db, "alaska_site")).toMatchObject({ state: "paused", refusals: 0 });
+    close();
+    db.close();
+  }, 30_000);
+
+  test("a plane whose flight has no page doesn't use up every day's try", async () => {
+    const site = standIn(refused["a 429"]);
+    const db = alaskaDb();
+    addFleet(db, "N802AK", "unknown", { airline: "AS", aircraftType: "Embraer E170SE" });
+    for (let d = 0; d < 6; d++) {
+      const dep = (T0 + d * DAY) / 1000 + 6 * 3600;
+      addFlight(db, "N802AK", "AS200", "SEA", dep, { airline: "AS" });
+    }
+    await readAlaska(db, site);
+    let first = "";
+    site.answer = (path) => {
+      first ||= path.split("/")[2];
+      return path.includes(`/${first}/`)
+        ? new Response("no such flight", { status: 404 })
+        : alaskaPayload(first === "100" ? "N802AK" : "N801AK", "Embraer E170SE");
+    };
+    for (let day = 1; day <= 2; day++) {
+      setNow(T0 + day * DAY);
+      await readAlaska(db, site);
+    }
+    expect(readerStatus(db, "alaska_site").state).toBe("reading");
     db.close();
   });
 
@@ -898,6 +1078,40 @@ describe("answers after an Alaska reader has stopped", () => {
     });
     db.close();
   }, 30_000);
+
+  test.each([
+    ["reading", T0],
+    ["paused", T0 + 100 * DAY],
+  ])("a type page counts its days from the right clock while %s", (state, clock) => {
+    const db = makeSyntheticDb();
+    for (let i = 0; i < 60; i++) {
+      const tail = `N${600 + i}QX`;
+      const aircraft = "Embraer E175LR";
+      addFleet(db, tail, "confirmed", {
+        airline: "AS",
+        aircraftType: aircraft,
+        verifiedWifi: "Starlink",
+      });
+      logVerification(db, {
+        tail_number: tail,
+        source: "alaska",
+        has_starlink: true,
+        wifi_provider: "Starlink",
+        aircraft_type: aircraft,
+        flight_number: `AS${2000 + i}`,
+        error: null,
+        tail_confirmed: 1,
+        airline: "AS",
+      });
+    }
+    setNow(T0 + 100 * DAY);
+    // A refused reader logs nothing, so its newest row says nothing of today.
+    if (state === "paused") {
+      recordRefusal(db, "alaska_site", new SiteRefusedError("forbidden", "HTTP 403"));
+    }
+    expect(getAircraftTypePageData(db, "AS", "e175")?.logClock).toBe(clock / 1000);
+    db.close();
+  });
 
   test("a refused newsroom leaves the last chart and its date as they were", async () => {
     const db = makeSyntheticDb();

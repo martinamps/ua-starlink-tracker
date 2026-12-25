@@ -2220,7 +2220,8 @@ export const GAUGES = {
   // Whether a reader of an airline's site has been refused by it
   // (database/reader-hold.ts): 0 reading, 1 paused with one try a day, 2
   // stopped until a person clears it. Sampled every 5 minutes.
-  // tags: source (HeldReader), airline
+  // tags: source (HeldReader), airline,
+  //   reason (forbidden | rate_limited | challenge | robots | silence; none while it reads)
   SOURCE_HOLD: "source.hold",
   // Field names in Alaska's flight-status data (api/alaska-fields.ts), from the
   // answers the verifier already reads, sampled once a day — tags: airline.
