@@ -8274,6 +8274,7 @@ function renderFleet(
         ctx.site.features.installRatePage && hasInstallRate(ctx) ? "/install-rate" : null,
       hangarReplay: replayLink ? replayLink.replay : fleetHangarReplay(ctx, data),
       basemapHref: ROUTES_BASEMAP_HREF,
+      scheduleAt: ctx.reader.getNewestScheduleWrite(),
       search,
       searchValue: rawQuery?.replace(/\s+/g, " ").trim().slice(0, FLEET_QUERY_MAX),
       asOf,
