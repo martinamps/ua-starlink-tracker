@@ -250,6 +250,7 @@ import {
   qatarA321RouteWords,
   qatarHistoryReason,
   qatarNoDataReason,
+  qatarReadStands,
   qatarRollingRouteWords,
   qatarShortTypeName,
 } from "./qatar-verdict";
@@ -2518,7 +2519,11 @@ function hubLookupRouteLines(getReader: GetReader, origin: string, destination: 
       now,
       now + (QATAR_PUBLISHED_DAYS_FORWARD + 1) * 86400
     )
-    .filter((r) => (r.flight_status ?? "").toUpperCase() !== "CANCELLED");
+    .filter(
+      (r) =>
+        (r.flight_status ?? "").toUpperCase() !== "CANCELLED" &&
+        qatarReadStands(r.last_updated, r.departure_time ?? now, now)
+    );
   if (rows.length === 0) return [];
   const classes = rows.map((r) => qatarEquipmentClass(r.equipment_code));
   const yes = classes.filter((c) => c === "yes").length;

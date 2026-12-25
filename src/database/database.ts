@@ -10587,6 +10587,16 @@ export function getQatarFetchCoverage(
   return out;
 }
 
+/** When any route and date of Qatar's schedule was last read; null when none
+ * is on record (the rows are kept ten days past the date they are about). */
+export function getQatarLastRead(db: Database): number | null {
+  if (!hasTable(db, "qatar_fetch_coverage")) return null;
+  const row = db.query("SELECT MAX(fetched_at) AS at FROM qatar_fetch_coverage").get() as {
+    at: number | null;
+  };
+  return row.at;
+}
+
 export function pruneQatarEquipmentHistory(db: Database, beforeDate: string): number {
   return db.query("DELETE FROM qatar_equipment_history WHERE service_date < ?").run(beforeDate)
     .changes;
