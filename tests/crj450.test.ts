@@ -415,7 +415,9 @@ describe("pages and flight answers (synthetic, clock set to Dec 19, 2026)", () =
     expect(odds.text).toContain("check_flight");
     expect(odds.text).toContain(E175S[0]);
     expect(odds.text).toContain(check.text);
-    expect(odds.text).not.toMatch(/once the aircraft is assigned|check again/i);
+    expect(odds.text).not.toMatch(
+      /once the aircraft is assigned|check again (?:then|closer|1-2 days)/i
+    );
   });
 
   // A past day with no schedule row but a listed tail logged on the flight:

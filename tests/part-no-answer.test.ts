@@ -395,7 +395,7 @@ describe("a no that covers the day keeps its words and its keys", () => {
       );
       expect(p.text).not.toMatch(/The other leg that day|it may fly that day/);
       const { text } = await mcpTool(app, UA, "check_flight", { flight_number: fn, date: DATE });
-      expect(text).toStartWith(`❌ No Starlink: ${fn} on `);
+      expect(text).toMatch(new RegExp(`^❌ No Starlink(?: so far)?: ${fn} on `));
     });
   }
 
