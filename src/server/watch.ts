@@ -181,13 +181,14 @@ const NONE: WatchVerdict = { state: "none", message: null };
 
 /**
  * DB-only stand-in for the FR24 lookup: per leg, the plane seen on it last.
- * This only runs when upcoming_flights holds no equipped row for the flight, so
- * a listed plane seen last has moved off, unless the leg has left with it
- * (leftOn). Then no older sighting of another plane is the answer either, and
- * nor is a plane that a later lookup took off the flight. null (no usable
- * rows) falls through to the prediction, exactly like a date outside FR24's
- * window. Legs key on the IATA spelling, since one leg's rows can carry KSFO
- * and SFO.
+ * This only runs when neither upcoming_flights nor a sighting newer than the
+ * plane's last schedule read (storedSightings) puts a Starlink plane on the
+ * flight, so a listed plane seen last has moved off, unless the leg has left
+ * with it (leftOn). Then no older sighting of another plane is the answer
+ * either, and nor is a plane that a later lookup took off the flight. null (no
+ * usable rows) falls through to the prediction, exactly like a date outside
+ * FR24's window. Legs key on the IATA spelling, since one leg's rows can carry
+ * KSFO and SFO.
  */
 export function loggedTailLookup(
   history: readonly AssignmentLogRow[]
@@ -459,6 +460,7 @@ export async function watchFeed(ctx: RequestContext): Promise<Response> {
     now,
     lookupTail: loggedTailLookup(history),
     loggedLookup: true,
+    storedSightings: true,
   });
   if (verdict.kind === "invalid_date" || verdict.kind === "invalid_flight_number") {
     return watchNotFound();

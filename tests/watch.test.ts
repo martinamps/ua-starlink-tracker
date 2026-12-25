@@ -798,7 +798,7 @@ describe("the feed never says no where the flight page says yes (synthetic)", ()
     read(db, [], now - 4 * HOUR);
     look(db, "N1YES", A, now - HOUR);
     expect((await page(db)).hasStarlink).toBe(true);
-    expect(await feed(db)).not.toContain("No Starlink");
+    expect(await feed(db)).toContain("Starlink ✅ N1YES");
   });
 
   test("a Starlink plane whose own list no longer has the flight leaves no older no standing", async () => {
@@ -809,6 +809,61 @@ describe("the feed never says no where the flight page says yes (synthetic)", ()
     read(db, [], now - HOUR);
     expect((await page(db)).hasStarlink).not.toBe(false);
     expect(await feed(db)).not.toMatch(/No Starlink|✅/);
+  });
+
+  // UA1718 on Dec 26, 2026: its page said yes for MCO→EWR on a plane a lookup
+  // had just found there, the entry's title "No Starlink on EWR→LAX".
+  describe("a Starlink plane that a lookup has just put on one leg of several", () => {
+    const A = leg("DEN", "ORD", now + 2 * HOUR);
+    const B = leg("ORD", "MSP", now + 5 * HOUR);
+    const C = leg("MSP", "FAR", now + 8 * HOUR);
+    const threeLegs = () => {
+      const db = seed();
+      addFleet(db, "N3NOT", "negative", { verifiedWifi: "Panasonic", verifiedAt: now });
+      read(db, [], now - 4 * HOUR);
+      look(db, "N1YES", A, now - HOUR);
+      look(db, "N2NOT", B, now - HOUR);
+      look(db, "N3NOT", C, now - HOUR);
+      return db;
+    };
+    const legsSaidYes = async (db: ReturnType<typeof seed>) =>
+      (await page(db)).flights.map(
+        (f: Record<string, string>) =>
+          `${f.departure_airport}→${f.arrival_airport} ${f.tail_number}`
+      );
+
+    test("the title leads with the yes, for the leg and plane the page names", async () => {
+      const db = threeLegs();
+      expect(await legsSaidYes(db)).toEqual(["DEN→ORD N1YES"]);
+      const html = await bodyOf(createApp(db), `/check-flight/UA675/${date}`, UA_HOST);
+      expect(html.text).toContain("has Starlink on DEN → ORD (N1YES");
+      expect(await feed(db)).toBe(
+        "UA675 · Starlink ✅ DEN→ORD\\, not ORD→MSP\\, not MSP→FAR · N1YES"
+      );
+    });
+
+    test("once its own list is read without the flight, it gives no yes", async () => {
+      const db = threeLegs();
+      read(db, [], now - HOUR / 2);
+      expect((await page(db)).hasStarlink).not.toBe(true);
+      expect(await feed(db)).not.toContain("✅");
+    });
+
+    test("once a later lookup names another plane there, it gives no yes", async () => {
+      const db = threeLegs();
+      look(db, "N3NOT", A, now - HOUR / 2);
+      expect((await page(db)).hasStarlink).toBe(false);
+      expect(await feed(db)).toContain("No Starlink");
+    });
+
+    test("once a later lookup returns the leg without it, it gives no yes", async () => {
+      const db = threeLegs();
+      db.query("UPDATE flight_assignment_log SET withdrawn_at = ? WHERE tail_number = 'N1YES'").run(
+        now - HOUR / 2
+      );
+      expect((await page(db)).hasStarlink).not.toBe(true);
+      expect(await feed(db)).not.toContain("✅");
+    });
   });
 
   test("a plane that a later lookup took off the flight is no answer", async () => {
