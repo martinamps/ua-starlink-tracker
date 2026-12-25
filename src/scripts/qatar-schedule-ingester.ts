@@ -92,7 +92,9 @@ import { SiteRefusedError } from "../utils/site-refusal";
 import { sleep } from "../utils/sleep";
 import {
   MAX_CALLS_PER_READ,
+  type QatarMisses,
   type QatarPage,
+  directionOfPage,
   legsByPage,
   planQatarRead,
   qatarPageKey,
@@ -117,10 +119,11 @@ const BREAKER_SILENT_STREAK = 20;
 // After this many unanswered calls in a row each further one is made once, and
 // where the last read broke off, this one ends.
 const RETRY_UNTIL_SILENT_STREAK = 3;
-// And the same for a site that drops requests here and there: a read ends once
-// this many got no answer, retries included, and the pages it didn't reach are
-// due in the next one. So the more a site drops, the less it is asked: about 60
-// requests an hour where half are lost. A good read loses under ten.
+// And the same for a site that drops requests here and there: once this many
+// got no answer, retries included, a read ends at the next page that fails, and
+// the pages it didn't reach are due in the next one. So the more a site drops,
+// the less it is asked: about 60 requests an hour where half are lost. A good
+// read loses under ten.
 const LOST_PER_READ = 30;
 // Such a read counts as broken off if more than this share of it was lost.
 // Below it the site is overloaded rather than turning us away: we go on, slower.
@@ -134,6 +137,8 @@ const BREAKER_EMPTY_STREAK = 15;
 // that brings none says the source is blocked or reshaped.
 const JUDGE_EMPTY_MIN_CALLS = 30;
 const READ_PROGRESS_META = "qatarReadProgress";
+/** The pages asked in vain since they were last read (QatarMisses). */
+const MISSES_META = "qatarPageMisses";
 // A live read takes its next call within one fetch and its retries (3 × 5 s
 // timeouts + 2 × 1.5 s backoff) plus the pacing delay. Quiet for longer than
 // that, the process that was reading is gone.
@@ -378,6 +383,31 @@ function writeProgress(db: Database, p: ReadProgress): void {
   setMeta(db, READ_PROGRESS_META, JSON.stringify(p), "QR");
 }
 
+/** Without those too old for the plan, which asks for nothing before yesterday. */
+function pageMisses(db: Database, atSec: number): QatarMisses {
+  const yesterday = addDaysISO(new Date(atSec * 1000).toISOString().slice(0, 10), -1);
+  try {
+    const misses = JSON.parse(getMeta(db, MISSES_META, "QR") ?? "{}") as QatarMisses | null;
+    return Object.fromEntries(
+      Object.entries(misses ?? {}).filter(([page]) => pageOfCall(page).date >= yesterday)
+    );
+  } catch {
+    return {};
+  }
+}
+
+/** Notes that a page was asked in vain, or that it was read. */
+function notePage(db: Database, page: string, atSec: number, read: boolean): void {
+  db.transaction(() => {
+    const { [page]: before, ...others } = pageMisses(db, atSec);
+    if (read && !before) return;
+    const misses = read
+      ? others
+      : { ...others, [page]: { at: atSec, times: (before?.times ?? 0) + 1 } };
+    setMeta(db, MISSES_META, JSON.stringify(misses), "QR");
+  }).immediate();
+}
+
 /** Applies `change` to the stored read if `owner` still holds it. Read and
  * write are one immediate transaction, so two processes on the same file can
  * never both pass: that is what keeps a call from being made twice. */
@@ -599,7 +629,12 @@ export async function ingestQatarSchedule(
           // The read it came for, or waited on, is closed, past its hour or
           // too far behind.
           if (resuming || followed) return "leave";
-          const plan = planQatarRead(db, ROUTES, Math.floor(at / 1000));
+          const plan = planQatarRead(
+            db,
+            ROUTES,
+            Math.floor(at / 1000),
+            pageMisses(db, Math.floor(at / 1000))
+          );
           stats.pages_due = plan.due;
           if (plan.due === 0) return "idle";
           // A fresh read replaces whatever is stored: a run still holding the
@@ -682,6 +717,8 @@ export async function ingestQatarSchedule(
     if (legs.some((l) => l.departure_time > nowSec)) haveFlights.add(key);
   }
   let emptied = 0;
+  // The route directions with a page that was last asked in vain.
+  const failing = new Set(Object.keys(pageMisses(db, nowSec)).map(directionOfPage));
   // The runner's next run can be due before the read's own hour ends, when
   // the read was started by something that writes no job stamp (the CLI).
   const resumeEnds = Math.min(
@@ -722,8 +759,10 @@ export async function ingestQatarSchedule(
     let flights: QatarFlight[] | null = null;
     let refusal: SiteRefusedError | null = null;
     const askedAt = liveMs();
+    const direction = directionOfPage(read.calls[call]);
+    const knownToFail = failing.has(direction);
     const sent: RouteCall = {
-      once: trying || silentStreak >= RETRY_UNTIL_SILENT_STREAK,
+      once: trying || silentStreak >= RETRY_UNTIL_SILENT_STREAK || knownToFail,
       answered: false,
       retries: 0,
     };
@@ -735,8 +774,14 @@ export async function ingestQatarSchedule(
       // Before the abandoned check: a refusal counts whoever's run it met.
       recordRefusal(db, "qatar_schedule", err, liveMs(), askedAt);
     }
-    requests += 1 + sent.retries;
-    lost += sent.retries + (sent.answered || flights !== null ? 0 : 1);
+    // Past its first failure a direction says nothing more about the site while
+    // others are answered: it ends no read and counts towards no pause. A site
+    // that falls silent is still found out by the directions that were fine.
+    const itsOwnFault = knownToFail && ok > 0;
+    if (!itsOwnFault) {
+      requests += 1 + sent.retries;
+      lost += sent.retries + (sent.answered || flights !== null ? 0 : 1);
+    }
     // A run the job runner has abandoned (stuck escape) settles its fetches
     // late — its upserts/prune/stamp would regress the successor's schedule
     // under a fresh lastUpdated. Log and discard before any further write.
@@ -749,12 +794,20 @@ export async function ingestQatarSchedule(
     }
     if (flights === null) {
       stats.routes_failed++;
-      nullStreak++;
-      silentStreak = sent.answered ? 0 : silentStreak + 1;
+      if (!itsOwnFault) {
+        nullStreak++;
+        silentStreak = sent.answered ? 0 : silentStreak + 1;
+      }
       changeOwnRead(db, runId, (p) => ({ ...p, failed: p.failed + 1 }));
       if (refusal) {
         stats.refused = true;
         break;
+      }
+      notePage(db, read.calls[call], fetchStartSec, false);
+      failing.add(direction);
+      if (itsOwnFault) {
+        if (delayMs > 0) await sleep(delayMs);
+        continue;
       }
       if (trying && !sent.answered) {
         warn("qatar-schedule-ingester: this read's one try was not answered; no further calls");
@@ -823,6 +876,7 @@ export async function ingestQatarSchedule(
         writeSec
       );
       recordQatarFetchCoverage(db, origin, destination, date, writeSec);
+      notePage(db, read.calls[call], writeSec, true);
       changeOwnRead(db, runId, (p) => ({ ...p, ok: p.ok + 1 }));
     });
     tx();

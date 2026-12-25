@@ -5,10 +5,10 @@
  * with the flights that leave soonest still read every couple of hours.
  */
 
-import type { Database } from "bun:sqlite";
-import { describe, expect, test } from "bun:test";
+import { Database } from "bun:sqlite";
+import { describe, expect, setDefaultTimeout, test } from "bun:test";
 import type { QatarFlight, RouteCall, fetchByRoute } from "../src/api/qatar-status";
-import { getQatarFetchCoverage, recordQatarFetchCoverage } from "../src/database/database";
+import { getMeta, getQatarFetchCoverage, recordQatarFetchCoverage } from "../src/database/database";
 import { readerStatus } from "../src/database/reader-hold";
 import { readSourceState } from "../src/database/source-health";
 import { MAX_CALLS_PER_READ, planQatarRead, qatarPageDue } from "../src/scripts/qatar-read-plan";
@@ -19,6 +19,9 @@ import {
 } from "../src/scripts/qatar-schedule-ingester";
 import { airportLocalDate } from "../src/utils/airport-tz";
 import { makeSyntheticDb } from "./helpers";
+
+// Days of reads each, near five seconds on Bun 1.3.13, the usual limit.
+setDefaultTimeout(30_000);
 
 const H = 3600;
 const sec = (iso: string) => Date.parse(iso) / 1000;
@@ -103,6 +106,7 @@ function standIn(db: Database, start: string) {
       }));
   };
   let fails: (page: Page) => boolean = () => false;
+  let failure: "lost" | "not found" | "error message" = "not found";
   let drops: () => boolean = () => false;
   let requests = 0;
   let empty = false;
@@ -117,7 +121,15 @@ function standIn(db: Database, start: string) {
     requests++;
     const page = { origin, destination, date };
     asked.push({ page: keyOf(page), at: now / 1000 });
-    if (fails(page)) return null;
+    if (fails(page)) {
+      if (call && failure === "error message") call.answered = true;
+      if (call && failure === "lost" && !call.once) {
+        call.retries = 2;
+        requests += 2;
+        now += 15_000;
+      }
+      return null;
+    }
     // As fetchByRoute does: a lost request is made again, twice at most.
     for (let tries = call?.once ? 1 : 3; drops(); requests++, now += 2000) {
       if (--tries === 0) return null;
@@ -159,8 +171,9 @@ function standIn(db: Database, start: string) {
     answerEmpty: (on: boolean) => {
       empty = on;
     },
-    failWhen: (f: (page: Page) => boolean) => {
+    failWhen: (f: (page: Page) => boolean, how: typeof failure = "not found") => {
       fails = f;
+      failure = how;
     },
     /** Loses requests one by one, at random but the same on every run. */
     dropShare: (share: number) => {
@@ -172,6 +185,26 @@ function standIn(db: Database, start: string) {
     },
     requests: () => requests,
   };
+}
+
+/** A database and a site with three good days of hourly reads behind them.
+ * They are read once and copied: replaying them for each test took most of
+ * this file's time. */
+let goodDays: Promise<Buffer> | undefined;
+async function afterGoodDays() {
+  const start = "2026-12-10T17:49:55Z";
+  goodDays ??= (async () => {
+    const db = makeSyntheticDb();
+    const q = standIn(db, start);
+    for (let h = 0; h < 3 * 24; h++) await q.read();
+    const copy = db.serialize();
+    db.close();
+    return copy;
+  })();
+  const db = Database.deserialize(await goodDays);
+  const q = standIn(db, start);
+  q.skipHours(3 * 24);
+  return { db, q };
 }
 
 describe("ten days of reads", () => {
@@ -254,9 +287,7 @@ describe("ten days of reads", () => {
 
 describe("while Qatar's site gives nothing", () => {
   const settled = async () => {
-    const db = makeSyntheticDb();
-    const q = standIn(db, "2026-12-10T17:49:55Z");
-    for (let h = 0; h < 3 * 24; h++) await q.read();
+    const { db, q } = await afterGoodDays();
     const day = async () => {
       let calls = 0;
       for (let h = 0; h < 24; h++) calls += (await q.read()).calls;
@@ -379,6 +410,112 @@ describe("while Qatar's site gives nothing", () => {
       }
     }
     expect(soon).toBeGreaterThan(0);
+    db.close();
+  });
+});
+
+describe("while Qatar's site fails on a few routes only", () => {
+  test.each(["lost", "not found", "error message"] as const)(
+    "a dozen directions that fail every time (%s) cost the others nothing",
+    async (how) => {
+      const { db, q } = await afterGoodDays();
+      const bad = new Set(ROUTES.slice(20, 32).map((r) => r.join("-")));
+      const isBad = (p: Omit<Page, "date">) => bad.has(`${p.origin}-${p.destination}`);
+      q.failWhen(isBad, how);
+      const before = q.requests();
+      for (let h = 0; h < 3 * 24; h++) await q.read();
+      expect(readerStatus(db, "qatar_schedule").state).toBe("reading");
+      expect(q.requests() - before).toBeLessThan(3 * 3600);
+
+      const dates = [0, 1, 2, 3, 4].map((d) =>
+        new Date((q.now() + d * 24 * H) * 1000).toISOString().slice(0, 10)
+      );
+      const pairs = ROUTES.map(([origin, destination]) => ({ origin, destination }));
+      const read = getQatarFetchCoverage(db, pairs, dates);
+      let pages = 0;
+      for (const pair of pairs.filter((p) => !isBad(p))) {
+        for (const date of dates) {
+          const page = { ...pair, date };
+          if (!q.flightsOf(page).some((f) => f.t > q.now())) continue;
+          pages++;
+          const age = (q.now() - (read.get(keyOf(page)) ?? 0)) / H;
+          expect([keyOf(page), age < 14.1]).toEqual([keyOf(page), true]);
+        }
+      }
+      expect(pages).toBeGreaterThan(400);
+
+      // And once the site answers for them, they are read within half a day.
+      q.failWhen(() => false);
+      const from = q.asked.length;
+      for (let h = 0; h < 13; h++) await q.read();
+      const again = new Set(q.asked.slice(from).map((c) => c.page));
+      for (const pair of pairs.filter(isBad)) {
+        const page = { ...pair, date: dates[2] };
+        expect([keyOf(page), again.has(keyOf(page))]).toEqual([keyOf(page), true]);
+      }
+      db.close();
+    },
+    30_000
+  );
+
+  /** Three good days, then `days` more in which `n` directions, from the
+   * `from`th on, fail in the hours that `when` names. */
+  const withFailing = async (n: number, when: (hour: number) => boolean, days = 4, from = 20) => {
+    const { db, q } = await afterGoodDays();
+    const bad = new Set(ROUTES.slice(from, from + n).map((r) => r.join("-")));
+    for (let h = 0; h < days * 24; h++) {
+      q.failWhen((p) => when(h) && bad.has(`${p.origin}-${p.destination}`), "lost");
+      await q.read();
+      if (readerStatus(db, "qatar_schedule").state !== "reading") break;
+    }
+    return { db, q };
+  };
+
+  test.each([
+    ["fail by day and answer by night", 12, (h: number) => h % 24 < 12],
+    ["fail by day and answer by night", 24, (h: number) => h % 24 < 12],
+    ["fail every other hour", 24, (h: number) => h % 2 === 0],
+    ["fail every time", 24, () => true],
+  ])("directions that %s, %p of them, pause nobody", async (_what, n, when) => {
+    for (const from of [20, 50]) {
+      const { db } = await withFailing(n, when, 3, from);
+      expect([from, readerStatus(db, "qatar_schedule").state]).toEqual([from, "reading"]);
+      db.close();
+    }
+  });
+
+  test("within one read, a direction's second failing page doesn't count", async () => {
+    const db = makeSyntheticDb();
+    const q = standIn(db, "2026-12-10T17:49:55Z");
+    // An empty database: a page of each direction, then a second one of many.
+    // Eight that fail lose 24 requests, and their second pages would be more
+    // than the 30 that end a read.
+    const bad = new Set(ROUTES.filter((_, i) => i % 16 === 8).map((r) => r.join("-")));
+    q.failWhen((p) => bad.has(`${p.origin}-${p.destination}`), "lost");
+    const { calls, stats } = await q.read();
+    expect(calls).toBe(MAX_CALLS_PER_READ);
+    expect(stats.breaker_tripped).toBe(false);
+    expect(stats.routes_failed).toBeGreaterThan(8 + 2);
+    db.close();
+  });
+
+  test("half of all directions failing is the site's silence, and pauses the reader", async () => {
+    const { db } = await withFailing(ROUTES.length / 2, () => true, 1);
+    expect(readerStatus(db, "qatar_schedule").state).toBe("paused");
+    db.close();
+  });
+
+  test("a failed page is forgotten once its date is past", async () => {
+    const { db, q } = await withFailing(12, () => true, 1);
+    q.failWhen((p) => p.origin === "DOH" && p.destination === "LHR", "lost");
+    for (let h = 0; h < 9 * 24; h++) await q.read();
+    const stored = Object.keys(JSON.parse(getMeta(db, "qatarPageMisses", "QR") ?? "{}"));
+    const yesterday = new Date((q.now() - 24 * H) * 1000).toISOString().slice(0, 10);
+    expect(stored.length).toBeGreaterThan(0);
+    for (const page of stored) {
+      expect(page).toStartWith("DOH-LHR-");
+      expect(page.slice(8) >= yesterday).toBe(true);
+    }
     db.close();
   });
 });

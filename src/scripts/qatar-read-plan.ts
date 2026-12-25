@@ -9,7 +9,10 @@
  *     day, 2 h in the last six hours);
  *   - every flight left: once more, two hours after the last one, for what
  *     really flew; again only while Qatar shows one as not yet departed;
- *   - no flight that day: every 12 hours, in case one is added.
+ *   - no flight that day: every 12 hours, in case one is added;
+ *   - asked in vain: an hour later, then two, and so on up to its own pace,
+ *     and no page of its direction as a read's first. Pages that fail every
+ *     time are the most overdue: a few would head every read and end it there.
  * A flight that has gone from its page still sets the pace: if Qatar's site
  * answered empty by mistake, the page is put right as soon as another.
  * Reading every page of today and tomorrow each hour, as this did until
@@ -50,6 +53,8 @@ export interface QatarPage {
 }
 
 export const qatarPageKey = (p: QatarPage) => `${p.origin}-${p.destination}-${p.date}`;
+/** "DOH-JFK" of "DOH-JFK-2026-12-01". */
+export const directionOfPage = (key: string) => key.slice(0, -"-YYYY-MM-DD".length);
 
 interface Due {
   /** Epoch seconds. */
@@ -57,6 +62,15 @@ interface Due {
   /** How often such a page is read: lateness counts in these. */
   every: number;
 }
+
+/** How often a page has been asked in vain since it was last read, and when. */
+export interface QatarMiss {
+  /** Epoch seconds. */
+  at: number;
+  times: number;
+}
+/** By page key. */
+export type QatarMisses = Readonly<Record<string, QatarMiss>>;
 
 /** When a page is to be read next, or null when there is nothing more to
  * learn from it. */
@@ -111,7 +125,8 @@ export function legsByPage(db: Database, dates: readonly string[]): Map<string, 
 export function planQatarRead(
   db: Database,
   routes: ReadonlyArray<readonly [string, string]>,
-  nowSec: number
+  nowSec: number,
+  misses: QatarMisses = {}
 ): { pages: QatarPage[]; due: number } {
   const today = new Date(nowSec * 1000).toISOString().slice(0, 10);
   const dates: string[] = [];
@@ -120,16 +135,21 @@ export function planQatarRead(
   const pairs = routes.map(([origin, destination]) => ({ origin, destination }));
   const coverage = getQatarFetchCoverage(db, pairs, dates);
   const legsOf = legsByPage(db, dates);
+  const failing = new Set(Object.keys(misses).map(directionOfPage));
 
-  const due: Array<{ page: QatarPage; soon: number; late: number }> = [];
+  const due: Array<{ page: QatarPage; failing: boolean; soon: number; late: number }> = [];
   for (const date of dates) {
     for (const { origin, destination } of pairs) {
       const page = { origin, destination, date };
       const key = qatarPageKey(page);
       const next = qatarPageDue(page, coverage.get(key) ?? null, legsOf.get(key) ?? [], nowSec);
-      if (!next || next.at - SLACK_SEC > nowSec) continue;
+      if (!next) continue;
+      const miss = misses[key];
+      const again = miss ? miss.at + Math.min(next.every, miss.times * HOUR_SEC) : 0;
+      if (Math.max(next.at, again) - SLACK_SEC > nowSec) continue;
       due.push({
         page,
+        failing: failing.has(directionOfPage(key)),
         soon: Number(next.every < MAX_INTERVAL_SEC),
         late: (nowSec - next.at) / next.every,
       });
@@ -138,5 +158,8 @@ export function planQatarRead(
   // A new date brings 128 pages at once, for flights a week away: they go
   // behind the flights of the next day and a half, ahead of the rest.
   due.sort((a, b) => b.soon - a.soon || b.late - a.late);
+  // Where the last read went unanswered, this one stands or falls by its first.
+  const first = due.findIndex((d) => !d.failing);
+  if (first > 0) due.unshift(...due.splice(first, 1));
   return { pages: due.slice(0, MAX_CALLS_PER_READ).map((d) => d.page), due: due.length };
 }
