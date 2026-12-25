@@ -161,7 +161,7 @@ import {
 import { debug, error as logError } from "../utils/logger";
 import { isAirportCode, toolCell } from "../utils/outside-text";
 import { denominatorIsPublishable } from "../utils/share-cards";
-import { memoPromise } from "../utils/ttl-cache";
+import { memoPromise, withRequestMemo } from "../utils/ttl-cache";
 import {
   ICAO_CODES_HELD,
   NOT_HELD_TEXT,
@@ -4393,10 +4393,12 @@ async function runTool(
       const answer = await toolPredictFlightStarlink(reader, getReader, args);
       return endWithLivePage(withHubNumberNote(answer, reader, args), livePages.get(answer));
     }
-    case "predict_route_starlink": {
-      const answer = toolPredictRouteStarlink(reader, getReader, args);
-      return endWithLivePage(answer, routeToolLivePage(tool, reader, getReader, args, answer));
-    }
+    case "predict_route_starlink":
+      // A memo of its own: the app gives one to a GET only, and an MCP call is a POST.
+      return withRequestMemo(() => {
+        const answer = toolPredictRouteStarlink(reader, getReader, args);
+        return endWithLivePage(answer, routeToolLivePage(tool, reader, getReader, args, answer));
+      });
     case "plan_starlink_itinerary": {
       const answer = toolPlanStarlinkItinerary(reader, getReader, args);
       return endWithLivePage(answer, routeToolLivePage(tool, reader, getReader, args, answer));

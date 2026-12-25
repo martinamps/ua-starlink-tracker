@@ -4088,8 +4088,17 @@ export const PERMALINK_STALE_NOTE_DAYS = 30;
  * window. Staleness is measured against this rather than the wall clock, so a
  * stalled ingest (or an old snapshot) ages nothing out; future timestamps are
  * corrupt rows and never set the anchor. 0 when the airline has no data.
+ *
+ * Read once per request: it goes through every route the airline has on record,
+ * and one route comparison asks for it up to nine times.
  */
-export function getObservationAnchor(db: Database, airline: string, now = unixNow()): number {
+export function getObservationAnchor(db: Database, airline: string, now?: number): number {
+  return requestMemo(db, `observationAnchor:${airline}:${now ?? ""}`, () =>
+    readObservationAnchor(db, airline, now ?? unixNow())
+  );
+}
+
+function readObservationAnchor(db: Database, airline: string, now: number): number {
   const cfg = AIRLINES[airline];
   if (!cfg) return 0;
   const row = db
