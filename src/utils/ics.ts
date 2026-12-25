@@ -219,6 +219,7 @@ function partialTitle(partial: PartialYes): string {
   const rest = partial.others.map((l) => {
     const pair = `${l.origin}→${l.destination}`;
     if (l.cancelled) return `${pair} ${cancelledClause([l])}`;
+    if (l.left) return `${pair} already left`;
     if (l.starlink === false) return `not ${pair}`;
     return l.dated ? `${pair} unknown` : `${pair} unknown if flown`;
   });
@@ -250,7 +251,9 @@ function formatLocalTime(unixSec: number, airport: string | null): string {
 
 /** What a yes for some legs doesn't cover, said before the flight and after it. */
 function notWholeFlight(partial: PartialYes, now: number): string {
-  const others = otherLegsClauses(partial.others, now, undefined, (l) =>
+  // The line after this one (cancelledNote) is about the cancelled legs.
+  const standing = partial.others.filter((l) => !l.cancelled);
+  const others = otherLegsClauses(standing, now, undefined, (l) =>
     formatLocal(l.lastRead.at, l.origin)
   );
   return `Not the whole flight: the yes is for ${coveredLegs(partial, " → ")}${others}.`;
