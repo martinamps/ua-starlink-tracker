@@ -99,12 +99,21 @@ const FETCH_TIMEOUT_MS = 5_000;
 const MAX_RETRIES = 2;
 const RETRY_BACKOFF_MS = 1_500;
 
+/** One route call as its caller sees it. */
+export interface RouteCall {
+  /** In: without the retries. */
+  once: boolean;
+  /** Out: the site sent data or an error message of its own, so a null is no
+   * silence. */
+  answered: boolean;
+}
+
 /** Null is an outage; a refusal throws SiteRefusedError. */
 async function postStatus(
   body: object,
   queryType: "flight" | "route",
   site: string,
-  retries = MAX_RETRIES
+  call?: RouteCall
 ): Promise<RawResponse | null> {
   const start = Date.now();
   const tags = {
@@ -113,6 +122,7 @@ async function postStatus(
     status: "error",
     airline: normalizeAirlineTag("QR"),
   };
+  const retries = call?.once ? 0 : MAX_RETRIES;
   try {
     let lastErr: unknown;
     for (let attempt = 0; attempt <= retries; attempt++) {
@@ -152,6 +162,7 @@ async function postStatus(
         }
         if (json.captchaRequired) throw new SiteRefusedError("challenge", "captchaRequired");
         tags.status = "success";
+        if (call) call.answered = true;
         return json;
       } catch (err) {
         if (err instanceof SiteRefusedError) {
@@ -226,7 +237,7 @@ export async function fetchByRoute(
   destination: string,
   dateISO: string,
   site = QATAR_STATUS_SITE,
-  retries?: number
+  call?: RouteCall
 ): Promise<QatarFlight[] | null> {
   const r = await postStatus(
     {
@@ -236,7 +247,7 @@ export async function fetchByRoute(
     },
     "route",
     site,
-    retries
+    call
   );
   if (!r) return null;
   const err = inBandError(r, `by-route ${origin}-${destination}/${dateISO}`);

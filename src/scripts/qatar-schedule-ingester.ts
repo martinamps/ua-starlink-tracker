@@ -45,6 +45,7 @@ import { createHash, randomUUID } from "node:crypto";
 import { AIRLINES } from "../airlines/registry";
 import {
   type QatarFlight,
+  type RouteCall,
   dohDateISO,
   fetchByRoute,
   isQatarFreighterEquipment,
@@ -109,11 +110,12 @@ const SCHEDULE_GLOBAL_PRUNE_SEC = 48 * 3600;
 // a full 384-call outage would run into the job's 2h stuck escape. A healthy
 // run with a clustered regional error streak must NOT trip it.
 const BREAKER_NULL_STREAK = 15;
-// The same once some calls were answered, ten routes long, more than a
-// regional error is: the site has stopped answering us partway.
-const BREAKER_LATE_NULL_STREAK = 30;
+// The same for calls that got no answer at all, once others were answered: the
+// site has stopped answering us partway. An error message is an answer, so a
+// regional error of any length doesn't count here.
+const BREAKER_SILENT_STREAK = 40;
 // After this many unanswered calls in a row each further one is made once.
-const RETRY_UNTIL_NULL_STREAK = 3;
+const RETRY_UNTIL_SILENT_STREAK = 3;
 const BREAKER_MIN_ATTEMPTS = 60;
 const BREAKER_FAILURE_RATIO = 0.5;
 const READ_PROGRESS_META = "qatarReadProgress";
@@ -485,7 +487,7 @@ interface IngestStats {
   resumed_at: number | null;
   /** "yielded": the read is another run's (a resume found nothing to finish,
    * or a successor took this run's read over); nothing more was written.
-   * "held": the site refused us before, or its robots.txt does now, and no
+   * "held": the reader is held, or its site's robots.txt bars it now, and no
    * call was made (database/reader-hold.ts); nothing was written. */
   outcome: "success" | "partial" | "error" | "abandoned" | "yielded" | "held";
 }
@@ -545,7 +547,7 @@ export async function ingestQatarSchedule(
   const { state, silentRuns } = readerStatus(db, "qatar_schedule");
   let held = state !== "reading";
   // The day's one try after a refusal, or the read after one that went
-  // unanswered: it goes on only once its first call, made once, is answered.
+  // unanswered: it goes on only if its first call, made once, is answered.
   let trying = held || silentRuns > 0;
 
   const processId = opts.processId ?? PROCESS_ID;
@@ -657,7 +659,10 @@ export async function ingestQatarSchedule(
       fetchedRoutes.set(`${origin}-${destination}`, [origin, destination]);
     }
   }
+  // A read that was going well before a restart cut it isn't on trial.
+  if (entered.resumed && read.ok > 0) trying = held;
   let nullStreak = 0;
+  let silentStreak = 0;
   // The site stopped answering and the read ended there.
   let brokenOff = false;
   let answeredAt: number | null = null;
@@ -704,9 +709,12 @@ export async function ingestQatarSchedule(
       let flights: QatarFlight[] | null = null;
       let refusal: SiteRefusedError | null = null;
       const askedAt = liveMs();
+      const sent: RouteCall = {
+        once: trying || silentStreak >= RETRY_UNTIL_SILENT_STREAK,
+        answered: false,
+      };
       try {
-        const once = trying || nullStreak >= RETRY_UNTIL_NULL_STREAK;
-        flights = await fetchRoute(origin, destination, date, undefined, once ? 0 : undefined);
+        flights = await fetchRoute(origin, destination, date, undefined, sent);
       } catch (err) {
         if (!(err instanceof SiteRefusedError)) throw err;
         refusal = err;
@@ -726,23 +734,25 @@ export async function ingestQatarSchedule(
       if (flights === null) {
         stats.routes_failed++;
         nullStreak++;
+        silentStreak = sent.answered ? 0 : silentStreak + 1;
         changeOwnRead(db, runId, (p) => ({ ...p, failed: p.failed + 1 }));
         if (refusal) {
           stats.refused = true;
           break fetching;
         }
-        if (trying) {
+        if (trying && !sent.answered) {
           warn("qatar-schedule-ingester: this read's one try was not answered; no further calls");
           brokenOff = true;
           break fetching;
         }
         if (
-          nullStreak >= (ok === 0 ? BREAKER_NULL_STREAK : BREAKER_LATE_NULL_STREAK) ||
+          (nullStreak >= BREAKER_NULL_STREAK && ok === 0) ||
+          silentStreak >= BREAKER_SILENT_STREAK ||
           (stats.routes_attempted >= BREAKER_MIN_ATTEMPTS &&
             stats.routes_failed / stats.routes_attempted > BREAKER_FAILURE_RATIO)
         ) {
           stats.breaker_tripped = true;
-          brokenOff = true;
+          brokenOff = !sent.answered;
           warn(
             `qatar-schedule-ingester: breaker tripped after ${stats.routes_failed}/${stats.routes_attempted} failed fetches; stopping this run`
           );
@@ -751,8 +761,9 @@ export async function ingestQatarSchedule(
         continue;
       }
       nullStreak = 0;
+      silentStreak = 0;
       answeredAt = askedAt;
-      if (held) recordAnswer(db, "qatar_schedule", askedAt, liveMs());
+      if (held) recordAnswer(db, "qatar_schedule", askedAt, liveMs(), false);
       held = false;
       trying = false;
       ok++;
@@ -878,6 +889,7 @@ export interface IngesterDeps {
   fetchRoute?: typeof fetchByRoute;
   delayMs?: number;
   processId?: string;
+  fetchRobots?: RobotsFetcher;
 }
 
 export function startQatarScheduleIngester(
@@ -903,6 +915,7 @@ export function startQatarScheduleIngester(
             clock: nowMs,
             delayMs: deps.delayMs,
             processId: deps.processId,
+            fetchRobots: deps.fetchRobots,
             wait: jobClock
               ? (ms) => new Promise<void>((r) => void jobClock.setTimeout(r, ms))
               : undefined,
@@ -914,7 +927,7 @@ export function startQatarScheduleIngester(
           if (stats.outcome === "held") {
             span.setTag("held", true);
             if (stats.refused) recordSourceFailure(db, "qatar_schedule", "QR", "blocked");
-            info("qatar-schedule-ingester: Qatar's site refused us; not asking it now");
+            info("qatar-schedule-ingester: the reader is held (reader-hold); not asking now");
             return;
           }
           span.setTag("resumed", stats.resumed_at !== null);

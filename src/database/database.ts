@@ -10941,7 +10941,7 @@ function computeAircraftTypePages(
   // window and the two staleness rules (the install sheet's here, the
   // airline's own tracker's in answerFor) measure against it; the page
   // states statedCheckClock instead.
-  // A reader its site refused writes no rows, so its log's clock has stopped.
+  // A reader that its site refused writes no rows, so its log's clock stops.
   const nowSec = unixNow();
   const readerHeld =
     cfg.verifierBackend === "alaska-json" && readerStatus(db, "alaska_site").state !== "reading";

@@ -231,6 +231,7 @@ export async function runAlaskaTrackerSync(
       span.setTag("job.type", "background");
       const airlineTag = normalizeAirlineTag("AS");
       const refusedNow = (): AlaskaTrackerResult => {
+        recordSourceFailure(db, "alaska_tracker", "AS", "blocked");
         metrics.increment(COUNTERS.SCRAPER_SYNC, {
           source: "alaska_tracker",
           airline: airlineTag,
@@ -370,8 +371,7 @@ export function startAlaskaTrackerJob(db: Database): JobHandle | undefined {
     run: async () => {
       // "error" covers the page that loads with no types on it, too.
       const { outcome } = await runAlaskaTrackerSync(db);
-      if (outcome === "refused") recordSourceFailure(db, "alaska_tracker", "AS", "blocked");
-      else recordSyncOutcome(db, "alaska_tracker", "AS", outcome);
+      recordSyncOutcome(db, "alaska_tracker", "AS", outcome);
     },
   });
 }

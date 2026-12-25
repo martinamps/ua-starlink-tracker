@@ -173,7 +173,7 @@ export async function checkOne(
     fetchFailed = true;
     // A site can refuse by dropping the connection: enough checks in a row
     // without an answer pause the reader too.
-    recordSilentRun(db, "alaska_site");
+    recordSilentRun(db, "alaska_site", Date.now(), target.tail_number);
     logError(`alaska-verifier ${airline} fetch failed for ${flightNum}@${dateLocal}`, e);
   }
 
