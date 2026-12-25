@@ -333,7 +333,7 @@ describe("the page once it has checked again", () => {
       expect(answer.tone).toBe("partial");
       expect(answer.headline).toMatch(/ on LAX → MCO \(N1YES, .+\), not on MCO → SFO \(N1NO\)$/);
       expect(card).toContain("No Starlink");
-      expect(card).not.toMatch(/may (also|not) fly/i);
+      expect(card).not.toMatch(/may (also|not) fly|also flies/i);
     }
   });
 
@@ -352,9 +352,9 @@ describe("a leg known from other days only is never stated as flying", () => {
       date: DATE,
     });
     const page = readableText(html);
-    expect(page).toContain("it may also fly MCO → SFO (no aircraft yet)");
-    expect(page).toContain("Another leg it may fly that day");
-    expect(page).toMatch(/ chance of Starlink, if it flies/);
+    expect(page).toMatch(
+      /UA1701 also flies MCO → SFO on some days\. If it does on [A-Z][a-z]{2}\s\d+, the chance of Starlink is /
+    );
     expect(assistant).toContain("it may also fly MCO → SFO (no aircraft yet)");
     expect((await any("UA1701")).reason).toMatch(MAY_FLY);
     for (const said of [page, assistant]) {

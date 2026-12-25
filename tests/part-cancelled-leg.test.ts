@@ -221,5 +221,8 @@ test("beside a cancelled leg, one with no plane yet keeps its sentence and its o
   expect(text.api).toContain(`This number may also fly ${PAIR(2)} that day`);
   expect(text.api).toContain(`Its ${PAIR(1)} leg may be cancelled.`);
   expect(text.api).not.toContain(`may also fly ${PAIR(1)}`);
-  expect(text.page).toContain("Another leg it may fly that day");
+  expect(text.page).toMatch(
+    /UA1621 also flies SFO → SEA on some days\. If it does on Dec\s24, the chance of Starlink is /
+  );
+  expect(text.page).not.toContain("also flies MCO");
 });

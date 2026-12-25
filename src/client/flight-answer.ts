@@ -302,7 +302,8 @@ export interface FlightAnswer {
   yesLegs?: string[];
   /** The legs a no is for ("LAX → MCO"), where it isn't for the whole day. */
   noLegs?: string[];
-  /** What we hold of the legs that no leaves out, short enough for a preview. */
+  /** What we hold of the legs that the headline leaves out, short enough for a
+   * preview: all beside a no's, and beside a yes's those that may not fly. */
   rest?: string;
   /** A forecast's figure as its headline prints it ("74%", "<1%"). */
   odds?: string;
@@ -614,10 +615,16 @@ function otherLegClause(l: DayLeg, unread: string, readWhen: (l: LastReadLeg) =>
   return l.starlink === false ? `not on ${leg} (${l.tail})` : `${leg} is on ${l.tail}, ${unread}`;
 }
 
+/** A leg still ahead that the number flew beside these on other days, with
+ * nothing held for this date: it may not fly at all. */
+const mayFly = (l: DayLeg) =>
+  !l.dated && !l.over && !l.left && !l.cancelled && !l.tail && !l.lastRead;
+
 /**
  * The headline of a yes that holds for some of the date's legs only. It names
  * the legs it is for and says what we hold of each other leg, and never
- * opens with a yes: a traveller on the other leg would read it as theirs.
+ * opens with a yes: a traveller on the other leg would read it as theirs. A
+ * leg that may not fly has its own line in the card (mayFlyLines).
  */
 function partialHeadline(
   on: string,
@@ -634,15 +641,20 @@ function partialHeadline(
     tails.size === 1
       ? `${[...new Set(labels)].join(" and ")} (${onlyTail}, ${status})`
       : `${flights.map((f, i) => (f.tail_number ? `${labels[i]} on ${f.tail_number}` : labels[i])).join(", ")} (${status})`;
-  return `${on} has ${planned ? PLANNED : "Starlink"} on ${yes}${otherLegsClauses(others, ctx.nowSec, unreadPlane(ctx))}`;
+  return `${on} has ${planned ? PLANNED : "Starlink"} on ${yes}${otherLegsClauses(
+    others.filter((l) => !mayFly(l)),
+    ctx.nowSec,
+    unreadPlane(ctx)
+  )}`;
 }
 
 /**
  * What a partial yes says after the legs it covers: the legs without
  * Starlink, then each leg it can't answer. The page's headline and the
  * assistant's text both end on it, so the two never tell the legs apart
- * differently. An old read is told by its age, unless `readWhen` words it:
- * a calendar keeps the text for hours, and "25 hours ago" would go stale there.
+ * differently; the page leaves a leg that may not fly to its own line. An
+ * old read is told by its age, unless `readWhen` words it: a calendar keeps
+ * the text for hours, and "25 hours ago" would go stale there.
  */
 export function otherLegsClauses(
   others: DayLeg[],
@@ -766,14 +778,35 @@ function lastReadHtml(r: NonNullable<DayLeg["lastRead"]>): string {
   return `Not confirmed now. Our last read, ${esc(utcDayTime(r.at))}, had ${plane}`;
 }
 
-/** The legs a partial answer does not cover, each with what we hold and its own page. */
-function otherLegsHtml(others: DayLeg[], ctx: AnswerContext): string {
+/** The leg's own page for the date. */
+const legHref = (l: DayLeg, ctx: AnswerContext) =>
+  `/check-flight/${encodeURIComponent(ctx.flightNumber)}/${encodeURIComponent(ctx.date)}?origin=${encodeURIComponent(l.origin)}&destination=${encodeURIComponent(l.destination)}`;
+
+/** "UA2213 also flies ORD → DCA on some days. If it does on Dec 26, the chance
+ * of Starlink is about 6%." A leg that may not fly gets a line and its check,
+ * not the rows of one we hold: every row would say again that we don't know. */
+const mayFlyLines = (others: DayLeg[], ctx: AnswerContext): string =>
+  others
+    .filter(mayFly)
+    .map((l) => {
+      const day = monthDay(ctx.date, ctx.nowSec);
+      const then = l.odds
+        ? `If it does on ${day}, the chance of Starlink is ${flightPhrase(l.odds.probability, l.odds.n_observations)}.`
+        : `We have no aircraft for that leg on ${day} yet.`;
+      return ` <p data-may-fly class="mt-3 text-sm text-secondary">${wholeDates(esc(`${ctx.flightNumber} also flies ${pairLabel(l)} on some days. ${then}`))} <a href="${esc(legHref(l, ctx))}" rel="nofollow" class="text-accent hover:underline">Check ${esc(pairLabel(l))}</a></p>`;
+    })
+    .join("");
+
+/** The legs a partial answer does not cover, each with what we hold and its
+ * own page; those that may not fly have mayFlyLines. */
+function otherLegsHtml(legs: DayLeg[], ctx: AnswerContext): string {
+  const others = legs.filter((l) => !mayFly(l));
+  if (others.length === 0) return "";
   const blocks = others
     .map((l) => {
       if (l.cancelled) {
         return ` <dl class="mt-3 space-y-1.5 text-sm">${row("Route", esc(pairLabel(l)))}${row("Status", l.confirmed ? "Listed as cancelled" : "May be cancelled")}</dl>`;
       }
-      const href = `/check-flight/${encodeURIComponent(ctx.flightNumber)}/${encodeURIComponent(ctx.date)}?origin=${encodeURIComponent(l.origin)}&destination=${encodeURIComponent(l.destination)}`;
       const rows = [
         row("Route", esc(pairLabel(l))),
         ...(l.dated ? [] : [row("That day", "May not fly. We know this leg from other days")]),
@@ -788,7 +821,7 @@ function otherLegsHtml(others: DayLeg[], ctx: AnswerContext): string {
           ? [row("Odds", esc(`${capitalize(oddsWords(l.odds))}${l.dated ? "" : ", if it flies"}`))]
           : []),
       ];
-      return ` <dl class="mt-3 space-y-1.5 text-sm">${rows.join("")}</dl> <p class="mt-3 text-sm"><a href="${esc(href)}" rel="nofollow" class="text-accent hover:underline">Check ${esc(pairLabel(l))} on its own</a></p>`;
+      return ` <dl class="mt-3 space-y-1.5 text-sm">${rows.join("")}</dl> <p class="mt-3 text-sm"><a href="${esc(legHref(l, ctx))}" rel="nofollow" class="text-accent hover:underline">Check ${esc(pairLabel(l))} on its own</a></p>`;
     })
     .join("");
   const one = others.length === 1;
@@ -1287,7 +1320,7 @@ function answerCard(body: CheckFlightBody, ctx: AnswerContext): FlightAnswer {
     const html = card(
       tone,
       headline,
-      `${aheadLine(ahead)}${legs}${body.message ? ` <p class="mt-3 text-sm text-secondary">${esc(body.message)}</p>` : ""}${liveTvLines(flights, ctx)}${flightAwareLink(first, ctx)}${partial ? otherLegsHtml(others, ctx) : ""}${swapNote(ctx, ahead)}`
+      `${aheadLine(ahead)}${legs}${body.message ? ` <p class="mt-3 text-sm text-secondary">${esc(body.message)}</p>` : ""}${liveTvLines(flights, ctx)}${flightAwareLink(first, ctx)}${otherLegsHtml(others, ctx)}${mayFlyLines(others, ctx)}${swapNote(ctx, ahead)}`
     );
     return {
       tone,
@@ -1296,6 +1329,7 @@ function answerCard(body: CheckFlightBody, ctx: AnswerContext): FlightAnswer {
       firm: true,
       ...(ahead ? { ahead } : {}),
       ...(partial ? { yesLegs: [...new Set(flights.map((f) => legLabel(f) ?? ""))] } : {}),
+      ...(others.some(mayFly) ? { rest: restInBrief(others.filter(mayFly)) } : {}),
     };
   }
 
@@ -1341,7 +1375,7 @@ function answerCard(body: CheckFlightBody, ctx: AnswerContext): FlightAnswer {
     const html = card(
       tone,
       headline,
-      `${aheadLine(ahead)}${segHtml}${part?.others.length ? otherLegsHtml(part.others, ctx) : ""}${next?.html ?? ""}${swapNote(ctx, ahead)}${alternativesHtml(body.sameDayAlternatives, ctx, first.origin ?? ctx.origin)}`
+      `${aheadLine(ahead)}${segHtml}${otherLegsHtml(part?.others ?? [], ctx)}${next?.html ?? ""}${mayFlyLines(part?.others ?? [], ctx)}${swapNote(ctx, ahead)}${alternativesHtml(body.sameDayAlternatives, ctx, first.origin ?? ctx.origin)}`
     );
     return {
       tone,
@@ -1390,7 +1424,7 @@ function answerCard(body: CheckFlightBody, ctx: AnswerContext): FlightAnswer {
     const html = card(
       "no",
       headline,
-      `${aheadLine(ahead)}<p class="mt-2 text-sm text-secondary">${detail}${degraded}</p>${leg ? assignedRows(leg, ctx) : ""}${part?.others.length ? otherLegsHtml(part.others, ctx) : ""}${next.html}${swapNote(ctx, ahead)}${alternativesHtml(body.sameDayAlternatives, ctx, origin)}`
+      `${aheadLine(ahead)}<p class="mt-2 text-sm text-secondary">${detail}${degraded}</p>${leg ? assignedRows(leg, ctx) : ""}${otherLegsHtml(part?.others ?? [], ctx)}${next.html}${mayFlyLines(part?.others ?? [], ctx)}${swapNote(ctx, ahead)}${alternativesHtml(body.sameDayAlternatives, ctx, origin)}`
     );
     return {
       tone: "no",

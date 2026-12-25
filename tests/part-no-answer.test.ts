@@ -204,7 +204,8 @@ const any = (fn: string) =>
 /** The other leg, held for other days only: never told as a leg of this one. */
 const NO_PLANE =
   /This number may also fly MCO → SFO that day, as on some other days\. We have no aircraft for that leg yet: (about \d+%) chance of Starlink if it flies\./;
-const MAY_FLY = "Another leg it may fly that day";
+const MAY_FLY =
+  /UA16\d\d also flies MCO → SFO on some days\. If it does on [A-Z][a-z]{2}\s\d+, the chance of Starlink is (about \d+%)\. <a [^>]+>Check MCO → SFO/;
 
 describe("the dated page of a day whose no is for one leg", () => {
   for (const fn of ["UA1621", "UA1616"]) {
@@ -221,10 +222,7 @@ describe("the dated page of a day whose no is for one leg", () => {
 
     test(`${fn}: the other leg stands in the card with the odds its own page gives`, async () => {
       const p = await dated(fn);
-      expect(p.text).toContain(MAY_FLY);
-      expect(p.text).toContain("May not fly. We know this leg from other days");
-      expect(p.text).toMatch(/About \d+% chance of Starlink, if it flies/);
-      const odds = p.text.match(/(About \d+%) chance of Starlink/)?.[1] ?? "";
+      const odds = p.text.match(MAY_FLY)?.[1].replace("about", "About") ?? "";
       expect(odds).not.toBe("");
       const own = "?origin=MCO&destination=SFO";
       expect(decode(p.html)).toContain(`href="/check-flight/${fn}/${DATE}${own}"`);
@@ -249,7 +247,7 @@ describe("the dated page of a day whose no is for one leg", () => {
       const redrawn = renderFlightAnswer((await api(fn)) as CheckFlightBody, ctx);
       expect(redrawn.headline).toBe(p.heading);
       expect(redrawn.noLegs).toEqual(["LAX → MCO"]);
-      expect(readableText(redrawn.html)).toContain(MAY_FLY);
+      expect(readableText(redrawn.html)).toMatch(MAY_FLY);
     });
   }
 
@@ -258,14 +256,16 @@ describe("the dated page of a day whose no is for one leg", () => {
     expect(p.heading).toMatch(
       withDay(/^No Starlink on UA1650 DEN → LAX or LAX → MCO on <day>$/, DATE)
     );
-    expect(p.text).toMatch(/About \d+% chance of Starlink/);
+    expect(p.text).toMatch(MAY_FLY);
     expect(p.flights).toEqual(["DEN-LAX", "LAX-MCO", "MCO-SFO"]);
   });
 
   test("the other flights it lists are on the leg with no Starlink, not one that may fly", async () => {
     const p = await dated("UA1655");
     expect(p.heading).toMatch(withDay(/^No Starlink on UA1655 MCO → SFO on <day>$/, DATE));
-    expect(p.text).toContain(MAY_FLY);
+    expect(p.text).toMatch(
+      /UA1655 also flies LAX → MCO on some days\. We have no aircraft for that/
+    );
     expect(p.text).toContain("Other MCO → SFO flights");
     expect(p.text).not.toContain("Other LAX → MCO flights");
     expect(p.flights).toEqual(["MCO-SFO", "LAX-MCO"]);
@@ -393,7 +393,7 @@ describe("a no that covers the day keeps its words and its keys", () => {
           DATE
         )
       );
-      expect(p.text).not.toMatch(/The other leg that day|it may fly that day/);
+      expect(p.text).not.toMatch(/The other leg that day|also flies/);
       const { text } = await mcpTool(app, UA, "check_flight", { flight_number: fn, date: DATE });
       expect(text).toMatch(new RegExp(`^❌ No Starlink(?: so far)?: ${fn} on `));
     });
@@ -408,7 +408,7 @@ describe("a no that covers the day keeps its words and its keys", () => {
       expect(body).not.toHaveProperty("legs");
       expect(body.message ?? "").not.toContain("LAX → MCO");
       expect(await any(fn)).not.toHaveProperty("legs");
-      expect((await dated(fn)).text).not.toContain("The other leg that day");
+      expect((await dated(fn)).text).not.toMatch(/The other leg that day|also flies/);
     });
   }
 
@@ -417,7 +417,7 @@ describe("a no that covers the day keeps its words and its keys", () => {
     expect(body.hasStarlink).toBe(false);
     expect(body).not.toHaveProperty("legs");
     const p = await dated("UA1621", "?origin=LAX&destination=MCO");
-    expect(p.text).not.toMatch(/The other leg that day|it may fly that day/);
+    expect(p.text).not.toMatch(/The other leg that day|also flies/);
   });
 });
 
