@@ -182,18 +182,6 @@ describe("the dated page", () => {
     expect(text).not.toContain("left with Starlink");
   });
 
-  test("a no a day ahead keeps its words and its score line", async () => {
-    score(NOW);
-    addPlane(db, "N4VIA", "Viasat", { aircraft: MAX9 });
-    addFleet(db, "N4VIA", "negative", { aircraftType: MAX9, verifiedWifi: "Viasat" });
-    const departs = NOW + 30 * HOUR;
-    addFlight(db, "N4VIA", FN, "EWR", departs, { arrivalAirport: "LAS", lastUpdated: NOW - 1800 });
-    const { text } = await dated(departs);
-    expect(text).toContain("No — UA1864 on Dec 26 doesn't have Starlink");
-    expect(text).toContain("Checked against United's site");
-    expect(text).not.toContain("left with Starlink");
-  });
-
   test("figures gone old leave the words, and never bring the 98.8% back", async () => {
     clock(STALE);
     score(STALE);

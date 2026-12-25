@@ -64,7 +64,7 @@ export interface AssignedDeparture {
   departureZone: string;
   /** When our data last showed this aircraft on the departure (unix seconds). */
   seenAt: number;
-  /** On a yes given hours ahead: how often such a yes lasted (ahead-shares.ts). */
+  /** On an answer given hours ahead: how far to trust it (ahead-shares.ts). */
   ahead?: AheadNote;
   /** Set where no list of ours names the aircraft and the airline's own count
    * for its type is the answer (an unlisted Alaska 737 or 787): then

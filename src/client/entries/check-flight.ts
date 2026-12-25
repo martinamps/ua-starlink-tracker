@@ -182,7 +182,7 @@ function refreshAnswer(
       const answer = renderFlightAnswer(body, ctx);
       const wasOpen = calendarFold()?.open ?? false;
       target.innerHTML = answer.html;
-      // As the server draws it: never beside a yes given hours ahead.
+      // As the server draws it: never beside an answer that can still change.
       if (answer.ahead) document.getElementById("flight-score-line")?.remove();
       settleCalendarFold(wasOpen);
       // "The odds above" speaks of a figure this answer may no longer show.

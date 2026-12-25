@@ -543,9 +543,9 @@ export default function CheckFlightPage({
     latestUnderOdds &&
     (flight?.prediction?.n_observations ?? 0) > (flight?.latestFlights?.length ?? 0);
   // Beside a yes or no, never beside odds: the score measures our reading of
-  // the plane on the flight, which a forecast doesn't have yet. Nor beside a
-  // yes hours ahead: it compares two readings of one moment, and there the
-  // share of such yeses that lasted answers what the reader asks.
+  // the plane on the flight, which a forecast doesn't have yet. Nor beside an
+  // answer that says how far to trust it hours ahead: the score compares two
+  // readings of one moment, and follows no answer to the day of the flight.
   const score = !invalid && !flown && !answer?.ahead && !assigned?.ahead ? flightScore : undefined;
   const firmAnswerShown = !!answer && answer.firm && !dated?.body.error;
   const crumbs = [

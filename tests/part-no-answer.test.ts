@@ -210,7 +210,9 @@ describe("the dated page of a day whose no is for one leg", () => {
   for (const fn of ["UA1621", "UA1616"]) {
     test(`${fn}: the headline names the leg, short enough for a phone`, async () => {
       const p = await dated(fn);
-      expect(p.heading).toMatch(withDay(/^No Starlink on UA16\d\d LAX → MCO on <day>$/, DATE));
+      expect(p.heading).toMatch(
+        withDay(/^No Starlink (so far )?on UA16\d\d LAX → MCO on <day>$/, DATE)
+      );
       expect(p.heading.length).toBeLessThan(50);
       expect(p.tone).toBe("no");
       expect(p.imageAlt).toContain(p.heading);
@@ -284,7 +286,7 @@ describe("the dated page of a day whose no is for one leg", () => {
 
   test("an unchecked plane on the other leg is named, with no odds and no no", async () => {
     const p = await dated("UA1633");
-    expect(p.heading).toContain("No Starlink on UA1633 LAX → MCO");
+    expect(p.heading).toMatch(/^No Starlink (so far )?on UA1633 LAX → MCO/);
     expect(p.text).toContain("N7UNK");
     expect(p.text).toContain("Not checked yet");
     expect(p.text).not.toMatch(/\d+% chance of Starlink/);
@@ -385,7 +387,12 @@ describe("a no that covers the day keeps its words and its keys", () => {
         expect(body).not.toHaveProperty("legs");
       }
       const p = await dated(fn);
-      expect(p.heading).toMatch(withDay(/^No — UA16\d\d on <day> doesn't have Starlink$/, DATE));
+      expect(p.heading).toMatch(
+        withDay(
+          /^(No — UA16\d\d on <day> doesn't have Starlink|UA16\d\d on <day> has no Starlink plane planned so far)$/,
+          DATE
+        )
+      );
       expect(p.text).not.toMatch(/The other leg that day|it may fly that day/);
       const { text } = await mcpTool(app, UA, "check_flight", { flight_number: fn, date: DATE });
       expect(text).toStartWith(`❌ No Starlink: ${fn} on `);

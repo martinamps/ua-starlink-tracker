@@ -100,7 +100,9 @@ export const firmAnswer = (a: AssignedDeparture, unheld?: UnheldDeparture | null
           : a.verified
             ? "Yes"
             : "Likely yes"
-        : "No";
+        : a.ahead?.unsure
+          ? "Not so far"
+          : "No";
 
 /** The airline's count for the type, as the dated answer words it: a type
  * with none connected is "not yet", never our own no. */
@@ -121,7 +123,7 @@ export function firmLead(
 }
 
 /** Said once, right under the lead: the one thing that can make it wrong. A
- * yes hours ahead says its own (AssignedDeparture.ahead) in its place. */
+ * answer hours ahead says its own (AssignedDeparture.ahead) in its place. */
 export const SWAP_CAVEAT =
   "Aircraft can be swapped before departure, so check your date again on the day you fly.";
 

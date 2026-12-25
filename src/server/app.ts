@@ -161,7 +161,7 @@ import { storedMainlineEvidence } from "../database/airline-count";
 import { nextLocalDay } from "../database/airports";
 import { utcDay } from "../database/chart-bounds";
 
-import { AHEAD_SHARES, yesAhead } from "../airlines/ahead-shares";
+import { AHEAD_SHARES, noAhead, yesAhead } from "../airlines/ahead-shares";
 import {
   RETIRED_CODE_NOTES,
   retiredCodeNote,
@@ -5091,6 +5091,19 @@ const echoQuery = (raw: string | null): string | null =>
 
 const AIRPORT_CODE_RE = /^[A-Z0-9]{3,4}$/;
 
+/** How far to trust an answer given hours ahead, for the airline measured. */
+function aheadField(
+  cfg: AirlineConfig,
+  hasStarlink: boolean,
+  { aircraft, departure }: Pick<AssignedDeparture, "aircraft" | "departure">,
+  now: number
+): Pick<AssignedDeparture, "ahead"> {
+  if (cfg.code !== AHEAD_SHARES.airline) return {};
+  const told = hasStarlink ? yesAhead : noAhead;
+  const ahead = told([{ aircraft_type: aircraft, departure_time: departure }], now);
+  return ahead ? { ahead } : {};
+}
+
 /** SSR facts for a flight permalink — everything comes from the DB (upstream
  * citizenship: no live lookups in the request path). */
 /**
@@ -5119,15 +5132,8 @@ function assignedDeparture(
           reader.getUnfinishedTypes()
         )
       : null;
-  const ahead =
-    hasStarlink && cfg.code === AHEAD_SHARES.airline
-      ? yesAhead(
-          [{ aircraft_type: assignment.aircraft, departure_time: assignment.departure }],
-          now
-        )
-      : null;
   return {
-    ...(ahead ? { ahead } : {}),
+    ...aheadField(cfg, hasStarlink, assignment, now),
     hasStarlink,
     verified: confidence !== "likely",
     ...(basis ? { basis } : {}),
@@ -5261,6 +5267,7 @@ function storedDepartures(
         continue;
       }
       out.push({
+        ...aheadField(cfg, false, assignment, now),
         hasStarlink: false,
         verified: true,
         tail: assignment.tail,
@@ -6020,7 +6027,13 @@ function assignedNoLeg(verdict: ShownVerdict, body: DatedAnswer["body"]): Assign
   const origin = toIata(a.origin);
   const destination = toIata(a.destination);
   if (!/^[A-Z]{3}$/.test(origin) || !/^[A-Z]{3}$/.test(destination)) return null;
-  return { tail: a.tail, origin, destination, departure_time: a.departure || null };
+  return {
+    tail: a.tail,
+    aircraft: a.aircraft,
+    origin,
+    destination,
+    departure_time: a.departure || null,
+  };
 }
 
 /**

@@ -1,4 +1,4 @@
-import { type AheadNote, yesAhead } from "../airlines/ahead-shares";
+import { type AheadNote, noAhead, yesAhead } from "../airlines/ahead-shares";
 /**
  * The /check-flight answer card, rendered from an /api/check-flight body.
  *
@@ -215,6 +215,7 @@ export interface RouteDropped {
  * API body names the plane in a sentence and carries no route. */
 export interface AssignedLeg {
   tail: string;
+  aircraft: string | null;
   origin: string;
   destination: string;
   departure_time: number | null;
@@ -272,7 +273,7 @@ export interface AnswerContext {
   /** In place of a forecast's basis where its odds are lower than usual, no
    * Starlink plane being down to fly it: the usual odds, and why. */
   lowOddsNote?: string;
-  /** A yes hours ahead says how often such a yes lasted (ahead-shares.ts); set
+  /** An answer hours ahead says how often such an answer lasted (ahead-shares.ts); set
    * for the airline that was measured, absent for the others. */
   aheadShares?: true;
   /** The answer's aircraft is a logged sighting read back, last seen then
@@ -295,7 +296,7 @@ export interface FlightAnswer {
   html: string;
   /** True when the answer names an assigned aircraft; a live re-check can't improve it. */
   firm: boolean;
-  /** Set on a yes given far enough ahead to say how often such a yes lasts. */
+  /** Set on an answer given far enough ahead to say how far to trust it. */
   ahead?: AheadNote;
   /** A partial answer's Starlink legs ("ORD → FLL"), for surfaces that print a figure. */
   yesLegs?: string[];
@@ -743,12 +744,20 @@ function partNo(body: CheckFlightBody, named: (l: DayLeg) => boolean) {
   };
 }
 
-/** The headline of a no: for the flight, or for the legs it is about. */
-const noHeadline = (ctx: AnswerContext, part: ReturnType<typeof partNo>): string => {
+/** The headline of a no: for the flight, or for the legs it is about. Not final
+ * where such planes are often swapped for one with Starlink. */
+const noHeadline = (
+  ctx: AnswerContext,
+  part: ReturnType<typeof partNo>,
+  ahead: AheadNote | null
+): string => {
   const day = monthDay(ctx.date, ctx.nowSec);
+  const open = ahead?.unsure;
   return part
-    ? `No Starlink on ${ctx.flightNumber} ${listed(part.noLegs, "or")} on ${day}`
-    : `No — ${ctx.flightNumber} on ${day} doesn't have Starlink`;
+    ? `No Starlink ${open ? "so far " : ""}on ${ctx.flightNumber} ${listed(part.noLegs, "or")} on ${day}`
+    : open
+      ? `${ctx.flightNumber} on ${day} has no Starlink plane planned so far`
+      : `No — ${ctx.flightNumber} on ${day} doesn't have Starlink`;
 };
 
 /** A leg's plane from a read too old to name it now: the read, dated, and no Wi-Fi answer. */
@@ -1286,7 +1295,17 @@ function answerCard(body: CheckFlightBody, ctx: AnswerContext): FlightAnswer {
     const part = partNo(body, (l) =>
       segments.some((s) => toIata(s.origin) === l.origin && toIata(s.destination) === l.destination)
     );
-    const headline = firmNo ? noHeadline(ctx, part) : uncheckedHeadline(on, segments, ctx);
+    const ahead =
+      firmNo && ctx.aheadShares
+        ? noAhead(
+            segments.map((s) => ({
+              aircraft_type: s.aircraft_model,
+              departure_time: s.departure_time,
+            })),
+            ctx.nowSec
+          )
+        : null;
+    const headline = firmNo ? noHeadline(ctx, part, ahead) : uncheckedHeadline(on, segments, ctx);
     const segHtml = segments
       .map((s) => {
         const rows = [row("Aircraft", `${tail(s.tail_number)}${typeName(s.aircraft_model)}`)];
@@ -1311,7 +1330,7 @@ function answerCard(body: CheckFlightBody, ctx: AnswerContext): FlightAnswer {
     const html = card(
       tone,
       headline,
-      `${segHtml}${part?.others.length ? otherLegsHtml(part.others, ctx) : ""}${next?.html ?? ""}${swapNote(ctx)}${alternativesHtml(body.sameDayAlternatives, ctx, first.origin ?? ctx.origin)}`
+      `${segHtml}${part?.others.length ? otherLegsHtml(part.others, ctx) : ""}${next?.html ?? ""}${swapNote(ctx, ahead?.note)}${alternativesHtml(body.sameDayAlternatives, ctx, first.origin ?? ctx.origin)}`
     );
     return {
       tone,
@@ -1319,6 +1338,7 @@ function answerCard(body: CheckFlightBody, ctx: AnswerContext): FlightAnswer {
       html,
       firm: true,
       ...(firmNo && part ? { noLegs: part.noLegs, rest: part.rest } : {}),
+      ...(ahead ? { ahead } : {}),
       ...missOf(next),
     };
   }
@@ -1333,7 +1353,6 @@ function answerCard(body: CheckFlightBody, ctx: AnswerContext): FlightAnswer {
         l.origin === assigned?.origin &&
         l.destination === assigned?.destination
     );
-    const headline = noHeadline(ctx, part);
     const detail = m
       ? `The assigned aircraft, ${tail(m[1])}, has ${esc(wifiPhrase(m[2]))}.`
       : esc(body.message ?? body.reason ?? "The assigned aircraft doesn't have Starlink.");
@@ -1348,14 +1367,19 @@ function answerCard(body: CheckFlightBody, ctx: AnswerContext): FlightAnswer {
       : ctx.assignedLeg?.tail === m[1]
         ? ctx.assignedLeg
         : assigned
-          ? { ...assigned, tail: m[1] }
+          ? { ...assigned, tail: m[1], aircraft: null }
           : null;
+    const ahead =
+      leg && ctx.aheadShares
+        ? noAhead([{ aircraft_type: leg.aircraft, departure_time: leg.departure_time }], ctx.nowSec)
+        : null;
+    const headline = noHeadline(ctx, part, ahead);
     const origin = body.flights?.[0]?.departure_airport ?? leg?.origin ?? ctx.origin;
     const next = routeLine(ctx, { no: true, origin: leg?.origin, destination: leg?.destination });
     const html = card(
       "no",
       headline,
-      `<p class="mt-2 text-sm text-secondary">${detail}${degraded}</p>${leg ? assignedRows(leg, ctx) : ""}${part?.others.length ? otherLegsHtml(part.others, ctx) : ""}${next.html}${swapNote(ctx)}${alternativesHtml(body.sameDayAlternatives, ctx, origin)}`
+      `<p class="mt-2 text-sm text-secondary">${detail}${degraded}</p>${leg ? assignedRows(leg, ctx) : ""}${part?.others.length ? otherLegsHtml(part.others, ctx) : ""}${next.html}${swapNote(ctx, ahead?.note)}${alternativesHtml(body.sameDayAlternatives, ctx, origin)}`
     );
     return {
       tone: "no",
@@ -1363,6 +1387,7 @@ function answerCard(body: CheckFlightBody, ctx: AnswerContext): FlightAnswer {
       html,
       firm: true,
       ...(part ? { noLegs: part.noLegs, rest: part.rest } : {}),
+      ...(ahead ? { ahead } : {}),
       ...missOf(next),
     };
   }

@@ -108,7 +108,10 @@ describe("leg-scoped flight page (synthetic)", () => {
       withDay(/^Yes — UA2305 on <day> has Starlink \(N11111/, date)
     );
     expect(sbaSfo.description).toMatch(
-      withDay(/^No — UA2305 on <day> doesn(&#x27;|')t have Starlink/, date)
+      withDay(
+        /^(No — UA2305 on <day> doesn(&#x27;|')t have Starlink|UA2305 on <day> has no Starlink plane planned so far)/,
+        date
+      )
     );
     for (const l of [sfoIah, sbaSfo]) {
       expect(l.ogTitle).toBe(l.title);
