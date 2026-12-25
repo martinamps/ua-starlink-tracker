@@ -68,4 +68,7 @@ export const READ_FACT_ENTERED: Record<string, Record<string, string>> = {
   "vietnam-airlines": {
     b624122fa6f490b3: "2026-11-30",
   },
+  "air-new-zealand": {
+    "78c077464df26450": "2026-12-20",
+  },
 };

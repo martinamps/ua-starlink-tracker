@@ -24,6 +24,21 @@ const PERSON =
 const DAY_MS = 86_400_000;
 const dayOf = (ms: number) => new Date(ms).toISOString().slice(0, 10);
 
+/** The day of `ms` as the line prints it to a browser on UTC: "Dec 19", with
+ * its year on a visit from the year before ("Dec 30, 2026" read in January). */
+const saidDay = (ms: number, nowMs: number) => {
+  const then = new Date(ms);
+  const otherYear = then.getUTCFullYear() !== new Date(nowMs).getUTCFullYear();
+  return then
+    .toLocaleDateString("en-US", {
+      timeZone: "UTC",
+      month: "short",
+      day: "numeric",
+      ...(otherYear ? { year: "numeric" } : {}),
+    })
+    .replaceAll(" ", "\u00a0");
+};
+
 let db: Database;
 let browser: Browser;
 let server: ReturnType<typeof Bun.serve>;
@@ -118,6 +133,7 @@ browserDescribe(
         const phone = viewport.width < 768;
         const context = await browser.newContext({
           viewport,
+          timezoneId: "UTC",
           hasTouch: phone,
           isMobile: phone,
           serviceWorkers: "block",
@@ -154,8 +170,8 @@ browserDescribe(
           await expect(line(page).isVisible()).resolves.toBe(true);
           const words = (await line(page).innerText()).trim();
           // One more on that day, two the day after it, three today.
-          expect(words).toMatch(
-            /^6 more planes got Starlink since your last visit on \w{3}\s\d{1,2}\.$/
+          expect(words).toBe(
+            `6 more planes got Starlink since your last visit on ${saidDay(before, now)}.`
           );
           await expect(line(page).locator("a").getAttribute("href")).resolves.toBe(
             "/newly-equipped#since"

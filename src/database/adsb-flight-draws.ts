@@ -381,3 +381,20 @@ export function getAdsbFlightDrawsFor(
     )
     .all(flightNumber, sinceTs) as AdsbFlightDraw[];
 }
+
+/** One plane's departures seen in the air at some time in [fromTs, toTs), whatever they flew as. */
+export function getAdsbFlightDrawsOfTail(
+  db: Database,
+  tail: string,
+  fromTs: number,
+  toTs: number
+): AdsbFlightDraw[] {
+  if (!hasDrawsTable(db)) return [];
+  return db
+    .query(
+      `SELECT flight_number, tail_number, first_seen, last_seen
+       FROM adsb_flight_draws WHERE tail_number = ? AND last_seen >= ? AND first_seen < ?
+       ORDER BY first_seen`
+    )
+    .all(tail, fromTs, toTs) as AdsbFlightDraw[];
+}

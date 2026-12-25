@@ -8,7 +8,7 @@ import type { Database } from "bun:sqlite";
 import { beforeAll, describe, expect, test } from "bun:test";
 import { SITES } from "../src/airlines/registry";
 import { clockMinutes, hubRouteAirlines } from "../src/api/hub-route-board";
-import { oddsCell } from "../src/components/route-flights-copy";
+import { oddsCell, rowAircraft } from "../src/components/route-flights-copy";
 import { departureLocalDate } from "../src/database/assignment-log";
 import { DAY_SEC, isoDateDaysAgo, unixNow } from "../src/database/sql/windows";
 import { createApp } from "../src/server/app";
@@ -123,6 +123,7 @@ describe("hub /routes/{origin}-{destination}", () => {
         const cell = row.slice(0, row.indexOf("</tr>"));
         expect(readableText(cell)).toContain(oddsCell(f));
         if (f.departure_label) expect(readableText(cell)).toContain(f.departure_label);
+        expect(readableText(cell)).toContain(rowAircraft(f).join(", ") || "—");
       }
     }
   });
@@ -199,6 +200,28 @@ describe("hub /routes/{origin}-{destination}", () => {
     ]) {
       expect((await page(p)).status).toBe(404);
     }
+  });
+
+  test("an airline whose planes fly the pair under another's numbers isn't called unseen", async () => {
+    // Hawaiian's A330 on Honolulu-Los Angeles is sold, and stored, as AS810.
+    log("HA", "AS810", "N380HA", at(-2, 18), ["HNL", "LAX"]);
+    addFlight(db, "N380HA", "AS810", "HNL", at(1, 18), {
+      arrivalAirport: "LAX",
+      airline: "HA",
+      lastUpdated: now,
+    });
+    log("AS", "AS432", "N655AS", at(-2, 23), ["KOA", "SEA"]);
+    // Its 717s between the islands are planes we don't poll.
+    log("AS", "AS1416", "N655AS", at(-2, 19), ["HNL", "OGG"]);
+    const notSeen = async (path: string) =>
+      readableText(await (await page(path)).text())
+        .replace(/<!-- -->/g, "")
+        .match(/No ([^.]*) nonstop seen on this route this\s+week\./)?.[1];
+    expect(readableText(await (await page("/routes/HNL-LAX")).text())).toContain("AS810");
+    expect(await notSeen("/routes/HNL-LAX")).toBe("United");
+    expect(await notSeen("/routes/KOA-SEA")).toBe("United or Hawaiian");
+    expect(await notSeen("/routes/HNL-OGG")).toBe("United");
+    expect(await notSeen("/routes/SFO-ORD")).toBe("Hawaiian");
   });
 
   test("a pair with nothing this week serves, but does not index", async () => {

@@ -21,6 +21,7 @@ import {
   assignedTone,
   assignmentPill,
   emptyBoardMessage,
+  rowAircraft,
   rowMarker,
 } from "./route-flights-copy";
 import { fmt } from "./ui/format";
@@ -111,6 +112,7 @@ function FlightCell({ r, board }: { r: HubRouteRow; board: HubRouteBoard }) {
   const pill = assignmentPill(row);
   const own = board.airlines.find((a) => a.code === r.airline)?.board;
   const marker = own ? rowMarker(row, own) : null;
+  const [type] = rowAircraft(row);
   return (
     <Td className="pr-3">
       {r.page ? (
@@ -123,9 +125,7 @@ function FlightCell({ r, board }: { r: HubRouteRow; board: HubRouteBoard }) {
       {row.departure_label && <span className="text-muted"> · {row.departure_label}</span>}
       <span className="block text-xs text-secondary">
         {r.airlineName}
-        {row.aircraft_types[0] && (
-          <span className="text-muted sm:hidden"> · {row.aircraft_types[0]}</span>
-        )}
+        {type && <span className="text-muted sm:hidden"> · {type}</span>}
         {marker && <span className="text-muted"> · {marker}</span>}
       </span>
       {pill && " "}
@@ -214,7 +214,7 @@ export default function HubRouteBoardPage({
     ? `Which ${routePairLabel(board.origin, board.destination).replaceAll(" (", " (")} flights have Starlink?`
     : "Starlink on every flight between two airports";
   const withFlights = board?.airlines.filter((a) => a.board.flights.length > 0) ?? [];
-  const without = board?.airlines.filter((a) => a.board.flights.length === 0) ?? [];
+  const without = board?.airlines.filter((a) => a.notSeen) ?? [];
   const verified = board?.rows.some((r) => r.row.assignment?.starlink === "verified");
   return (
     <PageShell site={site} currentPath={currentPath} pageLinks={pageLinks}>
@@ -290,7 +290,7 @@ export default function HubRouteBoardPage({
                   <tr key={r.row.flight_number} className="align-top">
                     <FlightCell r={r} board={board} />
                     <Td optional className="pr-3 text-secondary">
-                      {r.row.aircraft_types.length ? r.row.aircraft_types.join(", ") : "—"}
+                      {rowAircraft(r.row).join(", ") || "—"}
                     </Td>
                     <Td numeric>
                       <div

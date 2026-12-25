@@ -16,10 +16,17 @@
  * (tailAircraftTypeSql): the sheet's code alone could sit on another type's
  * row by mistake, and would then drop that plane's true readings.
  *
+ * A flight number that moves to the subfleet keeps the odds its earlier planes
+ * earned until enough of its flights are on the new one. `onRoutes` names the
+ * routes and days a note beside those odds may say so (subfleetOnRoutes,
+ * subfleetOddsNote); the figures themselves are left alone.
+ *
  * Pure: no database, no clock of its own.
  */
 
 import { type SqlFamily, normalizeAircraftType } from "./aircraft-families";
+import { formatFactDate } from "./rollout-facts";
+import { onConversionRoute } from "./type-conversions";
 
 export interface AnnouncedSubfleet {
   airline: string;
@@ -39,6 +46,24 @@ export interface AnnouncedSubfleet {
   /** That day as the airline worded it. */
   serviceWords: string;
   source: { label: string; url: string; published: string };
+  /** The routes it flies, for the note beside odds from other planes. */
+  onRoutes: SubfleetRoutes;
+}
+
+export interface SubfleetRoutes {
+  /** The type as the note names it: a booking may show the type alone. */
+  typeWords: string;
+  /** Airport pairs the airline named for it, flown either way (IATA). */
+  routes: ReadonlyArray<readonly [string, string]>;
+  /** First local date of its full schedule on them: earlier flights get no note. */
+  from: string;
+  /** From this day on, one of its planes must have been seen on the
+   * route in the week the flight log keeps: a launch put off, or a sheet that
+   * dropped the code, ends the note by itself. */
+  seenFrom: string;
+  /** Last day the note is given at all. By then a number's odds come
+   * from the planes it flies in this schedule. */
+  until: string;
 }
 
 const UA_COASTLINER: AnnouncedSubfleet = {
@@ -54,6 +79,17 @@ const UA_COASTLINER: AnnouncedSubfleet = {
     label: "United press release (PR Newswire)",
     url: "https://www.prnewswire.com/news-releases/uniteds-new-and-exclusive-transcontinental-aircraft-takes-off-january-7-tickets-for-coastliner-on-sale-today-302971103.html",
     published: "2026-12-17",
+  },
+  onRoutes: {
+    typeWords: "a new Airbus A321neo",
+    // "between Newark/New York and Los Angeles and San Francisco"
+    routes: [
+      ["EWR", "LAX"],
+      ["EWR", "SFO"],
+    ],
+    from: "2027-01-07",
+    seenFrom: "2027-01-21",
+    until: "2027-06-30",
   },
 };
 
@@ -88,4 +124,59 @@ export function subfleetInService(
       (s) => s.airline === airline && s.code === code && s.family === family
     ) ?? null
   );
+}
+
+export interface SubfleetOnRoute {
+  sub: AnnouncedSubfleet;
+  /** The one of the asked legs it flies, as asked. */
+  origin: string;
+  destination: string;
+  /** Today's date at that leg's origin. */
+  today: string;
+}
+
+/**
+ * The announced subfleet that flies one of `legs` on `day`, the flight's own
+ * date, or today for an ask with no date; null before its full schedule and
+ * once today is past the note's last day. `todayAt` gives the date now at an
+ * airport. Dates are YYYY-MM-DD.
+ */
+export function subfleetOnRoutes(
+  airline: string,
+  legs: ReadonlyArray<{ origin: string; destination: string }>,
+  day: string | null,
+  todayAt: (airport: string) => string
+): SubfleetOnRoute | null {
+  for (const sub of SUBFLEETS) {
+    if (sub.airline !== airline) continue;
+    const leg = legs.find((l) => onConversionRoute(sub.onRoutes, l.origin, l.destination));
+    if (!leg) continue;
+    const today = todayAt(leg.origin);
+    if ((day ?? today) < sub.onRoutes.from || today > sub.onRoutes.until) continue;
+    return { sub, origin: leg.origin, destination: leg.destination, today };
+  }
+  return null;
+}
+
+/**
+ * The note beside odds that rest mostly on other planes. It names the type
+ * and whose word the Starlink is, says "some" flights, and promises nothing:
+ * a traveller on another plane on the route reads it too. `board` words it
+ * for a list, where a flight already flown by the subfleet may stand beside
+ * others.
+ */
+export function subfleetOddsNote(
+  sub: AnnouncedSubfleet,
+  airlineName: string,
+  from: string,
+  to: string,
+  today: string,
+  board = false
+): string {
+  const { typeWords, from: start } = sub.onRoutes;
+  const some = today < start ? `From ${formatFactDate(start).split(",")[0]}, some` : "Some";
+  const odds = board
+    ? `Odds based mostly on other planes are too low for a ${sub.name} flight.`
+    : `These odds are based mostly on other planes, so they're too low for a ${sub.name} flight.`;
+  return `${some} ${from} to ${to} flights are on the ${sub.name}, ${typeWords} that ${airlineName} says has Starlink. ${odds}`;
 }

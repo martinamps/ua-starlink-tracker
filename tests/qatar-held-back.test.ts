@@ -139,9 +139,10 @@ describe("the held-back list", () => {
     }
   });
 
-  test("the two leased 787-8s carry the thinnest grade, the nine 777s a stronger one", () => {
+  test("the two leased 787-8s rest on Qatar's count, and nothing calls them parked", () => {
     for (const t of ["A7-BUA", "A7-BUB"]) {
-      expect(qatarHeldBackTail(t)?.evidence).toBe("reported_parked");
+      expect(qatarHeldBackTail(t)?.evidence).toBe("count_only");
+      expect(qatarHeldBackTail(t)?.reason).not.toMatch(/parked/i);
     }
     expect(qatarHeldBackTail("A7-BOA")?.evidence).toBe("passenger_reports");
     expect(qatarHeldBackTail("A7-BOE")?.evidence).toBe("count_only");

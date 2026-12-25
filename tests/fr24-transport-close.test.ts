@@ -103,6 +103,7 @@ interface Launched {
 
 const launched: Launched[] = [];
 let vendorFails = false;
+let vendorHangs = false;
 
 // Playwright's profile and artifacts folders, and the stealth plugin's
 // profile, which its own "disconnected" listener deletes.
@@ -119,6 +120,7 @@ function newest(): Launched {
 
 function answerVendor(route: Route): Promise<void> {
   if (vendorFails) return route.abort();
+  if (vendorHangs) return Promise.resolve();
   return route.fulfill({
     status: 200,
     contentType: "application/json",
@@ -174,6 +176,7 @@ beforeEach(() => {
 
 afterEach(async () => {
   vendorFails = false;
+  vendorHangs = false;
   // Well inside the hook's own timeout, so a close that hangs fails its test and not the hook.
   await Promise.race([closeFR24Transport().catch(() => {}), sleep(4_000)]);
   for (const { pid } of launched) {
@@ -299,6 +302,30 @@ browserDescribe(import.meta.path, WHY_NOT, "closing the plane lookup's browser",
     vendorFails = false;
     expect((await fr24Fetch(READ)).status).toBe(200);
     expect(launched.length).toBe(2);
+  }, 60_000);
+
+  test("reads cut off by a short limit leave the browser up, and a real failure still counts", async () => {
+    expect((await fr24Fetch(READ)).status).toBe(200);
+    const first = newest();
+    const fails = (timeoutMs: number) =>
+      fr24Fetch(READ, timeoutMs).then(
+        () => "answered",
+        (err: unknown) => String(err)
+      );
+
+    // Two real failures: one more would take the browser down.
+    vendorFails = true;
+    for (let read = 1; read <= 2; read++) expect(await fails(2_000)).toContain("Failed to fetch");
+
+    vendorFails = false;
+    vendorHangs = true;
+    for (let read = 1; read <= 4; read++) expect(await fails(200)).toContain("AbortError");
+    expect(first.browser.isConnected()).toBe(true);
+    expect(launched.length).toBe(1);
+
+    // Cut off with the time a fetch should have, it is a failure: the third.
+    expect(await fails(4_900)).toContain("AbortError");
+    expect(await goneWithin(first.pid, 10_000)).toBe(true);
   }, 60_000);
 
   test("stops waiting on a Chromium that does not act on the close, and Playwright kills it", async () => {

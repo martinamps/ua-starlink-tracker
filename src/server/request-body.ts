@@ -36,11 +36,23 @@ import { CACHE, text } from "./respond";
 export const MAX_REQUEST_BODY_BYTES = 64 * 1024;
 
 /**
+ * How long a connection may pass no byte before Bun closes it, a request whose
+ * answer is still being worked out included. Bun looks every four seconds, so
+ * its default of 10 closed between 8 and 12: some flight answers that waited
+ * for a live lookup (FR24_REQUEST_DEADLINE_MS) were never sent. 20 closes
+ * between 16 and 20. What it costs is that a caller who goes quiet after an
+ * answer, or halfway through a body, keeps the connection those seconds
+ * longer. One who never finishes a request's head is still closed at 12.
+ */
+const IDLE_TIMEOUT_SEC = 20;
+
+/**
  * Spread into every Bun.serve of this app. `development: false` keeps Bun's
  * error page, which prints source, off whatever NODE_ENV says.
  */
 export const SERVE_OPTIONS = {
   maxRequestBodySize: MAX_REQUEST_BODY_BYTES,
+  idleTimeout: IDLE_TIMEOUT_SEC,
   development: false,
 } as const;
 

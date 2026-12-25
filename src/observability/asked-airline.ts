@@ -6,12 +6,18 @@
  * stays out of metric tags; the log keeps 15 days, and the read-back is a
  * DDSQL group-by on `@data.code` / `@data.name` (docs/OBSERVABILITY.md).
  *
+ * An airline held only by its own statement (Virgin Atlantic, SAS) has no
+ * plane to name per flight, so the hub answers most of its numbers "depends
+ * on the aircraft". Which numbers people ask is the demand there: a person's
+ * ask of one writes a `statement` line with the canonical flight number, so a
+ * week's group-by on `@data.flight` says whether a few flights carry most asks.
+ *
  * Nothing of the asker is kept: no address, no agent, no query beyond the
- * airline code or the cleaned, truncated name.
+ * airline code, the canonical flight number or the cleaned, truncated name.
  */
 
 import { info, warn } from "../utils/logger";
-import { classifyLookupCaller, classifyRequest } from "./metrics";
+import { type UnparsedShape, classifyLookupCaller, classifyRequest } from "./metrics";
 
 /** people: our own pages or our store extension (a script can forge either).
  * unsure: a browser's agent off our pages (the API opened directly, another
@@ -98,6 +104,8 @@ export type AskedAirline =
   | {
       kind: "flight";
       code: string;
+      /** Only with code "unparsed": what the input looked like (classifyUnparsedShape). */
+      shape?: UnparsedShape;
       /** check_flight | check_any_flight | predict_flight | mcp */
       route: string;
       /** the tenant or MCP scope asked: UA | HA | AS | QR | ALL … */
@@ -108,6 +116,18 @@ export type AskedAirline =
       kind: "status";
       name: string;
       route: "mcp";
+      site: string;
+      by: AskedBy;
+    }
+  | {
+      kind: "statement";
+      /** the airline's IATA code: VS | SK | EI … */
+      code: string;
+      /** the canonical number answered (SAS909 typed is SK909), never the raw input */
+      flight: string;
+      /** flight.lookup_result's outcome word: no_data is "depends on the aircraft" */
+      outcome: string;
+      route: "check_any_flight";
       site: string;
       by: AskedBy;
     };
@@ -143,17 +163,26 @@ export function logAskedAirline(ask: AskedAirline, now: number = Date.now()): vo
     return;
   }
   written++;
-  const { by, ...rest } = ask;
+  const { by } = ask;
   askedAirlineLog.write({
-    ...(rest.kind === "flight"
-      ? { kind: rest.kind, code: rest.code }
-      : { kind: rest.kind, name: rest.name }),
-    route: rest.route,
-    site: rest.site,
+    ...askedWhat(ask),
+    route: ask.route,
+    site: ask.site,
     asker: by.asker,
     caller: by.caller,
     client_class: by.client_class,
   });
+}
+
+function askedWhat(ask: AskedAirline): Record<string, string> {
+  switch (ask.kind) {
+    case "flight":
+      return { kind: ask.kind, code: ask.code, ...(ask.shape ? { shape: ask.shape } : {}) };
+    case "status":
+      return { kind: ask.kind, name: ask.name };
+    case "statement":
+      return { kind: ask.kind, code: ask.code, flight: ask.flight, outcome: ask.outcome };
+  }
 }
 
 /** Test hook: forget the current minute's tally. */

@@ -121,7 +121,6 @@ import {
   type WifiMismatch,
   airlineServedAirports,
   airlineServesAirports,
-  bumpDiscoveryPriority,
   cacheFlightRoute,
   computeWifiConsensus,
   countStarlinkPlanes,
@@ -156,7 +155,6 @@ import {
   getMeta,
   getNewestScheduleWrite,
   getObservationAnchor,
-  getObservedDirectFlightNumbers,
   getPendingFleetTails,
   getPopularFlights,
   getQatarEquipmentHistory,
@@ -186,6 +184,7 @@ import {
   getStarlinkPlaneByTail,
   getStarlinkPlanes,
   getSubfleetPenetration,
+  getSubfleetTails,
   getTotalCount,
   getTypeProgress,
   getUnequippedAssignments,
@@ -194,6 +193,7 @@ import {
   getVerificationSummary,
   getWifiMismatches,
   isRosterLapTail,
+  requeueNamedTail,
   routeHasData,
   routeIsRecent,
   warmFleetPageData,
@@ -216,8 +216,10 @@ import {
   type KeptFlightLeg,
   type RouteFlightLeg,
   getAllFlightLegs,
+  getFlownRouteNumbers,
   getKeptFlightLegs,
   getRouteFlightLegs,
+  getStarlinkPairDates,
 } from "./route-flights";
 import { getRouteFlightLastSeen } from "./route-history";
 import type { ShopExitColumns } from "./shop-exit";
@@ -415,11 +417,6 @@ export interface ScopedReader {
   /** Every airport airlineServesAirports would say yes to. One airline's reader only. */
   airlineServedAirports(prefixes: readonly string[]): string[];
   getSubfleetPenetration(): Map<string, SubfleetPenetration>;
-  getObservedDirectFlightNumbers(
-    prefixes: readonly string[],
-    origin: string,
-    destination: string
-  ): string[];
   getDirectRouteEdge(origin: string, destination: string): DirectRouteEdge | null;
 
   // flight_routes cache (airline-agnostic; PK carries IATA prefix)
@@ -457,6 +454,18 @@ export interface ScopedReader {
    * flown_assignments' year included, with when the log first held it (the
    * odds replay's log as of a past ask). */
   getKeptFlightLegs(fromDate: string): KeptFlightLeg[];
+  /** Marketed numbers the log's week and the flown record's year hold on a pair, one way round, on two days or more. */
+  getFlownRouteNumbers(origin: string, destination: string): string[];
+  /** Local dates from `fromDate` on when the airline's own Starlink planes flew
+   * a pair or are due to, either way round, whatever number they flew under. */
+  getStarlinkPairDates(
+    origin: string,
+    destination: string,
+    fromDate: string,
+    nowSec: number
+  ): string[];
+  /** The operating partner's own reader, for what only its planes can answer. */
+  partnerReader(code: AirlineCode): ScopedReader;
   getFlightHistorySummary(variants: string[]): FlightHistorySummary;
   getFlightRoutePairs(variants: string[]): FlightRoutePair[];
   /** Newest observation for the airline (unix sec), the reference point for
@@ -634,6 +643,8 @@ export interface ScopedReader {
   getAircraftTypePage(slug: string): AircraftTypePageData | null;
   /** Existence + Starlink count for the served gate, without the full page pass. */
   getAircraftTypeGate(slug: string): { total: number; starlink: number } | null;
+  /** Tails the fleet sheet lists in a subfleet, by its code; none on the hub. */
+  getSubfleetTails(code: string): string[];
 
   /** Per-type install pace and outlook; null on the hub and for an airline
    * whose install dates were never backtested. */
@@ -873,8 +884,6 @@ function buildReader(db: Database, scope: Scope): ScopedReader {
     airlineServesAirports: (px, ...aps) => airlineServesAirports(db, soleAirline(), px, ...aps),
     airlineServedAirports: (px) => airlineServedAirports(db, soleAirline(), px),
     getSubfleetPenetration: () => getSubfleetPenetration(db, soleAirline()),
-    getObservedDirectFlightNumbers: (px, o, d) =>
-      getObservedDirectFlightNumbers(db, soleAirline(), px, o, d),
     getDirectRouteEdge: (o, d) => getDirectRouteEdge(db, o, d, airlines),
 
     getCachedFlightRoutes: (fn, after) => getCachedFlightRoutes(db, fn, after),
@@ -891,6 +900,10 @@ function buildReader(db: Database, scope: Scope): ScopedReader {
     getRouteFlightLegs: (o, d, now) => getRouteFlightLegs(db, soleAirline(), o, d, now),
     getAllFlightLegs: () => getAllFlightLegs(db, soleAirline()),
     getKeptFlightLegs: (from) => getKeptFlightLegs(db, soleAirline(), from),
+    getFlownRouteNumbers: (o, d) => getFlownRouteNumbers(db, soleAirline(), o, d),
+    getStarlinkPairDates: (o, d, from, now) =>
+      getStarlinkPairDates(db, soleAirline(), o, d, from, now),
+    partnerReader: (code) => buildReader(db, code),
     getFlightHistorySummary: (v) => getFlightHistorySummary(db, v, airlines),
     getFlightRoutePairs: (v) => getFlightRoutePairs(db, v, airlines),
     getObservationAnchor: () => (scope === "ALL" ? 0 : getObservationAnchor(db, scope)),
@@ -918,13 +931,13 @@ function buildReader(db: Database, scope: Scope): ScopedReader {
     getFleetEntryByTail: (tail) => getFleetEntryByTail(db, tail, airlines),
     computeWifiConsensus: (tail, opts) =>
       computeWifiConsensus(db, tail, { ...opts, airline: airlines }),
-    bumpDiscoveryPriority: (tail) => bumpDiscoveryPriority(db, tail, airlines),
+    bumpDiscoveryPriority: (tail) => requeueNamedTail(db, tail, airlines),
     assignedTails: {
       getStarlinkPlaneByTail: (tail) => getStarlinkPlaneByTail(db, tail, flown),
       getFleetEntryByTail: (tail) => getFleetEntryByTail(db, tail, flown),
       computeWifiConsensus: (tail, opts) =>
         computeWifiConsensus(db, tail, { ...opts, airline: flown }),
-      bumpDiscoveryPriority: (tail) => bumpDiscoveryPriority(db, tail, flown),
+      bumpDiscoveryPriority: (tail) => requeueNamedTail(db, tail, flown),
     },
 
     getQatarScheduleByFlight: (v, s, e) => getQatarScheduleByFlight(db, v, s, e),
@@ -970,6 +983,7 @@ function buildReader(db: Database, scope: Scope): ScopedReader {
     getAircraftTypePage: (slug) =>
       scope === "ALL" ? null : getAircraftTypePageData(db, scope, slug),
     getAircraftTypeGate: (slug) => (scope === "ALL" ? null : getAircraftTypeGate(db, scope, slug)),
+    getSubfleetTails: (code) => (scope === "ALL" ? [] : getSubfleetTails(db, scope, code)),
     getRolloutOutlook: rolloutOutlook,
     getListingTimes: () =>
       scope === "ALL" || !hasBacktestedOutlook(scope)

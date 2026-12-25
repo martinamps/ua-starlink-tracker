@@ -481,7 +481,10 @@
       flightNumber: segments[i].flightNumber,
       segment: i,
     }));
-    const combined = lib.combineClaims(claims);
+    const combined = {
+      ...lib.combineClaims(claims),
+      oneFlight: decoded && segments.length === 1,
+    };
     const badged = lib.shouldBadge(combined);
     const linked = segments[combined.segment];
     const badge = badged

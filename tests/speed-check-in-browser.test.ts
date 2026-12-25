@@ -236,7 +236,11 @@ browserDescribe(import.meta.path, NO_CHROMIUM, "the speed check in a browser", (
     );
     await page.locator("#psgr-form input[name=flight_number]").fill("UA1");
     await page.locator("#psgr-form button[type=submit]").click();
-    await page.locator("#psgr-wait, #psgr-thanks, #psgr-answer").first().waitFor();
+    await page
+      .locator("#psgr-wait, #psgr-thanks, #psgr-answer")
+      .filter({ visible: true })
+      .first()
+      .waitFor();
     expect(await state(page)).toMatchObject({ flight: "UA1", tested: false, closed: false });
     await context.close();
   }, 60_000);
@@ -292,7 +296,11 @@ browserDescribe(import.meta.path, NO_CHROMIUM, "the speed check in a browser", (
     // Sent now: the report goes, and the flight is both sent and tested, so
     // the next page offers nothing more for it.
     await page.locator("#psgr-form button[type=submit]").click();
-    await page.locator("#psgr-wait, #psgr-thanks, #psgr-answer").first().waitFor();
+    await page
+      .locator("#psgr-wait, #psgr-thanks, #psgr-answer")
+      .filter({ visible: true })
+      .first()
+      .waitFor();
     expect(reports.filter((r) => r.includes('"claimed_flight":"UA2030"'))).toHaveLength(1);
     expect(await state(page)).toMatchObject({ flight: "UA2030", tested: true, checked: null });
     await page.goto(at("/fleet"), { waitUntil: "load" });

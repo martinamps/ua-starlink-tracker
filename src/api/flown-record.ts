@@ -111,7 +111,7 @@ export function flownDepartureRecords(
     return cut.map((rows) => {
       const record = lastSeen(rows);
       const withdrawn = !!record.withdrawn_at;
-      const confirmed = flownConfirmed(record) && !withdrawn;
+      const confirmed = flownConfirmed(record);
       return {
         dep,
         rows,

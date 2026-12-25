@@ -60,6 +60,7 @@ const ROW_KEYS = [
   "weekdays",
   "departures_logged",
   "established",
+  "not_seen_since",
   "operates_on_date",
   "probability",
   "n_observations",

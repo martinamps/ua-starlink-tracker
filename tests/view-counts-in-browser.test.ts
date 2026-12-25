@@ -8,13 +8,15 @@
  *
  * No address is opened but 127.0.0.1: the guard preloaded for every test
  * (tests/no-outside-hosts.ts) lets the browser resolve no other name and
- * fails the test on any attempt.
+ * fails the test on any attempt. The home form sends today's date, which no
+ * row here answers, so the server's live plane lookup gets a stand-in.
  */
 
 import type { Database } from "bun:sqlite";
 import { afterAll, afterEach, beforeAll, expect, spyOn } from "bun:test";
 import { type Browser, type BrowserContext, type Page, type Route, chromium } from "playwright";
 import { SITES } from "../src/airlines/registry";
+import { setAssignmentFetcher } from "../src/api/flight-verdict";
 import { COUNTERS, metrics } from "../src/observability/metrics";
 import { createApp } from "../src/server/app";
 import { CHROMIUM, NO_CHROMIUM, browserDescribe, describe, test } from "./browser";
@@ -126,6 +128,7 @@ const settle = (page: Page) => page.waitForTimeout(400);
 
 browserDescribe(import.meta.path, NO_CHROMIUM, "counts sent by a browser", () => {
   beforeAll(async () => {
+    setAssignmentFetcher(async () => []);
     db = makeFreshDb();
     addPlane(db, "N37529", "Starlink", { aircraft: "Boeing 737 MAX 9" });
     addFleet(db, "N37529", "confirmed", {
@@ -134,6 +137,9 @@ browserDescribe(import.meta.path, NO_CHROMIUM, "counts sent by a browser", () =>
       verifiedAt: now - DAY,
     });
     addFlight(db, "N37529", "UA1932", "DEN", SOON_DEP, { arrivalAirport: "ORD" });
+    // A week out: SOON_DEP is under 48 hours away from 18:00 UTC on, and an
+    // undated page then opens on that departure, not on the number's estimate.
+    addFlight(db, "N37529", "UA1934", "DEN", SOON_DEP + 5 * DAY, { arrivalAirport: "ORD" });
     addPlane(db, "N644AS", "Starlink", { airline: "AS", aircraft: "737-700" });
     addFleet(db, "N644AS", "confirmed", {
       airline: "AS",
@@ -160,6 +166,7 @@ browserDescribe(import.meta.path, NO_CHROMIUM, "counts sent by a browser", () =>
   });
 
   afterAll(async () => {
+    setAssignmentFetcher(null);
     await closeBrowser(browser);
     await closeBrowser(driven);
     await closeBrowser(headless);
@@ -414,12 +421,13 @@ browserDescribe(import.meta.path, NO_CHROMIUM, "counts sent by a browser", () =>
     });
 
     flow("an undated page's verdict is counted once, under its own surface", async () => {
-      const t = await open("united", "/check-flight/UA1932");
+      const t = await open("united", "/check-flight/UA1934");
       try {
         await settle(t.page);
         await t.page.reload({ waitUntil: "load" });
         await settle(t.page);
-        expect(answers()).toEqual([{ airline: "united", answer: "unknown", surface: "undated" }]);
+        // No history of its own: the new-number estimate, counted as odds.
+        expect(answers()).toEqual([{ airline: "united", answer: "likely", surface: "undated" }]);
         expect(asked.filter((a) => a === VIEW_TAP)).toHaveLength(1);
       } finally {
         await t.close();
@@ -449,6 +457,62 @@ browserDescribe(import.meta.path, NO_CHROMIUM, "counts sent by a browser", () =>
           { airline: "all", answer: "yes" },
           { airline: "all", answer: "not_found" },
         ]);
+      } finally {
+        await t.close();
+      }
+    });
+
+    flow("the hub's form says whether a statement's box was left or filled", async () => {
+      const t = await open("airline", "/");
+      try {
+        const form = t.page.locator('form[data-flight-search="check-any"]').first();
+        const id = (await form.getAttribute("id")) as string;
+        const answered = async (button: string) => {
+          await t.page.locator(`button[form="${id}"]`, { hasText: button }).first().click();
+          await t.page.waitForFunction((resultId) => {
+            const el = document.getElementById(resultId);
+            return !!el && !el.hasAttribute("aria-busy") && el.textContent !== "Checking…";
+          }, `${id}-result`);
+          await settle(t.page);
+        };
+        const ask = async (flight: string) => {
+          await form.locator('input[name="flight_number"]').fill(flight);
+          await form.locator('input[name="date"]').fill(SOON);
+          await form.locator('button[type="submit"]').first().click();
+          await t.page.waitForFunction((resultId) => {
+            const el = document.getElementById(resultId);
+            return !!el && !el.hasAttribute("aria-busy") && el.textContent !== "Checking…";
+          }, `${id}-result`);
+          await settle(t.page);
+        };
+        // Virgin Atlantic's statement is about one type: the box opens, then is filled.
+        await ask("VS3");
+        expect(await t.page.locator(`#${id}-type`).isVisible()).toBe(true);
+        await t.page.locator(`#${id}-aircraft-type`).fill("A350-1000");
+        await answered("Check this aircraft type");
+        // Aer Lingus's is about routes: the airports' box, then both filled.
+        await ask("EI105");
+        expect(await t.page.locator(`#${id}-route`).isVisible()).toBe(true);
+        const route = t.page.locator(`#${id}-route`);
+        await route.locator('input[name="origin"]').fill("DUB");
+        await route.locator('input[name="destination"]').fill("JFK");
+        await answered("Check this route");
+        const seen = answers();
+        expect(seen.map((v) => v.action)).toEqual([
+          "type_asked",
+          "type_entered",
+          "route_asked",
+          "route_entered",
+        ]);
+        for (const v of seen) {
+          expect(Object.keys(v).sort()).toEqual(["action", "airline", "answer"]);
+          expect(v.airline).toBe("all");
+        }
+        // The box's own question has no yes or odds: nothing was given to answer it.
+        expect(seen[0].answer).toBe("unknown");
+        expect(seen[2].answer).toBe("unknown");
+        // One beacon per answer: the step rides the answer's own view.
+        expect(asked.filter((a) => a === VIEW_TAP)).toHaveLength(4);
       } finally {
         await t.close();
       }

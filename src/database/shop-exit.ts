@@ -21,11 +21,13 @@ import { airportCountry } from "../utils/airport-geo";
 import { airportLocalDate, icaoToIata } from "../utils/airport-tz";
 import { error, info } from "../utils/logger";
 import { STATION_NAMES, stationPhrase } from "../utils/mod-stations";
+import { reconcileFitLineListings } from "./fit-line-listing";
 import {
+  OPEN_SHOP_EXIT_LINES,
   SHOP_EXIT_LINES,
-  SHOP_EXIT_PAIRS,
   SHOP_EXIT_STANDS_SECS,
-  shopExitStandsSql,
+  shopExitLineCounts,
+  shopExitLineSql,
 } from "./sql/equipped";
 import { unixNow } from "./sql/windows";
 
@@ -147,8 +149,11 @@ function exitStations(db: Database): Set<string> {
  * Keep the tail's exit when `flights` (a lookup of the tail's coming legs)
  * holds one. United only, and only for a tail on United's roster. Returns the
  * exit when it is one not seen before. A lookup that no longer lists a stored
- * ferry still well ahead marks it withdrawn, which ends its count. Never
- * throws: a fault here must not fail the lookup that carried the legs.
+ * ferry still well ahead marks it withdrawn, which ends its count. Then our
+ * own fit-line listing of the tail follows the exit (fit-line-listing.ts):
+ * written where the sheet's fit note ties a new exit, taken away where the
+ * ferry was withdrawn. Never throws: a fault here must not fail the lookup
+ * that carried the legs.
  */
 export function noteShopExit(
   db: Database,
@@ -158,12 +163,15 @@ export function noteShopExit(
   now = unixNow()
 ): ShopExitFlight | null {
   if (airline !== "UA" || flights.length === 0) return null;
+  let exit: ShopExitFlight | null = null;
   try {
-    return keepShopExit(db, tail, flights, now);
+    exit = keepShopExit(db, tail, flights, now);
   } catch (err) {
     error(`Shop exit not kept for ${tail}`, err);
     return null;
   }
+  reconcileFitLineListings(db, now, tail);
+  return exit;
 }
 
 function keepShopExit(
@@ -189,11 +197,14 @@ function keepShopExit(
     .get(tail) as { aircraft_type: string | null; listed_type: string | null } | null;
   if (!roster) return null;
   const family = normalizeAircraftType(roster.aircraft_type ?? roster.listed_type);
-  // An exit from a line that counts nothing never replaces one that counts
-  // while it stands: the count would end early, with no correction.
-  const keepsCounting = SHOP_EXIT_PAIRS.has(`${exit.station} ${family}`)
+  // An exit from a line that counts nothing never replaces one from a line
+  // that does, for the five days that exit can count, whether or not a
+  // listing ties it yet: the sheet's listing or fit note often comes hours
+  // after the ferry, and a reposition out of another station in between (a
+  // UA3900s leg out of TPA or MCO) would have taken the exit it ties to.
+  const keepsCounting = shopExitLineCounts(exit.station, family, exit.departsAt)
     ? ""
-    : `AND NOT COALESCE(${shopExitStandsSql("united_fleet", "?4")}, 0)`;
+    : `AND NOT COALESCE(${MEASURED_STAMP_STANDS}, 0)`;
   // The first sighting of an exit keeps its time; a rescheduled ferry moves
   // only the departure, and a later move stops at SAME_EXIT_SECS past the
   // first sighting (or where it already stood): a ferry first seen further
@@ -250,6 +261,12 @@ function noteWithdrawnFerry(
 const SAME_EXIT = `shop_exit_at IS NOT NULL AND shop_exit_station IS ?2
            AND ABS(shop_exit_at - ?1) <= ?3`;
 
+// The stored exit is from a line and type that count, not withdrawn, and
+// inside the five days it can count at ?4, the lookup's clock.
+const MEASURED_STAMP_STANDS = `${shopExitLineSql("united_fleet")}
+           AND shop_exit_withdrawn_at IS NULL
+           AND shop_exit_at + ${SHOP_EXIT_STANDS_SECS} > ?4`;
+
 /** The exit as a reader is told it, from the stamp's own columns. */
 export interface ShopExitFacts {
   station: string;
@@ -258,6 +275,10 @@ export interface ShopExitFacts {
   departsAt: number;
   /** Set only when a lookup made before the ferry was due no longer listed it. */
   withdrawnAt?: number;
+  /** Set only when the listing counted is our own fit-line listing
+   * (fit-line-listing.ts): the sheet's fit note ties the exit, and the sheet
+   * does not list the jet yet. */
+  fitLine?: true;
 }
 
 /** shopExitColumnsSql's columns (sql/equipped.ts). */
@@ -269,6 +290,8 @@ export interface ShopExitColumns {
   shop_exit_to: string | null;
   shop_exit_flight: string | null;
   shop_exit_withdrawn_at?: number | null;
+  /** 1 where the listing is our own fit-line listing (shopExitFactColumnsSql). */
+  shop_exit_fit_line?: number | null;
 }
 
 function exitFacts(r: Partial<ShopExitColumns>): ShopExitFacts | null {
@@ -279,6 +302,7 @@ function exitFacts(r: Partial<ShopExitColumns>): ShopExitFacts | null {
     flight: r.shop_exit_flight ?? null,
     departsAt: r.shop_exit_at,
     ...(r.shop_exit_withdrawn_at != null ? { withdrawnAt: r.shop_exit_withdrawn_at } : {}),
+    ...(r.shop_exit_fit_line === 1 ? { fitLine: true as const } : {}),
   };
 }
 
@@ -318,7 +342,11 @@ function exitPhrase(e: ShopExitFacts): string {
  * sql/equipped.ts), whether or not a read was made.
  */
 export function shopExitNote(e: ShopExitFacts, site = "united.com"): string {
-  return `Counted on two sources: the community fleet sheet lists this aircraft with Starlink, and our flight data shows it leaving the Starlink installation line on ${exitPhrase(e)}. Our checks of ${site} have not confirmed Starlink on it yet; the site often lags an installation by a few days. Unless our checks confirm Starlink on it by ${stationDay(e, e.departsAt + SHOP_EXIT_STANDS_SECS)}, five days after that flight, the count is taken back.`;
+  const ends = stationDay(e, e.departsAt + SHOP_EXIT_STANDS_SECS);
+  if (e.fitLine) {
+    return `Counted on two sources: the community fleet sheet's notes have this aircraft being fitted with Starlink at ${stationPhrase(e.station)}, and our flight data shows it leaving that installation line on ${exitPhrase(e)}. The sheet does not list it with Starlink yet, and our checks of ${site} have not confirmed Starlink on it; the site often lags an installation by a few days. Unless our checks confirm Starlink on it by ${ends}, five days after that flight, this count ends then. If the sheet lists it meanwhile, that listing keeps it counted past that day only where our checks hold no settled reading of another provider, or of no Wi-Fi, on it. Before then, the count is taken back at once if the sheet drops its note, or our checks read another provider on it after that flight.`;
+  }
+  return `Counted on two sources: the community fleet sheet lists this aircraft with Starlink, and our flight data shows it leaving the Starlink installation line on ${exitPhrase(e)}. Our checks of ${site} have not confirmed Starlink on it yet; the site often lags an installation by a few days. Unless our checks confirm Starlink on it by ${ends}, five days after that flight, the count is taken back.`;
 }
 
 /** When a shop-exit count ends: five days after the ferry's departure, or
@@ -342,11 +370,12 @@ export function shopExitTakenBackNote(e: ShopExitFacts, site = "united.com"): st
   return `Correction (${ended}): we counted this aircraft on the community sheet's listing and our flight data showing it leave the Starlink installation line on ${exitPhrase(e)}. Our checks of ${site} had not read Starlink on it by ${ended}, five days after that flight, so the count was taken back.`;
 }
 
-/** "Melbourne, FL for the 737 MAX 9, and Wichita, KS for the 737-800 and 737 MAX 8":
- * the lines that count, from SHOP_EXIT_LINES, for the methodology page. */
-export function shopExitLinesPhrase(): string {
+/** "Melbourne, FL for the 737 MAX 9, and Wichita, KS for the 737 MAX 8":
+ * the lines that count, from OPEN_SHOP_EXIT_LINES, for the methodology page;
+ * with `fitNote`, only those whose fit note ties an exit. */
+export function shopExitLinesPhrase(only: { fitNote?: boolean } = {}): string {
   const byStation = new Map<string, string[]>();
-  for (const l of SHOP_EXIT_LINES) {
+  for (const l of OPEN_SHOP_EXIT_LINES.filter((l) => !only.fitNote || l.fitNote)) {
     byStation.set(l.station, [...(byStation.get(l.station) ?? []), aircraftName(l.family)]);
   }
   return [...byStation]
@@ -476,10 +505,11 @@ export function likelyShopExitDays(
 
 /**
  * The lines whose exits make a plane likely, each with its record: "737 MAX 9s
- * from Melbourne, FL: 11 of 11; 737-800s from Wichita, KS: 3 of 3; ...".
+ * from Melbourne, FL: 11 of 11; 737 MAX 8s from Wichita, KS: 2 of 2". A
+ * closed line makes no plane likely, so it is left out.
  */
 export function shopExitRecordsPhrase(): string {
-  return SHOP_EXIT_LINES.map(
+  return OPEN_SHOP_EXIT_LINES.map(
     (l) => `${aircraftName(l.family)}s from ${STATION_NAMES[l.station] ?? l.station}: ${l.record}`
   ).join("; ");
 }

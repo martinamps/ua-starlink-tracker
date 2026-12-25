@@ -17,8 +17,10 @@ import {
   logAskedAirline,
   resetAskedAirlineCap,
 } from "../src/observability/asked-airline";
+import { UNPARSED_SHAPES, classifyUnparsedShape } from "../src/observability/metrics";
 import { tracer } from "../src/observability/tracer";
 import { createApp } from "../src/server/app";
+import { CHROME_EXTENSION_ID } from "../src/utils/chrome-extension";
 import { mcpReq, openSnapshot, req, toolText } from "./helpers";
 
 const UA_HOST = "unitedstarlinktracker.com";
@@ -95,6 +97,42 @@ describe("askedCarrierCode", () => {
     [null, "unparsed"],
   ])("%p → %p", (input, code) => {
     expect(askedCarrierCode(input)).toBe(code);
+  });
+});
+
+describe("classifyUnparsedShape", () => {
+  test.each([
+    ["1736", "number_only"],
+    [" 1 736 ", "number_only"],
+    ["DL", "code_only"],
+    ["swa", "code_only"],
+    ["B6", "code_only"],
+    ["DY12345", "too_long"],
+    ["SWA 123456", "too_long"],
+    ["Emirates 215", "word_number"],
+    ["delta123", "word_number"],
+    ["Delta", "words"],
+    ["flight to paris", "words"],
+    ["Lufthansa München", "words"],
+    ["call me 5551234", "word_number"],
+    ["call +1 555", "other"],
+    ["ABC12D", "other"],
+    ["me@example.com", "other"],
+    ["", "other"],
+    [null, "other"],
+  ])("%p → %p", (input, shape) => {
+    expect(classifyUnparsedShape(input)).toBe(shape as (typeof UNPARSED_SHAPES)[number]);
+  });
+
+  test("its words are a fixed six", () => {
+    expect([...UNPARSED_SHAPES]).toEqual([
+      "number_only",
+      "code_only",
+      "too_long",
+      "word_number",
+      "words",
+      "other",
+    ]);
   });
 });
 
@@ -195,6 +233,49 @@ describe("flight look-ups for a carrier we don't answer", () => {
     });
   });
 
+  test("an ask no code could be read from carries its shape, never its text", async () => {
+    const asked: Array<[string, string]> = [
+      ["Emirates 215", "word_number"],
+      ["1736", "number_only"],
+      ["DL", "code_only"],
+      ["DL12345", "too_long"],
+      ["delta", "words"],
+      ["call 5551234!", "other"],
+    ];
+    for (const [typed] of asked) {
+      const r = await get(
+        `/api/check-any-flight?flight_number=${encodeURIComponent(typed)}&date=2026-12-03`,
+        HUB_HOST,
+        { "user-agent": BROWSER_UA, referer: `https://${HUB_HOST}/` }
+      );
+      expect(r.status).toBe(200);
+    }
+    expect(lines.map((l) => [l.code, l.shape])).toEqual(
+      asked.map(([, shape]) => ["unparsed", shape])
+    );
+    const counted = counters.filter((c) => c.name === "starlink.flight_lookup.untracked");
+    expect(counted.map((c) => c.tags.reason)).toEqual(asked.map(([, shape]) => shape));
+    const kept = JSON.stringify([lines, counted]).toLowerCase();
+    for (const text of ["emirates", "1736", "12345", "delta", "5551234"]) {
+      expect(kept).not.toContain(text);
+    }
+  });
+
+  test("an ask with a code carries no shape", async () => {
+    await get("/api/check-any-flight?flight_number=DY1234&date=2026-12-03", HUB_HOST);
+    await tool(HUB_HOST, "check_flight", { flight_number: "RYR812", date: "2026-12-03" });
+    expect(lines.map((l) => "shape" in l)).toEqual([false, false]);
+    const counted = counters.filter((c) => c.name === "starlink.flight_lookup.untracked");
+    expect(counted.map((c) => "reason" in c.tags)).toEqual([false, false]);
+  });
+
+  test("MCP counts an unread ask's shape too", async () => {
+    await tool(HUB_HOST, "check_flight", { flight_number: "Emirates 215", date: "2026-12-03" });
+    expect(lines).toEqual([expect.objectContaining({ code: "unparsed", shape: "word_number" })]);
+    const counted = counters.filter((c) => c.name === "starlink.flight_lookup.untracked");
+    expect(counted[0]?.tags).toMatchObject({ route: "mcp", reason: "word_number" });
+  });
+
   test("a bare script is a robot; an ICAO code is kept as typed", async () => {
     await get("/api/check-any-flight?flight_number=RYR812&date=2026-12-03", HUB_HOST, {
       "user-agent": "curl/8.5.0",
@@ -255,6 +336,100 @@ describe("flight look-ups for a carrier we don't answer", () => {
     ]);
     const counted = counters.filter((c) => c.name === "starlink.flight_lookup.untracked");
     expect(counted.map((c) => c.tags.caller)).toEqual(["mcp", "mcp"]);
+  });
+});
+
+describe("a statement airline's flights people ask on the hub", () => {
+  const STATEMENT = Object.values(AIRLINES).filter((a) => a.statementRule);
+  const SK = AIRLINES.SK;
+  const date = new Date(Date.now() + 86_400_000).toISOString().slice(0, 10);
+  const fromOurPage = { "user-agent": BROWSER_UA, referer: `https://${HUB_HOST}/` };
+  const ask = (typed: string, headers: Record<string, string> = fromOurPage, extra = "") =>
+    get(
+      `/api/check-any-flight?flight_number=${encodeURIComponent(typed)}&date=${date}${extra}`,
+      HUB_HOST,
+      headers
+    );
+  const outcomes = () =>
+    counters
+      .filter((c) => c.name === "starlink.flight.lookup_result")
+      .map((c) => c.tags.outcome as string);
+
+  test("SAS, Virgin Atlantic and Aer Lingus are statement airlines", () => {
+    expect(STATEMENT.map((a) => a.code)).toEqual(expect.arrayContaining(["VS", "SK", "EI"]));
+  });
+
+  test("our own page: the canonical number, its outcome and the asker, nothing typed", async () => {
+    const r = await ask("SAS 0909");
+    expect(r.status).toBe(200);
+    expect(JSON.parse(r.text).airline).toBe(SK.name);
+    expect(lines).toEqual([
+      {
+        kind: "statement",
+        code: "SK",
+        flight: "SK909",
+        outcome: outcomes()[0],
+        route: "check_any_flight",
+        site: "ALL",
+        asker: "people",
+        caller: "page",
+        client_class: "browser",
+      },
+    ]);
+    const kept = JSON.stringify(lines);
+    for (const text of ["SAS", "0909", VISITOR_IP, "Safari", date]) {
+      expect(kept).not.toContain(text);
+    }
+    expect(counters.some((c) => c.name === "starlink.flight_lookup.untracked")).toBe(false);
+  });
+
+  test("every statement airline's number is logged by its IATA spelling", async () => {
+    for (const a of STATEMENT) await ask(`${a.icao.toLowerCase()} 12`);
+    expect(lines.map((l) => [l.kind, l.code, l.flight])).toEqual(
+      STATEMENT.map((a) => ["statement", a.iata, `${a.iata}12`])
+    );
+    expect(lines.map((l) => l.outcome)).toEqual(outcomes());
+  });
+
+  test("the outcome follows what the asker sent, as flight.lookup_result does", async () => {
+    await ask("SK909");
+    await ask("SK909", fromOurPage, `&aircraft_type=${encodeURIComponent("A320neo")}`);
+    expect(lines.map((l) => l.outcome)).toEqual(outcomes());
+    expect(lines[0].outcome).toBe("no_data");
+  });
+
+  test("our store extension is people", async () => {
+    await ask("VS3", {
+      "user-agent": BROWSER_UA,
+      origin: `chrome-extension://${CHROME_EXTENSION_ID}`,
+    });
+    expect(lines).toEqual([
+      expect.objectContaining({ kind: "statement", flight: "VS3", asker: "people" }),
+    ]);
+    expect(lines[0].caller).toBe("extension");
+  });
+
+  test("robots, browsers off our pages and assistants write nothing", async () => {
+    await ask("SK909", { "user-agent": "curl/8.5.0" });
+    await ask("SK909", { "user-agent": BROWSER_UA });
+    await tool(HUB_HOST, "check_flight", { flight_number: "SK909", date });
+    await tool(HUB_HOST, "predict_flight_starlink", { flight_number: "SK909", date });
+    expect(lines).toEqual([]);
+  });
+
+  test("a page load of the answer, a refused number and another airline write nothing", async () => {
+    await get(`/check-flight/SK909/${date}`, HUB_HOST, fromOurPage);
+    await ask("SK12345");
+    await ask("UA1736");
+    expect(lines).toEqual([]);
+  });
+
+  test("the line adds no tag to the lookup metric", async () => {
+    await ask("SK909");
+    const tags = counters.find((c) => c.name === "starlink.flight.lookup_result")?.tags ?? {};
+    expect(Object.keys(tags).sort()).toEqual(
+      ["airline", "confidence", "days_out", "endpoint", "outcome", "result"].sort()
+    );
   });
 });
 

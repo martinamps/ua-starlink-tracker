@@ -12,8 +12,10 @@
 
 import type { Database } from "bun:sqlite";
 import { AIRLINES, OBSERVED_WIFI_SOURCES, verifierSourceTag } from "../airlines/registry";
+import { tailStarlinkFlag } from "../database/assignment-log";
 import {
   type FirstReadEvent,
+  UNITED_MISMATCH_ERROR_PREFIX,
   type WifiConsensus,
   applyFirstRead,
   bumpDiscoveryPriority,
@@ -25,7 +27,10 @@ import {
   logVerification,
   updateVerifiedWifi,
 } from "../database/database";
+import { reconcileFitLineListings } from "../database/fit-line-listing";
+import { type CheckedLeg, placeSiteAircraft } from "../database/site-swap";
 import { failureKindOf, recordSourceFailure, recordSourceSuccess } from "../database/source-health";
+import { unixNow } from "../database/sql/windows";
 import { debug, info, warn } from "../utils/logger";
 import { pingFirstRead } from "./indexnow";
 import type { StarlinkCheckResult } from "./united-starlink-checker";
@@ -149,7 +154,7 @@ export function classifyCheckResult(
       wifi_provider: tailMismatch || untrustedNonStarlink ? null : result.wifiProvider,
       tail_confirmed: tailMismatch ? 0 : tailUnknown ? null : 1,
       error: tailMismatch
-        ? `Aircraft mismatch: flight has ${resolvedTail}`
+        ? `${UNITED_MISMATCH_ERROR_PREFIX}${resolvedTail}`
         : untrustedNonStarlink
           ? "Tail not extracted — cannot attribute non-Starlink result"
           : result.error || null,
@@ -202,6 +207,8 @@ export function applyUnitedObservation(
     route?: string | null;
     aircraftType: string | null;
     log?: VerdictLog;
+    /** The leg as we hold it, for a swap to put the page's aircraft on. */
+    leg?: CheckedLeg | null;
   }
 ): WifiConsensus | null {
   const log = opts.log ?? ownLog;
@@ -213,7 +220,7 @@ export function applyUnitedObservation(
   else if (!verdict.wifiProvider) recordSourceFailure(db, "united_site", "UA", "empty");
   else recordSourceSuccess(db, "united_site", "UA");
 
-  return db.transaction(() => {
+  const consensus = db.transaction(() => {
     if (verdict.tailMismatch) {
       log.warn(
         `Aircraft mismatch: expected ${verdict.expectedTail} but flight has ${verdict.resolvedTail} — skipping verification update`
@@ -253,6 +260,7 @@ export function applyUnitedObservation(
         tag: " (swap-captured)",
         clearOnAmbiguous: false,
       });
+      if (opts.leg) placeSwap(db, opts.leg, verdict.swapCapture, log);
     }
 
     if (!verdict.trusted) {
@@ -269,6 +277,43 @@ export function applyUnitedObservation(
     // scrape can't hide a plane.
     return settleConsensus(db, verdict.expectedTail, log);
   })();
+  // A read of another provider takes our own fit-line listing of the jet
+  // away at once; a settle on Starlink keeps it (fit-line-listing.ts).
+  for (const tail of new Set([verdict.expectedTail, verdict.swapCapture?.tail_number])) {
+    if (tail) reconcileFitLineListings(db, unixNow(), tail);
+  }
+  return consensus;
+}
+
+/**
+ * The page's aircraft goes on the departure in place of the plane we held
+ * there (site-swap.ts), so the answers read it from the check on, not from
+ * that plane's next Flightradar24 read. It answers by our own evidence on it
+ * (sql/equipped.ts), which one swap-captured reading doesn't settle, so it goes
+ * on only where that evidence is empty or agrees with the page: a listed
+ * Starlink plane the page read as Viasat would otherwise answer yes. Our plane
+ * comes off either way, since the page says it isn't on the flight.
+ */
+function placeSwap(
+  db: Database,
+  leg: CheckedLeg,
+  seen: NonNullable<UnitedVerdict["swapCapture"]>,
+  log: VerdictLog
+): void {
+  const ours = tailStarlinkFlag(db, seen.tail_number, "UA");
+  const agrees =
+    ours === null || (seen.has_starlink !== null && (ours === 1) === seen.has_starlink);
+  const placement = placeSiteAircraft(db, "UA", leg, seen.tail_number, UNITED_SOURCE, {
+    putOn: agrees,
+  });
+  if (!placement || (!placement.placed && placement.takenOff.length === 0)) return;
+  const off = placement.takenOff.length > 0 ? placement.takenOff.join(", ") : "no plane";
+  const on = agrees
+    ? `${seen.tail_number} put on the departure`
+    : `${seen.tail_number} not put on it (the page read ${seen.wifi_provider}, our evidence ${ours === 1 ? "Starlink" : "not Starlink"})`;
+  log.info(
+    `${leg.flight_number} ${leg.departure_airport}-${leg.arrival_airport} at ${new Date(leg.departure_time * 1000).toISOString()}: ${on}, ${off} taken off`
+  );
 }
 
 function settleConsensus(
@@ -318,7 +363,7 @@ function settleConsensus(
     if (getFleetEntryByTail(db, tail)?.starlink_status !== status) {
       bumpDiscoveryPriority(db, tail, "UA");
     }
-  } else if (clearOnAmbiguous) {
+  } else if (clearOnAmbiguous && unsettledMayClear(listing?.verified_wifi ?? null, consensus)) {
     // Ambiguous — clear to NULL so the check-flight filter
     // (IS NULL OR = 'Starlink') falls through to spreadsheet trust.
     updateVerifiedWifi(db, tail, "UA", null);
@@ -332,8 +377,30 @@ function settleConsensus(
       );
     }
     log.info(`${tail}${tag}: consensus ambiguous, verified_wifi cleared (${consensus.reason})`);
+  } else if (clearOnAmbiguous) {
+    (log.debug ?? log.info)(
+      `${tail}${tag}: consensus unsettled with no Starlink read, verified_wifi stays ${listing?.verified_wifi} (${consensus.reason})`
+    );
   }
   return consensus;
+}
+
+/**
+ * Whether an unsettled consensus may clear the listing's verdict. A cleared
+ * listing counts (sql/equipped.ts, evidence 5), so clearing a verdict of
+ * another provider or of no Wi-Fi puts the tail on the count. That takes a
+ * Starlink read among the reads the settle weighed. A window of united.com
+ * "None" reads after a Starlink one (the regional flap, which the settle
+ * drops as no evidence either way) has none, nor do reads that agree with
+ * the verdict: neither may count a tail our reads settled off Starlink,
+ * whatever its Starlink history. The hourly reconcile writes nothing on an
+ * unsettled consensus; this
+ * keeps a check's settle from doing more on the same reads. A Starlink
+ * verdict still clears, which leaves the tail counted, unverified.
+ */
+function unsettledMayClear(listingWifi: string | null, consensus: WifiConsensus): boolean {
+  if (listingWifi === null || listingWifi === "Starlink") return true;
+  return consensus.starlinkPct > 0;
 }
 
 /**

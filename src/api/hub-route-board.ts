@@ -25,6 +25,8 @@ export interface HubRouteAirline {
   name: string;
   shortName: string;
   board: RouteFlightBoard;
+  /** The page may say no nonstop of its was seen this week (notSeen). */
+  notSeen: boolean;
   /** The pair's route page on the airline's own live site, when it has one. */
   routePage: string | null;
 }
@@ -112,6 +114,23 @@ export function hubPlannerSearches(
   });
 }
 
+/**
+ * An empty board isn't yet "no nonstop seen". Hawaiian's Airbuses fly under
+ * Alaska's numbers, so their flights are Alaska's rows and Hawaiian's board is
+ * empty on every route: its planes' own rows on the pair decide. Between two
+ * islands it flies 717s, which its route rule answers no for and we don't
+ * poll, so not seeing one says nothing.
+ */
+function notSeen(
+  cfg: AirlineConfig,
+  reader: ScopedReader,
+  origin: string,
+  destination: string
+): boolean {
+  if (cfg.routeTypeRule?.(origin, destination)?.probability === 0) return false;
+  return !reader.routeIsRecent(origin, destination);
+}
+
 export function buildHubRouteBoard(
   getReader: (code: string) => ScopedReader,
   origin: string,
@@ -121,7 +140,8 @@ export function buildHubRouteBoard(
   const airlines: HubRouteAirline[] = [];
   const rows: HubRouteRow[] = [];
   for (const cfg of hubRouteAirlines()) {
-    const board = buildRouteFlightBoard(cfg, getReader(cfg.code), origin, destination, opts);
+    const reader = getReader(cfg.code);
+    const board = buildRouteFlightBoard(cfg, reader, origin, destination, opts);
     const planner = liveSite(cfg, "routePlannerPage");
     const flights = liveSite(cfg, "checkFlightPage");
     airlines.push({
@@ -129,6 +149,7 @@ export function buildHubRouteBoard(
       name: cfg.name,
       shortName: cfg.shortName,
       board,
+      notSeen: board.flights.length === 0 && notSeen(cfg, reader, origin, destination),
       routePage: planner
         ? `https://${planner.canonicalHost}/route-planner/${origin}/${destination}`
         : null,

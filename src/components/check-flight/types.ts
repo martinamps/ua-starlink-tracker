@@ -1,4 +1,5 @@
 import type { LatestFlight } from "../../api/latest-flights";
+import type { OddsNote } from "../../api/odds-note";
 import type {
   AssignedLeg,
   CheckFlightBody,
@@ -132,6 +133,9 @@ export interface FlightFacts {
     probability: number;
     n_observations: number;
     confidence: "high" | "medium" | "low";
+    /** Where the figure came from; a fleet_prior_* method with no
+     * observations is the estimate for a new number. */
+    method?: string;
   } | null;
   /** For carriers whose flight-number band fixes the aircraft type (AS800–999
    * on Hawaiian widebodies): that band's Starlink share, the API's "type" answer. */
@@ -195,6 +199,9 @@ export interface FlightFacts {
   /** The leg the undated page was asked about (?origin=&destination=), set
    * only where that leg priced the odds: the opening then names it. */
   oddsLeg?: { origin: string; destination: string };
+  /** Said beside the undated odds where they rest mostly on other planes than
+   * one now flying the route (src/api/odds-note.ts). */
+  oddsNote?: OddsNote;
 }
 
 /** A permalink segment that is not a flight number this site can answer for.
@@ -273,6 +280,9 @@ export interface DatedAnswer {
   routeDropped?: RouteDropped[];
   /** Why no route was read for the line; absent where they were read. */
   routeUnread?: RouteUnread;
+  /** Said under odds that rest mostly on other planes than one now flying the
+   * route (src/api/odds-note.ts); never beside a plane's own answer. */
+  oddsNote?: OddsNote;
 }
 
 /** "gained"/"lost" when one side is known to have Starlink and the other known

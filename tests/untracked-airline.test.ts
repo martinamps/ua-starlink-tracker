@@ -4,7 +4,10 @@
  * An old Hawaiian HA number is told to use the AS number.
  */
 import { describe, expect, test } from "bun:test";
-import { hubLookupAirlines } from "../src/airlines/registry";
+import { designatorFlight } from "../src/airlines/flight-input";
+import { hubDesignators, hubFlightSpelling } from "../src/airlines/flight-number";
+import { CARD_AIRLINE_ICAO } from "../src/airlines/icao-designators";
+import { AIRLINES, enabledAirlines, hubLookupAirlines } from "../src/airlines/registry";
 import { AIRLINE_FACTS, contentOnlyFacts } from "../src/airlines/rollout-facts";
 import {
   RETIRED_CODE_NOTES,
@@ -130,7 +133,9 @@ describe("untrackedAirlineInfo", () => {
     // Same day, same kind: Asiana's own page beats the two airlines' joint count.
     expect(untrackedAirlineInfo("OZ100")?.source.url).toContain("flyasiana.com");
     // Lufthansa's own code still answers with its newest word.
-    expect(untrackedAirlineInfo("LH100")?.fact).toContain("Lufthansa said on December 4, 2026");
+    expect(untrackedAirlineInfo("LH100")?.fact).toContain(
+      "Lufthansa Group said on December 17, 2026"
+    );
   });
 
   test("a brand nothing reports flying reads as a dated not yet", () => {
@@ -176,11 +181,16 @@ describe("untrackedAirlineInfo", () => {
       expect(info.fact, code).not.toMatch(/D-A[A-Z]{3}|OE-|HB-|OO-|\b[A-Z]{2}\d{3,4}\b/);
     }
     // Listed with no fact of their own, so their lookups stay unanswered.
-    for (const code of ["W6", "Y4", "JA"]) {
+    for (const code of ["Y4", "JA"]) {
       expect(untrackedAirlineInfo(`${code}100`), code).toBeNull();
     }
+    // Wizz Air has dated words of its own, so it answers with them.
+    expect(untrackedAirlineInfo("W6100")?.airline).toBe("Wizz Air");
+    expect(untrackedAirlineInfo("W6100")?.fact).toContain("February 2027");
     // The group's own code and its flying brands answer as before.
-    expect(untrackedAirlineInfo("LH100")?.fact).toContain("Lufthansa said on December 4, 2026");
+    expect(untrackedAirlineInfo("LH100")?.fact).toContain(
+      "Lufthansa Group said on December 17, 2026"
+    );
     expect(untrackedAirlineInfo("VY100")?.fact).toContain("Vueling");
     expect(untrackedAirlineInfo("F9100")?.fact).toContain("earnings call");
     expect(untrackedAirlineInfo("5J100")?.fact).toContain("Cebu Pacific will be");
@@ -416,7 +426,17 @@ describe("untrackedAirlineInfo", () => {
     for (const e of AIRLINE_FACTS.filter((x) => x.trackedCode)) {
       expect(untrackedAirlineInfo(`${e.iata}12`)).toBeNull();
     }
-    for (const junk of ["", "hello", "1736", "ZZ12", "UAE123", "EK", "EK12345", "EK12A"]) {
+    for (const junk of [
+      "",
+      "hello",
+      "1736",
+      "ZZ12",
+      "XYZ123",
+      "UAE12345",
+      "EK",
+      "EK12345",
+      "EK12A",
+    ]) {
       expect(untrackedAirlineInfo(junk)).toBeNull();
     }
   });
@@ -663,5 +683,101 @@ describe("untracked demand tag", () => {
     for (const fn of ["ZZ1", "", "<b>1", "EIN105", "É1"]) {
       expect(normalizeCarrierPrefix(fn)).toBe("other");
     }
+  });
+});
+
+describe("a flight typed with its airline's ICAO code", () => {
+  // Every code a card answers: an entry's own, and each group brand's.
+  const cardCodes = new Set(
+    AIRLINE_FACTS.filter((e) => !e.trackedCode && e.flightFacts !== false).flatMap((e) => [
+      e.iata,
+      ...Object.keys(e.brandCodes ?? {}),
+    ])
+  );
+  const registryIatas = new Set(enabledAirlines().map((a) => a.iata));
+
+  test("every airline the hub's cards answer can be typed by its ICAO code", () => {
+    const typed = new Set(Object.values(hubDesignators()));
+    const missing = [...cardCodes].filter((code) => !typed.has(code));
+    expect(missing, "add the airline's ICAO designator to icao-designators.ts").toEqual([]);
+  });
+
+  test("the card table holds card airlines only, each once, none the registry holds", () => {
+    const registryCodes = new Set<string>();
+    for (const a of Object.values(AIRLINES)) {
+      for (const c of [a.iata, a.icao, ...a.carrierPrefixes]) registryCodes.add(c);
+      for (const o of [...a.operators, ...(a.sharedOperators ?? [])]) {
+        registryCodes.add(o.iata);
+        registryCodes.add(o.icao);
+      }
+    }
+    const values = Object.values(CARD_AIRLINE_ICAO);
+    expect(new Set(values).size).toBe(values.length);
+    for (const [icao, iata] of Object.entries(CARD_AIRLINE_ICAO)) {
+      expect(icao).toMatch(/^[A-Z]{3}$/);
+      expect(cardCodes.has(iata), `${icao} → ${iata} answers no card`).toBe(true);
+      expect(registryIatas.has(iata), `${iata} is the registry's`).toBe(false);
+      expect(registryCodes.has(icao), `${icao} is a registry code`).toBe(false);
+    }
+  });
+
+  test.each(Object.entries(CARD_AIRLINE_ICAO))("%s12 gets the card %s12 gets", (icao, iata) => {
+    expect(untrackedAirlineInfo(`${icao}12`)).toEqual(untrackedAirlineInfo(`${iata}12`));
+  });
+
+  test("nearly every ICAO code typed gets a card", () => {
+    const carded = Object.keys(CARD_AIRLINE_ICAO).filter(
+      (icao) => untrackedAirlineInfo(`${icao}12`) !== null
+    );
+    // Volaris and JetSMART are listed with no fact of their own.
+    expect(carded.length).toBeGreaterThanOrEqual(Object.keys(CARD_AIRLINE_ICAO).length - 2);
+  });
+
+  test("typed as people type it", () => {
+    expect(hubFlightSpelling("swa 123")).toBe("WN123");
+    expect(hubFlightSpelling("UAE-0215")).toBe("EK0215");
+    expect(hubFlightSpelling("KLM641")).toBe("KL641");
+    expect(hubFlightSpelling("QTR1")).toBe("QR1");
+    expect(untrackedAirlineInfo("swa 123")?.airline).toBe("Southwest");
+    expect(untrackedAirlineInfo("UAE215")?.iata).toBe("EK");
+  });
+
+  test("an IATA spelling is never read as ICAO, and an unknown code stays as typed", () => {
+    for (const fn of ["WN123", "3K521", "B6100", "U2100", "5J100", "W61"]) {
+      expect(hubFlightSpelling(fn), fn).toBe(fn);
+    }
+    // Five digits is no flight number; SkyWest flies for several airlines;
+    // RYR (Ryanair) has no card.
+    for (const fn of ["SWA12345", "SKW5212", "RYR812", "SWA", "SWA12A"]) {
+      expect(hubFlightSpelling(fn), fn).toBe(fn);
+    }
+    expect(untrackedAirlineInfo("SWA12345")).toBeNull();
+    expect(designatorFlight("abc1", { ABC: "XY" })).toBe("XY1");
+    expect(designatorFlight("abc1", {})).toBe("ABC1");
+  });
+
+  test("the hub's REST answers carry the same card for SWA123 as for WN123", async () => {
+    for (const path of ["/api/check-any-flight", "/api/check-flight"]) {
+      const icao = await api(HUB, path, "SWA123");
+      const iata = await api(HUB, path, "WN123");
+      expect(icao.status, path).toBe(iata.status);
+      expect(icao.body, path).toEqual(iata.body);
+      expect(Object.keys(icao.body), path).toEqual(["error", "airline_info"]);
+    }
+  });
+
+  test("MCP check_flight on the hub follows the refusal with the same card", async () => {
+    const plain = await mcpTool(app, HUB, "check_flight", { flight_number: "ZZ123", date: DATE });
+    const icao = await mcpTool(app, HUB, "check_flight", { flight_number: "UAE215", date: DATE });
+    expect(icao.text).toBe(`${plain.text}\n\n${untrackedAirlineInfo("EK215")?.summary}`);
+  });
+
+  test("United's site and server read no other airline's ICAO code", async () => {
+    const r = await api(UA, "/api/check-flight", "SWA123");
+    expect(r.status).toBe(404);
+    expect(Object.keys(r.body)).toEqual(["error"]);
+    const a = await mcpTool(app, UA, "check_flight", { flight_number: "SWA123", date: DATE });
+    const b = await mcpTool(app, UA, "check_flight", { flight_number: "ZZ123", date: DATE });
+    expect(a.text).toBe(b.text);
   });
 });

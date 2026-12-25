@@ -35,14 +35,16 @@ import {
   FR24_QUEUE_SHED_MESSAGE,
   Fr24UnavailableError,
   MIN_REQUEST_INTERVAL,
+  claimFr24SlotInTurn,
   reserveFr24Slot,
   resetFr24SlotClock,
 } from "../src/api/flightradar24-api";
 import * as lookupBudget from "../src/api/lookup-budget";
 import {
+  BROWSER_ALLOWANCE,
+  EXTENSION_ALLOWANCE,
   FAN_OUT_ALLOWANCE,
   type LookupAsker,
-  SINGLE_ALLOWANCE,
   asLookupAsker,
   lookupShareKey,
 } from "../src/api/lookup-budget";
@@ -126,15 +128,22 @@ const drain = () => new Promise<void>((resolve) => setImmediate(resolve));
  */
 async function replay(
   calls: Call[],
-  opts: { updater?: boolean; slotsAtMs?: number[] } = {}
+  opts: { updater?: boolean; updaterFromMs?: number; slotsAtMs?: number[] } = {}
 ): Promise<Replayed> {
   resetFr24SlotClock();
   let nowMs = T0_MS;
   const due: { atMs: number; run: () => void }[] = [];
   const askedAtMs: number[] = [];
-  setAssignmentFetcher((_flight, _date, maxWaitMs = FR24_REQUEST_MAX_QUEUE_MS) => {
-    const wait = reserveFr24Slot(nowMs, maxWaitMs);
-    if (wait === null) return Promise.reject(new Fr24UnavailableError(FR24_QUEUE_SHED_MESSAGE));
+  const clock = {
+    now: () => nowMs,
+    sleep: (ms: number) =>
+      new Promise<void>((resolve) => void due.push({ atMs: nowMs + ms, run: resolve })),
+  };
+  setAssignmentFetcher(async (_flight, _date, maxWaitMs, turnMs) => {
+    const wait = turnMs
+      ? await claimFr24SlotInTurn(turnMs, maxWaitMs, clock)
+      : reserveFr24Slot(nowMs, maxWaitMs);
+    if (wait === null) throw new Fr24UnavailableError(FR24_QUEUE_SHED_MESSAGE);
     askedAtMs.push(nowMs + wait - T0_MS);
     return new Promise((resolve) => {
       due.push({ atMs: nowMs + wait + FETCH_MS, run: () => resolve([]) });
@@ -159,7 +168,7 @@ async function replay(
   }));
   if (opts.updater) {
     const last = Math.max(...calls.map((c) => c.atMs));
-    for (let at = T0_MS + 1_000; at <= last; at += UPDATER_EVERY_MS) {
+    for (let at = T0_MS + (opts.updaterFromMs ?? 1_000); at <= last; at += UPDATER_EVERY_MS) {
       steps.push({ atMs: at, run: () => void reserveFr24Slot(nowMs) });
     }
   }
@@ -185,7 +194,9 @@ async function replay(
     step.run();
     await drain();
   }
-  for (const done of due.sort((a, b) => a.atMs - b.atMs)) {
+  for (;;) {
+    const done = due.sort((a, b) => a.atMs - b.atMs).shift();
+    if (!done) break;
     nowMs = done.atMs;
     done.run();
     await drain();
@@ -253,6 +264,8 @@ async function personAtEachSecond(
   burstAsker: LookupAsker | ((n: number) => LookupAsker),
   opts: {
     updater?: boolean;
+    /** The updater's first slot, from the burst's start: its place in its round is chance. */
+    updaterFromMs?: number;
     who?: LookupAsker;
     againMs?: number;
     /** Another burst's calls in place of 1 Dec's (burstCalls). */
@@ -298,10 +311,10 @@ describe("the 1 Dec burst and the lookup queue", () => {
     const { outcomes, askedAtMs } = await replay(burstCalls(burster));
     const counts = tally(outcomes);
     console.log(`burst replay, the burst caller alone: ${JSON.stringify(counts)}`);
-    // Its burst of six, then six a minute for the 230 seconds: 6 + 23 = 29 at
-    // the very most. The queue rule may cost it a lookup that had to wait, and
+    // Its burst of sixteen, then six a minute for the 230 seconds: 16 + 23 =
+    // 39 at the very most. The queue rule may cost it a lookup that had to wait, and
     // never gives it one.
-    const share = SINGLE_ALLOWANCE.burst + Math.floor((BURST_SEC * SINGLE_ALLOWANCE.perMin) / 60);
+    const share = BROWSER_ALLOWANCE.burst + Math.floor((BURST_SEC * BROWSER_ALLOWANCE.perMin) / 60);
     expect(counts.asked).toBeLessThanOrEqual(share);
     expect(counts.asked).toBeGreaterThanOrEqual(share - 6);
     expect(counts.bucket ?? 0).toBe(0);
@@ -338,29 +351,29 @@ describe("the 1 Dec burst and the lookup queue", () => {
     const held = FR24_REQUEST_MAX_QUEUE_MS - MIN_REQUEST_INTERVAL;
     expect(lookupBudget.FULL_REACH_LOOKUPS).toBe(3);
     // The second and third lookup of a run, each with one in hand.
-    expect(queueReachMs(SINGLE_ALLOWANCE, 1, 1)).toBe(full);
-    expect(queueReachMs(SINGLE_ALLOWANCE, 1, 2)).toBe(full);
+    expect(queueReachMs(BROWSER_ALLOWANCE, 1, 1)).toBe(full);
+    expect(queueReachMs(BROWSER_ALLOWANCE, 1, 2)).toBe(full);
     // The fourth and every later one, until the share has refilled.
-    expect(queueReachMs(SINGLE_ALLOWANCE, 1, 2.1)).toBe(held);
-    expect(queueReachMs(SINGLE_ALLOWANCE, 1, 3)).toBe(held);
-    expect(queueReachMs(SINGLE_ALLOWANCE, 1, SINGLE_ALLOWANCE.burst)).toBe(held);
+    expect(queueReachMs(BROWSER_ALLOWANCE, 1, 2.1)).toBe(held);
+    expect(queueReachMs(BROWSER_ALLOWANCE, 1, 3)).toBe(held);
+    expect(queueReachMs(BROWSER_ALLOWANCE, 1, BROWSER_ALLOWANCE.burst)).toBe(held);
     // Nothing in hand: any place, however much it has taken.
-    expect(queueReachMs(SINGLE_ALLOWANCE, 0, SINGLE_ALLOWANCE.burst)).toBe(full);
+    expect(queueReachMs(BROWSER_ALLOWANCE, 0, BROWSER_ALLOWANCE.burst)).toBe(full);
   });
 
   test("a caller asking one flight at a time, as the store extension does, is asked as before", async () => {
     // Build 1.2.0 awaits each card before the next, so it never holds two and
-    // the reach never narrows: six flights, each asked 100 ms after the last
+    // the reach never narrows: its whole burst, each asked 100 ms after the last
     // answer, all get a lookup, one place apart.
     const calls: Call[] = [];
-    for (let i = 0, at = 0; i < SINGLE_ALLOWANCE.burst; i++) {
+    for (let i = 0, at = 0; i < BROWSER_ALLOWANCE.burst; i++) {
       calls.push({ atMs: T0_MS + at, asker: burster, flight: `UA${i + 1}` });
       at = Math.max(at, i * MIN_REQUEST_INTERVAL) + FETCH_MS + 100;
     }
     const { outcomes, askedAtMs } = await replay(calls);
     expect(outcomes).toEqual(calls.map(() => "asked"));
     expect(askedAtMs).toEqual(calls.map((_, i) => i * MIN_REQUEST_INTERVAL));
-    expect(new lookupBudget.LookupBudget().standing("api:nobody", SINGLE_ALLOWANCE, 0)).toEqual({
+    expect(new lookupBudget.LookupBudget().standing("api:nobody", BROWSER_ALLOWANCE, 0)).toEqual({
       inHand: 0,
       taken: 0,
     });
@@ -380,6 +393,25 @@ describe("the 1 Dec burst and the lookup queue", () => {
 });
 
 describe("hostile shapes of the same burst", () => {
+  test("wherever the updater is in its round, a browser's longer burst sheds a person hardly more than six in a row did", async () => {
+    // One place in the updater's round can hide or show a second. With six
+    // lookups in a row, the store extension's share before BROWSER_ALLOWANCE,
+    // these nine places shed a person at 25 of 2,070 seconds from one address
+    // and at 23 split over three; before the hold, split over three, about
+    // half of them.
+    const shed = { one: 0, split: 0 };
+    for (let from = 1_000; from < UPDATER_EVERY_MS; from += 2_500) {
+      const opts = { updater: true, updaterFromMs: from };
+      shed.one += (await personAtEachSecond(burster, opts)).shedAt.length;
+      shed.split += (await personAtEachSecond(splitOver(3), opts)).shedAt.length;
+    }
+    console.log(
+      `burst replay, the updater at nine places of its round, of ${9 * BURST_SEC} seconds: one address ${shed.one}, split over three ${shed.split}`
+    );
+    expect(shed.one).toBeLessThanOrEqual(27);
+    expect(shed.split).toBeLessThanOrEqual(30);
+  }, 120_000);
+
   test("a burst that names itself our page is held the same way", async () => {
     // `page` is a referrer anyone can write; the share and the reach go by
     // the address and by what it holds, not by the name.
@@ -475,19 +507,12 @@ describe("hostile shapes of the same burst", () => {
     expect(shedAt.length).toBeLessThanOrEqual(one);
   }, 120_000);
 
-  test("a burst in our extension's dress sheds a person at most a second more than 1 Dec's own, from one address or split", async () => {
-    // `client=ext-` is a parameter anyone can send, and buys the fan-out
-    // allowance: three at once and a burst of 34. Before the hold, with the
-    // updater, such a burst shed a person at 95 seconds of 230 from one
-    // address and at 121 split over two, three or ten. From one address it
-    // fills the queue with its own lookups, which says nothing about a
-    // caller, so it went unheld between the refusals the updater's slot
-    // brought on (34 seconds); refused for a long run it is held whatever it
-    // holds (REFUSED_RUN_SEC, REFUSED_RUN_COUNT). Split, each address is
-    // refused behind the others' places. Either way 5 against 1 Dec's own 4:
-    // the opening seconds both shed, and one where the updater's slot lands
-    // behind the held burst's two places. Held, a single caller takes only a
-    // slot free now, and leaves that one.
+  test("a burst in our extension's dress sheds a person no more often than 1 Dec's own, from one address or split", async () => {
+    // `client=ext-` is a parameter anyone can send, and buys the extension's
+    // allowance: lookups that wait their turn, and hold the later queue places
+    // against nobody. When it bought the
+    // assistants' share, with the updater, such a burst shed a person at 5
+    // seconds of 230. Now at one of them at most, from one address or split.
     const own = (await personAtEachSecond(burster, { updater: true })).shedAt.length;
     const dressed: LookupAsker = { caller: "extension", key: `ext:${BURSTER}` };
     const one = (await personAtEachSecond(dressed, { updater: true })).shedAt.length;
@@ -500,24 +525,19 @@ describe("hostile shapes of the same burst", () => {
     console.log(
       `burst replay in our extension's dress, page lookup at each of ${BURST_SEC} seconds with the updater: one address ${one}, split ${JSON.stringify(split)}, 1 Dec's own ${own}`
     );
-    expect(one).toBeLessThanOrEqual(own + 1);
-    for (const count of [2, 3, 10]) expect(split[count]).toBeLessThanOrEqual(own + 1);
+    expect(one).toBeLessThan(own);
+    for (const count of [2, 3, 10]) expect(split[count]).toBeLessThan(own);
   }, 120_000);
 
-  test("with nothing else refusing it, a burst in our extension's dress is held by its own long run", async () => {
-    // Without the updater only the person's slot ever refuses it: nearly every
-    // refusal finds the queue full of its own lookups, and once held, behind
-    // its own slot. Before the long run counted, it shed a person at 85
-    // seconds of 230; now only until its opening run has lasted
-    // REFUSED_RUN_SEC, by when it has been refused far more than
-    // REFUSED_RUN_COUNT times.
+  test("without the updater, a burst in our extension's dress sheds nobody", async () => {
+    // As a fan-out caller it shed a person until its opening run had lasted
+    // REFUSED_RUN_SEC, at 16 seconds of 230.
     const dressed: LookupAsker = { caller: "extension", key: `ext:${BURSTER}` };
     const { shedAt } = await personAtEachSecond(dressed);
     console.log(
       `burst replay in our extension's dress, no updater: shed at seconds [${shedAt.join(",")}]`
     );
-    expect(shedAt.length).toBeLessThanOrEqual(lookupBudget.REFUSED_RUN_SEC + 1);
-    expect(shedAt.filter((second) => second > lookupBudget.REFUSED_RUN_SEC)).toEqual([]);
+    expect(shedAt).toEqual([]);
   }, 120_000);
 
   test("a burst that keeps asking, with pauses or without, never leaves a person refused by the shared bucket", async () => {
@@ -603,7 +623,7 @@ describe("hostile shapes of the same burst", () => {
     expect(sorted.length).toBe(counts.asked);
   });
 
-  test("our own extension and an assistant keep the whole queue: three cards at once", () => {
+  test("an assistant keeps the whole queue: three flights at once", () => {
     for (const inHand of [0, 1, 2]) {
       for (const taken of [0, 2, 3, FAN_OUT_ALLOWANCE.burst]) {
         expect(queueReachMs(FAN_OUT_ALLOWANCE, inHand, taken)).toBe(FR24_REQUEST_MAX_QUEUE_MS);
@@ -612,11 +632,27 @@ describe("hostile shapes of the same burst", () => {
     expect(FAN_OUT_ALLOWANCE.atOnce).toBe(QUEUE_PLACES);
   });
 
-  test("an extension pass refused by its own cards is not held: its next pass gets all three places", async () => {
-    // Build 2.x asks three cards at once and the next as each answers. Its
-    // fourth card, with the second and third still waiting, finds the queue
-    // full of its own lookups (SELF_FILLED_PLACES). Half a minute on, the
-    // next pass of three is asked as the first was.
+  test("our extension reaches one place of wait, whatever it holds and held or not", () => {
+    for (const inHand of [0, 1, 2]) {
+      for (const taken of [0, 2, 3, EXTENSION_ALLOWANCE.burst]) {
+        for (const held of [false, true]) {
+          expect(
+            lookupBudget.queueReachMs(
+              EXTENSION_ALLOWANCE,
+              { inHand, taken, held },
+              FR24_REQUEST_MAX_QUEUE_MS,
+              MIN_REQUEST_INTERVAL
+            )
+          ).toBe(MIN_REQUEST_INTERVAL);
+        }
+      }
+    }
+  });
+
+  test("an extension's fourth card waits its turn behind its first three, and is asked", async () => {
+    // Build 2.x asks three cards at once and the next as each answers. As a
+    // fan-out caller its fourth, with the second and third still waiting,
+    // found the queue full of its own lookups and was refused at once.
     const ext: LookupAsker = { caller: "extension", key: `ext:${PERSON}` };
     const card = (atMs: number, n: number): Call => ({ atMs, asker: ext, flight: `UA${n}` });
     const calls = [
@@ -629,8 +665,8 @@ describe("hostile shapes of the same burst", () => {
       card(T0_MS + 30_000, 7),
     ];
     const { outcomes, askedAtMs } = await replay(calls);
-    expect(outcomes).toEqual(["asked", "asked", "asked", "queue", "asked", "asked", "asked"]);
-    expect(askedAtMs).toEqual([0, 2000, 4000, 30_000, 32_000, 34_000]);
+    expect(outcomes).toEqual(Array(7).fill("asked"));
+    expect(askedAtMs).toEqual([0, 2000, 4000, 6000, 30_000, 32_000, 34_000]);
   });
 
   test("a store build user refused once is not held by its own pace: its next pass is asked as before", async () => {
@@ -705,26 +741,26 @@ describe("hostile shapes of the same burst", () => {
 
   test("a store build user past its own share is not held once its share refills", async () => {
     // Build 1.2.0 asks one card at a time, 100 ms after each answer. Its
-    // seventh card empties its share and the rest of a long pass are refused
+    // nineteenth card empties its share (sixteen, and three refilled) and the rest of a long pass are refused
     // by the share, which holds that caller back already. Its next pass,
     // half a minute on, waits behind someone else's slot as before.
     const store: LookupAsker = { caller: "api", key: `api:${PERSON}` };
     const calls: Call[] = [];
     let at = 0;
-    for (let i = 0; i < 7; i++) {
+    for (let i = 0; i < 19; i++) {
       calls.push({ atMs: T0_MS + at, asker: store, flight: `UA${i + 1}` });
       at = Math.max(at, i * MIN_REQUEST_INTERVAL) + FETCH_MS + 100;
     }
     for (let i = 0; i < 13; i++) {
-      calls.push({ atMs: T0_MS + at + i * 100, asker: store, flight: `UA${i + 11}` });
+      calls.push({ atMs: T0_MS + at + i * 100, asker: store, flight: `UA${i + 31}` });
     }
-    const nextPassMs = T0_MS + 43_000;
-    calls.push({ atMs: nextPassMs, asker: store, flight: "UA31" });
+    const nextPassMs = T0_MS + 69_000;
+    calls.push({ atMs: nextPassMs, asker: store, flight: "UA51" });
     const { outcomes, askedAtMs } = await replay(calls, { slotsAtMs: [nextPassMs] });
-    expect(outcomes.slice(0, 7)).toEqual(Array(7).fill("asked"));
-    expect(outcomes.slice(7, 20)).toEqual(Array(13).fill("budget"));
-    expect(outcomes[20]).toBe("asked");
-    expect(askedAtMs[askedAtMs.length - 1]).toBe(43_000 + MIN_REQUEST_INTERVAL);
+    expect(outcomes.slice(0, 19)).toEqual(Array(19).fill("asked"));
+    expect(outcomes.slice(19, 32)).toEqual(Array(13).fill("budget"));
+    expect(outcomes[32]).toBe("asked");
+    expect(askedAtMs[askedAtMs.length - 1]).toBe(69_000 + MIN_REQUEST_INTERVAL);
   });
 });
 
@@ -813,17 +849,17 @@ describe("what a caller holds as its next lookup arrives", () => {
   test("a lookup refused a queue place is given back, and no longer counts as taken", () => {
     const budget = new lookupBudget.LookupBudget();
     const key = "api:198.51.100.23";
-    budget.take(key, SINGLE_ALLOWANCE, 100);
-    budget.take(key, SINGLE_ALLOWANCE, 100);
+    budget.take(key, BROWSER_ALLOWANCE, 100);
+    budget.take(key, BROWSER_ALLOWANCE, 100);
     budget.settle(key, { asked: false });
-    expect(budget.standing(key, SINGLE_ALLOWANCE, 100)).toEqual({ inHand: 1, taken: 1 });
+    expect(budget.standing(key, BROWSER_ALLOWANCE, 100)).toEqual({ inHand: 1, taken: 1 });
   });
 
   test("a refusal holds back the address refused, and nobody else, for a minute", () => {
     const budget = new lookupBudget.LookupBudget();
     const [refused, other] = ["api:203.0.113.1", "api:198.51.100.23"];
     for (const key of [refused, other]) {
-      budget.take(key, SINGLE_ALLOWANCE, 100);
+      budget.take(key, BROWSER_ALLOWANCE, 100);
       budget.settle(key, { asked: false });
     }
     budget.refused(refused, 100);
@@ -837,10 +873,10 @@ describe("what a caller holds as its next lookup arrives", () => {
     // flight at a time takes only a slot free now, one that fans out two
     // places. Not held, as before.
     const heldReach = new Map([
-      [SINGLE_ALLOWANCE, 0],
+      [BROWSER_ALLOWANCE, 0],
       [FAN_OUT_ALLOWANCE, MIN_REQUEST_INTERVAL],
     ]);
-    for (const allowance of [SINGLE_ALLOWANCE, FAN_OUT_ALLOWANCE]) {
+    for (const allowance of [BROWSER_ALLOWANCE, FAN_OUT_ALLOWANCE]) {
       for (const [inHand, taken] of [
         [0, 0],
         [1, 1],
@@ -866,7 +902,7 @@ describe("what a caller holds as its next lookup arrives", () => {
     const nextDoor = lookupShareKey("api", "2001:db8:7:2::a");
     const v4 = lookupShareKey("api", "203.0.113.7");
     for (const key of [refused, nextDoor, v4]) {
-      budget.take(key, SINGLE_ALLOWANCE, 100);
+      budget.take(key, BROWSER_ALLOWANCE, 100);
       budget.settle(key, { asked: false });
     }
     budget.refused(refused, 100);
@@ -930,7 +966,7 @@ describe("what a caller holds as its next lookup arrives", () => {
   test("a held caller does not wait on itself: behind its own last slot it queues as before", () => {
     const budget = new lookupBudget.LookupBudget();
     const key = "api:198.51.100.23";
-    budget.take(key, SINGLE_ALLOWANCE, 100);
+    budget.take(key, BROWSER_ALLOWANCE, 100);
     budget.settle(key, { asked: false });
     budget.refused(key, 100);
     // Refused just now: held, whoever took the last slot.
@@ -942,7 +978,7 @@ describe("what a caller holds as its next lookup arrives", () => {
     // Someone else's slot last: held.
     expect(budget.held(key, quiet, false)).toBe(true);
     // A lookup still in hand: held.
-    budget.take(key, SINGLE_ALLOWANCE, quiet);
+    budget.take(key, BROWSER_ALLOWANCE, quiet);
     expect(budget.held(key, quiet, true)).toBe(true);
   });
 
@@ -956,7 +992,7 @@ describe("what a caller holds as its next lookup arrives", () => {
       "api:198.51.100.27",
     ];
     for (const key of [single, fanOut, paired, again, crowded]) {
-      const allowance = key === fanOut ? FAN_OUT_ALLOWANCE : SINGLE_ALLOWANCE;
+      const allowance = key === fanOut ? FAN_OUT_ALLOWANCE : BROWSER_ALLOWANCE;
       budget.take(key, allowance, 100);
       budget.settle(key, { asked: false });
       budget.refused(key, 100);
@@ -971,10 +1007,10 @@ describe("what a caller holds as its next lookup arrives", () => {
     budget.refused(fanOut, late, { lastSlotOwner: fanOut });
     // A single caller asking a second with its first in hand, long after it
     // was refused: a person asking two flights together. No renewal.
-    budget.take(paired, SINGLE_ALLOWANCE, late);
+    budget.take(paired, BROWSER_ALLOWANCE, late);
     budget.refused(paired, late, { lastSlotOwner: paired });
     // The same within seconds of being refused, at a burst's pace: held again.
-    budget.take(again, SINGLE_ALLOWANCE, soon);
+    budget.take(again, BROWSER_ALLOWANCE, soon);
     budget.refused(again, soon, { lastSlotOwner: again });
     // Behind another caller's slot: held again.
     budget.refused(crowded, late, { lastSlotOwner: single });
@@ -1064,12 +1100,12 @@ describe("what a caller holds as its next lookup arrives", () => {
     const budget = new lookupBudget.LookupBudget();
     const [refused, idle] = ["api:203.0.113.1", "api:203.0.113.2"];
     for (const key of [refused, idle]) {
-      budget.take(key, SINGLE_ALLOWANCE, 100);
+      budget.take(key, BROWSER_ALLOWANCE, 100);
       budget.settle(key, { asked: false });
     }
     budget.refused(refused, 101);
     // A new caller a minute on sweeps: the idle share goes, the refused stays.
-    budget.take("api:198.51.100.23", SINGLE_ALLOWANCE, 160);
+    budget.take("api:198.51.100.23", BROWSER_ALLOWANCE, 160);
     expect(budget.size).toBe(2);
     expect(budget.held(refused, 160, false)).toBe(true);
   });
@@ -1078,11 +1114,11 @@ describe("what a caller holds as its next lookup arrives", () => {
     const budget = new lookupBudget.LookupBudget(3);
     const keys = ["api:203.0.113.1", "api:203.0.113.2", "api:203.0.113.3"];
     for (const key of keys) {
-      budget.take(key, SINGLE_ALLOWANCE, 100);
+      budget.take(key, BROWSER_ALLOWANCE, 100);
       budget.settle(key, { asked: false });
       budget.refused(key, 100);
     }
-    budget.take("api:198.51.100.23", SINGLE_ALLOWANCE, 101);
+    budget.take("api:198.51.100.23", BROWSER_ALLOWANCE, 101);
     expect(budget.size).toBe(1);
     expect(budget.held(keys[0], 101, false)).toBe(false);
   });
@@ -1090,13 +1126,13 @@ describe("what a caller holds as its next lookup arrives", () => {
   test("a lookup that never reported back is not in hand, read the way take() counts it", () => {
     const budget = new lookupBudget.LookupBudget();
     const key = "api:198.51.100.23";
-    budget.take(key, SINGLE_ALLOWANCE, 100);
+    budget.take(key, BROWSER_ALLOWANCE, 100);
     const stale = 100 + lookupBudget.LOOKUP_IN_HAND_MAX_SEC;
-    expect(budget.standing(key, SINGLE_ALLOWANCE, stale).inHand).toBe(1);
-    expect(budget.standing(key, SINGLE_ALLOWANCE, stale + 1).inHand).toBe(0);
+    expect(budget.standing(key, BROWSER_ALLOWANCE, stale).inHand).toBe(1);
+    expect(budget.standing(key, BROWSER_ALLOWANCE, stale + 1).inHand).toBe(0);
     // Reading changed nothing: the claim that follows sees the same share.
-    expect(budget.take(key, SINGLE_ALLOWANCE, stale + 1)).toBe(true);
-    expect(budget.standing(key, SINGLE_ALLOWANCE, stale + 1).inHand).toBe(1);
+    expect(budget.take(key, BROWSER_ALLOWANCE, stale + 1)).toBe(true);
+    expect(budget.standing(key, BROWSER_ALLOWANCE, stale + 1).inHand).toBe(1);
   });
 });
 

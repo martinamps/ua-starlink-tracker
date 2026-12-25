@@ -232,7 +232,7 @@ export function factsStage(
   return { stage, label: scope ? `${stage} (${scope})` : stage };
 }
 
-/** "8 787s, May 2026" from a facts label "Complete (8 787s, May 2026)". */
+/** "first 8 787s" from a facts label "Complete (first 8 787s)". */
 export function factsCompleteScope(statusLabel: string): string | undefined {
   return statusLabel.match(/^Complete \((.+)\)$/)?.[1];
 }

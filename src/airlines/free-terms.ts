@@ -264,8 +264,11 @@ const DEFS: readonly FreeTermsDef[] = [
     access: "unstated",
     freeFor: "passengers in all cabin classes",
     need: null,
+    limit:
+      "Not on every aircraft: ZIPAIR said on November 5, 2026 that it expected no in-flight internet on a newer Boeing 787, JA852J, until a delayed Starlink certification was granted",
     facts: [
       "https://centreforaviation.com/news/zipair-ceo-we-completed-installation-of-starlink-inflight-connectivity-on-entire-fleet-1367868",
+      "https://www.aviationwire.jp/archives/356319",
     ],
   },
   {

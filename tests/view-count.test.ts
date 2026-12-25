@@ -18,10 +18,12 @@ import {
   answerKind,
   answerViewLine,
   checkAnyKind,
+  hubAnswerViewLine,
   installLogVia,
   planFound,
   rowKind,
   searchAnswered,
+  statementAskStep,
 } from "../src/client/view-count";
 import { LANDING_SOURCES, homeArrival, landingSource } from "../src/observability/landing";
 import {
@@ -41,6 +43,7 @@ import {
   normalizeRouteLineAnswer,
   normalizeRouteLineMiss,
   normalizeScreenWidth,
+  normalizeStatementAskStep,
 } from "../src/observability/metrics";
 import {
   ANSWER_KINDS,
@@ -54,6 +57,7 @@ import {
   ROUTE_LINE_ANSWERS,
   ROUTE_LINE_MISSES,
   SCREEN_WIDTHS,
+  STATEMENT_ASK_STEPS,
 } from "../src/observability/view-words";
 import { API_RATE_LIMIT, createApp } from "../src/server/app";
 import { MAX_VIEW_LINE, VIEW_TAP_PATH, readViewLine } from "../src/server/view-count";
@@ -73,7 +77,9 @@ const HUB = SITES.airline.canonicalHost;
 const DAY = 86400;
 const now = Math.floor(Date.now() / 1000);
 const isoDay = (sec: number) => new Date(sec * 1000).toISOString().slice(0, 10);
-const SOON = isoDay(now + 2 * DAY);
+// Three days, not two: from 18:00 UTC on, a departure two days out is under 48
+// hours away, and the undated page opens on it instead of on its estimate.
+const SOON = isoDay(now + 3 * DAY);
 const FAR = isoDay(now + 40 * DAY);
 const SOON_DEP = Date.parse(`${SOON}T18:00:00Z`) / 1000;
 const BROWSER =
@@ -216,6 +222,68 @@ describe("the words", () => {
     for (const bad of [null, undefined, "", "Passed", "constructor", "passed ", "reason"]) {
       expect(normalizeRouteLineMiss(bad)).toBeNull();
     }
+  });
+
+  test("a hub answer at a statement's box says its step, on the dated view", () => {
+    for (const step of STATEMENT_ASK_STEPS) {
+      expect(normalizeStatementAskStep(step)).toBe(step);
+      // Its own word list: no step reads as a route line's reason.
+      expect(normalizeRouteLineMiss(step)).toBeNull();
+      for (const answer of ANSWER_KINDS) {
+        const line = hubAnswerViewLine(answer, step);
+        expect(line).toBe(`answer ${answer} ${step}`);
+        expect(Buffer.byteLength(line)).toBeLessThanOrEqual(MAX_VIEW_LINE);
+        expect(readViewLine(line)).toEqual({
+          counter: COUNTERS.FLIGHT_ANSWER_VIEW,
+          tags: { answer, action: step },
+        });
+      }
+    }
+    for (const reason of ROUTE_LINE_MISSES) expect(normalizeStatementAskStep(reason)).toBeNull();
+    // A hub answer with no box sends the two words it always did.
+    expect(hubAnswerViewLine("likely")).toBe("answer likely");
+    for (const bad of [
+      "nodate unknown type_asked",
+      "recent unknown route_asked",
+      "answer unknown type_asked passed",
+      "answer unknown Type_asked",
+      "answer unknown type_asked ",
+      "answer unknown  type_asked",
+      "answer unknown type",
+      "answer maybe type_entered",
+    ]) {
+      expect(readViewLine(bad), bad).toBeNull();
+    }
+    for (const bad of [null, undefined, "", "type", "asked", "constructor", "type_asked "]) {
+      expect(normalizeStatementAskStep(bad)).toBeNull();
+    }
+  });
+
+  test("a hub answer's step is read from its statement's `by` and the fields the search sent", () => {
+    const q = (fields: Record<string, string>) =>
+      new URLSearchParams({ flight_number: "VS3", date: "2026-12-21", ...fields });
+    const type = { airline_statement: { answer: "needs_type", by: "aircraft_type" } };
+    const route = { airline_statement: { answer: "needs_route" } };
+    expect(statementAskStep(q({}), type)).toBe("type_asked");
+    expect(statementAskStep(q({ aircraft_type: "  " }), type)).toBe("type_asked");
+    expect(statementAskStep(q({ aircraft_type: "A350" }), type)).toBe("type_entered");
+    expect(
+      statementAskStep(q({ aircraft_type: "A330" }), {
+        airline_statement: { answer: "other_type", by: "aircraft_type" },
+      })
+    ).toBe("type_entered");
+    expect(statementAskStep(q({}), route)).toBe("route_asked");
+    expect(statementAskStep(q({ origin: "DUB" }), route)).toBe("route_asked");
+    expect(statementAskStep(q({ origin: "DUB", destination: "JFK" }), route)).toBe("route_entered");
+    // A whole-fleet statement opens no box; an answer with none (a tracked
+    // airline's, or a community page's with its optional type) is no step.
+    expect(statementAskStep(q({}), { airline_statement: { answer: "likely", by: "fleet" } })).toBe(
+      undefined
+    );
+    expect(statementAskStep(q({ aircraft_type: "A350" }), { hasStarlink: null } as never)).toBe(
+      undefined
+    );
+    expect(statementAskStep(q({ origin: "SFO", destination: "ORD" }), {})).toBe(undefined);
   });
 
   test("a fleet list and its hangar are a part and a screen width", () => {
@@ -529,6 +597,18 @@ describe("the count", () => {
     ],
     [
       HUB,
+      "answer unknown type_asked",
+      COUNTERS.FLIGHT_ANSWER_VIEW,
+      { airline: "all", answer: "unknown", action: "type_asked" },
+    ],
+    [
+      HUB,
+      "answer likely route_entered",
+      COUNTERS.FLIGHT_ANSWER_VIEW,
+      { airline: "all", answer: "likely", action: "route_entered" },
+    ],
+    [
+      HUB,
       "recent not_found",
       COUNTERS.FLIGHT_ANSWER_VIEW,
       { airline: "all", answer: "not_found", surface: "recent" },
@@ -768,11 +848,12 @@ describe("what the pages carry for the script", () => {
   });
 
   test("an undated flight page names its verdict's word, and no other page does", async () => {
-    // Here UA1932 has no route or history the undated page reads: "No Starlink
-    // history yet" is its answer. The assigned verdict's words are pinned
-    // beside that page's own tests (tests/undated-lead-unheld.test.ts).
+    // Here UA1932 has no history the undated page reads, so the model's
+    // estimate for a new number is its answer, counted as odds, as the dated
+    // card is (tests/undated-new-number.test.ts). The assigned verdict's words
+    // are pinned beside that page's own tests (tests/undated-lead-unheld.test.ts).
     const undated = jsonIsland(await html(UA, "/check-flight/UA1932"), "check-flight-undated");
-    expect(undated).toEqual({ kind: "unknown" });
+    expect(undated).toEqual({ kind: "likely" });
     for (const path of [
       `/check-flight/UA1932/${SOON}`,
       `/check-flight/UA1932/${FAR}`,

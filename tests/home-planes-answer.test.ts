@@ -1,10 +1,11 @@
 /**
- * United's home answer on why its share reads higher than ours. United said
+ * United's home answer on why its share and ours can differ. United said
  * "more than half of daily flights" on 12 Nov 2026 and "more than half of
- * United planes" on 16 Dec 2026, while the page shows ~48% of its roster.
+ * United planes" on 16 Dec 2026, when the page showed ~48% of its roster.
  * Both can hold: United's figure is of its own fleet (~1,600 in its Q3 2026
- * investor update); ours holds planes United no longer counts and leaves out
- * the ERJ-145s it does. The answer names both sides of that gap, never one.
+ * investor update); ours holds planes United's doesn't and leaves out
+ * the ERJ-145s it does. The answer names both sides of that gap, never one,
+ * and ranks neither share, so it holds before and after ours passes half.
  */
 import { describe, expect, test } from "bun:test";
 import React from "react";
@@ -20,9 +21,12 @@ const entry = allFaqEntries(uaContent).find((e) => e.q === Q);
 if (!entry) throw new Error(`no "${Q}" on United's home page: nothing is tested`);
 
 const STATS = { starlinkCount: 790, totalCount: 1649 };
-const html = renderToStaticMarkup(React.createElement("div", null, entry.a(STATS)));
+const render = (stats: typeof STATS) =>
+  renderToStaticMarkup(React.createElement("div", null, entry.a(stats)));
 // plain() spaces out every tag; the FAQPage text closes them up.
-const visible = plain(html).replace(/ ([,.])/g, "$1");
+const words = (markup: string) => plain(markup).replace(/ ([,.])/g, "$1");
+const html = render(STATS);
+const visible = words(html);
 
 describe("United's planes claim beside our share", () => {
   test("our share and total come from the stats, unchanged", () => {
@@ -41,8 +45,9 @@ describe("United's planes claim beside our share", () => {
 
   test("it names both sides of the gap, and no one-sided count", () => {
     expect(visible).toContain("about 1,600 planes");
-    expect(visible).toMatch(/A319s and A320s/);
-    expect(visible).toContain("CRJ-200s");
+    expect(visible).toContain("mostly CRJ-200s without Starlink, many of them parked");
+    // Planes that left United leave our total too (roster.ts LEFT_FLEET_AFTER_SEC).
+    expect(visible).not.toMatch(/A319s|A320s/);
     expect(visible).toContain("It leaves out the ERJ-145s");
     expect(visible).toContain("aren't expected to get Starlink");
     expect(visible).not.toContain("aren't getting Starlink");
@@ -52,6 +57,22 @@ describe("United's planes claim beside our share", () => {
   test("it claims no more than the sources show", () => {
     expect(visible).toContain("both can be true");
     expect(visible).not.toContain("both are true");
+  });
+
+  test.each([
+    ["48%", 775, 1613],
+    ["49%", 806, 1613], // 49.97%, the last count under half
+    ["50%", 807, 1614], // exactly half
+    ["50%", 807, 1613], // the first count over half
+    ["51%", 823, 1613],
+    ["60%", 968, 1613],
+  ])("at %s (%i of %i) it states our share and ranks it against none", (share, n, total) => {
+    const at = words(render({ starlinkCount: n, totalCount: total }));
+    expect(at).toContain(`${share} of the ${fmt(total)} planes we count have it`);
+    expect(at).toContain("United's figures and ours can differ");
+    expect(at).not.toMatch(/\b(higher|lower|larger|smaller|bigger|fewer|less|below|above)\b/i);
+    expect(at).toContain("more than half of its planes");
+    expect(at).toContain("more than half of its daily flights");
   });
 
   test("the FAQPage data carries the same text as the page", () => {

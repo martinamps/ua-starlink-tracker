@@ -254,6 +254,11 @@
               "description": "Destination airport IATA code (e.g. 'LAX', 'DEN'). Case-insensitive.",
               "examples": ["LAX"]
             },
+            "date": {
+              "type": "string",
+              "description": "Optional YYYY-MM-DD: only departures on that day, by the departure airport's local calendar. Pass it whenever the user names a day; a busy airport has more flights in one day than one answer can list.",
+              "examples": ["2026-05-15"]
+            },
             "limit": {
               "type": "integer",
               "minimum": 1,

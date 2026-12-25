@@ -31,6 +31,7 @@ import {
   getFleetEntryByTail,
   getMeta,
   getNextPlanesToVerify,
+  holdDiscoveryCheckUntil,
   initializeDatabase,
   isSettledStarlink,
   knowsDeparture,
@@ -45,6 +46,7 @@ import {
   updateFlights,
 } from "../database/database";
 import { noteShopExit } from "../database/shop-exit";
+import { FIT_LINE_GID } from "../database/sql/equipped";
 import {
   COUNTERS,
   DISTRIBUTIONS,
@@ -151,6 +153,7 @@ interface FlightInfo {
     arrival_airport: string;
     departure_time: number;
     arrival_time: number;
+    departed_at?: number;
   };
 }
 
@@ -193,13 +196,7 @@ async function getUpcomingFlightsForPlane(
         origin: icaoToIata(verifiable.departure_airport),
         destination: icaoToIata(verifiable.arrival_airport),
       },
-      allFlights: flights.map((f) => ({
-        flight_number: f.flight_number,
-        departure_airport: f.departure_airport,
-        arrival_airport: f.arrival_airport,
-        departure_time: f.departure_time,
-        arrival_time: f.arrival_time,
-      })),
+      allFlights: flights,
     };
   } catch (err) {
     logError(`Error getting flights for ${tailNumber}`, err);
@@ -309,10 +306,12 @@ function announceSettled(
 
   // Sheet-independence KPI: flag whenever the crawler's consensus
   // disagrees with what the Google Sheet claims. Exclude rows we added
-  // ourselves via discovery — those aren't sheet claims.
+  // ourselves, via discovery or a fit-line exit — those aren't sheet claims.
   if (consensus?.verdict) {
     const sheetClaim = db
-      .query("SELECT wifi FROM starlink_planes WHERE TailNumber = ? AND sheet_gid != 'discovery'")
+      .query(
+        `SELECT wifi FROM starlink_planes WHERE TailNumber = ? AND sheet_gid NOT IN ('discovery', '${FIT_LINE_GID}')`
+      )
       .get(plane.tail_number) as { wifi: string } | null;
     if (sheetClaim) {
       const sheetSaysStarlink = sheetClaim.wifi === "StrLnk" || sheetClaim.wifi === "Starlink";
@@ -341,7 +340,7 @@ function announceSettled(
     // sheet's find, and its lag was emitted when the sheet listed it.
     const sheetListed = db
       .query(
-        "SELECT 1 FROM starlink_planes WHERE TailNumber = ? AND airline = 'UA' AND sheet_gid != 'discovery'"
+        `SELECT 1 FROM starlink_planes WHERE TailNumber = ? AND airline = 'UA' AND sheet_gid NOT IN ('discovery', '${FIT_LINE_GID}')`
       )
       .get(plane.tail_number);
     if (!sheetListed) recordDiscoveryLag(db, plane.tail_number, "UA", "own", plane.fleet);
@@ -377,6 +376,22 @@ function announceSameLookFind(db: Database, plane: FleetAircraft, find: SameLook
         : null,
     allFlights: [],
   });
+}
+
+/** The leg a check looked at, as the lookup returned it. */
+function checkedLeg(
+  read: { flightNumber: string; date: string; origin: string; destination: string },
+  flights: readonly FlightInfo["raw"][]
+): FlightInfo["raw"] | null {
+  return (
+    flights.find(
+      (f) =>
+        extractFlightNumber(f.flight_number) === read.flightNumber &&
+        icaoToIata(f.departure_airport) === read.origin &&
+        icaoToIata(f.arrival_airport) === read.destination &&
+        unitedLookupDate(f.departure_time, f.departure_airport) === read.date
+    ) ?? null
+  );
 }
 
 export interface VerifyPlaneDeps {
@@ -534,6 +549,7 @@ export async function verifyPlane(
         // attribute it.
         const verdict = classifyUnitedCheck(db, result, plane.tail_number, verdictLog);
         const { tailMismatch, resolvedTail } = verdict;
+        const leg = checkedLeg(forVerification, allFlights);
 
         // Discovery mode settles united_fleet.starlink_status from the same
         // consensus the shared writer computes; one transaction over the log
@@ -549,6 +565,7 @@ export async function verifyPlane(
             route: `${forVerification.origin}-${forVerification.destination}`,
             aircraftType: result.aircraftType || plane.aircraft_type,
             log: verdictLog,
+            leg,
           });
 
           if (verdict.trusted) {
@@ -638,6 +655,12 @@ export async function verifyPlane(
           },
           allFlights,
         });
+
+        // United has another plane on the departure the lookup gave this tail,
+        // and the lookup can go on listing it there until it flies: on the
+        // error backoff alone, UA929 on 20 Dec 2026 was checked three times
+        // in three hours. The next check waits for it to land.
+        if (tailMismatch && leg) holdDiscoveryCheckUntil(db, plane.tail_number, leg.arrival_time);
 
         if (result.error) {
           warn(`${plane.tail_number} error: ${result.error}`);

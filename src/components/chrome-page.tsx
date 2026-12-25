@@ -149,7 +149,7 @@ function badges(live: boolean): Badge[] {
       tone: "neutral",
       label: "Starlink ~94%",
       name: "Gray: predicted odds",
-      body: "No aircraft is assigned yet. The percentage is how often this flight recently flew a Starlink aircraft, or the Starlink share of the fleet that flies it. Shown only at 80% or higher.",
+      body: "No aircraft is assigned yet. The percentage is how often this flight recently flew a Starlink aircraft, or the Starlink share of the fleet that flies it. One flight on United's own larger planes (numbers below 3000), with its own history, shows from 60%, anything else from 80%.",
       v2: true,
     },
     {

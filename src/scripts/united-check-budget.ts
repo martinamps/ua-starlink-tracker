@@ -203,8 +203,9 @@ function takeOverUnended(db: Database, ledger: readonly number[], now: number): 
 
 /**
  * Start times (ms) inside the window. With no ledger yet (the first run after
- * this shipped) or an unreadable one, the verification log stands in: it has a
- * row per check, and a few more for swap captures, so it can only overcount.
+ * this shipped) or an unreadable one, the verification log stands in: one
+ * time per check that wrote its row (getRecentUnitedCheckTimes reads a swap
+ * capture's second row as the check it is part of).
  * An empty start would let a full day's checks follow a full day's checks.
  */
 function loadStarts(db: Database, now: number): number[] {

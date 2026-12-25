@@ -46,6 +46,7 @@ function row(fn: string, over: Partial<RouteFlightRow> = {}): RouteFlightRow {
     assignment: null,
     page: `/check-flight/${fn}`,
     summary: "",
+    not_seen_since: null,
     ...over,
   };
 }
@@ -270,6 +271,25 @@ describe("the route page", () => {
     expect(phoneBlock(page(board([row("UA1", { probability: 0.8 })])))).toBeNull();
     expect(phoneBlock(page(board([row("UA1", { assignment: assigned("verified") })])))).toBeNull();
     expect(phoneBlock(page(board([])))).toBeNull();
+  });
+
+  test("with every nonstop stopped, the block says since when and keeps the link", () => {
+    // Lubbock-Houston and Denver-Appleton on 22 Dec 2026: a likely figure on a
+    // flight that has gone took the way to connections away with it.
+    const gone = (fn: string, since: string, probability = 0.8) =>
+      row(fn, { probability, not_seen_since: since });
+    const one = phoneBlock(page(board([gone("UA1", "2026-12-16")])));
+    expect(one).toContain("We haven&#x27;t seen this nonstop since Dec 16. The planner ranks");
+    expect(one).toContain("Compare connections");
+    const two = phoneBlock(page(board([gone("UA1", "2026-12-14"), gone("UA2", "2026-12-16", 0)])));
+    expect(two).toContain("We haven&#x27;t seen any of these nonstops since Dec 16. The planner");
+    // One that still flies answers for the board, as before.
+    expect(phoneBlock(page(board([gone("UA1", "2026-12-16"), row("UA2")])))).toContain(
+      "This nonstop isn&#x27;t likely to have Starlink."
+    );
+    expect(
+      phoneBlock(page(board([gone("UA1", "2026-12-16"), row("UA2", { probability: 0.8 })])))
+    ).toBeNull();
   });
 
   const NONE_LIKELY =

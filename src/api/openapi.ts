@@ -187,7 +187,9 @@ const SCHEMAS: Record<string, Schema> = {
       prediction: obj(
         {
           probability: num("0 to 1"),
-          confidence: str(),
+          confidence: str(
+            "The model's grade: `high`, `medium` or `low`. Also `low` for a near date whose live lookup was refused or failed; `message` then says so."
+          ),
           n_observations: int("Past departures the odds rest on."),
           n_recent_observations: int(),
         },
@@ -356,6 +358,9 @@ const SCHEMAS: Record<string, Schema> = {
       weekdays: arr(str()),
       departures_logged: int(),
       established: bool(),
+      not_seen_since: orNull(
+        str("The local date the number last flew this leg, when it no longer does; else null.")
+      ),
       operates_on_date: orNull(bool()),
       probability: orNull(num("0 to 1")),
       n_observations: orNull(int()),
@@ -371,6 +376,7 @@ const SCHEMAS: Record<string, Schema> = {
             departure_time: int(UNIX),
             tail_number: str(),
             aircraft_type: orNull(str()),
+            aircraft_name: orNull(str("`aircraft_type` as the board names it, such as `CRJ450`.")),
             starlink: str(),
             past: bool(),
             label: str(),
@@ -409,6 +415,15 @@ const SCHEMAS: Record<string, Schema> = {
       note: str(),
       utc_times: bool("Present only when every clock time on the board is UTC."),
       origin_city: str("The origin's city, where one is known; absent otherwise."),
+      odds_note: obj(
+        {
+          text: str("Why the odds are too low for the plane it names."),
+          name: str("That plane's name, as the text has it."),
+          href: orNull(str("Its section on this site, which cites the airline.")),
+        },
+        ["text", "name", "href"],
+        "Beside odds that rest mostly on other planes than one the airline flies on this route by the asked day; absent otherwise."
+      ),
       page: orNull(str("This host's route page for the pair, on the date asked.")),
     },
     ["origin", "destination", "airline", "date", "nonstop", "flights", "note"]
@@ -427,13 +442,7 @@ const SCHEMAS: Record<string, Schema> = {
             routePlannerBase: orNull(str()),
             kind: {
               type: "string",
-              enum: [
-                "type_rule",
-                "observed_single",
-                "observed_mixed",
-                "inferred_absent",
-                "no_data",
-              ],
+              enum: ["type_rule", "observed_single", "observed_mixed", "no_data"],
             },
             probability: num("0 to 1; -1 with `no_data`."),
             lo: num(),

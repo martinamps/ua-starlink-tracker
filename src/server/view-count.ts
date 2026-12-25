@@ -44,6 +44,7 @@ import {
   normalizeRouteLineMiss,
   normalizeScopeTag,
   normalizeScreenWidth,
+  normalizeStatementAskStep,
 } from "../observability/metrics";
 import {
   INSTALL_LOG_LIKELY_WORD,
@@ -75,13 +76,15 @@ export function readViewLine(
     const tags: Record<string, string> = { answer };
     if (answerLine.surface) tags.surface = answerLine.surface;
     if (words.length === 3) {
-      // Only a dated no or odds answer says why it drew no route line.
+      // A dated answer's third word: the hub's step at a statement's box, or
+      // why a no or odds answer drew no route line. The two lists share no word.
+      if (answerLine.surface) return null;
+      const step = normalizeStatementAskStep(words[2]);
       const reason =
-        !answerLine.surface && (answer === "no" || answer === "likely")
-          ? normalizeRouteLineMiss(words[2])
-          : null;
-      if (!reason) return null;
-      tags.reason = reason;
+        answer === "no" || answer === "likely" ? normalizeRouteLineMiss(words[2]) : null;
+      if (step) tags.action = step;
+      else if (reason) tags.reason = reason;
+      else return null;
     }
     return { counter: COUNTERS.FLIGHT_ANSWER_VIEW, tags };
   }
@@ -153,13 +156,14 @@ export function readViewLine(
 /**
  * POST /static/seen/tap with the body "{answer|nodate|recent} {kind}",
  * "answer {no|likely} {reason}" (RouteLineMiss),
+ * "answer {kind} {type|route}_{asked|entered}" (StatementAskStep),
  * "plan {via} {found}", "next {shown|opened} {no|odds}", "ext {shown|opened}"
  * "{fleet|hangar|likely} {narrow|wide}", "installs {narrow|wide}[ since]",
  * "{flchip|flcheck|flfree|flfocus|flsent|flmiss} {narrow|wide}",
  * "loglikely {narrow|wide}", "trip {shown|read|answered}",
  * "{homeview|homefocus|hometyped|homesent|homedown|routefocus|routesent|
  * routedated} {narrow|wide}[ {arrival}]" or
- * "replay {started|linked|finished}".
+ * "replay {started|linked|finished|auto|autoend|autostop}".
  * Always 202 for a POST, counted or not, so the answer tells a prober nothing;
  * any other method is a 405.
  */

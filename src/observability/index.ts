@@ -25,6 +25,7 @@ export {
   normalizeArrivalPath,
   flightAirlineTag,
   normalizeCarrierPrefix,
+  classifyUnparsedShape,
   normalizeOpCarrier,
   normalizeProbeOutcome,
   normalizeAirborneMatch,

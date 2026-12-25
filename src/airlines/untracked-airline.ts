@@ -10,6 +10,7 @@
 
 import { passedGoalNote } from "./fact-goal";
 import { canonicalFlightInput } from "./flight-input";
+import { hubFlightSpelling } from "./flight-number";
 import { SITES } from "./registry";
 import {
   AIRLINE_FACTS,
@@ -224,15 +225,16 @@ function summaryOf(info: Omit<UntrackedAirlineInfo, "summary">): string {
 }
 
 /**
- * The dated fact for the airline a flight number names, or null: a number
- * that isn't code-plus-digits, an airline with no entry, or one answered by
- * flight elsewhere on this site.
+ * The dated fact for the airline a flight number names, by its IATA code or
+ * its ICAO one (SWA123 is Southwest's), or null: a number that isn't
+ * code-plus-digits, an airline with no entry, or one answered by flight
+ * elsewhere on this site.
  */
 export function untrackedAirlineInfo(
   flightNumber: string,
   nowMs: number = Date.now()
 ): UntrackedAirlineInfo | null {
-  const iata = iataPrefix(flightNumber);
+  const iata = iataPrefix(hubFlightSpelling(flightNumber));
   const found = iata ? byIata.get(iata) : undefined;
   if (!found || !iata) return null;
   const { entry, brand } = found;

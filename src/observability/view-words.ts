@@ -69,6 +69,28 @@ export const ROUTE_LINE_MISSES = [
 ] as const;
 export type RouteLineMiss = (typeof ROUTE_LINE_MISSES)[number];
 
+/**
+ * A hub answer from an airline held by its own statement about one aircraft
+ * type (Virgin Atlantic, SAS) or about routes (Aer Lingus): the hub's form
+ * opens a box under it for the type the booking shows, or for both airports.
+ * `type_asked` / `route_asked`: the search sent none, and the box opened
+ * under the answer ("It depends on the aircraft", "Route needed").
+ * `type_entered` / `route_entered`: the search carried what the box asked
+ * for (a type; both airports), whatever the answer to it was. Sent as the
+ * dated view's third word ("answer unknown type_asked") and counted as its
+ * `action` tag, so the dated count is the one it always was, and entered over
+ * asked is how many went on to answer the box. Only the step is sent, never
+ * the type or the airports. "answer not_found route_entered" (30 bytes) fits
+ * the beacon's 32.
+ */
+export const STATEMENT_ASK_STEPS = [
+  "type_asked",
+  "type_entered",
+  "route_asked",
+  "route_entered",
+] as const;
+export type StatementAskStep = (typeof STATEMENT_ASK_STEPS)[number];
+
 /** Why the server read no route for the line at all: the date is past the
  * route board's window, or the read threw. */
 export type RouteUnread = Extract<RouteLineMiss, "far" | "failed">;
@@ -144,12 +166,22 @@ export type InstallLogVia = (typeof INSTALL_LOG_VIAS)[number];
 export const INSTALL_LOG_LIKELY_WORD = "loglikely";
 
 /** The hangar's replay of the rollout (src/client/hangar-replay.ts):
- * `started` a play from the first day, `linked` the first play on a page
- * opened at the replay's own address (/fleet/replay), in place of `started`,
- * `finished` a play that reached today. Each at most once a page load, so
- * every play is `started` + `linked`. "replay finished" fits the beacon's 16
- * bytes. */
-export const HANGAR_REPLAY_ACTIONS = ["started", "linked", "finished"] as const;
+ * `started` Play pressed from the first day, `linked` the first press on a
+ * page opened at the replay's own address (/fleet/replay), in place of
+ * `started`, `finished` a pressed play that reached today. Each at most once
+ * a page load, so every pressed play is `started` + `linked`. A replay that
+ * began on its own, the hangar having come into view, is never one of those:
+ * `auto` it began, `autoend` it reached today untouched, `autostop` the
+ * visitor stopped it first (Pause, Done or the slider). "replay finished"
+ * fits the beacon's 16 bytes. */
+export const HANGAR_REPLAY_ACTIONS = [
+  "started",
+  "linked",
+  "finished",
+  "auto",
+  "autoend",
+  "autostop",
+] as const;
 export type HangarReplayAction = (typeof HANGAR_REPLAY_ACTIONS)[number];
 
 /**

@@ -11,11 +11,13 @@ import {
   assignmentPill,
   boardDek,
   hasVerifiedRow,
+  rowAircraft,
   rowMarker,
 } from "../components/route-flights-copy";
 import { TABLE, TABLE_FRAME_EARLY } from "../components/ui/box-classes";
 import { pillStyle, toneColor } from "../components/ui/tone-classes";
 import { esc } from "./esc";
+import { oddsNoteHtml } from "./odds-note";
 
 const TH =
   "border-b border-subtle pb-2 pr-3 last:pr-0 text-left font-mono text-xs uppercase tracking-wider text-muted";
@@ -29,8 +31,9 @@ function row(r: RouteFlightRow, board: RouteFlightBoard, lazy: boolean): string 
   const time = r.departure_label
     ? `<span class="text-muted"> · ${esc(r.departure_label)}</span>`
     : "";
-  const type = r.aircraft_types[0]
-    ? `<span class="text-muted sm:hidden"> · ${esc(r.aircraft_types[0])}</span>`
+  const aircraft = rowAircraft(r);
+  const type = aircraft[0]
+    ? `<span class="text-muted sm:hidden"> · ${esc(aircraft[0])}</span>`
     : "";
   const marker = rowMarker(r, board);
   const mark = marker ? `<span class="text-xs text-muted"> · ${esc(marker)}</span>` : "";
@@ -39,7 +42,7 @@ function row(r: RouteFlightRow, board: RouteFlightBoard, lazy: boolean): string 
   const assigned = pill
     ? `<div class="mt-1"><span class="shrink-0 whitespace-nowrap rounded-full px-2 py-0.5 text-xs font-medium" style="${pillStyle(toneColor(tone))}">${esc(pill)}</span></div>`
     : "";
-  const types = r.aircraft_types.length ? esc(r.aircraft_types.join(", ")) : "—";
+  const types = esc(aircraft.join(", ")) || "—";
   return `<tr class="align-top"><td class="${TD} pr-3"><a href="${esc(rowPage(r, board))}" class="font-mono text-primary hover:text-accent transition-colors">${esc(r.flight_number)}</a>${time}${type}${mark}${assigned}</td><td class="${TD} hidden sm:table-cell pr-3 text-secondary">${types}</td><td class="${TD} text-right">${oddsCellHtml(r, { lazy })}</td></tr>`;
 }
 
@@ -59,7 +62,7 @@ export function renderRouteFlights(
   const lazy = historySrc !== undefined;
   const frame = lazy ? ` data-history-src="${esc(historySrc)}"` : "";
   const pagePath = `/route-planner/${encodeURIComponent(board.origin)}/${encodeURIComponent(board.destination)}`;
-  const head = `<h2 class="font-display text-xl text-primary">Nonstop flights</h2><p class="mt-1 text-sm text-secondary text-pretty">${esc(boardDek(board))}</p>`;
+  const head = `<h2 class="font-display text-xl text-primary">Nonstop flights</h2><p class="mt-1 text-sm text-secondary text-pretty">${esc(boardDek(board))}</p>${oddsNoteHtml(board.odds_note, "mt-2 text-sm text-secondary text-pretty")}`;
   const table = `<div class="${TABLE_FRAME_EARLY}"${frame}><table class="${TABLE}"><thead><tr><th scope="col" class="${TH}">Flight</th><th scope="col" class="${TH} hidden sm:table-cell">Aircraft</th><th scope="col" class="${TH} text-right">Odds</th></tr></thead><tbody>${board.flights.map((r) => row(r, board, lazy)).join("")}</tbody></table></div><p class="mt-3 text-xs"><a href="${pagePath}" class="text-accent hover:underline">Route page →</a></p>`;
   const legend = hasVerifiedRow(board) ? ` ${esc(VERIFIED_LEGEND)}` : "";
   const action = footerAction ? ` ${footerAction}` : "";

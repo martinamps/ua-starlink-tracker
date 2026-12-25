@@ -28,7 +28,7 @@ all** rather than a guess:
 | **Starlink** (blue) | Verified — the assigned aircraft was confirmed Starlink against the airline's own site |
 | **Starlink (installed)** (green) | The assigned aircraft is Starlink-equipped per fleet data, not yet re-verified |
 | **Starlink (likely)** (gray) | No aircraft or schedule is held for the airline: the airline itself says Starlink is on this route (Aer Lingus, Ireland to North America) or on the aircraft type the card states (a Virgin Atlantic A350, an SAS A320neo). The tooltip quotes its sentence with the date |
-| **Starlink ~92%** (gray) | No aircraft assigned yet (airlines assign ~2 days out); the percentage is this flight number's historical rate (United), the equipped share of the subfleet that flies it (Alaska), or the fitted share of the scheduled aircraft type (a Qatar 777-300ER or 787-8). Shown only at ≥80% with non-low confidence |
+| **Starlink ~92%** (gray) | No aircraft assigned yet (airlines assign ~2 days out); the percentage is this flight number's historical rate (United), the equipped share of the subfleet that flies it (Alaska), or the fitted share of the scheduled aircraft type (a Qatar 777-300ER or 787-8). Shown at ≥80%, or from 60% for a trip of one United mainline flight (UA1-2999) priced from its own history, and never at low confidence |
 | *no badge* | Verified non-Starlink aircraft, a prediction below the bar or of low confidence, an answer that is type-determined with no aircraft assigned yet (see below), an untracked airline, or an API that couldn't answer — silence over invention |
 
 Hover a badge for the full explanation, including observation counts for
@@ -64,7 +64,7 @@ bottom right. It dims, and never hides, in three tiers:
 | Card | With "Starlink only" on |
 |---|---|
 | Has a badge | Unchanged |
-| No badge, but Starlink odds of 50% or more (a prediction under the 80% bar, or one of low confidence such as a Qatar date in the next schedule season) | Dimmed lightly |
+| No badge, but Starlink odds of 50% or more (a prediction under its bar, or one of low confidence such as a Qatar date in the next schedule season) | Dimmed lightly |
 | Verified non-Starlink, or odds under 50% | Dimmed |
 | No answer (untracked airline, mixed-carrier itinerary, outage) | Unchanged |
 
@@ -77,7 +77,16 @@ Aircraft assignments only exist ~2 days out, and what fills the gap before that
 depends on the airline:
 
 - **United** — a per-flight-number history model, so predicted badges show for
-  any date the search returns.
+  any date the search returns. On a card with one mainline flight (UA1-2999)
+  they show from 60%:
+  United's mainline odds stop near 78%, and in the daily replay
+  (`src/scripts/odds-calibration.ts`, 22 December 2026) flights given 60-80%
+  flew Starlink 60-68% of the time, 3 to 21 days ahead. A connection keeps the
+  80% bar, because its figure is only the weakest leg's. So does a flight
+  number read from the card's text when its itinerary data can't be read,
+  because that can be one leg of a connection, and so does United Express
+  (UA3000-6999), which flew Starlink only 52-63% of the time when given about
+  70%.
 - **Alaska** — no per-flight history, but the subfleet a flight number belongs
   to has one equipped share, so predicted badges show at any date for the
   fully equipped subfleets (AS800-999 on Hawaiian A330/A321neo metal, and the

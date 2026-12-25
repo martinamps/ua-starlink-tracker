@@ -527,7 +527,7 @@ describe("assignment log and same-day alternatives (synthetic)", () => {
     addPlane(db, "N50004", "Viasat");
     updateFlights(db, "N50000", [leg("UA200", at("19:00"))]);
     updateFlights(db, "N50001", [leg("SKW5300", at("21:00"))]);
-    updateFlights(db, "N50002", [leg("SKW485Y", at("22:00")), leg("UA400", at("19:30"), "ORD")]);
+    updateFlights(db, "N50002", [leg("SKW485Y", at("22:00")), leg("UA400", at("16:00"), "ORD")]);
     updateFlights(db, "N50003", [leg("OO5301", at("20:00"))]);
     updateFlights(db, "N50004", [leg("UA600", at("20:30"))]);
     const app = createApp(db);

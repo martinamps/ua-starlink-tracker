@@ -7,8 +7,10 @@ import {
   type FlightInputRules,
   canonicalFlightFor,
   canonicalFlightInput,
+  designatorFlight,
   stripFlightNumberZeros,
 } from "./flight-input";
+import { CARD_AIRLINE_ICAO } from "./icao-designators";
 import { AIRLINES, type AirlineConfig, enabledAirlines, hubLookupAirlines } from "./registry";
 
 export { canonicalFlightFor, canonicalFlightInput, stripFlightNumberZeros };
@@ -137,6 +139,29 @@ export function icaoCallsignToIata(fn: string): string {
     }
   }
   return fn;
+}
+
+let hubDesignatorCache: Readonly<Record<string, string>> | null = null;
+
+/**
+ * ICAO designator → IATA code for every airline the hub knows: each enabled
+ * airline's own, and each airline it answers with a dated card. The hub's
+ * form carries this map, so the address it puts in the bar is the one
+ * hubFlightSpelling reads.
+ */
+export function hubDesignators(): Readonly<Record<string, string>> {
+  hubDesignatorCache ??= {
+    ...CARD_AIRLINE_ICAO,
+    ...Object.fromEntries(enabledAirlines().map((a) => [a.icao, a.iata])),
+  };
+  return hubDesignatorCache;
+}
+
+/** A flight typed on the hub with its airline's ICAO code, as that airline's
+ * IATA number: SWA123 → WN123, UAE215 → EK215, QTR1 → QR1. The airline
+ * sites keep icaoCallsignToIata, which reads only the registry's airlines. */
+export function hubFlightSpelling(input: string): string {
+  return designatorFlight(input, hubDesignators());
 }
 
 const lettersOnly = (s: string) => s.toUpperCase().replace(/[^A-Z]/g, "");

@@ -17,6 +17,9 @@ export interface ContentStats {
   starlinkCount: number;
   totalCount: number;
   fleetStats?: FleetStats | null;
+  /** Widebody types summed from /fleet's type rows; absent where no page
+   * hands them over. */
+  widebody?: { starlink: number; total: number };
   /** The /install-rate page's measured pace (installs/month); null or absent
    * when there isn't enough organic history to state one. */
   installsPerMonth?: number | null;

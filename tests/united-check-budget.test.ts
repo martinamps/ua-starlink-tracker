@@ -35,6 +35,7 @@ import {
   endUnitedCheck,
   unitedBudgetState,
 } from "../src/scripts/united-check-budget";
+import { applyUnitedObservation, classifyCheckResult } from "../src/scripts/united-verdict";
 import { BROWSER_USER, useHostFacts } from "../src/utils/checking-browser";
 import { makeFreshDb, openFileDb, utc } from "./helpers";
 import {
@@ -460,17 +461,23 @@ describe("the ledger", () => {
       const dir = mkdtempSync(join(tmpdir(), "united-list-"));
       let added = 0;
       try {
+        // Making the tables takes most of a new file's time: made once, copied after.
+        const blank = join(dir, "blank.sqlite");
+        withBoot(blank, () => {});
         for (let run = 0; run < 60; run++) {
           const path = join(dir, `${run}.sqlite`);
+          copyFileSync(blank, path);
           const starts = Array.from({ length: Math.floor(rand() * 300) }, () =>
             Math.floor(now - rand() * 26 * HOUR * 1000)
           ).sort((a, b) => a - b);
           withBoot(path, (handle) => {
             setMeta(handle, "united_check_budget", JSON.stringify(starts), "UA");
             const rows = Math.floor(rand() * 400);
-            for (let i = 0; i < rows; i++) {
-              logCheck(handle, Math.floor((now - rand() * 26 * HOUR * 1000) / 1000), i);
-            }
+            handle.transaction(() => {
+              for (let i = 0; i < rows; i++) {
+                logCheck(handle, Math.floor((now - rand() * 26 * HOUR * 1000) / 1000), i);
+              }
+            })();
           });
           const without = withBoot(path, (handle) => unitedBudgetState(handle, now).used);
           const picked = starts.filter(() => rand() < 0.1);
@@ -527,6 +534,62 @@ describe("the ledger", () => {
         });
         const now = (T0 + 200 * 300) * 1000;
         expect(withBoot(path, (handle) => unitedBudgetState(handle, now).used)).toBe(200);
+      } finally {
+        rmSync(dir, { recursive: true, force: true });
+      }
+    });
+
+    test("a check that found another plane on the flight is one check, though it logs two rows", () => {
+      // The page names the plane on the flight. When it is not the one we
+      // expected, the check logs a row for each (the second is the swap
+      // capture). 19 Dec 2026: a boot read 18 such checks as 36 and the
+      // gauge went from 347 to 365 with no check made.
+      const EXPECTED = "N100UA";
+      const ON_FLIGHT = "N200UA";
+      const page = (tail: string) => ({
+        hasStarlink: false,
+        tailNumber: tail,
+        shipNumber: null,
+        aircraftType: null,
+        wifiProvider: "Viasat",
+        flightNumber: "100",
+        date: "2026-12-01",
+        origin: "SFO",
+        destination: "EWR",
+      });
+      const dir = mkdtempSync(join(tmpdir(), "united-swap-"));
+      const path = join(dir, "db.sqlite");
+      try {
+        // Two swaps, the second with its rows either side of an hour's edge,
+        // then a check of the plane the swaps found: that one is its own check.
+        const checks: Array<[number, string, string]> = [
+          [T0 + 600, EXPECTED, ON_FLIGHT],
+          [T0 + HOUR - 1, EXPECTED, ON_FLIGHT],
+          [T0 + HOUR + 120, ON_FLIGHT, ON_FLIGHT],
+        ];
+        withBoot(path, (handle) => {
+          for (const [at, expected, seen] of checks) {
+            setSystemTime(new Date(at * 1000));
+            expect(claimUnitedCheck(handle, "settle", at * 1000)).toBe(true);
+            applyUnitedObservation(handle, classifyCheckResult(page(seen), expected, new Map()), {
+              flightNumber: "UA100",
+              aircraftType: null,
+            });
+            endUnitedCheck(handle);
+          }
+          // The second swap's capture row lands a second later, in the next hour.
+          handle
+            .query(
+              "UPDATE starlink_verification_log SET checked_at = ? WHERE id = (SELECT MAX(id) - 1 FROM starlink_verification_log)"
+            )
+            .run(T0 + HOUR);
+          const rows = handle
+            .query("SELECT COUNT(*) AS n FROM starlink_verification_log WHERE source = 'united'")
+            .get() as { n: number };
+          expect(rows.n).toBe(5);
+        });
+        const now = (T0 + 2 * HOUR) * 1000;
+        expect(withBoot(path, (handle) => unitedBudgetState(handle, now).used)).toBe(3);
       } finally {
         rmSync(dir, { recursive: true, force: true });
       }

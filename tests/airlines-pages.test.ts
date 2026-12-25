@@ -136,26 +136,36 @@ describe("hub /airlines index", () => {
   const listTables = (body: string) =>
     (body.match(/<table[\s\S]*?<\/table>/g) ?? []).filter((t) => !t.includes("data-count-rows="));
 
+  // The status column shows from sm, and only in a table frame as wide as that
+  // table's columns need: at a reader's larger text a tablet's frame is
+  // narrower, and the columns pushed the table past its panel. Elsewhere the
+  // pill is under the name.
+  const BESIDE_NAME = /hidden sm:@min-\[[\d.]+rem\]:table-cell/;
+  // Beside the name a pill's words are held together by no-break spaces, so
+  // it breaks only before its scope; the text is the same.
+  const words = (html: string | undefined) => html?.replace(/\u00a0/g, " ");
+
   test("on a phone the stage sits under the airline's name, in every table: a third column cut the figures off at 360px", async () => {
     const body = await (await get("/airlines", hub.canonicalHost)).text();
     const tables = listTables(body);
     expect(tables.length).toBeGreaterThanOrEqual(2);
     for (const table of tables) {
       const status = table.match(/<th[^>]*>Status<\/th>/)?.[0] ?? "";
-      expect(status).toContain("hidden sm:table-cell");
+      expect(status).toMatch(BESIDE_NAME);
       const rows = table.match(/<tr>[\s\S]*?<\/tr>/g)?.slice(1) ?? [];
       expect(rows.length).toBeGreaterThan(0);
       for (const row of rows) {
         const cells = row.match(/<td[\s\S]*?<\/td>/g) ?? [];
-        // The same pill twice: under the name below sm, in its own column from sm up.
+        // The same pill twice: under the name where the column is hidden, in
+        // its own column where it shows.
         const underName = cells[0].match(
-          /<span class="[^"]*sm:hidden[^"]*">(<span[\s\S]*?<\/span>)<\/span>/
+          /<span class="[^"]*sm:@min-\[[\d.]+rem\]:hidden[^"]*">(<span[\s\S]*?<\/span>)<\/span>/
         );
         expect(underName).not.toBeNull();
-        expect(cells[1]).toContain("hidden sm:table-cell");
+        expect(cells[1]).toMatch(BESIDE_NAME);
         const inColumn = cells[1].match(/<span class="[^"]*" style="[^"]*">[^<]+<\/span>/);
         expect(inColumn).not.toBeNull();
-        expect(underName?.[1]).toBe(inColumn?.[0]);
+        expect(words(underName?.[1])).toBe(words(inColumn?.[0]));
       }
     }
   });
@@ -215,7 +225,9 @@ describe("hub /airlines index", () => {
   // text, and display:none keeps one of them out of each width's reading.
   test("a row's stage is real text in both layouts, each hidden at the other's widths", async () => {
     const body = await (await get("/airlines", hub.canonicalHost)).text();
-    expect(body).not.toContain("data-label=");
+    // The stylesheet draws only a stacked count's and date's heading words.
+    const drawn = new Set([...body.matchAll(/data-label="([^"]*)"/g)].map((m) => m[1]));
+    expect([...drawn].sort()).toEqual(["As of", "With Starlink"]);
     const tables = listTables(body);
     expect(tables.length).toBeGreaterThanOrEqual(2);
     let rowsRead = 0;
@@ -223,12 +235,12 @@ describe("hub /airlines index", () => {
       for (const row of table.match(/<tr>[\s\S]*?<\/tr>/g)?.slice(1) ?? []) {
         const [name, status] = row.match(/<td[\s\S]*?<\/td>/g) ?? [];
         const phone = name.match(
-          /<span class="mt-1\.5 block sm:hidden"><span[^>]*>([^<]+)<\/span>/
+          /<span class="mt-1\.5 block [^"]*sm:@min-\[[\d.]+rem\]:hidden"><span[^>]*>([^<]+)<\/span>/
         )?.[1];
         const wide = status.match(/<span[^>]*>([^<]+)<\/span>/)?.[1];
         expect(phone).toBeDefined();
-        expect(phone).toBe(wide);
-        expect(status).toContain("hidden sm:table-cell");
+        expect(phone).toBe(words(wide));
+        expect(status).toMatch(BESIDE_NAME);
         rowsRead++;
       }
     }

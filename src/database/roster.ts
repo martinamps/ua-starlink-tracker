@@ -46,6 +46,20 @@ export function fleetRoster(db: Database, airline: AirlineFilter): RosterTail[] 
 }
 
 /**
+ * How long a tail can be missing from its airline's fleet source before it
+ * leaves the roster. The fleet sync re-stamps last_seen_at on every tail the
+ * source lists, daily, so a tail this far behind the airline's newest stamp
+ * has left the source's fleet: retired, sold, or moved to another airline
+ * (Republic's E170s fly for American; N27602 is Boeing's own MAX 10).
+ * Measured against the airline's newest stamp, not the clock, so a sync
+ * outage drops nobody. That stamp leaves out rows the sheet (its Future tab
+ * too) or a sighting created: they are stamped once, the day they arrive, and
+ * would otherwise move it while the sync is down. A tail a Starlink list
+ * names stays: the sheet is evidence too.
+ */
+export const LEFT_FLEET_AFTER_SEC = 14 * 24 * 3600;
+
+/**
  * A row that stands only on our own sightings of the tail on a United number
  * (sighted-tails.ts) is there so discovery can read it, not to grow the
  * denominator: it joins the roster once FR24's list or the sheet names it, or
@@ -53,12 +67,20 @@ export function fleetRoster(db: Database, airline: AirlineFilter): RosterTail[] 
  */
 function readFleetRoster(db: Database, airline: AirlineFilter): RosterTail[] {
   const q = withAirline(
-    `SELECT uf.airline, uf.tail_number, uf.aircraft_type, uf.fleet, uf.operated_by,
+    `WITH newest AS (
+       SELECT airline, MAX(last_seen_at) AS seen FROM united_fleet
+       WHERE COALESCE(first_seen_source, '') NOT IN ('spreadsheet', 'sighting', 'sheet_future')
+       GROUP BY airline
+     )
+     SELECT uf.airline, uf.tail_number, uf.aircraft_type, uf.fleet, uf.operated_by,
             uf.starlink_status, uf.verified_wifi, uf.verified_at,
             ${tailEquippedSql("uf.tail_number", "uf.airline")} AS equipped,
             ${listedVerifiedSql("uf.tail_number", "uf.airline")} AS listed_verified,
             uf.sighting_only
-     FROM united_fleet uf WHERE 1=1`,
+     FROM united_fleet uf LEFT JOIN newest n ON n.airline = uf.airline
+     WHERE (n.seen IS NULL OR uf.last_seen_at >= n.seen - ${LEFT_FLEET_AFTER_SEC}
+            OR EXISTS (SELECT 1 FROM starlink_planes _sp
+                       WHERE _sp.TailNumber = uf.tail_number AND _sp.airline = uf.airline))`,
     airline,
     "uf"
   );

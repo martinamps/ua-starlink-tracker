@@ -38,9 +38,9 @@ export const content: AirlineContent = {
           a: () => (
             <p>
               It depends on the aircraft. As of June 2026 most 777-300ERs, A350s, A220s and E190s
-              had it, and Air France plans the whole fleet by the end of 2026. Per-aircraft status
-              comes from a dated copy of the FlyerTalk Air France fleet guide, a community-curated
-              list.
+              had it, and Air France said in November 2026 that it aimed for the whole fleet in
+              2027. Per-aircraft status comes from a dated copy of the FlyerTalk Air France fleet
+              guide, a community-curated list.
             </p>
           ),
         },

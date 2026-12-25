@@ -120,12 +120,17 @@
  *                    flight_notice: subscribed | unsubscribed | sent | gone |
  *                    failed | expired (normalizeNoticeAction)            (6)
  *                    fleet_page.hangar_replay: started | linked |
- *                    finished (normalizeHangarReplayAction)              (3)
+ *                    finished | auto | autoend | autostop
+ *                    (normalizeHangarReplayAction)                       (6)
  *                    home_page.step: shown | focused | typed | sent |
  *                    scrolled | route_focused | route_sent | route_dated
  *                    (normalizeHomeStepWord)                             (8)
  *                    check_trip.step: shown | read | answered
  *                    (normalizeCheckTripStep)                            (3)
+ *                    flight_answer.view: type_asked | type_entered |
+ *                    route_asked | route_entered, on a hub answer whose
+ *                    airline's statement asks for a type or a route
+ *                    (normalizeStatementAskStep)                         (4)
  *   answer:          flight_answer.view: yes | no | likely | unknown |
  *                    not_found (normalizeAnswerKind)                     (5)
  *   reason:          flight_answer.view only on a dated no or likely
@@ -133,6 +138,10 @@
  *                    passed | far | failed | no_route | unlisted |
  *                    none_likely | not_better | other_route
  *                    (normalizeRouteLineMiss)                           (10)
+ *                    flight_lookup.untracked only when no airline code
+ *                    could be read from the input: number_only |
+ *                    code_only | too_long | word_number | words | other
+ *                    (classifyUnparsedShape)                             (6)
  *   via:             plan.view: link | form (normalizePlanVia)           (2)
  *                    newly_equipped.view: since, a view that came through
  *                    the "since your last visit" line's link; none on any
@@ -158,7 +167,7 @@
  *                    in server/client-ip.ts)                          (5)
  */
 
-import { detectAirline } from "../airlines/flight-number";
+import { canonicalFlightInput, detectAirline } from "../airlines/flight-number";
 import {
   AIRLINES,
   SUBFLEET_KEYS,
@@ -204,7 +213,9 @@ import {
   type RouteLineAnswer,
   type RouteLineMiss,
   SCREEN_WIDTHS,
+  STATEMENT_ASK_STEPS,
   type ScreenWidth,
+  type StatementAskStep,
 } from "./view-words";
 
 export type Tags = Record<string, string | number>;
@@ -1375,6 +1386,11 @@ export function normalizeRouteLineMiss(raw: string | null | undefined): RouteLin
   return ROUTE_LINE_MISSES.find((m) => m === raw) ?? null;
 }
 
+/** A hub answer's step at the box its airline's statement opens, or null. */
+export function normalizeStatementAskStep(raw: string | null | undefined): StatementAskStep | null {
+  return STATEMENT_ASK_STEPS.find((s) => s === raw) ?? null;
+}
+
 // flight_answer.extension_line (server/view-count.ts): a word a browser sends.
 export function normalizeExtensionLineAction(
   raw: string | null | undefined
@@ -1540,6 +1556,40 @@ export function normalizeCarrierPrefix(flightNumber: string | null | undefined):
     .match(/^([A-Z][A-Z0-9]|\d[A-Z])\d/);
   if (!m) return "other";
   return UNTRACKED_PREFIXES.has(m[1]) || AIRLINES[m[1]] ? m[1] : "other";
+}
+
+/**
+ * What an untracked look-up no airline code could be read from looked like
+ * (askedCarrierCode's "unparsed"), as one of six words; nothing typed is kept.
+ * number_only: digits alone (1736). code_only: an airline code with no number
+ * (DL, SWA). too_long: a code with five digits or more (DL12345). word_number:
+ * four letters or more then digits, as an airline's name typed for its code
+ * (EMIRATES215); spaces go, so "call me 5551234" reads so too. words: letters
+ * alone (DELTA, "flight to paris"). other: anything else.
+ */
+export const UNPARSED_SHAPES = [
+  "number_only",
+  "code_only",
+  "too_long",
+  "word_number",
+  "words",
+  "other",
+] as const;
+export type UnparsedShape = (typeof UNPARSED_SHAPES)[number];
+
+const AIRLINE_CODE = String.raw`(?:[A-Z][A-Z0-9]|\d[A-Z]|[A-Z]{3})`;
+const SHAPE_RULES: ReadonlyArray<readonly [RegExp, UnparsedShape]> = [
+  [/^\d+$/, "number_only"],
+  [new RegExp(`^${AIRLINE_CODE}$`), "code_only"],
+  [new RegExp(`^${AIRLINE_CODE}\\d{5,}[A-Z]?$`), "too_long"],
+  [/^\p{L}{4,}\d+$/u, "word_number"],
+  [/^\p{L}+$/u, "words"],
+];
+
+/** The UnparsedShape of a flight-number input (separators out, as the lookup reads it). */
+export function classifyUnparsedShape(flightNumber: string | null | undefined): UnparsedShape {
+  const fn = canonicalFlightInput(flightNumber ?? "");
+  return SHAPE_RULES.find(([rule]) => rule.test(fn))?.[1] ?? "other";
 }
 
 /** Bounded-cardinality bucket for how many calendar days ahead a flight lookup's date is. */
@@ -1779,7 +1829,7 @@ export const COUNTERS = {
   // A sheet-listed tail counted on our first Starlink read (first-read.ts),
   // and how each such count ended. tags: outcome (counted|confirmed|
   //   taken_back), reason (first_read for counted; second_read for confirmed;
-  //   other_provider|sheet_delisted for taken_back), path (verifier|reconcile),
+  //   other_provider|sheet_delisted|no_wifi for taken_back), path (verifier|reconcile),
   //   airline. taken_back over counted is the rule's error rate: none in the
   //   30 days it was backtested on.
   FIRST_READ_COUNT: "consensus.first_read_count",
@@ -1852,8 +1902,9 @@ export const COUNTERS = {
   // A flight-number lookup for a carrier we don't answer (web, REST, MCP) —
   // demand for the next airline. tags: airline (always unmapped),
   // prefix (normalizeCarrierPrefix), route (check_flight|check_any_flight|
-  // predict_flight|mcp), caller (classifyLookupCaller | mcp). The open-ended
-  // code asked is in the asked-airline log line, not a tag.
+  // predict_flight|mcp), caller (classifyLookupCaller | mcp), and reason
+  // (UnparsedShape) only when no airline code could be read from the input.
+  // The open-ended code asked is in the asked-airline log line, not a tag.
   FLIGHT_LOOKUP_UNTRACKED: "flight_lookup.untracked",
   // A request-path live FR24 assignment lookup that reached FR24 (queue sheds
   // are refunded and not counted) — each airline's share. tags: airline
@@ -1908,6 +1959,8 @@ export const COUNTERS = {
   //   two were counted. A dated no or likely answer on an airline site that
   //   drew no route line also carries reason (RouteLineMiss: why not); one
   //   that drew it carries none, and its route_line{action:shown} says so.
+  //   A hub answer whose airline's statement asks for an aircraft type or a
+  //   route carries action (StatementAskStep: the box opened, or answered).
   //   Sent by our own script once per view, wherever the
   //   answer was drawn: the dated page, with or without its live re-check,
   //   and the hub's form. Never for a preload, a reload or a step back.
@@ -1992,12 +2045,17 @@ export const COUNTERS = {
   //   (client/hangar-replay.ts) — tags: airline, action (started: Play
   //   pressed from the first day; linked: the first Play on a page opened at
   //   the replay's own address /fleet/replay, from its year's first frame or
-  //   the first day, counted instead of started; finished: a play that
-  //   reached today, not a scrub to it). Each at most once a page load, so
-  //   started + linked over the fleet_page.view part:hangar count is the
-  //   share of visits that played, linked the plays shared links brought,
-  //   and finished over both how many watched to the end. Never the page,
-  //   a tail, a date or the visitor.
+  //   the first day, counted instead of started; finished: a pressed play
+  //   that reached today, not a scrub to it; auto: a replay that began on its
+  //   own when the hangar came into view, never counted as started; autoend:
+  //   one that reached today untouched; autostop: one the visitor stopped
+  //   first, by Pause, Done or the slider). Each at most once a page load,
+  //   so started + linked over the fleet_page.view part:hangar count is the
+  //   share of visits that pressed Play, auto the share that saw it move
+  //   unasked, autostop over auto how many turned that away, linked the
+  //   plays shared links brought, and finished over started + linked how
+  //   many watched a pressed play to the end. Never the page, a tail, a
+  //   date or the visitor.
   HANGAR_REPLAY: "fleet_page.hangar_replay",
   // The newly-equipped log (/newly-equipped) looked at in a browser
   //   (client/entries/newly-equipped.ts) — tags: airline (the site: the hub
@@ -2165,6 +2223,12 @@ export const GAUGES = {
   // tags: aircraft_type (family), airline
   FLEET_PROGRESS_UNATTRIBUTED: "fleet_progress.unattributed",
 
+  // The other side of that gap, for a type the airline calls fully connected:
+  // roster tails of the type beyond the airline's own dated connected count.
+  // Above 0, the type rule names none it hasn't named already
+  // (database.ts typeRuleCounts). tags: aircraft_type (family), airline
+  TYPE_RULE_OVER_CHART: "fleet_progress.type_rule_over_chart",
+
   // FAA registry sync results. tags: state (resolved|not_in_master|starlink_flagged), airline
   FAA_REGISTRY_TAILS: "faa_registry.tails",
 
@@ -2250,7 +2314,7 @@ export const GAUGES = {
   // (src/scripts/odds-calibration.ts): the share of ADS-B departures that flew
   // Starlink minus the mean odds shown for them, in points (positive = the
   // odds ran low), and how many departures that pools.
-  // tags: airline, subfleet (mainline|express|all), horizon (3d|7d|14d|21d),
+  // tags: airline, subfleet (mainline|express|all), horizon (2d|3d|7d|14d|21d),
   //   arm (shown: as served | projected: with each type's install pace
   //   carried to the departure; gap only)
   ODDS_CALIBRATION_GAP_POINTS: "odds_calibration.gap_points",
@@ -2304,6 +2368,11 @@ export const DISTRIBUTIONS = {
 
   // Past-dated upcoming_flights rows pruned per sweep (graph as sum) — tags: airline
   UPCOMING_PRUNED: "upcoming.pruned",
+
+  // Legs one schedule read held back because they overlap another leg of the
+  // same plane (withoutOverlappingLegs); one point per read that held any.
+  // Graph as sum — tags: airline
+  UPCOMING_OVERLAP_HELD: "upcoming.overlap_held",
 
   // A stored onboard speed check's medians' inputs, one point per stored
   // result: download in Mbps and round trip in ms, to our server.

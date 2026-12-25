@@ -418,8 +418,11 @@ export function flownFeedState(history: readonly AssignmentLogRow[]): WatchFeedS
 const FLOWN_CONFIRMED_WITHIN_SEC = 6 * 3600;
 
 /** Was the record still the flight's assignment when it left, by the live feed's rule. */
-export function flownConfirmed(record: AssignmentLogRow): boolean {
+export function flownConfirmed(
+  record: Pick<AssignmentLogRow, "departure_time" | "last_seen" | "withdrawn_at">
+): boolean {
   return (
+    !record.withdrawn_at &&
     record.departure_time !== null &&
     record.last_seen >= record.departure_time - FLOWN_CONFIRMED_WITHIN_SEC
   );

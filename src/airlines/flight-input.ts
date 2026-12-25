@@ -21,6 +21,24 @@ export function stripFlightNumberZeros(flightNumber: string): string {
   return flightNumber.replace(/^([A-Z]+)0+(?=\d)/, "$1");
 }
 
+/**
+ * A flight typed with its airline's three-letter ICAO code, spelled with the
+ * IATA code: SWA123 → WN123 when `designators` (ICAO → IATA) holds SWA.
+ * Separators go as canonicalFlightInput takes them; zero-padding stays. Three
+ * letters then a digit can't be an IATA code's number, whose third character
+ * is a digit, so no IATA spelling is read as ICAO. Anything else comes back
+ * as canonicalFlightInput gave it.
+ */
+export function designatorFlight(
+  input: string,
+  designators: Readonly<Record<string, string>>
+): string {
+  const fn = canonicalFlightInput(input);
+  const m = fn.match(/^([A-Z]{3})(\d{1,4})$/);
+  const iata = m && Object.hasOwn(designators, m[1]) ? designators[m[1]] : undefined;
+  return iata && m ? `${iata}${m[2]}` : fn;
+}
+
 /** One carrier's permalink rules as plain data (flightInputRules builds it). */
 export interface FlightInputRules {
   iata: string;

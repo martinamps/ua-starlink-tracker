@@ -57,6 +57,7 @@ import {
   type LookupCaller,
   type Tags,
   bucketDaysOut,
+  classifyUnparsedShape,
   metrics,
   normalizeAirlineTag,
   normalizeCarrierPrefix,
@@ -231,20 +232,49 @@ function malformedNumberCarrier(
 /** Count a not_tracked lookup by the prefix asked for — every renderer of a
  * not_tracked decision calls this, so REST and MCP demand land in one series.
  * The metric's prefix is bounded; the asked-airline log line keeps every code,
- * with who asked, for the by-airline read. */
+ * with who asked, for the by-airline read. An input no code could be read
+ * from carries its shape (classifyUnparsedShape) on both, never its text. */
 export function recordUntrackedLookup(
   flightNumber: string,
   route: "check_flight" | "check_any_flight" | "predict_flight" | "mcp",
   site: string,
   by: AskedBy
 ): void {
+  const code = askedCarrierCode(flightNumber);
+  const shape = code === "unparsed" ? classifyUnparsedShape(flightNumber) : undefined;
   metrics.increment(COUNTERS.FLIGHT_LOOKUP_UNTRACKED, {
     airline: "unmapped",
     prefix: normalizeCarrierPrefix(flightNumber),
     route,
     caller: by.caller,
+    ...(shape ? { reason: shape } : {}),
   });
-  logAskedAirline({ kind: "flight", code: askedCarrierCode(flightNumber), route, site, by });
+  logAskedAirline({ kind: "flight", code, shape, route, site, by });
+}
+
+/**
+ * A person's ask of a flight of an airline held only by its statement: which
+ * canonical number, and what the answer said, on the asked-airline log. A
+ * number is an open space, so it is a log line and never a tag. Robots,
+ * assistants and askers off our pages write nothing: the read names the
+ * flights people ask, which one crawler's sweep would swamp.
+ */
+export function recordStatementFlightAsk(
+  cfg: AirlineConfig,
+  normalized: string,
+  outcome: VerdictTelemetry["outcome"],
+  by: AskedBy
+): void {
+  if (!cfg.statementRule || by.asker !== "people") return;
+  logAskedAirline({
+    kind: "statement",
+    code: cfg.iata,
+    flight: normalized,
+    outcome,
+    route: "check_any_flight",
+    site: "ALL",
+    by,
+  });
 }
 
 /**
@@ -1932,6 +1962,7 @@ async function verdictFromRows(
           nowMs: now * 1000,
           scheduled: scheduledAircraft(cfg, reader, normalized, date, live, leg),
           onLeg: legFilter(leg),
+          route: leg,
           // With no lookup's answer in hand, the mark the last one left stands in.
           unreadAircraft:
             unreadAircraft(raw) > 0 ||
@@ -1952,12 +1983,17 @@ async function verdictFromRows(
     deps.predict ??
     ((r: ScopedReader, fn: string) =>
       predictLegOrFlight(r, fn, leg?.origin ?? null, leg?.destination ?? null, now));
+  const pred = predict(reader, normalized);
   return {
     verdict: {
       kind: "prediction",
       window,
       normalized,
-      pred: predict(reader, normalized),
+      // The date is near enough to look up, our own list holds no Starlink
+      // plane for the flight, and the lookup that would have named its plane
+      // was refused or failed. The odds count neither, so the figure stands
+      // and its grade does not: our extension shows no badge on a low grade.
+      pred: fr24Error ? { ...pred, confidence: "low" } : pred,
       fr24Error,
       ...(fr24Shed ? { fr24Shed } : {}),
     },

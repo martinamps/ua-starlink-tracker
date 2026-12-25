@@ -1281,7 +1281,7 @@
         "by": "aircraft_type",
         "aircraft_type": null
       },
-      "reason": "It depends on the aircraft. SAS said on Sep 1, 2026 that all 81 of its A320neo aircraft are equipped with Starlink. It called the A320neo the first aircraft type in its fleet to be fully equipped, and said that for the remaining types installation preparations were progressing, with further installations planned before the end of 2026. We hold no SAS schedule, so a flight number alone can't tell us the aircraft: give the aircraft type your booking shows to get an answer for this flight.",
+      "reason": "It depends on the aircraft. SAS said on Sep 1, 2026 that all 81 of its A320neo aircraft are equipped with Starlink. It called the A320neo the first aircraft type in its fleet to be fully equipped, and said that for the remaining types installation preparations were progressing, with further installations planned before the end of 2026. On Dec 8, 2026, as Drive Tesla Canada reported, SAS said that its first A350 had completed its Starlink installation. We hold no SAS schedule, so a flight number alone can't tell us the aircraft: give the aircraft type your booking shows to get an answer for this flight.",
       "flights": []
     }
   },
@@ -1341,7 +1341,7 @@
         "by": "aircraft_type",
         "aircraft_type": "Airbus A320"
       },
-      "reason": "No yes or no for the aircraft type given (Airbus A320). SAS said on Sep 1, 2026 that all 81 of its A320neo aircraft are equipped with Starlink. A booking that says only A320 can mean an A320neo or an older A320, and SAS's statement is about the A320neo alone: check whether yours says A320neo. It called the A320neo the first aircraft type in its fleet to be fully equipped, and said that for the remaining types installation preparations were progressing, with further installations planned before the end of 2026.",
+      "reason": "No yes or no for the aircraft type given (Airbus A320). SAS said on Sep 1, 2026 that all 81 of its A320neo aircraft are equipped with Starlink. A booking that says only A320 can mean an A320neo or an older A320, and SAS's statement is about the A320neo alone: check whether yours says A320neo. It called the A320neo the first aircraft type in its fleet to be fully equipped, and said that for the remaining types installation preparations were progressing, with further installations planned before the end of 2026. On Dec 8, 2026, as Drive Tesla Canada reported, SAS said that its first A350 had completed its Starlink installation.",
       "flights": []
     }
   },
@@ -2123,7 +2123,7 @@
         "content": [
           {
             "type": "text",
-            "text": "✈️ Yes! Flight UA1001 on 2026-09-20 is scheduled on a verified Starlink aircraft:\n\n- UA1001 (SFO→EWR) on Boeing 737-900 tail N3001, operated by United Airlines. Departs 2026-09-20T15:00:00.000Z, arrives 2026-09-20T18:00:00.000Z.\n\nStarlink WiFi is free on all equipped United flights.\n\nLive answer, updated if the aircraft is swapped: https://unitedstarlinktracker.com/check-flight/UA1001/2026-09-20?utm_source=mcp"
+            "text": "✈️ Yes! Flight UA1001 on 2026-09-20 is scheduled on a verified Starlink aircraft:\n\n- UA1001 (SFO→EWR) on Boeing 737-900 tail N3001, operated by United Airlines. Departs 2026-09-20T15:00:00.000Z, arrives 2026-09-20T18:00:00.000Z.\n\nStarlink WiFi is free for MileagePlus members, in every class of service.\n\nLive answer, updated if the aircraft is swapped: https://unitedstarlinktracker.com/check-flight/UA1001/2026-09-20?utm_source=mcp"
           }
         ]
       }
@@ -2189,7 +2189,7 @@
         "content": [
           {
             "type": "text",
-            "text": "Likely yes — UA1005 on 2026-09-20 is assigned to a Starlink-listed aircraft not yet verified against united.com (via live tail lookup):\n\n- UA1005 (IAH→DEN) on Boeing 737-900 tail N3001 — tracked as Starlink (unverified). Departs 2026-09-20T14:00:00.000Z.\n\nStarlink WiFi is free on all equipped United flights."
+            "text": "Likely yes — UA1005 on 2026-09-20 is assigned to a Starlink-listed aircraft not yet verified against united.com (via live tail lookup):\n\n- UA1005 (IAH→DEN) on Boeing 737-900 tail N3001 — tracked as Starlink (unverified). Departs 2026-09-20T14:00:00.000Z.\n\nStarlink WiFi is free for MileagePlus members, in every class of service."
           }
         ]
       }
@@ -2457,7 +2457,7 @@
         "content": [
           {
             "type": "text",
-            "text": "✈️ Yes! Flight UA1001 on 2026-09-20 is scheduled on a verified Starlink aircraft:\n\n- UA1001 (SFO→EWR) on Boeing 737-900 tail N3001, operated by United Airlines. Departs 2026-09-20T15:00:00.000Z, arrives 2026-09-20T18:00:00.000Z.\n\nStarlink WiFi is free on all equipped United flights.\n\nLive answer, updated if the aircraft is swapped: https://unitedstarlinktracker.com/check-flight/UA1001/2026-09-20?utm_source=mcp"
+            "text": "✈️ Yes! Flight UA1001 on 2026-09-20 is scheduled on a verified Starlink aircraft:\n\n- UA1001 (SFO→EWR) on Boeing 737-900 tail N3001, operated by United Airlines. Departs 2026-09-20T15:00:00.000Z, arrives 2026-09-20T18:00:00.000Z.\n\nStarlink WiFi is free for MileagePlus members, in every class of service.\n\nLive answer, updated if the aircraft is swapped: https://unitedstarlinktracker.com/check-flight/UA1001/2026-09-20?utm_source=mcp"
           }
         ]
       }
@@ -2523,7 +2523,7 @@
         "content": [
           {
             "type": "text",
-            "text": "✈️ Yes! Flight AS100 on 2026-09-20 is scheduled on a verified Starlink aircraft:\n\n- AS100 (SEA→LAX) on Boeing 737-900 tail N601AS, operated by United Airlines. Departs 2026-09-20T18:00:00.000Z, arrives 2026-09-20T21:00:00.000Z.\n\nStarlink WiFi is free on all equipped Alaska flights.\n\nLive answer, updated if the aircraft is swapped: https://alaskastarlinktracker.com/check-flight/AS100/2026-09-20?utm_source=mcp"
+            "text": "✈️ Yes! Flight AS100 on 2026-09-20 is scheduled on a verified Starlink aircraft:\n\n- AS100 (SEA→LAX) on Boeing 737-900 tail N601AS, operated by United Airlines. Departs 2026-09-20T18:00:00.000Z, arrives 2026-09-20T21:00:00.000Z.\n\nStarlink WiFi is free for Atmos Rewards members on Starlink-equipped Alaska aircraft, thanks to T-Mobile.\n\nLive answer, updated if the aircraft is swapped: https://alaskastarlinktracker.com/check-flight/AS100/2026-09-20?utm_source=mcp"
           }
         ]
       }

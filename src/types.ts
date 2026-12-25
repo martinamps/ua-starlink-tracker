@@ -1,6 +1,7 @@
 // Shared types for the application
 
 import type { SUBFLEET_KEY_LIST } from "./airlines/registry";
+import type { FirstReadTakeBackReason } from "./database/first-read";
 import type { AirlineChartCount } from "./database/roster";
 import type { ShopExitColumns, ShopExitFacts, ShopExitTimelineColumns } from "./database/shop-exit";
 import type { EquippedTier } from "./database/sql/equipped";
@@ -101,8 +102,9 @@ export interface ReportedInstall extends RecentInstall {
   checks_since_listed: number;
   /** Unix seconds when a first-read count of this tail was taken back; null if none was. */
   first_read_taken_back_at?: number | null;
-  /** Why it was: our later read named another provider, or the sheet dropped the row. */
-  first_read_taken_back_reason?: "other_provider" | "sheet_delisted" | null;
+  /** Why it was: our later read named another provider, the sheet dropped the
+   * row, or our checks settled the tail on no Wi-Fi. */
+  first_read_taken_back_reason?: FirstReadTakeBackReason | null;
   /** The ferry out of a fit line a count of this tail stood on until its five
    * days ran out with no Starlink read (sql/equipped.ts, evidence 7); null if none did. */
   shop_exit_taken_back?: ShopExitFacts | null;
@@ -310,7 +312,7 @@ export interface FleetPageData {
   anchors: FleetAnchorRow[];
   /** Per-tail pipeline states (empty until the color-grid ingest has run and validated). */
   progressTails: FleetProgressTailRow[];
-  /** Recent pipeline transitions + confirmed-live installs, newest first. */
+  /** Recent pipeline transitions + newly counted planes, newest first. */
   movements: FleetMovement[];
   /** Sheet-listed tails no count includes, with the reason (United's page only). */
   sheetReported: ReportedInstall[];
@@ -403,13 +405,14 @@ export interface PipelineEventRow {
   observed_at: number;
 }
 
-/** One line of the movements feed: pipeline transitions merged with
- * confirmed-live installs from the roster data. */
+/** One line of the movements feed: pipeline transitions merged with newly
+ * counted planes, "confirmed" or "listed" by their tier (sql/equipped.ts
+ * equippedTier), so a line says what the plane's own page says. */
 export interface FleetMovement {
   date: string; // YYYY-MM-DD
   tail: string;
   type_code: string;
-  kind: PipelineEventKind | "confirmed";
+  kind: PipelineEventKind | "confirmed" | "listed";
   mod_location: string | null;
 }
 

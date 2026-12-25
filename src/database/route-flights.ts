@@ -2,7 +2,7 @@ import type { Database } from "bun:sqlite";
 import { canonicalPermalinkFor, slotFlightKey } from "../airlines/flight-number";
 import { AIRLINES } from "../airlines/registry";
 import { departureLocalDate } from "./assignment-log";
-import { getDepartureSlots, slotScope } from "./database";
+import { getDepartureSlots, historyCorroborated, slotScope } from "./database";
 import { listedVerifiedSql, settledNegativeJoin, tailEquippedSql } from "./sql/equipped";
 import { SUPERSEDED_FUTURE_LEG, tailAircraftTypeSql } from "./sql/fragments";
 import { DEPARTURE_WINDOW_SEC } from "./sql/windows";
@@ -33,7 +33,15 @@ export interface RouteFlightLeg {
   settled_negative: boolean;
   /** When this tail was last seen on the leg; the newest tail per day wins a swap. */
   last_seen: number;
+  /** The tail was taken off the leg (withdrawn_at): the leg stands and its plane doesn't. */
+  withdrawn: boolean;
 }
+
+/** Which of two rows speaks for one departure: the plane seen on it last, even
+ * one since taken off. That sighting already showed the flight leave the other
+ * plane, and nobody has seen it go back. */
+export const outranks = (a: RouteFlightLeg, b: RouteFlightLeg): boolean =>
+  a.last_seen > b.last_seen;
 
 type LegFilter = { origin: string; destination: string } | null;
 
@@ -46,7 +54,7 @@ export interface KeptFlightLeg extends RouteFlightLeg {
 type LegSource = "log" | "kept";
 
 const KEPT_COLUMNS = `airline, flight_number, dep_date, departure_airport, arrival_airport,
-  departure_time, arrival_time, tail_number, first_seen, last_seen`;
+  departure_time, arrival_time, tail_number, first_seen, last_seen, withdrawn_at`;
 
 const LEG_TABLES: Record<LegSource, string> = {
   log: "flight_assignment_log",
@@ -85,6 +93,7 @@ function loggedLegs(
     .query(
       `SELECT uf.airline, uf.flight_number, uf.departure_airport, uf.arrival_airport, uf.dep_date,
               uf.departure_time, uf.arrival_time, uf.tail_number, uf.last_seen, uf.first_seen,
+              uf.withdrawn_at,
               ${tailAircraftTypeSql("uf.tail_number", "uf.airline")} AS aircraft_type,
               CASE WHEN ${tailEquippedSql("uf.tail_number", "uf.airline")} THEN 1 ELSE 0 END
                 AS equipped,
@@ -107,6 +116,7 @@ function loggedLegs(
     tail_number: string;
     last_seen: number;
     first_seen: number;
+    withdrawn_at: number | null;
     aircraft_type: string | null;
     equipped: number;
     listed_verified: number;
@@ -125,6 +135,7 @@ function loggedLegs(
     verified: r.equipped === 1 && r.listed_verified === 1,
     settled_negative: r.settled_negative === 1,
     last_seen: r.last_seen,
+    withdrawn: r.withdrawn_at !== null,
     ...(source === "kept" ? { first_seen: r.first_seen } : {}),
   }));
 }
@@ -164,6 +175,7 @@ function scheduledLegs(
             verified: s.equipped === 1 && s.verified_wifi === "Starlink",
             settled_negative: s.settled_negative === 1,
             last_seen: s.last_updated,
+            withdrawn: false,
           },
         ]
       : []
@@ -186,6 +198,84 @@ export function getRouteFlightLegs(
     ...loggedLegs(db, airline, { origin, destination }, nowSec),
     ...scheduledLegs(db, airline, origin, destination, nowSec),
   ].filter((l) => marketed.test(l.flight_number));
+}
+
+/**
+ * Marketed numbers the assignment log's week and the flown record's year hold
+ * on a pair, one way round, under the route cache's own history rule with each
+ * local date as one sighting: a mainline number stands on one, since a daily
+ * long-haul is often looked up once; a regional or charter one needs two. A
+ * nonstop seen only by lookups (UA935 LHR-LAX) is on no route-cache row, so
+ * past the log's week the flown record is all that holds it.
+ */
+export function getFlownRouteNumbers(
+  db: Database,
+  airline: string,
+  origin: string,
+  destination: string
+): string[] {
+  const cfg = AIRLINES[airline];
+  if (!cfg) return [];
+  const scope = slotScope(airline, true);
+  const arm = (table: string) =>
+    `SELECT uf.airline, uf.flight_number, uf.dep_date,
+            uf.arrival_time - uf.departure_time AS block FROM ${table} uf
+     WHERE uf.departure_airport = ? AND uf.arrival_airport = ?
+       AND uf.departure_time IS NOT NULL AND ${scope.sql}`;
+  const params = [origin, destination, ...scope.params];
+  const rows = db
+    .query(`${arm("flight_assignment_log")} UNION ${arm("flown_assignments")}`)
+    .all(...params, ...params) as {
+    airline: string;
+    flight_number: string;
+    dep_date: string;
+    block: number | null;
+  }[];
+  const marketed = canonicalPermalinkFor(cfg);
+  const held = new Map<string, { days: Set<string>; block: number | null }>();
+  for (const r of rows) {
+    const fn = slotFlightKey(r.flight_number, r.airline) ?? r.flight_number;
+    if (!marketed.test(fn)) continue;
+    const seen = held.get(fn) ?? { days: new Set<string>(), block: null };
+    seen.days.add(r.dep_date);
+    seen.block ??= r.block;
+    held.set(fn, seen);
+  }
+  return [...held]
+    .filter(([fn, h]) => historyCorroborated(cfg, fn, { times: h.days.size, durationSec: h.block }))
+    .map(([fn]) => fn);
+}
+
+/**
+ * Local dates from `fromDate` on, oldest first, on which the airline's own
+ * Starlink planes flew a pair or are due to, either way round: the log's week
+ * and the flown record past it. Read by the plane, not the flight number,
+ * since Hawaiian's Airbuses fly under Alaska's numbers (AS810) and a reader
+ * that keeps only HA numbers finds no Hawaiian flight anywhere. The updater
+ * polls every listed Starlink plane and logs each schedule it reads, so a
+ * route those planes fly is here; an unlisted plane's route (a 717's) need
+ * not be, and its absence says nothing. Assignments taken back don't count.
+ */
+export function getStarlinkPairDates(
+  db: Database,
+  airline: string,
+  origin: string,
+  destination: string,
+  fromDate: string,
+  nowSec: number
+): string[] {
+  const arm = (table: string) =>
+    `SELECT uf.dep_date FROM ${table} uf
+     WHERE ((uf.departure_airport = ? AND uf.arrival_airport = ?)
+         OR (uf.departure_airport = ? AND uf.arrival_airport = ?))
+       AND uf.airline = ? AND uf.dep_date >= ? AND uf.withdrawn_at IS NULL
+       AND NOT (${SUPERSEDED_FUTURE_LEG})
+       AND ${tailEquippedSql("uf.tail_number", "uf.airline")}`;
+  const params = [origin, destination, destination, origin, airline, fromDate, nowSec];
+  const rows = db
+    .query(`${arm("flight_assignment_log")} UNION ${arm("flown_assignments")} ORDER BY 1`)
+    .all(...params, ...params) as { dep_date: string }[];
+  return rows.map((r) => r.dep_date);
 }
 
 /** Every logged leg of the airline, on every pair: the per-leg model's input. */

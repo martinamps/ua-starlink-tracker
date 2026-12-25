@@ -46,8 +46,19 @@ let browser: Browser;
 let db: Database;
 let app: ReturnType<typeof createApp>;
 
+/** Flight numbers answered with set odds, for cards where only the bar matters. */
+const SET_ODDS: Record<string, number> = { UA2901: 0.64, UA2902: 0.7, UA2903: 0.85, UA5901: 0.7 };
+
 /** What background.js does with a message, against the handlers in-process. */
 async function serverAnswer(message: Record<string, string | undefined>) {
+  const probability = SET_ODDS[message.flightNumber ?? ""];
+  if (probability) {
+    const prediction = { probability, confidence: "high", n_observations: 20 };
+    return {
+      success: true,
+      data: { hasStarlink: null, confidence: "predicted", prediction, flights: [] },
+    };
+  }
   const url = extLib.endpointFor(
     message.flightNumber,
     message.date,
@@ -266,6 +277,24 @@ browserDescribe(import.meta.path, NO_CHROMIUM, "content.js in a page", () => {
       expect((await run.badge("vs"))?.text).toBe("Starlink (likely)");
       // Both answers were already held: opening it twice asks nothing new.
       expect(typesAsked(run, "VS3")).toEqual([null, "Airbus A350"]);
+    }
+  );
+
+  // A flight number found in the card's text can be one leg of a connection,
+  // so only the card's own itinerary data can say that a card is one flight.
+  inPage(
+    "odds from 60% badge one United mainline flight, and nothing the card doesn't show to be one",
+    closedCard("nonstop", "United", tim(`ORD-EWR-UA-2901-${DAY}`)) +
+      closedCard("express", "United", tim(`ORD-CID-UA-5901-${DAY}`)) +
+      closedCard("connection", "United", tim(`ORD-DEN-UA-2901-${DAY}`, `DEN-LAX-UA-2902-${DAY}`)) +
+      closedCard("text", "United", `<div class="pIav2d">UA 2902</div>`) +
+      closedCard("textHigh", "United", `<div class="pIav2d">UA 2903</div>`),
+    async (run) => {
+      expect((await run.badge("nonstop"))?.text).toBe("Starlink ~64%");
+      expect(await run.badge("express")).toBeNull();
+      expect(await run.badge("connection")).toBeNull();
+      expect(await run.badge("text")).toBeNull();
+      expect((await run.badge("textHigh"))?.text).toBe("Starlink ~85%");
     }
   );
 

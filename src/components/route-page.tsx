@@ -1,3 +1,4 @@
+import { Fragment } from "react";
 import type { SiteConfig } from "../airlines/registry";
 import type { RouteFlightBoard } from "../api/route-flights";
 import { airportWithCode, routePairLabel } from "../utils/airport-places";
@@ -11,8 +12,8 @@ import {
   followSentence,
 } from "./outlook-copy";
 import { RouteFlightsSection } from "./route-flights";
-import { bestOddsRow, upcomingStarlink } from "./route-flights-copy";
-import { fmt, monthYear, pct, probTier } from "./ui/format";
+import { bestOddsRow, stillFlying, upcomingStarlink } from "./route-flights-copy";
+import { fmt, monthDay, monthYear, pct, probTier } from "./ui/format";
 import { Meter } from "./ui/meter";
 
 interface RoutePageProps {
@@ -34,6 +35,9 @@ interface RoutePageProps {
   /** The route's Starlink share by month and its types' install pace; absent
    * where we saw too few departures to state a month. */
   outlook?: RouteOutlookView | null;
+  /** Where no nonstop is likely: the types they fly, with each type page's
+   * count (app.ts routeTypeCounts). */
+  typeCounts?: RouteTypeCount[];
   pageLinks?: Link[];
   currentPath?: string;
 }
@@ -81,6 +85,36 @@ function RouteOutlookSection({ outlook }: { outlook: RouteOutlookView }) {
         </p>
       ))}
     </Section>
+  );
+}
+
+/** A type a route's nonstops fly, with its /fleet/{slug} page's count. */
+export interface RouteTypeCount {
+  short: string;
+  href: string;
+  starlink: number;
+  total: number;
+}
+
+/**
+ * Why no nonstop is likely, in the fleet's numbers: "These nonstops fly the
+ * 757 (0 of 61 have Starlink) and 777 (8 of 96)." Each type links its page.
+ */
+function RouteTypeCounts({ types, one }: { types: RouteTypeCount[]; one: boolean }) {
+  return (
+    <p className="mx-auto max-w-2xl text-sm text-secondary text-pretty">
+      {one ? "This nonstop flies the " : "These nonstops fly the "}
+      {types.map((t, i) => (
+        <Fragment key={t.href}>
+          {i > 0 && (i === types.length - 1 ? (types.length > 2 ? ", and " : " and ") : ", ")}
+          <a href={t.href} className={LINK}>
+            {t.short}
+          </a>
+          {` (${fmt(t.starlink)} of ${fmt(t.total)}${i === 0 ? " have Starlink" : ""})`}
+        </Fragment>
+      ))}
+      .
+    </p>
   );
 }
 
@@ -179,28 +213,46 @@ export function noneLikelySentence(board: RouteFlightBoard): string {
     : `The best of these nonstops has ${maybe} Starlink odds.`;
 }
 
+/** Every nonstop on the board has stopped flying the route, by the date of the
+ * last one seen; null while any still flies, or with none listed. */
+export function allStoppedSentence(board: RouteFlightBoard): string | null {
+  const last = board.flights.map((f) => f.not_seen_since ?? "").sort();
+  if (!last[0]) return null;
+  const since = monthDay(last[last.length - 1]);
+  return last.length === 1
+    ? `We haven't seen this nonstop since ${since}.`
+    : `We haven't seen any of these nonstops since ${since}.`;
+}
+
 /**
  * On a phone, where no nonstop is likely, or none can be told, the way to
  * connections comes straight after the answer. The page's own link to them
  * sits under the board and the month list, about two screens down at 390 px,
  * and a reader told "none" mostly stops there. A reader told "we can't tell"
  * has no nonstop to bet on either, and the planner may find a trip whose
- * legs have known odds. A board with both says each part. It keeps the
- * board's day, which the planner reads. From `sm` up the page is drawn as
- * before.
+ * legs have known odds. A board with both says each part, and so does one
+ * whose nonstops have all stopped; the other answers speak only of those that
+ * still fly. It keeps the board's day, which the planner reads. From `sm` up
+ * the page is drawn as before.
  */
-function PhoneConnections({ board, href }: { board: RouteFlightBoard; href: string }) {
-  const answer = noLikelyNonstop(board)
-    ? (mixedOddsSentence(board) ?? noneLikelySentence(board))
-    : nonstopOddsUnknown(board)
-      ? unknownOddsSentence(board)
-      : null;
-  if (!answer) return null;
+function PhoneConnections({ board: listed, href }: { board: RouteFlightBoard; href: string }) {
+  const board = stillFlying(listed);
+  const noneLikely = noLikelyNonstop(board);
+  // Odds too low for a plane now flying the route say nothing of "none".
+  const lagging = noneLikely && !!listed.odds_note;
+  const answer = lagging
+    ? null
+    : noneLikely
+      ? (mixedOddsSentence(board) ?? noneLikelySentence(board))
+      : nonstopOddsUnknown(board)
+        ? unknownOddsSentence(board)
+        : allStoppedSentence(listed);
+  if (!answer && !lagging) return null;
   const dated = board.date ? `${href}&date=${board.date}` : href;
   return (
     <div id="phone-connections" className="mx-auto mb-6 w-full max-w-3xl text-center sm:hidden">
       <p className="text-sm text-secondary text-pretty">
-        {`${answer} The planner ranks connections by how much of the trip is on Starlink.`}
+        {`${answer ? `${answer} ` : ""}The planner ranks connections by how much of the trip is on Starlink.`}
       </p>{" "}
       <ButtonLink href={dated} variant="secondary" className="mt-2 min-h-11 w-full">
         Compare connections
@@ -221,6 +273,7 @@ export default function RoutePage({
   reverseLinkable = false,
   airportLinks = [],
   outlook = null,
+  typeCounts = [],
   pageLinks,
   currentPath,
 }: RoutePageProps) {
@@ -229,7 +282,11 @@ export default function RoutePage({
   const plannerHref = `/route-planner?origin=${origin}&destination=${destination}`;
   return (
     <PageShell site={site} currentPath={currentPath} pageLinks={pageLinks}>
-      <PageHeader title={`Which ${pair} flights have Starlink?`} dek={lead ?? undefined} />
+      <PageHeader title={`Which ${pair} flights have Starlink?`} dek={lead ?? undefined}>
+        {typeCounts.length > 0 && (
+          <RouteTypeCounts types={typeCounts} one={stillFlying(board).flights.length === 1} />
+        )}
+      </PageHeader>
       <PhoneConnections board={board} href={plannerHref} />{" "}
       <RouteFlightsSection
         board={board}

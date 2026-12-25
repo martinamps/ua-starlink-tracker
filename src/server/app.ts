@@ -27,6 +27,7 @@ import {
   ambiguousAircraftPages,
   answerChipFigure,
   answerFor,
+  answerStarlinkCount,
   answerSummary,
   countDay,
   datedSnippet,
@@ -60,6 +61,7 @@ import {
   detectMarketingCarrier,
   ensureAirlinePrefix,
   flightInputRules,
+  hubFlightSpelling,
   icaoCallsignToIata,
   isFlightZero,
   marketedRowFlightNumber,
@@ -200,6 +202,7 @@ import {
   recordFlightLookup,
   recordLegScope,
   recordPrediction,
+  recordStatementFlightAsk,
   recordUntrackedLookup,
   resolveFlightVerdict,
   scheduledFlights,
@@ -231,7 +234,15 @@ import {
   discoveryResponse,
   servesDiscovery,
 } from "../api/mcp-discovery";
-import { VALID_SCOPES, handleMcpRequest, mcpToolIndex, unseenAirports } from "../api/mcp-server";
+import {
+  VALID_SCOPES,
+  approxFleetPct,
+  handleMcpRequest,
+  mcpToolIndex,
+  routeOdds,
+  unseenAirports,
+} from "../api/mcp-server";
+import { type OddsNote, flightOddsNote } from "../api/odds-note";
 import { OPENAPI_PATH, openApiDocument } from "../api/openapi";
 import { PLAN_MAX_STOPS, planStops } from "../api/plan-stops";
 import { QATAR_PUBLISHED_DAYS_FORWARD, qatarEquipmentName } from "../api/qatar-status";
@@ -385,11 +396,11 @@ import {
   routeOutlookView as buildRouteOutlookView,
   hasTypeOutlook,
 } from "../components/outlook-copy";
-import Page, { buildContentStats } from "../components/page";
+import Page, { buildContentStats, widebodyCount } from "../components/page";
 import { pageStamp } from "../components/page-stamp";
 import { PassengerBanner } from "../components/passenger-banner";
-import { bestOddsRow, upcomingStarlink } from "../components/route-flights-copy";
-import RoutePage from "../components/route-page";
+import { bestOddsRow, stillFlying, upcomingStarlink } from "../components/route-flights-copy";
+import RoutePage, { type RouteTypeCount, noLikelyNonstop } from "../components/route-page";
 import RoutePlannerPage, { type PlannerSearch } from "../components/route-planner-page";
 import { BASEMAP_SVG } from "../components/routes-map/basemap-svg";
 import { type RouteNetwork, buildRouteNetwork } from "../components/routes-map/network";
@@ -405,7 +416,7 @@ import TimelinePage, { getTimeline, hasTimeline } from "../components/timeline-p
 import {
   approxShare,
   capitalize,
-  coldShare,
+  coldEstimate,
   flightShare,
   fmt,
   longDate,
@@ -453,6 +464,8 @@ import {
 import { askedByRequest } from "../observability/asked-airline";
 import { indexNowKeyFile, readIndexNowKey } from "../scripts/indexnow";
 import {
+  type RouteCompareResult,
+  type SubfleetBreakdown,
   carrierPrediction,
   carrierPredictionTelemetry,
   carrierRouteAnswer,
@@ -471,7 +484,6 @@ import {
   subfleetBreakdown,
   warmPlanner,
 } from "../scripts/starlink-predictor";
-import type { Prediction } from "../scripts/starlink-predictor";
 import type {
   AircraftTypePageData,
   ApiResponse,
@@ -1862,7 +1874,7 @@ function checkFlightBody(
         message: withLegNote(
           pred.n_observations > 0
             ? `${assignmentNote}${capitalize(flightShare(pred.probability, verdict.normalized, pred.n_observations))}.`
-            : `${assignmentNote}${coldPredictionNote(pred, verdict.normalized)}`,
+            : `${assignmentNote}${coldEstimate(pred.probability, pred.method, verdict.normalized)}`,
           verdict
         ),
         ...legField(verdict),
@@ -1982,6 +1994,7 @@ async function checkAnyFlight(
     const t = verdictTelemetry(verdict);
     recordFlightLookup("api_check", t.outcome, t.confidence, cfg.code, verdict.window.daysOut);
     recordLegScope("api_check_any", verdict, cfg.code, requestClientTags(req, url));
+    recordStatementFlightAsk(cfg, verdict.normalized, t.outcome, askedByRequest(req, url));
   }
 
   const summary = verdictSummary(verdict);
@@ -2047,7 +2060,7 @@ async function checkAnyFlight(
       const informative = pred.n_observations > 0;
       const history = informative
         ? `${flightShare(pred.probability, verdict.normalized, pred.n_observations)}.`
-        : coldPredictionNote(pred, verdict.normalized);
+        : coldEstimate(pred.probability, pred.method, verdict.normalized);
       // Other legs of the number are scheduled; the leg note names them.
       const lead = legOffRoute(verdict)
         ? ""
@@ -2132,7 +2145,7 @@ const apiCompareRoute: Handler = ({ url, getReader, tenant, site }) => {
       ? `/routes/${origin}-${destination}`
       : null;
   // Additive `page` on each airline: the pair's route page on its own site.
-  const results = compareRoute(getReader, origin, destination).map((r) => {
+  const results = compareRoute(getReader, origin, destination).map(({ oneKindSeen: _, ...r }) => {
     const cfg = AIRLINES[r.airline as AirlineCode];
     const page = cfg ? routeAnswerPage(cfg, getReader(cfg.code), origin, destination) : null;
     return { ...r, page: apiPageField(site, page) };
@@ -2331,6 +2344,29 @@ interface PlanRouteAsk {
   maxStops: number;
 }
 
+/** "Mainline (737/787, AS1-799 and AS1300-1999)": the kind and its numbers in one bracket. */
+function kindWithNumbers({ label, hint }: SubfleetBreakdown): string {
+  if (!hint) return label;
+  const numbers = hint.replace(/, (?=[^,]*$)/, " and ");
+  return label.endsWith(")") ? `${label.slice(0, -1)}, ${numbers})` : `${label} (${numbers})`;
+}
+
+/**
+ * The planner's sentence for an airline answered by aircraft type. A route
+ * where more than one kind was seen gives the range and each kind's own share,
+ * as the assistants' route answer does; one where the best-equipped kind alone
+ * was seen gives its share, and the other kind's as a possibility.
+ * `probability` on both is the midpoint, a sort key no flight there has:
+ * LAX-HNL read "~57%" under a list of flights at ~100%.
+ */
+function routeAnswerSentence(r: RouteCompareResult): string {
+  const kinds =
+    r.kind === "observed_mixed" && !r.oneKindSeen
+      ? r.breakdown.map((b) => `${kindWithNumbers(b)}: ${approxFleetPct(b.pct)}`)
+      : [];
+  return joinSentences(`${routeOdds(r)} Starlink — ${r.reason}`, kinds.join("; "));
+}
+
 function planRouteAnswer(
   { reader, tenant }: Pick<RequestContext, "reader" | "tenant">,
   { origin, destination, date: dateParam, maxStops }: PlanRouteAsk
@@ -2406,7 +2442,7 @@ function planRouteAnswer(
   if (!cfg.flightHistoryModel) {
     const r = carrierRouteAnswer(cfg, reader, from, to);
     const message = r
-      ? joinSentences(`${approxShare(r.probability)} Starlink — ${r.reason}`)
+      ? routeAnswerSentence(r)
       : joinSentences(
           `Route predictions for ${cfg.name} are determined by aircraft type`,
           cfg.rollout.phaseNote
@@ -2595,7 +2631,7 @@ const MISMATCH_NOTES = {
   last_attempt_at:
     "Our newest attempt to check the aircraft, clean or not; null when we hold none. last_attempt_result says what it gave: read (a clean check, so last_checked_at is the same time), other_aircraft (the flight we looked up had another aircraft, so nothing was learned), error, or no_reading (the page named no provider or no aircraft). The next re-check is timed from this attempt, whatever it gave.",
   has_flight_to_check:
-    "Whether we hold a coming flight of the aircraft that our re-check job can look up now: one with a plain flight number, dated tomorrow or earlier. That job picks an aircraft to look up only through such a flight, so while this is false it looks up no flight of this aircraft: an old last attempt beside false is an aircraft with no flight we can look up, not a re-check that was missed. last_attempt_at can still move while this is false. The two usual ways: a second job finds flights for itself on its own slower turn; and when either job looks up another aircraft's flight and finds this aircraft flying it, the reading is stored as a read of this aircraft. Rarer ways exist too, among them a daily tidy-up that deletes a crashed attempt's record after a week, which can step the last attempt back to an older one, and a look-up begun just before a flight leaves whose reading is stored just after it has left. last_scheduled_departure_at is the newest scheduled departure we held for the aircraft whose time has passed, up to 30 days back; null when we hold none. It is a schedule time, not a take-off we saw. Beside false it shows roughly when the aircraft's schedule ran out only where we hold no coming flight of it at all. Where false comes from coming flights we cannot look up, under an operator's callsign or dated after tomorrow, the aircraft is still scheduled and this time moves on as those flights leave.",
+    "Whether we hold a coming flight of the aircraft that our re-check job can look up now: one with a plain flight number, dated tomorrow or earlier. That job picks an aircraft to look up only through such a flight, so while this is false it looks up no flight of this aircraft: an old last attempt beside false is an aircraft with no flight we can look up, not a re-check that was missed. last_attempt_at can still move while this is false. The two usual ways: a second job finds flights for itself on its own slower turn; and when either job looks up another aircraft's flight and finds this aircraft flying it, the reading is stored as a read of this aircraft, and that flight usually goes on this aircraft, so this reads true until the flight leaves and false again after. Rarer ways exist too, among them a daily tidy-up that deletes a crashed attempt's record after a week, which can step the last attempt back to an older one, and a look-up begun just before a flight leaves whose reading is stored just after it has left. last_scheduled_departure_at is the newest scheduled departure we held for the aircraft whose time has passed, up to 30 days back; null when we hold none. It is a schedule time, not a take-off we saw. Beside false it shows roughly when the aircraft's schedule ran out only where we hold no coming flight of it at all. Where false comes from coming flights we cannot look up, under an operator's callsign or dated after tomorrow, the aircraft is still scheduled and this time moves on as those flights leave.",
   no_flight_to_check_reason:
     "Why has_flight_to_check is false, from the same coming flights it reads; null beside true. no_coming_flight: we hold no coming flight of the aircraft at all, as for one parked or in a hangar, and last_scheduled_departure_at is roughly when its schedule ran out. callsign_only: every coming flight we hold is under an operator's callsign or has no flight number, so united.com has no page to look it up by; the aircraft is still flying. after_tomorrow: we hold a coming flight with a plain number, but it is dated after tomorrow, past the dates united.com answers for; it can be looked up once its day is near. Where an aircraft has both a callsign flight and a numbered one dated after tomorrow, it is after_tomorrow. /api/fleet-discovery counts a pending aircraft with a listing row as pending_no_flights by this same rule.",
 };
@@ -5314,6 +5350,7 @@ function buildFlightFacts(
     upcoming,
     nextAssigned,
     ...(unheld.length > 0 ? { unheld } : {}),
+    ...withOddsNote(flightOddsNote(cfg, reader, flightNumber, leg, null)),
     siblings,
     notObservedSince: notObservedSince(reader, routes, slots.length > 0, now),
   };
@@ -5404,6 +5441,8 @@ function permalinkConversion(
   }
 }
 
+const withOddsNote = (note: OddsNote | null) => (note ? { oddsNote: note } : {});
+
 /** The flight's figure for the permalink, its asked leg's when the page is
  * scoped to one, so the page, the planner and the APIs quote one figure.
  * Best-effort: the page renders without it. */
@@ -5421,6 +5460,7 @@ function permalinkPrediction(
       probability: p.probability,
       n_observations: p.n_observations,
       confidence: p.confidence,
+      method: p.method,
     };
   } catch {
     return null;
@@ -5496,7 +5536,10 @@ function permalinkTypeRule(
       : null;
   }
   try {
-    const answer = carrierPrediction(cfg, reader, flightNumber, { onLeg: legFilter(leg) });
+    const answer = carrierPrediction(cfg, reader, flightNumber, {
+      onLeg: legFilter(leg),
+      route: leg,
+    });
     if (answer.kind === "penetration") {
       const { aircraft, pen } = answer;
       const chart = !pen.synthetic ? pen.chart : undefined;
@@ -5552,17 +5595,6 @@ function notObservedSince(
   return anchor - newest > PERMALINK_STALE_NOTE_DAYS * 86400 ? newest : null;
 }
 
-/** Never "fleet-wide install rate": the express cold prior is deliberately far
- * below express penetration, because a flight number with no history is
- * structurally a flight on unequipped regional jets. */
-function coldPredictionNote(pred: Prediction, fn: string): string {
-  if (pred.method === "fleet_prior_express") {
-    return `${coldShare(pred.probability, fn)}, which mostly fly older regional jets.`;
-  }
-  const group = pred.method === "fleet_prior_mainline" ? "mainline" : undefined;
-  return `${coldShare(pred.probability, fn, group)}.`;
-}
-
 /** One-sentence answer for meta copy, worded like the page's. Never a bare
  * "0%": a zero reads as a verdict on the flight when it's really the
  * rollout's current edge. */
@@ -5599,7 +5631,10 @@ function flightMetaAnswer(
       // Model-less carriers: only a uniform subfleet penetration is an honest
       // number for meta copy; split/no-model carriers get none. Scoped to the
       // page's leg, as its own answer is.
-      const answer = carrierPrediction(cfg, reader, flightNumber, { onLeg: legFilter(leg) });
+      const answer = carrierPrediction(cfg, reader, flightNumber, {
+        onLeg: legFilter(leg),
+        route: leg,
+      });
       if (answer.kind === "penetration" && answer.pen.pct > 0) {
         const per = !answer.pen.synthetic && answer.pen.chart ? `, per ${cfg.shortName}` : "";
         return ` ${capitalize(sharePhrase(answer.pen.pct))} of the aircraft that fly it have Starlink${per}.`;
@@ -5963,6 +5998,11 @@ async function datedShown(
       ),
       ...(legSwaps.length > 0 ? { legSwaps } : {}),
       ...(assigned ? { assignedLeg: assigned } : {}),
+      ...withOddsNote(
+        verdict.kind === "prediction" && !legOffRoute(verdict)
+          ? flightOddsNote(cfg, reader, flightNumber, verdict.leg?.pricedLeg ?? legParse.leg, date)
+          : null
+      ),
     };
     return { verdict, dated };
   } catch (err) {
@@ -6482,6 +6522,21 @@ async function hubFlightAnswerPage(ctx: RequestContext): Promise<Response> {
   if (tailUrl) return redirect(tailUrl);
   if (tail) return notFound(ctx.site, "aircraft");
   const date = parsed.date;
+  // A card airline's flight typed with its ICAO code (SWA123) moves to its
+  // IATA address (WN123), the one the hub's form puts in the bar; only where
+  // that address has a card to show.
+  const spelled = stripFlightNumberZeros(hubFlightSpelling(parsed.raw));
+  if (
+    parsed.kind !== "flight" &&
+    CANONICAL_FLIGHT_PERMALINK.test(spelled) &&
+    !isFlightZero(spelled) &&
+    untrackedAirlineInfo(spelled) !== null
+  ) {
+    return Response.redirect(
+      `https://${ctx.site.canonicalHost}/check-flight/${spelled}${date ? `/${date}` : ""}${ctx.url.search}`,
+      301
+    );
+  }
   const fn = parsed.kind === "flight" ? parsed.fn : canonicalFlightInput(parsed.raw);
   const canonicalPath = `/check-flight/${encodeURIComponent(fn)}${date ? `/${date}` : ""}`;
   const toCanonical = () =>
@@ -7434,6 +7489,43 @@ function typedPlace(ctx: RequestContext, raw: string, date: string | null): Type
   return isHandPlacedAirport(airport) ? { kind: "none", place: "airport", codes: [airport] } : null;
 }
 
+/** A board names at most three types per nonstop; four keeps the line short. */
+const MAX_ROUTE_TYPE_COUNTS = 4;
+
+/**
+ * Where no nonstop on a board is likely to have Starlink, the types they fly,
+ * in the board's order, each with its type page's count: the reason the
+ * answer is "none" (757 0 of 61, 777 8 of 96). A type with no page here, or
+ * whose page gives no count of ours, is left out.
+ */
+function routeTypeCounts(ctx: RequestContext, listed: RouteFlightBoard): RouteTypeCount[] {
+  const board = stillFlying(listed);
+  // "These nonstops fly the 757" is last month's planes where some now fly another.
+  if (!noLikelyNonstop(board) || listed.odds_note) return [];
+  const families = [
+    ...new Set(board.flights.flatMap((f) => f.aircraft_types.map(normalizeAircraftType))),
+  ];
+  const answers = servedAircraftAnswers(ctx, (def) => families.includes(def.family));
+  return families
+    .flatMap((family) => {
+      const served = answers.find((a) => a.def.family === family);
+      // A count that is the airline's own figure stays on its page, beside its source.
+      const starlink =
+        served && !served.answer.perAirline ? answerStarlinkCount(served.answer) : null;
+      return served && starlink !== null && served.data.total > 0
+        ? [
+            {
+              short: served.def.short,
+              href: `/fleet/${served.def.slug}`,
+              starlink,
+              total: served.data.total,
+            },
+          ]
+        : [];
+    })
+    .slice(0, MAX_ROUTE_TYPE_COUNTS);
+}
+
 const PLANNER_CHOICE: PageLink[] = [{ href: "/route-planner", label: "Open the route planner" }];
 
 /**
@@ -7601,6 +7693,7 @@ const routePlannerPage: Handler = (ctx) => {
         reverseLinkable,
         airportLinks,
         outlook: routeOutlookView(ctx, cfg, parsed.origin, parsed.destination),
+        typeCounts: routeTypeCounts(ctx, board),
       }
     );
   }
@@ -10372,6 +10465,7 @@ const homePage: Handler = async (ctx) => {
     lastUpdated,
     perAirline: isHub ? perAirlineStats : undefined,
     programme,
+    widebody: widebodyCount(homeFleetTypes(ctx)),
   });
 
   const template = await getHtmlTemplate();

@@ -354,7 +354,8 @@ describe("the count stands for five days from the ferry's departure", () => {
     ]);
     const db = makeFreshDb();
     const cases: Array<[tail: string, type: string, from: string, counts: boolean]> = [
-      ["N37505", "Boeing 737-824", "KIAB", true],
+      // Wichita's 737-800s closed on 19 Dec 2026, after N12221's miss.
+      ["N37505", "Boeing 737-824", "KIAB", false],
       ["N37506", "Boeing 737 MAX 8", "KIAB", true],
       // Wichita's 737-900s went 1 of 2: N32404 still read Thales a week on.
       ["N37507", "Boeing 737-924ER", "KIAB", false],
@@ -438,7 +439,7 @@ describe("the count stands for five days from the ferry's departure", () => {
              departure_time, arrival_time, last_updated, airline)
            VALUES (?, ?, 'KIAH', 'KEWR', ?, ?, ?, 'UA')`
         )
-        .run(tail, fn, NOW - HOUR, NOW + 2 * HOUR, NOW - 2 * HOUR);
+        .run(tail, fn, NOW - HOUR, NOW + 2 * HOUR, NOW);
     // Listed yesterday; the ferry left the day before; a revenue leg has just flown.
     listedJet(db, "N37513", { listedAt: NOW - DAY_SEC });
     ferry(db, "N37513", NOW - 2 * DAY_SEC);

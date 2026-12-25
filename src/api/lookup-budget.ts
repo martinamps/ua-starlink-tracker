@@ -52,29 +52,93 @@ export interface LookupAllowance {
   burst: number;
   /** Lookups a minute once the burst is spent. */
   perMin: number;
+  /** Set for a caller whose lookups first wait their turn, holding no queue
+   * place (EXTENSION_ALLOWANCE): how long. */
+  turnMs?: number;
 }
 
-// One Google Flights page is many flights from one address, and an assistant's
-// users share its few addresses, so these two fan out. The extension runs
-// three cards at a time (CARD_CONCURRENCY) and stops a pass at 40 new lookups
-// (MAX_NEW_LOOKUPS_PER_PASS, both chrome-extension/content.js). Places are 2s
-// apart, so the 40th lookup of a pass that needs all 40 comes 78s after the
-// first, by when 7 have refilled: 33 are needed, and 34 leaves one to spare.
-// Three at once is the whole queue: with fewer, the third card would be shed
-// again (flight-verdict.ts, FR24_REQUEST_MAX_QUEUE_MS). An address refused a
-// queue place lately holds one place fewer (REFUSED_HOLD_SEC).
-// tests/lookup-budget.test.ts walks that pass against the extension's numbers.
+// An assistant's users share its few addresses, so it fans out. Three at once
+// is the whole queue: with fewer, the third of three flights asked together
+// would be shed (flight-verdict.ts, FR24_REQUEST_MAX_QUEUE_MS). An address
+// refused a queue place lately holds one place fewer (REFUSED_HOLD_SEC).
+// Thirty-four in a row was sized for a forty-card pass of our extension, which
+// had this share too until it got its own (EXTENSION_ALLOWANCE).
 export const FAN_OUT_ALLOWANCE: LookupAllowance = { atOnce: 3, burst: 34, perMin: 6 };
-// A person on our page checks one flight at a time, a handful in a minute. Six
-// a minute is under half of the fifteen everyone shares. Two at once does not
-// by itself leave the third queue place free: a place is a time on the slot
-// clock, not a lookup in hand, so a caller that asks again each time one of
-// its two finishes always holds the two furthest places. queueReachMs is what
-// leaves the place.
+// A caller of no kind we know asks one flight at a time: a bare script, a
+// named tool. Six a minute is under half of the fifteen everyone shares. Two
+// at once does not by itself leave the third queue place free: a place is a
+// time on the slot clock, not a lookup in hand, so a caller that asks again
+// each time one of its two finishes always holds the two furthest places.
+// queueReachMs is what leaves the place.
 export const SINGLE_ALLOWANCE: LookupAllowance = { atOnce: 2, burst: 6, perMin: 6 };
+// A browser, on our page or not, holds no more at once and gets no more a
+// minute, but takes sixteen in a row. The store's extension (1.2.0) is one: it
+// names itself in no way, and asks the thirty or so cards of a results page
+// one after another, up to 28 of them needing a lookup. At six in a row, the
+// share refused 232 of the 483 lookups that callers in its dress wanted in
+// their busy sittings from 20 to 22 Dec 2026, and a refused card shows no
+// badge.
+//
+// Sixteen, not the pass's whole need, because 1.2.0 starts no new pass while
+// one is running: a search made meanwhile gets no badge at all. Places are 2s
+// apart, so sixteen lookups are half a minute. Those sittings replayed, 6 / 16
+// / 20 / 34 in a row: live answers in before the next search 148 / 204 / 211 /
+// 223, stored ones 746 / 742 / 721 / 721 (tests/extension-pace-replay.test.ts).
+// The gain is all in the sittings that asked one card at a time. In the rest,
+// traces show two or more checks open at once: there the queue refuses first,
+// and a longer share gives nothing.
+//
+// 1 Dec's burst came in the same dress. With the updater at nine points of its
+// round, 2,070 seconds in all, it shed a person at 27 against 25 with six in a
+// row; split over two, three and ten addresses at 27, 30 and 23 against 23
+// each. The later ones are single seconds where the updater's slot lands
+// behind the burst's.
+//
+// Our page has the same numbers because it has the same share: `page` and
+// `api` from one address are one key (lookupShareKey), and two sizes of burst
+// under one key would cut the larger to the smaller at each page opened.
+export const BROWSER_ALLOWANCE: LookupAllowance = { atOnce: 2, burst: 16, perMin: 6 };
+
+// Our extension, from the build that names itself (2.x). It runs three cards at
+// a time (CARD_CONCURRENCY, chrome-extension/content.js) and asks a lane's next
+// card the moment one answers. In the queue as it was, its own three filled
+// every place, the fourth was refused at once, and so was each card after it:
+// of a search that needed ten lookups it got three, where 1.2.0, asking one
+// card at a time, got seven. A person asking meanwhile found the queue full.
+//
+// So its lookups wait their turn (claimFr24SlotInTurn). For `turnMs` a card
+// takes a slot only when one is free now, so the later places are a person's
+// to take however many cards wait. Then, rather than be refused, it takes the
+// next place if that is free (queueReachMs): with none to fall back on, a
+// search beside a 1.2.0 user's got five of ten. The 6s and the 2s to that
+// place are inside the lookup's 9s deadline and the extension's own 10s. Six,
+// because the updater's slot can fall in between: at five, a ten-card search
+// lost a card at most points of the updater's round.
+//
+// Six at once, because a connection's two flights are asked together. With
+// fewer, a card whose two flights were both refused at once passed the refusal
+// on to the next card, and a search for ten connections got as few as four
+// answers. The sixth can still wait in vain, but it waits, and the cards after
+// it get their turn.
+//
+// In a row and a minute its limits are 1.2.0's. It still asks FR24 for more
+// than 1.2.0 does, since it gets nearer to them: in the busy sittings of 20 to
+// 22 Dec 2026 (BROWSER_ALLOWANCE), 1.2.0 asks 148 times at six in a row and 209
+// at sixteen, and this build, at sixteen, 252 to 308. The fifteen a minute that
+// everyone shares holds for all of it. Thirty-four in a row, its share when
+// most of them were refused, would now really be asked for.
+// tests/extension-pace-replay.test.ts replays both builds, alone and beside a
+// person on our page.
+export const EXTENSION_ALLOWANCE: LookupAllowance = {
+  ...BROWSER_ALLOWANCE,
+  atOnce: 6,
+  turnMs: 6000,
+};
 
 export function lookupAllowance(caller: LookupCaller): LookupAllowance {
-  return caller === "extension" || caller === "mcp" ? FAN_OUT_ALLOWANCE : SINGLE_ALLOWANCE;
+  if (caller === "extension") return EXTENSION_ALLOWANCE;
+  if (caller === "mcp") return FAN_OUT_ALLOWANCE;
+  return caller === "page" || caller === "api" ? BROWSER_ALLOWANCE : SINGLE_ALLOWANCE;
 }
 
 /** What a caller holds as its next lookup arrives, before that lookup is claimed. */
@@ -118,6 +182,9 @@ export const FULL_REACH_LOOKUPS = 3;
  * A held caller leaves one place more, whatever it holds: a single caller
  * takes only a slot free now, a fan-out caller two places. See
  * REFUSED_HOLD_SEC.
+ *
+ * A caller that waits its turn reaches one place of wait when its turn is over,
+ * held or not: two places at most are ever its own.
  */
 export function queueReachMs(
   allowance: LookupAllowance,
@@ -125,6 +192,7 @@ export function queueReachMs(
   queueMs: number,
   placeMs: number
 ): number {
+  if (allowance.turnMs) return Math.min(queueMs, placeMs);
   if (standing.held) return Math.min(queueMs, Math.max(0, (allowance.atOnce - 2) * placeMs));
   if (standing.inHand <= 0 || standing.taken <= FULL_REACH_LOOKUPS - 1) return queueMs;
   return Math.min(queueMs, (allowance.atOnce - 1) * placeMs);
@@ -153,6 +221,11 @@ export function queueReachMs(
 // own share holds that caller back already, and the shared bucket running dry
 // says nothing about the caller. Counting those held a lone extension user's
 // next pass, and a store build user whose share had refilled.
+//
+// What is said of our extension from here on was measured while it had the
+// assistants' share and was refused as they are. It now waits its turn
+// (EXTENSION_ALLOWANCE): held or not it reaches as far, and a hold only keeps
+// it from the shared bucket's reserve (SHARED_RESERVE).
 //
 // Nor does a held caller wait on itself. One with nothing in hand, whose own
 // lookup took the last slot, and that was not refused in the last

@@ -1,0 +1,336 @@
+/**
+ * A leg taken off a plane before it flew is not told as flown on it. When a
+ * flight moves to a plane whose schedule we don't follow, the old plane's next
+ * read lists other flights in the leg's place and no newer row ever replaces
+ * the old one: on 22 Dec 2026 the route page said UA793 "flew on N37532", and
+ * its odds counted the flight as a Starlink one, while N87442 flew it.
+ *
+ * The opposite mistake is worse, so most cases here are legs a read may lack
+ * though the plane flew them: flown and landed, a short answer, a blank one.
+ *
+ * Seeded through the updater's own writer on a fresh database, with the clock
+ * set to each read; the times of the first case are the ones production read.
+ */
+
+import type { Database } from "bun:sqlite";
+import { afterEach, describe, expect, setSystemTime, test } from "bun:test";
+import { AIRLINES } from "../src/airlines/registry";
+import { flownDepartureRecords } from "../src/api/flown-record";
+import { buildRouteFlightBoard } from "../src/api/route-flights";
+import { getStarlinkDeparturesLeft } from "../src/database/airports";
+import {
+  getAssignmentHistory,
+  getSightedAircraft,
+  logFlightAssignments,
+} from "../src/database/assignment-log";
+import { updateFlights, updateLastFlightCheck } from "../src/database/database";
+import { createReaderFactory } from "../src/database/reader";
+import { getTailRecentFlights } from "../src/database/tails";
+import { flownSummary } from "../src/utils/ics";
+import { addFleet, addPlane, makeFreshDb } from "./helpers";
+
+const TAIL = "N37532";
+const OTHER = "N14249";
+
+/** "22 17:54" is 17:54 UTC on 22 December 2026. */
+const utc = (at: string) => {
+  const [day, clock] = at.split(" ");
+  return Date.parse(`2026-12-${day}T${clock}:00Z`) / 1000;
+};
+const leg = (flight_number: string, pair: string, from: string, to: string) => {
+  const [departure_airport, arrival_airport] = pair.split("-");
+  return {
+    flight_number,
+    departure_airport,
+    arrival_airport,
+    departure_time: utc(from),
+    arrival_time: utc(to),
+  };
+};
+type Leg = ReturnType<typeof leg>;
+
+const INTO = leg("UA2151", "EWR-FLL", "22 13:30", "22 16:48");
+const UA793 = leg("UA793", "FLL-EWR", "22 17:54", "22 20:58");
+const ONWARD = leg("UA2858", "EWR-PHX", "22 22:12", "23 03:49");
+const TO_HOUSTON = leg("UA699", "FLL-IAH", "22 18:55", "22 21:45");
+const LATER = leg("UA707", "IAH-SJD", "23 15:36", "23 18:43");
+
+afterEach(() => setSystemTime());
+
+function freshDb(): Database {
+  const db = makeFreshDb();
+  for (const tail of [TAIL, OTHER]) {
+    addPlane(db, tail, "Starlink");
+    addFleet(db, tail, "confirmed", { verifiedWifi: "Starlink" });
+  }
+  return db;
+}
+
+/** The flight updater's read of `tail` at `when`, listing `flights`. */
+function read(db: Database, when: string, flights: Leg[], tail = TAIL): void {
+  setSystemTime(new Date(utc(when) * 1000));
+  updateFlights(db, tail, flights);
+  updateLastFlightCheck(db, tail, true);
+}
+
+const history = (db: Database, l: Leg, date = "2026-12-22") =>
+  getAssignmentHistory(db, ["UA"], [l.flight_number], date);
+
+const takenOff = (db: Database, l: Leg, date?: string, tail = TAIL) => {
+  const row = history(db, l, date).find((r) => r.tail_number === tail);
+  if (!row) throw new Error(`no row for ${l.flight_number} on ${tail}`);
+  return row.withdrawn_at != null;
+};
+
+/** The route board's row for the leg's flight on the leg's date, read at `when`. */
+function boardRow(db: Database, l: Leg, when: string, date = "2026-12-22") {
+  const nowSec = utc(when);
+  setSystemTime(new Date(nowSec * 1000));
+  const board = buildRouteFlightBoard(
+    AIRLINES.UA,
+    createReaderFactory(db)("UA"),
+    l.departure_airport,
+    l.arrival_airport,
+    { date, nowSec }
+  );
+  const row = board.flights.find((f) => f.flight_number === l.flight_number);
+  if (!row) throw new Error(`${l.flight_number} is not on the board`);
+  return row;
+}
+
+describe("a leg whose plane is read on another flight over the same hours", () => {
+  /** UA793 as production read it: at 09:49, then at 18:16, after its departure time. */
+  function swapped(): Database {
+    const db = freshDb();
+    read(db, "22 09:49", [INTO, UA793, ONWARD]);
+    read(db, "22 18:16", [TO_HOUSTON, LATER]);
+    return db;
+  }
+
+  test("is not told as flown on it by any page", () => {
+    const db = swapped();
+    expect(takenOff(db, UA793)).toBe(true);
+
+    const row = boardRow(db, UA793, "23 02:00");
+    expect(row.assignment).toBeNull();
+    expect(row.summary).not.toContain(TAIL);
+    const flown = getTailRecentFlights(db, "UA", TAIL, utc("23 02:00"));
+    expect(flown.map((f) => f.flight_number)).toEqual(["UA2151"]);
+    const [departure] = flownDepartureRecords(history(db, UA793));
+    expect(departure.confirmed).toBe(false);
+    expect(flownSummary("UA793", departure.record)).toContain("aircraft not confirmed");
+    db.close();
+  });
+
+  test("counts for nothing in the flight's odds, and the flight stays on the board", () => {
+    const db = freshDb();
+    const daily = [18, 19, 20].map((d) => leg("UA793", "FLL-EWR", `${d} 17:54`, `${d} 20:58`));
+    for (const [i, l] of daily.entries()) read(db, `${18 + i} 16:00`, [l], OTHER);
+    read(db, "22 09:49", [INTO, UA793, ONWARD]);
+    read(db, "22 18:16", [TO_HOUSTON, LATER]);
+
+    const row = boardRow(db, UA793, "23 02:00", "2026-12-23");
+    expect(row.departures_logged).toBe(4);
+    expect(row.n_observations).toBe(3);
+    expect(row.history?.recent?.map((r) => r.tail)).toEqual([OTHER, OTHER, OTHER]);
+    db.close();
+  });
+
+  test("before it was due to leave, too", () => {
+    const db = freshDb();
+    read(db, "22 09:49", [INTO, UA793, ONWARD]);
+    read(db, "22 17:10", [TO_HOUSTON, LATER]);
+    expect(takenOff(db, UA793)).toBe(true);
+    db.close();
+  });
+
+  test("a calendar doesn't call it flown however late the plane was seen on it", () => {
+    const db = freshDb();
+    read(db, "22 15:00", [INTO, UA793, ONWARD]);
+    expect(flownSummary("UA793", history(db, UA793)[0])).toContain("Flown: UA793");
+    read(db, "22 17:10", [TO_HOUSTON, LATER]);
+    expect(flownSummary("UA793", history(db, UA793)[0])).toContain("aircraft not confirmed");
+    db.close();
+  });
+
+  test("a leg a lookup put on the plane goes the same way", () => {
+    const db = freshDb();
+    logFlightAssignments(db, "UA", TAIL, [UA793], utc("22 12:00"), undefined, "lookup");
+    read(db, "22 17:10", [TO_HOUSTON, LATER]);
+    expect(takenOff(db, UA793)).toBe(true);
+    expect(
+      getSightedAircraft(db, ["UA"], ["UA793"], "2026-12-20").map((r) => r.tail_number)
+    ).toEqual([]);
+    db.close();
+  });
+});
+
+describe("the airport's Starlink departures already gone", () => {
+  const gone = (db: Database) =>
+    getStarlinkDeparturesLeft(db, "UA", utc("22 23:59"), "FLL").map((d) => d.departure_time);
+
+  test("leave out one whose plane was taken off", () => {
+    const db = freshDb();
+    read(db, "22 09:49", [INTO, UA793, ONWARD]);
+    read(db, "22 18:16", [TO_HOUSTON, LATER]);
+    read(db, "22 22:30", [LATER]);
+    expect(gone(db)).toEqual([TO_HOUSTON.departure_time]);
+    db.close();
+  });
+
+  test("keep one that went to a second plane and back", () => {
+    const db = freshDb();
+    read(db, "22 17:00", [UA793, ONWARD]);
+    read(db, "22 17:20", [UA793, ONWARD], OTHER);
+    read(db, "22 17:50", [TO_HOUSTON, LATER], OTHER);
+    read(db, "22 21:30", [ONWARD]);
+    expect(gone(db)).toEqual([UA793.departure_time]);
+    db.close();
+  });
+});
+
+describe("a leg whose plane is next read leaving from somewhere else", () => {
+  test("is taken off", () => {
+    const db = freshDb();
+    read(db, "22 09:49", [INTO, UA793, ONWARD]);
+    read(db, "22 17:10", [leg("UA1088", "FLL-ORD", "22 23:10", "23 02:30")]);
+    expect(takenOff(db, UA793)).toBe(true);
+    db.close();
+  });
+});
+
+describe("a leg the plane may well have flown stays, though the read lacks it", () => {
+  const stays: Array<[string, string, Leg[]]> = [
+    ["dropped shortly before departure, the rest of the day unchanged", "22 17:40", [ONWARD]],
+    ["dropped shortly after departure, the rest of the day unchanged", "22 18:10", [ONWARD]],
+    [
+      "a short answer that skips the leg after it as well",
+      "22 17:10",
+      [leg("UA2058", "PHX-SFO", "23 13:00", "23 15:16")],
+    ],
+    [
+      "landed, and the plane now on a new day",
+      "22 21:10",
+      [leg("UA1048", "EWR-CUN", "22 23:00", "23 03:20")],
+    ],
+    [
+      "listed at the same minute under another number",
+      "22 17:10",
+      [{ ...UA793, flight_number: "UA2793" }, ONWARD],
+    ],
+    [
+      "listed beside another day's flights over the same hours",
+      "22 17:10",
+      [UA793, TO_HOUSTON, LATER],
+    ],
+  ];
+  test.each(stays)("%s", (_, when, flights) => {
+    const db = freshDb();
+    read(db, "22 16:50", [UA793, ONWARD, leg("UA2058", "PHX-SFO", "23 13:00", "23 15:16")]);
+    read(db, when, flights);
+    expect(takenOff(db, UA793)).toBe(false);
+    expect(boardRow(db, UA793, "23 02:00").assignment?.label).toEndWith(`flew on ${TAIL}`);
+    db.close();
+  });
+
+  test("delayed: still listed past its departure time, then landed late", () => {
+    const db = freshDb();
+    read(db, "22 16:50", [UA793, ONWARD]);
+    read(db, "22 19:30", [UA793, ONWARD]);
+    read(db, "22 23:40", [ONWARD, leg("UA2058", "PHX-SFO", "23 13:00", "23 15:16")]);
+    expect(takenOff(db, UA793)).toBe(false);
+    db.close();
+  });
+
+  test("one blank read takes nothing off", () => {
+    const db = freshDb();
+    read(db, "22 16:50", [UA793, ONWARD]);
+    read(db, "22 17:30", []);
+    expect(takenOff(db, UA793)).toBe(false);
+    db.close();
+  });
+});
+
+describe("dropped, then listed again", () => {
+  test("the plane is back on the leg, and is told as having flown it", () => {
+    const db = freshDb();
+    read(db, "22 09:49", [INTO, UA793, ONWARD]);
+    read(db, "22 14:00", [TO_HOUSTON, LATER]);
+    expect(takenOff(db, UA793)).toBe(true);
+    read(db, "22 17:30", [UA793, ONWARD]);
+    expect(takenOff(db, UA793)).toBe(false);
+    expect(takenOff(db, TO_HOUSTON)).toBe(true);
+    const row = boardRow(db, UA793, "23 02:00");
+    expect(row.assignment?.label).toEndWith(`flew on ${TAIL}`);
+    db.close();
+  });
+});
+
+describe("the same flight moved to a plane we do follow", () => {
+  /** What every page says of UA793 once it has flown, with OTHER's row still standing. */
+  function said(db: Database) {
+    expect(takenOff(db, UA793)).toBe(true);
+    expect(takenOff(db, UA793, undefined, OTHER)).toBe(false);
+    const [dated] = flownDepartureRecords(history(db, UA793));
+    const row = boardRow(db, UA793, "23 02:00");
+    return { label: row.assignment?.label, draws: row.n_observations, dated: dated.confirmed };
+  }
+
+  test("is told on the new plane, read on it last", () => {
+    const db = freshDb();
+    read(db, "22 12:30", [INTO, UA793, ONWARD]);
+    read(db, "22 12:40", [UA793, ONWARD], OTHER);
+    read(db, "22 17:10", [TO_HOUSTON, LATER]);
+    const { label, ...rest } = said(db);
+    expect(label).toEndWith(`flew on ${OTHER}`);
+    expect(rest).toEqual({ draws: 1, dated: true });
+    db.close();
+  });
+
+  test("is told on neither, when the plane read on it last was taken off", () => {
+    const db = freshDb();
+    read(db, "22 12:30", [UA793, ONWARD], OTHER);
+    read(db, "22 16:00", [INTO, UA793, ONWARD]);
+    read(db, "22 17:10", [TO_HOUSTON, LATER]);
+    expect(said(db)).toEqual({ label: undefined, draws: 0, dated: false });
+    db.close();
+  });
+});
+
+describe("a red-eye that crosses the date line", () => {
+  // Leaves Honolulu at 23:30 on the 21st, 09:30 UTC on the 22nd, and lands in
+  // Guam on the 23rd, local time.
+  const OUT = leg("UA201", "HNL-GUM", "22 09:30", "22 17:20");
+  const BACK = leg("UA200", "GUM-HNL", "22 21:25", "23 04:40");
+
+  test("in the air when read, it stays on its own date", () => {
+    const db = freshDb();
+    read(db, "22 03:00", [OUT, BACK]);
+    read(db, "22 12:00", [BACK]);
+    expect(takenOff(db, OUT, "2026-12-21")).toBe(false);
+    db.close();
+  });
+
+  test("swapped off, that date's row alone is taken off", () => {
+    const db = freshDb();
+    const dayBefore = leg("UA201", "HNL-GUM", "21 09:30", "21 17:20");
+    read(db, "21 03:00", [dayBefore]);
+    read(db, "22 03:00", [OUT, BACK]);
+    read(db, "22 08:00", [leg("UA1557", "HNL-SFO", "22 09:10", "22 14:10")]);
+    expect(takenOff(db, OUT, "2026-12-21")).toBe(true);
+    expect(takenOff(db, dayBefore, "2026-12-20")).toBe(false);
+    db.close();
+  });
+});
+
+describe("a plane last seen on the flight long before departure", () => {
+  // UA5871, 22 Dec 2026: only a lookup ever saw N964SW on it, and N946SW flew it.
+  test("was assigned, and isn't said to have flown", () => {
+    const db = freshDb();
+    logFlightAssignments(db, "UA", TAIL, [UA793], utc("22 09:49"), undefined, "lookup");
+    expect(boardRow(db, UA793, "23 02:00").assignment?.label).toEndWith(`was assigned ${TAIL}`);
+    logFlightAssignments(db, "UA", TAIL, [UA793], utc("22 17:00"), undefined, "lookup");
+    expect(boardRow(db, UA793, "23 02:00").assignment?.label).toEndWith(`flew on ${TAIL}`);
+    db.close();
+  });
+});
