@@ -33,6 +33,7 @@ import {
   loadStoredCloudflareRanges,
   startCloudflareRangesJob,
 } from "./src/scripts/cloudflare-ranges";
+import { startDatabaseCopyJob } from "./src/scripts/copy-database";
 import { startFreshnessEmitter } from "./src/scripts/data-freshness";
 import { startFaaRegistryJob } from "./src/scripts/faa-registry";
 import { startFleetDiscovery } from "./src/scripts/fleet-discovery";
@@ -61,7 +62,7 @@ import { SERVE_OPTIONS, sizedBodies } from "./src/server/request-body";
 import { MAX_SPEED_SAMPLE_ROWS, SPEED_KEEP_DAYS } from "./src/server/speed-check";
 import { eraseLapsedSpeedHolds, settleSpeedSamples } from "./src/server/speed-settle";
 import { prepareCheckingBrowser } from "./src/utils/checking-browser";
-import { ASSET_ARCHIVE_DIR, DB_PATH } from "./src/utils/constants";
+import { ASSET_ARCHIVE_DIR, DB_COPY_DIR, DB_PATH } from "./src/utils/constants";
 import { type JobHandle, type JobRunContext, startJob } from "./src/utils/job-runner";
 import { LOG_DIR, info, error as logError } from "./src/utils/logger";
 import { BUILD_COMMIT, PROCESS_STARTED } from "./src/utils/running-build";
@@ -89,7 +90,7 @@ migrate(db);
 prepareCheckingBrowser({
   dbPath: DB_PATH,
   logDir: LOG_DIR,
-  alsoClosed: ASSET_ARCHIVE_DIR ? [ASSET_ARCHIVE_DIR] : [],
+  alsoClosed: [ASSET_ARCHIVE_DIR, DB_COPY_DIR].filter(Boolean),
 });
 refreshSheetOwnedFleetMeta(db);
 // Before the first request: Cloudflare ranges earlier reads added.
@@ -311,6 +312,9 @@ if (JOBS_ENABLED) {
 
   // BTS FGK monthly shadow ingest (daily check; ingests when a new month posts).
   track(startBtsSyncJob(db));
+
+  // Daily private copy of this database, checked before it is kept.
+  if (DB_COPY_DIR) track(startDatabaseCopyJob(db));
 
   // Cloudflare's published edge ranges, read twice a day: a range Cloudflare
   // adds is trusted without a deploy (src/server/cloudflare-ranges.ts).

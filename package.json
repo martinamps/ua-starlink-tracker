@@ -17,6 +17,7 @@
     "discover": "PLAYWRIGHT_BROWSERS_PATH=./do_not_commit/playwright-browsers bun run src/scripts/fleet-discovery.ts",
     "discover-stats": "bun run src/scripts/fleet-discovery.ts --stats",
     "install-browser": "PLAYWRIGHT_BROWSERS_PATH=./do_not_commit/playwright-browsers bunx playwright install chromium",
+    "copy-database": "bun --smol src/scripts/copy-database.ts",
     "db-status": "bun run src/scripts/db-status.ts",
     "predict-backtest": "bun run src/scripts/starlink-predictor.ts --backtest",
     "precision": "bun run src/scripts/precision-backtest.ts",
