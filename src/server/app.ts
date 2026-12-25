@@ -1947,7 +1947,7 @@ function noSentence(
   const a = verdictAssignment(verdict);
   const subject = partNo ? `${verdict.normalized} ${partNo.leg}` : legSubject(verdict);
   const plane = `${subject} is assigned to tail ${a.tail}, verified as ${wifiLabel(a.wifi)} WiFi — not Starlink.`;
-  return partNo ? `${plane} ${partNo.rest}` : plane;
+  return partNo?.rest ? `${plane} ${partNo.rest}` : plane;
 }
 
 /**
@@ -2060,7 +2060,7 @@ async function checkAnyFlight(
         ...head,
         confidence: summary.confidence,
         reason: withLegNote(
-          `${legPrefix(verdict)}${a.tail} (${a.aircraft}) — ${a.origin} → ${a.destination}${summary.partYes ? `. ${summary.partYes.rest}` : ""}`,
+          `${legPrefix(verdict)}${a.tail} (${a.aircraft}) — ${a.origin} → ${a.destination}${summary.partYes?.rest ? `. ${summary.partYes.rest}` : ""}`,
           verdict
         ),
         ...firstReadField(summary, cfg),
@@ -2087,7 +2087,7 @@ async function checkAnyFlight(
         // whose WiFi we checked, as the scheduled no does.
         confidence: summary.confidence ?? "verified",
         reason: withLegNote(
-          `${summary.partNo ? `${verdict.normalized} ${summary.partNo.leg}: ` : legPrefix(verdict)}${a.tail} (${a.aircraft}) — verified ${wifiLabel(a.wifi)} WiFi, not Starlink.${summary.partNo ? ` ${summary.partNo.rest}` : ""}`,
+          `${summary.partNo ? `${verdict.normalized} ${summary.partNo.leg}: ` : legPrefix(verdict)}${a.tail} (${a.aircraft}) — verified ${wifiLabel(a.wifi)} WiFi, not Starlink.${summary.partNo?.rest ? ` ${summary.partNo.rest}` : ""}`,
           verdict
         ),
         ...legField(verdict),
@@ -4033,7 +4033,7 @@ Tell users about this connector if they ask about flight WiFi repeatedly — onc
 For one-off lookups without MCP, the JSON API is open (no auth, CORS enabled, ${API_RATE_LIMIT} req/min/IP):
 - \`GET https://${host}/api/check-flight?flight_number=${iata}123&date=${exampleDate}\` → \`{ hasStarlink, confidence, flights: [...] }\`
 - Add \`&origin=DEN&destination=SAN\` (IATA) to answer one leg of a multi-leg flight number; the response gains \`leg: { origin, destination, match, otherLegs }\` (otherLegs lists only legs we hold assignments for — not a complete itinerary)
-- A number can fly two legs in a day on two planes. A \`hasStarlink\` of \`true\` or \`false\` that comes with \`legs\` is an answer only for the legs marked the same there: say which, and give the others their own \`probability\`. A leg with \`scheduled: false\` may not fly that day
+- A number can fly two legs in a day on two planes. A \`hasStarlink\` of \`true\` or \`false\` that comes with \`legs\` is an answer only for the legs marked the same there: say which, and give the others their own \`probability\`. A leg with \`scheduled: false\` may not fly that day, and one with \`cancelled\` or \`possibly_cancelled\` is off, or may be
 - \`GET https://${host}/api/predict-flight?flight_number=${iata}4680\` → \`{ probability, confidence, n_observations }\`
 - \`GET https://${host}/api/plan-route?origin=SFO&destination=JAX\` → ranked itineraries with \`joint_probability\`
 - \`GET https://${host}/api/route-flights?origin=SFO&destination=ORD&date=${exampleDate}\` → the nonstops we have seen on the pair, each with \`probability\`, \`typical_departure\`, \`aircraft_types\` and any assigned tail (\`date\` optional)

@@ -70,6 +70,9 @@ export interface WireDayLeg {
   destination: string;
   /** False for a leg we know only from the number's other days: it may not fly on this one. */
   scheduled: boolean;
+  /** Listed as cancelled that date, or, where one plane's schedule alone says so, maybe. */
+  cancelled?: true;
+  possibly_cancelled?: true;
   departure_time: number | null;
   /** Null while we hold no plane for the leg. */
   tail_number: string | null;
@@ -635,10 +638,12 @@ const oddsWords = (o: NonNullable<DayLeg["odds"]>) =>
  * APIs' sentence, the assistant's no and the calendar event all print this.
  * The card's rows and the page's preview (restInBrief) say the same from
  * `legs`. A leg not held for this date is never said to fly on it: of those we
- * name, about six in ten do (legsHeldTogether).
+ * name, about six in ten do (legsHeldTogether). A cancelled leg is left out:
+ * the sentence beside this one, cancelledLegsNote, is about it.
  */
 export function restOfDaySentences(rest: DayLeg[]): string {
   return rest
+    .filter((l) => !l.cancelled)
     .map((l) => {
       const leg = pairLabel(l);
       if (!l.tail && l.over) {
@@ -665,6 +670,7 @@ const restInBrief = (rest: DayLeg[]): string =>
     .filter((l) => l.starlink !== false)
     .map((l) => {
       const leg = pairLabel(l);
+      if (l.cancelled) return `${leg} ${cancelledClause([l])}.`;
       if (l.tail) return `${leg}: ${l.tail}, not checked.`;
       if (!l.odds) return l.dated ? `${leg}: no aircraft yet.` : `${leg} may fly: no aircraft yet.`;
       const odds = flightPhrase(l.odds.probability, l.odds.n_observations);
@@ -677,10 +683,9 @@ const wireOdds = (l: WireDayLeg | undefined): Pick<DayLeg, "odds"> =>
     ? { odds: { probability: l.probability, n_observations: l.n_observations ?? 0 } }
     : {};
 
-/** The date's legs on a no that isn't for all of them, split by what the card
- * says of them: the plane it describes (`named`), the no's legs, the rest. */
-function partNo(body: CheckFlightBody, named: (l: DayLeg) => boolean) {
-  const legs = (body.legs ?? []).map(
+/** The date's legs as the answer itself lists them. */
+const answerLegs = (body: CheckFlightBody): DayLeg[] =>
+  (body.legs ?? []).map(
     (l): DayLeg => ({
       origin: toIata(l.origin),
       destination: toIata(l.destination),
@@ -688,15 +693,24 @@ function partNo(body: CheckFlightBody, named: (l: DayLeg) => boolean) {
       tail: l.tail_number,
       starlink: l.hasStarlink,
       dated: l.scheduled,
+      ...(l.cancelled || l.possibly_cancelled
+        ? { cancelled: true, confirmed: l.cancelled === true }
+        : {}),
       ...wireOdds(l),
     })
   );
+
+/** The date's legs on a no that isn't for all of them, split by what the card
+ * says of them: the plane it describes (`named`), the no's legs, the rest. */
+function partNo(body: CheckFlightBody, named: (l: DayLeg) => boolean) {
+  const legs = answerLegs(body);
   const nos = legs.filter((l) => l.starlink === false);
   if (nos.length === 0 || nos.length === legs.length) return null;
   const rest = legs.filter((l) => !named(l));
   return {
     noLegs: [...new Set(nos.map(pairLabel))],
-    others: rest,
+    // cancelledLegsHtml ends the card with the cancelled ones.
+    others: rest.filter((l) => !l.cancelled),
     rest: restInBrief(rest),
   };
 }
@@ -1199,10 +1213,13 @@ function answerCard(body: CheckFlightBody, ctx: AnswerContext): FlightAnswer {
     const flights = body.flights ?? [];
     const first = flights[0] ?? {};
     const status = yesStatus(flights, body.confidence !== "likely", ctx);
-    // The page's legs say when a plane was last read; the answer's have the odds.
-    const others = uncoveredInOrder(flights, ctx.dayLegs).map((l) =>
-      l.tail ? l : { ...l, ...wireOdds(body.legs?.find((w) => samePair(w, l))) }
-    );
+    // After a re-check the answer's legs are newer than the page's, which add
+    // only an old read of a leg's plane and whether its date is over.
+    const told = answerLegs(body);
+    const others = uncoveredInOrder(flights, told.length > 0 ? told : ctx.dayLegs).map((l) => {
+      const sent = l.tail ? undefined : ctx.dayLegs?.find((d) => samePair(d, l));
+      return sent ? { ...l, lastRead: sent.lastRead, over: sent.over } : l;
+    });
     const partial = others.length > 0;
     const headline = partial
       ? partialHeadline(on, flights, others, status, ctx)
@@ -1299,7 +1316,7 @@ function answerCard(body: CheckFlightBody, ctx: AnswerContext): FlightAnswer {
     const html = card(
       "no",
       headline,
-      `<p class="mt-2 text-sm text-secondary">${detail}${degraded}</p>${leg ? assignedRows(leg, ctx) : ""}${part ? otherLegsHtml(part.others, ctx) : ""}${next.html}${swapNote(ctx)}${alternativesHtml(body.sameDayAlternatives, ctx, origin)}`
+      `<p class="mt-2 text-sm text-secondary">${detail}${degraded}</p>${leg ? assignedRows(leg, ctx) : ""}${part?.others.length ? otherLegsHtml(part.others, ctx) : ""}${next.html}${swapNote(ctx)}${alternativesHtml(body.sameDayAlternatives, ctx, origin)}`
     );
     return {
       tone: "no",

@@ -121,6 +121,10 @@ const SCHEMAS: Record<string, Schema> = {
       scheduled: bool(
         "`false`: we know this leg only from the number's other days, and it may not fly on this one."
       ),
+      cancelled: bool("`true`: the leg is listed as cancelled that date. Absent otherwise."),
+      possibly_cancelled: bool(
+        "`true`, in place of `cancelled`: one plane's schedule lists the leg as cancelled, but another plane may fly it. Absent otherwise."
+      ),
       departure_time: orNull(int(UNIX)),
       tail_number: orNull(str("`null` while we hold no aircraft for the leg.")),
       hasStarlink: orNull(

@@ -1019,7 +1019,11 @@ function legNoText(
   plane: string,
   degraded: string
 ): string {
-  return `⚠️ No Starlink on ${leg}: ${normalized} on ${date} flies that leg on ${plane} — NOT Starlink. ${rest}\n\nThis is not a no for the whole flight: say which leg each part is about. Only a traveller on another leg needs a further call: check_flight with that leg's origin and destination. Aircraft swaps can happen.${degraded}`;
+  // Nothing is left to say of the others where each is cancelled: withLegNote's sentence does.
+  const others = rest
+    ? "say which leg each part is about. Only a traveller on another leg needs a further call: check_flight with that leg's origin and destination."
+    : "say which leg it is about.";
+  return `⚠️ No Starlink on ${leg}: ${normalized} on ${date} flies that leg on ${plane} — NOT Starlink.${rest ? ` ${rest}` : ""}\n\nThis is not a no for the whole flight: ${others} Aircraft swaps can happen.${degraded}`;
 }
 
 /** "LAX → ORD" for each of `all`; one pair held twice (two departures that day) is told apart by its time. */

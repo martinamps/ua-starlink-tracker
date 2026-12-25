@@ -270,7 +270,8 @@ export function watchDescription(input: WatchIcsInput): string[] {
         `Aircraft: ${verdict.tail ?? "assigned"}${verdict.aircraft ? ` (${verdict.aircraft})` : ""} — ${describeNonStarlinkWifi(verdict.wifi)}, not Starlink.`
       );
       if (verdict.part) {
-        lines.push(`That is the ${verdict.part.leg} leg only. ${verdict.part.rest}`);
+        const { leg, rest } = verdict.part;
+        lines.push(`That is the ${leg} leg only.${rest ? ` ${rest}` : ""}`);
       }
       break;
     case "none":

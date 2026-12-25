@@ -776,6 +776,11 @@ function partOf(verdict: AssignedVerdict): PartAnswer | null {
       departure_time: l.departure_time,
       tail_number: l.tail,
       hasStarlink: l.starlink,
+      ...(l.cancelled
+        ? l.confirmed
+          ? { cancelled: true as const }
+          : { possibly_cancelled: true as const }
+        : {}),
       ...(l.odds ?? {}),
     })),
   };
@@ -1550,7 +1555,10 @@ async function withLegsOfPart(
   if (!day) return verdict;
   const priced: DayLeg[] = [];
   for (const l of day) {
-    const odds = l.tail ? null : await legOdds(cfg, reader, date, verdict.normalized, l, deps, now);
+    const odds =
+      l.tail || l.cancelled
+        ? null
+        : await legOdds(cfg, reader, date, verdict.normalized, l, deps, now);
     priced.push(odds ? { ...l, odds } : l);
   }
   return { ...verdict, day: priced };

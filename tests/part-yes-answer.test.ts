@@ -14,7 +14,14 @@ import type { Database } from "bun:sqlite";
 import { afterAll, beforeAll, describe, expect, setSystemTime, test } from "bun:test";
 import { SITES } from "../src/airlines/registry";
 import { STORED_SIGHTING_MAX_AGE_SEC, setAssignmentFetcher } from "../src/api/flight-verdict";
-import { type WireDayLeg, otherLegsClauses, restOfDaySentences } from "../src/client/flight-answer";
+import {
+  type AnswerContext,
+  type CheckFlightBody,
+  type WireDayLeg,
+  otherLegsClauses,
+  renderFlightAnswer,
+  restOfDaySentences,
+} from "../src/client/flight-answer";
 import { type CheckAnyBody, checkAnyHtml, checkAnyLead } from "../src/client/flight-search";
 import { hubWords } from "../src/client/recent-checks";
 import { logFlightAssignments } from "../src/database/assignment-log";
@@ -24,6 +31,7 @@ import {
   addFlight,
   addPlane,
   bodyOf,
+  jsonIsland,
   jsonOf,
   makeFreshDb,
   mcpTool,
@@ -134,6 +142,10 @@ beforeAll(() => {
     arrival_time: at(hour) + 2 * HOUR,
   });
   live.set("UA1706", [found("N1YES", LAX_MCO, 15), found("N1NO", MCO_SFO, 18)]);
+  // The same for two that no other test asks about: we know nothing of UA1714,
+  // and that UA1715 flies both legs on other days.
+  for (const fn of ["UA1714", "UA1715"]) live.set(fn, live.get("UA1706") ?? []);
+  flownTogether("UA1715", [LAX_MCO, MCO_SFO]);
   // UA1710: one leg. UA1711: two, both on Starlink planes.
   starlink("N1YES", "UA1710", LAX_MCO, 15);
   starlink("N1YES", "UA1711", LAX_MCO, 15);
@@ -297,6 +309,38 @@ describe("the hub's check names the leg a yes is for", () => {
       expect(html).toContain("Starlink on CDG → &lt;img");
       expect(html).not.toContain("<img");
     }
+  });
+});
+
+describe("the page once it has checked again", () => {
+  /** The card the browser draws over the page as sent, from the new answer. */
+  async function redrawn(fn: string) {
+    const { text } = await bodyOf(app, `/check-flight/${fn}/${DATE}`, UA);
+    const sent = jsonIsland<AnswerContext>(text, "check-flight-config");
+    const answer = renderFlightAnswer((await api(fn)) as CheckFlightBody, {
+      ...sent,
+      zoneFor: () => "America/New_York",
+      nowSec: now,
+    });
+    return { answer, card: readableText(answer.html), sent };
+  }
+
+  test("tells the other leg from the new answer, not from the page as sent", async () => {
+    for (const fn of ["UA1714", "UA1715"]) {
+      const { answer, card, sent } = await redrawn(fn);
+      // The page knew no plane for it: nothing at all, or the leg from other days.
+      expect(sent.dayLegs?.some((l) => l.tail) ?? false).toBe(false);
+      expect(answer.tone).toBe("partial");
+      expect(answer.headline).toMatch(/ on LAX → MCO \(N1YES, .+\), not on MCO → SFO \(N1NO\)$/);
+      expect(card).toContain("No Starlink");
+      expect(card).not.toMatch(/may (also|not) fly/i);
+    }
+  });
+
+  test("still says when it last read a leg's plane, which only the page knows", async () => {
+    const { answer, card } = await redrawn("UA1703");
+    expect(answer.headline).toMatch(/; MCO → SFO was on N1NO when we last read it, .+ ago$/);
+    expect(card).toMatch(/ chance of Starlink/);
   });
 });
 
