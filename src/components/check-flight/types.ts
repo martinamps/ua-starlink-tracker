@@ -39,6 +39,8 @@ export interface FlightUpcomingDeparture {
   airline?: string;
   /** The slot's current tail passes the equipped test the verdict uses. */
   starlink: boolean;
+  /** It passes on a listing our checks haven't verified. */
+  probably?: boolean;
   wifiLabel: string;
 }
 
@@ -53,6 +55,9 @@ export interface AssignedDeparture {
   /** What a yes rests on where the airline's site never shows Wi-Fi; absent
    * on a no, and where our check reads the Wi-Fi (United). */
   basis?: StarlinkBasis;
+  /** On a plane counted by the community sheet's listing alone: the sentence
+   * with the listing's day, and that we haven't verified it (listingNote). */
+  listing?: string;
   tail: string;
   aircraft: string | null;
   /** The Wi-Fi a no names ("Panasonic", "no", "non-Starlink"); null on a yes. */
@@ -326,6 +331,8 @@ export interface PlaneSwap {
   toStarlink: boolean;
   fromStarlink: boolean | null;
   change: SwapStarlinkChange;
+  /** One of the two counts on a listing our checks haven't verified. */
+  probably?: true;
   /** The swapped leg's airports (IATA), set only when the flight flies more
    * than one leg that day, so the note can say which one changed. */
   leg?: { dep: string; arr: string | null } | null;
@@ -361,6 +368,9 @@ export interface FlownDeparture {
    * starlink_taken_back): `starlink` is null, and the card says why. `on` is
    * the day the count ended, at the fit line's calendar. Absent otherwise. */
   starlinkTakenBack?: { on: string | null };
+  /** `starlink` is true for a plane that was listed and that no check of ours
+   * has verified since (AssignmentLogRow's starlink_unverified). */
+  probably?: true;
   /** When we last saw it assigned (unix seconds). */
   lastSeen: number;
   /** Still the assignment close to departure, by the calendar feed's rule,

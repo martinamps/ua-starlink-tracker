@@ -235,6 +235,11 @@ const SCHEMAS: Record<string, Schema> = {
         "Set when the aircraft is counted on a single Starlink reading so far."
       ),
       shop_exit: obj({}, [], "Set when the count rests on the aircraft leaving a fit shop."),
+      listing: obj(
+        { tail_number: str(), listed_at: orNull(int("Unix seconds.")), note: str() },
+        ["tail_number", "listed_at", "note"],
+        "Set when the yes rests on the community fleet sheet listing the aircraft with Starlink, unverified by our own checks: it probably has it. `listed_at` is since when the sheet has listed it."
+      ),
       airline_count: obj({}, [], "The airline's own published count behind the odds."),
       fallback: obj({}, [], "The legs a live lookup found, none of them on Starlink."),
       sameDayAlternatives: arr(
@@ -641,6 +646,10 @@ const SCHEMAS: Record<string, Schema> = {
           [],
           "Per subfleet: `total`, `starlink`, `unverified`, `percentage`. Null on the hub."
         )
+      ),
+      unverifiedTails: arr(
+        str(),
+        "Tails in `starlinkPlanes` that are only listed with Starlink: our own checks of the airline's site have not verified them, so they probably have it."
       ),
       flightsByTail: {
         type: "object",

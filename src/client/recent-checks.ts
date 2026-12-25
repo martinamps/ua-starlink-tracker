@@ -321,6 +321,7 @@ export function checkedWhen(
 
 const WAS: Record<string, string> = {
   yes: "the answer was a yes",
+  probably: 'the answer was "probably"',
   partial: "the answer was a yes for some of its legs",
   no: "the answer was a no",
   unknown: "we weren't sure yet",
@@ -329,6 +330,7 @@ const WAS: Record<string, string> = {
 /** A forecast's tier, for a row kept before figures were. */
 const WAS_FORECAST: Record<string, string> = {
   yes: "the answer was a yes",
+  probably: 'the answer was "probably"',
   likely: "the forecast was likely",
   maybe: "the forecast was a maybe",
   unlikely: "the forecast was unlikely",

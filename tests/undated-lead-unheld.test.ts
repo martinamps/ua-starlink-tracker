@@ -2264,8 +2264,8 @@ describe("the opening sentence and its search description", () => {
       expect(said.length).toBeLessThanOrEqual(158);
       expect(said).not.toMatch(/^(Yes|No|Likely yes)\b/);
       // Without a departure before it, the same aircraft's verdict leads.
-      expect(firmLead(flight, a)).toMatch(/^(Yes|No|Likely yes): as of /);
-      expect(firmDescription(flight, a, 158)).toMatch(/^(Yes|No|Likely yes): as of /);
+      expect(firmLead(flight, a)).toMatch(/^(Yes|No|Likely yes|Probably): as of /);
+      expect(firmDescription(flight, a, 158)).toMatch(/^(Yes|No|Likely yes|Probably): as of /);
     }
   );
 

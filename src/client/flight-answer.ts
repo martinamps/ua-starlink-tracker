@@ -100,6 +100,11 @@ export interface CheckFlightBody {
   fallback?: { segments?: WireSegment[] };
   /** The scheduled aircraft a type answer names. */
   assignment?: { tail_number?: string | null };
+  /** Why an unverified plane counts, each with its sentence: one reading of
+   * ours, a flight out of a fit line, or the community sheet's listing. */
+  first_read?: { note: string };
+  shop_exit?: { note: string };
+  listing?: { note: string };
   /** The airline's own dated count, where it and not our tail list decided the answer. */
   airline_count?: {
     airline?: string;
@@ -147,6 +152,8 @@ export function cancelledDoubt(legs: readonly MaybeCancelled[], past = false): s
 
 export const ANSWER_TONES = [
   "yes",
+  // Listed with Starlink and not verified: never in a yes's words or colours.
+  "probably",
   "partial",
   "no",
   "likely",
@@ -347,6 +354,7 @@ function wifiPhrase(v: string | null | undefined): string {
 
 const ANSWER_TONE: Record<AnswerTone, Tone> = {
   yes: "success",
+  probably: "info",
   partial: "warn",
   likely: "success",
   maybe: "warn",
@@ -574,13 +582,17 @@ const unreadWifi = (ctx: Pick<AnswerContext, "wholeTypes">) =>
 /** What a yes names where too many like it were swapped away to call it had. */
 const PLANNED = "a Starlink plane planned";
 
+/** How a listed plane reads where our checks can settle it and haven't
+ * (listedWording). An answer resting on one says "Probably", never "Yes". */
+export const LISTED_UNVERIFIED = "listed, not yet verified";
+
 /**
  * How sure a yes is, in the words after its plane. "Verified" is a check that
  * read the plane's Wi-Fi; where no check can, it says why the plane counts:
  * its type, or our list.
  */
 function yesStatus(flights: WireFlight[], verified: boolean, ctx: AnswerContext): string {
-  const listed = ctx.listedStatus ?? "listed, not yet verified";
+  const listed = ctx.listedStatus ?? LISTED_UNVERIFIED;
   const { wholeTypes } = ctx;
   if (!wholeTypes) return verified ? "verified" : listed;
   const why = flights.map((f) => {
@@ -641,7 +653,10 @@ function partialHeadline(
     tails.size === 1
       ? `${[...new Set(labels)].join(" and ")} (${onlyTail}, ${status})`
       : `${flights.map((f, i) => (f.tail_number ? `${labels[i]} on ${f.tail_number}` : labels[i])).join(", ")} (${status})`;
-  return `${on} has ${planned ? PLANNED : "Starlink"} on ${yes}${otherLegsClauses(
+  const has = planned
+    ? `has ${PLANNED}`
+    : `${status === LISTED_UNVERIFIED ? "probably " : ""}has Starlink`;
+  return `${on} ${has} on ${yes}${otherLegsClauses(
     others.filter((l) => !mayFly(l)),
     ctx.nowSec,
     unreadPlane(ctx)
@@ -1312,15 +1327,17 @@ function answerCard(body: CheckFlightBody, ctx: AnswerContext): FlightAnswer {
     const partial = others.length > 0;
     const ahead = ctx.aheadShares ? yesAhead(flights, ctx.nowSec) : null;
     const planned = ahead?.unsure === true;
+    const probably = status === LISTED_UNVERIFIED;
+    const why = (body.first_read ?? body.shop_exit ?? body.listing)?.note;
     const headline = partial
       ? partialHeadline(on, flights, others, status, ctx, planned)
-      : `${planned ? `${on} has ${PLANNED}` : `Yes — ${on} has Starlink`} (${[yesPlanes(flights, ctx), status].filter(Boolean).join(", ")})`;
+      : `${planned ? `${on} has ${PLANNED}` : `${probably ? "Probably" : "Yes"} — ${on} has Starlink`} (${[yesPlanes(flights, ctx), status].filter(Boolean).join(", ")})`;
     const legs = flights.map((f) => flightRows(f, ctx)).join("");
-    const tone: AnswerTone = partial ? "partial" : "yes";
+    const tone: AnswerTone = partial ? "partial" : probably ? "probably" : "yes";
     const html = card(
       tone,
       headline,
-      `${aheadLine(ahead)}${legs}${body.message ? ` <p class="mt-3 text-sm text-secondary">${esc(body.message)}</p>` : ""}${liveTvLines(flights, ctx)}${flightAwareLink(first, ctx)}${otherLegsHtml(others, ctx)}${mayFlyLines(others, ctx)}${swapNote(ctx, ahead)}`
+      `${why ? `<p class="mt-2 text-sm text-secondary">${esc(why)}</p>` : ""}${aheadLine(ahead)}${legs}${body.message ? ` <p class="mt-3 text-sm text-secondary">${esc(body.message)}</p>` : ""}${liveTvLines(flights, ctx)}${flightAwareLink(first, ctx)}${otherLegsHtml(others, ctx)}${mayFlyLines(others, ctx)}${swapNote(ctx, ahead)}`
     );
     return {
       tone,

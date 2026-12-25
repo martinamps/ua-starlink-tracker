@@ -497,7 +497,13 @@ export default function CheckFlightPage({
         className="text-primary"
         data-verdict={assignedKind ?? undefined}
       >
-        <strong className={assignedKind === "yes" ? "font-semibold text-success" : "font-semibold"}>
+        <strong
+          className={
+            assignedKind === "yes" && assigned?.verified
+              ? "font-semibold text-success"
+              : "font-semibold"
+          }
+        >
           {verdict}
         </strong>
         {lookedUp ? (

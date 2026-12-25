@@ -123,7 +123,7 @@ function expectKind(e: Entry, host: string, notVerified: boolean) {
     expect(e.title, what).not.toContain("now has Starlink");
     expect(e.summary, what).not.toContain("first observed with Starlink");
     expect(e.summary, what).toContain(
-      "is listed with Starlink and is in this tracker&apos;s count"
+      "probably has Starlink: it is listed with it and is in this tracker&apos;s count"
     );
     expect(e.summary, what).toMatch(/not settled/);
   } else {

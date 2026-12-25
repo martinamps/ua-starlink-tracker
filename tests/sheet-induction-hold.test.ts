@@ -11,7 +11,9 @@
 import { describe, expect, test } from "bun:test";
 import { fittingPhrase } from "../src/components/fleet/pipeline";
 import { countStarlinkPlanes, getListedNotCounted, updateDatabase } from "../src/database/database";
+import { settleListings } from "../src/database/listing-rule";
 import { getSheetModNotes, replaceSheetModNotes } from "../src/database/sheet-mod-notes";
+import { DAY_SEC, unixNow } from "../src/database/sql/windows";
 import { getTailRecord } from "../src/database/tails";
 import { reportedClause } from "../src/utils/reported-reason";
 import {
@@ -310,8 +312,10 @@ describe("the hold", () => {
     const others = rows.filter((r) => r.TailNumber !== "N94750");
     updateDatabase(db, 2, others, STATS, "UA", []);
     expect(getSheetModNotes(db, "UA")).toEqual([]);
-    // Listed again later, with no note: it counts as any listing does.
+    // Listed again later, with no note: it counts as any listing does, a day on.
     updateDatabase(db, 2, rows, STATS, "UA", []);
+    expect(countStarlinkPlanes(db, "UA")).toBe(1);
+    settleListings(db, unixNow() + DAY_SEC);
     expect(countStarlinkPlanes(db, "UA")).toBe(2);
     db.close();
   });

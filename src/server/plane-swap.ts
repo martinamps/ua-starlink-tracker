@@ -44,7 +44,7 @@ function legOf(row: AssignmentLogRow): { dep: string; arr: string | null } {
  * there: null unless that plane is not the first one logged on the leg.
  */
 function swapOn(
-  reader: Pick<ScopedReader, "getTailStarlinkFlag">,
+  reader: Pick<ScopedReader, "getTailStarlinkFlag" | "getUnverifiedTails">,
   rows: readonly AssignmentLogRow[],
   tail: string,
   toStarlink: boolean | null,
@@ -73,6 +73,7 @@ function swapOn(
   ];
   const flag = reader.getTailStarlinkFlag(first.tail_number, first.airline);
   const fromStarlink = flag === null ? null : flag === 1;
+  const unverified = reader.getUnverifiedTails();
   return {
     from: first.tail_number,
     between,
@@ -80,6 +81,9 @@ function swapOn(
     seenAt: current.first_seen,
     zone: airportTimezone(toIata(current.departure_airport)) ?? null,
     toStarlink: toStarlink === true,
+    ...((fromStarlink && unverified.has(first.tail_number)) || (toStarlink && unverified.has(tail))
+      ? { probably: true as const }
+      : {}),
     fromStarlink,
     change: toStarlink === null ? "unknown" : changeOf(fromStarlink, toStarlink),
     leg: severalLegs ? legOf(current) : null,
@@ -87,7 +91,7 @@ function swapOn(
 }
 
 export function planeSwapFor(
-  reader: Pick<ScopedReader, "getTailStarlinkFlag">,
+  reader: Pick<ScopedReader, "getTailStarlinkFlag" | "getUnverifiedTails">,
   verdict: VerdictWithWindow,
   history: readonly AssignmentLogRow[],
   /** Departure airports the answer lists for the day, beside the log's. */
@@ -121,7 +125,7 @@ export interface ShownLeg {
  * chosen) names a plane on each, which can have changed too. Travel order.
  */
 export function otherLegSwaps(
-  reader: Pick<ScopedReader, "getTailStarlinkFlag">,
+  reader: Pick<ScopedReader, "getTailStarlinkFlag" | "getUnverifiedTails">,
   verdict: VerdictWithWindow,
   history: readonly AssignmentLogRow[],
   shown: readonly ShownLeg[]

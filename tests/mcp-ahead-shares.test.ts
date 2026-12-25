@@ -88,7 +88,7 @@ describe("check_flight's yes", () => {
 
   test("a listed plane not yet verified carries the share too", async () => {
     const text = await ask(leg(MAX9, 30, { wifi: null }));
-    expect(text).toStartWith("Likely yes — ");
+    expect(text).toStartWith("Probably — ");
     expect(text).toMatch(CAN_CHANGE);
   });
 

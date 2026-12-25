@@ -112,7 +112,7 @@ async function fleetPageTiers() {
       .sort();
   return {
     verified: tails("Starlink"),
-    listed: tails("Starlink (listed, not yet verified)"),
+    listed: tails("Probably Starlink (listed, not yet verified)"),
   };
 }
 
@@ -214,7 +214,7 @@ describe("United's surfaces give one split of the count", () => {
       const page = await html(`/fleet/${tail}`);
       // The page's own words, so a tier the record holds and the page words
       // differently cannot pass.
-      expect(page.includes("Yes, not yet verified")).toBe(record?.kind === "listed");
+      expect(page.includes("probably has Starlink.")).toBe(record?.kind === "listed");
       return record?.kind;
     };
     for (const tail of tiers.verified)

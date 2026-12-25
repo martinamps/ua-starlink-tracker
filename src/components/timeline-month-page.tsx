@@ -175,8 +175,8 @@ export default function TimelineMonthPage({
         <p className="mt-4 text-sm text-secondary leading-relaxed text-pretty">
           Every figure here counts the aircraft in our count today, each dated by the day we listed
           it with Starlink, not the day its antenna went on. That is not always the count shown on
-          the day: a plane listed late in a month can enter the count only once our checks settle
-          it, and a plane taken out of the count leaves these figures.{" "}
+          the day: a plane listed late in a month can enter the count a day later or more, and a
+          plane taken out of the count leaves these figures.{" "}
           {verifySite && listedTier > 0 && (
             <>
               Our own check of {verifySite} had read Starlink on <StatInline n={a.verified} /> of

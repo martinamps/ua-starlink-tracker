@@ -168,7 +168,7 @@ export default function HowToCheckPage({ site, pageLinks, currentPath }: HowToCh
           <p className="text-sm leading-relaxed text-secondary">
             A <span className="font-semibold text-primary">verified yes</span> means{" "}
             {"we saw the assigned aircraft's Wi-Fi ourselves"}. A{" "}
-            <span className="font-semibold text-primary">likely yes</span> means that aircraft is in
+            <span className="font-semibold text-primary">probably</span> means that aircraft is in
             our count, but our checks have not confirmed it yet. A {probability} means we don't know
             the aircraft yet, so it's based on the flight's recent history. Some {short} aircraft
             still have older Wi-Fi while the{" "}

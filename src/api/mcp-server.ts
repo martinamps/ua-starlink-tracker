@@ -80,7 +80,7 @@ import {
   restOfDaySentences,
   uncoveredInOrder,
 } from "../client/flight-answer";
-import { homeHeadline } from "../components/home/headline";
+import { countSplit, homeHeadline } from "../components/home/headline";
 import { everyLegReadsYes, legReadsYes, shownJoint } from "../components/itinerary-odds";
 import { speedAnswer } from "../components/speed-answer";
 import {
@@ -201,6 +201,7 @@ import {
   recordPrediction as recordPredictionPoint,
   recordUntrackedLookup,
   resolveFlightVerdict,
+  saysProbably,
   scheduledFlights,
   verdictAssignment,
   verdictConfidence,
@@ -515,6 +516,14 @@ function buildTools(scope: Scope) {
       ? "not confirmed"
       : "not yet verified";
 
+  // As the answer opens: our checks could verify a United plane, no other's.
+  const listedSays =
+    scope === "ALL"
+      ? "PROBABLY or LIKELY YES"
+      : verifierReadsWifi(AIRLINES[scope as AirlineCode])
+        ? "PROBABLY"
+        : "LIKELY YES";
+
   // Hub only: the airlines answered from a statement about one aircraft type.
   const typeRuled =
     scope === "ALL"
@@ -527,7 +536,7 @@ function buildTools(scope: Scope) {
   const tools = [
     {
       name: "check_flight",
-      description: `Use when the user asks "does my flight have Starlink/WiFi?" with a specific ${carrierAdj} flight number and date. Returns YES if the published aircraft assignment is a plane verified to have Starlink, LIKELY YES if that plane is listed as Starlink-equipped but ${listedBut}, NO if it is a plane verified to have other WiFi, or a probability estimate if no assignment exists yet (assignments publish ~2 days out). An assignment can still change through an aircraft swap. For dates further out, call predict_flight_starlink directly — check_flight just falls through to the same estimate with extra latency.`,
+      description: `Use when the user asks "does my flight have Starlink/WiFi?" with a specific ${carrierAdj} flight number and date. Returns YES if the published aircraft assignment is a plane verified to have Starlink, ${listedSays} if that plane is listed as Starlink-equipped but ${listedBut}, NO if it is a plane verified to have other WiFi, or a probability estimate if no assignment exists yet (assignments publish ~2 days out). An assignment can still change through an aircraft swap. For dates further out, call predict_flight_starlink directly — check_flight just falls through to the same estimate with extra latency.`,
       inputSchema: {
         type: "object",
         properties: {
@@ -1605,8 +1614,11 @@ function partialYesText(
       : ` Check ${cfg.verifySite} or the flight status 24h out to confirm.`;
   const free = freeTermsSentence(cfg.code);
   const ahead = yesAheadOf(cfg, verdict);
-  const has = ahead?.unsure ? "a Starlink plane planned" : "Starlink";
-  return `⚠️ Starlink on some legs only — ${legSubject(verdict)} on ${date} has ${has} on ${yes}${otherLegsClauses(others, unixNow())}.\n\n${rows.join("\n")}\n\nThis is not a yes for the whole flight: say which leg has Starlink. To answer the leg the traveller flies, call check_flight again with its origin and destination.${firstRead ? ` ${firstRead}` : ""}${unconfirmed}${ahead ? ` ${ahead.note}` : ""}${free ? ` ${free}` : ""}`;
+  const probably = saysProbably(cfg, verdictConfidence(verdict));
+  const has = ahead?.unsure
+    ? "has a Starlink plane planned"
+    : `${probably ? "probably " : ""}has Starlink`;
+  return `⚠️ Starlink on some legs only — ${legSubject(verdict)} on ${date} ${has} on ${yes}${otherLegsClauses(others, unixNow())}.\n\n${rows.join("\n")}\n\nThis is not a yes for the whole flight: say which leg has Starlink. To answer the leg the traveller flies, call check_flight again with its origin and destination.${firstRead ? ` ${firstRead}` : ""}${unconfirmed}${ahead ? ` ${ahead.note}` : ""}${free ? ` ${free}` : ""}`;
 }
 
 const CHECK_BOOKING_LEG = "If the number or an airport may be wrong, check the booking.";
@@ -1718,10 +1730,11 @@ export async function renderCheckFlightVerdict(
     ahead?.unsure ? "❌ No Starlink so far:" : "❌ No Starlink:";
   const FIRM_NO = "Aircraft swaps can happen, but the assignment is currently firm.";
   const free = freeTermsSentence(cfg.code);
+  const listedLead = saysProbably(cfg, "likely") ? "Probably" : "Likely yes";
   switch (verdict.kind) {
     case "scheduled": {
-      // Firm YES: united.com-verified tail. Likely YES: spreadsheet says
-      // Starlink but not yet confirmed (usually right ~80-90%, not firm).
+      // Firm YES: united.com-verified tail. "Probably": the spreadsheet lists
+      // the plane with Starlink and no check of ours has confirmed it.
       const partial = partialYesText(cfg, reader, verdict, date, renderAssignment, renderSeg);
       if (partial) return textResult(withLegNote(partial, verdict));
       const ahead = yesAheadOf(cfg, verdict);
@@ -1752,11 +1765,11 @@ export async function renderCheckFlightVerdict(
             }
           : {
               where: `tracked as Starlink in the fleet spreadsheet (${unverifiedAgainst})`,
-              caveat: `Spreadsheet data is usually accurate but unverified. ${confirmOnSite}`,
+              caveat: confirmOnSite,
             };
       return textResult(
         withLegNote(
-          `Likely yes — ${legSubject(verdict)} on ${date} is assigned to a tail ${source.where}:\n\n${verdict.unverified.map(renderAssignment).join("\n")}\n\n${firstRead ? `${firstRead} ` : ""}${source.caveat}${ahead ? `\n\n${ahead.note}` : ""}`,
+          `${listedLead} — ${legSubject(verdict)} on ${date} is assigned to a tail ${source.where}:\n\n${verdict.unverified.map(renderAssignment).join("\n")}\n\n${firstRead ? `${firstRead} ` : ""}${source.caveat}${ahead ? `\n\n${ahead.note}` : ""}`,
           verdict
         )
       );
@@ -1831,7 +1844,7 @@ export async function renderCheckFlightVerdict(
           ? `${yesLead(ahead)} ${legSubject(verdict)} on ${date} is assigned to a verified Starlink aircraft (via live tail lookup):`
           : siteLimit
             ? `Likely yes — ${legSubject(verdict)} on ${date} is assigned to a Starlink-listed aircraft, not confirmed: ${siteLimit} (via live tail lookup):`
-            : `Likely yes — ${legSubject(verdict)} on ${date} is assigned to a Starlink-listed aircraft not yet verified against ${cfg.verifySite} (via live tail lookup):`;
+            : `${listedLead} — ${legSubject(verdict)} on ${date} is assigned to a Starlink-listed aircraft not yet verified against ${cfg.verifySite} (via live tail lookup):`;
       return textResult(
         withLegNote(
           [
@@ -3721,6 +3734,7 @@ ${lines.join("\n")}`;
   const own = trackingMethod(cfg) === "type" ? airlineOwnCount(cfg.code) : null;
   const typed = trackingMethod(cfg) === "type" && !own ? airlineOwnTypeSum(cfg.code) : null;
   const sum = typed && chartLedTypeSum(typed);
+  const split = countSplit(cfg, fleetStats);
   const text = [
     `${cfg.name} Starlink Installation Progress (as of ${lastUpdated}):`,
     chartLine,
@@ -3733,6 +3747,7 @@ ${lines.join("\n")}`;
               : `${aircraftShare(programme.equipped, programme.total, inScope)} have Starlink WiFi`
           }\n**${cfg.shortName}-operated only**: ${ownLine}`
         : `**Combined Fleet**: ${ownLine}`,
+    split && `**How sure**: ${split} (listed with Starlink, not verified by our checks)`,
     subfleetLines.join("\n"),
     familyLines.length > 0 ? `**By Aircraft Type**:\n${familyLines.join("\n")}` : null,
     `**Rollout**: ${cfg.rollout.statusLabel} — ${cfg.rollout.phaseNote}`,
@@ -3780,9 +3795,10 @@ function toolListStarlinkAircraft(
   // Type-settled rows carry DateFound NULL by design — omit the clause rather
   // than render "first seen null".
   // The sheet's cells as stored: each kept to its own place on its own line.
+  const unverified = reader.getUnverifiedTails();
   const lines = shown.map(
     (p) =>
-      `${toolCell(p.TailNumber)} — ${toolCell(p.Aircraft || "") || "Unknown type"} (${toolCell(p.fleet)}, ${toolCell(p.OperatedBy)}${p.DateFound ? `, first seen ${toolCell(p.DateFound)}` : ""})`
+      `${unverified.has(p.TailNumber) ? "Probably (listed, not yet verified): " : ""}${toolCell(p.TailNumber)} — ${toolCell(p.Aircraft || "") || "Unknown type"} (${toolCell(p.fleet)}, ${toolCell(p.OperatedBy)}${p.DateFound ? `, first seen ${toolCell(p.DateFound)}` : ""})`
   );
 
   const carrier =
@@ -3963,11 +3979,13 @@ function toolSearchStarlinkFlights(
 
   // Hub rows span airlines — normalize each flight number under its OWN
   // carrier's config (never United's against another airline's rows).
+  const listedOnly = reader.getUnverifiedTails();
   const lines = shown.map((f) => {
     const rowCfg = pinnedCfg ?? AIRLINES[f.airline] ?? null;
+    const probably = listedOnly.has(f.tail_number) ? ", probably: listed, not yet verified" : "";
     const fn = rowCfg ? marketingFlightNumber(rowCfg, f.flight_number) : f.flight_number;
     const dep = new Date(f.departure_time * 1000).toISOString().slice(0, 16).replace("T", " ");
-    return `${toolCell(fn)} ${toolCell(f.departure_airport)}→${toolCell(f.arrival_airport)} dep ${dep}Z (tail ${toolCell(f.tail_number)}), departure date ${localDay(f)}`;
+    return `${toolCell(fn)} ${toolCell(f.departure_airport)}→${toolCell(f.arrival_airport)} dep ${dep}Z (tail ${toolCell(f.tail_number)}${probably}), departure date ${localDay(f)}`;
   });
 
   const routeDesc = `${origin && destination ? `${origin}→${destination}` : origin || destination}${dated ? ` on ${dated.date}` : ""}`;

@@ -2231,6 +2231,10 @@ export const GAUGES = {
   // per-source record (utils/source-health.ts), sampled every 5 minutes.
   // tags: source (SourceId), airline
   SOURCE_HOURS_SINCE_SUCCESS: "source.hours_since_success",
+  // Planes in the community sheet's change that wait for a person, because it
+  // added or dropped more than SHEET_DAILY_LIMIT in a day (listing-rule.ts),
+  // set by each hourly read; 0 when none wait. tags: change (added|dropped), airline
+  SHEET_CHANGES_HELD: "sheet.changes_held",
   // 1 while that source is past its own quiet threshold, else 0: one monitor
   // covers every source without repeating the thresholds. tags: source, airline
   SOURCE_QUIET: "source.quiet",

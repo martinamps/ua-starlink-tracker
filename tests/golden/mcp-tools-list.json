@@ -5,7 +5,7 @@
     "tools": [
       {
         "name": "check_flight",
-        "description": "Use when the user asks \"does my flight have Starlink/WiFi?\" with a specific United Airlines flight number and date. Returns YES if the published aircraft assignment is a plane verified to have Starlink, LIKELY YES if that plane is listed as Starlink-equipped but not yet verified, NO if it is a plane verified to have other WiFi, or a probability estimate if no assignment exists yet (assignments publish ~2 days out). An assignment can still change through an aircraft swap. For dates further out, call predict_flight_starlink directly — check_flight just falls through to the same estimate with extra latency.",
+        "description": "Use when the user asks \"does my flight have Starlink/WiFi?\" with a specific United Airlines flight number and date. Returns YES if the published aircraft assignment is a plane verified to have Starlink, PROBABLY if that plane is listed as Starlink-equipped but not yet verified, NO if it is a plane verified to have other WiFi, or a probability estimate if no assignment exists yet (assignments publish ~2 days out). An assignment can still change through an aircraft swap. For dates further out, call predict_flight_starlink directly — check_flight just falls through to the same estimate with extra latency.",
         "inputSchema": {
           "type": "object",
           "properties": {
