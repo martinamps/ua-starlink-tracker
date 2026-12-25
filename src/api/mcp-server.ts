@@ -80,7 +80,7 @@ import {
   uncoveredInOrder,
 } from "../client/flight-answer";
 import { homeHeadline } from "../components/home/headline";
-import { allConfirmed, shownJoint } from "../components/itinerary-odds";
+import { everyLegReadsYes, legReadsYes, shownJoint } from "../components/itinerary-odds";
 import { speedAnswer } from "../components/speed-answer";
 import {
   approxProb,
@@ -3078,8 +3078,12 @@ function toolPlanStarlinkItinerary(
       reader.getRouteFlightNumbers(orig, dest).flightNumbers[0]?.flight_number ??
       null)
     : null;
+  const nonstopHours =
+    !baseline || baseline.on_date?.basis === "no_starlink"
+      ? ""
+      : `${approxShare(baseline.probability, baseline.duration_hours, fmtBaseH, baseline.expected_starlink_hours)} Starlink / `;
   const nonstopStats = baseline
-    ? `${flightPct(baseline.probability, baseline.n_observations)} Starlink · ${approxShare(baseline.probability, baseline.duration_hours, fmtBaseH, baseline.expected_starlink_hours)} Starlink / ~${fmtBaseH(baseline.duration_hours)} flying`
+    ? `${flightPct(baseline.probability, baseline.n_observations)} Starlink · ${nonstopHours}~${fmtBaseH(baseline.duration_hours)} flying`
     : "";
   const dayNote = baseline ? nonstopDayNote(baseline) : "";
   // Beside the nonstop's odds, the baseline's or a listed one's, unless the
@@ -3176,9 +3180,12 @@ function toolPlanStarlinkItinerary(
     }
     const fleetTag = inferSubfleet(cfg, leg.flight_number) === "mainline" ? " [Mainline]" : "";
     const dur = leg.duration_hours !== null ? ` ~${fmtHours(leg.duration_hours)}` : "";
-    // An assigned verified plane is the flight page's "Yes", not a percent.
+    // An assigned verified plane is the flight page's "Yes", not a percent,
+    // unless too many like it are swapped away for a yes.
     const odds = leg.confirmed
-      ? "Yes, assigned to a verified Starlink aircraft (planes can be swapped)"
+      ? legReadsYes(leg)
+        ? "Yes, assigned to a verified Starlink aircraft (planes can be swapped)"
+        : `${listedPct(leg.probability, leg.n_observations)}, assigned to a verified Starlink aircraft (planes can be swapped)`
       : `${listedPct(leg.probability, leg.n_observations)} ${confidenceTag(leg.n_observations, leg.confidence)}`;
     const day = leg.date && dateStr && leg.date !== dateStr ? ` on ${leg.date}` : "";
     const times = `${leg.typical_departure}${leg.typical_arrival ? `–${leg.typical_arrival}` : ""}${day}`;
@@ -3212,7 +3219,7 @@ function toolPlanStarlinkItinerary(
     const joint = shownJoint(it.legs);
     const jointPct =
       unseen ??
-      (allConfirmed(it.legs)
+      (everyLegReadsYes(it.legs)
         ? "Yes"
         : joint > 0.99
           ? probLabel(joint)

@@ -389,7 +389,9 @@ const SCHEMAS: Record<string, Schema> = {
       at_least_one_probability: num("Chance that at least one leg has Starlink."),
       coverage: { type: "string", enum: ["full", "partial"] },
       total_flight_hours: orNull(num()),
-      expected_starlink_hours: orNull(num()),
+      expected_starlink_hours: orNull(
+        num("Each leg's hours by its odds; none for a leg on a plane known to have no Starlink.")
+      ),
       coverage_ratio: orNull(
         num("Expected Starlink hours over total flight hours: the ranking measure.")
       ),
@@ -424,7 +426,7 @@ const SCHEMAS: Record<string, Schema> = {
             probability: num(),
             n_observations: int(),
             duration_hours: num(),
-            expected_starlink_hours: num(),
+            expected_starlink_hours: num("0 on a plane known to have no Starlink."),
             departed: bool(
               "Only true, on a search for today: every nonstop on record was due to leave by now."
             ),

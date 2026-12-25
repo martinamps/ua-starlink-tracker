@@ -28,7 +28,7 @@ import { article } from "../utils/grammar";
 import { normalizeAircraftType } from "./aircraft-families";
 
 /** Flights that left on a Starlink plane, of those scored. */
-type Lasted = readonly [lasted: number, scored: number] | null;
+type Lasted = readonly [lasted: number, scored: number];
 
 const HOUR = 3600;
 
@@ -59,11 +59,13 @@ export const AHEAD_SHARES: {
   types: ReadonlyArray<{
     name: string;
     families: readonly string[];
-    yes: Row<Lasted>;
+    yes: Row<Lasted | null>;
     no: Row<number | null>;
     /** `no` 12 to 24 and 24 to 48 hours ahead as the sentence says it, where it is told. */
     noWords?: readonly [string, string];
   }>;
+  /** `yes` for every scored type together, for one with no figure of its own. */
+  fleets: Record<"mainline" | "express", Row<Lasted>>;
 } = {
   airline: "UA",
   yes: { basis: "measured", from: "2026-12-13", to: "2026-12-25" },
@@ -163,6 +165,20 @@ export const AHEAD_SHARES: {
       no: [0.01, 0.01, 0.01, null],
     },
   ],
+  fleets: {
+    mainline: [
+      [10586, 11123],
+      [3775, 4158],
+      [11149, 12922],
+      [4160, 5198],
+    ],
+    express: [
+      [13178, 13264],
+      [3672, 3695],
+      [14798, 14913],
+      [10019, 10111],
+    ],
+  },
 };
 
 /** Past this the figures are no longer quoted; the words stay. */
@@ -189,7 +205,12 @@ function rowOf(type: string | null | undefined) {
   return AHEAD_SHARES.types.find((t) => t.families.includes(family));
 }
 
-const ratio = (cell: Lasted) => (cell ? cell[0] / cell[1] : null);
+const ratio = ([lasted, scored]: Lasted) => lasted / scored;
+
+/** A band too thin to count is no surer than the one before it, so it takes
+ * that one's figure; null where neither was counted. */
+const cellOf = <T>(row: Row<T | null> | undefined, band: number): T | null =>
+  row?.[band] ?? row?.[band - 1] ?? null;
 
 function quotable({ from, to }: Side, nowSec: number): boolean {
   const day = (iso: string) => Date.parse(`${iso}T00:00:00Z`) / 1000;
@@ -227,16 +248,13 @@ export function yesAhead(legs: readonly NamedLeg[], nowSec: number): AheadNote |
       : [];
   });
   if (ahead.length === 0) return null;
-  // A band too thin to score is no surer than the one before it.
   const unsure = ahead.some(({ row, band }) => {
-    const share = ratio(row?.yes[band] ?? row?.yes[band - 1] ?? null);
-    return share !== null && share < SURE_FROM;
+    const cell = cellOf(row?.yes, band);
+    return cell !== null && ratio(cell) < SURE_FROM;
   });
   const scored = ahead.flatMap(({ row, band, hours }) => {
-    const share = ratio(row?.yes[band] ?? null);
-    return row && share !== null && hours <= MEASURED_TO_HOURS
-      ? [{ name: row.name, band, share }]
-      : [];
+    const cell = row?.yes[band];
+    return cell && hours <= MEASURED_TO_HOURS ? [{ name: row.name, band, share: ratio(cell) }] : [];
   });
   if (scored.length === 0 || !quotable(AHEAD_SHARES.yes, nowSec))
     return { note: SWAP_CAVEAT_ON_DAY, unsure };
@@ -275,3 +293,26 @@ export function noAhead(legs: readonly NamedLeg[], nowSec: number): AheadNote | 
     unsure: share >= TURNS_FROM,
   };
 }
+
+/**
+ * The shares themselves, for weighing one plane against another. They do not
+ * lapse with the quoted figures: the planner has to weigh an assigned plane by
+ * something, and the last measurement is nearer than a guess. Only for
+ * AHEAD_SHARES.airline's planes.
+ *
+ * Of flights down for a Starlink plane like this one, the share that leaves on
+ * one: the type's own, else its fleet's.
+ */
+export function yesShare(
+  type: string | null | undefined,
+  hoursAhead: number,
+  fleet: "mainline" | "express"
+): number {
+  const band = bandOf(hoursAhead);
+  return ratio(cellOf(rowOf(type)?.yes, band) ?? AHEAD_SHARES.fleets[fleet][band]);
+}
+
+/** Of flights down for a plane like this one without Starlink, the share that
+ * leaves with it after all; null for a type not counted. */
+export const noShare = (type: string | null | undefined, hoursAhead: number): number | null =>
+  cellOf(rowOf(type)?.no, bandOf(hoursAhead));

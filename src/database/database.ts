@@ -3404,6 +3404,7 @@ export interface StarlinkEdgeRow {
   departure_time: number;
   last_updated: number;
   fleet: string;
+  aircraft_type: string | null;
   /** The evidence columns rowEvidence reads, as getFlightAssignments returns them. */
   verified_wifi: string | null;
   settled_negative: number;
@@ -3424,7 +3425,7 @@ export function getStarlinkEdgeRows(
 ): StarlinkEdgeRow[] {
   const q = withAirline(
     `SELECT uf.flight_number, uf.departure_airport, uf.arrival_airport, uf.departure_time,
-       uf.last_updated, sp.fleet, sp.verified_wifi,
+       uf.last_updated, sp.fleet, sp.Aircraft AS aircraft_type, sp.verified_wifi,
        CASE WHEN _neg.tail_number IS NOT NULL THEN 1 ELSE 0 END AS settled_negative,
        CASE WHEN ${shopExitOnlySql("sp")} THEN 1 ELSE 0 END AS shop_exit
      FROM upcoming_flights uf

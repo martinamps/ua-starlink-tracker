@@ -1968,12 +1968,15 @@ export function plannerStoredNo(cfg: AirlineConfig, reader: ScopedReader): Store
     if (day.rows.length > 0) {
       return day.rows.map((r) => ({
         tail_number: r.tail_number,
+        aircraft_type: r.aircraft_type,
+        departure_time: r.departure_time,
         origin: r.departure_airport,
         destination: r.arrival_airport,
         hasStarlink: rowOutcome(r) === "yes",
       }));
     }
-    return storedNoOn(cfg, reader, flightNumber, date, nowSec)?.segments ?? null;
+    const no = storedNoOn(cfg, reader, flightNumber, date, nowSec);
+    return no?.segments.map((s) => ({ ...s, aircraft_type: s.aircraft_model })) ?? null;
   };
 }
 
