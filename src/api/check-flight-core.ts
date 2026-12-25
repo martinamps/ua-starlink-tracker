@@ -1070,7 +1070,9 @@ export interface ResolveDeps {
   lookupTail?: typeof lookupFlightTailVerdict | null;
   /** With lookupTail null: read back what an earlier lookup logged for the
    * date (storedTailSightings), so a page's first paint can name an aircraft
-   * the schedule does not hold. The hub's answers leave it off. */
+   * the schedule does not hold. The hub's answers leave it off. Beside a
+   * lookupTail that itself reads the log (the calendar feed's), it names the
+   * listed planes the first paint names, and that lookup answers the rest. */
   storedSightings?: boolean;
   /** With lookupTail null: a date the schedule holds no row for answers with
    * the no an earlier lookup logged (storedTailSightings), as the dated page
@@ -1889,7 +1891,8 @@ function assignmentRowsOn(
     if (deps.storedSightings) return seen;
     return [...seen, ...flown(seen).sort((a, b) => a.departure_time - b.departure_time)];
   };
-  const rows = scheduled.length === 0 && deps.lookupTail === null ? stored() : scheduled;
+  const readsBack = deps.lookupTail === null || deps.storedSightings;
+  const rows = scheduled.length === 0 && readsBack ? stored() : scheduled;
   const journey =
     rows === scheduled ? [...scheduledAll, ...unequippedAll].filter((r) => throughOn.has(r)) : rows;
   return { rows, unequipped, journey };
