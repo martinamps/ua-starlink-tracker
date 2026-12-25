@@ -18,7 +18,11 @@ import {
   setUnitedChecksStop,
   unitedReadsClock,
 } from "../src/airlines/united-checks";
-import { resolveTailVerdict, setAssignmentFetcher } from "../src/api/flight-verdict";
+import {
+  resolveTailVerdict,
+  setAssignmentFetcher,
+  setRouteFetcher,
+} from "../src/api/flight-verdict";
 import { type NextFlightAsk, nextFlightAnswer } from "../src/client/next-flight";
 import { deadlineHead } from "../src/components/install-rate-page";
 import { assignedWords } from "../src/components/route-flights-copy";
@@ -665,8 +669,16 @@ describe("no page, feed or tool answer says that we check united.com", () => {
   const flightDay = () => airportLocalDate("SFO", now + 20 * HOUR) ?? "";
   /** The finished month that the planes listed 40 days ago fall in, by UTC as listings are. */
   const listedMonth = () => new Date((now - 40 * DAY) * 1000).toISOString().slice(0, 7);
-  /** Flightradar24's part: it names the plane for every flight. */
-  const nameEveryPlane = () =>
+  /** Flightradar24's part: it names the route and the plane for every flight. */
+  const nameEveryPlane = () => {
+    setRouteFetcher(async () => [
+      {
+        origin: "SFO",
+        destination: "EWR",
+        departure_time: now + 20 * HOUR,
+        duration_sec: 5 * HOUR,
+      },
+    ]);
     setAssignmentFetcher(async (flight) => {
       const i = Number(flight.replace(/\D/g, "")) - 1000;
       const plane = PLANES[i];
@@ -682,7 +694,11 @@ describe("no page, feed or tool answer says that we check united.com", () => {
         } as never,
       ];
     });
-  afterAll(() => setAssignmentFetcher(null));
+  };
+  afterAll(() => {
+    setAssignmentFetcher(null);
+    setRouteFetcher(null);
+  });
 
   // A caller of its own each time, with the look-up budget whole again, so no
   // rate limit answers in a page's place and no answer goes without its plane.
