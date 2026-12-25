@@ -44,6 +44,7 @@ import { runVerifierTick, verifyPlaneStarlink } from "../src/scripts/starlink-ve
 import { checkStarlinkStatus } from "../src/scripts/united-starlink-checker";
 import { checkStarlinkStatusSubprocess } from "../src/scripts/united-starlink-checker-subprocess";
 import { createApp } from "../src/server/app";
+import { airportLocalDate } from "../src/utils/airport-tz";
 import { makeFreshDb, mcpReq, readableText, req } from "./helpers";
 import { CLOCKS, unitedAt, unitedPage } from "./target-fixture";
 import { DAY, HOUR, seedFleet } from "./united-check-sim";
@@ -169,6 +170,7 @@ describe("no request reaches united.com", () => {
 
   test("a page view that names a plane queues no lookup", () => {
     setUnitedChecksStop(STOP);
+    setSystemTime(new Date(LATER * 1000));
     const db = makeFreshDb();
     const fleet = seedFleet(db, ENDED, { equipped: 0, unequipped: 1 });
     const due = () =>
@@ -197,7 +199,8 @@ interface Plane {
 const S = "Starlink";
 const V = "Viasat";
 
-function seed(db: Database, planes: readonly Plane[], now: number): void {
+/** `ended`: the hour of the last check, from which a read's days count back. */
+function seed(db: Database, planes: readonly Plane[], now: number, ended = ENDED): void {
   for (const [i, p] of planes.entries()) {
     const type = p.type ?? "Boeing 737-900";
     const last = p.reads?.at(-1)?.[0];
@@ -217,7 +220,7 @@ function seed(db: Database, planes: readonly Plane[], now: number): void {
       operator,
       p.settled?.[0] ?? "unknown",
       p.settled?.[1] ?? null,
-      last === undefined ? null : Math.floor(ENDED - last * DAY),
+      last === undefined ? null : Math.floor(ended - last * DAY),
       listedAt
     );
     for (const [before, provider] of p.reads ?? []) {
@@ -225,7 +228,7 @@ function seed(db: Database, planes: readonly Plane[], now: number): void {
         `INSERT INTO starlink_verification_log
            (tail_number, source, checked_at, has_starlink, wifi_provider, aircraft_type, flight_number, error, tail_confirmed, airline)
          VALUES (?, 'united', ?, ?, ?, ?, 'UA99', NULL, 1, 'UA')`
-      ).run(p.tail, Math.floor(ENDED - before * DAY), provider === S ? 1 : 0, provider, type);
+      ).run(p.tail, Math.floor(ended - before * DAY), provider === S ? 1 : 0, provider, type);
     }
     if (listedAt !== null) {
       db.query(
@@ -238,7 +241,7 @@ function seed(db: Database, planes: readonly Plane[], now: number): void {
         operator,
         fleet,
         p.settled?.[1] ?? null,
-        p.settled ? ENDED : null
+        p.settled ? ended : null
       );
     }
     db.query(
@@ -631,11 +634,9 @@ describe("no page, feed or tool answer says that we check united.com", () => {
   let now: number;
   let calls = 0;
 
-  beforeAll(() => {
-    // SQLite's clock can't be moved, so the fleet is seeded around the real one.
-    now = Math.floor(Date.now() / 1000);
-    db = makeFreshDb();
-    seed(db, PLANES, now);
+  const fleet = (ended = ENDED) => {
+    const db = makeFreshDb();
+    seed(db, PLANES, now, ended);
     noteShopExit(
       db,
       "N10020",
@@ -650,10 +651,20 @@ describe("no page, feed or tool answer says that we check united.com", () => {
       ],
       now - DAY - HOUR
     );
+    return db;
+  };
+
+  beforeAll(() => {
+    // SQLite's clock can't be moved, so the fleet is seeded around the real one.
+    now = Math.floor(Date.now() / 1000);
+    db = fleet();
     app = createApp(db);
   });
 
-  const day = (sec: number) => new Date(sec * 1000).toISOString().slice(0, 10);
+  // The day on the boarding pass, which is San Francisco's and not UTC's.
+  const flightDay = () => airportLocalDate("SFO", now + 20 * HOUR) ?? "";
+  /** The finished month that the planes listed 40 days ago fall in, by UTC as listings are. */
+  const listedMonth = () => new Date((now - 40 * DAY) * 1000).toISOString().slice(0, 7);
   /** Flightradar24's part: it names the plane for every flight. */
   const nameEveryPlane = () =>
     setAssignmentFetcher(async (flight) => {
@@ -716,11 +727,10 @@ describe("no page, feed or tool answer says that we check united.com", () => {
         "/methodology",
         "/how-to-check",
         "/airlines/united",
-        // The finished month that the planes listed 40 days ago fall in.
-        ...(host === HOSTS[0] ? [`/timeline/${day(now - 40 * DAY).slice(0, 7)}`] : []),
+        ...(host === HOSTS[0] ? [`/timeline/${listedMonth()}`] : []),
       ])
         paths.add(p);
-      const tomorrow = day(now + 20 * HOUR);
+      const tomorrow = flightDay();
       for (const [i, p] of PLANES.entries()) {
         const fn = `UA${1000 + i}`;
         paths.add(`/api/check-any-flight?flight_number=${fn}&date=${tomorrow}`);
@@ -794,7 +804,7 @@ describe("no page, feed or tool answer says that we check united.com", () => {
     const dated = [...said].filter(([s]) => LAST_CHECK.test(s));
     const pages = new Set(dated.map(([, where]) => where.replace(/UA\d+.*|N\d+/, "*")));
     expect(pages.size).toBeGreaterThan(12);
-    const tomorrow = day(now + 20 * HOUR);
+    const tomorrow = flightDay();
     const mayBeOld = "so a newer Starlink install may not show";
     for (const [host, path, words] of [
       [HOSTS[0], `/check-flight/UA1009/${tomorrow}`, mayBeOld],
@@ -802,6 +812,11 @@ describe("no page, feed or tool answer says that we check united.com", () => {
       [HOSTS[0], "/install-rate", mayBeOld],
       [HOSTS[0], `/cal/UA1009/${tomorrow}.ics`, mayBeOld],
       [HOSTS[1], `/api/check-any-flight?flight_number=UA1009&date=${tomorrow}`, mayBeOld],
+      [
+        HOSTS[0],
+        `/timeline/${listedMonth()}`,
+        "until our checks of united.com ended on December 25, 2026",
+      ],
       [HOSTS[0], "/fleet/N10015", "did not have Starlink when we last checked"],
     ]) {
       const res = await app.dispatch(req(path, host, { headers: from() }));
@@ -828,7 +843,10 @@ describe("no page, feed or tool answer says that we check united.com", () => {
           : typeof v;
 
   test("the three contracts keep their names, types and yes or no in both positions", async () => {
-    const date = day(now + 20 * HOUR);
+    const date = flightDay();
+    // Read up to now, whatever today is: with the checks running, readings
+    // from before the stop expire, and then the two positions rightly differ.
+    const db = fleet(now);
     const answers = async () => {
       const app = createApp(db);
       const out: unknown[] = [];
@@ -848,7 +866,8 @@ describe("no page, feed or tool answer says that we check united.com", () => {
     };
     setUnitedChecksStop(null);
     const running = await answers();
-    setUnitedChecksStop(STOP);
+    setUnitedChecksStop({ lastAnsweredAt: now });
     expect(await answers()).toEqual(running);
+    db.close();
   }, 60_000);
 });
