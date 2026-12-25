@@ -1,10 +1,10 @@
 /**
  * Qatar Airways schedule + equipment ingester.
  *
- * Polls QR's flight-status API on 128 curated route directions, three DOH
- * dates per tick: today, tomorrow, and one rotating date in +2..+6 (Qatar
- * publishes equipment ~7 days ahead, so every published date is re-read about
- * every 5 hours, 9 at most across Doha's midnight). Each successful fetch writes:
+ * Polls QR's flight-status API on 128 curated route directions, for every date
+ * Qatar has published (~7 days ahead). Each hour it asks only for the pages
+ * that are due, soonest departures most often (qatar-read-plan.ts). Each
+ * successful fetch writes:
  *   - qatar_schedule: the scheduled equipment per flight + date;
  *   - qatar_equipment_history: one row per leg per operating day, kept 60
  *     days, which answers dates beyond the window from observed types;
@@ -13,11 +13,12 @@
  * The check-flight surfaces read only these tables — we never proxy live
  * calls per the CLAUDE.md upstream-citizenship rule.
  *
- * A read takes about five minutes, and a deploy inside them stops it part
- * way. Each call is therefore taken from a stored cursor before it is made
- * (meta QR:qatarReadProgress), and a new process that finds the cursor short
- * and quiet makes the remaining calls. A call is taken once, by one process:
- * the whole read never asks a route and date twice, however often it is cut.
+ * A read takes a minute or two, and a deploy inside it stops it part way. Its
+ * list of calls and its place in it are therefore stored, and each call is
+ * taken there before it is made (meta QR:qatarReadProgress); a new process
+ * that finds the place short of the end and quiet makes the remaining calls. A
+ * call is taken once, by one process: the whole read never asks a route and
+ * date twice, however often it is cut.
  * A read that has lain cut too long is left to the next scheduled run
  * instead (RESUME_MAX_BEHIND_MS): finished late, its calls would land beside
  * the next whole read's.
@@ -32,16 +33,13 @@
  *     shot — far better signal-per-request.
  *   - Top routes give us coverage for the questions users actually ask.
  *
- * 60-minute interval matches updateStarlinkData (UA spreadsheet scrape) —
- * QR's published schedules are stable enough that hourly is plenty.
- *
  * CLI:
  *   bun src/scripts/qatar-schedule-ingester.ts            # one-shot ingest
  *   bun src/scripts/qatar-schedule-ingester.ts --routes   # print route list
  */
 
 import type { Database } from "bun:sqlite";
-import { createHash, randomUUID } from "node:crypto";
+import { randomUUID } from "node:crypto";
 import { AIRLINES } from "../airlines/registry";
 import {
   type QatarFlight,
@@ -92,22 +90,24 @@ import {
 import { info, error as logError, warn } from "../utils/logger";
 import { SiteRefusedError } from "../utils/site-refusal";
 import { sleep } from "../utils/sleep";
+import {
+  MAX_CALLS_PER_READ,
+  type QatarPage,
+  legsByPage,
+  planQatarRead,
+  qatarPageKey,
+} from "./qatar-read-plan";
 
 const INTERVAL_MS = 60 * 60 * 1000; // 1 hour
 const STARTUP_DELAY_MS = 45_000; // stagger after server boot
 const PER_ROUTE_DELAY_MS = 400; // ~1.5/s — well under any plausible limit
-// DOH-local offsets fetched every tick; a third rotates through +2..+6.
-const NEAR_OFFSETS = [0, 1];
-const FAR_OFFSET_MIN = 2;
-const FAR_OFFSET_SPAN = 5; // +2..+6
-const FAR_CURSOR_META = "qatarFarOffsetCursor";
 const HISTORY_KEEP_DAYS = 60;
 const COVERAGE_KEEP_DAYS = 10;
 // qatar_schedule rows older than this can only be off-pair leftovers the
 // route-scoped prune never matches.
 const SCHEDULE_GLOBAL_PRUNE_SEC = 48 * 3600;
 // Stop early when the upstream is down: each null costs ~18s of retries, and
-// a full 384-call outage would run into the job's 2h stuck escape. A healthy
+// a full read's outage would run into the next hour's. A healthy
 // run with a clustered regional error streak must NOT trip it.
 const BREAKER_NULL_STREAK = 15;
 // The same for calls that got no answer at all, once others were answered: the
@@ -118,14 +118,20 @@ const BREAKER_SILENT_STREAK = 40;
 const RETRY_UNTIL_SILENT_STREAK = 3;
 const BREAKER_MIN_ATTEMPTS = 60;
 const BREAKER_FAILURE_RATIO = 0.5;
+// Stop too when the site answers, but empty: this many pages that had a flight
+// to come, and not one flight in the whole read so far.
+const BREAKER_EMPTY_STREAK = 15;
+// A short read can be all pages with no flight that day; only a longer one
+// that brings none says the source is blocked or reshaped.
+const JUDGE_EMPTY_MIN_CALLS = 30;
 const READ_PROGRESS_META = "qatarReadProgress";
 // A live read takes its next call within one fetch and its retries (3 × 5 s
 // timeouts + 2 × 1.5 s backoff) plus the pacing delay. Quiet for longer than
 // that, the process that was reading is gone.
 const READ_QUIET_MS = 30_000;
 const RESUME_RECHECK_MS = 15_000;
-// A whole read is about five minutes; one resumed later than this would still
-// be running when the next hourly read is due, and make it skip.
+// A read is under five minutes; one resumed later than this could still be
+// running when the next hourly read is due, and make it skip.
 const RESUME_MIN_LEAD_MS = 10 * 60_000;
 // How far behind a cut read may be when a new process's boot takes it up: the
 // time it has lain between one run's last call and the next run's takeover,
@@ -133,12 +139,12 @@ const RESUME_MIN_LEAD_MS = 10 * 60_000;
 // its turn, and so that much nearer the next whole read, which the stamp keeps
 // on the hour: a rolling hour then holds a whole read and what a read asks in
 // that time. Uncapped that reached a second whole read (a crash at the read's
-// start, back ten minutes on: 766 calls in an hour). The read's age is no
+// start, back ten minutes on). The read's age is no
 // measure of it: taken up at any age past one read's length, the remainder
 // lands whole in the next read's hour. A deploy costs under READ_QUIET_MS +
 // RESUME_RECHECK_MS, the new process being up and asking; a restart with
 // nothing running costs its gap and STARTUP_DELAY_MS. Their sum lets either
-// through, and holds what rides on an hour's 384 calls to 225 at the pacing
+// through, and holds what rides on an hour's calls to 225 at the pacing
 // floor, about 120 at the usual pace, for a read the runner began (one begun
 // by hand keeps no hour). A read further behind is left to the next scheduled
 // run: a whole read, or of a read begun under JOIN_MAX_AGE_MS before it, the
@@ -159,9 +165,8 @@ const RESUME_STOP_BEFORE_HOUR_MS = 60_000;
  * (a) US/EU long-haul where users care most, (b) coverage of every passenger
  * subfleet (B777, A350, B787, B788), (c) major Middle East / Asia / Africa.
  *
- * 128 directions × 3 dates = 384 calls/hour ≈ one every 9 seconds. Comfortably
- * below our observed rate-limit ceiling (10 rapid calls returned 200, no
- * captcha). A refusal ends the read at once, and the site is then left alone
+ * What each one is asked, and how often, is qatar-read-plan.ts's. A refusal
+ * ends the read at once, and the site is then left alone
  * (database/reader-hold.ts).
  */
 export const ROUTES: Array<[string, string]> = [
@@ -306,18 +311,11 @@ export const ROUTES: Array<[string, string]> = [
  * is a run the job runner abandoned, not another process at work. */
 const PROCESS_ID = randomUUID();
 
-/** A cursor only means the same calls under the same route list; a deploy that
- * edits ROUTES must not resume the old list's read at the new list's index. */
-const ROUTES_KEY = createHash("sha1")
-  .update(ROUTES.map((r) => r.join("-")).join(","))
-  .digest("hex")
-  .slice(0, 12);
-
 /**
- * One read's place, shared by every process on the database. Call i is
- * ROUTES[floor(i / dates.length)] on dates[i % dates.length]; `next` calls
- * have been taken. The dates are stored because a resume after Doha's midnight
- * would otherwise compute a different three.
+ * One read's place, shared by every process on the database: its calls in
+ * order, of which `next` have been taken. The calls are stored because they
+ * are chosen by the clock and by what is on record, so a resume would
+ * otherwise choose others.
  */
 interface ReadProgress {
   /** The run that may take calls, as "<process>/<run>"; a resume replaces it. */
@@ -325,9 +323,8 @@ interface ReadProgress {
   startedAt: number;
   /** When a call was last taken, epoch ms. */
   touchedAt: number;
-  dates: string[];
-  farOffset: number;
-  routesKey: string;
+  /** "DOH-JFK-2026-12-01" */
+  calls: string[];
   next: number;
   ok: number;
   failed: number;
@@ -338,19 +335,24 @@ interface ReadProgress {
   behindMs?: number;
 }
 
+const CALL_KEY = /^[A-Z]{3}-[A-Z]{3}-\d{4}-\d{2}-\d{2}$/;
+
+function pageOfCall(key: string): QatarPage {
+  return { origin: key.slice(0, 3), destination: key.slice(4, 7), date: key.slice(8) };
+}
+
 function readProgress(db: Database): ReadProgress | null {
   const raw = getMeta(db, READ_PROGRESS_META, "QR");
   if (!raw) return null;
   try {
     const p = JSON.parse(raw) as Partial<ReadProgress>;
-    const numbers = [p.startedAt, p.touchedAt, p.farOffset, p.next, p.ok, p.failed];
+    const numbers = [p.startedAt, p.touchedAt, p.next, p.ok, p.failed];
     if (
       typeof p.owner !== "string" ||
-      typeof p.routesKey !== "string" ||
       typeof p.done !== "boolean" ||
-      !Array.isArray(p.dates) ||
-      p.dates.length === 0 ||
-      !p.dates.every((d) => typeof d === "string") ||
+      !Array.isArray(p.calls) ||
+      p.calls.length === 0 ||
+      !p.calls.every((c) => typeof c === "string" && CALL_KEY.test(c)) ||
       !numbers.every((n) => typeof n === "number" && Number.isFinite(n)) ||
       (p.behindMs !== undefined &&
         !(typeof p.behindMs === "number" && Number.isFinite(p.behindMs) && p.behindMs >= 0))
@@ -389,7 +391,6 @@ function changeOwnRead(
 
 function cutVerdict(p: ReadProgress | null, nowMs: number): ResumeVerdict {
   if (!p || p.done) return "none";
-  if (p.routesKey !== ROUTES_KEY) return "none";
   // Past the hour the next whole read is due or running; calls made now would
   // repeat routes inside its hour.
   if (nowMs - p.startedAt >= INTERVAL_MS) return "none";
@@ -478,7 +479,8 @@ interface IngestStats {
   /** Current forward schedule by stored verdict, not this run's tally. */
   by_verdict: { Starlink: number; Rolling: number; None: number };
   pruned: number;
-  far_offset: number;
+  /** Pages due when the read began; more than it asks when they pile up. */
+  pages_due: number;
   breaker_tripped: boolean;
   /** Qatar's site, or its robots.txt, refused this run, which ended it there. */
   refused: boolean;
@@ -488,8 +490,9 @@ interface IngestStats {
   /** "yielded": the read is another run's (a resume found nothing to finish,
    * or a successor took this run's read over); nothing more was written.
    * "held": the reader is held, or its site's robots.txt bars it now, and no
-   * call was made (database/reader-hold.ts); nothing was written. */
-  outcome: "success" | "partial" | "error" | "abandoned" | "yielded" | "held";
+   * call was made (database/reader-hold.ts); nothing was written.
+   * "idle": no page was due, and nothing was asked or written. */
+  outcome: "success" | "partial" | "error" | "abandoned" | "yielded" | "held" | "idle";
 }
 
 export interface IngestOptions {
@@ -518,10 +521,6 @@ export async function ingestQatarSchedule(
   const liveSec = () => Math.floor(liveMs() / 1000);
   const delayMs = opts.delayMs ?? PER_ROUTE_DELAY_MS;
 
-  // The cursor only advances on a run that wrote something, so skipped or
-  // failed ticks can't starve an offset.
-  const cursor = Number(getMeta(db, FAR_CURSOR_META, "QR") ?? 0) || 0;
-
   const stats: IngestStats = {
     routes_attempted: 0,
     routes_failed: 0,
@@ -530,7 +529,7 @@ export async function ingestQatarSchedule(
     history_staled: 0,
     by_verdict: { Starlink: 0, Rolling: 0, None: 0 },
     pruned: 0,
-    far_offset: FAR_OFFSET_MIN + (((cursor % FAR_OFFSET_SPAN) + FAR_OFFSET_SPAN) % FAR_OFFSET_SPAN),
+    pages_due: 0,
     breaker_tripped: false,
     refused: false,
     resumed_at: null,
@@ -563,7 +562,7 @@ export async function ingestQatarSchedule(
   const enter = (followed: boolean) =>
     db
       .transaction(
-        (): { read: ReadProgress; at: number; resumed: boolean } | "follow" | "leave" => {
+        (): { read: ReadProgress; at: number; resumed: boolean } | "follow" | "leave" | "idle" => {
           const at = liveMs();
           const stored = readProgress(db);
           const verdict = resuming ? resumableVerdict(stored, at) : cutVerdict(stored, at);
@@ -590,17 +589,16 @@ export async function ingestQatarSchedule(
           // The read it came for, or waited on, is closed, past its hour or
           // too far behind.
           if (resuming || followed) return "leave";
+          const plan = planQatarRead(db, ROUTES, Math.floor(at / 1000));
+          stats.pages_due = plan.due;
+          if (plan.due === 0) return "idle";
           // A fresh read replaces whatever is stored: a run still holding the
           // old record yields at its next call.
           const fresh: ReadProgress = {
             owner: runId,
             startedAt: at,
             touchedAt: at,
-            dates: [...NEAR_OFFSETS, stats.far_offset].map((d) =>
-              dohDateFromMs(at + d * 86400_000)
-            ),
-            farOffset: stats.far_offset,
-            routesKey: ROUTES_KEY,
+            calls: plan.pages.map(qatarPageKey),
             next: 0,
             ok: 0,
             failed: 0,
@@ -630,8 +628,8 @@ export async function ingestQatarSchedule(
     }
     entered = enter(true);
   }
-  if (entered === "leave") {
-    stats.outcome = "yielded";
+  if (entered === "leave" || entered === "idle") {
+    stats.outcome = entered === "idle" ? "idle" : "yielded";
     return stats;
   }
   const read = entered.read;
@@ -639,10 +637,10 @@ export async function ingestQatarSchedule(
   const nowSec = Math.floor(now / 1000);
   if (entered.resumed) {
     stats.resumed_at = read.next;
-    stats.far_offset = read.farOffset;
+    stats.pages_due = read.calls.length;
   }
-  const dates = read.dates;
-  const totalCalls = ROUTES.length * dates.length;
+  const calls = read.calls.map(pageOfCall);
+  const totalCalls = calls.length;
   let ok = read.ok;
   stats.routes_attempted = read.next;
   stats.routes_failed = read.failed;
@@ -652,11 +650,10 @@ export async function ingestQatarSchedule(
     // The prune below is scoped to routes this read fetched; the ones read
     // before the cut are known only by their coverage rows.
     const readSince = Math.floor(read.startedAt / 1000);
-    const pairs = ROUTES.map(([origin, destination]) => ({ origin, destination }));
-    for (const [key, fetchedAt] of getQatarFetchCoverage(db, pairs, dates)) {
-      if (fetchedAt < readSince) continue;
-      const [origin, destination] = key.split("-");
-      fetchedRoutes.set(`${origin}-${destination}`, [origin, destination]);
+    const covered = getQatarFetchCoverage(db, calls, [...new Set(calls.map((c) => c.date))]);
+    for (const page of calls.slice(0, read.next)) {
+      if ((covered.get(qatarPageKey(page)) ?? 0) < readSince) continue;
+      fetchedRoutes.set(`${page.origin}-${page.destination}`, [page.origin, page.destination]);
     }
   }
   // A read that was going well before a restart cut it isn't on trial.
@@ -666,6 +663,12 @@ export async function ingestQatarSchedule(
   // The site stopped answering and the read ended there.
   let brokenOff = false;
   let answeredAt: number | null = null;
+  // Pages with a flight still to come when this run began.
+  const haveFlights = new Set<string>();
+  for (const [key, legs] of legsByPage(db, [...new Set(calls.map((c) => c.date))])) {
+    if (legs.some((l) => l.departure_time > nowSec)) haveFlights.add(key);
+  }
+  let emptied = 0;
   // The runner's next run can be due before the read's own hour ends, when
   // the read was started by something that writes no job stamp (the CLI).
   const resumeEnds = Math.min(
@@ -673,142 +676,146 @@ export async function ingestQatarSchedule(
     ctx?.nextRunAt ?? Number.POSITIVE_INFINITY
   );
 
-  let call = -1;
-  fetching: for (const [origin, destination] of ROUTES) {
-    for (const date of dates) {
-      call++;
-      if (call < read.next) continue;
-      if (stats.resumed_at !== null && liveMs() >= resumeEnds - RESUME_STOP_BEFORE_HOUR_MS) {
-        warn(
-          `qatar-schedule-ingester: the resumed read's hour is ending at call ${call} of ${totalCalls}; leaving the rest to the next whole read`
-        );
-        break fetching;
+  for (let call = read.next; call < totalCalls; call++) {
+    const { origin, destination, date } = calls[call];
+    if (stats.resumed_at !== null && liveMs() >= resumeEnds - RESUME_STOP_BEFORE_HOUR_MS) {
+      warn(
+        `qatar-schedule-ingester: the resumed read's hour is ending at call ${call} of ${totalCalls}; leaving the rest to the next whole read`
+      );
+      break;
+    }
+    // Abandoned during the pacing delay: the successor already holds the
+    // stored read, so say which of the two this is before asking for a call.
+    if (ctx && !ctx.isCurrent()) {
+      logError("qatar-schedule-ingester: run was abandoned between calls; no further calls");
+      stats.outcome = "abandoned";
+      return stats;
+    }
+    // Taken before it is made: a call cut in flight may have reached Qatar,
+    // so a resume starts after it rather than risk asking it again.
+    if (
+      !changeOwnRead(db, runId, (p) =>
+        p.next === call ? { ...p, next: call + 1, touchedAt: liveMs() } : null
+      )
+    ) {
+      info(
+        `qatar-schedule-ingester: another run took this read over at call ${call} of ${totalCalls}; stopping`
+      );
+      stats.outcome = "yielded";
+      return stats;
+    }
+    stats.routes_attempted++;
+    const fetchStartSec = liveSec();
+    let flights: QatarFlight[] | null = null;
+    let refusal: SiteRefusedError | null = null;
+    const askedAt = liveMs();
+    const sent: RouteCall = {
+      once: trying || silentStreak >= RETRY_UNTIL_SILENT_STREAK,
+      answered: false,
+    };
+    try {
+      flights = await fetchRoute(origin, destination, date, undefined, sent);
+    } catch (err) {
+      if (!(err instanceof SiteRefusedError)) throw err;
+      refusal = err;
+      // Before the abandoned check: a refusal counts whoever's run it met.
+      recordRefusal(db, "qatar_schedule", err, liveMs(), askedAt);
+    }
+    // A run the job runner has abandoned (stuck escape) settles its fetches
+    // late — its upserts/prune/stamp would regress the successor's schedule
+    // under a fresh lastUpdated. Log and discard before any further write.
+    if (ctx && !ctx.isCurrent()) {
+      logError(
+        "qatar-schedule-ingester: run was abandoned mid-fetch; discarding results, no writes"
+      );
+      stats.outcome = "abandoned";
+      return stats;
+    }
+    if (flights === null) {
+      stats.routes_failed++;
+      nullStreak++;
+      silentStreak = sent.answered ? 0 : silentStreak + 1;
+      changeOwnRead(db, runId, (p) => ({ ...p, failed: p.failed + 1 }));
+      if (refusal) {
+        stats.refused = true;
+        break;
       }
-      // Abandoned during the pacing delay: the successor already holds the
-      // stored read, so say which of the two this is before asking for a call.
-      if (ctx && !ctx.isCurrent()) {
-        logError("qatar-schedule-ingester: run was abandoned between calls; no further calls");
-        stats.outcome = "abandoned";
-        return stats;
+      if (trying && !sent.answered) {
+        warn("qatar-schedule-ingester: this read's one try was not answered; no further calls");
+        brokenOff = true;
+        break;
       }
-      // Taken before it is made: a call cut in flight may have reached Qatar,
-      // so a resume starts after it rather than risk asking it again.
       if (
-        !changeOwnRead(db, runId, (p) =>
-          p.next === call ? { ...p, next: call + 1, touchedAt: liveMs() } : null
-        )
+        (nullStreak >= BREAKER_NULL_STREAK && ok === 0) ||
+        silentStreak >= BREAKER_SILENT_STREAK ||
+        (stats.routes_attempted >= BREAKER_MIN_ATTEMPTS &&
+          stats.routes_failed / stats.routes_attempted > BREAKER_FAILURE_RATIO)
       ) {
-        info(
-          `qatar-schedule-ingester: another run took this read over at call ${call} of ${totalCalls}; stopping`
+        stats.breaker_tripped = true;
+        brokenOff = !sent.answered;
+        warn(
+          `qatar-schedule-ingester: breaker tripped after ${stats.routes_failed}/${stats.routes_attempted} failed fetches; stopping this run`
         );
-        stats.outcome = "yielded";
-        return stats;
+        break;
       }
-      stats.routes_attempted++;
-      const fetchStartSec = liveSec();
-      let flights: QatarFlight[] | null = null;
-      let refusal: SiteRefusedError | null = null;
-      const askedAt = liveMs();
-      const sent: RouteCall = {
-        once: trying || silentStreak >= RETRY_UNTIL_SILENT_STREAK,
-        answered: false,
-      };
-      try {
-        flights = await fetchRoute(origin, destination, date, undefined, sent);
-      } catch (err) {
-        if (!(err instanceof SiteRefusedError)) throw err;
-        refusal = err;
-        // Before the abandoned check: a refusal counts whoever's run it met.
-        recordRefusal(db, "qatar_schedule", err, liveMs(), askedAt);
-      }
-      // A run the job runner has abandoned (stuck escape) settles its fetches
-      // late — its upserts/prune/stamp would regress the successor's schedule
-      // under a fresh lastUpdated. Log and discard before any further write.
-      if (ctx && !ctx.isCurrent()) {
-        logError(
-          "qatar-schedule-ingester: run was abandoned mid-fetch; discarding results, no writes"
-        );
-        stats.outcome = "abandoned";
-        return stats;
-      }
-      if (flights === null) {
-        stats.routes_failed++;
-        nullStreak++;
-        silentStreak = sent.answered ? 0 : silentStreak + 1;
-        changeOwnRead(db, runId, (p) => ({ ...p, failed: p.failed + 1 }));
-        if (refusal) {
-          stats.refused = true;
-          break fetching;
-        }
-        if (trying && !sent.answered) {
-          warn("qatar-schedule-ingester: this read's one try was not answered; no further calls");
-          brokenOff = true;
-          break fetching;
-        }
-        if (
-          (nullStreak >= BREAKER_NULL_STREAK && ok === 0) ||
-          silentStreak >= BREAKER_SILENT_STREAK ||
-          (stats.routes_attempted >= BREAKER_MIN_ATTEMPTS &&
-            stats.routes_failed / stats.routes_attempted > BREAKER_FAILURE_RATIO)
-        ) {
-          stats.breaker_tripped = true;
-          brokenOff = !sent.answered;
-          warn(
-            `qatar-schedule-ingester: breaker tripped after ${stats.routes_failed}/${stats.routes_attempted} failed fetches; stopping this run`
-          );
-          break fetching;
-        }
-        continue;
-      }
-      nullStreak = 0;
-      silentStreak = 0;
-      answeredAt = askedAt;
-      if (held) recordAnswer(db, "qatar_schedule", askedAt, liveMs(), false);
-      held = false;
-      trying = false;
-      ok++;
-      fetchedRoutes.set(`${origin}-${destination}`, [origin, destination]);
-      const writeSec = liveSec();
-      const tx = db.transaction(() => {
-        for (const f of flights) {
-          if (!isOwnPassengerFlight(f)) continue;
-          const row = flightToRow(f, date, writeSec);
-          upsertQatarSchedule(db, row);
-          stats.flights_upserted++;
-          if (!f.departureAirport || f.scheduledDeparture === null) continue;
-          upsertQatarEquipmentHistory(
-            db,
-            {
-              flight_number: row.flight_number,
-              departure_airport: f.departureAirport,
-              service_date: serviceDate(f.departureAirport, f.scheduledDeparture),
-              arrival_airport: f.arrivalAirport,
-              departure_time: f.scheduledDeparture,
-              arrival_time: f.scheduledArrival,
-              equipment_code: f.equipmentCode,
-              flight_status: f.flightStatus,
-              fetch_origin: origin,
-              fetch_destination: destination,
-              fetch_date: date,
-            },
-            writeSec
-          );
-          stats.history_upserted++;
-        }
-        stats.history_staled += markQatarHistoryStale(
+      continue;
+    }
+    nullStreak = 0;
+    silentStreak = 0;
+    answeredAt = askedAt;
+    if (held) recordAnswer(db, "qatar_schedule", askedAt, liveMs(), false);
+    held = false;
+    trying = false;
+    ok++;
+    fetchedRoutes.set(`${origin}-${destination}`, [origin, destination]);
+    const writeSec = liveSec();
+    const tx = db.transaction(() => {
+      for (const f of flights) {
+        if (!isOwnPassengerFlight(f)) continue;
+        const row = flightToRow(f, date, writeSec);
+        upsertQatarSchedule(db, row);
+        stats.flights_upserted++;
+        if (!f.departureAirport || f.scheduledDeparture === null) continue;
+        upsertQatarEquipmentHistory(
           db,
-          origin,
-          destination,
-          date,
-          fetchStartSec,
+          {
+            flight_number: row.flight_number,
+            departure_airport: f.departureAirport,
+            service_date: serviceDate(f.departureAirport, f.scheduledDeparture),
+            arrival_airport: f.arrivalAirport,
+            departure_time: f.scheduledDeparture,
+            arrival_time: f.scheduledArrival,
+            equipment_code: f.equipmentCode,
+            flight_status: f.flightStatus,
+            fetch_origin: origin,
+            fetch_destination: destination,
+            fetch_date: date,
+          },
           writeSec
         );
-        recordQatarFetchCoverage(db, origin, destination, date, writeSec);
-        changeOwnRead(db, runId, (p) => ({ ...p, ok: p.ok + 1 }));
-      });
-      tx();
-      if (delayMs > 0) await sleep(delayMs);
+        stats.history_upserted++;
+      }
+      stats.history_staled += markQatarHistoryStale(
+        db,
+        origin,
+        destination,
+        date,
+        fetchStartSec,
+        writeSec
+      );
+      recordQatarFetchCoverage(db, origin, destination, date, writeSec);
+      changeOwnRead(db, runId, (p) => ({ ...p, ok: p.ok + 1 }));
+    });
+    tx();
+    if (flights.length === 0 && haveFlights.has(read.calls[call])) emptied++;
+    if (emptied >= BREAKER_EMPTY_STREAK && stats.flights_upserted === 0) {
+      stats.breaker_tripped = true;
+      warn(
+        `qatar-schedule-ingester: breaker tripped after ${emptied} pages that had flights came back empty; stopping this run`
+      );
+      break;
     }
+    if (delayMs > 0) await sleep(delayMs);
   }
 
   // A call a restart cut in flight is neither ok nor failed: the read that
@@ -844,7 +851,6 @@ export async function ingestQatarSchedule(
 
   // One transaction with the read's own "done": cut before it, a resume finds
   // every call taken and only closes the read; cut after it, nothing resumes.
-  // Neither can advance the far cursor twice.
   const closed = db
     .transaction(() => {
       if (!changeOwnRead(db, runId, (p) => ({ ...p, done: true }))) return false;
@@ -859,9 +865,8 @@ export async function ingestQatarSchedule(
       pruneQatarFetchCoverage(db, addDaysISO(today, -COVERAGE_KEEP_DAYS));
 
       stampLastUpdated(db, "QR", "schedule-ingester");
-      setMeta(db, FAR_CURSOR_META, cursor + 1, "QR");
       // Meaning: the current forward schedule, recomputed from the table so
-      // the numbers don't swing with which far date this run happened to fetch.
+      // the numbers don't swing with which pages this run happened to fetch.
       const forward = countQatarForwardSchedule(db, nowSec);
       stats.by_verdict = {
         Starlink: forward.Starlink,
@@ -903,7 +908,7 @@ export function startQatarScheduleIngester(
     return undefined;
   }
   info(
-    `qatar-schedule-ingester: starting (${INTERVAL_MS / 60_000}min interval, ${ROUTES.length} routes × ${NEAR_OFFSETS.length + 1} dates (+0, +1, rotating +${FAR_OFFSET_MIN}..+${FAR_OFFSET_MIN + FAR_OFFSET_SPAN - 1}), +${STARTUP_DELAY_MS / 1000}s startup delay)`
+    `qatar-schedule-ingester: starting (${INTERVAL_MS / 60_000}min interval, ${ROUTES.length} routes, up to ${MAX_CALLS_PER_READ} pages a read, +${STARTUP_DELAY_MS / 1000}s startup delay)`
   );
   const tick = (ctx: JobRunContext) =>
     withSpan(
@@ -930,13 +935,17 @@ export function startQatarScheduleIngester(
             info("qatar-schedule-ingester: the reader is held (reader-hold); not asking now");
             return;
           }
+          if (stats.outcome === "idle") {
+            info("qatar-schedule-ingester: no page is due; nothing asked");
+            return;
+          }
           span.setTag("resumed", stats.resumed_at !== null);
           span.setTag("flights_upserted", stats.flights_upserted);
           span.setTag("routes_failed", stats.routes_failed);
           span.setTag("pruned", stats.pruned);
           span.setTag("history_upserted", stats.history_upserted);
           span.setTag("history_staled", stats.history_staled);
-          span.setTag("far_offset", stats.far_offset);
+          span.setTag("pages_due", stats.pages_due);
           span.setTag("breaker_tripped", stats.breaker_tripped);
           span.setTag("refused", stats.refused);
           // A partial run still refreshed most routes, so it counts. Every
@@ -948,7 +957,12 @@ export function startQatarScheduleIngester(
             if (stats.flights_upserted > 0) recordSourceSuccess(db, "qatar_schedule", "QR");
             // A resume counts only its own remainder's flights; a short one
             // with none says nothing about the source.
-            else if (stats.resumed_at === null && !stats.refused) {
+            else if (
+              stats.resumed_at === null &&
+              !stats.refused &&
+              (stats.breaker_tripped ||
+                stats.routes_attempted - stats.routes_failed >= JUDGE_EMPTY_MIN_CALLS)
+            ) {
               recordSourceFailure(db, "qatar_schedule", "QR", "empty");
             }
           }
@@ -962,12 +976,12 @@ export function startQatarScheduleIngester(
           const resumed =
             stats.resumed_at === null
               ? ""
-              : `finished a read a restart cut at call ${stats.resumed_at} of ${ROUTES.length * (NEAR_OFFSETS.length + 1)}: `;
+              : `finished a read a restart cut at call ${stats.resumed_at} of ${stats.pages_due}: `;
           info(
             `qatar-schedule-ingester: ${resumed}upserted ${stats.flights_upserted} flights, ` +
-              `${stats.history_upserted} history legs (${stats.history_staled} staled, far +${stats.far_offset}); ` +
+              `${stats.history_upserted} history legs (${stats.history_staled} staled); ` +
               `forward schedule ${stats.by_verdict.Starlink} Starlink / ${stats.by_verdict.Rolling} Rolling / ` +
-              `${stats.by_verdict.None} None; ${stats.routes_failed}/${stats.routes_attempted} route fetches failed${stats.breaker_tripped ? " (breaker tripped)" : ""}${stats.refused ? " (refused by the site, read ended)" : ""}; pruned ${stats.pruned}`
+              `${stats.by_verdict.None} None; ${stats.routes_failed}/${stats.routes_attempted} route fetches failed${stats.breaker_tripped ? " (breaker tripped)" : ""}${stats.refused ? " (refused by the site, read ended)" : ""}, ${stats.pages_due} due; pruned ${stats.pruned}`
           );
         } catch (e) {
           span.setTag("error", true);
@@ -996,9 +1010,9 @@ export function startQatarScheduleIngester(
       recheckMs: RESUME_RECHECK_MS,
       minLeadMs: RESUME_MIN_LEAD_MS,
     },
-    // A degraded run (the breaker still allows ~half of 384 fetches to time
-    // out) can exceed the hourly interval — don't declare it stuck until it
-    // misses two ticks.
+    // A degraded run (the breaker still allows about half its fetches to time
+    // out) can take most of the hour — don't declare it stuck until it misses
+    // two ticks.
     stuckTimeoutMs: 2 * INTERVAL_MS,
     run: tick,
   });

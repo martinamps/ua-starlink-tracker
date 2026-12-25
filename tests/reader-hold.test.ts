@@ -45,6 +45,7 @@ import { readSourceState } from "../src/database/source-health";
 import { COUNTERS, GAUGES, metrics } from "../src/observability/metrics";
 import { fetchTrackerHtml, runAlaskaTrackerSync } from "../src/scripts/alaska-tracker";
 import { checkOne, makeAlaskaTick } from "../src/scripts/alaska-verifier";
+import { MAX_CALLS_PER_READ } from "../src/scripts/qatar-read-plan";
 import {
   ROUTES,
   ingestQatarSchedule,
@@ -269,7 +270,7 @@ const READERS: Reader[] = [
     db: makeSyntheticDb,
     read: readQatar,
     good: (_p, body) => qatarAnswer(body),
-    goodRequests: ROUTES.length * 3,
+    goodRequests: MAX_CALLS_PER_READ,
     userAgent: QATAR_READER_USER_AGENT,
     health: ["qatar_schedule", "QR"],
   },
@@ -728,12 +729,11 @@ describe("a refusal", () => {
 
   test("a region's errors, however long, don't end a read or count as silence", async () => {
     let n = 0;
-    // Asia alone is 38 directions, three dates each.
-    const site = standIn((_p, body) => (++n > 160 && n <= 274 ? qatarError() : qatarAnswer(body)));
+    const site = standIn((_p, body) => (++n > 100 && n <= 190 ? qatarError() : qatarAnswer(body)));
     const db = makeSyntheticDb();
     expect(await readQatar(db, site)).toMatchObject({
-      routes_attempted: ROUTES.length * 3,
-      routes_failed: 114,
+      routes_attempted: MAX_CALLS_PER_READ,
+      routes_failed: 90,
       breaker_tripped: false,
     });
     expect(readerStatus(db, "qatar_schedule").silentRuns).toBe(0);
@@ -752,7 +752,7 @@ describe("a refusal", () => {
         ? qatarError()
         : qatarAnswer(body);
     });
-    expect(await readQatar(db, site)).toMatchObject({ outcome: "partial", routes_failed: 3 });
+    expect(await readQatar(db, site)).toMatchObject({ outcome: "partial", routes_failed: 2 });
     expect(readerStatus(db, "qatar_schedule")).toMatchObject({ state: "reading", silentRuns: 0 });
     db.close();
   });
@@ -1068,7 +1068,7 @@ describe("answers after the Qatar reader has stopped", () => {
       lookupTail: null,
     });
 
-  /** Three weeks of reads (the far dates in turn), then a refusal. */
+  /** Three weeks of reads, then a refusal. */
   async function readThenRefused(equipment: string) {
     const db = makeFreshDb();
     const site = standIn((_p, body) => qatarAnswer(body, equipment));

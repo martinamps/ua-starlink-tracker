@@ -73,7 +73,7 @@ const WILSON_Z_90 = 1.645;
 const TRUSTED_ABSENCE_DAYS = QATAR_PUBLISHED_DAYS_FORWARD - 1;
 const PUBLISH_HORIZON_DAYS = 6;
 /** How long a read of Qatar's schedule stands for a flight still to come.
- * Every published date is read again within about nine hours, so an older read
+ * Every published date is read again within about 14 hours, so an older read
  * is one the reader never got to repeat; Qatar changes aircraft in between. */
 const QATAR_READ_STANDS_SEC = 36 * 3600;
 
@@ -294,6 +294,12 @@ const FLOWN_STATUSES = new Set(["ARRIVED", "DEPARTED", "LANDED", "ENRT", "AIRBOR
 
 function isCancelled(status: string | null): boolean {
   return (status ?? "").toUpperCase() === "CANCELLED";
+}
+
+/** Whether Qatar's status settles what became of a flight: it left, or it
+ * won't. */
+export function isFinalQatarStatus(status: string | null): boolean {
+  return isCancelled(status) || FLOWN_STATUSES.has((status ?? "").toUpperCase());
 }
 
 type HistoryInput = Pick<

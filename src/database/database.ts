@@ -10671,6 +10671,24 @@ export function getQatarHistoryRoutes(
     .all(...variants, sinceDate) as Array<{ origin: string; destination: string }>;
 }
 
+export type QatarPageLeg = Pick<
+  QatarHistoryRow,
+  "fetch_origin" | "fetch_destination" | "fetch_date" | "departure_time" | "flight_status"
+>;
+
+/** The legs seen on the by-route pages of these dates, those a page has since
+ * dropped included. */
+export function getQatarPageLegs(db: Database, fetchDates: readonly string[]): QatarPageLeg[] {
+  if (fetchDates.length === 0 || !hasTable(db, "qatar_equipment_history")) return [];
+  return db
+    .query(
+      `SELECT fetch_origin, fetch_destination, fetch_date, departure_time, flight_status
+       FROM qatar_equipment_history
+       WHERE fetch_date IN (${variantPlaceholders(fetchDates)})`
+    )
+    .all(...fetchDates) as QatarPageLeg[];
+}
+
 /** "ORIGIN-DEST-DATE" → latest fetched_at, for the successful fetches among
  * the given ones. */
 export function getQatarFetchCoverage(

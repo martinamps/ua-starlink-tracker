@@ -39,6 +39,7 @@ import {
 } from "../src/database/database";
 import { createReaderFactory } from "../src/database/reader";
 import { checkOne, makeAlaskaTick } from "../src/scripts/alaska-verifier";
+import { MAX_CALLS_PER_READ } from "../src/scripts/qatar-read-plan";
 import { ingestQatarSchedule } from "../src/scripts/qatar-schedule-ingester";
 import { runSheetScrape } from "../src/scripts/sheet-scrape";
 import type { FleetStats } from "../src/types";
@@ -460,11 +461,13 @@ describe("ingestQatarSchedule", () => {
   test("partial success: meta stamped; only the fetched route is pruned", async () => {
     const db = makeSyntheticDb();
     seedQatar(db);
-    // ROUTES[0] is DOH→JFK: succeed only its first call, fail everything else.
-    let calls = 0;
-    const oneSuccess = (async (): Promise<QatarFlight[] | null> => {
-      calls++;
-      if (calls > 1) return null;
+    // One DOH→JFK call brings a flight; every call after it fails, and
+    // DOH→LHR's do throughout. How many come before it depends on the hour.
+    let answered = false;
+    const oneSuccess = (async (o: string, d: string): Promise<QatarFlight[] | null> => {
+      if (answered || d === "LHR") return null;
+      if (o !== "DOH" || d !== "JFK") return [];
+      answered = true;
       return [
         {
           flightNumber: "0007",
@@ -478,7 +481,7 @@ describe("ingestQatarSchedule", () => {
       ];
     }) as unknown as typeof fetchByRoute;
 
-    const stats = await ingestQatarSchedule(db, oneSuccess);
+    const stats = await ingestQatarSchedule(db, oneSuccess, undefined, { delayMs: 0 });
 
     expect(stats.outcome).toBe("partial");
     expect(stats.flights_upserted).toBe(1);
@@ -494,7 +497,7 @@ describe("ingestQatarSchedule", () => {
 });
 
 describe("ingestQatarSchedule: history, coverage, breaker", () => {
-  // 11:00 in Doha → DOH dates 2026-09-19 (+0), -20 (+1), -21.. (far).
+  // On an empty database a read asks 2026-09-19, then most of -20.
   const NOW_MS = Date.parse("2026-09-19T08:00:00Z");
   const NOW_SEC = NOW_MS / 1000;
   const run = (
@@ -539,24 +542,6 @@ describe("ingestQatarSchedule: history, coverage, breaker", () => {
   const count = (db: Database, table: string) =>
     (db.query(`SELECT COUNT(*) AS n FROM ${table}`).get() as { n: number }).n;
 
-  test("dates per route are +0, +1 and a far offset that rotates only after a good run", async () => {
-    const db = makeSyntheticDb();
-    const first = stub(() => []);
-    const s1 = await run(db, first.fetch);
-    expect(s1.far_offset).toBe(2);
-    expect(first.calls.filter(([o, d]) => o === "DOH" && d === "JFK").map((c) => c[2])).toEqual([
-      "2026-09-19",
-      "2026-09-20",
-      "2026-09-21",
-    ]);
-    const second = stub(() => []);
-    expect((await run(db, second.fetch)).far_offset).toBe(3);
-    const failing = stub(() => null, null);
-    expect((await run(db, failing.fetch)).outcome).toBe("error");
-    const after = stub(() => []);
-    expect((await run(db, after.fetch)).far_offset).toBe(4);
-  });
-
   test("other carriers, codeshares and freighters are skipped in both tables", async () => {
     const db = makeSyntheticDb();
     const dep = depOn("2026-09-20");
@@ -590,7 +575,7 @@ describe("ingestQatarSchedule: history, coverage, breaker", () => {
     ]);
   });
 
-  test("a total failure writes no prune, no stamp and no cursor advance", async () => {
+  test("a total failure writes no prune and no stamp", async () => {
     const db = makeSyntheticDb();
     setMeta(db, "lastUpdated", "2026-01-01T00:00:00.000Z", "QR");
     upsertQatarEquipmentHistory(
@@ -618,7 +603,6 @@ describe("ingestQatarSchedule: history, coverage, breaker", () => {
     const s = await run(db, stub(() => null, null).fetch);
     expect(s.outcome).toBe("error");
     expect(getMeta(db, "lastUpdated", "QR")).toBe("2026-01-01T00:00:00.000Z");
-    expect(getMeta(db, "qatarFarOffsetCursor", "QR")).toBeNull();
     expect(count(db, "qatar_equipment_history")).toBe(1);
     expect(count(db, "qatar_fetch_coverage")).toBe(1);
     expect(count(db, "qatar_schedule")).toBe(1);
@@ -673,7 +657,7 @@ describe("ingestQatarSchedule: history, coverage, breaker", () => {
   test("healthy runs never trip the breaker", async () => {
     const s = await run(makeSyntheticDb(), stub(() => []).fetch);
     expect(s.breaker_tripped).toBe(false);
-    expect(s.routes_attempted).toBe(384);
+    expect(s.routes_attempted).toBe(MAX_CALLS_PER_READ);
   });
 
   test("an abandoned run writes no history or coverage", async () => {
@@ -689,17 +673,24 @@ describe("ingestQatarSchedule: history, coverage, breaker", () => {
   test("a re-fetch that drops a future flight marks it stale; coverage only for successes", async () => {
     const db = makeSyntheticDb();
     const dep = depOn("2026-09-20");
-    const both = stub((date) =>
-      date === "2026-09-20" ? [flight("001", "77W", dep), flight("003", "388", dep + 3600)] : []
+    const toJfk = flight("701", "77W", dep, { arrivalAirport: "JFK" });
+    const answering = (lhr: QatarFlight[], jfk: QatarFlight[] | null) =>
+      (async (o: string, d: string, date: string) => {
+        if (o !== "DOH" || date !== "2026-09-20") return [];
+        return d === "LHR" ? lhr : d === "JFK" ? jfk : [];
+      }) as unknown as typeof fetchByRoute;
+    const before = answering(
+      [flight("001", "77W", dep), flight("003", "388", dep + 3600)],
+      [toJfk]
     );
-    await run(db, both.fetch);
-    // Second run: DOH-LHR drops QR3; DOH-JFK fails; everything else is empty.
-    const onlyQR1 = (async (o: string, d: string, date: string) => {
-      if (o === "DOH" && d === "JFK") return null;
-      if (o === "DOH" && d === "LHR" && date === "2026-09-20") return [flight("001", "77W", dep)];
-      return [];
-    }) as unknown as typeof fetchByRoute;
-    const s = await run(db, onlyQR1, NOW_MS + 3600_000);
+    // Five hourly reads of an empty database get through every page once.
+    for (let h = 0; h < 5; h++) await run(db, before, NOW_MS + h * 3600_000);
+    expect(count(db, "qatar_equipment_history")).toBe(3);
+    // Half a day before these leave both pages are due again: DOH-LHR has
+    // dropped QR3, and DOH-JFK fails.
+    const later = NOW_MS + 10 * 3600_000;
+    const s = await run(db, answering([flight("001", "77W", dep)], null), later);
+    expect(s.routes_failed).toBe(1);
     expect(s.history_staled).toBe(1);
     const stale = db
       .query("SELECT flight_number FROM qatar_equipment_history WHERE stale_at IS NOT NULL")
@@ -711,9 +702,9 @@ describe("ingestQatarSchedule: history, coverage, breaker", () => {
           .query(
             "SELECT COUNT(*) AS n FROM qatar_fetch_coverage WHERE origin = ? AND destination = ? AND fetched_at = ?"
           )
-          .get(o, d, NOW_SEC + 3600) as { n: number }
+          .get(o, d, later / 1000) as { n: number }
       ).n;
-    expect(coveredNow("DOH", "LHR")).toBe(3);
+    expect(coveredNow("DOH", "LHR")).toBe(1);
     expect(coveredNow("DOH", "JFK")).toBe(0);
   });
 

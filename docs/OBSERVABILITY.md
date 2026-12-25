@@ -1373,6 +1373,18 @@ max(last_15m):max:starlink.source.hold{*} by {source,airline} >= 1
 
 What the pages say while a reader is stopped: a Qatar flight still to come is answered from a read under 36 hours old. After that its answer is not known, with the past 28 days' aircraft types beside it as low-confidence odds under the date of our last read; once those days are used up only "not known" is left. Alaska's flight status only confirms which plane flies and its type, so nothing it told us goes stale into a yes or a no: planes it had not confirmed stay unconfirmed. Alaska's own chart is shown with its date and leaves the headline count after 92 days.
 
+### How often Qatar's site is asked
+
+The hourly Qatar read asks only for the pages that are due (a page is one route direction on one date; `src/scripts/qatar-read-plan.ts`): a flight that leaves within six hours is read again every two, one that leaves tomorrow every eight, one further out every twelve, a day without a flight every twelve, and each flight once more after it left. A visitor's lookup never adds a request.
+
+`starlink.vendor.request{vendor:qatar,type:route}` counts one per page asked, whatever the answer (a retry after a timeout or a 5xx is not counted apart). Until this rule it was 9,216 a day; a replay of ten days gives about 3,000. A read asks 192 pages at most, so a day can't pass 4,608:
+
+```
+sum(last_1d):sum:starlink.vendor.request{vendor:qatar,type:route}.as_count() > 4700
+```
+
+The read's log line ends `x/y route fetches failed, N due`. `N` above 192 is pages waiting for the next hour: ordinary at the date change (a new date comes in) and for a few hours after an outage, a fault if it stays.
+
 ### The stored day's count
 
 `equipped_by_day` holds each airline's count once a day, written on every 5-min sweep; a passed target's day (United's 880 by 31 Dec 2026) is stated from the row written in that day's last half hour UTC. Two monitors show a miss before the pages do:
