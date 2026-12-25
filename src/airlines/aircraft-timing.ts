@@ -139,9 +139,10 @@ export function guideTimingLine(t: AircraftTiming, airlineName: string): string 
 /** The guide's how-to line for "does flight X on a date have Starlink?". Only
  * an airline whose own check reads the Wi-Fi is promised a firm answer. */
 export function guideDatedAnswerLine(t: AircraftTiming, airlineName: string, url: string): string {
-  // United's sentence predates this module and is kept word for word.
+  // "Usually": a listed plane our check has not confirmed, or a look-up that
+  // fails, leaves a likely answer or odds.
   if (t.by === "airline") {
-    return `Within ~2 days of departure, ${url} has a firm answer based on the assigned aircraft. Further out, give the probability and note it firms up ~48h before departure.`;
+    return `Within ~2 days of departure, ${url} usually has a firm answer based on the assigned aircraft. Further out, give the probability and note it firms up ~48h before departure.`;
   }
   return `${answerFromLine(t, airlineName)} ${url} gives that answer. Before then, give the page's estimate and say it can change once the ${subject(t)} is known.`;
 }

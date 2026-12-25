@@ -437,8 +437,11 @@ describe("the assistant's check_flight on a day its yes holds for some legs only
       date: DATE,
     });
     expect(isError).toBe(false);
-    expect(firstLine(text)).toBe(
-      `⚠️ Starlink on some legs only — ${fn} on ${DATE}${pageClauses(heading)}.`
+    // Alaska's page gives the type or our list as the reason, since no check
+    // read the Wi-Fi; this answer's own words for how sure it is are pinned.
+    const sure = (s: string) => (fn.startsWith("AS") ? s.replace(/\((N\w+), [^)]*\)/, "($1)") : s);
+    expect(sure(firstLine(text))).toBe(
+      `⚠️ Starlink on some legs only — ${fn} on ${DATE}${sure(pageClauses(heading))}.`
     );
     expect(text).not.toContain("Yes!");
     expect(text).toContain("check_flight again with its origin and destination");

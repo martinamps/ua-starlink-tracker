@@ -31,14 +31,19 @@
  * lapse while the pass goes on to the next.
  *
  * What our record said of the plane's Wi-Fi is the log's flag, where it was
- * read on the flight's day, so a settled check counts toward a figure exactly
- * when one named at send time would: a plane, and our answer yes.
+ * read from a day before departure until the banner's own late landing, so a
+ * settled check counts toward a figure exactly when one named at send time
+ * would: a plane, and our answer yes. The flown page takes only a flag read
+ * before departure (flagAsOfFlight). Here that bar would leave out nearly
+ * every settled check: a flight is held because the log's row for its plane
+ * comes later, with the read or lookup made while it flies, and the send-time
+ * answer reads our record in the air too. No plane is fitted before it lands.
  */
 
 import { buildAirlineFlightNumberVariants } from "../airlines/flight-number";
 import { AIRLINES } from "../airlines/registry";
 import { flownDepartureRecords } from "../api/flown-record";
-import type { AssignmentLogRow } from "../database/assignment-log";
+import { type AssignmentLogRow, flagReadAt } from "../database/assignment-log";
 import type { Database, Scope, ScopedReader } from "../database/reader";
 import {
   type SpeedOurAnswer,
@@ -58,7 +63,7 @@ import {
   normalizeScopeTag,
 } from "../observability/metrics";
 import { error } from "../utils/logger";
-import { legInAir } from "./onboard-answer";
+import { LATE_ARRIVAL_SEC, legInAir } from "./onboard-answer";
 import { SAMPLES_PER_PLANE_PER_DAY, SPEED_SETTLE_WINDOW_SEC, planeFamily } from "./speed-check";
 
 export type SpeedFlightPlacement =
@@ -106,10 +111,12 @@ export function placeFlownFlight(
     (r) => r.tail_number !== tail && flownDepartureRecords([r]).some((d) => d.near)
   );
   if (rival) return { placed: false, why: "rival" };
+  const readAt = flagReadAt(leg.record);
+  const readAboard = readAt >= leg.departure_time && readAt <= leg.arrival_time + LATE_ARRIVAL_SEC;
   return {
     placed: true,
     tail,
-    ourAnswer: leg.flagAsOfFlight ? OUR_ANSWER(leg.record.starlink) : "unsaid",
+    ourAnswer: leg.flagAsOfFlight || readAboard ? OUR_ANSWER(leg.record.starlink) : "unsaid",
   };
 }
 

@@ -7,7 +7,7 @@
  * React; every interpolated value goes through esc(). Keep imports
  * dependency-free: this file is bundled for the browser.
  */
-import { aircraftName } from "../airlines/aircraft-families";
+import { aircraftName, normalizeAircraftType } from "../airlines/aircraft-families";
 import { AIRLINE_ASSIGNS, type AircraftTiming, checkAgainNote } from "../airlines/aircraft-timing";
 import type { OddsNote } from "../api/odds-note";
 import {
@@ -85,6 +85,35 @@ export interface CheckFlightBody {
     as_of?: string;
   };
   sameDayAlternatives?: WireAlternative[];
+  /** Every leg asked about is listed as cancelled. */
+  cancelled?: boolean;
+  /** The same, where only one plane's schedule says so. */
+  possibly_cancelled?: boolean;
+  /** The legs listed as cancelled: all of them where `cancelled` or
+   * `possibly_cancelled`, else the ones beside the legs this answer is about. */
+  cancelled_legs?: Array<{ origin: string; destination: string; confirmed?: boolean }>;
+  /** The live lookup lists the number on these days, before and after the
+   * date asked, and not on it. */
+  not_listed?: { previous: string; next: string };
+}
+
+type MaybeCancelled = { confirmed?: boolean };
+
+/** "is listed as cancelled" for a flight a lookup has so. For one that a
+ * plane's own schedule alone has so, "may be cancelled": it may have gone to
+ * another plane. */
+export function cancelledClause(legs: readonly MaybeCancelled[], past = false): string {
+  if (!legs.every((l) => l.confirmed)) return past ? "may have been cancelled" : "may be cancelled";
+  const verb = legs.length > 1 ? (past ? "were" : "are") : past ? "was" : "is";
+  return `${verb} listed as cancelled`;
+}
+
+/** Why it only may be cancelled, in the sentence after cancelledClause's; "" where it is listed so. */
+export function cancelledDoubt(legs: readonly MaybeCancelled[], past = false): string {
+  if (legs.every((l) => l.confirmed)) return "";
+  return past
+    ? "One plane's schedule said so, but another plane may have flown it."
+    : "One plane's schedule says so, but another plane may fly it.";
 }
 
 export const ANSWER_TONES = [
@@ -109,6 +138,10 @@ export interface DayLeg {
   starlink: boolean | null;
   /** Held for this date; false for a leg known only from the number's recent routes. */
   dated: boolean;
+  /** The feed lists the leg as cancelled that date; no aircraft is named on it. */
+  cancelled?: true;
+  /** With `cancelled`: a lookup of the flight has it so, not one plane's list alone. */
+  confirmed?: boolean;
   /** A plane a read too old to name it now found on the leg (tail is then
    * null): what that read said, and when it was made (unix seconds). */
   lastRead?: { tail: string; starlink: boolean | null; at: number };
@@ -162,11 +195,18 @@ export interface AnswerContext {
    * whether `date` has passed and renders times when the body names no airport. */
   origin?: string | null;
   originZone?: string | null;
+  /** The zones of the other airports the number leaves from, on a page about
+   * no one leg: `date` has passed once it is over at every one. */
+  otherZones?: string[];
   nowSec: number;
   airlineName: string;
   /** How a listed, unsettled tail reads for this airline (listedWording's
    * status); the united wording when absent. */
   listedStatus?: string;
+  /** Set where the airline's site shows a flight's aircraft and never its
+   * Wi-Fi, so no answer here rests on a check: the aircraft families every
+   * one of which has Starlink, with whose they are (wholeStarlinkTypes). */
+  wholeTypes?: Record<string, string>;
   /** Who names what the answer reads, and about when (aircraftTiming);
    * United's when absent. */
   aircraftTiming?: AircraftTiming;
@@ -240,8 +280,14 @@ function departs(unix: number, airport: string | null | undefined, ctx: AnswerCo
  * evening flight "yesterday" hours before it leaves; with no known zone the
  * last place on Earth still on `date` (UTC-12) decides.
  */
-export function datePassed(ctx: Pick<AnswerContext, "date" | "daysOut" | "nowSec" | "originZone">) {
-  if (ctx.originZone) return ctx.date < zonedIsoDate(ctx.nowSec, ctx.originZone);
+export function datePassed(
+  ctx: Pick<AnswerContext, "date" | "daysOut" | "nowSec" | "originZone" | "otherZones">
+) {
+  if (ctx.originZone) {
+    return [ctx.originZone, ...(ctx.otherZones ?? [])].every(
+      (zone) => ctx.date < zonedIsoDate(ctx.nowSec, zone)
+    );
+  }
   return ctx.daysOut < -1;
 }
 
@@ -469,16 +515,41 @@ export function uncoveredInOrder(flights: WireFlight[], dayLegs: DayLeg[] | unde
   );
 }
 
+/** Why a leg's plane has no answer: no check of it, or, where nothing we read
+ * shows Wi-Fi, no list that names it. */
+const UNREAD_PLANE = "which we haven't checked";
+const UNLISTED_PLANE = "which isn't on our list of Starlink aircraft";
+const unreadPlane = (ctx: Pick<AnswerContext, "wholeTypes">) =>
+  ctx.wholeTypes ? UNLISTED_PLANE : UNREAD_PLANE;
+/** The same, for the Wi-Fi row. */
+const unreadWifi = (ctx: Pick<AnswerContext, "wholeTypes">) =>
+  ctx.wholeTypes ? "Not on our list of Starlink aircraft" : "Not checked yet";
+
+/**
+ * How sure a yes is, in the words after its plane. "Verified" is a check that
+ * read the plane's Wi-Fi; where no check can, it says why the plane counts:
+ * its type, or our list.
+ */
+function yesStatus(flights: WireFlight[], verified: boolean, ctx: AnswerContext): string {
+  const listed = ctx.listedStatus ?? "listed, not yet verified";
+  const { wholeTypes } = ctx;
+  if (!wholeTypes) return verified ? "verified" : listed;
+  const why = flights.map((f) => {
+    const owner = f.aircraft_type && wholeTypes[normalizeAircraftType(f.aircraft_type)];
+    return owner ? `every ${owner} ${aircraftName(f.aircraft_type)} has it` : listed;
+  });
+  return why.length > 0 && why.every((w) => w === why[0]) ? why[0] : listed;
+}
+
 /** What we hold of a leg the yes does not cover, as a clause of the headline. */
-function otherLegClause(l: DayLeg, nowSec: number): string {
+function otherLegClause(l: DayLeg, nowSec: number, unread: string): string {
   const leg = pairLabel(l);
+  if (l.cancelled) return `${leg} ${cancelledClause([l])}`;
   if (!l.tail && l.lastRead) {
     return `${leg} was on ${l.lastRead.tail} when we last read it, ${ageLabel(l.lastRead.at, nowSec)}`;
   }
   if (!l.tail) return `we have no aircraft for ${leg} yet`;
-  return l.starlink === false
-    ? `not on ${leg} (${l.tail})`
-    : `${leg} is on ${l.tail}, which we haven't checked`;
+  return l.starlink === false ? `not on ${leg} (${l.tail})` : `${leg} is on ${l.tail}, ${unread}`;
 }
 
 /**
@@ -500,7 +571,7 @@ function partialHeadline(
     tails.size === 1
       ? `${[...new Set(labels)].join(" and ")} (${onlyTail}, ${status})`
       : `${flights.map((f, i) => (f.tail_number ? `${labels[i]} on ${f.tail_number}` : labels[i])).join(", ")} (${status})`;
-  return `${on} has Starlink on ${yes}${otherLegsClauses(others, ctx.nowSec)}`;
+  return `${on} has Starlink on ${yes}${otherLegsClauses(others, ctx.nowSec, unreadPlane(ctx))}`;
 }
 
 /**
@@ -509,8 +580,12 @@ function partialHeadline(
  * assistant's text both end on it, so the two never tell the legs apart
  * differently.
  */
-export function otherLegsClauses(others: DayLeg[], nowSec: number): string {
-  const clauses = others.map((l) => otherLegClause(l, nowSec));
+export function otherLegsClauses(
+  others: DayLeg[],
+  nowSec: number,
+  unread: string = UNREAD_PLANE
+): string {
+  const clauses = others.map((l) => otherLegClause(l, nowSec, unread));
   const nos = clauses.filter((c) => c.startsWith("not on "));
   const rest = clauses.filter((c) => !c.startsWith("not on "));
   return `${nos.map((c) => `, ${c}`).join("")}${rest.map((c) => `; ${c}`).join("")}`;
@@ -526,6 +601,9 @@ function lastReadHtml(r: NonNullable<DayLeg["lastRead"]>): string {
 function otherLegsHtml(others: DayLeg[], ctx: AnswerContext): string {
   const blocks = others
     .map((l) => {
+      if (l.cancelled) {
+        return ` <dl class="mt-3 space-y-1.5 text-sm">${row("Route", esc(pairLabel(l)))}${row("Status", l.confirmed ? "Listed as cancelled" : "May be cancelled")}</dl>`;
+      }
       const href = `/check-flight/${encodeURIComponent(ctx.flightNumber)}/${encodeURIComponent(ctx.date)}?origin=${encodeURIComponent(l.origin)}&destination=${encodeURIComponent(l.destination)}`;
       const rows = [
         row("Route", esc(pairLabel(l))),
@@ -533,7 +611,7 @@ function otherLegsHtml(others: DayLeg[], ctx: AnswerContext): string {
           "Aircraft",
           l.tail ? tail(l.tail) : l.lastRead ? lastReadHtml(l.lastRead) : "Not known to us yet"
         ),
-        ...(l.tail ? [row("Wi-Fi", l.starlink === false ? "No Starlink" : "Not checked yet")] : []),
+        ...(l.tail ? [row("Wi-Fi", l.starlink === false ? "No Starlink" : unreadWifi(ctx))] : []),
       ];
       return ` <dl class="mt-3 space-y-1.5 text-sm">${rows.join("")}</dl> <p class="mt-3 text-sm"><a href="${esc(href)}" rel="nofollow" class="text-accent hover:underline">Check ${esc(pairLabel(l))} on its own</a></p>`;
     })
@@ -653,7 +731,10 @@ export const CALENDAR_OFFER_ID = "flight-calendar";
 
 /** The feed serves this flight and date: same gate as /cal (src/server/watch.ts). */
 export const calendarOffered = (
-  ctx: Pick<AnswerContext, "watchEnabled" | "date" | "daysOut" | "nowSec" | "originZone">
+  ctx: Pick<
+    AnswerContext,
+    "watchEnabled" | "date" | "daysOut" | "nowSec" | "originZone" | "otherZones"
+  >
 ) => ctx.watchEnabled && !datePassed(ctx) && ctx.daysOut <= WATCH_MAX_DAYS_OUT;
 
 // Each sentence claims only what the feed does (src/utils/ics.ts): the event is
@@ -788,7 +869,7 @@ function uncheckedHeadline(on: string, segments: WireSegment[], ctx: AnswerConte
             nos.map(([t]) => t),
             "and"
           )} ${nos.length === 1 ? "doesn't" : "don't"} have Starlink`;
-  return `Not sure yet — ${on} is on ${listed(unchecked, "and")}, which we haven't checked${no}`;
+  return `Not sure yet — ${on} is on ${listed(unchecked, "and")}, ${unreadPlane(ctx)}${no}`;
 }
 
 function card(answer: AnswerTone, headline: string, body: string): string {
@@ -915,12 +996,26 @@ export const shareOffered = (body: CheckFlightBody, ctx: AnswerContext) =>
 /** The answer card, with the share control as its last line for every verdict alike. */
 export function renderFlightAnswer(body: CheckFlightBody, ctx: AnswerContext): FlightAnswer {
   const answer = answerCard(body, ctx);
-  if (!ctx.shareUrl || !shareOffered(body, ctx)) return answer;
+  const last = [
+    // A yes says it in its message, and a cancelled flight in its headline.
+    body.hasStarlink === true || isOff(body) ? "" : cancelledLegsHtml(body, ctx),
+    ctx.shareUrl && shareOffered(body, ctx) ? shareControlHtml(ctx.shareUrl) : "",
+  ].join("");
+  if (!last) return answer;
   // card() closes with the one </div> this goes in front of.
-  return {
-    ...answer,
-    html: `${answer.html.slice(0, -"</div>".length)}${shareControlHtml(ctx.shareUrl)}</div>`,
-  };
+  return { ...answer, html: `${answer.html.slice(0, -"</div>".length)}${last}</div>` };
+}
+
+/** Every leg asked about is cancelled, or may be: the answer names no aircraft and no odds. */
+export const isOff = (body: Pick<CheckFlightBody, "cancelled" | "possibly_cancelled">): boolean =>
+  body.cancelled === true || body.possibly_cancelled === true;
+
+/** The legs of the number that are cancelled, under an answer about its other legs. */
+function cancelledLegsHtml(body: CheckFlightBody, ctx: AnswerContext): string {
+  const legs = body.cancelled_legs ?? [];
+  if (legs.length === 0) return "";
+  const text = `${listed(legs.map(pairLabel), "and")} ${cancelledClause(legs)}. Check with ${ctx.airlineName}.`;
+  return ` <p class="mt-3 text-sm text-secondary">${esc(text)}</p>`;
 }
 
 function answerCard(body: CheckFlightBody, ctx: AnswerContext): FlightAnswer {
@@ -941,11 +1036,43 @@ function answerCard(body: CheckFlightBody, ctx: AnswerContext): FlightAnswer {
     };
   }
 
+  if (isOff(body)) {
+    const legs = body.cancelled_legs ?? [];
+    const past = datePassed(ctx);
+    const pairs = listed(legs.map(pairLabel), "and");
+    const headline = `${[fn, pairs].filter(Boolean).join(" ")} on ${monthDay(ctx.date, ctx.nowSec)} ${cancelledClause(legs, past)}`;
+    const doubt = cancelledDoubt(legs, past);
+    const ask = past
+      ? `Check with ${ctx.airlineName} for what happened to it.`
+      : `Check with ${ctx.airlineName}.`;
+    const back = past || doubt ? "" : "If it is put back on, this page shows its aircraft again.";
+    const text = [doubt, ask, back].filter(Boolean).join(" ");
+    return {
+      tone: "unknown",
+      headline,
+      firm: false,
+      html: card("unknown", headline, `<p class="mt-2 text-sm text-secondary">${esc(text)}</p>`),
+    };
+  }
+
+  if (body.not_listed) {
+    const headline = `We find no ${on}`;
+    const day = (date: string) =>
+      `<a href="/check-flight/${encodeURIComponent(fn)}/${encodeURIComponent(date)}" rel="nofollow" class="text-accent hover:underline">${esc(monthDay(date, ctx.nowSec))}</a>`;
+    const { previous, next } = body.not_listed;
+    const text = `The schedule we read has it on ${day(previous)} and next on ${day(next)}, so ${esc(monthDay(ctx.date, ctx.nowSec))} may be a day it doesn't fly. We could be missing it: check the date and number with ${ctx.airlineName}.`;
+    return {
+      tone: "unknown",
+      headline,
+      firm: false,
+      html: card("unknown", headline, `<p class="mt-2 text-sm text-secondary">${text}</p>`),
+    };
+  }
+
   if (body.hasStarlink === true) {
     const flights = body.flights ?? [];
     const first = flights[0] ?? {};
-    const verified = body.confidence !== "likely";
-    const status = verified ? "verified" : (ctx.listedStatus ?? "listed, not yet verified");
+    const status = yesStatus(flights, body.confidence !== "likely", ctx);
     const others = uncoveredInOrder(flights, ctx.dayLegs);
     const partial = others.length > 0;
     const headline = partial
@@ -983,8 +1110,9 @@ function answerCard(body: CheckFlightBody, ctx: AnswerContext): FlightAnswer {
           row(
             "Wi-Fi",
             s.hasStarlink === false
-              ? `${esc(wifiPhrase(s.verified_wifi))}${s.verified_at ? `, checked ${esc(ageLabel(s.verified_at, ctx.nowSec))}` : ""}`
-              : "Not checked yet"
+              ? // Without a Wi-Fi check the no is its type's, and dates to no reading.
+                `${esc(wifiPhrase(s.verified_wifi))}${s.verified_at && !ctx.wholeTypes ? `, checked ${esc(ageLabel(s.verified_at, ctx.nowSec))}` : ""}`
+              : unreadWifi(ctx)
           )
         );
         return ` <dl class="mt-3 space-y-1.5 text-sm">${rows.join("")}</dl>`;

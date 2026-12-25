@@ -7,6 +7,7 @@
  */
 import { sisterLinkAttr } from "../airlines/sister-links";
 import { zonedDeparture } from "../components/ui/format";
+import { airborneWindow, isAirborneAt } from "../utils/airborne-window";
 import { esc } from "./esc";
 import { meterHtml } from "./meter";
 
@@ -96,11 +97,14 @@ export function expandAir(data: AirData): AirLeg[] {
 const flightHref = (l: AirLeg) => `${esc(l.flightSite ?? "")}/check-flight/${esc(l.flight)}`;
 const flightLink = (l: AirLeg) => `href="${flightHref(l)}"${sisterLinkAttr(l.flightSite ?? "")}`;
 
-export const airAloft = (l: AirLeg, now: number) => l.departure <= now && now < l.arrival;
+export const airAloft = (l: AirLeg, now: number) => isAirborneAt(l, now);
 
+/** The share of the leg's time in the air gone: a plane starts from its
+ * origin when it lifts off, not while it taxis. */
 export function airShare(l: AirLeg, now: number): number {
   if (l.arrival <= l.departure) return now >= l.arrival ? 1 : 0;
-  return Math.max(0, Math.min(1, (now - l.departure) / (l.arrival - l.departure)));
+  const { liftoff, landing } = airborneWindow(l.departure, l.arrival);
+  return Math.max(0, Math.min(1, (now - liftoff) / (landing - liftoff)));
 }
 
 /**

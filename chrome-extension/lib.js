@@ -892,7 +892,7 @@ const StarlinkTrackerLib = (() => {
       );
     }
     if (claim.status === "installed") {
-      return `Aircraft is Starlink-equipped per fleet data${airline} — not yet verified against the airline's site.`;
+      return `Aircraft is Starlink-equipped per fleet data${airline} — not confirmed on the airline's site.`;
     }
     return `Verified Starlink WiFi${airline}: the aircraft assigned to this flight was confirmed Starlink-equipped on the airline's own site. A last-minute swap can change this.`;
   }

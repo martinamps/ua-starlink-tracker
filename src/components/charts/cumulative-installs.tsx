@@ -167,12 +167,12 @@ function PlotOverlay({ model, accent }: { model: ChartModel; accent: string }) {
           className="absolute block h-3 w-3 -translate-x-1/2 -translate-y-1/2 rounded-full"
           style={{ background: accent }}
         />
-        {/* Beside the chart's count, ours is the tails we name, said below its
+        {/* Beside the chart's count, ours is said below its
             dot so the two labels never sit on one another. */}
         {chartNow ? (
           <span className="absolute top-2 right-1 whitespace-nowrap text-xs text-secondary">
             <strong className="font-semibold text-primary tabular-nums">{fmt(nowValue)}</strong>
-            {" named by tail"}
+            {" in our count"}
           </span>
         ) : (
           <span className="absolute bottom-2 right-1 whitespace-nowrap text-xs text-secondary">

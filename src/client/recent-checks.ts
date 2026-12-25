@@ -323,7 +323,7 @@ const WAS: Record<string, string> = {
   yes: "the answer was a yes",
   partial: "the answer was a yes for some of its legs",
   no: "the answer was a no",
-  unknown: "the aircraft hadn't been checked",
+  unknown: "we weren't sure yet",
 };
 
 /** A forecast's tier, for a row kept before figures were. */

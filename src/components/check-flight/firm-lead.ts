@@ -30,6 +30,10 @@ function aircraftPhrase(a: AssignedDeparture): string {
   // The type's count, said after it, is what this page holds of its Wi-Fi.
   if (a.byType) return plane;
   if (a.hasStarlink) {
+    // The airline's site shows no Wi-Fi, so no check stands behind this yes.
+    if (a.basis?.by === "type")
+      return `${plane} (every ${a.basis.airline} ${name} has Starlink Wi-Fi)`;
+    if (a.basis) return `${plane} on our list of Starlink aircraft`;
     return a.verified
       ? `${plane} with Starlink Wi-Fi`
       : `${plane} listed with Starlink Wi-Fi that we have not verified yet`;

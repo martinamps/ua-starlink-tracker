@@ -134,7 +134,7 @@ browserDescribe(import.meta.path, NO_CHROMIUM, "the fleet list in a browser", ()
       expect(l.folds.map((f) => f.open)).toEqual([false, false, false]);
       expect(l.folds.every((f) => f.rows > 0)).toBe(true);
       expect(l.folds.some((f) => f.title.startsWith("In the hangar"))).toBe(true);
-      expect(l.folds.some((f) => f.title.startsWith("Last 14 days"))).toBe(true);
+      expect(l.folds.some((f) => f.title.startsWith("Latest changes"))).toBe(true);
     } finally {
       await t.close();
     }
@@ -170,7 +170,7 @@ browserDescribe(import.meta.path, NO_CHROMIUM, "the fleet list in a browser", ()
    * (the browser's own triangle, or the drawn plus) that says it opens.
    *
    * The count is read from its own element, never from the heading as a
-   * whole: "Last 14 days" carries digits in its title, so a heading-wide
+   * whole: "Left the fit line, last 14 days" carries digits in its title, so a heading-wide
    * search passed with the count itself hidden (#573). A panel heading's
    * count is the `.tabular-nums` span beside the plus; the registry's heading
    * is one line of text with its number inside, so that text is its count. */
@@ -219,7 +219,7 @@ browserDescribe(import.meta.path, NO_CHROMIUM, "the fleet list in a browser", ()
           }
           const after = await headingCues(t.page);
           // The pipeline's two lists keep their count in its own span.
-          for (const t of ["In the hangar", "Last 14 days"]) {
+          for (const t of ["In the hangar", "Latest changes"]) {
             expect(before.find((f) => f.title.startsWith(t))?.countFrom).toBe("span");
           }
           // Every heading changed state, and both states show the cue.

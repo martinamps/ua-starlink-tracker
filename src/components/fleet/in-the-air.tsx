@@ -11,6 +11,7 @@ import {
   expandAir,
 } from "../../client/air-board";
 import type { FleetPulse } from "../../types";
+import { EARLY_LANDING_MIN, TAXI_OUT_MIN } from "../../utils/airborne-window";
 import { airportTimezone } from "../../utils/airport-tz";
 import { MAP_HEIGHT, MAP_WIDTH } from "../../utils/map-projection";
 import { Sparkline } from "../charts/sparkline";
@@ -207,7 +208,9 @@ export function InTheAir({
           <p className="mt-3 text-xs text-muted text-pretty">
             Each plane sits where its schedule says it would be: the share of its flight time gone,
             along the great circle between its airports. That is an estimate, not a tracked
-            position, and a delay, diversion or cancellation won't show.
+            position, and a delay, diversion or cancellation won't show. A plane is counted from{" "}
+            {TAXI_OUT_MIN} minutes after it is due to leave until {EARLY_LANDING_MIN} minutes before
+            it is due in, less on short hops, to leave out taxiing and early landings.
             {showMap && (
               <span className="js-air-offmap" hidden={aloft.length === onMap}>
                 {" "}

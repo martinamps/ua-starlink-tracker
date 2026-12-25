@@ -18,6 +18,7 @@ import { InTheAir, airData } from "../src/components/fleet/in-the-air";
 import { airportPairCurve } from "../src/components/routes-map/network";
 import { PULSE_LEAD_SEC, computePulse } from "../src/database/database";
 import type { FleetPulse } from "../src/types";
+import { airborneWindow, isAirborneAt } from "../src/utils/airborne-window";
 import { addFleet, addPlane, makeSyntheticDb } from "./helpers";
 
 const NOW = 1_800_000_000;
@@ -81,10 +82,31 @@ describe("air position", () => {
     expect(airShare(row(200, 200), 200)).toBe(1);
   });
 
-  test("aloft from departure up to, not at, arrival", () => {
-    expect(airAloft(row(100, 200), 99)).toBe(false);
-    expect(airAloft(row(100, 200), 100)).toBe(true);
-    expect(airAloft(row(100, 200), 200)).toBe(false);
+  test("aloft from liftoff up to, not at, landing: taxiing at either end is not flying", () => {
+    const l = row(0, 2 * H);
+    expect(airAloft(l, 0)).toBe(false);
+    expect(airAloft(l, 20 * 60 - 1)).toBe(false);
+    expect(airAloft(l, 20 * 60)).toBe(true);
+    expect(airAloft(l, 105 * 60 - 1)).toBe(true);
+    expect(airAloft(l, 105 * 60)).toBe(false);
+  });
+
+  test("a short hop keeps at least half its time in the air", () => {
+    const l = row(0, 40 * 60);
+    expect(airborneWindow(l.departure, l.arrival)).toEqual({
+      liftoff: 10 * 60,
+      landing: 30 * 60,
+    });
+    expect(airAloft(l, 20 * 60)).toBe(true);
+    // A row whose times run backwards is never in the air.
+    expect([0, 50, 100, 150, 200].some((t) => airAloft(row(200, 0), t))).toBe(false);
+  });
+
+  test("a plane sits at its origin until it lifts off, and at its destination once landed", () => {
+    const l = row(0, 2 * H);
+    expect(airShare(l, 20 * 60)).toBe(0);
+    expect(airShare(l, 105 * 60)).toBe(1);
+    expect(airShare(l, 62.5 * 60)).toBeCloseTo(0.5, 5);
   });
 
   test("a plane starts on its origin's dot, ends on its destination's, nose east going east", () => {
@@ -337,7 +359,7 @@ describe("the in-the-air words", () => {
   test("a line under an hour long says its minutes, in the caption too", () => {
     const db = makeSyntheticDb();
     equipped(db, "N100SY");
-    leg(db, "N100SY", "UA10", "ORD", "DEN", NOW - H, NOW + 45 * 60);
+    leg(db, "N100SY", "UA10", "ORD", "DEN", NOW - H, NOW + 50 * 60);
     const pulse = computePulse(db, "UA", NOW);
     expect(pulse.through - NOW).toBe(30 * 60);
     const html = ReactDOMServer.renderToStaticMarkup(
@@ -370,11 +392,38 @@ describe("scheduled airborne legs", () => {
     const at = (t: number) => computePulse(db, "UA", t).now;
     expect(at(NOW - 6 * H)).toBe(0);
     expect(at(NOW - 4 * H)).toBe(1); // N102SY over the plains
-    expect(at(NOW + H / 2)).toBe(3); // N103SY has left too
+    expect(at(NOW + H / 2)).toBe(2); // N103SY has left the gate, not the ground
+    expect(at(NOW + 42 * 60)).toBe(3); // and now the ground
     expect(at(NOW + 2.5 * H)).toBe(1); // only the Hawaii leg
     expect(at(NOW + 7 * H)).toBe(0);
     const empty = computePulse(db, "UA", NOW + 7 * H);
     expect(empty.legs).toEqual([]);
+    db.close();
+  });
+
+  test("a plane taxiing out, or due in within minutes, is carried but not counted", () => {
+    const db = makeSyntheticDb();
+    for (const t of ["N100SY", "N101SY", "N102SY"]) equipped(db, t);
+    leg(db, "N100SY", "UA10", "ORD", "DEN", NOW - 5 * 60, NOW + 2 * H); // at the gate or taxiing
+    leg(db, "N101SY", "UA11", "ORD", "SFO", NOW - 3 * H, NOW + 5 * 60); // most have landed
+    leg(db, "N102SY", "UA12", "ORD", "IAH", NOW - H, NOW + H);
+    const pulse = computePulse(db, "UA", NOW);
+    expect(pulse.legs.length).toBe(3);
+    expect(pulse.now).toBe(1);
+    expect(pulse.sparkline[0]).toBe(1);
+    // The one taxiing comes into the count when it lifts off, on a page kept open too.
+    expect(pulse.legs.filter((l) => isAirborneAt(l, NOW + 15 * 60)).length).toBe(2);
+    expect(computePulse(db, "UA", NOW + 15 * 60).now).toBe(2);
+    db.close();
+  });
+
+  test("the count, the line's first point and the page's script agree at any minute", () => {
+    const db = seeded();
+    for (let t = NOW - 6 * H; t <= NOW + 7 * H; t += 7 * 60) {
+      const pulse = computePulse(db, "UA", t);
+      expect(pulse.sparkline[0] ?? 0).toBe(pulse.now);
+      expect(pulse.legs.filter((l) => isAirborneAt(l, t)).length).toBe(pulse.now);
+    }
     db.close();
   });
 
@@ -418,7 +467,7 @@ describe("the in-the-air line", () => {
     leg(db, "N100SY", "UA10", "ORD", "DEN", NOW - 5 * H, NOW - 2 * H);
     leg(db, "N101SY", "UA11", "ORD", "SFO", NOW - 5 * H, NOW - 2 * H);
     leg(db, "N102SY", "UA12", "ORD", "IAH", NOW - 5 * H, NOW - 2 * H);
-    leg(db, "N103SY", "UA13", "DEN", "SFO", NOW - H, NOW + 2 * H);
+    leg(db, "N103SY", "UA13", "DEN", "SFO", NOW - H, NOW + 2 * H + 16 * 60);
     return db;
   }
 
@@ -428,7 +477,7 @@ describe("the in-the-air line", () => {
     expect(pulse.sparkline[0]).toBe(pulse.now);
     expect(pulse.peak).toBe(1);
     expect(pulse.trough).toBe(1);
-    // It ends at the last stored arrival, not at a promised three days.
+    // It ends with the last stored landing, not at a promised three days.
     expect(pulse.through).toBe(NOW + 2 * H);
     db.close();
   });
@@ -513,6 +562,9 @@ describe("the in-the-air block", () => {
     expect(html).toContain('href="/check-flight/UA5236"');
     expect(html).toContain('href="/fleet/N101SY"');
     expect(html).toContain("not a tracked position");
+    expect(html.replace(/<!-- -->/g, "")).toContain(
+      "A plane is counted from 20 minutes after it is due to leave until 15 minutes before it is due in, less on short hops, to leave out taxiing and early landings."
+    );
     expect(html).toContain("fly beyond this map");
     expect(expandAir(airData(pulse, site, false)).every((l) => l.curve === null)).toBe(true);
     db.close();

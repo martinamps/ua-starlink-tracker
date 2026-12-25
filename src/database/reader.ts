@@ -87,8 +87,17 @@ import {
   logResolvedAssignments,
   noteUnreadAircraft,
   tailStarlinkFlag,
+  wasDepartureReturned,
   withdrawUnreturnedSightings,
 } from "./assignment-log";
+import {
+  type CancelledDeparture,
+  type LookedUpDeparture,
+  getCancellationChanges,
+  getCancelledBetween,
+  getCancelledDepartures,
+  noteLookupCancellations,
+} from "./cancelled-departures";
 import {
   type DepartureSlot,
   type DepartureSlotQuery,
@@ -197,12 +206,14 @@ import {
   requeueNamedTail,
   routeHasData,
   routeIsRecent,
+  unfinishedRuleTypes,
   warmFleetPageData,
   warmPopularFlights,
 } from "./database";
 import { getDayCounts } from "./day-counts";
 import { isThinFlightPage, thinFlightPages } from "./flight-answers";
 import type { InstallDayCount } from "./install-days";
+import { noteLeftDepartures } from "./left-departures";
 import {
   type AirlineOutlook,
   ROUTE_DEPARTURES_PLACED_BY_PAIR,
@@ -583,6 +594,9 @@ export interface ScopedReader {
   /** A family the stored chart has no line for and we name no tail of, at
    * none of its listed aircraft; null on the hub and otherwise. */
   getLeftOutType(family: string): AirlineTypeCount | null;
+  /** Aircraft families, a partner's included, that count by their type and are
+   * not whole today (unfinishedRuleTypes); none on the hub. */
+  getUnfinishedTypes(): string[];
   /** Aircraft of the family this site lists as equipped; 0 on the hub. */
   getNamedOfType(family: string): number;
   /** The airline's roster lap polls this tail (rosterPollLap): a plane of
@@ -628,9 +642,32 @@ export interface ScopedReader {
     returned: readonly DepartureReading[],
     now: number
   ): void;
+  /** The flight's departures on that local date that the feed lists as
+   * cancelled, first to leave first; spans operatingPartners. */
+  getCancelledDepartures(variants: readonly string[], depDate: string): CancelledDeparture[];
+  /** How often what we say of the flight's cancellation changed for that local
+   * date, and when last; zeros for a flight never marked. */
+  getCancellationChanges(
+    variants: readonly string[],
+    depDate: string
+  ): { changes: number; changedAt: number };
+  /** Every departure listed as cancelled on that local date; spans operatingPartners. */
+  getCancelledOn(depDate: string): CancelledDeparture[];
+  /** Records which departures a lookup listed as cancelled, and takes the mark
+   * off those it listed as flying; spans operatingPartners. */
+  noteLookupCancellations(
+    flightNumber: string,
+    returned: readonly LookedUpDeparture[],
+    now: number
+  ): void;
+  /** Notes when the departures a lookup returned really left. */
+  noteLeftDepartures(flightNumber: string, returned: readonly LookedUpDeparture[]): void;
   /** The last lookup to return a departure of the flight on that local date
    * named an aircraft there we could not read. */
   hasUnreadAircraft(variants: readonly string[], depDate: string, orLater?: boolean): boolean;
+  /** Whether any lookup returned one of the flight's departures on that local
+   * date, with an aircraft or without; spans operatingPartners. */
+  wasDepartureReturned(variants: readonly string[], depDate: string): boolean;
 
   getQatarScheduleStats(): {
     total: number;
@@ -960,6 +997,7 @@ function buildReader(db: Database, scope: Scope): ScopedReader {
       getListedSightings(db, withOperatingPartners(airlines), v, s, e),
     getFlaggedLogRows: (v, d) => getFlaggedLogRows(db, withOperatingPartners(airlines), v, d),
     getListedSightingsBetween: (s, e) => getListedSightingsBetween(db, airlines, s, e),
+    getUnfinishedTypes: () => (scope === "ALL" ? [] : unfinishedRuleTypes(db, flown)),
     getAirlineTypeCount: (family) => (scope === "ALL" ? null : airlineTypeCount(db, scope, family)),
     getLeftOutType: (family) => (scope === "ALL" ? null : leftOutTypeCount(db, scope, family)),
     getNamedOfType: (family) => (scope === "ALL" ? 0 : namedOfType(db, scope, family)),
@@ -980,6 +1018,27 @@ function buildReader(db: Database, scope: Scope): ScopedReader {
       withdrawUnreturnedSightings(db, withOperatingPartners(airlines), fn, returned, now),
     noteUnreadAircraft: (fn, returned, now) =>
       noteUnreadAircraft(db, withOperatingPartners(airlines), fn, returned, now),
+    getCancelledDepartures: (v, d) =>
+      getCancelledDepartures(db, withOperatingPartners(airlines), v, d),
+    getCancellationChanges: (v, d) =>
+      getCancellationChanges(db, withOperatingPartners(airlines), v, d),
+    getCancelledOn: (d) => getCancelledBetween(db, withOperatingPartners(airlines), d, d),
+    noteLookupCancellations: (fn, returned, now) =>
+      noteLookupCancellations(db, withOperatingPartners(airlines), fn, returned, now),
+    noteLeftDepartures: (fn, returned) =>
+      noteLeftDepartures(
+        db,
+        airlines,
+        returned.map((r) => ({
+          flight_number: fn,
+          departure_airport: r.origin,
+          arrival_airport: r.destination,
+          departure_time: r.departure_time,
+          arrival_time: r.arrival_time,
+          departed_at: r.departed_at,
+        }))
+      ),
+    wasDepartureReturned: (v, d) => wasDepartureReturned(db, withOperatingPartners(airlines), v, d),
     hasUnreadAircraft: (v, d, orLater) =>
       hasUnreadAircraft(db, withOperatingPartners(airlines), v, d, orLater),
 

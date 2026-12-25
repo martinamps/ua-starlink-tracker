@@ -53,7 +53,7 @@ describe("llms.txt says when the answer firms, per airline", () => {
       "Assignments are published ~1-2 days before departure; before that, only a probability estimate is possible."
     );
     expect(datedLine(text)).toContain(
-      "has a firm answer based on the assigned aircraft. Further out, give the probability and note it firms up ~48h before departure."
+      "usually has a firm answer based on the assigned aircraft. Further out, give the probability and note it firms up ~48h before departure."
     );
   });
 

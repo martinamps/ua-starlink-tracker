@@ -1,7 +1,9 @@
 import type { Database } from "bun:sqlite";
 import { canonicalPermalinkFor, slotFlightKey } from "../airlines/flight-number";
 import { AIRLINES } from "../airlines/registry";
+import { icaoToIata } from "../utils/airport-tz";
 import { departureLocalDate } from "./assignment-log";
+import { getCancelledBetween } from "./cancelled-departures";
 import { getDepartureSlots, historyCorroborated, slotScope } from "./database";
 import { listedVerifiedSql, settledNegativeJoin, tailEquippedSql } from "./sql/equipped";
 import { SUPERSEDED_FUTURE_LEG, tailAircraftTypeSql } from "./sql/fragments";
@@ -122,7 +124,8 @@ function loggedLegs(
     listed_verified: number;
     settled_negative: number;
   }>;
-  return rows.map((r) => ({
+  const ran = notCancelled(db, rows);
+  return rows.filter(ran).map((r) => ({
     flight_number: slotFlightKey(r.flight_number, r.airline) ?? r.flight_number,
     departure_airport: r.departure_airport,
     arrival_airport: r.arrival_airport,
@@ -138,6 +141,34 @@ function loggedLegs(
     withdrawn: r.withdrawn_at !== null,
     ...(source === "kept" ? { first_seen: r.first_seen } : {}),
   }));
+}
+
+/** A cancelled departure is none: not one of the days a number flew a pair, nor
+ * of the planes it drew there. */
+function notCancelled(
+  db: Database,
+  rows: ReadonlyArray<{ airline: string; dep_date: string }>
+): (r: {
+  airline: string;
+  flight_number: string;
+  departure_airport: string;
+  dep_date: string;
+}) => boolean {
+  if (rows.length === 0) return () => true;
+  let [from, to] = [rows[0].dep_date, rows[0].dep_date];
+  const airlines = new Set<string>();
+  for (const r of rows) {
+    airlines.add(r.airline);
+    if (r.dep_date < from) from = r.dep_date;
+    if (r.dep_date > to) to = r.dep_date;
+  }
+  const key = (r: { airline: string; flight_number: string; dep_date: string }, origin: string) =>
+    `${slotFlightKey(r.flight_number, r.airline) ?? r.flight_number}|${origin}|${r.dep_date}`;
+  const cancelled = new Set(
+    getCancelledBetween(db, [...airlines], from, to).map((c) => key(c, c.departure_airport))
+  );
+  if (cancelled.size === 0) return () => true;
+  return (r) => !cancelled.has(key(r, icaoToIata(r.departure_airport)));
 }
 
 /** The live schedule's next two days on a pair, which the log may not hold yet. */

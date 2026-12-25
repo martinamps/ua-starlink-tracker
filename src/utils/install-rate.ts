@@ -9,7 +9,7 @@
 import { formatFactDate } from "../airlines/rollout-facts";
 import type { RolloutTargetDef } from "../airlines/targets";
 import { type DayCount, closingCount, firstStoredDayAt } from "./day-counts";
-import { deadlinePassed } from "./deadline";
+import { MONTH_MS, deadlinePassed } from "./deadline";
 
 export interface DailyInstalls {
   /** YYYY-MM-DD */
@@ -537,10 +537,14 @@ export function computeInstallRate(opts: {
     if (monthsLeft > MAX_PROJECTION_MONTHS) {
       return { ...common, beyondHorizon: true, verdict: passed ?? "behind", projectedMonth: null };
     }
-    const projectedMonth = addMonths(currentMonth, Math.ceil(monthsLeft));
+    // Counted from today, in the mean months the chart's dashed line and the
+    // rate a target needs are counted in, so one page can't give two answers.
+    // Whole months added to the current one ran up to a month late: with 12
+    // months to go it called a pace above the needed rate "behind".
+    const reachedMs = nowMs + monthsLeft * MONTH_MS;
     const verdict: TargetVerdict =
-      passed ?? (projectedMonth <= target.deadline.slice(0, 7) ? "on_track" : "behind");
-    return { ...common, verdict, projectedMonth };
+      passed ?? (deadlinePassed(target.deadline, reachedMs) ? "behind" : "on_track");
+    return { ...common, verdict, projectedMonth: monthOf(reachedMs) };
   });
 
   return {

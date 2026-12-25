@@ -14,6 +14,7 @@ import { tailHref, tailOrRowHref } from "../tail-link";
 import { fmt, formatDuration, shortDate, zonedDeparture } from "../ui/format";
 import { unheldDateHref } from "./firm-lead";
 import { LatestFlights } from "./latest-flights";
+import { sightingsHistory } from "./sightings";
 import type { FlightFacts, FlightUpcomingDeparture, UnheldDeparture } from "./types";
 
 function lastSeenLabel(sec: number | null): string | null {
@@ -44,6 +45,7 @@ export function FlightFactBlocks({
   const modelled = !!pred && pred.n_observations > 0;
   const checked = flight.observedTotal > 0;
   const last = flight.lastStarlink;
+  const sightings = sightingsHistory(flight);
   const outlook = flight.typeOutlook ?? null;
   // A departure we have no answer for takes its place in the list, so the
   // list never reads as if the number's next flight were the first one held.
@@ -76,7 +78,8 @@ export function FlightFactBlocks({
       {hasHistory && (
         <Section title={`${fn} Starlink history`}>
           <div className="space-y-2 text-sm leading-relaxed text-secondary">
-            {(modelled || checked) && (
+            {sightings && <p>{sightings}</p>}
+            {!sightings && (modelled || checked) && (
               <p>
                 {modelled && (
                   <>

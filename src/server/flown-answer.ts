@@ -15,7 +15,12 @@
  * as what we read and when, never as what the flight had.
  */
 
-import { type CompanionLeg, legPairKey } from "../api/check-flight-core";
+import {
+  type CancelledLeg,
+  type CompanionLeg,
+  legPairKey,
+  withoutCancelledLegs,
+} from "../api/check-flight-core";
 import { flownDepartureRecords, readOnFlightDay } from "../api/flown-record";
 import { type DayLeg, inTravelOrder, unansweredLegs } from "../client/flight-answer";
 import type {
@@ -90,34 +95,37 @@ export function flownDepartures(
   const groups = flownDepartureRecords(history);
   const several = groups.length > 1;
   const departures = groups
-    .map(({ dep, rows, record, withdrawn, confirmed, near, flagAsOfFlight }): FlownDeparture => {
-      const arr = record.arrival_airport ? toIata(record.arrival_airport) : null;
-      const zone = airportTimezone(dep) ?? null;
-      const starlink = flag(record.starlink);
-      return {
-        origin: dep,
-        destination: arr,
-        departure: record.departure_time,
-        zone,
-        tail: record.tail_number,
-        ...describe(record.tail_number),
-        starlink,
-        starlinkReadAt: flagReadAt(record),
-        starlinkAsOfFlight: flagAsOfFlight,
-        listedSince:
-          (flagAsOfFlight && starlink !== null) || record.starlink_taken_back
-            ? null
-            : listedSince(record.tail_number),
-        ...(record.starlink_taken_back
-          ? { starlinkTakenBack: { on: record.starlink_taken_back_on ?? null } }
-          : {}),
-        lastSeen: record.last_seen,
-        confirmed,
-        near,
-        withdrawn,
-        swap: swapOf(rows, record, zone, several ? { dep, arr } : null),
-      };
-    })
+    .map(
+      ({ dep, rows, record, withdrawn, confirmed, near, left, flagAsOfFlight }): FlownDeparture => {
+        const arr = record.arrival_airport ? toIata(record.arrival_airport) : null;
+        const zone = airportTimezone(dep) ?? null;
+        const starlink = flag(record.starlink);
+        return {
+          origin: dep,
+          destination: arr,
+          departure: record.departure_time,
+          zone,
+          tail: record.tail_number,
+          ...describe(record.tail_number),
+          starlink,
+          starlinkReadAt: flagReadAt(record),
+          starlinkAsOfFlight: flagAsOfFlight,
+          listedSince:
+            (flagAsOfFlight && starlink !== null) || record.starlink_taken_back
+              ? null
+              : listedSince(record.tail_number),
+          ...(record.starlink_taken_back
+            ? { starlinkTakenBack: { on: record.starlink_taken_back_on ?? null } }
+            : {}),
+          lastSeen: record.last_seen,
+          confirmed,
+          near,
+          left,
+          withdrawn,
+          swap: swapOf(rows, record, zone, several ? { dep, arr } : null),
+        };
+      }
+    )
     .sort(
       (a, b) =>
         (a.departure ?? Number.POSITIVE_INFINITY) - (b.departure ?? Number.POSITIVE_INFINITY)
@@ -142,9 +150,11 @@ export function flownAnswerFor(
   variants: readonly string[],
   lookupVariants: readonly string[],
   /** The leg the page was asked about; rows off it are left out when any are on it. */
-  leg?: { origin?: string; destination?: string }
+  leg?: { origin?: string; destination?: string },
+  /** The date's legs that were listed as cancelled: nothing flew them. */
+  cancelled: readonly CancelledLeg[] = []
 ): FlownAnswer {
-  const all = reader.getFlownAssignmentHistory(variants, date);
+  const all = withoutCancelledLegs(reader.getFlownAssignmentHistory(variants, date), cancelled);
   const onLeg = all.filter(
     (r) =>
       (!leg?.origin || toIata(r.departure_airport) === leg.origin) &&
@@ -153,7 +163,22 @@ export function flownAnswerFor(
   );
   const history = onLeg.length > 0 ? onLeg : all;
   const recordsSince = reader.getOldestAssignmentDate();
-  const base = { flightNumber, date, recordsSince, departures: [], repeated: [] };
+  const base = {
+    flightNumber,
+    date,
+    recordsSince,
+    departures: [],
+    repeated: [],
+    ...(cancelled.length > 0 && !leg
+      ? {
+          cancelled: cancelled.map(({ origin, destination, confirmed }) => ({
+            origin,
+            destination,
+            confirmed,
+          })),
+        }
+      : {}),
+  };
   if (history.length === 0) {
     if (!recordsSince || date < recordsSince) return { ...base, state: "before_records" };
     return {

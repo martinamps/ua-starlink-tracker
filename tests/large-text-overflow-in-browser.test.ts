@@ -95,7 +95,7 @@ const isoDay = (ms: number) => new Date(ms).toISOString().slice(0, 10);
  *   timezone each, so at least three rank on their local today whatever the
  *   clock: /routes' airport ranking ("Houston Bush Intercontinental").
  * - The progress sheet's express part with one E175 in the hangar: /fleet
- *   then draws its install pipeline, whose "Last 14 days" list (the E175s
+ *   then draws its install pipeline, whose "Latest changes" list (the E175s
  *   above, one not yet verified) put its dates past the screen.
  * - Two 737 MAX 9s on a ferry out of Melbourne's fit line, one counted on
  *   its listing and one no list names yet: /fleet's "Left the fit line" and

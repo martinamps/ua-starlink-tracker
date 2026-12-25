@@ -6,11 +6,15 @@ import { describe, expect, test } from "bun:test";
 import { renderToStaticMarkup } from "react-dom/server";
 import { AIRLINES, SITES } from "../src/airlines/registry";
 import { PassengerBanner } from "../src/components/passenger-banner";
+import { logFlightAssignments } from "../src/database/assignment-log";
 import { replaceStarlinkPrefixes } from "../src/database/database";
 import { createReaderFactory } from "../src/database/reader";
+import { COUNTERS, metrics } from "../src/observability/metrics";
 import { parseGeofeed } from "../src/scripts/starlink-geofeed";
 import { createApp } from "../src/server/app";
 import { ONBOARD_STALE_SEC, legInAir, onboardAnswer } from "../src/server/onboard-answer";
+import { SPEED_DOWN_PATH, SPEED_SAMPLE_PATH, SPEED_TOKEN_HEADER } from "../src/server/speed-check";
+import { settleSpeedSamples } from "../src/server/speed-settle";
 import { addFleet, addPlane, makeSyntheticDb } from "./helpers";
 
 const UA = AIRLINES.UA;
@@ -148,6 +152,9 @@ describe("onboard answer", () => {
     const between = ask(db, "UA2100", NOW + 30 * 60);
     expect(between.status).toBe("none");
     expect(between.tail).toBeNull();
+    expect(between.leg).toBe("several");
+    // Two legs are up: "has no UA2100 in the air" would be untrue.
+    expect(between.text).toContain("more than one leg of UA2100");
     expect(ask(db, "UA2100", NOW + 50 * 60).tail).toBe("N37603");
     db.close();
   });
@@ -163,18 +170,128 @@ describe("onboard answer", () => {
     db.close();
   });
 
-  test("none stored for the flight, or none in the air now, says so and names nothing", () => {
+  test("a flight not in the air is answered for its next departure, and ties nothing to it", () => {
     const db = makeSyntheticDb();
     starlinkTail(db, "N37508");
-    // Tomorrow's leg, and one that landed hours ago: neither is the visitor's.
-    leg(db, "N37508", "UA2024", NOW + 20 * 3600);
-    leg(db, "N37508", "UA2024", NOW - 9 * 3600, { hours: 3 });
-    for (const typed of ["UA2024", "UA9"]) {
+    starlinkTail(db, "N37512");
+    leg(db, "N37508", "UA2024", NOW + 20 * 3600, { from: "SFO", to: "LIH" });
+    leg(db, "N37512", "UA2024", NOW + 44 * 3600, { from: "SFO", to: "LIH" });
+    const a = ask(db, "UA2024");
+    // The speed check ties a result to `tail` alone, and holds a "none".
+    expect(a.status).toBe("none");
+    expect(a.leg).toBe("next");
+    expect(a.tail).toBeNull();
+    expect(a.tail_href).toBeNull();
+    expect(a.has_starlink).toBeNull();
+    expect(a.text).toContain("has no UA2024 in the air right now");
+    // Said before the plane: a visitor in the air must not take it for theirs.
+    expect(a.text).toMatch(
+      /can't name the plane you're on\. The next UA2024 we have a plane for is SFO to LIH, due to leave .+ (AM|PM) P[SD]T, with N37508, a/
+    );
+    expect(a.text).toContain("It has Starlink, on our list since");
+    expect(a.text).not.toContain("N37512");
+    expect(a.text).not.toContain(",.");
+    // Our stored schedule never hears of a cancellation.
+    expect(a.record).toContain("swapped, or the flight moved or cancelled");
+    expect(a.record).not.toContain("the one you're on");
+    db.close();
+  });
+
+  test("a next departure on a plane without Starlink says so", () => {
+    const db = makeSyntheticDb();
+    addPlane(db, "N37513", "Starlink", { aircraft: "Boeing 737-800" });
+    addFleet(db, "N37513", "negative", { aircraftType: "Boeing 737-800", verifiedWifi: "Viasat" });
+    leg(db, "N37513", "UA2028", NOW + 5 * 3600);
+    const a = ask(db, "UA2028");
+    expect(a.leg).toBe("next");
+    expect(a.text).toContain("N37513");
+    expect(a.text).toContain("not Starlink");
+    db.close();
+  });
+
+  test("a flight later than the late landing still gets the plane it was on", () => {
+    const db = makeSyntheticDb();
+    starlinkTail(db, "N37514");
+    starlinkTail(db, "N37515");
+    // Due in 2 hours ago; the next day's leg is further off.
+    leg(db, "N37514", "UA2029", NOW - 5 * 3600);
+    leg(db, "N37515", "UA2029", NOW + 19 * 3600);
+    const a = ask(db, "UA2029");
+    expect(a.status).toBe("none");
+    expect(a.leg).toBe("landed");
+    expect(a.tail).toBeNull();
+    expect(a.text).toMatch(
+      /UA2029 \(ORD to DEN\) was due in on .+ M[SD]T\. If it's running late and you're on it/
+    );
+    expect(a.text).toContain("the plane we have for it is N37514, a 737 MAX 9.");
+    expect(a.text).not.toContain("N37515");
+    // Seven hours past its time it is no flight anyone is on: the next one is told.
+    expect(ask(db, "UA2029", NOW + 5 * 3600).leg).toBe("next");
+    db.close();
+  });
+
+  test("a flight hours late is told its own plane, not a later leg's that leaves sooner", () => {
+    const db = makeSyntheticDb();
+    starlinkTail(db, "N37518");
+    starlinkTail(db, "N37519");
+    // Due in 3 hours ago; the onward leg, on another plane, leaves in 2.
+    const late = { from: "SFO", to: "ORD", hours: 4 };
+    leg(db, "N37518", "UA2034", NOW - 7 * 3600, { ...late, readAt: NOW - 3600 });
+    leg(db, "N37519", "UA2034", NOW + 2 * 3600, { from: "ORD", to: "EWR" });
+    const a = ask(db, "UA2034");
+    expect(a.leg).toBe("landed");
+    expect(a.text).toContain("N37518");
+    expect(a.text).not.toContain("N37519");
+    // Last read before it was due: nothing says it is late, so the nearer leg is told.
+    db.run("UPDATE upcoming_flights SET last_updated = ? WHERE tail_number = 'N37518'", [
+      NOW - 4 * 3600,
+    ]);
+    const b = ask(db, "UA2034");
+    expect(b.leg).toBe("next");
+    expect(b.text).toContain("N37519");
+    expect(b.tail).toBeNull();
+    db.close();
+  });
+
+  test("a leg we can't name doesn't hide the plane we hold for another", () => {
+    const db = makeSyntheticDb();
+    starlinkTail(db, "N37520");
+    starlinkTail(db, "N37521");
+    leg(db, "N37520", "UA2035", NOW + 5 * 3600, { readAt: NOW - ONBOARD_STALE_SEC - 3600 });
+    leg(db, "N37521", "UA2035", NOW + 29 * 3600);
+    const a = ask(db, "UA2035");
+    expect(a.leg).toBe("next");
+    expect(a.text).toContain("The next UA2035 we have a plane for");
+    expect(a.text).toContain("N37521");
+    db.close();
+  });
+
+  test("a departed leg stored with no arrival is given no due time", () => {
+    const db = makeSyntheticDb();
+    starlinkTail(db, "N37522");
+    leg(db, "N37522", "UA2036", NOW - 2 * 3600);
+    db.run("UPDATE upcoming_flights SET arrival_time = 0");
+    const a = ask(db, "UA2036");
+    expect(a.leg).toBeNull();
+    expect(a.text).toContain("can't name");
+    db.close();
+  });
+
+  test("nothing stored, nothing near, or only an old read: names nothing and says what we follow", () => {
+    const db = makeSyntheticDb();
+    starlinkTail(db, "N37516");
+    leg(db, "N37516", "UA2030", NOW - 12 * 3600, { hours: 3 });
+    leg(db, "N37516", "UA2030", NOW + 60 * 3600);
+    leg(db, "N37516", "UA2031", NOW + 5 * 3600, { readAt: NOW - ONBOARD_STALE_SEC - 3600 });
+    for (const typed of ["UA2030", "UA2031", "UA9"]) {
       const a = ask(db, typed);
       expect(a.status).toBe("none");
+      expect(a.leg).toBeNull();
       expect(a.tail).toBeNull();
-      expect(a.tail_href).toBeNull();
+      expect(a.record).toBeNull();
       expect(a.text).toContain("can't name");
+      expect(a.text).toContain("Starlink list");
+      expect(a.text).not.toContain("N37516");
     }
     db.close();
   });
@@ -262,6 +379,32 @@ describe("the probe route answers the banner", () => {
     db.close();
   });
 
+  test("each answer is counted by its kind and leg, never by its flight", async () => {
+    const db = makeSyntheticDb();
+    starlinkTail(db, "N37517");
+    leg(db, "N37517", "UA2032", NOW - 3600);
+    leg(db, "N37517", "UA2033", NOW + 5 * 3600);
+    const seen: unknown[] = [];
+    const original = metrics.increment;
+    metrics.increment = (name, tags) => {
+      if (name === COUNTERS.PASSENGER_ANSWER) seen.push(tags);
+    };
+    try {
+      for (const claimed_flight of ["UA2032", "UA2033", "UA9"]) {
+        await post(db, UA_HOST, { source: "manual", claimed_flight });
+      }
+      await post(db, UA_HOST, { source: "probe", outcome: "timeout" });
+    } finally {
+      metrics.increment = original;
+    }
+    expect(seen).toEqual([
+      { airline: "united", answer: "plane", leg: "in_air" },
+      { airline: "united", answer: "none", leg: "next" },
+      { airline: "united", answer: "none", leg: "none" },
+    ]);
+    db.close();
+  });
+
   test("the page-load probe and the hub keep their bare 202", async () => {
     const db = makeSyntheticDb();
     const probe = await post(db, UA_HOST, { source: "probe", outcome: "timeout" });
@@ -318,11 +461,63 @@ describe("the probe route answers the banner", () => {
   });
 });
 
+describe("a speed check beside an answer about another leg", () => {
+  test("is never tied to the plane the box tells, at once or after that leg has flown", async () => {
+    const db = makeSyntheticDb();
+    replaceStarlinkPrefixes(db, parseGeofeed("74.244.242.0/24,US,US-IL,Chicago,\n"));
+    const app = createApp(db);
+    const base = `https://${UA_HOST}`;
+    const headers = {
+      host: UA_HOST,
+      "cf-connecting-ip": ONBOARD_IP,
+      "user-agent": "Mozilla/5.0 (iPhone; CPU iPhone OS 19_0 like Mac OS X) Safari/605.1.15",
+      "sec-fetch-site": "same-origin",
+    };
+    const check = async (flight: string) => {
+      const down = await app.dispatch(new Request(`${base}${SPEED_DOWN_PATH}?r=1`, { headers }));
+      const t = down.headers.get(SPEED_TOKEN_HEADER);
+      const body = JSON.stringify({ t, f: flight, b: 1_000_000, d: 500, r: 60 });
+      const sent = new Request(`${base}${SPEED_SAMPLE_PATH}`, { method: "POST", headers, body });
+      return (await app.dispatch(sent)).json();
+    };
+    for (const [tail, flight, dep, told] of [
+      ["N37523", "UA2037", NOW + 5 * 3600, "next"],
+      ["N37524", "UA2038", NOW - 6 * 3600, "landed"],
+    ] as const) {
+      starlinkTail(db, tail);
+      leg(db, tail, flight, dep);
+      const flown = {
+        flight_number: flight,
+        departure_airport: "ORD",
+        arrival_airport: "DEN",
+        departure_time: dep,
+        arrival_time: dep + 3 * 3600,
+      };
+      logFlightAssignments(db, "UA", tail, [flown], dep - 1800);
+      const a = ask(db, flight);
+      expect(a.leg).toBe(told);
+      expect(a.text).toContain(tail);
+      expect(await check(flight)).toMatchObject({ recorded: true, counts: false });
+    }
+    // The next departure has landed by the last two passes.
+    for (const hours of [1, 6, 9, 30]) {
+      expect(settleSpeedSamples(db, createReaderFactory(db), NOW + hours * 3600).placed).toBe(0);
+    }
+    const rows = db.query("SELECT tail_number AS t FROM speed_samples").all();
+    expect(rows).toEqual([{ t: null }, { t: null }]);
+    db.close();
+  });
+});
+
 describe("banner markup", () => {
   const html = renderToStaticMarkup(PassengerBanner({ site: SITE }));
 
   test("says it shows our stored record and carries the answer's slots", () => {
     expect(html).toContain("stored record");
+    // The box is for the flight the visitor is on, and a report confirms no
+    // plane: nothing reads one back but the repeat check.
+    expect(html).toContain("the flight you&#x27;re on");
+    expect(html).not.toContain("confirm");
     for (const id of [
       "psgr-answer",
       "psgr-answer-text",

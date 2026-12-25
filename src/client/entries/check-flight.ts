@@ -183,6 +183,10 @@ function refreshAnswer(
       const wasOpen = calendarFold()?.open ?? false;
       target.innerHTML = answer.html;
       settleCalendarFold(wasOpen);
+      // "The odds above" speaks of a figure this answer may no longer show.
+      for (const el of document.querySelectorAll<HTMLElement>("[data-odds-note]")) {
+        el.hidden = !answer.odds;
+      }
       view?.settle({ kind: answerKind(answer.tone, false), miss: answer.routeMiss });
       notice(config);
       if (config.seen) {

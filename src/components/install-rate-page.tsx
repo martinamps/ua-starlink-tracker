@@ -1,4 +1,5 @@
 import type React from "react";
+import { partlyByType } from "../airlines/published-count";
 import { AIRLINES, type SiteConfig, programmeExclusionCaveat } from "../airlines/registry";
 import { formatFactDate, rolloutTimeline } from "../airlines/rollout-facts";
 import {
@@ -293,6 +294,11 @@ function AirlineSection({ a }: { a: AirlineInstallRate }) {
           <div className="mt-6 border-t border-subtle pt-5">
             <div className={EYEBROW}>Installs per month</div>
             <MonthlyInstallsBars stats={stats} accent={a.accentColor} />
+            <p className="mt-2 text-xs text-muted">
+              An aircraft counts in the month it joined our list.
+              {partlyByType(AIRLINES[a.code]) &&
+                " Left out are the ones we count by aircraft type, which have no such date, and the ones that came with a list's first import."}
+            </p>
             {stats.excludedDays.length > 0 && (
               <p className="mt-2 text-xs text-muted">
                 Excludes{" "}

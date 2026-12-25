@@ -508,42 +508,35 @@ describe("a long answer", () => {
   });
 });
 
-describe("a count the airline published, with none confirmed by us", () => {
+describe("a count the airline published, with none we can name", () => {
   // The hand-kept count is typed in the facts file. Once Alaska reports the
   // whole type connected the answer is "every one", with no such sentence,
   // and there is nothing here to draw.
   const figure = officialCountFor("AS", "737-max-9");
-  test.skipIf(!figure || figure.all)(
-    "says so in a short form behind the airline's date",
-    async () => {
-      // Alaska's count for a type we list in full and have confirmed nothing
-      // on. "We've confirmed 0 on flights." ran two characters past the limit
-      // on the live page of 4 Dec 2026 and was left off.
-      if (!figure) throw new Error("no hand-kept Alaska 737 MAX 9 count to test against");
-      // A list long enough that the long sentence overruns whatever the
-      // hand-kept count is, and short enough that the short one never does.
-      const total = 180;
-      expect(figure.count).toBeLessThan(total);
-      const db = makeSyntheticDb();
-      for (let i = 0; i < total; i++) {
-        addFleet(db, `N9${String(i).padStart(2, "0")}AK`, "unknown", {
-          airline: "AS",
-          aircraftType: "Boeing 737 MAX 9",
-          verifiedWifi: null,
-        });
-      }
-      const page = await draw(createApp(db), ALASKA, "737-max-9");
-      expect(page.status).toBe(200);
-      expect(page.airlineDay).toBe(formatFactDate(figure.asOf));
-      expect(page.opening).toBe(page.airlineDay);
-      const long = (page.structured as string).replace(/ See every tail and where they fly\.$/, "");
-      expect(long).toMatch(/ connected\. We've confirmed 0 on flights\.$/);
-      expect(`As of ${page.opening}, ${long}`.length).toBeGreaterThan(DESCRIPTION_MAX);
-      expect(page.description).toBe(
-        `As of ${page.opening}, ${long.replace("We've confirmed 0 on flights.", "We've confirmed none.")}`
-      );
-      expect(page.description.length).toBeLessThanOrEqual(DESCRIPTION_MAX);
-      db.close();
+  test.skipIf(!figure || figure.all)("says so whole, behind the airline's date", async () => {
+    // Alaska's count for a type we list in full and can name none of. The
+    // sentence that said so ran past the limit on the live page of
+    // 4 Dec 2026 and was left off.
+    if (!figure) throw new Error("no hand-kept Alaska 737 MAX 9 count to test against");
+    // The longest list a hand-kept count is likely to meet.
+    const total = 180;
+    expect(figure.count).toBeLessThan(total);
+    const db = makeSyntheticDb();
+    for (let i = 0; i < total; i++) {
+      addFleet(db, `N9${String(i).padStart(2, "0")}AK`, "unknown", {
+        airline: "AS",
+        aircraftType: "Boeing 737 MAX 9",
+        verifiedWifi: null,
+      });
     }
-  );
+    const page = await draw(createApp(db), ALASKA, "737-max-9");
+    expect(page.status).toBe(200);
+    expect(page.airlineDay).toBe(formatFactDate(figure.asOf));
+    expect(page.opening).toBe(page.airlineDay);
+    const long = (page.structured as string).replace(/ See every tail and where they fly\.$/, "");
+    expect(long).toMatch(/ connected\. We can name none of them\.$/);
+    expect(page.description).toBe(`As of ${page.opening}, ${long}`);
+    expect(page.description.length).toBeLessThanOrEqual(DESCRIPTION_MAX);
+    db.close();
+  });
 });

@@ -111,9 +111,9 @@ export function listedNote(site = "united.com"): string {
 export const SHOP_EXIT_DATE_NOTE =
   "A row that left a fit line gives the ferry out, the day we counted it and the day our own check of the airline's site first read Starlink on it, which can be days after the site first showed it, as that line's local days. Its found date is a UTC day, the one the open tail file gives.";
 
-/** The footer's second sentence, shown while a marked row is on the page. */
-export const LISTED_DATE_NOTE =
-  "For an aircraft marked not yet verified, the date is when we first saw it listed.";
+/** What a row's date is, for every row: the listing's day, whichever source
+ * listed it, and often days before our own check read Starlink on it. */
+export const FOUND_DATE_NOTE = "Dates are the day each aircraft joined our list.";
 
 function InstallRow({
   site,
@@ -278,8 +278,8 @@ export default function NewlyEquippedPage({
 }: NewlyEquippedPageProps) {
   const scopeCode = site.scope !== "ALL" ? site.scope : null;
   const dek = scopeCode
-    ? `The latest ${AIRLINES[scopeCode].shortName} aircraft to get Starlink, newest first.`
-    : "The latest aircraft to get Starlink across tracked airlines, newest first.";
+    ? `The latest ${AIRLINES[scopeCode].shortName} aircraft on our Starlink list, newest first.`
+    : "The latest aircraft on our Starlink lists across tracked airlines, newest first.";
   const grouped = airlines
     .map((a) => ({ cfg: a, rows: installs.filter((i) => i.airline === a.code) }))
     .filter((g) => g.rows.length > 0);
@@ -332,8 +332,7 @@ export default function NewlyEquippedPage({
             ))
           )}
           <p className="text-xs text-muted mt-4">
-            Dates are when we first saw Starlink on the aircraft.
-            {installs.some(listedNotYetVerified) && <> {LISTED_DATE_NOTE}</>}
+            {FOUND_DATE_NOTE}
             {installs.some((i) => shopExitTimelineOf(i)) && <> {SHOP_EXIT_DATE_NOTE}</>}
             {site.features.methodologyPage && (
               <>
@@ -386,8 +385,9 @@ export default function NewlyEquippedPage({
                 )}
                 <p className="text-xs text-muted mt-4">
                   Dates are when we first saw the listing on the sheet, which can be later than the
-                  day it was added; "or earlier" marks a date a bulk import set. A listing stays
-                  here for as long as the sheet keeps it and our check has not agreed.
+                  day it was added; "or earlier" marks a day when many listings reached us at once.
+                  A listing stays here for as long as the sheet keeps it and our check has not
+                  agreed.
                 </p>
               </>
             )}
