@@ -210,6 +210,27 @@ const SCHEMAS: Record<string, Schema> = {
         obj({}),
         "Other flights on the same route that day with a Starlink aircraft, beside a no."
       ),
+      cancelled: bool(
+        "`true`: the flight, or the leg asked for, is listed as cancelled that date; no aircraft and no odds apply. Absent otherwise."
+      ),
+      possibly_cancelled: bool(
+        "`true`, in place of `cancelled`: one plane's schedule lists the flight, or the leg asked for, as cancelled that date, but another plane may fly it. No aircraft and no odds are given. Absent otherwise."
+      ),
+      cancelled_legs: arr(
+        obj(
+          {
+            origin: str(),
+            destination: str(),
+            departure_time: int(UNIX),
+            arrival_time: orNull(int(UNIX)),
+            confirmed: bool(
+              "`false` where one plane's schedule alone lists it as cancelled, and another plane may fly it."
+            ),
+          },
+          ["origin", "destination", "confirmed"]
+        ),
+        "The flight's legs listed as cancelled that date. Without `cancelled` or `possibly_cancelled`, the answer is about its other legs. Absent when there are none."
+      ),
       leg: ref("Leg"),
       flights: arr(
         ref("CheckFlightFlight"),
@@ -254,6 +275,27 @@ const SCHEMAS: Record<string, Schema> = {
       ),
       n_recent_observations: int(),
       reason: str("The answer in one sentence."),
+      cancelled: bool(
+        "`true`: the flight, or the leg asked for, is listed as cancelled that date; no aircraft and no odds apply. Absent otherwise."
+      ),
+      possibly_cancelled: bool(
+        "`true`, in place of `cancelled`: one plane's schedule lists the flight, or the leg asked for, as cancelled that date, but another plane may fly it. No aircraft and no odds are given. Absent otherwise."
+      ),
+      cancelled_legs: arr(
+        obj(
+          {
+            origin: str(),
+            destination: str(),
+            departure_time: int(UNIX),
+            arrival_time: orNull(int(UNIX)),
+            confirmed: bool(
+              "`false` where one plane's schedule alone lists it as cancelled, and another plane may fly it."
+            ),
+          },
+          ["origin", "destination", "confirmed"]
+        ),
+        "The flight's legs listed as cancelled that date. Without `cancelled` or `possibly_cancelled`, the answer is about its other legs. Absent when there are none."
+      ),
       leg: ref("Leg"),
       flights: arr(ref("AnyFlightLeg")),
       flight_number_note: str("Which number is sold today, for a retired flight-number code."),

@@ -9,7 +9,7 @@
  */
 
 import type { SiteConfig } from "../airlines/registry";
-import { type DayLeg, otherLegsClauses } from "../client/flight-answer";
+import { type DayLeg, cancelledClause, otherLegsClauses } from "../client/flight-answer";
 import { capitalize, coldShare, flightLabel, flightShare } from "../components/ui/format";
 import type { AssignmentLogRow, SameDayAlternative } from "../database/assignment-log";
 import { toIata } from "./airport-code";
@@ -41,6 +41,9 @@ export type WatchVerdict =
       listedStatus?: string;
     }
   | { state: "no"; tail: string | null; aircraft: string | null; wifi: string | null }
+  /** Every leg of the flight that day is listed as cancelled, or without
+   * `confirmed` may be; `message` says so. */
+  | { state: "cancelled"; confirmed: boolean; message: string }
   | { state: "none"; message: string | null };
 
 /** Bounded tag for watch.feed_fetch. */
@@ -50,8 +53,15 @@ export type WatchFeedState =
   | "no"
   | "swap"
   | "none"
+  | "cancelled"
   | "flown"
   | "flown_unknown";
+
+/** ScopedReader.getCancellationChanges' answer. */
+interface CancellationChanges {
+  changes: number;
+  changedAt: number;
+}
 
 export interface WatchIcsInput {
   canonicalHost: string;
@@ -63,6 +73,10 @@ export interface WatchIcsInput {
   alternatives: readonly SameDayAlternative[];
   /** A yes for some of the date's legs: the ones it covers, and the rest. */
   partial?: { covered: readonly { origin: string; destination: string }[]; others: DayLeg[] };
+  /** The number's legs that are listed as cancelled, beside the one the event is about. */
+  cancelledNote?: string;
+  /** How often our word on its cancellation changed, and when last. */
+  cancellation?: CancellationChanges;
   dep: string | null;
   arr: string | null;
   depUnix: number | null;
@@ -163,6 +177,9 @@ export function watchSummary(input: WatchIcsInput): string {
         isNoWifi(verdict.wifi) ? "no WiFi" : (verdict.wifi?.trim() ?? null),
       ])}`;
       break;
+    case "cancelled":
+      body = cancelledSummary(fn, dep, arr, verdict.confirmed);
+      break;
     case "none":
       body = `${fn} · Starlink status pending`;
       break;
@@ -173,8 +190,21 @@ export function watchSummary(input: WatchIcsInput): string {
 /** A yes for some legs says which in the title, which a traveller on another one reads too. */
 function partialTitle({ covered, others }: NonNullable<WatchIcsInput["partial"]>): string {
   const pair = (l: { origin: string; destination: string }) => `${l.origin}→${l.destination}`;
-  const rest = others.map((l) => (l.starlink === false ? `not ${pair(l)}` : `${pair(l)} unknown`));
+  const rest = others.map((l) => {
+    if (l.cancelled) return `${pair(l)} ${cancelledClause([l])}`;
+    return l.starlink === false ? `not ${pair(l)}` : `${pair(l)} unknown`;
+  });
   return `${[...new Set(covered.map(pair))].join(" and ")}, ${rest.join(", ")}`;
+}
+
+function cancelledSummary(
+  fn: string,
+  dep: string | null,
+  arr: string | null,
+  confirmed: boolean
+): string {
+  const route = dep && arr ? ` ${toIata(dep)}→${toIata(arr)}` : "";
+  return `${fn}${route} · ${confirmed ? "Listed as cancelled" : "May be cancelled"}`;
 }
 
 // Date and time are formatted separately: ICU versions disagree on how to
@@ -191,6 +221,16 @@ function formatLocalTime(unixSec: number, airport: string | null): string {
 
 export function watchDescription(input: WatchIcsInput): string[] {
   const { fn, verdict, history, alternatives, dep } = input;
+  if (verdict.state === "cancelled") {
+    return [
+      verdict.message,
+      verdict.confirmed
+        ? "If it is put back on, this event shows its aircraft again."
+        : "If we see another aircraft on it, this event shows it.",
+      "",
+      watchPermalink(input.canonicalHost, fn, input.date),
+    ];
+  }
   const lines: string[] = [];
   const onLeg = legRows(history, dep);
   // Rows for the date mean a tail was seen and has since moved off: the
@@ -228,6 +268,7 @@ export function watchDescription(input: WatchIcsInput): string[] {
       lines.push(verdict.message ?? pending);
       break;
   }
+  if (input.cancelledNote) lines.push(input.cancelledNote);
 
   if (onLeg.length > 0) {
     lines.push("", "Assignment history:");
@@ -353,8 +394,9 @@ export function buildWatchIcs(input: WatchIcsInput): string {
     now,
     depUnix,
     arrUnix,
-    lastModified: history.reduce((m, h) => Math.max(m, h.first_seen), 0) || now,
-    sequence: legTails(history, input.dep).length,
+    lastModified:
+      Math.max(input.cancellation?.changedAt ?? 0, ...history.map((h) => h.first_seen)) || now,
+    sequence: legTails(history, input.dep).length + cancellationSequence(input.cancellation),
     summary: watchSummary(input),
     description: watchDescription(input),
     url: watchPermalink(canonicalHost, fn, date),
@@ -369,6 +411,18 @@ export interface FlownWatchInput {
   date: string;
   /** Our stored assignment rows for the flight's local date; may be empty. */
   history: readonly AssignmentLogRow[];
+  /** Set when the flight never left: every leg we know of was listed as cancelled. */
+  cancelled?: {
+    message: string;
+    dep: string;
+    arr: string;
+    depUnix: number;
+    arrUnix: number | null;
+    /** False where one plane's list alone said so. */
+    confirmed: boolean;
+  };
+  /** How often our word on its cancellation changed, and when last. */
+  cancellation?: CancellationChanges;
   now: number;
 }
 
@@ -380,6 +434,15 @@ const FLOWN_REFRESH = "P7D";
  * feed counts tails, so the final version starts far above any count.
  */
 const FLOWN_SEQUENCE_BASE = 1000;
+
+/**
+ * What a cancellation adds: each change of our word on it, a cancellation, its
+ * confirmation or the flight put back on, outranks every version before it,
+ * whatever planes those counted. Under FLOWN_SEQUENCE_BASE, however often.
+ */
+const CANCELLATION_SEQUENCE = 20;
+const cancellationSequence = (c: CancellationChanges | undefined) =>
+  CANCELLATION_SEQUENCE * Math.min(c?.changes ?? 0, 45);
 
 /** Above any tail count, so a taken-back record always outranks its first final version. */
 const TAKEN_BACK_SEQUENCE = 500;
@@ -414,7 +477,11 @@ export function flownRecord(history: readonly AssignmentLogRow[]): AssignmentLog
   );
 }
 
-export function flownFeedState(history: readonly AssignmentLogRow[]): WatchFeedState {
+export function flownFeedState(
+  history: readonly AssignmentLogRow[],
+  cancelled?: FlownWatchInput["cancelled"]
+): WatchFeedState {
+  if (cancelled) return "cancelled";
   return flownRecord(history) ? "flown" : "flown_unknown";
 }
 
@@ -469,10 +536,12 @@ function gapBeforeDeparture(record: AssignmentLogRow): string | null {
 }
 
 export function flownDescription(input: FlownWatchInput): string[] {
-  const { fn, history, canonicalHost } = input;
+  const { fn, history, canonicalHost, cancelled } = input;
   const record = flownRecord(history);
   const lines: string[] = [];
-  if (!record) {
+  if (cancelled) {
+    lines.push(cancelled.message);
+  } else if (!record) {
     lines.push(
       "This flight's date has passed.",
       "We hold no record of the aircraft that flew it, so we can't say whether it had Starlink."
@@ -524,7 +593,7 @@ function flownPermalink(canonicalHost: string, fn: string): string {
  * calendar app updates the event it holds instead of adding a second one.
  */
 export function buildFlownWatchIcs(input: FlownWatchInput): string {
-  const { canonicalHost, fn, date, history, now } = input;
+  const { canonicalHost, fn, date, history, now, cancelled } = input;
   const record = flownRecord(history);
   const legTailCount = record ? legTails(history, record.departure_airport).length : 0;
   return renderCalendar({
@@ -533,19 +602,25 @@ export function buildFlownWatchIcs(input: FlownWatchInput): string {
     date,
     refresh: FLOWN_REFRESH,
     now,
-    depUnix: record?.departure_time ?? null,
-    arrUnix: record?.arrival_time ?? null,
+    depUnix: cancelled?.depUnix ?? record?.departure_time ?? null,
+    arrUnix: cancelled ? cancelled.arrUnix : (record?.arrival_time ?? null),
     // The moment the feed turned final (two UTC days after the date began):
     // stable across polls and later than any LAST-MODIFIED the live feed sent.
     // A shop-exit count taken back after that changes the event once more, so
     // it moves both on, and a calendar that held "Starlink ✅" takes the change.
     lastModified: Math.max(
       Math.floor(Date.parse(`${date}T00:00:00Z`) / 1000) + 2 * 86400,
+      input.cancellation?.changedAt ?? 0,
       takenBackModified(record)
     ),
     sequence:
-      FLOWN_SEQUENCE_BASE + legTailCount + (record?.starlink_taken_back ? TAKEN_BACK_SEQUENCE : 0),
-    summary: flownSummary(fn, record),
+      FLOWN_SEQUENCE_BASE +
+      legTailCount +
+      cancellationSequence(input.cancellation) +
+      (record?.starlink_taken_back ? TAKEN_BACK_SEQUENCE : 0),
+    summary: cancelled
+      ? cancelledSummary(fn, cancelled.dep, cancelled.arr, cancelled.confirmed)
+      : flownSummary(fn, record),
     description: flownDescription(input),
     url: flownPermalink(canonicalHost, fn),
   });

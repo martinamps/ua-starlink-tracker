@@ -385,4 +385,7 @@ export interface FlownAnswer {
    * the date, in travel order. Absent on a page asked about one leg.
    */
   unheld?: { origin: string; destination: string }[];
+  /** Legs of the number that were listed as cancelled that date, beside these.
+   * Absent where there are none, and on a page asked about one leg. */
+  cancelled?: { origin: string; destination: string; confirmed: boolean }[];
 }

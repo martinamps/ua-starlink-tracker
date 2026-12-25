@@ -12,6 +12,7 @@ import {
   getTailAirline,
   initializeDatabase,
   needsFlightCheck,
+  noteCancelledLegs,
   type openDatabase,
   pruneStaleUpcomingFlights,
   scheduleSourceBlank,
@@ -37,12 +38,16 @@ type Database = ReturnType<typeof openDatabase>;
 type FlightUpdate = Pick<
   Flight,
   "flight_number" | "departure_airport" | "arrival_airport" | "departure_time" | "arrival_time"
-> & { departed_at?: number };
+> & { departed_at?: number; cancelled?: true };
 
 interface FlightAPI {
   getUpcomingFlights(
     tailNumber: string,
-    opts?: { flightNumberSource?: FlightNumberSource; airlineCode?: string | null }
+    opts?: {
+      flightNumberSource?: FlightNumberSource;
+      airlineCode?: string | null;
+      withCancelled?: boolean;
+    }
   ): Promise<FlightUpdate[]>;
 }
 
@@ -114,11 +119,18 @@ async function pollTailFlights(
         const flights = await api.getUpcomingFlights(tailNumber, {
           flightNumberSource: (airline && AIRLINES[airline]?.flightNumberSource) || "callsign",
           airlineCode: airline,
+          withCancelled: true,
         });
+        const now = unixNow();
+        // A list that is all cancelled legs still ahead is an answer: nothing
+        // else on it means nothing else is planned. One that only names legs
+        // cancelled earlier says as much of the days ahead as an empty one.
+        const ahead = flights.filter((f) => !f.cancelled || f.departure_time > now);
 
-        span.setTag("flights.count", flights.length);
+        span.setTag("flights.count", flights.filter((f) => !f.cancelled).length);
 
-        if (flights.length === 0) {
+        if (ahead.length === 0) {
+          noteCancelledLegs(db, tailNumber, flights);
           const blank = scheduleSourceBlank(db, tailNumber);
           const dropped = blank ? 0 : dropUnconfirmedSchedule(db, tailNumber);
           span.setTag("flights.source_blank", blank);

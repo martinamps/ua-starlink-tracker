@@ -42,6 +42,7 @@ export {
   classifyPreload,
   classifyLookupCaller,
   normalizeLookupCaller,
+  normalizeFlightStatus,
   normalizeLookupShedReason,
   normalizeExtVersion,
   classifyFetchPurpose,

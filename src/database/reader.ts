@@ -90,6 +90,14 @@ import {
   withdrawUnreturnedSightings,
 } from "./assignment-log";
 import {
+  type CancelledDeparture,
+  type LookedUpDeparture,
+  getCancellationChanges,
+  getCancelledBetween,
+  getCancelledDepartures,
+  noteLookupCancellations,
+} from "./cancelled-departures";
+import {
   type DepartureSlot,
   type DepartureSlotQuery,
   type DirectRouteEdge,
@@ -631,6 +639,24 @@ export interface ScopedReader {
     returned: readonly DepartureReading[],
     now: number
   ): void;
+  /** The flight's departures on that local date that the feed lists as
+   * cancelled, first to leave first; spans operatingPartners. */
+  getCancelledDepartures(variants: readonly string[], depDate: string): CancelledDeparture[];
+  /** How often what we say of the flight's cancellation changed for that local
+   * date, and when last; zeros for a flight never marked. */
+  getCancellationChanges(
+    variants: readonly string[],
+    depDate: string
+  ): { changes: number; changedAt: number };
+  /** Every departure listed as cancelled on that local date; spans operatingPartners. */
+  getCancelledOn(depDate: string): CancelledDeparture[];
+  /** Records which departures a lookup listed as cancelled, and takes the mark
+   * off those it listed as flying; spans operatingPartners. */
+  noteLookupCancellations(
+    flightNumber: string,
+    returned: readonly LookedUpDeparture[],
+    now: number
+  ): void;
   /** The last lookup to return a departure of the flight on that local date
    * named an aircraft there we could not read. */
   hasUnreadAircraft(variants: readonly string[], depDate: string, orLater?: boolean): boolean;
@@ -982,6 +1008,13 @@ function buildReader(db: Database, scope: Scope): ScopedReader {
       withdrawUnreturnedSightings(db, withOperatingPartners(airlines), fn, returned, now),
     noteUnreadAircraft: (fn, returned, now) =>
       noteUnreadAircraft(db, withOperatingPartners(airlines), fn, returned, now),
+    getCancelledDepartures: (v, d) =>
+      getCancelledDepartures(db, withOperatingPartners(airlines), v, d),
+    getCancellationChanges: (v, d) =>
+      getCancellationChanges(db, withOperatingPartners(airlines), v, d),
+    getCancelledOn: (d) => getCancelledBetween(db, withOperatingPartners(airlines), d, d),
+    noteLookupCancellations: (fn, returned, now) =>
+      noteLookupCancellations(db, withOperatingPartners(airlines), fn, returned, now),
     hasUnreadAircraft: (v, d, orLater) =>
       hasUnreadAircraft(db, withOperatingPartners(airlines), v, d, orLater),
 

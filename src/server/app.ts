@@ -183,6 +183,9 @@ import {
   aircraftTiming,
   airlineCountField,
   answersOtherLeg,
+  cancelledFields,
+  cancelledLegsOn,
+  cancelledText,
   carrierReader,
   dayLegsBeside,
   decideCarrier,
@@ -270,6 +273,7 @@ import {
   datePassed,
   forecastNote,
   inTravelOrder,
+  isOff,
   noPlaneLine,
   renderFlightAnswer,
   seenNote,
@@ -1757,6 +1761,7 @@ function checkFlightBody(
         ...firstReadField(summary, cfg),
         ...shopExitField(summary, cfg),
         ...legField(verdict),
+        ...cancelledFields(verdict),
         flights: scheduledFlights(verdict).map((flight) =>
           checkFlightWireFlight({
             tail_number: flight.tail_number,
@@ -1783,6 +1788,7 @@ function checkFlightBody(
           verdict
         ),
         ...legField(verdict),
+        ...cancelledFields(verdict),
         flights: [],
         ...sameDayAlternatives(reader, verdict, date),
       };
@@ -1797,6 +1803,7 @@ function checkFlightBody(
         ...firstReadField(summary, cfg),
         ...shopExitField(summary, cfg),
         ...legField(verdict),
+        ...cancelledFields(verdict),
         flights: verdict.starlink.map((s) =>
           checkFlightWireFlight({
             tail_number: s.tail_number,
@@ -1818,6 +1825,7 @@ function checkFlightBody(
         ...answer,
         method: "fr24_tail_lookup",
         ...legField(verdict),
+        ...cancelledFields(verdict),
         flights: [],
         fallback: { segments: verdict.segments },
         ...sameDayAlternatives(reader, verdict, date),
@@ -1842,6 +1850,7 @@ function checkFlightBody(
         ...airlineCountField(summary),
         message,
         ...legField(verdict),
+        ...cancelledFields(verdict),
         flights: [],
       };
     }
@@ -1883,9 +1892,19 @@ function checkFlightBody(
           verdict
         ),
         ...legField(verdict),
+        ...cancelledFields(verdict),
         flights: [],
       };
     }
+    case "cancelled":
+      return {
+        ...answer,
+        confidence: summary.confidence,
+        message: withLegNote(cancelledText(verdict, date), verdict),
+        ...legField(verdict),
+        ...cancelledFields(verdict),
+        flights: [],
+      };
     default: {
       const exhaustive: never = verdict;
       return exhaustive;
@@ -2017,6 +2036,7 @@ async function checkAnyFlight(
         ...firstReadField(summary, cfg),
         ...shopExitField(summary, cfg),
         ...legField(verdict),
+        ...cancelledFields(verdict),
         flights: scheduledFlights(verdict).map((m) => ({
           tail_number: m.tail_number,
           aircraft_type: m.aircraft_type,
@@ -2040,6 +2060,7 @@ async function checkAnyFlight(
           verdict
         ),
         ...legField(verdict),
+        ...cancelledFields(verdict),
         flights: [],
         ...sameDayAlternatives(carrier.reader, verdict, date),
       });
@@ -2054,6 +2075,7 @@ async function checkAnyFlight(
         ...airlineCountField(summary),
         reason: withLegNote(describeCarrierPrediction(cfg, verdict.answer, { date }), verdict),
         ...legField(verdict),
+        ...cancelledFields(verdict),
         flights: [],
       });
     }
@@ -2081,6 +2103,7 @@ async function checkAnyFlight(
         n_recent_observations: pred.n_recent_observations,
         reason: withLegNote(lead ? `${lead}${history}` : capitalize(history), verdict),
         ...legField(verdict),
+        ...cancelledFields(verdict),
         flights: [],
       });
     }
@@ -2088,6 +2111,15 @@ async function checkAnyFlight(
     case "qatar_no_data":
     case "qatar_history":
       return json(qatarWireBody(verdict, "hub"));
+    case "cancelled":
+      return json({
+        ...head,
+        confidence: summary.confidence,
+        reason: withLegNote(cancelledText(verdict, date), verdict),
+        ...legField(verdict),
+        ...cancelledFields(verdict),
+        flights: [],
+      });
     // Structurally unreachable on the hub: lookupTail is null, and a logged
     // sighting is read back only as a no (storedTailSightings).
     case "fr24":
@@ -5700,7 +5732,7 @@ export function datedPageLines(
 ): { title: string; description: string } | null {
   if (!dated || dated.body.error) return null;
   const answerCtx = answerContext(site, dated, facts);
-  if (datePassed(answerCtx)) return null;
+  if (datePassed(answerCtx) && !isOff(dated.body)) return null;
   const answer = renderFlightAnswer(dated.body, answerCtx);
   const forecast =
     answer.tone === "likely" || answer.tone === "maybe" || answer.tone === "unlikely";
@@ -5950,7 +5982,9 @@ function withRouteNext(
   dated: DatedAnswer | undefined,
   facts?: FlightFacts
 ): DatedAnswer | undefined {
-  if (!dated || dated.body.error || dated.body.hasStarlink === true) return dated;
+  if (!dated || dated.body.error || dated.body.hasStarlink === true || isOff(dated.body)) {
+    return dated;
+  }
   if (!ctx.site.features.routePlannerPage) return dated;
   if (!routeBoardDateOk(dated.date)) return { ...dated, routeUnread: "far" };
   const pair = (o: string | null | undefined, d: string | null | undefined) => {
@@ -6012,10 +6046,11 @@ async function datedShown(
     ) {
       return undefined;
     }
-    const history = reader.getAssignmentHistory(
-      buildAirlineFlightNumberVariants(cfg, flightNumber),
-      date
-    );
+    // The planes seen on a cancelled flight are no swap of it.
+    const history =
+      verdict.kind === "cancelled"
+        ? []
+        : reader.getAssignmentHistory(buildAirlineFlightNumberVariants(cfg, flightNumber), date);
     const body = checkFlightBody(cfg, reader, verdict, date, {}) as DatedAnswer["body"];
     const dayLegs = datedDayLegs(cfg, reader, flightNumber, date, body, legParse);
     const legSwaps = otherLegSwaps(reader, verdict, history, shownLegs(body, dayLegs));
@@ -6151,7 +6186,7 @@ function datedDayLegs(
   body: DatedAnswer["body"],
   legParse: LegParse
 ): DayLeg[] {
-  if (legParse.leg || body.error || body.hasStarlink === false) return [];
+  if (legParse.leg || body.error || body.hasStarlink === false || isOff(body)) return [];
   return dayLegsBeside(
     cfg,
     reader,
@@ -6891,8 +6926,11 @@ function flownAnswer(
   facts?: FlightFacts
 ): FlownAnswer | undefined {
   if (!ctx.site.features.flownAnswer || !dated || dated.body.error) return undefined;
+  // A flight that never left has no aircraft to tell: the card says it was cancelled.
+  if (isOff(dated.body)) return undefined;
   if (!datePassed(answerContext(ctx.site, dated, facts))) return undefined;
   try {
+    const cancelled = cancelledLegsOn(cfg, reader, dated.flightNumber, dated.date);
     const flown = flownAnswerFor(
       ctx,
       reader,
@@ -6900,13 +6938,14 @@ function flownAnswer(
       dated.date,
       buildAirlineFlightNumberVariants(cfg, dated.flightNumber),
       buildFlightLookupVariants(cfg, dated.flightNumber),
-      dated.leg
+      dated.leg,
+      cancelled
     );
     if (dated.leg || flown.state !== "record" || cfg.statementRule) return flown;
     const unheld = unheldLegs(
       flown.departures,
       legsHeldTogether(cfg, reader, dated.flightNumber, dated.date)
-    );
+    ).filter((u) => !cancelled.some((c) => c.origin === u.origin));
     return unheld.length > 0 ? { ...flown, unheld } : flown;
   } catch (err) {
     logError(`Flown answer failed for ${dated.flightNumber} ${dated.date}`, err);

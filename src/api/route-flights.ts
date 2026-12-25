@@ -11,7 +11,7 @@
  */
 
 import { aircraftName, normalizeAircraftType } from "../airlines/aircraft-families";
-import { buildAirlineFlightNumberVariants } from "../airlines/flight-number";
+import { buildAirlineFlightNumberVariants, slotFlightKey } from "../airlines/flight-number";
 import type { AirlineConfig } from "../airlines/registry";
 import { formatFactDate } from "../airlines/rollout-facts";
 import { aircraftOnlySite } from "../airlines/starlink-basis";
@@ -653,6 +653,11 @@ export function buildRouteFlightBoard(
 
   const { legsByFlight, sightings } = routeBoardFlights(reader, origin, destination, nowSec);
   const numbers = new Set<string>([...legsByFlight.keys(), ...sightings.keys()]);
+  // A flight cancelled on the board's day is none of its flights.
+  for (const c of date ? reader.getCancelledOn(date) : []) {
+    if (c.departure_airport !== origin || c.arrival_airport !== destination) continue;
+    numbers.delete(slotFlightKey(c.flight_number, c.airline) ?? c.flight_number);
+  }
 
   const localDate = (t: number) => (zone ? zonedIsoDate(t, zone) : isoDateDaysAgo(0, t));
   const today = localDate(nowSec);

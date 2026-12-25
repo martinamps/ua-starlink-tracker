@@ -72,7 +72,7 @@ import {
   qatarOperatedVaNumber,
 } from "./qatar-operated";
 
-import { otherLegsClauses, uncoveredInOrder } from "../client/flight-answer";
+import { cancelledClause, otherLegsClauses, uncoveredInOrder } from "../client/flight-answer";
 import { homeHeadline } from "../components/home/headline";
 import { allConfirmed, shownJoint } from "../components/itinerary-odds";
 import { speedAnswer } from "../components/speed-answer";
@@ -170,6 +170,8 @@ import {
   type ResolveDeps,
   SWAP_DEGRADED_NOTE,
   answersOtherLeg,
+  cancelledLegsOn,
+  cancelledText,
   carrierReader,
   countNoteSentence,
   dayLegsBeside,
@@ -1891,6 +1893,14 @@ export async function renderCheckFlightVerdict(
       return textResult(`${probLine}${planes}${altBlock}`);
     }
 
+    case "cancelled":
+      return textResult(
+        withLegNote(
+          `⚠️ ${cancelledText(verdict, date)} ${verdict.legs.every((l) => l.confirmed) ? "No aircraft and no Starlink odds apply unless it is put back on." : "We hold no aircraft for it now."}`,
+          verdict
+        )
+      );
+
     default: {
       const exhaustive: never = verdict;
       return exhaustive;
@@ -2072,6 +2082,7 @@ async function datedAssignmentRoutes(
   const seen = new Set<string>();
   const out: RouteEntry[] = [];
   for (const a of legs) {
+    if (a.cancelled) continue;
     if (!matchesLocalDate(date, a.origin, a.departure_time, window.start, window.end)) continue;
     const key = `${a.origin}-${a.destination}`;
     if (seen.has(key)) continue;
@@ -2573,7 +2584,7 @@ function formatHubRouteComparison(
 
 /**
  * check_flight's answer on this host when it names the flight's aircraft on
- * `date` (Yes, Likely yes or No) from what we store, with no live lookup made
+ * `date` (Yes, Likely yes or No), or says it is cancelled, from what we store, with no live lookup made
  * (storedDayDeps); null otherwise. The rows first: a number with no schedule
  * or log row that day names none (getHeldFlightNumbers' rows, read for this
  * number alone), and skips the verdict.
@@ -2584,7 +2595,10 @@ async function namedWithoutLookup(
   reader: ScopedReader,
   flightNumber: string,
   date: string
-): Promise<Extract<FlightVerdict, { kind: "scheduled" | "scheduled_no" | "fr24_no" }> | null> {
+): Promise<Extract<
+  FlightVerdict,
+  { kind: "scheduled" | "scheduled_no" | "fr24_no" | "cancelled" }
+> | null> {
   const window = flightDateWindow(date);
   if (!window) return null;
   const variants = buildAirlineFlightNumberVariants(cfg, flightNumber);
@@ -2592,6 +2606,7 @@ async function namedWithoutLookup(
   if (
     reader.getFlightAssignments(variants, window.queryStart, end).length === 0 &&
     reader.getAssignmentHistory(variants, date).length === 0 &&
+    reader.getCancelledDepartures(variants, date).length === 0 &&
     reader.getListedSightings(variants, window.queryStart, end).length === 0
   ) {
     return null;
@@ -2605,7 +2620,8 @@ async function namedWithoutLookup(
   );
   return verdict.kind === "scheduled" ||
     verdict.kind === "scheduled_no" ||
-    verdict.kind === "fr24_no"
+    verdict.kind === "fr24_no" ||
+    verdict.kind === "cancelled"
     ? verdict
     : null;
 }
@@ -2663,7 +2679,14 @@ async function toolPredictFlightStarlink(
 
   // No flight-history model → registry-driven answer, same seam as the core.
   const livePage = flightLivePage(cfg, reader, forPredict, givenDate || null);
-  if (!cfg.flightHistoryModel) {
+  const ownDay = () => namedWithoutLookup(hostReader, cfg, reader, forPredict, givenDate);
+  // Its odds are for a day that the flight runs.
+  const offThatDay =
+    !cfg.flightHistoryModel &&
+    !!givenDate &&
+    cancelledLegsOn(cfg, reader, forPredict, givenDate).length > 0 &&
+    (await ownDay())?.kind === "cancelled";
+  if (!cfg.flightHistoryModel && !offThatDay) {
     return withLivePageNoted(
       formatCarrierPrediction(cfg, reader, forPredict, givenDate || null),
       livePage
@@ -2677,9 +2700,7 @@ async function toolPredictFlightStarlink(
   // check_flight answers it, its swap lookup included. A day only the log
   // names is read back on an airline's site, where check_flight would look up
   // live: an odds ask makes no lookup of its own, and says when ours was made.
-  const named = givenDate
-    ? await namedWithoutLookup(hostReader, cfg, reader, forPredict, givenDate)
-    : null;
+  const named = givenDate ? await ownDay() : null;
   if (named) {
     // When the lookup that logged the read-back no was made.
     const readBackAt =
@@ -2688,12 +2709,14 @@ async function toolPredictFlightStarlink(
       hostReader,
       getReader,
       { flight_number: forPredict, date: givenDate },
-      { stored: readBackAt !== undefined }
+      { stored: readBackAt !== undefined || named.kind === "cancelled" }
     );
     const lead =
-      readBackAt !== undefined
-        ? `our last live check of this flight, at ${new Date(readBackAt * 1000).toISOString().slice(0, 16).replace("T", " ")} UTC, named its aircraft, so this is that day's answer from that check.`
-        : "the aircraft is already assigned, so this is that day's answer, as check_flight gives it.";
+      named.kind === "cancelled"
+        ? `it ${cancelledClause(named.legs)}, so there are no odds to give for that day.`
+        : readBackAt !== undefined
+          ? `our last live check of this flight, at ${new Date(readBackAt * 1000).toISOString().slice(0, 16).replace("T", " ")} UTC, named its aircraft, so this is that day's answer from that check.`
+          : "the aircraft is already assigned, so this is that day's answer, as check_flight gives it.";
     const first = day.content[0];
     if (!day.isError && first) {
       day.content[0] = {

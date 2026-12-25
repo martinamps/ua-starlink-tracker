@@ -119,6 +119,7 @@ import {
   withdrawReplacedLegs,
   withdrawTailLegsAhead,
 } from "./assignment-log";
+import { CANCELLED_DEPARTURES_DDL, notePlaneCancellations } from "./cancelled-departures";
 import { utcDay } from "./chart-bounds";
 import {
   BASELINE_RECHECK_DAYS,
@@ -1024,6 +1025,7 @@ export function setupTables(db: Database) {
     if (n > 0) info(`Database migration: ${n} flown-report test rows dropped`);
   });
   db.exec(ASSIGNMENT_LOG_DDL);
+  db.exec(CANCELLED_DEPARTURES_DDL);
   db.exec(FLIGHT_ANSWERS_DDL);
   addColumn(db, "flight_page_answers", "thin_since", "INTEGER");
   addColumn(db, "flight_page_answers", "dated_answer", "TEXT");
@@ -2810,6 +2812,8 @@ type FlightWrite = Pick<
 > & {
   /** When the leg left, from the lookup's real departure; absent before. */
   departed_at?: number | null;
+  /** The feed lists the leg as cancelled: it is no part of the tail's schedule. */
+  cancelled?: true;
 };
 
 /**
@@ -2832,20 +2836,8 @@ function withAirportCodes(flights: readonly FlightWrite[]): FlightWrite[] {
   return out;
 }
 
-/** Returns how many legs were held back for overlapping another of the tail's legs. */
-export function updateFlights(db: Database, tailNumber: string, given: FlightWrite[]): number {
-  const now = unixNow();
-  const flights = withAirportCodes(given);
-  if (flights.length < given.length) {
-    info(
-      `updateFlights ${tailNumber}: dropped ${given.length - flights.length} rows without airport codes`
-    );
-  }
-  const dated = flights.filter((f) => f.departure_time >= MIN_VALID_DEPARTURE_TS);
-  if (dated.length < flights.length) {
-    info(`updateFlights ${tailNumber}: dropped ${flights.length - dated.length} pre-2000 rows`);
-  }
-  const airline =
+function scheduleAirline(db: Database, tailNumber: string): string {
+  return (
     (
       db.query("SELECT airline FROM starlink_planes WHERE TailNumber = ?").get(tailNumber) as
         | { airline: string }
@@ -2856,7 +2848,40 @@ export function updateFlights(db: Database, tailNumber: string, given: FlightWri
         | { airline: string }
         | undefined
     )?.airline ??
-    "UA";
+    "UA"
+  );
+}
+
+/**
+ * A read of the tail that lists nothing ahead, only legs cancelled before now:
+ * they are taken back, and the rest of its schedule is left to the rules for
+ * an empty read (dropUnconfirmedSchedule).
+ */
+export function noteCancelledLegs(db: Database, tailNumber: string, given: FlightWrite[]): void {
+  const cancelled = withAirportCodes(given).filter(
+    (f) => f.cancelled && f.departure_time >= MIN_VALID_DEPARTURE_TS
+  );
+  if (cancelled.length === 0) return;
+  const airline = scheduleAirline(db, tailNumber);
+  db.transaction(() => notePlaneCancellations(db, airline, tailNumber, cancelled, [], unixNow()))();
+}
+
+/** Returns how many legs were held back for overlapping another of the tail's legs. */
+export function updateFlights(db: Database, tailNumber: string, given: FlightWrite[]): number {
+  const now = unixNow();
+  const flights = withAirportCodes(given);
+  if (flights.length < given.length) {
+    info(
+      `updateFlights ${tailNumber}: dropped ${given.length - flights.length} rows without airport codes`
+    );
+  }
+  const timed = flights.filter((f) => f.departure_time >= MIN_VALID_DEPARTURE_TS);
+  if (timed.length < flights.length) {
+    info(`updateFlights ${tailNumber}: dropped ${flights.length - timed.length} pre-2000 rows`);
+  }
+  const dated = timed.filter((f) => !f.cancelled);
+  const cancelled = timed.filter((f) => f.cancelled);
+  const airline = scheduleAirline(db, tailNumber);
 
   const collapsed = collapseTailDepartures(airline, dated);
   const valid = withoutOverlappingLegs(collapsed);
@@ -2869,6 +2894,8 @@ export function updateFlights(db: Database, tailNumber: string, given: FlightWri
     // Before the assignment log reads the tail's flag: a ferry out of an
     // installation line can be what counts the tail (sql/equipped.ts, 7).
     noteShopExit(db, tailNumber, airline, dated, now);
+    // Before the archive, which counts a stored leg whose time has passed as flown.
+    notePlaneCancellations(db, airline, tailNumber, cancelled, dated, now);
     archivePastDepartures(db, now, tailNumber);
     // A flight taken off this plane changes its dated page as much as one
     // put on, and only the second reaches the aircraft log's writer.

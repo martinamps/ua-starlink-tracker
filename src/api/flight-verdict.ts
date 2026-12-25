@@ -245,6 +245,18 @@ export function lookupAnswerBehind(
   return segments ? answerBehind.get(segments) : undefined;
 }
 
+/** The segments but those `off` names, with what the lookup said beside them. */
+export function withoutSegments(
+  segments: FallbackSegment[],
+  off: (s: FallbackSegment) => boolean
+): FallbackSegment[] {
+  const kept = segments.filter((s) => !off(s));
+  unreadCounts.set(kept, unreadCounts.get(segments) ?? 0);
+  const answer = answerBehind.get(segments);
+  if (answer) answerBehind.set(kept, answer);
+  return kept;
+}
+
 const trimmed = (text: string | null | undefined): string | null =>
   typeof text === "string" ? text.trim() : null;
 
@@ -807,6 +819,7 @@ export async function lookupFlightTailVerdict(
   // The log goes by when the lookup was fetched: replayed from the cache, it
   // must not outrank what a newer lookup of another date has since logged.
   const asOf = fetchedAt.get(assignments) ?? nowSec;
+  reader.noteLookupCancellations(normalizedFlightNumber, assignments, asOf);
   // Before the log: a tail the lookup still names is seen again just below.
   reader.withdrawUnreturnedSightings(
     normalizedFlightNumber,

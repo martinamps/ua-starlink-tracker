@@ -667,9 +667,13 @@ export function pruneAssignmentLog(db: Database, now: number): void {
     ).run(cutoff, utcDate(now - FLOWN_RETENTION_DAYS * DAY_SEC));
     db.query("DELETE FROM flight_assignment_log WHERE dep_date < ?").run(cutoff);
     db.query("DELETE FROM unread_aircraft_log WHERE dep_date < ?").run(cutoff);
-    db.query("DELETE FROM flown_assignments WHERE dep_date < ?").run(
-      utcDate(now - FLOWN_RETENTION_DAYS * DAY_SEC)
-    );
+    // A cancelled flight's calendar is polled as long as a flown one's, and
+    // only this row keeps it from reading as flown.
+    for (const table of ["flown_assignments", "cancelled_departures"]) {
+      db.query(`DELETE FROM ${table} WHERE dep_date < ?`).run(
+        utcDate(now - FLOWN_RETENTION_DAYS * DAY_SEC)
+      );
+    }
   })();
 }
 

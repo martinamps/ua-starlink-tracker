@@ -3863,13 +3863,13 @@ type DatedOdds = (
   date: string
 ) => Prediction;
 
-/** An option's odds on the day it flies, and whether its plane that day is a
- * verified Starlink one. `floor` as LegOnDay takes it. */
+/** An option's odds on the day it flies, whether its plane that day is a
+ * verified Starlink one, and whether it is cancelled that day. `floor` as LegOnDay takes it. */
 type DayOdds = (
   option: EdgeOption,
   date: string | null,
   floor: number
-) => LegDayOdds<BasePrediction> & { confirmed: boolean };
+) => LegDayOdds<BasePrediction> & { confirmed: boolean; cancelled?: true };
 
 /**
  * The confirmed tier: the MAX of the odds and the swap-adjusted confirmed
@@ -3912,6 +3912,7 @@ interface LegSlot {
  * The option's odds on the day it flies (`dayOdds`). Null when below the
  * floor: a flight with no Starlink plane yet is held to it by its usual odds,
  * so its trip is still offered, at the lower ones, where nothing is surer.
+ * Null too for a flight that is cancelled that day.
  */
 function datedLeg(
   option: EdgeOption,
@@ -3919,7 +3920,8 @@ function datedLeg(
   dayOdds: DayOdds,
   minLegProb: number
 ): ItineraryLeg | null {
-  const { pred, confirmed, unassigned } = dayOdds(option, date, minLegProb);
+  const { pred, confirmed, unassigned, cancelled } = dayOdds(option, date, minLegProb);
+  if (cancelled) return null;
   if ((unassigned?.usual ?? pred.probability) < minLegProb) return null;
   return {
     ...pred,
@@ -4244,6 +4246,22 @@ function searchRoute(
     }
     return m;
   };
+  const cancelledMemo = new Map<string, ReadonlySet<string>>();
+  const cancelledOn = (slotFlight: string, from: string, date: string): boolean => {
+    let day = cancelledMemo.get(date);
+    if (!day) {
+      day = new Set(
+        reader
+          .getCancelledOn(date)
+          .map(
+            (c) =>
+              `${slotFlightKey(c.flight_number, reader.scope) ?? c.flight_number}|${c.departure_airport}`
+          )
+      );
+      cancelledMemo.set(date, day);
+    }
+    return day.has(`${slotFlight}|${from}`);
+  };
   // A dated search prices each leg as its dated flight page does: with the
   // installs expected by the day it flies (legOddsOnDate), and by its plane
   // that day where we hold one (legOnDay).
@@ -4313,6 +4331,9 @@ function searchRoute(
     legOnDay(slotFlight, flight, hist, orig, dest, date);
   const dayOdds: DayOdds = (option, date, floor) => {
     if (!date) return { pred: option.hist, confirmed: false };
+    if (cancelledOn(slotFlightOf(option.slot), option.departure, date)) {
+      return { pred: option.hist, confirmed: false, cancelled: true };
+    }
     const day = legOnDay(
       slotFlightOf(option.slot),
       option.flight,
@@ -4356,6 +4377,8 @@ function searchRoute(
       ? {
           date: searchedDate,
           odds: nonstopOnDay,
+          cancelled: (flight) =>
+            cancelledOn(slotFlightKey(flight, reader.scope) ?? flight, orig, searchedDate),
           left: (flight) => {
             if (searchedDate !== zoneDate(nowSec, airportTimezone(orig) ?? "UTC")) return false;
             const departs = departureOn(reader, flight, orig, dest, searchedDate);
@@ -4778,6 +4801,11 @@ function searchRoute(
           const slot = direction === "in" ? second : first;
           if (leaveOut(option, slot)) continue;
           const otherSlot = direction === "in" ? first : second;
+          if (
+            searchedDate &&
+            cancelledOn(slotFlightOf(other.slot), other.departure, otherSlot.date)
+          )
+            continue;
           // A mainline flight off the schedule still flies, on another plane, and
           // says so; an Express one that should have Starlink mostly doesn't.
           if (
@@ -5609,6 +5637,7 @@ function bestNonstop(
   const candidates = new Set(regular.length > 0 ? regular : days.keys());
   const edge = reader.getDirectRouteEdge(origin, destination);
   if (edge) candidates.add(uaPrefix(edge.flight_number));
+  for (const fn of candidates) if (day?.cancelled(fn)) candidates.delete(fn);
   let best: BestNonstop | null = null;
   const toLeave = day ? [...candidates].filter((fn) => !day.left(fn)) : [];
   const departed = day !== undefined && candidates.size > 0 && toLeave.length === 0;
@@ -5649,6 +5678,8 @@ interface BaselineDay {
   odds: NonstopOnDay;
   /** Was the flight due to leave the pair's origin on `date` by now? */
   left: (flightNumber: string) => boolean;
+  /** Is the flight listed as cancelled on `date`? */
+  cancelled: (flightNumber: string) => boolean;
 }
 
 interface BestNonstop {

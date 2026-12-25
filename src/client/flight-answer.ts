@@ -85,6 +85,32 @@ export interface CheckFlightBody {
     as_of?: string;
   };
   sameDayAlternatives?: WireAlternative[];
+  /** Every leg asked about is listed as cancelled. */
+  cancelled?: boolean;
+  /** The same, where only one plane's schedule says so. */
+  possibly_cancelled?: boolean;
+  /** The legs listed as cancelled: all of them where `cancelled` or
+   * `possibly_cancelled`, else the ones beside the legs this answer is about. */
+  cancelled_legs?: Array<{ origin: string; destination: string; confirmed?: boolean }>;
+}
+
+type MaybeCancelled = { confirmed?: boolean };
+
+/** "is listed as cancelled" for a flight a lookup has so. For one that a
+ * plane's own schedule alone has so, "may be cancelled": it may have gone to
+ * another plane. */
+export function cancelledClause(legs: readonly MaybeCancelled[], past = false): string {
+  if (!legs.every((l) => l.confirmed)) return past ? "may have been cancelled" : "may be cancelled";
+  const verb = legs.length > 1 ? (past ? "were" : "are") : past ? "was" : "is";
+  return `${verb} listed as cancelled`;
+}
+
+/** Why it only may be cancelled, in the sentence after cancelledClause's; "" where it is listed so. */
+export function cancelledDoubt(legs: readonly MaybeCancelled[], past = false): string {
+  if (legs.every((l) => l.confirmed)) return "";
+  return past
+    ? "One plane's schedule said so, but another plane may have flown it."
+    : "One plane's schedule says so, but another plane may fly it.";
 }
 
 export const ANSWER_TONES = [
@@ -109,6 +135,10 @@ export interface DayLeg {
   starlink: boolean | null;
   /** Held for this date; false for a leg known only from the number's recent routes. */
   dated: boolean;
+  /** The feed lists the leg as cancelled that date; no aircraft is named on it. */
+  cancelled?: true;
+  /** With `cancelled`: a lookup of the flight has it so, not one plane's list alone. */
+  confirmed?: boolean;
   /** A plane a read too old to name it now found on the leg (tail is then
    * null): what that read said, and when it was made (unix seconds). */
   lastRead?: { tail: string; starlink: boolean | null; at: number };
@@ -502,6 +532,7 @@ function yesStatus(flights: WireFlight[], verified: boolean, ctx: AnswerContext)
 /** What we hold of a leg the yes does not cover, as a clause of the headline. */
 function otherLegClause(l: DayLeg, nowSec: number, unread: string): string {
   const leg = pairLabel(l);
+  if (l.cancelled) return `${leg} ${cancelledClause([l])}`;
   if (!l.tail && l.lastRead) {
     return `${leg} was on ${l.lastRead.tail} when we last read it, ${ageLabel(l.lastRead.at, nowSec)}`;
   }
@@ -558,6 +589,9 @@ function lastReadHtml(r: NonNullable<DayLeg["lastRead"]>): string {
 function otherLegsHtml(others: DayLeg[], ctx: AnswerContext): string {
   const blocks = others
     .map((l) => {
+      if (l.cancelled) {
+        return ` <dl class="mt-3 space-y-1.5 text-sm">${row("Route", esc(pairLabel(l)))}${row("Status", l.confirmed ? "Listed as cancelled" : "May be cancelled")}</dl>`;
+      }
       const href = `/check-flight/${encodeURIComponent(ctx.flightNumber)}/${encodeURIComponent(ctx.date)}?origin=${encodeURIComponent(l.origin)}&destination=${encodeURIComponent(l.destination)}`;
       const rows = [
         row("Route", esc(pairLabel(l))),
@@ -947,12 +981,26 @@ export const shareOffered = (body: CheckFlightBody, ctx: AnswerContext) =>
 /** The answer card, with the share control as its last line for every verdict alike. */
 export function renderFlightAnswer(body: CheckFlightBody, ctx: AnswerContext): FlightAnswer {
   const answer = answerCard(body, ctx);
-  if (!ctx.shareUrl || !shareOffered(body, ctx)) return answer;
+  const last = [
+    // A yes says it in its message, and a cancelled flight in its headline.
+    body.hasStarlink === true || isOff(body) ? "" : cancelledLegsHtml(body, ctx),
+    ctx.shareUrl && shareOffered(body, ctx) ? shareControlHtml(ctx.shareUrl) : "",
+  ].join("");
+  if (!last) return answer;
   // card() closes with the one </div> this goes in front of.
-  return {
-    ...answer,
-    html: `${answer.html.slice(0, -"</div>".length)}${shareControlHtml(ctx.shareUrl)}</div>`,
-  };
+  return { ...answer, html: `${answer.html.slice(0, -"</div>".length)}${last}</div>` };
+}
+
+/** Every leg asked about is cancelled, or may be: the answer names no aircraft and no odds. */
+export const isOff = (body: Pick<CheckFlightBody, "cancelled" | "possibly_cancelled">): boolean =>
+  body.cancelled === true || body.possibly_cancelled === true;
+
+/** The legs of the number that are cancelled, under an answer about its other legs. */
+function cancelledLegsHtml(body: CheckFlightBody, ctx: AnswerContext): string {
+  const legs = body.cancelled_legs ?? [];
+  if (legs.length === 0) return "";
+  const text = `${listed(legs.map(pairLabel), "and")} ${cancelledClause(legs)}. Check with ${ctx.airlineName}.`;
+  return ` <p class="mt-3 text-sm text-secondary">${esc(text)}</p>`;
 }
 
 function answerCard(body: CheckFlightBody, ctx: AnswerContext): FlightAnswer {
@@ -970,6 +1018,25 @@ function answerCard(body: CheckFlightBody, ctx: AnswerContext): FlightAnswer {
         headline,
         `<p class="mt-2 text-sm text-secondary">${esc(body.error)}</p>`
       ),
+    };
+  }
+
+  if (isOff(body)) {
+    const legs = body.cancelled_legs ?? [];
+    const past = datePassed(ctx);
+    const pairs = listed(legs.map(pairLabel), "and");
+    const headline = `${[fn, pairs].filter(Boolean).join(" ")} on ${monthDay(ctx.date, ctx.nowSec)} ${cancelledClause(legs, past)}`;
+    const doubt = cancelledDoubt(legs, past);
+    const ask = past
+      ? `Check with ${ctx.airlineName} for what happened to it.`
+      : `Check with ${ctx.airlineName}.`;
+    const back = past || doubt ? "" : "If it is put back on, this page shows its aircraft again.";
+    const text = [doubt, ask, back].filter(Boolean).join(" ");
+    return {
+      tone: "unknown",
+      headline,
+      firm: false,
+      html: card("unknown", headline, `<p class="mt-2 text-sm text-secondary">${esc(text)}</p>`),
     };
   }
 

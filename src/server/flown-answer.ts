@@ -15,7 +15,12 @@
  * as what we read and when, never as what the flight had.
  */
 
-import { type CompanionLeg, legPairKey } from "../api/check-flight-core";
+import {
+  type CancelledLeg,
+  type CompanionLeg,
+  legPairKey,
+  withoutCancelledLegs,
+} from "../api/check-flight-core";
 import { flownDepartureRecords, readOnFlightDay } from "../api/flown-record";
 import { type DayLeg, inTravelOrder, unansweredLegs } from "../client/flight-answer";
 import type {
@@ -142,9 +147,11 @@ export function flownAnswerFor(
   variants: readonly string[],
   lookupVariants: readonly string[],
   /** The leg the page was asked about; rows off it are left out when any are on it. */
-  leg?: { origin?: string; destination?: string }
+  leg?: { origin?: string; destination?: string },
+  /** The date's legs that were listed as cancelled: nothing flew them. */
+  cancelled: readonly CancelledLeg[] = []
 ): FlownAnswer {
-  const all = reader.getFlownAssignmentHistory(variants, date);
+  const all = withoutCancelledLegs(reader.getFlownAssignmentHistory(variants, date), cancelled);
   const onLeg = all.filter(
     (r) =>
       (!leg?.origin || toIata(r.departure_airport) === leg.origin) &&
@@ -153,7 +160,22 @@ export function flownAnswerFor(
   );
   const history = onLeg.length > 0 ? onLeg : all;
   const recordsSince = reader.getOldestAssignmentDate();
-  const base = { flightNumber, date, recordsSince, departures: [], repeated: [] };
+  const base = {
+    flightNumber,
+    date,
+    recordsSince,
+    departures: [],
+    repeated: [],
+    ...(cancelled.length > 0 && !leg
+      ? {
+          cancelled: cancelled.map(({ origin, destination, confirmed }) => ({
+            origin,
+            destination,
+            confirmed,
+          })),
+        }
+      : {}),
+  };
   if (history.length === 0) {
     if (!recordsSince || date < recordsSince) return { ...base, state: "before_records" };
     return {

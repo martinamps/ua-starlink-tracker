@@ -33,6 +33,10 @@
  *                    not_root | no_user | no_setpriv | no_wrapper |
  *                    no_binary | no_user_list | preflight_failed |
  *                    not_taken | other (normalizeBrowserDropReason)     (11)
+ *   word:            fr24.flight_status only: scheduled | estimated | delayed |
+ *                    canceled | cancelled | cancellation | departed | landed |
+ *                    diverted | unknown | missing | other
+ *                    (normalizeFlightStatus)                           (12)
  *   caller:          page | api | extension | mcp | other — fr24 assignments|routes
  *                    status:shed and flight_lookup.untracked only
  *                    (classifyLookupCaller; mcp from the route)          (5)
@@ -104,7 +108,7 @@
  *   probe:           mcp.tool_call only: none | name | sweep, a directory's
  *                    or health checker's probe (normalizeMcpProbe)    (3)
  *   state:           watch.feed_fetch: prediction | yes | no | swap | none |
- *                    flown | flown_unknown                           (7)
+ *                    flown | flown_unknown | cancelled               (8)
  *                    checking_browser.dropped: dropped | same_user |
  *                    refused                                         (3)
  *   surface:         watch.cta_shown: check_flight                   (1)
@@ -228,8 +232,8 @@ function withDefaultAirline(tags?: Tags): Tags {
 }
 
 export const metrics = {
-  increment: (name: string, tags?: Tags) => {
-    tracer.dogstatsd.increment(`starlink.${name}`, 1, withDefaultAirline(tags));
+  increment: (name: string, tags?: Tags, by = 1) => {
+    tracer.dogstatsd.increment(`starlink.${name}`, by, withDefaultAirline(tags));
   },
 
   gauge: (name: string, value: number, tags?: Tags) => {
@@ -1114,6 +1118,30 @@ export function normalizeLookupShedReason(raw: string | null | undefined): Looku
   return raw && LOOKUP_SHED_REASON_SET.has(raw) ? (raw as LookupShedReason) : "queue";
 }
 
+const FLIGHT_STATUS_WORDS = [
+  "scheduled",
+  "estimated",
+  "delayed",
+  "canceled",
+  "cancelled",
+  "cancellation",
+  "departed",
+  "landed",
+  "diverted",
+  "unknown",
+  "missing",
+  "other",
+] as const;
+export type FlightStatusWord = (typeof FLIGHT_STATUS_WORDS)[number];
+const FLIGHT_STATUS_WORD_SET: ReadonlySet<string> = new Set(FLIGHT_STATUS_WORDS);
+
+/** The FR24 feed's status word for one flight; `missing` where it sent none. */
+export function normalizeFlightStatus(raw: string | null | undefined): FlightStatusWord {
+  const word = raw?.trim().toLowerCase();
+  if (!word) return "missing";
+  return FLIGHT_STATUS_WORD_SET.has(word) ? (word as FlightStatusWord) : "other";
+}
+
 /**
  * Who a shed live lookup was for, on /api/*. `extension` is our own store
  * build only (classifyRequest); `page` is a browser on one of our own pages,
@@ -1749,6 +1777,10 @@ export const COUNTERS = {
   //   reason (breaker|bucket|queue), caller (page|extension|other) and airline
   // qatar status values: success | error | partial
   VENDOR_REQUEST: "vendor.request",
+  // Flights in FR24's answers by the status word it gave them, counted per
+  // flight and read: how we know which word means cancelled (CANCELLED_WORDS)
+  // — tags: word (normalizeFlightStatus), type (flights|assignments), airline
+  FR24_FLIGHT_STATUS: "fr24.flight_status",
 
   // HTTP requests
   // tags: method, route (allowlisted), status_code, tenant, client_class,
@@ -1917,7 +1949,8 @@ export const COUNTERS = {
   FR24_LOOKUP: "flight_verdict.fr24_lookup",
 
   // Starlink Watch calendar-feed fetch (calendar apps re-poll ~hourly, so this
-  // counts polls, not subscribers) — tags: airline, state (prediction|yes|no|swap|none)
+  // counts polls, not subscribers) — tags: airline, state (prediction|yes|no|swap|none|
+  //   flown|flown_unknown|cancelled)
   WATCH_FEED_FETCH: "watch.feed_fetch",
   // Watch row rendered on a check-flight result — tags: airline, surface (check_flight)
   WATCH_CTA_SHOWN: "watch.cta_shown",

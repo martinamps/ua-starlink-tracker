@@ -19,10 +19,14 @@ import type { AirlineConfig, SiteConfig } from "../airlines/registry";
 import {
   type FlightVerdict,
   type ResolveDeps,
+  cancelledLegsNote,
+  cancelledLegsOn,
+  cancelledText,
   dayLegsBeside,
   listedWording,
   resolveFlightVerdict,
   verdictSummary,
+  withoutCancelledLegs,
   yesLegs,
 } from "../api/check-flight-core";
 import { type FallbackSegment, resolveTailVerdict } from "../api/flight-verdict";
@@ -31,12 +35,18 @@ import {
   type AssignmentLogRow,
   FLOWN_RETENTION_DAYS,
   type SameDayAlternative,
+  departureLocalDate,
 } from "../database/assignment-log";
 import { unixNow } from "../database/sql/windows";
 import { COUNTERS, metrics, normalizeAirlineTag } from "../observability/metrics";
 import { unassignedAnswer } from "../outlook/unassigned-odds";
 import { toIata } from "../utils/airport-code";
-import { flightDateWindow, isRealIsoDate, localDayEndSec } from "../utils/airport-tz";
+import {
+  type FlightDateWindow,
+  flightDateWindow,
+  isRealIsoDate,
+  localDayEndSec,
+} from "../utils/airport-tz";
 import {
   type WatchIcsInput,
   type WatchVerdict,
@@ -115,6 +125,24 @@ export function watchVerdictFrom(
   // The feed is tail-level; QR answers from the scheduled type, and QR hosts
   // serve no feed (watchFeedEnabled).
   if (verdict.kind.startsWith("qatar")) return { verdict: NONE, leg: historyLeg };
+  if (verdict.kind === "cancelled") {
+    const [l] = verdict.legs;
+    const date = departureLocalDate(l.origin, l.departure_time);
+    return {
+      verdict: {
+        state: "cancelled",
+        confirmed: verdict.legs.every((l) => l.confirmed),
+        // The final event turns to the past tense, with a higher number (flownFeed).
+        message: cancelledText(verdict, date, false),
+      },
+      leg: {
+        dep: l.origin,
+        arr: l.destination,
+        depUnix: l.departure_time,
+        arrUnix: l.arrival_time,
+      },
+    };
+  }
   const s = verdictSummary(verdict);
   const a = s.assignment;
   const leg = a
@@ -275,26 +303,46 @@ function flownFeed(
   cfg: AirlineConfig,
   fn: string,
   date: string,
-  daysOut: number,
+  window: FlightDateWindow,
   now: number
 ): Response {
-  if (daysOut < -FLOWN_RETENTION_DAYS) return watchNotFound();
-  const history = ctx.reader.getFlownAssignmentHistory(
+  if (window.daysOut < -FLOWN_RETENTION_DAYS) return watchNotFound();
+  const cancelledLegs = cancelledLegsOn(cfg, ctx.reader, fn, date);
+  const history = withoutCancelledLegs(
+    ctx.reader.getFlownAssignmentHistory(buildAirlineFlightNumberVariants(cfg, fn), date),
+    cancelledLegs
+  );
+  const cancellation = ctx.reader.getCancellationChanges(
     buildAirlineFlightNumberVariants(cfg, fn),
     date
   );
-  if (history.length === 0 && !ctx.reader.isKnownFlightNumber(buildFlightLookupVariants(cfg, fn))) {
+  const [first] = history.length === 0 ? cancelledLegs : [];
+  const cancelled = first && {
+    message: cancelledText({ normalized: fn, legs: cancelledLegs }, date, true),
+    dep: first.origin,
+    arr: first.destination,
+    depUnix: first.departure_time,
+    arrUnix: first.arrival_time,
+    confirmed: cancelledLegs.every((l) => l.confirmed),
+  };
+  if (
+    !cancelled &&
+    history.length === 0 &&
+    !ctx.reader.isKnownFlightNumber(buildFlightLookupVariants(cfg, fn))
+  ) {
     return watchNotFound();
   }
   metrics.increment(COUNTERS.WATCH_FEED_FETCH, {
     airline: normalizeAirlineTag(cfg.code),
-    state: flownFeedState(history),
+    state: flownFeedState(history, cancelled),
   });
   const body = buildFlownWatchIcs({
     canonicalHost: ctx.site.canonicalHost,
     fn,
     date,
     history,
+    cancelled,
+    cancellation,
     now,
   });
   return calendarResponse(ctx, body, fn, date, CACHE.day);
@@ -344,15 +392,15 @@ export async function watchFeed(ctx: RequestContext): Promise<Response> {
   const window = flightDateWindow(parsed.date, now);
   if (!window || window.daysOut > WATCH_MAX_DAYS_OUT) return watchNotFound();
   if (window.daysOut < -1) {
-    return flownFeed(ctx, cfg, parsed.fn, parsed.date, window.daysOut, now);
+    return flownFeed(ctx, cfg, parsed.fn, parsed.date, window, now);
   }
 
-  const history = ctx.reader.getAssignmentHistory(
-    buildAirlineFlightNumberVariants(cfg, parsed.fn),
-    parsed.date
+  const history = withoutCancelledLegs(
+    ctx.reader.getAssignmentHistory(buildAirlineFlightNumberVariants(cfg, parsed.fn), parsed.date),
+    cancelledLegsOn(cfg, ctx.reader, parsed.fn, parsed.date)
   );
   if (window.daysOut === -1 && allDeparted(history, parsed.date, now)) {
-    return flownFeed(ctx, cfg, parsed.fn, parsed.date, window.daysOut, now);
+    return flownFeed(ctx, cfg, parsed.fn, parsed.date, window, now);
   }
   const verdict = await resolveFlightVerdict(cfg, ctx.reader, parsed.fn, parsed.date, {
     now,
@@ -414,6 +462,11 @@ export async function watchFeed(ctx: RequestContext): Promise<Response> {
     verdict: watch,
     history,
     alternatives,
+    cancelledNote: cancelledLegsNote(verdict),
+    cancellation: ctx.reader.getCancellationChanges(
+      buildAirlineFlightNumberVariants(cfg, parsed.fn),
+      parsed.date
+    ),
     ...leg,
     now,
   });
