@@ -1314,7 +1314,7 @@ that claim.
 
 The hourly precision step also stores its counts for United under one `meta` row (`readPrecisionScore`, src/database/precision-store.ts), with the time computed and the time of the newest check in it. Both levels compare united.com with united.com: they show how well our list keeps up with that site, not what worked on board.
 
-The Alaska tracker ingest also counts `starlink.scraper.sync{source:alaska_tracker}` with `status:success|error`; `error` means the page failed to fetch or its table no longer parses, and the last good chart keeps serving.
+The Alaska tracker ingest also counts `starlink.scraper.sync{source:alaska_tracker}` with `status:success|error|refused`; `error` means the page failed to fetch or its table no longer parses, `refused` that the newsroom refused us ([A site that refuses us](#a-site-that-refuses-us)), and the last good chart keeps serving.
 
 ### Source health
 

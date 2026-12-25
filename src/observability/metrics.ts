@@ -1747,7 +1747,9 @@ export const COUNTERS = {
   //   error | shed (our own daily cap, or a 429 pause still running)
   // fr24 assignments adds status:shed (request-path guard refused), tagged
   //   reason (breaker|bucket|queue), caller (page|extension|other) and airline
-  // qatar status values: success | error | partial
+  // qatar status values: success | http_error | parse_error | error | partial |
+  //   rate_limited | refused (the site refused us: database/reader-hold.ts)
+  // alaska status values: success | error | parse_error | rate_limited | refused
   VENDOR_REQUEST: "vendor.request",
 
   // HTTP requests
