@@ -1,3 +1,4 @@
+import { AHEAD_SHARES } from "../airlines/ahead-shares";
 import { answerFromLine, undatedLine } from "../airlines/aircraft-timing";
 import { AIRLINES, type SiteConfig, siteAirline } from "../airlines/registry";
 import { wholeStarlinkTypes } from "../airlines/starlink-basis";
@@ -171,6 +172,7 @@ export function answerContext(
     listedStatus: listedWording(cfg).status,
     ...(wholeTypes ? { wholeTypes } : {}),
     aircraftTiming: aircraftTiming(cfg),
+    ...(cfg.code === AHEAD_SHARES.airline ? { aheadShares: true as const } : {}),
     zoneFor: (code) => airportTimezone(code),
     liveTv: site.features.liveTvPage ? SEATBACK_LIVE_TV_COPY : null,
     watchEnabled: watchFeedEnabled(site),
@@ -425,7 +427,7 @@ export default function CheckFlightPage({
       // A dated page says the swap caveat once, in the answer card.
       a: answer
         ? accuracyCopy
-        : `${accuracyCopy} Aircraft can be swapped before departure, so check again the day before you fly.`,
+        : `${accuracyCopy} Aircraft can be swapped before departure, so check again on the day you fly.`,
     },
   ];
 
@@ -541,8 +543,10 @@ export default function CheckFlightPage({
     latestUnderOdds &&
     (flight?.prediction?.n_observations ?? 0) > (flight?.latestFlights?.length ?? 0);
   // Beside a yes or no, never beside odds: the score measures our reading of
-  // the plane on the flight, which a forecast doesn't have yet.
-  const score = !invalid && !flown ? flightScore : undefined;
+  // the plane on the flight, which a forecast doesn't have yet. Nor beside a
+  // yes hours ahead: it compares two readings of one moment, and there the
+  // share of such yeses that lasted answers what the reader asks.
+  const score = !invalid && !flown && !answer?.ahead && !assigned?.ahead ? flightScore : undefined;
   const firmAnswerShown = !!answer && answer.firm && !dated?.body.error;
   const crumbs = [
     { name: site.brand.title, path: "/" },
@@ -573,7 +577,7 @@ export default function CheckFlightPage({
                   to look up that day's aircraft.{" "}
                 </>
               )}
-              {SWAP_CAVEAT}
+              {assigned.ahead ? wholeDates(assigned.ahead.note) : SWAP_CAVEAT}
               {otherDates ? ` ${otherDates}` : ""}
               {calendarHref && (
                 <>

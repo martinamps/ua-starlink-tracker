@@ -141,7 +141,10 @@ function datedFlightShareAnswer(
   const p = dated.body.prediction?.probability;
   // A no for some legs prints those legs too, never a bare no.
   const legs = answer.yesLegs ?? answer.noLegs ?? [];
+  // A plane likely enough to be swapped away is no bare yes (ahead-shares.ts).
+  const planned = answer.tone === "yes" && answer.ahead?.unsure ? "Planned" : null;
   const figure =
+    planned ??
     (answer.noLegs ? null : shape.figure) ??
     (legs.length > 0
       ? legs.length === 1

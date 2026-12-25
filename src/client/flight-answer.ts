@@ -1,3 +1,4 @@
+import { type AheadNote, yesAhead } from "../airlines/ahead-shares";
 /**
  * The /check-flight answer card, rendered from an /api/check-flight body.
  *
@@ -271,6 +272,9 @@ export interface AnswerContext {
   /** In place of a forecast's basis where its odds are lower than usual, no
    * Starlink plane being down to fly it: the usual odds, and why. */
   lowOddsNote?: string;
+  /** A yes hours ahead says how often such a yes lasted (ahead-shares.ts); set
+   * for the airline that was measured, absent for the others. */
+  aheadShares?: true;
   /** The answer's aircraft is a logged sighting read back, last seen then
    * (unix seconds); absent for an answer made now. */
   seenAt?: number;
@@ -291,6 +295,8 @@ export interface FlightAnswer {
   html: string;
   /** True when the answer names an assigned aircraft; a live re-check can't improve it. */
   firm: boolean;
+  /** Set on a yes given far enough ahead to say how often such a yes lasts. */
+  ahead?: AheadNote;
   /** A partial answer's Starlink legs ("ORD → FLL"), for surfaces that print a figure. */
   yesLegs?: string[];
   /** The legs a no is for ("LAX → MCO"), where it isn't for the whole day. */
@@ -563,6 +569,9 @@ const unreadPlane = (ctx: Pick<AnswerContext, "wholeTypes">) =>
 const unreadWifi = (ctx: Pick<AnswerContext, "wholeTypes">) =>
   ctx.wholeTypes ? "Not on our list of Starlink aircraft" : "Not checked yet";
 
+/** What a yes names where too many like it were swapped away to call it had. */
+const PLANNED = "a Starlink plane planned";
+
 /**
  * How sure a yes is, in the words after its plane. "Verified" is a check that
  * read the plane's Wi-Fi; where no check can, it says why the plane counts:
@@ -614,7 +623,8 @@ function partialHeadline(
   flights: WireFlight[],
   others: DayLeg[],
   status: string,
-  ctx: AnswerContext
+  ctx: AnswerContext,
+  planned: boolean
 ): string {
   const labels = legLabels(flights, ctx);
   const tails = new Set(flights.map((f) => f.tail_number).filter(Boolean));
@@ -623,7 +633,7 @@ function partialHeadline(
     tails.size === 1
       ? `${[...new Set(labels)].join(" and ")} (${onlyTail}, ${status})`
       : `${flights.map((f, i) => (f.tail_number ? `${labels[i]} on ${f.tail_number}` : labels[i])).join(", ")} (${status})`;
-  return `${on} has Starlink on ${yes}${otherLegsClauses(others, ctx.nowSec, unreadPlane(ctx))}`;
+  return `${on} has ${planned ? PLANNED : "Starlink"} on ${yes}${otherLegsClauses(others, ctx.nowSec, unreadPlane(ctx))}`;
 }
 
 /**
@@ -959,8 +969,8 @@ export const NOTICE_LEAD =
 const CHANGE_NOTE = "Aircraft can be swapped before departure.";
 
 /** The caveat with its remedy right under it: a calendar event that follows a swap. */
-const swapNote = (ctx: AnswerContext) =>
-  ` <p class="mt-3 text-sm text-muted">${ctx.seenAt ? `${esc(seenNote(ctx.seenAt))} ` : ""}${CHANGE_NOTE}</p>${watchRow(ctx, true)}`;
+const swapNote = (ctx: AnswerContext, note = CHANGE_NOTE) =>
+  ` <p class="mt-3 text-sm text-muted">${ctx.seenAt ? `${esc(seenNote(ctx.seenAt))} ` : ""}${wholeDates(esc(note))}</p>${watchRow(ctx, true)}`;
 
 /** A read-back sighting dated in UTC: true however late the page is read. */
 export const seenNote = (seenAt: number) => `Aircraft as of ${utcDayTime(seenAt)}.`;
@@ -1247,21 +1257,24 @@ function answerCard(body: CheckFlightBody, ctx: AnswerContext): FlightAnswer {
       return sent ? { ...l, lastRead: sent.lastRead, over: sent.over } : l;
     });
     const partial = others.length > 0;
+    const ahead = ctx.aheadShares ? yesAhead(flights, ctx.nowSec) : null;
+    const planned = ahead?.unsure === true;
     const headline = partial
-      ? partialHeadline(on, flights, others, status, ctx)
-      : `Yes — ${on} has Starlink (${[yesPlanes(flights, ctx), status].filter(Boolean).join(", ")})`;
+      ? partialHeadline(on, flights, others, status, ctx, planned)
+      : `${planned ? `${on} has ${PLANNED}` : `Yes — ${on} has Starlink`} (${[yesPlanes(flights, ctx), status].filter(Boolean).join(", ")})`;
     const legs = flights.map((f) => flightRows(f, ctx)).join("");
     const tone: AnswerTone = partial ? "partial" : "yes";
     const html = card(
       tone,
       headline,
-      `${legs}${body.message ? ` <p class="mt-3 text-sm text-secondary">${esc(body.message)}</p>` : ""}${liveTvLines(flights, ctx)}${flightAwareLink(first, ctx)}${partial ? otherLegsHtml(others, ctx) : ""}${swapNote(ctx)}`
+      `${legs}${body.message ? ` <p class="mt-3 text-sm text-secondary">${esc(body.message)}</p>` : ""}${liveTvLines(flights, ctx)}${flightAwareLink(first, ctx)}${partial ? otherLegsHtml(others, ctx) : ""}${swapNote(ctx, ahead?.note)}`
     );
     return {
       tone,
       headline,
       html,
       firm: true,
+      ...(ahead ? { ahead } : {}),
       ...(partial ? { yesLegs: [...new Set(flights.map((f) => legLabel(f) ?? ""))] } : {}),
     };
   }

@@ -95,9 +95,11 @@ export const firmAnswer = (a: AssignedDeparture, unheld?: UnheldDeparture | null
     : a.byType
       ? typeWord(a.byType.probability)
       : a.hasStarlink
-        ? a.verified
-          ? "Yes"
-          : "Likely yes"
+        ? a.ahead?.unsure
+          ? "Planned"
+          : a.verified
+            ? "Yes"
+            : "Likely yes"
         : "No";
 
 /** The airline's count for the type, as the dated answer words it: a type
@@ -118,7 +120,8 @@ export function firmLead(
   return `${answer}: as of ${utcDateTime(a.seenAt)}, ${flight.airlineName} flight ${flight.flightNumber} from ${a.origin} to ${a.destination} on ${on} is assigned ${a.tail}, ${aircraftPhrase(a)}.${counted}`;
 }
 
-/** Said once, right under the lead: the one thing that can make it wrong. */
+/** Said once, right under the lead: the one thing that can make it wrong. A
+ * yes hours ahead says its own (AssignedDeparture.ahead) in its place. */
 export const SWAP_CAVEAT =
   "Aircraft can be swapped before departure, so check your date again on the day you fly.";
 

@@ -1,3 +1,4 @@
+import { type AheadNote, yesAhead } from "../airlines/ahead-shares";
 /**
  * Browser behavior for every FlightSearchForm (see its header for the modes).
  * Permalink forms normalize the typed number with the router's own rules and
@@ -11,7 +12,7 @@ import {
   stripFlightNumberZeros,
 } from "../airlines/flight-input";
 import { sisterLinkAttr } from "../airlines/sister-links";
-import { longDate, probLabel, shareLabel, shortDate } from "../components/ui/format";
+import { longDate, probLabel, shareLabel, shortDate, wholeDates } from "../components/ui/format";
 import {
   type AirportReader,
   nDigitFlightSegment,
@@ -197,7 +198,8 @@ export function checkAnyHtml(d: CheckAnyBody, community: boolean, tracked: strin
     return `<span class="${stated[1]}">${stated[0]}</span> · ${esc(d.airline || "")} · ${esc(plainWords(rest))} (${links})`;
   }
   const { label, cls } = verdictLabel(d);
-  return `<span class="${cls}">${esc(label)}</span> · ${esc(d.airline || "")} · ${sentence}`;
+  const ahead = hubYesAhead(d);
+  return `<span class="${cls}">${esc(label)}</span> · ${esc(d.airline || "")} · ${sentence}${ahead ? `${sentence.endsWith(".") ? "" : "."} ${wholeDates(esc(ahead.note))}` : ""}`;
 }
 
 /** The colours a check-any label takes; "Your flights" keeps one by name. */
@@ -211,6 +213,14 @@ export interface AnswerLead {
   odds?: string;
 }
 
+/** How far to trust a yes given hours ahead, for the airline measured. */
+function hubYesAhead(d: CheckAnyBody): AheadNote | null {
+  if (d.hasStarlink !== true || d.airline !== "United Airlines" || !Array.isArray(d.flights)) {
+    return null;
+  }
+  return yesAhead(d.flights, Math.floor(Date.now() / 1000));
+}
+
 function verdictLabel(d: CheckAnyBody): AnswerLead {
   const p = typeof d.probability === "number" ? d.probability : null;
   if (typeof d.hasStarlink === "boolean") {
@@ -220,10 +230,11 @@ function verdictLabel(d: CheckAnyBody): AnswerLead {
     const on = (d.legs ?? [])
       .filter((l) => l.hasStarlink === d.hasStarlink)
       .map((l) => `${l.origin} → ${l.destination}`);
+    const yes = hubYesAhead(d)?.unsure ? "Starlink planned" : "Starlink";
     return d.hasStarlink
       ? on.length > 0
-        ? { label: `Starlink on ${on.join(" and ")}`, cls: "text-warn" }
-        : { label: "Starlink", cls: "text-success" }
+        ? { label: `${yes} on ${on.join(" and ")}`, cls: "text-warn" }
+        : { label: yes, cls: "text-success" }
       : {
           label: on.length > 0 ? `No Starlink on ${on.join(" or ")}` : "No Starlink",
           cls: "text-muted",

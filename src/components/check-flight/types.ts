@@ -1,3 +1,4 @@
+import type { AheadNote } from "../../airlines/ahead-shares";
 import type { StarlinkBasis } from "../../airlines/starlink-basis";
 import type { LatestFlight } from "../../api/latest-flights";
 import type { OddsNote } from "../../api/odds-note";
@@ -63,6 +64,8 @@ export interface AssignedDeparture {
   departureZone: string;
   /** When our data last showed this aircraft on the departure (unix seconds). */
   seenAt: number;
+  /** On a yes given hours ahead: how often such a yes lasted (ahead-shares.ts). */
+  ahead?: AheadNote;
   /** Set where no list of ours names the aircraft and the airline's own count
    * for its type is the answer (an unlisted Alaska 737 or 787): then
    * hasStarlink and verified are false and wifi is null, and the page words

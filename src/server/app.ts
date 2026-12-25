@@ -161,6 +161,7 @@ import { storedMainlineEvidence } from "../database/airline-count";
 import { nextLocalDay } from "../database/airports";
 import { utcDay } from "../database/chart-bounds";
 
+import { AHEAD_SHARES, yesAhead } from "../airlines/ahead-shares";
 import {
   RETIRED_CODE_NOTES,
   retiredCodeNote,
@@ -5118,7 +5119,15 @@ function assignedDeparture(
           reader.getUnfinishedTypes()
         )
       : null;
+  const ahead =
+    hasStarlink && cfg.code === AHEAD_SHARES.airline
+      ? yesAhead(
+          [{ aircraft_type: assignment.aircraft, departure_time: assignment.departure }],
+          now
+        )
+      : null;
   return {
+    ...(ahead ? { ahead } : {}),
     hasStarlink,
     verified: confidence !== "likely",
     ...(basis ? { basis } : {}),
