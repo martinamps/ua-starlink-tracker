@@ -110,6 +110,7 @@ import {
   type HubAirlineStat,
   type PopularFlight,
   type QatarHistoryRow,
+  type QatarPageRead,
   type QatarScheduleRow,
   type RouteDepartureRow,
   type RouteEntryRow,
@@ -168,8 +169,8 @@ import {
   getPopularFlights,
   getQatarEquipmentHistory,
   getQatarEquipmentHistoryByWindow,
-  getQatarFetchCoverage,
   getQatarHistoryRoutes,
+  getQatarPageReads,
   getQatarScheduleByFlight,
   getQatarScheduleByRoute,
   getQatarScheduleStats,
@@ -709,10 +710,10 @@ export interface ScopedReader {
     variants: readonly string[],
     sinceDate: string
   ): Array<{ origin: string; destination: string }>;
-  getQatarFetchCoverage(
+  getQatarPageReads(
     pairs: ReadonlyArray<{ origin: string; destination: string }>,
     fetchDates: readonly string[]
-  ): Map<string, number>;
+  ): Map<string, QatarPageRead>;
 }
 
 const publicCodes = (): readonly AirlineCode[] => publicAirlines().map((a) => a.code);
@@ -983,7 +984,7 @@ function buildReader(db: Database, scope: Scope): ScopedReader {
     getQatarEquipmentHistory: (v, s, u) => getQatarEquipmentHistory(db, v, s, u),
     getQatarEquipmentHistoryByWindow: (v, s, e) => getQatarEquipmentHistoryByWindow(db, v, s, e),
     getQatarHistoryRoutes: (v, s) => getQatarHistoryRoutes(db, v, s),
-    getQatarFetchCoverage: (p, d) => getQatarFetchCoverage(db, p, d),
+    getQatarPageReads: (p, d) => getQatarPageReads(db, p, d),
 
     getAssignmentHistory: (v, d) => getAssignmentHistory(db, airlines, v, d),
     getLoggedAircraft: (v, d) => getLoggedAircraft(db, withOperatingPartners(airlines), v, d),

@@ -10,6 +10,11 @@
  *     days this flight number flew a fully fitted type, season-aware.
  *  3. Otherwise an explicit no-data answer — never a guessed no.
  *
+ * "Not in Qatar's published schedule" is said only when every page the number
+ * has been on gave a recent answer to believe (recordQatarPage in database.ts
+ * decides which do); otherwise the answer is that we don't know, with the date
+ * of the last good read.
+ *
  * A fitted type some of whose aircraft are held back by name (the registry's
  * QATAR_HELD_BACK_TAILS) is never a yes: Qatar publishes the type, not the
  * airframe, so the answer is the share of that type we count as fitted.
@@ -30,6 +35,7 @@ import {
 import { longDate } from "../components/ui/format";
 import type { QatarHistoryRow, QatarScheduleRow } from "../database/database";
 import type { ScopedReader } from "../database/reader";
+import { QATAR_READ_STANDS_SEC } from "../database/sql/windows";
 import {
   COUNTERS,
   metrics,
@@ -68,6 +74,13 @@ const WILSON_Z_90 = 1.645;
 // ends inside the horizon of the fetch that recorded it.
 const TRUSTED_ABSENCE_DAYS = QATAR_PUBLISHED_DAYS_FORWARD - 1;
 const PUBLISH_HORIZON_DAYS = 6;
+
+/** Whether what was read at `readAt` still says what flies at `departure`: a
+ * flight yet to leave needs a recent read, one that has left a read taken near
+ * its departure. */
+function qatarReadStands(readAt: number, departure: number, nowSec: number): boolean {
+  return readAt >= Math.min(nowSec, departure) - QATAR_READ_STANDS_SEC;
+}
 
 /**
  * Flights reported to get Qatar's new A321neo, and from which day. Past
@@ -180,6 +193,12 @@ export interface QatarMixEntry {
 
 export type QatarGrade = "high" | "medium" | "low";
 
+/** Qatar's site answered for the date, but not lately with an answer we can
+ * take at its word. `lastGoodSec`: when it last did, null if it never has. */
+interface QatarScheduleDoubt {
+  lastGoodSec: number | null;
+}
+
 export type QatarVerdict =
   | {
       kind: "qatar";
@@ -212,6 +231,7 @@ export type QatarVerdict =
       /** not_on_leg: the leg asked for ("LHR→DOH", "from LHR") and what it flies. */
       asked?: string;
       flies?: string;
+      doubt?: QatarScheduleDoubt;
     }
   | {
       kind: "qatar_history";
@@ -244,6 +264,7 @@ export type QatarVerdict =
       notFetched?: boolean;
       /** Fetched, but Qatar hadn't published the whole date yet. */
       partlyPublished?: boolean;
+      doubt?: QatarScheduleDoubt;
       scheduledRow?: QatarLeg;
     };
 
@@ -616,6 +637,27 @@ export function qatarLegsDepartingOn(
     .sort((a, b) => a.departure_time - b.departure_time);
 }
 
+/** Whether the number has the leg among its recent and scheduled days. */
+export function qatarFliesLeg(
+  reader: ScopedReader,
+  normalized: string,
+  leg: { origin?: string; destination?: string },
+  nowSec: number
+): boolean {
+  const today = dohDateISO(nowSec);
+  return reader
+    .getQatarEquipmentHistory(
+      qatarFlightVariants(normalized),
+      addDaysISO(today, -QATAR_HISTORY_WINDOW_DAYS),
+      addDaysISO(today, QATAR_PUBLISHED_DAYS_FORWARD)
+    )
+    .some(
+      (r) =>
+        (!leg.origin || r.departure_airport === leg.origin) &&
+        (!leg.destination || r.arrival_airport === leg.destination)
+    );
+}
+
 /** A leg the flight number doesn't fly on a date it does operate. */
 export function qatarNotOnLeg(
   normalized: string,
@@ -837,8 +879,18 @@ export function resolveQatarVerdict(
   const variants = qatarFlightVariants(normalized);
   const daysOut = qatarDaysOut(date, nowSec);
   const today = dohDateISO(nowSec);
-  const noData = (reason: Extract<QatarVerdict, { kind: "qatar_no_data" }>["reason"]) =>
-    ({ kind: "qatar_no_data", window, normalized, daysOut, reason }) as const;
+  const noData = (
+    reason: Extract<QatarVerdict, { kind: "qatar_no_data" }>["reason"],
+    doubt?: QatarScheduleDoubt
+  ) =>
+    ({
+      kind: "qatar_no_data",
+      window,
+      normalized,
+      daysOut,
+      reason,
+      ...(doubt ? { doubt } : {}),
+    }) as const;
 
   let recentRows: QatarHistoryRow[] | null = null;
   const recent = () => {
@@ -890,6 +942,7 @@ export function resolveQatarVerdict(
 
   let notFetched = false;
   let partlyPublished = false;
+  let doubt: QatarScheduleDoubt | undefined;
   if (daysOut <= QATAR_PUBLISHED_DAYS_FORWARD) {
     const routes = reader.getQatarHistoryRoutes(
       variants,
@@ -899,30 +952,46 @@ export function resolveQatarVerdict(
     // Qatar files a by-route date on the origin's local day; the previous
     // date is required too as a margin, not because legs are known to move.
     const prev = addDaysISO(date, -1);
-    const covered = reader.getQatarFetchCoverage(routes, [date, prev]);
-    const key = (r: { origin: string; destination: string }, d: string) =>
-      `${r.origin}-${r.destination}-${d}`;
-    const allFetched = routes.every((r) => covered.has(key(r, date)) && covered.has(key(r, prev)));
-    const fullyPublished = (r: { origin: string; destination: string }) => {
-      const fetchedAt = covered.get(key(r, date)) ?? 0;
-      const horizon = (Math.floor(fetchedAt / 86400) + PUBLISH_HORIZON_DAYS + 1) * 86400;
-      return horizon >= localDayEndSec(r.origin, date);
-    };
-    if (allFetched && daysOut <= TRUSTED_ABSENCE_DAYS && routes.every(fullyPublished)) {
+    const reads = reader.getQatarPageReads(routes, [date, prev]);
+    const pages = routes.flatMap((r) =>
+      [date, prev].map((d) => {
+        const read = reads.get(`${r.origin}-${r.destination}-${d}`);
+        return {
+          dayEnd: localDayEndSec(r.origin, d),
+          asked: d === date,
+          answered: read !== undefined,
+          goodAt: read?.goodAt ?? null,
+        };
+      })
+    );
+    const open = pages.filter(
+      (p) => p.goodAt === null || !qatarReadStands(p.goodAt, p.dayEnd, nowSec)
+    );
+    const fullyPublished = pages.every(
+      (p) =>
+        !p.asked ||
+        (Math.floor((p.goodAt ?? 0) / 86400) + PUBLISH_HORIZON_DAYS + 1) * 86400 >= p.dayEnd
+    );
+    if (open.length === 0 && daysOut <= TRUSTED_ABSENCE_DAYS && fullyPublished) {
       return noData("not_scheduled");
     }
     notFetched = true;
-    partlyPublished = allFetched;
+    // The last date is only partly out whatever its page says.
+    partlyPublished =
+      daysOut > TRUSTED_ABSENCE_DAYS ? pages.every((p) => p.answered) : open.length === 0;
+    const doubted = open.filter((p) => p.answered);
+    if (!partlyPublished && doubted.length > 0) {
+      const oldest = Math.min(...doubted.map((p) => p.goodAt ?? 0));
+      doubt = { lastGoodSec: oldest > 0 ? oldest : null };
+    }
   }
 
   const stats = history();
   if (stats.nDays === 0) {
     const seen = recent();
-    return noData(
-      seen.length > 0 && seen.every((r) => isCancelled(r.flight_status))
-        ? "all_cancelled"
-        : "not_observed"
-    );
+    return seen.length > 0 && seen.every((r) => isCancelled(r.flight_status))
+      ? noData("all_cancelled")
+      : noData("not_observed", doubt);
   }
   const change = reportedA321Change(normalized, date, today);
   return {
@@ -935,6 +1004,9 @@ export function resolveQatarVerdict(
     ...(change ? { probability: null, reportedChange: change } : {}),
     ...(notFetched ? { notFetched: true } : {}),
     ...(partlyPublished ? { partlyPublished: true } : {}),
+    // Past days alone, with a change of aircraft unseen: "low" keeps the
+    // number in the answer and off every badge.
+    ...(doubt ? { doubt, grade: "low" as const } : {}),
   };
 }
 
@@ -946,6 +1018,9 @@ const PUBLISHES = knownClause(QATAR_AIRCRAFT_TIMING, "Qatar");
 
 export function qatarNoDataReason(v: Extract<QatarVerdict, { kind: "qatar_no_data" }>): string {
   const family = QATAR_FAMILY_SENTENCE;
+  if (v.doubt) {
+    return `${doubtWords(v.doubt)}, so we don't know the aircraft for ${v.normalized}. ${family}`;
+  }
   switch (v.reason) {
     case "not_scheduled":
       return `Not in Qatar's published schedule for this date on the routes we track (selected Qatar routes only; ${PUBLISHES}). ${family}`;
@@ -959,6 +1034,12 @@ export function qatarNoDataReason(v: Extract<QatarVerdict, { kind: "qatar_no_dat
       return `We haven't observed ${v.normalized} on the Qatar routes we track yet (selected Qatar routes only; ${PUBLISHES}). ${family}`;
   }
 }
+
+/** The day of the last good read is the day in Doha. */
+const doubtWords = ({ lastGoodSec }: QatarScheduleDoubt) =>
+  lastGoodSec === null
+    ? "Qatar's site hasn't given us a full schedule for this date"
+    : `We last got Qatar's full schedule for this date on ${longDate(dohDateISO(lastGoodSec))}`;
 
 const pctFloor = (p: number) => Math.floor(p * 100);
 
@@ -976,7 +1057,10 @@ export function qatarHistoryReason(v: Extract<QatarVerdict, { kind: "qatar_histo
   if (v.season.shifted && seasonStart) {
     notes.push(`Schedule season changes ${seasonStart}; equipment may shift.`);
   }
-  if (v.partlyPublished) notes.push("Qatar hasn't published its full schedule for this date yet.");
+  if (v.doubt) {
+    notes.push(`${doubtWords(v.doubt)}, so we don't know what it has scheduled now.`);
+  } else if (v.partlyPublished)
+    notes.push("Qatar hasn't published its full schedule for this date yet.");
   else if (v.notFetched) notes.push("Qatar hasn't been checked for this date yet.");
   const tail = notes.length ? ` ${notes.join(" ")}` : "";
   // Said only where a held-back type is among the days the estimate rests on.

@@ -220,6 +220,7 @@ import {
   DAY_SEC,
   DEPARTURE_WINDOW_HOURS,
   DEPARTURE_WINDOW_SEC,
+  QATAR_READ_STANDS_SEC,
   ROUTE_RECENT_SEC,
   TRAILING_WINDOW_DAYS,
   TRAILING_WINDOW_SEC,
@@ -644,8 +645,10 @@ export function setupTables(db: Database) {
       )
     `);
   }
-  // Which (route, DOH date) queries have succeeded: an in-window "no rows" is
-  // only "doesn't operate that day" when the date was actually fetched.
+  // Which (route, DOH date) queries were answered: an in-window "no rows" is
+  // only "doesn't operate that day" when the date was read, and the answer was
+  // one to believe (recordQatarPage): good_at is the last such answer, thin_at
+  // the last answer where that was a thin one, else null.
   if (!tableExists(db, "qatar_fetch_coverage")) {
     db.exec(`
       CREATE TABLE qatar_fetch_coverage (
@@ -653,9 +656,19 @@ export function setupTables(db: Database) {
         destination TEXT NOT NULL,
         fetch_date TEXT NOT NULL,
         fetched_at INTEGER NOT NULL,
+        good_at INTEGER,
+        thin_at INTEGER,
         PRIMARY KEY (origin, destination, fetch_date)
       )
     `);
+  }
+  if (!hasColumn(db, "qatar_fetch_coverage", "good_at")) {
+    // Read before the two were kept: believed as it was, until its next read.
+    db.transaction(() => {
+      addColumn(db, "qatar_fetch_coverage", "good_at", "INTEGER");
+      addColumn(db, "qatar_fetch_coverage", "thin_at", "INTEGER");
+      db.exec("UPDATE qatar_fetch_coverage SET good_at = fetched_at");
+    })();
   }
 
   // Per-type Starlink install pipeline from the United Fleet Site progress
@@ -10745,7 +10758,8 @@ export function upsertQatarEquipmentHistory(
 /**
  * A successful re-fetch that no longer returns a row it used to is Qatar
  * dropping that flight: mark it stale. Only future departures — Qatar may stop
- * listing a flight once it has operated, which is not a retraction.
+ * listing a flight once it has operated, which is not a retraction. Rows seen
+ * at `unseenSince` or later are left alone.
  */
 export function markQatarHistoryStale(
   db: Database,
@@ -10753,7 +10767,8 @@ export function markQatarHistoryStale(
   destination: string,
   fetchDate: string,
   fetchStartSec: number,
-  nowSec: number = fetchStartSec
+  nowSec: number = fetchStartSec,
+  unseenSince: number = fetchStartSec
 ): number {
   return db
     .query(
@@ -10761,21 +10776,118 @@ export function markQatarHistoryStale(
        WHERE fetch_origin = ? AND fetch_destination = ? AND fetch_date = ?
          AND last_seen_at < ? AND departure_time >= ? AND stale_at IS NULL`
     )
-    .run(nowSec, origin, destination, fetchDate, fetchStartSec, fetchStartSec).changes;
+    .run(nowSec, origin, destination, fetchDate, unseenSince, fetchStartSec).changes;
 }
 
+/** Stores that a by-route page was answered at `nowSec`, by default with an
+ * answer to believe. */
 export function recordQatarFetchCoverage(
   db: Database,
   origin: string,
   destination: string,
   fetchDate: string,
-  nowSec: number
+  nowSec: number,
+  answer: { believed: boolean; thin: boolean } = { believed: true, thin: false }
 ): void {
   db.query(
-    `INSERT INTO qatar_fetch_coverage (origin, destination, fetch_date, fetched_at)
-     VALUES (?,?,?,?)
-     ON CONFLICT(origin, destination, fetch_date) DO UPDATE SET fetched_at = excluded.fetched_at`
-  ).run(origin, destination, fetchDate, nowSec);
+    `INSERT INTO qatar_fetch_coverage
+       (origin, destination, fetch_date, fetched_at, good_at, thin_at)
+     VALUES (?,?,?,?,?,?)
+     ON CONFLICT(origin, destination, fetch_date) DO UPDATE SET
+       fetched_at = excluded.fetched_at,
+       good_at    = COALESCE(excluded.good_at, good_at),
+       thin_at    = excluded.thin_at`
+  ).run(
+    origin,
+    destination,
+    fetchDate,
+    nowSec,
+    answer.believed ? nowSec : null,
+    answer.thin ? nowSec : null
+  );
+}
+
+/**
+ * Takes in one answered by-route page: which flights it has dropped, and
+ * whether "not on it" may be said of a flight. This is the one place that
+ * decides when Qatar's silence about a flight is evidence.
+ *
+ * A page that lists flights, and of those to come at least as many as it
+ * dropped, is believed at once. An empty or thin page is what a day with few
+ * flights or none looks like, but also what a site looks like that answers
+ * with nothing: for everything, for one airport, or from some point in a read
+ * on. So it is believed only when it was already thin the time before, and in
+ * between another date of the same route came back with more flights: the site
+ * was giving us that route, and still had no more for this date.
+ *
+ * Until then the flights we knew of stay as they were, each for
+ * QATAR_READ_STANDS_SEC after it was last seen.
+ */
+export function recordQatarPage(
+  db: Database,
+  /** The page asked for at `askedAtSec` and answered at `nowSec`; the flights
+   * it listed are already stored (upsertQatarEquipmentHistory). */
+  page: { origin: string; destination: string; date: string },
+  askedAtSec: number,
+  nowSec: number
+): { believed: boolean; staled: number } {
+  const { origin, destination, date } = page;
+  const legs = db
+    .query(
+      `SELECT last_seen_at >= ? AS listed, departure_time >= ? AS toCome
+       FROM qatar_equipment_history
+       WHERE fetch_origin = ? AND fetch_destination = ? AND fetch_date = ? AND stale_at IS NULL`
+    )
+    .all(askedAtSec, askedAtSec, origin, destination, date) as Array<{
+    listed: number;
+    toCome: number;
+  }>;
+  const listed = legs.filter((l) => l.listed).length;
+  const dropped = legs.filter((l) => l.toCome && !l.listed).length;
+  const kept = legs.filter((l) => l.toCome && l.listed).length;
+  const thin = listed === 0 || dropped > kept;
+  const believed = !thin || thinPageConfirmed(db, page, listed);
+  recordQatarFetchCoverage(db, origin, destination, date, nowSec, { believed, thin });
+  const staled = markQatarHistoryStale(
+    db,
+    origin,
+    destination,
+    date,
+    askedAtSec,
+    nowSec,
+    believed ? askedAtSec : askedAtSec - QATAR_READ_STANDS_SEC
+  );
+  return { believed, staled };
+}
+
+/** Whether another date of the route has come back with more than `listed`
+ * flights since this page's last answer, itself a thin one. */
+function thinPageConfirmed(
+  db: Database,
+  { origin, destination, date }: { origin: string; destination: string; date: string },
+  listed: number
+): boolean {
+  const before = db
+    .query(
+      `SELECT thin_at FROM qatar_fetch_coverage
+       WHERE origin = ? AND destination = ? AND fetch_date = ?`
+    )
+    .get(origin, destination, date) as { thin_at: number | null } | null;
+  if (!before?.thin_at) return false;
+  return (
+    db
+      .query(
+        `SELECT 1 FROM qatar_equipment_history h
+         JOIN qatar_fetch_coverage c
+           ON c.origin = h.fetch_origin AND c.destination = h.fetch_destination
+          AND c.fetch_date = h.fetch_date AND c.fetched_at = h.last_seen_at
+         WHERE h.fetch_origin = ? AND h.fetch_destination = ? AND h.fetch_date <> ?
+           AND c.fetched_at > ?
+         GROUP BY h.fetch_date HAVING COUNT(*) > ?
+         LIMIT 1`
+      )
+      .get(origin, destination, date, before.thin_at, listed) !== null
+  );
 }
 
 function variantPlaceholders(variants: readonly string[]): string {
@@ -10843,13 +10955,30 @@ export function getQatarFetchCoverage(
   pairs: ReadonlyArray<{ origin: string; destination: string }>,
   fetchDates: readonly string[]
 ): Map<string, number> {
-  const out = new Map<string, number>();
+  const reads = getQatarPageReads(db, pairs, fetchDates);
+  return new Map([...reads].map(([key, r]) => [key, r.fetchedAt]));
+}
+
+export interface QatarPageRead {
+  /** The last answer of any kind. */
+  fetchedAt: number;
+  /** The last one to believe (recordQatarPage); null when there was none. */
+  goodAt: number | null;
+}
+
+/** The same keys, to what is known of each page's reads. */
+export function getQatarPageReads(
+  db: Database,
+  pairs: ReadonlyArray<{ origin: string; destination: string }>,
+  fetchDates: readonly string[]
+): Map<string, QatarPageRead> {
+  const out = new Map<string, QatarPageRead>();
   if (pairs.length === 0 || fetchDates.length === 0 || !hasTable(db, "qatar_fetch_coverage")) {
     return out;
   }
   const rows = db
     .query(
-      `SELECT origin, destination, fetch_date, fetched_at FROM qatar_fetch_coverage
+      `SELECT origin, destination, fetch_date, fetched_at, good_at FROM qatar_fetch_coverage
        WHERE fetch_date IN (${variantPlaceholders(fetchDates)})`
     )
     .all(...fetchDates) as Array<{
@@ -10857,11 +10986,15 @@ export function getQatarFetchCoverage(
     destination: string;
     fetch_date: string;
     fetched_at: number;
+    good_at: number | null;
   }>;
   const wanted = new Set(pairs.map((p) => `${p.origin}-${p.destination}`));
   for (const r of rows) {
     if (wanted.has(`${r.origin}-${r.destination}`)) {
-      out.set(`${r.origin}-${r.destination}-${r.fetch_date}`, r.fetched_at);
+      out.set(`${r.origin}-${r.destination}-${r.fetch_date}`, {
+        fetchedAt: r.fetched_at,
+        goodAt: r.good_at,
+      });
     }
   }
   return out;

@@ -52,3 +52,8 @@ export function inLookupWindow(start: number, end: number, now = unixNow()): boo
  * seen on a pair longer ago are mostly schedule changes now flying elsewhere. */
 export const ROUTE_RECENT_DAYS = 7;
 export const ROUTE_RECENT_SEC = ROUTE_RECENT_DAYS * DAY_SEC;
+
+/** How long a read of Qatar's schedule stands for a flight still to come.
+ * Every published date is read again within hours, so an older read is one the
+ * reader never got to repeat, and Qatar changes its schedule in between. */
+export const QATAR_READ_STANDS_SEC = 36 * 3600;
