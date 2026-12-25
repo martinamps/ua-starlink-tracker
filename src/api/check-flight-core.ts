@@ -782,6 +782,7 @@ function partOf(verdict: AssignedVerdict): PartAnswer | null {
           ? { cancelled: true as const }
           : { possibly_cancelled: true as const }
         : {}),
+      ...(l.left ? { left: true as const } : {}),
       ...(l.odds ?? {}),
     })),
   };
@@ -1565,7 +1566,7 @@ async function withLegsOfPart(
   const priced: DayLeg[] = [];
   for (const l of day) {
     const odds =
-      l.tail || l.cancelled
+      l.tail || l.cancelled || l.left
         ? null
         : await legOdds(cfg, reader, date, verdict.normalized, l, deps, now);
     priced.push(odds ? { ...l, odds } : l);
@@ -2073,6 +2074,11 @@ export function flightDayLegs(
       .getAssignmentHistory(variants, date)
       .map((h) => [`${h.departure_airport}|${h.tail_number}`, h] as const)
   );
+  const gone = new Set(
+    [...sightings.values()]
+      .filter((h) => h.departed_at)
+      .map((h) => normalizeAirportCode(h.departure_airport))
+  );
   for (const l of reader.getLoggedAircraft(variants, date)) {
     const seen = sightings.get(`${l.departure_airport}|${l.tail_number}`) as
       | (AssignmentLogRow & { withdrawn_at?: number | null })
@@ -2093,6 +2099,7 @@ export function flightDayLegs(
           }
     );
   }
+  for (const l of legs.values()) if (!l.tail && gone.has(l.origin)) l.left = true;
   for (const c of cancelledLegsOn(cfg, reader, normalized, date)) {
     for (const [key, l] of legs) if (l.origin === c.origin) legs.delete(key);
     const { origin, destination, departure_time } = c;

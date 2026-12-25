@@ -73,6 +73,8 @@ export interface WireDayLeg {
   /** Listed as cancelled that date, or, where one plane's schedule alone says so, maybe. */
   cancelled?: true;
   possibly_cancelled?: true;
+  /** A read showed it gone, and we hold no plane to name on it. */
+  left?: true;
   departure_time: number | null;
   /** Null while we hold no plane for the leg. */
   tail_number: string | null;
@@ -168,6 +170,8 @@ export interface DayLeg {
   cancelled?: true;
   /** With `cancelled`: a lookup of the flight has it so, not one plane's list alone. */
   confirmed?: boolean;
+  /** A read showed it gone, which takes its plane off the schedule: none is still to come. */
+  left?: true;
   /** A plane a read too old to name it now found on the leg (tail is then
    * null): what that read said, and when it was made (unix seconds). */
   lastRead?: { tail: string; starlink: boolean | null; at: number };
@@ -585,6 +589,7 @@ function otherLegClause(l: DayLeg, unread: string, readWhen: (l: LastReadLeg) =>
   if (!l.tail && hasLastRead(l)) {
     return `${leg} was on ${l.lastRead.tail} when we last read it, ${readWhen(l)}`;
   }
+  if (l.left) return `${leg} has already left`;
   // Not held for this date: the number flew it beside these legs on another.
   if (!l.dated) {
     return l.over
@@ -656,6 +661,7 @@ export function restOfDaySentences(rest: DayLeg[]): string {
     .filter((l) => !l.cancelled)
     .map((l) => {
       const leg = pairLabel(l);
+      if (l.left) return `${leg} has already left.`;
       if (!l.tail && l.over) {
         return l.dated
           ? `We have no aircraft on record for ${leg}.`
@@ -681,6 +687,7 @@ const restInBrief = (rest: DayLeg[]): string =>
     .map((l) => {
       const leg = pairLabel(l);
       if (l.cancelled) return `${leg} ${cancelledClause([l])}.`;
+      if (l.left) return `${leg} has already left.`;
       if (l.tail) return `${leg}: ${l.tail}, not checked.`;
       if (!l.odds) return l.dated ? `${leg}: no aircraft yet.` : `${leg} may fly: no aircraft yet.`;
       const odds = flightPhrase(l.odds.probability, l.odds.n_observations);
@@ -706,6 +713,7 @@ const answerLegs = (body: CheckFlightBody): DayLeg[] =>
       ...(l.cancelled || l.possibly_cancelled
         ? { cancelled: true, confirmed: l.cancelled === true }
         : {}),
+      ...(l.left ? { left: true } : {}),
       ...wireOdds(l),
     })
   );
@@ -750,10 +758,12 @@ function otherLegsHtml(others: DayLeg[], ctx: AnswerContext): string {
       const rows = [
         row("Route", esc(pairLabel(l))),
         ...(l.dated ? [] : [row("That day", "May not fly. We know this leg from other days")]),
-        row(
-          "Aircraft",
-          l.tail ? tail(l.tail) : l.lastRead ? lastReadHtml(l.lastRead) : "Not known to us yet"
-        ),
+        l.left
+          ? row("That day", "Has already left")
+          : row(
+              "Aircraft",
+              l.tail ? tail(l.tail) : l.lastRead ? lastReadHtml(l.lastRead) : "Not known to us yet"
+            ),
         ...(l.tail ? [row("Wi-Fi", l.starlink === false ? "No Starlink" : unreadWifi(ctx))] : []),
         ...(l.odds
           ? [row("Odds", esc(`${capitalize(oddsWords(l.odds))}${l.dated ? "" : ", if it flies"}`))]
