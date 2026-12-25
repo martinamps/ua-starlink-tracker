@@ -5806,6 +5806,9 @@ export function computeWifiConsensus(
     /** Scope the evidence rows to the reading tenant's airline(s). */
     airline?: AirlineFilter;
     now?: number;
+    /** Leave a tail unsettled where the hourly sweep does (keptUnsettled), so
+     * that a live lookup of its flight says what the count says. */
+    asSwept?: boolean;
   } = {}
 ): WifiConsensus {
   const rule: ConsensusRule = {
@@ -5851,7 +5854,7 @@ export function computeWifiConsensus(
   );
   if (confirmed === null) return NONE_ONLY_AFTER_STARLINK;
   if (confirmed.length > 0) {
-    return withFirstRead(
+    const settled = withFirstRead(
       holdEstablishedStarlink(
         settleConsensus(confirmed, rule),
         historyOf,
@@ -5862,6 +5865,11 @@ export function computeWifiConsensus(
       now,
       () => firstReadFacts(db, tailNumber, opts.airline, now)
     );
+    if (!opts.asSwept || settled.verdict === null || settled.verdict === "Starlink") return settled;
+    const codes = airlineCodes(opts.airline);
+    return keptUnsettled(db, now, tailNumber).some((r) => codes.includes(r.airline))
+      ? { ...settled, verdict: null, reason: `kept unsettled: ${settled.reason}` }
+      : settled;
   }
 
   // Grace fallback: if zero confirmed rows, read legacy NULL rows so display
@@ -5985,13 +5993,16 @@ function withFirstRead(
   const ordinary = (o: ConsensusObservation[]) => settleConsensus(o, rule);
   if (!firstReadDecision(obs, true, settled.verdict, ordinary)) return settled;
   const f = facts();
-  const readAt = obs[0]?.checked_at;
+  const newest = obs[0];
   const d = firstReadDecision(
     obs,
     f.sheetRow && (f.importCurrent || f.standing),
     settled.verdict,
     ordinary,
-    f.standing || now === null || readAt === undefined ? null : now - readAt
+    // FIRST_READ_MAX_AGE_SECS says why the last answered check closes this too.
+    f.standing || now === null || newest?.checked_at === undefined
+      ? null
+      : (newest.source === "united" ? unitedReadsClock(now) : now) - newest.checked_at
   );
   if (!d) return settled;
   return { ...settled, verdict: d.verdict, reason: d.reason, rule: d.rule };
@@ -6641,12 +6652,7 @@ export function reconcileConsensus(
   ).map(([a]) => a);
   firstReads.push(...closeDelistedFirstReads(db, now));
   const retrofits = [
-    ...new Map(
-      [...retrofittedNegatives(db, now), ...rebuiltUnreadNegatives(db, now)].map((r) => [
-        `${r.airline} ${r.tail_number}`,
-        r,
-      ])
-    ).values(),
+    ...new Map(keptUnsettled(db, now).map((r) => [`${r.airline} ${r.tail_number}`, r])).values(),
   ];
   let healed = 0;
   for (const airline of airlines) {
@@ -6908,12 +6914,12 @@ export function equippedCountsByAirline(
  * the demotion too: reconcileConsensus won't re-settle these tails to another
  * provider until a newer check breaks the pair.
  */
-function retrofittedNegatives(db: Database, now: number): RetrofitCandidate[] {
+function retrofittedNegatives(db: Database, now: number, tail?: string): RetrofitCandidate[] {
   const sources = placeholders(OBSERVED_WIFI_SOURCES);
   return db
     .query(
       `SELECT f.tail_number, f.starlink_status, f.fleet, f.airline FROM united_fleet f
-       WHERE f.airline IS NOT NULL
+       WHERE f.airline IS NOT NULL ${tail === undefined ? "" : "AND f.tail_number = ?"}
          AND (SELECT COUNT(*) FROM (
                SELECT has_starlink, checked_at FROM starlink_verification_log
                WHERE tail_number = f.tail_number AND airline = f.airline AND tail_confirmed = 1
@@ -6922,6 +6928,7 @@ function retrofittedNegatives(db: Database, now: number): RetrofitCandidate[] {
              ) WHERE has_starlink = 1 AND checked_at >= IIF(f.airline = 'UA', ?, ?)) = 2`
     )
     .all(
+      ...(tail === undefined ? [] : [tail]),
       ...OBSERVED_WIFI_SOURCES,
       unitedReadsClock(now) - TRAILING_WINDOW_SEC,
       now - TRAILING_WINDOW_SEC
@@ -6949,7 +6956,7 @@ type RetrofitCandidate = {
  * The first clean check from the announcement on takes it off this list, and
  * from then our reads decide it as any other tail's.
  */
-function rebuiltUnreadNegatives(db: Database, now: number): RetrofitCandidate[] {
+function rebuiltUnreadNegatives(db: Database, now: number, tail?: string): RetrofitCandidate[] {
   const today = new Date(now * 1000).toISOString().slice(0, 10);
   const sources = placeholders(OBSERVED_WIFI_SOURCES);
   const out: RetrofitCandidate[] = [];
@@ -6964,14 +6971,14 @@ function rebuiltUnreadNegatives(db: Database, now: number): RetrofitCandidate[] 
                   (SELECT GROUP_CONCAT(sp.aircraft, '|') FROM starlink_planes sp
                    WHERE sp.TailNumber = f.tail_number AND sp.airline = f.airline) AS listed_types
            FROM united_fleet f
-           WHERE f.airline = ?
+           WHERE f.airline = ? ${tail === undefined ? "" : "AND f.tail_number = ?"}
              AND NOT EXISTS (
                SELECT 1 FROM starlink_verification_log
                WHERE tail_number = f.tail_number AND airline = f.airline AND tail_confirmed = 1
                  AND source IN (${sources}) AND ${CLEAN_OBSERVATION_WHERE} AND checked_at >= ?
              )`
         )
-        .all(code, ...OBSERVED_WIFI_SOURCES, since) as Array<
+        .all(code, ...(tail === undefined ? [] : [tail]), ...OBSERVED_WIFI_SOURCES, since) as Array<
         RetrofitCandidate & { roster_type: string | null; listed_types: string | null }
       >;
       for (const r of rows) {
@@ -6987,6 +6994,11 @@ function rebuiltUnreadNegatives(db: Database, now: number): RetrofitCandidate[] 
     }
   }
   return out;
+}
+
+/** The tails our older reads may not settle on another provider; one of them with `tail`. */
+function keptUnsettled(db: Database, now: number, tail?: string): RetrofitCandidate[] {
+  return [...retrofittedNegatives(db, now, tail), ...rebuiltUnreadNegatives(db, now, tail)];
 }
 
 /**
@@ -7158,6 +7170,9 @@ export function getListedNotCounted(
                AND checked_at >= COALESCE(
                  CAST(strftime('%s', substr(${sp}.DateFound, 1, 10)) AS INTEGER), 0)
             ) AS checks_since_listed,
+            (SELECT MAX(checked_at) FROM starlink_verification_log
+             WHERE ${ofTail} AND tail_confirmed = 1 AND ${CLEAN_OBSERVATION_WHERE}
+            ) AS last_read_at,
             (SELECT uf.first_read_taken_back_at FROM united_fleet uf
              WHERE uf.tail_number = ${sp}.TailNumber AND uf.airline = ${sp}.airline
             ) AS first_read_taken_back_at,
@@ -7221,6 +7236,7 @@ export function getListedNotCounted(
       reason: why.reason,
       observed_wifi: why.observedWifi,
       observed_at: why.observedWifi === null ? null : fromListing ? r.listing_at : r.settled_at,
+      last_read_at: r.last_read_at,
       checks_since_listed: r.checks_since_listed,
       first_read_taken_back_at: r.first_read_taken_back_at,
       first_read_taken_back_reason: r.first_read_taken_back_reason,
@@ -11283,7 +11299,10 @@ function computeAircraftTypePages(
     if (sheetRows.length > 0) {
       const fetchedAt = Math.max(...sheetRows.map((r) => r.fetched_at));
       const asOf = sheetRows.find((r) => r.sheet_updated)?.sheet_updated ?? null;
-      if (logClock !== null && logClock - fetchedAt > SHEET_STALE_SEC) {
+      // The log's clock stands still once United's checks have stopped; the
+      // sheet has to be current all the same.
+      const staleClock = checksEndedOn(cfg.verifySite ?? "") ? nowSec : logClock;
+      if (staleClock !== null && staleClock - fetchedAt > SHEET_STALE_SEC) {
         debug(`${airline} ${def.slug}: fleet-progress sheet stale, pipeline dropped`);
       } else if (tracker) {
         // The airline's own counts: an official figure, not a mod-line

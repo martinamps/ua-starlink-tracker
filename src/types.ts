@@ -98,6 +98,8 @@ export interface ReportedInstall extends RecentInstall {
   observed_wifi: string | null;
   /** Unix seconds of that reading's last write; null without one, and on rows that predate the column. */
   observed_at: number | null;
+  /** Unix seconds of our newest clean read of the tail; null without one. */
+  last_read_at: number | null;
   /** Clean reads of ours since the day the listing was first seen. */
   checks_since_listed: number;
   /** Unix seconds when a first-read count of this tail was taken back; null if none was. */

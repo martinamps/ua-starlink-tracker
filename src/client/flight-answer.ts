@@ -10,6 +10,7 @@ import { type AheadNote, noAhead, yesAhead } from "../airlines/ahead-shares";
  */
 import { aircraftName, normalizeAircraftType } from "../airlines/aircraft-families";
 import { AIRLINE_ASSIGNS, type AircraftTiming, checkAgainNote } from "../airlines/aircraft-timing";
+import { notCheckedLabel } from "../airlines/united-checks";
 import type { OddsNote } from "../api/odds-note";
 import {
   ageLabel,
@@ -571,7 +572,7 @@ const unreadPlane = (ctx: Pick<AnswerContext, "wholeTypes">) =>
   ctx.wholeTypes ? UNLISTED_PLANE : UNREAD_PLANE;
 /** The same, for the Wi-Fi row. */
 const unreadWifi = (ctx: Pick<AnswerContext, "wholeTypes">) =>
-  ctx.wholeTypes ? "Not on our list of Starlink aircraft" : "Not checked yet";
+  ctx.wholeTypes ? "Not on our list of Starlink aircraft" : notCheckedLabel();
 
 /** What a yes names where too many like it were swapped away to call it had. */
 const PLANNED = "a Starlink plane planned";

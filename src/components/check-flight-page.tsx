@@ -576,6 +576,10 @@ export default function CheckFlightPage({
             )
           : assigned.ahead.brief
       );
+  // Under a later day's no that rests on our own reading. The look-up of the
+  // next departure says it with a no of its own.
+  const oldNo =
+    assigned && !assigned.hasStarlink && !assigned.byType ? noMayBeOldNote(cfg.verifySite) : "";
   const askDaysOut = lookedUp ? flightDateWindow(lookedUp.next.date, nowSec)?.daysOut : undefined;
   const wholeTypes = lookedUp ? wholeStarlinkTypes(cfg, flight?.unfinishedTypes ?? []) : null;
   // On the terms a dated page asks again on (refresh, above).
@@ -589,6 +593,7 @@ export default function CheckFlightPage({
           listedStatus: listedWording(cfg).status,
           ...(wholeTypes ? { wholeTypes } : {}),
           ...(cfg.code === AHEAD_SHARES.airline ? { aheadShares: true as const } : {}),
+          noMayBeOld: (!oldNo && noMayBeOldNote(cfg.verifySite)) || undefined,
         }
       : null;
   const latestOdds = oddsWithLatest && otherDates && (
@@ -645,6 +650,7 @@ export default function CheckFlightPage({
               {lookUpLine}
               {lookUpLine && " "}
               {lookedUp ? <span id="next-flight-trust">{trust}</span> : trust}
+              {oldNo && ` ${oldNo}`}
               {otherDates && !oddsWithLatest ? ` ${otherDates}` : ""}
               {calendarHref && (
                 <>

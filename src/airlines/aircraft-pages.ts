@@ -483,6 +483,12 @@ export const PROVIDER_NAMES: Record<WifiProvider, string> = {
 
 const plural = (n: number, one: string, many = `${one}s`) => (n === 1 ? one : many);
 
+/** The days a type page's flight list covers: it is read from our checks. */
+export function recentDays(airline: string): string {
+  const ended = tenantCopy(airline).checksEveryTail && checksEndedOn("united.com");
+  return ended ? `30 days to ${ended}` : "last 30 days";
+}
+
 /**
  * The "unknown" bucket in words: "2 tails not checked yet, 1 checked but not
  * settled". A plane our checks have read but no reading settles stays in the
@@ -1312,11 +1318,11 @@ export function aircraftTypeFaq(
       data.flightNumbersScope === "starlink_only"
         ? {
             q: `Which ${copy.airline} flights recently had a Starlink ${short}?`,
-            a: `In the last 30 days, a Starlink ${short} flew ${linked.join(", ")} most often.`,
+            a: `In the ${recentDays(data.airline)}, a Starlink ${short} flew ${linked.join(", ")} most often.`,
           }
         : {
             q: `Which ${copy.airline} flights usually use ${article(short)} ${short}?`,
-            a: `In the last 30 days, ${linked.join(", ")} most often got ${article(short)} ${short}.`,
+            a: `In the ${recentDays(data.airline)}, ${linked.join(", ")} most often got ${article(short)} ${short}.`,
           }
     );
   }

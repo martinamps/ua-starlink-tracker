@@ -1383,9 +1383,11 @@ While a source behind an airline's pages is quiet (`sheet_scrape`, `united_site`
 ### While the united.com checks are stopped
 
 `UNITED_CHECKS_STOP` in `src/airlines/united-checks.ts` is the one switch. While it holds the time of
-the last answered check, no code here sends united.com a request: the checker itself refuses, so a
-job, a script or a later caller can't. Set it to `null` and merge to turn the checks on again. No
-setting on the server is involved.
+the last answered check, neither the server nor a script sends united.com a request: the checker
+itself refuses, so a later caller can't either. A visitor's own browser on a Starlink connection still
+asks United's onboard Wi-Fi page for its flight (`src/server/passenger-detect.ts`); the switch leaves
+that alone. Set it to `null` and merge to turn the checks on again.
+No setting on the server is involved.
 
 What falls quiet, and why no reader of these numbers should take it for a fault:
 

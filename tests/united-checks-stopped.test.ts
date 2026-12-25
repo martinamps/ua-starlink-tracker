@@ -8,7 +8,8 @@
  */
 
 import type { Database } from "bun:sqlite";
-import { afterEach, beforeAll, describe, expect, setSystemTime, test } from "bun:test";
+import { afterAll, afterEach, beforeAll, describe, expect, setSystemTime, test } from "bun:test";
+import { recentDays } from "../src/airlines/aircraft-pages";
 import { SITES } from "../src/airlines/registry";
 import {
   UNITED_CHECKS_STOP,
@@ -17,13 +18,24 @@ import {
   setUnitedChecksStop,
   unitedReadsClock,
 } from "../src/airlines/united-checks";
-import { setAssignmentFetcher } from "../src/api/flight-verdict";
+import { resolveTailVerdict, setAssignmentFetcher } from "../src/api/flight-verdict";
+import { type NextFlightAsk, nextFlightAnswer } from "../src/client/next-flight";
+import { deadlineHead } from "../src/components/install-rate-page";
+import { assignedWords } from "../src/components/route-flights-copy";
+import {
+  passedTargetNotes,
+  standingSentence,
+  statedTargetsAnswer,
+} from "../src/components/target-words";
 import {
   computeWifiConsensus,
   countStarlinkPlanes,
+  getListedNotCounted,
   reconcileConsensus,
   requeueNamedTail,
 } from "../src/database/database";
+import { createReaderFactory } from "../src/database/reader";
+import { applySheetFitLabels } from "../src/database/sheet-fit-labels";
 import { noteShopExit } from "../src/database/shop-exit";
 import { SOURCES, capToQuietSources, recordSourceSuccess } from "../src/database/source-health";
 import { buildFreshnessCoverage, buildFreshnessQueries } from "../src/scripts/data-freshness";
@@ -33,6 +45,7 @@ import { checkStarlinkStatus } from "../src/scripts/united-starlink-checker";
 import { checkStarlinkStatusSubprocess } from "../src/scripts/united-starlink-checker-subprocess";
 import { createApp } from "../src/server/app";
 import { makeFreshDb, mcpReq, readableText, req } from "./helpers";
+import { CLOCKS, unitedAt, unitedPage } from "./target-fixture";
 import { DAY, HOUR, seedFleet } from "./united-check-sim";
 
 const STOP = { lastAnsweredAt: Date.parse("2026-12-25T17:42:11Z") / 1000 };
@@ -293,7 +306,235 @@ describe("no verdict changes because the readings grew old", () => {
   });
 });
 
+describe("a live lookup of a flight says what the count says", () => {
+  const lookup = (db: Database, tail: string, now: number) =>
+    resolveTailVerdict(createReaderFactory(db)("UA"), tail, now, false).hasStarlink;
+
+  test("two last Starlink reads on a listed plane stay a yes, however long ago they were", () => {
+    setUnitedChecksStop(STOP);
+    const db = makeFreshDb();
+    const reads: Read[] = [
+      [20, V],
+      [15, V],
+      [10, V],
+      [6, V],
+      [4, V],
+      [1, S],
+      [0.5, S],
+    ];
+    seed(db, [{ tail: "N20003", listedDaysAgo: 2, reads }], ENDED);
+    recordSourceSuccess(db, "sheet_scrape", "UA", LATER * 1000);
+    for (const days of [0, 2, 3, 4, 30, 60]) {
+      setSystemTime(new Date((ENDED + days * DAY) * 1000));
+      expect(lookup(db, "N20003", ENDED + days * DAY)).toBe(true);
+    }
+    reconcileConsensus(db, LATER);
+    expect(countStarlinkPlanes(db, "UA")).toBe(1);
+    // An outage of the sheet import takes no yes away either.
+    setSystemTime(new Date((LATER + 20 * DAY) * 1000));
+    expect(lookup(db, "N20003", LATER + 20 * DAY)).toBe(true);
+    db.close();
+  });
+
+  test("the sheet's listing counts a plane whose last read was its first Starlink one", () => {
+    const now = ENDED + 5 * DAY;
+    setSystemTime(new Date(now * 1000));
+    const db = makeFreshDb();
+    const reads: Read[] = [
+      [20, V],
+      [15, V],
+      [10, V],
+      [1, S],
+    ];
+    seed(db, [{ tail: "N20009", settled: ["negative", V], reads }], ENDED);
+    seed(db, [{ tail: "N20010", settled: ["negative", V], listedDaysAgo: 0, reads }], now);
+    recordSourceSuccess(db, "sheet_scrape", "UA", now * 1000);
+    // While checks run, a read that old is one we failed to follow up.
+    reconcileConsensus(db, now);
+    expect(countStarlinkPlanes(db, "UA")).toBe(0);
+    setUnitedChecksStop(STOP);
+    reconcileConsensus(db, now);
+    expect(countStarlinkPlanes(db, "UA")).toBe(1);
+    expect(lookup(db, "N20010", now)).toBe(true);
+    expect(lookup(db, "N20009", now)).toBe(false);
+    db.close();
+  });
+
+  test("a yes that rests on one Starlink read doesn't end when that read is three days old", () => {
+    setUnitedChecksStop(STOP);
+    const db = makeFreshDb();
+    const reads: Read[] = [
+      [14, V],
+      [12, V],
+      [6, V],
+      [2.8, S],
+    ];
+    seed(db, [{ tail: "N20013", listedDaysAgo: 40, reads }], ENDED);
+    for (const days of [0, 1, 3, 30, 60]) {
+      const now = ENDED + days * DAY;
+      setSystemTime(new Date(now * 1000));
+      recordSourceSuccess(db, "sheet_scrape", "UA", now * 1000);
+      reconcileConsensus(db, now);
+      expect(countStarlinkPlanes(db, "UA")).toBe(1);
+      expect(lookup(db, "N20013", now)).toBe(true);
+    }
+    db.close();
+  });
+
+  test("a jet listed as rebuilt is not a no on reads from before the rebuild was announced", () => {
+    setUnitedChecksStop(STOP);
+    const db = makeFreshDb();
+    const none: Read[] = [
+      [26, "None"],
+      [20, "None"],
+      [14, "None"],
+    ];
+    seed(
+      db,
+      [
+        { tail: "N20004", type: "CRJ-450", listedDaysAgo: 0, reads: none },
+        { tail: "N20005", type: "CRJ-450", listedDaysAgo: 0, reads: [...none, [3, V], [2, V]] },
+      ],
+      LATER
+    );
+    setSystemTime(new Date(LATER * 1000));
+    reconcileConsensus(db, LATER);
+    expect(lookup(db, "N20004", LATER)).toBe(true);
+    // Read as the new type, and on another provider: our own reads decide.
+    expect(lookup(db, "N20005", LATER)).toBe(false);
+    db.close();
+  });
+});
+
+test("a listing we hold a reading against is dated by the check, not by the hour we sorted it", () => {
+  setUnitedChecksStop(STOP);
+  const db = makeFreshDb();
+  const reads: Read[] = [
+    [9, V],
+    [4, V],
+  ];
+  seed(db, [{ tail: "N20006", settled: ["negative", V], reads }], ENDED);
+  seed(db, [{ tail: "N20007", listedDaysAgo: 1, reads }], LATER);
+  setSystemTime(new Date(LATER * 1000));
+  reconcileConsensus(db, LATER);
+  const [row] = getListedNotCounted(db, "UA", { now: LATER });
+  expect(row).toMatchObject({ TailNumber: "N20007", last_read_at: ENDED - 4 * DAY });
+  db.close();
+});
+
+test("a type page's flights are of the 30 days before the checks ended", () => {
+  expect(recentDays("UA")).toBe("last 30 days");
+  setUnitedChecksStop(STOP);
+  expect(recentDays("UA")).toBe("30 days to December 25, 2026");
+  expect(recentDays("AS")).toBe("last 30 days");
+});
+
+test("a plane nobody will check is not one we haven't checked yet", () => {
+  const plane = { tail_number: "N20011", starlink: "unknown" } as never;
+  expect(assignedWords(plane)).toBe("Not checked yet");
+  setUnitedChecksStop(STOP);
+  expect(assignedWords(plane)).toBe("Not checked");
+});
+
+describe("our count beside United's own figure says that our checks have ended", () => {
+  const ENDED_ASIDE = "(our last check of united.com was on December 25, 2026)";
+  const said = () => {
+    const stats = unitedAt(CLOCKS.jan1);
+    const head = deadlineHead({
+      code: "UA",
+      name: "United Airlines",
+      shortName: "United",
+      noun: "United Airlines aircraft",
+      stats,
+    } as never);
+    const passed = stats.projections.find((p) => p.target.countWords);
+    if (!head || !passed) throw new Error("no count for the day");
+    return {
+      description: head.description,
+      timeline: standingSentence(passed, "United") ?? "",
+      home: statedTargetsAnswer(stats.projections, "United") ?? "",
+      type: passedTargetNotes(stats.projections, "United").join(" "),
+      cite: head.cite,
+    };
+  };
+
+  test("wherever the sentence stands alone", () => {
+    for (const words of Object.values(said())) expect(words).not.toContain("last check");
+    setUnitedChecksStop(STOP);
+    const { cite, ...sentences } = said();
+    expect(sentences.timeline).toBe(
+      `Our count stood at 802 on Dec 31, 2026 ${ENDED_ASIDE}, 78 short of United's more than 880.`
+    );
+    for (const words of Object.values(sentences)) {
+      expect(words).toContain(`stood at 802 on Dec 31, 2026 ${ENDED_ASIDE}, 78 short`);
+    }
+    expect(cite).toContain("UTC; our last check of united.com was on December 25, 2026), 78 short");
+  });
+
+  test("and once under the install pace page's own count, before the day and after", () => {
+    const note =
+      "Our last check of united.com was on December 25, 2026, so a newer Starlink install may not show.";
+    expect(unitedPage(CLOCKS.jan1)).not.toContain("Our last check");
+    setUnitedChecksStop(STOP);
+    for (const clock of [CLOCKS.dec28, CLOCKS.jan1, CLOCKS.feb1]) {
+      expect(unitedPage(clock).split(note).length).toBe(2);
+    }
+  });
+});
+
+test("the page's own look-up of the next flight says that a no may be old, never a yes", () => {
+  const next = {
+    origin: "SFO",
+    destination: "EWR",
+    expected: LATER + 5 * HOUR,
+    zone: "America/Los_Angeles",
+    date: new Date(LATER * 1000).toISOString().slice(0, 10),
+    scheduled: true,
+    named: false,
+  };
+  const ask = { flightNumber: "UA99", airlineName: "United Airlines", daysOut: 0, next };
+  const seg = (starlink: boolean) => ({
+    tail_number: "N20012",
+    aircraft_model: "Boeing 737-900",
+    origin: "SFO",
+    destination: "EWR",
+    departure_time: next.expected,
+    hasStarlink: starlink,
+    verified_wifi: V,
+  });
+  const trust = (yes: boolean, noMayBeOld?: string) =>
+    nextFlightAnswer(
+      { ...ask, noMayBeOld } as NextFlightAsk,
+      (yes
+        ? {
+            hasStarlink: true,
+            confidence: "verified",
+            flights: [
+              { ...seg(true), departure_airport: "SFO", arrival_airport: "EWR", aircraft_type: V },
+            ],
+          }
+        : { hasStarlink: false, fallback: { segments: [seg(false)] } }) as never,
+      LATER
+    )?.trust;
+  expect(trust(false, "It may be old.")).toBe(`${trust(false)} It may be old.`);
+  expect(trust(true, "It may be old.")).toBe(trust(true) as string);
+});
+
 describe("what stands in for a check falls quiet", () => {
+  test("the sheet's unverified label moves no plane's flight lookup up", () => {
+    const db = makeFreshDb();
+    seed(db, [{ tail: "N20008", settled: ["negative", V], reads: [[2, V]] }], ENDED);
+    const now = ENDED + 10 * DAY;
+    const due = now + 5 * DAY;
+    db.query("UPDATE united_fleet SET next_check_after = ?").run(due);
+    const label = [{ tail: "N20008", label: "unverified" as const }];
+    setUnitedChecksStop(STOP);
+    expect(applySheetFitLabels(db, "UA", label, undefined, now)).toEqual([]);
+    setUnitedChecksStop(null);
+    expect(applySheetFitLabels(db, "UA", label, undefined, now)).toEqual(["N20008"]);
+    db.close();
+  });
+
   test("no alarm for the site, no hold on the pages' date, no age that climbs", () => {
     const db = makeFreshDb();
     recordSourceSuccess(db, "united_site", "UA", ENDED);
@@ -409,7 +650,12 @@ describe("no page, feed or tool answer says that we check united.com", () => {
       ],
       now - DAY - HOUR
     );
-    // Flightradar24's part: it names the plane for every flight.
+    app = createApp(db);
+  });
+
+  const day = (sec: number) => new Date(sec * 1000).toISOString().slice(0, 10);
+  /** Flightradar24's part: it names the plane for every flight. */
+  const nameEveryPlane = () =>
     setAssignmentFetcher(async (flight) => {
       const i = Number(flight.replace(/\D/g, "")) - 1000;
       const plane = PLANES[i];
@@ -425,13 +671,13 @@ describe("no page, feed or tool answer says that we check united.com", () => {
         } as never,
       ];
     });
-    app = createApp(db);
-  });
+  afterAll(() => setAssignmentFetcher(null));
 
-  const day = (sec: number) => new Date(sec * 1000).toISOString().slice(0, 10);
-  // A caller of its own each time, so no rate limit answers in a page's place.
+  // A caller of its own each time, with the look-up budget whole again, so no
+  // rate limit answers in a page's place and no answer goes without its plane.
   const from = () => {
     calls++;
+    nameEveryPlane();
     return { "cf-connecting-ip": `10.${(calls >> 8) & 255}.${calls & 255}.7` };
   };
   /** A body's sentences: markup out, JSON strings and calendar folds undone. */
@@ -470,6 +716,8 @@ describe("no page, feed or tool answer says that we check united.com", () => {
         "/methodology",
         "/how-to-check",
         "/airlines/united",
+        // The finished month that the planes listed 40 days ago fall in.
+        ...(host === HOSTS[0] ? [`/timeline/${day(now - 40 * DAY).slice(0, 7)}`] : []),
       ])
         paths.add(p);
       const tomorrow = day(now + 20 * HOUR);
@@ -529,7 +777,8 @@ describe("no page, feed or tool answer says that we check united.com", () => {
     /on united\.com yet/i,
     /\b(our|this tracker's) (own )?checks?\b[^.]*\b(still reads?|has not confirmed it yet|have not (settled|confirmed|read)( [a-z]+){0,3} yet|reads it|agrees|run all day)\b/i,
     /united\.com continuously|every few days|\bchecks a day\b/i,
-    /when our (own )?check (reads|agrees)|until our check|after our check/i,
+    /when our (own )?check (reads|agrees)|until our check(?!s of united\.com ended)|after our check/i,
+    /only once our checks settle/i,
   ];
 
   /** The day of the last check, in the forms the sentences give it. */
@@ -549,6 +798,8 @@ describe("no page, feed or tool answer says that we check united.com", () => {
     const mayBeOld = "so a newer Starlink install may not show";
     for (const [host, path, words] of [
       [HOSTS[0], `/check-flight/UA1009/${tomorrow}`, mayBeOld],
+      [HOSTS[0], "/check-flight/UA1009", mayBeOld],
+      [HOSTS[0], "/install-rate", mayBeOld],
       [HOSTS[0], `/cal/UA1009/${tomorrow}.ics`, mayBeOld],
       [HOSTS[1], `/api/check-any-flight?flight_number=UA1009&date=${tomorrow}`, mayBeOld],
       [HOSTS[0], "/fleet/N10015", "did not have Starlink when we last checked"],

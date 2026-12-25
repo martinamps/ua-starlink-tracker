@@ -528,7 +528,7 @@ export interface ScopedReader {
   getFleetEntryByTail(tail: string): ReturnType<typeof getFleetEntryByTail>;
   computeWifiConsensus(
     tail: string,
-    opts?: { sources?: readonly VerificationSource[] }
+    opts?: { sources?: readonly VerificationSource[]; asSwept?: boolean }
   ): WifiConsensus;
   bumpDiscoveryPriority(tail: string): void;
   /** The same four lookups for a tail found on one of this scope's flights.

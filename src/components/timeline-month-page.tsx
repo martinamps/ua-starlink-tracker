@@ -2,6 +2,7 @@ import React from "react";
 import { aircraftName, aircraftVariantName } from "../airlines/aircraft-families";
 import { AIRLINES, type SiteConfig, siteAirline } from "../airlines/registry";
 import { formatFactDate } from "../airlines/rollout-facts";
+import { checksEndedOn } from "../airlines/united-checks";
 import { airportCityWithCode } from "../utils/airport-places";
 import { type MonthAccount, type MonthPace, addMonths } from "../utils/month-account";
 import { PROVIDER_LABEL } from "./fleet/providers";
@@ -143,6 +144,7 @@ export default function TimelineMonthPage({
   const listed = a.listings.length;
   const listedTier = listed - a.verified;
   const verifySite = AIRLINES[cfg.code]?.verifySite;
+  const ended = checksEndedOn(verifySite ?? "");
   const batch = a.batchDays.reduce((n, d) => n + d.installs, 0);
 
   return (
@@ -175,13 +177,16 @@ export default function TimelineMonthPage({
         <p className="mt-4 text-sm text-secondary leading-relaxed text-pretty">
           Every figure here counts the aircraft in our count today, each dated by the day we listed
           it with Starlink, not the day its antenna went on. That is not always the count shown on
-          the day: a plane listed late in a month can enter the count only once our checks settle
-          it, and a plane taken out of the count leaves these figures.{" "}
+          the day:{" "}
+          {ended
+            ? `until our checks of ${verifySite} ended on ${ended}, a plane listed late in a month could enter the count only once they settled it`
+            : "a plane listed late in a month can enter the count only once our checks settle it"}
+          , and a plane taken out of the count leaves these figures.{" "}
           {verifySite && listedTier > 0 && (
             <>
               Our own check of {verifySite} had read Starlink on <StatInline n={a.verified} /> of
-              the {fmt(listed)} by {asOf}; the other <StatInline n={listedTier} /> are counted on
-              their listing and marked below.{" "}
+              the {fmt(listed)} by {ended ?? asOf}; the other <StatInline n={listedTier} /> are
+              counted on their listing and marked below.{" "}
             </>
           )}
           {batch > 0 &&

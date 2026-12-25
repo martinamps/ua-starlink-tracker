@@ -52,6 +52,12 @@ import { checksEndedOn } from "../airlines/united-checks";
  * the jet did not fly, or the reads failed. Past it nothing is lost but
  * time: the ordinary rule still counts the tail on its next reads. A count
  * already standing has no such limit; it was made on a fresh read.
+ *
+ * Once our checks of united.com have stopped (united-checks.ts), the age is
+ * taken at the last answered one, as the 30 days of reads are. No follow-up
+ * was missed: the read is our last word on the jet, no next read can count it,
+ * and a listing that comes later agrees with it. The rest of the rule stands:
+ * the sheet has to list the tail itself, and no read may contradict it.
  */
 export const FIRST_READ_MAX_AGE_SECS = 72 * 3600;
 

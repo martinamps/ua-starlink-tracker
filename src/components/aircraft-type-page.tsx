@@ -8,6 +8,7 @@ import {
   type TypeFaqItem,
   factText,
   fleetTargetNotes,
+  recentDays,
   sheetComparison,
   targetFact,
   tenantCopy,
@@ -529,7 +530,7 @@ function FlightsSection({
   const caption = starlinkOnly
     ? `Flights that recently had a Starlink ${def.short}.`
     : SHARE_KINDS.has(answer.kind)
-      ? "Most frequent in the last 30 days."
+      ? `Most frequent in the ${recentDays(data.airline)}.`
       : rebuilt
         ? // A rebuilt one may fly these with Starlink, and nothing we read
           // tells the two apart until its tail is checked.

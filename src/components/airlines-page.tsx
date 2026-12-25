@@ -1430,7 +1430,7 @@ export function AirlineDetailPage({
           <p className="text-sm text-muted leading-relaxed mt-3">
             {checkedPlaneByPlane(cfg)
               ? ended
-                ? `Checked plane by plane against ${cfg.verifySite} until ${ended}, and since then against the community fleet sheet and flights.`
+                ? `Checked plane by plane against ${cfg.verifySite} until ${ended}. Changes since then come from a community fleet sheet and flights.`
                 : `Checked plane by plane against ${cfg.verifySite}.`
               : partlyByType(cfg)
                 ? `Part of the fleet follows aircraft type, per ${cfg.shortName}'s announcements. ${restOfFleetNote(cfg)}`

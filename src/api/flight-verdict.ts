@@ -579,7 +579,10 @@ export function resolveTailVerdict(
     // sources (alaska-json/qatar equipment inference) may still settle the
     // verdict, but at the spreadsheet/'likely' tier — a type rule must never
     // wear the same label as a united.com-observed banner.
-    const observed = reader.computeWifiConsensus(tail, { sources: OBSERVED_WIFI_SOURCES });
+    const observed = reader.computeWifiConsensus(tail, {
+      sources: OBSERVED_WIFI_SOURCES,
+      asSwept: true,
+    });
     if (observed.verdict === "Starlink") {
       return { hasStarlink: true, confidence: "verified", ...base };
     }
@@ -587,7 +590,8 @@ export function resolveTailVerdict(
     // provider, and is never "verified".
     const exit = shopExitFactsOf(sp);
     if (exit) return { hasStarlink: true, confidence: "spreadsheet", shop_exit: exit, ...base };
-    const consensus = observed.verdict !== null ? observed : reader.computeWifiConsensus(tail);
+    const consensus =
+      observed.verdict !== null ? observed : reader.computeWifiConsensus(tail, { asSwept: true });
     if (consensus.verdict === "Starlink") {
       return { hasStarlink: true, confidence: "spreadsheet", ...base };
     }

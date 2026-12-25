@@ -2,9 +2,9 @@
  * Whether the server checks planes on united.com, and what the pages say when
  * it doesn't.
  *
- * UNITED_CHECKS_STOP is the one switch. While it holds a time, nothing here
- * asks united.com for anything: the checker itself refuses
- * (united-starlink-checker.ts), so no job, script or later caller can. The
+ * UNITED_CHECKS_STOP is the one switch. While it holds a time, neither the
+ * server nor a script asks united.com for anything: the checker itself refuses
+ * (united-starlink-checker.ts), so no later caller can either. The
  * jobs around it fall quiet, and every page, feed and tool answer dates what
  * united.com told us. Setting it to null turns all of that back at once:
  *
@@ -74,6 +74,11 @@ export function noMayBeOldNote(site: string): string {
   return last ? `Our${last.slice(3)}, so a newer Starlink install may not show.` : "";
 }
 
+/** For a plane no check of ours has read: "yet" only while one can still come. */
+export function notCheckedLabel(): string {
+  return `Not checked${stop ? "" : " yet"}`;
+}
+
 export class UnitedChecksStopped extends Error {
   constructor() {
     super("Checks of united.com are stopped (UNITED_CHECKS_STOP in src/airlines/united-checks.ts)");
@@ -95,7 +100,7 @@ export function assertUnitedCheckAllowed(url: string): void {
   if (stop && isUnitedSite(url)) throw new UnitedChecksStopped();
 }
 
-/** noMayBeOldNote as the sentence that ends a no, with its space; "" while the checks run. */
+/** noMayBeOldNote as the sentence after a no or a count, with its space; "" while the checks run. */
 export function afterNo(site: string): string {
   const note = noMayBeOldNote(site);
   return note && ` ${note}`;
