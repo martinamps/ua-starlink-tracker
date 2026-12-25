@@ -87,6 +87,7 @@ import {
   logResolvedAssignments,
   noteUnreadAircraft,
   tailStarlinkFlag,
+  wasDepartureReturned,
   withdrawUnreturnedSightings,
 } from "./assignment-log";
 import {
@@ -663,6 +664,9 @@ export interface ScopedReader {
   /** The last lookup to return a departure of the flight on that local date
    * named an aircraft there we could not read. */
   hasUnreadAircraft(variants: readonly string[], depDate: string, orLater?: boolean): boolean;
+  /** Whether any lookup returned one of the flight's departures on that local
+   * date, with an aircraft or without; spans operatingPartners. */
+  wasDepartureReturned(variants: readonly string[], depDate: string): boolean;
 
   getQatarScheduleStats(): {
     total: number;
@@ -1031,6 +1035,7 @@ function buildReader(db: Database, scope: Scope): ScopedReader {
           departed_at: r.departed_at,
         }))
       ),
+    wasDepartureReturned: (v, d) => wasDepartureReturned(db, withOperatingPartners(airlines), v, d),
     hasUnreadAircraft: (v, d, orLater) =>
       hasUnreadAircraft(db, withOperatingPartners(airlines), v, d, orLater),
 

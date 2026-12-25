@@ -31,9 +31,12 @@ import {
   type FlightRoute,
   Fr24UnavailableError,
   MIN_REQUEST_INTERVAL,
+  dayGapOf,
   lastFr24SlotOwner,
   resetFr24SlotClock,
+  setDayGap,
 } from "./flightradar24-api";
+import type { DayGap } from "./fr24-listing";
 import {
   LookupBudget,
   NO_STANDING,
@@ -257,6 +260,17 @@ export function withoutSegments(
   return kept;
 }
 
+/**
+ * The days the lookup behind these segments lists the number on, before and
+ * after the date asked, where its list passes that date and holds no flight on
+ * it. Undefined for every other lookup: one that failed, came back empty or
+ * stopped short says nothing of the kind.
+ */
+export function lookupDayGap(segments: FallbackSegment[] | null | undefined): DayGap | undefined {
+  const answer = lookupAnswerBehind(segments);
+  return answer && dayGapOf(answer);
+}
+
 const trimmed = (text: string | null | undefined): string | null =>
   typeof text === "string" ? text.trim() : null;
 
@@ -293,6 +307,7 @@ function readableLegs(raw: Assignment): Assignment {
     });
   }
   unreadLegs.set(legs, unread);
+  setDayGap(legs, dayGapOf(raw));
   return legs;
 }
 

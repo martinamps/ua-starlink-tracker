@@ -231,6 +231,11 @@ const SCHEMAS: Record<string, Schema> = {
         ),
         "The flight's legs listed as cancelled that date. Without `cancelled` or `possibly_cancelled`, the answer is about its other legs. Absent when there are none."
       ),
+      not_listed: obj(
+        { previous: str("YYYY-MM-DD"), next: str("YYYY-MM-DD") },
+        ["previous", "next"],
+        "Set when a live lookup lists the flight number on days before and after the date asked and not on it, with the nearest of each. The flight may not run that day, so no odds are given. Absent otherwise."
+      ),
       leg: ref("Leg"),
       flights: arr(
         ref("CheckFlightFlight"),

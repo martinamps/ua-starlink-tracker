@@ -92,6 +92,9 @@ export interface CheckFlightBody {
   /** The legs listed as cancelled: all of them where `cancelled` or
    * `possibly_cancelled`, else the ones beside the legs this answer is about. */
   cancelled_legs?: Array<{ origin: string; destination: string; confirmed?: boolean }>;
+  /** The live lookup lists the number on these days, before and after the
+   * date asked, and not on it. */
+  not_listed?: { previous: string; next: string };
 }
 
 type MaybeCancelled = { confirmed?: boolean };
@@ -1049,6 +1052,20 @@ function answerCard(body: CheckFlightBody, ctx: AnswerContext): FlightAnswer {
       headline,
       firm: false,
       html: card("unknown", headline, `<p class="mt-2 text-sm text-secondary">${esc(text)}</p>`),
+    };
+  }
+
+  if (body.not_listed) {
+    const headline = `We find no ${on}`;
+    const day = (date: string) =>
+      `<a href="/check-flight/${encodeURIComponent(fn)}/${encodeURIComponent(date)}" rel="nofollow" class="text-accent hover:underline">${esc(monthDay(date, ctx.nowSec))}</a>`;
+    const { previous, next } = body.not_listed;
+    const text = `The schedule we read has it on ${day(previous)} and next on ${day(next)}, so ${esc(monthDay(ctx.date, ctx.nowSec))} may be a day it doesn't fly. We could be missing it: check the date and number with ${ctx.airlineName}.`;
+    return {
+      tone: "unknown",
+      headline,
+      firm: false,
+      html: card("unknown", headline, `<p class="mt-2 text-sm text-secondary">${text}</p>`),
     };
   }
 

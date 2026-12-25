@@ -1,5 +1,6 @@
 /**
- * The live lookup of a flight number that flies several legs a day. The stand-in feed answers as we believe
+ * The live lookup of a flight number that flies several legs a day, and of one
+ * that doesn't fly on the day asked. The stand-in feed answers as we believe
  * FR24 does, latest flight first from 12 days ahead, and in each other way it
  * may turn out to: refusing the longer list, cutting it, or in another order.
  *
@@ -24,9 +25,11 @@ import {
   noteListReply,
   resetListRows,
 } from "../src/api/fr24-listing";
+import { type AnswerContext, renderFlightAnswer } from "../src/client/flight-answer";
+import { updateFlights } from "../src/database/database";
 import { COUNTERS, metrics, normalizeListRows } from "../src/observability/metrics";
 import { createApp } from "../src/server/app";
-import { addFleet, addPlane, jsonOf, makeFreshDb, utc } from "./helpers";
+import { addFleet, addPlane, jsonOf, makeFreshDb, mcpTool, utc } from "./helpers";
 
 const UA = SITES.united.canonicalHost;
 const HOUR = 3600;
@@ -335,6 +338,170 @@ describe("a long list that keeps coming to nothing", () => {
     expect(listRows(NOW)).toBe(25);
     noteListReply("assignments", 25, [], "united", NOW + 1);
     expect(listRows(NOW + 1)).toBe(50);
+  });
+});
+
+describe("a number that doesn't fly on the day asked", () => {
+  const SAID =
+    "We find no UA225 on 2026-12-25. The schedule we read has it on 2026-12-24 and next on 2026-12-26, so 2026-12-25 may be a day it doesn't fly. We could be missing it: check the date and number with United.";
+  beforeEach(() => {
+    service.rows = schedule(1, [TOMORROW]);
+  });
+
+  test("the API says so with one new key, and gives no odds", async () => {
+    expect(await check(TOMORROW)).toEqual({
+      hasStarlink: null,
+      confidence: "no_data",
+      message: SAID,
+      not_listed: { previous: "2026-12-24", next: "2026-12-26" },
+      flights: [],
+    });
+    expect(asked).toHaveLength(1);
+    // The days it does fly answer as ever.
+    expect((await check(TODAY)).hasStarlink).toBe(true);
+  });
+
+  test("a partner's flight sold under our number keeps its odds", async () => {
+    expect(await check(TOMORROW, "", "UA6999")).toHaveProperty("not_listed");
+    expect(await check(TOMORROW, "", "UA7000")).not.toHaveProperty("not_listed");
+  });
+
+  test("a leg asked for gets the same answer", async () => {
+    const body = await check(TOMORROW, "&origin=RNO&destination=DEN");
+    expect(body).toMatchObject({ message: SAID, leg: { match: "no_data", otherLegs: [] } });
+    expect(body).not.toHaveProperty("prediction");
+  });
+
+  test("an assistant is told the same", async () => {
+    const { text } = await mcpTool(createApp(db), UA, "check_flight", {
+      flight_number: "UA225",
+      date: TOMORROW,
+    });
+    expect(text).toContain(SAID);
+    expect(text).not.toMatch(/\d%|probability/);
+    expect(asked).toHaveLength(1);
+  });
+
+  test("the card names the days it does fly, and links them", async () => {
+    const body = await check(TOMORROW);
+    const ctx = {
+      flightNumber: "UA225",
+      date: TOMORROW,
+      nowSec: NOW,
+      daysOut: 1,
+      airlineName: "United",
+    } as unknown as AnswerContext;
+    const answer = renderFlightAnswer(body as never, ctx);
+    expect(answer).toMatchObject({
+      headline: "We find no UA225 on Dec 25",
+      tone: "unknown",
+      firm: false,
+    });
+    expect(answer.html).toContain('href="/check-flight/UA225/2026-12-24"');
+    expect(answer.html).toContain('href="/check-flight/UA225/2026-12-26"');
+    expect(answer.html).toContain("may be a day it doesn't fly");
+    expect(answer.html).toContain("check the date and number with United");
+    expect(answer.html).not.toMatch(/\d%/);
+  });
+
+  test("several days off at once name the nearest day on each side", async () => {
+    service.rows = schedule(1, ["2026-12-23", TODAY, TOMORROW, "2026-12-26"]);
+    expect((await check(TOMORROW)).not_listed).toEqual({
+      previous: "2026-12-22",
+      next: "2026-12-27",
+    });
+  });
+
+  test("a list cut to 25 that still passes the day counts", async () => {
+    service.cap = 25;
+    expect(await check(TOMORROW)).toHaveProperty("not_listed");
+  });
+
+  describe("anything newer or our own that says it flies outweighs the list", () => {
+    const leg = {
+      flight_number: "UA225",
+      departure_airport: "RNO",
+      arrival_airport: "DEN",
+      departure_time: utc("2026-12-25T15:00:00Z"),
+      arrival_time: utc("2026-12-25T17:00:00Z"),
+    };
+    /** One lookup that lists tomorrow's flight on this plane, two hours before the list drops it. */
+    const seenEarlier = async (tail: string) => {
+      const dropped = service.rows;
+      const at = dropped.findIndex((r) => dayInList([r], TODAY).reach === "date");
+      service.rows = dropped.toSpliced(at, 0, row("RNO", "DEN", leg.departure_time, tail));
+      const body = await check(TOMORROW);
+      expect(body).not.toHaveProperty("not_listed");
+      service.rows = dropped;
+      clock(NOW + 2 * HOUR);
+      return body;
+    };
+
+    test("a plane put on it, then settled as not having Starlink", async () => {
+      addPlane(db, "N37503", "Starlink", { aircraft: "Boeing 737 MAX 9" });
+      addFleet(db, "N37503", "negative", {
+        aircraftType: "Boeing 737 MAX 9",
+        verifiedWifi: "Viasat",
+      });
+      updateFlights(db, "N37503", [leg]);
+      const body = await check(TOMORROW);
+      expect(body.hasStarlink).toBe(false);
+      expect(body).not.toHaveProperty("not_listed");
+    });
+
+    test("a plane put on it after the list was read, while that read is still in use", async () => {
+      expect(await check(TOMORROW)).toHaveProperty("not_listed");
+      updateFlights(db, PLANE, [leg]);
+      const body = await check(TOMORROW);
+      expect(asked).toHaveLength(1);
+      expect(body.hasStarlink).toBe(true);
+      expect(body).not.toHaveProperty("not_listed");
+    });
+
+    test("a plane an earlier lookup saw on it, since taken off", async () => {
+      expect((await seenEarlier(PLANE)).hasStarlink).toBe(true);
+      db.query("DELETE FROM upcoming_flights").run();
+      expectOdds(await check(TOMORROW));
+      expect(asked).toHaveLength(2);
+    });
+
+    test("a plane an earlier lookup saw on it and couldn't read", async () => {
+      await seenEarlier("not a tail");
+      expect(db.query("SELECT 1 FROM flight_assignment_log").all()).toHaveLength(0);
+      expectOdds(await check(TOMORROW));
+      expect(asked).toHaveLength(2);
+    });
+
+    test("a newer lookup of the day after, while the older list is still in use", async () => {
+      expect(await check(TOMORROW)).toHaveProperty("not_listed");
+      // The flight is added, and has no plane yet.
+      const at = service.rows.findIndex((r) => dayInList([r], TODAY).reach === "date");
+      service.rows.splice(at, 0, row("RNO", "DEN", leg.departure_time));
+      await check("2026-12-26");
+      expectOdds(await check(TOMORROW));
+      expect(asked).toHaveLength(2);
+    });
+
+    test("a row that flies beside old ones that don't, in the same reply", async () => {
+      const old = row("RNO", "DEN", leg.departure_time, "N37504") as unknown as {
+        status: unknown;
+      };
+      old.status = { text: "Canceled", generic: { status: { text: "canceled" } } };
+      const at = service.rows.findIndex((r) => dayInList([r], TODAY).reach === "date");
+      for (const both of [
+        [old as unknown as Row, row("RNO", "DEN", leg.departure_time, PLANE)],
+        [row("RNO", "DEN", leg.departure_time, PLANE), old as unknown as Row],
+      ]) {
+        resetFr24SlotClock();
+        useFeed();
+        const without = service.rows;
+        service.rows = without.toSpliced(at, 0, ...both);
+        const body = await check(TOMORROW);
+        service.rows = without;
+        expect(body.hasStarlink).toBe(true);
+        expect(body).not.toHaveProperty("not_listed");
+      }
+    });
   });
 });
 

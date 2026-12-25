@@ -657,6 +657,31 @@ export function hasUnreadAircraft(
   }
 }
 
+/**
+ * Did any lookup, of whichever date, return one of the flight's departures on
+ * that local date. Every departure returned has its row here, marked or
+ * cleared (noteUnreadAircraft), with or without an aircraft.
+ */
+export function wasDepartureReturned(
+  db: Database,
+  airlines: readonly string[],
+  variants: readonly string[],
+  depDate: string
+): boolean {
+  if (variants.length === 0) return false;
+  const a = airlineIn(airlines);
+  try {
+    return !!db
+      .query(
+        `SELECT 1 FROM unread_aircraft_log
+         WHERE ${a.sql} AND flight_number IN (${placeholders(variants)}) AND dep_date = ? LIMIT 1`
+      )
+      .get(...a.params, ...variants, depDate);
+  } catch {
+    return false;
+  }
+}
+
 /** Rows leaving the log move to flown_assignments, which trims at a year. */
 export function pruneAssignmentLog(db: Database, now: number): void {
   const cutoff = utcDate(now - ASSIGNMENT_LOG_RETENTION_DAYS * DAY_SEC);

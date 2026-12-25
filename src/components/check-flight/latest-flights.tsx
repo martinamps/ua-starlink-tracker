@@ -73,7 +73,7 @@ export function LatestFlights({
     <Section title={`Latest ${fn} flights`} id={id} className={className}>
       <p className="mb-3 text-sm text-secondary text-pretty">
         {latestFlightsCount(fn, flights)}
-        {belowOdds ? ` ${oddsWeighNote(earlierWeighed)}` : ""}
+        {belowOdds && <span data-odds-note=""> {oddsWeighNote(earlierWeighed)}</span>}
       </p>
       <ul className="divide-y divide-subtle text-sm">
         {flights.map((f) => {

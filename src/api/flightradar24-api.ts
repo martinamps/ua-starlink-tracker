@@ -18,6 +18,7 @@ import { info, warn } from "../utils/logger";
 import { sleep } from "../utils/sleep";
 import { fr24Fetch } from "./fr24-browser-transport";
 import {
+  type DayGap,
   type ListReply,
   failedReply,
   listRowsWithin,
@@ -359,6 +360,17 @@ export interface FlightRoute {
 
 type Fr24Fetch = typeof fr24Fetch;
 
+// Beside the legs of one lookup, the days its number is listed around a date
+// it isn't on (dayInList). Kept off the array, whose shape its readers share.
+const dayGaps = new WeakMap<object, DayGap>();
+
+/** The days a lookup's reply lists the number on, before and after a date it has no flight on. */
+export const dayGapOf = (legs: object): DayGap | undefined => dayGaps.get(legs);
+
+export function setDayGap(legs: object, gap: DayGap | undefined): void {
+  if (gap) dayGaps.set(legs, gap);
+}
+
 /** The local date a lookup asks about, from the noon UTC it is asked by. */
 const askedDate = (targetDateUnix: number) =>
   new Date(targetDateUnix * 1000).toISOString().slice(0, 10);
@@ -696,7 +708,7 @@ export class FlightRadar24API {
             status: "success",
             airline,
           });
-          note(flights);
+          const gap = note(flights);
           countStatusWords(flights, "assignments", airline);
 
           const cancelled = cancelledEntries(flights);
@@ -728,7 +740,9 @@ export class FlightRadar24API {
             });
           }
 
-          return out.sort(flyingOrder);
+          out.sort(flyingOrder);
+          setDayGap(out, gap);
+          return out;
         },
         {
           airline,

@@ -200,6 +200,7 @@ import {
   legSubject,
   legsHeldTogether,
   normalizeAirportCode,
+  notListedText,
   oddsBeforeAircraft,
   parseLegQuery,
   plannerStoredNo,
@@ -1905,6 +1906,15 @@ function checkFlightBody(
         ...cancelledFields(verdict),
         flights: [],
       };
+    case "not_listed":
+      return {
+        ...answer,
+        confidence: summary.confidence,
+        message: withLegNote(notListedText(verdict, date), verdict),
+        not_listed: verdict.listed,
+        ...legField(verdict),
+        flights: [],
+      };
     default: {
       const exhaustive: never = verdict;
       return exhaustive;
@@ -2122,6 +2132,7 @@ async function checkAnyFlight(
       });
     // Structurally unreachable on the hub: lookupTail is null, and a logged
     // sighting is read back only as a no (storedTailSightings).
+    case "not_listed":
     case "fr24":
       throw new Error(`unexpected verdict kind ${verdict.kind} on hub check-any-flight`);
     default: {

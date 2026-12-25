@@ -184,6 +184,7 @@ import {
   listedWording,
   negativeWifi,
   normalizeAirportCode,
+  notListedText,
   otherLegNote,
   parseLegQuery,
   plannerStoredNo,
@@ -1897,6 +1898,14 @@ export async function renderCheckFlightVerdict(
       return textResult(
         withLegNote(
           `⚠️ ${cancelledText(verdict, date)} ${verdict.legs.every((l) => l.confirmed) ? "No aircraft and no Starlink odds apply unless it is put back on." : "We hold no aircraft for it now."}`,
+          verdict
+        )
+      );
+
+    case "not_listed":
+      return textResult(
+        withLegNote(
+          `⚠️ ${notListedText(verdict, date)} No Starlink odds are given for a flight that may not run.`,
           verdict
         )
       );
