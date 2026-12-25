@@ -156,6 +156,21 @@ describe("the erase", () => {
     expect(db.query("PRAGMA integrity_check").values()).toEqual([["ok"]]);
   });
 
+  test("nor a plane number, whose index keeps copies when its pages split", () => {
+    db.exec("PRAGMA journal_mode = WAL");
+    db.transaction(() => {
+      for (let i = 0; i < 3000; i++) {
+        // None among the first, whose table pages are split, as on the live table.
+        const claimed_tail = i >= 500 ? `N${i}-SECRET` : null;
+        report({ reported_at: DUE - 4e6 + i * 600, claimed_flight: null, claimed_tail });
+      }
+    })();
+    erase();
+    expect(emptyWriteAheadLog(db)).toBe(true);
+    expect(readFileSync(path).toString("latin1")).not.toContain("SECRET");
+    expect(db.query("PRAGMA integrity_check").values()).toEqual([["ok"]]);
+  });
+
   test("nor one that the row's earlier rewrites left behind", () => {
     db.exec("PRAGMA journal_mode = WAL");
     // Enough rows that no first page is split any more, as on the live table.

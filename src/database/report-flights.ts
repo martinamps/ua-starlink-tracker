@@ -40,7 +40,11 @@ export function eraseReportFlights(
     for (;;) {
       const { changes } = step.run(nowSec - windowSec, rowsPerStep);
       erased += changes;
-      if (changes < rowsPerStep) return erased;
+      if (changes < rowsPerStep) break;
     }
+    // A page of the index keeps a copy of what moved off it when it split, and
+    // blanking the entry doesn't reach that: only new pages leave it behind.
+    if (erased > 0) db.exec("REINDEX idx_passenger_reports_tail");
+    return erased;
   });
 }
