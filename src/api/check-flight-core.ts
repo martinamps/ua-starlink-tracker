@@ -1815,6 +1815,8 @@ function assignmentRowsOn(
   //    is the scheduled one, and a delayed flight's plane can still be swapped;
   //  - the aircraft last seen on the departure was seen close to it (near)
   //    with a flag read on the flight's day, and was never withdrawn;
+  //  - a read showed the flight gone, or a day has passed since it was due in
+  //    (left): one still at the gate after midnight can change planes;
   //  - and, stricter than the page, the plane's schedule still held the
   //    flight when its departure time passed (getFlaggedLogRows), so a plane
   //    our own read saw leave the flight is never told as having flown it.
@@ -1824,7 +1826,7 @@ function assignmentRowsOn(
   // tells flown flights, the page does it in a card of its own (flownAnswerFor).
   const flown = (held: readonly FlightAssignmentRow[]) => {
     const heldFrom = new Set(held.map((r) => toIata(r.departure_airport)));
-    const departures = flownDepartureRecords(reader.getAssignmentHistory(variants, date));
+    const departures = flownDepartureRecords(reader.getAssignmentHistory(variants, date), now);
     const dateOver = departures.every(({ dep }) =>
       datePassed({
         date,
@@ -1835,8 +1837,8 @@ function assignmentRowsOn(
     );
     if (!dateOver) return [];
     const records = departures.filter(
-      ({ dep, record, near, flagAsOfFlight }) =>
-        near && flagAsOfFlight && record.starlink === 1 && !heldFrom.has(dep)
+      ({ dep, record, near, left, flagAsOfFlight }) =>
+        near && left && flagAsOfFlight && record.starlink === 1 && !heldFrom.has(dep)
     );
     if (records.length === 0) return [];
     const flagged = reader.getFlaggedLogRows(variants, date);
