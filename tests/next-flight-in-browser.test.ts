@@ -92,6 +92,9 @@ async function open(
     (url) => url.hostname !== "127.0.0.1",
     (route) => route.abort()
   );
+  // The web fonts are optional: a load that gets one late keeps the machine's
+  // own, whose lines can stand a pixel off, and two loads are compared here.
+  await context.route("**/static/fonts/**", (route) => route.abort());
   if (opts.before) await context.addInitScript(opts.before);
   const page = await context.newPage();
   await page.goto(`${origin}/check-flight/${fn}`, { waitUntil: "load" });
