@@ -6,7 +6,7 @@
 
 import { describe, expect, test } from "bun:test";
 import { SITES } from "../src/airlines/registry";
-import { IN_AIR_SCHEDULE_STALE_SEC } from "../src/components/home/in-air";
+import { IN_AIR_SCHEDULE_STALE_SEC } from "../src/components/fleet/in-the-air";
 import { createApp } from "../src/server/app";
 import { addFleet, addPlane, bodyOf as fetched, makeSyntheticDb, readableText } from "./helpers";
 
@@ -109,6 +109,16 @@ describe("the United homepage's in-the-air line", () => {
     expect(text).toStartWith("Flight schedules were last refreshed");
     expect(text).toContain("no count of Starlink planes in the air right now");
     expect(text).not.toMatch(/\d+ Starlink planes? in the air/);
+  });
+
+  test("/fleet says the same of a schedule gone quiet, and counts nothing", async () => {
+    const app = world(3, IN_AIR_SCHEDULE_STALE_SEC + 600);
+    const fleet = await bodyOf(app, "/fleet", UA);
+    expect(fleetCount(fleet)).toBeUndefined();
+    expect(fleet).not.toContain("in-the-air-data");
+    const said = words(line(await bodyOf(app, "/", UA)));
+    expect(said).toStartWith("Flight schedules were last refreshed");
+    expect(words(fleet)).toContain(said);
   });
 
   test("another source gone quiet doesn't hide a fresh schedule's count", async () => {

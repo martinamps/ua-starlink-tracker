@@ -6516,6 +6516,21 @@ export function sightingTally(
   nowSec = Math.floor(Date.now() / 1000),
   oneDay?: OneDayPair[]
 ): SightingTally {
+  const steps = sightingTallySteps(reader, nowSec, oneDay);
+  let step = steps.next();
+  while (!step.done) step = steps.next();
+  return step.value;
+}
+
+/** Flight numbers tallied between two yields of sightingTallySteps. */
+const TALLIED_PER_STEP = 250;
+
+/** sightingTally in steps, for a caller that pauses between them. */
+export function* sightingTallySteps(
+  reader: ScopedReader,
+  nowSec = Math.floor(Date.now() / 1000),
+  oneDay?: OneDayPair[]
+): Generator<void, SightingTally> {
   const tally: SightingTally = {
     credited: 0,
     old_route: 0,
@@ -6526,10 +6541,14 @@ export function sightingTally(
     one_day_unconfirmed: 0,
   };
   if (reader.scope === "ALL") return tally;
+  yield;
   const index = legIndex(reader);
+  yield;
   const fleet = legFleet(reader);
+  let tallied = 0;
   for (const [fn, legs] of index.legs) {
     if (!index.adsb.has(fn)) continue;
+    if (tallied++ % TALLIED_PER_STEP === 0) yield;
     const schedule = legSchedule(legs);
     const pairs = new Set(
       schedule.perDay.filter((l) => l.departure_time <= nowSec).map((l) => pairOf(l))

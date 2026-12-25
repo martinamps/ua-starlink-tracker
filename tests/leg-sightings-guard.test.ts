@@ -30,6 +30,7 @@ import {
   predictRoute,
   routeBaseline,
   sightingTally,
+  sightingTallySteps,
 } from "../src/scripts/starlink-predictor";
 import { createApp } from "../src/server/app";
 import { addFleet, addPlane, makeFreshDb, mcpTool } from "./helpers";
@@ -370,6 +371,20 @@ describe("sightings count on a leg only where they could be that leg", () => {
     expect(tally.credited).toBeGreaterThanOrEqual(13 + 20 + 7);
     for (const k of Object.keys(tally)) expect(normalizeSightingOutcome(k)).toBe(k);
     expect(normalizeSightingOutcome("UA182")).toBe("other");
+  });
+
+  test("the tally taken in steps is the tally, and stops on the way", () => {
+    const whole: OneDayPair[] = [];
+    const inSteps: OneDayPair[] = [];
+    const tally = sightingTally(reader(), now, whole);
+    const steps = sightingTallySteps(reader(), now, inSteps);
+    let stops = 0;
+    let step = steps.next();
+    for (; !step.done; step = steps.next()) stops++;
+    expect(step.value).toEqual(tally);
+    expect(inSteps).toEqual(whole);
+    // Before each of its two loads, and before the first numbers.
+    expect(stops).toBeGreaterThanOrEqual(3);
   });
 });
 
