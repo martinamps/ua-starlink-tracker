@@ -17,6 +17,7 @@
 import type { FleetFamily, FleetTail } from "../types";
 import { normalizeAircraftType } from "./aircraft-families";
 import { formatFactDate } from "./rollout-facts";
+import { checksEndedOn } from "./united-checks";
 
 export interface TypeConversion {
   /** Family the rebuilt aircraft come from (normalizeAircraftType). */
@@ -218,10 +219,13 @@ export function announcedAnswer(m: AnnouncedType): { headline: string; sentence:
   const { conv, airline } = m;
   const claim = `${airline} says its ${conv.short} comes with Starlink Wi-Fi, free for MileagePlus members.`;
   const v = m.verified.length + m.verifiedOldName.length;
+  const ended = checksEndedOn(m.site);
   const ours =
     v === 0
-      ? `We haven't verified a ${conv.short} on ${m.site} yet.`
-      : `We've verified ${tailsWord(v)} with Starlink on ${m.site}.`;
+      ? ended
+        ? `Our checks of ${m.site} ended on ${ended} without verifying a ${conv.short}.`
+        : `We haven't verified a ${conv.short} on ${m.site} yet.`
+      : `We've verified ${tailsWord(v)} with Starlink on ${m.site}${ended ? ` up to ${ended}` : ""}.`;
   const n = m.listed.length;
   const listed =
     n === 0
@@ -249,7 +253,7 @@ export function announcedFaq(m: AnnouncedType): Array<{ q: string; a: string }> 
     },
     {
       q: `How do I know if my flight has a ${conv.short}?`,
-      a: `${airline} assigns the aircraft about 1–2 days before departure. Check your flight then: a rebuilt jet may still show as a ${conv.fromShort} in flight data until we verify its tail.`,
+      a: `${airline} assigns the aircraft about 1–2 days before departure. Check your flight then: a rebuilt jet may still show as a ${conv.fromShort} in flight data${checksEndedOn(m.site) ? "" : " until we verify its tail"}.`,
     },
   ];
 }

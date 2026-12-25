@@ -21,6 +21,7 @@
 import { Database } from "bun:sqlite";
 import { writeFileSync } from "node:fs";
 import { AIRLINES } from "../airlines/registry";
+import { exitWhileUnitedChecksStopped } from "../airlines/united-checks";
 import { FlightRadar24API } from "../api/flightradar24-api";
 import { DB_PATH, extractFlightNumber, unitedLookupDate } from "../utils/constants";
 import { sleep } from "../utils/sleep";
@@ -227,6 +228,7 @@ async function verifyTail(
 }
 
 async function main() {
+  exitWhileUnitedChecksStopped();
   const args = process.argv.slice(2);
   const delayMs = Number(args.find((a) => a.startsWith("--delay="))?.split("=")[1] ?? 2000);
   const maxAttempts = Number(

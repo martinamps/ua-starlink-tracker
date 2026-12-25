@@ -10,6 +10,7 @@
  * satisfies equippedSql.
  */
 
+import { unitedReadsClockSql } from "../../airlines/united-checks";
 import { FIT_LINE_GID, UNITED_STARLINK_READ_WHERE, equippedSql, tailEquippedSql } from "./equipped";
 import { sheetSaysStarlink } from "./fragments";
 import { TRAILING_WINDOW_SEC } from "./windows";
@@ -63,13 +64,14 @@ const REGIONAL_FLAP_ENDS = { quietSec: TRAILING_WINDOW_SEC, minNoneObs: 10 };
  * Wi-Fi" is lasting exactly when it is false.
  *
  * `ofTail` scopes the log's unqualified columns to the tail (and its airline);
- * `now` is a SQL expression in unix seconds. Both may be correlated.
+ * `now` is a SQL expression in unix seconds. Both may be correlated. While our
+ * checks are stopped the clock stands at the last one (unitedReadsClock).
  */
 export function regionalFlapSql(ofTail: string, now: string): string {
   const lastStarlink = `(SELECT MAX(checked_at) FROM starlink_verification_log
       WHERE ${ofTail} AND ${UNITED_STARLINK_READ_WHERE})`;
   return `(${lastStarlink} IS NOT NULL AND (
-      ${lastStarlink} > ${now} - ${REGIONAL_FLAP_ENDS.quietSec}
+      ${lastStarlink} > ${unitedReadsClockSql(now)} - ${REGIONAL_FLAP_ENDS.quietSec}
       OR (SELECT COUNT(*) FROM starlink_verification_log
           WHERE ${ofTail} AND ${UNITED_NONE_READ_WHERE} AND checked_at > ${lastStarlink})
         < ${REGIONAL_FLAP_ENDS.minNoneObs}))`;

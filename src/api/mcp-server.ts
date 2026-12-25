@@ -64,6 +64,7 @@ import {
   formatFactDate,
 } from "../airlines/rollout-facts";
 import { conversionOddsNote } from "../airlines/type-conversions";
+import { afterNo, checksEndedOn } from "../airlines/united-checks";
 import { retiredCodeNote, untrackedAirlineInfo } from "../airlines/untracked-airline";
 import {
   qatarOperatedAnswer,
@@ -1543,6 +1544,14 @@ function partialYesText(
   return `⚠️ Starlink on some legs only — ${legSubject(verdict)} on ${date} has Starlink on ${yes}${otherLegsClauses(others, unixNow())}.\n\n${rows.join("\n")}\n\nThis is not a yes for the whole flight: say which leg has Starlink. To answer the leg the traveller flies, call check_flight again with its origin and destination.${firstRead ? ` ${firstRead}` : ""}${unconfirmed}${free ? ` ${free}` : ""}`;
 }
 
+/** What a listed plane still lacks: our own reading of the airline's site. */
+function unverifiedOn(cfg: AirlineConfig): string {
+  const ended = checksEndedOn(cfg.verifySite);
+  return ended
+    ? `not verified on ${cfg.verifySite} by our last check, on ${ended}`
+    : `not yet verified against ${cfg.verifySite}`;
+}
+
 const CHECK_BOOKING_LEG = "If the number or an airport may be wrong, check the booking.";
 
 /** What a number with no history lacks. Said of the leg asked for: the number
@@ -1662,7 +1671,7 @@ export async function renderCheckFlightVerdict(
       }
       const { siteLimit } = listedWording(cfg);
       const firstRead = countNoteSentence(verdict, cfg);
-      const unverifiedAgainst = `not yet verified against ${cfg.verifySite}`;
+      const unverifiedAgainst = unverifiedOn(cfg);
       const confirmOnSite = `Check ${cfg.verifySite} or the flight status 24h out to confirm.`;
       const source = cfg.communitySource
         ? {
@@ -1721,7 +1730,7 @@ export async function renderCheckFlightVerdict(
                 ])
               : `❌ No Starlink: ${legSubject(verdict)} on ${date} is assigned to tail ${a.tail} (${typeCell(a.aircraft)}), verified as ${wifi} WiFi — NOT Starlink. Aircraft swaps can happen, but the assignment is currently firm.${verdict.fr24Error ? ` ${SWAP_DEGRADED_NOTE}` : ""}`,
             verdict
-          )
+          ).concat(afterNo(cfg.verifySite))
         )
       );
     }
@@ -1739,7 +1748,7 @@ export async function renderCheckFlightVerdict(
           ? `✈️ Yes! Flight ${legSubject(verdict)} on ${date} is assigned to a verified Starlink aircraft (via live tail lookup):`
           : siteLimit
             ? `Likely yes — ${legSubject(verdict)} on ${date} is assigned to a Starlink-listed aircraft, not confirmed: ${siteLimit} (via live tail lookup):`
-            : `Likely yes — ${legSubject(verdict)} on ${date} is assigned to a Starlink-listed aircraft not yet verified against ${cfg.verifySite} (via live tail lookup):`;
+            : `Likely yes — ${legSubject(verdict)} on ${date} is assigned to a Starlink-listed aircraft ${unverifiedOn(cfg)} (via live tail lookup):`;
       return textResult(
         withLegNote(
           [
@@ -1788,7 +1797,7 @@ export async function renderCheckFlightVerdict(
                 )
               : `❌ No Starlink: ${legSubject(verdict)} on ${date} is assigned to ${no.map((s) => `tail ${s.tail_number} (${typeCell(s.aircraft_model)}, ${wifiLabel(s.verified_wifi)} WiFi)`).join("; ")} — NOT Starlink. Aircraft swaps can happen, but the assignment is currently firm.`,
             verdict
-          )
+          ).concat(afterNo(cfg.verifySite))
         )
       );
     }

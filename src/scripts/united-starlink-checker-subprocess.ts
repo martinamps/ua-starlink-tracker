@@ -5,6 +5,7 @@
 
 import { spawn } from "node:child_process";
 import path from "node:path";
+import { assertUnitedCheckAllowed } from "../airlines/united-checks";
 import { COUNTERS, DISTRIBUTIONS, metrics, normalizeAirlineTag } from "../observability";
 import {
   CheckingBrowserRefused,
@@ -14,7 +15,7 @@ import {
   noteCheckerProcess,
 } from "../utils/checking-browser";
 import { warn } from "../utils/logger";
-import type { StarlinkCheckResult } from "./united-starlink-checker";
+import { type StarlinkCheckResult, UNITED_SITE } from "./united-starlink-checker";
 
 const SCRIPT_PATH = path.join(import.meta.dir, "united-starlink-checker.ts");
 const TIMEOUT_MS = 60000; // 60 second timeout
@@ -56,6 +57,7 @@ export async function checkStarlinkStatusSubprocess(
   // Only a test passes one: a stand-in on this machine in place of united.com.
   site?: string
 ): Promise<StarlinkCheckResult> {
+  assertUnitedCheckAllowed(site ?? UNITED_SITE);
   // Wait for any in-flight scrape to finish before starting ours.
   while (inFlight) {
     await inFlight.catch(() => {});

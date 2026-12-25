@@ -39,6 +39,8 @@
  * so the stamp never outlives the count it dates.
  */
 
+import { checksEndedOn } from "../airlines/united-checks";
+
 /**
  * How old our newest Starlink read may be for a count to be made on it. The
  * 30 days this rule was tested on are all tails the sheet listed at the time
@@ -149,6 +151,10 @@ export function firstReadNote(
   dayOf: (sec: number) => string = (sec) => new Date(sec * 1000).toISOString().slice(0, 10)
 ): string {
   const day = dayOf(readAtSec);
+  const ended = checksEndedOn(site);
+  if (ended) {
+    return `Counted on two sources: the community fleet sheet lists this aircraft with Starlink, and our check of ${site} read Starlink on ${day}. Our last check of ${site} was on ${ended}, so no second reading has settled it: if the sheet drops the listing, the count is taken back.`;
+  }
   return `Counted on two sources: the community fleet sheet lists this aircraft with Starlink, and our check of ${site} read Starlink on ${day}. Our checks have not settled it yet: if a later check names another provider, or the sheet drops the listing, the count is taken back.`;
 }
 

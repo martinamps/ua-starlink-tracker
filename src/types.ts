@@ -654,7 +654,8 @@ export interface AircraftTypePageData {
   lastmodIso?: string;
   /** The time the page states beside its count (unix sec): the airline's
    * newest check its site answered, held back while a source behind the
-   * airline's pages is quiet. Null when no check has been answered yet. */
+   * airline's pages is quiet. Null when no check has been answered yet, and
+   * while the airline's checks are stopped. */
   dataClock: number | null;
   /** Newest row in the airline's check log, failed checks included (unix
    * sec): the log's own "now", for rules that measure how old something is. */

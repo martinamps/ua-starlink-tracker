@@ -207,6 +207,8 @@ export interface AnswerContext {
    * Wi-Fi, so no answer here rests on a check: the aircraft families every
    * one of which has Starlink, with whose they are (wholeStarlinkTypes). */
   wholeTypes?: Record<string, string>;
+  /** Said with a no that rests on our own reading, where those have stopped (noMayBeOldNote). */
+  noMayBeOld?: string;
   /** Who names what the answer reads, and about when (aircraftTiming);
    * United's when absent. */
   aircraftTiming?: AircraftTiming;
@@ -1018,6 +1020,9 @@ function cancelledLegsHtml(body: CheckFlightBody, ctx: AnswerContext): string {
   return ` <p class="mt-3 text-sm text-secondary">${esc(text)}</p>`;
 }
 
+const oldNoHtml = (ctx: AnswerContext) =>
+  ctx.noMayBeOld ? ` <p class="mt-2 text-sm text-secondary">${esc(ctx.noMayBeOld)}</p>` : "";
+
 function answerCard(body: CheckFlightBody, ctx: AnswerContext): FlightAnswer {
   const fn = ctx.flightNumber;
   const on = `${fn} on ${monthDay(ctx.date, ctx.nowSec)}`;
@@ -1117,6 +1122,7 @@ function answerCard(body: CheckFlightBody, ctx: AnswerContext): FlightAnswer {
         );
         return ` <dl class="mt-3 space-y-1.5 text-sm">${rows.join("")}</dl>`;
       })
+      .concat(firmNo ? oldNoHtml(ctx) : "")
       .join("");
     const tone: AnswerTone = firmNo ? "no" : "unknown";
     const next = firmNo
@@ -1134,7 +1140,7 @@ function answerCard(body: CheckFlightBody, ctx: AnswerContext): FlightAnswer {
     const m = body.message?.match(/assigned to tail (\S+), verified as (.+?) WiFi/);
     const headline = `No — ${on} doesn't have Starlink`;
     const detail = m
-      ? `The assigned aircraft, ${tail(m[1])}, has ${esc(wifiPhrase(m[2]))}.`
+      ? `The assigned aircraft, ${tail(m[1])}, has ${esc(wifiPhrase(m[2]))}.${ctx.noMayBeOld ? ` ${esc(ctx.noMayBeOld)}` : ""}`
       : esc(body.message ?? body.reason ?? "The assigned aircraft doesn't have Starlink.");
     const degraded =
       body.message && /degraded/i.test(body.message)

@@ -26,6 +26,7 @@ import {
 } from "../airlines/registry";
 import { type RolloutFact, formatFactDate } from "../airlines/rollout-facts";
 import { conversionFrom } from "../airlines/type-conversions";
+import { checksEndedOn } from "../airlines/united-checks";
 import { isStarlinkProvider } from "../database/sql/equipped";
 import { MIN_INSTALLS_FOR_PACE } from "../outlook/pace";
 import { type SpeedFigure, speedMethodHref } from "../server/speed-check";
@@ -136,6 +137,7 @@ function TailMatrix({
   official: OfficialCount | null;
 }) {
   const copy = tenantCopy(data.airline);
+  const ended = checksEndedOn("united.com");
   // Where the airline publishes nothing per tail, an unlit square is "no
   // data", never "not checked yet": nobody is going to check it.
   const labels = providerLabels(copy.checksEveryTail ? "tail" : "type");
@@ -155,7 +157,9 @@ function TailMatrix({
       <ProviderLegend counts={counts} labels={legendLabels(data.tails, labels)} className="mt-3" />
       <p className="text-xs text-muted mt-2">
         {copy.checksEveryTail
-          ? "One square per aircraft, as last checked on united.com."
+          ? ended
+            ? `One square per aircraft. Our last check of united.com was on ${ended}; since then a square changes only with the community fleet sheet and our flight data.`
+            : "One square per aircraft, as last checked on united.com."
           : official && official.count > data.equipped
             ? // The figure and its date stand on the line above; this is why
               // fewer squares are lit than the airline counts.

@@ -7,6 +7,7 @@ import { publishedSpeedsAnswer } from "../../components/published-speeds";
 import { statedTargetsAnswer } from "../../components/target-words";
 import { fmt, pct } from "../../components/ui/format";
 import { siteAirline } from "../registry";
+import { checksEndedOn } from "../united-checks";
 import { fleetTargetSentence } from "./fleet-target";
 import type { AirlineContent, ContentStats, HeroProps } from "./index";
 import { freeAndFleetNote } from "./opening-note";
@@ -111,6 +112,11 @@ const UAHero = ({ site, stats, fleetTypes }: HeroProps) => {
     </RolloutPanel>
   );
 };
+
+const howItWorks = (ended: string | null) =>
+  ended
+    ? `We combine fleet data from aviation data providers with flight schedules. Until ${ended} we also checked aircraft against the Wi-Fi united.com lists for their flights; since then, new Starlink aircraft come from a community fleet sheet and flights, and are marked "not yet verified".`
+    : 'We combine fleet data from aviation data providers with flight schedules, then check aircraft against the Wi-Fi united.com lists for their flights. An aircraft we count before our checks have settled it is marked "not yet verified".';
 
 export const content: AirlineContent = {
   headerStats: (s) => [
@@ -367,9 +373,7 @@ export const content: AirlineContent = {
           a: () => (
             <>
               <p>
-                We combine fleet data from aviation data providers with flight schedules, then check
-                aircraft against the Wi-Fi united.com lists for their flights. An aircraft we count
-                before our checks have settled it is marked "not yet verified". The{" "}
+                {howItWorks(checksEndedOn("united.com"))} The{" "}
                 <a href="/methodology" className={LINK}>
                   methodology page
                 </a>{" "}

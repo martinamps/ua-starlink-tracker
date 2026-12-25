@@ -1,6 +1,7 @@
 import { answerFromLine, undatedLine } from "../airlines/aircraft-timing";
 import { AIRLINES, type SiteConfig, siteAirline } from "../airlines/registry";
 import { wholeStarlinkTypes } from "../airlines/starlink-basis";
+import { checksEndedOn, noMayBeOldNote } from "../airlines/united-checks";
 import { aircraftTiming, listedWording } from "../api/check-flight-core";
 import {
   type AnswerContext,
@@ -170,6 +171,7 @@ export function answerContext(
     airlineName: cfg.name,
     listedStatus: listedWording(cfg).status,
     ...(wholeTypes ? { wholeTypes } : {}),
+    noMayBeOld: noMayBeOldNote(cfg.verifySite) || undefined,
     aircraftTiming: aircraftTiming(cfg),
     zoneFor: (code) => airportTimezone(code),
     liveTv: site.features.liveTvPage ? SEATBACK_LIVE_TV_COPY : null,
@@ -407,8 +409,10 @@ export default function CheckFlightPage({
   // the one who next searches Google Flights, where the extension marks them all.
   const extensionLine = !!answer && !flown && !dated?.body.error && offersExtensionLine(site);
 
-  const accuracyCopy =
-    cfg.verifierBackend === "united"
+  const ended = checksEndedOn(cfg.verifySite);
+  const accuracyCopy = ended
+    ? `We match aircraft to flights using flight schedule data. We checked each aircraft's Wi-Fi on united.com until ${ended}; changes since then come from a community fleet sheet and flights.`
+    : cfg.verifierBackend === "united"
       ? "We check each aircraft's Wi-Fi on united.com and match aircraft to flights using flight schedule data."
       : cfg.verifierBackend === "alaska-json"
         ? `We combine ${shortName}'s own status data, public fleet data and the aircraft seen on each flight.`

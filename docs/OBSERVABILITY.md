@@ -1353,6 +1353,31 @@ Set it to notify on missing data after 30 minutes: the sweep emits every 5, so s
 
 While a source behind an airline's pages is quiet (`sheet_scrape`, `united_site`, `flight_schedule`, `fleet_roster`, `alaska_site`, `alaska_tracker`, `qatar_schedule`), that airline's "last updated" date is held at the source's last good read.
 
+### While the united.com checks are stopped
+
+`UNITED_CHECKS_STOP` in `src/airlines/united-checks.ts` is the one switch. While it holds the time of
+the last answered check, no code here sends united.com a request: the checker itself refuses, so a
+job, a script or a later caller can't. Set it to `null` and merge to turn the checks on again. No
+setting on the server is involved.
+
+What falls quiet, and why no reader of these numbers should take it for a fault:
+
+- The verifier's tick does nothing, so `starlink.vendor.request{vendor:united}`, the
+  `starlink.united_check.*` series and the verifier's spans send nothing.
+- `starlink.source.hours_since_success`, `starlink.source.quiet` and its alarm leave `united_site` out, and
+  `starlink.data.freshness_seconds{job:verifier}` leaves United out, so neither climbs for ever. A quiet
+  `united_site` no longer holds back "last updated": the pages go by the sources still read.
+- Fleet discovery still takes the turns of tails no reading has settled as Starlink, for the flight
+  lookup alone: that lookup is what sees a jet leave an installation line. Its span says
+  `result:checks_stopped`. It claims no slot of the check ceiling above, and settled Starlink tails take no turn.
+- The precision score has no new checks to score; its series end once the window is empty, and the
+  flight pages and /methodology drop the line that quotes it.
+
+The settling rules read the 30 days before the last answered check instead of the last 30 days
+(`unitedReadsClock`), so no verdict changes because its readings grew old. The five days a ferry
+flight counts for are not a reading and run on as before: with no check to confirm the aircraft, that
+count ends with them.
+
 ### The stored day's count
 
 `equipped_by_day` holds each airline's count once a day, written on every 5-min sweep; a passed target's day (United's 880 by 31 Dec 2026) is stated from the row written in that day's last half hour UTC. Two monitors show a miss before the pages do:

@@ -21,6 +21,7 @@ import { sheetDated } from "../utils/sheet-stamp";
 import { passedGoalSuffix } from "./fact-goal";
 import { type RolloutFact, factsForCode, formatFactDate } from "./rollout-facts";
 import { conversionFrom } from "./type-conversions";
+import { checksEndedOn } from "./united-checks";
 
 export type AircraftPageTenant = "UA" | "AS";
 
@@ -450,7 +451,10 @@ const TENANT_COPY: Record<AircraftPageTenant, TenantCopy> = {
   UA: {
     airline: "United",
     possessive: "United's",
-    evidence: "verified against united.com",
+    get evidence() {
+      const ended = checksEndedOn("united.com");
+      return ended ? `verified on united.com up to ${ended}` : "verified against united.com";
+    },
     checksEveryTail: true,
     swapNote: "The aircraft is usually assigned 1–2 days before departure. Check your flight then.",
   },
@@ -488,9 +492,10 @@ export function uncheckedWords(unchecked: number, unsettled: number, noun = ""):
   const read = Math.min(unsettled, unchecked);
   const never = unchecked - read;
   const n = (k: number) => (noun ? `${k} ${plural(k, noun)}` : `${k}`);
-  if (read === 0) return `${n(never)} not checked yet`;
+  const notChecked = checksEndedOn("united.com") ? "not checked" : "not checked yet";
+  if (read === 0) return `${n(never)} ${notChecked}`;
   if (never === 0) return `${n(read)} ${UNSETTLED_LABEL}`;
-  return `${n(never)} not checked yet, ${read} ${UNSETTLED_LABEL}`;
+  return `${n(never)} ${notChecked}, ${read} ${UNSETTLED_LABEL}`;
 }
 
 const OFFICIAL_STALE_DAYS = 45;
@@ -629,6 +634,11 @@ export function answerFor(
   official: OfficialCount | null
 ): AircraftAnswer {
   const copy = tenantCopy(data.airline);
+  // Only the tenant whose every tail we check has sentences that name united.com.
+  const ended = checksEndedOn("united.com");
+  const verifiedYet = ended
+    ? `not verified on united.com by ${ended}`
+    : "not yet verified on united.com";
   const { total: T, starlink: s, knownOther: K, unchecked: U } = data;
   // Of U, the planes a check has read but no reading settles.
   const R = copy.checksEveryTail ? Math.min(data.unsettled, U) : 0;
@@ -647,9 +657,7 @@ export function answerFor(
   const shorts = `${short}s`;
   const oDate = O ? formatFactDate(O.asOf) : "";
   const listedTail =
-    L > 0
-      ? ` ${L === 1 ? "One is" : `${L} are`} listed by the fleet sheet, not yet verified on united.com.`
-      : "";
+    L > 0 ? ` ${L === 1 ? "One is" : `${L} are`} listed by the fleet sheet, ${verifiedYet}.` : "";
   // "more" only behind "N of them are verified", where the listed tails are
   // the rest of the count; elsewhere they are part of the count just given.
   const listedForms = (more = ""): SentenceForms[] =>
@@ -796,10 +804,10 @@ export function answerFor(
   const finished = p ? p.starlink_complete + p.verification_needed : 0;
   const modTail = inMod > 0 ? ` ${inMod} more being installed.` : "";
   if (L > 0 || finished > 0) {
-    const listed = `${L} ${plural(L, "tail is", "tails are")} listed with Starlink, not yet verified on united.com.`;
+    const listed = `${L} ${plural(L, "tail is", "tails are")} listed with Starlink, ${verifiedYet}.`;
     const sentence =
       finished > 0
-        ? `${finished} ${plural(finished, "install")} finished per ${sheet}, none verified on united.com yet for the ${short}.${modTail}${L > 0 ? ` ${listed}` : ""}`
+        ? `${finished} ${plural(finished, "install")} finished per ${sheet}, none verified on united.com ${ended ? `by ${ended}` : "yet"} for the ${short}.${modTail}${L > 0 ? ` ${listed}` : ""}`
         : `${copy.airline} ${short}: ${listed}${modTail}`;
     return build("verifying", "Not verified yet.", sentence);
   }
@@ -808,11 +816,11 @@ export function answerFor(
     const install = `${inMod} ${plural(inMod, "is", "are")} being installed per ${sheet}.`;
     return build(
       "unknown",
-      R > 0 ? "Not settled yet." : "Not checked yet.",
+      R > 0 ? "Not settled yet." : ended ? "Not checked." : "Not checked yet.",
       `${
         R > 0
-          ? `None of ${copy.possessive} ${T} ${shorts} has a settled reading on united.com yet: ${uncheckedWords(U, R)}.`
-          : `None of ${copy.possessive} ${T} ${shorts} has been checked on united.com yet.`
+          ? `None of ${copy.possessive} ${T} ${shorts} ${ended ? `had a settled reading on united.com by ${ended}` : "has a settled reading on united.com yet"}: ${uncheckedWords(U, R)}.`
+          : `None of ${copy.possessive} ${T} ${shorts} ${ended ? `was checked on united.com by ${ended}` : "has been checked on united.com yet"}.`
       }${inMod > 0 ? ` ${install}` : ""}`,
       null,
       [],
@@ -836,10 +844,11 @@ export function answerFor(
     );
   }
 
+  const checkedOnSite = ended ? `last checked on united.com by ${ended}` : "checked on united.com";
   const checked =
     U === 0
-      ? "each checked on united.com"
-      : `${T - U} checked on united.com, ${[R > 0 && `${R} ${UNSETTLED_LABEL}`, U > R && `${U - R} not yet`].filter(Boolean).join(", ")}`;
+      ? `each ${checkedOnSite}`
+      : `${T - U} ${checkedOnSite}, ${[R > 0 && `${R} ${UNSETTLED_LABEL}`, U > R && `${U - R} not${ended ? " checked" : " yet"}`].filter(Boolean).join(", ")}`;
   if (inMod > 0) {
     const install = `The first ${inMod === 1 ? "install is" : `${inMod} installs are`} under way per ${sheet}.`;
     return build(
@@ -1158,7 +1167,8 @@ export function aircraftTypeTitle(
 export function sheetComparison(pipeline: AircraftTypePipeline, starlink: number): string {
   const { verb, date } = sheetDated(pipeline.sheet_day, pipeline.fetched_at);
   const n = (v: number) => v.toLocaleString("en-US");
-  return `Progress sheet (${verb} ${date}): ${n(pipeline.starlink_complete)} complete, ${n(pipeline.in_mod)} being installed, ${n(pipeline.verification_needed)} awaiting verification. Verified on united.com: ${n(starlink)}.`;
+  const ended = checksEndedOn("united.com");
+  return `Progress sheet (${verb} ${date}): ${n(pipeline.starlink_complete)} complete, ${n(pipeline.in_mod)} being installed, ${n(pipeline.verification_needed)} awaiting verification. Verified on united.com${ended ? ` up to ${ended}` : ""}: ${n(starlink)}.`;
 }
 
 const TARGET_RE = /\bby (the )?(end|fall|summer|spring|following|early|mid)/i;
@@ -1242,14 +1252,16 @@ export function aircraftTypeFaq(
         (p) =>
           `${data.providers[p]} ${data.providers[p] === 1 ? "has" : "have"} ${PROVIDER_NAMES[p]}`
       );
+    const ended = checksEndedOn("united.com");
+    const lastChecked = `last checked on united.com${ended ? ` by ${ended}` : ""}`;
     const unchecked =
       data.unchecked > 0 ? ` ${uncheckedWords(data.unchecked, data.unsettled)}.` : "";
     items.push({
       q: `What Wi-Fi do ${copy.possessive} ${data.starlink > 0 ? "other " : ""}${shorts} have?`,
       a:
         data.starlink > 0
-          ? `Of the ${data.checked} ${copy.airline} ${shorts} last checked on united.com, ${data.starlink} ${plural(data.starlink, "has", "have")} Starlink; of the rest, ${parts.join(", ")}.${unchecked}`
-          : `Of the ${data.checked} ${copy.airline} ${shorts} last checked on united.com, ${parts.join(", ")}.${unchecked}`,
+          ? `Of the ${data.checked} ${copy.airline} ${shorts} ${lastChecked}, ${data.starlink} ${plural(data.starlink, "has", "have")} Starlink; of the rest, ${parts.join(", ")}.${unchecked}`
+          : `Of the ${data.checked} ${copy.airline} ${shorts} ${lastChecked}, ${parts.join(", ")}.${unchecked}`,
     });
   }
 

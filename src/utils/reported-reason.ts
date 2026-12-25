@@ -4,6 +4,7 @@
  * Starlink: each says what the sheet lists and what our check has or hasn't read.
  */
 
+import { unitedChecksStop } from "../airlines/united-checks";
 import { firstReadTakenBackNote } from "../database/first-read";
 import { shopExitTakenBackNote } from "../database/shop-exit";
 import type { ReportedInstall } from "../types";
@@ -19,6 +20,17 @@ export function wifiPhrase(raw: string | null): string {
 export function reportedClause(r: Reported, who: "our" | "this tracker's" = "our"): string {
   const we = who === "our" ? "we have" : "this tracker has";
   const check = who === "our" ? "our check" : "this tracker's own check of the airline's site";
+  if (unitedChecksStop()) {
+    const last =
+      who === "our" ? "our last check" : "this tracker's last check of the airline's site";
+    if (r.reason === "other_provider") return `${last} read ${r.observed_wifi}`;
+    if (r.reason === "no_wifi") {
+      return `${last} read no Wi-Fi, and no check read Starlink on it`;
+    }
+    if (r.reason !== "fit_pending" && r.checks_since_listed !== 0) {
+      return `${who} reads after the listing did not settle on a reading`;
+    }
+  }
   switch (r.reason) {
     case "other_provider":
       return `${check} still reads ${r.observed_wifi}`;

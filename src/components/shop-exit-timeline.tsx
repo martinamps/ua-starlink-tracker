@@ -1,3 +1,4 @@
+import { checksEndedOn } from "../airlines/united-checks";
 import {
   type LikelyShopExit,
   type ShopExitTimeline,
@@ -22,6 +23,7 @@ export function ShopExitTimelineLine({
   nowSec,
 }: { timeline: ShopExitTimeline; site?: string; nowSec?: number }) {
   const d = shopExitTimelineDays(timeline, nowSec);
+  const ended = checksEndedOn(site);
   const { exit } = timeline;
   return (
     <span>
@@ -36,7 +38,9 @@ export function ShopExitTimelineLine({
       , {monthDay(d.left)} · Counted {monthDay(d.counted)} ·{" "}
       {d.confirmed
         ? `Our check of ${site} first read Starlink ${monthDay(d.confirmed)}`
-        : `Our checks of ${site} have not read Starlink yet`}
+        : ended
+          ? `Our checks of ${site}, the last on ${ended}, did not read Starlink`
+          : `Our checks of ${site} have not read Starlink yet`}
     </span>
   );
 }
@@ -86,11 +90,12 @@ export function LikelyShopExitNote({ site = "united.com" }: { site?: string }) {
       list names it with Starlink yet: not the community fleet sheet, not our count. They are likely
       Starlink, not confirmed, and none is in our count, the tail list or any flight answer. A plane
       leaves this list once a list names it, or five days after its ferry. If a list names it and
-      then takes it back, it stays off unless it leaves a fit line again. The airline's site often
-      shows the old Wi-Fi for a few days after a fit, so a check of ours that reads it then does not
-      take a plane off. Of the listed planes we saw leave these lines while {site} still showed the
-      old Wi-Fi, from 8 Nov to 8 Dec 2026, these turned Starlink: {shopExitRecordsPhrase()}. Dates
-      are the fit line's local day.
+      then takes it back, it stays off unless it leaves a fit line again.{" "}
+      {!checksEndedOn(site) &&
+        "The airline's site often shows the old Wi-Fi for a few days after a fit, so a check of ours that reads it then does not take a plane off. "}
+      Of the listed planes we saw leave these lines while {site} still showed the old Wi-Fi, from 8
+      Nov to 8 Dec 2026, these turned Starlink: {shopExitRecordsPhrase()}. Dates are the fit line's
+      local day.
     </p>
   );
 }

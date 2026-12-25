@@ -77,6 +77,8 @@ export interface WatchIcsInput {
   cancelledNote?: string;
   /** How often our word on its cancellation changed, and when last. */
   cancellation?: CancellationChanges;
+  /** noMayBeOldNote's sentence, "" while our checks run: what a no is followed by. */
+  noMayBeOld?: string;
   dep: string | null;
   arr: string | null;
   depUnix: number | null;
@@ -269,6 +271,7 @@ export function watchDescription(input: WatchIcsInput): string[] {
       break;
   }
   if (input.cancelledNote) lines.push(input.cancelledNote);
+  if (verdict.state === "no" && input.noMayBeOld) lines.push(input.noMayBeOld);
 
   if (onLeg.length > 0) {
     lines.push("", "Assignment history:");

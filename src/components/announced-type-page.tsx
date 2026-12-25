@@ -3,6 +3,7 @@ import type { AircraftPageDef } from "../airlines/aircraft-pages";
 import type { SiteConfig } from "../airlines/registry";
 import { formatFactDate } from "../airlines/rollout-facts";
 import { type AnnouncedType, announcedAnswer } from "../airlines/type-conversions";
+import { checksEndedOn } from "../airlines/united-checks";
 import type { FleetTail } from "../types";
 import { Faq } from "./faq";
 import { FlightSearchForm } from "./flight-search-form";
@@ -58,6 +59,7 @@ export default function AnnouncedTypePage({
 }: AnnouncedTypePageProps) {
   const { conv, airline } = model;
   const answer = announcedAnswer(model);
+  const ended = checksEndedOn(model.site);
   const source = (
     <a href={conv.source.url} className={LINK} rel="noopener noreferrer" target="_blank">
       {conv.source.label}
@@ -126,7 +128,11 @@ export default function AnnouncedTypePage({
           {model.listed.length > 0 && (
             <div className="mb-3">
               <p className="text-sm text-secondary">
-                Listed with Starlink by the fleet sheet, not yet verified on {model.site}:
+                Listed with Starlink by the fleet sheet,{" "}
+                {ended
+                  ? `not verified on ${model.site} by ${ended}`
+                  : `not yet verified on ${model.site}`}
+                :
               </p>{" "}
               <TailList site={site} tails={model.listed} />
             </div>
@@ -143,8 +149,8 @@ export default function AnnouncedTypePage({
             {model.verified.length + model.verifiedOldName.length === 0
               ? `No ${def.short} is verified yet. `
               : ""}
-            A rebuilt jet may still carry the {conv.fromShort} name in flight data, so we check{" "}
-            {airline}'s {conv.fromShort}s too.
+            A rebuilt jet may still carry the {conv.fromShort} name in flight data, so{" "}
+            {ended ? `until ${ended} we checked` : "we check"} {airline}'s {conv.fromShort}s too.
             {fromHref && (
               <>
                 {" "}

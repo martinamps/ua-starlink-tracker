@@ -146,6 +146,7 @@ import {
   conversionForSlug,
   conversionOddsNote,
 } from "../airlines/type-conversions";
+import { afterNo, checksEndedOn, lastCheckClause } from "../airlines/united-checks";
 import { resolveAirline } from "../api/airline-status";
 import {
   qatarOperatedAnswer,
@@ -1787,7 +1788,7 @@ function checkFlightBody(
         message: withLegNote(
           `${legSubject(verdict)} is assigned to tail ${a.tail}, verified as ${a.wifi} WiFi — not Starlink.${verdict.fr24Error ? ` ${SWAP_DEGRADED_NOTE}` : ""}`,
           verdict
-        ),
+        ).concat(afterNo(cfg.verifySite)),
         ...legField(verdict),
         ...cancelledFields(verdict),
         flights: [],
@@ -2068,7 +2069,7 @@ async function checkAnyFlight(
         reason: withLegNote(
           `${legPrefix(verdict)}${a.tail} (${a.aircraft}) — verified ${wifiLabel(a.wifi)} WiFi, not Starlink.`,
           verdict
-        ),
+        ).concat(afterNo(cfg.verifySite)),
         ...legField(verdict),
         ...cancelledFields(verdict),
         flights: [],
@@ -2691,6 +2692,7 @@ const apiMismatches: Handler = ({ reader, tenant }) => {
   const summary = reader.getVerificationSummary();
   const mismatches = reader.getWifiMismatches();
   const listedNotCounted = reader.getListedNotCounted();
+  const ended = checksEndedOn("united.com");
   // Only where our own check reads Wi-Fi is there a verified tier to count
   // and a check to date (United). Every other host's feed is unchanged.
   const cfg = tenantConfig(tenant);
@@ -2759,7 +2761,14 @@ const apiMismatches: Handler = ({ reader, tenant }) => {
       checks_since_listed: r.checks_since_listed,
       date_found: r.DateFound,
     })),
-    ...(counted && { notes: MISMATCH_NOTES }),
+    ...(counted && {
+      notes: {
+        ...MISMATCH_NOTES,
+        ...(ended && {
+          checks_stopped: `We no longer check aircraft on united.com. The last check it answered was on ${ended}, and attempts after that gave no reading. No re-check follows, whatever has_flight_to_check says.`,
+        }),
+      },
+    }),
   };
   return json(response, { pretty: true });
 };
@@ -3144,7 +3153,7 @@ const SITE_PAGES: SitePage[] = [
       const site = resolveSite(h);
       return site && !verifierReadsWifi(siteAirline(site))
         ? `- [How to check a flight](https://${h}/how-to-check) — step-by-step guide to checking a flight, and what each answer means`
-        : `- [How to check a flight](https://${h}/how-to-check) — step-by-step guide to a verified answer`;
+        : `- [How to check a flight](https://${h}/how-to-check) — step-by-step guide to ${site && checksEndedOn(siteAirline(site).verifySite) ? "checking a flight, and what each answer means" : "a verified answer"}`;
     },
   },
   {
@@ -3655,7 +3664,10 @@ function llmsKeyFacts(
   const checkedSites = codes
     .flatMap((code) => AIRLINES[code] ?? [])
     .filter(verifierReadsWifi)
-    .map((cfg) => ` our own checks of ${cfg.verifySite},`)
+    .map((cfg) => {
+      const ended = checksEndedOn(cfg.verifySite);
+      return ` our own checks of ${cfg.verifySite}${ended ? ` until ${ended}` : ""},`;
+    })
     .join("");
   const callLine = calls.length
     ? `\n- ${calls.join(" ")} Call rules are the airline's, not Starlink's; check them before planning a call.`
@@ -4165,6 +4177,10 @@ export const FEED_LISTED_TITLE = "listed with Starlink, not yet verified";
 /** listedNote's sentence in the feed's third person: an entry is read far
  * from the site, where "our" has no owner. */
 export function feedListedNote(site = "united.com"): string {
+  const last = lastCheckClause(site);
+  if (last) {
+    return `This tracker has not confirmed it itself: its${last.slice(3)}.`;
+  }
   return `This tracker's checks of ${site} have not settled on Starlink for this aircraft yet.`;
 }
 
@@ -6732,6 +6748,8 @@ function unitedFlightScore(
   reader: ScopedReader
 ): FlightScoreFigures | undefined {
   if (cfg.code !== "UA" || !ctx.site.features.methodologyPage) return undefined;
+  // The score says how our newest checks fared: with none running it says nothing.
+  if (checksEndedOn(cfg.verifySite)) return undefined;
   const raw = reader.getMeta(PRECISION_SCORE_KEY);
   return flightScoreFigures(parsePrecisionScore(raw), unixNow()) ?? undefined;
 }
@@ -8930,6 +8948,8 @@ function typeOutlookRef(
 /** What the Dataset description may claim of the airline's site: only a check
  * that reads Wi-Fi cross-references Wi-Fi against it. */
 function datasetSiteCheck(cfg: AirlineConfig): string {
+  const ended = checksEndedOn(cfg.verifySite);
+  if (ended) return `${cfg.verifySite} (until ${ended})`;
   return verifierReadsWifi(cfg)
     ? cfg.verifySite
     : `${cfg.verifySite}'s flight status (which aircraft flies a flight, not its Wi-Fi)`;
@@ -9490,7 +9510,7 @@ const howToCheckPage: Handler = (ctx) => {
   const cfg = siteAirline(ctx.site);
   return renderSubPage(ctx, HowToCheckPage, "/how-to-check", {
     siteTitle: `How to Check If Your ${cfg.shortName} Flight Has Starlink Wi-Fi`,
-    siteDescription: `Enter your ${cfg.shortName} flight number and date to see if it has Starlink: ${verifierReadsWifi(cfg) ? "verified once the aircraft is assigned" : "an answer about the aircraft once it is known"}, a probability before that. Also by tail number or route.`,
+    siteDescription: `Enter your ${cfg.shortName} flight number and date to see if it has Starlink: ${verifierReadsWifi(cfg) && !checksEndedOn(cfg.verifySite) ? "verified once the aircraft is assigned" : "an answer about the aircraft once it is known"}, a probability before that. Also by tail number or route.`,
     keywords: `how to check ${cfg.shortName.toLowerCase()} starlink, how to know if my flight has starlink, does my ${cfg.shortName.toLowerCase()} flight have starlink, check flight wifi`,
     ogTitle: `How to Check If Your ${cfg.shortName} Flight Has Starlink`,
     ogDescription: `How to tell whether ${article(cfg.name)} ${cfg.name} flight has Starlink Wi-Fi: by flight number, tail number or route.`,

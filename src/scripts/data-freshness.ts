@@ -6,6 +6,7 @@ import {
   isGuideStale,
   lastUpdatedOwner,
 } from "../airlines/registry";
+import { unitedChecksStop } from "../airlines/united-checks";
 import { FR24_UPCOMING_CAP } from "../api/flightradar24-api";
 import {
   conflictingReadingTails,
@@ -58,6 +59,7 @@ export function buildFreshnessQueries(qrEnabled = AIRLINES.QR.enabled): Record<s
     verifier: `
     SELECT airline, MAX(checked_at) AS ts
     FROM starlink_verification_log
+    ${unitedChecksStop() ? "WHERE airline <> 'UA'" : ""}
     GROUP BY airline`,
     departures: `
     SELECT airline, MAX(departed_at) AS ts
@@ -111,7 +113,7 @@ export function buildFreshnessCoverage(
 ): Record<string, readonly string[]> {
   const coverage: Record<string, readonly string[]> = {
     flight_updater: ["UA", "HA", "AS", "AF"],
-    verifier: ["UA", "HA", "AS"],
+    verifier: unitedChecksStop() ? ["HA", "AS"] : ["UA", "HA", "AS"],
     departures: ["UA", "HA", "AS"],
     // UA: the community progress sheets; AS: Alaska's newsroom tracker
     // (alaska-tracker.ts), fetched daily so fetched_at ages only on failure.
