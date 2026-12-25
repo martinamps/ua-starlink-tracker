@@ -158,12 +158,17 @@ export function subfleetOnRoutes(
   return null;
 }
 
+/** Where a note on odds stands: under one flight's, over a list's, or in an
+ * assistant tool's answer. */
+export type OddsPlace = "page" | "board" | "tool";
+
 /**
  * The note beside odds that rest mostly on other planes. It names the type
  * and whose word the Starlink is, says "some" flights, and promises nothing:
- * a traveller on another plane on the route reads it too. `board` words it
- * for a list, where a flight already flown by the subfleet may stand beside
- * others.
+ * a traveller on another plane on the route reads it too. Under one flight's
+ * odds on its "page" the reader's own question is enough. A "board" is a list,
+ * where a flight already flown by the subfleet may stand beside others, and a
+ * "tool" answer is quoted without the odds that "this" would point to.
  */
 export function subfleetOddsNote(
   sub: AnnouncedSubfleet,
@@ -171,12 +176,14 @@ export function subfleetOddsNote(
   from: string,
   to: string,
   today: string,
-  board = false
+  place: OddsPlace
 ): string {
   const { typeWords, from: start } = sub.onRoutes;
   const some = today < start ? `From ${formatFactDate(start).split(",")[0]}, some` : "Some";
-  const odds = board
-    ? `Odds based mostly on other planes are too low for a ${sub.name} flight.`
-    : `These odds are based mostly on other planes, so they're too low for a ${sub.name} flight.`;
+  const odds = {
+    page: "If yours is one, your chance is better than this.",
+    board: `Odds based mostly on other planes are too low for a ${sub.name} flight.`,
+    tool: `These odds are based mostly on other planes, so they're too low for a ${sub.name} flight.`,
+  }[place];
   return `${some} ${from} to ${to} flights are on the ${sub.name}, ${typeWords} that ${airlineName} says has Starlink. ${odds}`;
 }

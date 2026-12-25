@@ -139,10 +139,18 @@ function datedFlightShareAnswer(
   const answer = renderFlightAnswer(dated.body, ctx);
   const shape = ANSWER_FIGURE[answer.tone];
   const p = dated.body.prediction?.probability;
-  const legs = answer.yesLegs ?? [];
+  // A no for some legs prints those legs too, never a bare no.
+  const legs = answer.yesLegs ?? answer.noLegs ?? [];
+  // An answer likely enough to change is no bare yes or no (ahead-shares.ts).
+  const notFinal = answer.ahead?.unsure
+    ? ({ yes: "Planned", no: "Not so far" } as Partial<Record<typeof answer.tone, string>>)[
+        answer.tone
+      ]
+    : undefined;
   const figure =
-    shape.figure ??
-    (answer.tone === "partial"
+    notFinal ??
+    (answer.noLegs ? null : shape.figure) ??
+    (legs.length > 0
       ? legs.length === 1
         ? legs[0]
         : `${legs.length} legs`
@@ -155,7 +163,11 @@ function datedFlightShareAnswer(
     context: shortDate(dated.date),
     figure,
     tone: shape.tone,
-    caption: legs.length > 1 ? "Legs we know have Starlink" : shape.caption,
+    caption: answer.noLegs
+      ? `The ${legs.length > 1 ? "legs" : "leg"} we know ${legs.length > 1 ? "have" : "has"} no Starlink`
+      : legs.length > 1
+        ? "Legs we know have Starlink"
+        : shape.caption,
     sentence: answer.headline,
   };
 }

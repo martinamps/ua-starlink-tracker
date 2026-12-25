@@ -49,6 +49,7 @@ import {
 import {
   INSTALL_LOG_LIKELY_WORD,
   INSTALL_LOG_WORD,
+  LOOKED_UP_WORD,
   TRIP_STEP_WORD,
 } from "../observability/view-words";
 import { BASE_RESPONSE_HEADERS } from "../utils/constants";
@@ -76,6 +77,13 @@ export function readViewLine(
     const tags: Record<string, string> = { answer };
     if (answerLine.surface) tags.surface = answerLine.surface;
     if (words.length === 3) {
+      // The undated page's: its next departure was looked up on the page.
+      if (answerLine.surface === "undated" && words[2] === LOOKED_UP_WORD) {
+        return {
+          counter: COUNTERS.FLIGHT_ANSWER_VIEW,
+          tags: { ...tags, action: LOOKED_UP_WORD },
+        };
+      }
       // A dated answer's third word: the hub's step at a statement's box, or
       // why a no or odds answer drew no route line. The two lists share no word.
       if (answerLine.surface) return null;
@@ -155,7 +163,7 @@ export function readViewLine(
 
 /**
  * POST /static/seen/tap with the body "{answer|nodate|recent} {kind}",
- * "answer {no|likely} {reason}" (RouteLineMiss),
+ * "nodate {kind} looked_up", "answer {no|likely} {reason}" (RouteLineMiss),
  * "answer {kind} {type|route}_{asked|entered}" (StatementAskStep),
  * "plan {via} {found}", "next {shown|opened} {no|odds}", "ext {shown|opened}"
  * "{fleet|hangar|likely} {narrow|wide}", "installs {narrow|wide}[ since]",

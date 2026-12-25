@@ -78,6 +78,7 @@ import {
 } from "../utils/airport-tz";
 import { flownConfirmed } from "../utils/ics";
 import { normalizeAirportCode, verdictSummary } from "./check-flight-core";
+import { resolveTailVerdict } from "./flight-verdict";
 import { type OddsNote, routeOddsNote } from "./odds-note";
 
 /** Below this many draws on the leg, its odds are the share of its aircraft types. */
@@ -91,9 +92,10 @@ const HISTORY_RECENT = 6;
 const DATE_PAST_DAYS = 1;
 const DATE_AHEAD_DAYS = 330;
 
-/** "unknown": an unlisted plane that may be a type the airline is rebuilding
- * with Starlink on a route it named for it (type-conversions.ts), whose
- * absence from our list says nothing yet. */
+/** "unknown": an unlisted plane whose absence from our list says nothing yet.
+ * It may be a type the airline is rebuilding with Starlink on a route it named
+ * for it (type-conversions.ts), or one the flight page wouldn't call a no
+ * either (mayHaveStarlink). */
 export type AssignedStarlink = "verified" | "listed" | "none" | "unknown";
 
 export interface RouteFlightAssignment {
@@ -239,6 +241,7 @@ function latestPerDay(legs: readonly RouteFlightLeg[]): RouteFlightLeg[] {
 
 function assignmentOf(
   cfg: AirlineConfig,
+  reader: ScopedReader,
   leg: RouteFlightLeg,
   zone: string | undefined,
   nowSec: number,
@@ -251,7 +254,7 @@ function assignmentOf(
       ? "verified"
       : leg.equipped
         ? "listed"
-        : rebuilt && mayBeRebuilt(rebuilt, leg)
+        : (rebuilt && mayBeRebuilt(rebuilt, leg)) || mayHaveStarlink(cfg, reader, leg, nowSec)
           ? "unknown"
           : "none";
   const past = leg.departure_time <= nowSec;
@@ -284,6 +287,28 @@ function mayBeRebuilt(conv: TypeConversion, leg: RouteFlightLeg): boolean {
   if (leg.settled_negative) return false;
   const family = normalizeAircraftType(leg.aircraft_type);
   return family === conv.to || (family === conv.from && leg.dep_date >= conv.firstFlight);
+}
+
+/**
+ * Would the flight page say something other than no about this unlisted plane?
+ * Of a United plane our checks haven't settled it gives the number's odds, and
+ * the assistant's answer says that we haven't checked it. Of an Alaska one it
+ * gives the odds of its type, where Alaska's own chart counts more planes with
+ * Starlink than we can name (737 MAX 9s).
+ */
+function mayHaveStarlink(
+  cfg: AirlineConfig,
+  reader: ScopedReader,
+  leg: RouteFlightLeg,
+  nowSec: number
+): boolean {
+  if (leg.settled_negative) return false;
+  if (cfg.flightHistoryModel) {
+    return resolveTailVerdict(reader, leg.tail_number, nowSec, false).hasStarlink === null;
+  }
+  if (!cfg.officialTracker) return false;
+  const line = reader.getAirlineTypeCount(normalizeAircraftType(leg.aircraft_type));
+  return line !== null && line.connected > line.named;
 }
 
 interface Odds {
@@ -694,7 +719,7 @@ export function buildRouteFlightBoard(
       : days.find(
           (d) => d.departure_time > nowSec && d.departure_time <= nowSec + DEPARTURE_WINDOW_SEC
         );
-    const assignment = shown ? assignmentOf(cfg, shown, zone, nowSec, rebuilt) : null;
+    const assignment = shown ? assignmentOf(cfg, reader, shown, zone, nowSec, rebuilt) : null;
     const chart = chartLegShare(cfg, reader, fn, origin, destination, nowSec);
     if (chart) chartDate = chart.asOf;
     const odds = legOdds(

@@ -142,7 +142,7 @@ describe("a number we have never seen", () => {
 
   test("the words stay true of a number we hold for another day, or on another pair", async () => {
     const held = { flight_number: "UA2990", origin: "DEN", destination: "HNL" };
-    expect(await check({ ...held, date: SOON })).toContain("Yes");
+    expect(await check({ ...held, date: SOON })).toContain("on a verified Starlink aircraft");
     const later = await check({ ...held, date: LATER });
     expect(later).toContain("We have no recent departures of UA2990 DEN→HNL to go by");
     expect(later).not.toContain("haven't seen");

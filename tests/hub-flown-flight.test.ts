@@ -7,7 +7,8 @@
  * flight "had" Starlink (flownDepartureRecords' `near`): the date is over at
  * the departure airport, and the aircraft last seen on the departure was seen
  * within two hours of it, with the Starlink flag stored beside it on the
- * flight's day. One test is stricter than the page: the plane's schedule
+ * flight's day, and a read showed the flight gone or a day has passed since it
+ * was due in. One test is stricter than the page: the plane's schedule
  * still held the flight when its departure time passed (the departure
  * archive), so a plane our own read saw leave the flight is never named.
  *
@@ -24,15 +25,17 @@ import { afterAll, beforeAll, describe, expect, test } from "bun:test";
 import { setAssignmentFetcher, setRouteFetcher } from "../src/api/flight-verdict";
 import { logFlightAssignments, withdrawUnreturnedSightings } from "../src/database/assignment-log";
 import { updateFlights, updateLastFlightCheck } from "../src/database/database";
+import { noteLeftDepartures } from "../src/database/left-departures";
 import { createApp } from "../src/server/app";
 import { addPlane, bodyOf, makeFreshDb, mcpTool, utc } from "./helpers";
 
 const HUB = "airlinestarlinktracker.com";
 const HOUR = 3600;
-// The UTC date 32 hours back: its 18:00Z is the same local date at every US
-// airport used here, and that date is over at each of them (Denver, the
-// furthest west, is seven hours behind UTC).
-const FLOWN = new Date(Date.now() - 32 * HOUR * 1000).toISOString().slice(0, 10);
+// The UTC date 56 hours back: its 18:00Z is the same local date at every US
+// airport used here, that date is over at each of them (Denver, the furthest
+// west, is seven hours behind UTC), and a day has passed since the last leg
+// was due in, which is what says it left where no read showed it gone.
+const FLOWN = new Date(Date.now() - 56 * HOUR * 1000).toISOString().slice(0, 10);
 const AHEAD = new Date(Date.now() + 3 * 86400_000).toISOString().slice(0, 10);
 const depOn = (date: string) => utc(`${date}T18:00:00Z`);
 const DEP = depOn(FLOWN);
@@ -56,11 +59,12 @@ const leg = (fn: string, dep: string, arr: string, at = DEP) => ({
 });
 
 /** The flight updater's read of one tail at `at`, as pollTailFlights runs it. */
-function tailRead(tail: string, flights: ReturnType<typeof leg>[], at: number) {
+function tailRead(tail: string, flights: Parameters<typeof updateFlights>[2], at: number) {
   const now = Date.now;
   Date.now = () => at * 1000;
   try {
     updateFlights(db, tail, flights);
+    noteLeftDepartures(db, ["UA"], flights, at, tail);
     updateLastFlightCheck(db, tail, true);
   } finally {
     Date.now = now;
@@ -367,7 +371,8 @@ const SAME_DAY: SameDay[] = [
       const tail = listed();
       const flight = leg("UA2473", "ORD", "EWR", NOON - 5 * HOUR);
       tailRead(tail, [flight], NOON - 6 * HOUR);
-      tailRead(tail, [flight], NOON - 4.5 * HOUR);
+      const inTheAir = { ...flight, departed_at: flight.departure_time + HOUR / 6 };
+      tailRead(tail, [inTheAir], NOON - 4.5 * HOUR);
       tailRead(tail, [leg("UA9113", "EWR", "SFO", NOON + 30 * HOUR)], NOON - 2.5 * HOUR);
       return tail;
     },
@@ -385,6 +390,26 @@ const SAME_DAY: SameDay[] = [
         when: "half an hour after midnight in Chicago",
         names: true,
       },
+    ],
+  },
+  {
+    // Due out two hours before midnight and still at the gate after it: the
+    // date is over, but the plane can still change. No read ever shows it
+    // gone, so a day after it was due in is what settles it.
+    name: "running late, still at the gate past midnight",
+    flight: "UA2474",
+    seed: () => {
+      const tail = listed();
+      const flight = leg("UA2474", "ORD", "EWR", CHICAGO_DAY_END - 2 * HOUR);
+      tailRead(tail, [flight], CHICAGO_DAY_END - 3 * HOUR);
+      tailRead(tail, [flight], CHICAGO_DAY_END - HOUR);
+      const next = leg("UA9114", "EWR", "SFO", CHICAGO_DAY_END + 30 * HOUR);
+      tailRead(tail, [next], CHICAGO_DAY_END);
+      return tail;
+    },
+    asks: [
+      { at: CHICAGO_DAY_END + HOUR / 2, when: "half an hour after midnight", names: false },
+      { at: CHICAGO_DAY_END + 25 * HOUR, when: "a day after it was due in", names: true },
     ],
   },
 ];

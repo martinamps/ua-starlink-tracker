@@ -1,9 +1,10 @@
 /**
  * A closed fit line (SHOP_EXIT_LINES' closedAt): Wichita's 737-800s, closed
- * when N12221's count was taken back on 19 Dec 2026. An exit whose ferry left
- * after that counts nothing on the sheet's listing alone and waits for a
- * Starlink read of ours; the exits the line counted before keep their
- * account. The two cases are the planes as our pages showed them on 20 Dec:
+ * after N12221 and N12238 were both counted on their exit and never read
+ * Starlink. An exit whose ferry left after the close counts nothing on the
+ * sheet's listing alone and waits for a Starlink read of ours; the exits the
+ * line counted before keep their account, corrections included. The two cases
+ * are the planes as our pages showed them on 20 Dec:
  *
  * - N12221: ferry UA3873 IAB-ORD seen 14 Dec 11:28Z, due out 14:00Z; the
  *   sheet listed it at 18:48:06Z; every read since named Viasat. Counted on
@@ -11,13 +12,16 @@
  * - N12238: settled Viasat since 13 Dec, 0 of 33 Starlink reads, the latest
  *   on 19 Dec; ferry UA3873 IAB-ORD due out 20 Dec 08:05Z; the sheet listed
  *   it that UTC day. The hours of the sighting and the listing are not on
- *   its page, so they are put a few hours before the ferry.
+ *   its page, so they are put a few hours before the ferry. The live site
+ *   counted it from that day until 25 Dec 08:05Z.
  *
- * Every clock is pinned, so the cases read the same on any day.
+ * Every clock is pinned but one, so the cases read the same on any day after
+ * 25 Dec 2026.
  */
 
 import type { Database } from "bun:sqlite";
 import { describe, expect, test } from "bun:test";
+import { getAssignmentHistory } from "../src/database/assignment-log";
 import { firstReadDecision } from "../src/database/first-read";
 import { shopExitLinesPhrase } from "../src/database/shop-exit";
 import {
@@ -29,7 +33,6 @@ import {
   shopExitEndedSql,
   shopExitLineCounts,
   shopExitSql,
-  shopExitTimelineColumnsSql,
   tailEvidence,
 } from "../src/database/sql/equipped";
 import { DAY_SEC } from "../src/database/sql/windows";
@@ -142,9 +145,10 @@ const stampOf = (db: Database, tail: string) =>
 
 const SHEET = { airline: "UA", sheet_gid: "100" };
 
-describe("Wichita's 737-800 line closed on 19 Dec 2026", () => {
-  test("closed when N12221's count was taken back, five days after its ferry", () => {
-    expect(CLOSED_AT).toBe(N12221.departsAt + SHOP_EXIT_STANDS_SECS);
+describe("Wichita's 737-800 line closed on 20 Dec 2026", () => {
+  test("closed after N12238's ferry, the last one the live site counted", () => {
+    expect(CLOSED_AT).toBeGreaterThan(N12238.departsAt);
+    expect(CLOSED_AT).toBeLessThan(N12238.departsAt + 4 * HOUR);
     expect(OPEN_SHOP_EXIT_LINES.map((l) => `${l.station} ${l.family}`)).toEqual([
       "MLB B737-MAX9",
       "IAB B737-MAX8",
@@ -154,52 +158,49 @@ describe("Wichita's 737-800 line closed on 19 Dec 2026", () => {
     );
   });
 
-  test("N12238: the sheet's listing and its 20 Dec ferry no longer count it", () => {
+  test("N12238 keeps its account: counted on its exit, taken back on 25 Dec", () => {
     const db = makeFreshDb();
     seed(db, N12238);
-    const now = utc("2026-12-20T14:00:00Z");
-    expect(countedAt(db, "N12238", now)).toBe(false);
-    expect(shopExitCounts(SHEET, stampOf(db, "N12238"), now)).toBe(false);
+    const counting = utc("2026-12-24T12:00:00Z");
+    expect(countedAt(db, "N12238", counting)).toBe(true);
+    expect(shopExitCounts(SHEET, stampOf(db, "N12238"), counting)).toBe(true);
+    expect(takenBackAt(db, "N12238", counting)).toBe(false);
+    const after = N12238.departsAt + SHOP_EXIT_STANDS_SECS;
+    expect(countedAt(db, "N12238", after)).toBe(false);
+    expect(shopExitCounts(SHEET, stampOf(db, "N12238"), after)).toBe(false);
+    expect(takenBackAt(db, "N12238", after)).toBe(true);
     expect(
       tailEvidence({
         listed: { verified_wifi: "Viasat" },
         fleet: { starlink_status: "negative" },
-        shopExit: shopExitCounts(SHEET, stampOf(db, "N12238"), now),
+        shopExit: shopExitCounts(SHEET, stampOf(db, "N12238"), after),
       })
     ).toBe("settled_negative");
-    // Never counted, so never "taken back", and no "counted on its exit" line.
-    expect(takenBackAt(db, "N12238", now + 10 * DAY_SEC)).toBe(false);
-    const timeline = db
-      .query(
-        `SELECT shop_exit_counted_at FROM (SELECT ${shopExitTimelineColumnsSql("sp", String(now))}
-         FROM starlink_planes sp WHERE sp.TailNumber = 'N12238')`
-      )
-      .get() as { shop_exit_counted_at: number | null };
-    expect(timeline.shop_exit_counted_at).toBeNull();
     db.close();
   });
 
-  test("N12238 is what decides it: the same exit counts before the close, and on a MAX 8", () => {
+  test("a flight N12238 flew while counted no longer reads as a Starlink flight", () => {
+    // The one case on the real clock: true on any day after 25 Dec 2026.
     const db = makeFreshDb();
     seed(db, N12238);
-    const now = utc("2026-12-20T14:00:00Z");
-    // The ferry an hour before the close: the line's old rule.
-    const early = CLOSED_AT - HOUR;
+    const dep = utc("2026-12-22T13:00:00Z");
     db.query(
-      "UPDATE united_fleet SET shop_exit_at = ?, shop_exit_seen_at = ?, sheet_listed_at = ? WHERE tail_number = 'N12238'"
-    ).run(early, early - 6 * HOUR, early - 2 * HOUR);
-    expect(countedAt(db, "N12238", early + HOUR)).toBe(true);
-    expect(shopExitCounts(SHEET, stampOf(db, "N12238"), early + HOUR)).toBe(true);
+      `INSERT INTO flight_assignment_log (airline, flight_number, dep_date, departure_airport,
+         arrival_airport, tail_number, starlink, departure_time, first_seen, last_seen,
+         starlink_read_at, starlink_shop_exit)
+       VALUES ('UA', 'UA1657', '2026-12-22', 'ORD', 'LGA', 'N12238', 1, ?1, ?1 - 90000, ?1 - 3600, ?1 - 3600, 1)`
+    ).run(dep);
+    const [row] = getAssignmentHistory(db, ["UA"], ["UA1657"], "2026-12-22");
+    expect(row).toMatchObject({
+      tail_number: "N12238",
+      starlink: null,
+      starlink_taken_back: true,
+      starlink_taken_back_on: "2026-12-25",
+    });
     db.close();
-
-    const max8 = makeFreshDb();
-    seed(max8, { ...N12238, tail: "N17322", type: "Boeing 737 MAX 8", family: "B737-MAX8" });
-    expect(countedAt(max8, "N17322", now)).toBe(true);
-    expect(shopExitCounts(SHEET, stampOf(max8, "N17322"), now)).toBe(true);
-    max8.close();
   });
 
-  test("N12238 waits for a Starlink read, which the first-read rule counts", () => {
+  test("a Starlink read counts N12238 again, by the first-read rule", () => {
     const viasat = { has_starlink: 0, wifi_provider: "Viasat" };
     const reads = [{ has_starlink: 1, wifi_provider: "Starlink" }, ...Array(33).fill(viasat)];
     const decision = firstReadDecision(reads, true, null, () => ({ verdict: null }), HOUR);

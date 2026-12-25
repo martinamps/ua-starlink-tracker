@@ -101,4 +101,21 @@ describe("planner card: one answer per flight", () => {
     renderResults(out, { itineraries: [body] }, false);
     expect(timeLine(out.innerHTML)).toBe("");
   });
+
+  test("a connection says how long the whole trip takes, a nonstop needn't", () => {
+    const draw = (legs: LegIn[], elapsed_hours: number | null) => {
+      const out = { innerHTML: "" };
+      renderResults(out, { itineraries: [{ ...itinerary(legs), elapsed_hours }] }, false);
+      return out.innerHTML;
+    };
+    const legs = [
+      { route: "SFO-DEN", fn: "UA488", p: 0.9, h: 2.5 },
+      { route: "DEN-ORD", fn: "UA4421", p: 0.9, h: 2.4 },
+    ];
+    expect(draw(legs, 6.5)).toContain("· 1 stop · ~6.5h total trip</span>");
+    expect(timeLine(draw(legs, 6.5))).toContain("of ~4.9h flying");
+    // Times not on record: the hours in the air are all we know.
+    expect(draw(legs, null)).toContain("· 1 stop · 4.9h flying</span>");
+    expect(draw(legs.slice(0, 1), 2.5)).not.toContain("total trip");
+  });
 });

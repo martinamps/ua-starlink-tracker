@@ -9,7 +9,7 @@ import "../src/playwright-env";
 import path from "node:path";
 import { type Page, chromium } from "playwright";
 import { BY_TYPE_CARD_CAPTION, trackingMethod } from "../src/airlines/published-count";
-import { AIRLINES, SITES, siteForAirline } from "../src/airlines/registry";
+import { AIRLINES, type AirlineConfig, SITES, siteForAirline } from "../src/airlines/registry";
 import { pctWhole } from "../src/components/ui/format";
 import { isBulkGid } from "../src/database/database";
 import { denominatorIsPublishable, shareCardFile } from "../src/utils/share-cards";
@@ -28,6 +28,9 @@ export interface Summary {
     total: number;
     /** Null where the pages give no share. No card reads it. */
     percentage: number | null;
+    /** The airline's own dated count, present only while that airline's site
+     * leads with it (leadCount). */
+    airlineCount?: { installed: number; total: number; asOf: string };
   }>;
 }
 export interface ApiData {
@@ -156,6 +159,44 @@ export function hubGridCards(summary: Summary): HubGridCard[] {
   });
 }
 
+/**
+ * The number on one airline's cards, the words under it and the date on it.
+ * People open the page from the picture, so both lead with one figure: where
+ * the airline's own count leads the page, it leads here in the page's words,
+ * with that count's date and not ours. Otherwise the figure is our count, and
+ * for an airline whose page adds a partner's aircraft the note says that this
+ * number doesn't.
+ */
+function cardFigure(cfg: AirlineConfig, a: Summary["airlines"][number]) {
+  const own = a.airlineCount;
+  const partners = cfg.programmePartners?.partners.map((p) => p.label).join(" and ");
+  if (own && denominatorIsPublishable(own.installed, own.total, true)) {
+    const caption = `OF ${own.total} PLANES HAVE STARLINK, PER ${cfg.shortName.toUpperCase()}`;
+    return {
+      count: own.installed,
+      ogSub: caption,
+      shareSub: caption,
+      note: partners ? `${partners.toUpperCase()} INCLUDED` : "",
+      asOf: own.asOf,
+    };
+  }
+  // Known by aircraft type: the number is a sum of fleet-list rows.
+  const byType = trackingMethod(cfg) === "type";
+  const alone = byType ? BY_TYPE_CARD_CAPTION : "AIRCRAFT WITH STARLINK";
+  // Same rule as /badge.svg — both hand this ratio to somebody else's
+  // page. Publishing "OF 61 AIRCRAFT" here while the badge deliberately
+  // withheld it made two surfaces in one branch disagree on one number.
+  const shared =
+    !byType && denominatorIsPublishable(a.installed, a.total, cfg.rollout.rosterIsProgramScope);
+  return {
+    count: a.installed,
+    ogSub: alone,
+    shareSub: shared ? `OF ${a.total} AIRCRAFT HAVE STARLINK` : alone,
+    note: partners ? `${cfg.shortName.toUpperCase()}-OPERATED ONLY` : "",
+    asOf: null,
+  };
+}
+
 const cardDesc = (c: HubGridCard) => ("pct" in c ? `${c.name}=${c.pct}%` : `${c.name}=${c.count}`);
 
 /**
@@ -187,7 +228,10 @@ export async function buildCardSpecs(
     // Sparkline only when the tenant's rollout history resolved — the count
     // alone is still useful.
     const data = await getData(a.code, host);
-    const series = data ? rolloutSeries(data.starlinkPlanes, nowMs) : [];
+    const figure = cardFigure(cfg, a);
+    // The curve is the aircraft we found, so it never stands beside a count
+    // that is the airline's own.
+    const series = data && !figure.asOf ? rolloutSeries(data.starlinkPlanes, nowMs) : [];
     stamps.push(data?.lastUpdated);
 
     specs.push({
@@ -197,13 +241,13 @@ export async function buildCardSpecs(
         label: `${cfg.name.toUpperCase()} STARLINK TRACKER`,
         domain: host,
         accent: cfg.brand.accentColor.replace("#", ""),
-        count: String(a.installed),
-        // Known by aircraft type: the number is a sum of fleet-list rows.
-        sub: trackingMethod(cfg) === "type" ? BY_TYPE_CARD_CAPTION : "AIRCRAFT WITH STARLINK",
+        count: String(figure.count),
+        sub: figure.ogSub,
+        note: figure.note,
         series: series.join(","),
-        date: cardDate(data?.lastUpdated),
+        date: cardDate(figure.asOf ?? data?.lastUpdated),
       }),
-      desc: `${a.code} count=${a.installed} sparkline=${series.length > 1}`,
+      desc: `${a.code} count=${figure.count} sparkline=${series.length > 1}`,
     });
   }
 
@@ -244,6 +288,7 @@ export function buildShareCardSpecs(
     const cfg = AIRLINES[a.code];
     const host = siteForAirline(a.code)?.canonicalHost;
     if (!cfg || !host) continue; // buildCardSpecs already warned for these
+    const figure = cardFigure(cfg, a);
     specs.push({
       file: shareCardFile(a.code),
       params: new URLSearchParams({
@@ -251,19 +296,12 @@ export function buildShareCardSpecs(
         label: `${cfg.name.toUpperCase()} STARLINK TRACKER`,
         domain: host,
         accent: cfg.brand.accentColor.replace("#", ""),
-        count: String(a.installed),
-        // Same rule as /badge.svg — both hand this ratio to somebody else's
-        // page. Publishing "OF 61 AIRCRAFT" here while the badge deliberately
-        // withheld it made two surfaces in one branch disagree on one number.
-        sub:
-          trackingMethod(cfg) === "type"
-            ? BY_TYPE_CARD_CAPTION
-            : denominatorIsPublishable(a.installed, a.total, cfg.rollout.rosterIsProgramScope)
-              ? `OF ${a.total} AIRCRAFT HAVE STARLINK`
-              : "AIRCRAFT WITH STARLINK",
-        date: cardDate(lastUpdatedOf(a.code)),
+        count: String(figure.count),
+        sub: figure.shareSub,
+        note: figure.note,
+        date: cardDate(figure.asOf ?? lastUpdatedOf(a.code)),
       }),
-      desc: `share ${a.code} ${a.installed}/${a.total}`,
+      desc: `share ${a.code} ${figure.count} ${figure.shareSub}`,
     });
   }
 

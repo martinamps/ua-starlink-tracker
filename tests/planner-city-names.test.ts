@@ -247,12 +247,14 @@ describe("the planner page", () => {
     // bytes), and a route typed whole in one box split across both, with an
     // empty box's own line in place of the browser's bubble (some 700 bytes),
     // the nonstop baseline's plane on the searched day (some 210 bytes),
+    // a trip's whole time in its heading (some 60 bytes),
     // the clock line naming the origin's city from the answer (some 65 bytes),
     // grey odds on a flight that no longer goes (some 20 bytes), and the note
     // beside odds that rest mostly on other planes (some 320 bytes), and what a
     // plan doesn't know of the day (some 800 bytes) or of a nonstop that has
-    // left (some 90 bytes) alone; the names table would add some 17 KB.
-    expect(ownCode.length).toBeLessThan(27_200);
+    // left (some 90 bytes) alone, and the hours left out for a plane without
+    // Starlink (some 110 bytes); the names table would add some 17 KB.
+    expect(ownCode.length).toBeLessThan(27_400);
   });
 
   test("the airports the airline flies lead the list: codes only, from the page's own routes", () => {

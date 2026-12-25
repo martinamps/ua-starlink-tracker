@@ -379,11 +379,14 @@ const askedDate = (targetDateUnix: number) =>
 const PLANE_ROWS = 25;
 const UNDATED_ROUTE_ROWS = 20;
 
-/** A number's rows; a body that isn't FR24's JSON is a reply that failed. */
+/** A number's rows; a body that isn't FR24's JSON, or whose list isn't one, is a reply that failed. */
 function readList(body: string, note: (got: "failed") => unknown): FR24Flight[] {
   try {
     const data: FR24Response = JSON.parse(body);
-    return data.result?.response?.data || [];
+    const rows = data.result?.response?.data || [];
+    if (!Array.isArray(rows) || rows.some((r) => !r))
+      throw new Error("FR24 list: not a list of rows");
+    return rows;
   } catch (err) {
     note("failed");
     throw err;

@@ -39,7 +39,8 @@ let tails = 0;
 /** One stored row of the 15:00Z departure, written `writtenAfterSec` after the first. */
 function row(fn: string, dep: string, arr: string, wifi: string | null, writtenAfterSec: number) {
   const tail = `N6${String(++tails).padStart(3, "0")}`;
-  addPlane(db, tail, wifi);
+  // A regional type, as these numbers fly (planner-logged-sighting.test.ts).
+  addPlane(db, tail, wifi, { aircraft: "Embraer E175" });
   const t = utc(`${DATE}T15:00:00Z`);
   db.query(
     `INSERT INTO upcoming_flights (tail_number, flight_number, departure_airport, arrival_airport, departure_time, arrival_time, last_updated, airline)

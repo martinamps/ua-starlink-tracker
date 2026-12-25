@@ -1,3 +1,4 @@
+import type { AheadNote } from "../../airlines/ahead-shares";
 import type { StarlinkBasis } from "../../airlines/starlink-basis";
 import type { LatestFlight } from "../../api/latest-flights";
 import type { OddsNote } from "../../api/odds-note";
@@ -34,7 +35,7 @@ export interface FlightUpcomingDeparture {
   tail_number: string;
   aircraft_type: string | null;
   /** The slot's operating airline: a partner's plane (Hawaiian's, on an
-   * Alaska number) has no page on this host. Absent on a stored sighting. */
+   * Alaska number) has no page on this host. Absent on a stored no. */
   airline?: string;
   /** The slot's current tail passes the equipped test the verdict uses. */
   starlink: boolean;
@@ -43,8 +44,8 @@ export interface FlightUpcomingDeparture {
 
 /** The next departure our own rows name an aircraft for, with that aircraft's
  * settled answer: what the undated page opens with instead of odds. The rows
- * are the schedule's or, for a plane the schedule never holds, an earlier
- * lookup's log (always a no). */
+ * are the schedule's or, for a plane it doesn't hold (yet), an earlier
+ * lookup's log. */
 export interface AssignedDeparture {
   hasStarlink: boolean;
   /** Observed on Starlink, as against listed and not yet observed. Always true on a no. */
@@ -63,6 +64,8 @@ export interface AssignedDeparture {
   departureZone: string;
   /** When our data last showed this aircraft on the departure (unix seconds). */
   seenAt: number;
+  /** On an answer given hours ahead: how far to trust it (ahead-shares.ts). */
+  ahead?: AheadNote;
   /** Set where no list of ours names the aircraft and the airline's own count
    * for its type is the answer (an unlisted Alaska 737 or 787): then
    * hasStarlink and verified are false and wifi is null, and the page words
@@ -89,8 +92,8 @@ export interface AssignedDeparture {
 
 /**
  * A departure the number's times on the days we hold put before the assigned
- * one, for which we have no answer: the flight a reader at the gate may be
- * on while the page's settled answer is a later departure's.
+ * one, for which we have no answer, or which is cancelled: the flight a reader
+ * at the gate may be on while the page's settled answer is a later departure's.
  */
 export interface UnheldDeparture {
   /** Both null when the days we know do not agree on the route this day
@@ -113,6 +116,9 @@ export interface UnheldDeparture {
    * page has no settled answer to open with; the dated page says what we
    * hold of that plane. Never set without `scheduled`. */
   named: boolean;
+  /** Listed as cancelled, as its dated page says; not `confirmed` where only
+   * one plane's schedule has it so. Never `named`. */
+  cancelled?: { confirmed: boolean };
   /** On a row with no route, on a date we hold another departure of the
    * number for: the leg its airport last flew, which our days no longer
    * settle. Its check asks about this leg, since the date alone answers the
@@ -211,6 +217,8 @@ export interface FlightFacts {
   /** Said beside the undated odds where they rest mostly on other planes than
    * one now flying the route (src/api/odds-note.ts). */
   oddsNote?: OddsNote;
+  /** Beside `unheld`: as DatedAnswer's, for what the page's own look-up finds. */
+  unfinishedTypes?: string[];
 }
 
 /** A permalink segment that is not a flight number this site can answer for.

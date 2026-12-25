@@ -9,6 +9,7 @@ import {
 import { BROWSER_USER_AGENT } from "./constants";
 import { error as logError, warn } from "./logger";
 import { plainOperatorName, plainTypeName } from "./outside-text";
+import { type SheetFitLabel, parseSheetFitLabel } from "./sheet-fit-label";
 import { type ParsedModNote, parseModNote, utcToday } from "./sheet-mod-note";
 import type { SheetOrderRow } from "./subfleet-order";
 
@@ -317,9 +318,11 @@ export function normalizeSheetWifi(
   return fleet === "express" ? "StrLnk" : "Starlink";
 }
 
-/** An unrecognised cell that is probably a new misspelling worth a look. */
+/** An unrecognised cell that is probably a new misspelling, or a new "SL ..."
+ * label beside the two we read, and worth a look. */
 export function looksLikeStarlinkTypo(raw: string | null | undefined): boolean {
   const v = (raw ?? "").replace(/[\s\u00a0]+/g, "").toLowerCase();
+  if (v.startsWith("sl")) return parseSheetFitLabel(v) === null;
   return (
     v.length >= 4 && normalizeSheetWifi(v, "mainline") === null && /^st.*l.*k|lnk$|link$/.test(v)
   );
@@ -397,6 +400,7 @@ export async function fetchAllSheets(
     today = utcToday(),
   } = opts;
   const modNotes = new Map<string, ParsedModNote & { tail: string }>();
+  const fitLabels = new Map<string, SheetFitLabel>();
   const sheetOrder: SheetOrderRow[] = [];
   const readTails = new Set<string>();
   const exportUrls: Array<{ gid: number; fleet: string; docId: string }> = [];
@@ -454,6 +458,7 @@ export async function fetchAllSheets(
       // count as read (updateDatabase drops a held row the read met).
       const tabTails = new Set<string>();
       const tabNotes = new Map<string, ParsedModNote & { tail: string }>();
+      const tabLabels = new Map<string, SheetFitLabel>();
       const tabOrder: SheetOrderRow[] = [];
       const tabStarlink: Record<string, string>[] = [];
 
@@ -486,6 +491,8 @@ export async function fetchAllSheets(
           today
         );
         if (note && !tabNotes.has(tail)) tabNotes.set(tail, { ...note, tail });
+        const label = parseSheetFitLabel(row.WiFi);
+        if (label) tabLabels.set(tail, label);
         const fleetNumber = (row["AC #"] ?? "").trim();
         if (/^\d{1,5}$/.test(fleetNumber)) {
           tabOrder.push({
@@ -599,6 +606,7 @@ export async function fetchAllSheets(
         for (const tail of tabTails) otherTabTails.add(tail);
       }
       for (const [tail, note] of tabNotes) if (!modNotes.has(tail)) modNotes.set(tail, note);
+      for (const [tail, label] of tabLabels) fitLabels.set(tail, label);
       sheetOrder.push(...tabOrder);
       starlinkAircraft.push(...tabStarlink);
     } catch (err) {
@@ -625,6 +633,9 @@ export async function fetchAllSheets(
      * that tab was not read this time (held, or gone from the tab list). */
     futureTails,
     modNotes: [...modNotes.values()],
+    /** Rows whose Wi-Fi cell says a Starlink fit is under way or unverified;
+     * none of them is in starlinkAircraft for it. */
+    fitLabels: [...fitLabels].map(([tail, label]) => ({ tail, label })),
     sheetOrder,
     /** Tabs whose stored listings stand this read (updateDatabase's hold). */
     held,

@@ -1,3 +1,4 @@
+import { wholeDates } from "../../components/ui/format";
 import type { ExtensionLineAction, RouteLineMiss } from "../../observability/view-words";
 /**
  * /check-flight: the shared search form, plus a live re-check of a dated
@@ -8,6 +9,7 @@ import type { ExtensionLineAction, RouteLineMiss } from "../../observability/vie
 import {
   type AnswerContext,
   CALENDAR_OFFER_ID,
+  CHANGE_NOTE,
   answerShown,
   renderFlightAnswer,
 } from "../flight-answer";
@@ -15,6 +17,7 @@ import { wireFlightNotice } from "../flight-notice";
 import { wireFlightSearchForms } from "../flight-search";
 import { wireFlownReports } from "../flown-report";
 import { fetchRecheck, sentAnswerStands } from "../live-recheck";
+import { type NextFlightAsk, nextFlightAnswer, nextFlightUrl, stillNext } from "../next-flight";
 import { onReady } from "../ready";
 import { type Shown, browserStore, rememberCheck } from "../recent-checks";
 import { wireShareControls } from "../share";
@@ -26,6 +29,7 @@ import {
   arrivedUndatedView,
   countExtensionLine,
   countRouteLine,
+  onceLookedAt,
 } from "../view-count";
 
 interface CheckFlightConfig extends Omit<AnswerContext, "zoneFor" | "nowSec"> {
@@ -182,6 +186,8 @@ function refreshAnswer(
       const answer = renderFlightAnswer(body, ctx);
       const wasOpen = calendarFold()?.open ?? false;
       target.innerHTML = answer.html;
+      // As the server draws it: never beside an answer that can still change.
+      if (answer.ahead) document.getElementById("flight-score-line")?.remove();
       settleCalendarFold(wasOpen);
       // "The odds above" speaks of a figure this answer may no longer show.
       for (const el of document.querySelectorAll<HTMLElement>("[data-odds-note]")) {
@@ -201,16 +207,109 @@ function refreshAnswer(
     });
 }
 
-/** The undated page's verdict, counted as a view like a dated answer. */
+/**
+ * The undated page's verdict, counted as a view like a dated answer. Where the
+ * page opened on a departure it had no answer for, it looks that one up first,
+ * on the signal the count goes by: the page is on a screen, and no program
+ * says it drives the browser. A robot that reads the page asks for nothing.
+ */
 function undatedView(): void {
   const raw = document.getElementById("check-flight-undated")?.textContent;
   if (!raw) return;
   try {
-    const { kind } = JSON.parse(raw) as { kind?: AnswerKind };
-    if (kind) arrivedUndatedView(kind);
+    const { kind, ask } = JSON.parse(raw) as { kind?: AnswerKind; ask?: NextFlightAsk };
+    if (!kind) return;
+    const asks = !!ask && !navigator.webdriver;
+    const view = arrivedUndatedView(kind, !asks);
+    if (asks) onceLookedAt(() => lookUpNext(ask, view));
   } catch {
     // Not counted.
   }
+}
+
+/** Looks the next departure's plane up and puts what is found in the words
+ * the page opened with. Until then, and where nothing is, those stand. */
+function lookUpNext(ask: NextFlightAsk, view: ReturnType<typeof arrivedUndatedView>): void {
+  const el = (part: string) => document.getElementById(`next-flight${part}`);
+  const opening = el("");
+  const verdict = opening?.querySelector("strong");
+  const why = el("-why");
+  const note = el("-note");
+  const trust = el("-trust");
+  if (!opening || !verdict || !why || !stillNext(ask.next, Math.floor(Date.now() / 1000))) {
+    view.settle();
+    return;
+  }
+  const state = el("-state");
+  const link = document.getElementById("check-unheld-date");
+  const asked = note?.textContent ?? "";
+  const openingFits = holdHeight(opening.parentElement);
+  const caveatFits = holdHeight(note?.parentElement);
+  const rowFits = holdHeight(state?.parentElement);
+  if (note) note.textContent = "or wait: we're looking now.";
+  fetchRecheck(nextFlightUrl(ask))
+    .then((body) => {
+      const found = body && nextFlightAnswer(ask, body, Math.floor(Date.now() / 1000));
+      if (!found) {
+        if (note) note.textContent = asked;
+        return;
+      }
+      opening.dataset.verdict = found.kind;
+      verdict.textContent = found.verdict;
+      verdict.classList.toggle("text-success", found.kind === "yes");
+      why.textContent = found.why;
+      const { trust: caveat } = found;
+      const lead = trust?.textContent ? "" : " ";
+      if (caveat && trust) trust.textContent = `${lead}${wholeDates(caveat)}`;
+      if (link) link.textContent = (link.textContent ?? "").replace(/^Check/, "See");
+      if (note) note.textContent = "for the full answer.";
+      const time = el("-time");
+      if (found.row.time && time) time.textContent = found.row.time;
+      if (state) state.textContent = found.row.state;
+      openingFits(() => {
+        el("-later")?.remove();
+        // Its caveat goes with it: "Saturday's plane" would be named nowhere.
+        if (!caveat && trust) trust.textContent = "";
+      });
+      caveatFits(
+        () => {
+          // "See Dec 4.": the opening has just named the weekday.
+          if (link) link.textContent = (link.textContent ?? "").replace(/ \w+,(.*)/, "$1.");
+          note?.remove();
+        },
+        // The share that change is a long sentence; that it can is not.
+        () => {
+          if (caveat && trust) trust.textContent = `${lead}${CHANGE_NOTE}`;
+        }
+      );
+      rowFits();
+      view.settle(found.kind);
+    })
+    .catch(() => {})
+    // Left as sent: the count carries the served verdict.
+    .finally(() => view.settle());
+}
+
+/**
+ * Keeps what follows a block where it is while the block's words change. A
+ * shorter block keeps its room, until the screen's width changes and lays the
+ * page out anew. The function returned takes the steps that shorten it, one
+ * after the other, for as long as the block is taller than it was.
+ */
+function holdHeight(block?: HTMLElement | null): (...shorten: (() => void)[]) => void {
+  if (!block) return () => {};
+  const height = block.offsetHeight;
+  const width = innerWidth;
+  block.style.minHeight = `${height}px`;
+  const release = () => {
+    if (innerWidth === width) return;
+    removeEventListener("resize", release);
+    block.style.minHeight = "";
+  };
+  addEventListener("resize", release);
+  return (...shorten) => {
+    for (const step of shorten) if (block.offsetHeight > height) step();
+  };
 }
 
 function init(): void {

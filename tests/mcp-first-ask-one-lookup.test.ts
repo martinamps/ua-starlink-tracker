@@ -1,9 +1,9 @@
 /**
  * MCP check_flight on United's host, for a number nobody has asked before.
- * The table of other flights takes its route from the live lookup. Near
- * departure the lookup's empty answer is not cached, so when the table asked
- * for itself a first ask read the lookup twice: once for the answer, once for
- * the table. The table now reads the answer the same ask already holds.
+ * The table of other flights takes its route from the live lookup. When the
+ * table asked for itself, a first ask read the lookup twice: once for the
+ * answer, once for the table. The table now reads the answer the same ask
+ * already holds.
  *
  * Each case asks a number of its own, so the ten-minute route memory is cold.
  * Both lookups are stubbed: no outside request.
@@ -16,7 +16,7 @@ import { createApp } from "../src/server/app";
 import { addFleet, addPlane, makeFreshDb, postMcp } from "./helpers";
 
 const UA = SITES.united.canonicalHost;
-// Five hours before the date's noon: inside the span where an empty answer is re-polled.
+// Five hours before the date's noon: inside the span where an empty answer is kept for a minute only.
 const NOW = "2026-11-29T07:00:00Z";
 const DATE = "2026-11-29";
 const DEPARTS = Date.parse("2026-11-29T16:00:00Z") / 1000;

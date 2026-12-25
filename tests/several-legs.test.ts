@@ -291,6 +291,35 @@ describe("a long list that keeps coming to nothing", () => {
     expect(limits()).toEqual([50, 50, 50, 50, 25, 25, 25]);
   });
 
+  test("or that comes in a form we can't read costs four answers", async () => {
+    service = { rows: schedule(1) };
+    const changed = (change: object) => schedule(1).map((r) => ({ ...r, ...change }));
+    const forms: Record<string, unknown> = {
+      "no planes": changed({ aircraft: null }),
+      "no airports": changed({ airport: null }),
+      "no times": changed({ time: null }),
+      "a row that is none": [null, ...schedule(1)],
+      "not a list": { rows: schedule(1) },
+    };
+    for (const [form, data] of Object.entries(forms)) {
+      resetListRows();
+      resetFr24SlotClock();
+      asked = [];
+      const long = JSON.stringify({ result: { response: { data } } });
+      const api = new FlightRadar24API(async (url: string) =>
+        url.endsWith("limit=50") ? { status: 200, ok: true, body: long } : fetchList(url)
+      );
+      const at = utc("2026-12-24T12:00:00Z");
+      const named: boolean[] = [];
+      for (let i = 0; i < LIST_BARREN_MAX + 2; i++) {
+        setSystemTime(new Date(Date.now() + 3000));
+        const legs = await api.getFlightAssignments("UA225", at, { maxRetries: 0 }).catch(() => []);
+        named.push(legs.some((l) => l.tail_number === PLANE));
+      }
+      expect([form, ...named]).toEqual([form, false, false, false, false, true, true]);
+    }
+  });
+
   test("a short list that reaches the day is no sign of it", () => {
     resetListRows();
     const few = schedule(1).slice(0, 20);

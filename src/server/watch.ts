@@ -161,7 +161,11 @@ export function watchVerdictFrom(
     };
   }
   if (a && s.hasStarlink === false) {
-    return { verdict: { state: "no", tail: a.tail, aircraft: a.aircraft, wifi: a.wifi }, leg };
+    const part = s.partNo ? { part: { leg: s.partNo.leg, rest: s.partNo.rest } } : {};
+    return {
+      verdict: { state: "no", tail: a.tail, aircraft: a.aircraft, wifi: a.wifi, ...part },
+      leg,
+    };
   }
   if (s.probability !== null && s.observations !== null) {
     return {
@@ -175,12 +179,14 @@ export function watchVerdictFrom(
 const NONE: WatchVerdict = { state: "none", message: null };
 
 /**
- * DB-only stand-in for the FR24 lookup: per leg, the most recently seen tail
- * the updater doesn't track. Tracked tails are skipped because this only runs
- * when upcoming_flights holds no equipped row for the flight, and a tracked
- * tail missing there has moved off it. null (no usable rows) falls through to
- * the prediction, exactly like a date outside FR24's window. Legs key on the
- * IATA spelling, since one leg's rows can carry KSFO and SFO.
+ * DB-only stand-in for the FR24 lookup: per leg, the plane seen on it last.
+ * This only runs when upcoming_flights holds no equipped row for the flight, so
+ * a listed plane seen last has moved off, unless the leg has left with it
+ * (leftOn). Then no older sighting of another plane is the answer either, and
+ * nor is a plane that a later lookup took off the flight. null (no usable
+ * rows) falls through to the prediction, exactly like a date outside FR24's
+ * window. Legs key on the IATA spelling, since one leg's rows can carry KSFO
+ * and SFO.
  */
 export function loggedTailLookup(
   history: readonly AssignmentLogRow[]
@@ -189,33 +195,51 @@ export function loggedTailLookup(
     const byLeg = new Map<string, AssignmentLogRow>();
     for (const r of history) {
       if (r.departure_time === null || r.arrival_time === null) continue;
-      if (reader.assignedTails.getStarlinkPlaneByTail(r.tail_number)) continue;
       const dep = toIata(r.departure_airport);
       const cur = byLeg.get(dep);
-      if (!cur || r.last_seen > cur.last_seen) byLeg.set(dep, r);
+      if (
+        !cur ||
+        r.last_seen > cur.last_seen ||
+        (r.last_seen === cur.last_seen && r.first_seen > cur.first_seen)
+      ) {
+        byLeg.set(dep, r);
+      }
     }
-    if (byLeg.size === 0) return null;
-    return [...byLeg.values()]
+    const segments = [...byLeg.values()]
+      .filter((r) => !r.withdrawn_at)
       .sort((a, b) => (a.departure_time ?? 0) - (b.departure_time ?? 0))
-      .map((r): FallbackSegment => {
-        const v = resolveTailVerdict(reader, r.tail_number, now);
-        return {
-          tail_number: r.tail_number,
-          aircraft_model: v.aircraft_model ?? null,
-          origin: r.departure_airport,
-          destination: r.arrival_airport ?? "",
-          departure_time: r.departure_time ?? 0,
-          arrival_time: r.arrival_time ?? 0,
-          hasStarlink: v.hasStarlink,
-          confidence: v.confidence,
-          verified_wifi: v.verified_wifi,
-          verified_at: v.verified_at,
-          operated_by: v.operated_by,
-          fleet_type: v.fleet_type,
-        };
+      .flatMap((r): FallbackSegment[] => {
+        const listed = reader.assignedTails.getStarlinkPlaneByTail(r.tail_number) !== null;
+        const v = resolveTailVerdict(reader, r.tail_number, now, !listed);
+        if (listed && !leftOn(r, v.hasStarlink)) return [];
+        return [
+          {
+            tail_number: r.tail_number,
+            aircraft_model: v.aircraft_model ?? null,
+            origin: r.departure_airport,
+            destination: r.arrival_airport ?? "",
+            departure_time: r.departure_time ?? 0,
+            arrival_time: r.arrival_time ?? 0,
+            hasStarlink: v.hasStarlink,
+            confidence: v.confidence,
+            verified_wifi: v.verified_wifi,
+            verified_at: v.verified_at,
+            operated_by: v.operated_by,
+            fleet_type: v.fleet_type,
+          },
+        ];
       });
+    return segments.length > 0 ? segments : null;
   };
 }
+
+/**
+ * Did the leg leave on this listed plane, which is why the schedule dropped it?
+ * Only where we knew then what we say now: a plane fitted since turns no flight
+ * it flew into a yes.
+ */
+const leftOn = (r: AssignmentLogRow, hasStarlink: boolean | null) =>
+  Boolean(r.departed_at) && r.starlink !== null && (r.starlink === 1) === hasStarlink;
 
 /**
  * Same-day Starlink departures on the firm-no leg, or null when the verdict
@@ -476,6 +500,7 @@ export async function watchFeed(ctx: RequestContext): Promise<Response> {
         covered: covered.map((l) => ({
           origin: toIata(l.departure_airport),
           destination: toIata(l.arrival_airport),
+          tail: l.tail_number,
         })),
         others,
       };

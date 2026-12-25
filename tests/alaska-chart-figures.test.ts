@@ -7,6 +7,7 @@
 
 import type { Database } from "bun:sqlite";
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
+import { type Summary, buildCardSpecs, buildShareCardSpecs } from "../scripts/generate-og-images";
 import { AIRLINES, SITES } from "../src/airlines/registry";
 import { utcDay } from "../src/database/chart-bounds";
 import { refreshFleetMeta } from "../src/database/database";
@@ -279,6 +280,41 @@ describe("/api/fleet-summary", () => {
     for (const a of (await alaska(db)).airlines.filter((x) => x.code !== "AS")) {
       expect(a.airlineCount, a.code).toBeUndefined();
       for (const f of a.families) expect(f.airlineCount, `${a.code} ${f.family}`).toBeUndefined();
+    }
+  });
+});
+
+// The picture on a shared link said 105 planes while the page it opened led
+// with Alaska's 171 of 379. Here both are drawn from one database: the cards
+// from the summary the server answers, the page from the server itself.
+describe("Alaska's shared pictures and the page they open", () => {
+  const cards = async (d: Database) => {
+    const summary = (await jsonOf(createApp(d), "/api/fleet-summary", HUB)) as Summary;
+    const alaska = { airlines: summary.airlines.filter((a) => a.code === "AS") };
+    const [og] = await buildCardSpecs(alaska, async () => null);
+    const [share] = buildShareCardSpecs(alaska);
+    return [og, share].map((c) => c.params);
+  };
+  const heading = async (d: Database) => {
+    const { text: body } = await bodyOf(createApp(d), "/", AS_HOST);
+    return readableText(body.match(/<h1[^>]*>[\s\S]*?<\/h1>/)?.[0] ?? "")
+      .replace(/\s+/g, " ")
+      .toUpperCase();
+  };
+
+  test("lead with the same count, in the same words, by the same owner", async () => {
+    const h1 = await heading(db);
+    for (const card of await cards(db)) {
+      expect(h1).toContain(`${card.get("count")} ${card.get("sub")}`);
+      expect(card.get("date")).toBe(CHART_DAY);
+    }
+  });
+
+  test("without a chart, neither credits Alaska with a count", async () => {
+    expect(await heading(noChart)).not.toContain("PER ALASKA");
+    for (const card of await cards(noChart)) {
+      expect(card.get("sub")).not.toContain("PER ALASKA");
+      expect(card.get("note")).toBe("ALASKA-OPERATED ONLY");
     }
   });
 });

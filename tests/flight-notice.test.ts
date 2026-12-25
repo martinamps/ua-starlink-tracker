@@ -640,7 +640,7 @@ describe("with the switch on", () => {
     const page = await pageSays();
     expect(page.tone).toBe("yes");
     expect(page.tails).toEqual(["N37502"]);
-    expect(page.headline).toContain("has Starlink (N37502, verified)");
+    expect(page.headline).toContain("Starlink plane planned (N37502, verified)");
     // Decided from that page: nothing it says has changed, so nothing goes.
     expect(service.calls.length).toBe(1);
     expect(subs()[0].pending).toBeNull();
