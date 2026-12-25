@@ -8,8 +8,13 @@
 import { afterAll, beforeAll, describe, expect, setSystemTime, test } from "bun:test";
 import { setAssignmentFetcher } from "../src/api/flight-verdict";
 import { renderFlightAnswer } from "../src/client/flight-answer";
-import { type AssignmentLogRow, departureLocalDate } from "../src/database/assignment-log";
+import {
+  type AssignmentLogRow,
+  departureLocalDate,
+  logFlightAssignments,
+} from "../src/database/assignment-log";
 import { archivePastDepartures, updateFlights } from "../src/database/database";
+import { noteLeftDepartures } from "../src/database/left-departures";
 import { createReaderFactory } from "../src/database/reader";
 import { createApp } from "../src/server/app";
 import { loggedTailLookup } from "../src/server/watch";
@@ -739,6 +744,114 @@ describe("feed agrees with check-flight without its own FR24 call (synthetic)", 
       `${new Date(denDep * 1000).toISOString().slice(0, 19).replace(/[-:]/g, "")}Z`
     );
     expect(icsLines(ics.text).join("")).not.toContain("No aircraft assigned yet");
+  });
+});
+
+// ─────────────────────────────────────────────────────────────────────────────
+// The feed beside the flight page's answer (synthetic)
+// ─────────────────────────────────────────────────────────────────────────────
+
+describe("the feed never says no where the flight page says yes (synthetic)", () => {
+  const HOUR = 3600;
+  // Noon in Denver, so an hour either way is the same day there.
+  const date = isoDaysFromNow(0);
+  const now = Math.floor(Date.parse(`${date}T19:00:00Z`) / 1000);
+  beforeAll(() => setSystemTime(new Date(now * 1000)));
+  afterAll(() => setSystemTime(new Date(LOADED_MS)));
+
+  const leg = (from: string, to: string, departure_time: number) => ({
+    flight_number: "UA675",
+    departure_airport: from,
+    arrival_airport: to,
+    departure_time,
+    arrival_time: departure_time + 2 * HOUR,
+  });
+  function seed() {
+    const db = makeSyntheticDb();
+    addPlane(db, "N1YES", "Starlink");
+    addFleet(db, "N1YES", "confirmed", { verifiedWifi: "Starlink", verifiedAt: now });
+    addFleet(db, "N2NOT", "negative", { verifiedWifi: "Viasat", verifiedAt: now });
+    return db;
+  }
+  /** What a read of the plane's own list makes of it: its flights, and when. */
+  const read = (db: ReturnType<typeof seed>, legs: ReturnType<typeof leg>[], at: number) => {
+    updateFlights(db, "N1YES", legs);
+    db.query("UPDATE starlink_planes SET last_flight_check = ? WHERE TailNumber = 'N1YES'").run(at);
+    db.query("UPDATE flight_assignment_log SET last_seen = ?1 WHERE last_seen > ?1").run(at);
+  };
+  const look = (db: ReturnType<typeof seed>, tail: string, l: ReturnType<typeof leg>, at: number) =>
+    logFlightAssignments(db, "UA", tail, [l], at, at, "lookup");
+  const feed = async (db: ReturnType<typeof seed>) => {
+    const ics = await bodyOf(createApp(db), `/cal/UA675/${date}.ics`, UA_HOST);
+    expectWellFormedIcs(ics.text);
+    return prop(ics.text, "SUMMARY") ?? "";
+  };
+  // The hub makes no lookup, so its answer is what the page opens with.
+  const page = (db: ReturnType<typeof seed>) =>
+    jsonOf(createApp(db), `/api/check-any-flight?flight_number=UA675&date=${date}`, HUB_HOST);
+
+  test("a lookup that finds a Starlink plane leaves no older no standing", async () => {
+    const db = seed();
+    const A = leg("DEN", "ORD", now + 5 * HOUR);
+    look(db, "N2NOT", A, now - 6 * HOUR);
+    expect(await feed(db)).toContain("No Starlink (N2NOT");
+    read(db, [], now - 4 * HOUR);
+    look(db, "N1YES", A, now - HOUR);
+    expect((await page(db)).hasStarlink).toBe(true);
+    expect(await feed(db)).not.toContain("No Starlink");
+  });
+
+  test("a Starlink plane whose own list no longer has the flight leaves no older no standing", async () => {
+    const db = seed();
+    const A = leg("DEN", "ORD", now + 5 * HOUR);
+    look(db, "N2NOT", A, now - 6 * HOUR);
+    look(db, "N1YES", A, now - 4 * HOUR);
+    read(db, [], now - HOUR);
+    expect((await page(db)).hasStarlink).not.toBe(false);
+    expect(await feed(db)).not.toMatch(/No Starlink|✅/);
+  });
+
+  test("a plane that a later lookup took off the flight is no answer", async () => {
+    const db = seed();
+    look(db, "N2NOT", leg("DEN", "ORD", now + 5 * HOUR), now - 6 * HOUR);
+    db.query("UPDATE flight_assignment_log SET withdrawn_at = ?").run(now - HOUR);
+    expect((await page(db)).hasStarlink).not.toBe(false);
+    expect(await feed(db)).not.toContain("No Starlink");
+  });
+
+  test("a leg that left on its Starlink plane keeps its yes for the day", async () => {
+    const db = seed();
+    const A = leg("DEN", "ORD", now - 3 * HOUR);
+    read(db, [A], now - 5 * HOUR);
+    expect(await feed(db)).toContain("Starlink ✅ N1YES");
+    // Its plane's next read has the flight as gone, so the schedule drops it.
+    read(db, [], now - 2 * HOUR);
+    expect(await feed(db)).not.toContain("✅");
+    noteLeftDepartures(db, ["UA"], [{ ...A, departed_at: A.departure_time + 600 }], now, "N1YES");
+    expect(await feed(db)).toContain("Starlink ✅ N1YES");
+  });
+
+  test("the leg that left with Starlink stays beside one without", async () => {
+    const db = seed();
+    const A = leg("DEN", "ORD", now - 5 * HOUR);
+    read(db, [A], now - 6 * HOUR);
+    look(db, "N2NOT", leg("ORD", "MSP", now + HOUR), now - 5 * HOUR);
+    read(db, [], now - 4 * HOUR);
+    noteLeftDepartures(db, ["UA"], [{ ...A, departed_at: A.departure_time + 600 }], now, "N1YES");
+    const said = await feed(db);
+    expect(said).toContain("Starlink ✅");
+    expect(said).toContain("DEN→ORD");
+    expect(said).not.toContain("No Starlink");
+  });
+
+  test("a plane fitted after its flight left turns no departed flight into a yes", async () => {
+    const db = seed();
+    const A = leg("DEN", "ORD", now - 3 * HOUR);
+    read(db, [A], now - 5 * HOUR);
+    read(db, [], now - 2 * HOUR);
+    noteLeftDepartures(db, ["UA"], [{ ...A, departed_at: A.departure_time + 600 }], now, "N1YES");
+    db.query("UPDATE flight_assignment_log SET starlink = 0").run();
+    expect(await feed(db)).not.toContain("✅");
   });
 });
 
