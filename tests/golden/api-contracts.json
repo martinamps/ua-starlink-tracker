@@ -2123,7 +2123,7 @@
         "content": [
           {
             "type": "text",
-            "text": "✈️ Yes! Flight UA1001 on 2026-09-20 is scheduled on a verified Starlink aircraft:\n\n- UA1001 (SFO→EWR) on Boeing 737-900 tail N3001, operated by United Airlines. Departs 2026-09-20T15:00:00.000Z, arrives 2026-09-20T18:00:00.000Z.\n\nStarlink WiFi is free on all equipped United flights.\n\nLive answer, updated if the aircraft is swapped: https://unitedstarlinktracker.com/check-flight/UA1001/2026-09-20?utm_source=mcp"
+            "text": "✈️ Yes! Flight UA1001 on 2026-09-20 is scheduled on a verified Starlink aircraft:\n\n- UA1001 (SFO→EWR) on Boeing 737-900 tail N3001, operated by United Airlines. Departs Sun, Sep 20, 8:00 AM PDT, arrives Sun, Sep 20, 2:00 PM EDT.\n\nStarlink WiFi is free on all equipped United flights.\n\nLive answer, updated if the aircraft is swapped: https://unitedstarlinktracker.com/check-flight/UA1001/2026-09-20?utm_source=mcp"
           }
         ]
       }
@@ -2145,7 +2145,7 @@
         "content": [
           {
             "type": "text",
-            "text": "Likely yes — UA1002 on 2026-09-20 is assigned to a tail tracked as Starlink in the fleet spreadsheet (not yet verified against united.com):\n\n- UA1002 (SFO→DEN) on Boeing 737-900 tail N3002, operated by United Airlines. Departs 2026-09-20T16:00:00.000Z, arrives 2026-09-20T19:00:00.000Z.\n\nSpreadsheet data is usually accurate but unverified. Check united.com or the flight status 24h out to confirm.\n\nLive answer, updated if the aircraft is swapped: https://unitedstarlinktracker.com/check-flight/UA1002/2026-09-20?utm_source=mcp"
+            "text": "Likely yes — UA1002 on 2026-09-20 is assigned to a tail tracked as Starlink in the fleet spreadsheet (not yet verified against united.com):\n\n- UA1002 (SFO→DEN) on Boeing 737-900 tail N3002, operated by United Airlines. Departs Sun, Sep 20, 9:00 AM PDT, arrives Sun, Sep 20, 1:00 PM MDT.\n\nSpreadsheet data is usually accurate but unverified. Check united.com or the flight status 24h out to confirm.\n\nLive answer, updated if the aircraft is swapped: https://unitedstarlinktracker.com/check-flight/UA1002/2026-09-20?utm_source=mcp"
           }
         ]
       }
@@ -2189,7 +2189,7 @@
         "content": [
           {
             "type": "text",
-            "text": "Likely yes — UA1005 on 2026-09-20 is assigned to a Starlink-listed aircraft not yet verified against united.com (via live tail lookup):\n\n- UA1005 (IAH→DEN) on Boeing 737-900 tail N3001 — tracked as Starlink (unverified). Departs 2026-09-20T14:00:00.000Z.\n\nStarlink WiFi is free on all equipped United flights."
+            "text": "Likely yes — UA1005 on 2026-09-20 is assigned to a Starlink-listed aircraft not yet verified against united.com (via live tail lookup):\n\n- UA1005 (IAH→DEN) on Boeing 737-900 tail N3001 — tracked as Starlink (unverified). Departs Sun, Sep 20, 9:00 AM CDT.\n\nStarlink WiFi is free on all equipped United flights."
           }
         ]
       }
@@ -2457,7 +2457,7 @@
         "content": [
           {
             "type": "text",
-            "text": "✈️ Yes! Flight UA1001 on 2026-09-20 is scheduled on a verified Starlink aircraft:\n\n- UA1001 (SFO→EWR) on Boeing 737-900 tail N3001, operated by United Airlines. Departs 2026-09-20T15:00:00.000Z, arrives 2026-09-20T18:00:00.000Z.\n\nStarlink WiFi is free on all equipped United flights.\n\nLive answer, updated if the aircraft is swapped: https://unitedstarlinktracker.com/check-flight/UA1001/2026-09-20?utm_source=mcp"
+            "text": "✈️ Yes! Flight UA1001 on 2026-09-20 is scheduled on a verified Starlink aircraft:\n\n- UA1001 (SFO→EWR) on Boeing 737-900 tail N3001, operated by United Airlines. Departs Sun, Sep 20, 8:00 AM PDT, arrives Sun, Sep 20, 2:00 PM EDT.\n\nStarlink WiFi is free on all equipped United flights.\n\nLive answer, updated if the aircraft is swapped: https://unitedstarlinktracker.com/check-flight/UA1001/2026-09-20?utm_source=mcp"
           }
         ]
       }
@@ -2523,7 +2523,7 @@
         "content": [
           {
             "type": "text",
-            "text": "✈️ Yes! Flight AS100 on 2026-09-20 is scheduled on a verified Starlink aircraft:\n\n- AS100 (SEA→LAX) on Boeing 737-900 tail N601AS, operated by United Airlines. Departs 2026-09-20T18:00:00.000Z, arrives 2026-09-20T21:00:00.000Z.\n\nStarlink WiFi is free on all equipped Alaska flights.\n\nLive answer, updated if the aircraft is swapped: https://alaskastarlinktracker.com/check-flight/AS100/2026-09-20?utm_source=mcp"
+            "text": "✈️ Yes! Flight AS100 on 2026-09-20 is scheduled on a verified Starlink aircraft:\n\n- AS100 (SEA→LAX) on Boeing 737-900 tail N601AS, operated by United Airlines. Departs Sun, Sep 20, 11:00 AM PDT, arrives Sun, Sep 20, 2:00 PM PDT.\n\nStarlink WiFi is free on all equipped Alaska flights.\n\nLive answer, updated if the aircraft is swapped: https://alaskastarlinktracker.com/check-flight/AS100/2026-09-20?utm_source=mcp"
           }
         ]
       }
@@ -2567,7 +2567,7 @@
         "content": [
           {
             "type": "text",
-            "text": "Likely — about 84% of the scheduled aircraft type is fitted — QR1 on 2026-09-20. Scheduled Boeing 777-300ER DOH→LHR. 48 of Qatar's 57 777-300ERs count as fitted with Starlink; 9 second-hand aircraft aren't confirmed. Qatar doesn't publish which aircraft flies, and can change the aircraft before departure.\n\n- QR1 (DOH→LHR) on Boeing 777-300ER. Departs 2026-09-20T06:40:00.000Z."
+            "text": "Likely — about 84% of the scheduled aircraft type is fitted — QR1 on 2026-09-20. Scheduled Boeing 777-300ER DOH→LHR. 48 of Qatar's 57 777-300ERs count as fitted with Starlink; 9 second-hand aircraft aren't confirmed. Qatar doesn't publish which aircraft flies, and can change the aircraft before departure.\n\n- QR1 (DOH→LHR) on Boeing 777-300ER. Departs Sun, Sep 20, 9:40 AM GMT+3."
           }
         ]
       }
@@ -2589,7 +2589,7 @@
         "content": [
           {
             "type": "text",
-            "text": "Likely — about 93% of the scheduled aircraft type is fitted — QR5 on 2026-09-20. Scheduled Boeing 787-8 DOH→LHR. 30 of Qatar's 32 787-8s count as fitted with Starlink; 2 leased aircraft aren't confirmed. Qatar doesn't publish which aircraft flies, and can change the aircraft before departure.\n\n- QR5 (DOH→LHR) on Boeing 787-8. Departs 2026-09-20T06:40:00.000Z."
+            "text": "Likely — about 93% of the scheduled aircraft type is fitted — QR5 on 2026-09-20. Scheduled Boeing 787-8 DOH→LHR. 30 of Qatar's 32 787-8s count as fitted with Starlink; 2 leased aircraft aren't confirmed. Qatar doesn't publish which aircraft flies, and can change the aircraft before departure.\n\n- QR5 (DOH→LHR) on Boeing 787-8. Departs Sun, Sep 20, 9:40 AM GMT+3."
           }
         ]
       }
@@ -2611,7 +2611,7 @@
         "content": [
           {
             "type": "text",
-            "text": "Maybe — QR9 on 2026-09-20. Scheduled Boeing 787-9 DOH→LHR. Qatar's 787-9 Starlink installs are under way (on track to finish by the end of 2026, Qatar said in August 2026); this aircraft may or may not be equipped yet.\n\n- QR9 (DOH→LHR) on Boeing 787-9. Departs 2026-09-20T06:40:00.000Z."
+            "text": "Maybe — QR9 on 2026-09-20. Scheduled Boeing 787-9 DOH→LHR. Qatar's 787-9 Starlink installs are under way (on track to finish by the end of 2026, Qatar said in August 2026); this aircraft may or may not be equipped yet.\n\n- QR9 (DOH→LHR) on Boeing 787-9. Departs Sun, Sep 20, 9:40 AM GMT+3."
           }
         ]
       }
@@ -2633,7 +2633,7 @@
         "content": [
           {
             "type": "text",
-            "text": "QR11 on 2026-09-20: cancelled. Qatar lists QR11 on 2026-09-20 as cancelled.\n\n- QR11 (DOH→LHR) on Boeing 777-300ER. Departs 2026-09-20T06:40:00.000Z."
+            "text": "QR11 on 2026-09-20: cancelled. Qatar lists QR11 on 2026-09-20 as cancelled.\n\n- QR11 (DOH→LHR) on Boeing 777-300ER. Departs Sun, Sep 20, 9:40 AM GMT+3."
           }
         ]
       }
