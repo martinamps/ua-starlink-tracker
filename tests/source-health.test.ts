@@ -11,6 +11,7 @@ import { join } from "node:path";
 import { enabledAirlines } from "../src/airlines/registry";
 import { setMeta } from "../src/database/database";
 import { createReaderFactory } from "../src/database/reader";
+import { READER_SITES } from "../src/database/reader-hold";
 import {
   SOURCES,
   type SourceId,
@@ -322,9 +323,12 @@ describe("telemetry", () => {
     expect(gauge(GAUGES.SOURCE_HOURS_SINCE_SUCCESS, "qatar_schedule")?.value).toBeCloseTo(1, 5);
     expect(gauge(GAUGES.SOURCE_QUIET, "qatar_schedule")?.value).toBe(0);
     expect(gauge(GAUGES.SOURCE_QUIET, "qatar_schedule")?.tags.airline).toBe("qatar");
-    // One pair of gauges per watched source, each with an airline tag.
+    // One pair of gauges per watched source and one per reader that can be
+    // held, each with an airline tag.
     const watched = watchedSources(db);
-    expect(m.gauges.length).toBe(watched.length * 2);
+    const holds = m.gauges.filter((g) => g.name === GAUGES.SOURCE_HOLD);
+    expect(holds).toHaveLength(Object.keys(READER_SITES).length);
+    expect(m.gauges.length - holds.length).toBe(watched.length * 2);
     for (const g of m.gauges) expect(g.tags.airline).not.toBe("unmapped");
     db.close();
   });

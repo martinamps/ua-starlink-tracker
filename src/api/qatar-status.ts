@@ -2,7 +2,7 @@
  * Qatar Airways flight status API client.
  *
  * `POST https://qoreservices.qatarairways.com/fltstatus-services/flight/getStatus`
- * is the same endpoint that fs.qatarairways.com calls. Two query modes:
+ * is the endpoint behind Qatar's own flight status page. Two query modes:
  *
  *   by-flight: { flightNumber: "001", carrier: "QR", scheduledDate: "YYYY-MM-DD",
  *                departureStation: null, arrivalStation: null }
@@ -19,19 +19,23 @@
  * A380/A330/A320/737 have no plan. The
  * equipment code per scheduled flight + date is the verdict.
  *
- * No auth, no captcha observed (10 rapid requests all returned 200), 500-1500ms
- * latency. fs.qatarairways.com itself is robots-allowed.
+ * No auth, 500-1500ms latency. Every request names the tracker and nothing
+ * else (src/utils/tracker-agent.ts). A refusal throws SiteRefusedError and is
+ * never retried; the ingester then holds the reader (src/database/reader-hold.ts).
  */
 
 import type { AircraftTiming } from "../airlines/aircraft-timing";
 import { qatarEquipment, qatarStarlinkPhase } from "../airlines/registry";
 import { COUNTERS, DISTRIBUTIONS, metrics, normalizeAirlineTag } from "../observability";
 import { localDateISO } from "../utils/airport-tz";
-import { BROWSER_USER_AGENT } from "../utils/constants";
 import { error as logError, warn } from "../utils/logger";
+import { SiteRefusedError, readUnlessRefused } from "../utils/site-refusal";
 import { sleep } from "../utils/sleep";
+import { QATAR_READER_USER_AGENT } from "../utils/tracker-agent";
 
-const API_URL = "https://qoreservices.qatarairways.com/fltstatus-services/flight/getStatus";
+// Only a test passes another site: a stand-in on this machine.
+export const QATAR_STATUS_SITE = "https://qoreservices.qatarairways.com";
+export const QATAR_STATUS_PATH = "/fltstatus-services/flight/getStatus";
 
 export interface QatarFlight {
   flightNumber: string;
@@ -95,9 +99,11 @@ const FETCH_TIMEOUT_MS = 5_000;
 const MAX_RETRIES = 2;
 const RETRY_BACKOFF_MS = 1_500;
 
+/** Null is an outage; a refusal throws SiteRefusedError. */
 async function postStatus(
   body: object,
-  queryType: "flight" | "route"
+  queryType: "flight" | "route",
+  site: string
 ): Promise<RawResponse | null> {
   const start = Date.now();
   const tags = {
@@ -113,37 +119,44 @@ async function postStatus(
         await sleep(RETRY_BACKOFF_MS);
       }
       try {
-        const res = await fetch(API_URL, {
+        const res = await fetch(`${site}${QATAR_STATUS_PATH}`, {
           method: "POST",
           headers: {
             "Content-Type": "application/json",
-            Origin: "https://fs.qatarairways.com",
-            Referer: "https://fs.qatarairways.com/flightstatus/search",
-            "User-Agent": BROWSER_USER_AGENT,
+            "User-Agent": QATAR_READER_USER_AGENT,
             Accept: "application/json",
           },
           body: JSON.stringify(body),
           signal: AbortSignal.timeout(FETCH_TIMEOUT_MS),
         });
+        const answer = await readUnlessRefused(res);
         if (!res.ok) {
-          // 429/5xx are worth retrying; 4xx (other than 429) won't change.
-          if (attempt < MAX_RETRIES && (res.status === 429 || res.status >= 500)) {
+          // A 5xx is worth retrying; a 4xx won't change.
+          if (attempt < MAX_RETRIES && res.status >= 500) {
             lastErr = new Error(`HTTP ${res.status}`);
             continue;
           }
-          tags.status = res.status === 429 ? "rate_limited" : "http_error";
+          tags.status = "http_error";
           warn(`qatar-status HTTP ${res.status}`);
           return null;
         }
-        const json = (await res.json()) as RawResponse;
-        if (json.captchaRequired) {
-          tags.status = "captcha";
-          warn("qatar-status captcha required — endpoint behavior changed");
+        let json: RawResponse;
+        try {
+          json = JSON.parse(answer) as RawResponse;
+        } catch {
+          // A page where the data should be: asking again won't change it.
+          tags.status = "parse_error";
+          warn("qatar-status answered with something other than JSON");
           return null;
         }
+        if (json.captchaRequired) throw new SiteRefusedError("challenge", "captchaRequired");
         tags.status = "success";
         return json;
       } catch (err) {
+        if (err instanceof SiteRefusedError) {
+          tags.status = err.reason === "rate_limited" ? "rate_limited" : "refused";
+          throw err;
+        }
         lastErr = err;
         if (attempt < MAX_RETRIES) {
           warn(`qatar-status attempt ${attempt + 1} failed, retrying: ${(err as Error)?.message}`);
@@ -181,7 +194,8 @@ function inBandError(r: RawResponse, label: string): QatarFlight[] | null | unde
  */
 export async function fetchByFlight(
   flightNumber: number | string,
-  dateISO: string
+  dateISO: string,
+  site = QATAR_STATUS_SITE
 ): Promise<QatarFlight[] | null> {
   const fn = String(flightNumber).replace(/\D/g, "").padStart(3, "0");
   const r = await postStatus(
@@ -192,7 +206,8 @@ export async function fetchByFlight(
       flightNumber: fn,
       carrier: "QR",
     },
-    "flight"
+    "flight",
+    site
   );
   if (!r) return null;
   const err = inBandError(r, `by-flight QR${fn}/${dateISO}`);
@@ -203,12 +218,13 @@ export async function fetchByFlight(
 /**
  * Fetch all QR flights on a route on a given date. Returns one row per
  * scheduled flight number (a route may run several daily flights with
- * different equipment).
+ * different equipment). Null is an outage; a refusal throws SiteRefusedError.
  */
 export async function fetchByRoute(
   origin: string,
   destination: string,
-  dateISO: string
+  dateISO: string,
+  site = QATAR_STATUS_SITE
 ): Promise<QatarFlight[] | null> {
   const r = await postStatus(
     {
@@ -216,7 +232,8 @@ export async function fetchByRoute(
       arrivalStation: destination.toUpperCase(),
       scheduledDate: dateISO,
     },
-    "route"
+    "route",
+    site
   );
   if (!r) return null;
   const err = inBandError(r, `by-route ${origin}-${destination}/${dateISO}`);

@@ -1735,7 +1735,7 @@ export const COUNTERS = {
   PLANES_STARLINK_DETECTED: "planes.starlink_detected",
 
   // Per-tail verification check outcome
-  // tags: result (success|error|aircraft_mismatch|tail_unknown|not_published), fleet,
+  // tags: result (success|error|refused|aircraft_mismatch|tail_unknown|not_published), fleet,
   //   aircraft_type, wifi_provider, source (united|alaska), airline
   VERIFICATION_CHECK: "verification.check",
 
@@ -2127,6 +2127,11 @@ export const GAUGES = {
   // 1 while that source is past its own quiet threshold, else 0: one monitor
   // covers every source without repeating the thresholds. tags: source, airline
   SOURCE_QUIET: "source.quiet",
+  // Whether a reader of an airline's site has been refused by it
+  // (database/reader-hold.ts): 0 reading, 1 paused with one try a day, 2
+  // stopped until a person clears it. Sampled every 5 minutes.
+  // tags: source (HeldReader), airline
+  SOURCE_HOLD: "source.hold",
   // Field names in Alaska's flight-status data (api/alaska-fields.ts), from the
   // answers the verifier already reads, sampled once a day — tags: airline.
   //   unknown: names our code does not read; new: of those, first seen in the

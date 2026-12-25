@@ -1324,6 +1324,7 @@ Every outside source a job reads on a schedule keeps a record in `meta` (`<scope
 |--------|-------------|
 | `starlink.source.hours_since_success` | Gauge, 5-min sweep. Tags `source`, `airline` (`all` for a source every airline shares). Hours since that source last gave usable data; for a source that has never succeeded, hours since it was first watched |
 | `starlink.source.quiet` | Gauge, same sweep and tags. `1` while the source is past its own threshold, else `0` |
+| `starlink.source.hold` | Gauge, same sweep, and at each change. Tags `source:qatar_schedule\|alaska_site\|alaska_tracker`, `airline`. `0` while the reader reads, `1` while it is paused after a refusal, `2` once it has stopped for good ([A site that refuses us](#a-site-that-refuses-us)) |
 | `starlink.source.failure` | Count. Tags `source`, `airline`, `kind:error\|timeout\|blocked\|empty\|refused\|partial`. One per failed read. `source:flight_schedule,kind:empty` includes parked tails that have no schedule, so read that pair as a rate, not as errors. While 40% or more of an airline's listed tails have nothing from their latest read, an empty read no longer takes a tail's stored flights off; the read's span then carries `flights.source_blank:true` |
 
 Thresholds, in hours: `sheet_scrape` 6, `sheet_tabs` 6, `united_site` 6, `flight_schedule` 3, `adsb` 3, `qatar_schedule` 6, `alaska_site` 72 (its good reads come in bursts with ordinary gaps of about two days), `bts` 1488 (62 days; the file is monthly), `cloudflare_ranges` 30 (read twice a day and retried hourly, so a day's failed reads), and 72 for the daily jobs (`fleet_roster`, `alaska_tracker`, `fleet_progress`, `fleet_progress_tails`, `ship_numbers`, `faa_registry`, `sec_filings`, `starlink_geofeed`).
@@ -1341,6 +1342,24 @@ max(last_15m):max:starlink.source.quiet{*} by {source,airline} >= 1
 Set it to notify on missing data after 30 minutes: the sweep emits every 5, so silence means the server or its jobs are down.
 
 While a source behind an airline's pages is quiet (`sheet_scrape`, `united_site`, `flight_schedule`, `fleet_roster`, `alaska_site`, `alaska_tracker`, `qatar_schedule`), that airline's "last updated" date is held at the source's last good read.
+
+### A site that refuses us
+
+The readers of Qatar's and Alaska's sites name the tracker in every request (`src/utils/tracker-agent.ts`). A 401, 403, 429 or 451, a page that asks a browser to prove itself, or a robots.txt that bars the path is a refusal, and the reader then leaves that site alone (`src/database/reader-hold.ts`): no retry, no other name, no other address.
+
+- After a refusal the reader is paused for 23 hours, or for longer if the site's `Retry-After` says so. Then it makes one try: robots.txt first, and where that allows it, one ordinary request. An answer sets it reading again.
+- The third refusal in a row, with no whole day of reading between them, stops it for good. Only a person sets it going again, in the app's container: `bun run reader-hold` shows each reader's state, and `bun run reader-hold clear qatar_schedule` clears one.
+- robots.txt is read once a day while a reader reads. A file that isn't there (a 401 or 403 included) or fails to load bars nothing; after a failure it is asked for again an hour later, and the last rules read stand. A 429, a 451 or a challenge page in its place is a refusal.
+- A site can refuse without a word, by dropping connections. Six hourly Qatar reads in a row without one answer pause that reader too, down to one try a day until one is answered; silence alone never stops it for good.
+- `bun run verify-citations`, run by hand, names the tracker on these airlines' sites too, keeps to their robots.txt, and after a refusal leaves that site alone for the rest of the day.
+
+Each refusal logs a line that starts `reader-hold:` (a warning on a pause, an error on a stop), and counts `starlink.source.failure{kind:blocked}`. The state is the `meta` row `ALL:reader_hold.<source>`, so a restart keeps it. A monitor on it:
+
+```
+max(last_15m):max:starlink.source.hold{*} by {source,airline} >= 1
+```
+
+What the pages say while a reader is stopped: a Qatar flight still to come is answered from a read under 36 hours old. After that its answer is not known, with the past 28 days' aircraft types beside it as low-confidence odds under the date of our last read; once those days are used up only "not known" is left. Alaska's flight status only confirms which plane flies and its type, so nothing it told us goes stale into a yes or a no: planes it had not confirmed stay unconfirmed. Alaska's own chart is shown with its date and leaves the headline count after 92 days.
 
 ### The stored day's count
 

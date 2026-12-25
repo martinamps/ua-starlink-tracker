@@ -3,8 +3,8 @@
  *
  * Polls QR's flight-status API on 128 curated route directions, three DOH
  * dates per tick: today, tomorrow, and one rotating date in +2..+6 (Qatar
- * publishes equipment ~7 days ahead, so every published date is re-read at
- * least every 5 hours). Each successful fetch writes:
+ * publishes equipment ~7 days ahead, so every published date is re-read about
+ * every 5 hours, 9 at most across Doha's midnight). Each successful fetch writes:
  *   - qatar_schedule: the scheduled equipment per flight + date;
  *   - qatar_equipment_history: one row per leg per operating day, kept 60
  *     days, which answers dates beyond the window from observed types;
@@ -68,6 +68,15 @@ import {
   upsertQatarEquipmentHistory,
   upsertQatarSchedule,
 } from "../database/database";
+import {
+  type RobotsFetcher,
+  fetchRobotsTxt,
+  mayAskSite,
+  readerStatus,
+  recordAnswer,
+  recordRefusal,
+  recordSilentRun,
+} from "../database/reader-hold";
 import { recordSourceFailure, recordSourceSuccess } from "../database/source-health";
 import { COUNTERS, metrics, normalizeAirlineTag, withSpan } from "../observability";
 import { airportLocalDate } from "../utils/airport-tz";
@@ -80,6 +89,7 @@ import {
   startJob,
 } from "../utils/job-runner";
 import { info, error as logError, warn } from "../utils/logger";
+import { SiteRefusedError } from "../utils/site-refusal";
 import { sleep } from "../utils/sleep";
 
 const INTERVAL_MS = 60 * 60 * 1000; // 1 hour
@@ -144,7 +154,8 @@ const RESUME_STOP_BEFORE_HOUR_MS = 60_000;
  *
  * 128 directions × 3 dates = 384 calls/hour ≈ one every 9 seconds. Comfortably
  * below our observed rate-limit ceiling (10 rapid calls returned 200, no
- * captcha).
+ * captcha). A refusal ends the read at once, and the site is then left alone
+ * (database/reader-hold.ts).
  */
 export const ROUTES: Array<[string, string]> = [
   // North America
@@ -462,12 +473,16 @@ interface IngestStats {
   pruned: number;
   far_offset: number;
   breaker_tripped: boolean;
+  /** Qatar's site refused a call of this run, which ended the read there. */
+  refused: boolean;
   /** Calls already taken when this run took the read over; null on a run that
    * started the read. routes_attempted and routes_failed count the whole read. */
   resumed_at: number | null;
   /** "yielded": the read is another run's (a resume found nothing to finish,
-   * or a successor took this run's read over); nothing more was written. */
-  outcome: "success" | "partial" | "error" | "abandoned" | "yielded";
+   * or a successor took this run's read over); nothing more was written.
+   * "held": the site refused us before, and it was not asked
+   * (database/reader-hold.ts); nothing was written. */
+  outcome: "success" | "partial" | "error" | "abandoned" | "yielded" | "held";
 }
 
 export interface IngestOptions {
@@ -481,6 +496,8 @@ export interface IngestOptions {
   wait?: (ms: number) => Promise<void>;
   /** Stands for the process in a test that plays two on one database. */
   processId?: string;
+  /** How the site's robots.txt is read; a stand-in for the site has none. */
+  fetchRobots?: RobotsFetcher | null;
 }
 
 export async function ingestQatarSchedule(
@@ -508,9 +525,18 @@ export async function ingestQatarSchedule(
     pruned: 0,
     far_offset: FAR_OFFSET_MIN + (((cursor % FAR_OFFSET_SPAN) + FAR_OFFSET_SPAN) % FAR_OFFSET_SPAN),
     breaker_tripped: false,
+    refused: false,
     resumed_at: null,
     outcome: "success",
   };
+
+  const { fetchRobots = fetchRoute === fetchByRoute ? fetchRobotsTxt : null } = opts;
+  if (!(await mayAskSite(db, "qatar_schedule", fetchRobots, liveMs()))) {
+    stats.outcome = "held";
+    return stats;
+  }
+  // The day's one try after a refusal: the read goes on only once answered.
+  let trying = readerStatus(db, "qatar_schedule").state !== "reading";
 
   const processId = opts.processId ?? PROCESS_ID;
   const runId = `${processId}/${randomUUID()}`;
@@ -585,6 +611,11 @@ export async function ingestQatarSchedule(
       stats.outcome = "abandoned";
       return stats;
     }
+    // Refused while this run waited: its unfinished read is not ours to go on with.
+    if (!trying && readerStatus(db, "qatar_schedule").state !== "reading") {
+      stats.outcome = "held";
+      return stats;
+    }
     entered = enter(true);
   }
   if (entered === "leave") {
@@ -657,7 +688,17 @@ export async function ingestQatarSchedule(
       }
       stats.routes_attempted++;
       const fetchStartSec = liveSec();
-      const flights = await fetchRoute(origin, destination, date);
+      let flights: QatarFlight[] | null = null;
+      let refusal: SiteRefusedError | null = null;
+      const askedAt = liveMs();
+      try {
+        flights = await fetchRoute(origin, destination, date);
+      } catch (err) {
+        if (!(err instanceof SiteRefusedError)) throw err;
+        refusal = err;
+        // Before the abandoned check: a refusal counts whoever's run it met.
+        recordRefusal(db, "qatar_schedule", err, liveMs(), askedAt);
+      }
       // A run the job runner has abandoned (stuck escape) settles its fetches
       // late — its upserts/prune/stamp would regress the successor's schedule
       // under a fresh lastUpdated. Log and discard before any further write.
@@ -672,6 +713,14 @@ export async function ingestQatarSchedule(
         stats.routes_failed++;
         nullStreak++;
         changeOwnRead(db, runId, (p) => ({ ...p, failed: p.failed + 1 }));
+        if (refusal) {
+          stats.refused = true;
+          break fetching;
+        }
+        if (trying) {
+          warn("qatar-schedule-ingester: the day's one try met an outage; no further calls");
+          break fetching;
+        }
         if (
           (nullStreak >= BREAKER_NULL_STREAK && ok === 0) ||
           (stats.routes_attempted >= BREAKER_MIN_ATTEMPTS &&
@@ -686,6 +735,8 @@ export async function ingestQatarSchedule(
         continue;
       }
       nullStreak = 0;
+      if (trying || ok === 0) recordAnswer(db, "qatar_schedule", askedAt, liveMs());
+      trying = false;
       ok++;
       fetchedRoutes.set(`${origin}-${destination}`, [origin, destination]);
       const writeSec = liveSec();
@@ -749,6 +800,7 @@ export async function ingestQatarSchedule(
   if (stats.outcome === "error") {
     // Ended, so a restart doesn't resume an outage's read call by call.
     changeOwnRead(db, runId, (p) => ({ ...p, done: true }));
+    if (!stats.refused) recordSilentRun(db, "qatar_schedule", liveMs());
     logError(
       `qatar-schedule-ingester: all ${stats.routes_attempted} route fetches failed; leaving qatar_schedule and meta untouched`
     );
@@ -835,6 +887,11 @@ export function startQatarScheduleIngester(
             info("qatar-schedule-ingester: the read is another run's; nothing more to do here");
             return;
           }
+          if (stats.outcome === "held") {
+            span.setTag("held", true);
+            info("qatar-schedule-ingester: Qatar's site refused us; not asking it now");
+            return;
+          }
           span.setTag("resumed", stats.resumed_at !== null);
           span.setTag("flights_upserted", stats.flights_upserted);
           span.setTag("routes_failed", stats.routes_failed);
@@ -843,18 +900,21 @@ export function startQatarScheduleIngester(
           span.setTag("history_staled", stats.history_staled);
           span.setTag("far_offset", stats.far_offset);
           span.setTag("breaker_tripped", stats.breaker_tripped);
+          span.setTag("refused", stats.refused);
           // A partial run still refreshed most routes, so it counts. Every
           // route answering with no flights at all does not: that is a
           // blocked or reshaped response parsing to nothing.
-          if (stats.outcome === "error") recordSourceFailure(db, "qatar_schedule", "QR", "error");
-          else if (stats.outcome !== "abandoned") {
+          if (stats.outcome === "error") {
+            if (!stats.refused) recordSourceFailure(db, "qatar_schedule", "QR", "error");
+          } else if (stats.outcome !== "abandoned") {
             if (stats.flights_upserted > 0) recordSourceSuccess(db, "qatar_schedule", "QR");
             // A resume counts only its own remainder's flights; a short one
             // with none says nothing about the source.
-            else if (stats.resumed_at === null) {
+            else if (stats.resumed_at === null && !stats.refused) {
               recordSourceFailure(db, "qatar_schedule", "QR", "empty");
             }
           }
+          if (stats.refused) recordSourceFailure(db, "qatar_schedule", "QR", "blocked");
           metrics.increment(COUNTERS.VENDOR_REQUEST, {
             vendor: "qatar",
             type: "ingest_run",
@@ -869,7 +929,7 @@ export function startQatarScheduleIngester(
             `qatar-schedule-ingester: ${resumed}upserted ${stats.flights_upserted} flights, ` +
               `${stats.history_upserted} history legs (${stats.history_staled} staled, far +${stats.far_offset}); ` +
               `forward schedule ${stats.by_verdict.Starlink} Starlink / ${stats.by_verdict.Rolling} Rolling / ` +
-              `${stats.by_verdict.None} None; ${stats.routes_failed}/${stats.routes_attempted} route fetches failed${stats.breaker_tripped ? " (breaker tripped)" : ""}; pruned ${stats.pruned}`
+              `${stats.by_verdict.None} None; ${stats.routes_failed}/${stats.routes_attempted} route fetches failed${stats.breaker_tripped ? " (breaker tripped)" : ""}${stats.refused ? " (refused by the site, read ended)" : ""}; pruned ${stats.pruned}`
           );
         } catch (e) {
           span.setTag("error", true);

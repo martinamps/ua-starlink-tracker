@@ -5,6 +5,7 @@ import { looksLikeValidTailNumber } from "../airlines/registry";
 import { launchCheckingBrowser } from "../utils/checking-browser";
 import { LOG_DIR, info, warn } from "../utils/logger";
 import { sleep } from "../utils/sleep";
+import { trackerUserAgent } from "../utils/tracker-agent";
 
 /**
  * Every request a check sends to United carries this, and nothing that says
@@ -13,8 +14,7 @@ import { sleep } from "../utils/sleep";
  * 2026), knowing United may refuse a named robot; a refusal is an error,
  * never a "no", so the tracker then leans on its other sources.
  */
-export const UNITED_CHECKER_USER_AGENT =
-  "ua-starlink-tracker-united-check (+https://unitedstarlinktracker.com/methodology; https://github.com/martinamps/ua-starlink-tracker)";
+export const UNITED_CHECKER_USER_AGENT = trackerUserAgent("united-check");
 
 // Raw HTML debug output directory
 const RAW_LOG_DIR = path.join(LOG_DIR, "raw");

@@ -22,6 +22,7 @@ import { type JobHandle, startJob } from "../utils/job-runner";
 import { info, error as logError, warn } from "../utils/logger";
 import { SLACK_MENTION, notifySlack } from "../utils/notify";
 import { requestMemo } from "../utils/ttl-cache";
+import { emitReaderHolds } from "./reader-hold";
 import { placeholders } from "./sql/fragments";
 
 export type SourceId =
@@ -450,6 +451,7 @@ export async function checkSourceHealth(
   const webhookSet = Boolean(process.env.SLACK_WEBHOOK_URL);
   const rows: SourceHealthRow[] = [];
 
+  guarded("reader holds", () => emitReaderHolds(db));
   for (const { id, scope } of watchedSources(db)) {
     try {
       const def = SOURCES[id];
