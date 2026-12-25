@@ -30,6 +30,8 @@ type FlightUpdate = Pick<
   departed_at?: number;
   /** The feed lists the leg as cancelled; absent on every other leg. */
   cancelled?: true;
+  /** The leg is flown and over: it is no part of the plane's schedule. */
+  landed?: true;
 };
 
 function departedAt(time: FR24ListFlight["time"]): number | null {
@@ -431,12 +433,15 @@ export class FlightRadar24API {
       flightNumberSource = "callsign",
       airlineCode,
       withCancelled = false,
+      withLanded = false,
     }: {
       flightNumberSource?: FlightNumberSource;
       /** The tail's airline, when the caller knows it; tags the vendor metric. */
       airlineCode?: string | null;
       /** Also return the legs listed as cancelled, marked so (parseUpcomingFlights). */
       withCancelled?: boolean;
+      /** Also return the legs that have landed, marked so. */
+      withLanded?: boolean;
     } = {}
   ): Promise<FlightUpdate[]> {
     const airline = airlineCode ? normalizeAirlineTag(airlineCode) : "unmapped";
@@ -486,6 +491,7 @@ export class FlightRadar24API {
         return parseUpcomingFlights(flights, unixNow(), undefined, {
           flightNumberSource,
           withCancelled,
+          withLanded,
         });
       },
       { airline }
@@ -614,6 +620,8 @@ export class FlightRadar24API {
       aircraft_model: string | null;
       /** The feed lists the leg as cancelled; absent on every other leg. */
       cancelled?: true;
+      /** When the leg really left; absent before. */
+      departed_at?: number;
     }>
   > {
     const url = `${this.baseUrl}/flight/list.json?query=${encodeURIComponent(flightNumber)}&fetchBy=flight&page=1&limit=25`;
@@ -660,6 +668,7 @@ export class FlightRadar24API {
             const dest = f.airport?.destination?.code?.iata;
             const depTime = f.time?.scheduled?.departure || f.time?.estimated?.departure || 0;
             const arrTime = f.time?.scheduled?.arrival || f.time?.estimated?.arrival || 0;
+            const departed = f.time?.real?.departure;
             if (!origin || !dest || depTime === 0) continue;
             if (Math.abs(depTime - targetDateUnix) > 24 * 3600) continue;
 
@@ -674,6 +683,7 @@ export class FlightRadar24API {
                 : {
                     tail_number: f.aircraft?.registration || null,
                     aircraft_model: f.aircraft?.model?.text || null,
+                    ...(departed ? { departed_at: departed } : {}),
                   }),
             });
           }
@@ -731,14 +741,20 @@ export function pickFlightNumber(
  *
  * A leg listed as cancelled is left out: it flies nobody. `withCancelled` adds
  * those after the capped list, marked so, for the caller that has to take what
- * it stored of them back; not one that the list also has as running. They come whether or not their time has passed, as
- * the log may hold one from before the feed gave it up.
+ * it stored of them back; not one that the list also has as running. They come
+ * whether or not their time has passed, as the log may hold one from before the
+ * feed gave it up. `withLanded` adds the ones that left and are in, for the
+ * caller that notes when they left.
  */
 export function parseUpcomingFlights(
   flights: FR24ListFlight[],
   nowSec: number,
   cap = FR24_UPCOMING_CAP,
-  opts: { flightNumberSource?: FlightNumberSource; withCancelled?: boolean } = {}
+  opts: {
+    flightNumberSource?: FlightNumberSource;
+    withCancelled?: boolean;
+    withLanded?: boolean;
+  } = {}
 ): FlightUpdate[] {
   const source = opts.flightNumberSource ?? "callsign";
   const cancelled = cancelledEntries(flights);
@@ -762,8 +778,7 @@ export function parseUpcomingFlights(
           f.flight_number !== null && Boolean(f.departure_airport && f.arrival_airport)
       )
       .sort((a, b) => a.departure_time - b.departure_time);
-  const flying = flights.filter((flight) => {
-    if (isCancelled(flight)) return false;
+  const ahead = (flight: FR24ListFlight) => {
     const departureTime = flight.time.scheduled.departure || flight.time.estimated.departure || 0;
     // Keep flights that haven't landed yet — including ones currently
     // airborne. Filtering on departure alone evicts in-progress flights
@@ -776,11 +791,17 @@ export function parseUpcomingFlights(
       flight.time.estimated.arrival ?? 0
     );
     return arrivalTime > nowSec || departureTime > nowSec;
-  });
+  };
+  const running = flights.filter((flight) => !isCancelled(flight));
   return [
-    ...legs(flying).slice(0, cap),
+    ...legs(running.filter(ahead)).slice(0, cap),
     ...(opts.withCancelled
       ? legs([...cancelled]).map((f): FlightUpdate => ({ ...f, cancelled: true }))
+      : []),
+    ...(opts.withLanded
+      ? legs(running.filter((f) => !ahead(f) && departedAt(f.time) !== null)).map(
+          (f): FlightUpdate => ({ ...f, landed: true })
+        )
       : []),
   ];
 }

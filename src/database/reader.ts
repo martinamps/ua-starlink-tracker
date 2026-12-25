@@ -211,6 +211,7 @@ import {
 import { getDayCounts } from "./day-counts";
 import { isThinFlightPage, thinFlightPages } from "./flight-answers";
 import type { InstallDayCount } from "./install-days";
+import { noteLeftDepartures } from "./left-departures";
 import {
   type AirlineOutlook,
   ROUTE_DEPARTURES_PLACED_BY_PAIR,
@@ -657,6 +658,8 @@ export interface ScopedReader {
     returned: readonly LookedUpDeparture[],
     now: number
   ): void;
+  /** Notes when the departures a lookup returned really left. */
+  noteLeftDepartures(flightNumber: string, returned: readonly LookedUpDeparture[]): void;
   /** The last lookup to return a departure of the flight on that local date
    * named an aircraft there we could not read. */
   hasUnreadAircraft(variants: readonly string[], depDate: string, orLater?: boolean): boolean;
@@ -1015,6 +1018,19 @@ function buildReader(db: Database, scope: Scope): ScopedReader {
     getCancelledOn: (d) => getCancelledBetween(db, withOperatingPartners(airlines), d, d),
     noteLookupCancellations: (fn, returned, now) =>
       noteLookupCancellations(db, withOperatingPartners(airlines), fn, returned, now),
+    noteLeftDepartures: (fn, returned) =>
+      noteLeftDepartures(
+        db,
+        airlines,
+        returned.map((r) => ({
+          flight_number: fn,
+          departure_airport: r.origin,
+          arrival_airport: r.destination,
+          departure_time: r.departure_time,
+          arrival_time: r.arrival_time,
+          departed_at: r.departed_at,
+        }))
+      ),
     hasUnreadAircraft: (v, d, orLater) =>
       hasUnreadAircraft(db, withOperatingPartners(airlines), v, d, orLater),
 

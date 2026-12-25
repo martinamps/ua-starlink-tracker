@@ -192,6 +192,9 @@ export interface AnswerContext {
    * whether `date` has passed and renders times when the body names no airport. */
   origin?: string | null;
   originZone?: string | null;
+  /** The zones of the other airports the number leaves from, on a page about
+   * no one leg: `date` has passed once it is over at every one. */
+  otherZones?: string[];
   nowSec: number;
   airlineName: string;
   /** How a listed, unsettled tail reads for this airline (listedWording's
@@ -274,8 +277,14 @@ function departs(unix: number, airport: string | null | undefined, ctx: AnswerCo
  * evening flight "yesterday" hours before it leaves; with no known zone the
  * last place on Earth still on `date` (UTC-12) decides.
  */
-export function datePassed(ctx: Pick<AnswerContext, "date" | "daysOut" | "nowSec" | "originZone">) {
-  if (ctx.originZone) return ctx.date < zonedIsoDate(ctx.nowSec, ctx.originZone);
+export function datePassed(
+  ctx: Pick<AnswerContext, "date" | "daysOut" | "nowSec" | "originZone" | "otherZones">
+) {
+  if (ctx.originZone) {
+    return [ctx.originZone, ...(ctx.otherZones ?? [])].every(
+      (zone) => ctx.date < zonedIsoDate(ctx.nowSec, zone)
+    );
+  }
   return ctx.daysOut < -1;
 }
 
@@ -719,7 +728,10 @@ export const CALENDAR_OFFER_ID = "flight-calendar";
 
 /** The feed serves this flight and date: same gate as /cal (src/server/watch.ts). */
 export const calendarOffered = (
-  ctx: Pick<AnswerContext, "watchEnabled" | "date" | "daysOut" | "nowSec" | "originZone">
+  ctx: Pick<
+    AnswerContext,
+    "watchEnabled" | "date" | "daysOut" | "nowSec" | "originZone" | "otherZones"
+  >
 ) => ctx.watchEnabled && !datePassed(ctx) && ctx.daysOut <= WATCH_MAX_DAYS_OUT;
 
 // Each sentence claims only what the feed does (src/utils/ics.ts): the event is

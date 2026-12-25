@@ -1048,6 +1048,9 @@ export function setupTables(db: Database) {
   // follow (logFlightAssignments): only such rows price a number by type.
   addColumn(db, "flight_assignment_log", "looked_up", "INTEGER");
   addColumn(db, "flown_assignments", "looked_up", "INTEGER");
+  // When the departure really left (left-departures.ts).
+  addColumn(db, "flight_assignment_log", "departed_at", "INTEGER");
+  addColumn(db, "flown_assignments", "departed_at", "INTEGER");
   // When a lookup last returned the row's departure with no unread aircraft
   // on it (noteUnreadAircraft).
   addColumn(db, "unread_aircraft_log", "cleared_at", "INTEGER");

@@ -37,6 +37,7 @@ import {
   type SameDayAlternative,
   departureLocalDate,
 } from "../database/assignment-log";
+import { hasLeft } from "../database/left-departures";
 import { unixNow } from "../database/sql/windows";
 import { COUNTERS, metrics, normalizeAirlineTag } from "../observability/metrics";
 import { unassignedAnswer } from "../outlook/unassigned-odds";
@@ -348,6 +349,11 @@ function flownFeed(
   return calendarResponse(ctx, body, fn, date, CACHE.day);
 }
 
+type DepartedRow = Pick<
+  AssignmentLogRow,
+  "departure_airport" | "arrival_airport" | "departure_time" | "arrival_time" | "departed_at"
+>;
+
 /**
  * The UTC day after the date, the flight is over: every departure we logged
  * for it has left, every logged arrival is in, and the date has ended at each
@@ -365,11 +371,7 @@ function flownFeed(
  * local day to end covers it and most delays. A row without a time keeps the
  * feed live.
  */
-export function allDeparted(
-  history: readonly AssignmentLogRow[],
-  date: string,
-  now: number
-): boolean {
+export function allDeparted(history: readonly DepartedRow[], date: string, now: number): boolean {
   if (history.length === 0) return false;
   const airports = new Set<string>();
   for (const r of history) {
@@ -382,6 +384,21 @@ export function allDeparted(
   return true;
 }
 
+/**
+ * Has every departure we logged for the date left (hasLeft)? A flight hours
+ * late, or one that leaves after midnight, is past its scheduled times and its
+ * date with its plane still at the gate; the final event would say that it
+ * flew, on a plane that can still change.
+ */
+export function allLeft(history: readonly DepartedRow[], now: number): boolean {
+  const byAirport = new Map<string, DepartedRow[]>();
+  for (const r of history) {
+    const dep = toIata(r.departure_airport);
+    byAirport.set(dep, [...(byAirport.get(dep) ?? []), r]);
+  }
+  return [...byAirport.values()].every((rows) => hasLeft(rows, now));
+}
+
 export async function watchFeed(ctx: RequestContext): Promise<Response> {
   const cfg = tenantConfig(ctx.tenant);
   if (!cfg || !watchFeedEnabled(ctx.site)) return watchNotFound();
@@ -391,15 +408,26 @@ export async function watchFeed(ctx: RequestContext): Promise<Response> {
   const now = unixNow();
   const window = flightDateWindow(parsed.date, now);
   if (!window || window.daysOut > WATCH_MAX_DAYS_OUT) return watchNotFound();
-  if (window.daysOut < -1) {
-    return flownFeed(ctx, cfg, parsed.fn, parsed.date, window, now);
-  }
-
+  const cancelled = cancelledLegsOn(cfg, ctx.reader, parsed.fn, parsed.date);
   const history = withoutCancelledLegs(
     ctx.reader.getAssignmentHistory(buildAirlineFlightNumberVariants(cfg, parsed.fn), parsed.date),
-    cancelledLegsOn(cfg, ctx.reader, parsed.fn, parsed.date)
+    cancelled
   );
-  if (window.daysOut === -1 && allDeparted(history, parsed.date, now)) {
+  // A flight that is all cancelled is over when it would have been: a final
+  // event never turns live again, as its number would fall.
+  const legs: readonly DepartedRow[] =
+    history.length > 0
+      ? history
+      : cancelled.map((l) => ({
+          departure_airport: l.origin,
+          arrival_airport: l.destination,
+          departure_time: l.departure_time,
+          arrival_time: l.arrival_time,
+          departed_at: null,
+        }));
+  const over =
+    window.daysOut < -1 || (window.daysOut === -1 && allDeparted(legs, parsed.date, now));
+  if (over && allLeft(legs, now)) {
     return flownFeed(ctx, cfg, parsed.fn, parsed.date, window, now);
   }
   const verdict = await resolveFlightVerdict(cfg, ctx.reader, parsed.fn, parsed.date, {

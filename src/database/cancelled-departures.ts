@@ -64,7 +64,7 @@ const CONFIRMED = "COALESCE(confirmed_at, 0) > COALESCE(flying_at, 0)";
  * it was ahead. The log that knows of its other planes keeps a week. */
 const NOTED_WITHIN_SEC = 3 * DAY_SEC;
 
-type ScheduledLeg = Pick<
+export type ScheduledLeg = Pick<
   Flight,
   "flight_number" | "departure_airport" | "arrival_airport" | "departure_time"
 > & { arrival_time: number | null };
@@ -88,7 +88,7 @@ interface Departure {
   leg: ScheduledLeg;
 }
 
-function departureOf(scope: readonly string[], leg: ScheduledLeg): Departure {
+export function departureOf(scope: readonly string[], leg: ScheduledLeg): Departure {
   // Alaska's and Hawaiian's planes fly under either's numbers, so a plane's
   // list and a lookup must find one departure whichever airline each reads for.
   const partners = Object.values(AIRLINES).filter((c) =>
@@ -130,7 +130,7 @@ function sameDeparture(a: Departure, b: Departure): boolean {
   return a.date === b.date || apart < SAME_DEPARTURE_SEC;
 }
 
-interface LoggedPlane {
+export interface LoggedPlane {
   id: number;
   tail_number: string;
   dep_date: string;
@@ -138,16 +138,18 @@ interface LoggedPlane {
   departure_time: number | null;
   last_seen: number;
   withdrawn_at: number | null;
+  /** When the departure really left, once a read showed it (left-departures.ts). */
+  departed_at: number | null;
 }
 
 /** The planes logged on the departure, one retimed past midnight included (marksOf). */
-function loggedPlanes(db: Database, d: Departure): LoggedPlane[] {
+export function loggedPlanes(db: Database, d: Departure): LoggedPlane[] {
   const a = airlineIn(d.airlines);
   return (
     db
       .query(
         `SELECT rowid AS id, tail_number, dep_date, departure_airport, departure_time, last_seen,
-           withdrawn_at
+           withdrawn_at, departed_at
          FROM flight_assignment_log
          WHERE ${a.sql} AND flight_number IN (${placeholders(d.spellings)})
            AND (dep_date = ? OR (departure_time > ? AND departure_time < ?))`
@@ -156,9 +158,16 @@ function loggedPlanes(db: Database, d: Departure): LoggedPlane[] {
   ).filter((r) => icaoToIata(r.departure_airport) === d.origin);
 }
 
+const hasGone = (planes: readonly LoggedPlane[]) => planes.some((p) => p.departed_at !== null);
+
 /** Take planes off a departure: out of the schedule and the departures that
  * were counted as flown, and stamped in the log as a swap away is. */
-function takeOff(db: Database, d: Departure, planes: readonly LoggedPlane[], asOf: number): void {
+export function takeOff(
+  db: Database,
+  d: Departure,
+  planes: readonly LoggedPlane[],
+  asOf: number
+): void {
   const stamp = db.query(
     "UPDATE flight_assignment_log SET withdrawn_at = ? WHERE rowid = ? AND withdrawn_at IS NULL"
   );
@@ -178,7 +187,7 @@ function takeOff(db: Database, d: Departure, planes: readonly LoggedPlane[], asO
   );
 }
 
-function clearSchedule(db: Database, d: Departure, asOf: number, tail?: string): void {
+export function clearSchedule(db: Database, d: Departure, asOf: number, tail?: string): void {
   const a = airlineIn(d.airlines);
   const rows = (
     db
@@ -299,7 +308,8 @@ function markCancelled(
   clearSchedule(db, d, asOf);
 }
 
-function markFlying(db: Database, d: Departure, asOf: number): void {
+/** A read had the departure running, or gone. */
+export function markFlying(db: Database, d: Departure, asOf: number): void {
   for (const m of marksOf(db, d)) {
     save(db, m, { flying_at: Math.max(m.flying_at ?? 0, asOf) }, asOf);
   }
@@ -345,8 +355,13 @@ export function notePlaneCancellations(
     const planes = loggedPlanes(db, d);
     const own = planes.filter((p) => p.tail_number === tail && p.dep_date === d.date);
     const ownSeen = Math.max(0, ...own.map((p) => p.last_seen));
+    const elsewhere = planes.some(
+      (p) => !own.includes(p) && p.withdrawn_at === null && p.last_seen >= ownSeen
+    );
+    // It left, and on no plane but this one that we know of.
+    if (!elsewhere && hasGone(planes)) continue;
     const wentOn =
-      planes.some((p) => !own.includes(p) && p.withdrawn_at === null && p.last_seen >= ownSeen) ||
+      elsewhere ||
       marksOf(db, d).some((m) => said(m) === "flying" && (m.flying_at ?? 0) > ownSeen) ||
       (d.leg.departure_time < now && own.every((p) => p.withdrawn_at !== null));
     if (wentOn) {
@@ -365,12 +380,15 @@ export interface LookedUpDeparture {
   arrival_time: number;
   tail_number?: string | null;
   cancelled?: true;
+  /** When the leg really left; absent before. */
+  departed_at?: number;
 }
 
 /**
  * A lookup of the flight number, fetched at `asOf`: a departure is cancelled
  * when every leg it returned there is, and flies when any other is. One a
- * plane was seen on after the fetch is left as it is, as is one long past.
+ * plane was seen on after the fetch is left as it is, as is one long past or
+ * one that a read showed gone.
  */
 export function noteLookupCancellations(
   db: Database,
@@ -411,6 +429,7 @@ export function noteLookupCancellations(
           continue;
         }
         if (!recent) continue;
+        if (hasGone(planes)) continue;
         if (planes.some((p) => p.withdrawn_at === null && p.last_seen > asOf)) continue;
         markCancelled(db, d, planes, asOf, true);
       }

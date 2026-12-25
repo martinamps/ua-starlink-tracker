@@ -36,13 +36,15 @@ function log(
     arrival?: number;
     /** When the row was last refreshed; an hour before departure unless given. */
     seen?: number;
+    /** When a read of the feed says it really left; not known unless given. */
+    left?: number;
   }
 ): void {
   db.query(
     `INSERT INTO flight_assignment_log
        (airline, flight_number, dep_date, departure_airport, arrival_airport, tail_number,
-        starlink, departure_time, arrival_time, first_seen, last_seen)
-     VALUES ('UA', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+        starlink, departure_time, arrival_time, first_seen, last_seen, departed_at)
+     VALUES ('UA', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
   ).run(
     r.fn,
     r.date,
@@ -56,7 +58,8 @@ function log(
     // Never the real clock: the feed holds last_seen against the departure, so
     // a stamp that moved with the hour the suite ran made a flown leg read
     // "not confirmed" for the first ninety minutes of each UTC day.
-    r.seen ?? r.departure - HOUR
+    r.seen ?? r.departure - HOUR,
+    r.left ?? null
   );
 }
 
@@ -96,6 +99,7 @@ describe("the calendar feed the day after", () => {
       tail: "N14553",
       starlink: 1,
       departure: at(date, 15),
+      left: at(date, 15.2),
     });
     log(db, {
       fn: "UA1561",
@@ -105,6 +109,7 @@ describe("the calendar feed the day after", () => {
       tail: "N78285",
       starlink: 1,
       departure: at(date, 18),
+      left: at(date, 18.1),
     });
     const { status, text } = await bodyOf(createApp(db), `/cal/UA1561/${date}.ics`, UA);
     expect(status).toBe(200);
@@ -143,6 +148,7 @@ describe("the calendar feed the day after", () => {
       tail: "N11111",
       starlink: 1,
       departure: at(date, 23),
+      left: at(next, 1.5),
     });
     clock(2); // 21:00 EST
     expect(await feedSummary(db, "UA1563")).not.toMatch(FINAL);
@@ -161,6 +167,7 @@ describe("the calendar feed the day after", () => {
       tail: "N39461",
       starlink: 1,
       departure: at(date, 19),
+      left: at(date, 19),
     });
     log(db, {
       fn: "UA1338",
@@ -170,6 +177,7 @@ describe("the calendar feed the day after", () => {
       tail: "N39461",
       starlink: 1,
       departure: at(next, 0),
+      left: at(next, 0),
     });
     clock(3); // both logged legs are in; 21:00 CST at IAH
     expect(await feedSummary(db, "UA1338")).not.toMatch(FINAL);
@@ -189,6 +197,7 @@ describe("the calendar feed the day after", () => {
       starlink: 1,
       departure: at(next, 7.5),
       arrival: at(next, 13),
+      left: at(next, 7.6),
     });
     clock(7.75); // departed, 23:45 PST: SFO is still on the date
     expect(await feedSummary(db, "UA1564")).not.toMatch(FINAL);

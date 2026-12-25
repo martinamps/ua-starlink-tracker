@@ -361,6 +361,8 @@ export interface FlownDeparture {
   /** Confirmed, and last seen close enough to departure to say so in words:
    * inside the flight updater's own re-read interval, or after departure. */
   near: boolean;
+  /** We know that it left: a read showed it gone, or it is a day past due in. */
+  left: boolean;
   /** A later lookup returned the departure without this aircraft. */
   withdrawn: boolean;
   swap: PlaneSwap | null;

@@ -71,6 +71,7 @@ export const ASSIGNMENT_LOG_DDL = `
     starlink_read_at INTEGER,
     starlink_shop_exit INTEGER,
     looked_up INTEGER,
+    departed_at INTEGER,
     PRIMARY KEY (airline, flight_number, dep_date, departure_airport, tail_number)
   );
   CREATE INDEX IF NOT EXISTS idx_fal_dep_date ON flight_assignment_log(dep_date);
@@ -96,6 +97,7 @@ export const ASSIGNMENT_LOG_DDL = `
     starlink_read_at INTEGER,
     starlink_shop_exit INTEGER,
     looked_up INTEGER,
+    departed_at INTEGER,
     PRIMARY KEY (airline, flight_number, dep_date, departure_airport, tail_number)
   );
   CREATE INDEX IF NOT EXISTS idx_fa_dep_date ON flown_assignments(dep_date);
@@ -164,6 +166,9 @@ export interface AssignmentLogRow {
   /** When a lookup last returned the departure without this tail; absent on
    * a database that predates the column. */
   withdrawn_at?: number | null;
+  /** When the departure really left, once a read of the feed showed it gone
+   * (noteLeftDepartures). */
+  departed_at?: number | null;
   /** When `starlink` was read from our tables; read it through flagReadAt. */
   starlink_read_at?: number | null;
   /**
@@ -660,8 +665,8 @@ export function pruneAssignmentLog(db: Database, now: number): void {
     // know that a later lookup no longer showed this aircraft on it.
     db.query(
       `INSERT OR REPLACE INTO flown_assignments
-         (${LOG_COLUMNS}, withdrawn_at, starlink_read_at, starlink_shop_exit, looked_up)
-       SELECT ${LOG_COLUMNS}, withdrawn_at, ${FLAG_READ_AT}, starlink_shop_exit, looked_up
+         (${LOG_COLUMNS}, withdrawn_at, starlink_read_at, starlink_shop_exit, looked_up, departed_at)
+       SELECT ${LOG_COLUMNS}, withdrawn_at, ${FLAG_READ_AT}, starlink_shop_exit, looked_up, departed_at
        FROM flight_assignment_log
        WHERE dep_date < ? AND dep_date >= ?`
     ).run(cutoff, utcDate(now - FLOWN_RETENTION_DAYS * DAY_SEC));

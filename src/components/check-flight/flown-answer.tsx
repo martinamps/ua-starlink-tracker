@@ -33,7 +33,7 @@ export function flownVerdict(d: FlownDeparture): FlownVerdict {
   if (!d.confirmed) return "unconfirmed";
   if (!d.starlinkAsOfFlight) return "undated";
   if (d.starlink === null) return "unknown";
-  if (d.near) return d.starlink ? "yes" : "no";
+  if (d.near && d.left) return d.starlink ? "yes" : "no";
   return d.starlink ? "assigned_yes" : "assigned_no";
 }
 
@@ -208,6 +208,9 @@ function certainty(d: FlownDeparture): string {
     return "That is too long before departure for us to say it flew the flight. Another aircraft may have.";
   }
   const only = d.swap ? "" : "It is the only aircraft we saw assigned to this departure. ";
+  if (!d.left) {
+    return `${only}We haven't seen yet that this flight left, and one running late can still change planes.`;
+  }
   const near = "That is as near as our records get to which plane flew.";
   const gap = gapBefore(d);
   if (!gap) {

@@ -149,6 +149,14 @@ export function answerContext(
 ): AnswerContext {
   const cfg = siteAirline(site);
   const origin = dated.leg?.origin ?? flight?.routes[0]?.departure_airport ?? null;
+  const originZone = origin ? (airportTimezone(origin) ?? null) : null;
+  const otherZones = dated.leg?.origin
+    ? []
+    : [
+        ...new Set(
+          (flight?.routes ?? []).map((r) => airportTimezone(r.departure_airport) ?? originZone)
+        ),
+      ].filter((zone): zone is string => !!zone && zone !== originZone);
   const partners = site.features.tailPages ? (cfg.operatingPartners ?? []) : [];
   const wholeTypes = wholeStarlinkTypes(cfg, dated.unfinishedTypes ?? []);
   return {
@@ -156,7 +164,8 @@ export function answerContext(
     date: dated.date,
     daysOut: dated.daysOut,
     origin,
-    originZone: origin ? (airportTimezone(origin) ?? null) : null,
+    originZone,
+    ...(otherZones.length ? { otherZones } : {}),
     nowSec: Math.floor(Date.now() / 1000),
     airlineName: cfg.name,
     listedStatus: listedWording(cfg).status,

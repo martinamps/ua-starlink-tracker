@@ -20,6 +20,7 @@ import {
   updateFlights,
   updateLastFlightCheck,
 } from "../database/database";
+import { noteLeftDepartures } from "../database/left-departures";
 import { failureKindOf, recordSourceFailure, recordSourceSuccess } from "../database/source-health";
 import { unixNow } from "../database/sql/windows";
 import { DISTRIBUTIONS, metrics, normalizeAirlineTag, withSpan } from "../observability";
@@ -38,7 +39,7 @@ type Database = ReturnType<typeof openDatabase>;
 type FlightUpdate = Pick<
   Flight,
   "flight_number" | "departure_airport" | "arrival_airport" | "departure_time" | "arrival_time"
-> & { departed_at?: number; cancelled?: true };
+> & { departed_at?: number; cancelled?: true; landed?: true };
 
 interface FlightAPI {
   getUpcomingFlights(
@@ -47,6 +48,7 @@ interface FlightAPI {
       flightNumberSource?: FlightNumberSource;
       airlineCode?: string | null;
       withCancelled?: boolean;
+      withLanded?: boolean;
     }
   ): Promise<FlightUpdate[]>;
 }
@@ -116,11 +118,13 @@ async function pollTailFlights(
         // starlink.data.freshness_seconds{job:flight_updater}.
         debug(`Fetching upcoming flights for ${tailNumber}`);
         const airline = getTailAirline(db, tailNumber);
-        const flights = await api.getUpcomingFlights(tailNumber, {
+        const read = await api.getUpcomingFlights(tailNumber, {
           flightNumberSource: (airline && AIRLINES[airline]?.flightNumberSource) || "callsign",
           airlineCode: airline,
           withCancelled: true,
+          withLanded: true,
         });
+        const flights = read.filter((f) => !f.landed);
         const now = unixNow();
         // A list that is all cancelled legs still ahead is an answer: nothing
         // else on it means nothing else is planned. One that only names legs
@@ -160,6 +164,8 @@ async function pollTailFlights(
           recordSourceSuccess(db, "flight_schedule", "ALL");
           outcome = "updated";
         }
+        // After the log holds the legs of this read.
+        if (airline) noteLeftDepartures(db, [airline], read, now, tailNumber);
       } catch (err) {
         error(`Failed to update flights for ${tailNumber}`, err);
         span.setTag("error", true);

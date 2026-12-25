@@ -611,6 +611,8 @@ export function buildFlownWatchIcs(input: FlownWatchInput): string {
     lastModified: Math.max(
       Math.floor(Date.parse(`${date}T00:00:00Z`) / 1000) + 2 * 86400,
       input.cancellation?.changedAt ?? 0,
+      // A flight held back for being late can have changed planes after that.
+      ...history.map((h) => h.first_seen),
       takenBackModified(record)
     ),
     sequence:

@@ -95,34 +95,37 @@ export function flownDepartures(
   const groups = flownDepartureRecords(history);
   const several = groups.length > 1;
   const departures = groups
-    .map(({ dep, rows, record, withdrawn, confirmed, near, flagAsOfFlight }): FlownDeparture => {
-      const arr = record.arrival_airport ? toIata(record.arrival_airport) : null;
-      const zone = airportTimezone(dep) ?? null;
-      const starlink = flag(record.starlink);
-      return {
-        origin: dep,
-        destination: arr,
-        departure: record.departure_time,
-        zone,
-        tail: record.tail_number,
-        ...describe(record.tail_number),
-        starlink,
-        starlinkReadAt: flagReadAt(record),
-        starlinkAsOfFlight: flagAsOfFlight,
-        listedSince:
-          (flagAsOfFlight && starlink !== null) || record.starlink_taken_back
-            ? null
-            : listedSince(record.tail_number),
-        ...(record.starlink_taken_back
-          ? { starlinkTakenBack: { on: record.starlink_taken_back_on ?? null } }
-          : {}),
-        lastSeen: record.last_seen,
-        confirmed,
-        near,
-        withdrawn,
-        swap: swapOf(rows, record, zone, several ? { dep, arr } : null),
-      };
-    })
+    .map(
+      ({ dep, rows, record, withdrawn, confirmed, near, left, flagAsOfFlight }): FlownDeparture => {
+        const arr = record.arrival_airport ? toIata(record.arrival_airport) : null;
+        const zone = airportTimezone(dep) ?? null;
+        const starlink = flag(record.starlink);
+        return {
+          origin: dep,
+          destination: arr,
+          departure: record.departure_time,
+          zone,
+          tail: record.tail_number,
+          ...describe(record.tail_number),
+          starlink,
+          starlinkReadAt: flagReadAt(record),
+          starlinkAsOfFlight: flagAsOfFlight,
+          listedSince:
+            (flagAsOfFlight && starlink !== null) || record.starlink_taken_back
+              ? null
+              : listedSince(record.tail_number),
+          ...(record.starlink_taken_back
+            ? { starlinkTakenBack: { on: record.starlink_taken_back_on ?? null } }
+            : {}),
+          lastSeen: record.last_seen,
+          confirmed,
+          near,
+          left,
+          withdrawn,
+          swap: swapOf(rows, record, zone, several ? { dep, arr } : null),
+        };
+      }
+    )
     .sort(
       (a, b) =>
         (a.departure ?? Number.POSITIVE_INFINITY) - (b.departure ?? Number.POSITIVE_INFINITY)

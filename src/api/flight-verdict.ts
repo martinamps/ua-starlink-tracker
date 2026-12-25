@@ -843,6 +843,7 @@ export async function lookupFlightTailVerdict(
   if (segments.length > 0) {
     reader.logResolvedAssignments(normalizedFlightNumber, segments, asOf, nowSec);
   }
+  reader.noteLeftDepartures(normalizedFlightNumber, assignments);
   unreadCounts.set(segments, unread);
   answerBehind.set(segments, assignments);
   return segments;

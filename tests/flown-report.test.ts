@@ -58,6 +58,10 @@ function alaskaLeg(
         starlink, departure_time, arrival_time, first_seen, last_seen)
      VALUES ('AS', ?, ?, 'SEA', 'SAN', ?, 1, ?, ?, ?, ?)`
   ).run(fn, date, tail, dep, arrival, dep - 86400, dep - 600);
+  db.query("UPDATE flight_assignment_log SET departed_at = ? WHERE flight_number = ?").run(
+    dep + 600,
+    fn
+  );
   // The week-old log moves to flown_assignments; upcoming_flights is long gone.
   if (table === "flown_assignments") return date;
   db.query(
@@ -469,9 +473,9 @@ describe("the pieces", () => {
     }
   });
 
-  test("a leg opens two hours after its arrival and closes after two weeks; its count stays", () => {
+  test("a leg opens two hours after its arrival, once it has left, and closes after two weeks; its count stays", () => {
     const named = [{ origin: "SFO", destination: "EWR", tail: "N1ZZ", answer: "yes" as const }];
-    const row = (arrival: number) => ({
+    const row = (arrival: number, departed_at: number | null = arrival - 5 * HOUR) => ({
       airline: "UA",
       flight_number: "UA1",
       dep_date: "2026-11-30",
@@ -483,10 +487,15 @@ describe("the pieces", () => {
       arrival_time: arrival,
       first_seen: arrival - 30 * HOUR,
       last_seen: arrival - 6 * HOUR,
+      departed_at,
     });
     const none = new Map();
     expect(reportLegs(named, [row(now - 1.9 * HOUR)], none, now)).toEqual([]);
     expect(reportLegs(named, [row(now - 2 * HOUR)], none, now)[0]?.open).toBe(true);
+    // Not known to have left: a late flight may still be at the gate, for a day.
+    expect(reportLegs(named, [row(now - 2 * HOUR, null)], none, now)).toEqual([]);
+    expect(reportLegs(named, [row(now - 23 * HOUR, null)], none, now)).toEqual([]);
+    expect(reportLegs(named, [row(now - 24 * HOUR, null)], none, now)[0]?.open).toBe(true);
     expect(reportLegs(named, [row(now - 15 * 86400)], none, now)).toEqual([]);
     const counted = new Map([["SFO", { had: 2, didnt: 0 }]]);
     expect(reportLegs(named, [row(now - 15 * 86400)], counted, now)[0]).toMatchObject({
