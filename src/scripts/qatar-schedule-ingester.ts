@@ -8,8 +8,9 @@
  *   - qatar_schedule: the scheduled equipment per flight + date;
  *   - qatar_equipment_history: one row per leg per operating day, kept 60
  *     days, which answers dates beyond the window from observed types;
- *   - qatar_fetch_coverage: that (route, date) was read, so an in-window
- *     "no rows" can be trusted as "doesn't operate that day".
+ *   - qatar_fetch_coverage: that (route, date) was read, and when it last gave
+ *     an answer to believe (recordQatarPage), so an in-window "no rows" can be
+ *     trusted as "doesn't operate that day".
  * The check-flight surfaces read only these tables — we never proxy live
  * calls per the CLAUDE.md upstream-citizenship rule.
  *
@@ -56,13 +57,12 @@ import {
   getMeta,
   getQatarFetchCoverage,
   initializeDatabase,
-  markQatarHistoryStale,
   metaJobStamps,
   pruneQatarEquipmentHistory,
   pruneQatarFetchCoverage,
   pruneQatarScheduleBefore,
   pruneQatarScheduleGlobalBefore,
-  recordQatarFetchCoverage,
+  recordQatarPage,
   setMeta,
   stampLastUpdated,
   upsertQatarEquipmentHistory,
@@ -457,6 +457,8 @@ interface IngestStats {
   flights_upserted: number;
   history_upserted: number;
   history_staled: number;
+  /** Empty or thin pages we didn't take at their word (recordQatarPage). */
+  pages_doubted: number;
   /** Current forward schedule by stored verdict, not this run's tally. */
   by_verdict: { Starlink: number; Rolling: number; None: number };
   pruned: number;
@@ -504,6 +506,7 @@ export async function ingestQatarSchedule(
     flights_upserted: 0,
     history_upserted: 0,
     history_staled: 0,
+    pages_doubted: 0,
     by_verdict: { Starlink: 0, Rolling: 0, None: 0 },
     pruned: 0,
     far_offset: FAR_OFFSET_MIN + (((cursor % FAR_OFFSET_SPAN) + FAR_OFFSET_SPAN) % FAR_OFFSET_SPAN),
@@ -715,18 +718,15 @@ export async function ingestQatarSchedule(
           );
           stats.history_upserted++;
         }
-        stats.history_staled += markQatarHistoryStale(
-          db,
-          origin,
-          destination,
-          date,
-          fetchStartSec,
-          writeSec
-        );
-        recordQatarFetchCoverage(db, origin, destination, date, writeSec);
+        const page = { origin, destination, date };
+        const { believed, staled } = recordQatarPage(db, page, fetchStartSec, writeSec);
+        stats.history_staled += staled;
+        if (!believed) stats.pages_doubted++;
         changeOwnRead(db, runId, (p) => ({ ...p, ok: p.ok + 1 }));
       });
-      tx();
+      // Takes the write lock first: recordQatarPage reads before it writes, and
+      // another process's write in between would fail this one outright.
+      tx.immediate();
       if (delayMs > 0) await sleep(delayMs);
     }
   }
@@ -841,6 +841,7 @@ export function startQatarScheduleIngester(
           span.setTag("pruned", stats.pruned);
           span.setTag("history_upserted", stats.history_upserted);
           span.setTag("history_staled", stats.history_staled);
+          span.setTag("pages_doubted", stats.pages_doubted);
           span.setTag("far_offset", stats.far_offset);
           span.setTag("breaker_tripped", stats.breaker_tripped);
           // A partial run still refreshed most routes, so it counts. Every
@@ -867,7 +868,7 @@ export function startQatarScheduleIngester(
               : `finished a read a restart cut at call ${stats.resumed_at} of ${ROUTES.length * (NEAR_OFFSETS.length + 1)}: `;
           info(
             `qatar-schedule-ingester: ${resumed}upserted ${stats.flights_upserted} flights, ` +
-              `${stats.history_upserted} history legs (${stats.history_staled} staled, far +${stats.far_offset}); ` +
+              `${stats.history_upserted} history legs (${stats.history_staled} staled, ${stats.pages_doubted} pages empty or thin and not believed yet, far +${stats.far_offset}); ` +
               `forward schedule ${stats.by_verdict.Starlink} Starlink / ${stats.by_verdict.Rolling} Rolling / ` +
               `${stats.by_verdict.None} None; ${stats.routes_failed}/${stats.routes_attempted} route fetches failed${stats.breaker_tripped ? " (breaker tripped)" : ""}; pruned ${stats.pruned}`
           );

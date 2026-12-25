@@ -137,6 +137,7 @@ import {
   type QatarLeg,
   type QatarVerdict,
   addDaysISO,
+  qatarFliesLeg,
   qatarLegsDepartingOn,
   qatarLiveLegs,
   qatarNotOnLeg,
@@ -2791,10 +2792,13 @@ function resolveQatarLeg(
   const arr = (r: QatarLeg) => normalizeAirportCode(r.arrival_airport);
   const sel = selectLeg(rows, dep, arr, leg);
   if (sel.match === "ambiguous") return { ...unscoped, leg: unscopedResolution(ambiguousLeg(leg)) };
-  const answer =
-    sel.match === null && rows.length > 0
-      ? qatarNotOnLeg(normalized, date, window, now, askedLeg(leg), rows)
-      : resolveQatarVerdict(reader, normalized, date, window, now, sel.items);
+  const absent = sel.match === null && rows.length > 0;
+  let answer = resolveQatarVerdict(reader, normalized, date, window, now, sel.items);
+  // A leg the number has lately flown is "not on this date" only where its page
+  // says so; one it never flies needs no page.
+  if (absent && !(answer.kind === "qatar_history" && qatarFliesLeg(reader, normalized, leg, now))) {
+    answer = qatarNotOnLeg(normalized, date, window, now, askedLeg(leg), rows);
+  }
   return {
     ...answer,
     leg: legResolution(
