@@ -247,6 +247,7 @@ describe("the planner page", () => {
     // bytes), and a route typed whole in one box split across both, with an
     // empty box's own line in place of the browser's bubble (some 700 bytes),
     // the nonstop baseline's plane on the searched day (some 210 bytes),
+    // a trip's whole time in its heading (some 60 bytes),
     // the clock line naming the origin's city from the answer (some 65 bytes),
     // grey odds on a flight that no longer goes (some 20 bytes), and the note
     // beside odds that rest mostly on other planes (some 320 bytes), and what a

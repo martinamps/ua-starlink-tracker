@@ -78,6 +78,8 @@ interface Itinerary {
   /** "same_day": each connection leaves after the previous leg usually lands. */
   schedule?: "same_day" | "unknown";
   connection_minutes?: Array<number | null>;
+  /** Door to door, connections included; null when the legs' times aren't known. */
+  elapsed_hours?: number | null;
 }
 
 interface Baseline {
@@ -283,11 +285,17 @@ function renderItinerary(it: Itinerary, rank: number): string {
         : probLabel(headerP);
   const headerLabel = full ? (direct ? "Starlink" : "all legs") : "at least one leg";
   const headerColor = probColor(headerP);
-  const flying =
-    typeof it.total_flight_hours === "number" ? ` · ${fmtHours(it.total_flight_hours)} flying` : "";
+  // The line below gives the hours in the air; how long the trip takes is what
+  // a connection is traded against the nonstop by.
+  const time =
+    typeof it.elapsed_hours === "number"
+      ? ` · ~${fmtHours(it.elapsed_hours)} total trip`
+      : typeof it.total_flight_hours === "number"
+        ? ` · ${fmtHours(it.total_flight_hours)} flying`
+        : "";
   const badge = direct
     ? '<span class="text-xs text-accent">Nonstop</span>'
-    : `<span class="text-xs text-muted">via <span class="font-mono">${via.map(esc).join("→")}</span> · ${via.length} stop${via.length > 1 ? "s" : ""}${flying}</span>`;
+    : `<span class="text-xs text-muted">via <span class="font-mono">${via.map(esc).join("→")}</span> · ${via.length} stop${via.length > 1 ? "s" : ""}${time}</span>`;
   const airports = `<span>${origin}</span>${via.map((v) => `<span class="text-center flex-1">${esc(v)}</span>`).join("")}${direct ? '<span class="flex-1"></span>' : ""}<span>${dest}</span>`;
   return `<div class="itin-card bg-surface border border-subtle rounded-lg p-4 mb-3 hover:border-accent/50 transition-colors"><div class="flex items-center justify-between mb-3"><div class="flex items-center gap-3"><span class="text-xs text-muted tabular-nums">#${rank}</span>${badge}</div><div class="font-display text-right" style="color:${headerColor}">${headerPct} <span class="text-xs text-muted font-normal">${headerLabel}</span></div></div>${starlinkTime(it)}<div class="mb-3"><div class="flex items-center gap-2 text-xs font-mono text-muted mb-1">${airports}</div>${flightPath(legs)}</div><div class="space-y-1">${legRows(it)}</div></div>`;
 }
