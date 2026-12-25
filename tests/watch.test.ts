@@ -631,6 +631,20 @@ describe("feed agrees with check-flight without its own FR24 call (synthetic)", 
     expect(text).toContain("UA1050");
   });
 
+  test("a yes for one leg says in the title which leg it can't answer", async () => {
+    const db = seed();
+    addPlane(db, "N11111", "Starlink");
+    updateFlights(db, "N11111", [leg("UA675", "DEN", "ORD", denDep)]);
+    updateFlights(db, "N11111", []);
+    updateFlights(db, "N64809", [leg("UA675", "ORD", "MSP", ordDep)]);
+    const ics = await bodyOf(createApp(db), `/cal/UA675/${date}.ics`, UA_HOST);
+    expectWellFormedIcs(ics.text);
+    expect(prop(ics.text, "SUMMARY")).toContain("Starlink ✅ ORD→MSP\\, DEN→ORD unknown · N64809");
+    expect(prop(ics.text, "DESCRIPTION")).toContain(
+      "Not the whole flight: the yes is for ORD → MSP\\;"
+    );
+  });
+
   test("with nothing resolved yet: first leg, and a tail that moved off is not 'no aircraft assigned'", async () => {
     setAssignmentFetcher(async () => {
       throw new Error("the feed must not call FR24");

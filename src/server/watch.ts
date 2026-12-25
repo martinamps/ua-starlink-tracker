@@ -19,11 +19,14 @@ import type { AirlineConfig, SiteConfig } from "../airlines/registry";
 import {
   type FlightVerdict,
   type ResolveDeps,
+  dayLegsBeside,
   listedWording,
   resolveFlightVerdict,
   verdictSummary,
+  yesLegs,
 } from "../api/check-flight-core";
 import { type FallbackSegment, resolveTailVerdict } from "../api/flight-verdict";
+import { uncoveredInOrder } from "../client/flight-answer";
 import {
   type AssignmentLogRow,
   FLOWN_RETENTION_DAYS,
@@ -35,6 +38,7 @@ import { unassignedAnswer } from "../outlook/unassigned-odds";
 import { toIata } from "../utils/airport-code";
 import { flightDateWindow, isRealIsoDate, localDayEndSec } from "../utils/airport-tz";
 import {
+  type WatchIcsInput,
   type WatchVerdict,
   buildFlownWatchIcs,
   buildWatchIcs,
@@ -384,7 +388,26 @@ export async function watchFeed(ctx: RequestContext): Promise<Response> {
     state: watchFeedState(history, watch, leg.dep),
   });
 
+  let partial: WatchIcsInput["partial"];
+  if (verdict.kind === "scheduled" || verdict.kind === "fr24") {
+    const covered = yesLegs(verdict);
+    const others = uncoveredInOrder(
+      covered,
+      dayLegsBeside(cfg, ctx.reader, verdict.normalized, parsed.date, covered, true, now)
+    );
+    if (others.length > 0) {
+      partial = {
+        covered: covered.map((l) => ({
+          origin: toIata(l.departure_airport),
+          destination: toIata(l.arrival_airport),
+        })),
+        others,
+      };
+    }
+  }
+
   const body = buildWatchIcs({
+    partial,
     canonicalHost: ctx.site.canonicalHost,
     fn: parsed.fn,
     date: parsed.date,
