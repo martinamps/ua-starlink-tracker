@@ -316,7 +316,7 @@ import {
   starlinkFlip,
 } from "../components/check-flight/answer-key";
 import { answersNothingOwn } from "../components/check-flight/evidence";
-import { firmDescription } from "../components/check-flight/firm-lead";
+import { cancelledDescription, firmDescription } from "../components/check-flight/firm-lead";
 import {
   type FlightScoreFigures,
   flightScoreFigures,
@@ -329,6 +329,7 @@ import {
 } from "../components/check-flight/flown-answer";
 import { sightingsShort } from "../components/check-flight/sightings";
 import type { FlownAnswer } from "../components/check-flight/types";
+import { otherDatesLine } from "../components/check-flight/usual";
 import CheckTripPage from "../components/check-trip-page";
 import ChromePage, {
   CHROME_OG_IMAGE_ALT,
@@ -5418,10 +5419,9 @@ function buildFlightFacts(
         ? slotAssigned
         : storedNext
       : (slotAssigned ?? storedNext);
-  const unheld =
-    opts.unheldDepartures && nextAssigned
-      ? unheldBeforeLead(reader, variants, nextAssigned, leg, now, passed)
-      : [];
+  const unheld = opts.unheldDepartures
+    ? unheldBeforeLead(cfg, reader, flightNumber, variants, nextAssigned, leg, now, passed)
+    : [];
   if (!leg && nextAssigned) {
     const opened = legOf({
       departure_airport: nextAssigned.origin,
@@ -5864,10 +5864,19 @@ function flightPageMeta(
   // one (check-flight-page.tsx), and the description then says that, not odds
   // the page no longer leads with. A dated URL canonicalizes to the undated
   // page, so its own description is not what a search engine keeps.
-  const firm =
-    !dated && facts.nextAssigned
-      ? firmDescription(facts, facts.nextAssigned, META_DESCRIPTION_MAX, facts.unheld?.[0])
-      : null;
+  const unheld = facts.unheld?.[0];
+  const firm = dated
+    ? null
+    : facts.nextAssigned
+      ? firmDescription(facts, facts.nextAssigned, META_DESCRIPTION_MAX, unheld)
+      : unheld?.cancelled
+        ? cancelledDescription(
+            facts,
+            { ...unheld, cancelled: unheld.cancelled },
+            META_DESCRIPTION_MAX,
+            otherDatesLine(facts, [cfg.shortName, cfg.name])
+          )
+        : null;
   // A search engine keeps the undated page these canonicalize to; a person
   // or assistant who opened this date reads this date's answer.
   const ownDate = datedPageLines(ctx.site, facts, dated);

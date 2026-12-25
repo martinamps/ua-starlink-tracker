@@ -169,6 +169,30 @@ function aircraftAnswer(
 
 export const usualSummary = (flight: FlightFacts): string => usualAnswer(flight).sentence;
 
+/** A type rule of all or nothing: no date can change the answer. */
+export const typeSettled = (flight: FlightFacts) =>
+  !flight.prediction?.n_observations &&
+  !!flight.typeRule &&
+  !flight.typeRule.aircraft &&
+  flight.typeRule.probability !== null &&
+  (flight.typeRule.probability >= 1 || flight.typeRule.probability <= 0);
+
+/** A sentence carried on after a colon. One that opens with the airline's name
+ * (the CRJ450 route note: "United named this route…") keeps its capital. */
+const midLine = (sentence: string, names: readonly string[]) =>
+  names.some((n) => sentence.startsWith(`${n} `)) ? sentence : lowerFirst(sentence);
+
+/** The flight has a number to quote for other dates, not just "no history yet". */
+const hasUsualFigure = (flight: FlightFacts) =>
+  !!flight.prediction?.n_observations || !!flight.typeRule || flight.observedTotal > 0;
+
+/** "On other dates: about 12% Starlink odds…", beside an answer for one date;
+ * null with nothing to say of the others. `names`: the airline's. */
+export const otherDatesLine = (flight: FlightFacts, names: readonly string[]): string | null =>
+  !typeSettled(flight) && hasUsualFigure(flight)
+    ? `On other dates: ${midLine(usualSummary(flight), names)}`
+    : null;
+
 /** " from DEN to ORD", or nothing: the leg that priced the odds. */
 const legWords = (leg: FlightFacts["oddsLeg"]) =>
   leg ? ` from ${leg.origin} to ${leg.destination}` : "";

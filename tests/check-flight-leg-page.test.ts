@@ -79,8 +79,9 @@ describe("leg-scoped flight page (synthetic)", () => {
     const plain = await page("/check-flight/UA2305");
     const scoped = await page("/check-flight/UA2305?origin=SFO&destination=IAH");
     expect(scoped.status).toBe(200);
-    expect(plain.text).toMatch(/from SBA to SFO on [^<]* is assigned N22222/);
-    expect(scoped.text).toMatch(/from SFO to IAH on [^<]* is assigned N11111/);
+    // Until its departure's own day the lead opens with today, not known yet.
+    expect(plain.text).toMatch(/from SBA to SFO\b.{0,200} is assigned N22222/s);
+    expect(scoped.text).toMatch(/from SFO to IAH\b.{0,200} is assigned N11111/s);
     expect(canonical(scoped.text)).toBe(`https://${UA_HOST}/check-flight/UA2305`);
   });
 

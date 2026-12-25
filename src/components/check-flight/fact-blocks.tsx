@@ -2,7 +2,7 @@
  * A /check-flight/{fn} permalink's crawlable substance: next departures, the
  * number's Starlink history, the routes it flies and its sibling numbers.
  */
-import React from "react";
+import React, { type ReactNode } from "react";
 import { aircraftName } from "../../airlines/aircraft-families";
 import type { SiteConfig } from "../../airlines/registry";
 import { airportWithCode, routePlaceNames } from "../../utils/airport-places";
@@ -27,12 +27,15 @@ export function FlightFactBlocks({
   flight,
   scheduledOnDate,
   latestShown = false,
+  latestOdds,
 }: {
   site: SiteConfig;
   flight: FlightFacts;
   scheduledOnDate: boolean;
   /** The page already printed the latest departures, under its forecast. */
   latestShown?: boolean;
+  /** The odds for other dates, where the opening left them to that list. */
+  latestOdds?: ReactNode;
 }) {
   const fn = flight.flightNumber;
   const flown = flight.starlinkFlown ?? null;
@@ -152,6 +155,7 @@ export function FlightFactBlocks({
           fn={fn}
           flights={flight.latestFlights}
           belowOdds={false}
+          odds={latestOdds}
           nowSec={Math.floor(Date.now() / 1000)}
         />
       )}
@@ -290,13 +294,17 @@ function UnheldRow({ fn, d }: { fn: string; d: UnheldDeparture }) {
             </div>
           )}{" "}
           <div className="text-muted">
-            {d.named
-              ? "An aircraft is on record: see that date"
-              : d.origin === null
-                ? "No schedule, route or aircraft on record yet"
-                : d.scheduled
-                  ? "No aircraft on record yet"
-                  : "No schedule or aircraft on record yet"}
+            {d.cancelled
+              ? d.cancelled.confirmed
+                ? "Listed as cancelled"
+                : "May be cancelled"
+              : d.named
+                ? "An aircraft is on record: see that date"
+                : d.origin === null
+                  ? "No schedule, route or aircraft on record yet"
+                  : d.scheduled
+                    ? "No aircraft on record yet"
+                    : "No schedule or aircraft on record yet"}
           </div>
         </div>{" "}
         <a

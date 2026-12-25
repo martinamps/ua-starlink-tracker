@@ -223,6 +223,14 @@ const datesOf = ({ from, to }: Side) => `${monthDay(from)} to ${shortDate(to)}`;
 export const SWAP_CAVEAT_ON_DAY =
   "Aircraft can be swapped before departure, so check again on the day you fly.";
 
+/** What every note but SWAP_CAVEAT_ON_DAY opens with. */
+const CHANGES = "This can still change";
+
+/** The note for a page that has named another day beside this answer's own:
+ * "Saturday's plane can still change". */
+export const aheadOn = (note: string, weekday: string): string =>
+  note.replace(CHANGES, `${weekday}'s plane can still change`);
+
 export interface AheadNote {
   /** What to say beside the answer. */
   note: string;
@@ -262,7 +270,7 @@ export function yesAhead(legs: readonly NamedLeg[], nowSec: number): AheadNote |
   const share = probLabel(least.share).replace(">", "over ");
   const again = least.band >= 2 ? "on the day you fly" : "before you leave for the airport";
   return {
-    note: `This can still change. When we named ${article(least.name)} ${least.name} with Starlink ${BANDS[least.band].words}, ${share} of those flights left with Starlink (${datesOf(AHEAD_SHARES.yes)}). Check again ${again}.`,
+    note: `${CHANGES}. When we named ${article(least.name)} ${least.name} with Starlink ${BANDS[least.band].words}, ${share} of those flights left with Starlink (${datesOf(AHEAD_SHARES.yes)}). Check again ${again}.`,
     unsure,
   };
 }
@@ -289,7 +297,7 @@ export function noAhead(legs: readonly NamedLeg[], nowSec: number): AheadNote | 
       : "";
   const again = band === 1 ? "before you leave for the airport" : "on the day you fly";
   return {
-    note: `This can still change.${said} Check again ${again}.`,
+    note: `${CHANGES}.${said} Check again ${again}.`,
     unsure: share >= TURNS_FROM,
   };
 }

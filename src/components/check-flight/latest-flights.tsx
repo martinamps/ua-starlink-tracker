@@ -4,7 +4,7 @@
  * that plane has Starlink now. Beneath a forecast it is the forecast's
  * evidence, counted in a sentence; elsewhere it sits with the number's history.
  */
-import React from "react";
+import React, { type ReactNode } from "react";
 import type { SiteConfig } from "../../airlines/registry";
 import type { LatestFlight } from "../../api/latest-flights";
 import { isoDateDaysAgo } from "../../database/sql/windows";
@@ -50,6 +50,7 @@ export function LatestFlights({
   fn,
   flights,
   belowOdds,
+  odds,
   earlierWeighed = false,
   nowSec,
   id = "latest-flights",
@@ -60,6 +61,8 @@ export function LatestFlights({
   flights: readonly LatestFlight[];
   /** Placed under a forecast: say how the two relate. */
   belowOdds: boolean;
+  /** The odds themselves, on a page whose opening left them to this list. */
+  odds?: ReactNode;
   /** The odds also weigh departures older than the listed ones. */
   earlierWeighed?: boolean;
   nowSec: number;
@@ -73,7 +76,11 @@ export function LatestFlights({
     <Section title={`Latest ${fn} flights`} id={id} className={className}>
       <p className="mb-3 text-sm text-secondary text-pretty">
         {latestFlightsCount(fn, flights)}
-        {belowOdds && <span data-odds-note=""> {oddsWeighNote(earlierWeighed)}</span>}
+        {odds ? (
+          <span data-odds-note=""> {odds}</span>
+        ) : (
+          belowOdds && <span data-odds-note=""> {oddsWeighNote(earlierWeighed)}</span>
+        )}
       </p>
       <ul className="divide-y divide-subtle text-sm">
         {flights.map((f) => {

@@ -432,6 +432,11 @@ export function zonedMinutes(sec: number, zone: string | null | undefined): numb
   return get("hour") * 60 + get("minute");
 }
 
+/** "Monday" at `zone`. */
+export function zonedWeekdayName(sec: number, zone: string): string {
+  return zoned(zone, sec, { weekday: "long" }).format(new Date(sec * 1000));
+}
+
 /** "Mon" at `zone`. */
 export function zonedWeekday(sec: number, zone: string | null | undefined): string {
   return zoned(zone ?? "UTC", sec, { weekday: "short" }).format(new Date(sec * 1000));

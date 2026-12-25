@@ -92,8 +92,8 @@ export interface AssignedDeparture {
 
 /**
  * A departure the number's times on the days we hold put before the assigned
- * one, for which we have no answer: the flight a reader at the gate may be
- * on while the page's settled answer is a later departure's.
+ * one, for which we have no answer, or which is cancelled: the flight a reader
+ * at the gate may be on while the page's settled answer is a later departure's.
  */
 export interface UnheldDeparture {
   /** Both null when the days we know do not agree on the route this day
@@ -116,6 +116,9 @@ export interface UnheldDeparture {
    * page has no settled answer to open with; the dated page says what we
    * hold of that plane. Never set without `scheduled`. */
   named: boolean;
+  /** Listed as cancelled, as its dated page says; not `confirmed` where only
+   * one plane's schedule has it so. Never `named`. */
+  cancelled?: { confirmed: boolean };
   /** On a row with no route, on a date we hold another departure of the
    * number for: the leg its airport last flew, which our days no longer
    * settle. Its check asks about this leg, since the date alone answers the
