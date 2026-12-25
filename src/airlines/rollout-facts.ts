@@ -2694,6 +2694,79 @@ export const AIRLINE_FACTS: AirlineFactsEntry[] = [
     ],
   },
   {
+    slug: "ana",
+    name: "ANA (All Nippon Airways)",
+    shortName: "ANA",
+    iata: "NH",
+    status: "announced",
+    statusLabel: "Announced, installs from 2028",
+    summary:
+      "ANA said on December 25, 2026 that it would progressively install SpaceX Starlink on its international and domestic Boeing 787s (787-8, 787-9, and 787-10) starting in 2028, free in every cabin class, excluding long-haul international 787-9s already announced for Viasat. In a separate release on December 25, 2026, ANA said Embraer E190-E2s would get SES multi-orbit Wi-Fi from 2028, with Viasat on its B767s and announced for its B777-9s.",
+    facts: [
+      {
+        fact: "ANA announced it will progressively introduce SpaceX Starlink on its international and domestic Boeing 787 aircraft (787-8, 787-9, and 787-10) beginning in 2028, free in every cabin class from gate to gate (subject to destination authority regulations, where it may run from about five minutes after takeoff to five minutes before landing). Long-haul international Boeing 787-9 aircraft already announced for Viasat high-speed Wi-Fi are excluded; the release gives no aircraft count.",
+        asOf: "2026-12-25",
+        // "Beginning in 2028".
+        goals: [{ by: "2028-12-31" }],
+        source: {
+          label: "ANA press release",
+          url: "https://www.ana.co.jp/group/en/pr/202612/20261225-1.pdf",
+          by: "airline",
+        },
+      },
+      {
+        fact: "In a separate release the same day, ANA said it will progressively introduce SES's multi-orbit (LEO and GEO) connectivity system on its Embraer E190-E2 regional jets starting in 2028, free in every cabin class, while noting Viasat high-speed Wi-Fi is already available on Boeing 767s and announced for upcoming Boeing 777-9 and long-haul international Boeing 787-9 aircraft.",
+        asOf: "2026-12-25",
+        // "Starting in 2028".
+        goals: [{ by: "2028-12-31" }],
+        source: {
+          label: "ANA press release (SES)",
+          url: "https://www.ana.co.jp/group/en/pr/202612/20261225-2.pdf",
+          by: "airline",
+        },
+      },
+      {
+        // Second failure for this one claim, in a second form. The per-type
+        // breakdown (18 B777-9s, 19 B787-9s) exists only in the release's fleet
+        // table IMAGE — ANA's prose stops at "Aircraft scheduled to offer
+        // Viasat in-flight internet service:" — and the "43 aircraft" total was
+        // ours, summed off that image. A number read out of a picture and a
+        // number added up from one are both unsourced; this now says only what
+        // ANA's own sentences say.
+        fact: "ANA said on August 5, 2025 that it had selected Viasat Amara, Viasat's next-generation in-flight connectivity solution, and was launching free, high-speed in-flight internet in all classes on international routes, starting with its B767-300ERs: three by the end of FY 2025 and all six by FY 2026, with the system also going into additional new international aircraft after FY 2026. ANA then aimed to offer the free service on more than 80% of its international fleet by the end of 2030.",
+        asOf: "2025-08-05",
+        goals: [
+          {
+            by: "2026-03-31",
+            since:
+              "ANA's international Wi-Fi page, read December 4, 2026, lists the B767 service as complimentary for all classes and gives no count of aircraft.",
+          },
+          {
+            by: "2027-03-31",
+            since:
+              "ANA's international Wi-Fi page, read December 4, 2026, lists the B767 service as complimentary for all classes and gives no count of aircraft.",
+          },
+          { by: "2030-12-31" },
+        ],
+        source: {
+          label: "ANA Group press release",
+          url: "https://www.anahd.co.jp/group/en/pr/202508/20250805.html",
+        },
+      },
+      {
+        // ANA's own page, undated: what it says of the B767 today. It gives no
+        // count of aircraft, so the 2025 counts above stay ANA's last word on them.
+        fact: 'Under B767, ANA\'s international Wi-Fi page says "Service is complimentary." and that "ANA Wi-Fi Service Powered by Viasat" is complimentary for all classes. The page gives no count of aircraft.',
+        accessed: "2026-12-04",
+        source: {
+          label: "ANA (international Wi-Fi page)",
+          url: "https://www.ana.co.jp/en/jp/guide/inflight/service/international/wifi/",
+          by: "airline",
+        },
+      },
+    ],
+  },
+  {
     slug: "easyjet",
     name: "easyJet",
     shortName: "easyJet",
@@ -3043,62 +3116,6 @@ export const AIRLINE_FACTS: AirlineFactsEntry[] = [
         source: {
           label: "Air Data News",
           url: "https://www.airdatanews.com/latam-invests-us-25-million-in-multi-orbit-wi-fi-for-new-aircraft/",
-        },
-      },
-    ],
-  },
-  {
-    slug: "ana",
-    name: "ANA (All Nippon Airways)",
-    shortName: "ANA",
-    iata: "NH",
-    status: "not_starlink",
-    negative: "chose",
-    statusLabel: "Chose Viasat Amara",
-    insteadOf:
-      "Viasat Amara on its six B767-300ERs, then more new international aircraft; free Wi-Fi in all classes",
-    // Dated, and in the past tense: FY 2026 ends March 31, 2027, and the
-    // summary has no goal to hang a note on.
-    summary:
-      "ANA said on August 5, 2025 that it had chosen Viasat Amara, with free Wi-Fi in all classes on international routes: all six B767-300ERs were to have it by FY 2026, then new international aircraft, and ANA aimed for more than 80% of the international fleet by the end of 2030.",
-    facts: [
-      {
-        // Second failure for this one claim, in a second form. The per-type
-        // breakdown (18 B777-9s, 19 B787-9s) exists only in the release's fleet
-        // table IMAGE — ANA's prose stops at "Aircraft scheduled to offer
-        // Viasat in-flight internet service:" — and the "43 aircraft" total was
-        // ours, summed off that image. A number read out of a picture and a
-        // number added up from one are both unsourced; this now says only what
-        // ANA's own sentences say.
-        fact: "ANA said on August 5, 2025 that it had selected Viasat Amara, Viasat's next-generation in-flight connectivity solution, and was launching free, high-speed in-flight internet in all classes on international routes, starting with its B767-300ERs: three by the end of FY 2025 and all six by FY 2026, with the system also going into additional new international aircraft after FY 2026. ANA then aimed to offer the free service on more than 80% of its international fleet by the end of 2030.",
-        asOf: "2025-08-05",
-        goals: [
-          {
-            by: "2026-03-31",
-            since:
-              "ANA's international Wi-Fi page, read December 4, 2026, lists the B767 service as complimentary for all classes and gives no count of aircraft.",
-          },
-          {
-            by: "2027-03-31",
-            since:
-              "ANA's international Wi-Fi page, read December 4, 2026, lists the B767 service as complimentary for all classes and gives no count of aircraft.",
-          },
-          { by: "2030-12-31" },
-        ],
-        source: {
-          label: "ANA Group press release",
-          url: "https://www.anahd.co.jp/group/en/pr/202508/20250805.html",
-        },
-      },
-      {
-        // ANA's own page, undated: what it says of the B767 today. It gives no
-        // count of aircraft, so the 2025 counts above stay ANA's last word on them.
-        fact: 'Under B767, ANA\'s international Wi-Fi page says "Service is complimentary." and that "ANA Wi-Fi Service Powered by Viasat" is complimentary for all classes. The page gives no count of aircraft.',
-        accessed: "2026-12-04",
-        source: {
-          label: "ANA (international Wi-Fi page)",
-          url: "https://www.ana.co.jp/en/jp/guide/inflight/service/international/wifi/",
-          by: "airline",
         },
       },
     ],
