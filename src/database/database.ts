@@ -664,11 +664,13 @@ export function setupTables(db: Database) {
   }
   if (!hasColumn(db, "qatar_fetch_coverage", "good_at")) {
     // Read before the two were kept: believed as it was, until its next read.
+    // Takes the write lock first, as runOnce does: the boot of a deploy must wait
+    // for the old process's write, not fail on it.
     db.transaction(() => {
       addColumn(db, "qatar_fetch_coverage", "good_at", "INTEGER");
       addColumn(db, "qatar_fetch_coverage", "thin_at", "INTEGER");
       db.exec("UPDATE qatar_fetch_coverage SET good_at = fetched_at");
-    })();
+    }).immediate();
   }
 
   // Per-type Starlink install pipeline from the United Fleet Site progress

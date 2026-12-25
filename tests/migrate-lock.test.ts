@@ -3,6 +3,7 @@
  * to the same database file. A one-off step at boot has to wait its turn.
  */
 
+import type { Database } from "bun:sqlite";
 import { expect, test } from "bun:test";
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -24,13 +25,16 @@ const HOLDER = `
   db.exec("COMMIT");
 `;
 
-test("a one-off boot step waits for another process's write instead of failing", async () => {
+const meta = (db: Database, key: string) =>
+  db.query("SELECT value FROM meta WHERE key = ?").get(key);
+
+/** Migrates the file that `seed` left while another process is mid-write to it. */
+async function migrateBesideAWriter(seed: (db: Database) => void, check: (db: Database) => void) {
   const dir = mkdtempSync(join(tmpdir(), "migrate-lock-"));
   const path = join(dir, "plane-data.sqlite");
-  const seed = openFileDb(path);
-  addPlane(seed, "N199SY", null, { airline: "AS" });
-  seed.query("DELETE FROM meta WHERE key = ?").run(STEP);
-  seed.close();
+  const before = openFileDb(path);
+  seed(before);
+  before.close();
 
   const db = openDatabase(path);
   const holder = Bun.spawn([process.execPath, "-e", HOLDER], {
@@ -44,13 +48,9 @@ test("a one-off boot step waits for another process's write instead of failing",
 
     migrate(db);
 
-    const meta = (key: string) => db.query("SELECT value FROM meta WHERE key = ?").get(key);
-    expect(meta(STEP)).not.toBeNull();
     // The holder's write landed first, so the step did wait for it.
-    expect(meta("test:holder")).toEqual({ value: "done" });
-    expect(db.query("SELECT OperatedBy AS o FROM starlink_planes").get()).toEqual({
-      o: "SkyWest Airlines",
-    });
+    expect(meta(db, "test:holder")).toEqual({ value: "done" });
+    check(db);
   } finally {
     holder.kill();
     await holder.exited;
@@ -59,4 +59,35 @@ test("a one-off boot step waits for another process's write instead of failing",
     db.close();
     rmSync(dir, { recursive: true, force: true });
   }
+}
+
+test("a one-off boot step waits for another process's write instead of failing", async () => {
+  await migrateBesideAWriter(
+    (db) => {
+      addPlane(db, "N199SY", null, { airline: "AS" });
+      db.query("DELETE FROM meta WHERE key = ?").run(STEP);
+    },
+    (db) => {
+      expect(meta(db, STEP)).not.toBeNull();
+      expect(db.query("SELECT OperatedBy AS o FROM starlink_planes").get()).toEqual({
+        o: "SkyWest Airlines",
+      });
+    }
+  );
+});
+
+test("so does the step that adds two columns to Qatar's page reads", async () => {
+  await migrateBesideAWriter(
+    (db) => {
+      db.exec("ALTER TABLE qatar_fetch_coverage DROP COLUMN good_at");
+      db.exec("ALTER TABLE qatar_fetch_coverage DROP COLUMN thin_at");
+      db.exec("INSERT INTO qatar_fetch_coverage VALUES ('DOH', 'LHR', '2026-12-26', 1000)");
+    },
+    (db) => {
+      expect(db.query("SELECT good_at, thin_at FROM qatar_fetch_coverage").get()).toEqual({
+        good_at: 1000,
+        thin_at: null,
+      });
+    }
+  );
 });
