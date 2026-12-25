@@ -1996,7 +1996,14 @@ export async function renderCheckFlightVerdict(
         isPast || legOffRoute(verdict)
           ? ""
           : noteBlock(
-              flightOddsNote(cfg, reader, normalized, verdict.leg?.pricedLeg ?? askedLeg, date)
+              flightOddsNote(
+                cfg,
+                reader,
+                normalized,
+                verdict.leg?.pricedLeg ?? askedLeg,
+                date,
+                "tool"
+              )
             );
       return textResult(`${probLine}${planes}${altBlock}`);
     }
@@ -2906,7 +2913,9 @@ async function toolPredictFlightStarlink(
     altBlock = `\n\n${buildAlternativesBlock(cfg, reader, routes, dateUnix, own)}`;
   }
 
-  const planes = noteBlock(flightOddsNote(cfg, reader, forPredict, null, givenDate || null));
+  const planes = noteBlock(
+    flightOddsNote(cfg, reader, forPredict, null, givenDate || null, "tool")
+  );
   return withLivePageNoted(textResult(`${probLine}${planes}${altBlock}`), livePage);
 }
 

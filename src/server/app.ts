@@ -5466,7 +5466,7 @@ function buildFlightFacts(
     upcoming,
     nextAssigned,
     ...(unheld.length > 0 ? { unheld } : {}),
-    ...withOddsNote(flightOddsNote(cfg, reader, flightNumber, leg, null)),
+    ...withOddsNote(flightOddsNote(cfg, reader, flightNumber, leg, null, "page")),
     siblings,
     notObservedSince: notObservedSince(reader, routes, slots.length > 0, now),
   };
@@ -6155,7 +6155,14 @@ async function datedShown(
         : {}),
       ...withOddsNote(
         verdict.kind === "prediction" && !legOffRoute(verdict)
-          ? flightOddsNote(cfg, reader, flightNumber, verdict.leg?.pricedLeg ?? legParse.leg, date)
+          ? flightOddsNote(
+              cfg,
+              reader,
+              flightNumber,
+              verdict.leg?.pricedLeg ?? legParse.leg,
+              date,
+              "page"
+            )
           : null
       ),
     };
