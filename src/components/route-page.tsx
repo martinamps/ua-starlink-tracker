@@ -99,10 +99,12 @@ export interface RouteTypeCount {
 /**
  * Why no nonstop is likely, in the fleet's numbers: "These nonstops fly the
  * 757 (0 of 61 have Starlink) and 777 (8 of 96)." Each type links its page.
+ * It comes after the phone's own "None is likely" (PhoneConnections): read
+ * before it, a type with many Starlink planes seems to deny that line.
  */
 function RouteTypeCounts({ types, one }: { types: RouteTypeCount[]; one: boolean }) {
   return (
-    <p className="mx-auto max-w-2xl text-sm text-secondary text-pretty">
+    <p className="relative mx-auto -mt-3 mb-6 max-w-2xl text-center text-sm text-secondary text-pretty">
       {one ? "This nonstop flies the " : "These nonstops fly the "}
       {types.map((t, i) => (
         <Fragment key={t.href}>
@@ -282,12 +284,11 @@ export default function RoutePage({
   const plannerHref = `/route-planner?origin=${origin}&destination=${destination}`;
   return (
     <PageShell site={site} currentPath={currentPath} pageLinks={pageLinks}>
-      <PageHeader title={`Which ${pair} flights have Starlink?`} dek={lead ?? undefined}>
-        {typeCounts.length > 0 && (
-          <RouteTypeCounts types={typeCounts} one={stillFlying(board).flights.length === 1} />
-        )}
-      </PageHeader>
+      <PageHeader title={`Which ${pair} flights have Starlink?`} dek={lead ?? undefined} />
       <PhoneConnections board={board} href={plannerHref} />{" "}
+      {typeCounts.length > 0 && (
+        <RouteTypeCounts types={typeCounts} one={stillFlying(board).flights.length === 1} />
+      )}{" "}
       <RouteFlightsSection
         board={board}
         path={routePlannerPath(origin, destination)}
