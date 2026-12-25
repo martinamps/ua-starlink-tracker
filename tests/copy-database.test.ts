@@ -321,8 +321,9 @@ describe("the daily database copy", () => {
        faa_registry first_flights fleet_anchors fleet_guide_tails fleet_progress
        fleet_progress_history fleet_progress_tails flight_assignment_log flight_notice_keys
        flight_notice_subscriptions flight_page_answers flight_routes flown_assignments
-       flown_reports meta passenger_reports pipeline_events qatar_equipment_history
-       qatar_fetch_coverage qatar_schedule sec_filings_seen sheet_mod_notes speed_samples
+       flown_reports meta overlap_held_legs passenger_reports pipeline_events
+       qatar_equipment_history qatar_fetch_coverage qatar_schedule sec_filings_seen
+       sheet_mod_notes speed_samples
        speed_unplaced_flights starlink_planes starlink_prefixes starlink_verification_log
        united_fleet unread_aircraft_log upcoming_flights`.split(/\s+/)
     );
