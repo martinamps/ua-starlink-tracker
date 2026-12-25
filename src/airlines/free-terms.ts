@@ -13,7 +13,7 @@
  * Atlantic, Singapore, the Indigo Partners airlines), one whose only word on
  * price is an aside in a release about something else (flydubai), one whose
  * announcement did not say (easyJet), one whose free Wi-Fi is not Starlink
- * (American today, Delta, ANA, LATAM).
+ * (American today, Delta, LATAM).
  */
 
 import {
@@ -326,6 +326,17 @@ const DEFS: readonly FreeTermsDef[] = [
     facts: [
       "https://www.airtahitinui.com/en/news/corporate/starlink-free-ultra-high-speed-wi-fi-coming-soon-air-tahiti-nui",
     ],
+  },
+  {
+    slug: "ana",
+    access: "unstated",
+    freeFor: "passengers in every cabin class on equipped Boeing 787s",
+    need: null,
+    limit:
+      "Excludes long-haul international Boeing 787-9s announced for Viasat; gate-to-gate access depends on destination authority regulations",
+    lineLimit: "Excludes long-haul 787-9s announced for Viasat",
+    starts: "Beginning in 2028",
+    facts: ["https://www.ana.co.jp/group/en/pr/202612/20261225-1.pdf"],
   },
 ];
 

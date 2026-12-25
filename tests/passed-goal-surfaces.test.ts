@@ -425,7 +425,10 @@ describe("sentences that pass during 2027 and after", () => {
       "cebu-pacific-indigo",
       "Frontier said on October 28, 2026 that its installs would start in the first quarter of 2027.",
     ],
-    ["ana", "all six B767-300ERs were to have it by FY 2026"],
+    [
+      "ana",
+      "would progressively install SpaceX Starlink on its international and domestic Boeing 787s",
+    ],
   ])(
     "%s: the summary dates the plan and puts it in the past, on the hub page at any clock",
     async (slug, words) => {
