@@ -977,9 +977,20 @@ export const NOTICE_LEAD =
 /** The page's one swap caveat: firm cards carry it, nothing else repeats it. */
 const CHANGE_NOTE = "Aircraft can be swapped before departure.";
 
+/** How far to trust an answer hours ahead, straight under its headline: the
+ * share is part of the answer, and the card then has no CHANGE_NOTE. */
+const aheadLine = (ahead: AheadNote | null) =>
+  ahead
+    ? `<p data-ahead class="mt-2 text-sm text-secondary">${wholeDates(esc(ahead.brief))}</p>`
+    : "";
+
 /** The caveat with its remedy right under it: a calendar event that follows a swap. */
-const swapNote = (ctx: AnswerContext, note = CHANGE_NOTE) =>
-  ` <p class="mt-3 text-sm text-muted">${ctx.seenAt ? `${esc(seenNote(ctx.seenAt))} ` : ""}${wholeDates(esc(note))}</p>${watchRow(ctx, true)}`;
+function swapNote(ctx: AnswerContext, ahead: AheadNote | null): string {
+  const said = [ctx.seenAt ? seenNote(ctx.seenAt) : "", ahead ? "" : CHANGE_NOTE].filter(Boolean);
+  const note =
+    said.length > 0 ? ` <p class="mt-3 text-sm text-muted">${esc(said.join(" "))}</p>` : "";
+  return `${note}${watchRow(ctx, true)}`;
+}
 
 /** A read-back sighting dated in UTC: true however late the page is read. */
 export const seenNote = (seenAt: number) => `Aircraft as of ${utcDayTime(seenAt)}.`;
@@ -1276,7 +1287,7 @@ function answerCard(body: CheckFlightBody, ctx: AnswerContext): FlightAnswer {
     const html = card(
       tone,
       headline,
-      `${legs}${body.message ? ` <p class="mt-3 text-sm text-secondary">${esc(body.message)}</p>` : ""}${liveTvLines(flights, ctx)}${flightAwareLink(first, ctx)}${partial ? otherLegsHtml(others, ctx) : ""}${swapNote(ctx, ahead?.note)}`
+      `${aheadLine(ahead)}${legs}${body.message ? ` <p class="mt-3 text-sm text-secondary">${esc(body.message)}</p>` : ""}${liveTvLines(flights, ctx)}${flightAwareLink(first, ctx)}${partial ? otherLegsHtml(others, ctx) : ""}${swapNote(ctx, ahead)}`
     );
     return {
       tone,
@@ -1330,7 +1341,7 @@ function answerCard(body: CheckFlightBody, ctx: AnswerContext): FlightAnswer {
     const html = card(
       tone,
       headline,
-      `${segHtml}${part?.others.length ? otherLegsHtml(part.others, ctx) : ""}${next?.html ?? ""}${swapNote(ctx, ahead?.note)}${alternativesHtml(body.sameDayAlternatives, ctx, first.origin ?? ctx.origin)}`
+      `${aheadLine(ahead)}${segHtml}${part?.others.length ? otherLegsHtml(part.others, ctx) : ""}${next?.html ?? ""}${swapNote(ctx, ahead)}${alternativesHtml(body.sameDayAlternatives, ctx, first.origin ?? ctx.origin)}`
     );
     return {
       tone,
@@ -1379,7 +1390,7 @@ function answerCard(body: CheckFlightBody, ctx: AnswerContext): FlightAnswer {
     const html = card(
       "no",
       headline,
-      `<p class="mt-2 text-sm text-secondary">${detail}${degraded}</p>${leg ? assignedRows(leg, ctx) : ""}${part?.others.length ? otherLegsHtml(part.others, ctx) : ""}${next.html}${swapNote(ctx, ahead?.note)}${alternativesHtml(body.sameDayAlternatives, ctx, origin)}`
+      `${aheadLine(ahead)}<p class="mt-2 text-sm text-secondary">${detail}${degraded}</p>${leg ? assignedRows(leg, ctx) : ""}${part?.others.length ? otherLegsHtml(part.others, ctx) : ""}${next.html}${swapNote(ctx, ahead)}${alternativesHtml(body.sameDayAlternatives, ctx, origin)}`
     );
     return {
       tone: "no",

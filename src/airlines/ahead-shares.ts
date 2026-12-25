@@ -32,12 +32,14 @@ type Lasted = readonly [lasted: number, scored: number];
 
 const HOUR = 3600;
 
-/** The columns below, by hours from the answer to the listed departure. */
+/** The columns below, by hours from the answer to the listed departure.
+ * `short`: the same hours as the pages say them (AheadNote.brief), the last
+ * no further than MEASURED_TO_HOURS. */
 const BANDS = [
-  { from: 0, words: "less than 12 hours ahead" },
-  { from: 12, words: "12 to 24 hours ahead" },
-  { from: 24, words: "24 to 48 hours ahead" },
-  { from: 48, words: "more than 48 hours ahead" },
+  { from: 0, words: "less than 12 hours ahead", short: "less than 12 hours ahead" },
+  { from: 12, words: "12 to 24 hours ahead", short: "12 to 24 hours ahead" },
+  { from: 24, words: "24 to 48 hours ahead", short: "a day or two ahead" },
+  { from: 48, words: "more than 48 hours ahead", short: "two or three days ahead" },
 ] as const;
 
 /** The measurement reached no further ahead than this. */
@@ -105,7 +107,7 @@ export const AHEAD_SHARES: {
         [1904, 2153],
       ],
       no: [0.21, 0.38, 0.53, null],
-      noWords: ["about 1 in 3", "about half of the"],
+      noWords: ["about 1 in 3", "about half"],
     },
     {
       name: "737-900",
@@ -226,14 +228,17 @@ export const SWAP_CAVEAT_ON_DAY =
 /** What every note but SWAP_CAVEAT_ON_DAY opens with. */
 const CHANGES = "This can still change";
 
-/** The note for a page that has named another day beside this answer's own:
- * "Saturday's plane can still change". */
-export const aheadOn = (note: string, weekday: string): string =>
-  note.replace(CHANGES, `${weekday}'s plane can still change`);
+/** The brief note for a page that has named another day beside this answer's
+ * own: "Saturday's plane can still change". */
+export const aheadOn = (brief: string, weekday: string): string =>
+  brief.replace(CHANGES, `${weekday}'s plane can still change`);
 
 export interface AheadNote {
-  /** What to say beside the answer. */
+  /** What to say beside the answer, with the days its figure was measured on:
+   * for an assistant, which quotes it with nothing around it. */
   note: string;
+  /** The same for a page, whose methodology gives the days (aheadFigures). */
+  brief: string;
   /** Too many such answers broke for this one to be worded as a fact. */
   unsure: boolean;
 }
@@ -265,12 +270,13 @@ export function yesAhead(legs: readonly NamedLeg[], nowSec: number): AheadNote |
     return cell && hours <= MEASURED_TO_HOURS ? [{ name: row.name, band, share: ratio(cell) }] : [];
   });
   if (scored.length === 0 || !quotable(AHEAD_SHARES.yes, nowSec))
-    return { note: SWAP_CAVEAT_ON_DAY, unsure };
+    return { note: SWAP_CAVEAT_ON_DAY, brief: SWAP_CAVEAT_ON_DAY, unsure };
   const least = scored.reduce((a, b) => (b.share < a.share ? b : a));
   const share = probLabel(least.share).replace(">", "over ");
   const again = least.band >= 2 ? "on the day you fly" : "before you leave for the airport";
   return {
     note: `${CHANGES}. When we named ${article(least.name)} ${least.name} with Starlink ${BANDS[least.band].words}, ${share} of those flights left with Starlink (${datesOf(AHEAD_SHARES.yes)}). Check again ${again}.`,
+    brief: `${CHANGES}: of ${least.name.replace(" or ", " and ")} flights planned with Starlink ${BANDS[least.band].short}, ${share} left with it. Check again ${again}.`,
     unsure,
   };
 }
@@ -291,16 +297,29 @@ export function noAhead(legs: readonly NamedLeg[], nowSec: number): AheadNote | 
   });
   if (ahead.length === 0) return null;
   const { row, band, share } = ahead.reduce((a, b) => (b.share > a.share ? b : a));
-  const said =
-    band < 3 && row.noWords && quotable(AHEAD_SHARES.no, nowSec)
-      ? ` We estimate that ${row.noWords[band - 1]} flights assigned ${article(row.name)} ${row.name} without Starlink ${band === 1 ? BANDS[1].words : "a day or two ahead"} leave with Starlink after all (${datesOf(AHEAD_SHARES.no)}).`
-      : "";
+  const turn = band < 3 && quotable(AHEAD_SHARES.no, nowSec) ? row.noWords?.[band - 1] : undefined;
+  const said = turn
+    ? ` We estimate that ${turn}${turn.endsWith("half") ? " of the" : ""} flights assigned ${article(row.name)} ${row.name} without Starlink ${band === 1 ? BANDS[1].words : "a day or two ahead"} leave with Starlink after all (${datesOf(AHEAD_SHARES.no)}).`
+    : "";
+  const briefly = turn
+    ? `: of ${row.name} flights planned without Starlink ${BANDS[band].short}, we estimate that ${turn} leave with it after all`
+    : "";
   const again = band === 1 ? "before you leave for the airport" : "on the day you fly";
   return {
     note: `${CHANGES}.${said} Check again ${again}.`,
+    brief: `${CHANGES}${briefly}. Check again ${again}.`,
     unsure: share >= TURNS_FROM,
   };
 }
+
+/** What the methodology page says of the figures above: the days each side
+ * covers, null once it is no longer quoted, and the types whose noes turn. */
+export const aheadFigures = (nowSec: number) => ({
+  yes: quotable(AHEAD_SHARES.yes, nowSec) ? datesOf(AHEAD_SHARES.yes) : null,
+  no: quotable(AHEAD_SHARES.no, nowSec) ? datesOf(AHEAD_SHARES.no) : null,
+  turning: AHEAD_SHARES.types.filter((t) => t.noWords).map((t) => t.name),
+  maxAgeDays: MAX_AGE_DAYS,
+});
 
 /**
  * The shares themselves, for weighing one plane against another. They do not

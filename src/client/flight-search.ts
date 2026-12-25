@@ -199,7 +199,7 @@ export function checkAnyHtml(d: CheckAnyBody, community: boolean, tracked: strin
   }
   const { label, cls } = verdictLabel(d);
   const ahead = hubYesAhead(d);
-  return `<span class="${cls}">${esc(label)}</span> · ${esc(d.airline || "")} · ${sentence}${ahead ? `${sentence.endsWith(".") ? "" : "."} ${wholeDates(esc(ahead.note))}` : ""}`;
+  return `<span class="${cls}">${esc(label)}</span> · ${esc(d.airline || "")} · ${sentence}${ahead ? `${sentence.endsWith(".") ? "" : "."} ${wholeDates(esc(ahead.brief))}` : ""}`;
 }
 
 /** The colours a check-any label takes; "Your flights" keeps one by name. */

@@ -598,10 +598,10 @@ export default function CheckFlightPage({
                 : wholeDates(
                     unheld
                       ? aheadOn(
-                          assigned.ahead.note,
+                          assigned.ahead.brief,
                           zonedWeekdayName(assigned.departure, assigned.departureZone)
                         )
-                      : assigned.ahead.note
+                      : assigned.ahead.brief
                   )}
               {otherDates && !oddsWithLatest ? ` ${otherDates}` : ""}
               {calendarHref && (

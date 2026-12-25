@@ -7,7 +7,7 @@
  */
 import type { Database } from "bun:sqlite";
 import { afterEach, beforeEach, describe, expect, setSystemTime, test } from "bun:test";
-import { AHEAD_SHARES, SWAP_CAVEAT_ON_DAY, yesAhead } from "../src/airlines/ahead-shares";
+import { AHEAD_SHARES, SWAP_CAVEAT_ON_DAY, aheadOn, yesAhead } from "../src/airlines/ahead-shares";
 import { SITES } from "../src/airlines/registry";
 import { checkAnyHtml, checkAnyLead } from "../src/client/flight-search";
 import { probLabel } from "../src/components/ui/format";
@@ -101,6 +101,23 @@ describe("what is said of a yes ahead", () => {
     expect(at("Airbus A321-271NX", 30)?.note).toContain("named an A321neo with Starlink");
   });
 
+  test("the pages say the same in fewer words, without the dates", () => {
+    const brief = (type: string, h: number) => at(type, h)?.brief ?? "";
+    expect(brief(MAX9, 30)).toBe(
+      `This can still change: of 737 MAX 9 flights planned with Starlink a day or two ahead, ${share("737 MAX 9", 2)} left with it. Check again on the day you fly.`
+    );
+    expect(brief(MAX9, 14)).toContain(
+      `planned with Starlink 12 to 24 hours ahead, ${share("737 MAX 9", 1)} left with it. Check again before you leave`
+    );
+    // Counted no further than 72 hours ahead, and quoted no further.
+    expect(brief(MAX9, 71)).toContain(`two or three days ahead, ${share("737 MAX 9", 3)} left`);
+    expect(brief(MAX9, 73)).toBe(SWAP_CAVEAT_ON_DAY);
+    expect(brief("Boeing 777-224(ER)", 30)).toContain("of 777, 787 and 767 flights planned");
+    expect(aheadOn(brief(MAX9, 30), "Saturday")).toStartWith(
+      "Saturday's plane can still change: of 737 MAX 9 flights "
+    );
+  });
+
   test("each stretch of hours has its own share, on its edges too", () => {
     const said = (h: number) => at(MAX9, h)?.note ?? "";
     expect(at(MAX9, 11.99)).toBeNull();
@@ -122,11 +139,15 @@ describe("what is said of a yes ahead", () => {
     }
     // Too few widebodies were seen over 48 hours ahead to give a share, and
     // they are no surer there than a day ahead.
-    expect(at("Boeing 787-8 Dreamliner", 60)).toEqual({ note: SWAP_CAVEAT_ON_DAY, unsure: true });
+    expect(at("Boeing 787-8 Dreamliner", 60)).toEqual({
+      note: SWAP_CAVEAT_ON_DAY,
+      brief: SWAP_CAVEAT_ON_DAY,
+      unsure: true,
+    });
   });
 
   test("no figure for a type or a reach that wasn't scored, or once it is old", () => {
-    const words = { note: SWAP_CAVEAT_ON_DAY, unsure: false };
+    const words = { note: SWAP_CAVEAT_ON_DAY, brief: SWAP_CAVEAT_ON_DAY, unsure: false };
     for (const type of ["Airbus A321-271NY(XLR)", "Airbus A321XLR", "CRJ-450", "Airbus A320", null])
       expect(at(type, 30)).toEqual(words);
     expect(at("Boeing 737-824", 80)).toEqual(words);
@@ -156,9 +177,12 @@ describe("the dated page", () => {
   test("a MAX a day ahead is planned, with its share and without the 98.8% line", async () => {
     score(NOW);
     const { html, text } = await dated(leg(MAX9, 30));
-    expect(text).toContain("UA1864 on Dec 26 has a Starlink plane planned (N27419, verified)");
+    // How far to trust it comes straight after it, before the plane.
+    expect(text).toContain(
+      "UA1864 on Dec 26 has a Starlink plane planned (N27419, verified) This can still change: "
+    );
     expect(text).not.toContain("has Starlink (");
-    expect(text).toContain(`${share("737 MAX 9", 2)} of those flights left with Starlink`);
+    expect(text).toContain(`${share("737 MAX 9", 2)} left with it.`);
     expect(text).not.toContain("Checked against United's site");
     expect(meta(html)).toMatch(/^UA1864 on Dec 26 has a Starlink plane planned/);
     // The page's one swap caveat, not two.
@@ -169,7 +193,7 @@ describe("the dated page", () => {
     score(NOW);
     const { text } = await dated(leg("Boeing 737-824", 30));
     expect(text).toContain("Yes — UA1864 on Dec 26 has Starlink (N27419, verified)");
-    expect(text).toContain(`${share("737-800", 2)} of those flights left with Starlink`);
+    expect(text).toContain(`${share("737-800", 2)} left with it.`);
     expect(text).not.toContain("Checked against United's site");
   });
 
@@ -179,7 +203,7 @@ describe("the dated page", () => {
     expect(text).toContain("Yes — UA1864 on Dec 25 has Starlink (N27419, verified)");
     expect(text).toContain("Aircraft can be swapped before departure.");
     expect(text).toContain("Checked against United's site");
-    expect(text).not.toContain("left with Starlink");
+    expect(text).not.toContain("left with it");
   });
 
   test("figures gone old leave the words, and never bring the 98.8% back", async () => {
@@ -188,7 +212,7 @@ describe("the dated page", () => {
     const { text } = await dated(leg(MAX9, 30, "N27419", "EWR", "LAS", STALE));
     expect(text).toContain("has a Starlink plane planned (N27419, verified)");
     expect(text).toContain(SWAP_CAVEAT_ON_DAY);
-    expect(text).not.toContain("left with Starlink");
+    expect(text).not.toContain("left with it");
     expect(text).not.toContain("Checked against United's site");
   });
 
@@ -229,7 +253,7 @@ describe("the dated page", () => {
     const { text } = await page(`/check-flight/AS100/${airportLocalDate("SEA", departs)}`, as);
     expect(text).toContain("Yes — AS100 on Dec 26 has Starlink");
     expect(text).toContain("Aircraft can be swapped before departure.");
-    expect(text).not.toContain("left with Starlink");
+    expect(text).not.toContain("left with it");
   });
 });
 
@@ -241,7 +265,7 @@ describe("the undated page", () => {
     addFlight(db, "N27419", FN, "EWR", NOW - HOUR / 2, { arrivalAirport: "LAS" });
     const { html, text } = await page(`/check-flight/${FN}`);
     expect(html).toMatch(/<strong[^>]*>Planned<\/strong>: as of /);
-    expect(text).toContain(`${share("737 MAX 9", 2)} of those flights left with Starlink`);
+    expect(text).toContain(`${share("737 MAX 9", 2)} left with it.`);
     expect(text).not.toContain("Checked against United's site");
     expect(meta(html)).toMatch(/^Planned: as of /);
   });
@@ -252,7 +276,7 @@ describe("the undated page", () => {
     addFlight(db, "N27419", FN, "EWR", NOW - HOUR / 2, { arrivalAirport: "LAS" });
     const far = await page(`/check-flight/${FN}`);
     expect(far.html).toMatch(/<strong[^>]*>Yes<\/strong>: as of /);
-    expect(far.text).toContain(`${share("E175", 2)} of those flights left with Starlink`);
+    expect(far.text).toContain(`${share("E175", 2)} left with it.`);
     expect(far.text).not.toContain("Checked against United's site");
     clock(NOW + 20 * HOUR);
     score(NOW + 20 * HOUR);
@@ -283,18 +307,18 @@ describe("the hub's answer", () => {
   test("a United yes a day ahead carries the same words", () => {
     const max = checkAnyHtml(body(MAX9), false);
     expect(max).toContain(">Starlink planned</span>");
-    expect(max).toContain(`${share("737 MAX 9", 2)} of those flights left with Starlink`);
+    expect(max).toContain(`${share("737 MAX 9", 2)} left with it.`);
     expect(checkAnyLead(body(MAX9), false)?.label).toBe("Starlink planned");
     const jet = checkAnyHtml(body("E175SC"), false);
     expect(jet).toContain(">Starlink</span>");
-    expect(jet).toContain(`${share("E175", 2)} of those flights left with Starlink`);
+    expect(jet).toContain(`${share("E175", 2)} left with it.`);
   });
 
   test("close to departure, or for another airline, it is what it was", () => {
     for (const b of [body(MAX9, "United Airlines", 5), body(MAX9, "Alaska Airlines")]) {
       const html = checkAnyHtml(b, false);
       expect(html).toContain(">Starlink</span>");
-      expect(html).not.toContain("left with Starlink");
+      expect(html).not.toContain("left with it");
     }
   });
 });

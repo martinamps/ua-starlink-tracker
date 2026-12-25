@@ -27,6 +27,9 @@ const MAX8 = "Boeing 737 MAX 8";
 /** The report's sentences with no figure: too far ahead, or a type not known. */
 const WORDS = "This can still change. Check again on the day you fly.";
 const DATES = "(Dec 14 to Dec 25, 2026)";
+/** The page's sentence for a 737-800 a day ahead. */
+const HALF =
+  "This can still change: of 737-800 flights planned without Starlink a day or two ahead, we estimate that about half leave with it after all.";
 
 let db: Database;
 const clock = (sec: number) => setSystemTime(new Date(sec * 1000));
@@ -109,10 +112,21 @@ describe("what is said of a no ahead", () => {
     }
   });
 
+  test("the pages say the same in fewer words, without the dates", () => {
+    const said = (words: string, plane: string, when: string, again: string) =>
+      `This can still change: of ${plane} flights planned without Starlink ${when}, we estimate that ${words} leave with it after all. Check again ${again}.`;
+    const day = ["a day or two ahead", "on the day you fly"] as const;
+    expect(at(MAX9, 30)?.brief).toBe(said("about 1 in 4", "737 MAX 9", ...day));
+    expect(at(B738, 30)?.brief).toBe(said("about half", "737-800", ...day));
+    expect(at(B738, 18)?.brief).toBe(
+      said("about 1 in 3", "737-800", "12 to 24 hours ahead", "before you leave for the airport")
+    );
+  });
+
   test("the words of a row are those of its figure", () => {
     const value = (words: string) => {
       const [, n, of] = words.match(/^about (\d+) in (\d+)$/) ?? [];
-      return words === "about half of the" ? 0.5 : Number(n) / Number(of);
+      return words === "about half" ? 0.5 : Number(n) / Number(of);
     };
     const quoted = AHEAD_SHARES.types.filter((t) => t.noWords);
     expect(quoted.length).toBeGreaterThan(0);
@@ -128,11 +142,12 @@ describe("what is said of a no ahead", () => {
   test("no figure further ahead, for a type too few leave on, or once it is old", () => {
     for (const type of [MAX9, MAX8, B739, B738]) {
       expect(at(type, 47.99)?.note).toContain("We estimate");
-      expect(at(type, 48)?.note).toBe(WORDS);
-      expect(at(type, 30, STALE)?.note).toBe(WORDS);
+      expect(at(type, 47.99)?.brief).toContain("we estimate");
+      expect(at(type, 48)).toMatchObject({ note: WORDS, brief: WORDS });
+      expect(at(type, 30, STALE)).toMatchObject({ note: WORDS, brief: WORDS });
     }
     for (const type of ["Airbus A321-271NX", "E175SC", "Mitsubishi CRJ-550"])
-      expect(at(type, 30)).toEqual({ note: WORDS, unsure: false });
+      expect(at(type, 30)).toEqual({ note: WORDS, brief: WORDS, unsure: false });
   });
 
   test("nothing under twelve hours ahead, or on a type that hardly ever turns", () => {
@@ -185,7 +200,11 @@ describe("the dated page", () => {
     const { html, text } = await dated(leg(B738, 30));
     expect(text).toContain("UA1621 on Dec 26 has no Starlink plane planned so far");
     expect(text).not.toContain("No — UA1621");
-    expect(text).toContain("about half of the flights assigned a 737-800 without Starlink");
+    // How far to trust it comes straight after it, before the plane.
+    expect(text).toContain(
+      `planned so far ${HALF} Check again on the day you fly. The assigned aircraft, `
+    );
+    expect(text).toContain(HALF);
     expect(text).not.toContain("Checked against United's site");
     expect(text.match(/can be swapped|can still change/g)).toHaveLength(1);
     const meta = html.match(/<meta name="description" content="([^"]*)"/)?.[1] ?? "";
@@ -196,7 +215,7 @@ describe("the dated page", () => {
     score(NOW);
     const { text } = await dated(leg(MAX9, 30));
     expect(text).toContain("No — UA1621 on Dec 26 doesn't have Starlink");
-    expect(text).toContain("about 1 in 4 flights assigned a 737 MAX 9 without Starlink");
+    expect(text).toContain("we estimate that about 1 in 4 leave with it after all");
     expect(text).not.toContain("Checked against United's site");
   });
 
@@ -248,7 +267,7 @@ describe("the dated page", () => {
     const answer = renderFlightAnswer(body, ctx);
     expect(answer.headline).toBe("UA1621 on Dec 26 has no Starlink plane planned so far");
     expect(answer).toMatchObject({ tone: "no", firm: true, ahead: { unsure: true } });
-    expect(plain(answer.html)).toContain("about half of the flights assigned a 737-800");
+    expect(plain(answer.html)).toContain(HALF);
     // A no for one leg of the day names it, and is no more final.
     const leg = { scheduled: true, departure_time: NOW + 30 * HOUR };
     const legs = [
@@ -294,6 +313,22 @@ describe("the dated page", () => {
   });
 });
 
+describe("the methodology page", () => {
+  test("gives the days and the basis of both figures, and drops them with the figures", async () => {
+    const { text } = await page("/methodology");
+    expect(text).toContain("How often a planned plane changes");
+    expect(text).toContain("We measured this from Dec 13 to Dec 25, 2026:");
+    expect(text).toContain("still fitting (737 MAX 8, 737 MAX 9, 737-800 and 737-900)");
+    expect(text).toContain("the schedule and the flights of Dec 14 to Dec 25, 2026");
+    expect(text).toContain("for 60 days after the last day they cover");
+    clock(STALE);
+    expect((await page("/methodology")).text).not.toContain("How often a planned plane changes");
+    clock(NOW);
+    const alaska = await page("/methodology", SITES.alaska.canonicalHost);
+    expect(alaska.text).not.toContain("How often a planned plane changes");
+  });
+});
+
 describe("the undated page", () => {
   test("opens on a 737-800 without a flat no, and says how often it turns", async () => {
     score(NOW);
@@ -301,7 +336,7 @@ describe("the undated page", () => {
     addFlight(db, TAIL, FN, "LAX", NOW - HOUR / 2, { arrivalAirport: "MCO" });
     const { html, text } = await page(`/check-flight/${FN}`);
     expect(html).toMatch(/<strong[^>]*>Not so far<\/strong>: as of /);
-    expect(text).toContain("about half of the flights assigned a 737-800 without Starlink");
+    expect(text).toContain(HALF);
     expect(text).not.toContain("Checked against United's site");
   });
 
@@ -327,7 +362,7 @@ describe("the undated page", () => {
     );
     const { html, text } = await page(`/check-flight/${FN}`);
     expect(html).toMatch(/<strong[^>]*>Not so far<\/strong>: as of /);
-    expect(text).toContain("about half of the flights assigned a 737-800 without Starlink");
+    expect(text).toContain(HALF);
   });
 
   test("a 777's page is what it was", async () => {
