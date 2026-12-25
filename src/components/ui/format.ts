@@ -183,6 +183,11 @@ export function probTier(p: number): ProbTier {
   return n >= 70 ? "likely" : n >= 40 ? "maybe" : "unlikely";
 }
 
+/** Under this share a yes for an assigned plane is worded as a plan, not as a
+ * fact (src/airlines/ahead-shares.ts). Here, so that the planner's bundle has
+ * the cut without the table. */
+export const SURE_FROM = 0.8;
+
 // Built once per zone and shape: toLocale*String({timeZone}) constructs a
 // formatter per call, which dominated SSR time on pages with thousands of dates.
 const formatters = new Map<string, Intl.DateTimeFormat>();
@@ -425,6 +430,11 @@ export function zonedMinutes(sec: number, zone: string | null | undefined): numb
   }).formatToParts(new Date(sec * 1000));
   const get = (t: string) => Number(parts.find((p) => p.type === t)?.value ?? 0);
   return get("hour") * 60 + get("minute");
+}
+
+/** "Monday" at `zone`. */
+export function zonedWeekdayName(sec: number, zone: string): string {
+  return zoned(zone, sec, { weekday: "long" }).format(new Date(sec * 1000));
 }
 
 /** "Mon" at `zone`. */

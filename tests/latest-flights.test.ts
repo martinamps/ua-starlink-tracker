@@ -131,6 +131,16 @@ beforeAll(() => {
     arrivalAirport: "ORD",
     lastUpdated: now - 600,
   });
+  // UA660 SFO-ORD: tomorrow's departure is assigned too, and today's, on no
+  // plane we know, is still two hours off: it opens the page.
+  for (let d = -10; d <= -1; d++) {
+    log("UA660", d >= -3 ? "N111UA" : "N222UA", now + d * DAY_SEC + 2 * 3600);
+  }
+  addFlight(db, "N111UA", "UA660", "SFO", now + 26 * 3600, {
+    arrivalAirport: "ORD",
+    lastUpdated: now - 600,
+  });
+  addRoute("UA660", "SFO", "ORD");
   addRoute("UA600", "SFO", "ORD");
   addRoute("UA910", "SFO", "ORD");
   addRoute("UA920", "SFO", "ORD");
@@ -259,6 +269,20 @@ describe("on the flight page", () => {
     expect(html.indexOf('id="latest-flights"')).toBeLessThan(
       html.indexOf('id="check-flight-form"')
     );
+  });
+
+  test("under an opening that names two days, the other dates' odds stand with the list", async () => {
+    const html = await page("/check-flight/UA660");
+    const caveat = html.slice(
+      html.indexOf('id="assignment-caveat"'),
+      html.indexOf('id="latest-flights"')
+    );
+    expect(caveat).toContain('id="check-unheld-date"');
+    expect(caveat).not.toContain("On other dates:");
+    expect(sectionOf(html, "Latest UA660 flights")).toMatch(
+      /Starlink now\.<span data-odds-note=""> (<!-- -->)?On other dates: about \d+% Starlink odds, /
+    );
+    expect(html).not.toContain("The odds above");
   });
 
   // The odds weigh only the window's departures: where the list holds all of

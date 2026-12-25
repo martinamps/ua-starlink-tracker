@@ -46,7 +46,9 @@ let tails = 0;
 
 function plane(wifi: string | null, lastFlightCheck: number | null = null): string {
   const tail = `N5${String(++tails).padStart(3, "0")}`;
-  addPlane(db, tail, wifi);
+  // A regional type, as these numbers fly: one without Starlink on a 737-900
+  // may still be offered, at the share that turn (planner-ahead-shares.test.ts).
+  addPlane(db, tail, wifi, { aircraft: "Embraer E175" });
   db.query("UPDATE starlink_planes SET last_flight_check = ? WHERE TailNumber = ?").run(
     lastFlightCheck,
     tail

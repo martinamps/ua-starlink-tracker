@@ -2,13 +2,13 @@
  * The note beside odds that come mostly from other planes, for a flight on or
  * after the day an airline starts flying a subfleet it says has Starlink on
  * the route (United's Coastliner, announced-subfleets.ts). One builder for the flight page, the
- * route boards and the assistant tools, so every surface says it in the same
- * words. The figures beside it are never changed.
+ * route boards and the assistant tools, so every surface says the same. The figures beside it are never changed.
  */
 
 import { aircraftPageForFamily } from "../airlines/aircraft-pages";
 import {
   type AnnouncedSubfleet,
+  type OddsPlace,
   type SubfleetOnRoute,
   subfleetOddsNote,
 } from "../airlines/announced-subfleets";
@@ -27,12 +27,12 @@ export interface OddsNote {
   href: string | null;
 }
 
-function subfleetNote(cfg: AirlineConfig, on: SubfleetOnRoute, board: boolean): OddsNote {
-  const place = (iata: string) => airportCity(iata) ?? iata;
-  const from = place(on.origin);
-  const to = place(on.destination);
+function subfleetNote(cfg: AirlineConfig, on: SubfleetOnRoute, place: OddsPlace): OddsNote {
+  const city = (iata: string) => airportCity(iata) ?? iata;
+  const from = city(on.origin);
+  const to = city(on.destination);
   return {
-    text: subfleetOddsNote(on.sub, cfg.shortName, from, to, on.today, board),
+    text: subfleetOddsNote(on.sub, cfg.shortName, from, to, on.today, place),
     name: on.sub.name,
     href: subfleetHref(cfg, on.sub),
   };
@@ -61,11 +61,12 @@ export function flightOddsNote(
   flightNumber: string,
   leg: { origin?: string | null; destination?: string | null } | null | undefined,
   day: string | null,
+  place: "page" | "tool",
   nowSec: number = unixNow()
 ): OddsNote | null {
   return orNone(() => {
     const on = oddsSubfleet(reader, flightNumber, leg?.origin, leg?.destination, day, nowSec);
-    return on && subfleetNote(cfg, on, false);
+    return on && subfleetNote(cfg, on, place);
   });
 }
 
@@ -83,7 +84,7 @@ export function routeOddsNote(
   return orNone(() => {
     for (const fn of flightNumbers) {
       const on = oddsSubfleet(reader, fn, origin, destination, day, nowSec);
-      if (on) return subfleetNote(cfg, on, true);
+      if (on) return subfleetNote(cfg, on, "board");
     }
     return null;
   });

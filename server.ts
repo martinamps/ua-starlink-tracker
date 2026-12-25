@@ -25,6 +25,7 @@ import { startAdsbSweepJob } from "./src/scripts/adsb-sweep";
 import { startAlaskaFieldReportJob } from "./src/scripts/alaska-field-report";
 import { startAlaskaTrackerJob } from "./src/scripts/alaska-tracker";
 import { startAlaskaVerifier } from "./src/scripts/alaska-verifier";
+import { startAnswerRecordJobs } from "./src/scripts/answer-record";
 import { appJobs } from "./src/scripts/app-jobs";
 import { startBtsSyncJob } from "./src/scripts/bts-sync";
 import {
@@ -296,6 +297,10 @@ if (JOBS_ENABLED) {
   // Daily replay of United's flight odds as priced days before departure,
   // against the plane that flew: logs and gauges only, like the route replay.
   track(startOddsCalibrationJob(db, jobStamps));
+
+  // The yes that stood a day before each United flight, kept as it was given
+  // and counted once a day against the plane that flew: logs and gauges only.
+  for (const job of startAnswerRecordJobs(db, jobStamps)) track(job);
 
   // BTS FGK monthly shadow ingest (daily check; ingests when a new month posts).
   track(startBtsSyncJob(db));

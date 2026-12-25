@@ -103,8 +103,9 @@ const inTurn = new WeakSet<Promise<Assignment>>();
 // full retry ladder on every request.
 export const ASSIGNMENT_FAILURE_TTL = 60;
 // FR24 publishes a tail close to departure, so an empty answer for a flight
-// hours away is re-polled; far out, a repeat asker gets the cached empty.
+// hours away is asked again after a minute; far out, it is kept for longer.
 export const ASSIGNMENT_EMPTY_TTL = 600;
+export const ASSIGNMENT_EMPTY_NEAR_TTL = 60;
 export const ASSIGNMENT_EMPTY_CACHE_MIN_LEAD = 6 * 3600;
 
 export function cachedFlightAssignments(
@@ -181,11 +182,13 @@ export function cachedFlightAssignments(
   // A failure replays briefly instead of re-running the retry ladder per
   // request. A queue shed never reached FR24, so there is no outage to replay:
   // the next ask may find a free slot. An empty answer near departure is
-  // re-polled, since FR24 publishes the tail close to it.
+  // kept for a minute only, since FR24 publishes the tail close to it.
   assignmentCache.set(key, promise, now, (s) => {
     if (!s.ok) return isQueueShed(s.error) ? 0 : ASSIGNMENT_FAILURE_TTL;
     if (s.value.length > 0) return ASSIGNMENT_CACHE_TTL;
-    return targetDateUnix - now > ASSIGNMENT_EMPTY_CACHE_MIN_LEAD ? ASSIGNMENT_EMPTY_TTL : 0;
+    return targetDateUnix - now > ASSIGNMENT_EMPTY_CACHE_MIN_LEAD
+      ? ASSIGNMENT_EMPTY_TTL
+      : ASSIGNMENT_EMPTY_NEAR_TTL;
   });
   // Counted once FR24 was actually asked: a queue shed refunds its token.
   const countLookup = () =>

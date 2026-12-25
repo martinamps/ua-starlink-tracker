@@ -1,4 +1,5 @@
 import type React from "react";
+import { AHEAD_SHARES, aheadFigures } from "../airlines/ahead-shares";
 import { type SiteConfig, lastUpdatedOwner, siteAirline } from "../airlines/registry";
 import { checksEndedOn } from "../airlines/united-checks";
 import { OPENAPI_PATH } from "../api/openapi";
@@ -356,6 +357,23 @@ export const UA_FLIGHT_SCORE_PASSAGE = [
   "Both readings are United's site, not what passengers got on board.",
 ].join(" ");
 
+/** What stands behind a flight page's "75% left with it": which days, how it
+ * was counted, and which figure is an estimate. Each side goes with its figure
+ * once that is too old to quote; none left, no passage. */
+export function aheadPassage(nowSec: number): string[] {
+  const { yes, no, turning, maxAgeDays } = aheadFigures(nowSec);
+  const types = `${turning.slice(0, -1).join(", ")} and ${turning[turning.length - 1]}`;
+  const said = [
+    yes &&
+      `For a flight planned on a plane with Starlink 12 hours or more ahead, the page says how many such flights, on that type of plane, left with Starlink. We measured this from ${yes}: once a day we noted the planes on the schedule, and public ADS-B data then showed which plane left. A flight counts if that plane was on our Starlink list, even if it wasn't the one planned.`,
+    no &&
+      `For a flight planned on a plane without Starlink, of a type United is still fitting (${types}), the page says how many leave with Starlink after all. This is an estimate: the middle one of three counts from the schedule and the flights of ${no}.`,
+  ].filter((s): s is string => !!s);
+  return said.length > 0
+    ? [...said, `We quote these figures for ${maxAgeDays} days after the last day they cover.`]
+    : [];
+}
+
 /** True when SOURCES documents this airline — the /methodology handler 404s
  * otherwise, so a feature gate flipped on without content can't silently
  * render an empty-source page. */
@@ -386,6 +404,7 @@ export default function MethodologyPage({
     lastUpdatedOwner(cfg.code) === "sheet-scrape"
       ? "We last read the community spreadsheet on"
       : "We last pulled the fleet list on";
+  const ahead = aheadPassage(Math.floor(Date.now() / 1000));
   const partners = cfg.programmePartners?.partners.map((p) => p.label).join(" and ");
 
   return (
@@ -453,6 +472,16 @@ export default function MethodologyPage({
               <FlightScoreLine figures={flightScore} withLink={false} className="text-primary" />
             )}
             <p>{UA_FLIGHT_SCORE_PASSAGE}</p>
+          </Prose>
+        </Section>
+      )}
+
+      {cfg.code === AHEAD_SHARES.airline && ahead.length > 0 && (
+        <Section title="How often a planned plane changes" id="planned-planes">
+          <Prose>
+            {ahead.map((said) => (
+              <p key={said}>{said}</p>
+            ))}
           </Prose>
         </Section>
       )}

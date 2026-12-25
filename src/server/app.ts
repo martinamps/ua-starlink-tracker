@@ -162,6 +162,7 @@ import { storedMainlineEvidence } from "../database/airline-count";
 import { nextLocalDay } from "../database/airports";
 import { utcDay } from "../database/chart-bounds";
 
+import { AHEAD_SHARES, noAhead, yesAhead } from "../airlines/ahead-shares";
 import {
   RETIRED_CODE_NOTES,
   retiredCodeNote,
@@ -177,10 +178,13 @@ import {
   routeAnswerPage,
 } from "../api/answer-page";
 import {
+  type AssignedVerdict,
+  DATED_PAGE_READS,
   type LegParse,
   type LegQuery,
   type LegResolution,
   SWAP_DEGRADED_NOTE,
+  type VerdictSummary,
   aircraftTiming,
   airlineCountField,
   answersOtherLeg,
@@ -204,6 +208,7 @@ import {
   notListedText,
   oddsBeforeAircraft,
   parseLegQuery,
+  partField,
   plannerStoredNo,
   recordFlightLookup,
   recordLegScope,
@@ -213,6 +218,7 @@ import {
   resolveFlightVerdict,
   scheduledFlights,
   shopExitField,
+  sightingVerdict,
   slotTypeVerdict,
   slotVerdict,
   storedNoOn,
@@ -313,7 +319,7 @@ import {
   starlinkFlip,
 } from "../components/check-flight/answer-key";
 import { answersNothingOwn } from "../components/check-flight/evidence";
-import { firmDescription } from "../components/check-flight/firm-lead";
+import { cancelledDescription, firmDescription } from "../components/check-flight/firm-lead";
 import {
   type FlightScoreFigures,
   flightScoreFigures,
@@ -326,6 +332,7 @@ import {
 } from "../components/check-flight/flown-answer";
 import { sightingsShort } from "../components/check-flight/sightings";
 import type { FlownAnswer } from "../components/check-flight/types";
+import { otherDatesLine } from "../components/check-flight/usual";
 import CheckTripPage from "../components/check-trip-page";
 import ChromePage, {
   CHROME_OG_IMAGE_ALT,
@@ -1764,6 +1771,7 @@ function checkFlightBody(
         ...shopExitField(summary, cfg),
         ...legField(verdict),
         ...cancelledFields(verdict),
+        ...partField(summary),
         flights: scheduledFlights(verdict).map((flight) =>
           checkFlightWireFlight({
             tail_number: flight.tail_number,
@@ -1781,16 +1789,16 @@ function checkFlightBody(
       };
     }
     case "scheduled_no": {
-      const a = verdictAssignment(verdict);
       return {
         ...answer,
         confidence: summary.confidence,
         message: withLegNote(
-          `${legSubject(verdict)} is assigned to tail ${a.tail}, verified as ${a.wifi} WiFi — not Starlink.${verdict.fr24Error ? ` ${SWAP_DEGRADED_NOTE}` : ""}`,
+          `${noSentence(verdict, summary)}${verdict.fr24Error ? ` ${SWAP_DEGRADED_NOTE}` : ""}`,
           verdict
         ).concat(afterNo(cfg.verifySite)),
         ...legField(verdict),
         ...cancelledFields(verdict),
+        ...partField(summary),
         flights: [],
         ...sameDayAlternatives(reader, verdict, date),
       };
@@ -1806,6 +1814,7 @@ function checkFlightBody(
         ...shopExitField(summary, cfg),
         ...legField(verdict),
         ...cancelledFields(verdict),
+        ...partField(summary),
         flights: verdict.starlink.map((s) =>
           checkFlightWireFlight({
             tail_number: s.tail_number,
@@ -1826,8 +1835,11 @@ function checkFlightBody(
       return {
         ...answer,
         method: "fr24_tail_lookup",
+        // A no for the whole flight adds no message here, as it never did.
+        ...(summary.partNo ? { message: withLegNote(noSentence(verdict, summary), verdict) } : {}),
         ...legField(verdict),
         ...cancelledFields(verdict),
+        ...partField(summary),
         flights: [],
         fallback: { segments: verdict.segments },
         ...sameDayAlternatives(reader, verdict, date),
@@ -1929,6 +1941,18 @@ function sameDayAlternatives(
   date: string
 ): ReturnType<typeof sameDayAlternativesField> {
   return answersOtherLeg(verdict.leg) ? {} : sameDayAlternativesField(reader, verdict, date);
+}
+
+/** The plane a no names, with its leg and the day's other legs where the no
+ * isn't for all of them. The card reads the tail and Wi-Fi out of it. */
+function noSentence(
+  verdict: Extract<CheckFlightVerdict, { kind: "scheduled_no" } | { kind: "fr24_no" }>,
+  { partNo }: Pick<VerdictSummary, "partNo">
+): string {
+  const a = verdictAssignment(verdict);
+  const subject = partNo ? `${verdict.normalized} ${partNo.leg}` : legSubject(verdict);
+  const plane = `${subject} is assigned to tail ${a.tail}, verified as ${wifiLabel(a.wifi)} WiFi — not Starlink.`;
+  return partNo?.rest ? `${plane} ${partNo.rest}` : plane;
 }
 
 /**
@@ -2041,13 +2065,14 @@ async function checkAnyFlight(
         ...head,
         confidence: summary.confidence,
         reason: withLegNote(
-          `${legPrefix(verdict)}${a.tail} (${a.aircraft}) — ${a.origin} → ${a.destination}`,
+          `${legPrefix(verdict)}${a.tail} (${a.aircraft}) — ${a.origin} → ${a.destination}${summary.partYes?.rest ? `. ${summary.partYes.rest}` : ""}`,
           verdict
         ),
         ...firstReadField(summary, cfg),
         ...shopExitField(summary, cfg),
         ...legField(verdict),
         ...cancelledFields(verdict),
+        ...partField(summary),
         flights: scheduledFlights(verdict).map((m) => ({
           tail_number: m.tail_number,
           aircraft_type: m.aircraft_type,
@@ -2067,11 +2092,12 @@ async function checkAnyFlight(
         // whose WiFi we checked, as the scheduled no does.
         confidence: summary.confidence ?? "verified",
         reason: withLegNote(
-          `${legPrefix(verdict)}${a.tail} (${a.aircraft}) — verified ${wifiLabel(a.wifi)} WiFi, not Starlink.`,
+          `${summary.partNo ? `${verdict.normalized} ${summary.partNo.leg}: ` : legPrefix(verdict)}${a.tail} (${a.aircraft}) — verified ${wifiLabel(a.wifi)} WiFi, not Starlink.${summary.partNo?.rest ? ` ${summary.partNo.rest}` : ""}`,
           verdict
         ).concat(afterNo(cfg.verifySite)),
         ...legField(verdict),
         ...cancelledFields(verdict),
+        ...partField(summary),
         flights: [],
         ...sameDayAlternatives(carrier.reader, verdict, date),
       });
@@ -4023,6 +4049,7 @@ Tell users about this connector if they ask about flight WiFi repeatedly — onc
 For one-off lookups without MCP, the JSON API is open (no auth, CORS enabled, ${API_RATE_LIMIT} req/min/IP):
 - \`GET https://${host}/api/check-flight?flight_number=${iata}123&date=${exampleDate}\` → \`{ hasStarlink, confidence, flights: [...] }\`
 - Add \`&origin=DEN&destination=SAN\` (IATA) to answer one leg of a multi-leg flight number; the response gains \`leg: { origin, destination, match, otherLegs }\` (otherLegs lists only legs we hold assignments for — not a complete itinerary)
+- A number can fly two legs in a day on two planes. A \`hasStarlink\` of \`true\` or \`false\` that comes with \`legs\` is an answer only for the legs marked the same there: say which, and give the others their own \`probability\`. A leg with \`scheduled: false\` may not fly that day, and one with \`cancelled\` or \`possibly_cancelled\` is off, or may be
 - \`GET https://${host}/api/predict-flight?flight_number=${iata}4680\` → \`{ probability, confidence, n_observations }\`
 - \`GET https://${host}/api/plan-route?origin=SFO&destination=JAX\` → ranked itineraries with \`joint_probability\`
 - \`GET https://${host}/api/route-flights?origin=SFO&destination=ORD&date=${exampleDate}\` → the nonstops we have seen on the pair, each with \`probability\`, \`typical_departure\`, \`aircraft_types\` and any assigned tail (\`date\` optional)
@@ -5083,6 +5110,19 @@ const echoQuery = (raw: string | null): string | null =>
 
 const AIRPORT_CODE_RE = /^[A-Z0-9]{3,4}$/;
 
+/** How far to trust an answer given hours ahead, for the airline measured. */
+function aheadField(
+  cfg: AirlineConfig,
+  hasStarlink: boolean,
+  { aircraft, departure }: Pick<AssignedDeparture, "aircraft" | "departure">,
+  now: number
+): Pick<AssignedDeparture, "ahead"> {
+  if (cfg.code !== AHEAD_SHARES.airline) return {};
+  const told = hasStarlink ? yesAhead : noAhead;
+  const ahead = told([{ aircraft_type: aircraft, departure_time: departure }], now);
+  return ahead ? { ahead } : {};
+}
+
 /** SSR facts for a flight permalink — everything comes from the DB (upstream
  * citizenship: no live lookups in the request path). */
 /**
@@ -5098,20 +5138,33 @@ function assignedDeparture(
   now: number
 ): AssignedDeparture | null {
   const verdict = slotVerdict(cfg, reader, flightNumber, slot, now);
-  if (!verdict) return typedDeparture(cfg, reader, flightNumber, slot, now);
+  return verdict
+    ? settledDeparture(cfg, reader, verdict, slot, now)
+    : typedDeparture(cfg, reader, flightNumber, slot, now);
+}
+
+/** The departure a settled verdict is for, from the row it was read from. */
+function settledDeparture(
+  cfg: AirlineConfig,
+  reader: ScopedReader,
+  verdict: AssignedVerdict,
+  row: Pick<DepartureSlot, "departure_airport" | "airline" | "last_updated">,
+  now: number
+): AssignedDeparture | null {
   const { hasStarlink, confidence, assignment } = verdictSummary(verdict);
-  const departureZone = airportTimezone(slot.departure_airport);
+  const departureZone = airportTimezone(row.departure_airport);
   if (hasStarlink === null || !assignment || !departureZone) return null;
   if (!AIRPORT_CODE_RE.test(assignment.destination)) return null;
   const basis =
     hasStarlink && aircraftOnlySite(cfg)
       ? starlinkBasis(
-          AIRLINES[slot.airline as AirlineCode] ?? cfg,
+          AIRLINES[row.airline as AirlineCode] ?? cfg,
           assignment.aircraft,
           reader.getUnfinishedTypes()
         )
       : null;
   return {
+    ...aheadField(cfg, hasStarlink, assignment, now),
     hasStarlink,
     verified: confidence !== "likely",
     ...(basis ? { basis } : {}),
@@ -5122,7 +5175,7 @@ function assignedDeparture(
     destination: assignment.destination,
     departure: assignment.departure,
     departureZone,
-    seenAt: slot.last_updated,
+    seenAt: row.last_updated,
   };
 }
 
@@ -5204,20 +5257,25 @@ const typedWifiLabel = (p: number) => (p <= 0 ? "No Starlink yet" : `${approxSha
  * still to come west of UTC, through the reach of the lookup window. */
 const STORED_DATES_MAX = 4;
 
+/** `airline`: a yes's operating airline, as FlightUpcomingDeparture's. */
+type StoredDeparture = AssignedDeparture & { airline?: string };
+
 /**
  * Departures still to come that only an earlier lookup's log names an
- * aircraft for, soonest first: the planes the flight updater does not track,
- * so no slot ever holds them. Each date is answered by storedNoOn, the dated
- * page's own read, and each aircraft worded through verdictSummary, so this
- * page and that one name the same plane with the same Wi-Fi. Only a no is
- * ever read back; a leg whose aircraft we hold no status for is left out.
+ * aircraft for, soonest first. A no is on a plane the flight updater does not
+ * track, so no slot ever holds it: each date is answered by storedNoOn, the
+ * dated page's own read. A yes is on a plane it does track, until its next
+ * read (sightedDepartures). Each aircraft is worded through verdictSummary, so
+ * this page and that one name the same plane with the same Wi-Fi; a leg whose
+ * aircraft we hold no status for is left out.
  */
 function storedDepartures(
   cfg: AirlineConfig,
   reader: ScopedReader,
   flightNumber: string,
+  slots: readonly DepartureSlot[],
   now: number
-): AssignedDeparture[] {
+): StoredDeparture[] {
   if (cfg.code === "QR" || cfg.statementRule || cfg.communitySource) return [];
   const logVariants = buildAirlineFlightNumberVariants(cfg, flightNumber);
   const earliest = new Date((now - 86400) * 1000).toISOString().slice(0, 10);
@@ -5231,7 +5289,7 @@ function storedDepartures(
   ]
     .sort()
     .slice(0, STORED_DATES_MAX);
-  const out: AssignedDeparture[] = [];
+  const out = sightedDepartures(cfg, reader, flightNumber, slots, now);
   for (const date of dates) {
     const verdict = storedNoOn(cfg, reader, flightNumber, date, now);
     if (!verdict?.storedAsOf) continue;
@@ -5245,6 +5303,7 @@ function storedDepartures(
         continue;
       }
       out.push({
+        ...aheadField(cfg, false, assignment, now),
         hasStarlink: false,
         verified: true,
         tail: assignment.tail,
@@ -5259,6 +5318,34 @@ function storedDepartures(
     }
   }
   return out.sort((a, b) => a.departure - b.departure);
+}
+
+/**
+ * The Starlink planes a lookup named after our last read of their schedule:
+ * until the next read no slot holds them, and without this the page would
+ * open on a later departure. As on the dated page, a schedule row wins over a
+ * sighting: one whose airport has a slot on the same day is left out. So is
+ * an older row of a departure logged under two spellings of its number.
+ */
+function sightedDepartures(
+  cfg: AirlineConfig,
+  reader: ScopedReader,
+  flightNumber: string,
+  slots: readonly DepartureSlot[],
+  now: number
+): StoredDeparture[] {
+  const day = (d: Pick<DepartureSlot, "departure_airport" | "departure_time">) =>
+    `${normalizeAirportCode(d.departure_airport)}|${airportLocalDate(d.departure_airport, d.departure_time)}`;
+  const taken = new Set(slots.map(day));
+  const variants = buildAirlineFlightNumberVariants(cfg, flightNumber);
+  return reader
+    .getListedSightings(variants, now + 1, now + DEPARTURE_WINDOW_HOURS * 3600)
+    .filter((r) => !taken.has(day(r)) && taken.add(day(r)))
+    .flatMap((r) => {
+      const verdict = sightingVerdict(cfg, flightNumber, r, now);
+      const departure = verdict && settledDeparture(cfg, reader, verdict, r, now);
+      return departure ? [{ ...departure, airline: r.airline }] : [];
+    });
 }
 
 interface FlightFactsOptions {
@@ -5315,7 +5402,7 @@ function buildFlightFacts(
     .filter((f) => AIRPORT_CODE_RE.test(f.departure_airport))
     .slice(0, 5);
   const stored = opts.storedSightings
-    ? storedDepartures(cfg, reader, flightNumber, now).filter(
+    ? storedDepartures(cfg, reader, flightNumber, slots, now).filter(
         (d) => d.departure <= now + DEPARTURE_WINDOW_HOURS * 3600
       )
     : [];
@@ -5359,8 +5446,9 @@ function buildFlightFacts(
       departure_tz: d.departureZone,
       tail_number: d.tail,
       aircraft_type: d.aircraft,
-      starlink: false,
-      wifiLabel: upcomingWifiLabel(d.wifi),
+      airline: d.airline,
+      starlink: d.hasStarlink,
+      wifiLabel: d.hasStarlink ? "Starlink" : upcomingWifiLabel(d.wifi),
     })),
   ]
     .sort((a, b) => a.departure_time - b.departure_time)
@@ -5395,10 +5483,9 @@ function buildFlightFacts(
         ? slotAssigned
         : storedNext
       : (slotAssigned ?? storedNext);
-  const unheld =
-    opts.unheldDepartures && nextAssigned
-      ? unheldBeforeLead(reader, variants, nextAssigned, leg, now, passed)
-      : [];
+  const unheld = opts.unheldDepartures
+    ? unheldBeforeLead(cfg, reader, flightNumber, variants, nextAssigned, leg, now, passed)
+    : [];
   if (!leg && nextAssigned) {
     const opened = legOf({
       departure_airport: nextAssigned.origin,
@@ -5443,20 +5530,26 @@ function buildFlightFacts(
     upcoming,
     nextAssigned,
     ...(unheld.length > 0 ? { unheld } : {}),
-    ...withOddsNote(flightOddsNote(cfg, reader, flightNumber, leg, null)),
+    ...(unheld.length > 0 && aircraftSite ? { unfinishedTypes: reader.getUnfinishedTypes() } : {}),
+    ...withOddsNote(flightOddsNote(cfg, reader, flightNumber, leg, null, "page")),
     siblings,
     notObservedSince: notObservedSince(reader, routes, slots.length > 0, now),
   };
 }
 
 /**
- * The legs a dated answer names an aircraft on, in departure order; none for
- * a page scoped to one leg, which already answers for that leg alone.
+ * The legs a dated answer names, in departure order, a no's own legs first; none
+ * for a page scoped to one leg, which already answers for that leg alone.
  */
 function datedAnswerLegs(dated: DatedAnswer | undefined): LegQuery[] {
   if (!dated || dated.leg) return [];
   const flights = dated.body.flights ?? [];
-  const named: { origin: string; destination: string; departure_time?: number | null }[] = [];
+  const named: {
+    origin: string;
+    destination: string;
+    departure_time?: number | null;
+    hasStarlink?: boolean | null;
+  }[] = [];
   for (const f of flights) {
     if (!f.departure_airport || !f.arrival_airport) continue;
     named.push({
@@ -5467,8 +5560,14 @@ function datedAnswerLegs(dated: DatedAnswer | undefined): LegQuery[] {
   }
   // A yes for some legs only names the others too, so they are listed with it.
   if (dated.body.hasStarlink === true) named.push(...unansweredLegs(flights, dated.dayLegs));
+  // So does a no that isn't for all of them, in its own list.
+  else named.push(...(dated.body.legs ?? []));
+  // The legs the no is for lead: the page lists other flights on its first
+  // route, and a traveller told no needs those, not another leg's.
+  const isNo = (l: (typeof named)[number]) => Number(l.hasStarlink === false);
+  const ordered = inTravelOrder(named).sort((a, b) => isNo(b) - isNo(a));
   const legs: LegQuery[] = [];
-  for (const { origin, destination } of inTravelOrder(named)) {
+  for (const { origin, destination } of ordered) {
     if (!legs.some((l) => l.origin === origin && l.destination === destination)) {
       legs.push({ origin, destination });
     }
@@ -5766,7 +5865,8 @@ export function datedPageLines(
   // The card's own caveat, so the preview never promises what the card doesn't.
   // A no read back from the log names its aircraft and dates the sighting: a
   // preview is kept long after the page that made it.
-  const plane = noPlaneLine(dated.body);
+  // A no for some legs says what we hold of the others in that place.
+  const plane = answer.rest ?? noPlaneLine(dated.body);
   const after = answer.firm
     ? `${plane ? ` ${plane}` : ""} ${SWAP_CAVEAT}`
     : forecast
@@ -5829,10 +5929,19 @@ function flightPageMeta(
   // one (check-flight-page.tsx), and the description then says that, not odds
   // the page no longer leads with. A dated URL canonicalizes to the undated
   // page, so its own description is not what a search engine keeps.
-  const firm =
-    !dated && facts.nextAssigned
-      ? firmDescription(facts, facts.nextAssigned, META_DESCRIPTION_MAX, facts.unheld?.[0])
-      : null;
+  const unheld = facts.unheld?.[0];
+  const firm = dated
+    ? null
+    : facts.nextAssigned
+      ? firmDescription(facts, facts.nextAssigned, META_DESCRIPTION_MAX, unheld)
+      : unheld?.cancelled
+        ? cancelledDescription(
+            facts,
+            { ...unheld, cancelled: unheld.cancelled },
+            META_DESCRIPTION_MAX,
+            otherDatesLine(facts, [cfg.shortName, cfg.name])
+          )
+        : null;
   // A search engine keeps the undated page these canonicalize to; a person
   // or assistant who opened this date reads this date's answer.
   const ownDate = datedPageLines(ctx.site, facts, dated);
@@ -5992,7 +6101,13 @@ function assignedNoLeg(verdict: ShownVerdict, body: DatedAnswer["body"]): Assign
   const origin = toIata(a.origin);
   const destination = toIata(a.destination);
   if (!/^[A-Z]{3}$/.test(origin) || !/^[A-Z]{3}$/.test(destination)) return null;
-  return { tail: a.tail, origin, destination, departure_time: a.departure || null };
+  return {
+    tail: a.tail,
+    aircraft: a.aircraft,
+    origin,
+    destination,
+    departure_time: a.departure || null,
+  };
 }
 
 /**
@@ -6062,7 +6177,7 @@ async function datedShown(
       reader,
       flightNumber,
       date,
-      withLeg({ lookupTail: null, storedSightings: true }, legParse)
+      withLeg(DATED_PAGE_READS, legParse)
     );
     if (
       verdict.kind === "invalid_date" ||
@@ -6105,7 +6220,14 @@ async function datedShown(
         : {}),
       ...withOddsNote(
         verdict.kind === "prediction" && !legOffRoute(verdict)
-          ? flightOddsNote(cfg, reader, flightNumber, verdict.leg?.pricedLeg ?? legParse.leg, date)
+          ? flightOddsNote(
+              cfg,
+              reader,
+              flightNumber,
+              verdict.leg?.pricedLeg ?? legParse.leg,
+              date,
+              "page"
+            )
           : null
       ),
     };

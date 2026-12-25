@@ -19,6 +19,7 @@
 
 import type { Database } from "bun:sqlite";
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
+import { noShare } from "../src/airlines/ahead-shares";
 import { AIRLINES, SITES } from "../src/airlines/registry";
 import { plannerStoredNo, resolveFlightVerdict, storedNoOn } from "../src/api/check-flight-core";
 import { setAssignmentFetcher } from "../src/api/flight-verdict";
@@ -194,9 +195,11 @@ describe("a dated plan weighs the nonstop by its odds that day", () => {
     const base = plan.baseline!;
     expect(base.flight_number).toBe("UA600");
     expect(base.on_date).toEqual({ date: tomorrow, basis: "no_starlink", tail: "N201UA" });
-    // The confirmed tier's own swap rate, mainline.
-    expect(base.probability).toBeCloseTo(0.05 * usual.probability, 9);
-    expect(base.expected_starlink_hours).toBeCloseTo(base.probability * base.duration_hours, 9);
+    // How often a 757 without Starlink gives way to a plane with it.
+    expect(base.probability).toBe(noShare("Boeing 757-224", 24) as number);
+    expect(base.probability).toBeLessThan(usual.probability);
+    // As for such a leg of a trip.
+    expect(base.expected_starlink_hours).toBe(0);
     expect(plan.empty).toBeNull();
     const viaSfo = plan.itineraries.find((it) => it.via.join() === "SFO");
     expect(viaSfo).toBeDefined();
@@ -224,8 +227,12 @@ describe("a dated plan weighs the nonstop by its odds that day", () => {
     // The planner page's baseline line names the day's plane.
     const out = { innerHTML: "" };
     renderResults(out, body as never, false);
-    expect(out.innerHTML).toContain("Nonstop baseline: ~5% Starlink");
-    expect(out.innerHTML).toContain(` · ${monthDay(tomorrow)}: on N201UA, no Starlink</div>`);
+    expect(out.innerHTML).toContain(
+      `Nonstop baseline: ~${Math.round(100 * (noShare("Boeing 757-224", 24) as number))}% Starlink`
+    );
+    expect(out.innerHTML).toContain(
+      ` · ${monthDay(tomorrow)}: on N201UA, no Starlink so far</div>`
+    );
 
     const undated = (await jsonOf(app, "/api/plan-route?origin=LAX&destination=ORD", UA)) as {
       baseline: Record<string, unknown>;

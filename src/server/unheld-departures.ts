@@ -31,11 +31,17 @@
  * The rule was chosen by replay over the December 1, 2026 change: on 12,365
  * days we held, each hidden in turn, last week's weekday taken first named a
  * wrong airport on 23%; this rule on 2%, and no route on 14%.
+ *
+ * A departure listed as cancelled is one of them, and not one we know nothing
+ * of: it is returned as cancelled, from the same rows the dated page reads,
+ * so the two pages say the same of it.
  */
-import type { LegQuery } from "../api/check-flight-core";
+import type { AirlineConfig } from "../airlines/registry";
+import { type LegQuery, cancelledLegsOn } from "../api/check-flight-core";
 import type { AssignedDeparture, UnheldDeparture } from "../components/check-flight/types";
 import { zonedMinutes } from "../components/ui/format";
 import type { ScopedReader } from "../database/reader";
+import { DEPARTURE_WINDOW_SEC } from "../database/sql/windows";
 import { toIata } from "../utils/airport-code";
 import { airportTimezone, localDateISO, zonedWallTimeSec } from "../utils/airport-tz";
 
@@ -82,6 +88,12 @@ function originDays(rows: readonly DepartureTime[]): Set<string> {
     if (zone) days.add(`${origin}|${localDateISO(r.departure, zone)}`);
   }
   return days;
+}
+
+/** A departure listed as cancelled; not `confirmed` where one plane's schedule
+ * alone has it so. */
+export interface CancelledDeparture extends DepartureTime {
+  confirmed: boolean;
 }
 
 /** An airport the number left on a local date (at that airport). */
@@ -133,6 +145,7 @@ function routesOf(days: Map<number, Set<string>>): (airport: string) => string {
  * freshest source first: the first time given for an airport's day stands.
  * `held`: those of them we can open the page with an answer for.
  * `named`: those a lookup logged a plane for that we cannot.
+ * `cancelled`: those listed as cancelled, whose own times stand over `known`.
  * `asked`: the leg the page was asked about, when it was.
  * `earlier`: the airports the number left on days before `known` reaches:
  * they say which route a day flew, and no time is read from them.
@@ -149,13 +162,18 @@ export function unheldDeparturesBefore(q: {
   known: readonly DepartureTime[];
   held: readonly DepartureTime[];
   named?: readonly DepartureTime[];
+  cancelled?: readonly CancelledDeparture[];
   asked?: (d: DepartureTime) => boolean;
   earlier?: readonly DepartureDay[];
 }): UnheldDeparture[] {
   const heldDays = originDays(q.held);
   const heldDates = new Set([...heldDays].map((k) => k.slice(k.indexOf("|") + 1)));
   const namedDays = originDays(q.named ?? []);
-  const flown = airportsByDay(q.known, q.earlier ?? []);
+  const known = [...(q.cancelled ?? []), ...q.known];
+  const cancelledDays = new Map(
+    (q.cancelled ?? []).flatMap((c) => [...originDays([c])].map((day) => [day, c.confirmed]))
+  );
+  const flown = airportsByDay(known, q.earlier ?? []);
   const route = routesOf(flown);
   const routesOn = (day: number) => new Set([...(flown.get(day) ?? [])].map(route));
   const shared = (a: Set<string>, b: Set<string>) => new Set([...a].filter((r) => b.has(r)));
@@ -213,7 +231,7 @@ export function unheldDeparturesBefore(q: {
     string,
     { zone: string; days: Map<number, { departure: number; destination: string }> }
   >();
-  for (const k of q.known) {
+  for (const k of known) {
     if (q.asked && !q.asked(k)) continue;
     const origin = toIata(k.origin);
     const destination = toIata(k.destination);
@@ -237,13 +255,13 @@ export function unheldDeparturesBefore(q: {
       const { routes, agreed } = expectedRoutes(day);
       if (!routes.has(route(origin))) continue;
       let ref: { day: number; departure: number; destination: string } | null = null;
-      for (const [knownDay, known] of days) {
+      for (const [knownDay, at] of days) {
         const gap = Math.abs(knownDay - day);
         if (gap > REFERENCE_MAX_DAYS) continue;
         const best = ref === null ? Number.POSITIVE_INFINITY : Math.abs(ref.day - day);
         // The schedule still to fly is newer word than a day already flown.
         if (gap < best || (gap === best && ref !== null && knownDay > ref.day)) {
-          ref = { day: knownDay, ...known };
+          ref = { day: knownDay, ...at };
         }
       }
       if (!ref) continue;
@@ -253,6 +271,7 @@ export function unheldDeparturesBefore(q: {
         : zonedWallTimeSec(date, zonedMinutes(ref.departure, zone), zone);
       if (expected + UNHELD_GRACE_SEC <= q.now || expected >= q.leadDeparture) continue;
       const routed = agreed && !unnamed;
+      const off = cancelledDays.get(`${origin}|${date}`);
       out.push({
         origin: routed ? origin : null,
         destination: routed ? ref.destination : null,
@@ -260,7 +279,8 @@ export function unheldDeparturesBefore(q: {
         zone,
         date,
         scheduled,
-        named: scheduled && namedDays.has(`${origin}|${date}`),
+        named: off === undefined && scheduled && namedDays.has(`${origin}|${date}`),
+        ...(off !== undefined ? { cancelled: { confirmed: off } } : {}),
         ...(unnamed && heldDates.has(date)
           ? { sameDayLeg: { origin, destination: ref.destination } }
           : {}),
@@ -298,12 +318,15 @@ const UNHELD_MAX = 4;
  * no place here: the soonest of them is the lead or comes after it, and the
  * lead bounds what is returned. A slot the page passed over for having no
  * answer (`passed`: a plane the roster lap polls and no count prices) holds
- * nothing either.
+ * nothing either. With no departure to open with (`lead` null) the page opens
+ * with the number's odds, and only a cancelled one goes before those.
  */
 export function unheldBeforeLead(
+  cfg: AirlineConfig,
   reader: ScopedReader,
+  flightNumber: string,
   variants: readonly string[],
-  lead: AssignedDeparture,
+  lead: AssignedDeparture | null,
   leg: LegQuery | undefined,
   now: number,
   passed: readonly { departure_airport: string; departure_time: number }[] = []
@@ -312,6 +335,9 @@ export function unheldBeforeLead(
   // Every day we hold, past the lead too, says which airports go together.
   const until = now + REFERENCE_MAX_DAYS * 86400;
   const iso = (sec: number) => new Date(sec * 1000).toISOString().slice(0, 10);
+  const leadDeparture = lead?.departure ?? now + DEPARTURE_WINDOW_SEC;
+  const cancelled = cancelledBetween(cfg, reader, flightNumber, since, leadDeparture);
+  if (!lead && cancelled.length === 0) return [];
   const isPassed = (d: DepartureTime) =>
     passed.some((p) => p.departure_time === d.departure && p.departure_airport === d.origin);
   const slots: DepartureTime[] = reader
@@ -339,7 +365,7 @@ export function unheldBeforeLead(
     departure: l.departure_time,
   });
   const sighted: DepartureTime[] = reader
-    .getListedSightings(variants, since, lead.departure)
+    .getListedSightings(variants, since, leadDeparture)
     .flatMap((r) =>
       r.arrival_airport
         ? [
@@ -367,11 +393,38 @@ export function unheldBeforeLead(
     .map((l) => ({ origin: l.departure_airport, date: l.dep_date }));
   return unheldDeparturesBefore({
     now,
-    leadDeparture: lead.departure,
+    leadDeparture,
     known: [...slots, ...logged.map(fromLog)],
     earlier,
     asked,
     held: [...slots.filter((s) => !isPassed(s)), ...sighted, ...justLeft],
     named: standing.filter((l) => !l.starlink).map(fromLog),
-  }).slice(0, UNHELD_MAX);
+    cancelled,
+  })
+    .filter((u) => lead || u.cancelled)
+    .slice(0, UNHELD_MAX);
+}
+
+/** The number's departures listed as cancelled on the local dates that `from`
+ * to `to` touch, by the reading its dated page makes. */
+function cancelledBetween(
+  cfg: AirlineConfig,
+  reader: ScopedReader,
+  flightNumber: string,
+  from: number,
+  to: number
+): CancelledDeparture[] {
+  // Qatar's own schedule says which of its flights are cancelled.
+  if (cfg.code === "QR") return [];
+  const out: CancelledDeparture[] = [];
+  // A local date is at most a day either side of the UTC one.
+  const last = dayNumber(new Date(to * 1000).toISOString().slice(0, 10)) + 1;
+  const first = dayNumber(new Date(from * 1000).toISOString().slice(0, 10)) - 1;
+  for (let day = first; day <= last; day++) {
+    for (const l of cancelledLegsOn(cfg, reader, flightNumber, isoDay(day))) {
+      const { origin, destination, departure_time: departure, confirmed } = l;
+      out.push({ origin, destination, departure, confirmed });
+    }
+  }
+  return out;
 }

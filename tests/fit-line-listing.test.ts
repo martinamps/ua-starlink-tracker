@@ -315,7 +315,7 @@ describe("the note and the ferry: a listing of our own, counted on the exit alon
     ).toBe(false);
     expect(countStarlinkPlanes(db, "UA")).toBe(2);
 
-    // Nor does the sheet's listing now: the line closed on 19 Dec 2026
+    // Nor does the sheet's listing now: the line closed on 20 Dec 2026
     // (SHOP_EXIT_LINES' closedAt), so the jet waits for a Starlink read.
     sheetRead(db, ["N76529"], []);
     expect(counted(db, "N76529")).toBe(false);

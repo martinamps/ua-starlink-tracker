@@ -350,12 +350,16 @@ describe("through the app: the page as sent and what its script draws", () => {
     });
   }
 
-  test("the API's answer for such a date is as it was", async () => {
+  test("the API's answer for such a date keeps every key, and lists its legs", async () => {
     const body = (await api("UA457")) as CheckFlightBody & Record<string, unknown>;
     expect(body.hasStarlink).toBe(false);
     expect(body.flights).toEqual([]);
     expect(Object.keys(body).sort()).toEqual(
-      ["fallback", "flights", "hasStarlink", "method", "sameDayAlternatives"].sort()
+      [
+        ...["fallback", "flights", "hasStarlink", "method", "sameDayAlternatives"],
+        // Added on a no that isn't for every leg (tests/part-no-answer.test.ts).
+        ...["legs", "message"],
+      ].sort()
     );
   });
 

@@ -106,7 +106,7 @@ export function isEquipped(e: TailEvidence): boolean {
  * the measure can be read from our own tables. A line that misses after it
  * joins is closed (closedAt), not dropped, so the counts it made and took
  * back keep their account: Wichita's 737-800s, 3 of 3 in the month measured,
- * then N12221.
+ * then N12221 and N12238.
  */
 export const SHOP_EXIT_LINES: ReadonlyArray<{
   station: string;
@@ -132,14 +132,17 @@ export const SHOP_EXIT_LINES: ReadonlyArray<{
   fitNote: boolean;
 }> = [
   { station: "MLB", family: "B737-MAX9", record: "11 of 11", fitNote: true },
-  // Closed when N12221's count was taken back, 19 Dec 2026 14:00Z: it left
-  // on UA3873 on 14 Dec and never read Starlink. N12238 left on the same
-  // flight number on 20 Dec with 0 of 33 Starlink reads, all before it.
+  // Closed after two misses. N12221 left on UA3873 on 14 Dec and its count was
+  // taken back on 19 Dec; N12238 left on the same flight number on 20 Dec at
+  // 08:05Z, never read Starlink either, and was counted until 25 Dec. The
+  // close is dated after that second ferry, not after the first miss: the
+  // site did count N12238, so its pages and its flights of those days have to
+  // keep saying that the count was taken back.
   {
     station: "IAB",
     family: "B737-800",
     record: "3 of 3",
-    closedAt: Date.UTC(2026, 11, 19, 14) / 1000,
+    closedAt: Date.UTC(2026, 11, 20, 12) / 1000,
     fitNote: false,
   },
   { station: "IAB", family: "B737-MAX8", record: "2 of 2", fitNote: true },

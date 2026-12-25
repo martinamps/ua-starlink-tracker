@@ -85,6 +85,18 @@ describe("route page: the types behind a 'none is likely' answer", () => {
     expect(typeLine(t)).toBe("These nonstops fly the 777 (1 of 6 have Starlink) and 757 (0 of 6).");
   });
 
+  test("it follows a phone's 'none is likely' and the way to connections", async () => {
+    const t = await text("/route-planner/SFO/BOS");
+    const at = [
+      "None of these nonstops is likely",
+      "Compare connections",
+      "These nonstops fly the",
+    ];
+    const places = at.map((words) => t.indexOf(words));
+    expect(places[0]).toBeGreaterThan(0);
+    expect(places).toEqual(places.toSorted((x, y) => x - y));
+  });
+
   test("each count is the one its type page leads with", async () => {
     expect(await text("/fleet/777")).toMatch(/1 of 6/);
     expect(await text("/fleet/757")).toMatch(/0 of 6/);

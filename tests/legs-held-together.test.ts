@@ -21,7 +21,7 @@ import { setAssignmentFetcher } from "../src/api/flight-verdict";
 import { logFlightAssignments, pruneAssignmentLog } from "../src/database/assignment-log";
 import { createReaderFactory } from "../src/database/reader";
 import { createApp } from "../src/server/app";
-import { addFleet, addFlight, addPlane, makeFreshDb, req, withDay } from "./helpers";
+import { addFleet, addFlight, addPlane, makeFreshDb, readableText, req, withDay } from "./helpers";
 
 const UA = SITES.united.canonicalHost;
 const HOUR = 3600;
@@ -82,6 +82,7 @@ async function page(fn: string, date = DATE) {
       .replace(/<[^>]+>/g, "")
       .replace(/ /g, " "),
     tone: html.match(/data-tone="(\w+)"/)?.[1],
+    text: readableText(html),
     flights: [
       ...html.matchAll(
         /"departureAirport":\{"@type":"Airport","iataCode":"([A-Z]{3})"\},"arrivalAirport":\{"@type":"Airport","iataCode":"([A-Z]{3})"\}/g
@@ -220,22 +221,20 @@ describe("a leg the number was never held on beside the day's leg is not the oth
 });
 
 describe("a leg held beside the day's leg on one date is the other leg", () => {
-  test("held together last week: the answer names its leg and the other", async () => {
+  test("held together last week: the answer names its leg, and the other has its line", async () => {
     const p = await page("UA2130");
     expect(p.heading).toMatch(
-      withDay(
-        /^UA2130 on <day> has Starlink on DEN → SFO \(N5YES, verified\); we have no aircraft for SFO → CVG yet$/,
-        DATE
-      )
+      withDay(/^UA2130 on <day> has Starlink on DEN → SFO \(N5YES, verified\)$/, DATE)
     );
     expect(p.tone).toBe("partial");
+    expect(p.text).toContain("UA2130 also flies SFO → CVG on some days.");
     expect(p.flights).toEqual(["DEN-SFO", "SFO-CVG"]);
   });
 
   test("first held together on the day after (UA2391): the honest partial stays", async () => {
     const p = await page("UA2150");
     expect(p.heading).toContain("has Starlink on DEN → SFO and SFO → CVG");
-    expect(p.heading).toContain("we have no aircraft for CVG → ORD yet");
+    expect(p.text).toContain("UA2150 also flies CVG → ORD on some days.");
     expect(p.heading).not.toMatch(/^Yes/);
   });
 
@@ -254,7 +253,7 @@ describe("a leg held beside the day's leg on one date is the other leg", () => {
       .query("SELECT COUNT(*) AS n FROM flight_assignment_log WHERE flight_number = 'UA2170'")
       .get() as { n: number };
     expect(inLog.n).toBe(0);
-    expect((await page("UA2170")).heading).toContain("we have no aircraft for SFO → CVG yet");
+    expect((await page("UA2170")).text).toContain("UA2170 also flies SFO → CVG on some days.");
   });
 });
 

@@ -192,6 +192,8 @@ function noteOf(page: string): string | null {
     : null;
 }
 const oneFlight = (from: string, to: string, start = "Some") =>
+  `${start} ${from} to ${to} flights are on the Coastliner, a new Airbus A321neo that United says has Starlink. If yours is one, your chance is better than this.`;
+const inTools = (from: string, to: string, start = "Some") =>
   `${start} ${from} to ${to} flights are on the Coastliner, a new Airbus A321neo that United says has Starlink. These odds are based mostly on other planes, so they're too low for a Coastliner flight.`;
 const board = (from: string, to: string, start = "Some") =>
   `${start} ${from} to ${to} flights are on the Coastliner, a new Airbus A321neo that United says has Starlink. Odds based mostly on other planes are too low for a Coastliner flight.`;
@@ -246,9 +248,16 @@ describe("subfleetOnRoutes", () => {
   test("the note names the type and whose word it is, and promises nothing", () => {
     const found = subfleetOnRoutes("UA", legs("EWR", "LAX"), "2027-01-07", () => "2026-12-23");
     if (!found) throw new Error("no subfleet on EWR-LAX");
-    const note = subfleetOddsNote(found.sub, "United", "Newark", "Los Angeles", "2026-12-23");
+    const note = subfleetOddsNote(
+      found.sub,
+      "United",
+      "Newark",
+      "Los Angeles",
+      "2026-12-23",
+      "page"
+    );
     expect(note).toBe(oneFlight("Newark", "Los Angeles", "From Jan 7, some"));
-    expect(note).not.toMatch(/\byour\b|will have|guarantee/i);
+    expect(note).not.toMatch(/\byour (?!chance)|will have|guarantee/i);
   });
 });
 
@@ -311,7 +320,7 @@ describe("before the full schedule (2 January 2027)", () => {
   });
 
   test("the assistant tools say it from the 7th", async () => {
-    const note = oneFlight("Newark", "Los Angeles", "From Jan 7, some");
+    const note = inTools("Newark", "Los Angeles", "From Jan 7, some");
     for (const tool of ["check_flight", "predict_flight_starlink"]) {
       const ask = (date: string) => mcpTool(w.app, UA, tool, { flight_number: "UA2101", date });
       expect((await ask("2027-01-06")).text, tool).not.toMatch(NOTE);

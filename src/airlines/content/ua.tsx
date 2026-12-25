@@ -382,7 +382,7 @@ export const content: AirlineContent = {
               <p className="mt-2">
                 Thanks to the{" "}
                 <a
-                  href="https://sites.google.com/site/unitedfleetsite/"
+                  href="https://unitedfleetsite.com/"
                   target="_blank"
                   rel="noopener noreferrer"
                   className={LINK}

@@ -63,6 +63,32 @@ describe("parseModNote", () => {
     expect(parse("INT Mod NEXT/SL 10/17 ERS  12/27")?.started).toBe("2026-10-17");
   });
 
+  test("reads a note that leaves out the word Mod, at a station we know", () => {
+    const today = "2026-12-23";
+    const read = (note: string) => parseModNote({ note }, today);
+    // As the sheet had them on 23 Dec 2026.
+    expect(read("MLB SL 12/21/26 ERS ")).toEqual({
+      station: "MLB",
+      started: "2026-12-21",
+      due_back: null,
+      unsure: false,
+    });
+    expect(read("IAB SL 12/19/26 ERS")?.station).toBe("IAB");
+    expect(read("GSO ModSL 12/16/26 ERS 1/6")?.due_back).toBe("2027-01-06");
+    expect(read("INT NEXT/SL? 12/18/26 ERS")?.unsure).toBe(true);
+    for (const cell of [
+      "MLB NEXT 12/21/26 ERS", // interior only
+      "MLB MOD 12/21/26 ERS", // no work named
+      "MLB 12/21/26 ERS",
+      "VCV Stored 12/1/26 ERS 12/31",
+      "Not SL 12/21/26",
+      "Mod SL 12/21/26",
+      "IAB SL 112/17/26 ERS", // mistyped start
+    ]) {
+      expect(read(cell), cell).toBeNull();
+    }
+  });
+
   test("keeps the sheet's own doubt as doubt", () => {
     expect(parse("MIA Mod SL? 11/9/26 ERS 1/23")?.unsure).toBe(true);
     expect(parse("SAL MOD SL??? 11/1/26 ERS")?.unsure).toBe(true);

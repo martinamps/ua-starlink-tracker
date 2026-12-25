@@ -86,9 +86,9 @@ export default function HowToCheckPage({ site, pageLinks, currentPath }: HowToCh
           text: `Once flight-tracking data names the aircraft flying the flight on that date, the answer is whether that aircraft is on the list of ${short} planes with Starlink. Before then, it is a probability based on the aircraft that recently flew that flight number.`,
         },
     {
-      name: "Check again the day before",
+      name: "Check again on the day you fly",
       body: <>Aircraft can change up to departure. The answer updates as assignments change.</>,
-      text: "Aircraft can change up to departure, so check again the day before you fly.",
+      text: "Aircraft can change up to departure, so check again on the day you fly.",
     },
   ];
 

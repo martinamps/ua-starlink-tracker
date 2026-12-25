@@ -34,6 +34,7 @@ import {
   INSTALL_LOG_LIKELY_WORD,
   INSTALL_LOG_VIAS,
   INSTALL_LOG_WORD,
+  LOOKED_UP_WORD,
   TRIP_STEP_WORD,
 } from "../observability/view-words";
 import type { AnswerTone } from "./flight-answer";
@@ -188,10 +189,17 @@ function countAnswerView(kind: AnswerKind, miss?: RouteLineMiss): void {
   send(answerViewLine(kind, miss));
 }
 
-/** The undated flight page's verdict, on the dated answer's rules: a view on
- * a fresh arrival only, once the page is on a screen. */
-export function arrivedUndatedView(kind: AnswerKind): void {
-  if (fresh()) onceLookedAt(() => send(`nodate ${kind}`));
+/**
+ * The undated flight page's verdict, on the dated answer's rules: a view on a
+ * fresh arrival only, once the page is on a screen. `settled` is false where
+ * the page looks its next departure up itself: one view still, sent when the
+ * look-up ends, with what the visitor ended up reading and LOOKED_UP_WORD, or
+ * as the page arrived if they leave first.
+ */
+export function arrivedUndatedView(kind: AnswerKind, settled = true) {
+  return arrivedView<AnswerKind>(kind, settled, (read, lookedUp) =>
+    send(lookedUp ? `nodate ${read} ${LOOKED_UP_WORD}` : `nodate ${read}`)
+  );
 }
 
 /** What a "Your flights" row said: a hub row's `open` is odds where it
@@ -247,6 +255,19 @@ export function arrivedAnswerView(
   /** Runs once, right after the count is sent: what rides on the same view. */
   counted?: () => void
 ) {
+  return arrivedView(view, settled, ({ kind, miss }) => {
+    countAnswerView(kind, miss);
+    counted?.();
+  });
+}
+
+/** `count` runs once, with the view as it ended up, and whether it waited for
+ * something that has ended. */
+function arrivedView<View>(
+  view: View,
+  settled: boolean,
+  count: (view: View, waited: boolean) => void
+) {
   let current = view;
   let done = settled;
   let looked = false;
@@ -254,8 +275,7 @@ export function arrivedAnswerView(
   const flush = () => {
     if (sent || !looked) return;
     sent = true;
-    countAnswerView(current.kind, current.miss);
-    counted?.();
+    count(current, done && !settled);
   };
   onceLookedAt(() => {
     looked = true;
@@ -273,7 +293,7 @@ export function arrivedAnswerView(
   }
   return {
     /** The re-check ended; `changed` is what it drew, when it drew anything. */
-    settle(changed?: AnswerView): void {
+    settle(changed?: View): void {
       if (changed && !sent) current = changed;
       done = true;
       flush();

@@ -18,6 +18,7 @@ import {
   updateDatabase,
 } from "../database/database";
 import { admitFutureTabTails } from "../database/future-tails";
+import { applySheetFitLabels } from "../database/sheet-fit-labels";
 import { applySubfleetOrder } from "../database/sheet-mod-notes";
 import { failureKindOf, recordSourceFailure, recordSourceSuccess } from "../database/source-health";
 import {
@@ -116,6 +117,7 @@ export async function runSheetScrape(
           fleetStats,
           modNotes,
           sheetOrder,
+          fitLabels = [],
           held = [],
           readTails = new Set<string>(),
           futureTails = null,
@@ -189,6 +191,18 @@ export async function runSheetScrape(
         if (!refusal && sheetOrder) {
           const hinted = applySubfleetOrder(db, "UA", sheetOrder);
           span.setTag("subfleet_order_hints", hinted);
+        }
+
+        // Check pace only, and like the order never from a refused read.
+        if (!refusal) {
+          const moved = applySheetFitLabels(
+            db,
+            "UA",
+            fitLabels,
+            held.length > 0 ? readTails : undefined
+          );
+          span.setTag("fit_labels", fitLabels.length);
+          span.setTag("fit_label_moves", moved.length);
         }
 
         // Sweep before the healers so the gauge measures pre-heal drift, not 0.

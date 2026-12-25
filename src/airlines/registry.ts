@@ -331,6 +331,10 @@ export interface AirlineConfig {
    * row belongs to this airline because its airline column says so, and the
    * lookups that read these variants are airline-scoped. */
   sharedOperators?: readonly Operator[];
+  /** Airlines we don't track whose own flights this airline's aircraft fly,
+   * under that airline's numbers. A stored row of one keeps its number: VA22
+   * on a Qatar 777 is Virgin Australia's flight, and QR22 is another one. */
+  fliesFor?: readonly Operator[];
   subfleets: SubfleetDef[];
   /** Carriers whose metal flies this airline's marketed flight numbers and
    * whose upcoming_flights rows are stored under their own code (AS-numbered
@@ -817,6 +821,8 @@ const AIRLINE_DEFS = {
     iata: "QR",
     icao: "QTR",
     operators: [{ icao: "QTR", iata: "QR" }],
+    // Virgin Australia's Doha flights, VA1 to VA29 (api/qatar-operated.ts).
+    fliesFor: [{ icao: "VOZ", iata: "VA" }],
     // QR runs the same flight number across very different equipment day-to-day
     // (DOH-CAI may be 359 on QR1303 and 788 on QR1301 same date), so flight-
     // number partition is meaningless. One bucket; UI can break out by type.
