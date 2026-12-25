@@ -382,11 +382,21 @@ describe("/routes", () => {
   test("says the count can rise, credits no figure to the airline, and prints no share", async () => {
     const block = sectionOf(await page("/routes"), "Airports with the most Starlink departures");
     const said = text(block);
-    expect(said).toContain("those that already left to those still scheduled");
+    expect(said).toContain("those past their listed time and those due later");
+    expect(said).toContain("flights whose listed time has passed, including any that run late");
     expect(said).toContain("it can rise as the day nears");
     expect(said).not.toMatch(/own estimate|as reported by|Travel And Tour World|recounts/i);
     expect(block).not.toMatch(/<th[^>]*>United<\/th>/);
     expect(said).not.toMatch(/\d\s*%|percent/i);
+  });
+
+  test("a flight past its listed time is not said to have left", async () => {
+    // The archive takes a flight at its listed time, so one still at the gate is among them.
+    for (const path of ["/routes", "/routes/DEN", "/routes/BOI"]) {
+      const said = text(await page(path));
+      expect(said, path).toContain("listed time");
+      expect(said, path).not.toMatch(/\bgone\b|already left|still to leave/);
+    }
   });
 
   test("an airline without airport pages keeps its top-airport bars", async () => {
@@ -410,7 +420,7 @@ describe("/routes/{airport}", () => {
     expect(board.tomorrow).toEqual({ date: nextLocalDay("DEN") as string, departures: 4 });
     const said = text(await page("/routes/DEN"));
     expect(said).toMatch(
-      /3 Starlink departures today, \w+day, \w{3} \d{1,2}: 2 gone, 1 still to leave/
+      /3 Starlink departures today, \w+day, \w{3} \d{1,2}: 2 past their listed time, 1 due later/
     );
     expect(said).toMatch(/4 Starlink departures scheduled for tomorrow, \w+day, \w{3} \d{1,2}/);
     expect(said).toContain("No. 1 of 3 airports");
@@ -443,7 +453,7 @@ describe("/routes/{airport}", () => {
     expect(board.today?.rank).toBeNull();
     const said = text(await page("/routes/BOI"));
     expect(said).toMatch(
-      /1 Starlink departure today, \w+day, \w{3} \d{1,2}: 1 gone, 0 still to leave/
+      /1 Starlink departure today, \w+day, \w{3} \d{1,2}: 1 past its listed time, 0 due later/
     );
     expect(said).not.toContain("No. ");
   });
