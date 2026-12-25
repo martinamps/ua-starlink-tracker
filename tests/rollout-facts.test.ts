@@ -103,6 +103,9 @@ describe("rollout-facts structure", () => {
   const RELEASED_THE_DAY_ADDED = new Set([
     // Air New Zealand's release of November 30, 2026, added the same day.
     "https://www.airnewzealandnewsroom.com/press-release-2026-air-new-zealand-takes-customer-experience-to-new-heights-with-starlink-wi-fi-new-cabins-and-more-choice",
+    // ANA's Starlink (Boeing 787) and SES (E190-E2) releases of December 25, 2026, added the same day.
+    "https://www.ana.co.jp/group/en/pr/202612/20261225-1.pdf",
+    "https://www.ana.co.jp/group/en/pr/202612/20261225-2.pdf",
     // Paddle Your Own Kanoo's report of British Airways' fitted tails, December 12, 2026, added the same day.
     "https://www.paddleyourownkanoo.com/2026/12/12/british-airways-has-now-installed-superfast-starlink-wi-fi-on-its-entire-boeing-787-8-dreamliner-fleet/",
   ]);
