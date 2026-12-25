@@ -508,7 +508,7 @@ export function normalizeExtVersion(client: string | null | undefined): string {
  * `client_class`, plus `ext_version` on extension traffic only and
  * `fetch_purpose` on an assistant company's fetchers only.
  */
-export function requestClientTags(req: Request, url: URL): Tags {
+export function requestClientTags(req: Request, url: URL): Tags & { client_class: string } {
   const clientClass = classifyRequest(req, url);
   if (clientClass === "extension") {
     return {

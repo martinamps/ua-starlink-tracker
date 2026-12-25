@@ -39,7 +39,6 @@ import {
 } from "./adsb-flight-draws";
 import {
   type AirlineTypeCount,
-  type StoredChart,
   airlineTypeCount,
   leftOutTypeCount,
   namedOfType,
@@ -236,6 +235,7 @@ import { getRouteFlightLastSeen } from "./route-history";
 import type { ShopExitColumns } from "./shop-exit";
 import { capToQuietSources } from "./source-health";
 import { unixNow } from "./sql/windows";
+import type { StoredChart } from "./stored-chart";
 import {
   type TailDepartures,
   type TailFlight,

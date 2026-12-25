@@ -129,8 +129,7 @@ export type FleetPlace =
 
 /** Read only once nothing else matched: a code is never a type, tail or
  * flight that was found. */
-function placeAnswer(place: FleetPlace | null, q: string): FleetSearchResult | null {
-  if (!place) return null;
+function placeAnswer(place: FleetPlace, q: string): FleetSearchResult {
   if (place.kind === "go") return { kind: "go", href: place.href };
   if (place.kind === "boards") {
     if (place.boards.length === 1) return { kind: "go", href: place.boards[0].href };

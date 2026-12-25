@@ -5395,10 +5395,11 @@ function loggedSchedule(reader: ScopedReader): LoggedSchedule {
       if (!prev || l.last_seen > prev.last_seen) perDay.set(k, l);
     }
   }
-  const acc = new Map<string, { blocks: number[]; departures: LoggedPair["departures"] }>();
+  type PairSoFar = { blocks: number[]; departures: LoggedPair["departures"] };
+  const acc = new Map<string, PairSoFar>();
   for (const l of perDay.values()) {
     const pair = pairOf(l);
-    const a = acc.get(pair) ?? { blocks: [], departures: new Map() };
+    const a: PairSoFar = acc.get(pair) ?? { blocks: [], departures: new Map() };
     const byDate = a.departures.get(l.flight_number) ?? new Map<string, LoggedDeparture>();
     byDate.set(l.dep_date, l);
     a.departures.set(l.flight_number, byDate);

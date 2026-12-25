@@ -191,7 +191,7 @@ const RUNTIME_CUT = /maxRequestBodySize/;
 async function readWithin(
   stream: ReadableStream<Uint8Array>,
   max: number
-): Promise<Uint8Array | "over" | "shredded" | "cut" | "broken"> {
+): Promise<Uint8Array<ArrayBuffer> | "over" | "shredded" | "cut" | "broken"> {
   const reader = stream.getReader();
   let bytes = new Uint8Array(Math.min(max, FIRST_BUFFER_BYTES));
   let size = 0;

@@ -34,6 +34,7 @@ bun run dev              # Dev server with hot reload (recompiles CSS on source 
 bun run start            # Production server
 bun run build:css        # Compile Tailwind → static/tailwind.css
 bun run lint             # Check code with Biome
+bun run typecheck        # Check types with TypeScript (src/, server.ts, scrape.ts; not tests/)
 bun run format           # Auto-format
 bun run knip             # Unused files and exports (entries in knip.json)
 ```
@@ -223,7 +224,7 @@ their own. One-shot CLI scripts call `initializeDatabase()` (open + migrate).
 
 ### Database Tables
 
-39 tables, all created by `setupTables` in `src/database/database.ts` (CLAUDE.md
+40 tables, all created by `setupTables` in `src/database/database.ts` (CLAUDE.md
 lists them by area). The ones most code touches:
 
 | Table | Purpose |

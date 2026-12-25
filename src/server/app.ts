@@ -7658,9 +7658,9 @@ function typedPlace(ctx: RequestContext, raw: string, date: string | null): Type
     const { origin, destination } = pair;
     // Said to have no flights only between airports someone placed by hand:
     // the register holds a code for most three-letter words ("THE CAT").
-    const unflown =
+    const unflown: TypedPlace | null =
       readRoutePair(raw, false) && isHandPlacedAirportPair(origin, destination)
-        ? ({ kind: "none", place: "route", codes: [origin, destination] } as const)
+        ? { kind: "none", place: "route", codes: [origin, destination] }
         : null;
     if (isHubSite(ctx)) {
       return hubRouteHasData(ctx.getReader, origin, destination)
@@ -10070,7 +10070,10 @@ function factsAirlineShare(entry: AirlineFactsEntry): AirlineShare {
 /** The page's own lead as its descriptions (search, og, twitter: the dated
  * summary, cut clean), og/twitter title, and picture. The search title stays
  * as it was. */
-function airlinePreviewMeta(ctx: RequestContext, share: AirlineShare): Partial<PageMeta> {
+function airlinePreviewMeta(
+  ctx: RequestContext,
+  share: AirlineShare
+): Partial<PageMeta> & Pick<PageMeta, "siteDescription" | "ogTitle" | "ogDescription"> {
   return {
     siteDescription: share.preview.summary,
     metaDescription: share.preview.description,
@@ -10151,7 +10154,6 @@ const airlineDetailPage: Handler = (ctx) => {
     if (redirect) return redirect;
     if (cfg.communitySource) return communityAirlinePage(ctx, cfg);
     const overview = airlineOverview(ctx.getReader, cfg);
-    const liveTracker = siteForAirline(cfg.code, true);
     const indexable = hubAirlinePageIndexable(cfg);
     const facts = hubFacts(cfg.code);
     const shared = trackedAirlineShare(ctx, cfg, overview.stat, facts);
@@ -10165,9 +10167,6 @@ const airlineDetailPage: Handler = (ctx) => {
         siteTitle: indexable
           ? `Does ${cfg.shortName} Have Starlink? By Aircraft Type`
           : `${cfg.name} Starlink Rollout`,
-        siteDescription: indexable
-          ? `${cfg.name} Starlink by aircraft type. ${cfg.rollout.phaseNote}`
-          : `${cfg.rollout.phaseNote} Check a flight at ${liveTracker!.canonicalHost}.`,
         keywords: indexable
           ? `${cfg.name.toLowerCase()} starlink rollout, ${cfg.shortName.toLowerCase()} starlink compared, airlines with starlink wifi`
           : `${cfg.name.toLowerCase()} starlink compared, ${cfg.shortName.toLowerCase()} starlink hub`,

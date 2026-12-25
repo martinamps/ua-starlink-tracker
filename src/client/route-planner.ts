@@ -671,10 +671,8 @@ export function wireRoutePlanner(): void {
     // keyboard stays up for as long as a box holds the focus, over the lower
     // half of the answer. With a mouse the focus stays where it is: a
     // keyboard user keeps their place in the form.
-    const held = document.activeElement;
-    if ((held === originInput || held === destInput) && window.matchMedia(TOUCH_SCREEN).matches) {
-      held.blur();
-    }
+    const held = [originInput, destInput].find((box) => box === document.activeElement);
+    if (held && window.matchMedia(TOUCH_SCREEN).matches) held.blur();
     backInForm = false;
     inFlight?.abort();
     const ctrl = new AbortController();

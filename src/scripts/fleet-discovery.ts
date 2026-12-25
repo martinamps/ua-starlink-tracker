@@ -170,7 +170,7 @@ async function getUpcomingFlightsForPlane(
   allFlights: FlightInfo["raw"][];
 } | null> {
   try {
-    const flights = await fr24Api.getUpcomingFlights(tailNumber, "callsign", "UA");
+    const flights = await fr24Api.getUpcomingFlights(tailNumber, { airlineCode: "UA" });
 
     if (flights.length === 0) {
       return null;
