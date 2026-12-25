@@ -41,6 +41,7 @@ import {
 import type { ScopedReader } from "../database/reader";
 import { type RouteFlightLeg, outranks } from "../database/route-flights";
 import { DAY_SEC, DEPARTURE_WINDOW_SEC, isoDateDaysAgo, unixNow } from "../database/sql/windows";
+import { unassignedNote } from "../outlook/unassigned-odds";
 import {
   LEG_MIN_DRAWS,
   type LegDraw,
@@ -50,6 +51,8 @@ import {
 } from "../scripts/leg-estimate";
 import {
   type CarrierPrediction,
+  type LegDayOdds,
+  type Prediction,
   USUAL_TIME_DAYS,
   carrierPrediction,
   establishedOnLeg,
@@ -59,6 +62,7 @@ import {
   legOddsOnDate,
   legStoppedAt,
   oddsConversion,
+  oddsWithoutPlane,
   predictLeg,
   predictLegDraws,
   routeBoardFlights,
@@ -169,6 +173,11 @@ export interface RouteFlightRow {
   enough_history: boolean;
   /** The forecast: "93%", "~100%", "Not enough history". */
   odds_label: string;
+  /** With a date: the flight's usual odds, where `probability` is lower because
+   * no Starlink plane is down to fly it that day (oddsWithoutPlane). */
+  usual_probability?: number;
+  /** Beside usual_probability: why the odds are lower, in a sentence. */
+  odds_note?: string;
   /** Aircraft it flies on this leg, most frequent first. */
   aircraft_types: string[];
   assignment: RouteFlightAssignment | null;
@@ -285,6 +294,8 @@ interface Odds {
   aircraft: string[] | null;
   fleet_share: RouteFleetShare | null;
   flown_share: RouteFlightRow["flown_share"];
+  /** Set where the odds are lower than usual on the board's day. */
+  lowered?: { usual_probability: number; odds_note: string };
 }
 
 const NO_HISTORY: Odds = {
@@ -303,10 +314,11 @@ const NO_HISTORY: Odds = {
 };
 
 /**
- * The leg's odds as /api/check-flight scoped to this origin and destination
+ * The leg's odds as the dated flight page scoped to this origin and destination
  * gives them for `windowDate` (predictLeg through verdictSummary, with the
- * installs expected by a date ahead), or the carrier's type share where there
- * is no flight-history model.
+ * installs expected by a date ahead, and lower where the board is for that day
+ * and no Starlink plane is down to fly the leg), or the carrier's type share
+ * where there is no flight-history model.
  */
 function legOdds(
   cfg: AirlineConfig,
@@ -315,6 +327,8 @@ function legOdds(
   origin: string,
   destination: string,
   windowDate: string,
+  /** The board is asked for `windowDate`; false for the undated board. */
+  dated: boolean,
   nowSec: number,
   byChart: number | null
 ): Odds {
@@ -334,7 +348,7 @@ function legOdds(
     }
     // A date ahead counts the installs expected by then, as that date's
     // flight page scoped to this leg does.
-    const pred = legOddsOnDate(
+    const expected = legOddsOnDate(
       reader,
       legAsPrediction(leg),
       flightNumber,
@@ -343,6 +357,16 @@ function legOdds(
       window.daysOut,
       nowSec
     );
+    const { pred, unassigned }: LegDayOdds<Prediction> = dated
+      ? oddsWithoutPlane(
+          reader,
+          expected,
+          flightNumber,
+          [{ origin, destination }],
+          windowDate,
+          nowSec
+        )
+      : { pred: expected };
     const s = verdictSummary({
       kind: "prediction",
       window,
@@ -365,6 +389,14 @@ function legOdds(
       aircraft: leg.aircraft,
       fleet_share: null,
       flown_share: null,
+      ...(unassigned
+        ? {
+            lowered: {
+              usual_probability: unassigned.usual,
+              odds_note: unassignedNote(unassigned, cfg.shortName),
+            },
+          }
+        : {}),
     };
   }
   const answer = carrierPrediction(cfg, reader, flightNumber, {
@@ -565,13 +597,15 @@ function summaryOf(r: Omit<RouteFlightRow, "summary">): string {
   const odds =
     r.probability === null
       ? `${r.odds_label}.`
-      : r.basis === "flight_history"
-        ? `${said} from ${recentFlights(r)}.`
-        : r.fleet_share
-          ? `${said} across the ${fleetLabel(r.fleet_share)}.`
-          : r.flown_share
-            ? `${said} from ${flownLabel(r.flown_share)}.`
-            : `${said} by aircraft type.`;
+      : r.odds_note
+        ? `${said} that day. ${r.odds_note}`
+        : r.basis === "flight_history"
+          ? `${said} from ${recentFlights(r)}.`
+          : r.fleet_share
+            ? `${said} across the ${fleetLabel(r.fleet_share)}.`
+            : r.flown_share
+              ? `${said} from ${flownLabel(r.flown_share)}.`
+              : `${said} by aircraft type.`;
   if (r.not_seen_since) return `${odds} Not seen since ${monthDay(r.not_seen_since)}.`;
   const a = r.assignment;
   if (!a) return odds;
@@ -660,6 +694,7 @@ export function buildRouteFlightBoard(
       origin,
       destination,
       date ?? today,
+      date !== null,
       nowSec,
       chart?.share ?? null
     );
@@ -686,6 +721,7 @@ export function buildRouteFlightBoard(
       basis: odds.basis,
       enough_history: odds.enough_history,
       odds_label: odds.odds_label,
+      ...odds.lowered,
       fleet_share: odds.fleet_share,
       flown_share:
         chart && odds.probability === chart.share

@@ -468,21 +468,35 @@ describe("the hub's airline pages", () => {
   });
 
   test("name the newest source once where the figure's own line already names it", async () => {
-    let dropped = 0;
-    for (const entry of withCount.filter((e) => e.trackedCode)) {
+    /** Whether the header leaves the line out, checked against the facts. */
+    const dropsLine = async (entry: AirlineFactsEntry, on: typeof app) => {
       const lead = statedLead(entry);
       if (!lead) throw new Error(`${entry.slug}: no lead`);
-      const header = headerOf(await page(`/airlines/${entry.slug}`));
-      if (!leadBlock(header)) continue;
+      const header = headerOf((await bodyOf(on, `/airlines/${entry.slug}`, HUB)).text);
+      if (!leadBlock(header)) return false;
       const line = header.match(/<p[^>]*>Newest dated source:[\s\S]*?<\/p>/)?.[0];
       const [newest] = currentFacts(entry.facts);
       const sameFact =
         lead.source.url === newest.source.url && lead.asOf === factStamp(newest).date;
       if (sameFact) {
-        dropped++;
         expect(line, entry.slug).toBeUndefined();
         expect(header.split(escapeHtml(lead.source.url)).length - 1, entry.slug).toBe(1);
       } else expect(line, entry.slug).toBeDefined();
+      return sameFact;
+    };
+    let dropped = 0;
+    for (const entry of withCount.filter((e) => e.trackedCode)) {
+      await dropsLine(entry, app);
+      // Whichever fact is newest today, the count's own fact is once the later
+      // ones are set aside, so the line's absence is always put to the test.
+      const lead = statedLead(entry);
+      const held = entry.facts;
+      entry.facts = held.filter((f) => !lead || factStamp(f).date <= lead.asOf);
+      try {
+        if (await dropsLine(entry, createApp(db))) dropped++;
+      } finally {
+        entry.facts = held;
+      }
     }
     expect(dropped).toBeGreaterThan(0);
   });

@@ -12,7 +12,7 @@ import type { SiteConfig } from "../airlines/registry";
 import { capitalize, coldShare, flightLabel, flightShare } from "../components/ui/format";
 import type { AssignmentLogRow, SameDayAlternative } from "../database/assignment-log";
 import { toIata } from "./airport-code";
-import { airportTimezone } from "./airport-tz";
+import { airportClock } from "./airport-tz";
 
 /**
  * Tenants whose check-flight answers come from upcoming_flights. Qatar's come
@@ -24,7 +24,13 @@ export function watchFeedEnabled(site: Pick<SiteConfig, "features" | "scope">): 
 }
 
 export type WatchVerdict =
-  | { state: "prediction"; probability: number | null; observations: number }
+  | {
+      state: "prediction";
+      probability: number | null;
+      observations: number;
+      /** The odds and why they are lower than usual (unassignedAnswer), where they are. */
+      lowered?: string;
+    }
   | {
       state: "yes";
       tail: string;
@@ -163,23 +169,12 @@ export function watchSummary(input: WatchIcsInput): string {
 // join them ("Sep 19 at 3:00 AM" vs "Sep 19, 3:00 AM"), and feeds must not
 // change with the host's ICU.
 function formatLocal(unixSec: number, airport: string | null): string {
-  const timeZone = (airport && airportTimezone(toIata(airport))) || "UTC";
-  const date = new Intl.DateTimeFormat("en-US", {
-    timeZone,
-    month: "short",
-    day: "numeric",
-  }).format(new Date(unixSec * 1000));
-  return `${date}, ${formatLocalTime(unixSec, airport)}`;
+  const { date, time } = airportClock(airport, unixSec);
+  return `${date}, ${time}`;
 }
 
 function formatLocalTime(unixSec: number, airport: string | null): string {
-  const timeZone = (airport && airportTimezone(toIata(airport))) || "UTC";
-  return new Intl.DateTimeFormat("en-US", {
-    timeZone,
-    hour: "numeric",
-    minute: "2-digit",
-    timeZoneName: "short",
-  }).format(new Date(unixSec * 1000));
+  return airportClock(airport, unixSec).time;
 }
 
 export function watchDescription(input: WatchIcsInput): string[] {
@@ -193,11 +188,12 @@ export function watchDescription(input: WatchIcsInput): string[] {
   switch (verdict.state) {
     case "prediction":
       lines.push(
-        verdict.probability === null
-          ? pending
-          : verdict.observations > 0
-            ? `${pending} ${capitalize(flightShare(verdict.probability, fn, verdict.observations))}.`
-            : `${pending} ${coldShare(verdict.probability, fn)}.`
+        verdict.lowered ??
+          (verdict.probability === null
+            ? pending
+            : verdict.observations > 0
+              ? `${pending} ${capitalize(flightShare(verdict.probability, fn, verdict.observations))}.`
+              : `${pending} ${coldShare(verdict.probability, fn)}.`)
       );
       break;
     case "yes":

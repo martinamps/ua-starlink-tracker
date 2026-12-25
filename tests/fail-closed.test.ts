@@ -72,7 +72,7 @@ const STATS: FleetStats = {
 };
 
 describe("qatarTypeToStarlink", () => {
-  test.each<[string, "confirmed" | "negative" | null]>([
+  test.each<[string, "confirmed" | "negative" | "unknown" | null]>([
     ["Boeing 777-3DZ(ER)", "confirmed"],
     ["Boeing 777-2DZ(LR)", "confirmed"],
     ["Boeing 777-367(ER)", "confirmed"],
@@ -81,7 +81,11 @@ describe("qatarTypeToStarlink", () => {
     ["Boeing 777-FDZ", "negative"],
     ["Boeing 777-F", "negative"],
     ["Airbus A320-232", "negative"],
-    ["Airbus A321-231", "negative"],
+    // The type is unconfirmed: "unknown", so a tail once settled "negative" by
+    // the rule that called every A321 a no is unsettled again.
+    ["Airbus A321-271NX", "unknown"],
+    ["Airbus A321-253NY(LR)", "unknown"],
+    ["Airbus A321neo", "unknown"],
     ["Airbus A330-202", "negative"], // covered by the canonical family table
     ["Airbus A380-861", "negative"],
     ["Boeing 737 MAX 8", "negative"], // QR's MAX fleet is real and non-Starlink

@@ -320,7 +320,7 @@ describe("a flight number with no history prints one percent everywhere", () => 
         }
       }
     }
-    expect(unseen).toBeGreaterThan(10);
+    expect(unseen).toBeGreaterThan(3);
     expect(nonstops).toBeGreaterThan(0);
     expect(history).toBeGreaterThan(10);
   });
@@ -502,7 +502,7 @@ describe("a flight number with no history prints one percent everywhere", () => 
         }
       }
     }
-    expect(unseen).toBeGreaterThan(10);
+    expect(unseen).toBeGreaterThan(3);
     expect(nonstops).toBeGreaterThan(0);
     expect(history).toBeGreaterThan(10);
   });

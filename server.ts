@@ -63,6 +63,7 @@ import { ASSET_ARCHIVE_DIR, DB_PATH } from "./src/utils/constants";
 import { type JobHandle, type JobRunContext, startJob } from "./src/utils/job-runner";
 import { LOG_DIR, info, error as logError } from "./src/utils/logger";
 import { BUILD_COMMIT, PROCESS_STARTED } from "./src/utils/running-build";
+import { zoneTableRelease } from "./src/utils/zone-table";
 
 process.on("unhandledRejection", (reason) => {
   const err = reason instanceof Error ? reason : new Error(String(reason));
@@ -389,4 +390,7 @@ const shutdown = createShutdown({
 process.on("SIGTERM", () => shutdown("SIGTERM"));
 process.on("SIGINT", () => shutdown("SIGINT"));
 
+const zones = zoneTableRelease();
+if (zones) info(`Time zone table: ${zones}`);
+else logError("No time zone table on this machine: airport times follow Bun's own, older one");
 info(`Server running at http://localhost:${PORT}`);

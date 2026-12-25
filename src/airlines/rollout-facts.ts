@@ -903,6 +903,24 @@ export const AIRLINE_FACTS: AirlineFactsEntry[] = [
           by: "report",
         },
       },
+      {
+        fact: "All of Qatar Airways' Boeing 787s, the 787-8s and the 787-9s, have Starlink, One Mile at a Time reported on December 23, 2026. The article names no source, and we hold no word from Qatar that the 787-9s are finished.",
+        asOf: "2026-12-23",
+        source: {
+          label: "One Mile at a Time",
+          url: "https://onemileatatime.com/news/qatar-airways-free-starlink-wi-fi/",
+          by: "report",
+        },
+      },
+      {
+        fact: "Qatar Airways' first A321LR has Starlink installed ahead of entering service, One Mile at a Time reported on December 23, 2026. The article names no source, and we hold no word on it from Qatar.",
+        asOf: "2026-12-23",
+        source: {
+          label: "One Mile at a Time",
+          url: "https://onemileatatime.com/news/qatar-airways-free-starlink-wi-fi/",
+          by: "report",
+        },
+      },
     ],
   },
 

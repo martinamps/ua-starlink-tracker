@@ -53,6 +53,7 @@ import {
   mcpScopeAirlines,
   siteForAirline,
   verifierReadsWifi,
+  wifiPhaseFamilies,
 } from "../airlines/registry";
 import {
   type AirlineOwnCount,
@@ -106,11 +107,15 @@ import {
   normalizeMcpProbe,
 } from "../observability/metrics";
 import { daysToProject } from "../outlook/odds-ahead";
+import { unassignedNote } from "../outlook/unassigned-odds";
 import {
   ENFORCE_ITINERARY_TIME_BUDGET,
+  type LegDayOdds,
+  type Prediction,
   type RouteBaseline,
   type RouteCompareResult,
   type RouteFlightPrediction,
+  askedLegs,
   carrierPrediction,
   carrierPredictionTelemetry,
   carrierRouteAnswer,
@@ -125,6 +130,7 @@ import {
   oddsFamilies,
   oddsLeg,
   oddsOnDate,
+  oddsWithoutPlane,
   planRoute,
   predictLegOrFlight,
   predictRoute,
@@ -240,6 +246,7 @@ import {
   type QatarLeg,
   type QatarVerdict,
   addDaysISO,
+  qatarA321RouteWords,
   qatarHistoryReason,
   qatarNoDataReason,
   qatarRollingRouteWords,
@@ -1883,7 +1890,7 @@ export async function renderCheckFlightVerdict(
       const unseenNote =
         neverSeen && !routeFound ? ` ${neverSeenNote(cfg, normalized, askedLeg)}` : "";
       const probLine = withLegNote(
-        `**${normalized} on ${date}**: ${flightPct(pred.probability, pred.n_observations)} Starlink probability ${pred.n_observations > 0 ? `(${pred.n_observations} historical obs)` : "(no flight history)"}.${unseenNote}${assignmentNote ? ` ${assignmentNote}` : ""}`,
+        `**${normalized} on ${date}**: ${flightPct(pred.probability, pred.n_observations)} Starlink probability ${pred.n_observations > 0 ? `(${pred.n_observations} historical obs)` : "(no flight history)"}.${verdict.unassigned ? ` ${unassignedNote(verdict.unassigned, cfg.shortName)}` : ""}${unseenNote}${assignmentNote ? ` ${assignmentNote}` : ""}`,
         verdict
       );
 
@@ -2310,6 +2317,8 @@ function buildAlternativesBlock(
       notes.push(
         `${segment}: no ${cfg.shortName} nonstop has been observed, so every option connects.`
       );
+    } else if (base?.departed) {
+      notes.push(`${segment}: today's nonstops on record were due to leave already.`);
     } else if (!its.some((it) => it.via.length === 0)) {
       const directProb = base?.probability ?? 0;
       rows.push({
@@ -2365,9 +2374,16 @@ function buildAlternativesBlock(
 
     for (const it of its) {
       const legs = it.legs
-        .map((l) => (l.flight_number === "(any)" ? "any flight" : l.flight_number))
+        .map((l) => (l.flight_number === "(any)" ? "(no known flight)" : l.flight_number))
         .join(" + ");
       const via = it.via.length === 0 ? "direct" : it.via.join("→");
+      for (const l of it.legs) {
+        if (l.odds_note) notes.push(`${l.flight_number} (${l.route}) on ${l.date}: ${l.odds_note}`);
+        else if (l.seen_on_date === false)
+          notes.push(
+            `${l.flight_number} (${l.route}): no Starlink aircraft is assigned to it on ${l.date} so far. It may fly on another aircraft or not at all.`
+          );
+      }
 
       if (it.expected_starlink_hours !== null && it.total_flight_hours !== null) {
         rows.push({
@@ -2522,8 +2538,9 @@ function hubLookupRouteLines(getReader: GetReader, origin: string, destination: 
   const flights = [...new Set(rows.map((r) => r.flight_number))];
   const shown = flights.slice(0, 5).join(", ") + (flights.length > 5 ? ", …" : "");
   const rollingWords = qatarRollingRouteWords(rolling);
+  const a321Words = qatarA321RouteWords(rows.map((r) => r.equipment_code));
   return [
-    `- **Qatar Airways**: ${yes} of ${rows.length} scheduled departures in the next ~${QATAR_PUBLISHED_DAYS_FORWARD} days on Starlink-fitted aircraft types${rollingWords.count} (${shown}).${rollingWords.sentence} Starlink follows the aircraft type, so use check_flight with the QR flight number and date for a per-flight answer.`,
+    `- **Qatar Airways**: ${yes} of ${rows.length} scheduled departures in the next ~${QATAR_PUBLISHED_DAYS_FORWARD} days on Starlink-fitted aircraft types${rollingWords.count}${a321Words.count} (${shown}).${rollingWords.sentence}${a321Words.sentence} Starlink follows the aircraft type, so use check_flight with the QR flight number and date for a per-flight answer.`,
   ];
 }
 
@@ -2714,10 +2731,15 @@ async function toolPredictFlightStarlink(
     );
   }
   const undated = predictLegOrFlight(reader, forPredict);
-  const pred =
+  const expected =
     daysOut === undefined || daysToProject(daysOut) === 0
       ? undated
       : oddsOnDate(reader, undated, oddsFamilies(reader, forPredict), daysOut);
+  // No Starlink aircraft down to fly it that day: lower odds, and why.
+  const legs = givenDate ? askedLegs(reader, forPredict, null, null) : [];
+  const { pred, unassigned }: LegDayOdds<Prediction> = givenDate
+    ? oddsWithoutPlane(reader, expected, forPredict, legs, givenDate)
+    : { pred: expected };
   recordFlightLookup(
     "mcp",
     pred.n_observations > 0 ? "predicted" : "no_data",
@@ -2734,18 +2756,25 @@ async function toolPredictFlightStarlink(
     details = sampleLine(pred, oddsLeg(reader, forPredict));
   }
 
+  const lowered = unassigned
+    ? ` ${unassignedNote(unassigned, cfg.shortName)}${hostReader.scope === "ALL" ? "" : " check_flight looks its aircraft up live."}`
+    : "";
+
   // A fleet prior is a share of aircraft, and rounds down as the fleet page does.
   const tracked = pred.method === "flight_history_smoothed" ? Math.max(1, pred.n_observations) : 0;
-  const probLine = `**${forPredict}**: ${flightPct(pred.probability, tracked)} Starlink probability ${pred.method === "flight_history_smoothed" ? confidenceTag(pred.n_observations, pred.confidence) : "(fleet prior)"}. ${details}`;
+  const probLine = `**${forPredict}**: ${flightPct(pred.probability, tracked)} Starlink probability ${pred.method === "flight_history_smoothed" ? confidenceTag(pred.n_observations, pred.confidence) : "(fleet prior)"}. ${details}${lowered}`;
 
   // Alternatives LAST so it's the agent's final impression (recency bias).
   let altBlock = "";
   if (pred.probability < 0.2) {
     const window = givenDate ? flightDateWindow(givenDate) : null;
     const dateUnix = window ? window.mid : undefined;
-    const routes = await lookupFlightRoutes(cfg, reader, forPredict, dateUnix, {
-      liveAssignments: hostReader.scope !== "ALL",
-    });
+    // Lowered odds are for legs we know: nothing to look up.
+    const routes = unassigned
+      ? legs
+      : await lookupFlightRoutes(cfg, reader, forPredict, dateUnix, {
+          liveAssignments: hostReader.scope !== "ALL",
+        });
     const own = { flightNumber: forPredict, probability: pred.probability, tracked };
     altBlock = `\n\n${buildAlternativesBlock(cfg, reader, routes, dateUnix, own)}`;
   }
@@ -2963,10 +2992,11 @@ function toolPlanStarlinkItinerary(
   if (itineraries.length > 0) noteAnswer("estimate");
 
   const fmtBaseH = (h: number) => (h >= 1 ? `${h.toFixed(1)}h` : `${Math.round(h * 60)}m`);
-  const hasNonstop = baseline !== null && baseline.duration_source !== "great_circle";
+  const hasNonstop =
+    baseline !== null && baseline.duration_source !== "great_circle" && !baseline.departed;
   const orig = origin.toUpperCase();
   const dest = destination.toUpperCase();
-  const sparseNonstop = baseline?.duration_source === "sparse_history";
+  const sparseNonstop = baseline?.duration_source === "sparse_history" && !baseline.departed;
   const sparseFlight = sparseNonstop
     ? (baseline.flight_number ??
       reader.getRouteFlightNumbers(orig, dest).flightNumbers[0]?.flight_number ??
@@ -2980,7 +3010,10 @@ function toolPlanStarlinkItinerary(
   // day's assigned plane answers in their place.
   const planned = baseline?.on_date?.basis;
   const byOdds = [
-    ...(baseline?.flight_number && planned !== "starlink" && planned !== "no_starlink"
+    ...(baseline?.flight_number &&
+    !baseline.departed &&
+    planned !== "starlink" &&
+    planned !== "no_starlink"
       ? [baseline.flight_number]
       : []),
     ...itineraries.flatMap((it) =>
@@ -2990,12 +3023,15 @@ function toolPlanStarlinkItinerary(
   const nonstopNote = routeOddsNote(cfg, reader, byOdds, orig, dest, dateStr || null)?.text;
   const baselineOdds = !baseline
     ? ""
-    : sparseNonstop
-      ? `**Occasional nonstop** (${sparseFlight ?? "United nonstop"}, seen only occasionally — it may not operate on the requested date${dayNote}): ${nonstopStats}`
-      : hasNonstop
-        ? `**Nonstop baseline** (${baseline.flight_number ?? "typical nonstop"}${baseline.established === false ? ", seen once this week — may not be a regular nonstop" : ""}${dayNote}): ${nonstopStats}`
-        : `**No United nonstop** ${orig}→${dest} has been observed, so every option connects (straight-line flying time ~${fmtBaseH(baseline.duration_hours)} for reference).`;
-  const baselineLine = [baselineOdds, nonstopNote].filter(Boolean).join("\n\n");
+    : baseline.departed
+      ? `**No nonstop left today**: those on record from ${orig} to ${dest} were due to leave already.`
+      : sparseNonstop
+        ? `**Occasional nonstop** (${sparseFlight ?? "United nonstop"}, seen only occasionally — it may not operate on the requested date${dayNote}): ${nonstopStats}`
+        : hasNonstop
+          ? `**Nonstop baseline** (${baseline.flight_number ?? "typical nonstop"}${baseline.established === false ? ", seen once this week — may not be a regular nonstop" : ""}${dayNote}): ${nonstopStats}`
+          : `**No United nonstop** ${orig}→${dest} has been observed, so every option connects (straight-line flying time ~${fmtBaseH(baseline.duration_hours)} for reference).`;
+  const lowOdds = baseline?.departed ? null : baseline?.on_date?.note;
+  const baselineLine = [baselineOdds, lowOdds, nonstopNote].filter(Boolean).join("\n\n");
 
   // The planner searched nonstops alone for such a trip: say connections went
   // unchecked, never that no routing exists or that the nonstop is the answer.
@@ -3036,7 +3072,7 @@ function toolPlanStarlinkItinerary(
       ? `otherwise advise checking whether the occasional nonstop${sparseFlight ? ` (${sparseFlight})` : ""} operates on the date, else the fastest United connection`
       : hasNonstop
         ? "otherwise advise booking the nonstop — no Starlink routing meaningfully improves odds on mainline-only routes"
-        : "otherwise advise the fastest United connection — there is no nonstop to fall back on";
+        : `otherwise advise the fastest United connection — ${baseline?.departed ? "today's nonstops on record were due to leave already" : "there is no nonstop to fall back on"}`;
     const why = empty ? `\n\n${emptyPlanMessage(empty, dest)}` : "";
     return textResult(
       `${headline}${baselineLine ? `\n\n${baselineLine}` : ""}${why}\n\nNo reasonable path through the Starlink route graph connects these airports. This may be a mainline-only route, where fleet-wide coverage is much lower than on express.\n\n**Fallbacks**: (1) \`search_starlink_flights\` with just \`destination="${dest}"\` or \`origin="${orig}"\` — near-term assignments to Starlink aircraft may exist even when historical probability is low; (2) if the user has a specific flight, \`predict_flight_starlink\` for a per-flight estimate; (3) ${lastResort}.`
@@ -3058,9 +3094,9 @@ function toolPlanStarlinkItinerary(
         leg.duration_hours !== null ? `~${fmtHours(leg.duration_hours)} est.` : "duration unknown";
       const basis =
         leg.method === "route_nonstops"
-          ? `any of its nonstops, ${approxShareLabel(leg.probability)} Starlink by their logged flights`
+          ? `its nonstops average ${approxShareLabel(leg.probability)} Starlink by their logged flights`
           : `mainline, ${approxShareLabel(leg.probability)} Starlink`;
-      return `position ${from}→${to} (${basis}, ${dur})`;
+      return `position ${from}→${to} (no connecting flight on record: find one before relying on this trip; ${basis}, ${dur})`;
     }
     const fleetTag = inferSubfleet(cfg, leg.flight_number) === "mainline" ? " [Mainline]" : "";
     const dur = leg.duration_hours !== null ? ` ~${fmtHours(leg.duration_hours)}` : "";
@@ -3074,15 +3110,23 @@ function toolPlanStarlinkItinerary(
       leg.runs_on_date === false && leg.date
         ? `; not seen flying on a ${weekdayName(leg.date)}, check it runs`
         : "";
+    const unassigned =
+      leg.seen_on_date === false && leg.date && !leg.odds_note
+        ? `; no Starlink aircraft is assigned to it on ${leg.date} so far: it may fly on another aircraft or not at all`
+        : "";
+    const lowered = leg.odds_note ? `. ${leg.odds_note}` : "";
     const when = !leg.typical_departure
       ? ""
-      : leg.time_basis === undefined || leg.time_basis === "usual"
-        ? `, usually ${times}${offDay}`
-        : `, ${times} (${seenOnDays(leg.days_seen)}, not yet a usual time${offDay})`;
-    return `${leg.flight_number}${fleetTag} (${leg.route}${dur}${when}) — ${odds}`;
+      : leg.seen_on_date === true
+        ? `, ${times}`
+        : leg.time_basis === undefined || leg.time_basis === "usual"
+          ? `, usually ${times}${offDay}${unassigned}`
+          : `, ${times} (${seenOnDays(leg.days_seen)}, not yet a usual time${offDay}${unassigned})`;
+    return `${leg.flight_number}${fleetTag} (${leg.route}${dur}${when}) — ${odds}${lowered}`;
   };
 
-  const renderItin = (it: (typeof itineraries)[number], i: number): string => {
+  const renderItin = (it: (typeof itineraries)[number]): string => {
+    const i = itineraries.indexOf(it);
     // One decimal so displayed ranking matches sort order, except past 99%,
     // where probLabel's ">99%" keeps a joint short of certain from reading
     // "100.0%". A nonstop with no history is that flight's fleet share, and
@@ -3144,6 +3188,9 @@ function toolPlanStarlinkItinerary(
   };
 
   const sections: string[] = [];
+  // The plan puts connections with an unassigned flight last, so one with
+  // Starlink odds on one leg only can lead it, and then leads the text.
+  const partialLeads = itineraries[0].coverage === "partial";
   if (fullItins.length > 0) {
     sections.push(`**Starlink flight on every leg** (predicted odds per leg, not a guarantee):
 
@@ -3153,9 +3200,12 @@ ${fullItins.map(renderItin).join("\n\n")}`);
     const header =
       fullItins.length === 0
         ? `**No all-Starlink path found within ${maxStops} stops.** Partial coverage options (one low-probability positioning leg, one Starlink leg):\n`
-        : "**Baseline: 1-stop positioning + Starlink connection** (for comparison — what a 'normal' routing gets you):\n";
-    sections.push(`${header}
-${partialItins.map((it, i) => renderItin(it, fullItins.length + i)).join("\n\n")}`);
+        : partialLeads
+          ? "**Starlink odds on one leg only**:\n"
+          : "**Baseline: 1-stop positioning + Starlink connection** (for comparison — what a 'normal' routing gets you):\n";
+    const section = `${header}\n${partialItins.map(renderItin).join("\n\n")}`;
+    if (partialLeads) sections.unshift(section);
+    else sections.push(section);
   }
 
   // Connections are picked from each flight's usual times; one with a leg
@@ -3163,14 +3213,19 @@ ${partialItins.map((it, i) => renderItin(it, fullItins.length + i)).join("\n\n")
   const multiLeg = itineraries.filter((it) => it.legs.length > 1);
   const unchecked = multiLeg.filter((it) => it.schedule !== "same_day").length;
   const thinTimes = multiLeg.some((it) =>
-    it.legs.some((l) => l.time_basis !== undefined && l.time_basis !== "usual")
+    it.legs.some((l) => !l.seen_on_date && l.time_basis !== undefined && l.time_basis !== "usual")
   );
+  const dayTimes = multiLeg.every((it) => it.legs.every((l) => l.seen_on_date));
   const timingNote =
     multiLeg.length === 0
       ? ""
       : unchecked === 0
-        ? `\n\nEach connection leaves at least an hour after the previous leg lands, by ${thinTimes ? "the times on record (some seen on only one or two days)" : "usual departure times"} — confirm the day's schedule on ${cfg.verifySite} before booking.`
-        : `\n\n⚠️ ${unchecked === multiLeg.length ? "Connection" : `${unchecked} of ${multiLeg.length} connections'`} timing NOT validated (a leg's time isn't on record, or it's an any-flight leg) — verify those legs connect same-day on ${cfg.verifySite}. The others leave at least an hour after the previous leg lands${thinTimes ? ", by the times on record (some seen on only one or two days)" : ""}.`;
+        ? `\n\nEach connection leaves at least an hour after the previous leg lands, by ${dayTimes ? "that day's times as we last read them" : thinTimes ? "the times on record (some seen on only one or two days)" : "usual departure times"} — confirm the day's schedule on ${cfg.verifySite} before booking.`
+        : `\n\n⚠️ ${unchecked === multiLeg.length ? "Connection" : `${unchecked} of ${multiLeg.length} connections'`} timing NOT validated (a leg's time isn't on record, or no connecting flight is on record) — verify those legs connect same-day on ${cfg.verifySite}. The others leave at least an hour after the previous leg lands${thinTimes ? ", by the times on record (some seen on only one or two days)" : ""}.`;
+
+  const unassignedLast = itineraries.some((it) => it.legs.some((l) => l.seen_on_date === false))
+    ? "; connections with a flight no Starlink aircraft is assigned to that day come last"
+    : "";
 
   const hasDirect = itineraries.some((it) => it.via.length === 0);
   const aboveList = hasDirect ? nonstopNote : baselineLine;
@@ -3180,7 +3235,7 @@ ${partialItins.map((it, i) => renderItin(it, fullItins.length + i)).join("\n\n")
 
 ${baselineSection}${sections.join("\n\n---\n\n")}${timingNote}${unplacedNote ? `\n\n${unplacedNote}` : ""}
 
-**Ranking**: by coverage ratio (expected Starlink hours / total hours), with a small penalty per stop. Connections are limited to ${ENFORCE_ITINERARY_TIME_BUDGET ? "a modest time premium over the nonstop (1h per layover on top of flying time, and where times are known, real waits no more than 2h a stop past that)" : "the geographic detour bound"}. "~1.8h Starlink / ~7h flying (26%)" = 26% of flight time expected on Starlink.`;
+**Ranking**: by coverage ratio (expected Starlink hours / total hours), with a small penalty per stop and per hour of the trip${unassignedLast}. Connections are limited to ${ENFORCE_ITINERARY_TIME_BUDGET ? "a modest time premium over the nonstop (1h per layover on top of flying time, and where times are known, real waits no more than 2h a stop past that)" : "the geographic detour bound"}. "~1.8h Starlink / ~7h flying (26%)" = 26% of flight time expected on Starlink.`;
 
   return textResult(text);
 }
@@ -3488,11 +3543,15 @@ ${lines.join("\n")}`;
   // A type the chart counts more of than we name: both, each said as whose.
   const gaps = programme?.chartGaps;
   const chartTypes = new Map((gaps?.types ?? []).map((t) => [t.family, t]));
+  const typePhases = wifiPhaseFamilies(cfg.code);
   const familyLines = reader
     .getFleetPageData()
     .families.filter((f) => f.family !== "unknown")
     .map((f) => {
       if (f.outsideProgramme) return `- ${f.family}: ${f.outsideProgramme.label} (${f.total})`;
+      // "0 of 7 (0%)" would read as a no.
+      if (typePhases?.[f.family] === "unconfirmed")
+        return `- ${f.family}: not confirmed either way`;
       const line = `- ${f.family}: ${f.starlink} of ${f.total} (${pctLabel(f.starlink, f.total)})`;
       const c = chartTypes.get(f.family);
       return c && gaps
@@ -3652,6 +3711,8 @@ function nonstopDayNote(base: RouteBaseline): string {
       return `; on ${day.date} it is assigned to a verified Starlink aircraft — planes can be swapped`;
     case "no_starlink":
       return `; on ${day.date} our latest read has it on ${day.tail ?? "an aircraft"}, which has no Starlink — planes can be swapped`;
+    case "unassigned":
+      return `; no Starlink aircraft is assigned to it on ${day.date} so far`;
     case "projected":
       return `; odds for ${day.date}, with the Starlink installs expected by then`;
   }

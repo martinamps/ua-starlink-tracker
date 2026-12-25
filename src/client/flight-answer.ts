@@ -194,6 +194,9 @@ export interface AnswerContext {
   /** Said under a forecast's basis where its odds rest mostly on other planes
    * than one now flying the route (src/api/odds-note.ts); absent elsewhere. */
   oddsNote?: OddsNote;
+  /** In place of a forecast's basis where its odds are lower than usual, no
+   * Starlink plane being down to fly it: the usual odds, and why. */
+  lowOddsNote?: string;
   /** The answer's aircraft is a logged sighting read back, last seen then
    * (unix seconds); absent for an answer made now. */
   seenAt?: number;
@@ -816,10 +819,12 @@ function degradedNote(message: string | undefined): string | null {
 
 /** The sentence a forecast card prints after its basis: a degraded lookup's
  * notice, else the swap caveat when an aircraft is already named, else when a
- * firm answer comes. A dated page's meta description reuses it word for word. */
+ * firm answer comes. Odds lowered for want of a Starlink plane say why
+ * instead. A dated page's meta description reuses it word for word. */
 export function forecastNote(body: CheckFlightBody, ctx: AnswerContext): string {
   return (
     degradedNote(body.message) ??
+    ctx.lowOddsNote ??
     (body.assignment?.tail_number
       ? CHANGE_NOTE
       : checkAgainNote(ctx.aircraftTiming ?? AIRLINE_ASSIGNS, ctx.airlineName, ctx.daysOut))
@@ -1069,8 +1074,9 @@ function answerCard(body: CheckFlightBody, ctx: AnswerContext): FlightAnswer {
     ? `Yes — every aircraft that flies ${fn} has Starlink`
     : `${capitalize(flightPhrase(pred.probability, n))} chance ${on} has Starlink`;
   // The headline already gives the number, so the API's "~N% Starlink probability:" lead goes.
-  const basis =
-    body.confidence === "predicted"
+  const basis = ctx.lowOddsNote
+    ? ""
+    : body.confidence === "predicted"
       ? n > 0
         ? `Based on the aircraft on ${fmt(n)} recent ${fn} flights.`
         : `We haven't seen ${fn} yet, so this is our estimate for flights like it.`
@@ -1079,7 +1085,7 @@ function answerCard(body: CheckFlightBody, ctx: AnswerContext): FlightAnswer {
   // A type rule's headline is the whole answer; the API's sentence would repeat it.
   const detail = typeRule
     ? ""
-    : `${probabilityBar(pred.probability, tone, n)} <p class="mt-3 text-sm text-secondary">${esc(basis)} ${esc(note)}</p>`;
+    : `${probabilityBar(pred.probability, tone, n)} <p class="mt-3 text-sm text-secondary">${basis ? `${esc(basis)} ` : ""}${esc(note)}</p>`;
   const next = typeRule ? null : routeLine(ctx, { odds: pred.probability });
   // Beside odds alone: a type's share, or a named plane, answers another way.
   const planes =

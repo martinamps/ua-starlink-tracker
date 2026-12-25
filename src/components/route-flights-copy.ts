@@ -10,7 +10,7 @@ import type {
   RouteFlightBoard,
   RouteFlightRow,
 } from "../api/route-flights";
-import { fmt, probTier } from "./ui/format";
+import { flightLabel, fmt, probTier } from "./ui/format";
 import { PROB_TIER_TONE, type Tone } from "./ui/tone-classes";
 
 const WEEKDAY_NAME: Record<string, string> = {
@@ -75,6 +75,9 @@ export const flownLabel = (f: NonNullable<RouteFlightRow["flown_share"]>): strin
 
 /** What the forecast rests on, under the big cell. */
 export function oddsBasis(row: RouteFlightRow): string {
+  if (row.usual_probability !== undefined) {
+    return `no Starlink plane so far, usually ${flightLabel(row.usual_probability, row.n_observations)}`;
+  }
   if (row.fleet_share) return fleetLabel(row.fleet_share);
   if (row.flown_share) return flownLabel(row.flown_share);
   return row.basis === "aircraft_type" ? "by type" : recentFlights(row);

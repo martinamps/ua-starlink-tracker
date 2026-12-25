@@ -21,7 +21,8 @@ const TREND = {
 } as const;
 
 function trendHtml(row: RouteFlightRow): string {
-  if (!row.trend) return "";
+  // A trend is the usual odds': none beside odds lowered for one day.
+  if (!row.trend || row.usual_probability !== undefined) return "";
   const t = TREND[row.trend];
   return `<span class="ml-0.5" aria-hidden="true">${t.arrow}</span><span class="sr-only">, ${t.words}</span>`;
 }
@@ -76,6 +77,7 @@ function methodLine(row: RouteFlightRow, h: RouteFlightHistory): string {
   if (row.basis === "aircraft_type") {
     return "Few flights seen; odds follow its aircraft types.";
   }
+  if (row.odds_note) return row.odds_note;
   const base = "Weighted toward recent flights.";
   if (!row.trend) return base;
   const r = h.last_14_days;

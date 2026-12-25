@@ -18,6 +18,7 @@ const trip = (via: string, ratio: number, starlinkHours: number, elapsed: number
     coverage: "full",
     coverage_ratio: ratio,
     expected_starlink_hours: starlinkHours,
+    total_flight_hours: starlinkHours / ratio,
     elapsed_hours: elapsed,
   }) as unknown as Itinerary;
 const order = (...trips: Itinerary[]) => trips.sort(compareItineraries).map((t) => t.via[0]);
@@ -32,11 +33,20 @@ describe("near-equal odds", () => {
   });
 
   test("a trip whose times we don't hold comes after one whose we do", () => {
-    expect(order(trip("IAH", 0.861, 6, null), den)).toEqual(["DEN", "IAH"]);
+    expect(order(trip("IAH", 0.868, 5, null), ord)).toEqual(["ORD", "IAH"]);
   });
 
-  test("clearly better odds still lead, however long the trip", () => {
-    expect(order(ord, trip("IAH", 0.95, 5, 12))).toEqual(["IAH", "ORD"]);
+  test("clearly better odds lead over an hour or two more, not over five", () => {
+    expect(order(ord, trip("IAH", 0.95, 5, 9))).toEqual(["IAH", "ORD"]);
+    expect(order(ord, trip("IAH", 0.95, 5, 12))).toEqual(["ORD", "IAH"]);
+  });
+
+  test("two trips a hair apart in odds, four hours apart in length: the shorter leads", () => {
+    // Bozeman to Madison, 24 Dec 2026: 9.3 hours at 96% stood above 5.4 at 95%.
+    expect(order(trip("ORD", 0.9612, 5.9, 9.3), trip("DEN", 0.9468, 3.6, 5.4))).toEqual([
+      "DEN",
+      "ORD",
+    ]);
   });
 
   test("equal times fall back to the Starlink hours", () => {

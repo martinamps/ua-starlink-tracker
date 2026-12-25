@@ -1,6 +1,7 @@
 /**
- * A partial itinerary's "(any)" positioning leg is priced from the pair's
- * logged nonstops, not the fleet share.
+ * A partial itinerary's other leg is a flight that connects, at its own odds.
+ * With none on record it stays "(any)", priced from the pair's logged
+ * nonstops, not the fleet share.
  *
  * Seen live on 21 Dec: predict_flight_starlink UA929 (ORD→LHR, ~9%) offered
  * "UA3375 + any flight via EWR" at 50% of the trip on Starlink, pricing
@@ -53,6 +54,15 @@ describe("a connection's any-flight leg on a pair whose nonstops are logged", ()
     planRoute(reader(), origin, destination, { maxStops: 2, maxItineraries: 5 })
       .itineraries.filter((it) => it.coverage === "partial")
       .flatMap((it) => it.legs.filter((l) => l.flight_number === "(any)"));
+  /** The ORD-LHR flights leave this many hours after DEN-ORD lands, not the usual four. */
+  const waitAtOrd = (hours: number) =>
+    db
+      .query(
+        `UPDATE flight_assignment_log SET departure_time = departure_time + ?1,
+           arrival_time = arrival_time + ?1
+         WHERE departure_airport = 'ORD' AND arrival_airport = 'LHR'`
+      )
+      .run(hours * 3600);
 
   beforeAll(() => {
     db = makeFreshDb();
@@ -79,7 +89,18 @@ describe("a connection's any-flight leg on a pair whose nonstops are logged", ()
     app = createApp(db);
   });
 
-  test("the leg reads the pair's nonstops, not the mainline share", () => {
+  test("the leg is the first flight that connects, at its own odds", () => {
+    const [trip] = planRoute(reader(), "DEN", "LHR").itineraries;
+    expect(trip.legs.map((l) => l.flight_number)).toEqual(["UA200", "UA958"]);
+    expect(trip.coverage).toBe("partial");
+    expect(trip.schedule).toBe("same_day");
+    expect(trip.connection_minutes?.[0]).toBeGreaterThanOrEqual(60);
+    expect(trip.legs[1].typical_departure).toBeDefined();
+    expect(trip.legs[1].probability).toBeLessThan(0.1);
+  });
+
+  test("with none that connects, the leg reads the pair's nonstops, not the mainline share", () => {
+    waitAtOrd(6);
     expect(loadFleetPriors(reader()).mainline).toBeGreaterThan(0.3);
     const legs = positioningLegs("DEN", "LHR").filter((l) => l.route === "ORD-LHR");
     expect(legs.length).toBeGreaterThan(0);
@@ -109,7 +130,8 @@ describe("a connection's any-flight leg on a pair whose nonstops are logged", ()
       destination: "LHR",
     });
     expect(isError).toBe(false);
-    expect(text, text).toContain("position ORD→LHR (any of its nonstops");
+    expect(text, text).toContain("position ORD→LHR (no connecting flight on record");
+    expect(text, text).toContain("its nonstops average");
     expect(text).not.toMatch(/position ORD→LHR \(mainline, ~3\d%/);
 
     const res = await app.dispatch(

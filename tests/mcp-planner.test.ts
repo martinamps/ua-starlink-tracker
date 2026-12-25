@@ -604,10 +604,13 @@ describe("synthetic connections at usual times", () => {
     expect(undated?.legs.every((l) => l.runs_on_date === undefined)).toBe(true);
   });
 
+  // A week on, same weekday: no flight is on record for the day itself.
+  const LATER = "2027-06-18";
+
   test("the MCP planner says when a time was seen once, not 'usually'", async () => {
     const json = await mcpDirect("UA", factory, "tools/call", {
       name: "plan_starlink_itinerary",
-      arguments: { origin: "SFO", destination: "BOS", date: DATE },
+      arguments: { origin: "SFO", destination: "BOS", date: LATER },
     });
     const text: string = json.result.content[0].text;
     expect(text).toContain("1:00 PM–7:00 PM (seen on 1 day only, not yet a usual time)");
@@ -618,12 +621,23 @@ describe("synthetic connections at usual times", () => {
   test("the MCP planner prints each leg's usual time and the connection", async () => {
     const json = await mcpDirect("UA", factory, "tools/call", {
       name: "plan_starlink_itinerary",
-      arguments: { origin: "SFO", destination: "BOS", date: DATE },
+      arguments: { origin: "SFO", destination: "BOS", date: LATER },
     });
     const text: string = json.result.content[0].text;
     expect(text).toContain("usually 8:00 AM–11:30 AM");
     expect(text).toContain("to connect in DEN");
     expect(text).not.toContain("UA6002");
+  });
+
+  test("on a day both flights are on record for, it prints that day's times as they are", async () => {
+    const json = await mcpDirect("UA", factory, "tools/call", {
+      name: "plan_starlink_itinerary",
+      arguments: { origin: "SFO", destination: "BOS", date: DATE },
+    });
+    const text: string = json.result.content[0].text;
+    expect(text).toContain(", 8:00 AM–11:30 AM)");
+    expect(text).toContain(", 1:00 PM–7:00 PM)");
+    expect(text).not.toMatch(/usually|not yet a usual time|some seen on only/);
   });
 });
 

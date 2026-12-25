@@ -25,7 +25,7 @@ const evidence = (connected: number | null, named = 0): MainlineEvidence => {
 const label = (e: MainlineEvidence, code = "HA") =>
   withMainlineEvidence(
     () => e,
-    () => rollingLabelOverride(code, Date.parse("2026-12-22T12:00:00Z"))
+    () => rollingLabelOverride(code)
   );
 
 describe("what a Hawaiian answer says of the 787s", () => {
@@ -44,7 +44,9 @@ describe("what a Hawaiian answer says of the 787s", () => {
 
   test("no other airline takes Alaska's count", () => {
     for (const code of Object.keys(AIRLINES).filter((c) => c !== "HA")) {
-      expect(label(evidence(0), code), code).toBeNull();
+      // Qatar has words of its own for its 787-9; nobody else has any.
+      if (code === "QR") expect(label(evidence(0), code)).not.toContain("Alaska");
+      else expect(label(evidence(0), code), code).toBeNull();
     }
   });
 

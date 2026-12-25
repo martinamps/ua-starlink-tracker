@@ -43,8 +43,11 @@ describe("qatarEquipmentToWifi", () => {
     ["332", "None"], // A330-200
     ["333", "None"], // A330-300
     ["320", "None"], // A320
-    ["321", "None"], // A321
-    ["21N", "None"], // A321neo
+    // The A321neo, under every code it could be published as: a maybe, stored as
+    // the 787-9's is. Only metrics read this column.
+    ["321", "Rolling"],
+    ["21N", "Rolling"],
+    ["32Q", "Rolling"],
     ["38M", "None"], // 737 MAX
     ["77w", "Starlink"], // case-insensitive
   ])("%s → %s", (code, want) => {
@@ -85,8 +88,11 @@ describe("qatarEquipmentClass (read-time answer class)", () => {
     ["332", "no"],
     ["333", "no"],
     ["320", "no"],
-    ["321", "no"],
-    ["21N", "no"],
+    // Qatar's new A321neo: one report, no word from Qatar, so neither yes nor no.
+    ["321", "unknown"],
+    ["21N", "unknown"],
+    ["32Q", "unknown"],
+    ["32q", "unknown"],
     ["38M", "no"],
     ["73H", "no"],
     ["7M8", "no"],
@@ -96,6 +102,7 @@ describe("qatarEquipmentClass (read-time answer class)", () => {
     ["XXX", "unknown"],
     ["779", "unknown"],
     ["32N", "unknown"],
+    ["32B", "unknown"],
   ])("%p → %s", (code, want) => {
     expect(qatarEquipmentClass(code)).toBe(want);
   });

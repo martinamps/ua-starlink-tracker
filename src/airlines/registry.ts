@@ -6,7 +6,6 @@
 import type { VerificationSource } from "../database/database";
 import type { RolloutStatus, StarlinkStatus } from "../types";
 import { airportCountry } from "../utils/airport-geo";
-import { deadlinePassed } from "../utils/deadline";
 import { isFreighterFamily, normalizeAircraftType } from "./aircraft-families";
 import { alaska787Label, alaskaPhaseNote } from "./rollout-evidence";
 import { type StatedTypeMatch, sasA320neo, virginAtlanticA350 } from "./stated-type";
@@ -473,7 +472,7 @@ export interface AirlineConfig {
     /** Is the tracked roster the rollout's own denominator?
      *
      * False when the roster counts aircraft the programme deliberately excludes
-     * (HA's 717s, QR's narrowbodies and freighters). On-site that nuance is
+     * (HA's 717s, QR's A380s, A320s and freighters). On-site that nuance is
      * carried by the status chip and phaseNote next to the number — but
      * /badge.svg travels alone into third-party READMEs with no such context,
      * so a bare "42 of 61" there would read as a 69%-done rollout the site
@@ -839,7 +838,8 @@ const AIRLINE_DEFS = {
       [/787-?8/i, "B787-8", "787-8"],
       [/787-?9/i, "B787-9", "787-9"],
       [/737/i, "B737", "737"],
-      [/A32[01]|A319/i, "A320", "A320 and A321neo"],
+      [/A321/i, "A321", "A321neo"],
+      [/A320|A319/i, "A320", "A320"],
     ],
     flightHistoryModel: false,
     verifySite: "qatarairways.com",
@@ -1335,9 +1335,11 @@ export function withOperatingPartners(codes: readonly AirlineCode[]): readonly A
 // codes via QATAR_EQUIPMENT. A program change is one edit here, never a
 // per-module sweep.
 
-export type WifiPhase = "confirmed" | "rolling" | "negative";
+/** "unconfirmed": a type nobody but a report speaks for, so it is neither a yes
+ * nor a no, and no install is said to be under way. */
+export type WifiPhase = "confirmed" | "rolling" | "unconfirmed" | "negative";
 
-// QR program truth. 787-9 completion (Qatar's goal below): flip B787-9 to
+// QR program truth. 787-9 completion (QATAR_787_INSTALLS below): flip B787-9 to
 // "confirmed" — both the FR24-name path (typeDeterministicWifi) and the
 // IATA-code path (qatarEquipment) read this table. There is deliberately no
 // bare B787 row: a type string without the sub-variant resolves to no phase
@@ -1346,12 +1348,15 @@ const QATAR_PHASE_BY_FAMILY: Record<string, WifiPhase> = {
   B777: "confirmed", // rollout complete Q2 2025
   A350: "confirmed", // rollout complete Dec 2025
   "B787-8": "confirmed", // sub-fleet complete Aug 2026 (QR release 269475)
-  "B787-9": "rolling", // mid-install — per-flight equipment alone can't decide
+  "B787-9": "rolling", // not confirmed finished — per-flight equipment alone can't decide
   B777F: "negative", // Qatar Cargo — no passenger service
   B747F: "negative",
   A380: "negative", // no installation plan announced
   A330: "negative",
   A320: "negative",
+  // The A321neo, its A321LR included: Qatar took its first (A7-AJH) on December
+  // 16, 2026 and has said nothing we hold of its Wi-Fi (QATAR_A321_REPORT).
+  A321: "unconfirmed",
   B737: "negative",
 };
 
@@ -1436,8 +1441,10 @@ export interface QatarProgrammeState {
   done: string[];
   /** Finished types with aircraft held back, and how many of each. */
   doneExcept: Array<{ name: string; held: number }>;
-  /** Types mid-install. */
+  /** Types begun and not confirmed finished. */
   installing: string[];
+  /** Types with a report and no word from Qatar. */
+  unconfirmed: string[];
   held: number;
   /** What sets the held-back aircraft apart: "second-hand or leased". */
   heldGroups: string;
@@ -1465,68 +1472,65 @@ export function qatarProgrammeState(
     installing: Object.keys(phases)
       .filter((f) => phases[f] === "rolling")
       .map(name),
+    unconfirmed: Object.keys(phases)
+      .filter((f) => phases[f] === "unconfirmed")
+      .map(name),
     held: counted.length,
     heldGroups: [...new Set(counted.map((h) => h.group))].join(" or "),
   };
 }
 
-// Qatar's goal for the 787-9, the one type still "rolling". Its release of
-// August 2026 (Zawya's copy is stamped the 20th and our entry dates it the
-// 21st, so the words name the month): "Qatar Airways remains on track to
-// complete the Starlink rollout across its Boeing 787 fleet by the end of
-// 2026", with the 787-8s already complete. Nothing newer on the 787-9 is
-// held: Qatar's count of November 16, 2026 gives no figure by type. So the
-// goal is said as Qatar's, with its month, never as this site's "due", and
-// once its day is over each place that prints it says no later word is held.
-// "(due end-2026)" stood in every 787-9 flight answer and would have gone on
-// naming a passed date as ahead until someone flipped the phase table.
-const QATAR_787_GOAL_BY = "2026-12-31";
-export const QATAR_787_GOAL_SAID =
-  "on track to finish by the end of 2026, Qatar said in August 2026";
-/** Said after the goal's day, of the installs. True of what this file holds
- * while the 787-9 is "rolling" in the phase table: the count of November 16,
- * 2026 is later than the goal and says nothing of the 787-9s being done. */
-export const QATAR_787_NO_LATER_WORD = "we hold no later word from Qatar that they are finished";
-
-/** The day Qatar named for its 787s is over. */
-export function qatar787GoalPassed(nowMs: number = Date.now()): boolean {
-  return deadlinePassed(QATAR_787_GOAL_BY, nowMs);
-}
-
-const QATAR_787_INSTALLS_AFTER_GOAL = `installs were ${QATAR_787_GOAL_SAID}, and ${QATAR_787_NO_LATER_WORD}`;
+// The 787-9, the one type still "rolling". Qatar's release of August 2026
+// (Zawya's copy is stamped the 20th and our entry dates it the 21st, so the
+// words name the month): "Qatar Airways remains on track to complete the
+// Starlink rollout across its Boeing 787 fleet by the end of 2026", with the
+// 787-8s already complete. Qatar's count of November 16, 2026 gives no figure
+// by type. One Mile at a Time wrote on December 23, 2026 that all the 787s have
+// it, 787-8s and 787-9s, and names no source, so it is said as its report and
+// settles no answer. Every place that speaks of the installs says these three
+// things and none says they are going on now, so the words are as true after
+// 2026 ends as before, with no clock.
+/** What is held of the 787-9's installs, said wherever a 787-9 is answered. */
+export const QATAR_787_INSTALLS =
+  "installs were on track to finish by the end of 2026, Qatar said in August 2026, and One Mile at a Time reported on December 23, 2026 that all of Qatar's 787s have Starlink, but we hold no word from Qatar that they are finished";
+/** The same where there is room for a label only. */
+export const QATAR_787_LABEL = "not confirmed finished";
 
 /** What a by-type flight answer says of an airline's "rolling" types in place
- * of the shared "mid-installation", or null to keep it. That word names no
- * date, but said of Qatar's 787-9 after the day Qatar named it claims an
- * install nobody has told us is still going. Hawaiian's 787s fly for Alaska,
- * whose chart counts them, so they get that count while we hold one. */
-export function rollingLabelOverride(code: AirlineCode, nowMs: number = Date.now()): string | null {
+ * of the shared "mid-installation", or null to keep it. Said of Qatar's 787-9
+ * that word would claim an install nobody has told us is still going.
+ * Hawaiian's 787s fly for Alaska, whose chart counts them, so they get that
+ * count while we hold one. */
+export function rollingLabelOverride(code: AirlineCode): string | null {
   if (code === "HA") return alaska787Label();
-  return code === "QR" && qatar787GoalPassed(nowMs) ? QATAR_787_INSTALLS_AFTER_GOAL : null;
+  return code === "QR" ? QATAR_787_INSTALLS : null;
 }
+
+/** What is held on Qatar's new A321neo, said wherever the type is named while
+ * the phase table lists it "unconfirmed". The article names no source, so it is
+ * printed as a report, with its date, and settles no answer. */
+export const QATAR_A321_REPORT =
+  "One Mile at a Time reported on December 23, 2026 that the first one has Starlink, and we hold no word on it from Qatar";
 
 export const listedTypes = (names: readonly string[]) =>
   names.length > 1 ? `${names.slice(0, -1).join(", ")} and ${names.at(-1)}` : (names[0] ?? "");
 
 /** Qatar's rollout in one line, for the hub, llms.txt, MCP and descriptions.
  * A type is called done only while none of its aircraft is held back. */
-export function qatarPhaseNote(
-  state: QatarProgrammeState = qatarProgrammeState(),
-  nowMs: number = Date.now()
-): string {
+export function qatarPhaseNote(state: QatarProgrammeState = qatarProgrammeState()): string {
   const fleets = (names: string[]) => `${listedTypes(names)} fleet${names.length === 1 ? "" : "s"}`;
   const parts = [
     state.done.length > 0 ? `${fleets(state.done)} done` : null,
     state.doneExcept.length > 0
       ? `${fleets(state.doneExcept.map((t) => t.name))} done except ${state.held} ${state.heldGroups} aircraft that aren't confirmed`
       : null,
-    state.installing.length > 0
-      ? qatar787GoalPassed(nowMs)
-        ? `${listedTypes(state.installing)} ${QATAR_787_INSTALLS_AFTER_GOAL}`
-        : `${listedTypes(state.installing)} installs under way (${QATAR_787_GOAL_SAID})`
-      : null,
+    state.installing.length > 0 ? `${listedTypes(state.installing)} ${QATAR_787_INSTALLS}` : null,
   ].filter((p) => p !== null);
-  return `${parts.join("; ")}. The A380, A330, narrowbodies and freighters are not in the announced programme.`;
+  const unconfirmed =
+    state.unconfirmed.length > 0
+      ? ` The new A321neo (A321LR) isn't confirmed: ${QATAR_A321_REPORT}.`
+      : "";
+  return `${parts.join("; ")}.${unconfirmed} The A380, A330, A320, 737 and freighters are not in the announced programme.`;
 }
 
 /** Aircraft of an airline's finished types that its type rule doesn't settle. */
@@ -1535,13 +1539,14 @@ export function heldBackCount(code: AirlineCode): number {
 }
 
 // Collapse normalizeAircraftType's granular families to QR program families:
-// the program treats the whole 737/A320 lineups uniformly. The 787 is the
+// the program treats the whole 737 and A319/A320 lineups uniformly, and the
+// A321 on its own, since every one Qatar now takes is a neo. The 787 is the
 // opposite — QR's program splits it by sub-variant, which the shared family
 // vocabulary (one B787 for UA/AS consumers) doesn't carry, so read it off the
 // raw type string.
 function qatarProgramFamily(family: string, raw = ""): string {
   if (family.startsWith("B737")) return "B737";
-  if (family === "A319" || family === "A321") return "A320";
+  if (family === "A319") return "A320";
   if (family === "B787") {
     if (/787-8/i.test(raw)) return "B787-8";
     if (/787-9/i.test(raw)) return "B787-9";
@@ -1569,8 +1574,12 @@ const QATAR_EQUIPMENT: Record<string, { family: string; name: string }> = {
   "332": { family: "A330", name: "Airbus A330-200" },
   "333": { family: "A330", name: "Airbus A330-300" },
   "320": { family: "A320", name: "Airbus A320" },
-  "321": { family: "A320", name: "Airbus A321" },
-  "21N": { family: "A320", name: "Airbus A321neo" },
+  // No stored Qatar row has carried an A321 code yet (to December 24, 2026), so
+  // which one it will publish is not known: 32Q is IATA's for the neo, and the
+  // plain 321 would be one too, since no older A321 flies for Qatar any more.
+  "321": { family: "A321", name: "Airbus A321" },
+  "21N": { family: "A321", name: "Airbus A321neo" },
+  "32Q": { family: "A321", name: "Airbus A321neo" },
   "38M": { family: "B737", name: "Boeing 737 MAX 8" },
   "73H": { family: "B737", name: "Boeing 737-800" },
   "7M8": { family: "B737", name: "Boeing 737 MAX 8" },
@@ -1636,7 +1645,9 @@ export function providerLabel(status: StarlinkStatus | null): "Starlink" | "None
 // (unrecognized strings normalize to "other"/"unknown" — no phase).
 //
 // A held-back tail answers "unknown" whatever its type's phase says, so the
-// exception outlives a phase flip (the 787-9 switch included).
+// exception outlives a phase flip (the 787-9 switch included). So does a tail
+// of an unconfirmed type: null would leave the "negative" an A321neo was
+// settled as before it had a phase of its own.
 export function qatarTypeToStarlink(
   aircraftType: string,
   tailNumber?: string,
@@ -1646,7 +1657,8 @@ export function qatarTypeToStarlink(
 ): StarlinkStatus | null {
   if (qatarHeldBackTail(tailNumber)) return "unknown";
   const family = qatarProgramFamily(normalizeAircraftType(aircraftType), aircraftType);
-  return phaseToStatus(phases[family] ?? null);
+  const phase = phases[family] ?? null;
+  return phase === "unconfirmed" ? "unknown" : phaseToStatus(phase);
 }
 
 // HA program truth: Airbus fleet complete (Sep 2024), 787s pending install,

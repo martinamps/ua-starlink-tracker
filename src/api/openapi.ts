@@ -222,7 +222,7 @@ const SCHEMAS: Record<string, Schema> = {
     {
       hasStarlink: orNull(
         bool(
-          "By the scheduled aircraft type: `true` for a type fully fitted, `false` for a type outside Qatar's Starlink programme, `null` for a type still being fitted, mixed equipment, or an answer by odds."
+          "By the scheduled aircraft type: `true` for a type fully fitted, `false` for a type outside Qatar's Starlink programme, `null` for a type still being fitted or not confirmed, mixed equipment, or an answer by odds."
         )
       ),
       airline: str(),
@@ -290,6 +290,13 @@ const SCHEMAS: Record<string, Schema> = {
       typical_departure: str("Usual local departure, such as `8:15 AM`."),
       typical_arrival: str(),
       date: str("Local date the leg flies on, given a searched date."),
+      seen_on_date: bool(
+        "True: an aircraft is down to fly it on `date`, and the times are that day's. False: the Starlink aircraft's schedule is in for the hours it leaves in and none is down to fly it: it may fly on another aircraft or not at all. Absent undated and while those hours aren't in."
+      ),
+      usual_probability: num(
+        "The flight's usual odds, 0 to 1, where `probability` is lower because no Starlink aircraft is down to fly it on `date`."
+      ),
+      odds_note: str("Beside `usual_probability`: why the odds are lower, in a sentence."),
       page: str("This host's answer page for the leg's flight."),
     },
     ["flight_number", "route", "probability"]
@@ -327,7 +334,7 @@ const SCHEMAS: Record<string, Schema> = {
       destination: str(),
       itineraries: arr(
         ref("Itinerary"),
-        "The nonstop first where there is one, then connections by coverage ratio: up to 12 in all, then up to 3 that need a positioning flight on any aircraft (`coverage` `partial`)."
+        "The nonstop first where there is one, then connections by coverage ratio less a little per stop and per hour of the trip: up to 12 in all, then up to 3 with Starlink odds on one leg only (`coverage` `partial`). A leg with no connecting flight on record has the flight number `(any)` and is offered only when nothing else is."
       ),
       baseline: orNull(
         obj(
@@ -338,6 +345,9 @@ const SCHEMAS: Record<string, Schema> = {
             n_observations: int(),
             duration_hours: num(),
             expected_starlink_hours: num(),
+            departed: bool(
+              "Only true, on a search for today: every nonstop on record was due to leave by now."
+            ),
           },
           ["route", "probability", "duration_hours"],
           "The nonstop every connection is measured against."
@@ -368,6 +378,10 @@ const SCHEMAS: Record<string, Schema> = {
       basis: { type: "string", enum: ["flight_history", "aircraft_type"] },
       enough_history: bool(),
       odds_label: str("The odds as shown, such as `93%` or `Not enough history`."),
+      usual_probability: num(
+        "With a date: the flight's usual odds, where `probability` is lower because no Starlink aircraft is down to fly it that day."
+      ),
+      odds_note: str("Beside `usual_probability`: why the odds are lower, in a sentence."),
       aircraft_types: arr(str(), "Most frequent first."),
       assignment: orNull(
         obj(
@@ -712,7 +726,7 @@ const OPS: Op[] = [
     operationId: "planRoute",
     summary: "Itineraries between two airports, ranked by Starlink coverage",
     description:
-      "Nonstops and connections ranked by the expected share of flying time on Starlink. Times are each flight's usual ones from its history, not a day's published schedule: confirm them with the airline before booking.",
+      "Nonstops and connections ranked by the expected share of flying time on Starlink. Times are each flight's usual ones from its history, or the searched day's where it is on record: confirm them with the airline before booking.",
     on: (site) => !isHub(site),
     parameters: () => [
       ...pairParams("Departure"),

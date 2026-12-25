@@ -163,8 +163,10 @@ function refreshAnswer(
   }
   const ctx: AnswerContext = {
     ...config,
-    // The answer fetched below is made now; the served one's sighting date goes.
+    // The answer fetched below is made now; the served one's sighting date
+    // goes, and so does its reason for low odds.
     seenAt: undefined,
+    lowOddsNote: undefined,
     zoneFor: zoneLookup(config.zones),
     nowSec: Math.floor(Date.now() / 1000),
   };

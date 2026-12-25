@@ -174,6 +174,7 @@ export function answerContext(
     ...(dated.routeDropped?.length ? { routeDropped: dated.routeDropped } : {}),
     ...(dated.routeUnread ? { routeUnread: dated.routeUnread } : {}),
     ...(dated.oddsNote ? { oddsNote: dated.oddsNote } : {}),
+    ...(dated.lowOddsNote ? { lowOddsNote: dated.lowOddsNote } : {}),
   };
 }
 
