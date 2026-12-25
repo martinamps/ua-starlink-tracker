@@ -1,0 +1,192 @@
+/**
+ * A plane only the community sheet lists reads as "probably" wherever it is
+ * named: on every page, in every tool's answer, feed and calendar. One such
+ * plane and one we verified fly the same day; each surface that names the
+ * first is read here for a sentence that would make a plain yes of it.
+ */
+
+import type { Database } from "bun:sqlite";
+import { afterEach, beforeEach, describe, expect, setSystemTime, test } from "bun:test";
+import { SITES } from "../src/airlines/registry";
+import { setUnitedChecksStop } from "../src/airlines/united-checks";
+import { setAssignmentFetcher } from "../src/api/flight-verdict";
+import { checkAnyLead } from "../src/client/flight-search";
+import { logFlightAssignments } from "../src/database/assignment-log";
+import { createApp } from "../src/server/app";
+import {
+  addFleet,
+  addFlight,
+  addIndexingHistory,
+  addPlane,
+  bodyOf,
+  jsonOf,
+  makeFreshDb,
+  mcpTool,
+  utc,
+} from "./helpers";
+
+const HOST = SITES.united.canonicalHost;
+const HUB = SITES.airline.canonicalHost;
+const NOW = utc("2027-01-10T15:00:00Z");
+const DATE = "2027-01-11";
+const DEPARTS = utc("2027-01-11T20:00:00Z");
+const DAY = 86_400;
+const LISTED = "N555ZZ";
+const CHECKED = "N556ZZ";
+
+function fixture(): Database {
+  const db = makeFreshDb();
+  for (const [tail, verified] of [
+    [LISTED, false],
+    [CHECKED, true],
+  ] as const) {
+    addPlane(db, tail, verified ? "Starlink" : null);
+    addFleet(db, tail, "confirmed", {
+      verifiedWifi: verified ? "Starlink" : null,
+      verifiedAt: verified ? NOW - 6 * DAY : null,
+    });
+  }
+  db.query(
+    "UPDATE starlink_planes SET listed_at = ?, DateFound = '2027-01-05' WHERE TailNumber = ?"
+  ).run(NOW - 5 * DAY, LISTED);
+  for (const at of [6, 7, 8]) {
+    db.query(
+      `INSERT INTO starlink_verification_log (tail_number, source, checked_at, has_starlink,
+         wifi_provider, aircraft_type, flight_number, tail_confirmed, airline)
+       VALUES (?, 'united', ?, 1, 'Starlink', 'Boeing 737-900', 'UA2222', 1, 'UA')`
+    ).run(CHECKED, NOW - at * DAY);
+  }
+  const fly = (tail: string, flight: string, from: string, to: string, at: number) => {
+    addFlight(db, tail, flight, from, at, { arrivalAirport: to, lastUpdated: NOW - 600 });
+    logFlightAssignments(
+      db,
+      "UA",
+      tail,
+      [
+        {
+          flight_number: flight,
+          departure_airport: from,
+          arrival_airport: to,
+          departure_time: at,
+          arrival_time: at + 3 * 3600,
+        },
+      ],
+      NOW - 600
+    );
+  };
+  fly(LISTED, "UA1111", "SFO", "DEN", DEPARTS);
+  fly(LISTED, "UA1113", "DEN", "SFO", NOW + 3 * 3600);
+  fly(CHECKED, "UA2222", "SFO", "ORD", DEPARTS + 3600);
+  addIndexingHistory(db, LISTED, "SFO", "DEN", NOW);
+  for (let d = 1; d <= 4; d++) fly(LISTED, "UA1111", "SFO", "DEN", DEPARTS - d * DAY);
+  return db;
+}
+
+/** Visible text in sentences, a heading, cell or list row standing alone. */
+const sentences = (body: string) =>
+  body
+    .replace(/<(script|style)\b[^>]*>[\s\S]*?<\/\1>/g, "")
+    .replace(/<\/(p|li|tr|div|h\d|dd|dt|section|summary|title)>|<br\s*\/?>/g, "\n")
+    .replace(/<meta[^>]*content="([^"]*)"[^>]*>/g, "\n$1\n")
+    .replace(/<[^>]+>/g, " ")
+    .split(/\n|(?<=[.?!]) /)
+    .map((l) => l.replace(/\s+/g, " ").trim())
+    .filter((l) => l !== "" && !l.endsWith("?"));
+
+const PLAIN_YES =
+  /\bYes\b|\bhas Starlink|\bnow has\b|on a Starlink plane|verified Starlink aircraft|Starlink confirmed|· Starlink\b/;
+const HEDGED = /probabl|not yet verified|whether/i;
+
+/** The sentences that name `plane` or one of its flights and say a plain yes. */
+const plainYeses = (body: string, plane: RegExp) =>
+  sentences(body).filter((l) => plane.test(l) && PLAIN_YES.test(l) && !HEDGED.test(l));
+
+const THE_LISTED = /N555ZZ|UA111[13]/;
+const THE_CHECKED = /N556ZZ|UA2222/;
+
+/** Each address, and what it has to say of the listed plane. */
+const PAGES: Array<[path: string, says: RegExp]> = [
+  ["/", /1 confirmed on united\.com, 1 probable/],
+  ["/fleet", /Probably Starlink \(listed, not yet verified\)/],
+  [`/fleet/${LISTED}`, /Probably\. N555ZZ probably has Starlink/],
+  ["/check-flight/UA1111", /Probably Starlink/],
+  [`/check-flight/UA1111/${DATE}`, /Probably — UA1111 on Jan 11 has Starlink/],
+  ["/check-flight/UA1113/2027-01-10", /Probably — UA1113 on Jan 10 has Starlink/],
+  ["/route-planner/SFO/DEN", /probably/i],
+  ["/routes/SFO", /3 United departures .* on Starlink planes, 2 of them probably/],
+  ["/routes/DEN", /1 United departure .* is probably on a Starlink plane/],
+  ["/newly-equipped", /Probably Starlink \(listed, not yet verified\)/],
+  ["/feed.xml", /N555ZZ \(Boeing 737-900\) probably has Starlink \(listed, not yet verified\)/],
+  ["/data/starlink-tails.csv", /N555ZZ,.*,listed/],
+  ["/llms.txt", /1 probable/],
+  [`/cal/UA1111/${DATE}.ics`, /SUMMARY:UA1111 SFO→DEN · Probably Starlink/],
+];
+
+const FLIGHT = { flight_number: "UA1111", date: DATE };
+const PAIR = { origin: "SFO", destination: "DEN" };
+const TOOLS: Array<[tool: string, args: Record<string, unknown>, says: RegExp]> = [
+  ["check_flight", FLIGHT, /^Probably — UA1111/],
+  ["predict_flight_starlink", FLIGHT, /Probably — UA1111/],
+  ["search_starlink_flights", PAIR, /tail N555ZZ, probably: listed, not yet verified/],
+  ["list_starlink_aircraft", {}, /Probably \(listed, not yet verified\): N555ZZ/],
+  ["get_fleet_stats", {}, /1 confirmed on united\.com, 1 probable/],
+];
+
+describe.each([
+  ["running", null],
+  ["stopped", { lastAnsweredAt: NOW - 2 * DAY }],
+] as const)("with our checks of united.com %s", (_, stop) => {
+  let db: Database;
+  let app: ReturnType<typeof createApp>;
+  beforeEach(() => {
+    setSystemTime(new Date(NOW * 1000));
+    setUnitedChecksStop(stop);
+    setAssignmentFetcher(async () => []);
+    db = fixture();
+    app = createApp(db);
+  });
+  afterEach(() => {
+    setSystemTime();
+    setUnitedChecksStop(null);
+    setAssignmentFetcher(null);
+    db.close();
+  });
+
+  test.each(PAGES)("%s", async (path, says) => {
+    const { status, text } = await bodyOf(app, path, HOST);
+    expect(status).toBe(200);
+    expect(sentences(text).join(" ")).toMatch(says);
+    expect(plainYeses(text, THE_LISTED)).toEqual([]);
+  });
+
+  test.each(TOOLS)("the tool %s", async (tool, args, says) => {
+    const { text } = await mcpTool(app, HOST, tool, args);
+    expect(text).toMatch(says);
+    expect(plainYeses(text, THE_LISTED)).toEqual([]);
+  });
+
+  test("the two public addresses: true, never verified, and why", async () => {
+    for (const [path, host] of [
+      [`/api/check-flight?flight_number=UA1111&date=${DATE}`, HOST],
+      [`/api/check-any-flight?flight_number=UA1111&date=${DATE}`, HUB],
+    ]) {
+      expect(await jsonOf(app, path, host)).toMatchObject({
+        hasStarlink: true,
+        confidence: "likely",
+        listing: { tail_number: LISTED, listed_at: NOW - 5 * DAY },
+      });
+    }
+  });
+
+  test("the hub's flight box", async () => {
+    const body = (flight: string) =>
+      jsonOf(app, `/api/check-any-flight?flight_number=${flight}&date=${DATE}`, HUB);
+    expect(checkAnyLead(await body("UA1111"), false)?.label).toBe("Probably Starlink");
+    expect(checkAnyLead(await body("UA2222"), false)?.label).toBe("Starlink");
+  });
+
+  test("the rule finds the plain yes of the plane we verified", async () => {
+    const { text } = await bodyOf(app, `/check-flight/UA2222/${DATE}`, HOST);
+    expect(plainYeses(text, THE_CHECKED)).not.toEqual([]);
+  });
+});

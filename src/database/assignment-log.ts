@@ -41,7 +41,8 @@ import {
   FIT_LINE_GID,
   equippedSql,
   heldBackListingSql,
-  modHoldSql,
+  listingHeldSql,
+  observedStarlinkSql,
   settledNegativeJoin,
   shopExitColumnsSql,
   shopExitEndSql,
@@ -52,6 +53,7 @@ import {
   tailEvidence,
 } from "./sql/equipped";
 import { airlineIn, firstReadStampSql, placeholders, scheduleReadRow } from "./sql/fragments";
+import { listedSinceSql } from "./sql/listed-not-counted";
 import { DAY_SEC } from "./sql/windows";
 
 export const ASSIGNMENT_LOG_DDL = `
@@ -177,6 +179,9 @@ export interface AssignmentLogRow {
    * since we never knew what the flight had, and say so. Absent otherwise.
    */
   starlink_taken_back?: true;
+  /** `starlink` is 1 for a plane no reading of ours has settled on Starlink to
+   * this day: it was listed, and a reader is told "probably". */
+  starlink_unverified?: true;
   /** The day that count ended, at the fit line's own calendar (YYYY-MM-DD). */
   starlink_taken_back_on?: string;
 }
@@ -217,7 +222,7 @@ export function tailStarlinkReading(
 ): { flag: number | null; shopExit: boolean } {
   const listed = db
     .query(
-      `SELECT verified_wifi, ${modHoldSql("starlink_planes.TailNumber", "starlink_planes.airline")} AS in_mod,
+      `SELECT verified_wifi, ${listingHeldSql("starlink_planes")} AS in_mod,
               ${shopExitSql("starlink_planes")} AS shop_exit,
               sheet_gid IS '${FIT_LINE_GID}' AS fit_line
        FROM starlink_planes WHERE TailNumber = ?
@@ -723,7 +728,7 @@ export function getAssignmentHistory(
   return historyRows(
     db
       .query(
-        `SELECT *, ${TAKEN_BACK_COLUMN} FROM flight_assignment_log l
+        `SELECT *, ${TAKEN_BACK_COLUMN}, ${UNVERIFIED_COLUMN} FROM flight_assignment_log l
        WHERE ${a.sql} AND flight_number IN (${placeholders(variants)}) AND dep_date = ?
        ORDER BY first_seen ASC, tail_number ASC`
       )
@@ -747,15 +752,19 @@ const TAKEN_BACK_COLUMN = `CASE WHEN l.starlink_shop_exit = 1 AND l.starlink = 1
            AND ${shopExitTakenBackSql("_tb")}
            AND ${FLAG_READ} >= _tb.shop_exit_seen_at AND ${FLAG_READ} < ${shopExitEndSql("_tb")}
          LIMIT 1) END AS taken_back`;
+/** Read as the planes stand now: a check since then turns the "probably" into a yes. */
+const UNVERIFIED_COLUMN = `(l.starlink = 1 AND l.airline = 'UA'
+         AND NOT ${observedStarlinkSql("l.tail_number", "l.airline")}) AS unverified`;
 
 type StoredHistoryRow = AssignmentLogRow & {
   starlink_shop_exit?: number | null;
   taken_back: string | null;
+  unverified: number | null;
 };
 
 function historyRows(rows: StoredHistoryRow[]): AssignmentLogRow[] {
-  return rows.filter(printable).map(({ starlink_shop_exit: _, taken_back, ...r }) => {
-    if (!taken_back) return r;
+  return rows.filter(printable).map(({ starlink_shop_exit: _, taken_back, unverified, ...r }) => {
+    if (!taken_back) return unverified ? { ...r, starlink_unverified: true as const } : r;
     const [end, station] = taken_back.split(" ");
     const at = Number(end);
     return {
@@ -1023,6 +1032,7 @@ function listedLogRowSql(
               CASE WHEN _neg.tail_number IS NOT NULL THEN 1 ELSE 0 END AS settled_negative,
               _neg.verified_wifi AS settled_wifi,
               ${firstReadStampSql("sp")} AS first_read_counted_at,
+              ${listedSinceSql("sp")} AS listed_since,
               ${shopExitColumnsSql("sp")}
        FROM flight_assignment_log l
        ${join} starlink_planes sp ON sp.TailNumber = l.tail_number AND ${listedSql}
@@ -1139,7 +1149,7 @@ export function getFlownAssignmentHistory(
   return historyRows(
     db
       .query(
-        `SELECT *, ${TAKEN_BACK_COLUMN} FROM flown_assignments l
+        `SELECT *, ${TAKEN_BACK_COLUMN}, ${UNVERIFIED_COLUMN} FROM flown_assignments l
        WHERE ${a.sql} AND flight_number IN (${placeholders(variants)}) AND dep_date = ?
        ORDER BY first_seen ASC, tail_number ASC`
       )

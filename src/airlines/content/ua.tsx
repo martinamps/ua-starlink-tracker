@@ -115,8 +115,8 @@ const UAHero = ({ site, stats, fleetTypes }: HeroProps) => {
 
 const howItWorks = (ended: string | null) =>
   ended
-    ? `We combine fleet data from aviation data providers with flight schedules. Until ${ended} we also checked aircraft against the Wi-Fi united.com lists for their flights; since then, new Starlink aircraft come from a community fleet sheet and flights, and are marked "not yet verified".`
-    : 'We combine fleet data from aviation data providers with flight schedules, then check aircraft against the Wi-Fi united.com lists for their flights. An aircraft we count before our checks have settled it is marked "not yet verified".';
+    ? `We combine fleet data from aviation data providers with flight schedules. Until ${ended} we also checked aircraft against the Wi-Fi united.com lists for their flights; since then, new Starlink aircraft come from a community fleet sheet once it has listed them for a day, and are marked "Probably".`
+    : 'We combine fleet data from aviation data providers with flight schedules, then check aircraft against the Wi-Fi united.com lists for their flights. An aircraft we count before our checks have settled it is marked "Probably".';
 
 export const content: AirlineContent = {
   headerStats: (s) => [
@@ -160,8 +160,9 @@ export const content: AirlineContent = {
         <p>
           Yes. <StatInline n={s.starlinkCount} /> of {fmt(s.totalCount)} United aircraft (
           {pct(s.starlinkCount, s.totalCount)}) have Starlink Wi-Fi
-          {s.asOf ? <> as of {s.asOf}</> : null}. {fleetTargetSentence("UA", "United")} The count
-          leaves them out.
+          {s.asOf ? <> as of {s.asOf}</> : null}
+          {s.split ? `: ${s.split}` : ""}. {fleetTargetSentence("UA", "United")} The count leaves
+          them out.
         </p>
       ),
     },
@@ -210,8 +211,8 @@ export const content: AirlineContent = {
           <a href="/check-flight" className={LINK}>
             flight check
           </a>
-          . About two days before departure United assigns the aircraft and you get a firm yes or
-          no. Further out you get the odds, based on the planes that flight has used recently. The{" "}
+          . About two days before departure United assigns the aircraft and you get a yes or no.
+          Further out you get the odds, based on the planes that flight has used recently. The{" "}
           <a href="/chrome" className={LINK}>
             Chrome extension
           </a>{" "}

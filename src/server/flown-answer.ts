@@ -117,6 +117,7 @@ export function flownDepartures(
           ...(record.starlink_taken_back
             ? { starlinkTakenBack: { on: record.starlink_taken_back_on ?? null } }
             : {}),
+          ...(record.starlink_unverified ? { probably: true as const } : {}),
           lastSeen: record.last_seen,
           confirmed,
           near,

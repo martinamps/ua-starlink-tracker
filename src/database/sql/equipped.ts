@@ -25,8 +25,12 @@
  *     equipped until the note lapses or we observe Starlink. A note never
  *     outranks an observation, so a stranger's cell can only withdraw the
  *     sheet's own unobserved listing; an induction note yields to a single
- *     Starlink read, since the jet can't be flying with it otherwise.
+ *     Starlink read, since the jet can't be flying with it otherwise. Nor
+ *     does a United listing count while the listing rule holds it: listed for
+ *     less than a day, or with something else against it
+ *     (database/listing-rule.ts, starlink_planes.listing_hold).
  *  5. listed (sheet, discovery, type rule, community guide), not yet observed.
+ *     On United, whose site our checks read, a reader is told "Probably".
  *     Not our own fit-line listing (FIT_LINE_GID): until our checks settle
  *     Starlink on it, that one counts only as 7.
  *  6. not listed, but united_fleet says 'confirmed' (a settle the listing
@@ -37,7 +41,8 @@
  *     shopExitSql), tied to that fit by the sheet's listing within three
  *     days of the ferry, or by the sheet's own fit note for the jet at that
  *     same line where the line takes one (SHOP_EXIT_LINES' fitNote), from a
- *     line still open when the ferry left (SHOP_EXIT_LINES' closedAt). The listing is the sheet's, or one of our own that
+ *     line still open when the ferry left (SHOP_EXIT_LINES' closedAt), and
+ *     no later than our last check of united.com. The listing is the sheet's, or one of our own that
  *     database/fit-line-listing.ts writes on the note and the exit before
  *     the sheet lists the jet. Outranks 1, 2 and 4 for five days from the
  *     ferry's departure, and nothing after: then the tail is whatever the
@@ -46,6 +51,7 @@
  * Equipped = 3, 5 or 7.
  */
 
+import { unitedChecksStop } from "../../airlines/united-checks";
 import type { StarlinkStatus, WifiProvider } from "../../types";
 import { DAY_SEC, unixNow } from "./windows";
 
@@ -234,6 +240,8 @@ export function shopExitCounts(
   if (["discovery", "type_deterministic"].includes(listing.sheet_gid ?? "")) return false;
   const at = stamp.shop_exit_at;
   if (at === null || stamp.shop_exit_withdrawn_at != null) return false;
+  const stop = unitedChecksStop();
+  if (stop && at >= stop.lastAnsweredAt) return false;
   if (!shopExitLineCounts(stamp.shop_exit_station, stamp.shop_exit_family, at)) return false;
   const near = (t: number | null | undefined) =>
     t != null && Math.abs(at - t) <= SHOP_EXIT_LISTING_SECS;
@@ -264,7 +272,12 @@ export const SQL_NOW = "CAST(strftime('%s', 'now') AS INTEGER)";
  * left (fitNoteTiesSql). Whether it stands or has ended is the caller's clock.
  */
 export function shopExitTiedSql(uf: string): string {
-  return `${shopExitLineSql(uf)}
+  const stop = unitedChecksStop();
+  // The count is an early one that a check of ours then settles. A ferry
+  // since our last check has none to wait for, so it counts nothing: the
+  // sheet's listing decides alone (database/listing-rule.ts).
+  const checked = stop ? `AND ${uf}.shop_exit_at < ${stop.lastAnsweredAt}` : "";
+  return `${shopExitLineSql(uf)} ${checked}
           AND (COALESCE(${listingNearExitSql(uf)}, 0) OR ${fitNoteTiesSql(uf)})`;
 }
 
@@ -600,7 +613,7 @@ export const UNITED_STARLINK_READ_WHERE = `tail_confirmed = 1 AND has_starlink =
   AND source = 'united' AND error IS NULL`;
 
 /** The same for a clean read of something other than Starlink on united.com. */
-const UNITED_OTHER_READ_WHERE = `tail_confirmed = 1 AND has_starlink = 0
+export const UNITED_OTHER_READ_WHERE = `tail_confirmed = 1 AND has_starlink = 0
   AND source = 'united' AND error IS NULL`;
 
 /**
@@ -632,6 +645,12 @@ export function modHoldSql(tailExpr: string, airlineExpr: string): string {
     )`;
 }
 
+/** SQL: the unobserved listing aliased `sp` doesn't count yet (evidence 4): a
+ * hangar note, or the listing rule's own hold (database/listing-rule.ts). */
+export function listingHeldSql(sp: string): string {
+  return `(${sp}.listing_hold IS NOT NULL OR ${modHoldSql(`${sp}.TailNumber`, `${sp}.airline`)})`;
+}
+
 /**
  * SQL: the starlink_planes row aliased `sp` is equipped (evidence 3, 5 or 7).
  * Correlated on the tail, so it embeds anywhere `sp` is in scope. Never NULL:
@@ -651,7 +670,7 @@ export function equippedSql(sp: string): string {
  */
 export function lastingEquippedSql(sp: string): string {
   return `((${sp}.verified_wifi IS 'Starlink'
-      OR (${sp}.verified_wifi IS NULL AND NOT ${modHoldSql(`${sp}.TailNumber`, `${sp}.airline`)}))
+      OR (${sp}.verified_wifi IS NULL AND NOT ${listingHeldSql(sp)}))
     AND NOT ${fitLineUnconfirmedSql(sp)}
     AND NOT EXISTS (
       SELECT 1 FROM united_fleet ${NEG}
@@ -726,7 +745,7 @@ export function observedStarlinkSql(tailExpr: string, airlineExpr: string): stri
  */
 export function inModListingSql(sp: string, neg: string): string {
   return `(${sp}.verified_wifi IS NULL AND ${neg}.tail_number IS NULL
-         AND ${modHoldSql(`${sp}.TailNumber`, `${sp}.airline`)}
+         AND ${listingHeldSql(sp)}
          AND NOT ${shopExitSql(sp)})`;
 }
 

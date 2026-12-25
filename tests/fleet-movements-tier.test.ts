@@ -110,7 +110,7 @@ describe("the last 14 days and the planes' own pages", () => {
     }
     const own = await bodyOf(app, `/fleet/${tail}`, UNITED);
     expect(own.status).toBe(200);
-    expect(own.text.includes("Yes, not yet verified")).toBe(words === LISTED);
+    expect(own.text.includes("probably has Starlink.")).toBe(words === LISTED);
   });
 
   test("a transition on the day a plane is counted gives way to its counted row", () => {

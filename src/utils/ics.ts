@@ -39,6 +39,9 @@ export type WatchVerdict =
       confidence: "verified" | "likely";
       /** listedWording's status for this airline; the united wording when absent. */
       listedStatus?: string;
+      /** Listed, and our checks could verify it and haven't: "Probably", never
+       * a yes. With the sentence that says why the plane counts, where one does. */
+      probably?: { why: string };
     }
   | {
       state: "no";
@@ -178,9 +181,10 @@ export function watchSummary(input: WatchIcsInput): string {
     case "yes": {
       const route = dep && arr ? ` ${toIata(dep)}→${toIata(arr)}` : "";
       const aircraft = verdict.aircraft ? ` (${verdict.aircraft})` : "";
+      const mark = verdict.probably ? "Probably Starlink:" : "Starlink ✅";
       body = input.partial
-        ? `${fn} · Starlink ✅ ${partialTitle(input.partial)}`
-        : `${fn}${route} · Starlink ✅ ${verdict.tail}${aircraft}`;
+        ? `${fn} · ${mark} ${partialTitle(input.partial)}`
+        : `${fn}${route} · ${mark} ${verdict.tail}${aircraft}`;
       break;
     }
     case "no":
@@ -252,13 +256,13 @@ function formatLocalTime(unixSec: number, airport: string | null): string {
 }
 
 /** What a yes for some legs doesn't cover, said before the flight and after it. */
-function notWholeFlight(partial: PartialYes, now: number): string {
+function notWholeFlight(partial: PartialYes, now: number, subject = "the yes"): string {
   // The line after this one (cancelledNote) is about the cancelled legs.
   const standing = partial.others.filter((l) => !l.cancelled);
   const others = otherLegsClauses(standing, now, undefined, (l) =>
     formatLocal(l.lastRead.at, l.origin)
   );
-  return `Not the whole flight: the yes is for ${coveredLegs(partial, " → ")}${others}.`;
+  return `Not the whole flight: ${subject} is for ${coveredLegs(partial, " → ")}${others}.`;
 }
 
 export function watchDescription(input: WatchIcsInput): string[] {
@@ -294,8 +298,9 @@ export function watchDescription(input: WatchIcsInput): string[] {
       lines.push(
         `Aircraft: ${verdict.tail}${verdict.aircraft ? ` (${verdict.aircraft})` : ""} — Starlink ${verdict.confidence === "verified" ? "verified" : (verdict.listedStatus ?? "listed, not yet verified")}.`
       );
+      if (verdict.probably?.why) lines.push(verdict.probably.why);
       if (input.partial) {
-        lines.push(notWholeFlight(input.partial, input.now));
+        lines.push(notWholeFlight(input.partial, input.now, verdict.probably ? "this" : "the yes"));
       }
       break;
     case "no":
@@ -567,7 +572,7 @@ export function flownSummary(fn: string, record: AssignmentLogRow | null): strin
   }
   if (record.starlink === 1) {
     const route = arr ? ` ${toIata(dep)}→${toIata(arr)}` : "";
-    return `Flown: ${fn}${route} · Starlink ✅ ${tail}`;
+    return `Flown: ${fn}${route} · ${record.starlink_unverified ? "probably Starlink" : "Starlink ✅"} ${tail}`;
   }
   if (record.starlink_taken_back) {
     return `Flown: ${fn} · ${tail}, counted as Starlink then, count since taken back`;
@@ -612,7 +617,10 @@ function legsAnswering(legs: readonly DayLeg[], starlink: boolean): PartialYes |
 function flownLegsSummary(fn: string, records: readonly AssignmentLogRow[]): string {
   const legs = records.map(flownLeg);
   const yes = legsAnswering(legs, true);
-  if (yes) return `Flown: ${fn} · Starlink ✅ ${partialTitle(yes)}`;
+  const listed = records.some((r) => r.starlink === 1 && r.starlink_unverified);
+  if (yes) {
+    return `Flown: ${fn} · ${listed ? "probably Starlink" : "Starlink ✅"} ${partialTitle(yes)}`;
+  }
   const no = legsAnswering(legs, false);
   if (no) return `Flown: ${fn} · No Starlink: ${partialTitle(no)}`;
   const pairs = legs.map((l) => `${l.origin}→${l.destination}`).join(" and ");
@@ -631,7 +639,7 @@ function gapBeforeDeparture(record: AssignmentLogRow): string | null {
 function flownAircraft(record: AssignmentLogRow): string[] {
   const had =
     record.starlink === 1
-      ? "it was listed with Starlink at the time"
+      ? `it was listed with Starlink at the time${record.starlink_unverified ? ", and we haven't verified it" : ""}`
       : record.starlink === 0
         ? "it was not a Starlink aircraft at the time"
         : record.starlink_taken_back
@@ -657,7 +665,10 @@ export function flownDescription(input: FlownWatchInput): string[] {
     );
   } else if (!cancelled) {
     const yes = legsAnswering(legs.map(flownLeg), true);
-    if (yes && yes.others.length > 0) lines.push(notWholeFlight(yes, now));
+    if (yes && yes.others.length > 0) {
+      const listed = legs.some((r) => r.starlink === 1 && r.starlink_unverified);
+      lines.push(notWholeFlight(yes, now, listed ? "this" : "the yes"));
+    }
     const several = legs.length > 1;
     const label = (r: AssignmentLogRow) => {
       const { origin, destination } = flownLeg(r);

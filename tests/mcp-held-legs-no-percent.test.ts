@@ -314,9 +314,9 @@ describe("what stays as it was", () => {
     // The yes holds for LAX → ORD only, so it opens as the page heads it.
     const yes = await mcpText(UA, { flight_number: "UA501", date: DATE });
     expect(yes).toStartWith(
-      `⚠️ Starlink on some legs only — UA501 on ${DATE} has Starlink on LAX → ORD (N3SLK, listed, not yet verified); ORD → CLE is on N3UNK, which we haven't checked.`
+      `⚠️ Starlink on some legs only — UA501 on ${DATE} has Starlink on LAX → ORD (N3SLK, verified); ORD → CLE is on N3UNK, which we haven't checked.`
     );
-    expect(yes).toContain("Check united.com or the flight status 24h out to confirm.");
+    expect(yes).toContain("This is not a yes for the whole flight: say which leg has Starlink.");
   });
 
   test("the hub runs no lookup, so it has no tail to name", async () => {

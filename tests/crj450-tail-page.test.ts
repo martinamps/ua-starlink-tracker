@@ -122,7 +122,7 @@ describe("a CRJ450 tail read after the rebuild too", () => {
   });
 
   test("its answer counts its Starlink read as before", () => {
-    expect(page("N963SW").note).toStartWith("One check of ours on united.com read Starlink on it.");
+    expect(page("N963SW").note).toContain(" One check of ours on united.com read Starlink on it.");
   });
 });
 

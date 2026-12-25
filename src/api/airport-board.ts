@@ -48,6 +48,8 @@ export interface AirportBoardDeparture {
   aircraft: string | null;
   /** "verified": Starlink confirmed on that plane; "listed": listed as installed. */
   starlink: "verified" | "listed";
+  /** Listed, where our own checks could have verified it and haven't. */
+  probably?: true;
   /** A partner flies it (Hawaiian, on an Alaska number): no page for the plane here. */
   partner?: true;
 }
@@ -120,6 +122,7 @@ export function buildAirportBoard(
   nowSec = unixNow()
 ): AirportBoard {
   const zone = airportTimezone(airport);
+  const unverified = reader.getUnverifiedTails();
   const departures: AirportBoardDeparture[] = reader
     .getAirportStarlinkDepartures(airport)
     .filter((d) => d.departure_time >= nowSec)
@@ -134,6 +137,7 @@ export function buildAirportBoard(
         tail_number: d.tail_number,
         aircraft: d.aircraft_type ? aircraftName(d.aircraft_type) : null,
         starlink: d.verified && !aircraftOnlySite(cfg) ? "verified" : "listed",
+        ...(unverified.has(d.tail_number) ? { probably: true as const } : {}),
         ...(d.airline !== cfg.code ? { partner: true as const } : {}),
       };
     });
@@ -290,7 +294,10 @@ export function airportDek(board: AirportBoard, { destinations = true } = {}): s
     const to = destinations ? `, to ${fmt(m)} ${plural(m, "destination")}` : "";
     // Planes the chart counts and we can't name may fly more: a floor.
     const count = unnamed ? `At least ${fmt(n)}` : fmt(n);
-    return `${count} ${airline} ${plural(n, "departure")} from ${place} in ${window} ${n === 1 ? "is on a Starlink plane" : "are on Starlink planes"}${to}.`;
+    const listed = board.departures.filter((d) => d.probably).length;
+    const sure = listed === n ? "probably " : "";
+    const some = listed > 0 && listed < n ? `, ${fmt(listed)} of them probably` : "";
+    return `${count} ${airline} ${plural(n, "departure")} from ${place} in ${window} ${n === 1 ? `is ${sure}on a Starlink plane` : `are ${sure}on Starlink planes`}${some}${to}.`;
   }
   // A "none" can only speak for the planes we know have it, the route
   // pages' wording: the chart's unnamed planes may still fly from here.
@@ -346,7 +353,7 @@ export function airportMetaDescription(board: AirportBoard, max: number): string
   if (!next) return lead;
   const short = airportDek(board, { destinations: false });
   const sentence = (opening: string, to: string) =>
-    `${opening} The next is ${next.flight_number} to ${to} on ${next.day} at ${next.time}.`;
+    `${opening} The next is ${next.flight_number} to ${to} on ${next.day} at ${next.time}${next.probably ? " (not yet verified)" : ""}.`;
   return (
     [
       sentence(lead, airportWithCode(next.destination)),

@@ -23,6 +23,7 @@ import { firstFlightLabel, operatorLabel } from "../components/newly-equipped-pa
 import { capitalize, fmt, shortDate, zonedDeparture } from "../components/ui/format";
 import type { Tone } from "../components/ui/tone-classes";
 import { firstReadNote } from "../database/first-read";
+import { listedSentence, listingNote } from "../database/listing-note";
 import type { ScopedReader } from "../database/reader";
 import { shopExitDay, shopExitNote, shopExitTakenBackNote } from "../database/shop-exit";
 import { unixNow } from "../database/sql/windows";
@@ -178,7 +179,7 @@ function boundaryPhrase(r: TailRecord): { at: number; words: string } | null {
 
 const VERDICT: Record<TailAnswerKind, { verdict: string; tone: Tone }> = {
   verified: { verdict: "Yes", tone: "success" },
-  listed: { verdict: "Yes, not yet verified", tone: "success" },
+  listed: { verdict: "Probably", tone: "info" },
   reported: { verdict: "Not confirmed", tone: "warn" },
   observed: { verdict: "Not confirmed", tone: "warn" },
   other: { verdict: "No", tone: "neutral" },
@@ -244,20 +245,20 @@ const PIPELINE_ANSWER: Record<
     verdict: "Not yet",
     tone: "neutral",
     lead: (tail) => `${tail} is being fitted with Starlink, per the community progress sheet.`,
-    note: "This page changes when our own check reads Starlink on the plane.",
+    note: "This page changes when the community fleet sheet lists the plane with Starlink, or our own check reads it.",
   },
   verification_needed: {
     verdict: "Not verified yet",
     tone: "warn",
     lead: (tail) =>
       `The community progress sheet lists ${tail} as fitted with Starlink, awaiting verification.`,
-    note: "An airline's site can take several days to show a new install; this page changes when our own check reads Starlink on the plane.",
+    note: "An airline's site can take several days to show a new install; this page changes when the community fleet sheet lists the plane with Starlink, or our own check reads it.",
   },
   scheduled: {
     verdict: "Not yet",
     tone: "neutral",
     lead: (tail) => `${tail} is queued for a Starlink install, per the community progress sheet.`,
-    note: "This page changes when our own check reads Starlink on the plane.",
+    note: "This page changes when the community fleet sheet lists the plane with Starlink, or our own check reads it.",
   },
 };
 
@@ -333,21 +334,56 @@ function listedNote(r: TailRecord, site: string): string {
   if (r.shopExit) return shopExitNote(r.shopExit, site);
   const { starlink } = r.checks;
   const last = lastCheckClause(site);
+  const since = r.listing?.listed_since ?? null;
+  const listed = since === null ? "" : `${listedSentence(since || null)} `;
   if (starlink > 0) {
     const reads = starlink === 1 ? "One check" : `${fmt(starlink)} checks`;
     if (last) {
-      return `${reads} of ours on ${site} read Starlink on it. Our checks had not settled on Starlink for this aircraft when they ended: ${last}.`;
+      return `${listed}${reads} of ours on ${site} read Starlink on it. Our checks had not settled on Starlink for this aircraft when they ended: ${last}.`;
     }
-    return `${reads} of ours on ${site} read Starlink on it. Our checks of ${site} have not settled on Starlink for this aircraft yet.`;
+    return `${listed}${reads} of ours on ${site} read Starlink on it. Our checks of ${site} have not settled on Starlink for this aircraft yet.`;
   }
   const boundary = boundaryPhrase(r);
   if (boundary && r.checks.before?.total === r.checks.total) {
     return last
-      ? `Our own checks did not confirm it: every one on record came before ${boundary.words}, and ${last}.`
-      : `Our own check of ${site} has not confirmed it yet: every check of ours on record came before ${boundary.words}.`;
+      ? `${listed}Our own checks did not confirm it: every one on record came before ${boundary.words}, and ${last}.`
+      : `${listed}Our own check of ${site} has not confirmed it yet: every check of ours on record came before ${boundary.words}.`;
   }
+  if (since !== null) return `${listingNote(since || null, site)}${readBefore(r, since, site)}`;
   if (last) return `Our own checks did not confirm it: ${last}.`;
   return `Our own check of ${site} has not confirmed it yet.`;
+}
+
+/** What the site showed before the sheet listed the plane: the listing counts
+ * over that reading (database/listing-rule.ts), and the page says so. */
+function readBefore(r: TailRecord, since: number, site: string): string {
+  const { last } = r.checks;
+  if (!last || last.checked_at >= since) return "";
+  return ` Before that listing, on ${shortDate(last.checked_at)}, ${site} showed ${wifiPhrase(last.wifi_provider)}.`;
+}
+
+/** A listing our rule holds back (database/listing-rule.ts), in a sentence, and what it waits for. */
+function heldAnswer(r: TailRecord): { answer: string; note: string } | null {
+  const since = listedSentence(r.listing?.listed_since || null, r.tail);
+  switch (r.reported?.reason) {
+    case "new_listing":
+      return {
+        answer: since,
+        note: "It is not in our count yet: a listing counts once it has stood for a full day.",
+      };
+    case "workbook_mark":
+      return {
+        answer: `${since} The community progress sheet has it ${r.pipeline ? pipelinePhrase(r.pipeline.state, null) : "in the shop or awaiting verification"}.`,
+        note: "It is not in our count. It can count once the progress sheet no longer says so.",
+      };
+    case "many_at_once":
+      return {
+        answer: since,
+        note: "It is not in our count yet: the sheet added many aircraft within a day, and we look at such a batch before we count it.",
+      };
+    default:
+      return null;
+  }
 }
 
 function caseAnswer(
@@ -361,7 +397,7 @@ function caseAnswer(
   if (fitting) {
     return {
       answer: `${tail} is ${fittingPhrase(fitting, utcToday(nowSec * 1000))}, per the community fleet sheet. Not in our count yet.${readingSentence(r, site)}`,
-      note: `The date is the sheet's estimate. ${installNote("This page changes when our own check reads Starlink on the plane.", site)}`,
+      note: `The date is the sheet's estimate. ${installNote("This page changes when that note goes, or our own check reads Starlink on the plane.", site)}`,
     };
   }
   const inPipeline = pipelineAnswer(r);
@@ -379,12 +415,14 @@ function caseAnswer(
       };
     case "listed":
       return {
-        answer: `${tail} is listed with Starlink.`,
+        answer: `${tail} probably has Starlink.`,
         note: `${listedNote(r, site)} It is in our count.`,
       };
     case "reported": {
       const reason = r.reported?.reason ?? "other_provider";
       const count = "It is not in our count.";
+      const held = heldAnswer(r);
+      if (held) return held;
       if (reason === "awaiting_check") {
         const unchecked = (r.reported?.checks_since_listed ?? 0) === 0;
         const before =
@@ -502,7 +540,8 @@ function evidenceFacts(r: TailRecord, site: string, nowSec: number): TailFact[] 
   }
   if (r.firstFlight) {
     facts.push({
-      label: "First seen flying Starlink",
+      label:
+        r.kind === "listed" ? "First flight we saw since listing" : "First seen flying Starlink",
       value: `${firstFlightLabel(r.firstFlight)}, ${date(r.firstFlight.departed_at)}`,
     });
   }

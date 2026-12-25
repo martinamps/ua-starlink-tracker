@@ -36,7 +36,7 @@ import { HeaderStatStrip, PopularFlightsLinks, PopularRoutesLinks, ShareCardLink
 import { Faq, homeFaqItems, homeFaqSections } from "./faq";
 import { FlightSearchForm } from "./flight-search-form";
 import { AircraftList } from "./home/aircraft-list";
-import { homeHeadline } from "./home/headline";
+import { countSplit, homeHeadline } from "./home/headline";
 import { HomeInAir, type HomeInAirData } from "./home/in-air";
 import { AirportBars } from "./home/rollout";
 import { HomeRouteSearch } from "./home/route-search";
@@ -216,13 +216,13 @@ function orderedAircraft(starlink: Aircraft[], flightsByTail: Record<string, Fli
 /**
  * What the home form answers, said before a first-time reader types: any date,
  * and when the answer firms up. Only where the verifier reads the airline's own
- * Wi-Fi listing does a line say when the aircraft is assigned and the yes or no
- * is firm (how-to-check-page.tsx keeps the same rule); elsewhere the answer is
+ * Wi-Fi listing does a line say when the aircraft is assigned and answered for
+ * itself (how-to-check-page.tsx keeps the same rule); elsewhere the answer is
  * about the aircraft once flight data names it. "Odds" only where the check
  * gives a number before the aircraft is known (oddsBeforeAircraft).
  */
 export function homeFormReach(cfg: AirlineConfig): string {
-  if (verifierReadsWifi(cfg)) return "Odds for any date, firm yes or no about 2 days out.";
+  if (verifierReadsWifi(cfg)) return "Odds for any date, your plane about 2 days out.";
   return oddsBeforeAircraft(cfg)
     ? "Odds for any date, firmer once the plane is known."
     : "Any date, firmer once the plane is known.";
@@ -240,6 +240,12 @@ function HomeTitle({ site, stats }: { site: SiteConfig; stats: ContentStats }) {
       <span className="mt-1 block text-xl text-secondary sm:text-2xl">
         {`${headline.count} planes have Starlink${headline.owner ? `, per ${headline.owner}` : ""}`}
       </span>
+      {stats.split && !headline.owner && (
+        <>
+          <span className="sr-only">: </span>
+          <span className="mt-1 block text-sm font-normal text-muted">{stats.split}</span>
+        </>
+      )}
     </>
   );
 }
@@ -279,7 +285,8 @@ export default function Page({
   sinceVisit,
 }: PageProps) {
   const aircraft = orderedAircraft(starlink, flightsByTail);
-  const stats = buildContentStats({
+  const cfg = site.scope === "ALL" ? null : AIRLINES[site.scope];
+  const built = buildContentStats({
     starlinkCount: aircraft.length,
     totalCount: total,
     fleetStats,
@@ -293,6 +300,7 @@ export default function Page({
     programme,
     widebody: widebodyCount(fleetTypes),
   });
+  const stats = { ...built, split: cfg && countSplit(cfg, fleetStats) };
   const features = site.features;
   // The hub has checkFlightPage off and siteAirline() throws there.
   const airline = features.checkFlightPage ? siteAirline(site) : null;

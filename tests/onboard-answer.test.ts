@@ -86,7 +86,7 @@ describe("onboard answer", () => {
     const a = ask(db, "UA2020");
     expect(a.status).toBe("plane");
     expect(a.has_starlink).toBe(true);
-    expect(a.text).toContain("Starlink: listed, not yet verified");
+    expect(a.text).toContain("It probably has Starlink: it is listed, not yet verified.");
     expect(a.text).not.toContain("It has Starlink");
     db.close();
   });

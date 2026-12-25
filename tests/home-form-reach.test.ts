@@ -74,18 +74,18 @@ describe("the home form's line on what it answers", () => {
   );
 
   test.each(airlineSites.map((s) => [s.key]))(
-    "%s: any date, and a firm time only where the airline's own listing is read",
+    "%s: any date, and the plane only where the airline's own listing is read",
     (key) => {
       const cfg = siteAirline(SITES[key]);
       const line = homeFormReach(cfg);
       expect(line).toMatch(/any date/i);
       expect(line.length).toBeLessThanOrEqual(ONE_PHONE_ROW);
       if (verifierReadsWifi(cfg)) {
-        expect(line).toMatch(/firm yes or no/);
+        expect(line).toMatch(/your plane about 2 days out/);
         expect(line).toMatch(/\b2 days\b/);
       } else {
         expect(line).not.toMatch(/\bdays?\b/);
-        expect(line).not.toMatch(/firm yes/);
+        expect(line).not.toMatch(/your plane/);
       }
     }
   );

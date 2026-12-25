@@ -38,6 +38,7 @@ import {
   reconcileConsensus,
   requeueNamedTail,
 } from "../src/database/database";
+import { listingsCheckedSentence } from "../src/database/listing-note";
 import { createReaderFactory } from "../src/database/reader";
 import { applySheetFitLabels } from "../src/database/sheet-fit-labels";
 import { noteShopExit } from "../src/database/shop-exit";
@@ -804,14 +805,17 @@ describe("no page, feed or tool answer says that we check united.com", () => {
     /\b(our|this tracker's) (own )?checks?\b[^.]*\b(still reads?|has not confirmed it yet|have not (settled|confirmed|read)( [a-z]+){0,3} yet|reads it|agrees|run all day)\b/i,
     /united\.com continuously|every few days|\bchecks a day\b/i,
     /when our (own )?check (reads|agrees)|until our check(?!s of united\.com ended)|after our check/i,
-    /only once our checks settle/i,
   ];
+  /** False in either position: a listed plane counts without a check of ours. */
+  const NEVER_SAID = [/only once our checks settle/i];
 
   /** The day of the last check, in the forms the sentences give it. */
   const LAST_CHECK = /\b(until|up to|by|was on) December 25, 2026/;
 
   const claims = (said: Map<string, string>) =>
-    [...said].filter(([s]) => CLAIM.some((c) => c.test(s))).map(([s, where]) => `${where}: ${s}`);
+    [...said]
+      .filter(([s]) => [...CLAIM, ...NEVER_SAID].some((c) => c.test(s)))
+      .map(([s, where]) => `${where}: ${s}`);
 
   test("while the checks are stopped, and the last check is dated wherever a no rests on one", async () => {
     setUnitedChecksStop(STOP);
@@ -828,11 +832,8 @@ describe("no page, feed or tool answer says that we check united.com", () => {
       [HOSTS[0], "/install-rate", mayBeOld],
       [HOSTS[0], `/cal/UA1009/${tomorrow}.ics`, mayBeOld],
       [HOSTS[1], `/api/check-any-flight?flight_number=UA1009&date=${tomorrow}`, mayBeOld],
-      [
-        HOSTS[0],
-        `/timeline/${listedMonth()}`,
-        "until our checks of united.com ended on December 25, 2026",
-      ],
+      // The sheet's day counts a plane here, so no day of a check is needed.
+      [HOSTS[0], `/timeline/${listedMonth()}`, "can enter the count a day later or more"],
       [HOSTS[0], "/fleet/N10015", "did not have Starlink when we last checked"],
     ]) {
       const res = await app.dispatch(req(path, host, { headers: from() }));
@@ -844,8 +845,11 @@ describe("no page, feed or tool answer says that we check united.com", () => {
     setUnitedChecksStop(null);
     const said = await everythingSaid();
     const found = claims(said);
+    expect(found.filter((s) => NEVER_SAID.some((c) => c.test(s)))).toEqual([]);
     for (const c of CLAIM) expect(`${c} ${found.some((s) => c.test(s))}`).toBe(`${c} true`);
-    expect([...said.keys()].filter((s) => LAST_CHECK.test(s))).toEqual([]);
+    // The share of listings our checks bore out is dated in either position.
+    const share = listingsCheckedSentence(now);
+    expect([...said.keys()].filter((s) => LAST_CHECK.test(s) && s !== share)).toEqual([]);
   }, 60_000);
 
   /** A JSON value with every text and number taken out: its names and types. */

@@ -276,7 +276,7 @@ describe("/fleet/{tail}", () => {
   test("the answer comes first, by the one equipped definition", async () => {
     const answers: Record<string, string> = {
       N1VER: "Yes",
-      N2LIST: "Yes, not yet verified",
+      N2LIST: "Probably",
       N3REP: "Not confirmed",
       N4VIA: "No",
       N5NEW: "Not checked yet",

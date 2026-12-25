@@ -146,6 +146,14 @@ import { FLIGHT_NOTICE_DDL, noteAssignmentWrites } from "./flight-notice";
 import { FLOWN_REPORTS_DDL, dropLaunchTestReports } from "./flown-reports";
 import type { InstallDayCount } from "./install-days";
 import {
+  type ListingHold,
+  type MissingRow,
+  holdDrops,
+  listingSpeaksAloneSql,
+  noteListingsCountedAtStart,
+  settleListings,
+} from "./listing-rule";
+import {
   type OperatorOverride,
   alaskaOperatorFromRegistrant,
   applyExpressOperatorsFromFlights,
@@ -176,6 +184,7 @@ import {
   isStarlinkProvider,
   lastingEquippedSql,
   likelyTakenBackSql,
+  listingHeldSql,
   modHoldSql,
   modNoteStandsSql,
   observedStarlinkSql,
@@ -213,6 +222,7 @@ import {
 import {
   independentListingSql,
   listedNotCountedSql,
+  listedSinceSql,
   regionalFlapSql,
   uncountedReason,
 } from "./sql/listed-not-counted";
@@ -430,6 +440,12 @@ export function setupTables(db: Database) {
   // A mainline sheet row's subfleet code ("21C"), for the subfleets an airline
   // announced with Starlink (announced-subfleets.ts).
   addColumn(db, "starlink_planes", "sheet_subfleet", "TEXT");
+  // Since when the sheet lists the plane, and what that listing is worth on
+  // its own (listing-rule.ts).
+  addColumn(db, "starlink_planes", "listed_at", "INTEGER");
+  addColumn(db, "starlink_planes", "listing_hold", "TEXT");
+  addColumn(db, "starlink_planes", "reads_count_from", "INTEGER");
+  addColumn(db, "starlink_planes", "missing_since", "INTEGER");
 
   if (!tableExists(db, "meta")) {
     db.query(
@@ -1026,6 +1042,17 @@ export function setupTables(db: Database) {
   }
 
   migrateMultiAirline(db);
+  // A listing from before listed_at was kept takes the date the roster noted;
+  // one that neither has is left alone (listing-rule.ts).
+  runOnce(db, "date_sheet_listings", () => {
+    db.query(
+      `UPDATE starlink_planes SET listed_at = (
+         SELECT COALESCE(uf.sheet_relisted_at, uf.sheet_listed_at) FROM united_fleet uf
+         WHERE uf.tail_number = starlink_planes.TailNumber AND uf.airline = starlink_planes.airline)
+       WHERE ${SHEET_ROSTER_WHERE} AND listed_at IS NULL`
+    ).run("UA");
+    noteListingsCountedAtStart(db);
+  });
   ensureIndexes(db);
   dropRedundantIndexes(db);
   runOnce(db, "backfill_alaska_regional_operators", () => backfillAlaskaRegionalOperators(db));
@@ -1404,6 +1431,146 @@ function sheetHeldTabs(db: Database, airline: string): ReadonlySet<string> {
   }
 }
 
+/** Meta key: when the sheet's drops of the last 30 days were let through, as
+ * a JSON array of unix seconds (holdDrops). */
+const SHEET_DROPS_META = "sheetDrops";
+
+function acceptedDrops(db: Database, airline: string, now: number): number[] {
+  try {
+    const times: unknown = JSON.parse(getMeta(db, SHEET_DROPS_META, airline) ?? "[]");
+    return Array.isArray(times)
+      ? times.map(Number).filter((t) => t > now - TRAILING_WINDOW_SEC && t <= now)
+      : [];
+  } catch {
+    return [];
+  }
+}
+
+/**
+ * Decide on the planes the sheet's read lists no more, before their rows go
+ * (listing-rule.ts):
+ *  - too many at once, and every one of them stays as it is, marked
+ *    `missing_since`, until a person has looked;
+ *  - one whose last answers from united.com were Starlink stays on those, as a
+ *    find of our own: the sheet's cell never was all that counted it;
+ *  - any other goes with its row.
+ * Returns the tails that stay the sheet's.
+ */
+function settleDrops(
+  db: Database,
+  airline: string,
+  listedNow: readonly Partial<Aircraft>[],
+  now: number,
+  hold: { isHeld: string; heldParams: string[]; readTails?: ReadonlySet<string> }
+): Set<string> {
+  const listed = new Set(listedNow.map((a) => a.TailNumber ?? ""));
+  const held = hold.isHeld ? `(${hold.isHeld})` : "0";
+  const missing = (
+    db
+      .query(
+        `SELECT TailNumber AS tail, missing_since, ${held} AS held_tab,
+                (verified_wifi IS 'Starlink' OR (
+                  SELECT COUNT(*) = 2 AND MIN(has_starlink) = 1 FROM (
+                    SELECT has_starlink FROM starlink_verification_log
+                    WHERE tail_number = TailNumber AND airline = starlink_planes.airline
+                      AND tail_confirmed = 1 AND ${CLEAN_OBSERVATION_WHERE}
+                    ORDER BY checked_at DESC LIMIT 2))) AS read_starlink
+         FROM starlink_planes WHERE ${SHEET_ROSTER_WHERE}`
+      )
+      .all(...hold.heldParams, airline) as Array<
+      MissingRow & { held_tab: number; read_starlink: number }
+    >
+  ).filter((r) => !listed.has(r.tail) && (r.held_tab !== 1 || hold.readTails?.has(r.tail)));
+
+  const accepted = acceptedDrops(db, airline, now);
+  const stays = holdDrops(missing, accepted, now);
+  const list = (tails: Iterable<string>) => JSON.stringify([...tails]);
+  // A plane the sheet lists again is missing no more.
+  db.query(`UPDATE starlink_planes SET missing_since = NULL WHERE ${SHEET_ROSTER_WHERE}`).run(
+    airline
+  );
+  const mark = db.query(
+    `UPDATE starlink_planes SET missing_since = ? WHERE ${SHEET_ROSTER_WHERE} AND TailNumber = ?`
+  );
+  for (const m of missing) if (stays.has(m.tail)) mark.run(m.missing_since ?? now, airline, m.tail);
+  const goes = missing.filter((m) => !stays.has(m.tail));
+  const ours = goes.filter((m) => m.read_starlink === 1).map((m) => m.tail);
+  db.query(
+    `UPDATE starlink_planes SET sheet_gid = 'discovery', sheet_type = 'discovery',
+            listed_at = NULL, listing_hold = NULL, reads_count_from = NULL
+     WHERE ${SHEET_ROSTER_WHERE} AND TailNumber IN (SELECT value FROM json_each(?))`
+  ).run(airline, list(ours));
+  if (ours.length > 0) {
+    info("Sheet dropped these tails; united.com last showed Starlink on them, so they stay", {
+      airline,
+      tails: ours,
+    });
+  }
+  setMeta(db, SHEET_DROPS_META, JSON.stringify([...accepted, ...goes.map(() => now)]), airline);
+  return stays;
+}
+
+/**
+ * The sheet dropped a listing that had set our earlier reads aside
+ * (listing-rule.ts): the roster takes back what those reads say, so the plane
+ * answers as it did before it was listed. A first-read count's tail is left to
+ * closeDelistedFirstReads.
+ */
+function restoreSettles(
+  db: Database,
+  airline: string,
+  tails: readonly string[],
+  now: number
+): void {
+  const open = db.query(
+    `SELECT starlink_status, fleet, airline FROM united_fleet uf
+     WHERE uf.tail_number = ? AND uf.airline = ? AND uf.starlink_status = 'unknown'
+       AND uf.first_read_counted_at IS NULL
+       AND NOT EXISTS (SELECT 1 FROM starlink_planes sp
+                       WHERE sp.TailNumber = uf.tail_number AND sp.airline = uf.airline)`
+  );
+  const settle = db.query(
+    `UPDATE united_fleet SET starlink_status = 'negative', verified_wifi = ?, verified_at = ?
+     WHERE tail_number = ? AND airline = ?`
+  );
+  const lastRead = db.query(
+    `SELECT MAX(checked_at) AS at FROM starlink_verification_log
+     WHERE tail_number = ? AND airline = ? AND tail_confirmed = 1 AND ${CLEAN_OBSERVATION_WHERE}`
+  );
+  for (const tail of tails) {
+    const prev = open.get(tail, airline) as Parameters<typeof emitFleetStatusChange>[0] | null;
+    if (!prev) continue;
+    const { verdict } = computeWifiConsensus(db, tail, {
+      sources: OBSERVED_WIFI_SOURCES,
+      airline,
+      now,
+    });
+    if (verdict === null || verdict === "Starlink") continue;
+    const { at } = lastRead.get(tail, airline) as { at: number | null };
+    settle.run(verdict, at, tail, airline);
+    emitFleetStatusChange(prev, "negative");
+  }
+}
+
+/** The sheet's changes waiting for a person (SHEET_DAILY_LIMIT), by direction. */
+export function heldSheetChanges(
+  db: Database,
+  airline: string
+): { added: string[]; dropped: string[] } {
+  const tails = (where: string) =>
+    (
+      db
+        .query(
+          `SELECT TailNumber AS t FROM starlink_planes WHERE airline = ? AND ${where} ORDER BY t`
+        )
+        .all(airline) as { t: string }[]
+    ).map((r) => r.t);
+  return {
+    added: tails("listing_hold = 'many_at_once'"),
+    dropped: tails("missing_since IS NOT NULL"),
+  };
+}
+
 /** Returns the refusal reason when the parsed roster fails the sanity floor
  * (nothing written), or null when the replace proceeded. */
 export function updateDatabase(
@@ -1448,6 +1615,7 @@ export function updateDatabase(
   const fitLineBefore = new Set<string>();
   const newlyListed: Array<{ tail: string; fleet: string }> = [];
   let operatorOverrides: OperatorOverride[] = [];
+  const now = unixNow();
   db.transaction(() => {
     // Get existing data before clearing the table
     const existingDates = new Map<string, string>();
@@ -1463,12 +1631,15 @@ export function updateDatabase(
         verified_wifi: string | null;
         verified_at: number | null;
         starlink_settled_at: number | null;
+        listed_at: number | null;
+        listing_hold: string | null;
+        reads_count_from: number | null;
       }
     >();
 
     const existingPlanes = db
       .query(
-        "SELECT TailNumber, sheet_gid, DateFound, aircraft, OperatedBy, last_flight_check, last_check_successful, consecutive_failures, verified_wifi, verified_at, starlink_settled_at FROM starlink_planes WHERE airline = ?"
+        "SELECT TailNumber, sheet_gid, DateFound, aircraft, OperatedBy, last_flight_check, last_check_successful, consecutive_failures, verified_wifi, verified_at, starlink_settled_at, listed_at, listing_hold, reads_count_from FROM starlink_planes WHERE airline = ?"
       )
       .all(airline) as {
       TailNumber: string;
@@ -1482,6 +1653,9 @@ export function updateDatabase(
       verified_wifi: string | null;
       verified_at: number | null;
       starlink_settled_at: number | null;
+      listed_at: number | null;
+      listing_hold: string | null;
+      reads_count_from: number | null;
     }[];
 
     for (const plane of existingPlanes) {
@@ -1520,6 +1694,9 @@ export function updateDatabase(
           verified_wifi: plane.verified_wifi,
           verified_at: plane.verified_at,
           starlink_settled_at: plane.starlink_settled_at,
+          listed_at: plane.listed_at,
+          listing_hold: plane.listing_hold,
+          reads_count_from: plane.reads_count_from,
         });
       }
     }
@@ -1534,6 +1711,13 @@ export function updateDatabase(
       .all(airline) as Array<{ tail_number: string; aircraft_type: string }>) {
       fleetAircraftTypes.set(row.tail_number, row.aircraft_type);
     }
+
+    // Before anything goes: the planes this read lists no more.
+    const stays = settleDrops(db, airline, starlinkAircraft, now, {
+      isHeld,
+      heldParams,
+      readTails: hold?.readTails,
+    });
 
     const heldTails = new Set(
       heldTabs.length > 0
@@ -1567,10 +1751,9 @@ export function updateDatabase(
 
     // Update meta data
     // Only delete spreadsheet planes, preserve discovered ones (sheet_gid = 'discovery')
-    db.query(`DELETE FROM starlink_planes WHERE ${SHEET_ROSTER_WHERE}${notHeld}`).run(
-      airline,
-      ...heldParams
-    );
+    db.query(
+      `DELETE FROM starlink_planes WHERE ${SHEET_ROSTER_WHERE}${notHeld} AND missing_since IS NULL`
+    ).run(airline, ...heldParams);
     stampLastUpdated(db, airline, "sheet-scrape");
     setMeta(
       db,
@@ -1616,8 +1799,8 @@ export function updateDatabase(
 
     // Insert aircraft data
     const insertStmt = db.query(`
-      INSERT INTO starlink_planes (aircraft, wifi, sheet_gid, sheet_type, DateFound, TailNumber, OperatedBy, fleet, last_flight_check, last_check_successful, consecutive_failures, verified_wifi, verified_at, starlink_settled_at, airline, sheet_subfleet)
-      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+      INSERT INTO starlink_planes (aircraft, wifi, sheet_gid, sheet_type, DateFound, TailNumber, OperatedBy, fleet, last_flight_check, last_check_successful, consecutive_failures, verified_wifi, verified_at, starlink_settled_at, airline, sheet_subfleet, listed_at, listing_hold, reads_count_from)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
     `);
 
     // Sheet now lists a plane that discovery, or our fit-line listing, found
@@ -1626,7 +1809,7 @@ export function updateDatabase(
     const updateDiscoveredStmt = db.query(`
       UPDATE starlink_planes
       SET aircraft = ?, OperatedBy = ?, fleet = ?, sheet_gid = ?, sheet_type = ?, wifi = ?,
-          sheet_subfleet = ?
+          sheet_subfleet = ?, listed_at = ?
       WHERE TailNumber = ? AND sheet_gid IN ${OWN_LISTING_GIDS} AND airline = ?
     `);
 
@@ -1682,6 +1865,7 @@ export function updateDatabase(
           aircraft.sheet_type ?? "",
           aircraft.WiFi ?? "",
           aircraft.sheet_subfleet || null,
+          now,
           tailNumber,
           airline
         );
@@ -1711,6 +1895,10 @@ export function updateDatabase(
         verified_wifi: null,
         verified_at: null,
         starlink_settled_at: null,
+        // The first read of all finds listings of any age: it dates none.
+        listed_at: existingSheetRows > 0 ? now : null,
+        listing_hold: null,
+        reads_count_from: null,
       };
 
       if (!listedBefore.has(tailNumber)) {
@@ -1733,19 +1921,23 @@ export function updateDatabase(
         verificationData.verified_at,
         verificationData.starlink_settled_at,
         airline,
-        aircraft.sheet_subfleet || null
+        aircraft.sheet_subfleet || null,
+        verificationData.listed_at,
+        verificationData.listing_hold,
+        verificationData.reads_count_from
       );
     }
 
     // A held row is no take-back: nobody has read its tab. Unless the read
     // met the tail on a tab it did read, without Starlink: that row speaks.
     for (const tail of heldTails) {
-      if (!hold?.readTails.has(tail)) continue;
+      if (!hold?.readTails.has(tail) || stays.has(tail)) continue;
       heldTails.delete(tail);
       dropHeldRow?.run(tail, airline, ...heldParams);
     }
     for (const tail of sheetListedBefore) {
-      if (!written.has(tail) && !heldTails.has(tail)) takenBack.push(tail);
+      if (written.has(tail) || heldTails.has(tail) || stays.has(tail)) continue;
+      takenBack.push(tail);
     }
 
     // Purge discovery false-positives that have since verified as not-Starlink
@@ -1753,6 +1945,8 @@ export function updateDatabase(
       "DELETE FROM starlink_planes WHERE sheet_gid = 'discovery' AND verified_wifi IS NOT NULL AND verified_wifi != 'Starlink' AND airline = ?"
     ).run(airline);
     noteListingsDropped(db, airline, listedBefore);
+    restoreSettles(db, airline, takenBack, now);
+    if (airline === "UA") settleListings(db, now);
 
     if (airline === "UA") operatorOverrides = applyExpressOperatorsFromFlights(db);
   })();
@@ -1815,7 +2009,6 @@ export function updateDatabase(
          sheet_bumped_at = ?
      WHERE tail_number = ? AND airline = ?`
   );
-  const now = unixNow();
   const movedToday = (
     db
       .query("SELECT COUNT(*) AS n FROM united_fleet WHERE airline = ? AND sheet_bumped_at > ?")
@@ -2026,6 +2219,7 @@ const installCols = () => `airline, TailNumber, aircraft as Aircraft, OperatedBy
     CASE WHEN verified_wifi = 'Starlink' THEN starlink_settled_at END AS starlink_settled_at,
     ${shopExitColumnsSql("starlink_planes")},
     ${shopExitTimelineColumnsSql("starlink_planes")},
+    ${listedSinceSql("starlink_planes")} AS listed_since,
     CASE WHEN ${observedStarlinkSql("starlink_planes.TailNumber", "starlink_planes.airline")}
       THEN 'verified' ELSE 'listed' END AS tier`;
 
@@ -2048,7 +2242,7 @@ export function getRecentInstalls(
         `SELECT airline, TailNumber, Aircraft, OperatedBy, DateFound, first_read_at,
                 starlink_settled_at, tier, shop_exit,
                 shop_exit_at, shop_exit_station, shop_exit_to, shop_exit_flight,
-                shop_exit_counted_at, shop_exit_confirmed_at FROM (${q.sql})
+                shop_exit_counted_at, shop_exit_confirmed_at, listed_since FROM (${q.sql})
          WHERE rn <= ? ORDER BY DateFound DESC LIMIT ?`
       )
       .all(...q.params, perAirlineCap, limit) as RecentInstall[];
@@ -3139,6 +3333,8 @@ export type FlightAssignmentRow = Flight & {
   /** When the tail was counted on its first Starlink read, while that count
    * waits for the next read (database/first-read.ts); null otherwise. */
   first_read_counted_at?: number | null;
+  /** Since when the community sheet lists an unverified plane (listedSinceSql). */
+  listed_since?: number | null;
 } & Partial<ShopExitColumns>;
 
 /**
@@ -3164,6 +3360,7 @@ export function getFlightAssignments(
        CASE WHEN _neg.tail_number IS NOT NULL THEN 1 ELSE 0 END as settled_negative,
        _neg.verified_wifi as settled_wifi,
        ${firstReadStampSql("sp")} AS first_read_counted_at,
+       ${listedSinceSql("sp")} AS listed_since,
        ${shopExitColumnsSql("sp")}
      FROM upcoming_flights uf
      INNER JOIN starlink_planes sp ON uf.tail_number = sp.TailNumber
@@ -3209,7 +3406,7 @@ export const CLEAN_OBSERVATION_WHERE = `error IS NULL AND has_starlink IS NOT NU
  * names the verification log in the enclosing FROM. The flight predictor
  * still reads such a read: it says truly which plane a flight had that day.
  */
-export function preServiceReadSql(
+function preServiceReadSql(
   nowSec: number,
   log = "starlink_verification_log"
 ): { sql: string; params: SqlParam[] } {
@@ -4599,26 +4796,39 @@ export function getFlightHistorySummary(
 // airline's tail to "verified yes" under its own branding (cross-tenant leak).
 // ─────────────────────────────────────────────────────────────────────────────
 
+export type ListedPlane = {
+  Aircraft: string;
+  OperatedBy: string;
+  fleet: string;
+  /** Since when the sheet lists it, where the listing is unverified (listedSinceSql). */
+  listed_since: number | null;
+  /** 1 where the settle that stands is Starlink, on united.com's reads. */
+  verified: number;
+  /** The listing alone doesn't count yet (listingHeldSql). */
+  held: number;
+} & ShopExitColumns;
+
 export function getStarlinkPlaneByTail(
   db: Database,
   tail: string,
   airline?: AirlineFilter
-): ({ Aircraft: string; OperatedBy: string; fleet: string } & ShopExitColumns) | null {
+): ListedPlane | null {
   // The column is declared `aircraft`, and a row is keyed by the declared
   // name: without the alias the row has no `Aircraft`, and the type is lost.
   // Our own fit-line listing past its count is no listing, as every count
   // reads it, for the minutes until it is taken away.
   const q = withAirline(
-    `SELECT aircraft AS Aircraft, OperatedBy, fleet, ${shopExitColumnsSql("starlink_planes")}
+    `SELECT aircraft AS Aircraft, OperatedBy, fleet,
+            ${listedSinceSql("starlink_planes")} AS listed_since,
+            (airline = 'UA' AND ${observedStarlinkSql("starlink_planes.TailNumber", "starlink_planes.airline")}) AS verified,
+            ${listingHeldSql("starlink_planes")} AS held, ${shopExitColumnsSql("starlink_planes")}
      FROM starlink_planes WHERE TailNumber = ?
        AND NOT ${idleFitLineListingSql("starlink_planes")}`,
     airline,
     "",
     [tail]
   );
-  return db.query(q.sql).get(...q.params) as
-    | ({ Aircraft: string; OperatedBy: string; fleet: string } & ShopExitColumns)
-    | null;
+  return db.query(q.sql).get(...q.params) as ListedPlane | null;
 }
 
 export function getFleetEntryByTail(
@@ -5865,7 +6075,11 @@ export function computeWifiConsensus(
       now,
       () => firstReadFacts(db, tailNumber, opts.airline, now)
     );
-    if (!opts.asSwept || settled.verdict === null || settled.verdict === "Starlink") return settled;
+    if (settled.verdict === null || settled.verdict === "Starlink") return settled;
+    if (outlistedNegatives(db, tailNumber).length > 0) {
+      return { ...settled, verdict: null, reason: `read before the listing: ${settled.reason}` };
+    }
+    if (!opts.asSwept) return settled;
     const codes = airlineCodes(opts.airline);
     return keptUnsettled(db, now, tailNumber).some((r) => codes.includes(r.airline))
       ? { ...settled, verdict: null, reason: `kept unsettled: ${settled.reason}` }
@@ -6651,15 +6865,20 @@ export function reconcileConsensus(
     db.query("SELECT DISTINCT airline FROM starlink_planes").values() as [string][]
   ).map(([a]) => a);
   firstReads.push(...closeDelistedFirstReads(db, now));
+  settleListings(db, now);
   const retrofits = [
     ...new Map(keptUnsettled(db, now).map((r) => [`${r.airline} ${r.tail_number}`, r])).values(),
   ];
+  const outlisted = outlistedNegatives(db);
   let healed = 0;
   for (const airline of airlines) {
-    const skip = new Set(retrofits.filter((r) => r.airline === airline).map((r) => r.tail_number));
+    const skip = new Set(
+      [...retrofits, ...outlisted].filter((r) => r.airline === airline).map((r) => r.tail_number)
+    );
     healed += reconcileAirlineConsensus(db, airline, now, skip, firstReads);
   }
   healed += demoteNegatives(db, retrofits, now);
+  healed += demoteNegatives(db, outlisted, now, { requeue: false });
   return healed + demoteNegatives(db, preServiceNegatives(db, now), now, { requeue: false });
 }
 
@@ -7043,6 +7262,21 @@ function preServiceNegatives(db: Database, now: number): RetrofitCandidate[] {
 }
 
 /**
+ * The tails that the sheet has listed since our reads of another provider, and
+ * that have not been read since (listing-rule.ts, reads_count_from): those
+ * reads are of the plane before its fit, and settle nothing. One with `tail`.
+ */
+function outlistedNegatives(db: Database, tail?: string): RetrofitCandidate[] {
+  return db
+    .query(
+      `SELECT f.tail_number, f.starlink_status, f.fleet, f.airline FROM united_fleet f
+       WHERE ${tail === undefined ? "" : "f.tail_number = ? AND"} f.airline = 'UA'
+         AND ${listingSpeaksAloneSql("f.tail_number", "f.airline")}`
+    )
+    .all(...(tail === undefined ? [] : [tail])) as RetrofitCandidate[];
+}
+
+/**
  * Drop the settle to 'unknown' and, unless told not to, queue a prompt
  * re-check; the next clean check decides. The listing's non-Starlink
  * verified_wifi is cleared with it: syncSpreadsheetToFleet re-derives the
@@ -7129,6 +7363,9 @@ type ListedNotCountedRow = Omit<ReportedInstall, "reason" | "observed_wifi" | "o
   regional_flap: number;
   dated: number;
   note_holds: number;
+  listing_hold: ListingHold | null;
+  read_since: string | null;
+  read_since_at: number | null;
   shop_exit_ended: number;
 };
 
@@ -7156,6 +7393,11 @@ export function getListedNotCounted(
     `(SELECT uf.${column} FROM united_fleet uf
       WHERE uf.tail_number = ${sp}.TailNumber AND uf.airline = ${sp}.airline
         AND uf.starlink_status = 'negative')`;
+  const readSince = (column: string) =>
+    `(SELECT ${column} FROM starlink_verification_log
+      WHERE ${ofTail} AND ${sp}.listing_hold = 'other_reading'
+        AND tail_confirmed = 1 AND has_starlink = 0 AND ${CLEAN_OBSERVATION_WHERE}
+        AND checked_at >= ${sp}.listed_at ORDER BY checked_at DESC LIMIT 1)`;
   // Bound as ?1, never written into the text: db.query() keeps every distinct
   // text prepared (QUERY_CACHE_SIZE), and a clock in it mints one a second.
   const now = opts.now ?? unixNow();
@@ -7181,6 +7423,8 @@ export function getListedNotCounted(
             ) AS first_read_taken_back_reason,
             (${INSTALL_FILTER}) AS dated,
             ${modHoldSql(`${sp}.TailNumber`, `${sp}.airline`)} AS note_holds,
+            listing_hold, ${readSince("wifi_provider")} AS read_since,
+            ${readSince("checked_at")} AS read_since_at,
             CASE WHEN ${shopExitEndedSql(sp)} THEN 1 ELSE 0 END AS shop_exit_ended,
             ${shopExitFactColumnsSql(sp)},
             (SELECT uf.shop_exit_withdrawn_at FROM united_fleet uf
@@ -7220,13 +7464,16 @@ export function getListedNotCounted(
       settledWifi: r.settled_wifi,
       regionalFlap: r.regional_flap === 1,
       noteHolds: r.note_holds === 1,
+      hold: r.listing_hold,
+      readSince: r.read_since,
     });
     if (!why) continue;
     const inLog = r.dated === 1 && (r.DateFound ?? "").slice(0, 10) >= cutoff;
     if (opts.scope === "log" && !inLog) continue;
-    const uncontradicted = why.reason === "awaiting_check" || why.reason === "fit_pending";
+    const uncontradicted = why.reason !== "other_provider" && why.reason !== "no_wifi";
     if (opts.scope === "tail" && !inLog && !uncontradicted) continue;
     const fromListing = why.observedWifi !== null && why.observedWifi === r.listing_wifi;
+    const settledAt = r.settled_wifi === null ? r.read_since_at : r.settled_at;
     out.push({
       airline: r.airline,
       TailNumber: r.TailNumber,
@@ -7235,7 +7482,7 @@ export function getListedNotCounted(
       DateFound: r.DateFound,
       reason: why.reason,
       observed_wifi: why.observedWifi,
-      observed_at: why.observedWifi === null ? null : fromListing ? r.listing_at : r.settled_at,
+      observed_at: why.observedWifi === null ? null : fromListing ? r.listing_at : settledAt,
       last_read_at: r.last_read_at,
       checks_since_listed: r.checks_since_listed,
       first_read_taken_back_at: r.first_read_taken_back_at,

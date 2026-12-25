@@ -62,6 +62,7 @@ describe("/api/data structural contract", () => {
       "lastUpdated",
       "starlinkPlanes",
       "totalCount",
+      "unverifiedTails",
     ]);
     expect(typeof live.totalCount).toBe("number");
     expect(live.totalCount).toBeGreaterThan(0);

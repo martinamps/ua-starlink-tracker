@@ -173,10 +173,10 @@ export default function HowToCheckPage({ site, pageLinks, currentPath }: HowToCh
             {ended
               ? `we saw Starlink on the assigned aircraft ourselves, on ${cfg.verifySite}, by ${ended}`
               : "we saw the assigned aircraft's Wi-Fi ourselves"}
-            . A <span className="font-semibold text-primary">likely yes</span> means that aircraft
-            is in our count, but our checks have not confirmed it{ended ? "" : " yet"}. A{" "}
-            {probability} means we don't know the aircraft yet, so it's based on the flight's recent
-            history. Some {short} aircraft still have older Wi-Fi while the{" "}
+            . A <span className="font-semibold text-primary">probably</span> means that aircraft is
+            in our count, but our checks have not confirmed it{ended ? "" : " yet"}. A {probability}{" "}
+            means we don't know the aircraft yet, so it's based on the flight's recent history. Some{" "}
+            {short} aircraft still have older Wi-Fi while the{" "}
             <a href="/fleet" className="text-accent hover:underline">
               rollout
             </a>{" "}

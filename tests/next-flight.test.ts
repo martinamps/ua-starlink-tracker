@@ -207,13 +207,13 @@ describe("what it says of the answer", () => {
     expect(yes?.trust).toStartWith("Aircraft can be swapped before departure");
   });
 
-  test("a plane listed as Starlink and not yet read is a likely yes", async () => {
+  test("a plane listed as Starlink and not yet read is a probable yes", async () => {
     tomorrowHeld();
-    addPlane(db as Database, "N603UX", "Starlink", { aircraft: "ERJ-175" });
-    addFleet(db as Database, "N603UX", "confirmed", { aircraftType: "ERJ-175" });
+    addPlane(db as Database, "N603UX", null, { aircraft: "ERJ-175" });
+    addFleet(db as Database, "N603UX", "unknown", { aircraftType: "ERJ-175" });
     listed([{ tail_number: "N603UX" }]);
     const { found } = await lookUp(await asks());
-    expect(found?.verdict).toBe(`Likely yes for ${ON}`);
+    expect(found?.verdict).toBe(`Probably for ${ON}`);
     expect(found?.kind).toBe("yes");
   });
 

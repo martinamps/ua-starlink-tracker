@@ -42,6 +42,7 @@
  */
 
 import type { Database } from "bun:sqlite";
+import { unitedChecksStop } from "../airlines/united-checks";
 import { error, info } from "../utils/logger";
 import {
   FIT_LINE_GID,
@@ -148,6 +149,8 @@ function withdrawEnded(db: Database, now: number, tail?: string): string[] {
 
 function listNewExits(db: Database, now: number, tail?: string): string[] {
   const one = tail ? "AND uf.tail_number = ?" : "";
+  // A ferry since our last check counts nothing (shopExitTiedSql).
+  const stop = unitedChecksStop();
   const due = db
     .query(
       `SELECT uf.tail_number AS tail, uf.aircraft_type, uf.fleet, uf.operated_by,
@@ -160,6 +163,7 @@ function listNewExits(db: Database, now: number, tail?: string): string[] {
          AND uf.shop_exit_at + ${SHOP_EXIT_STANDS_SECS} > ?
          AND ${shopExitLineSql("uf")}
          AND ${fitNoteTiesSql("uf")}
+         ${stop ? `AND uf.shop_exit_at < ${stop.lastAnsweredAt}` : ""}
          AND NOT EXISTS (SELECT 1 FROM starlink_planes sp WHERE sp.TailNumber = uf.tail_number)
          AND NOT ${likelyTakenBackSql("uf")}
          AND NOT ${otherReadSinceExitSql("uf")}`

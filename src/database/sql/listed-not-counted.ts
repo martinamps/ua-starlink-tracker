@@ -11,6 +11,7 @@
  */
 
 import { unitedReadsClockSql } from "../../airlines/united-checks";
+import type { ListingHold } from "../listing-rule";
 import { FIT_LINE_GID, UNITED_STARLINK_READ_WHERE, equippedSql, tailEquippedSql } from "./equipped";
 import { sheetSaysStarlink } from "./fragments";
 import { TRAILING_WINDOW_SEC } from "./windows";
@@ -21,6 +22,12 @@ export type UncountedReason =
   /** No verdict of ours stands, and the sheet's own note says the jet is in
    * the shop for its fit, or due in for a shop visit (equipped.ts, evidence 4). */
   | "fit_pending"
+  /** The sheet has listed it for less than a day (listing-rule.ts). */
+  | "new_listing"
+  /** The community progress workbook has it in the shop, or awaiting verification. */
+  | "workbook_mark"
+  /** The sheet listed it among more planes than we let through in a day. */
+  | "many_at_once"
   /** Our check reads a named other provider. */
   | "other_provider"
   /** Our check reads no Wi-Fi, and has never read Starlink on the tail. */
@@ -32,6 +39,17 @@ export function independentListingSql(sp = ""): string {
   const col = (name: string) => (sp ? `${sp}.${name}` : name);
   return `COALESCE(${col("sheet_gid")}, '') NOT IN ('discovery', 'type_deterministic', '${FIT_LINE_GID}')
   AND ${sheetSaysStarlink(col("wifi"))}`;
+}
+
+/**
+ * SQL: since when (unix seconds) the community sheet lists the United plane of
+ * the row aliased `sp`, for a count that rests on that listing: our first read
+ * of it, or the date the install log gives it where that wasn't kept, 0 with
+ * neither. NULL on any other row, a verified one included.
+ */
+export function listedSinceSql(sp: string): string {
+  return `CASE WHEN ${sp}.airline = 'UA' AND ${sp}.verified_wifi IS NULL AND ${independentListingSql(sp)}
+    THEN COALESCE(${sp}.listed_at, CAST(strftime('%s', ${sp}.DateFound) AS INTEGER), 0) END`;
 }
 
 /** SQL over starlink_verification_log (unqualified columns): a clean "no Wi-Fi" read on united.com. */
@@ -95,7 +113,19 @@ export interface UncountedInput {
   regionalFlap: boolean;
   /** A hangar or induction note holds the listing (modHoldSql). */
   noteHolds?: boolean;
+  /** The listing rule's own hold (starlink_planes.listing_hold). */
+  hold?: ListingHold | null;
+  /** The newest reading of another system since the listing, which no verdict
+   * has settled: the "other_reading" hold's. */
+  readSince?: string | null;
 }
+
+/** Holds whose reason stands over an older reading of ours. */
+const HOLD_REASON: Partial<Record<ListingHold, UncountedReason>> = {
+  new: "new_listing",
+  workbook: "workbook_mark",
+  many_at_once: "many_at_once",
+};
 
 /**
  * Why a listed, uncounted tail is uncounted; null for the regional flap, which
@@ -112,6 +142,14 @@ export function uncountedReason(i: UncountedInput): {
   observedWifi: string | null;
 } | null {
   const flap = (wifi: string | null) => !!wifi && isNoWifi(wifi) && i.regionalFlap;
+  const held = i.hold && !i.noteHolds ? HOLD_REASON[i.hold] : undefined;
+  if (held && !flap(i.listingWifi) && !flap(i.settledWifi)) {
+    return { reason: held, observedWifi: null };
+  }
+  if (i.hold === "other_reading" && !i.listingWifi && !i.settledWifi && i.readSince) {
+    const reason = isNoWifi(i.readSince) ? "no_wifi" : "other_provider";
+    return { reason, observedWifi: i.readSince };
+  }
   if (i.listingWifi === null) {
     if (flap(i.settledWifi)) return null;
     return { reason: i.noteHolds ? "fit_pending" : "awaiting_check", observedWifi: null };

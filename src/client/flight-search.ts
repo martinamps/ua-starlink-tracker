@@ -95,6 +95,8 @@ export interface CheckAnyBody {
   reason?: string;
   message?: string;
   flights?: unknown;
+  /** What the count of the plane rests on, where the sheet's listing alone. */
+  listing?: { note: string };
   /** Every leg of the date, on a yes or no that isn't for all of them. */
   legs?: WireDayLeg[];
 }
@@ -230,11 +232,18 @@ function verdictLabel(d: CheckAnyBody): AnswerLead {
     const on = (d.legs ?? [])
       .filter((l) => l.hasStarlink === d.hasStarlink)
       .map((l) => `${l.origin} → ${l.destination}`);
-    const yes = hubYesAhead(d)?.unsure ? "Starlink planned" : "Starlink";
+    // A plane the community sheet lists and our checks never verified. Only
+    // United's answers tell the two apart: elsewhere "likely" is a type's rule.
+    const probably = d.airline === "United Airlines" && d.confidence === "likely";
+    const yes = probably
+      ? "Probably Starlink"
+      : hubYesAhead(d)?.unsure
+        ? "Starlink planned"
+        : "Starlink";
     return d.hasStarlink
       ? on.length > 0
         ? { label: `${yes} on ${on.join(" and ")}`, cls: "text-warn" }
-        : { label: yes, cls: "text-success" }
+        : { label: yes, cls: probably ? "text-accent" : "text-success" }
       : {
           label: on.length > 0 ? `No Starlink on ${on.join(" or ")}` : "No Starlink",
           cls: "text-muted",

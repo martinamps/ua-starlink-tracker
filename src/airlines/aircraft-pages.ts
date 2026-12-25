@@ -473,7 +473,7 @@ export function tenantCopy(code: string): TenantCopy {
 
 export const PROVIDER_NAMES: Record<WifiProvider, string> = {
   starlink: "Starlink",
-  starlink_listed: "Starlink, listed, not yet verified",
+  starlink_listed: "probably Starlink, not yet verified",
   viasat: "Viasat",
   panasonic: "Panasonic",
   thales: "Thales",

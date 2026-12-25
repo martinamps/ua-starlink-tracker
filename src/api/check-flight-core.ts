@@ -51,6 +51,7 @@ import type {
   UnequippedAssignment,
 } from "../database/database";
 import { firstReadNote } from "../database/first-read";
+import { type ListingCount, listingNote } from "../database/listing-note";
 import { newestPerDeparture } from "../database/newest-row";
 import type { Scope, ScopedReader } from "../database/reader";
 import {
@@ -585,6 +586,10 @@ export interface VerdictSummary {
    * 7), until our checks catch up or the count is taken back. Every surface
    * says so. */
   shopExit: ({ tail: string } & ShopExitFacts) | null;
+  /** The named aircraft is counted because the community sheet lists it, and
+   * no check of ours has verified it (database/listing-rule.ts). A surface
+   * says "Probably", the day of the listing, and that we couldn't verify it. */
+  listing: ListingCount | null;
   /** The no is for some of the date's legs only; every surface names them and
    * says what we hold of the rest. Null on any other answer. */
   partNo: PartAnswer | null;
@@ -637,6 +642,26 @@ export function shopExitField(
 }
 
 /**
+ * The additive wire key for `listing`; absent unless the count rests on the
+ * sheet's listing alone. `note` is the sentence every surface shows.
+ */
+export function listingField(
+  summary: VerdictSummary,
+  cfg: Pick<AirlineConfig, "verifySite">
+): Record<string, unknown> {
+  const l = summary.listing;
+  return l
+    ? {
+        listing: {
+          tail_number: l.tail,
+          listed_at: l.listedAt,
+          note: listingNote(l.listedAt, cfg.verifySite),
+        },
+      }
+    : {};
+}
+
+/**
  * The additive wire key for `partNo` and `partYes`: the legs the answer is for
  * and the ones it leaves out. Absent on every other answer, a yes or no for the
  * whole day included.
@@ -646,15 +671,16 @@ export function partField({ partNo, partYes }: VerdictSummary): { legs?: WireDay
   return part ? { legs: part.legs } : {};
 }
 
-/** The sentence a summary's count rests on, for a text answer: a first-read
- * or shop-exit count's own note; empty for any other count. */
+/** The sentence a summary's count rests on, for a text answer: a first-read,
+ * shop-exit or listing count's own note; empty for a verified plane. */
 export function countNoteSentence(
   verdict: AnsweredVerdict,
   cfg: Pick<AirlineConfig, "verifySite">
 ): string {
   const s = verdictSummary(verdict);
   if (s.firstRead) return firstReadNote(s.firstRead.readAt, cfg.verifySite);
-  return s.shopExit ? shopExitNote(s.shopExit, cfg.verifySite) : "";
+  if (s.shopExit) return shopExitNote(s.shopExit, cfg.verifySite);
+  return s.listing ? listingNote(s.listing.listedAt, cfg.verifySite) : "";
 }
 
 /** The additive wire key for `airlineCount`; absent where no count decided. */
@@ -750,6 +776,16 @@ export function listedWording(
   };
 }
 
+/** The answer names a plane our checks could verify and haven't: a surface
+ * says "Probably", never "Yes". An airline whose site shows no Wi-Fi has its
+ * own words (listedWording's siteLimit). */
+export function saysProbably(
+  cfg: Pick<AirlineConfig, "verifierBackend">,
+  confidence: SummaryConfidence | null
+): boolean {
+  return verifierReadsWifi(cfg) && confidence === "likely";
+}
+
 /** What a yes or no says of the date's legs, where it isn't one for all of them. */
 export interface PartAnswer {
   /** The leg on the assignment's plane: "LAX → MCO". */
@@ -798,6 +834,7 @@ export function verdictSummary(verdict: AnsweredVerdict): VerdictSummary {
     airlineCount: null,
     firstRead: null,
     shopExit: null,
+    listing: null,
   };
   switch (verdict.kind) {
     case "scheduled":
@@ -811,6 +848,12 @@ export function verdictSummary(verdict: AnsweredVerdict): VerdictSummary {
         verdict.kind === "scheduled"
           ? shopExitFactsOf(scheduledFlights(verdict)[0])
           : (verdict.starlink[0].shop_exit ?? null);
+      // The listed plane may fly a later leg than the one the answer names.
+      const listed = (
+        verdict.kind === "scheduled"
+          ? verdict.unverified
+          : verdict.starlink.filter((s) => s.confidence !== "verified")
+      ).find((p) => p.listed_since != null);
       return {
         ...none,
         hasStarlink: true,
@@ -819,6 +862,10 @@ export function verdictSummary(verdict: AnsweredVerdict): VerdictSummary {
         partYes: partOf(verdict),
         firstRead: readAt ? { tail: assignment.tail, readAt } : null,
         shopExit: exit && !readAt ? { tail: assignment.tail, ...exit } : null,
+        listing:
+          listed && !readAt && !exit
+            ? { tail: listed.tail_number, listedAt: listed.listed_since || null }
+            : null,
       };
     }
     case "scheduled_no":

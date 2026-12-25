@@ -97,13 +97,15 @@ describe("flight page opening", () => {
     db.close();
   });
 
-  test("a listed aircraft nobody has verified is a likely yes, and says so", async () => {
+  test("a listed aircraft nobody has verified is a probable yes, and says so", async () => {
     const db = makeSyntheticDb();
     addPlane(db, "N603UX", null, { aircraft: "ERJ-175" });
     addFlight(db, "N603UX", FN, "DEN", T, { arrivalAirport: "EWR", lastUpdated: SEEN });
     const { opening } = await page(db);
-    expect(opening).toMatch(/^Likely yes: as of /);
-    expect(opening).toContain("that we have not verified yet.");
+    expect(opening).toMatch(/^Probably: as of /);
+    expect(opening).toContain(
+      "listed this aircraft with Starlink since January 1, 2026. We haven&#x27;t verified it on united.com yet."
+    );
     db.close();
   });
 
@@ -113,7 +115,7 @@ describe("flight page opening", () => {
     addFlight(db, "N601UX", FN, "DEN", NOW + 96 * 3600, { arrivalAirport: "EWR" });
     const { status, opening, rest, html } = await page(db);
     expect(status).toBe(200);
-    expect(opening).not.toMatch(/^(Yes|No|Likely yes): as of/);
+    expect(opening).not.toMatch(/^(Yes|No|Likely yes|Probably): as of/);
     expect(opening).not.toContain("is assigned N");
     expect(opening).toContain(FN);
     expect(opening).toContain("A firm answer comes about 2 days before departure");
@@ -204,12 +206,12 @@ describe("flight page opening", () => {
 describe("flight page search description", () => {
   /** "is assigned N601UX, an E175 with Starlink Wi-Fi." */
   const assignedClause = (sentence: string) => sentence.match(/is assigned .*?\.(?= |$)/)?.[0];
-  const answerWord = (sentence: string) => sentence.match(/^(Yes|No|Likely yes): /)?.[1];
+  const answerWord = (sentence: string) => sentence.match(/^(Yes|No|Likely yes|Probably): /)?.[1];
 
   const cases: Array<[string, (db: Db) => void, string]> = [
     ["yes", (db) => verifiedTail(db, "N601UX"), "N601UX"],
     ["no", (db) => settledNoTail(db, "N602UX", "Panasonic"), "N602UX"],
-    ["likely yes", (db) => addPlane(db, "N603UX", null, { aircraft: "ERJ-175" }), "N603UX"],
+    ["probable", (db) => addPlane(db, "N603UX", null, { aircraft: "ERJ-175" }), "N603UX"],
   ];
 
   test.each(cases)(
@@ -222,7 +224,13 @@ describe("flight page search description", () => {
       expect(answerWord(opening)).toBeDefined();
       for (const said of [description, ogDescription]) {
         expect(answerWord(said)).toBe(answerWord(opening) as string);
-        expect(assignedClause(said)).toBe(assignedClause(opening) as string);
+        // The page dates the listing in a sentence of its own; the description has
+        // room to say only that it is one.
+        const unverified = " listed with Starlink Wi-Fi that we have not verified yet";
+        expect(said.includes(unverified)).toBe(answerWord(opening) === "Probably");
+        expect(assignedClause(said)?.replace(unverified, "")).toBe(
+          assignedClause(opening) as string
+        );
         expect(said).toContain(` ${FN} DEN–EWR on `);
         expect(said).toMatch(/: as of [A-Z][a-z]{2} \d{1,2}, \d{2}:\d{2} UTC, /);
         expect(said).toContain(localYear("DEN", T));
@@ -238,7 +246,7 @@ describe("flight page search description", () => {
     verifiedTail(db, "N601UX");
     addFlight(db, "N601UX", FN, "DEN", NOW + 96 * 3600, { arrivalAirport: "EWR" });
     const { opening, description } = await page(db);
-    expect(opening).not.toMatch(/^(Yes|No|Likely yes): as of/);
+    expect(opening).not.toMatch(/^(Yes|No|Likely yes|Probably): as of/);
     expect(description).toStartWith(`Does United Airlines ${FN}`);
     expect(description).not.toContain("is assigned");
     db.close();
@@ -282,7 +290,7 @@ describe("flight page search description", () => {
     expect(said.length).toBeLessThanOrEqual(MAX);
     expect(clampMetaDescription(said)).toBe(said);
     expect(said).toEndWith("that we have not verified yet.");
-    expect(said).toMatch(/^Likely yes: as of [A-Z][a-z]{2} \d{1,2}, /);
+    expect(said).toMatch(/^Probably: as of [A-Z][a-z]{2} \d{1,2}, /);
     const short = firmDescription(flight, { ...a, verified: true, aircraft: "ERJ-175" }, MAX);
     expect(short).toEndWith("Aircraft can be swapped before departure.");
     expect(short.length).toBeLessThanOrEqual(MAX);

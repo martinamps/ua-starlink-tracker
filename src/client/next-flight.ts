@@ -124,7 +124,7 @@ const ASSIGNED_NO =
  * over several, whose own headline tells them apart. */
 function onePlane(ask: NextFlightAsk, body: CheckFlightBody, answer: FlightAnswer): Found | null {
   const ahead: { ahead?: AheadNote } = answer.ahead ? { ahead: answer.ahead } : {};
-  if (answer.tone === "yes" && body.flights?.length === 1) {
+  if ((answer.tone === "yes" || answer.tone === "probably") && body.flights?.length === 1) {
     const [f] = body.flights;
     const type = f.aircraft_type ?? null;
     const owner = type && ask.wholeTypes?.[normalizeAircraftType(type)];
@@ -134,6 +134,7 @@ function onePlane(ask: NextFlightAsk, body: CheckFlightBody, answer: FlightAnswe
         ...ahead,
         hasStarlink: true,
         verified: body.confidence !== "likely",
+        ...(body.listing ? { listing: body.listing.note } : {}),
         ...(ask.wholeTypes
           ? { basis: owner ? { by: "type", airline: owner } : { by: "list" } }
           : {}),

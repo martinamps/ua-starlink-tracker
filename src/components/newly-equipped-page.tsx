@@ -3,6 +3,7 @@ import { marketingFlightNumber } from "../airlines/flight-number";
 import { AIRLINES, type SiteConfig, verifierReadsWifi } from "../airlines/registry";
 import { checksEndedOn, lastCheckClause } from "../airlines/united-checks";
 import { firstReadNote } from "../database/first-read";
+import { listingNote } from "../database/listing-note";
 import {
   likelyShopExitOf,
   shopExitDay,
@@ -103,8 +104,10 @@ export function listedNotYetVerified(install: RecentInstall): boolean {
   return install.tier === "listed" && !!cfg && verifierReadsWifi(cfg);
 }
 
-/** What the mark means, for a row that carries no first-read note of its own. */
-export function listedNote(site = "united.com"): string {
+/** What the mark means, for a row that carries no first-read note of its own:
+ * the sheet's listing with its date, where the count rests on one. */
+export function listedNote(site = "united.com", since?: number | null): string {
+  if (since != null) return listingNote(since || null, site);
   const last = lastCheckClause(site);
   if (last) {
     return `Listed with Starlink and in our count. We have not confirmed it ourselves: ${last}.`;
@@ -164,7 +167,7 @@ function InstallRow({
         // the tail equipped, not when the antenna went on, so the true first
         // flight is often unknowable. Same wording the syndicated feed uses.
         <div className="text-xs text-muted mt-1">
-          First seen flying Starlink:{" "}
+          {listed ? "First flight we saw since the listing" : "First seen flying Starlink"}:{" "}
           <span className="font-mono text-secondary">{firstFlightLabel(first)}</span>,{" "}
           {monthDay(dayOf ? dayOf(first.departed_at) : first.departed_at)}
         </div>
@@ -179,7 +182,7 @@ function InstallRow({
         </div>
       ) : listed ? (
         <div className="text-xs text-muted mt-1">
-          {listedNote(AIRLINES[install.airline]?.verifySite)}
+          {listedNote(AIRLINES[install.airline]?.verifySite, install.listed_since)}
         </div>
       ) : null}
     </div>
@@ -361,16 +364,21 @@ export default function NewlyEquippedPage({
             <div className={EYEBROW}>Reported, not yet confirmed</div>
             {reported.length === 0 ? (
               <p className="text-sm text-muted">
-                {ended
-                  ? `None right now. When the community fleet sheet lists an aircraft with Starlink that our checks of united.com, the last on ${ended}, read differently, it shows here.`
-                  : "None right now. When the community fleet sheet lists an aircraft with Starlink while our own check of the airline's site holds a different reading of it, it shows here until our check agrees."}
+                None right now. An aircraft that the community fleet sheet lists with Starlink shows
+                here while it isn't in our count: on its first day on the sheet, or while something
+                speaks against the listing.
               </p>
             ) : (
               <>
                 <p className="text-sm text-muted mb-3">
+                  The community fleet sheet lists these aircraft with Starlink. They are not in our
+                  count: they are new on the sheet, or something speaks against the listing, like
+                  our own check of the airline's site. Each row says what. An airline's site can
+                  take several days to show a new install
                   {ended
-                    ? `The community fleet sheet lists these aircraft with Starlink, but our own checks of united.com did not confirm them. The last was on ${ended}, and the site can take several days to show a new install, so some may have Starlink by now. They are not in our count.`
-                    : "The community fleet sheet lists these aircraft with Starlink, but our own check of the airline's site has not confirmed them: it reads something else, or has not read the plane since the listing. They are not in our count. An airline's site can take several days to show a new install; each one moves to the list above when our check agrees."}
+                    ? `, and our last check of united.com was on ${ended}, so some may have Starlink by now`
+                    : ""}
+                  . A plane moves to the list above once nothing holds it back.
                 </p>
                 {reported.slice(0, REPORTED_PANEL_ROWS).map((r) => (
                   <ReportedRow
@@ -392,8 +400,7 @@ export default function NewlyEquippedPage({
                 <p className="text-xs text-muted mt-4">
                   Dates are when we first saw the listing on the sheet, which can be later than the
                   day it was added; "or earlier" marks a day when many listings reached us at once.
-                  A listing stays here for as long as the sheet keeps it
-                  {ended ? "" : " and our check has not agreed"}.
+                  A listing stays here for as long as the sheet keeps it and we don't count it.
                 </p>
               </>
             )}
