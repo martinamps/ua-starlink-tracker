@@ -37,6 +37,16 @@
  *                    canceled | cancelled | cancellation | departed | landed |
  *                    diverted | unknown | missing | other
  *                    (normalizeFlightStatus)                           (12)
+ *   asked:           fr24.list_reply only: 20 | 25 | 50 | other
+ *                    (normalizeListAsked)                              (4)
+ *   rows:            fr24.list_reply only: 0 | 1-19 | 20 | 21-24 | 25 |
+ *                    26-49 | 50 | over_50 | refused | failed
+ *                    (normalizeListRows)                              (10)
+ *   order:           fr24.list_reply only: latest_first | earliest_first |
+ *                    mixed | none (normalizeListOrder)                 (4)
+ *   reach:           fr24.list_reply only: date | gap | later | earlier |
+ *                    unplaced | departed | ahead | none
+ *                    (normalizeListReach)                              (8)
  *   caller:          page | api | extension | mcp | other — fr24 assignments|routes
  *                    status:shed and flight_lookup.untracked only
  *                    (classifyLookupCaller; mcp from the route)          (5)
@@ -1142,6 +1152,41 @@ export function normalizeFlightStatus(raw: string | null | undefined): FlightSta
   return FLIGHT_STATUS_WORD_SET.has(word) ? (word as FlightStatusWord) : "other";
 }
 
+const LIST_ASKED = new Set([20, 25, 50]);
+/** Rows asked of an FR24 list. */
+export const normalizeListAsked = (asked: number): string =>
+  LIST_ASKED.has(asked) ? String(asked) : "other";
+
+/** Rows an FR24 list came back with: the lengths a list is likely cut to stand
+ * alone, so a cut shows as a pile on one of them. */
+export function normalizeListRows(rows: number | "refused" | "failed"): string {
+  if (typeof rows === "string") return rows;
+  if (rows <= 0) return "0";
+  if (rows < 20) return "1-19";
+  if (rows > 50) return "over_50";
+  if (rows === 20 || rows === 25 || rows === 50) return String(rows);
+  return rows < 25 ? "21-24" : "26-49";
+}
+
+const LIST_ORDERS: ReadonlySet<string> = new Set(["latest_first", "earliest_first", "mixed"]);
+export const normalizeListOrder = (raw: string): string => (LIST_ORDERS.has(raw) ? raw : "none");
+
+const LIST_REACHES = [
+  "date",
+  "gap",
+  "later",
+  "earlier",
+  "unplaced",
+  "departed",
+  "ahead",
+  "none",
+] as const;
+/** How far an FR24 list reaches (src/api/fr24-listing.ts). */
+export type ListReach = (typeof LIST_REACHES)[number];
+const LIST_REACH_SET: ReadonlySet<string> = new Set(LIST_REACHES);
+export const normalizeListReach = (raw: string): ListReach =>
+  LIST_REACH_SET.has(raw) ? (raw as ListReach) : "none";
+
 /**
  * Who a shed live lookup was for, on /api/*. `extension` is our own store
  * build only (classifyRequest); `page` is a browser on one of our own pages,
@@ -1781,6 +1826,10 @@ export const COUNTERS = {
   // flight and read: how we know which word means cancelled (CANCELLED_WORDS)
   // — tags: word (normalizeFlightStatus), type (flights|assignments), airline
   FR24_FLIGHT_STATUS: "fr24.flight_status",
+  // One per FR24 list reply: whether the longer list is answered, and whether
+  // it holds the day asked — tags: type (flights|assignments|routes), asked,
+  // rows, order, reach (normalizeList*), airline
+  FR24_LIST_REPLY: "fr24.list_reply",
 
   // HTTP requests
   // tags: method, route (allowlisted), status_code, tenant, client_class,

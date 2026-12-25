@@ -17,6 +17,13 @@ import { flyingOrder } from "../utils/leg-order";
 import { info, warn } from "../utils/logger";
 import { sleep } from "../utils/sleep";
 import { fr24Fetch } from "./fr24-browser-transport";
+import {
+  type ListReply,
+  failedReply,
+  listRowsWithin,
+  noteListReply,
+  resetListRows,
+} from "./fr24-listing";
 import { currentLookupAsker } from "./lookup-budget";
 
 type FlightUpdate = Pick<
@@ -319,6 +326,7 @@ export function resetFr24SlotClock(): void {
   lastSlotOwner = null;
   turnLine = [];
   hadTurn = [];
+  resetListRows();
 }
 
 export const FR24_QUEUE_SHED_MESSAGE = "shed: queue";
@@ -350,6 +358,25 @@ export interface FlightRoute {
 }
 
 type Fr24Fetch = typeof fr24Fetch;
+
+/** The local date a lookup asks about, from the noon UTC it is asked by. */
+const askedDate = (targetDateUnix: number) =>
+  new Date(targetDateUnix * 1000).toISOString().slice(0, 10);
+
+// A plane's list reaches some 60 to 70 hours ahead, which 25 rows hold.
+const PLANE_ROWS = 25;
+const UNDATED_ROUTE_ROWS = 20;
+
+/** A number's rows; a body that isn't FR24's JSON is a reply that failed. */
+function readList(body: string, note: (got: "failed") => unknown): FR24Flight[] {
+  try {
+    const data: FR24Response = JSON.parse(body);
+    return data.result?.response?.data || [];
+  } catch (err) {
+    note("failed");
+    throw err;
+  }
+}
 
 export class FlightRadar24API {
   private baseUrl = "https://api.flightradar24.com/common/v1";
@@ -449,7 +476,7 @@ export class FlightRadar24API {
       async () => {
         // FR24 API expects registration without the leading 'N' for some queries,
         // but works fine with the full registration
-        const url = `${this.baseUrl}/flight/list.json?query=${tailNumber}&fetchBy=reg&page=1&limit=25`;
+        const url = `${this.baseUrl}/flight/list.json?query=${tailNumber}&fetchBy=reg&page=1&limit=${PLANE_ROWS}`;
 
         const response = await this.fetchFr24(url, 30000);
 
@@ -482,13 +509,15 @@ export class FlightRadar24API {
         });
         const data: FR24Response = JSON.parse(response.body);
         const flights = data.result?.response?.data || [];
+        const now = unixNow();
+        noteListReply("flights", PLANE_ROWS, flights, airline, now);
 
         if (flights.length === 0) {
           return [];
         }
 
         countStatusWords(flights, "flights", airline);
-        return parseUpcomingFlights(flights, unixNow(), undefined, {
+        return parseUpcomingFlights(flights, now, undefined, {
           flightNumberSource,
           withCancelled,
           withLanded,
@@ -517,17 +546,21 @@ export class FlightRadar24API {
     // throws Fr24UnavailableError, an FR24 failure throws a plain Error whose
     // message ends in the HTTP status, so the request-path guards can tell a
     // throttle from an outage (flight-verdict.ts, guardedFlightRoutes).
-    const url = `${this.baseUrl}/flight/list.json?query=${encodeURIComponent(flightNumber)}&fetchBy=flight&page=1&limit=20`;
     const startedMs = Date.now();
 
     await this.waitForRateLimit(opts.maxWaitMs);
 
+    // Undated, every row counts, and a long list goes back to routes the
+    // number no longer flies: that ask stays as short as it was.
+    const timeoutMs = assignmentFetchTimeoutMs(opts.deadlineMs, Date.now() - startedMs);
+    const asked = targetDateUnix ? listRowsWithin(timeoutMs, unixNow()) : UNDATED_ROUTE_ROWS;
+    const url = `${this.baseUrl}/flight/list.json?query=${encodeURIComponent(flightNumber)}&fetchBy=flight&page=1&limit=${asked}`;
+    const date = targetDateUnix ? askedDate(targetDateUnix) : undefined;
+    const note = (got: ListReply) => noteListReply("routes", asked, got, airline, unixNow(), date);
+
     let response: Awaited<ReturnType<Fr24Fetch>>;
     try {
-      response = await this.fetchFr24(
-        url,
-        assignmentFetchTimeoutMs(opts.deadlineMs, Date.now() - startedMs)
-      );
+      response = await this.fetchFr24(url, timeoutMs);
     } catch (err) {
       metrics.increment(COUNTERS.VENDOR_REQUEST, {
         vendor: "fr24",
@@ -535,6 +568,7 @@ export class FlightRadar24API {
         status: "error",
         airline,
       });
+      note("failed");
       throw err;
     }
 
@@ -546,11 +580,12 @@ export class FlightRadar24API {
         http_status: String(response.status),
         airline,
       });
+      note(failedReply(response.status));
       throw new Error(`FR24 routes error: ${response.status}`);
     }
 
-    const data: FR24Response = JSON.parse(response.body);
-    const flights = data.result?.response?.data || [];
+    const flights = readList(response.body, note);
+    note(flights);
 
     metrics.increment(COUNTERS.VENDOR_REQUEST, {
       vendor: "fr24",
@@ -624,19 +659,24 @@ export class FlightRadar24API {
       departed_at?: number;
     }>
   > {
-    const url = `${this.baseUrl}/flight/list.json?query=${encodeURIComponent(flightNumber)}&fetchBy=flight&page=1&limit=25`;
     const airline = flightAirlineTag(flightNumber);
     const startedMs = Date.now();
 
     try {
       return await this.retryWithBackoff(
         async () => {
-          const response = await this.fetchFr24(
-            url,
-            assignmentFetchTimeoutMs(opts.deadlineMs, Date.now() - startedMs)
-          );
+          const timeoutMs = assignmentFetchTimeoutMs(opts.deadlineMs, Date.now() - startedMs);
+          const asked = listRowsWithin(timeoutMs, unixNow());
+          const url = `${this.baseUrl}/flight/list.json?query=${encodeURIComponent(flightNumber)}&fetchBy=flight&page=1&limit=${asked}`;
+          const note = (got: ListReply) =>
+            noteListReply("assignments", asked, got, airline, unixNow(), askedDate(targetDateUnix));
+          const response = await this.fetchFr24(url, timeoutMs).catch((err) => {
+            note("failed");
+            throw err;
+          });
 
           if (!response.ok) {
+            note(failedReply(response.status));
             metrics.increment(COUNTERS.VENDOR_REQUEST, {
               vendor: "fr24",
               type: "assignments",
@@ -649,14 +689,14 @@ export class FlightRadar24API {
 
           // Parse before counting success: a 200 Cloudflare interstitial is
           // still a vendor failure.
-          const data: FR24Response = JSON.parse(response.body);
+          const flights = readList(response.body, note);
           metrics.increment(COUNTERS.VENDOR_REQUEST, {
             vendor: "fr24",
             type: "assignments",
             status: "success",
             airline,
           });
-          const flights = data.result?.response?.data || [];
+          note(flights);
           countStatusWords(flights, "assignments", airline);
 
           const cancelled = cancelledEntries(flights);
