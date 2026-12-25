@@ -5177,8 +5177,10 @@ const MULTI_STOP_MIN_GAIN_HOURS = 1.0;
 const STOP_PENALTY = 0.04;
 // Width of one ranking band: options whose scores share a band count as tied.
 const SCORE_BAND = 0.02;
-// What an hour of the trip, door to door, counts for against Starlink share.
-const HOUR_PENALTY = 0.02;
+// What an hour of the trip, door to door, counts for against Starlink share. At
+// half of it, twenty of 957 plans led with a trip over three hours longer than
+// before the shares by type, for the same odds that every leg has Starlink.
+const HOUR_PENALTY = 0.04;
 
 /**
  * Rank score: coverage ratio minus a penalty per stop and per hour of the

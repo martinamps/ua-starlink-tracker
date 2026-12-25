@@ -37,8 +37,13 @@ describe("near-equal odds", () => {
   });
 
   test("clearly better odds lead over an hour or two more, not over five", () => {
-    expect(order(ord, trip("IAH", 0.95, 5, 9))).toEqual(["IAH", "ORD"]);
+    expect(order(ord, trip("IAH", 0.97, 5, 9))).toEqual(["IAH", "ORD"]);
     expect(order(ord, trip("IAH", 0.95, 5, 12))).toEqual(["ORD", "IAH"]);
+  });
+
+  test("twelve points of Starlink aren't worth nearly four hours more", () => {
+    // San Diego to Austin, planned from the schedules of late December 2026.
+    expect(order(trip("SFO", 1, 6.4, 8.9), trip("DEN", 0.88, 4, 5.2))).toEqual(["DEN", "SFO"]);
   });
 
   test("two trips a hair apart in odds, four hours apart in length: the shorter leads", () => {
@@ -50,6 +55,6 @@ describe("near-equal odds", () => {
   });
 
   test("equal times fall back to the Starlink hours", () => {
-    expect(order(ord, trip("IAH", 0.861, 5, 7.05))).toEqual(["IAH", "ORD"]);
+    expect(order(ord, trip("IAH", 0.867, 5, 7.05))).toEqual(["IAH", "ORD"]);
   });
 });
