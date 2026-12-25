@@ -113,9 +113,18 @@ const BREAKER_NULL_STREAK = 15;
 // The same for calls that got no answer at all, once others were answered: the
 // site has stopped answering us partway. An error message is an answer, so a
 // regional error of any length doesn't count here.
-const BREAKER_SILENT_STREAK = 40;
-// After this many unanswered calls in a row each further one is made once.
+const BREAKER_SILENT_STREAK = 20;
+// After this many unanswered calls in a row each further one is made once, and
+// where the last read broke off, this one ends.
 const RETRY_UNTIL_SILENT_STREAK = 3;
+// And the same for a site that drops requests here and there: a read ends once
+// this many got no answer, retries included, and the pages it didn't reach are
+// due in the next one. So the more a site drops, the less it is asked: about 60
+// requests an hour where half are lost. A good read loses under ten.
+const LOST_PER_READ = 30;
+// Such a read counts as broken off if more than this share of it was lost.
+// Below it the site is overloaded rather than turning us away: we go on, slower.
+const BROKEN_OFF_LOST_SHARE = 0.5;
 const BREAKER_MIN_ATTEMPTS = 60;
 const BREAKER_FAILURE_RATIO = 0.5;
 // Stop too when the site answers, but empty: this many pages that had a flight
@@ -548,6 +557,7 @@ export async function ingestQatarSchedule(
   // The day's one try after a refusal, or the read after one that went
   // unanswered: it goes on only if its first call, made once, is answered.
   let trying = held || silentRuns > 0;
+  const silentStreakMax = silentRuns > 0 ? RETRY_UNTIL_SILENT_STREAK : BREAKER_SILENT_STREAK;
 
   const processId = opts.processId ?? PROCESS_ID;
   const runId = `${processId}/${randomUUID()}`;
@@ -660,6 +670,9 @@ export async function ingestQatarSchedule(
   if (entered.resumed && read.ok > 0) trying = held;
   let nullStreak = 0;
   let silentStreak = 0;
+  // Requests this run made, and those of them that got no answer.
+  let requests = 0;
+  let lost = 0;
   // The site stopped answering and the read ended there.
   let brokenOff = false;
   let answeredAt: number | null = null;
@@ -712,6 +725,7 @@ export async function ingestQatarSchedule(
     const sent: RouteCall = {
       once: trying || silentStreak >= RETRY_UNTIL_SILENT_STREAK,
       answered: false,
+      retries: 0,
     };
     try {
       flights = await fetchRoute(origin, destination, date, undefined, sent);
@@ -721,6 +735,8 @@ export async function ingestQatarSchedule(
       // Before the abandoned check: a refusal counts whoever's run it met.
       recordRefusal(db, "qatar_schedule", err, liveMs(), askedAt);
     }
+    requests += 1 + sent.retries;
+    lost += sent.retries + (sent.answered || flights !== null ? 0 : 1);
     // A run the job runner has abandoned (stuck escape) settles its fetches
     // late — its upserts/prune/stamp would regress the successor's schedule
     // under a fresh lastUpdated. Log and discard before any further write.
@@ -747,12 +763,15 @@ export async function ingestQatarSchedule(
       }
       if (
         (nullStreak >= BREAKER_NULL_STREAK && ok === 0) ||
-        silentStreak >= BREAKER_SILENT_STREAK ||
+        silentStreak >= silentStreakMax ||
+        lost >= LOST_PER_READ ||
         (stats.routes_attempted >= BREAKER_MIN_ATTEMPTS &&
           stats.routes_failed / stats.routes_attempted > BREAKER_FAILURE_RATIO)
       ) {
         stats.breaker_tripped = true;
-        brokenOff = !sent.answered;
+        brokenOff =
+          !sent.answered &&
+          (silentStreak >= silentStreakMax || ok === 0 || lost / requests > BROKEN_OFF_LOST_SHARE);
         warn(
           `qatar-schedule-ingester: breaker tripped after ${stats.routes_failed}/${stats.routes_attempted} failed fetches; stopping this run`
         );

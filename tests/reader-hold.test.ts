@@ -19,7 +19,7 @@ import { namedFetcher } from "../scripts/citations/named-fetch";
 import { AIRLINES } from "../src/airlines/registry";
 import { fetchAlaskaFlightStatus } from "../src/api/alaska-status";
 import { resolveFlightVerdict, verdictSummary } from "../src/api/check-flight-core";
-import { fetchByFlight, fetchByRoute } from "../src/api/qatar-status";
+import { type RouteCall, fetchByFlight, fetchByRoute } from "../src/api/qatar-status";
 import { qatarHistoryReason, qatarNoDataReason } from "../src/api/qatar-verdict";
 import {
   getAircraftTypePageData,
@@ -651,7 +651,7 @@ describe("a refusal", () => {
 
   test.each([
     ["every call", 0, 15 + SILENT_RUNS - 1, 1],
-    ["all but a read's first calls", 50, SILENT_RUNS * (50 + 40), 50 + 40],
+    ["all but a read's first calls", 50, 50 + 20 + (SILENT_RUNS - 1) * (50 + 3), 50 + 3],
   ])(
     "Qatar's site dropping %s brings the reads down to one try a day",
     async (_what, answered, firstDay, laterDays) => {
@@ -698,15 +698,20 @@ describe("a refusal", () => {
   test("a silent Qatar read makes its first three calls three times, the rest once", async () => {
     const site = await cutting();
     const db = makeSyntheticDb();
+    const calls: RouteCall[] = [];
     const read = () =>
       ingestQatarSchedule(
         db,
-        (o, d, date, _site, call) => fetchByRoute(o, d, date, site.origin, call),
+        (o, d, date, _site, call) => {
+          if (call) calls.push(call);
+          return fetchByRoute(o, d, date, site.origin, call);
+        },
         undefined,
         { delayMs: 0, clock: () => nowMs }
       );
     await read();
     expect(site.asked.pages).toBe(3 * 3 + 12);
+    expect(calls.map((c) => c.retries)).toEqual([2, 2, 2, ...Array(12).fill(0)]);
     setNow(T0 + HOUR);
     await read();
     expect(site.asked.pages).toBe(3 * 3 + 12 + 1);

@@ -13,7 +13,7 @@ import { hawaiianTypeToStarlink } from "../src/api/alaska-status";
 import type { AlaskaFlightStatus, fetchAlaskaFlightStatus } from "../src/api/alaska-status";
 import { resolveFlightVerdict, verdictTelemetry } from "../src/api/check-flight-core";
 import { Fr24UnavailableError } from "../src/api/flightradar24-api";
-import type { QatarFlight, fetchByRoute } from "../src/api/qatar-status";
+import type { QatarFlight, RouteCall, fetchByRoute } from "../src/api/qatar-status";
 import {
   fetchByFlight as qatarFetchByFlight,
   fetchByRoute as qatarFetchByRoute,
@@ -635,22 +635,38 @@ describe("ingestQatarSchedule: history, coverage, breaker", () => {
     expect(s.outcome).toBe("error");
   });
 
-  test("breaker: a null streak after successes does not stop at 15", async () => {
+  test("breaker: silence after successes stops at 20 in a row, not at 15", async () => {
     let n = 0;
     const s = await run(makeSyntheticDb(), (async () =>
       n++ < 20 ? [] : null) as unknown as typeof fetchByRoute);
-    expect(s.routes_attempted).toBe(60);
+    expect(s.routes_attempted).toBe(20 + 20);
     expect(s.breaker_tripped).toBe(true);
     expect(s.outcome).toBe("partial");
   });
 
-  test("breaker: a >50% failure ratio stops after 60 attempts", async () => {
+  /** Three calls of every five fail, `answered` with an error or not at all. */
+  const mostFail = (answered: boolean) => {
     let n = 0;
-    const s = await run(makeSyntheticDb(), (async () =>
-      n++ % 5 < 3 ? null : []) as unknown as typeof fetchByRoute);
+    return (async (_o: string, _d: string, _date: string, _site?: string, call?: RouteCall) => {
+      if (n++ % 5 >= 3) return [];
+      if (call) call.answered = answered;
+      return null;
+    }) as unknown as typeof fetchByRoute;
+  };
+
+  test("breaker: a >50% failure ratio stops after 60 attempts", async () => {
+    const s = await run(makeSyntheticDb(), mostFail(true));
     expect(s.breaker_tripped).toBe(true);
     expect(s.routes_attempted).toBeGreaterThanOrEqual(60);
     expect(s.routes_attempted).toBeLessThanOrEqual(62);
+    expect(s.outcome).toBe("partial");
+  });
+
+  test("breaker: the same calls unanswered stop the read at the 30th lost request", async () => {
+    const s = await run(makeSyntheticDb(), mostFail(false));
+    expect(s.breaker_tripped).toBe(true);
+    expect(s.routes_failed).toBe(30);
+    expect(s.routes_attempted).toBe(48);
     expect(s.outcome).toBe("partial");
   });
 

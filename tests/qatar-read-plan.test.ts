@@ -7,7 +7,7 @@
 
 import type { Database } from "bun:sqlite";
 import { describe, expect, test } from "bun:test";
-import type { QatarFlight, fetchByRoute } from "../src/api/qatar-status";
+import type { QatarFlight, RouteCall, fetchByRoute } from "../src/api/qatar-status";
 import { getQatarFetchCoverage, recordQatarFetchCoverage } from "../src/database/database";
 import { readerStatus } from "../src/database/reader-hold";
 import { readSourceState } from "../src/database/source-health";
@@ -103,12 +103,27 @@ function standIn(db: Database, start: string) {
       }));
   };
   let fails: (page: Page) => boolean = () => false;
+  let drops: () => boolean = () => false;
+  let requests = 0;
   let empty = false;
-  const fetch = (async (origin: string, destination: string, date: string) => {
+  const fetch = (async (
+    origin: string,
+    destination: string,
+    date: string,
+    _site?: string,
+    call?: RouteCall
+  ) => {
     now += 500;
+    requests++;
     const page = { origin, destination, date };
     asked.push({ page: keyOf(page), at: now / 1000 });
     if (fails(page)) return null;
+    // As fetchByRoute does: a lost request is made again, twice at most.
+    for (let tries = call?.once ? 1 : 3; drops(); requests++, now += 2000) {
+      if (--tries === 0) return null;
+      if (call) call.retries++;
+    }
+    if (call) call.answered = true;
     if (empty) return [];
     return flightsOf(page).map(
       ({ fn, t }): QatarFlight => ({
@@ -147,6 +162,15 @@ function standIn(db: Database, start: string) {
     failWhen: (f: (page: Page) => boolean) => {
       fails = f;
     },
+    /** Loses requests one by one, at random but the same on every run. */
+    dropShare: (share: number) => {
+      let seed = 11;
+      drops = () => {
+        seed = (seed * 16807) % 2147483647;
+        return seed / 2147483647 < share;
+      };
+    },
+    requests: () => requests,
   };
 }
 
@@ -262,7 +286,63 @@ describe("while Qatar's site gives nothing", () => {
     expect(readerStatus(db, "qatar_schedule").state).toBe("paused");
     // A quiet hour's read can end before the silence is long enough to count;
     // what it missed makes the next one longer.
-    expect(calls.reduce((a, b) => a + b, 0)).toBeLessThan(1000);
+    expect(calls.reduce((a, b) => a + b, 0)).toBeLessThan(700);
+    db.close();
+  });
+
+  test.each([
+    [0.8, 200, "paused"],
+    [2 / 3, 200, "paused"],
+    [1 / 3, 3500, "reading"],
+    [0.1, 3500, "reading"],
+  ])(
+    "it drops %p of the requests, here and there: under %p a day, retries and all, and %s",
+    async (share, most, state) => {
+      const { db, q, day } = await settled();
+      q.dropShare(share);
+      for (let d = 0; d < 3; d++) {
+        const before = q.requests();
+        await day();
+        expect(q.requests() - before).toBeLessThan(most);
+      }
+      expect(readerStatus(db, "qatar_schedule").state).toBe(state as "paused" | "reading");
+      db.close();
+    }
+  );
+
+  test.each([1, 0.8, 0.5, 0.2])(
+    "a bad four hours, %p of the requests lost, pause nobody: the reads after them are whole",
+    async (share) => {
+      const { db, q } = await settled();
+      q.dropShare(share);
+      for (let h = 0; h < 4; h++) await q.read();
+      q.dropShare(0);
+      const { stats } = await q.read();
+      expect(stats).toMatchObject({ outcome: "success", routes_failed: 0, breaker_tripped: false });
+      expect(readerStatus(db, "qatar_schedule")).toMatchObject({ state: "reading", silentRuns: 0 });
+      db.close();
+    }
+  );
+
+  test("where a third is lost, the flights about to leave are still read", async () => {
+    const { db, q, day } = await settled();
+    q.dropShare(1 / 3);
+    await day();
+    const from = q.now();
+    await day();
+    const ages: number[] = [];
+    for (const [origin, destination] of ROUTES) {
+      for (const date of ["2026-12-14", "2026-12-15"]) {
+        const page = { origin, destination, date };
+        const reads = q.asked.filter((c) => c.page === keyOf(page)).map((c) => c.at);
+        for (const { t } of q.flightsOf(page)) {
+          if (t < from || t > q.now()) continue;
+          ages.push((t - Math.max(...reads.filter((r) => r <= t))) / H);
+        }
+      }
+    }
+    expect(ages.length).toBeGreaterThan(100);
+    expect(Math.max(...ages)).toBeLessThan(6);
     db.close();
   });
 

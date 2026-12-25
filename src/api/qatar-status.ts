@@ -106,6 +106,8 @@ export interface RouteCall {
   /** Out: the site sent data or an error message of its own, so a null is no
    * silence. */
   answered: boolean;
+  /** Out: requests made beyond the first, each after one that was lost. */
+  retries: number;
 }
 
 /** Null is an outage; a refusal throws SiteRefusedError. */
@@ -127,6 +129,7 @@ async function postStatus(
     let lastErr: unknown;
     for (let attempt = 0; attempt <= retries; attempt++) {
       if (attempt > 0) {
+        if (call) call.retries++;
         await sleep(RETRY_BACKOFF_MS);
       }
       try {
