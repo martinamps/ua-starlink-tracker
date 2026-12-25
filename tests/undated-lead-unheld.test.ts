@@ -130,7 +130,11 @@ function expectUnheldOpening(
   );
   // The answer colour belongs to a verdict; this opening is none.
   expect(p.header).not.toContain("text-success");
-  expect(jsonIsland(p.html, "check-flight-undated")).toEqual({ kind: "unknown" });
+  // The page looks that same leg and day up itself (tests/next-flight.test.ts).
+  expect(jsonIsland(p.html, "check-flight-undated")).toMatchObject({
+    kind: "unknown",
+    ask: { flightNumber: fn, next: { origin: want.from, destination: want.to, date: want.date } },
+  });
   for (const said of [p.opening, p.description, p.ogDescription]) {
     expect(said).not.toMatch(/^(Yes|No|Likely yes)\b/);
   }
@@ -571,6 +575,7 @@ describe("undated flight page: a number with two legs a day", () => {
 
 describe("undated flight page: what the log knows of a leg", () => {
   const NOW = sec("2026-12-04T14:00:00Z");
+  const TODAY_9AM = sec("2026-12-04T16:00:00Z");
   const logged = (d: Database, tail: string, dep: string, arr: string, t: number, seen: number) =>
     logFlightAssignments(
       d,
@@ -766,19 +771,88 @@ describe("undated flight page: what the log knows of a leg", () => {
     setSystemTime(new Date(sec("2026-12-04T17:30:00Z") * 1000));
     expectVerdictOpening(await page(d), "No");
   });
-  test("a Starlink plane a lookup named for today, newer than its schedule's last read, is held", async () => {
-    // The dated page answers from this sighting, so today is not unknown.
+  test("a Starlink plane a lookup named for today, newer than its schedule's last read, opens the page", async () => {
+    // The dated page answers from this sighting, and so does this one.
     const d = at(NOW);
     starlinkTail(d, "N601UX");
     starlinkTail(d, "N605UX");
-    held(d, "N601UX", "DEN", "EWR", sec("2026-12-05T16:00:00Z"), NOW);
+    held(d, "N601UX", "DEN", "EWR", TODAY_9AM + DAY, NOW);
     d.query(
       "UPDATE starlink_planes SET last_flight_check = ?, last_check_successful = 1 WHERE TailNumber = 'N605UX'"
     ).run(NOW - 2 * HOUR);
-    logged(d, "N605UX", "DEN", "EWR", sec("2026-12-04T16:00:00Z"), NOW - 60);
+    logged(d, "N605UX", "DEN", "EWR", TODAY_9AM, NOW - 60);
     const p = await page(d);
     expectVerdictOpening(p, "Yes");
-    expect(p.opening).toContain("on Saturday, December 5, 2026 is assigned N601UX");
+    expect(p.opening).toContain("on Friday, December 4, 2026 is assigned N605UX, an E175");
+    expect(p.opening).toContain("as of Dec 4, 2026, 13:59 UTC");
+    expect(rows(p).map(rowText)).toEqual([
+      expect.stringMatching(/^DEN → EWR · Fri, Dec 4, 9:00 AM MST N605UX · .* Starlink$/),
+      expect.stringMatching(/^DEN → EWR · Sat, Dec 5, 9:00 AM MST N601UX · .* Starlink$/),
+    ]);
+    const dated = await page(d, `/check-flight/${FN}/2026-12-04`);
+    expect(dated.html).toContain("N605UX");
+
+    // The plane's next read has the flight on it: one row, the schedule's own.
+    held(d, "N605UX", "DEN", "EWR", TODAY_9AM, NOW);
+    const read = await page(d);
+    expect(read.opening).toContain("on Friday, December 4, 2026 is assigned N605UX");
+    expect(rows(read)).toHaveLength(2);
+  });
+
+  test("a sighting logged under two spellings of its number is one row", async () => {
+    const d = at(NOW);
+    addPlane(d, "N654QX", "Starlink", { aircraft: "Embraer ERJ-175LR", airline: "AS" });
+    addFleet(d, "N654QX", "confirmed", { aircraftType: "Embraer ERJ-175LR", airline: "AS" });
+    addFlight(d, "N654QX", "AS3448", "SEA", TODAY_9AM + DAY, {
+      arrivalAirport: "PDX",
+      airline: "AS",
+      lastUpdated: NOW - 1800,
+    });
+    d.query("UPDATE starlink_planes SET last_flight_check = ?").run(NOW - 2 * HOUR);
+    const leg = {
+      departure_airport: "SEA",
+      arrival_airport: "PDX",
+      departure_time: TODAY_9AM,
+      arrival_time: TODAY_9AM + HOUR,
+    };
+    for (const flight_number of ["AS3448", "SKW3448"]) {
+      logFlightAssignments(d, "AS", "N654QX", [{ ...leg, flight_number }], NOW - 60);
+    }
+    const res = await createApp(d).dispatch(
+      req("/check-flight/AS3448", "alaskastarlinktracker.com")
+    );
+    const html = (await res.text()).replace(/<!-- -->/g, "");
+    expect(res.status).toBe(200);
+    expect(html).toContain("on Friday, December 4, 2026 is assigned N654QX");
+    expect(rows({ html } as Awaited<ReturnType<typeof page>>, "AS3448")).toHaveLength(2);
+  });
+
+  test("once that plane's schedule is read without the flight, today is unknown again", async () => {
+    const d = at(NOW);
+    starlinkTail(d, "N601UX");
+    starlinkTail(d, "N605UX");
+    held(d, "N601UX", "DEN", "EWR", TODAY_9AM + DAY, NOW);
+    logged(d, "N605UX", "DEN", "EWR", TODAY_9AM, NOW - 600);
+    d.query(
+      "UPDATE starlink_planes SET last_flight_check = ?, last_check_successful = 1 WHERE TailNumber = 'N605UX'"
+    ).run(NOW - 60);
+    expect((await page(d)).opening).toStartWith(
+      "Not known yet for UA5763 from DEN to EWR on Friday, December 4, 2026: "
+    );
+  });
+
+  test("a schedule row for the day wins over a lookup's sighting, as on the dated page", async () => {
+    const d = at(NOW);
+    starlinkTail(d, "N601UX");
+    starlinkTail(d, "N605UX");
+    held(d, "N601UX", "DEN", "EWR", TODAY_9AM, NOW);
+    logged(d, "N605UX", "DEN", "EWR", TODAY_9AM + 600, NOW - 60);
+    d.query("UPDATE starlink_planes SET last_flight_check = ? WHERE TailNumber = 'N605UX'").run(
+      NOW - 2 * HOUR
+    );
+    const p = await page(d);
+    expect(p.opening).toContain("is assigned N601UX");
+    expect(p.html).not.toContain("N605UX");
   });
 
   test("the list holds four unheld departures at most", async () => {

@@ -147,7 +147,8 @@
  *                    flight_answer.view: type_asked | type_entered |
  *                    route_asked | route_entered, on a hub answer whose
  *                    airline's statement asks for a type or a route
- *                    (normalizeStatementAskStep)                         (4)
+ *                    (normalizeStatementAskStep), or looked_up, on an
+ *                    undated page that looked its next departure up       (5)
  *   answer:          flight_answer.view: yes | no | likely | unknown |
  *                    not_found (normalizeAnswerKind)                     (5)
  *   reason:          flight_answer.view only on a dated no or likely

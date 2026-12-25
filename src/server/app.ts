@@ -177,6 +177,7 @@ import {
   routeAnswerPage,
 } from "../api/answer-page";
 import {
+  type AssignedVerdict,
   DATED_PAGE_READS,
   type LegParse,
   type LegQuery,
@@ -216,6 +217,7 @@ import {
   resolveFlightVerdict,
   scheduledFlights,
   shopExitField,
+  sightingVerdict,
   slotTypeVerdict,
   slotVerdict,
   storedNoOn,
@@ -5120,15 +5122,27 @@ function assignedDeparture(
   now: number
 ): AssignedDeparture | null {
   const verdict = slotVerdict(cfg, reader, flightNumber, slot, now);
-  if (!verdict) return typedDeparture(cfg, reader, flightNumber, slot, now);
+  return verdict
+    ? settledDeparture(cfg, reader, verdict, slot, now)
+    : typedDeparture(cfg, reader, flightNumber, slot, now);
+}
+
+/** The departure a settled verdict is for, from the row it was read from. */
+function settledDeparture(
+  cfg: AirlineConfig,
+  reader: ScopedReader,
+  verdict: AssignedVerdict,
+  row: Pick<DepartureSlot, "departure_airport" | "airline" | "last_updated">,
+  now: number
+): AssignedDeparture | null {
   const { hasStarlink, confidence, assignment } = verdictSummary(verdict);
-  const departureZone = airportTimezone(slot.departure_airport);
+  const departureZone = airportTimezone(row.departure_airport);
   if (hasStarlink === null || !assignment || !departureZone) return null;
   if (!AIRPORT_CODE_RE.test(assignment.destination)) return null;
   const basis =
     hasStarlink && aircraftOnlySite(cfg)
       ? starlinkBasis(
-          AIRLINES[slot.airline as AirlineCode] ?? cfg,
+          AIRLINES[row.airline as AirlineCode] ?? cfg,
           assignment.aircraft,
           reader.getUnfinishedTypes()
         )
@@ -5145,7 +5159,7 @@ function assignedDeparture(
     destination: assignment.destination,
     departure: assignment.departure,
     departureZone,
-    seenAt: slot.last_updated,
+    seenAt: row.last_updated,
   };
 }
 
@@ -5227,20 +5241,25 @@ const typedWifiLabel = (p: number) => (p <= 0 ? "No Starlink yet" : `${approxSha
  * still to come west of UTC, through the reach of the lookup window. */
 const STORED_DATES_MAX = 4;
 
+/** `airline`: a yes's operating airline, as FlightUpcomingDeparture's. */
+type StoredDeparture = AssignedDeparture & { airline?: string };
+
 /**
  * Departures still to come that only an earlier lookup's log names an
- * aircraft for, soonest first: the planes the flight updater does not track,
- * so no slot ever holds them. Each date is answered by storedNoOn, the dated
- * page's own read, and each aircraft worded through verdictSummary, so this
- * page and that one name the same plane with the same Wi-Fi. Only a no is
- * ever read back; a leg whose aircraft we hold no status for is left out.
+ * aircraft for, soonest first. A no is on a plane the flight updater does not
+ * track, so no slot ever holds it: each date is answered by storedNoOn, the
+ * dated page's own read. A yes is on a plane it does track, until its next
+ * read (sightedDepartures). Each aircraft is worded through verdictSummary, so
+ * this page and that one name the same plane with the same Wi-Fi; a leg whose
+ * aircraft we hold no status for is left out.
  */
 function storedDepartures(
   cfg: AirlineConfig,
   reader: ScopedReader,
   flightNumber: string,
+  slots: readonly DepartureSlot[],
   now: number
-): AssignedDeparture[] {
+): StoredDeparture[] {
   if (cfg.code === "QR" || cfg.statementRule || cfg.communitySource) return [];
   const logVariants = buildAirlineFlightNumberVariants(cfg, flightNumber);
   const earliest = new Date((now - 86400) * 1000).toISOString().slice(0, 10);
@@ -5254,7 +5273,7 @@ function storedDepartures(
   ]
     .sort()
     .slice(0, STORED_DATES_MAX);
-  const out: AssignedDeparture[] = [];
+  const out = sightedDepartures(cfg, reader, flightNumber, slots, now);
   for (const date of dates) {
     const verdict = storedNoOn(cfg, reader, flightNumber, date, now);
     if (!verdict?.storedAsOf) continue;
@@ -5283,6 +5302,34 @@ function storedDepartures(
     }
   }
   return out.sort((a, b) => a.departure - b.departure);
+}
+
+/**
+ * The Starlink planes a lookup named after our last read of their schedule:
+ * until the next read no slot holds them, and without this the page would
+ * open on a later departure. As on the dated page, a schedule row wins over a
+ * sighting: one whose airport has a slot on the same day is left out. So is
+ * an older row of a departure logged under two spellings of its number.
+ */
+function sightedDepartures(
+  cfg: AirlineConfig,
+  reader: ScopedReader,
+  flightNumber: string,
+  slots: readonly DepartureSlot[],
+  now: number
+): StoredDeparture[] {
+  const day = (d: Pick<DepartureSlot, "departure_airport" | "departure_time">) =>
+    `${normalizeAirportCode(d.departure_airport)}|${airportLocalDate(d.departure_airport, d.departure_time)}`;
+  const taken = new Set(slots.map(day));
+  const variants = buildAirlineFlightNumberVariants(cfg, flightNumber);
+  return reader
+    .getListedSightings(variants, now + 1, now + DEPARTURE_WINDOW_HOURS * 3600)
+    .filter((r) => !taken.has(day(r)) && taken.add(day(r)))
+    .flatMap((r) => {
+      const verdict = sightingVerdict(cfg, flightNumber, r, now);
+      const departure = verdict && settledDeparture(cfg, reader, verdict, r, now);
+      return departure ? [{ ...departure, airline: r.airline }] : [];
+    });
 }
 
 interface FlightFactsOptions {
@@ -5339,7 +5386,7 @@ function buildFlightFacts(
     .filter((f) => AIRPORT_CODE_RE.test(f.departure_airport))
     .slice(0, 5);
   const stored = opts.storedSightings
-    ? storedDepartures(cfg, reader, flightNumber, now).filter(
+    ? storedDepartures(cfg, reader, flightNumber, slots, now).filter(
         (d) => d.departure <= now + DEPARTURE_WINDOW_HOURS * 3600
       )
     : [];
@@ -5383,8 +5430,9 @@ function buildFlightFacts(
       departure_tz: d.departureZone,
       tail_number: d.tail,
       aircraft_type: d.aircraft,
-      starlink: false,
-      wifiLabel: upcomingWifiLabel(d.wifi),
+      airline: d.airline,
+      starlink: d.hasStarlink,
+      wifiLabel: d.hasStarlink ? "Starlink" : upcomingWifiLabel(d.wifi),
     })),
   ]
     .sort((a, b) => a.departure_time - b.departure_time)
@@ -5466,6 +5514,7 @@ function buildFlightFacts(
     upcoming,
     nextAssigned,
     ...(unheld.length > 0 ? { unheld } : {}),
+    ...(unheld.length > 0 && aircraftSite ? { unfinishedTypes: reader.getUnfinishedTypes() } : {}),
     ...withOddsNote(flightOddsNote(cfg, reader, flightNumber, leg, null, "page")),
     siblings,
     notObservedSince: notObservedSince(reader, routes, slots.length > 0, now),

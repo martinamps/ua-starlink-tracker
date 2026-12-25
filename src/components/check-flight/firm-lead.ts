@@ -25,7 +25,13 @@ import {
 } from "../ui/format";
 import type { AssignedDeparture, FlightFacts, UnheldDeparture } from "./types";
 
-function aircraftPhrase(a: AssignedDeparture): string {
+/** What an assigned plane's answer is worded from, whichever read named it. */
+export type NamedPlane = Pick<
+  AssignedDeparture,
+  "hasStarlink" | "verified" | "basis" | "tail" | "aircraft" | "wifi" | "ahead"
+> & { byType?: { probability: number; counted: string } };
+
+function aircraftPhrase(a: NamedPlane): string {
   const name = a.aircraft ? aircraftName(a.aircraft) : "aircraft";
   const plane = `${article(name)} ${name}`;
   // The type's count, said after it, is what this page holds of its Wi-Fi.
@@ -73,6 +79,16 @@ export function unheldDateHref(flightNumber: string, u: UnheldDeparture): string
   return leg ? `${base}?origin=${leg.origin}&destination=${leg.destination}` : base;
 }
 
+/** "UA837 from SFO to NRT on Friday, December 25, 2026": the departure as the
+ * opening names it, before and after its plane is found. */
+export function unheldOn(
+  flightNumber: string,
+  u: Pick<UnheldDeparture, "origin" | "destination" | "expected" | "zone">
+): string {
+  const leg = u.origin === null ? "" : ` from ${u.origin} to ${u.destination}`;
+  return `${flightNumber}${leg} on ${zonedLongDate(u.expected, u.zone)}`;
+}
+
 /**
  * The words the page opens with, set apart as its answer, where the number is
  * expected to fly before the assigned departure on a plane we have no answer
@@ -80,15 +96,20 @@ export function unheldDateHref(flightNumber: string, u: UnheldDeparture): string
  * cancelled, so a later departure's yes is never the first word read at the
  * gate.
  */
-export function unheldAnswer(flight: FlightFacts, u: UnheldDeparture): string {
-  const leg = u.origin === null ? "" : ` from ${u.origin} to ${u.destination}`;
-  const on = `${flight.flightNumber}${leg} on ${zonedLongDate(u.expected, u.zone)}`;
+export function unheldAnswer(
+  flight: Pick<FlightFacts, "flightNumber">,
+  u: UnheldDeparture
+): string {
+  const on = unheldOn(flight.flightNumber, u);
   return u.cancelled ? `${on} ${cancelledClause([u.cancelled])}` : `${unheldWord(u)} for ${on}`;
 }
 
 /** unheldAnswer in its whole sentence: why we do not know, or whom to ask
  * about a cancelled flight. */
-export function unheldSentence(flight: FlightFacts, u: UnheldDeparture): string {
+export function unheldSentence(
+  flight: Pick<FlightFacts, "flightNumber" | "airlineName">,
+  u: UnheldDeparture
+): string {
   const answer = unheldAnswer(flight, u);
   if (!u.cancelled) return `${answer}: ${unheldReason(u)}.`;
   return [`${answer}.`, cancelledDoubt([u.cancelled]), `Check with ${flight.airlineName}.`]
@@ -98,7 +119,7 @@ export function unheldSentence(flight: FlightFacts, u: UnheldDeparture): string 
 
 /** The assigned aircraft's verdict: the word firmLead opens with when no
  * sooner departure takes its place. */
-export const firmAnswer = (a: AssignedDeparture) =>
+export const firmAnswer = (a: NamedPlane) =>
   a.byType
     ? typeWord(a.byType.probability)
     : a.hasStarlink
@@ -114,6 +135,21 @@ export const firmAnswer = (a: AssignedDeparture) =>
 /** The airline's count for the type, as the dated answer words it: a type
  * with none connected is "not yet", never our own no. */
 const typeWord = (p: number) => (p <= 0 ? "Not yet" : `${capitalize(sharePhrase(p))} chance`);
+
+/** What the opening says in unheldSentence's place once a look-up has named
+ * the plane: the same departure, with the answer where "Not known yet" stood.
+ * `on` is unheldOn's. A type's count is the API's own sentence, which names
+ * the plane. */
+export function foundOpening(on: string, a: NamedPlane): { verdict: string; why: string } {
+  if (a.byType) {
+    const word = a.byType.probability <= 0 ? firmAnswer(a) : `${firmAnswer(a)} of Starlink`;
+    return { verdict: `${word} for ${on}`, why: `: ${a.byType.counted}` };
+  }
+  return {
+    verdict: `${firmAnswer(a)} for ${on}`,
+    why: `: it is assigned ${a.tail}, ${aircraftPhrase(a)}.`,
+  };
+}
 
 export function firmLead(
   flight: FlightFacts,

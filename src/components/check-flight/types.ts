@@ -35,7 +35,7 @@ export interface FlightUpcomingDeparture {
   tail_number: string;
   aircraft_type: string | null;
   /** The slot's operating airline: a partner's plane (Hawaiian's, on an
-   * Alaska number) has no page on this host. Absent on a stored sighting. */
+   * Alaska number) has no page on this host. Absent on a stored no. */
   airline?: string;
   /** The slot's current tail passes the equipped test the verdict uses. */
   starlink: boolean;
@@ -44,8 +44,8 @@ export interface FlightUpcomingDeparture {
 
 /** The next departure our own rows name an aircraft for, with that aircraft's
  * settled answer: what the undated page opens with instead of odds. The rows
- * are the schedule's or, for a plane the schedule never holds, an earlier
- * lookup's log (always a no). */
+ * are the schedule's or, for a plane it doesn't hold (yet), an earlier
+ * lookup's log. */
 export interface AssignedDeparture {
   hasStarlink: boolean;
   /** Observed on Starlink, as against listed and not yet observed. Always true on a no. */
@@ -217,6 +217,8 @@ export interface FlightFacts {
   /** Said beside the undated odds where they rest mostly on other planes than
    * one now flying the route (src/api/odds-note.ts). */
   oddsNote?: OddsNote;
+  /** Beside `unheld`: as DatedAnswer's, for what the page's own look-up finds. */
+  unfinishedTypes?: string[];
 }
 
 /** A permalink segment that is not a flight number this site can answer for.

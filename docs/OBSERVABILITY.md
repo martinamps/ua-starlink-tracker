@@ -798,7 +798,20 @@ and `/api/plan-route` do.
   undated flight page's verdict: the assigned departure's yes or no where it
   leads the page (`unknown` where a sooner departure is unheld), else the
   usual answer its opening prints (odds are `likely`, "no history yet"
-  `unknown`). `recent` is `surface:recent`, one per "Your flights" row whose
+  `unknown`). Such an `unknown` page, unless the airline
+  lists the flight as cancelled, looks the departure up itself once it is on a
+  screen (`src/client/next-flight.ts`) and is still one view: it is
+  counted when the look-up ends, with the answer then on the screen and
+  `action:looked_up` (body `nodate <kind> looked_up`), so `answer:unknown`
+  there is a look-up that found no plane, a cancelled flight, a refusal, a
+  failure, or a page shown only after the departure had gone; a visitor who
+  leaves first is counted `unknown` with no `action`.
+  How often the look-up answers:
+  `sum:starlink.flight_answer.view{surface:undated,action:looked_up} by {answer}.as_count()`.
+  Before the page looked anything up, every such view was `unknown`: the old
+  number compares with `unknown` without `action`, plus every `looked_up` view
+  whatever its answer.
+  `recent` is `surface:recent`, one per "Your flights" row whose
   answer a homepage drew; a row that failed or whose date passed sends
   nothing. The dated count as it read before the two were added is
   `flight_answer.view{!surface:undated AND !surface:recent}`; the whole

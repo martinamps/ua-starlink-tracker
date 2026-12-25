@@ -1008,7 +1008,7 @@ export const NOTICE_LEAD =
   "A browser notice when we see a different aircraft on this flight or its Starlink answer changes, and once when the aircraft is first assigned. No account or email. It stops after departure.";
 
 /** The page's one swap caveat: firm cards carry it, nothing else repeats it. */
-const CHANGE_NOTE = "Aircraft can be swapped before departure.";
+export const CHANGE_NOTE = "Aircraft can be swapped before departure.";
 
 /** How far to trust an answer hours ahead, straight under its headline: the
  * share is part of the answer, and the card then has no CHANGE_NOTE. */
@@ -1102,7 +1102,7 @@ function card(answer: AnswerTone, headline: string, body: string): string {
 
 /** The API's lead on a subfleet answer, "~4% Starlink probability: ", which
  * the card's headline already says. The share's edges take no "~". */
-const SHARE_LEAD = /^(?:~\d+|<1|>99)% Starlink probability: /;
+export const SHARE_LEAD = /^(?:~\d+|<1|>99)% Starlink probability: /;
 
 function probabilityBar(p: number, answer: AnswerTone, tracked = 1): string {
   return meterHtml(p, {

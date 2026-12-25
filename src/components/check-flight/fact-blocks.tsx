@@ -69,6 +69,7 @@ export function FlightFactBlocks({
                   key={`unheld-${row.unheld.origin ?? "day"}-${row.at}`}
                   fn={fn}
                   d={row.unheld}
+                  next={row.unheld === flight.unheld?.[0]}
                 />
               ) : (
                 <HeldRow key={`${row.held.tail_number}-${row.at}`} site={site} u={row.held} />
@@ -273,7 +274,16 @@ function HeldRow({ site, u }: { site: SiteConfig; u: FlightUpcomingDeparture }) 
   );
 }
 
-function UnheldRow({ fn, d }: { fn: string; d: UnheldDeparture }) {
+function UnheldRow({
+  fn,
+  d,
+  next,
+}: {
+  fn: string;
+  d: UnheldDeparture;
+  /** The departure the page opens with: its look-up fills this row in too. */
+  next: boolean;
+}) {
   const when = zonedDeparture(d.expected, d.zone);
   return (
     <>
@@ -289,11 +299,13 @@ function UnheldRow({ fn, d }: { fn: string; d: UnheldDeparture }) {
               {d.origin} → {d.destination}
               <span className="text-secondary">
                 {" · "}
-                {d.scheduled ? when.full : `${when.day}, about ${when.time}`}
+                <span id={next ? "next-flight-time" : undefined}>
+                  {d.scheduled ? when.full : `${when.day}, about ${when.time}`}
+                </span>
               </span>
             </div>
           )}{" "}
-          <div className="text-muted">
+          <div id={next ? "next-flight-state" : undefined} className="text-muted">
             {d.cancelled
               ? d.cancelled.confirmed
                 ? "Listed as cancelled"

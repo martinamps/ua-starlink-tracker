@@ -1471,8 +1471,8 @@ async function unmatchedLegText(
   const leg = verdict.leg;
   if (!leg || (leg.match !== "unmatched" && leg.match !== "no_data")) return null;
   if (leg.answered !== null || !(leg.origin || (byDestination && leg.destination))) return null;
-  // No row and no leg from the lookup: nothing to list. Resolving again would
-  // read the lookup a second time, since an empty answer near departure isn't cached.
+  // No row and no leg from the lookup: nothing to list. Resolving again could
+  // read the lookup a second time, since an empty answer is kept only briefly.
   // The lookup's own legs, not leg.liveLegs: that list drops a leg whose airport
   // it can't place, which the unscoped answer still holds.
   if (leg.match === "no_data" && !lookedUp?.length) return null;
@@ -2196,8 +2196,8 @@ async function datedAssignmentRoutes(
   if (!window || !inLookupWindow(window.start, window.end, now)) return [];
   let legs: LookupAnswer;
   try {
-    // An empty answer near departure isn't cached, so asking here again would
-    // be a second outside read within one ask.
+    // An empty answer is kept only briefly, so asking here again could be a
+    // second outside read within one ask.
     legs = lookedUp ?? (await cachedFlightAssignments(flightNumber, window.mid, now));
   } catch {
     return [];

@@ -12,6 +12,7 @@ import {
   datePassed,
   renderFlightAnswer,
 } from "../client/flight-answer";
+import type { NextFlightAsk } from "../client/next-flight";
 import { type AnswerKind, answerKind } from "../client/view-count";
 import type { PopularFlight } from "../database/database";
 import type { RouteLineMiss } from "../observability/view-words";
@@ -77,6 +78,9 @@ export type {
   FlightFacts,
   InvalidFlightQuery,
 } from "./check-flight/types";
+
+/** After the link to a day we hold no plane for. */
+const LOOK_UP_NOTE = "and we'll look for its plane right away.";
 
 interface CheckFlightPageProps {
   site: SiteConfig;
@@ -479,13 +483,31 @@ export default function CheckFlightPage({
         : assigned.hasStarlink
           ? "yes"
           : "no";
+  // Opened on a departure we hold no answer for, or one that only may be
+  // cancelled (a look-up alone settles it), the page looks its plane up
+  // itself once it is on a screen (src/client/next-flight.ts).
+  const lookedUp =
+    flight && unheld && !unheld.cancelled?.confirmed
+      ? { next: unheld, sentence: unheldSentence(flight, unheld) }
+      : null;
   const dek =
     invalid || answer ? undefined : lead ? (
-      <span className="text-primary" data-verdict={assignedKind ?? undefined}>
+      <span
+        {...(lookedUp ? { id: "next-flight", "aria-live": "polite", "aria-atomic": true } : {})}
+        className="text-primary"
+        data-verdict={assignedKind ?? undefined}
+      >
         <strong className={assignedKind === "yes" ? "font-semibold text-success" : "font-semibold"}>
           {verdict}
         </strong>
-        {lead.slice(verdict.length)}
+        {lookedUp ? (
+          <>
+            <span id="next-flight-why">{lookedUp.sentence.slice(verdict.length)}</span>
+            <span id="next-flight-later">{lead.slice(lookedUp.sentence.length)}</span>
+          </>
+        ) : (
+          lead.slice(verdict.length)
+        )}
       </span>
     ) : flight ? (
       `${wholeDates(undatedOpening(flight, pageNowSec))}${typeSettled(flight) || flight.typeRule?.saysWhen ? "" : ` ${undatedLine(timing, airlineName)}`}`
@@ -537,9 +559,34 @@ export default function CheckFlightPage({
       <a id="check-unheld-date" href={unheldDateHref(fn, lookUp)} rel="nofollow" className={LINK}>
         {`Check ${zonedDeparture(lookUp.expected, lookUp.zone).day}`}
       </a>{" "}
-      and we'll look for its plane right away.
+      {lookedUp ? <span id="next-flight-note">{LOOK_UP_NOTE}</span> : LOOK_UP_NOTE}
     </>
   );
+  const trust = !assigned?.ahead
+    ? SWAP_CAVEAT
+    : wholeDates(
+        unheld
+          ? aheadOn(
+              assigned.ahead.brief,
+              zonedWeekdayName(assigned.departure, assigned.departureZone)
+            )
+          : assigned.ahead.brief
+      );
+  const askDaysOut = lookedUp ? flightDateWindow(lookedUp.next.date, nowSec)?.daysOut : undefined;
+  const wholeTypes = lookedUp ? wholeStarlinkTypes(cfg, flight?.unfinishedTypes ?? []) : null;
+  // On the terms a dated page asks again on (refresh, above).
+  const ask: NextFlightAsk | null =
+    lookedUp && fn && askDaysOut !== undefined && askDaysOut <= 2
+      ? {
+          flightNumber: fn,
+          airlineName,
+          daysOut: askDaysOut,
+          next: lookedUp.next,
+          listedStatus: listedWording(cfg).status,
+          ...(wholeTypes ? { wholeTypes } : {}),
+          ...(cfg.code === AHEAD_SHARES.airline ? { aheadShares: true as const } : {}),
+        }
+      : null;
   const latestOdds = oddsWithLatest && otherDates && (
     <>
       {otherDates}
@@ -593,16 +640,7 @@ export default function CheckFlightPage({
             <p id="assignment-caveat" className="mx-auto max-w-2xl text-sm text-muted text-pretty">
               {lookUpLine}
               {lookUpLine && " "}
-              {!assigned.ahead
-                ? SWAP_CAVEAT
-                : wholeDates(
-                    unheld
-                      ? aheadOn(
-                          assigned.ahead.brief,
-                          zonedWeekdayName(assigned.departure, assigned.departureZone)
-                        )
-                      : assigned.ahead.brief
-                  )}
+              {lookedUp ? <span id="next-flight-trust">{trust}</span> : trust}
               {otherDates && !oddsWithLatest ? ` ${otherDates}` : ""}
               {calendarHref && (
                 <>
@@ -629,7 +667,10 @@ export default function CheckFlightPage({
           </>
         ) : lookUpLine ? (
           <>
-            <p className="mx-auto max-w-2xl text-sm text-muted text-pretty">{lookUpLine}</p>
+            <p className="mx-auto max-w-2xl text-sm text-muted text-pretty">
+              {lookUpLine}
+              {lookedUp && <span id="next-flight-trust" />}
+            </p>
             {undatedNote}
           </>
         ) : (
@@ -845,7 +886,9 @@ export default function CheckFlightPage({
           type="application/json"
           id="check-flight-undated"
           // biome-ignore lint/security/noDangerouslySetInnerHtml: escaped by scriptSafeJson
-          dangerouslySetInnerHTML={{ __html: scriptSafeJson({ kind: undatedKind }) }}
+          dangerouslySetInnerHTML={{
+            __html: scriptSafeJson({ kind: undatedKind, ...(ask ? { ask } : {}) }),
+          }}
         />
       )}
       <ClientScriptTag name="check-flight" />

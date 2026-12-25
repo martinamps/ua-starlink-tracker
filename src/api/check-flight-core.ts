@@ -674,7 +674,7 @@ export function airlineCountField(summary: VerdictSummary): Record<string, unkno
     : {};
 }
 
-type AssignedVerdict = Extract<
+export type AssignedVerdict = Extract<
   AnsweredVerdict,
   { kind: "scheduled" } | { kind: "scheduled_no" } | { kind: "fr24" } | { kind: "fr24_no" }
 >;
@@ -911,9 +911,35 @@ export function slotVerdict(
     )
     .find((r) => r.departure_airport === slot.departure_airport);
   if (!row || row.tail_number !== slot.tail_number) return null;
+  const verdict = rowVerdict(row, window, normalized);
+  return (verdict.kind === "scheduled") === (slot.equipped === 1) ? verdict : null;
+}
+
+/**
+ * The same for a Starlink plane that a lookup named after our last read of its
+ * schedule (getListedSightings): no slot holds the departure yet, and the
+ * dated page's first paint answers yes from this row. Null for any other row.
+ */
+export function sightingVerdict(
+  cfg: AirlineConfig,
+  flightNumber: string,
+  row: FlightAssignmentRow,
+  now: number = unixNow()
+): AssignedVerdict | null {
+  const date = airportLocalDate(row.departure_airport, row.departure_time);
+  const window = date ? flightDateWindow(date, now) : null;
+  if (!window) return null;
+  const verdict = rowVerdict(row, window, ensureAirlinePrefix(cfg, flightNumber));
+  return verdict.kind === "scheduled" ? verdict : null;
+}
+
+function rowVerdict(
+  row: FlightAssignmentRow,
+  window: FlightDateWindow,
+  normalized: string
+): AssignedVerdict {
   const c = classifyRow(row);
   if (c === "settled" || c === "verified_other") {
-    if (slot.equipped === 1) return null;
     return {
       kind: "scheduled_no",
       window,
@@ -922,7 +948,6 @@ export function slotVerdict(
       fr24Error: false,
     };
   }
-  if (slot.equipped !== 1) return null;
   return {
     kind: "scheduled",
     window,
