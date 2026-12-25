@@ -38,6 +38,7 @@ import {
   type WireDayLeg,
   cancelledClause,
   cancelledDoubt,
+  cancelledKinds,
   datePassed,
   inTravelOrder,
   restOfDaySentences,
@@ -1165,7 +1166,8 @@ async function verdictUnlessCancelled(
   }
   const { window, normalized, leg } = verdict;
   if (asked.leg && leg && leg.match !== "unscoped") {
-    if (leg.answered) return verdict;
+    // Asked for the whole trip, it answers for one leg: the others may be off.
+    if (leg.answered) return answersOtherLeg(leg) ? { ...verdict, cancelledLegs: legs } : verdict;
     const sel = selectLeg(
       legs,
       (l) => l.origin,
@@ -1277,9 +1279,13 @@ export function cancelledText(
   date: string,
   past = verdict.legs.every((l) => (airportLocalDate(l.origin, unixNow()) ?? date) > date)
 ): string {
-  const flight = `${verdict.normalized} ${legList(verdict.legs)} on ${date}`;
+  const [first = [], ...rest] = cancelledKinds(verdict.legs);
+  const said = [
+    `${verdict.normalized} ${legList(first)} on ${date} ${cancelledClause(first, past)}`,
+    ...rest.map((kind) => `${legList(kind)} ${cancelledClause(kind, past)}`),
+  ];
   return [
-    `${flight} ${cancelledClause(verdict.legs, past)}.`,
+    `${said.join(" and ")}.`,
     cancelledDoubt(verdict.legs, past),
     checkWith(verdict.normalized),
   ]
@@ -1307,7 +1313,10 @@ export function cancelledLegsNote(verdict: {
 }): string {
   const legs = verdict.cancelledLegs ?? [];
   if (legs.length === 0) return "";
-  return `Its ${legList(legs)} leg${legs.length > 1 ? "s" : ""} ${cancelledClause(legs)}. ${checkWith(verdict.normalized)}`;
+  const said = cancelledKinds(legs).map(
+    (kind) => `its ${legList(kind)} leg${kind.length > 1 ? "s" : ""} ${cancelledClause(kind)}`
+  );
+  return `${capitalized(said.join(" and "))}. ${checkWith(verdict.normalized)}`;
 }
 
 const carrierName = (normalized: string) =>

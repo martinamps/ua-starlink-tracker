@@ -120,6 +120,11 @@ export interface CheckFlightBody {
 
 type MaybeCancelled = { confirmed?: boolean };
 
+/** Legs by how sure we are: the ones a lookup has as cancelled, then the ones
+ * that only may be. A sentence about both gives each kind its own words. */
+export const cancelledKinds = <T extends MaybeCancelled>(legs: readonly T[]): T[][] =>
+  [legs.filter((l) => l.confirmed), legs.filter((l) => !l.confirmed)].filter((k) => k.length > 0);
+
 /** "is listed as cancelled" for a flight a lookup has so. For one that a
  * plane's own schedule alone has so, "may be cancelled": it may have gone to
  * another plane. */
@@ -1159,7 +1164,10 @@ export const isOff = (body: Pick<CheckFlightBody, "cancelled" | "possibly_cancel
 function cancelledLegsHtml(body: CheckFlightBody, ctx: AnswerContext): string {
   const legs = body.cancelled_legs ?? [];
   if (legs.length === 0) return "";
-  const text = `${listed(legs.map(pairLabel), "and")} ${cancelledClause(legs)}. Check with ${ctx.airlineName}.`;
+  const said = cancelledKinds(legs).map(
+    (kind) => `${listed(kind.map(pairLabel), "and")} ${cancelledClause(kind)}`
+  );
+  const text = `${said.join(" and ")}. Check with ${ctx.airlineName}.`;
   return ` <p class="mt-3 text-sm text-secondary">${esc(text)}</p>`;
 }
 
@@ -1184,8 +1192,11 @@ function answerCard(body: CheckFlightBody, ctx: AnswerContext): FlightAnswer {
   if (isOff(body)) {
     const legs = body.cancelled_legs ?? [];
     const past = datePassed(ctx);
-    const pairs = listed(legs.map(pairLabel), "and");
-    const headline = `${[fn, pairs].filter(Boolean).join(" ")} on ${monthDay(ctx.date, ctx.nowSec)} ${cancelledClause(legs, past)}`;
+    const [first = [], ...rest] = cancelledKinds(legs);
+    const headline = [
+      `${[fn, listed(first.map(pairLabel), "and")].filter(Boolean).join(" ")} on ${monthDay(ctx.date, ctx.nowSec)} ${cancelledClause(first, past)}`,
+      ...rest.map((kind) => `${listed(kind.map(pairLabel), "and")} ${cancelledClause(kind, past)}`),
+    ].join(" and ");
     const doubt = cancelledDoubt(legs, past);
     const ask = past
       ? `Check with ${ctx.airlineName} for what happened to it.`

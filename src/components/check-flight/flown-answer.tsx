@@ -1,5 +1,5 @@
 import { aircraftName } from "../../airlines/aircraft-families";
-import { cancelledClause } from "../../client/flight-answer";
+import { cancelledClause, cancelledKinds } from "../../client/flight-answer";
 import { routePairLabel } from "../../utils/airport-places";
 import { LINK, Panel } from "../layout";
 import { fmt, longDate, monthDay, zonedDeparture } from "../ui/format";
@@ -94,7 +94,11 @@ function legNames(legs: readonly { origin: string; destination: string }[]): str
 export function cancelledLine(flown: FlownAnswer): string | null {
   const legs = flown.cancelled ?? [];
   if (flown.state !== "record" || legs.length === 0) return null;
-  return `The ${legNames(legs)} ${legs.length === 1 ? "leg" : "legs"} ${cancelledClause(legs, true)} that day.`;
+  const said = cancelledKinds(legs).map(
+    (kind) =>
+      `the ${legNames(kind)} ${kind.length === 1 ? "leg" : "legs"} ${cancelledClause(kind, true)}`
+  );
+  return `${said.join(" and ").replace("the", "The")} that day.`;
 }
 
 /** The legs the day had that we hold no aircraft for, in one sentence. */
