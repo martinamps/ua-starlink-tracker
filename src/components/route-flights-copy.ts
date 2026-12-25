@@ -126,11 +126,12 @@ export const stillFlying = (board: RouteFlightBoard): RouteFlightBoard => ({
 });
 
 /** The board's flights with a Starlink plane assigned that hasn't left yet,
- * soonest first: what the route's description and lead sentence count. */
+ * soonest first: what the route's description and lead sentence count. A plane
+ * we haven't checked is none of them. */
 export function upcomingStarlink(board: RouteFlightBoard): { fn: string; t: number }[] {
   return board.flights
     .flatMap((f) =>
-      f.assignment && !f.assignment.past && f.assignment.starlink !== "none"
+      f.assignment && !f.assignment.past && !(f.assignment.starlink in NOT_STARLINK)
         ? [{ fn: f.flight_number, t: f.assignment.departure_time }]
         : []
     )

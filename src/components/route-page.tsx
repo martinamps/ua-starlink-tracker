@@ -122,9 +122,10 @@ function RouteTypeCounts({ types, one }: { types: RouteTypeCount[]; one: boolean
 
 /** A row we can answer for: odds of its own, or a plane assigned to a
  * departure that hasn't left. "Not enough history" and "Depends on aircraft"
- * rows have neither. */
+ * rows have neither, and a plane we haven't checked answers nothing. */
 function knownRow(f: RouteFlightBoard["flights"][number]): boolean {
-  return f.probability !== null || (f.assignment !== null && !f.assignment.past);
+  const a = f.assignment;
+  return f.probability !== null || (a !== null && !a.past && a.starlink !== "unknown");
 }
 
 /**
