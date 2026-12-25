@@ -6,7 +6,8 @@
  */
 
 import type { Database } from "bun:sqlite";
-import { setSystemTime } from "bun:test";
+import { setSystemTime, spyOn } from "bun:test";
+import * as database from "../src/database/database";
 import type { VerifyPlaneDeps } from "../src/scripts/fleet-discovery";
 import type { StarlinkCheckResult } from "../src/scripts/united-starlink-checker";
 
@@ -289,4 +290,15 @@ export function gapsBetweenChecks(checks: readonly SimCheck[], kind: SimCheck["k
     last.set(c.tail, c.at);
   }
   return gaps;
+}
+
+/**
+ * Until restored, the verifier re-reads a listed tail that still reads its old
+ * provider, or whose read failed, on main's paces before 21 Dec 2026 (daily
+ * while disputed, else ~72 h), not 6 h or daily: for a replay whose ceiling
+ * was counted on main then, so that it goes on measuring its own change. The
+ * faster paces are tested, budget and all, in listed-uncounted-pace.test.ts.
+ */
+export function verifierAtPacesBefore6h(): { mockRestore(): void } {
+  return spyOn(database, "getListedUncountedLastReads").mockReturnValue(new Map());
 }

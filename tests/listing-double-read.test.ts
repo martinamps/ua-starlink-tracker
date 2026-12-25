@@ -23,7 +23,14 @@ import { runDiscoveryBatch } from "../src/scripts/fleet-discovery";
 import { runVerifierTick } from "../src/scripts/starlink-verifier";
 import type { FleetStats } from "../src/types";
 import { makeFreshDb, utc } from "./helpers";
-import { DAY, HOUR, type SimFleet, runClock, seedFleet } from "./united-check-sim";
+import {
+  DAY,
+  HOUR,
+  type SimFleet,
+  runClock,
+  seedFleet,
+  verifierAtPacesBefore6h,
+} from "./united-check-sim";
 
 const VERIFIER_BEAT = 60;
 const DISCOVERY_BEAT = 90;
@@ -144,36 +151,46 @@ describe("a newly listed tail, read by one job, is not read again by the other",
     });
 
     test(`${order}: over the week after, no two readings inside an hour, and none added`, async () => {
-      const t = listTail({ discoveryDueInHours: 7 * 24 });
-      await runClock({
-        db: t.db,
-        fleet: t.fleet,
-        fromSec: T0 + 30,
-        toSec: T0 + 7 * DAY,
-        // The jobs' own beats, offset so `order` holds at every shared second.
-        verifierEverySec: VERIFIER_BEAT,
-        discoveryEverySec: DISCOVERY_BEAT,
-        verifierTick: async () => {
-          if (order === "discovery first") await runDiscoveryBatch(t.db, 1, t.fleet.discovery);
-          await runVerifierTick(t.db, t.fleet.verifier);
-        },
-        discoveryTick: async () => {
-          if (order === "verifier first") await runDiscoveryBatch(t.db, 1, t.fleet.discovery);
-        },
-      });
-      const times = t.reads().map((c) => c.at);
+      const week = async () => {
+        const t = listTail({ discoveryDueInHours: 7 * 24 });
+        await runClock({
+          db: t.db,
+          fleet: t.fleet,
+          fromSec: T0 + 30,
+          toSec: T0 + 7 * DAY,
+          // The jobs' own beats, offset so `order` holds at every shared second.
+          verifierEverySec: VERIFIER_BEAT,
+          discoveryEverySec: DISCOVERY_BEAT,
+          verifierTick: async () => {
+            if (order === "discovery first") await runDiscoveryBatch(t.db, 1, t.fleet.discovery);
+            await runVerifierTick(t.db, t.fleet.verifier);
+          },
+          discoveryTick: async () => {
+            if (order === "verifier first") await runDiscoveryBatch(t.db, 1, t.fleet.discovery);
+          },
+        });
+        const times = t.reads().map((c) => c.at);
+        t.db.close();
+        return times;
+      };
+      // The tail reads Viasat all week, so the verifier takes it on the 6 h pace.
+      const times = await week();
       expect(times.length).toBeGreaterThanOrEqual(2);
-      expect(times[0] - t.listedAt).toBeLessThanOrEqual(DISCOVERY_BEAT);
+      // listTail lists the tail at T0.
+      expect(times[0] - T0).toBeLessThanOrEqual(DISCOVERY_BEAT);
       for (let i = 1; i < times.length; i++) {
         expect(times[i] - times[i - 1]).toBeGreaterThan(HOUR);
       }
       // No more readings than main made in the same week, and with the
-      // verifier first, the pair a minute apart is one fewer.
-      expect(times.length).toBeLessThanOrEqual(READS_IN_WEEK_ON_MAIN[order]);
+      // verifier first, the pair a minute apart is one fewer: counted on the
+      // pace main's count was made at.
+      const held = verifierAtPacesBefore6h();
+      const daily = await week();
+      held.mockRestore();
+      expect(daily.length).toBeLessThanOrEqual(READS_IN_WEEK_ON_MAIN[order]);
       if (order === "verifier first") {
-        expect(times.length).toBeLessThan(READS_IN_WEEK_ON_MAIN[order]);
+        expect(daily.length).toBeLessThan(READS_IN_WEEK_ON_MAIN[order]);
       }
-      t.db.close();
     }, 60_000);
   }
 

@@ -8,6 +8,7 @@ import type { Database } from "bun:sqlite";
 import {
   getAllStarlinkPlanes,
   getLastCheckTimes,
+  getListedUncountedLastReads,
   getSettledStarlinkTails,
   getUpcomingFlights,
   getVerificationStats,
@@ -114,7 +115,31 @@ interface Plane {
 
 // Tails where the sheet and the united.com consensus disagree are usually fresh
 // retrofits united's feed hasn't caught up on — re-check daily instead of ~72h.
-const DISPUTED_RECHECK_HOURS = 24;
+// A listed tail no count includes gets this pace after a failed read too: with
+// no verdict of ours it fell to ~72h, and N20904 waited 54 h behind a "Flight
+// not found" while its flights were listed every 8 h (13-15 Dec 2026).
+export const DISPUTED_RECHECK_HOURS = 24;
+
+/**
+ * A listed tail no count includes, whose newest read named its old provider.
+ * united.com changes its page some time after the fit, and on the daily pace a
+ * rival's read caught N78448, N81449 and N32404 6 to 32 h before ours (7-20
+ * Dec 2026). These are settle checks under the same budget: about 16 more a
+ * day there, taken from the reserve and then from re-confirmations
+ * (reports/old-provider-reread-sizing-2026-12-21.md).
+ */
+export const LISTED_OLD_PROVIDER_RECHECK_HOURS = 6;
+
+/**
+ * How long after the sheet lists a tail the shorter paces last, both of them:
+ * past it the tail is back on its own pace, so a listing that never turns
+ * costs about 4 checks a day for two weeks, not for as long as it stands
+ * (N38446 read Viasat on all 38 checks from 17 Nov 2026). Of the listings
+ * that turned in 7-20 Dec 2026, N32404 read Thales for 9.5 days after it was
+ * listed, N94750 sat 13 days in its fit with no flight to read it by, and the
+ * rest turned within about 3.3 days.
+ */
+export const LISTED_FAST_PACE_DAYS = 14;
 
 // How far back the per-tail "last checked" read looks. Longer than any
 // re-check window, so a tail it does not return is due whatever its window.
@@ -145,6 +170,7 @@ interface PlaneToVerify {
  */
 export interface OrderRow {
   tail: string;
+  /** On a settle pace of its own: disputed, or listed and not yet counted (recheckOf). */
   disputed: boolean;
   /** When the tail falls due (unix sec); 0 with no row in the lookback. */
   dueAt: number;
@@ -191,18 +217,26 @@ function getPlanesNeedingVerification(
 
   // Pull ALL planes from starlink_planes (including mismatches) — UA only;
   // HA is type-deterministic and AS uses alaska-json, neither needs united.com checks.
-  // Disputed tails (sheet vs verified_wifi mismatch) go first so they self-heal
-  // ahead of routine re-checks; then due-time order (verifierOrder). A checked
-  // tail's due moves a window on, so no fixed head of the list is re-read for ever.
+  // Disputed tails (sheet vs verified_wifi mismatch), and tails listed in the
+  // last LISTED_FAST_PACE_DAYS that no count includes and whose newest read
+  // failed or named another provider, go first on
+  // their shorter paces so they self-heal ahead of routine re-checks; then
+  // due-time order (verifierOrder). A checked tail's due moves a window on, so
+  // no fixed head of the list is re-read for ever.
   const disputed = new Set(getWifiMismatches(db, "UA").map((m) => m.TailNumber));
+  const uncounted = getListedUncountedLastReads(db, "UA", now - LISTED_FAST_PACE_DAYS * 24 * 3600);
   const lastCheck = getLastCheckTimes(db, UNITED_SOURCE, now - LAST_CHECK_LOOKBACK_SECS);
-  const recheckOf = (tail: string) => (disputed.has(tail) ? DISPUTED_RECHECK_HOURS : undefined);
+  const recheckOf = (tail: string): number | undefined => {
+    const last = uncounted.get(tail);
+    if (last === "old_provider") return LISTED_OLD_PROVIDER_RECHECK_HOURS;
+    return last === "failed" || disputed.has(tail) ? DISPUTED_RECHECK_HOURS : undefined;
+  };
   const windowOf = (tail: string) => verificationWindowHours(tail, UNITED_SOURCE, recheckOf(tail));
   const planes = order(
     (getAllStarlinkPlanes(db, "UA") as Plane[]).map((plane) => ({
       plane,
       tail: plane.TailNumber,
-      disputed: disputed.has(plane.TailNumber),
+      disputed: recheckOf(plane.TailNumber) !== undefined,
       lastAt: lastCheck.get(plane.TailNumber) ?? 0,
       dueAt: dueAtOf(lastCheck.get(plane.TailNumber), windowOf(plane.TailNumber)),
     }))

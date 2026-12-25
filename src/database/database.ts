@@ -141,6 +141,7 @@ import { capToQuietSources, readSourceState } from "./source-health";
 import { SPEED_SAMPLES_ADDED_COLUMNS, SPEED_SAMPLES_DDL } from "./speed-samples";
 import {
   SHOP_EXIT_STANDS_SECS,
+  UNITED_OTHER_READ_WHERE,
   equippedSql,
   equippedTier,
   fleetStatusFromWifi,
@@ -6656,6 +6657,50 @@ export function getWifiMismatches(db: Database, airline?: AirlineFilter): WifiMi
     airline
   );
   return db.query(`${q.sql} ORDER BY verified_at DESC`).all(...q.params) as WifiMismatch[];
+}
+
+/** What the newest united.com read of a listed, uncounted tail found. */
+export type ListedUncountedRead = "old_provider" | "failed";
+
+/**
+ * Each tail the sheet lists as Starlink and no count includes
+ * (listedNotCountedSql), listed since `listedSinceSec` (united_fleet's
+ * sheet_listed_at, the hourly sheet read's stamp), whose newest united.com
+ * read named another provider or failed (an error, no provider), with which.
+ * A read that found another aircraft on the page is passed over: it says
+ * nothing of this tail, so the read before it speaks. A tail whose newest read
+ * is Starlink or "no Wi-Fi", that has none, or whose listing is older or was
+ * never stamped, is left out. The verifier re-reads these on a shorter pace.
+ */
+export function getListedUncountedLastReads(
+  db: Database,
+  airline: string,
+  listedSinceSec: number
+): Map<string, ListedUncountedRead> {
+  const sp = "starlink_planes";
+  const rows = db
+    .query(
+      `SELECT tail,
+              CASE WHEN ${UNITED_OTHER_READ_WHERE}
+                        AND COALESCE(TRIM(wifi_provider), '') NOT IN ('', 'None')
+                     THEN 'old_provider'
+                   WHEN NOT (${CLEAN_OBSERVATION_WHERE}) THEN 'failed'
+              END AS last_read
+       FROM (
+         SELECT ${sp}.TailNumber AS tail,
+                (SELECT l.id FROM starlink_verification_log l
+                 WHERE l.tail_number = ${sp}.TailNumber AND l.airline = ${sp}.airline
+                   AND l.source = 'united' AND l.tail_confirmed IS NOT 0
+                 ORDER BY l.checked_at DESC, l.id DESC LIMIT 1) AS last_id
+         FROM ${sp}
+         JOIN united_fleet uf ON uf.tail_number = ${sp}.TailNumber AND uf.airline = ${sp}.airline
+         WHERE ${sp}.airline = ? AND uf.sheet_listed_at >= ? AND ${listedNotCountedSql(sp)}
+         GROUP BY ${sp}.TailNumber
+       ) newest
+       JOIN starlink_verification_log ON starlink_verification_log.id = newest.last_id`
+    )
+    .all(airline, listedSinceSec) as { tail: string; last_read: ListedUncountedRead | null }[];
+  return new Map(rows.flatMap((r) => (r.last_read ? [[r.tail, r.last_read] as const] : [])));
 }
 
 /**

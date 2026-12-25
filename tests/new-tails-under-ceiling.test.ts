@@ -45,7 +45,14 @@ import {
 } from "../src/scripts/united-check-budget";
 import type { FleetStats } from "../src/types";
 import { makeFreshDb, utc } from "./helpers";
-import { DAY, HOUR, busiestDay, runClock, seedFleet } from "./united-check-sim";
+import {
+  DAY,
+  HOUR,
+  busiestDay,
+  runClock,
+  seedFleet,
+  verifierAtPacesBefore6h,
+} from "./united-check-sim";
 
 const VERIFIER_BEAT = 60;
 const DISCOVERY_BEAT = 90;
@@ -1070,6 +1077,8 @@ describe("a listing after a reading of ours, and no page read twice in an hour",
     // Discovery spreads its turns by Math.random: held at the middle, both
     // runs of a pair see the same spread and the table is the same every run.
     const random = spyOn(Math, "random").mockReturnValue(0.5);
+    // main's counts were made on the daily pace for a listed tail on Viasat.
+    const paces = verifierAtPacesBefore6h();
     const lines = [
       "[listing-recheck] one listed tail, a week of both jobs, now and with the turn moved to the listing:",
       "  newest read  own turn  fitted  first read h (now/at once)  week's reads  busiest 24 h  all checks",
@@ -1114,6 +1123,7 @@ describe("a listing after a reading of ours, and no page read twice in an hour",
         expect(now.closest).toBeGreaterThanOrEqual(HOUR);
       }
     }
+    paces.mockRestore();
     random.mockRestore();
     report(lines);
   }, 300_000);
@@ -1186,6 +1196,7 @@ describe("no more checks than main: a tail whose own checks fail, and a burst of
 
   test("a listed tail whose own checks keep failing keeps its count, and is checked no more than on main", async () => {
     const random = spyOn(Math, "random").mockReturnValue(0.5);
+    const paces = verifierAtPacesBefore6h();
     for (const attempts of [12, 20]) {
       for (const readMinAgo of [null, 10]) {
         const run = await failingFortnight(attempts, readMinAgo);
@@ -1195,6 +1206,7 @@ describe("no more checks than main: a tail whose own checks fail, and a burst of
         expect(run.attempts).toBeGreaterThanOrEqual(attempts);
       }
     }
+    paces.mockRestore();
     random.mockRestore();
   }, 120_000);
 
@@ -1270,6 +1282,7 @@ describe("no more checks than main: a tail whose own checks fail, and a burst of
 
   test("20 listings at once: no more checks than main by the end of any of days 4 to 8, none twice in the hour", async () => {
     const random = spyOn(Math, "random").mockReturnValue(0.5);
+    const paces = verifierAtPacesBefore6h();
     const cases = {
       older: [(j: number) => 1 + j * 1.8, (j: number) => 2 + j * 1.4],
       recent: [(j: number) => 24 + j * 0.55, (j: number) => 1 + j * 0.45],
@@ -1285,6 +1298,7 @@ describe("no more checks than main: a tail whose own checks fail, and a burst of
       expect(busiestDay(run.at)).toBeLessThanOrEqual(main.busiest);
       if (name === "justRead") expect(run.closest).toBeGreaterThan(HOUR);
     }
+    paces.mockRestore();
     random.mockRestore();
   }, 300_000);
 });
