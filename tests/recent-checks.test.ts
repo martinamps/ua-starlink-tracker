@@ -414,7 +414,7 @@ describe("the change note", () => {
   test("the same aircraft, a different answer", () => {
     const unchecked: Seen = { tone: "unknown", firm: true, tails: ["N55LST"] };
     expect(changeNote(unchecked, yes("N55LST"), WHEN)).toBe(
-      "Changed since you checked on Nov 25: the aircraft hadn't been checked."
+      "Changed since you checked on Nov 25: we weren't sure yet."
     );
     const partial: Seen = { tone: "partial", firm: true, tails: ["N37529"] };
     expect(changeNote(partial, yes("N37529"), WHEN)).toBe(

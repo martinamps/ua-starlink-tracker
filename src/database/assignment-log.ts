@@ -71,6 +71,7 @@ export const ASSIGNMENT_LOG_DDL = `
     starlink_read_at INTEGER,
     starlink_shop_exit INTEGER,
     looked_up INTEGER,
+    departed_at INTEGER,
     PRIMARY KEY (airline, flight_number, dep_date, departure_airport, tail_number)
   );
   CREATE INDEX IF NOT EXISTS idx_fal_dep_date ON flight_assignment_log(dep_date);
@@ -96,6 +97,7 @@ export const ASSIGNMENT_LOG_DDL = `
     starlink_read_at INTEGER,
     starlink_shop_exit INTEGER,
     looked_up INTEGER,
+    departed_at INTEGER,
     PRIMARY KEY (airline, flight_number, dep_date, departure_airport, tail_number)
   );
   CREATE INDEX IF NOT EXISTS idx_fa_dep_date ON flown_assignments(dep_date);
@@ -164,6 +166,9 @@ export interface AssignmentLogRow {
   /** When a lookup last returned the departure without this tail; absent on
    * a database that predates the column. */
   withdrawn_at?: number | null;
+  /** When the departure really left, once a read of the feed showed it gone
+   * (noteLeftDepartures). */
+  departed_at?: number | null;
   /** When `starlink` was read from our tables; read it through flagReadAt. */
   starlink_read_at?: number | null;
   /**
@@ -652,6 +657,31 @@ export function hasUnreadAircraft(
   }
 }
 
+/**
+ * Did any lookup, of whichever date, return one of the flight's departures on
+ * that local date. Every departure returned has its row here, marked or
+ * cleared (noteUnreadAircraft), with or without an aircraft.
+ */
+export function wasDepartureReturned(
+  db: Database,
+  airlines: readonly string[],
+  variants: readonly string[],
+  depDate: string
+): boolean {
+  if (variants.length === 0) return false;
+  const a = airlineIn(airlines);
+  try {
+    return !!db
+      .query(
+        `SELECT 1 FROM unread_aircraft_log
+         WHERE ${a.sql} AND flight_number IN (${placeholders(variants)}) AND dep_date = ? LIMIT 1`
+      )
+      .get(...a.params, ...variants, depDate);
+  } catch {
+    return false;
+  }
+}
+
 /** Rows leaving the log move to flown_assignments, which trims at a year. */
 export function pruneAssignmentLog(db: Database, now: number): void {
   const cutoff = utcDate(now - ASSIGNMENT_LOG_RETENTION_DAYS * DAY_SEC);
@@ -660,16 +690,20 @@ export function pruneAssignmentLog(db: Database, now: number): void {
     // know that a later lookup no longer showed this aircraft on it.
     db.query(
       `INSERT OR REPLACE INTO flown_assignments
-         (${LOG_COLUMNS}, withdrawn_at, starlink_read_at, starlink_shop_exit, looked_up)
-       SELECT ${LOG_COLUMNS}, withdrawn_at, ${FLAG_READ_AT}, starlink_shop_exit, looked_up
+         (${LOG_COLUMNS}, withdrawn_at, starlink_read_at, starlink_shop_exit, looked_up, departed_at)
+       SELECT ${LOG_COLUMNS}, withdrawn_at, ${FLAG_READ_AT}, starlink_shop_exit, looked_up, departed_at
        FROM flight_assignment_log
        WHERE dep_date < ? AND dep_date >= ?`
     ).run(cutoff, utcDate(now - FLOWN_RETENTION_DAYS * DAY_SEC));
     db.query("DELETE FROM flight_assignment_log WHERE dep_date < ?").run(cutoff);
     db.query("DELETE FROM unread_aircraft_log WHERE dep_date < ?").run(cutoff);
-    db.query("DELETE FROM flown_assignments WHERE dep_date < ?").run(
-      utcDate(now - FLOWN_RETENTION_DAYS * DAY_SEC)
-    );
+    // A cancelled flight's calendar is polled as long as a flown one's, and
+    // only this row keeps it from reading as flown.
+    for (const table of ["flown_assignments", "cancelled_departures"]) {
+      db.query(`DELETE FROM ${table} WHERE dep_date < ?`).run(
+        utcDate(now - FLOWN_RETENTION_DAYS * DAY_SEC)
+      );
+    }
   })();
 }
 

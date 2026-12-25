@@ -31,9 +31,12 @@ import {
   type FlightRoute,
   Fr24UnavailableError,
   MIN_REQUEST_INTERVAL,
+  dayGapOf,
   lastFr24SlotOwner,
   resetFr24SlotClock,
+  setDayGap,
 } from "./flightradar24-api";
+import type { DayGap } from "./fr24-listing";
 import {
   LookupBudget,
   NO_STANDING,
@@ -245,6 +248,29 @@ export function lookupAnswerBehind(
   return segments ? answerBehind.get(segments) : undefined;
 }
 
+/** The segments but those `off` names, with what the lookup said beside them. */
+export function withoutSegments(
+  segments: FallbackSegment[],
+  off: (s: FallbackSegment) => boolean
+): FallbackSegment[] {
+  const kept = segments.filter((s) => !off(s));
+  unreadCounts.set(kept, unreadCounts.get(segments) ?? 0);
+  const answer = answerBehind.get(segments);
+  if (answer) answerBehind.set(kept, answer);
+  return kept;
+}
+
+/**
+ * The days the lookup behind these segments lists the number on, before and
+ * after the date asked, where its list passes that date and holds no flight on
+ * it. Undefined for every other lookup: one that failed, came back empty or
+ * stopped short says nothing of the kind.
+ */
+export function lookupDayGap(segments: FallbackSegment[] | null | undefined): DayGap | undefined {
+  const answer = lookupAnswerBehind(segments);
+  return answer && dayGapOf(answer);
+}
+
 const trimmed = (text: string | null | undefined): string | null =>
   typeof text === "string" ? text.trim() : null;
 
@@ -281,6 +307,7 @@ function readableLegs(raw: Assignment): Assignment {
     });
   }
   unreadLegs.set(legs, unread);
+  setDayGap(legs, dayGapOf(raw));
   return legs;
 }
 
@@ -807,6 +834,7 @@ export async function lookupFlightTailVerdict(
   // The log goes by when the lookup was fetched: replayed from the cache, it
   // must not outrank what a newer lookup of another date has since logged.
   const asOf = fetchedAt.get(assignments) ?? nowSec;
+  reader.noteLookupCancellations(normalizedFlightNumber, assignments, asOf);
   // Before the log: a tail the lookup still names is seen again just below.
   reader.withdrawUnreturnedSightings(
     normalizedFlightNumber,
@@ -830,6 +858,7 @@ export async function lookupFlightTailVerdict(
   if (segments.length > 0) {
     reader.logResolvedAssignments(normalizedFlightNumber, segments, asOf, nowSec);
   }
+  reader.noteLeftDepartures(normalizedFlightNumber, assignments);
   unreadCounts.set(segments, unread);
   answerBehind.set(segments, assignments);
   return segments;

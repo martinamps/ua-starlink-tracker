@@ -38,6 +38,7 @@ import {
   logFlightAssignments,
   withdrawUnreturnedSightings,
 } from "./assignment-log";
+import { getCancelledDepartures, noteRunning } from "./cancelled-departures";
 import { placeholders } from "./sql/fragments";
 import { DAY_SEC, unixNow } from "./sql/windows";
 
@@ -70,7 +71,7 @@ export function placeSiteAircraft(
   source: string,
   opts: { putOn?: boolean; now?: number } = {}
 ): SitePlacement | null {
-  const { putOn = true, now = unixNow() } = opts;
+  const { now = unixNow() } = opts;
   const cfg = AIRLINES[airline];
   if (
     !cfg ||
@@ -84,6 +85,12 @@ export function placeSiteAircraft(
   const variants = buildAirlineFlightNumberVariants(cfg, flightNumber);
   const origin = icaoToIata(leg.departure_airport);
   const depDate = departureLocalDate(leg.departure_airport, leg.departure_time);
+  // The airline's site can still name a plane for a flight that was cancelled
+  // while the check ran.
+  const cancelled = getCancelledDepartures(db, [airline], variants, depDate).some(
+    (c) => c.departure_airport === origin
+  );
+  const putOn = opts.putOn !== false && !cancelled;
   // One local date at one airport lies inside two days either side of the leg.
   const onDeparture = (
     db
@@ -144,6 +151,8 @@ export function placeSiteAircraft(
       now
     );
     if (putOn) logFlightAssignments(db, airline, tail, [leg], now, now, "check");
+    // Not logged there, the site's tail can't show that the flight still runs.
+    else if (!cancelled) noteRunning(db, [airline], leg, now);
   })();
 
   return { takenOff: [...new Set(stale.map((r) => r.tail_number))], placed };

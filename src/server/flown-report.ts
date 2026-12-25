@@ -41,6 +41,7 @@ import {
   flownReportsSince,
   recordFlownReport,
 } from "../database/flown-reports";
+import { hasLeft } from "../database/left-departures";
 import type { Database } from "../database/reader";
 import {
   COUNTERS,
@@ -147,7 +148,8 @@ export function reportOpen(arrival: number | null, nowSec: number): boolean {
 
 /**
  * The page's named legs that are open for answers or already carry some,
- * each with its arrival and counts. One per departure airport: the first the
+ * each with its arrival and counts. A leg not known to have left (hasLeft)
+ * isn't open: a late flight's scheduled arrival passes with it at the gate. One per departure airport: the first the
  * page names.
  */
 export function reportLegs(
@@ -163,7 +165,9 @@ export function reportLegs(
     seen.add(leg.origin);
     const arrival = arrivalOf(leg, history);
     const c = counts.get(leg.origin) ?? { had: 0, didnt: 0 };
-    const open = reportOpen(arrival, nowSec) && c.had + c.didnt < REPORTS_PER_LEG;
+    const rows = history.filter((r) => toIata(r.departure_airport) === leg.origin);
+    const open =
+      reportOpen(arrival, nowSec) && hasLeft(rows, nowSec) && c.had + c.didnt < REPORTS_PER_LEG;
     if (open || c.had + c.didnt > 0) out.push({ ...leg, arrival, open, counts: c });
   }
   return out;

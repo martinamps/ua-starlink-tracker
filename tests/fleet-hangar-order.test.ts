@@ -2,7 +2,7 @@
  * Where /fleet puts its hangar ("Every aircraft", one square per plane), and
  * what it folds on a phone, as the HTML says it. The hangar follows the type
  * list straight away: per type, then per aircraft. The pipeline's hangar
- * notes and last 14 days are folds a phone closes, open in the HTML, so a
+ * notes and latest changes are folds a phone closes, open in the HTML, so a
  * crawler and a page with no script still read every row. How a phone
  * meets it is tests/fleet-hangar-in-browser.test.ts.
  */
@@ -64,7 +64,7 @@ describe("United's fleet list at full size", () => {
     expect(html.split(`id="${HANGAR_ID}"`)).toHaveLength(2);
   });
 
-  test("the hangar notes and the last 14 days are folds, open in the HTML, every row kept", () => {
+  test("the hangar notes and the latest changes are folds, open in the HTML, every row kept", () => {
     const notes = getSheetModNotes(db, "UA");
     const moves = computeFleetMovements(db, ["UA"]);
     expect(notes.length).toBeGreaterThan(20);
@@ -75,7 +75,7 @@ describe("United's fleet list at full size", () => {
         `${notes.length} aircraft`,
         notes.map((n) => n.tail),
       ],
-      ["Last 14 days", `${moves.length} changes`, moves.map((m) => m.tail)],
+      ["Latest changes", `${moves.length} changes`, moves.map((m) => m.tail)],
     ] as const) {
       const fold = foldOf(html.replace(/&#x27;/g, "'"), title);
       expect(fold, title).not.toBeNull();
@@ -89,7 +89,7 @@ describe("United's fleet list at full size", () => {
   test("the folds and the hangar come after the type list's last row", () => {
     const hangar = html.indexOf(`id="${HANGAR_ID}"`);
     expect(hangar).toBeLessThan(html.indexOf("In the hangar, per the fleet sheet"));
-    expect(hangar).toBeLessThan(html.indexOf(">Last 14 days<"));
+    expect(hangar).toBeLessThan(html.indexOf(">Latest changes<"));
   });
 });
 

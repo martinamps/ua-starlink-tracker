@@ -3,13 +3,28 @@
  * Free API for fetching flight data by aircraft registration
  */
 
-import { unixNow } from "../database/sql/windows";
-import { COUNTERS, flightAirlineTag, metrics, normalizeAirlineTag } from "../observability";
+import { SAME_DEPARTURE_SEC, unixNow } from "../database/sql/windows";
+import {
+  COUNTERS,
+  flightAirlineTag,
+  metrics,
+  normalizeAirlineTag,
+  normalizeFlightStatus,
+} from "../observability";
 import type { Flight } from "../types";
+import { airportLocalDate } from "../utils/airport-tz";
 import { flyingOrder } from "../utils/leg-order";
 import { info, warn } from "../utils/logger";
 import { sleep } from "../utils/sleep";
 import { fr24Fetch } from "./fr24-browser-transport";
+import {
+  type DayGap,
+  type ListReply,
+  failedReply,
+  listRowsWithin,
+  noteListReply,
+  resetListRows,
+} from "./fr24-listing";
 import { currentLookupAsker } from "./lookup-budget";
 
 type FlightUpdate = Pick<
@@ -21,6 +36,10 @@ type FlightUpdate = Pick<
    * departure: a ferry stored at a late estimate that then left on time would
    * look withdrawn to the next lookup. */
   departed_at?: number;
+  /** The feed lists the leg as cancelled; absent on every other leg. */
+  cancelled?: true;
+  /** The leg is flown and over: it is no part of the plane's schedule. */
+  landed?: true;
 };
 
 function departedAt(time: FR24ListFlight["time"]): number | null {
@@ -97,6 +116,102 @@ interface FR24Flight {
       arrival: number | null;
     };
   };
+}
+
+/**
+ * The feed's words for a cancelled flight, lowercase. A leg is cancelled only
+ * by a word in this list: any other word, and none at all, is a flight that
+ * still flies. "canceled" is the word on FlightRadar24's airport boards, as the
+ * notes at browser-use.com/skills/flightradar24 list them (24 Dec 2026). No
+ * answer of this feed has been seen with it, nor with the two places
+ * statusTexts looks, so the counter starlink.fr24.flight_status is what
+ * confirms both: it shows the word to add, or "missing" alone where the word
+ * stands somewhere else.
+ */
+const CANCELLED_WORDS: ReadonlySet<string> = new Set(["canceled"]);
+
+type FlightStatus = { status?: { text?: unknown; generic?: { status?: { text?: unknown } } } };
+
+/** What the feed says of one listed flight in each of its two places, the bare
+ * word and the label ("Estimated dep 12:58"), lowercase. */
+function statusTexts(flight: FlightStatus): string[] {
+  return [flight.status?.generic?.status?.text, flight.status?.text]
+    .map((text) => (typeof text === "string" ? text.trim().toLowerCase() : ""))
+    .filter((text) => text !== "");
+}
+
+const firstWord = (text: string) => text.split(/\s+/)[0];
+
+/** Listed as cancelled, in either place. A leg with a real departure or arrival
+ * time left, whatever its word. */
+export function isCancelled(
+  flight: FlightStatus & { time?: Partial<Pick<FR24Flight["time"], "real">> }
+): boolean {
+  if (flight.time?.real?.departure || flight.time?.real?.arrival) return false;
+  return statusTexts(flight).some((text) => CANCELLED_WORDS.has(firstWord(text)));
+}
+
+/**
+ * The entries of one answer that are cancelled departures. The feed can keep
+ * the cancelled entry of a flight it lists again as running, reinstated or at
+ * another time, and drops neither once that one has landed: only here, with
+ * the whole answer in hand, can the running entry speak for the flight.
+ */
+function cancelledEntries(flights: readonly FR24ListFlight[]): Set<FR24ListFlight> {
+  const digits = (f: FR24ListFlight) =>
+    [f.identification?.number?.default, f.identification?.callsign].map(
+      (n) => n?.match(/(\d{1,4})[A-Z]?$/)?.[1] ?? null
+    );
+  const from = (f: FR24ListFlight) =>
+    f.airport?.origin?.code?.iata || f.airport?.origin?.code?.icao || "";
+  const at = (f: FR24ListFlight) =>
+    f.time?.scheduled?.departure || f.time?.estimated?.departure || 0;
+  const same = (a: FR24ListFlight, b: FR24ListFlight) => {
+    if (from(a) !== from(b)) return false;
+    const [number, callsign] = digits(a);
+    const other = digits(b);
+    if (!other.some((n) => n !== null && (n === number || n === callsign))) return false;
+    if (Math.abs(at(a) - at(b)) < SAME_DEPARTURE_SEC) return true;
+    const date = airportLocalDate(from(a), at(a));
+    return date !== null && date === airportLocalDate(from(b), at(b));
+  };
+  const running = flights.filter((f) => !isCancelled(f));
+  return new Set(flights.filter((f) => isCancelled(f) && !running.some((r) => same(f, r))));
+}
+
+const unlistedTexts = new Set<string>();
+
+/** Counts the status words of one answer, so the words the feed really sends
+ * can be read off the metric. A flight whose two places differ counts under
+ * both words: the one that matters may stand in either. A text that starts with
+ * a word the metric has no name for is logged, once, without its figures. */
+function countStatusWords(
+  flights: readonly FlightStatus[],
+  type: "flights" | "assignments",
+  airline: string
+): void {
+  const wordOf = (text: string | null) => normalizeFlightStatus(text && firstWord(text));
+  const words = new Map<string, number>();
+  for (const f of flights) {
+    const texts = statusTexts(f);
+    const said = new Set((texts.length > 0 ? texts : [null]).map(wordOf));
+    for (const word of said) words.set(word, (words.get(word) ?? 0) + 1);
+    for (const text of texts) {
+      if (wordOf(text) !== "other") continue;
+      const plain = text
+        .replace(/[^\p{L}\s-]+/gu, " ")
+        .trim()
+        .split(/\s+/)
+        .slice(0, 4)
+        .join(" ");
+      if (!plain || unlistedTexts.has(plain) || unlistedTexts.size >= 20) continue;
+      unlistedTexts.add(plain);
+      info(`FR24 flight status not listed: ${plain.slice(0, 60)}`);
+    }
+  }
+  for (const [word, n] of words) {
+    metrics.increment(COUNTERS.FR24_FLIGHT_STATUS, { word, type, airline }, n);
+  }
 }
 
 interface FR24Response {
@@ -212,6 +327,7 @@ export function resetFr24SlotClock(): void {
   lastSlotOwner = null;
   turnLine = [];
   hadTurn = [];
+  resetListRows();
 }
 
 export const FR24_QUEUE_SHED_MESSAGE = "shed: queue";
@@ -243,6 +359,36 @@ export interface FlightRoute {
 }
 
 type Fr24Fetch = typeof fr24Fetch;
+
+// Beside the legs of one lookup, the days its number is listed around a date
+// it isn't on (dayInList). Kept off the array, whose shape its readers share.
+const dayGaps = new WeakMap<object, DayGap>();
+
+/** The days a lookup's reply lists the number on, before and after a date it has no flight on. */
+export const dayGapOf = (legs: object): DayGap | undefined => dayGaps.get(legs);
+
+export function setDayGap(legs: object, gap: DayGap | undefined): void {
+  if (gap) dayGaps.set(legs, gap);
+}
+
+/** The local date a lookup asks about, from the noon UTC it is asked by. */
+const askedDate = (targetDateUnix: number) =>
+  new Date(targetDateUnix * 1000).toISOString().slice(0, 10);
+
+// A plane's list reaches some 60 to 70 hours ahead, which 25 rows hold.
+const PLANE_ROWS = 25;
+const UNDATED_ROUTE_ROWS = 20;
+
+/** A number's rows; a body that isn't FR24's JSON is a reply that failed. */
+function readList(body: string, note: (got: "failed") => unknown): FR24Flight[] {
+  try {
+    const data: FR24Response = JSON.parse(body);
+    return data.result?.response?.data || [];
+  } catch (err) {
+    note("failed");
+    throw err;
+  }
+}
 
 export class FlightRadar24API {
   private baseUrl = "https://api.flightradar24.com/common/v1";
@@ -325,10 +471,16 @@ export class FlightRadar24API {
     {
       flightNumberSource = "callsign",
       airlineCode,
+      withCancelled = false,
+      withLanded = false,
     }: {
       flightNumberSource?: FlightNumberSource;
       /** The tail's airline, when the caller knows it; tags the vendor metric. */
       airlineCode?: string | null;
+      /** Also return the legs listed as cancelled, marked so (parseUpcomingFlights). */
+      withCancelled?: boolean;
+      /** Also return the legs that have landed, marked so. */
+      withLanded?: boolean;
     } = {}
   ): Promise<FlightUpdate[]> {
     const airline = airlineCode ? normalizeAirlineTag(airlineCode) : "unmapped";
@@ -336,7 +488,7 @@ export class FlightRadar24API {
       async () => {
         // FR24 API expects registration without the leading 'N' for some queries,
         // but works fine with the full registration
-        const url = `${this.baseUrl}/flight/list.json?query=${tailNumber}&fetchBy=reg&page=1&limit=25`;
+        const url = `${this.baseUrl}/flight/list.json?query=${tailNumber}&fetchBy=reg&page=1&limit=${PLANE_ROWS}`;
 
         const response = await this.fetchFr24(url, 30000);
 
@@ -369,13 +521,18 @@ export class FlightRadar24API {
         });
         const data: FR24Response = JSON.parse(response.body);
         const flights = data.result?.response?.data || [];
+        const now = unixNow();
+        noteListReply("flights", PLANE_ROWS, flights, airline, now);
 
         if (flights.length === 0) {
           return [];
         }
 
-        return parseUpcomingFlights(flights, unixNow(), undefined, {
+        countStatusWords(flights, "flights", airline);
+        return parseUpcomingFlights(flights, now, undefined, {
           flightNumberSource,
+          withCancelled,
+          withLanded,
         });
       },
       { airline }
@@ -401,17 +558,21 @@ export class FlightRadar24API {
     // throws Fr24UnavailableError, an FR24 failure throws a plain Error whose
     // message ends in the HTTP status, so the request-path guards can tell a
     // throttle from an outage (flight-verdict.ts, guardedFlightRoutes).
-    const url = `${this.baseUrl}/flight/list.json?query=${encodeURIComponent(flightNumber)}&fetchBy=flight&page=1&limit=20`;
     const startedMs = Date.now();
 
     await this.waitForRateLimit(opts.maxWaitMs);
 
+    // Undated, every row counts, and a long list goes back to routes the
+    // number no longer flies: that ask stays as short as it was.
+    const timeoutMs = assignmentFetchTimeoutMs(opts.deadlineMs, Date.now() - startedMs);
+    const asked = targetDateUnix ? listRowsWithin(timeoutMs, unixNow()) : UNDATED_ROUTE_ROWS;
+    const url = `${this.baseUrl}/flight/list.json?query=${encodeURIComponent(flightNumber)}&fetchBy=flight&page=1&limit=${asked}`;
+    const date = targetDateUnix ? askedDate(targetDateUnix) : undefined;
+    const note = (got: ListReply) => noteListReply("routes", asked, got, airline, unixNow(), date);
+
     let response: Awaited<ReturnType<Fr24Fetch>>;
     try {
-      response = await this.fetchFr24(
-        url,
-        assignmentFetchTimeoutMs(opts.deadlineMs, Date.now() - startedMs)
-      );
+      response = await this.fetchFr24(url, timeoutMs);
     } catch (err) {
       metrics.increment(COUNTERS.VENDOR_REQUEST, {
         vendor: "fr24",
@@ -419,6 +580,7 @@ export class FlightRadar24API {
         status: "error",
         airline,
       });
+      note("failed");
       throw err;
     }
 
@@ -430,11 +592,12 @@ export class FlightRadar24API {
         http_status: String(response.status),
         airline,
       });
+      note(failedReply(response.status));
       throw new Error(`FR24 routes error: ${response.status}`);
     }
 
-    const data: FR24Response = JSON.parse(response.body);
-    const flights = data.result?.response?.data || [];
+    const flights = readList(response.body, note);
+    note(flights);
 
     metrics.increment(COUNTERS.VENDOR_REQUEST, {
       vendor: "fr24",
@@ -502,21 +665,30 @@ export class FlightRadar24API {
       arrival_time: number;
       tail_number: string | null;
       aircraft_model: string | null;
+      /** The feed lists the leg as cancelled; absent on every other leg. */
+      cancelled?: true;
+      /** When the leg really left; absent before. */
+      departed_at?: number;
     }>
   > {
-    const url = `${this.baseUrl}/flight/list.json?query=${encodeURIComponent(flightNumber)}&fetchBy=flight&page=1&limit=25`;
     const airline = flightAirlineTag(flightNumber);
     const startedMs = Date.now();
 
     try {
       return await this.retryWithBackoff(
         async () => {
-          const response = await this.fetchFr24(
-            url,
-            assignmentFetchTimeoutMs(opts.deadlineMs, Date.now() - startedMs)
-          );
+          const timeoutMs = assignmentFetchTimeoutMs(opts.deadlineMs, Date.now() - startedMs);
+          const asked = listRowsWithin(timeoutMs, unixNow());
+          const url = `${this.baseUrl}/flight/list.json?query=${encodeURIComponent(flightNumber)}&fetchBy=flight&page=1&limit=${asked}`;
+          const note = (got: ListReply) =>
+            noteListReply("assignments", asked, got, airline, unixNow(), askedDate(targetDateUnix));
+          const response = await this.fetchFr24(url, timeoutMs).catch((err) => {
+            note("failed");
+            throw err;
+          });
 
           if (!response.ok) {
+            note(failedReply(response.status));
             metrics.increment(COUNTERS.VENDOR_REQUEST, {
               vendor: "fr24",
               type: "assignments",
@@ -529,21 +701,26 @@ export class FlightRadar24API {
 
           // Parse before counting success: a 200 Cloudflare interstitial is
           // still a vendor failure.
-          const data: FR24Response = JSON.parse(response.body);
+          const flights = readList(response.body, note);
           metrics.increment(COUNTERS.VENDOR_REQUEST, {
             vendor: "fr24",
             type: "assignments",
             status: "success",
             airline,
           });
-          const flights = data.result?.response?.data || [];
+          const gap = note(flights);
+          countStatusWords(flights, "assignments", airline);
 
+          const cancelled = cancelledEntries(flights);
           const out = [];
           for (const f of flights) {
+            // A cancelled entry of a departure that another entry lists as running.
+            if (isCancelled(f) && !cancelled.has(f)) continue;
             const origin = f.airport?.origin?.code?.iata;
             const dest = f.airport?.destination?.code?.iata;
             const depTime = f.time?.scheduled?.departure || f.time?.estimated?.departure || 0;
             const arrTime = f.time?.scheduled?.arrival || f.time?.estimated?.arrival || 0;
+            const departed = f.time?.real?.departure;
             if (!origin || !dest || depTime === 0) continue;
             if (Math.abs(depTime - targetDateUnix) > 24 * 3600) continue;
 
@@ -552,12 +729,20 @@ export class FlightRadar24API {
               destination: dest,
               departure_time: depTime,
               arrival_time: arrTime,
-              tail_number: f.aircraft?.registration || null,
-              aircraft_model: f.aircraft?.model?.text || null,
+              // No plane flies a cancelled leg, whichever one is still named on it.
+              ...(cancelled.has(f)
+                ? { tail_number: null, aircraft_model: null, cancelled: true as const }
+                : {
+                    tail_number: f.aircraft?.registration || null,
+                    aircraft_model: f.aircraft?.model?.text || null,
+                    ...(departed ? { departed_at: departed } : {}),
+                  }),
             });
           }
 
-          return out.sort(flyingOrder);
+          out.sort(flyingOrder);
+          setDayGap(out, gap);
+          return out;
         },
         {
           airline,
@@ -576,7 +761,7 @@ export class FlightRadar24API {
   }
 }
 
-export type FR24ListFlight = Pick<FR24Flight, "identification" | "airport" | "time">;
+export type FR24ListFlight = Pick<FR24Flight, "identification" | "airport" | "time"> & FlightStatus;
 
 export type FlightNumberSource = "callsign" | "marketing";
 
@@ -605,46 +790,72 @@ export function pickFlightNumber(
   return id.callsign || id.number.alternative || id.number.default || "";
 }
 
-/** Not-yet-landed legs (airborne ones included), nearest departure first, capped. */
+/**
+ * Not-yet-landed legs (airborne ones included), nearest departure first, capped.
+ *
+ * A leg listed as cancelled is left out: it flies nobody. `withCancelled` adds
+ * those after the capped list, marked so, for the caller that has to take what
+ * it stored of them back; not one that the list also has as running. They come
+ * whether or not their time has passed, as the log may hold one from before the
+ * feed gave it up. `withLanded` adds the ones that left and are in, for the
+ * caller that notes when they left.
+ */
 export function parseUpcomingFlights(
   flights: FR24ListFlight[],
   nowSec: number,
   cap = FR24_UPCOMING_CAP,
-  opts: { flightNumberSource?: FlightNumberSource } = {}
+  opts: {
+    flightNumberSource?: FlightNumberSource;
+    withCancelled?: boolean;
+    withLanded?: boolean;
+  } = {}
 ): FlightUpdate[] {
   const source = opts.flightNumberSource ?? "callsign";
-  return flights
-    .filter((flight) => {
-      const departureTime = flight.time.scheduled.departure || flight.time.estimated.departure || 0;
-      // Keep flights that haven't landed yet — including ones currently
-      // airborne. Filtering on departure alone evicts in-progress flights
-      // when updateFlights() does its DELETE+INSERT, which starves the
-      // /fleet live-airborne pulse. Use the LATEST known arrival
-      // (scheduled||estimated short-circuits on a past scheduled time
-      // for delayed flights).
-      const arrivalTime = Math.max(
-        flight.time.scheduled.arrival ?? 0,
-        flight.time.estimated.arrival ?? 0
-      );
-      return arrivalTime > nowSec || departureTime > nowSec;
-    })
-    .map((flight) => {
-      const departed = departedAt(flight.time);
-      return {
-        flight_number: pickFlightNumber(flight, source),
-        departure_airport:
-          flight.airport.origin?.code.iata || flight.airport.origin?.code.icao || "",
-        arrival_airport:
-          flight.airport.destination?.code.iata || flight.airport.destination?.code.icao || "",
-        departure_time: flight.time.scheduled.departure || flight.time.estimated.departure || 0,
-        arrival_time: flight.time.scheduled.arrival || flight.time.estimated.arrival || 0,
-        ...(departed ? { departed_at: departed } : {}),
-      };
-    })
-    .filter(
-      (f): f is FlightUpdate =>
-        f.flight_number !== null && Boolean(f.departure_airport && f.arrival_airport)
-    )
-    .sort((a, b) => a.departure_time - b.departure_time)
-    .slice(0, cap);
+  const cancelled = cancelledEntries(flights);
+  const legs = (listed: FR24ListFlight[]) =>
+    listed
+      .map((flight) => {
+        const departed = departedAt(flight.time);
+        return {
+          flight_number: pickFlightNumber(flight, source),
+          departure_airport:
+            flight.airport.origin?.code.iata || flight.airport.origin?.code.icao || "",
+          arrival_airport:
+            flight.airport.destination?.code.iata || flight.airport.destination?.code.icao || "",
+          departure_time: flight.time.scheduled.departure || flight.time.estimated.departure || 0,
+          arrival_time: flight.time.scheduled.arrival || flight.time.estimated.arrival || 0,
+          ...(departed ? { departed_at: departed } : {}),
+        };
+      })
+      .filter(
+        (f): f is FlightUpdate =>
+          f.flight_number !== null && Boolean(f.departure_airport && f.arrival_airport)
+      )
+      .sort((a, b) => a.departure_time - b.departure_time);
+  const ahead = (flight: FR24ListFlight) => {
+    const departureTime = flight.time.scheduled.departure || flight.time.estimated.departure || 0;
+    // Keep flights that haven't landed yet — including ones currently
+    // airborne. Filtering on departure alone evicts in-progress flights
+    // when updateFlights() does its DELETE+INSERT, which starves the
+    // /fleet live-airborne pulse. Use the LATEST known arrival
+    // (scheduled||estimated short-circuits on a past scheduled time
+    // for delayed flights).
+    const arrivalTime = Math.max(
+      flight.time.scheduled.arrival ?? 0,
+      flight.time.estimated.arrival ?? 0
+    );
+    return arrivalTime > nowSec || departureTime > nowSec;
+  };
+  const running = flights.filter((flight) => !isCancelled(flight));
+  return [
+    ...legs(running.filter(ahead)).slice(0, cap),
+    ...(opts.withCancelled
+      ? legs([...cancelled]).map((f): FlightUpdate => ({ ...f, cancelled: true }))
+      : []),
+    ...(opts.withLanded
+      ? legs(running.filter((f) => !ahead(f) && departedAt(f.time) !== null)).map(
+          (f): FlightUpdate => ({ ...f, landed: true })
+        )
+      : []),
+  ];
 }

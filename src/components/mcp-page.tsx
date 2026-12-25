@@ -67,7 +67,7 @@ export function mcpPageCopy(site: SiteConfig): {
       prompts: [
         `Does ${cfg.iata}1 tomorrow have Starlink?`,
         `Which ${cfg.shortName} aircraft types have Starlink?`,
-        `What's the Starlink install rate on ${cfg.shortName}'s fleet?`,
+        `How much of ${cfg.shortName}'s fleet has Starlink?`,
         ...announced,
       ],
     };
@@ -75,10 +75,10 @@ export function mcpPageCopy(site: SiteConfig): {
   return {
     dek: `Ask Claude whether your ${cfg.shortName} flight has Starlink, and get alternatives if it doesn't.`,
     prompts: [
-      `I'm on ${cfg.iata}642 on 3/13 — does it have Starlink? If not, what are my options?`,
+      `I'm on ${cfg.iata}642 tomorrow — does it have Starlink? If not, what are my options?`,
       "Flying SFO to EWR next month — plan me the best Starlink routing",
       `Does ${cfg.iata}4680 tomorrow have Starlink?`,
-      `What's the Starlink install rate on ${cfg.shortName}'s fleet?`,
+      `How much of ${cfg.shortName}'s fleet has Starlink?`,
       ...announced,
     ],
   };
@@ -258,7 +258,7 @@ export default function McpPage({ site, pageLinks, currentPath }: McpPageProps) 
       </div>
 
       <p className="relative mx-auto mb-8 w-full max-w-2xl text-center text-sm text-muted">
-        Building a tool that doesn't speak MCP? The same answers are open JSON, no key needed, and{" "}
+        Building a tool that doesn't speak MCP? The same data is open JSON, no key needed, and{" "}
         <a href={OPENAPI_PATH} className="text-accent hover:underline">
           described in OpenAPI 3.1
         </a>{" "}

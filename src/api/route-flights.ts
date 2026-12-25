@@ -11,9 +11,10 @@
  */
 
 import { aircraftName, normalizeAircraftType } from "../airlines/aircraft-families";
-import { buildAirlineFlightNumberVariants } from "../airlines/flight-number";
+import { buildAirlineFlightNumberVariants, slotFlightKey } from "../airlines/flight-number";
 import type { AirlineConfig } from "../airlines/registry";
 import { formatFactDate } from "../airlines/rollout-facts";
+import { aircraftOnlySite } from "../airlines/starlink-basis";
 import {
   type TypeConversion,
   conversionOddsLabel,
@@ -237,18 +238,22 @@ function latestPerDay(legs: readonly RouteFlightLeg[]): RouteFlightLeg[] {
 }
 
 function assignmentOf(
+  cfg: AirlineConfig,
   leg: RouteFlightLeg,
   zone: string | undefined,
   nowSec: number,
   rebuilt: TypeConversion | null = null
 ): RouteFlightAssignment {
-  const starlink: AssignedStarlink = leg.verified
-    ? "verified"
-    : leg.equipped
-      ? "listed"
-      : rebuilt && mayBeRebuilt(rebuilt, leg)
-        ? "unknown"
-        : "none";
+  // A list's word stored on the listing is no check of ours, so where no
+  // check can read Wi-Fi nothing on the board is marked as confirmed.
+  const starlink: AssignedStarlink =
+    leg.verified && !aircraftOnlySite(cfg)
+      ? "verified"
+      : leg.equipped
+        ? "listed"
+        : rebuilt && mayBeRebuilt(rebuilt, leg)
+          ? "unknown"
+          : "none";
   const past = leg.departure_time <= nowSec;
   const day = `${zonedWeekday(leg.departure_time, zone)} ${zonedDeparture(leg.departure_time, zone).date}`;
   return {
@@ -648,6 +653,11 @@ export function buildRouteFlightBoard(
 
   const { legsByFlight, sightings } = routeBoardFlights(reader, origin, destination, nowSec);
   const numbers = new Set<string>([...legsByFlight.keys(), ...sightings.keys()]);
+  // A flight cancelled on the board's day is none of its flights.
+  for (const c of date ? reader.getCancelledOn(date) : []) {
+    if (c.departure_airport !== origin || c.arrival_airport !== destination) continue;
+    numbers.delete(slotFlightKey(c.flight_number, c.airline) ?? c.flight_number);
+  }
 
   const localDate = (t: number) => (zone ? zonedIsoDate(t, zone) : isoDateDaysAgo(0, t));
   const today = localDate(nowSec);
@@ -684,7 +694,7 @@ export function buildRouteFlightBoard(
       : days.find(
           (d) => d.departure_time > nowSec && d.departure_time <= nowSec + DEPARTURE_WINDOW_SEC
         );
-    const assignment = shown ? assignmentOf(shown, zone, nowSec, rebuilt) : null;
+    const assignment = shown ? assignmentOf(cfg, shown, zone, nowSec, rebuilt) : null;
     const chart = chartLegShare(cfg, reader, fn, origin, destination, nowSec);
     if (chart) chartDate = chart.asOf;
     const odds = legOdds(

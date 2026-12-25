@@ -62,12 +62,13 @@ export default function HowToCheckPage({ site, pageLinks, currentPath }: HowToCh
           name: "Read the answer",
           body: (
             <>
-              About 2 days before departure, {short} assigns the aircraft, and the answer comes from{" "}
-              {`the Wi-Fi ${cfg.verifySite} lists for it`}. Earlier than that, you get a probability
-              based on the aircraft that recently flew that flight number.
+              About 2 days before departure, {short} assigns the aircraft, and the answer comes from
+              our record of that aircraft: what {cfg.verifySite} listed when we last checked it, or
+              the community spreadsheet where our checks have not confirmed it. Earlier than that,
+              you get a probability based on the aircraft that recently flew that flight number.
             </>
           ),
-          text: "About 2 days before departure the answer comes from the assigned aircraft. Earlier, it is a probability based on the aircraft that recently flew that flight number.",
+          text: "About 2 days before departure the answer comes from our record of the assigned aircraft. Earlier, it is a probability based on the aircraft that recently flew that flight number.",
         }
       : {
           name: "Read the answer",
@@ -166,9 +167,11 @@ export default function HowToCheckPage({ site, pageLinks, currentPath }: HowToCh
         {readsWifi ? (
           <p className="text-sm leading-relaxed text-secondary">
             A <span className="font-semibold text-primary">verified yes</span> means{" "}
-            {"we saw the assigned aircraft's Wi-Fi ourselves"}. A {probability} means no aircraft is
-            assigned yet, so it's based on the flight's recent history. Some {short} aircraft still
-            have older Wi-Fi while the{" "}
+            {"we saw the assigned aircraft's Wi-Fi ourselves"}. A{" "}
+            <span className="font-semibold text-primary">likely yes</span> means that aircraft is in
+            our count, but our checks have not confirmed it yet. A {probability} means we don't know
+            the aircraft yet, so it's based on the flight's recent history. Some {short} aircraft
+            still have older Wi-Fi while the{" "}
             <a href="/fleet" className="text-accent hover:underline">
               rollout
             </a>{" "}
@@ -186,13 +189,11 @@ export default function HowToCheckPage({ site, pageLinks, currentPath }: HowToCh
           </p>
         ) : (
           <p className="text-sm leading-relaxed text-secondary">
-            A <span className="font-semibold text-primary">verified yes</span> means{" "}
-            {cfg.verifySite} showed that aircraft on a flight and it is of a type where every
-            aircraft has Starlink. A <span className="font-semibold text-primary">listed yes</span>{" "}
-            means a source names that aircraft with Starlink, but {siteShowsAircraftNotWifi(cfg)},
-            so we can't confirm it there. A{" "}
-            <span className="font-semibold text-primary">probability</span> means no aircraft is
-            known for that flight and date yet, so it's based on the flight's recent history.{" "}
+            A <span className="font-semibold text-primary">likely yes</span> means the aircraft on
+            that flight is on our list: a source names it with Starlink, or it is of a type where
+            every aircraft has it. But {siteShowsAircraftNotWifi(cfg)}, so we can't confirm it
+            there. A {probability} means we don't know the aircraft yet, or don't know whether it
+            has Starlink, so it's based on the types of aircraft that fly that flight number.{" "}
             {short}'s own tracker lists aircraft still waiting for the update, so having Wi-Fi isn't
             the same as having Starlink. The{" "}
             <a href="/methodology" className="text-accent hover:underline">

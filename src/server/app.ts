@@ -136,6 +136,7 @@ import {
   latestFactDate,
 } from "../airlines/rollout-facts";
 import { markSisterLinks } from "../airlines/sister-links";
+import { aircraftOnlySite, starlinkBasis } from "../airlines/starlink-basis";
 import { rolloutTargets } from "../airlines/targets";
 import {
   type TypeConversion,
@@ -182,6 +183,9 @@ import {
   aircraftTiming,
   airlineCountField,
   answersOtherLeg,
+  cancelledFields,
+  cancelledLegsOn,
+  cancelledText,
   carrierReader,
   dayLegsBeside,
   decideCarrier,
@@ -196,6 +200,7 @@ import {
   legSubject,
   legsHeldTogether,
   normalizeAirportCode,
+  notListedText,
   oddsBeforeAircraft,
   parseLegQuery,
   plannerStoredNo,
@@ -269,6 +274,7 @@ import {
   datePassed,
   forecastNote,
   inTravelOrder,
+  isOff,
   noPlaneLine,
   renderFlightAnswer,
   seenNote,
@@ -317,6 +323,7 @@ import {
   flownPlaneLine,
   flownVerdict,
 } from "../components/check-flight/flown-answer";
+import { sightingsShort } from "../components/check-flight/sightings";
 import type { FlownAnswer } from "../components/check-flight/types";
 import CheckTripPage from "../components/check-trip-page";
 import ChromePage, {
@@ -1755,6 +1762,7 @@ function checkFlightBody(
         ...firstReadField(summary, cfg),
         ...shopExitField(summary, cfg),
         ...legField(verdict),
+        ...cancelledFields(verdict),
         flights: scheduledFlights(verdict).map((flight) =>
           checkFlightWireFlight({
             tail_number: flight.tail_number,
@@ -1781,6 +1789,7 @@ function checkFlightBody(
           verdict
         ),
         ...legField(verdict),
+        ...cancelledFields(verdict),
         flights: [],
         ...sameDayAlternatives(reader, verdict, date),
       };
@@ -1795,6 +1804,7 @@ function checkFlightBody(
         ...firstReadField(summary, cfg),
         ...shopExitField(summary, cfg),
         ...legField(verdict),
+        ...cancelledFields(verdict),
         flights: verdict.starlink.map((s) =>
           checkFlightWireFlight({
             tail_number: s.tail_number,
@@ -1816,6 +1826,7 @@ function checkFlightBody(
         ...answer,
         method: "fr24_tail_lookup",
         ...legField(verdict),
+        ...cancelledFields(verdict),
         flights: [],
         fallback: { segments: verdict.segments },
         ...sameDayAlternatives(reader, verdict, date),
@@ -1840,6 +1851,7 @@ function checkFlightBody(
         ...airlineCountField(summary),
         message,
         ...legField(verdict),
+        ...cancelledFields(verdict),
         flights: [],
       };
     }
@@ -1881,9 +1893,28 @@ function checkFlightBody(
           verdict
         ),
         ...legField(verdict),
+        ...cancelledFields(verdict),
         flights: [],
       };
     }
+    case "cancelled":
+      return {
+        ...answer,
+        confidence: summary.confidence,
+        message: withLegNote(cancelledText(verdict, date), verdict),
+        ...legField(verdict),
+        ...cancelledFields(verdict),
+        flights: [],
+      };
+    case "not_listed":
+      return {
+        ...answer,
+        confidence: summary.confidence,
+        message: withLegNote(notListedText(verdict, date), verdict),
+        not_listed: verdict.listed,
+        ...legField(verdict),
+        flights: [],
+      };
     default: {
       const exhaustive: never = verdict;
       return exhaustive;
@@ -2015,6 +2046,7 @@ async function checkAnyFlight(
         ...firstReadField(summary, cfg),
         ...shopExitField(summary, cfg),
         ...legField(verdict),
+        ...cancelledFields(verdict),
         flights: scheduledFlights(verdict).map((m) => ({
           tail_number: m.tail_number,
           aircraft_type: m.aircraft_type,
@@ -2038,6 +2070,7 @@ async function checkAnyFlight(
           verdict
         ),
         ...legField(verdict),
+        ...cancelledFields(verdict),
         flights: [],
         ...sameDayAlternatives(carrier.reader, verdict, date),
       });
@@ -2052,6 +2085,7 @@ async function checkAnyFlight(
         ...airlineCountField(summary),
         reason: withLegNote(describeCarrierPrediction(cfg, verdict.answer, { date }), verdict),
         ...legField(verdict),
+        ...cancelledFields(verdict),
         flights: [],
       });
     }
@@ -2079,6 +2113,7 @@ async function checkAnyFlight(
         n_recent_observations: pred.n_recent_observations,
         reason: withLegNote(lead ? `${lead}${history}` : capitalize(history), verdict),
         ...legField(verdict),
+        ...cancelledFields(verdict),
         flights: [],
       });
     }
@@ -2086,8 +2121,18 @@ async function checkAnyFlight(
     case "qatar_no_data":
     case "qatar_history":
       return json(qatarWireBody(verdict, "hub"));
+    case "cancelled":
+      return json({
+        ...head,
+        confidence: summary.confidence,
+        reason: withLegNote(cancelledText(verdict, date), verdict),
+        ...legField(verdict),
+        ...cancelledFields(verdict),
+        flights: [],
+      });
     // Structurally unreachable on the hub: lookupTail is null, and a logged
     // sighting is read back only as a no (storedTailSightings).
+    case "not_listed":
     case "fr24":
       throw new Error(`unexpected verdict kind ${verdict.kind} on hub check-any-flight`);
     default: {
@@ -2992,7 +3037,7 @@ const SITE_PAGES: SitePage[] = [
     priority: "0.8",
     navLabel: "Route planner",
     llmsLine: (h) =>
-      `- [Route planner](https://${h}/route-planner) — best Starlink routing between two cities`,
+      `- [Route planner](https://${h}/route-planner) — flights between two cities and their odds of Starlink`,
   },
   {
     path: "/fleet",
@@ -3001,7 +3046,7 @@ const SITE_PAGES: SitePage[] = [
     priority: "0.7",
     navLabel: "Fleet",
     llmsLine: (h) =>
-      `- [Fleet rollout](https://${h}/fleet) — every aircraft, colored by Wi-Fi provider`,
+      `- [Fleet rollout](https://${h}/fleet) — every aircraft, and which have Starlink`,
   },
   {
     path: "/airlines",
@@ -3597,15 +3642,21 @@ const markdownResponse = (body: string) =>
   text(body, "text/markdown; charset=utf-8", { cache: CACHE.day });
 
 // Key-facts section shared by the hub and airline llms.txt variants — only
-// the subject lead, the rollout bullet(s), the call rules and when the
-// aircraft is known (aircraft-timing.ts) differ per tenant.
+// the subject lead, the rollout bullet(s), the call rules, when the aircraft
+// is known (aircraft-timing.ts) and the site our own checks read Wi-Fi on
+// differ per tenant.
 function llmsKeyFacts(
   subject: string,
   rolloutBullets: string,
-  callCodes: string[],
+  codes: string[],
   timingLine: string
 ): string {
-  const calls = callCodes.flatMap((code) => CALL_POLICY[code] ?? []);
+  const calls = codes.flatMap((code) => CALL_POLICY[code] ?? []);
+  const checkedSites = codes
+    .flatMap((code) => AIRLINES[code] ?? [])
+    .filter(verifierReadsWifi)
+    .map((cfg) => ` our own checks of ${cfg.verifySite},`)
+    .join("");
   const callLine = calls.length
     ? `\n- ${calls.join(" ")} Call rules are the airline's, not Starlink's; check them before planning a call.`
     : "";
@@ -3615,12 +3666,12 @@ function llmsKeyFacts(
 - Whether a *specific flight* has it depends on the *aircraft* assigned, not the route or flight number. ${timingLine}
 ${rolloutBullets}
 - "WiFi" is not the same as "Starlink." Many aircraft still have older Viasat/Panasonic/Thales systems that are slower and usually paid. This site distinguishes them.
-- This tracker is independent, community-oriented and open source, cross-referencing airline schedules, aircraft registries, and live verification, refreshed continuously.`;
+- This tracker is independent, community-oriented and open source, built from public flight and fleet data, what each airline publishes,${checkedSites} and community reports, and updated through the day.`;
 }
 
 /** The API's machine-readable description, for tools that import one. */
 function llmsOpenApiLine(host: string): string {
-  return `Every endpoint, with its parameters and answers, is described in OpenAPI 3.1 at https://${host}${OPENAPI_PATH} (for custom GPT actions, agent frameworks and API clients).`;
+  return `The main endpoints, with their parameters and answers, are described in OpenAPI 3.1 at https://${host}${OPENAPI_PATH} (for custom GPT actions, agent frameworks and API clients).`;
 }
 
 // /chrome serves on every host (canonical on United's), so each llms.txt links
@@ -3905,17 +3956,19 @@ The homepage element with HTML id \`starlink-stat\` gives the count: how many ${
   // Only an airline with a per-flight model prices a row by its own flights;
   // the rest price every row by aircraft type (legOdds).
   const oddsSource = cfg.flightHistoryModel
-    ? "from its own recent flights, or by aircraft type where it has too few"
+    ? "from each flight's own recent history, or by aircraft type where it has too little"
     : "by aircraft type";
   const howToAnswerEntries = [
     features.checkFlightPage
       ? `**"Does flight ${sampleFlight ?? `${iata}123`} on ${exampleDateLabel} have Starlink?"** → ${guideDatedAnswerLine(timing, name, checkFlightExampleUrl)} Link the page so the user can re-check.`
       : null,
-    features.routePlannerPage
-      ? `**"Best Starlink flight from SFO to Newark?"** → https://${host}/route-planner compares the nonstop with Starlink connections (up to 2 stops, only when the extra travel time is modest), ranked by the share of flying time expected on Starlink.`
+    // Connections are planned on the flight-history model; without one the
+    // planner lists a pair's nonstops, which the next line says.
+    features.routePlannerPage && cfg.flightHistoryModel
+      ? `**"Best Starlink flight from SFO to Newark?"** → https://${host}/route-planner compares the nonstop with Starlink connections (up to 2 stops, only when the extra travel time is modest), ranked by the share of flying time expected on Starlink, less a little for each stop and hour of the trip.`
       : null,
     boardPair
-      ? `**"Which ${boardPair.origin} to ${boardPair.destination} flight should I book for Starlink?"** → https://${host}/route-planner/${boardPair.origin}/${boardPair.destination} lists every nonstop seen in the past week with its Starlink odds (${oddsSource}), departure time, aircraft and any ${starlinkPlane} assigned (\`GET https://${host}/api/route-flights?origin=${boardPair.origin}&destination=${boardPair.destination}\`, optional \`&date=YYYY-MM-DD\`). Planes can be swapped before departure.`
+      ? `**"Which ${boardPair.origin} to ${boardPair.destination} flight should I book for Starlink?"** → https://${host}/route-planner/${boardPair.origin}/${boardPair.destination} lists the nonstops we saw in the past week with their Starlink odds (${oddsSource}), departure time, aircraft and any ${starlinkPlane} assigned (\`GET https://${host}/api/route-flights?origin=${boardPair.origin}&destination=${boardPair.destination}\`, optional \`&date=YYYY-MM-DD\`). Planes can be swapped before departure.`
       : null,
     boardAirport
       ? `**"Which flights from ${boardAirport} have Starlink?"** → https://${host}/routes/${boardAirport} lists every ${name} departure from ${boardAirport} with a ${starlinkPlane} assigned in the next ${DEPARTURE_WINDOW_HOURS} hours, by destination, and how many Starlink planes flew from there in the last few days.`
@@ -3928,7 +3981,7 @@ The homepage element with HTML id \`starlink-stat\` gives the count: how many ${
     features.flownAnswer && features.checkFlightPage
       ? `**"Starlink wasn't working on my flight"** → https://${host}/check-flight/${sampleFlight ?? `${iata}123`}/YYYY-MM-DD, with the date flown, names the aircraft we last saw assigned to that flight, whether our records from that day show it as a Starlink plane, and any change of aircraft, from our stored records (they reach back days to months, and the page says when it has none). It cannot say whether the service was down on board: say that, and don't guess a cause.`
       : null,
-    `**"How is the rollout going?"** → https://${host}/ has the live count and a chart over time.${features.fleetPage ? ` https://${host}/fleet shows every aircraft and its WiFi provider.` : ""}`,
+    `**"How is the rollout going?"** → https://${host}/ has the live count and a chart over time.${features.fleetPage ? ` https://${host}/fleet shows every aircraft and ${verifierReadsWifi(cfg) ? "its WiFi provider" : "which have Starlink"}.` : ""}`,
     // The access sentence comes from the same per-airline copy /is-starlink-free
     // renders, so agents and readers can't be told different fine print (this
     // line used to say "no account" while the page said "sign in with your
@@ -3960,7 +4013,7 @@ For one-off lookups without MCP, the JSON API is open (no auth, CORS enabled, ${
 - Add \`&origin=DEN&destination=SAN\` (IATA) to answer one leg of a multi-leg flight number; the response gains \`leg: { origin, destination, match, otherLegs }\` (otherLegs lists only legs we hold assignments for — not a complete itinerary)
 - \`GET https://${host}/api/predict-flight?flight_number=${iata}4680\` → \`{ probability, confidence, n_observations }\`
 - \`GET https://${host}/api/plan-route?origin=SFO&destination=JAX\` → ranked itineraries with \`joint_probability\`
-- \`GET https://${host}/api/route-flights?origin=SFO&destination=ORD&date=${exampleDate}\` → every nonstop on the pair with \`probability\`, \`typical_departure\`, \`aircraft_types\` and any assigned tail (\`date\` optional)
+- \`GET https://${host}/api/route-flights?origin=SFO&destination=ORD&date=${exampleDate}\` → the nonstops we have seen on the pair, each with \`probability\`, \`typical_departure\`, \`aircraft_types\` and any assigned tail (\`date\` optional)
 - ${llmsOpenApiLine(host)}
 `
     : `## JSON API
@@ -3976,7 +4029,7 @@ The JSON API is open (no auth, CORS enabled, ${API_RATE_LIMIT} req/min/IP). ${ll
 
 > ${description}
 
-Tracks the ${name} Starlink WiFi rollout aircraft-by-aircraft and answers "does my flight have Starlink?" with live data.
+Tracks the ${name} Starlink WiFi rollout${verifierReadsWifi(cfg) ? " aircraft-by-aircraft" : ""} and answers "does my flight have Starlink?" with live data.
 
 ${llmsOpeningSection(ctx)}${whenToUse}
 
@@ -4172,6 +4225,8 @@ const feedXml: Handler = (ctx) => {
         : "";
     const timelineLine = timeline ? ` ${shopExitTimelineSentence(timeline, verifySite)}` : "";
     const aircraft = `${name} aircraft ${i.TailNumber} (${i.Aircraft}${operated})`;
+    // Nothing we read there shows Wi-Fi, so the entry is a listing's.
+    const listing = aircraftOnlySite(AIRLINES[i.airline]);
     // The found day is the listing's, as the tail file gives it (foundDay);
     // the day we counted a shop-exit plane is its own fact, in the line's clock.
     const counted = timeline ? dayOf(timeline.countedAt) : null;
@@ -4210,7 +4265,7 @@ const feedXml: Handler = (ctx) => {
     <updated>${updated}</updated>
     <category term="confirmed"/>
     <summary>${escapeXml(
-      `${aircraft} was first observed with Starlink on ${found} — the date this tracker found it equipped, not necessarily the install date.${timelineLine}${firstFlightLine}${firstRead}`
+      `${listing ? `${aircraft} joined this tracker's list of Starlink aircraft on ${found}, not necessarily the install date.` : `${aircraft} was first observed with Starlink on ${found} — the date this tracker found it equipped, not necessarily the install date.`}${timelineLine}${firstFlightLine}${firstRead}`
     )}</summary>
   </entry>`,
     };
@@ -4252,10 +4307,15 @@ const feedXml: Handler = (ctx) => {
   // (servedIso), so this one is never ahead of the clock either.
   const updated = sorted[0]?.day ?? emptyFeedUpdated(reader.getLastUpdatedRaw(), nowMs);
 
+  const cfg = tenantConfig(ctx.tenant);
+  const about =
+    cfg && aircraftOnlySite(cfg)
+      ? "Aircraft as they join this tracker's list of Starlink aircraft, newest first. Each entry is dated by the day the aircraft joined the list, not when the antenna went on."
+      : `Aircraft as this tracker first observes them with Starlink, newest first. An entry titled "now has Starlink" is dated by when this tracker's checks settled on Starlink, or by the day the install was found where no such time is kept, not when the antenna went on.${installs.some(listedNotYetVerified) ? ` Entries titled "${FEED_LISTED_TITLE}" are aircraft in the count that this tracker's own checks have not settled on Starlink, dated by when this tracker first saw the listing.` : ""}${reported.length ? ' Entries titled "reported" are community listings this tracker has not confirmed, dated by when this tracker first read the listing.' : ""}`;
   const body = `<?xml version="1.0" encoding="utf-8"?>
 <feed xmlns="http://www.w3.org/2005/Atom">
   <title>${escapeXml(`${site.brand.title} — Newly Equipped Aircraft`)}</title>
-  <subtitle>${escapeXml(`Aircraft as this tracker first observes them with Starlink, newest first. An entry titled "now has Starlink" is dated by when this tracker's checks settled on Starlink, or by the day the install was found where no such time is kept, not when the antenna went on.${installs.some(listedNotYetVerified) ? ` Entries titled "${FEED_LISTED_TITLE}" are aircraft in the count that this tracker's own checks have not settled on Starlink, dated by when this tracker first saw the listing.` : ""}${reported.length ? ' Entries titled "reported" are community listings this tracker has not confirmed, dated by when this tracker first read the listing.' : ""}`)}</subtitle>
+  <subtitle>${escapeXml(about)}</subtitle>
   <link href="https://${host}/feed.xml" rel="self"/>
   <link href="https://${host}/newly-equipped"/>
   <id>https://${host}/feed.xml</id>
@@ -4278,7 +4338,7 @@ const newlyEquippedPage: Handler = (ctx) => {
   const meta: PageMeta = short
     ? {
         siteTitle: `Which ${short} Aircraft Just Got Starlink? Newly Equipped Log`,
-        siteDescription: `${cfg.name} aircraft newly found with Starlink, newest first: tail, type and date first seen. Atom feed included.`,
+        siteDescription: `${cfg.name} aircraft newly found with Starlink, newest first: tail, type and the day each joined our list. Atom feed included.`,
         keywords: `${cfg.name.toLowerCase()} new starlink aircraft, ${short.toLowerCase()} starlink installs, ${short.toLowerCase()} starlink rss feed, newly equipped starlink`,
         ogTitle: `Newly Equipped ${short} Starlink Aircraft`,
         ogDescription: `${cfg.name} aircraft newly found with Starlink, newest first.`,
@@ -4286,7 +4346,7 @@ const newlyEquippedPage: Handler = (ctx) => {
     : {
         siteTitle: "Which Aircraft Just Got Starlink? New Installs Across Airlines",
         siteDescription:
-          "Aircraft newly found with Starlink across every tracked airline, newest first: tail, type and date first seen. Atom feed included.",
+          "Aircraft newly found with Starlink across every tracked airline, newest first: tail, type and the day each joined our list. Atom feed included.",
         keywords:
           "new starlink aircraft, starlink install log, airline starlink rss feed, newly equipped starlink",
         ogTitle: "Newly Equipped Starlink Aircraft",
@@ -4918,11 +4978,11 @@ function subPageMeta(
       // find Starlink-equipped flights between airports.
       siteTitle: `Find ${short} Flights With Starlink Between Airports`,
       siteDescription: cfg?.flightHistoryModel
-        ? `Pick two airports to see which ${name} nonstops and connections are most likely to have Starlink, ranked by the odds on each leg.`
+        ? `Pick two airports to see which ${name} nonstops and connections are most likely to have Starlink, with the odds on each leg.`
         : `Pick two airports to see which ${name} nonstops are most likely to have Starlink.`,
       keywords: `starlink flights between airports, ${cfg?.iata ?? "airline"} starlink route finder, find starlink equipped flights, ${name} starlink connections`,
       ogTitle: `Find ${short} Flights With Starlink`,
-      ogDescription: `Search ${short} flights between any two airports, ranked by the odds of Starlink.`,
+      ogDescription: `Search ${short} flights between any two airports, with the odds of Starlink on each.`,
     };
   // The hub's fleet page stays multi-airline: "which united planes have
   // starlink" belongs to the United site, which the hub used to outrank.
@@ -5027,9 +5087,18 @@ function assignedDeparture(
   const departureZone = airportTimezone(slot.departure_airport);
   if (hasStarlink === null || !assignment || !departureZone) return null;
   if (!AIRPORT_CODE_RE.test(assignment.destination)) return null;
+  const basis =
+    hasStarlink && aircraftOnlySite(cfg)
+      ? starlinkBasis(
+          AIRLINES[slot.airline as AirlineCode] ?? cfg,
+          assignment.aircraft,
+          reader.getUnfinishedTypes()
+        )
+      : null;
   return {
     hasStarlink,
     verified: confidence !== "likely",
+    ...(basis ? { basis } : {}),
     tail: assignment.tail,
     aircraft: assignment.aircraft,
     wifi: assignment.wifi,
@@ -5332,6 +5401,7 @@ function buildFlightFacts(
     routes.sort((a, b) => rank(a) - rank(b));
   }
   const primary = routes[0] ?? null;
+  const aircraftSite = aircraftOnlySite(cfg);
   const siblings = primary
     ? reader
         .getRouteFlightNumbers(primary.departure_airport, primary.arrival_airport)
@@ -5345,6 +5415,7 @@ function buildFlightFacts(
     observedTotal: history.total,
     observedStarlink: history.starlink,
     observedSince: history.first_checked_at,
+    ...(aircraftSite ? { aircraftSite } : {}),
     prediction: permalinkPrediction(reader, cfg, flightNumber, leg),
     typeRule: permalinkTypeRule(reader, cfg, flightNumber, leg),
     ...withStarlinkFlown(permalinkStarlinkFlown(reader, cfg, flightNumber, leg)),
@@ -5621,11 +5692,15 @@ function flightMetaAnswer(
   if (modelled && modelled.n_observations > 0) {
     return ` ${capitalize(flightShare(modelled.probability, flightNumber))}.`;
   }
-  if (facts.observedStarlink > 0) {
-    return ` Starlink found on ${facts.observedStarlink} of ${facts.observedTotal} aircraft checks.`;
-  }
-  if (facts.observedTotal > 0) {
-    return " None of the aircraft we checked on it had Starlink.";
+  // Where our readings show no Wi-Fi, they come last, after the answer the
+  // page itself opens with.
+  if (!facts.aircraftSite) {
+    if (facts.observedStarlink > 0) {
+      return ` Starlink found on ${facts.observedStarlink} of ${facts.observedTotal} aircraft checks.`;
+    }
+    if (facts.observedTotal > 0) {
+      return " None of the aircraft we checked on it had Starlink.";
+    }
   }
   try {
     if (cfg.flightHistoryModel) {
@@ -5649,7 +5724,7 @@ function flightMetaAnswer(
   } catch {
     // Best-effort — meta still works without a probability.
   }
-  return "";
+  return facts.aircraftSite && facts.observedTotal > 0 ? ` ${sightingsShort(facts)}` : "";
 }
 
 /** What a dated page says about its own date, for its title and description:
@@ -5668,7 +5743,7 @@ export function datedPageLines(
 ): { title: string; description: string } | null {
   if (!dated || dated.body.error) return null;
   const answerCtx = answerContext(site, dated, facts);
-  if (datePassed(answerCtx)) return null;
+  if (datePassed(answerCtx) && !isOff(dated.body)) return null;
   const answer = renderFlightAnswer(dated.body, answerCtx);
   const forecast =
     answer.tone === "likely" || answer.tone === "maybe" || answer.tone === "unlikely";
@@ -5918,7 +5993,9 @@ function withRouteNext(
   dated: DatedAnswer | undefined,
   facts?: FlightFacts
 ): DatedAnswer | undefined {
-  if (!dated || dated.body.error || dated.body.hasStarlink === true) return dated;
+  if (!dated || dated.body.error || dated.body.hasStarlink === true || isOff(dated.body)) {
+    return dated;
+  }
   if (!ctx.site.features.routePlannerPage) return dated;
   if (!routeBoardDateOk(dated.date)) return { ...dated, routeUnread: "far" };
   const pair = (o: string | null | undefined, d: string | null | undefined) => {
@@ -5980,18 +6057,21 @@ async function datedShown(
     ) {
       return undefined;
     }
-    const history = reader.getAssignmentHistory(
-      buildAirlineFlightNumberVariants(cfg, flightNumber),
-      date
-    );
+    // The planes seen on a cancelled flight are no swap of it.
+    const history =
+      verdict.kind === "cancelled"
+        ? []
+        : reader.getAssignmentHistory(buildAirlineFlightNumberVariants(cfg, flightNumber), date);
     const body = checkFlightBody(cfg, reader, verdict, date, {}) as DatedAnswer["body"];
     const dayLegs = datedDayLegs(cfg, reader, flightNumber, date, body, legParse);
     const legSwaps = otherLegSwaps(reader, verdict, history, shownLegs(body, dayLegs));
     const assigned = assignedNoLeg(verdict, body);
+    const unfinished = aircraftOnlySite(cfg) ? reader.getUnfinishedTypes() : [];
     const dated: DatedAnswer = {
       flightNumber,
       date,
       daysOut: verdict.window.daysOut,
+      ...(unfinished.length > 0 ? { unfinishedTypes: unfinished } : {}),
       ...(legParse.leg ? { leg: legParse.leg } : {}),
       body,
       ...(dayLegs.length > 0 ? { dayLegs } : {}),
@@ -6117,7 +6197,7 @@ function datedDayLegs(
   body: DatedAnswer["body"],
   legParse: LegParse
 ): DayLeg[] {
-  if (legParse.leg || body.error || body.hasStarlink === false) return [];
+  if (legParse.leg || body.error || body.hasStarlink === false || isOff(body)) return [];
   return dayLegsBeside(
     cfg,
     reader,
@@ -6857,8 +6937,11 @@ function flownAnswer(
   facts?: FlightFacts
 ): FlownAnswer | undefined {
   if (!ctx.site.features.flownAnswer || !dated || dated.body.error) return undefined;
+  // A flight that never left has no aircraft to tell: the card says it was cancelled.
+  if (isOff(dated.body)) return undefined;
   if (!datePassed(answerContext(ctx.site, dated, facts))) return undefined;
   try {
+    const cancelled = cancelledLegsOn(cfg, reader, dated.flightNumber, dated.date);
     const flown = flownAnswerFor(
       ctx,
       reader,
@@ -6866,13 +6949,14 @@ function flownAnswer(
       dated.date,
       buildAirlineFlightNumberVariants(cfg, dated.flightNumber),
       buildFlightLookupVariants(cfg, dated.flightNumber),
-      dated.leg
+      dated.leg,
+      cancelled
     );
     if (dated.leg || flown.state !== "record" || cfg.statementRule) return flown;
     const unheld = unheldLegs(
       flown.departures,
       legsHeldTogether(cfg, reader, dated.flightNumber, dated.date)
-    );
+    ).filter((u) => !cancelled.some((c) => c.origin === u.origin));
     return unheld.length > 0 ? { ...flown, unheld } : flown;
   } catch (err) {
     logError(`Flown answer failed for ${dated.flightNumber} ${dated.date}`, err);
@@ -11038,10 +11122,13 @@ export function createApp(
     ) {
       return empty(202, SECURITY_HEADERS.api);
     }
-    return json(
-      { answer: onboardAnswer(cfg, ctx.site, ctx.reader, body.claimed_flight, unixNow()) },
-      { cache: CACHE.noStore }
-    );
+    const answer = onboardAnswer(cfg, ctx.site, ctx.reader, body.claimed_flight, unixNow());
+    metrics.increment(COUNTERS.PASSENGER_ANSWER, {
+      airline: normalizeAirlineTag(cfg.code),
+      answer: answer.status,
+      leg: answer.leg ?? "none",
+    });
+    return json({ answer }, { cache: CACHE.noStore });
   };
 
   // Keyed by capBucket, like the lookup share: an IPv6 caller is its /64, so

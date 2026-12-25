@@ -142,7 +142,7 @@ function badges(live: boolean): Badge[] {
       tone: "success",
       label: "Starlink (installed)",
       name: "Green: installed",
-      body: "The assigned aircraft (for Qatar, the scheduled aircraft type) has Starlink according to fleet data, but hasn't been re-checked on the airline's site yet.",
+      body: "The assigned aircraft (for Qatar, the scheduled aircraft type) has Starlink according to fleet data, but isn't confirmed on the airline's site.",
       v2: true,
     },
     {

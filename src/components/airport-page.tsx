@@ -84,7 +84,8 @@ function Stats({ board }: { board: AirportBoard }) {
         {today && (
           <Stat value={fmt(today.departures)}>
             Starlink {departuresWord(today.departures)} today, {weekdayDate(today.date)}:{" "}
-            {fmt(today.left)} gone, {fmt(today.toGo)} still to leave
+            {fmt(today.left)} past {today.left === 1 ? "its" : "their"} listed time,{" "}
+            {fmt(today.toGo)} due later
             {today.rank !== null && (
               <>
                 {" · "}
@@ -116,10 +117,10 @@ function Stats({ board }: { board: AirportBoard }) {
       {today && (
         <p className="mt-4 text-xs text-muted text-pretty">
           Counted by {airport}'s own calendar day, on planes we list as having Starlink. Today's
-          figure adds those that already left to those still scheduled. Tomorrow's is the schedule
-          as we hold it now: it reaches about two days ahead and is still being added to, so it can
-          rise as the day nears. Planes are swapped before departure, and we hold no total of{" "}
-          {airport}'s departures to set either against.
+          figure adds flights whose listed time has passed, including any that run late, to those
+          due later. Tomorrow's is the schedule as we hold it now: it reaches about two days ahead
+          and is still being added to, so it can rise as the day nears. Planes are swapped before
+          departure, and we hold no total of {airport}'s departures to set either against.
         </p>
       )}
     </Panel>

@@ -15,6 +15,7 @@ import {
   shortDate,
 } from "../ui/format";
 import { PROB_TIER_TONE, type Tone } from "../ui/tone-classes";
+import { sightingsAnswer } from "./sightings";
 import type { FlightFacts } from "./types";
 
 /** The undated answer in the page's sentence, and the same answer as a figure
@@ -90,6 +91,9 @@ export function usualAnswer(flight: FlightFacts): UsualAnswer {
     };
   }
   const { observedStarlink: s, observedTotal: n } = flight;
+  if (n > 0 && flight.aircraftSite) {
+    return { ...sightingsAnswer(flight), tone: "neutral", kind: "likely", basis: "checks" };
+  }
   if (n > 0) {
     return {
       sentence: `Aircraft on ${fn} had Starlink in ${fmt(s)} of ${fmt(n)} recent checks.`,

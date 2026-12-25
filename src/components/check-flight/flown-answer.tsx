@@ -1,4 +1,5 @@
 import { aircraftName } from "../../airlines/aircraft-families";
+import { cancelledClause } from "../../client/flight-answer";
 import { routePairLabel } from "../../utils/airport-places";
 import { LINK, Panel } from "../layout";
 import { fmt, longDate, monthDay, zonedDeparture } from "../ui/format";
@@ -32,7 +33,7 @@ export function flownVerdict(d: FlownDeparture): FlownVerdict {
   if (!d.confirmed) return "unconfirmed";
   if (!d.starlinkAsOfFlight) return "undated";
   if (d.starlink === null) return "unknown";
-  if (d.near) return d.starlink ? "yes" : "no";
+  if (d.near && d.left) return d.starlink ? "yes" : "no";
   return d.starlink ? "assigned_yes" : "assigned_no";
 }
 
@@ -76,7 +77,7 @@ export function flownHeadline(flown: FlownAnswer, nowSec: number): string {
   // With another leg on the day, a headline without its route reads as the
   // whole flight to a traveller on that other leg.
   const leg =
-    flown.unheld?.length && only.destination
+    (flown.unheld?.length || flown.cancelled?.length) && only.destination
       ? `${flown.flightNumber} ${only.origin} → ${only.destination} on ${day}`
       : on;
   const verdict = flownVerdict(only);
@@ -84,14 +85,23 @@ export function flownHeadline(flown: FlownAnswer, nowSec: number): string {
   return `${leg}${CLAUSE[verdict].joined}`;
 }
 
+function legNames(legs: readonly { origin: string; destination: string }[]): string {
+  const names = legs.map((l) => `${l.origin} → ${l.destination}`);
+  return names.length === 1 ? names[0] : `${names.slice(0, -1).join(", ")} and ${names.at(-1)}`;
+}
+
+/** The legs the day had that were listed as cancelled, in one sentence. */
+export function cancelledLine(flown: FlownAnswer): string | null {
+  const legs = flown.cancelled ?? [];
+  if (flown.state !== "record" || legs.length === 0) return null;
+  return `The ${legNames(legs)} ${legs.length === 1 ? "leg" : "legs"} ${cancelledClause(legs, true)} that day.`;
+}
+
 /** The legs the day had that we hold no aircraft for, in one sentence. */
 export function unheldLine(flown: FlownAnswer): string | null {
   const legs = flown.unheld ?? [];
   if (flown.state !== "record" || legs.length === 0) return null;
-  const names = legs.map((l) => `${l.origin} → ${l.destination}`);
-  const list =
-    names.length === 1 ? names[0] : `${names.slice(0, -1).join(", ")} and ${names.at(-1)}`;
-  return `${flown.flightNumber} may also have flown ${list} that day. We hold no aircraft for ${legs.length === 1 ? "that leg" : "those legs"}.`;
+  return `${flown.flightNumber} may also have flown ${legNames(legs)} that day. We hold no aircraft for ${legs.length === 1 ? "that leg" : "those legs"}.`;
 }
 
 /** The one aircraft a single-departure record names, for a description. */
@@ -198,6 +208,9 @@ function certainty(d: FlownDeparture): string {
     return "That is too long before departure for us to say it flew the flight. Another aircraft may have.";
   }
   const only = d.swap ? "" : "It is the only aircraft we saw assigned to this departure. ";
+  if (!d.left) {
+    return `${only}We haven't seen yet that this flight left, and one running late can still change planes.`;
+  }
   const near = "That is as near as our records get to which plane flew.";
   const gap = gapBefore(d);
   if (!gap) {
@@ -304,6 +317,7 @@ export function FlownAnswerPanel({ flown, nowSec }: { flown: FlownAnswer; nowSec
   if (flown.state !== "record") return <NoRecord flown={flown} heading={headline} />;
   const several = flown.departures.length > 1;
   const unheld = unheldLine(flown);
+  const cancelled = cancelledLine(flown);
   return (
     <>
       {several && (
@@ -327,6 +341,7 @@ export function FlownAnswerPanel({ flown, nowSec }: { flown: FlownAnswer; nowSec
           }
         />
       ))}
+      {cancelled && <p className="mb-3 text-sm text-secondary text-pretty">{cancelled}</p>}
       {unheld && <p className="mb-3 text-sm text-secondary text-pretty">{unheld}</p>}
     </>
   );

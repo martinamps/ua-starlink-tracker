@@ -1,5 +1,5 @@
 import { Fragment } from "react";
-import { type TypeChipFigure, tenantCopy } from "../airlines/aircraft-pages";
+import type { TypeChipFigure } from "../airlines/aircraft-pages";
 import {
   BY_TYPE_METHOD,
   BY_TYPE_TAB_NOTE,
@@ -13,7 +13,12 @@ import {
   trackingMethod,
   typeGapSentences,
 } from "../airlines/published-count";
-import { AIRLINES, type AirlineConfig, type SiteConfig } from "../airlines/registry";
+import {
+  AIRLINES,
+  type AirlineConfig,
+  type SiteConfig,
+  verifierReadsWifi,
+} from "../airlines/registry";
 import type { HangarReplayData } from "../client/hangar-replay";
 import type { InstallDays } from "../database/install-days";
 import type { AirlineChartCount, AirlineChartGaps } from "../database/roster";
@@ -247,7 +252,7 @@ export default function FleetPage({
   const leftOut = split && leftOutByType(split);
   const labels = {
     ...providerLabels(
-      scopeCode ? (tenantCopy(scopeCode).checksEveryTail ? "tail" : "type") : "mixed"
+      scopeCode ? (verifierReadsWifi(AIRLINES[scopeCode]) ? "tail" : "type") : "mixed"
     ),
     ...(byType && { starlink_listed: "Starlink by aircraft type, not checked plane by plane" }),
     ...((leftOut || countParts) && {

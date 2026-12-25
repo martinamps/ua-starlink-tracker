@@ -232,7 +232,9 @@ export function MovementsPanel({
 }) {
   const body =
     movements.length === 0 ? (
-      <p className="text-sm text-muted">No aircraft moved through the pipeline.</p>
+      <p className="text-sm text-muted">
+        No aircraft moved through the pipeline in the last 14 days.
+      </p>
     ) : (
       // As in FittingPanel: with a large browser font on a phone, the mark,
       // tail and date side by side were wider than the panel, and the date ran
@@ -268,12 +270,12 @@ export function MovementsPanel({
       </ul>
     );
   return foldNarrow ? (
-    <FoldNarrowPanel title="Last 14 days" count={plural(movements.length, "change", "changes")}>
+    <FoldNarrowPanel title="Latest changes" count={plural(movements.length, "change", "changes")}>
       {body}
     </FoldNarrowPanel>
   ) : (
     <div className={`${PANEL} mt-4`}>
-      <div className={EYEBROW}>Last 14 days</div> {body}
+      <div className={EYEBROW}>Latest changes</div> {body}
     </div>
   );
 }

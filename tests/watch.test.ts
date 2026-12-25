@@ -494,6 +494,8 @@ describe("assignment log and same-day alternatives (synthetic)", () => {
         starlink_shop_exit: null,
         // Written before the mark: still unmarked, read by its listing.
         looked_up: null,
+        // No read showed it leaving.
+        departed_at: null,
       },
     ]);
     // A second pass neither duplicates nor drops it.

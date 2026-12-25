@@ -6,7 +6,8 @@
  */
 
 import { type AssignmentLogRow, flagReadAt } from "../database/assignment-log";
-import { DAY_SEC } from "../database/sql/windows";
+import { hasLeft } from "../database/left-departures";
+import { DAY_SEC, unixNow } from "../database/sql/windows";
 import { toIata } from "../utils/airport-code";
 import { flownConfirmed } from "../utils/ics";
 
@@ -91,6 +92,8 @@ export interface FlownDepartureRecord {
   /** Confirmed, and last seen on the flight close to departure: the only
    * record the page tells as what the flight "had", not "was assigned". */
   near: boolean;
+  /** A read showed it gone, or a day has passed since it was due in (hasLeft). */
+  left: boolean;
   /** The record's Starlink flag was read on the flight's day, so it speaks for the flight. */
   flagAsOfFlight: boolean;
   /** The airport holds more than one departure on the date. */
@@ -99,7 +102,8 @@ export interface FlownDepartureRecord {
 
 /** A date's logged rows as its departures, each with the record that speaks for it. */
 export function flownDepartureRecords(
-  history: readonly AssignmentLogRow[]
+  history: readonly AssignmentLogRow[],
+  now = unixNow()
 ): FlownDepartureRecord[] {
   const byAirport = new Map<string, AssignmentLogRow[]>();
   for (const r of history) {
@@ -122,6 +126,7 @@ export function flownDepartureRecords(
           confirmed &&
           record.departure_time !== null &&
           record.last_seen >= record.departure_time - CLOSE_TO_DEPARTURE_SEC,
+        left: hasLeft(rows, now),
         flagAsOfFlight: readOnFlightDay(record, record.departure_time),
         repeated: cut.length > 1,
       };

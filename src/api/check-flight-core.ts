@@ -33,7 +33,13 @@ import {
   wifiPhaseFamilies,
 } from "../airlines/registry";
 import { conversionOddsNote } from "../airlines/type-conversions";
-import { type DayLeg, datePassed, unansweredLegs } from "../client/flight-answer";
+import {
+  type DayLeg,
+  cancelledClause,
+  cancelledDoubt,
+  datePassed,
+  unansweredLegs,
+} from "../client/flight-answer";
 import type { AssignmentLogRow } from "../database/assignment-log";
 import type {
   DepartureSlot,
@@ -50,6 +56,7 @@ import {
   shopExitNote,
 } from "../database/shop-exit";
 import { rowEvidence } from "../database/sql/equipped";
+import { OWN_NUMBERS } from "../database/sql/sightings";
 import { TRAILING_WINDOW_DAYS, TRAILING_WINDOW_SEC, unixNow } from "../database/sql/windows";
 import {
   COUNTERS,
@@ -107,14 +114,18 @@ import { inFlyingOrder, legsInFlyingOrder } from "../utils/leg-order";
 import {
   type FallbackSegment,
   STORED_SIGHTING_MAX_AGE_SEC,
+  lookupAnswerBehind,
+  lookupDayGap,
   lookupFlightTailVerdict,
   storedSightingAsOf,
   storedSightingKey,
   storedTailSightings,
   unreadAircraft,
+  withoutSegments,
 } from "./flight-verdict";
 import { Fr24UnavailableError } from "./flightradar24-api";
 import { flownDepartureRecords } from "./flown-record";
+import type { DayGap } from "./fr24-listing";
 import { FR24_OUTAGE_NOTE, FR24_SHED_NOTE } from "./lookup-notes";
 import { QATAR_AIRCRAFT_TIMING } from "./qatar-status";
 import {
@@ -329,7 +340,23 @@ export function wifiLabel(provider: string | null | undefined): string {
 export type FlightVerdict =
   | { kind: "invalid_date" }
   | { kind: "invalid_flight_number"; normalized: string }
-  | (AnsweredVerdict & { leg?: LegResolution });
+  | (AnsweredVerdict & {
+      leg?: LegResolution;
+      /** Legs of the number listed as cancelled that date, beside the ones the
+       * answer is about; set only where there are some. */
+      cancelledLegs?: CancelledLeg[];
+    });
+
+/** A leg the flight feed lists as cancelled on the date asked. */
+export interface CancelledLeg {
+  origin: string;
+  destination: string;
+  departure_time: number;
+  arrival_time: number | null;
+  /** A lookup of the flight has it as cancelled. False where one plane's own
+   * list alone does: it may have gone to a plane we don't follow. */
+  confirmed: boolean;
+}
 
 export type AnsweredVerdict =
   | {
@@ -379,6 +406,21 @@ export type AnsweredVerdict =
       unassigned?: Unassigned;
       fr24Error: boolean;
       fr24Shed?: boolean;
+    }
+  | {
+      /** Every leg asked about is listed as cancelled: no aircraft, no odds. */
+      kind: "cancelled";
+      window: FlightDateWindow;
+      normalized: string;
+      legs: CancelledLeg[];
+    }
+  | {
+      /** The live lookup lists the number on days around the date and not on
+       * it: no odds, as there may be no flight for them to be about. */
+      kind: "not_listed";
+      window: FlightDateWindow;
+      normalized: string;
+      listed: DayGap;
     }
   | QatarVerdict;
 
@@ -460,6 +502,8 @@ export function verdictTelemetry(
     case "no_model":
       if (verdict.fr24Error && !verdict.fr24Shed) return { outcome: "error", confidence: "none" };
       return carrierPredictionTelemetry(verdict.answer);
+    case "cancelled":
+    case "not_listed":
     case "qatar_no_data":
       return { outcome: "no_data", confidence: "none" };
     case "qatar":
@@ -749,6 +793,8 @@ export function verdictSummary(verdict: AnsweredVerdict): VerdictSummary {
           ? { probability: verdict.probability, observations: 0 }
           : {}),
       };
+    case "cancelled":
+    case "not_listed":
     case "qatar_no_data":
       return { ...none, hasStarlink: null, confidence: "no_data" };
     case "qatar_history":
@@ -957,7 +1003,7 @@ export async function resolveFlightVerdict(
   asked: ResolveDeps = {}
 ): Promise<FlightVerdict> {
   const now = asked.now ?? unixNow();
-  const verdict = await usualVerdict(cfg, reader, flightNumber, date, { ...asked, now });
+  const verdict = await verdictUnlessCancelled(cfg, reader, flightNumber, date, { ...asked, now });
   // For every caller at once, a prediction is lowered where no Starlink plane
   // is down to fly it that date. Not after a live lookup that ran and
   // found no plane either: that leaves the usual odds the better guess.
@@ -970,6 +1016,226 @@ export async function resolveFlightVerdict(
     ...verdict,
     ...oddsWithoutPlane(reader, verdict.pred, verdict.normalized, legs, date, now),
   };
+}
+
+/**
+ * usualVerdict, with the date's cancelled legs taken out of it. A leg asked
+ * for, or a number whose every leg we know of that date is cancelled, answers
+ * so; a number that still flies another leg answers for that one and names
+ * the cancelled ones beside it (cancelledLegs).
+ */
+async function verdictUnlessCancelled(
+  cfg: AirlineConfig,
+  reader: ScopedReader,
+  flightNumber: string,
+  date: string,
+  asked: ResolveDeps & { now: number }
+): Promise<FlightVerdict> {
+  // The lookup's own answer names the legs that have no aircraft yet, which
+  // the verdict drops.
+  let answered: ReturnType<typeof lookupAnswerBehind>;
+  let gap: DayGap | undefined;
+  const lookup = asked.lookupTail ?? lookupFlightTailVerdict;
+  const deps: ResolveDeps =
+    asked.lookupTail === null || (!asked.lookupTail && asked.loggedLookup)
+      ? asked
+      : {
+          ...asked,
+          lookupTail: async (...args) => {
+            const segments = await lookup(...args);
+            answered = lookupAnswerBehind(segments);
+            gap = lookupDayGap(segments);
+            // A cancellation that stands is newer than this answer, which may be an hour old.
+            const off = new Set(cancelledLegsOn(cfg, reader, args[1], date).map((l) => l.origin));
+            const isOff = (s: FallbackSegment) =>
+              off.has(normalizeAirportCode(s.origin) ?? "") &&
+              airportLocalDate(s.origin, s.departure_time) === date;
+            return segments?.some(isOff) ? withoutSegments(segments, isOff) : segments;
+          },
+        };
+  let verdict = await usualVerdict(cfg, reader, flightNumber, date, deps);
+  // Qatar's own schedule says which of its flights are cancelled.
+  if (!("window" in verdict) || cfg.code === "QR") return verdict;
+  const legs = cancelledLegsOn(cfg, reader, verdict.normalized, date);
+  if (legs.length === 0) {
+    const odds = verdict.kind === "prediction" || verdict.kind === "no_model";
+    // Only where the answer would be odds. A plane once seen on the day, by
+    // whichever read, outweighs a list without it.
+    if (
+      !gap ||
+      !odds ||
+      !cfg.flightHistoryModel ||
+      // A partner's flight sold under our number may be listed only on some days.
+      Number(verdict.normalized.replace(/\D/g, "")) > (OWN_NUMBERS[cfg.code]?.last ?? 0) ||
+      heldThatDay(cfg, reader, verdict.normalized, date, asked.now)
+    ) {
+      return verdict;
+    }
+    const { window, normalized, leg } = verdict;
+    return { kind: "not_listed", window, normalized, listed: gap, ...(leg ? { leg } : {}) };
+  }
+  const isCancelled = (origin: string | null) => legs.some((l) => l.origin === origin);
+  // The rows were read before the lookup that took the plane off them.
+  if (verdictOrigins(verdict).some(isCancelled)) {
+    verdict = await usualVerdict(cfg, reader, flightNumber, date, deps);
+    if (!("window" in verdict)) return verdict;
+  }
+  const { window, normalized, leg } = verdict;
+  if (asked.leg && leg && leg.match !== "unscoped") {
+    if (leg.answered) return verdict;
+    const sel = selectLeg(
+      legs,
+      (l) => l.origin,
+      (l) => l.destination,
+      asked.leg
+    );
+    if (sel.match === null) return verdict;
+    if (sel.match === "ambiguous") {
+      const unscoped = unscopedResolution(ambiguousLeg(asked.leg));
+      return { kind: "cancelled", window, normalized, legs, leg: unscoped };
+    }
+    const { origin, destination } = sel.items[0];
+    return {
+      kind: "cancelled",
+      window,
+      normalized,
+      legs: sel.items,
+      leg: { ...leg, match: sel.match, answered: { origin, destination } },
+    };
+  }
+  const flying =
+    verdictOrigins(verdict).length > 0 ||
+    (window.daysOut < 0 &&
+      withoutCancelledLegs(
+        reader.getFlownAssignmentHistory(buildAirlineFlightNumberVariants(cfg, normalized), date),
+        legs
+      ).length > 0) ||
+    flightDayLegs(cfg, reader, normalized, date, asked.now).some((l) => !l.cancelled) ||
+    (answered ?? []).some(
+      (a) =>
+        !a.cancelled &&
+        matchesLocalDate(date, a.origin, a.departure_time, window.start, window.end) &&
+        !isCancelled(normalizeAirportCode(a.origin))
+    );
+  if (flying) return { ...verdict, cancelledLegs: legs };
+  return { kind: "cancelled", window, normalized, legs, ...(leg ? { leg } : {}) };
+}
+
+/** Does anything of ours say the number flies that date: a leg on a schedule
+ * or in a lookup's log, or one that a lookup returned with no plane we know. */
+function heldThatDay(
+  cfg: AirlineConfig,
+  reader: ScopedReader,
+  normalized: string,
+  date: string,
+  now?: number
+): boolean {
+  return (
+    flightDayLegs(cfg, reader, normalized, date, now).length > 0 ||
+    reader.wasDepartureReturned(buildAirlineFlightNumberVariants(cfg, normalized), date)
+  );
+}
+
+/** The airports a verdict names an aircraft at. */
+function verdictOrigins(verdict: AnsweredVerdict): Array<string | null> {
+  switch (verdict.kind) {
+    case "scheduled":
+      return scheduledFlights(verdict).map(rowDeparture);
+    case "scheduled_no":
+      return [...verdict.flights.map(rowDeparture), ...(verdict.unchecked ?? []).map(segDeparture)];
+    case "fr24":
+      return verdict.starlink.map(segDeparture);
+    case "fr24_no":
+      return verdict.segments.map(segDeparture);
+    default:
+      return [];
+  }
+}
+
+/** The number's legs listed as cancelled on that date, first to leave first. */
+export function cancelledLegsOn(
+  cfg: AirlineConfig,
+  reader: ScopedReader,
+  flightNumber: string,
+  date: string
+): CancelledLeg[] {
+  const variants = buildAirlineFlightNumberVariants(cfg, ensureAirlinePrefix(cfg, flightNumber));
+  const legs = new Map<string, CancelledLeg>();
+  for (const c of reader.getCancelledDepartures(variants, date)) {
+    const origin = normalizeAirportCode(c.departure_airport);
+    const destination = normalizeAirportCode(c.arrival_airport);
+    if (!origin || !destination || legs.has(origin)) continue;
+    const { departure_time, arrival_time } = c;
+    const confirmed = c.confirmed === 1;
+    legs.set(origin, { origin, destination, departure_time, arrival_time, confirmed });
+  }
+  return [...legs.values()];
+}
+
+/** The log's rows but those of a cancelled leg: the planes on it flew nobody. */
+export function withoutCancelledLegs<T extends { departure_airport: string }>(
+  rows: readonly T[],
+  legs: readonly CancelledLeg[]
+): readonly T[] {
+  if (legs.length === 0) return rows;
+  return rows.filter(
+    (r) => !legs.some((l) => l.origin === normalizeAirportCode(r.departure_airport))
+  );
+}
+
+/**
+ * What a cancelled answer says, on every surface: which legs, and whom to ask.
+ * "UA3519 EWR → IND on 2026-12-24 is listed as cancelled. Check with United."
+ * One that only may be says why. Past once the date is over where each leg
+ * leaves from, as on the flight's page.
+ */
+export function cancelledText(
+  verdict: Pick<Extract<AnsweredVerdict, { kind: "cancelled" }>, "normalized" | "legs">,
+  date: string,
+  past = verdict.legs.every((l) => (airportLocalDate(l.origin, unixNow()) ?? date) > date)
+): string {
+  const flight = `${verdict.normalized} ${legList(verdict.legs)} on ${date}`;
+  return [
+    `${flight} ${cancelledClause(verdict.legs, past)}.`,
+    cancelledDoubt(verdict.legs, past),
+    checkWith(verdict.normalized),
+  ]
+    .filter(Boolean)
+    .join(" ");
+}
+
+/**
+ * What an answer says of a number that isn't listed on the date: what we read,
+ * and that it may not fly, since a list can lack a flight that does.
+ */
+export function notListedText(
+  verdict: Pick<Extract<AnsweredVerdict, { kind: "not_listed" }>, "normalized" | "listed">,
+  date: string
+): string {
+  const { previous, next } = verdict.listed;
+  return `We find no ${verdict.normalized} on ${date}. The schedule we read has it on ${previous} and next on ${next}, so ${date} may be a day it doesn't fly. We could be missing it: check the date and number with ${carrierName(verdict.normalized)}.`;
+}
+
+/** The sentence an answer adds for the legs of its number that are cancelled,
+ * or "" where it carries none. */
+export function cancelledLegsNote(verdict: {
+  normalized: string;
+  cancelledLegs?: readonly CancelledLeg[];
+}): string {
+  const legs = verdict.cancelledLegs ?? [];
+  if (legs.length === 0) return "";
+  return `Its ${legList(legs)} leg${legs.length > 1 ? "s" : ""} ${cancelledClause(legs)}. ${checkWith(verdict.normalized)}`;
+}
+
+const carrierName = (normalized: string) =>
+  detectMarketingCarrier(normalized)?.shortName ?? "the airline";
+
+const checkWith = (normalized: string) => `Check with ${carrierName(normalized)}.`;
+
+function legList(legs: readonly CancelledLeg[]): string {
+  const names = legs.map((l) => `${l.origin} → ${l.destination}`);
+  const last = names.pop();
+  return names.length > 0 ? `${names.join(", ")} and ${last}` : `${last}`;
 }
 
 /** The verdict for a flight on a date, a prediction with its usual odds. */
@@ -1040,7 +1306,9 @@ async function usualVerdict(
       now
     );
     const dated = onItsDate(reader, verdict, null, now);
-    return deps.unscoped ? { ...dated, leg: unscopedResolution(deps.unscoped) } : dated;
+    return deps.unscoped
+      ? ({ ...dated, leg: unscopedResolution(deps.unscoped) } as FlightVerdict)
+      : dated;
   }
 
   // A leg that matches more than one (origin, destination) pair would mix
@@ -1059,7 +1327,8 @@ async function usualVerdict(
       shared,
       now
     );
-    return { ...onItsDate(reader, verdict, null, now), leg: unscopedResolution(ambiguousLeg(leg)) };
+    const dated = onItsDate(reader, verdict, null, now);
+    return { ...dated, leg: unscopedResolution(ambiguousLeg(leg)) } as FlightVerdict;
   };
   // A leg asked for is the one departing on that local date at its origin, the
   // date a ticket prints for it. A through flight's leg past midnight still
@@ -1161,7 +1430,7 @@ async function usualVerdict(
     verdict = { ...verdict, pred: { ...verdict.pred, confidence: "low" } };
   }
   verdict = onItsDate(reader, verdict, deps.predict ? "flight" : leg, now, leg);
-  return { ...verdict, leg: resolution };
+  return { ...verdict, leg: resolution } as FlightVerdict;
 }
 
 /**
@@ -1588,6 +1857,20 @@ export function flightDayLegs(
             dated: true,
           }
     );
+  }
+  for (const c of cancelledLegsOn(cfg, reader, normalized, date)) {
+    for (const [key, l] of legs) if (l.origin === c.origin) legs.delete(key);
+    const { origin, destination, departure_time } = c;
+    legs.set(legPairKey(c), {
+      origin,
+      destination,
+      departure_time,
+      tail: null,
+      starlink: null,
+      dated: true,
+      cancelled: true,
+      confirmed: c.confirmed,
+    });
   }
   return inFlyingOrder(legs.values());
 }
@@ -2565,6 +2848,28 @@ export function recordLegScope(
   });
 }
 
+/** The additive wire fields of a flight listed as cancelled; `{}` for every
+ * other. `cancelled` is there only when every leg asked about is, and
+ * `possibly_cancelled` in its place when one plane's list alone says so. */
+export function cancelledFields(verdict: {
+  kind: string;
+  legs?: unknown;
+  cancelledLegs?: readonly CancelledLeg[];
+}): {
+  cancelled?: true;
+  possibly_cancelled?: true;
+  cancelled_legs?: readonly CancelledLeg[];
+} {
+  if (verdict.kind === "cancelled") {
+    const legs = verdict.legs as readonly CancelledLeg[];
+    return {
+      ...(legs.every((l) => l.confirmed) ? { cancelled: true } : { possibly_cancelled: true }),
+      cancelled_legs: legs,
+    };
+  }
+  return verdict.cancelledLegs ? { cancelled_legs: verdict.cancelledLegs } : {};
+}
+
 /** The additive `leg` wire field; `{}` when no leg was asked for. */
 export function legField(verdict: { leg?: LegResolution }): {
   leg?: {
@@ -2676,7 +2981,13 @@ const capitalized = (s: string) => s.charAt(0).toUpperCase() + s.slice(1);
  * at flight-number level, so a leg we hold no row for says so rather than
  * implying the estimate is about that leg.
  */
-export function legNote(verdict: AnsweredVerdict & { leg?: LegResolution }): string {
+export function legNote(
+  verdict: AnsweredVerdict & { leg?: LegResolution; cancelledLegs?: readonly CancelledLeg[] }
+): string {
+  return [askedLegNote(verdict), cancelledLegsNote(verdict)].filter(Boolean).join(" ");
+}
+
+function askedLegNote(verdict: AnsweredVerdict & { leg?: LegResolution }): string {
   const l = verdict.leg;
   if (!l) return "";
   if (l.match === "unscoped") return unscopedLegNote(verdict.normalized, l.reason);
@@ -2707,10 +3018,7 @@ export function otherLegNote(normalized: string, l: LegResolution): string {
 }
 
 /** `base` plus the leg sentence, if any — byte-identical to `base` without a leg. */
-export function withLegNote(
-  base: string,
-  verdict: AnsweredVerdict & { leg?: LegResolution }
-): string {
+export function withLegNote(base: string, verdict: Parameters<typeof legNote>[0]): string {
   const note = legNote(verdict);
   return note ? `${base} ${note}` : base;
 }

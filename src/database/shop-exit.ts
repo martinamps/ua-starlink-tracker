@@ -17,6 +17,7 @@
 
 import type { Database } from "bun:sqlite";
 import { aircraftName, normalizeAircraftType } from "../airlines/aircraft-families";
+import type { FleetProgressTailRow, SheetModNote } from "../types";
 import { airportCountry } from "../utils/airport-geo";
 import { airportLocalDate, icaoToIata } from "../utils/airport-tz";
 import { error, info } from "../utils/logger";
@@ -57,6 +58,64 @@ const SAME_EXIT_SECS = 72 * 3600;
  * two lookups, and a lookup lists no landed leg.
  */
 const WITHDRAWN_MARGIN_SECS = 3 * 3600;
+
+/** How long an exit answers for a workbook row, which dates no visit. The
+ * shortest stay out before a new visit to the same shop that we have seen is
+ * 19 days (N69840, Rockford, 30 Nov to 19 Dec 2026). */
+const WORKBOOK_ROW_EXIT_SECS = 14 * 86_400;
+
+/**
+ * Which of the volunteers' "in the shop" statements still stand beside our
+ * own flight data. A ferry we saw leave the shop ends them: the sheet's note
+ * and the workbook's cell are cleared by hand, up to two days and more after
+ * the jet left (N26909 out of San Antonio, N27526 out of Rockford, Dec 2026).
+ * It only takes a statement back. Where the jet's Wi-Fi stands is for the
+ * lists and our checks to say, and no count reads this. A test flight back to
+ * the same station ends nothing.
+ *
+ * For /fleet and the type pages only: without the note, a plane's own page
+ * would turn from "Not yet" to a flat "No" on a reading older than the fit,
+ * and leave search, hours before the sheet lists the jet.
+ */
+export function shopStays(
+  db: Database,
+  airline: string,
+  now = unixNow()
+): {
+  /** The note's visit has not ended: no ferry left its station since it began. */
+  note: (n: Pick<SheetModNote, "tail" | "station" | "started">) => boolean;
+  /** The row says no install that a ferry out of its station has ended. */
+  row: (r: Pick<FleetProgressTailRow, "tail" | "state" | "mod_location">) => boolean;
+} {
+  const exits = new Map(
+    (
+      db
+        .query(
+          `SELECT tail_number AS tail, shop_exit_station AS station, shop_exit_at AS departsAt
+           FROM united_fleet
+           WHERE airline = ? AND shop_exit_station IS NOT NULL AND shop_exit_at <= ?
+             AND shop_exit_withdrawn_at IS NULL AND shop_exit_to IS NOT shop_exit_station`
+        )
+        .all(airline, now) as Array<{ tail: string; station: string; departsAt: number }>
+    ).map((e) => [e.tail, e])
+  );
+  return {
+    note: (n) => {
+      const e = exits.get(n.tail);
+      return !e || e.station !== n.station || stationDay(e, e.departsAt) <= n.started;
+    },
+    row: (r) => {
+      const e = exits.get(r.tail);
+      return (
+        !e ||
+        r.state !== "in_mod" ||
+        // A row that names no place is at Wichita, if anywhere (workbookStation).
+        (r.mod_location ?? "IAB") !== e.station ||
+        e.departsAt + WORKBOOK_ROW_EXIT_SECS <= now
+      );
+    },
+  };
+}
 
 export interface ExitFlightInput {
   flight_number: string | null;

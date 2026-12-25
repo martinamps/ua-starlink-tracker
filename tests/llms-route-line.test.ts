@@ -25,7 +25,7 @@ describe("llms.txt's route line", () => {
     const line = routeLine(await llms(SITES.united.canonicalHost));
     expect(line).toContain("/route-planner/");
     expect(line).toContain(
-      "lists every nonstop seen in the past week with its Starlink odds (from its own recent flights, or by aircraft type where it has too few)"
+      "lists the nonstops we saw in the past week with their Starlink odds (from each flight's own recent history, or by aircraft type where it has too little)"
     );
     expect(line).toContain("and any Starlink plane assigned (");
     expect(line).not.toContain("assigned plane");
@@ -38,7 +38,23 @@ describe("llms.txt's route line", () => {
     expect(AIRLINES.AS.flightHistoryModel).toBe(false);
     const line = routeLine(await llms(SITES.alaska.canonicalHost));
     expect(line).toContain("/route-planner/");
-    expect(line).toContain("with its Starlink odds (by aircraft type), departure time");
-    expect(line).not.toContain("own recent flights");
+    expect(line).toContain("with their Starlink odds (by aircraft type), departure time");
+    expect(line).not.toContain("own recent history");
+  });
+
+  test("our own checks are named where they read the Wi-Fi, and nowhere else", async () => {
+    const facts = async (host: string) =>
+      (await llms(host)).split("\n").find((l) => l.includes("This tracker is independent")) ?? "";
+    expect(await facts(SITES.united.canonicalHost)).toContain("our own checks of united.com");
+    expect(await facts(SITES.alaska.canonicalHost)).toContain("community reports");
+    expect(await facts(SITES.alaska.canonicalHost)).not.toContain("our own checks");
+  });
+
+  test("only a planner that plans connections is said to compare them", async () => {
+    expect(await llms(SITES.united.canonicalHost)).toContain(
+      "compares the nonstop with Starlink connections"
+    );
+    // Alaska's planner answers a pair with its nonstops and no itinerary.
+    expect(await llms(SITES.alaska.canonicalHost)).not.toContain("Starlink connections");
   });
 });

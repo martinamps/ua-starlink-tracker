@@ -33,6 +33,20 @@
  *                    not_root | no_user | no_setpriv | no_wrapper |
  *                    no_binary | no_user_list | preflight_failed |
  *                    not_taken | other (normalizeBrowserDropReason)     (11)
+ *   word:            fr24.flight_status only: scheduled | estimated | delayed |
+ *                    canceled | cancelled | cancellation | departed | landed |
+ *                    diverted | unknown | missing | other
+ *                    (normalizeFlightStatus)                           (12)
+ *   asked:           fr24.list_reply only: 20 | 25 | 50 | other
+ *                    (normalizeListAsked)                              (4)
+ *   rows:            fr24.list_reply only: 0 | 1-19 | 20 | 21-24 | 25 |
+ *                    26-49 | 50 | over_50 | refused | failed
+ *                    (normalizeListRows)                              (10)
+ *   order:           fr24.list_reply only: latest_first | earliest_first |
+ *                    mixed | none (normalizeListOrder)                 (4)
+ *   reach:           fr24.list_reply only: date | gap | later | earlier |
+ *                    unplaced | departed | ahead | none
+ *                    (normalizeListReach)                              (8)
  *   caller:          page | api | extension | mcp | other — fr24 assignments|routes
  *                    status:shed and flight_lookup.untracked only
  *                    (classifyLookupCaller; mcp from the route)          (5)
@@ -104,7 +118,7 @@
  *   probe:           mcp.tool_call only: none | name | sweep, a directory's
  *                    or health checker's probe (normalizeMcpProbe)    (3)
  *   state:           watch.feed_fetch: prediction | yes | no | swap | none |
- *                    flown | flown_unknown                           (7)
+ *                    flown | flown_unknown | cancelled               (8)
  *                    checking_browser.dropped: dropped | same_user |
  *                    refused                                         (3)
  *   surface:         watch.cta_shown: check_flight                   (1)
@@ -228,8 +242,8 @@ function withDefaultAirline(tags?: Tags): Tags {
 }
 
 export const metrics = {
-  increment: (name: string, tags?: Tags) => {
-    tracer.dogstatsd.increment(`starlink.${name}`, 1, withDefaultAirline(tags));
+  increment: (name: string, tags?: Tags, by = 1) => {
+    tracer.dogstatsd.increment(`starlink.${name}`, by, withDefaultAirline(tags));
   },
 
   gauge: (name: string, value: number, tags?: Tags) => {
@@ -1114,6 +1128,65 @@ export function normalizeLookupShedReason(raw: string | null | undefined): Looku
   return raw && LOOKUP_SHED_REASON_SET.has(raw) ? (raw as LookupShedReason) : "queue";
 }
 
+const FLIGHT_STATUS_WORDS = [
+  "scheduled",
+  "estimated",
+  "delayed",
+  "canceled",
+  "cancelled",
+  "cancellation",
+  "departed",
+  "landed",
+  "diverted",
+  "unknown",
+  "missing",
+  "other",
+] as const;
+export type FlightStatusWord = (typeof FLIGHT_STATUS_WORDS)[number];
+const FLIGHT_STATUS_WORD_SET: ReadonlySet<string> = new Set(FLIGHT_STATUS_WORDS);
+
+/** The FR24 feed's status word for one flight; `missing` where it sent none. */
+export function normalizeFlightStatus(raw: string | null | undefined): FlightStatusWord {
+  const word = raw?.trim().toLowerCase();
+  if (!word) return "missing";
+  return FLIGHT_STATUS_WORD_SET.has(word) ? (word as FlightStatusWord) : "other";
+}
+
+const LIST_ASKED = new Set([20, 25, 50]);
+/** Rows asked of an FR24 list. */
+export const normalizeListAsked = (asked: number): string =>
+  LIST_ASKED.has(asked) ? String(asked) : "other";
+
+/** Rows an FR24 list came back with: the lengths a list is likely cut to stand
+ * alone, so a cut shows as a pile on one of them. */
+export function normalizeListRows(rows: number | "refused" | "failed"): string {
+  if (typeof rows === "string") return rows;
+  if (rows <= 0) return "0";
+  if (rows < 20) return "1-19";
+  if (rows > 50) return "over_50";
+  if (rows === 20 || rows === 25 || rows === 50) return String(rows);
+  return rows < 25 ? "21-24" : "26-49";
+}
+
+const LIST_ORDERS: ReadonlySet<string> = new Set(["latest_first", "earliest_first", "mixed"]);
+export const normalizeListOrder = (raw: string): string => (LIST_ORDERS.has(raw) ? raw : "none");
+
+const LIST_REACHES = [
+  "date",
+  "gap",
+  "later",
+  "earlier",
+  "unplaced",
+  "departed",
+  "ahead",
+  "none",
+] as const;
+/** How far an FR24 list reaches (src/api/fr24-listing.ts). */
+export type ListReach = (typeof LIST_REACHES)[number];
+const LIST_REACH_SET: ReadonlySet<string> = new Set(LIST_REACHES);
+export const normalizeListReach = (raw: string): ListReach =>
+  LIST_REACH_SET.has(raw) ? (raw as ListReach) : "none";
+
 /**
  * Who a shed live lookup was for, on /api/*. `extension` is our own store
  * build only (classifyRequest); `page` is a browser on one of our own pages,
@@ -1749,6 +1822,14 @@ export const COUNTERS = {
   //   reason (breaker|bucket|queue), caller (page|extension|other) and airline
   // qatar status values: success | error | partial
   VENDOR_REQUEST: "vendor.request",
+  // Flights in FR24's answers by the status word it gave them, counted per
+  // flight and read: how we know which word means cancelled (CANCELLED_WORDS)
+  // — tags: word (normalizeFlightStatus), type (flights|assignments), airline
+  FR24_FLIGHT_STATUS: "fr24.flight_status",
+  // One per FR24 list reply: whether the longer list is answered, and whether
+  // it holds the day asked — tags: type (flights|assignments|routes), asked,
+  // rows, order, reach (normalizeList*), airline
+  FR24_LIST_REPLY: "fr24.list_reply",
 
   // HTTP requests
   // tags: method, route (allowlisted), status_code, tenant, client_class,
@@ -1898,6 +1979,12 @@ export const COUNTERS = {
   //   fetch_error|timeout|onboard_http_*|onboard_noflight|unknown), in_geofeed (0|1), airline,
   //   airborne_match (yes|no|none: a listed tail is flying the claimed flight now)
   PASSENGER_PROBE: "passenger.probe",
+  // What the onboard box answered a typed flight, never the flight itself —
+  // tags: airline, answer (OnboardStatus), leg (OnboardLeg, or none where no
+  // stored leg could be told). answer:none by leg is why no plane was named:
+  // next and landed are a flight that isn't in the air by our times, none is
+  // one our stored schedule can't name a plane for.
+  PASSENGER_ANSWER: "passenger.answer",
 
   // A flight-number lookup for a carrier we don't answer (web, REST, MCP) —
   // demand for the next airline. tags: airline (always unmapped),
@@ -1911,7 +1998,8 @@ export const COUNTERS = {
   FR24_LOOKUP: "flight_verdict.fr24_lookup",
 
   // Starlink Watch calendar-feed fetch (calendar apps re-poll ~hourly, so this
-  // counts polls, not subscribers) — tags: airline, state (prediction|yes|no|swap|none)
+  // counts polls, not subscribers) — tags: airline, state (prediction|yes|no|swap|none|
+  //   flown|flown_unknown|cancelled)
   WATCH_FEED_FETCH: "watch.feed_fetch",
   // Watch row rendered on a check-flight result — tags: airline, surface (check_flight)
   WATCH_CTA_SHOWN: "watch.cta_shown",

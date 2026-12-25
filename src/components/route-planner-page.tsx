@@ -150,7 +150,7 @@ export default function RoutePlannerPage({
             </button>
           </form>{" "}
           <p className="text-xs text-muted mt-3 text-center">
-            Nonstops first, then connections by Starlink odds.
+            Nonstops first, then connections by Starlink odds, stops and trip length.
           </p>
         </Panel>
       </div>

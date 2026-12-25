@@ -1,6 +1,7 @@
 /**
  * A Qatar answer to or from a country where Starlink is switched off in
  * flight says so (src/utils/no-starlink-airspace.ts); others don't change.
+ * China and Russia are among the others: the sources disagree on them.
  */
 import { describe, expect, test } from "bun:test";
 import { type QatarLeg, resolveQatarVerdict } from "../src/api/qatar-verdict";
@@ -13,9 +14,20 @@ describe("noStarlinkAirspaceSentence", () => {
     expect(noStarlinkAirspaceSentence(["DOH", "DEL"])).toBe(
       "Starlink doesn't work over India, so expect no Wi-Fi for that part of the flight."
     );
-    expect(noStarlinkAirspaceSentence(["PEK", "DOH"])).toContain("over China,");
+    expect(noStarlinkAirspaceSentence(["MSQ", "DOH"])).toContain("over Belarus,");
+    expect(noStarlinkAirspaceSentence(["DOH", "FNJ"])).toContain("over North Korea,");
     expect(noStarlinkAirspaceSentence(["KHI", "DOH", "DOH", "DEL"])).toContain(
       "over Pakistan or India,"
+    );
+  });
+
+  test("makes no claim for China or Russia, and leaves them out of a list", () => {
+    for (const code of ["PEK", "PKX", "PVG", "CAN", "SVO", "LED"]) {
+      expect(noStarlinkAirspaceSentence(["DOH", code])).toBe("");
+      expect(noStarlinkAirspaceSentence([code, "DOH"])).toBe("");
+    }
+    expect(noStarlinkAirspaceSentence(["PVG", "DEL"])).toBe(
+      "Starlink doesn't work over India, so expect no Wi-Fi for that part of the flight."
     );
   });
 
@@ -63,7 +75,12 @@ describe("Qatar schedule answers", () => {
     );
   });
 
-  test("a fitted type into London reads as before", () => {
-    expect(answer("LHR").reason).not.toContain("doesn't work over");
+  test("a fitted type into London, Beijing, Shanghai or Moscow has no airspace sentence", () => {
+    for (const to of ["LHR", "PEK", "PVG", "SVO"]) {
+      const v = answer(to);
+      expect(v.hasStarlink).toBe(true);
+      expect(v.reason).not.toContain("doesn't work over");
+      expect(v.reason).not.toMatch(/China|Russia/);
+    }
   });
 });

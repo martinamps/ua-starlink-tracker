@@ -131,6 +131,34 @@ describe("/methodology gating", () => {
     expect(visibleText(united.text)).not.toContain(FLEET_SYNC_STAMP_SENTENCE);
   });
 
+  test("the page tells how old an answer can be, and what its date is", async () => {
+    const said: Record<string, string> = {
+      [SITES.united.canonicalHost]: "We last read the community spreadsheet on",
+      [SITES.alaska.canonicalHost]: "We last pulled the fleet list on",
+    };
+    for (const [host, stamp] of Object.entries(said)) {
+      const page = visibleText((await getText("/methodology", host)).text);
+      expect(page).toContain(stamp);
+      expect(page).toContain("can be up to an hour old");
+      // Counts are kept for a minute and odds for up to an hour, so no change
+      // is promised on the next page load.
+      expect(page).not.toContain("next page load");
+      expect(page).not.toContain("first saw Starlink");
+    }
+  });
+
+  test("the citing note describes the homepage's own stat", async () => {
+    const cite = async (host: string) =>
+      visibleText((await getText("/methodology", host)).text)
+        .split("Citing this data")[1]
+        .split("is appreciated")[0];
+    expect(await cite(SITES.united.canonicalHost)).toContain("the percentage");
+    // Alaska's headline counts Hawaiian's jets too, and gives no percentage.
+    const alaska = await cite(SITES.alaska.canonicalHost);
+    expect(alaska).toContain("own count and ours, each with its fleet total");
+    expect(alaska).not.toContain("percentage");
+  });
+
   test("sitemap lists /methodology only where it serves", async () => {
     for (const site of Object.values(SITES)) {
       const { text } = await getText("/sitemap.xml", site.canonicalHost);

@@ -240,7 +240,7 @@ export interface FleetCarrier {
 }
 
 /**
- * One Starlink leg the stored schedule puts in the air at the pulse's asOf, or
+ * One Starlink leg the stored schedule has under way at the pulse's asOf, or
  * leaving within the hour after it (so a cached page can bring it in on time).
  * Times are scheduled ones from the flight feed: no delay, diversion or
  * cancellation shows here, and any position drawn from them is an estimate.
@@ -262,7 +262,8 @@ export interface ScheduledAirborneLeg {
 }
 
 export interface FleetPulse {
-  /** Equipped tails the schedule has in the air at asOf, each counted once. */
+  /** Equipped tails the schedule has in the air at asOf, each counted once:
+   * off the ground by utils/airborne-window.ts, not merely past their gate time. */
   now: number;
   /** In the air every half hour from asOf to `through`. */
   sparkline: number[];
