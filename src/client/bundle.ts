@@ -31,6 +31,7 @@ const ENTRIES = [
   "mcp",
   "fleet",
   "newly-equipped",
+  "year",
   // The onboard banner's, loaded only by its markup: a visitor not on a
   // Starlink address never fetches it.
   "onboard",

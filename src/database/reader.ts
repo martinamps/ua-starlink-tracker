@@ -33,6 +33,7 @@ import type {
 } from "../types";
 import type { DayCount } from "../utils/day-counts";
 import { lruCache, memo } from "../utils/ttl-cache";
+import type { YearClose, YearPlane } from "../utils/year-account";
 import {
   type AdsbFlightDraw,
   getAdsbFlightDraws,
@@ -253,6 +254,7 @@ import {
   resolveShip,
   resolveTail,
 } from "./tails";
+import { getYearClose, yearPlanes } from "./year-close";
 
 export type { Database };
 
@@ -324,6 +326,10 @@ export interface ScopedReader {
   /** This airline's stored count for each UTC day (equipped_by_day), oldest
    * first; empty on the hub, where no one count is stored. */
   getDayCounts(): DayCount[];
+  /** The equipped list as a year page reads it (database/year-close.ts). */
+  getYearPlanes(): YearPlane[];
+  /** The list stored as `year` closed; null while there is none. */
+  getYearClose(year: number): YearClose | null;
   getPerAirlineStats(): PerAirlineStat[];
   getUpcomingFlights(tailNumber?: string): Flight[];
   /** Per-airline subfleet split; null on the hub (no cross-airline aggregate exists). */
@@ -813,6 +819,8 @@ function buildReader(db: Database, scope: Scope): ScopedReader {
     getFirstFlights: (tails) => getFirstFlights(db, tails, airlines),
     getDailyInstalls: () => getDailyInstalls(db, airlines),
     getDayCounts: () => (scope === "ALL" ? [] : getDayCounts(db, scope)),
+    getYearPlanes: () => (scope === "ALL" ? [] : yearPlanes(db, scope)),
+    getYearClose: (year) => (scope === "ALL" ? null : getYearClose(db, scope, year)),
     getPerAirlineStats: () => buildPerAirlineStats(db, airlines),
     getUpcomingFlights: (t) => getUpcomingFlights(db, t, airlines),
     // FleetStats shape is subfleet-specific (express/mainline); there is no

@@ -21,6 +21,7 @@ import {
 import { listedNotYetVerified, operatorLabel } from "./newly-equipped-page";
 import { tailHref } from "./tail-link";
 import { standingSentence } from "./target-words";
+import { yearLinkLabel, yearPath } from "./timeline-year-page";
 import { fmt, longDate, longSourceDate, monthDay, shortDate } from "./ui/format";
 
 /** "November 2026". */
@@ -91,6 +92,8 @@ interface TimelineMonthPageProps {
   account: MonthAccount;
   /** Finished months with an account worth reading, oldest first. */
   months: string[];
+  /** Years with a page of their own. */
+  years?: number[];
   /** When this page's figures were read: the data's own stamp. */
   asOf: string;
   pageLinks?: Link[];
@@ -108,7 +111,8 @@ function TailCell({ site, tail, airline }: { site: SiteConfig; tail: string; air
   );
 }
 
-function MonthNav({ month, months }: { month: string; months: string[] }) {
+function MonthNav({ month, months, years }: { month: string; months: string[]; years: number[] }) {
+  const year = years.find((y) => month.startsWith(`${y}-`));
   const prev = addMonths(month, -1);
   const next = addMonths(month, 1);
   return (
@@ -121,6 +125,11 @@ function MonthNav({ month, months }: { month: string; months: string[] }) {
       <a href="/timeline" className={LINK}>
         Rollout timeline
       </a>
+      {year !== undefined && (
+        <a href={yearPath(year)} className={LINK}>
+          {yearLinkLabel(year)}
+        </a>
+      )}
       {months.includes(next) && (
         <a href={`/timeline/${next}`} className={LINK}>
           {monthTitle(next)} →
@@ -134,6 +143,7 @@ export default function TimelineMonthPage({
   site,
   account: a,
   months,
+  years = [],
   asOf,
   pageLinks,
   currentPath,
@@ -152,7 +162,7 @@ export default function TimelineMonthPage({
         title={`${cfg.shortName} Starlink rollout: ${name}`}
         dek={monthLead(a, cfg.shortName)}
       >
-        <MonthNav month={a.month} months={months} />
+        <MonthNav month={a.month} months={months} years={years} />
       </PageHeader>
 
       <Section title="The month in numbers" bare>
