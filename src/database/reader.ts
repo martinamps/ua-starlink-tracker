@@ -199,6 +199,7 @@ import {
   getSubfleetTails,
   getTotalCount,
   getTypeProgress,
+  getUnconfirmedListing,
   getUnequippedAssignments,
   getUpcomingFlights,
   getVerificationObservations,
@@ -316,6 +317,9 @@ export interface ScopedReader {
   getReportedInstalls(limit?: number): ReportedInstall[];
   /** Every sheet-listed tail no count includes, with its reason; no log window. */
   getListedNotCounted(): ReportedInstall[];
+  /** The sheet's listing of `tail` where the plane's own page says "Not
+   * confirmed", as a flight assigned it then does; else null. */
+  getUnconfirmedListing(tail: string, now?: number): ReportedInstall | null;
   /** getListedNotCounted with found_approx set on each row, for the page panel. */
   getReportedPanel(): ReportedInstall[];
   /** United planes seen leaving a fit line that no list names yet; never counted. */
@@ -828,6 +832,7 @@ function buildReader(db: Database, scope: Scope): ScopedReader {
     getInstallsBetween: (fromDay, toDay) => getInstallsBetween(db, airlines, fromDay, toDay),
     getReportedInstalls: (limit) => getReportedInstalls(db, airlines, limit),
     getListedNotCounted: () => getListedNotCounted(db, airlines),
+    getUnconfirmedListing: (tail, now) => getUnconfirmedListing(db, flown, tail, now),
     getReportedPanel: () => getListedNotCounted(db, airlines, { approxDates: true }),
     getLikelyShopExits: () => (airlines.length === 1 ? getLikelyShopExits(db, airlines[0]) : []),
     getFirstFlights: (tails) => getFirstFlights(db, tails, airlines),

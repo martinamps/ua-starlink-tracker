@@ -604,9 +604,7 @@ export function getTailRecord(
     : null;
 
   const reportedRow =
-    getListedNotCounted(db, airline, { scope: "tail", now: nowSec }).find(
-      (r) => r.TailNumber === tail
-    ) ?? null;
+    getListedNotCounted(db, airline, { scope: "tail", tail, now: nowSec })[0] ?? null;
   const modNote = getSheetModNote(db, airline, tail, utcToday(nowSec * 1000));
   const kind = classifyTail({
     listing,

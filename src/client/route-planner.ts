@@ -98,6 +98,8 @@ interface Baseline {
     date: string;
     basis: "starlink" | "no_starlink" | "unassigned" | "projected";
     tail?: string;
+    /** `tail` is on the community sheet's list, and our checks don't confirm it. */
+    unconfirmed?: true;
   };
 }
 
@@ -333,7 +335,7 @@ function baselineDay(b: Baseline): string {
       ? "a Starlink plane is assigned"
       : d.basis === "unassigned"
         ? "no Starlink plane so far"
-        : `on ${esc(d.tail ?? "a plane")}, no Starlink so far`;
+        : `on ${esc(d.tail ?? "a plane")}, ${d.unconfirmed ? "not confirmed to have Starlink" : "no Starlink so far"}`;
   return ` · ${esc(monthDay(d.date))}: ${plane}`;
 }
 

@@ -49,6 +49,8 @@ const TONE_KIND: Record<AnswerTone, AnswerKind> = {
   probably: "yes",
   partial: "yes",
   no: "no",
+  // hasStarlink is false: the view stays among the noes it was always counted with.
+  unconfirmed: "no",
   likely: "likely",
   maybe: "likely",
   unlikely: "likely",

@@ -14,6 +14,11 @@ import { isSwap, legRows } from "../utils/ics";
 import type { ScopedReader } from "./context";
 import { type VerdictWithWindow, watchVerdictFrom } from "./watch";
 
+type SwapReader = Pick<
+  ScopedReader,
+  "getTailStarlinkFlag" | "getUnverifiedTails" | "getUnconfirmedListing"
+>;
+
 function changeOf(from: boolean | null, to: boolean): SwapStarlinkChange {
   if (from === null) return "unknown";
   if (from === to) return "same";
@@ -44,10 +49,10 @@ function legOf(row: AssignmentLogRow): { dep: string; arr: string | null } {
  * there: null unless that plane is not the first one logged on the leg.
  */
 function swapOn(
-  reader: Pick<ScopedReader, "getTailStarlinkFlag" | "getUnverifiedTails">,
+  reader: SwapReader,
   rows: readonly AssignmentLogRow[],
   tail: string,
-  toStarlink: boolean | null,
+  shown: boolean | null,
   severalLegs: boolean
 ): PlaneSwap | null {
   const current = rows.find((r) => r.tail_number === tail);
@@ -71,8 +76,13 @@ function swapOn(
         .map((r) => r.tail_number)
     ),
   ];
+  // A plane its own page calls "Not confirmed" is no yes and no plain no, so
+  // a swap from or to it is told as neither gained nor lost.
+  const settled = (t: string, starlink: boolean | null) =>
+    starlink === false && reader.getUnconfirmedListing(t) ? null : starlink;
+  const toStarlink = settled(tail, shown);
   const flag = reader.getTailStarlinkFlag(first.tail_number, first.airline);
-  const fromStarlink = flag === null ? null : flag === 1;
+  const fromStarlink = settled(first.tail_number, flag === null ? null : flag === 1);
   const unverified = reader.getUnverifiedTails();
   return {
     from: first.tail_number,
@@ -91,7 +101,7 @@ function swapOn(
 }
 
 export function planeSwapFor(
-  reader: Pick<ScopedReader, "getTailStarlinkFlag" | "getUnverifiedTails">,
+  reader: SwapReader,
   verdict: VerdictWithWindow,
   history: readonly AssignmentLogRow[],
   /** Departure airports the answer lists for the day, beside the log's. */
@@ -125,7 +135,7 @@ export interface ShownLeg {
  * chosen) names a plane on each, which can have changed too. Travel order.
  */
 export function otherLegSwaps(
-  reader: Pick<ScopedReader, "getTailStarlinkFlag" | "getUnverifiedTails">,
+  reader: SwapReader,
   verdict: VerdictWithWindow,
   history: readonly AssignmentLogRow[],
   shown: readonly ShownLeg[]

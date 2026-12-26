@@ -160,7 +160,12 @@ import {
 } from "./operator-evidence";
 import { countRoster, fleetRoster, programmeRoster, tenantProgrammeRoster } from "./roster";
 import { getSheetFitLabels } from "./sheet-fit-labels";
-import { type TailModNote, getSheetModNotes, replaceSheetModNotes } from "./sheet-mod-notes";
+import {
+  type TailModNote,
+  getSheetModNote,
+  getSheetModNotes,
+  replaceSheetModNotes,
+} from "./sheet-mod-notes";
 import {
   type ShopExitColumns,
   modStations,
@@ -7439,10 +7444,12 @@ const WIFI_MISMATCH_PREDICATE = `verified_wifi IS NOT NULL
  * takes every listing, so an old one the sheet still keeps stays findable. */
 export const REPORTED_MAX_AGE_DAYS = 30;
 
-type ListedNotCountedRow = Omit<ReportedInstall, "reason" | "observed_wifi" | "observed_at"> & {
+type ListedNotCountedRow = Omit<
+  ReportedInstall,
+  "reason" | "observed_wifi" | "observed_at" | "unconfirmed"
+> & {
   listing_wifi: string | null;
   listing_at: number | null;
-  settled_wifi: string | null;
   settled_at: number | null;
   regional_flap: number;
   dated: number;
@@ -7464,12 +7471,19 @@ type ListedNotCountedRow = Omit<ReportedInstall, "reason" | "observed_wifi" | "o
  * `scope` narrows it. "log" is what the dated install log shows: organically
  * dated rows inside REPORTED_MAX_AGE_DAYS. "tail" is what a tail's own page
  * calls reported: the log's rows, plus any listing still awaiting our check,
- * since nothing we read has contradicted it however old it is.
+ * since nothing we read has contradicted it however old it is. Every row says
+ * whether it is in it (`unconfirmed`). `tail` asks about one plane alone.
  */
 export function getListedNotCounted(
   db: Database,
   airline: AirlineFilter,
-  opts: { scope?: "log" | "tail"; limit?: number; now?: number; approxDates?: boolean } = {}
+  opts: {
+    scope?: "log" | "tail";
+    tail?: string;
+    limit?: number;
+    now?: number;
+    approxDates?: boolean;
+  } = {}
 ): ReportedInstall[] {
   const sp = "starlink_planes";
   const ofTail = `tail_number = ${sp}.TailNumber AND airline = ${sp}.airline`;
@@ -7496,6 +7510,9 @@ export function getListedNotCounted(
                AND checked_at >= COALESCE(
                  CAST(strftime('%s', substr(${sp}.DateFound, 1, 10)) AS INTEGER), 0)
             ) AS checks_since_listed,
+            (SELECT MAX(checked_at) FROM starlink_verification_log
+             WHERE ${ofTail} AND tail_confirmed = 1 AND ${CLEAN_OBSERVATION_WHERE}
+            ) AS last_read_at,
             (SELECT uf.first_read_taken_back_at FROM united_fleet uf
              WHERE uf.tail_number = ${sp}.TailNumber AND uf.airline = ${sp}.airline
             ) AS first_read_taken_back_at,
@@ -7507,14 +7524,21 @@ export function getListedNotCounted(
             listing_hold, ${readSince("wifi_provider")} AS read_since,
             ${readSince("checked_at")} AS read_since_at,
             CASE WHEN ${shopExitEndedSql(sp)} THEN 1 ELSE 0 END AS shop_exit_ended,
+            (SELECT wifi_provider FROM starlink_verification_log
+             WHERE ${ofTail} AND ${TAIL_CHECK_WHERE} ORDER BY checked_at DESC LIMIT 1
+            ) AS last_read_wifi,
+            (SELECT COUNT(*) FROM starlink_verification_log
+             WHERE ${ofTail} AND ${TAIL_CHECK_WHERE} AND has_starlink = 1) AS starlink_reads,
             ${shopExitFactColumnsSql(sp)},
             (SELECT uf.shop_exit_withdrawn_at FROM united_fleet uf
              WHERE uf.tail_number = ${sp}.TailNumber AND uf.airline = ${sp}.airline
             ) AS shop_exit_withdrawn_at
      FROM ${sp}
-     WHERE ${listedNotCountedSql(sp)}`,
+     WHERE ${listedNotCountedSql(sp)}${opts.tail ? " AND TailNumber = ?2" : ""}`,
     // Only a sheet-fed airline has a sheet to disagree with.
-    airlineCodes(airline).filter((code) => AIRLINES[code]?.lastUpdatedOwner === "sheet-scrape")
+    airlineCodes(airline).filter((code) => AIRLINES[code]?.lastUpdatedOwner === "sheet-scrape"),
+    "",
+    opts.tail ? [opts.tail] : []
   );
   // A tail listed twice speaks through the row that carries a verdict.
   const rows = db
@@ -7552,7 +7576,8 @@ export function getListedNotCounted(
     const inLog = r.dated === 1 && (r.DateFound ?? "").slice(0, 10) >= cutoff;
     if (opts.scope === "log" && !inLog) continue;
     const uncontradicted = why.reason !== "other_provider" && why.reason !== "no_wifi";
-    if (opts.scope === "tail" && !inLog && !uncontradicted) continue;
+    const unconfirmed = inLog || uncontradicted;
+    if (opts.scope === "tail" && !unconfirmed) continue;
     const fromListing = why.observedWifi !== null && why.observedWifi === r.listing_wifi;
     const settledAt = r.settled_wifi === null ? r.read_since_at : r.settled_at;
     out.push({
@@ -7564,7 +7589,12 @@ export function getListedNotCounted(
       reason: why.reason,
       observed_wifi: why.observedWifi,
       observed_at: why.observedWifi === null ? null : fromListing ? r.listing_at : settledAt,
+      last_read_at: r.last_read_at,
       checks_since_listed: r.checks_since_listed,
+      last_read_wifi: r.last_read_wifi,
+      settled_wifi: r.settled_wifi ?? (r.listing_wifi === "Starlink" ? null : r.listing_wifi),
+      starlink_reads: r.starlink_reads,
+      unconfirmed,
       first_read_taken_back_at: r.first_read_taken_back_at,
       first_read_taken_back_reason: r.first_read_taken_back_reason,
       shop_exit_taken_back: shopExitTakenBackOf(r),
@@ -7581,6 +7611,26 @@ export function getListedNotCounted(
       a.TailNumber.localeCompare(b.TailNumber)
   );
   return opts.limit === undefined ? out : out.slice(0, opts.limit);
+}
+
+/**
+ * The sheet's listing of `tail`, where its own page answers "Not confirmed" for
+ * it: a flight assigned such a plane gives that same answer and never a bare
+ * "No". The page and its flights both read getListedNotCounted's "tail" scope,
+ * so they change on one day. Null for a plane the sheet doesn't list, one we
+ * count, one whose contradicted listing is past the log's window, whose page
+ * says "No", and one a sure hangar note holds, whose page says "Not yet".
+ */
+export function getUnconfirmedListing(
+  db: Database,
+  airline: AirlineFilter,
+  tail: string,
+  now = unixNow()
+): ReportedInstall | null {
+  const [row] = getListedNotCounted(db, airline, { scope: "tail", tail, now });
+  if (!row) return null;
+  const note = getSheetModNote(db, row.airline, tail, utcToday(now * 1000));
+  return note && !note.unsure ? null : row;
 }
 
 /** The install log's second list: getListedNotCounted, narrowed to the log. */

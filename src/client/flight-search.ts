@@ -24,7 +24,12 @@ import {
 } from "../utils/typed-route";
 import { localDay, wireDayChips } from "./day-chips";
 import { esc } from "./esc";
-import type { WireDayLeg } from "./flight-answer";
+import {
+  type CheckFlightBody,
+  UNCONFIRMED_ADVICE,
+  type WireDayLeg,
+  notConfirmed,
+} from "./flight-answer";
 import { shareControlHtml } from "./share";
 
 export function permalinkFor(rules: FlightInputRules, raw: string, date: string): string {
@@ -99,6 +104,8 @@ export interface CheckAnyBody {
   listing?: { note: string };
   /** Every leg of the date, on a yes or no that isn't for all of them. */
   legs?: WireDayLeg[];
+  /** The planes it names that the sheet lists and our checks don't confirm. */
+  not_confirmed?: CheckFlightBody["not_confirmed"];
 }
 
 /**
@@ -165,6 +172,17 @@ export function plainWords(sentence: string): string {
   return PLAIN_WORDS.reduce((text, [rule, to]) => text.replace(rule, to), sentence);
 }
 
+/** The API's sentence with the words for a plane that is listed and not
+ * confirmed in place of its bare no, as the airline's own pages say it. */
+function unconfirmedWords(d: CheckAnyBody, sentence: string): string {
+  let text = sentence;
+  for (const [tail, note] of notConfirmed(d)) {
+    const no = new RegExp(`${tail} \\(.*?\\) — verified .*? WiFi, not Starlink\\.`);
+    text = text.replace(no, () => `${note} ${UNCONFIRMED_ADVICE}`);
+  }
+  return text;
+}
+
 const andList = (names: string[]) =>
   names.length <= 1
     ? names.join("")
@@ -185,7 +203,7 @@ export function checkAnyHtml(d: CheckAnyBody, community: boolean, tracked: strin
   if (d.error) {
     return `<span class="text-warn">${esc(plainError(d, tracked))}</span>${d.airline_info ? airlineInfoHtml(d.airline_info) : ""}`;
   }
-  const sentence = esc(plainWords(d.reason || d.message || ""));
+  const sentence = esc(plainWords(unconfirmedWords(d, d.reason || d.message || "")));
   if (community) {
     const { label, cls } = verdictLabel(d);
     return `${d.hasStarlink === true ? `<span class="${cls}">${esc(label)} (listed, not confirmed)</span> · ` : ""}${sentence}`;
@@ -229,9 +247,20 @@ function verdictLabel(d: CheckAnyBody): AnswerLead {
     // An answer for some of the date's legs names them: the label stands alone
     // in "Your flights", where a traveller on another leg reads it too. A yes
     // for some takes the colour the flight page gives it, not a yes's green.
-    const on = (d.legs ?? [])
-      .filter((l) => l.hasStarlink === d.hasStarlink)
+    const notes = notConfirmed(d);
+    const isOpen = (l: WireDayLeg) => !!l.tail_number && notes.has(l.tail_number);
+    const alike = (d.legs ?? []).filter((l) => l.hasStarlink === d.hasStarlink);
+    // Not confirmed, where none of the legs it says no for is a plain no.
+    const unconfirmed = !d.hasStarlink && notes.size > 0 && alike.every(isOpen);
+    const on = alike
+      .filter((l) => unconfirmed || !isOpen(l))
       .map((l) => `${l.origin} → ${l.destination}`);
+    if (unconfirmed) {
+      return {
+        label: `Not confirmed${on.length > 0 ? ` on ${on.join(" or ")}` : ""}`,
+        cls: "text-warn",
+      };
+    }
     // A plane the community sheet lists and our checks never verified. Only
     // United's answers tell the two apart: elsewhere "likely" is a type's rule.
     const probably = d.airline === "United Airlines" && d.confidence === "likely";
