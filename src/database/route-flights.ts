@@ -6,7 +6,7 @@ import { departureLocalDate } from "./assignment-log";
 import { getCancelledBetween } from "./cancelled-departures";
 import { getDepartureSlots, historyCorroborated, slotScope } from "./database";
 import { listedVerifiedSql, settledNegativeJoin, tailEquippedSql } from "./sql/equipped";
-import { SUPERSEDED_FUTURE_LEG, tailAircraftTypeSql } from "./sql/fragments";
+import { SUPERSEDED_FUTURE_LEG, airlineIn, tailAircraftTypeSql } from "./sql/fragments";
 import { DEPARTURE_WINDOW_SEC } from "./sql/windows";
 
 /**
@@ -64,6 +64,23 @@ const LEG_TABLES: Record<LegSource, string> = {
           UNION ALL SELECT ${KEPT_COLUMNS} FROM flown_assignments)`,
 };
 
+/**
+ * Whose plane a log row's tail is, as SQL. The updater's poll of a Hawaiian
+ * A330 logs its legs under HA, and a look-up of AS810 logs the same plane under
+ * AS, where it has no listing and no checks: read there, the list said "No
+ * Starlink" of it. The roster holds a tail once, so an own plane stays its own.
+ */
+function planeOwner(airline: string): { sql: string; join: string; params: string[] } {
+  const partners = AIRLINES[airline]?.operatingPartners ?? [];
+  if (partners.length === 0) return { sql: "uf.airline", join: "", params: [] };
+  const partner = airlineIn(partners, "_own.airline");
+  return {
+    sql: "COALESCE(_own.airline, uf.airline)",
+    join: `LEFT JOIN united_fleet _own ON _own.tail_number = uf.tail_number AND ${partner.sql}`,
+    params: partner.params,
+  };
+}
+
 function loggedLegs(
   db: Database,
   airline: string,
@@ -91,23 +108,30 @@ function loggedLegs(
     fromDate === null
       ? { sql: "", params: [] as string[] }
       : { sql: " AND uf.dep_date >= ?", params: [fromDate] };
+  const owner = planeOwner(airline);
   const rows = db
     .query(
       `SELECT uf.airline, uf.flight_number, uf.departure_airport, uf.arrival_airport, uf.dep_date,
               uf.departure_time, uf.arrival_time, uf.tail_number, uf.last_seen, uf.first_seen,
               uf.withdrawn_at,
-              ${tailAircraftTypeSql("uf.tail_number", "uf.airline")} AS aircraft_type,
-              CASE WHEN ${tailEquippedSql("uf.tail_number", "uf.airline")} THEN 1 ELSE 0 END
+              ${tailAircraftTypeSql("uf.tail_number", owner.sql)} AS aircraft_type,
+              CASE WHEN ${tailEquippedSql("uf.tail_number", owner.sql)} THEN 1 ELSE 0 END
                 AS equipped,
-              CASE WHEN ${listedVerifiedSql("uf.tail_number", "uf.airline")} THEN 1 ELSE 0 END
+              CASE WHEN ${listedVerifiedSql("uf.tail_number", owner.sql)} THEN 1 ELSE 0 END
                 AS listed_verified,
               CASE WHEN _neg.tail_number IS NOT NULL THEN 1 ELSE 0 END AS settled_negative
-       FROM ${LEG_TABLES[source]} uf
-       ${settledNegativeJoin("_neg", "uf.tail_number", "uf.airline")}
+       FROM ${LEG_TABLES[source]} uf ${owner.join}
+       ${settledNegativeJoin("_neg", "uf.tail_number", owner.sql)}
        WHERE ${where.sql} AND uf.departure_time IS NOT NULL AND uf.arrival_airport IS NOT NULL
          AND ${scope.sql}${live.sql}${from.sql}`
     )
-    .all(...where.params, ...scope.params, ...live.params, ...from.params) as Array<{
+    .all(
+      ...owner.params,
+      ...where.params,
+      ...scope.params,
+      ...live.params,
+      ...from.params
+    ) as Array<{
     airline: string;
     flight_number: string;
     departure_airport: string;
