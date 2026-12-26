@@ -215,7 +215,8 @@ export default function HubRouteBoardPage({
     ? `Which ${routePairLabel(board.origin, board.destination).replaceAll(" (", " (")} flights have Starlink?`
     : "Starlink on every flight between two airports";
   const withFlights = board?.airlines.filter((a) => a.board.flights.length > 0) ?? [];
-  const without = board?.airlines.filter((a) => a.notSeen) ?? [];
+  const unseen = board?.airlines.filter((a) => a.board.starlink_unseen) ?? [];
+  const without = board?.airlines.filter((a) => a.notSeen && !a.board.starlink_unseen) ?? [];
   const verified = board?.rows.some((r) => r.row.assignment?.starlink === "verified");
   return (
     <PageShell site={site} currentPath={currentPath} pageLinks={pageLinks}>
@@ -275,7 +276,7 @@ export default function HubRouteBoardPage({
         >
           {board.rows.length === 0 ? (
             <p className="text-sm text-secondary">
-              {board.airlines[0] ? emptyBoardMessage(board.airlines[0].board) : null}
+              {emptyBoardMessage((unseen[0] ?? board.airlines[0]).board)}
             </p>
           ) : (
             <DataTable>
@@ -318,6 +319,8 @@ export default function HubRouteBoardPage({
                 )}
               </p>
             ))}
+            {withFlights.length > 0 &&
+              unseen.map((a) => <p key={a.code}>{emptyBoardMessage(a.board)}</p>)}
             {without.length > 0 && withFlights.length > 0 && (
               <p>
                 No {without.map((a) => a.shortName).join(" or ")} nonstop seen on this route this

@@ -17,6 +17,7 @@ import {
   flightLabel,
   formatDuration,
   monthDay,
+  noStarlinkPlaneSeen,
   probLabel,
   probTier,
   seenOnDays,
@@ -85,6 +86,8 @@ interface Itinerary {
 interface Baseline {
   duration_hours?: number;
   duration_source?: "great_circle" | "sparse_history" | string;
+  /** No Starlink plane seen on the nonstop this week: `probability` is no odds of it. */
+  starlink_unseen?: boolean;
   probability: number;
   /** 0 when `probability` is a fleet share; absent from an answer cached before the key. */
   n_observations?: number;
@@ -306,6 +309,9 @@ function renderItinerary(it: Itinerary, rank: number): string {
  * at 94% reads as strictly better than a 5.7h nonstop. */
 function baselineHtml(b: Baseline | null | undefined): string {
   if (!b || typeof b.duration_hours !== "number") return "";
+  if (b.starlink_unseen) {
+    return `<div class="text-xs text-muted mb-3 leading-relaxed">${esc(noStarlinkPlaneSeen("United"))} Nonstop flying time: ~${fmtHours(b.duration_hours)}.</div>`;
+  }
   if (b.duration_source === "great_circle") {
     return `<div class="text-xs text-muted mb-3 leading-relaxed">No United nonstop on this pair, so every option connects (~${fmtHours(b.duration_hours)} straight-line for reference).</div>`;
   }
