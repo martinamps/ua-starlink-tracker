@@ -11,7 +11,7 @@ import type { Database } from "bun:sqlite";
 import { afterEach, beforeEach, describe, expect, setSystemTime, test } from "bun:test";
 import { AIRLINES, SITES } from "../src/airlines/registry";
 import { plannerStoredNo } from "../src/api/check-flight-core";
-import { setAssignmentFetcher } from "../src/api/flight-verdict";
+import { setAssignmentFetcher, setRouteFetcher } from "../src/api/flight-verdict";
 import { checkAnyHtml, checkAnyLead } from "../src/client/flight-search";
 import { logFlightAssignments } from "../src/database/assignment-log";
 import { REPORTED_MAX_AGE_DAYS, getUnconfirmedListing } from "../src/database/database";
@@ -224,6 +224,7 @@ let app: ReturnType<typeof createApp>;
 beforeEach(() => {
   setSystemTime(new Date(NOW * 1000));
   setAssignmentFetcher(async () => []);
+  setRouteFetcher(async () => []);
   db = makeFreshDb();
   for (const k of Object.values(KINDS)) seed(db, k);
   addPlane(db, STARLINK, "Starlink");
@@ -234,6 +235,7 @@ beforeEach(() => {
 afterEach(() => {
   setSystemTime();
   setAssignmentFetcher(null);
+  setRouteFetcher(null);
   db.close();
 });
 
