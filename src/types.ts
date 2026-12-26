@@ -91,6 +91,9 @@ export interface RecentInstall extends Partial<ShopExitColumns>, ShopExitTimelin
   /** Unix seconds since when the community sheet lists an unverified plane:
    * listedSinceSql (sql/listed-not-counted.ts). */
   listed_since?: number | null;
+  /** How many of our checks read Starlink on a plane they haven't settled on,
+   * as its own page counts them; null on a settled one. */
+  starlink_reads?: number | null;
 }
 
 /** A sheet listing our own check has not confirmed: shown apart, never counted. */

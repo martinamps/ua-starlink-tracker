@@ -2,7 +2,7 @@ import { aircraftName } from "../airlines/aircraft-families";
 import { marketingFlightNumber } from "../airlines/flight-number";
 import { AIRLINES, type SiteConfig, verifierReadsWifi } from "../airlines/registry";
 import { firstReadNote } from "../database/first-read";
-import { listingNote } from "../database/listing-note";
+import { listingNote, listingReadNote } from "../database/listing-note";
 import {
   likelyShopExitOf,
   shopExitDay,
@@ -177,7 +177,13 @@ function InstallRow({
         </div>
       ) : listed ? (
         <div className="text-xs text-muted mt-1">
-          {listedNote(AIRLINES[install.airline]?.verifySite, install.listed_since)}
+          {install.listed_since != null && install.starlink_reads
+            ? listingReadNote(
+                install.listed_since || null,
+                install.starlink_reads,
+                AIRLINES[install.airline]?.verifySite
+              )
+            : listedNote(AIRLINES[install.airline]?.verifySite, install.listed_since)}
         </div>
       ) : null}
     </div>

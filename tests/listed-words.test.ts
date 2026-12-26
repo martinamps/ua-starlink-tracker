@@ -163,6 +163,33 @@ describe("a listed plane beside a verified one", () => {
     expect(plainYeses(text, THE_LISTED)).toEqual([]);
   });
 
+  test("a listed plane our check has read once: the log tells the same as its own page", async () => {
+    const log = async () =>
+      sentences(readableText((await bodyOf(app, "/newly-equipped", HOST)).text)).filter((l) =>
+        l.includes("of ours on")
+      );
+    expect(await log()).toEqual([]);
+    const readOnce = (at: number) =>
+      db
+        .query(
+          `INSERT INTO starlink_verification_log (tail_number, source, checked_at, has_starlink,
+             wifi_provider, aircraft_type, flight_number, tail_confirmed, airline)
+           VALUES (?, 'united', ?, 1, 'Starlink', 'Boeing 737-900', 'UA1111', 1, 'UA')`
+        )
+        .run(LISTED, at);
+    readOnce(NOW - 4 * DAY);
+    expect(await log()).toEqual([
+      "One check of ours on united.com has read Starlink on it so far, and we ask for more than one before we call it verified.",
+    ]);
+    expect((await bodyOf(app, `/fleet/${LISTED}`, HOST)).text).toContain(
+      "One check of ours on united.com read Starlink on it."
+    );
+    readOnce(NOW - 3 * DAY);
+    expect(await log()).toEqual([
+      "2 checks of ours on united.com read Starlink on it, but they have not settled it yet.",
+    ]);
+  });
+
   test("the two public addresses: true, never verified, and why", async () => {
     for (const [path, host] of [
       [`/api/check-flight?flight_number=UA1111&date=${DATE}`, HOST],

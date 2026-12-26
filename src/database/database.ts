@@ -2277,6 +2277,10 @@ const installCols = () => `airline, TailNumber, aircraft as Aircraft, OperatedBy
     ${shopExitColumnsSql("starlink_planes")},
     ${shopExitTimelineColumnsSql("starlink_planes")},
     ${listedSinceSql("starlink_planes")} AS listed_since,
+    CASE WHEN verified_wifi IS NULL THEN (
+      SELECT COUNT(*) FROM starlink_verification_log _sr
+      WHERE _sr.tail_number = starlink_planes.TailNumber AND _sr.airline = starlink_planes.airline
+        AND ${TAIL_CHECK_WHERE} AND has_starlink = 1) END AS starlink_reads,
     CASE WHEN ${observedStarlinkSql("starlink_planes.TailNumber", "starlink_planes.airline")}
       THEN 'verified' ELSE 'listed' END AS tier`;
 
@@ -2299,7 +2303,8 @@ export function getRecentInstalls(
         `SELECT airline, TailNumber, Aircraft, OperatedBy, DateFound, first_read_at,
                 starlink_settled_at, tier, shop_exit,
                 shop_exit_at, shop_exit_station, shop_exit_to, shop_exit_flight,
-                shop_exit_counted_at, shop_exit_confirmed_at, listed_since FROM (${q.sql})
+                shop_exit_counted_at, shop_exit_confirmed_at, listed_since, starlink_reads
+         FROM (${q.sql})
          WHERE rn <= ? ORDER BY DateFound DESC LIMIT ?`
       )
       .all(...q.params, perAirlineCap, limit) as RecentInstall[];
