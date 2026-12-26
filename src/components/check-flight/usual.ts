@@ -267,11 +267,14 @@ function lastingAnswer(flight: FlightFacts, nowSec: number): string {
     // The page's whole account of the aircraft runs past any description.
     if (rule.probability === null)
       return `Starlink on ${fn} depends on the aircraft that flies it.`;
-    // Never a bare 0%: it reads as a verdict on every date to come.
+    // Never a bare 0%: it reads as a verdict on every date to come. A chance,
+    // as the dated page words the same figure, not a share of the aircraft that
+    // fly it: days with no known aircraft are priced by the airline's chart, so
+    // a number seen with Starlink on half its known departures can read 22%.
     return inMonth(
       rule.probability <= 0
         ? `${fn} usually flies aircraft without Starlink`
-        : `${capitalize(sharePhrase(rule.probability))} of the aircraft that fly ${fn} have Starlink`
+        : `The chance of Starlink on ${fn} is ${sharePhrase(rule.probability)}`
     );
   }
   if (usual.basis === "band" && rule) {

@@ -110,7 +110,7 @@ describe("what the description says", () => {
     expect(said).not.toContain("as of");
   });
 
-  test("the aircraft that fly it: their share, none of them, or that it depends", () => {
+  test("the aircraft that fly it: the chance they make, none of them, or that it depends", () => {
     const by = (probability: number | null) =>
       forAlaska(
         alaska({
@@ -122,7 +122,7 @@ describe("what the description says", () => {
         })
       );
     expect(by(0.18)).toStartWith(
-      "About 18% of the aircraft that fly AS2048 have Starlink, as of December 2026. "
+      "The chance of Starlink on AS2048 is about 18%, as of December 2026. "
     );
     expect(by(0)).toStartWith(
       "AS2048 usually flies aircraft without Starlink, as of December 2026. "
