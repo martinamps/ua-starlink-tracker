@@ -246,3 +246,29 @@ test("a plane fitted since turns no flight it flew into a yes", async () => {
   db.query("UPDATE flight_assignment_log SET starlink = 0 WHERE tail_number = 'N1YES'").run();
   expect((await open()).said).not.toContain(`Yes — ${FN}`);
 });
+
+test("two legs without Starlink, the first gone: the page never says the flight has left", async () => {
+  const checked = { verifiedWifi: "Panasonic", verifiedAt: MCO.departure_time - 24 * HOUR };
+  addPlane(db, "N4NO", "Panasonic", { aircraft: "Boeing 737-900" });
+  addFleet(db, "N4NO", "negative", checked);
+  // The next leg is on a plane that a look-up alone has named, then on the same plane.
+  for (const next of ["N3NO", "N4NO"]) {
+    clock(MCO.departure_time - HOUR);
+    if (next === "N3NO") logFlightAssignments(db, "UA", next, [EWR], MCO.departure_time - HOUR);
+    read("N4NO", next === "N4NO" ? [MCO, EWR] : [MCO]);
+    const at = MCO.departure_time + HOUR;
+    clock(at);
+    const gone = { ...MCO, departed_at: MCO.departure_time + 600 };
+    noteLeftDepartures(db, ["UA"], [gone], at, "N4NO");
+    const { said, title } = await open();
+    expect(said).toContain(`No — ${FN} on Dec 26 doesn't have Starlink`);
+    expect(said).not.toContain("This flight has left");
+    expect(title).toStartWith("Does ");
+    // The page of the leg that left still says so.
+    expect((await open("?origin=MCO&destination=EWR")).said).toContain("This flight has left.");
+  }
+  const at = EWR.departure_time + HOUR;
+  clock(at);
+  noteLeftDepartures(db, ["UA"], [{ ...EWR, departed_at: EWR.departure_time + 600 }], at, "N4NO");
+  expect((await open()).said).toContain("This flight has left.");
+});

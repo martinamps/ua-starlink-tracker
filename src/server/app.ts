@@ -6296,9 +6296,14 @@ async function datedShown(
     const legSwaps = otherLegSwaps(reader, verdict, history, shownLegs(body, dayLegs));
     const assigned = assignedNoLeg(verdict, body);
     const unfinished = aircraftOnlySite(cfg) ? reader.getUnfinishedTypes() : [];
-    const leftOn = history
-      .filter((h) => h.departed_at && !h.withdrawn_at && onLeg(h, legParse.leg))
-      .map((h) => leftKey(h.departure_airport, h.tail_number));
+    const flying = history.filter((h) => !h.withdrawn_at && onLeg(h, legParse.leg));
+    const left = flying.filter((h) => h.departed_at);
+    const gone = new Set(left.map((h) => toIata(h.departure_airport)));
+    // The schedule's no names its first leg alone, so its card can't see that
+    // another leg without Starlink is still to come: no leg is told as left then.
+    const oneToCome =
+      verdict.kind === "scheduled_no" && flying.some((h) => !gone.has(toIata(h.departure_airport)));
+    const leftOn = oneToCome ? [] : left.map((h) => leftKey(h.departure_airport, h.tail_number));
     const dated: DatedAnswer = {
       flightNumber,
       date,
