@@ -402,6 +402,8 @@ describe("the lists of planes", () => {
       "read no Wi-Fi, though 2 of our earlier checks read Starlink on it"
     );
     expect(row(page, twice)).not.toContain("never");
+    // Dated by its newest check, which its own page dates too, not by the verdict.
+    expect(row(page, twice).replace(/\s+/g, " ")).toContain("last checked Jan 6");
   });
 });
 

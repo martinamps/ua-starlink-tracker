@@ -231,8 +231,10 @@ function ReportedRow({
       </div>
       <div className="text-xs text-muted mt-1">
         {answer.word}: {answer.why ?? reportedClause(row)}
-        {row.observed_at && !answer.why ? `, last checked ${monthDay(row.observed_at)}` : ""}.
-        {takenBackSentences(row, AIRLINES[row.airline]?.verifySite)}
+        {row.observed_wifi && row.last_read_at && !answer.why
+          ? `, last checked ${monthDay(row.last_read_at)}`
+          : ""}
+        .{takenBackSentences(row, AIRLINES[row.airline]?.verifySite)}
       </div>
     </div>
   );
