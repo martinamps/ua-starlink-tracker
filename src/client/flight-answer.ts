@@ -10,11 +10,15 @@ import { type AheadNote, noAhead, yesAhead } from "../airlines/ahead-shares";
  */
 import { aircraftName, normalizeAircraftType } from "../airlines/aircraft-families";
 import { AIRLINE_ASSIGNS, type AircraftTiming, checkAgainNote } from "../airlines/aircraft-timing";
+import {
+  isPartnerNumber,
+  partnerFlightClause,
+  partnerWifiUnknown,
+} from "../airlines/partner-numbers";
 import type { OddsNote } from "../api/odds-note";
 import {
   BOOKING_CHECK,
   type UnseenFlight,
-  isPartnerNumber,
   partnerNumberNote,
   unseenLead,
   unseenPreview,
@@ -1654,17 +1658,21 @@ function answerCard(body: CheckFlightBody, ctx: AnswerContext): FlightAnswer {
   if (counted) return counted;
 
   if (!hasPred || !pred) {
-    const headline = `Not sure yet about ${on}`;
     const text =
       body.message ?? body.reason ?? "Starlink depends on the aircraft assigned to the flight.";
+    // No later look settles a flight on a partner's plane: it isn't "yet", and
+    // a calendar entry would have nothing to tell.
+    const partner = isPartnerNumber(fn) && text.includes(partnerWifiUnknown(fn));
+    const headline = `Not sure ${partner ? "" : "yet "}about ${on}`;
     return {
       tone: "unknown",
       headline,
       firm: false,
+      ...(partner ? { rest: `${partnerFlightClause(fn)}.` } : {}),
       html: card(
         "unknown",
         headline,
-        `<p class="mt-2 text-sm text-secondary">${esc(text)}</p>${watchRow(ctx, false)}`
+        `<p class="mt-2 text-sm text-secondary">${esc(text)}</p>${partner ? "" : watchRow(ctx, false)}`
       ),
     };
   }

@@ -43,6 +43,7 @@ import { hasLeft } from "../database/left-departures";
 import { unixNow } from "../database/sql/windows";
 import { COUNTERS, metrics, normalizeAirlineTag } from "../observability/metrics";
 import { unassignedAnswer } from "../outlook/unassigned-odds";
+import { isPartnerAnswer } from "../scripts/starlink-predictor";
 import { toIata } from "../utils/airport-code";
 import {
   type FlightDateWindow,
@@ -181,6 +182,9 @@ export function watchVerdictFrom(
       verdict: { state: "prediction", probability: s.probability, observations: s.observations },
       leg,
     };
+  }
+  if (verdict.kind === "no_model" && isPartnerAnswer(verdict.answer)) {
+    return { verdict: { state: "none", message: verdict.answer.reason, partner: true }, leg };
   }
   return { verdict: NONE, leg };
 }

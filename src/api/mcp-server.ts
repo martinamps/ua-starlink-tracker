@@ -130,6 +130,7 @@ import {
   compareRoute,
   describeCarrierPrediction,
   emptyPlanMessage,
+  isPartnerAnswer,
   itineraryHourBudget,
   joinSentences,
   namesScheduledAircraft,
@@ -2649,10 +2650,12 @@ function formatCarrierPrediction(
           : cfg.statementRule?.by === "fleet"
             ? `${cfg.name} is answered from dated statements about its fleet: call check_flight with this flight number and its date.`
             : `${cfg.name} is answered by route, from its own dated statement: call check_flight with this flight number, its date, and the origin and destination airports.`
-        : joinSentences(
-            describeCarrierPrediction(cfg, answer),
-            "Use check_flight with a date to see the scheduled aircraft"
-          );
+        : isPartnerAnswer(answer)
+          ? `**${normalized}**: ${answer.reason}`
+          : joinSentences(
+              describeCarrierPrediction(cfg, answer),
+              "Use check_flight with a date to see the scheduled aircraft"
+            );
   return textResult(text);
 }
 

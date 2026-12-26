@@ -505,6 +505,7 @@ import {
   describeCarrierPrediction,
   emptyPlanMessage,
   isBandShare,
+  isPartnerAnswer,
   joinSentences,
   oddsConversion,
   planRoute,
@@ -5843,6 +5844,16 @@ function permalinkTypeRule(
                 : { per: null, asOf: null },
             }
           : {}),
+      };
+    }
+    // Whose flight it is holds for any date, so the page adds no line on when.
+    if (isPartnerAnswer(answer)) {
+      return {
+        probability: null,
+        label: "",
+        aircraft: answer.reason,
+        saysWhen: true,
+        partner: true,
       };
     }
     return answer.kind === "no_model" && answer.aircraft

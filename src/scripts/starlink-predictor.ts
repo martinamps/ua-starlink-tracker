@@ -35,6 +35,7 @@ import {
   inferSubfleet,
   slotFlightKey,
 } from "../airlines/flight-number";
+import { isPartnerNumber, partnerWifiUnknown } from "../airlines/partner-numbers";
 import {
   AIRLINES,
   type AirlineConfig,
@@ -1518,7 +1519,9 @@ const MIN_PENETRATION_TOTAL = 5;
 export type CarrierPrediction =
   | { kind: "penetration"; sf: SubfleetDef; pen: ResolvedPenetration; aircraft?: AircraftBasis }
   | { kind: "type_split"; groups: { phase: WifiPhase; families: string[] }[] }
-  | { kind: "no_model"; reason: string; aircraft?: AircraftBasis }
+  // partner: the number is one partners fly (partner-numbers.ts), and none of
+  // the airline's own planes was seen on it. The reason is the whole answer.
+  | { kind: "no_model"; reason: string; aircraft?: AircraftBasis; partner?: true }
   // Community-source carriers (AF). Per programme type, never one blended
   // number: a flight number doesn't pin the type, and the types run from
   // "not started" to nearly done.
@@ -1739,7 +1742,8 @@ export function carrierPrediction(
   const groups = phaseSplit(cfg);
   if (groups) return { kind: "type_split", groups };
 
-  const sf = cfg.subfleets.find((s) => s.match(flightNumber));
+  const sf = numberBand(cfg, reader, flightNumber);
+  if (!sf && isPartnerNumber(flightNumber)) return partnerAnswer(flightNumber, ctx.scheduled);
   const fixed = sf?.penetrationOverride != null;
   // An aircraft we could not read may be any type. A fixed band's answer
   // presumes the band's own aircraft, so it is withdrawn; a blended band is
@@ -1820,6 +1824,57 @@ export function carrierPrediction(
     if (byType) return byType;
   }
   return sf ? blendOrNoModel(cfg, reader, sf, noModel) : noModel;
+}
+
+/**
+ * The band a flight number answers by: its block's, or for a number in no band
+ * that partners fly or may (AS4618), the band of the airline's own aircraft
+ * our records show on it most. Those hold only aircraft of the airline's
+ * roster by type, so a look-up that found a partner's plane gives none. A
+ * band an operating partner flies is never credited from a sighting: its yes
+ * is for the partner's own block and routes.
+ */
+function numberBand(
+  cfg: AirlineConfig,
+  reader: ScopedReader,
+  flightNumber: string
+): SubfleetDef | undefined {
+  const block = cfg.subfleets.find((s) => s.match(flightNumber));
+  if (block || !isPartnerNumber(flightNumber)) return block;
+  const flown = new Map<SubfleetDef, number>();
+  for (const r of sightedOn(cfg, reader, flightNumber)) {
+    const sf = aircraftSubfleet(cfg, r.aircraft_type);
+    if (sf && !sf.flownBy) flown.set(sf, (flown.get(sf) ?? 0) + 1);
+  }
+  return [...flown].sort((a, b) => b[1] - a[1])[0]?.[0];
+}
+
+/** For a partner's number: whose flight it is, after any aircraft a look-up
+ * found on the date, which is the partner's own. */
+function partnerAnswer(
+  flightNumber: string,
+  scheduled: readonly AircraftSighting[] = []
+): CarrierPrediction {
+  const unlisted = oncePerTail(scheduled.filter((a) => !a.equipped));
+  const reason = partnerWifiUnknown(flightNumber);
+  if (unlisted.length === 0) return { kind: "no_model", reason, partner: true };
+  const one = unlisted.length === 1 ? unlisted[0] : null;
+  const sentence = joinSentences(
+    `${flightNumber} is scheduled on ${unlisted.map((a) => a.tail).join(" and ")}, ${one ? "an aircraft" : "aircraft"} we don't hold as having Starlink`,
+    reason
+  );
+  return {
+    kind: "no_model",
+    reason: sentence,
+    partner: true,
+    aircraft: {
+      basis: "scheduled",
+      tail: one?.tail ?? null,
+      aircraftType: plainTypeName(one?.aircraftType),
+      sentence,
+      count: null,
+    },
+  };
 }
 
 function blendOrNoModel(
@@ -2052,6 +2107,10 @@ function sightedAircraft(
   );
 }
 
+/** The number's departures on all we hold: the log's week, the flown year. */
+const sightedOn = (cfg: AirlineConfig, reader: ScopedReader, flightNumber: string) =>
+  reader.getSightedAircraft(buildAirlineFlightNumberVariants(cfg, flightNumber), "");
+
 /** The aircraft had Starlink when the departure was logged; a row with no
  * flag read takes the tail's standing now. */
 const flewStarlink = (r: SightedAircraft) => (r.starlink === null ? r.equipped : r.starlink === 1);
@@ -2189,7 +2248,7 @@ export function sightedLegShare(
   onLeg: (departure: string, arrival: string | null) => boolean,
   nowMs = Date.now()
 ): { share: number; asOf: string } | null {
-  const sf = cfg.subfleets.find((s) => s.match(flightNumber));
+  const sf = numberBand(cfg, reader, flightNumber);
   if (!sf?.families || sf.penetrationOverride != null) return null;
   const window = sightedWindow(reader, nowMs);
   const est = sightedEstimate(
@@ -2659,6 +2718,12 @@ function familyClause(cfg: AirlineConfig, reader: ScopedReader, family: string):
   return count ? chartCountClause(cfg, count) : null;
 }
 
+/** The number is a partner's, so the reason is the whole answer (partnerAnswer). */
+export const isPartnerAnswer = (
+  answer: CarrierPrediction
+): answer is Extract<CarrierPrediction, { kind: "no_model" }> & { partner: true } =>
+  answer.kind === "no_model" && answer.partner === true;
+
 /** The answer names the aircraft scheduled on the asked date. */
 export function namesScheduledAircraft(answer: CarrierPrediction): boolean {
   return (
@@ -3058,14 +3123,14 @@ function bandsFlying(
   };
   for (const fn of numbers) {
     const flown = new Map<SubfleetDef, number>();
-    for (const r of reader.getSightedAircraft(buildAirlineFlightNumberVariants(cfg, fn), "")) {
+    for (const r of sightedOn(cfg, reader, fn)) {
       const sf = onPair(r.departure_airport, r.arrival_airport)
         ? aircraftSubfleet(cfg, r.aircraft_type)
         : undefined;
       if (sf) flown.set(sf, (flown.get(sf) ?? 0) + 1);
     }
     const most = Math.max(0, ...flown.values());
-    if (most === 0) add(cfg.subfleets.find((s) => s.match(fn)));
+    if (most === 0) add(numberBand(cfg, reader, fn));
     for (const [sf, n] of flown) if (n === most) add(sf);
   }
   return seen;

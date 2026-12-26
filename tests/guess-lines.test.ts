@@ -9,6 +9,7 @@
 
 import type { Database } from "bun:sqlite";
 import { afterAll, beforeAll, describe, expect, setSystemTime, test } from "bun:test";
+import { isPartnerNumber } from "../src/airlines/partner-numbers";
 import { SITES, type SiteConfig } from "../src/airlines/registry";
 import { setAssignmentFetcher, setRouteFetcher } from "../src/api/flight-verdict";
 import {
@@ -17,7 +18,6 @@ import {
   renderFlightAnswer,
 } from "../src/client/flight-answer";
 import { answerContext } from "../src/components/check-flight-page";
-import { isPartnerNumber } from "../src/components/check-flight/unseen";
 import { utcDay } from "../src/database/chart-bounds";
 import { OWN_NUMBERS } from "../src/database/sql/sightings";
 import { DAY_SEC } from "../src/database/sql/windows";
@@ -138,7 +138,7 @@ describe("an unseen number above United's own", () => {
     expect(isPartnerNumber(`UA${last}`)).toBe(false);
     expect(isPartnerNumber(`UA${last + 1}`)).toBe(true);
     expect(isPartnerNumber("UA9999")).toBe(true);
-    for (const fn of ["UA881", "AS8839", "HA7000", "QR8000"]) {
+    for (const fn of ["UA881", "HA7000", "QR8000"]) {
       expect(isPartnerNumber(fn)).toBe(false);
     }
   });
