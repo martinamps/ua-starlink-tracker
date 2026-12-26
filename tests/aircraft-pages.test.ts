@@ -316,7 +316,6 @@ function input(over: Partial<AircraftTypePageData> = {}): AircraftTypePageData {
     routeTotals: { departures: 0, pairs: 0 },
     flightNumbers: [],
     flightNumbersScope: "all",
-    dataClock: CLOCK,
     logClock: CLOCK,
     ...over,
   };

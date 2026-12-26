@@ -157,7 +157,7 @@ export function widebodyCount(
 /**
  * A dated, citable count for heroes without the rollout panel (Hawaiian,
  * Qatar), whose panel would otherwise carry id="starlink-stat". Dated from the
- * data's lastUpdated, never request time. Airline sites only: the hub has no
+ * day the count is from, never request time. Airline sites only: the hub has no
  * single-fleet number. Where the roster counts types the programme excludes,
  * it states the count alone. An airline known by aircraft type has a sum of
  * fleet-list rows, not a count of installs, so its sentence says what was

@@ -545,7 +545,7 @@ export default function MethodologyPage({
               ? `fleet totals without the ${partners} aircraft our headline adds`
               : "the fleet totals behind the headline percentage"}
             , the last-updated time, and upcoming flights for each of those aircraft. Read{" "}
-            <code className="font-mono">lastUpdated</code> with the counts.
+            <code className="font-mono">countedAt</code>, the date of the counts, with them.
             {/* Only the daily fleet sync stamps a fleet-meta airline's time, so
                 it nears a day old before the next sync while the checks behind
                 the count keep running; unsaid, readers and assistants comparing

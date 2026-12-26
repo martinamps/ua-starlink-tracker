@@ -1370,6 +1370,7 @@ const apiData: Handler = ({ reader }) => {
     totalCount,
     starlinkPlanes,
     lastUpdated,
+    countedAt: reader.getCountedAt(),
     fleetStats,
     flightsByTail,
     unverifiedTails: [...reader.getUnverifiedTails()].sort(),
@@ -3376,7 +3377,7 @@ function llmsOpeningSection(ctx: RequestContext): string {
       starlinkCount: reader.getStarlinkPlanes().length,
       totalCount: reader.getTotalCount(),
       fleetStats: reader.getFleetStats(),
-      lastUpdated: reader.getLastUpdated(),
+      lastUpdated: reader.getCountedAt() ?? undefined,
       programme,
     }),
     site
@@ -3387,7 +3388,7 @@ function llmsOpeningSection(ctx: RequestContext): string {
       ? fleetOpening(
           cfg,
           reader.getProgrammeFleetPageData(),
-          longDate(reader.getLastUpdatedRaw()),
+          longDate(reader.getCountedAt()),
           reader.getFleetStats(),
           {
             countParts: programme ? programmePartsText(cfg, programme) : null,
@@ -3550,7 +3551,7 @@ function stampedIso(raw: string | null): string | undefined {
  * the entry's <lastmod> and its WebPage dateModified. */
 function sitePageIso(ctx: RequestContext, page: SitePage): string | undefined {
   if (page.undated) return undefined;
-  return page.lastmodFor?.(ctx) ?? page.lastmod ?? stampedIso(ctx.reader.getLastUpdatedRaw());
+  return page.lastmodFor?.(ctx) ?? page.lastmod ?? stampedIso(ctx.reader.getCountedAt());
 }
 
 const sitemap: Handler = (ctx) => {
@@ -3622,7 +3623,7 @@ const sitemap: Handler = (ctx) => {
     path: `/airlines/${airlineSlug(cfg)}`,
     changefreq: "daily",
     priority: "0.7",
-    lastmod: stampedIso(getReader(cfg.code).getLastUpdatedRaw()),
+    lastmod: stampedIso(getReader(cfg.code).getCountedAt()),
   }));
   // A facts page changes when a fact enters it — that date IS the honest
   // lastmod (never the request clock; "YYYY-MM" parses to the 1st).
@@ -3636,7 +3637,7 @@ const sitemap: Handler = (ctx) => {
   // data stamps is when its content last changed.
   const compareEntries = hubUrls.comparePairs.map(([a, b]) => {
     const stamps = [a, b]
-      .map((cfg) => stampedIso(getReader(cfg.code).getLastUpdatedRaw()))
+      .map((cfg) => stampedIso(getReader(cfg.code).getCountedAt()))
       .filter((s): s is string => Boolean(s))
       .sort();
     return {
@@ -3967,14 +3968,14 @@ ${bestLink}`;
     trackingMethod(cfg) === "type"
       ? `## Citing the headline number
 
-The homepage element with HTML id \`starlink-stat\` gives a sum by aircraft type, not a count of installs: how many ${counted} on this site's fleet list are of ${byTypeSumBasis(cfg.code)}. The page's "Data last updated" line dates it. Cite it as "As of {date}, {n} ${counted} on the tracker's fleet list are of ${byTypeSumBasis(cfg.code)}, counted by aircraft type", never as "{n} aircraft have Starlink". It is regenerated from the live database on every request, and the date is the data's last-updated stamp, not the page load time.${verify}`
+The homepage element with HTML id \`starlink-stat\` gives a sum by aircraft type, not a count of installs: how many ${counted} on this site's fleet list are of ${byTypeSumBasis(cfg.code)}. The page's "Data last updated" line dates it. Cite it as "As of {date}, {n} ${counted} on the tracker's fleet list are of ${byTypeSumBasis(cfg.code)}, counted by aircraft type", never as "{n} aircraft have Starlink". It is regenerated from the live database on every request, and the date is the day the count is from, not the page load time.${verify}`
       : `## Citing the headline number
 
 The homepage element with HTML id \`starlink-stat\` gives the count: how many ${counted} have Starlink, out of how many${citeParts ? ", and the count's two parts" : ", and the share"}. The page's "Data last updated" line dates it, and the homepage FAQPage JSON-LD states the same figures as one dated sentence. Cite ${chart ? "this site's count" : "them"} as ${
           citeParts
             ? `"As of {date}, {n} of {total} ${counted} on the tracker's fleet list have Starlink: {a} ${cfg.shortName}-operated aircraft counted on the site and {b} ${listed((cfg.programmePartners?.partners ?? []).map((p) => p.label))} ${BY_TYPE_METHOD}," never as one count with a share.`
             : `"As of {date}, {n} of {total} ${counted} ({percent}%) have Starlink${split ? `: {a} confirmed on ${cfg.verifySite}, {b} probable` : ""}."`
-        } Both are regenerated from the live database on every request, and the date is the data's last-updated stamp, not the page load time.${split ? ` The element gives both parts, now ${split}. Probable: the community fleet sheet lists the aircraft with Starlink, or it left a Starlink installation line, and this site's own checks haven't verified it.` : ""}${twoCounts}${verify}`;
+        } Both are regenerated from the live database on every request, and the date is the day the count is from, not the page load time.${split ? ` The element gives both parts, now ${split}. Probable: the community fleet sheet lists the aircraft with Starlink, or it left a Starlink installation line, and this site's own checks haven't verified it.` : ""}${twoCounts}${verify}`;
 
   // A week out, so agents copying the example never query a date in the past.
   const exampleDay = new Date(Date.now() + 7 * 86400_000);
@@ -4487,7 +4488,7 @@ function airlineInstallRate(
     // THIS airline's stamp. The hub renders several tenants in one response;
     // dating them all with the serving reader's stamp post-dated a stale
     // airline's figures by four months, on the sentence meant to be quoted.
-    asOfDate: asOfLabel(r.getLastUpdatedRaw(), nowMs),
+    asOfDate: asOfLabel(r.getCountedAt(), nowMs),
     noun: programme
       ? tenantScope
         ? programme.noun
@@ -4843,7 +4844,7 @@ function buildBaseTemplateVars(
   const starlinkCount = precomputed ? precomputed.starlinkCount : reader.getStarlinkPlanes().length;
   // The data's own freshness — the same value the sitemap gives these URLs.
   // Never the request clock: that made every page claim it changed this second.
-  const contentIso = stampedIso(reader.getLastUpdatedRaw());
+  const contentIso = stampedIso(reader.getCountedAt());
 
   const statVars: Record<string, string> = {
     // {{totalCount}} historically held the Starlink count (not the fleet total).
@@ -4852,7 +4853,7 @@ function buildBaseTemplateVars(
     starlinkCount: fmt(starlinkCount),
     totalCount: fmt(starlinkCount),
     totalAircraftCount: fmt(totalCount),
-    lastUpdated: precomputed ? precomputed.lastUpdated : reader.getLastUpdated(),
+    lastUpdated: precomputed ? precomputed.lastUpdated : (reader.getCountedAt() ?? ""),
     currentDate: new Date().toLocaleDateString(),
     mainlineCount: (fleetStats?.mainline.starlink || 0).toString(),
     expressCount: (fleetStats?.express.starlink || 0).toString(),
@@ -8323,7 +8324,7 @@ function renderFleet(
   // Structured data points only at pages the index may carry.
   const indexed = new Set(typeAnswers.filter((t) => t.answer.indexable).map((t) => t.def.slug));
   const ldLinks = typeLinks.filter((l) => indexed.has(l.slug));
-  const asOf = longDate(ctx.reader.getLastUpdatedRaw());
+  const asOf = longDate(ctx.reader.getCountedAt());
   const countParts = cfg && programme ? programmePartsText(cfg, programme) : null;
   const airlineCount = programme?.airlineCount ?? null;
   // The header's dated count leads the description where the header has that
@@ -8686,9 +8687,7 @@ const aircraftTypePage: Handler = (ctx) => {
         },
       ];
     });
-  const clockIso = data.dataClock
-    ? new Date(data.dataClock * 1000).toISOString()
-    : stampedIso(ctx.reader.getLastUpdatedRaw());
+  const clockIso = stampedIso(ctx.reader.getCountedAt());
   // One string for the page's "As of" line and its meta description, so a
   // search snippet never names a day for our count that the page doesn't print.
   const lastUpdated = clockIso ? shortDate(clockIso) : null;
@@ -9169,7 +9168,7 @@ const methodologyPage: Handler = (ctx) => {
   const coverageStart = [ctx.reader.getDailyInstalls()[0]?.day, anchors.at(-1)?.as_of_date]
     .filter((d): d is string => !!d)
     .sort()[0];
-  const modified = stampedIso(ctx.reader.getLastUpdatedRaw());
+  const modified = stampedIso(ctx.reader.getCountedAt());
   const datasetJsonLd = jsonLdBlock({
     "@context": "https://schema.org",
     "@type": "Dataset",
@@ -9698,7 +9697,7 @@ const timelineMonthPage: Handler = (ctx) => {
       account,
       months: accountMonths(ctx, nowMs).map((m) => m.month),
       years: accountYears(ctx, nowMs),
-      asOf: asOfLabel(reader.getLastUpdatedRaw(), nowMs),
+      asOf: asOfLabel(reader.getCountedAt(), nowMs),
     },
     200,
     `${addMonths(month, 1)}-01`
@@ -9740,7 +9739,7 @@ const accountYears = (ctx: RequestContext, nowMs = Date.now()): number[] =>
 /** When the page last changed: with the data while the year runs, for good at
  * its end. The sitemap's date and the page's own. */
 const yearChanged = (ctx: RequestContext, year: number, nowMs: number) =>
-  yearOver(year, nowMs) ? `${year + 1}-01-01` : stampedIso(ctx.reader.getLastUpdatedRaw());
+  yearOver(year, nowMs) ? `${year + 1}-01-01` : stampedIso(ctx.reader.getCountedAt());
 
 /** The year's share picture: the page's own last frame. */
 function yearPicture(
@@ -9932,7 +9931,7 @@ function freePagePlanes(ctx: RequestContext): { planes?: React.ReactNode } {
     starlinkCount: reader.getStarlinkPlanes().length,
     totalCount: reader.getTotalCount(),
     fleetStats: reader.getFleetStats(),
-    lastUpdated: reader.getLastUpdated(),
+    lastUpdated: reader.getCountedAt() ?? undefined,
     programme: reader.getProgrammeHeadline(),
   });
   return { planes: answer(stats) };
@@ -9999,7 +9998,7 @@ function citeStat(ctx: RequestContext): CiteStat | null {
     // The airline's chart figure cites the chart's own date and whose it is.
     credit: lead.own && cfg ? `${cfg.shortName}'s own count` : undefined,
     // Raw, never the now() fallback: an unstamped fleet cites no date at all.
-    lastUpdated: lead.own?.asOf ?? ctx.reader.getLastUpdatedRaw() ?? undefined,
+    lastUpdated: lead.own?.asOf ?? ctx.reader.getCountedAt() ?? undefined,
   };
 }
 
@@ -10168,7 +10167,7 @@ const airlinesIndexPage: Handler = (ctx) => {
     200,
     // Matches this URL's own sitemap lastmod (the hub's data stamp), so the
     // roster page doesn't claim to have changed on every crawl either.
-    stampedIso(ctx.reader.getLastUpdatedRaw())
+    stampedIso(ctx.reader.getCountedAt())
   );
 };
 
@@ -10260,7 +10259,7 @@ function trackedAirlineShare(
     slug: airlineSlug(cfg),
     preview: trackedAirlinePreview(cfg, stat, facts),
     asOf: laterDate(
-      sharePictureDate(ctx.getReader(cfg.code).getLastUpdatedRaw()),
+      sharePictureDate(ctx.getReader(cfg.code).getCountedAt()),
       facts ? factsStamp(facts).date : null
     ),
   };
@@ -10399,7 +10398,7 @@ const airlineDetailPage: Handler = (ctx) => {
       200,
       // Same stamp the sitemap gives this URL when indexable; noindex pages still
       // use the airline's data freshness for WebPage dateModified consistency.
-      stampedIso(ctx.getReader(cfg.code).getLastUpdatedRaw())
+      stampedIso(ctx.getReader(cfg.code).getCountedAt())
     );
   }
 
@@ -10464,7 +10463,7 @@ function communityAirlinePage(
       nowMs: Date.now(),
     },
     200,
-    stampedIso(reader.getLastUpdatedRaw())
+    stampedIso(reader.getCountedAt())
   );
 }
 
@@ -10620,7 +10619,7 @@ const comparePage: Handler = (ctx) => {
     // The page renders both airlines' data, so it last changed when the later
     // of the two did — the same rule the sitemap uses for this URL.
     [first, second]
-      .map((cfg) => stampedIso(ctx.getReader(cfg.code).getLastUpdatedRaw()))
+      .map((cfg) => stampedIso(ctx.getReader(cfg.code).getCountedAt()))
       .filter((s): s is string => Boolean(s))
       .sort()
       .at(-1)
@@ -10792,7 +10791,7 @@ const homePage: Handler = async (ctx) => {
   // previously queried twice per homepage render (React tree + template vars).
   const total = reader.getTotalCount();
   const starlink = reader.getStarlinkPlanes();
-  const lastUpdated = reader.getLastUpdated();
+  const lastUpdated = reader.getCountedAt() ?? undefined;
   const fleetStats = reader.getFleetStats();
   const programme = reader.getProgrammeHeadline();
   const flightsByTail = groupEquippedFlightsByTail(starlink, reader.getUpcomingFlights());
@@ -10906,7 +10905,7 @@ const homePage: Handler = async (ctx) => {
     fleetStats,
     totalCount: stats.totalCount,
     starlinkCount: stats.starlinkCount,
-    lastUpdated,
+    lastUpdated: lastUpdated ?? "",
   });
   const meta = homeMeta(site, stats);
   const pageVars = meta
@@ -10916,7 +10915,7 @@ const homePage: Handler = async (ctx) => {
           path: "/",
           name: meta.siteTitle,
           description: meta.siteDescription,
-          isoDate: stampedIso(reader.getLastUpdatedRaw()),
+          isoDate: stampedIso(reader.getCountedAt()),
         }),
       }
     : {};
@@ -10926,11 +10925,7 @@ const homePage: Handler = async (ctx) => {
       withClampedMeta({
         ...baseVars,
         ...pageVars,
-        faqJsonLd: homeFaqJsonLd(
-          allFaqEntries(content),
-          stats,
-          stampedIso(reader.getLastUpdatedRaw())
-        ),
+        faqJsonLd: homeFaqJsonLd(allFaqEntries(content), stats, stampedIso(reader.getCountedAt())),
       })
     )
   );
@@ -11071,9 +11066,7 @@ function paceDayAhead(ctx: RequestContext, r: SharePictureRequest): boolean {
 }
 
 function pictureDate(ctx: RequestContext, picture: SharePicture | null): string | null {
-  return picture?.asOf !== undefined
-    ? picture.asOf
-    : sharePictureDate(ctx.reader.getLastUpdatedRaw());
+  return picture?.asOf !== undefined ? picture.asOf : sharePictureDate(ctx.reader.getCountedAt());
 }
 
 const SHARE_PICTURE_TTL_SEC = 900;

@@ -168,7 +168,7 @@ import {
   shopExitTakenBackOf,
   shopStays,
 } from "./shop-exit";
-import { capToQuietSources, readSourceState } from "./source-health";
+import { readSourceState } from "./source-health";
 import { SPEED_SAMPLES_ADDED_COLUMNS, SPEED_SAMPLES_DDL } from "./speed-samples";
 import {
   FIT_LINE_GID,
@@ -11402,31 +11402,6 @@ function maxOf(db: Database, sql: string, airline: string): number | null {
   return (db.query(sql).get(airline) as { t: number | null } | null)?.t ?? null;
 }
 
-// A check the airline's site answered: a clean observation, or a read that
-// found the flight and says nothing of its Wi-Fi (Alaska's read of a mainline
-// tail). A check that threw writes a row too, and so does a united.com page
-// that loaded without its Wi-Fi section (has_starlink = 0, no provider).
-const ANSWERED_CHECK_WHERE = `(${CLEAN_OBSERVATION_WHERE})
-    OR (error IS NULL AND has_starlink IS NULL)`;
-
-/**
- * The time a type page states beside its count (unix sec): the airline's
- * newest answered check, held back while a source behind its pages is quiet,
- * as /fleet's date is. The newest row alone read "as of today" through an
- * outage of the airline's site, over a count that had stopped moving.
- */
-function statedCheckClock(db: Database, airline: string): number | null {
-  const answered = maxOf(
-    db,
-    `SELECT MAX(checked_at) AS t FROM starlink_verification_log
-     WHERE airline = ? AND (${ANSWERED_CHECK_WHERE})`,
-    airline
-  );
-  if (answered === null) return null;
-  const held = capToQuietSources(db, airline, new Date(answered * 1000).toISOString());
-  return held ? Math.floor(Date.parse(held) / 1000) : answered;
-}
-
 /** Tails the fleet sheet lists in a subfleet ("21C"), of whatever type: a
  * caller keeps those of the subfleet's own type (announced-subfleets.ts). */
 export function getSubfleetTails(db: Database, airline: string, code: string): string[] {
@@ -11457,13 +11432,12 @@ function computeAircraftTypePages(
   // Every row, failed checks included: the log's own "now". The trailing
   // window and the two staleness rules (the install sheet's here, the
   // airline's own tracker's in answerFor) measure against it; the page
-  // states statedCheckClock instead.
+  // states the date of its count instead (count-date.ts).
   const logClock = maxOf(
     db,
     "SELECT MAX(checked_at) AS t FROM starlink_verification_log WHERE airline = ?",
     airline
   );
-  const dataClock = statedCheckClock(db, airline);
   const nowSec = unixNow();
   const clock = logClock ?? nowSec;
 
@@ -11708,7 +11682,6 @@ function computeAircraftTypePages(
       flightNumbers,
       flightNumbersScope,
       lastmodIso: lastmod > 0 ? new Date(lastmod).toISOString() : undefined,
-      dataClock,
       logClock,
       ...(fam.outsideProgramme ? { outsideProgramme: fam.outsideProgramme } : {}),
       subfleets: announcedSubfleets(airline, def.family).map((sub) => ({
