@@ -10,9 +10,15 @@
  *   - every flight left: once more, two hours after the last one, for what
  *     really flew; again only while Qatar shows one as not yet departed;
  *   - no flight that day: every 12 hours, in case one is added;
- *   - asked in vain: an hour later, then two, and so on up to its own pace,
- *     and no page of its direction as a read's first. Pages that fail every
- *     time are the most overdue: a few would head every read and end it there.
+ *   - asked in vain: an hour later, then two, four and so on up to its own
+ *     pace, and no page of its direction as a read's first. Pages that fail
+ *     every time are the most overdue: a few would head every read and end it
+ *     there.
+ * A direction that has given nothing for three hours is asked for one page at a
+ * time, each after a third of the time it has been failing, twelve hours at
+ * most: two questions a day in the end, where one that answers takes about 23.
+ * So the more of the site fails, the less it is asked, and the directions that
+ * answer are read as ever.
  * A flight that has gone from its page still sets the pace: if Qatar's site
  * answered empty by mistake, the page is put right as soon as another.
  * Reading every page of today and tomorrow each hour, as this did until
@@ -39,6 +45,8 @@ const MAX_INTERVAL_SEC = 12 * HOUR_SEC;
 const AFTER_DEPARTURE_SEC = 2 * HOUR_SEC;
 const NOT_DEPARTED_INTERVAL_SEC = 6 * HOUR_SEC;
 const GIVE_UP_AFTER_SEC = 24 * HOUR_SEC;
+/** Of the time a direction has been failing, how long it is left alone. */
+const REST_SHARE = 1 / 3;
 // Reads start on the hour, and a page's place in one moves by minutes: without
 // this a page due every two hours would be a minute short, and wait for three.
 const SLACK_SEC = HOUR_SEC / 4;
@@ -120,6 +128,46 @@ export function legsByPage(db: Database, dates: readonly string[]): Map<string, 
   return legsOf;
 }
 
+interface DuePage {
+  page: QatarPage;
+  failing: boolean;
+  /** Epoch seconds; 0 for a page that didn't fail when last asked. */
+  missedAt: number;
+  soon: number;
+  late: number;
+}
+
+const byUrgency = (a: DuePage, b: DuePage) => b.soon - a.soon || b.late - a.late;
+/** Not the page that just failed: it may be alone in that, and the direction
+ * would then never be found well. */
+const longestSinceMissed = (a: DuePage, b: DuePage) => a.missedAt - b.missedAt || byUrgency(a, b);
+
+const latestByDirection = (pages: Iterable<[page: string, at: number]>) => {
+  const latest = new Map<string, number>();
+  for (const [page, at] of pages) {
+    const direction = directionOfPage(page);
+    latest.set(direction, Math.max(at, latest.get(direction) ?? 0));
+  }
+  return latest;
+};
+
+/** The directions that have been failing for a while, and when each is to be
+ * asked again: epoch seconds. One with no answer on record has for long. */
+function restingDirections(
+  misses: QatarMisses,
+  coverage: ReadonlyMap<string, number>
+): Map<string, number> {
+  const readAt = latestByDirection(coverage);
+  const missedAt = latestByDirection(Object.entries(misses).map(([page, { at }]) => [page, at]));
+  const until = new Map<string, number>();
+  for (const [direction, at] of missedAt) {
+    const rest = (at - (readAt.get(direction) ?? 0)) * REST_SHARE;
+    // Less than the hour between two reads is no rest.
+    if (rest >= HOUR_SEC) until.set(direction, at + Math.min(MAX_INTERVAL_SEC, rest));
+  }
+  return until;
+}
+
 /** The pages due now, the most overdue first and the coming day and a half's
  * ahead of the rest; and how many there were before MAX_CALLS_PER_READ. */
 export function planQatarRead(
@@ -136,8 +184,11 @@ export function planQatarRead(
   const coverage = getQatarFetchCoverage(db, pairs, dates);
   const legsOf = legsByPage(db, dates);
   const failing = new Set(Object.keys(misses).map(directionOfPage));
+  const resting = restingDirections(misses, coverage);
 
-  const due: Array<{ page: QatarPage; failing: boolean; soon: number; late: number }> = [];
+  const due: DuePage[] = [];
+  /** Of each direction whose rest is over, the page that finds out how it is. */
+  const probes = new Map<string, DuePage>();
   for (const date of dates) {
     for (const { origin, destination } of pairs) {
       const page = { origin, destination, date };
@@ -145,19 +196,29 @@ export function planQatarRead(
       const next = qatarPageDue(page, coverage.get(key) ?? null, legsOf.get(key) ?? [], nowSec);
       if (!next) continue;
       const miss = misses[key];
-      const again = miss ? miss.at + Math.min(next.every, miss.times * HOUR_SEC) : 0;
-      if (Math.max(next.at, again) - SLACK_SEC > nowSec) continue;
-      due.push({
+      const again = miss ? miss.at + Math.min(next.every, HOUR_SEC * 2 ** (miss.times - 1)) : 0;
+      const direction = directionOfPage(key);
+      const restsUntil = resting.get(direction) ?? 0;
+      if (Math.max(next.at, again, restsUntil) - SLACK_SEC > nowSec) continue;
+      const entry: DuePage = {
         page,
-        failing: failing.has(directionOfPage(key)),
+        failing: failing.has(direction),
+        missedAt: miss?.at ?? 0,
         soon: Number(next.every < MAX_INTERVAL_SEC),
         late: (nowSec - next.at) / next.every,
-      });
+      };
+      if (!restsUntil) {
+        due.push(entry);
+        continue;
+      }
+      const probe = probes.get(direction);
+      if (!probe || longestSinceMissed(entry, probe) < 0) probes.set(direction, entry);
     }
   }
+  due.push(...probes.values());
   // A new date brings 128 pages at once, for flights a week away: they go
   // behind the flights of the next day and a half, ahead of the rest.
-  due.sort((a, b) => b.soon - a.soon || b.late - a.late);
+  due.sort(byUrgency);
   // Where the last read went unanswered, this one stands or falls by its first.
   const first = due.findIndex((d) => !d.failing);
   if (first > 0) due.unshift(...due.splice(first, 1));

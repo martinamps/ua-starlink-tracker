@@ -324,7 +324,7 @@ describe("while Qatar's site gives nothing", () => {
   test.each([
     [0.8, 200, "paused"],
     [2 / 3, 200, "paused"],
-    [1 / 3, 3500, "reading"],
+    [1 / 3, 4000, "reading"],
     [0.1, 3500, "reading"],
   ])(
     "it drops %p of the requests, here and there: under %p a day, retries and all, and %s",
@@ -373,7 +373,7 @@ describe("while Qatar's site gives nothing", () => {
       }
     }
     expect(ages.length).toBeGreaterThan(100);
-    expect(Math.max(...ages)).toBeLessThan(6);
+    expect(Math.max(...ages)).toBeLessThan(8);
     db.close();
   });
 
@@ -505,6 +505,89 @@ describe("while Qatar's site fails on a few routes only", () => {
     db.close();
   });
 
+  // An error message is an answer, so nothing else ends such a read early: the
+  // failing directions themselves have to be asked less.
+  test.each([
+    ["half", (i: number) => i % 2 === 0, 1900],
+    ["two in three", (i: number) => i % 3 !== 0, 1500],
+  ])(
+    "%s of the directions sending errors for twelve days: asked ever less, the others fresh, and well again within a day",
+    async (_what, isBad, most) => {
+      const { db, q } = await afterGoodDays();
+      const bad = new Set(ROUTES.filter((_, i) => isBad(i)).map((r) => r.join("-")));
+      q.failWhen((p) => bad.has(`${p.origin}-${p.destination}`), "error message");
+      for (let d = 0; d < 12; d++) {
+        const from = q.asked.length;
+        for (let h = 0; h < 24; h++) await q.read();
+        const toBad = q.asked.slice(from).filter((c) => bad.has(c.page.slice(0, 7)));
+        expect(q.asked.length - from).toBeLessThan(d === 0 ? ASKED_A_DAY_BEFORE / 3 : most);
+        if (d > 1) expect(toBad.length).toBeLessThan(bad.size * 4);
+      }
+      expect(readerStatus(db, "qatar_schedule").state).toBe("reading");
+
+      const dates = [0, 1, 2].map((d) =>
+        new Date((q.now() + d * 24 * H) * 1000).toISOString().slice(0, 10)
+      );
+      const pairs = ROUTES.map(([origin, destination]) => ({ origin, destination }));
+      /** The flights of the next two days whose page was last read too long ago. */
+      const stale = (hours: number) => {
+        const read = getQatarFetchCoverage(db, pairs, dates);
+        return pairs.flatMap((pair) =>
+          dates.flatMap((date) => {
+            const page = { ...pair, date };
+            const old = (q.now() - (read.get(keyOf(page)) ?? 0)) / H > hours;
+            const flies = q.flightsOf(page).some((f) => f.t > q.now() && f.t < q.now() + 48 * H);
+            return old && flies ? [keyOf(page)] : [];
+          })
+        );
+      };
+      expect(stale(14.1).filter((page) => !bad.has(page.slice(0, 7)))).toEqual([]);
+      expect(stale(14.1).length).toBeGreaterThan(50);
+
+      q.failWhen(() => false);
+      for (let h = 0; h < 24; h++) await q.read();
+      expect(stale(14.1)).toEqual([]);
+      db.close();
+    },
+    60_000
+  );
+
+  test("six in ten of all pages sending errors, here and there, is a refusal too, until it ends", async () => {
+    const { db, q } = await afterGoodDays();
+    let seed = 7;
+    const unlucky = () => {
+      seed = (seed * 16807) % 2147483647;
+      return seed / 2147483647 < 0.6;
+    };
+    q.failWhen(unlucky, "error message");
+    for (let h = 0; h < 24; h++) await q.read();
+    expect(readerStatus(db, "qatar_schedule").state).toBe("paused");
+    const before = q.requests();
+    for (let h = 0; h < 10 * 24; h++) await q.read();
+    expect((q.requests() - before) / 10).toBeLessThan(300);
+
+    q.failWhen(() => false);
+    for (let h = 0; h < 24; h++) await q.read();
+    expect(readerStatus(db, "qatar_schedule").state).toBe("reading");
+    db.close();
+  }, 60_000);
+
+  test("directions whose nearest dates alone fail are still read for the later ones", async () => {
+    const { db, q } = await afterGoodDays();
+    // The nearest pages are the most urgent, and would be the ones asked each time.
+    const bad = new Set(ROUTES.slice(20, 60).map((r) => r.join("-")));
+    const day = (n: number) => new Date((q.now() + n * 24 * H) * 1000).toISOString().slice(0, 10);
+    q.failWhen((p) => bad.has(`${p.origin}-${p.destination}`) && p.date <= day(1), "error message");
+    for (let h = 0; h < 7 * 24; h++) await q.read();
+    const pairs = ROUTES.map(([origin, destination]) => ({ origin, destination }));
+    const read = getQatarFetchCoverage(db, pairs, [day(3)]);
+    for (const direction of bad) {
+      const page = `${direction}-${day(3)}`;
+      expect([page, (q.now() - (read.get(page) ?? 0)) / H < 24]).toEqual([page, true]);
+    }
+    db.close();
+  });
+
   test("a failed page is forgotten once its date is past", async () => {
     const { db, q } = await withFailing(12, () => true, 1);
     q.failWhen((p) => p.origin === "DOH" && p.destination === "LHR", "lost");
@@ -550,6 +633,29 @@ describe("what a read asks first", () => {
         if (next && next.t - start < 9 * H)
           expect([keyOf(page), asked.has(keyOf(page))]).toEqual([keyOf(page), true]);
       }
+    }
+    db.close();
+  });
+
+  test("a page that failed again and again waits twice as long each time, up to its own pace", () => {
+    const db = makeSyntheticDb();
+    const now = sec("2026-12-10T12:00:00Z");
+    recordQatarFetchCoverage(db, "DOH", "JFK", "2026-12-15", now - 24 * H);
+    recordQatarFetchCoverage(db, "DOH", "JFK", "2026-12-14", now - 60);
+    const page = "DOH-JFK-2026-12-15";
+    const due = (times: number, hoursAgo: number) =>
+      planQatarRead(db, [["DOH", "JFK"]], now, {
+        [page]: { at: now - hoursAgo * H, times },
+      }).pages.some((p) => keyOf(p) === page);
+    for (const [times, hours] of [
+      [1, 1],
+      [2, 2],
+      [3, 4],
+      [4, 8],
+      [5, 12],
+      [50, 12],
+    ]) {
+      expect([times, due(times, hours - 0.5), due(times, hours)]).toEqual([times, false, true]);
     }
     db.close();
   });

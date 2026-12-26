@@ -128,6 +128,8 @@ const LOST_PER_READ = 30;
 // Such a read counts as broken off if more than this share of it was lost.
 // Below it the site is overloaded rather than turning us away: we go on, slower.
 const BROKEN_OFF_LOST_SHARE = 0.5;
+// And if more than this share of its pages failed, once it asked for so many:
+// there an error message is as good as silence. The site is turning us down.
 const BREAKER_MIN_ATTEMPTS = 60;
 const BREAKER_FAILURE_RATIO = 0.5;
 // Stop too when the site answers, but empty: this many pages that had a flight
@@ -708,7 +710,7 @@ export async function ingestQatarSchedule(
   // Requests this run made, and those of them that got no answer.
   let requests = 0;
   let lost = 0;
-  // The site stopped answering and the read ended there.
+  // The site stopped answering, or turned most of it down, and the read ended there.
   let brokenOff = false;
   let answeredAt: number | null = null;
   // Pages with a flight still to come when this run began.
@@ -776,7 +778,8 @@ export async function ingestQatarSchedule(
     }
     // Past its first failure a direction says nothing more about the site while
     // others are answered: it ends no read and counts towards no pause. A site
-    // that falls silent is still found out by the directions that were fine.
+    // that falls silent is still found out by the directions that were fine, and
+    // the plan leaves one that goes on failing ever longer alone.
     const itsOwnFault = knownToFail && ok > 0;
     if (!itsOwnFault) {
       requests += 1 + sent.retries;
@@ -814,17 +817,20 @@ export async function ingestQatarSchedule(
         brokenOff = true;
         break;
       }
+      const mostFailed =
+        stats.routes_attempted >= BREAKER_MIN_ATTEMPTS &&
+        stats.routes_failed / stats.routes_attempted > BREAKER_FAILURE_RATIO;
       if (
         (nullStreak >= BREAKER_NULL_STREAK && ok === 0) ||
         silentStreak >= silentStreakMax ||
         lost >= LOST_PER_READ ||
-        (stats.routes_attempted >= BREAKER_MIN_ATTEMPTS &&
-          stats.routes_failed / stats.routes_attempted > BREAKER_FAILURE_RATIO)
+        mostFailed
       ) {
         stats.breaker_tripped = true;
         brokenOff =
-          !sent.answered &&
-          (silentStreak >= silentStreakMax || ok === 0 || lost / requests > BROKEN_OFF_LOST_SHARE);
+          mostFailed ||
+          silentStreak >= silentStreakMax ||
+          (!sent.answered && lost / requests > BROKEN_OFF_LOST_SHARE);
         warn(
           `qatar-schedule-ingester: breaker tripped after ${stats.routes_failed}/${stats.routes_attempted} failed fetches; stopping this run`
         );
