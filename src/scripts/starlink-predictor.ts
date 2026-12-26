@@ -1457,11 +1457,12 @@ function brand(cfg: AirlineConfig) {
     accentColor: cfg.brand.accentColor,
     accentText: uiAccent(cfg.brand),
     canonicalHost: new URL(airlineHomeUrl(cfg.code)).host,
-    // Path-style URL the per-airline route planner reads; null when that
-    // tenant doesn't have a planner page (the chip hides).
-    routePlannerBase: site?.features.routePlannerPage
-      ? `https://${site.canonicalHost}/route-planner`
-      : null,
+    // The chips here offer a connection, so null (no chip) where the site has
+    // no planner, or one that plans none: Alaska's only lists a pair's nonstops.
+    routePlannerBase:
+      site?.features.routePlannerPage && cfg.flightHistoryModel
+        ? `https://${site.canonicalHost}/route-planner`
+        : null,
   };
 }
 

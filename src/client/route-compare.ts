@@ -58,12 +58,10 @@ function tip(cls: string, tipText: string, inner: string): string {
 
 export function renderResult(a: CompareResult, O: string, D: string): string {
   const color = a.accentText || a.accentColor || "var(--color-accent)";
-  const rp = a.routePlannerBase ? `${a.routePlannerBase}/${O}/${D}` : null;
+  // The planner's search, not the pair's page: a pair held one way round has none the other.
+  const rp = a.routePlannerBase ? `${a.routePlannerBase}?origin=${O}&destination=${D}` : null;
   if (a.starlinkUnseen) {
-    // The planner's search, not the pair's page: a pair held one way round has none the other.
-    const search = a.routePlannerBase
-      ? pill(`${a.routePlannerBase}?origin=${O}&destination=${D}`, "try a connection", color)
-      : "";
+    const search = rp ? pill(rp, "try a connection", color) : "";
     return `<div class="mb-3"><div class="flex justify-between items-center font-mono text-xs"><span class="text-primary">${esc(a.name)}${search}</span><span class="text-muted">—</span></div><div class="font-mono text-xs text-muted">${esc(a.reason)}</div></div>`;
   }
   if (a.kind === "no_data") {
