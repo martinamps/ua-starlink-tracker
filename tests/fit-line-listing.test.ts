@@ -563,6 +563,10 @@ describe("five days at most, and taken back at once on a read that says not Star
       expect(listingOf(db, tail)?.sheet_gid, tail).toBe("100");
       expect(countedAt(db, tail, end - 1), tail).toBe(true);
     }
+    // The hourly read still finds both there when the five days end.
+    setSystemTime(new Date((end + 30) * 1000));
+    sheetRead(db, ["N47412", "N47413"], []);
+    setSystemTime();
     reconcileConsensus(db, end + 60);
     for (const tail of ["N47412", "N47413"]) expect(countedAt(db, tail, end + 60), tail).toBe(true);
 

@@ -5406,6 +5406,12 @@ function buildFlightFacts(
       )
     : [];
   const unverified = reader.getUnverifiedTails();
+  // A listing that doesn't count yet, with no reading against it: neither a
+  // yes nor "Not Starlink", but what the plane's own page says.
+  const listingWaits = (f: (typeof slots)[number]) =>
+    f.equipped !== 1 &&
+    contradictingWifi(f) === null &&
+    reader.assignedTails.getStarlinkPlaneByTail(f.tail_number)?.held === 1;
   const upcoming = [
     ...slots.map((f) => {
       const starlink = f.equipped === 1;
@@ -5439,7 +5445,9 @@ function buildFlightFacts(
             ? share !== null && share < 1
               ? typedWifiLabel(share)
               : "Not known"
-            : upcomingWifiLabel(contradictingWifi(f)),
+            : listingWaits(f)
+              ? "Not confirmed"
+              : upcomingWifiLabel(contradictingWifi(f)),
       };
     }),
     ...stored.map((d) => ({

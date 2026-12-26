@@ -17,12 +17,16 @@
  *  - `listed_at`: when our read first showed the listing that stands. NULL on
  *    a listing from before this was kept, or found by the first read of all,
  *    which this rule leaves alone.
- *  - `listing_hold`: why the listing doesn't count yet; NULL when nothing holds it.
+ *  - `listing_hold`: why the listing doesn't count yet; NULL when nothing holds
+ *    it. Only a sheet read that still shows the listing ends it, or Starlink
+ *    on united.com.
  *  - `reads_count_from`: reads of another provider before this settle nothing
  *    for the tail (listingSpeaksAloneSql). Set only while the listing speaks
  *    alone.
  *  - `missing_since`: the sheet stopped listing the plane then, among so many
- *    at once that a person has to look first (holdDrops). The row stands.
+ *    at once that a person has to look first (holdDrops). The row stands. Only
+ *    planes that count are weighed for this, so a slip that is taken back
+ *    before it counts leaves nothing behind (settleDrops in database.ts).
  *
  * SHEET_CHANGES_REVIEWED_THROUGH is how that person lets a held batch through.
  */
@@ -161,8 +165,17 @@ interface ListingRow {
  * Write each listing's hold, and whether earlier reads still count for it.
  * Run by the sheet's read, by the hourly reconcile, and for one `tail` right
  * after a read of it, so a read decides at once. United's sheet only.
+ *
+ * `listedNow`: the tails the sheet's read has just seen. No other listing's
+ * hold ends for want of a reason: one on a tab we can't read may be gone, and
+ * one the sheet dropped must never start to count.
  */
-export function settleListings(db: Database, now = unixNow(), tail?: string): void {
+export function settleListings(
+  db: Database,
+  now = unixNow(),
+  tail?: string,
+  listedNow?: ReadonlySet<string>
+): void {
   const rows = db
     .query(
       `SELECT sp.id, sp.TailNumber AS tail, sp.listed_at, sp.listing_hold, sp.reads_count_from,
@@ -203,6 +216,8 @@ export function settleListings(db: Database, now = unixNow(), tail?: string): vo
           },
           now
         );
+        const starlink = since.starlinkSince || since.starlinkNewest;
+        if (!hold && !starlink && !listedNow?.has(r.tail)) hold = r.listing_hold;
         if (!hold && !since.starlinkSince && !since.otherSince) countFrom = r.listed_at;
       }
       if (hold === r.listing_hold && countFrom === r.reads_count_from) continue;
