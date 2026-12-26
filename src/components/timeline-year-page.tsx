@@ -53,14 +53,23 @@ const ofThem = (n: number) => `${n === 1 ? "one" : fmt(n)} of them`;
 const listWords = (words: string[]) =>
   words.length < 2 ? words.join("") : `${words.slice(0, -1).join(", ")} and ${words.at(-1)}`;
 
-/** "ended it with 812", "has 803 as of Dec 26, 2026". */
-function countNow(a: YearAccount, asOf: string): string {
-  return a.basis === "live" ? `had ${fmt(a.count)} by ${asOf}` : `ended it with ${fmt(a.count)}`;
-}
+/** The last frame's day, "Dec 26, 2026": the count's own date, as the counter
+ * gives it. The data's stamp stands still while one source is quiet, and the
+ * count doesn't. */
+export const yearDay = (a: YearAccount) => shortDate(dayAt(a.year, a.last));
+
+/** "ended it with 812", "had 803 by Dec 26, 2026". */
+const countNow = (a: YearAccount) =>
+  a.basis === "live" ? `had ${fmt(a.count)} by ${yearDay(a)}` : `ended it with ${fmt(a.count)}`;
+
+/** "803 of the 1,616 United planes in the rollout": the total leaves out types
+ * that aren't in it, so it is never called the airline's fleet. */
+const ofRollout = (n: number, fleet: number, airline: string) =>
+  `${fmt(n)} of the ${fmt(fleet)} ${airline} planes in the rollout`;
 
 /** The page's one sentence: its meta description and its share picture's. */
-export function yearLead(a: YearAccount, airline: string, asOf: string): string {
-  return `${airline} began ${a.year} with ${fmt(sum(a.start))} Starlink planes and ${countNow(a, asOf)}, by our count. Watch each one join, day by day and type by type.`;
+export function yearLead(a: YearAccount, airline: string): string {
+  return `${airline} began ${a.year} with ${fmt(sum(a.start))} Starlink planes and ${countNow(a)}, by our count. Watch each one join, day by day and type by type.`;
 }
 
 export const yearTitle = (a: YearAccount, airline: string) =>
@@ -68,7 +77,7 @@ export const yearTitle = (a: YearAccount, airline: string) =>
 
 const firstName = (f: YearFirst, a: YearAccount) => {
   const wide = f.body === "widebody" && a.firsts.find((x) => x.body === "widebody") === f;
-  return wide ? `the first widebody, a ${f.name}` : `the first ${f.name}`;
+  return wide ? `the first widebody on our list, a ${f.name}` : `the first ${f.name}`;
 };
 
 /** What the play-back says as it goes, and the days it stands on. */
@@ -102,7 +111,7 @@ export function yearNotes(a: YearAccount, airline: string): YearViewData["notes"
   const end =
     a.fleet === null
       ? `${fmt(a.drawn)} ${airline} planes on the list.`
-      : `${fmt(a.drawn)} of ${airline}'s ${fmt(a.fleet)} planes.`;
+      : `${ofRollout(a.drawn, a.fleet, airline)}.`;
   said.set(a.last, [`${on(a.last)}: ${end}`]);
   return [...said]
     .sort(([x], [y]) => x - y)
@@ -451,8 +460,6 @@ export interface YearTarget {
 interface YearPageProps {
   site: SiteConfig;
   account: YearAccount;
-  /** The data's own date, "Dec 26, 2026". */
-  asOf: string;
   target: YearTarget | null;
   /** The airline's own day for its first widebody flight. */
   widebody: TimelineMilestone | null;
@@ -467,7 +474,6 @@ const monthLabel = (m: YearMonth) => longSourceDate(m.month).split(" ")[0] as st
 export default function TimelineYearPage({
   site,
   account: a,
-  asOf,
   target,
   widebody,
   accountMonths,
@@ -477,6 +483,8 @@ export default function TimelineYearPage({
   const cfg = siteAirline(site);
   const airline = cfg.shortName;
   const live = a.basis === "live";
+  const excluded =
+    cfg.programExclusions?.reason === "not_in_programme" ? cfg.programExclusions : null;
   const on = (at: number) => monthDay(dayAt(a.year, at));
   const Tail = ({ tail }: { tail: string }) => {
     const href = tailHref(site, tail, cfg.code);
@@ -510,7 +518,7 @@ export default function TimelineYearPage({
   const side = (regional: boolean) => {
     const types = a.types.filter((t) => (t.body === "regional") === regional);
     const lit = types.reduce((n, t) => n + t.planes.length, 0);
-    return `${fmt(lit)} of the ${fmt(types.reduce((n, t) => n + t.total, 0))}`;
+    return `${fmt(lit)} of its ${fmt(types.reduce((n, t) => n + t.total, 0))}`;
   };
   const sides = `That is ${side(true)} regional jets and ${side(false)} mainline jets.`;
   const toGo = target ? target.targetCount - a.count : 0;
@@ -573,7 +581,7 @@ export default function TimelineYearPage({
   }
   facts.push({
     when: on(a.last),
-    what: a.fleet === null ? `${fmt(a.count)} planes` : `${fmt(a.count)} of ${fmt(a.fleet)} planes`,
+    what: a.fleet === null ? `${fmt(a.count)} planes` : ofRollout(a.count, a.fleet, airline),
     more: target ? (
       <>
         {a.count === a.drawn && a.fleet !== null && `${sides} `}
@@ -599,8 +607,8 @@ export default function TimelineYearPage({
         dek={
           <>
             It began with Starlink on <StatInline n={sum(a.start)} /> planes,{" "}
-            {ofThem(a.start.mainline)} mainline. {live ? `By ${asOf} it was on` : "It ended with"}{" "}
-            <StatInline n={a.count} />
+            {ofThem(a.start.mainline)} mainline.{" "}
+            {live ? `By ${yearDay(a)} it was on` : "It ended with"} <StatInline n={a.count} />
             {a.count === a.drawn && `, ${fmt(a.end.mainline)} of them mainline`}, by our count.
           </>
         }
@@ -690,6 +698,10 @@ export default function TimelineYearPage({
             listing dates, so some of them differ by a few planes from the count this site showed
             then.
           </li>
+          <li>
+            We confirmed most of these planes on {cfg.verifySite}. A few count because the community
+            spreadsheet lists them.
+          </li>
           {a.gaps.map((g) => (
             <li key={g.from}>
               From {on(g.from)} to {on(g.to)} we could not read the community spreadsheet.
@@ -698,10 +710,16 @@ export default function TimelineYearPage({
             </li>
           ))}
           <li>
-            Planes with no Starlink are {airline}'s fleet as it{" "}
+            Planes with no Starlink are those in the rollout as it{" "}
             {a.basis === "closed" ? `stood on ${on(a.last)}` : "is today"}, not as it was in
             January.
           </li>
+          {excluded && (
+            <li>
+              The {listWords(excluded.families.map((f) => `${f}s`))} are not expected to get
+              Starlink, so the count leaves them out.
+            </li>
+          )}
           {a.left > 0 && (
             <li>
               {plural(a.left, "plane")} on the list on {on(0)}{" "}

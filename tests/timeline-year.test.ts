@@ -256,10 +256,39 @@ describe("the page", () => {
     expect(page.status).toBe(200);
     const count = planes().length;
     expect((await bodyOf(app, "/", UA)).text).toContain(`${count} of 900`);
-    expect(words(page.text)).toContain(`${count} of 900 planes`);
+    expect(words(page.text)).toContain(`${count} of the 900 United planes in the rollout`);
     expect(yearFrame(data(page.text), 364).lit.reduce((n, x) => n + x, 0)).toBe(count);
     expect(yearFrame(data(page.text), 0)).toMatchObject({ regional: 272, mainline: 1 });
     expect(page.text).toContain(`/static/share/year/${YEAR}.png?d=2026-12-26`);
+    db.close();
+  });
+
+  test("its total is the rollout's, never called United's fleet", async () => {
+    const { db, app } = openAt("2026-12-26T04:00:00Z");
+    const page = (await bodyOf(app, PATH, UA)).text;
+    const notes = data(page).notes.map(([, text]) => text);
+    expect(notes.at(-1)).toContain(`${planes().length} of the 900 United planes in the rollout.`);
+    expect(notes).toContain("Jun 23: the first widebody on our list, a 777-200.");
+    for (const text of [words(page), ...notes]) expect(text).not.toMatch(/United's (900|fleet)/);
+    expect(words(page)).toContain(
+      "The ERJ-145s are not expected to get Starlink, so the count leaves them out."
+    );
+    expect(words(page)).toContain("A few count because the community spreadsheet lists them.");
+    db.close();
+  });
+
+  test("the count carries the day it is of, though a quiet source holds the data's stamp", async () => {
+    const { db, app } = openAt("2026-12-28T15:00:00Z", (d) => {
+      listPlane(d, ["N897YR", "Boeing 737-824", "2026-12-27"]);
+      setMeta(d, "lastUpdated", "2026-12-25T17:42:00Z", "UA");
+    });
+    const page = (await bodyOf(app, PATH, UA)).text;
+    const n = planes().length + 1;
+    expect(words(page)).toContain(`By Dec 28, 2026 it was on ${n}`);
+    expect(words(page)).toContain(`${n} planes, Dec 28, 2026`);
+    expect(page).toContain(`had ${n} by Dec 28, 2026`);
+    expect(page).toContain(`/static/share/year/${YEAR}.png?d=2026-12-28`);
+    expect(words(page)).not.toContain("Dec 25");
     db.close();
   });
 
@@ -278,7 +307,7 @@ describe("the page", () => {
     // January's page is new on 1 February: its months' links are all that move.
     expect(words(after)).toBe(words(before));
     expect(data(after)).toEqual(data(before));
-    expect(words(after)).toContain(`${planes().length} of 900 planes`);
+    expect(words(after)).toContain(`${planes().length} of the 900 United planes in the rollout`);
     expect(words(after)).toContain(`Our count stood at ${planes().length} on Dec 31, 2026`);
     expect(words(after)).not.toMatch(/missed|so far|is today/);
     db.close();

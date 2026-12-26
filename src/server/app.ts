@@ -9725,13 +9725,6 @@ const accountYears = (ctx: RequestContext, nowMs = Date.now()): number[] =>
     ? startedYears(siteAirline(ctx.site).code).filter((y) => nowMs >= Date.UTC(y, 0, 1))
     : [];
 
-/** The day the year's figures are of: the data's own date while it runs, its
- * last day after. */
-const yearAsOf = (ctx: RequestContext, account: YearAccount): string | null =>
-  account.basis === "live"
-    ? sharePictureDate(ctx.reader.getLastUpdatedRaw())
-    : dayAt(account.year, account.last);
-
 /** When the page last changed: with the data while the year runs, for good at
  * its end. The sitemap's date and the page's own. */
 const yearChanged = (ctx: RequestContext, year: number, nowMs: number) =>
@@ -9744,12 +9737,10 @@ function yearPicture(
   account = yearAccountFor(ctx, year, Date.now())
 ): SharePicture | null {
   if (!account) return null;
-  const airline = siteAirline(ctx.site).shortName;
-  const asOf = yearAsOf(ctx, account);
   return {
     path: sharePicturePath("year", String(year)),
-    answer: yearShareAnswer(account, airline, asOf),
-    asOf,
+    answer: yearShareAnswer(account, siteAirline(ctx.site).shortName),
+    asOf: dayAt(account.year, account.last),
     ramp: yearBlocks(account),
   };
 }
@@ -9762,7 +9753,6 @@ function timelineYearPage(ctx: RequestContext, year: number): Response | Promise
   if (!account) return notFound(ctx.site);
   const cfg = siteAirline(ctx.site);
   const { reader } = ctx;
-  const asOf = asOfLabel(reader.getLastUpdatedRaw(), nowMs);
   const stated = rolloutTargets(cfg.code).find(
     (t) => t.deadline === `${year}-12-31` && t.count !== undefined && t.countWords
   );
@@ -9782,7 +9772,7 @@ function timelineYearPage(ctx: RequestContext, year: number): Response | Promise
       }
     : null;
   const milestone = yearStart(cfg.code, year)?.widebodyMilestone;
-  const lead = yearLead(account, cfg.shortName, asOf);
+  const lead = yearLead(account, cfg.shortName);
   const title = yearTitle(account, cfg.shortName);
   return renderSubPage(
     ctx,
@@ -9799,7 +9789,6 @@ function timelineYearPage(ctx: RequestContext, year: number): Response | Promise
     },
     {
       account,
-      asOf,
       target,
       widebody:
         getTimeline(cfg.code)?.milestones.find(

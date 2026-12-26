@@ -310,8 +310,8 @@ export function paceShareAnswer(airline: string, p: PassedTarget): ShareAnswer |
 }
 
 /** A year page's preview: the counts its planes are drawn from. */
-export function yearShareAnswer(a: YearAccount, airline: string, asOf: string | null): ShareAnswer {
-  const to = shortDate(asOf ?? dayAt(a.year, a.last));
+export function yearShareAnswer(a: YearAccount, airline: string): ShareAnswer {
+  const to = shortDate(dayAt(a.year, a.last));
   return {
     subject: `${airline}'s Starlink year`,
     context: String(a.year),
