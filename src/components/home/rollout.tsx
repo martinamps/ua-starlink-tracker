@@ -112,7 +112,9 @@ export function RolloutPanel({
   /** "United aircraft" etc. */
   noun?: string;
   /** The page's heading already states this same count: a phone, where the
-   * two would share one screen, shows only the share line here. */
+   * two would share one screen, shows only the share line here. United's
+   * heading (homeOffer) gives the count without its total, so no page sets
+   * this today. */
   countInTitle?: boolean;
   /** Names the airline's own chart figure, where stats carries one. */
   airline?: AirlineConfig;

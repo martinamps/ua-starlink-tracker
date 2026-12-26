@@ -89,13 +89,12 @@ const whichPlanes = (s: ContentStats): ReactNode => {
   );
 };
 
-const UAHero = ({ site, stats, fleetTypes }: HeroProps) => {
+const UAHero = ({ stats, fleetTypes }: HeroProps) => {
   const types = fleetTypes?.();
   return (
     <RolloutPanel
       stats={stats}
       noun="United aircraft in the rollout"
-      countInTitle={homeHeadline(siteAirline(site), stats.starlinkCount, stats.totalCount) !== null}
       segments={[
         { label: "United Express", n: express(stats).starlink, total: express(stats).total },
         { label: "Mainline", n: mainline(stats).starlink, total: mainline(stats).total },
@@ -125,7 +124,8 @@ export const content: AirlineContent = {
     ...(s.asOf ? [<span key="updated">Updated {s.asOf}</span>] : []),
   ],
 
-  // The H1's count and share, dated, in the hero's own words for what it counts.
+  // The H1's count with its total and share, dated, in the hero's own words for
+  // what it counts.
   opening: (s, site) => {
     const headline = homeHeadline(siteAirline(site), s.starlinkCount, s.totalCount);
     if (!headline || !s.asOf) return null;

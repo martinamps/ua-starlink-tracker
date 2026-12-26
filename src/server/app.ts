@@ -394,7 +394,7 @@ import { type AssetArchive, FINGERPRINTED_ASSET, assetArchive } from "./asset-ar
 import { startedYears, yearStart, yearStartTails } from "../airlines/year-starts";
 import { type HangarReplayData, REPLAY_PATH, replayDate, spanDays } from "../client/hangar-replay";
 import { fittingPhrase } from "../components/fleet/pipeline";
-import { countSplit, homeHeadline } from "../components/home/headline";
+import { countSplit, homeHeadline, homeOffer } from "../components/home/headline";
 import type { HomeInAirData } from "../components/home/in-air";
 import HubTimelinePage, {
   type HubTimelineAirline,
@@ -10699,7 +10699,7 @@ function homeMeta(
     fleetStats?: ReturnType<ScopedReader["getFleetStats"]>;
     perAirline?: PerAirlineStat[];
   }
-): { siteTitle: string; siteDescription: string } | null {
+): { siteTitle: string; siteDescription?: string } | null {
   if (site.scope === "ALL") {
     const flying = new Set(
       AIRLINE_FACTS.filter((e) => e.status === "installing" || e.status === "complete").map(
@@ -10737,12 +10737,15 @@ function homeMeta(
   // (no room for the date: the description gives it); else our named count.
   const headline =
     cfg && homeHeadline(cfg, stats.starlinkCount, stats.totalCount, stats.airlineCount);
-  if (!cfg || !headline) return null;
+  const offer = cfg && homeOffer(cfg, stats.starlinkCount);
+  const offerTitle = offer && `${offer.name}: ${offer.line}`;
+  // Without a ratio to state, the offer still heads the page as it does the H1.
+  if (!cfg || !headline) return offerTitle ? { siteTitle: offerTitle } : null;
   const { name: lead, count, share, owner } = headline;
   // Over a by-type partner's aircraft the count keeps its place but carries
   // no share, and the snippet states only the part counted on this site.
   const parts = statsParts(cfg, stats);
-  const siteTitle = owner
+  const countTitle = owner
     ? ([
         `${lead}: ${count} Planes Have Starlink, per ${owner}`,
         `${lead}: ${count} Planes, per ${owner}`,
@@ -10752,6 +10755,7 @@ function homeMeta(
         `${lead}: ${count} Planes Have Starlink`,
         ...(parts ? [] : [`${lead}: ${count} Planes (${share})`]),
       ].find((t) => t.length <= TITLE_MAX) ?? `${lead}: ${count}`);
+  const siteTitle = offerTitle ?? countTitle;
   const { own } = leadCount(stats);
   if (own) {
     // The airline's chart figure never stands without its owner and date; the
@@ -10971,7 +10975,7 @@ const homePage: Handler = async (ctx) => {
         webPageJsonLd: sitePageJsonLd(site, {
           path: "/",
           name: meta.siteTitle,
-          description: meta.siteDescription,
+          description: meta.siteDescription ?? baseVars.siteDescription,
           isoDate: stampedIso(reader.getCountedAt()),
         }),
       }

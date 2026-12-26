@@ -36,7 +36,7 @@ import { HeaderStatStrip, PopularFlightsLinks, PopularRoutesLinks, ShareCardLink
 import { Faq, homeFaqItems, homeFaqSections } from "./faq";
 import { FlightSearchForm } from "./flight-search-form";
 import { AircraftList } from "./home/aircraft-list";
-import { countSplit, homeHeadline } from "./home/headline";
+import { countSplit, homeHeadline, homeOffer } from "./home/headline";
 import { HomeInAir, type HomeInAirData } from "./home/in-air";
 import { AirportBars } from "./home/rollout";
 import { HomeRouteSearch } from "./home/route-search";
@@ -232,15 +232,18 @@ function HomeTitle({ site, stats }: { site: SiteConfig; stats: ContentStats }) {
   const cfg = site.scope === "ALL" ? undefined : AIRLINES[site.scope];
   const headline =
     cfg && homeHeadline(cfg, stats.starlinkCount, stats.totalCount, stats.airlineCount);
-  if (!headline) return <>{site.brand.heading ?? site.brand.title}</>;
+  const counted = headline && {
+    name: headline.name,
+    line: `${headline.count} planes have Starlink${headline.owner ? `, per ${headline.owner}` : ""}`,
+  };
+  const head = (cfg && homeOffer(cfg, stats.starlinkCount)) ?? counted;
+  if (!head) return <>{site.brand.heading ?? site.brand.title}</>;
   return (
     <>
-      {headline.name}
+      {head.name}
       <span className="sr-only">: </span>
-      <span className="mt-1 block text-xl text-secondary sm:text-2xl">
-        {`${headline.count} planes have Starlink${headline.owner ? `, per ${headline.owner}` : ""}`}
-      </span>
-      {stats.split && !headline.owner && (
+      <span className="mt-1 block text-xl text-secondary sm:text-2xl">{head.line}</span>
+      {stats.split && !headline?.owner && (
         <>
           <span className="sr-only">: </span>
           <span className="mt-1 block text-sm font-normal text-muted">{stats.split}</span>
