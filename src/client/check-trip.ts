@@ -20,6 +20,7 @@ import {
 import { sisterLinkAttr } from "../airlines/sister-links";
 import { monthDay, shortDate } from "../components/ui/format";
 import type { AirportReader } from "../utils/typed-route";
+import { answerPath } from "./answer-path";
 import { localDay } from "./day-chips";
 import { esc } from "./esc";
 import type { CheckPages } from "./flight-search";
@@ -27,7 +28,6 @@ import {
   FAILED,
   FAILED_OPEN,
   airlineAnswerHtml,
-  answerPath,
   askAirlineSite,
   askHub,
   hubAnswerHtml,

@@ -3,7 +3,9 @@
  * sitemaps, and the dated and mistyped addresses they don't, has each of its
  * links to our own sites followed once: it opens a page, and the part of that
  * page it names is there. And a page about one day hands that day on: its
- * links to the route, the planner and the route's other flights keep it.
+ * links to the route, the planner and the route's other flights keep it. A
+ * list that names a flight's day hands that day to the press alone: the page
+ * as sent holds the flight's one address in search, for a crawler to find.
  *
  * Seeded on a fresh database: no outside request is made.
  */
@@ -13,7 +15,9 @@ import { afterAll, beforeAll, describe, expect, setSystemTime, test } from "bun:
 import { SITES } from "../src/airlines/registry";
 import { OWN_SITE_HOSTS } from "../src/airlines/sister-links";
 import { type AnswerContext, renderFlightAnswer } from "../src/client/flight-answer";
+import { dayAddress } from "../src/client/flight-day";
 import { checkPageLink } from "../src/client/flight-search";
+import { flightDay } from "../src/components/flight-day";
 import { isoDateDaysAgo } from "../src/database/sql/windows";
 import { INSTALL_LOG_VIAS } from "../src/observability/view-words";
 import { createApp } from "../src/server/app";
@@ -96,6 +100,15 @@ beforeAll(() => {
       addFlight(db, tail, fn, from, at, { arrivalAirport: to, airline, lastUpdated: now });
     }
   }
+  // One number, two legs on one day.
+  addFlight(db, "N1UA", "UA900", "ORD", now + 20 * 3600, {
+    arrivalAirport: "LAS",
+    lastUpdated: now,
+  });
+  addFlight(db, "N1UA", "UA900", "LAS", now + 25 * 3600, {
+    arrivalAirport: "DEN",
+    lastUpdated: now,
+  });
   addIndexingHistory(db, "N1UA", "DEN", "ORD", now);
   app = createApp(db);
 });
@@ -212,6 +225,76 @@ describe("a page about one day hands the day on", () => {
     const { html } = await open(TYPED[1]);
     const [link] = linksOf(html).filter(names(/^all-airlines site$/));
     expect(link.href).toBe(`https://${HUB}/check-flight/HA50/${DAY}`);
+  });
+});
+
+describe("a list that names a flight's day", () => {
+  interface Listed {
+    href: string;
+    day: string;
+    html: string;
+  }
+  const listedOn = (html: string): Listed[] =>
+    [...html.matchAll(/<a href="([^"]*)" data-day="([^"]*)"[\s\S]*?<\/a>/g)].map((m) => ({
+      href: plain(m[1]),
+      day: m[2],
+      html: m[0],
+    }));
+  const LISTS = [
+    `https://${UA}/`,
+    `https://${AS}/`,
+    `https://${UA}/fleet/N1UA`,
+    `https://${UA}/routes/ORD`,
+    `https://${AS}/routes/SEA`,
+  ];
+
+  test("a press opens that flight's answer for that day and leg", async () => {
+    for (const list of LISTS) {
+      const links = listedOn((await open(list)).html);
+      expect(links.length, list).toBeGreaterThan(1);
+      for (const { href, day } of links) {
+        const to = dayAddress(href, day);
+        const [date, origin, destination] = day.split(" ");
+        const { status, html } = await open(new URL(to ?? "/", list).href);
+        expect(status, `${list} ${to}`).toBe(200);
+        const config = JSON.parse(
+          html.match(/id="check-flight-config">([\s\S]*?)<\/script>/)?.[1] ?? "{}"
+        );
+        expect(config, `${list} ${to}`).toMatchObject({ date, leg: { origin, destination } });
+        // Our own rows answer it: opening it sends for no look-up.
+        expect(config.refresh, `${list} ${to}`).toBe(false);
+      }
+    }
+  });
+
+  test("the day is the departure's own at its airport, as the row prints it", async () => {
+    for (const host of [UA, AS]) {
+      for (const { day, html } of listedOn((await open(`https://${host}/`)).html)) {
+        const weekday = new Date(`${day.slice(0, 10)}T12:00:00Z`)
+          .toLocaleDateString("en-US", { weekday: "short", timeZone: "UTC" })
+          .toUpperCase();
+        expect(html).toContain(`departs ${weekday} `);
+      }
+    }
+    // 6 PM in Seattle is the next day in UTC.
+    const evening = Date.parse(`${DAY}T02:00:00Z`) / 1000;
+    expect(flightDay("SEA", "PDX", evening)["data-day"]).toBe(`${isoDateDaysAgo(0, now)} SEA PDX`);
+  });
+
+  test("an airport no table places keeps the UTC day the page reads, and a leg half known is left out", () => {
+    const at = Date.parse(`${DAY}T23:30:00Z`) / 1000;
+    expect(flightDay("ZZ9", "SEA", at)["data-day"]).toBe(DAY);
+    expect(flightDay("SEA", null, at)["data-day"]).toBe(DAY);
+    expect(dayAddress("/check-flight/UA1", DAY)).toBe(`/check-flight/UA1/${DAY}`);
+    expect(dayAddress("/check-flight/UA1", undefined)).toBeNull();
+  });
+
+  test("the page as sent holds no dated address, for a crawler to find", async () => {
+    for (const list of LISTS) {
+      const { html } = await open(list);
+      expect(html, list).not.toMatch(/check-flight\/[A-Z0-9]+\/\d{4}-\d{2}-\d{2}/);
+      for (const { href } of listedOn(html)) expect(href).toMatch(/^\/check-flight\/[A-Z]{2}\d+$/);
+    }
   });
 });
 
