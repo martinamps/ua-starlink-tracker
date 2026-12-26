@@ -45,7 +45,7 @@ import {
   restOfDaySentences,
   unansweredLegs,
 } from "../client/flight-answer";
-import type { AssignmentLogRow } from "../database/assignment-log";
+import { type AssignmentLogRow, departureLocalDate } from "../database/assignment-log";
 import type {
   DepartureSlot,
   FlightAssignmentRow,
@@ -1485,7 +1485,7 @@ async function usualVerdict(
   if (cfg.code === "QR") return resolveQatarLeg(reader, normalized, date, window, now, asked);
   if (cfg.statementRule) return statementVerdict(cfg, reader, normalized, date, window, now, asked);
 
-  const { rows, unequipped, journey } = assignmentRowsOn(
+  const { rows, wholeRows, unequipped, journey } = assignmentRowsOn(
     cfg,
     reader,
     normalized,
@@ -1527,7 +1527,7 @@ async function usualVerdict(
       normalized,
       date,
       window,
-      rows,
+      wholeRows,
       unequipped,
       deps,
       now
@@ -1556,7 +1556,7 @@ async function usualVerdict(
       normalized,
       date,
       window,
-      rows,
+      wholeRows,
       unequipped,
       shared,
       now
@@ -1912,8 +1912,9 @@ function conversionVerdict(
 
 /**
  * The schedule rows a date's answer is read from: the newest row of each
- * departure on the airport's local date, and for a community-source carrier
- * its unequipped rows beside them.
+ * departure on the airport's local date, for a community-source carrier its
+ * unequipped rows beside them, and, where no live lookup is made, the planes
+ * earlier lookups named on the legs the schedule doesn't hold.
  */
 function assignmentRowsOn(
   cfg: AirlineConfig,
@@ -1925,6 +1926,8 @@ function assignmentRowsOn(
   now: number
 ): {
   rows: FlightAssignmentRow[];
+  /** `rows` for an answer about the whole number, every leg of it. */
+  wholeRows: FlightAssignmentRow[];
   unequipped: UnequippedAssignment[];
   /** Every leg a through flight flies on the date, both nights' where two are held. */
   journey: DatedLeg[];
@@ -1944,18 +1947,26 @@ function assignmentRowsOn(
   const scheduledAll = newestPerDeparture(
     reader.getFlightAssignments(variants, window.queryStart, fetchEnd)
   );
-  const onDate = legsOnFlightDate<DatedLeg>(
-    date,
-    [...scheduledAll, ...unequippedAll],
-    window.start,
-    window.end,
-    unequippedHeld
-  );
+  // An answer made with no live lookup (the hub, a page's first paint) reads
+  // what an earlier lookup stored: a listed tail it named after our last read
+  // of that tail's schedule is on the flight as far as we know.
+  const readsBack = deps.lookupTail === null || deps.storedSightings;
+  const sightings = () => reader.getListedSightings(variants, window.queryStart, fetchEnd);
+  const onDateWith = (sighted: readonly FlightAssignmentRow[]) =>
+    legsOnFlightDate<DatedLeg>(
+      date,
+      [...scheduledAll, ...unequippedAll, ...sighted],
+      window.start,
+      window.end,
+      unequippedHeld
+    );
+  const sightedAll = readsBack ? sightings() : [];
+  const onDate = onDateWith(sightedAll);
   const unequipped = unequippedAll.filter((u) => onDate.has(u));
   // Both nights' legs, for telling a whole-journey ask from its first hop.
   const throughOn = throughLegsOnFlightDate<DatedLeg>(
     date,
-    [...scheduledAll, ...unequippedAll],
+    [...scheduledAll, ...unequippedAll, ...sightedAll],
     window.start,
     window.end
   );
@@ -1973,17 +1984,24 @@ function assignmentRowsOn(
   const scheduled = scheduledAll
     .filter((r) => onDate.has(r))
     .filter((r) => r.last_updated >= (supersededAt.get(r.departure_time) ?? 0));
-  // An answer made with no live lookup (the hub, a page's first paint) reads
-  // what an earlier lookup stored: a listed tail it named after our last read
-  // of that tail's schedule is on the flight as far as we know.
-  const sightings = () => {
-    const all = reader.getListedSightings(variants, window.queryStart, fetchEnd);
-    const on = legsOnFlightDate<DatedLeg>(date, all, window.start, window.end, [
-      ...scheduledAll,
-      ...unequippedHeld,
-    ]);
-    return all.filter((r) => on.has(r));
-  };
+  // Leg by leg: a number can fly one leg on a plane whose schedule we follow
+  // and the next on one only a lookup has named. Where the schedule holds a
+  // plane leaving the airport that day, its row answers for the leg.
+  const heldFrom = new Set(scheduled.map((r) => toIata(r.departure_airport)));
+  const notHeld = (r: FlightAssignmentRow) => !heldFrom.has(toIata(r.departure_airport));
+  // Beside a schedule that still holds another leg, a leg due out by now has
+  // most likely left, or waits for a plane our look-up came too early to name.
+  // Only one made since names it, and not once a read showed the leg gone.
+  const gone = (r: FlightAssignmentRow) =>
+    reader
+      .getAssignmentHistory(variants, departureLocalDate(r.departure_airport, r.departure_time))
+      .some((h) => h.departed_at && toIata(h.departure_airport) === toIata(r.departure_airport));
+  const toFly = (r: FlightAssignmentRow) =>
+    scheduled.length === 0 ||
+    r.departure_time > now ||
+    (r.last_updated >= r.departure_time && !gone(r));
+  const sighted = sightedAll.filter((r) => notHeld(r) && toFly(r));
+  const seen = sighted.filter((r) => onDate.has(r));
   // A leg that has left drops out of the schedule at its plane's next read,
   // and its own log row is never newer than that read, so the test above
   // can't pass for it. It is read from the flown record instead, and only
@@ -2003,8 +2021,8 @@ function assignmentRowsOn(
   // lookup from a swap's leftover.
   // A page's first paint (storedSightings) is left as it was: where a host
   // tells flown flights, the page does it in a card of its own (flownAnswerFor).
-  const flown = (held: readonly FlightAssignmentRow[]) => {
-    const heldFrom = new Set(held.map((r) => toIata(r.departure_airport)));
+  const flown = () => {
+    const seenFrom = new Set(seen.map((r) => toIata(r.departure_airport)));
     const departures = flownDepartureRecords(reader.getAssignmentHistory(variants, date), now);
     const dateOver = departures.every(({ dep }) =>
       datePassed({
@@ -2017,7 +2035,7 @@ function assignmentRowsOn(
     if (!dateOver) return [];
     const records = departures.filter(
       ({ dep, record, near, left, flagAsOfFlight }) =>
-        near && left && flagAsOfFlight && record.starlink === 1 && !heldFrom.has(dep)
+        near && left && flagAsOfFlight && record.starlink === 1 && !seenFrom.has(dep)
     );
     if (records.length === 0) return [];
     const flagged = reader.getFlaggedLogRows(variants, date);
@@ -2037,16 +2055,24 @@ function assignmentRowsOn(
       return rowOutcome(asScheduled) === "yes" ? [asScheduled] : [];
     });
   };
-  const stored = () => {
-    const seen = sightings();
-    if (deps.storedSightings) return seen;
-    return [...seen, ...flown(seen).sort((a, b) => a.departure_time - b.departure_time)];
-  };
-  const readsBack = deps.lookupTail === null || deps.storedSightings;
-  const rows = scheduled.length === 0 && readsBack ? stored() : scheduled;
-  const journey =
-    rows === scheduled ? [...scheduledAll, ...unequippedAll].filter((r) => throughOn.has(r)) : rows;
-  return { rows, unequipped, journey };
+  const nothingHeld = scheduled.length === 0 && readsBack;
+  const left =
+    nothingHeld && !deps.storedSightings
+      ? flown().sort((a, b) => a.departure_time - b.departure_time)
+      : [];
+  const rows = [...scheduled, ...seen, ...left];
+  const journey = nothingHeld
+    ? rows
+    : [...scheduledAll, ...unequippedAll, ...sighted].filter((r) => throughOn.has(r));
+  // Where a live lookup may be made, a schedule's yes for the whole number
+  // spares it, so nothing newer than the log will name the other legs' planes.
+  let wholeRows = rows;
+  if (!readsBack && rows.some((r) => rowOutcome(r) === "yes")) {
+    const all = sightings();
+    const on = onDateWith(all);
+    wholeRows = [...rows, ...all.filter((r) => on.has(r) && notHeld(r) && toFly(r))];
+  }
+  return { rows, wholeRows, unequipped, journey };
 }
 
 /**
