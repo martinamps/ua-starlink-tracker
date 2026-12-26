@@ -65,6 +65,7 @@ import {
   bandLabel,
   capitalize,
   lowerFirst,
+  noStarlinkPlaneSeen,
   zonedClock,
   zonedMinutes,
   zonedWeekday,
@@ -92,6 +93,7 @@ import { type ScopedReader, aggregatePenetration, createReaderFactory } from "..
 import { type KeptFlightLeg, type RouteFlightLeg, outranks } from "../database/route-flights";
 import { rowEvidence } from "../database/sql/equipped";
 import {
+  DAY_SEC,
   DEPARTURE_WINDOW_SEC,
   ROUTE_RECENT_DAYS,
   ROUTE_RECENT_SEC,
@@ -1435,6 +1437,12 @@ export interface RouteCompareResult {
    * routeOdds gives the share of the one seen. /api/compare-route leaves it out.
    */
   oneKindSeen?: true;
+  /**
+   * On a no_data pair with nonstops on record: none was seen this week, nor
+   * any of the airline's Starlink planes on it, as `reason` says. The share of
+   * a fleet none of whose Starlink planes flies the pair is no odds for it.
+   */
+  starlinkUnseen?: true;
 }
 
 const fmt = (n: number) => n.toLocaleString("en-US");
@@ -3062,6 +3070,38 @@ function bandsFlying(
   return seen;
 }
 
+/**
+ * A pair with a route page, and none of the airline's Starlink planes on it
+ * this week, either way round. Those are the planes we follow, so their
+ * absence over a week is news; a plane without Starlink shows only when
+ * someone looks its flight up, so an empty board alone says nothing of whether
+ * the route flies (Washington-Albany, seen by none, flew several times a day
+ * in October 2026). Either way round because a route flown one way is flown
+ * back, and many are held one way only. Not said of a pair held only from
+ * ferries, charters or diversions (leftOutOfRouteCensus): nobody can book
+ * Tampa-Milwaukee, and "may still fly it" would say otherwise. Asked only of an
+ * airline whose flights we log plane by plane (United), and not once the feed
+ * itself has been quiet for a day.
+ */
+export function starlinkUnseenOnPair(
+  reader: ScopedReader,
+  origin: string,
+  destination: string,
+  nowSec = unixNow()
+): boolean {
+  if (reader.scope === "ALL" || !AIRLINES[reader.scope]?.flightHistoryModel) return false;
+  if (nowSec - reader.getObservationAnchor() > DAY_SEC) return false;
+  if (!reader.routeHasData(origin, destination) && !reader.routeHasData(destination, origin)) {
+    return false;
+  }
+  if (reader.leftOutOfRouteCensus(origin, destination, nowSec)) return false;
+  const from = isoDateDaysAgo(ROUTE_RECENT_DAYS, nowSec);
+  return (
+    reader.getStarlinkPairDates(origin, destination, from, nowSec).length === 0 &&
+    !reader.starlinkDrawOnPair(origin, destination, nowSec - ROUTE_RECENT_SEC)
+  );
+}
+
 /** Said after a route answer whose pair has records, none of them this week. */
 const UNSEEN_THIS_WEEK = " · no flight seen this week";
 
@@ -3178,7 +3218,16 @@ export function compareRouteForAirline(
   const dated = (reason: string) => (thisWeek ? reason : reason + UNSEEN_THIS_WEEK);
 
   let result: RouteCompareResult;
-  if (seen.size === 1) {
+  if (!thisWeek && starlinkUnseenOnPair(reader, o, d)) {
+    result = {
+      ...brand(cfg),
+      kind: "no_data",
+      probability: -1,
+      breakdown: [],
+      reason: noStarlinkPlaneSeen(cfg.shortName),
+      starlinkUnseen: true,
+    };
+  } else if (seen.size === 1) {
     const sf = penArr.find((p) => seen.has(p.key))!;
     // We can prove the high-pen subfleet flies the route, but NOT that the
     // low-pen one doesn't (it's invisible to us). When the seen subfleet is
@@ -3269,11 +3318,12 @@ export function compareRoute(
   }
 
   // Every-carrier-no_data ⇒ garbage route ⇒ empty (the panel's empty-state copy
-  // covers it). If ANY carrier has data, keep the no_data rows for symmetry.
-  if (out.every((r) => r.kind === "no_data")) return [];
+  // covers it). If ANY carrier has data, or no Starlink plane on a pair it has
+  // flown, keep the no_data rows for symmetry.
+  if (out.every((r) => r.kind === "no_data" && !r.starlinkUnseen)) return [];
 
   // Sort: by upper bound desc, no_data last.
-  const rank = (r: RouteCompareResult) => (r.kind === "no_data" ? 0 : 1);
+  const rank = (r: RouteCompareResult) => (r.kind !== "no_data" ? 2 : r.starlinkUnseen ? 1 : 0);
   return out.sort((a, b) => rank(b) - rank(a) || (b.hi ?? b.probability) - (a.hi ?? a.probability));
 }
 
@@ -5704,11 +5754,18 @@ export interface RouteBaseline {
   n_observations: number;
   duration_hours: number;
   /**
-   * "great_circle" = no United nonstop has ever been observed on the pair; the
+   * "great_circle" = no United nonstop has ever been observed this way; the
    * duration is a distance estimate. "sparse_history" = a nonstop has been
    * seen only occasionally and may not operate on a given date.
    */
   duration_source: DurationSource;
+  /**
+   * A nonstop is on record, this way or back, none was seen this way this
+   * week, and no Starlink plane of the airline either way (starlinkUnseenOnPair).
+   * `probability` is then the mainline fleet's share, no odds of this nonstop,
+   * and every surface gives noStarlinkPlaneSeen in its place.
+   */
+  starlink_unseen?: true;
   /** 0 on a plane known to have no Starlink, as for such a leg of a trip. */
   expected_starlink_hours: number;
   /** On a search for today: every nonstop on record was due to leave by now, so
@@ -5862,6 +5919,7 @@ export function routeBaseline(
   // nonstop the board calls regular is never an occasional one here.
   const source: DurationSource =
     best?.established && duration.source === "sparse_history" ? "schedule" : duration.source;
+  const starlinkUnseen = best === null && starlinkUnseenOnPair(reader, o, d);
   return {
     route: `${o}-${d}`,
     flight_number: flightNumber,
@@ -5872,6 +5930,7 @@ export function routeBaseline(
     duration_source: source,
     expected_starlink_hours:
       best?.onDay?.basis === "no_starlink" ? 0 : probability * duration.hours,
+    ...(starlinkUnseen ? { starlink_unseen: true as const } : {}),
     ...(best?.departed ? { departed: true } : {}),
     ...(day && best?.onDay ? { on_date: { date: day.date, ...best.onDay } } : {}),
   };

@@ -87,6 +87,7 @@ import {
   approxProb,
   approxShare as approxShareLabel,
   bandLabel,
+  noStarlinkPlaneSeen,
   pct as pctLabel,
   probLabel,
   seenOnDays,
@@ -2495,6 +2496,8 @@ function buildAlternativesBlock(
         starlinkH: hours !== null ? approxShare(p, hours, fmtH) : "?",
         totalH,
       });
+    } else if (base?.starlink_unseen) {
+      notes.push(`${segment}: ${noStarlinkPlaneSeen(cfg.shortName)}`);
     } else if (noNonstop) {
       notes.push(
         `${segment}: no ${cfg.shortName} nonstop has been observed, so every option connects.`
@@ -2745,7 +2748,7 @@ function formatHubRouteComparison(
   }
   const results = compareRoute(getReader, origin, destination);
   const lookupLines = hubLookupRouteLines(getReader, origin, destination);
-  const answered = results.length > 0 || lookupLines.length > 0;
+  const answered = results.some((r) => r.kind !== "no_data") || lookupLines.length > 0;
   recordFlightLookup("mcp", answered ? "predicted" : "no_data", answered ? "low" : "none", "ALL");
   if (results.length === 0) {
     const lookupNames = HUB_LOOKUP_ONLY.map((a) => `${a.name} (${a.iata}…)`).join(", ");
@@ -2756,6 +2759,7 @@ function formatHubRouteComparison(
     );
   }
   const lines = results.map((r) => {
+    if (r.starlinkUnseen) return `- **${r.name}**: ${r.reason}`;
     if (r.kind === "no_data") return `- **${r.name}**: no route data yet`;
     return `- **${r.name}**: ${routeOdds(r)} Starlink${r.reason ? ` — ${r.reason}` : ""}`;
   });
@@ -3221,6 +3225,9 @@ function toolPlanStarlinkItinerary(
     ),
   ];
   const nonstopNote = routeOddsNote(cfg, reader, byOdds, orig, dest, dateStr || null)?.text;
+  const unseenLine = baseline?.starlink_unseen
+    ? `**Nonstop** (~${fmtBaseH(baseline.duration_hours)} flying): ${noStarlinkPlaneSeen("United")}`
+    : "";
   const baselineOdds = !baseline
     ? ""
     : baseline.departed
@@ -3231,7 +3238,9 @@ function toolPlanStarlinkItinerary(
           ? `**Nonstop baseline** (${baseline.flight_number ?? "typical nonstop"}${baseline.established === false ? ", seen once this week — may not be a regular nonstop" : ""}${dayNote}): ${nonstopStats}`
           : `**No United nonstop** ${orig}→${dest} has been observed, so every option connects (straight-line flying time ~${fmtBaseH(baseline.duration_hours)} for reference).`;
   const lowOdds = baseline?.departed ? null : baseline?.on_date?.note;
-  const baselineLine = [baselineOdds, lowOdds, nonstopNote].filter(Boolean).join("\n\n");
+  const baselineLine = [unseenLine || baselineOdds, lowOdds, nonstopNote]
+    .filter(Boolean)
+    .join("\n\n");
 
   // The planner searched nonstops alone for such a trip: say connections went
   // unchecked, never that no routing exists or that the nonstop is the answer.
@@ -3275,7 +3284,7 @@ function toolPlanStarlinkItinerary(
         : `otherwise advise the fastest United connection — ${baseline?.departed ? "today's nonstops on record were due to leave already" : "there is no nonstop to fall back on"}`;
     const why = empty ? `\n\n${emptyPlanMessage(empty, dest)}` : "";
     return textResult(
-      `${headline}${baselineLine ? `\n\n${baselineLine}` : ""}${why}\n\nNo reasonable path through the Starlink route graph connects these airports. This may be a mainline-only route, where fleet-wide coverage is much lower than on express.\n\n**Fallbacks**: (1) \`search_starlink_flights\` with just \`destination="${dest}"\` or \`origin="${orig}"\` — near-term assignments to Starlink aircraft may exist even when historical probability is low; (2) if the user has a specific flight, \`predict_flight_starlink\` for a per-flight estimate; (3) ${lastResort}.`
+      `${headline}${baselineLine ? `\n\n${baselineLine}` : ""}${why}\n\nNo reasonable path through the Starlink route graph connects these airports.${unseenLine ? "" : " This may be a mainline-only route, where fleet-wide coverage is much lower than on express."}\n\n**Fallbacks**: (1) \`search_starlink_flights\` with just \`destination="${dest}"\` or \`origin="${orig}"\` — near-term assignments to Starlink aircraft may exist even when historical probability is low; (2) if the user has a specific flight, \`predict_flight_starlink\` for a per-flight estimate; (3) ${unseenLine ? "otherwise advise checking with United whether its nonstop runs on the date, else the fastest United connection" : lastResort}.`
     );
   }
 
