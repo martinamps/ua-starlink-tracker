@@ -64,7 +64,7 @@ import {
   approxShare,
   bandLabel,
   capitalize,
-  longSourceDate,
+  lastFlownNonstop,
   lowerFirst,
   zonedClock,
   zonedMinutes,
@@ -3249,9 +3249,7 @@ export function compareRouteForAirline(
       kind: "no_data",
       probability: -1,
       breakdown: [],
-      reason: flownMonth
-        ? `${cfg.shortName} flew this nonstop in ${longSourceDate(flownMonth)}. We don't know which planes it used, so we have no Starlink share`
-        : "No route data yet",
+      reason: flownMonth ? lastFlownNonstop(cfg.shortName, flownMonth) : "No route data yet",
       ...(flownMonth ? { flownMonth } : {}),
     };
   }
@@ -5146,14 +5144,14 @@ export function emptyPlanMessage(why: EmptyPlanReason, destination: string): str
     case "no_route": {
       const odds = `Starlink odds of ${Math.round(MIN_LEG_PROBABILITY * 100)}% or more`;
       return why.max_stops === 0
-        ? `No nonstop with ${odds} flies between these airports.`
+        ? `No nonstop with ${odds} is on record between these airports.`
         : `No flights with ${odds} connect these airports within ${why.max_stops} stop${why.max_stops === 1 ? "" : "s"}.`;
     }
     case "nonstop_better":
       return `The ${why.flight_number} nonstop is the better trip: it flies in about ${hours(why.nonstop_hours)}, and each connection with Starlink odds takes longer${why.others_gated ? ": those near its time for a smaller share of Starlink, the rest for too little Starlink to be worth the extra time and stops" : " for a smaller share of Starlink"}, so none is listed.`;
     case "unplaced_airport": {
       const odds = `Starlink odds of ${Math.round(MIN_LEG_PROBABILITY * 100)}% or more`;
-      return `${why.airports.join(" and ")} ${why.airports.length === 1 ? "is" : "are"} not in our airport tables yet, so a connection can't be checked for how far out of the way it goes and none is listed. No nonstop with ${odds} flies between these airports.`;
+      return `${why.airports.join(" and ")} ${why.airports.length === 1 ? "is" : "are"} not in our airport tables yet, so a connection can't be checked for how far out of the way it goes and none is listed. No nonstop with ${odds} is on record between these airports.`;
     }
   }
 }
@@ -5701,11 +5699,14 @@ export interface RouteBaseline {
   n_observations: number;
   duration_hours: number;
   /**
-   * "great_circle" = no United nonstop has ever been observed on the pair; the
+   * "great_circle" = no record of ours holds a United nonstop on the pair; the
    * duration is a distance estimate. "sparse_history" = a nonstop has been
    * seen only occasionally and may not operate on a given date.
    */
   duration_source: DurationSource;
+  /** On a "great_circle" pair the government's on-time file has United flying:
+   * the newest month it did ("2026-10"), as the hub's comparison says. */
+  last_flown_month?: string;
   /** 0 on a plane known to have no Starlink, as for such a leg of a trip. */
   expected_starlink_hours: number;
   /** On a search for today: every nonstop on record was due to leave by now, so
@@ -5851,6 +5852,7 @@ export function routeBaseline(
   // nonstop the board calls regular is never an occasional one here.
   const source: DurationSource =
     best?.established && duration.source === "sparse_history" ? "schedule" : duration.source;
+  const lastFlown = source === "great_circle" ? reader.getLastCensusMonth(o, d, unixNow()) : null;
   return {
     route: `${o}-${d}`,
     flight_number: flightNumber,
@@ -5859,6 +5861,7 @@ export function routeBaseline(
     n_observations: pred ? pred.n_observations : 0,
     duration_hours: duration.hours,
     duration_source: source,
+    ...(lastFlown ? { last_flown_month: lastFlown } : {}),
     expected_starlink_hours:
       best?.onDay?.basis === "no_starlink" ? 0 : probability * duration.hours,
     ...(best?.departed ? { departed: true } : {}),

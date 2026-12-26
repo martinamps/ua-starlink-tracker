@@ -16,6 +16,7 @@ interface Breakdown {
 }
 
 interface CompareResult {
+  airline: string;
   kind: string;
   name: string;
   shortName?: string;
@@ -26,6 +27,8 @@ interface CompareResult {
   accentText?: string;
   accentColor?: string;
   routePlannerBase?: string | null;
+  /** The pair's route page on the airline's own site, or null where none answers it. */
+  page?: string | null;
   breakdown?: Breakdown[];
 }
 
@@ -56,9 +59,14 @@ function tip(cls: string, tipText: string, inner: string): string {
   return `<span class="${cls} tip" tabindex="0" data-tip="${tipText}">${inner}</span>`;
 }
 
+/** The planner's own search: it answers every pair, where /route-planner/IAH/JAN
+ * is a 404 for a pair the airline has no record of. */
+const plannerSearch = (base: string, O: string, D: string) =>
+  `${base}?origin=${O}&destination=${D}`;
+
 export function renderResult(a: CompareResult, O: string, D: string): string {
   const color = a.accentText || a.accentColor || "var(--color-accent)";
-  const rp = a.routePlannerBase ? `${a.routePlannerBase}/${O}/${D}` : null;
+  const rp = a.routePlannerBase ? (a.page ?? plannerSearch(a.routePlannerBase, O, D)) : null;
   if (a.kind === "no_data") {
     // A month it was flown is an answer, so it isn't dimmed like a gap.
     const [box, name, line] = a.flownMonth
@@ -121,7 +129,9 @@ export function wireRouteCompare(): void {
         footer?.classList.remove("hidden");
         // The hub has no planner of its own; United's is the one that exists.
         if (plannerLink)
-          plannerLink.href = `${plannerLink.href.replace(/\/route-planner.*$/, "/route-planner")}/${O}/${D}`;
+          plannerLink.href =
+            results.find((r) => r.airline === "UA")?.page ??
+            plannerSearch(plannerLink.href.replace(/\/route-planner.*$/, "/route-planner"), O, D);
       })
       .catch(() => {
         out.textContent = "Lookup failed.";

@@ -224,6 +224,7 @@ export const AIRPORT_TZ: Record<string, string> = {
   EAU: "America/Chicago",
   FOD: "America/Chicago",
   GPT: "America/Chicago",
+  HEZ: "America/Chicago",
   HYS: "America/Chicago",
   JAN: "America/Chicago",
   JMS: "America/Chicago",

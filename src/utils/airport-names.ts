@@ -277,6 +277,7 @@ export const AIRPORT_NAMES: Record<string, readonly [city: string, airport?: str
   HDN: ["Steamboat Springs/Hayden"],
   HEL: ["Helsinki"],
   HER: ["Heraklion"],
+  HEZ: ["Natchez"],
   HGH: ["Hangzhou"],
   HHH: ["Hilton Head Island"],
   HKG: ["Hong Kong"],

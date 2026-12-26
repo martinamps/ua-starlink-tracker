@@ -260,6 +260,7 @@ export const AIRPORT_COORDS: Record<string, readonly [number, number]> = {
   HDN: [40.4812, -107.2180],
   HEL: [60.3184, 24.9633],
   HER: [35.3397, 25.1803],
+  HEZ: [31.6148, -91.2973],
   HGH: [30.2361, 120.4289],
   HHH: [32.2244, -80.6975],
   HKG: [22.3118, 113.9149],

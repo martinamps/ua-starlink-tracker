@@ -5,7 +5,9 @@
 import type { Database } from "bun:sqlite";
 import { afterAll, beforeEach, describe, expect, setSystemTime, test } from "bun:test";
 import { AIRLINES, SITES } from "../src/airlines/registry";
+import { esc } from "../src/client/esc";
 import { renderResult } from "../src/client/route-compare";
+import { type PlanBody, renderResults } from "../src/client/route-planner";
 import { createReaderFactory } from "../src/database/reader";
 import { getLastCensusMonth } from "../src/database/route-flights";
 import { compareRoute, compareRouteForAirline } from "../src/scripts/starlink-predictor";
@@ -16,7 +18,7 @@ const HUB = SITES.airline.canonicalHost;
 const at = (iso: string) => Date.parse(iso) / 1000;
 const NOW = at("2026-12-26T12:00:00Z");
 const JACKSON =
-  "United flew this nonstop in October 2026. We don't know which planes it used, so we have no Starlink share";
+  "United flew this nonstop in October 2026. We don't know which planes it used, so we can't give its Starlink odds. Check with United whether it still flies.";
 let db: Database;
 
 /** A month of the file: flights completed one way. */
@@ -60,12 +62,16 @@ describe("the month a pair was last flown", () => {
     expect(month("EWR", "ANC")).toBe("2026-08");
   });
 
-  test("weekly counts; a football weekend's extra flights don't", () => {
+  test("weekly counts; a few extra flights don't", () => {
     flew("2026-10", "IAH", "BZN", 4);
     flew("2026-10", "SFO", "SBN", 3);
     flew("2026-10", "SBN", "SFO", 3);
     expect(month("IAH", "BZN")).toBe("2026-10");
     expect(month("SFO", "SBN")).toBeNull();
+    // A summer route: weekly in August, one last flight in September.
+    flew("2026-08", "EWR", "BGR", 5);
+    flew("2026-09", "EWR", "BGR", 1);
+    expect(month("BGR", "EWR")).toBe("2026-09");
   });
 
   test("a year back and no further, whatever the hour", () => {
@@ -142,6 +148,15 @@ describe("the comparison", () => {
     const drawn = renderResult(body.results[0], "IAH", "JAN");
     expect(drawn).toContain("United flew this nonstop in October 2026.");
     expect(drawn).not.toContain("%<");
+    // /route-planner/IAH/JAN is a 404 with no record of the pair, so every
+    // airline's link runs the planner's search; a pair with a page links it.
+    for (const r of body.results.filter((r: { routePlannerBase?: string }) => r.routePlannerBase)) {
+      expect(renderResult(r, "IAH", "JAN"), r.airline).toContain(
+        `href="${r.routePlannerBase}?origin=IAH&amp;destination=JAN"`
+      );
+    }
+    const page = "https://unitedstarlinktracker.com/route-planner/SFO/EWR";
+    expect(renderResult({ ...body.results[0], page }, "SFO", "EWR")).toContain(`href="${page}"`);
     expect(renderResult({ ...body.results[0], flownMonth: undefined }, "IAH", "JAN")).toContain(
       "No route data yet"
     );
@@ -150,5 +165,34 @@ describe("the comparison", () => {
       (await mcpTool(app, HUB, "predict_route_starlink", { origin, destination })).text;
     expect(await ask("IAH", "JAN")).toContain(`**United Airlines**: ${JACKSON}`);
     expect(await ask("SFO", "FAI")).toContain("No route data for SFO→FAI");
+  });
+
+  test("United's planner and its assistants say the same, never that there is no nonstop", async () => {
+    const app = createApp(db);
+    const host = SITES.united.canonicalHost;
+    const plan = async (o: string, d: string) =>
+      (await jsonOf(app, `/api/plan-route?origin=${o}&destination=${d}`, host)) as PlanBody;
+    const drawn = async (o: string, d: string) => {
+      const out = { innerHTML: "" };
+      renderResults(out, await plan(o, d), false);
+      return out.innerHTML;
+    };
+    expect(await plan("IAH", "JAN")).toMatchObject({ baseline: { last_flown_month: "2026-10" } });
+    expect((await plan("SFO", "FAI")).baseline).not.toHaveProperty("last_flown_month");
+    expect(await drawn("IAH", "JAN")).toContain(esc(JACKSON));
+    expect(await drawn("IAH", "JAN")).not.toContain("No United nonstop");
+    expect(await drawn("SFO", "FAI")).toContain("No United nonstop");
+    // The planner says it only of airports the tables place, Natchez too.
+    flew("2026-10", "HEZ", "IAH", 26);
+    expect(await drawn("IAH", "HEZ")).toContain(esc(JACKSON));
+
+    for (const tool of ["plan_starlink_itinerary", "predict_route_starlink"]) {
+      const ask = async (origin: string, destination: string) =>
+        (await mcpTool(app, host, tool, { origin, destination })).text;
+      const jackson = await ask("IAH", "JAN");
+      expect(jackson, tool).toContain(JACKSON);
+      expect(jackson, tool).not.toMatch(/no united nonstop|there is no nonstop|mainline-only/i);
+      expect(await ask("SFO", "FAI"), tool).toMatch(/no united nonstop/i);
+    }
   });
 });

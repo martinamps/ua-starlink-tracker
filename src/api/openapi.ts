@@ -431,6 +431,9 @@ const SCHEMAS: Record<string, Schema> = {
             probability: num(),
             n_observations: int(),
             duration_hours: num(),
+            last_flown_month: str(
+              "Only where we hold no nonstop on the pair: the newest month the airline is known to have flown it nonstop, as YYYY-MM."
+            ),
             expected_starlink_hours: num("0 on a plane known to have no Starlink."),
             departed: bool(
               "Only true, on a search for today: every nonstop on record was due to leave by now."
