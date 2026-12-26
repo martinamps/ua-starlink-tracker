@@ -26,7 +26,14 @@ import type { Aircraft, Flight } from "../../types";
 import { toIata } from "../../utils/airport-code";
 import { airportTimezone } from "../../utils/airport-tz";
 import { PROVIDER_LABEL } from "../fleet/providers";
-import { Panel, SECTION_WIDE, SectionTitle, SkipLink, SkipTarget } from "../layout";
+import {
+  AIRCRAFT_LIST_ANCHOR,
+  Panel,
+  SECTION_WIDE,
+  SectionTitle,
+  SkipLink,
+  SkipTarget,
+} from "../layout";
 import { fmt, formatPillTime } from "../ui/format";
 import { Pill } from "../ui/tone";
 
@@ -309,7 +316,7 @@ export function AircraftList({
       : `${fmt(shown.length)} of ${fmt(aircraft.length)}`;
 
   return (
-    <Panel pad="none" className={`${SECTION_WIDE} overflow-hidden`}>
+    <Panel id={AIRCRAFT_LIST_ANCHOR} pad="none" className={`${SECTION_WIDE} overflow-hidden`}>
       {/* Each row is a link, its flight pills and a "+N" button: without this a
           keyboard heading for what follows walks every one of them. */}
       {shown.length > 0 && <SkipLink to="aircraft-list-end">Skip the aircraft list</SkipLink>}

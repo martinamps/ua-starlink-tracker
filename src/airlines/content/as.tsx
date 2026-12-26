@@ -10,7 +10,7 @@ import {
   partnerIsByType,
   statsParts,
 } from "../published-count";
-import { AIRLINES, airlineHomeUrl } from "../registry";
+import { AIRLINES } from "../registry";
 import { fleetTargetSentence } from "./fleet-target";
 import type { AirlineContent, ContentStats, HeroProps } from "./index";
 import { freeAndFleetNote } from "./opening-note";
@@ -313,7 +313,7 @@ export const content: AirlineContent = {
             flight check
           </a>{" "}
           here. See{" "}
-          <a href={airlineHomeUrl("HA")} className={LINK}>
+          <a href="/fleet" className={LINK}>
             Hawaiian's aircraft
           </a>
           .

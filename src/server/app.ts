@@ -3353,6 +3353,7 @@ const chartTimelinePage = (ctx: RequestContext, timeline: ChartTimeline) => {
       named: namedTailDays(ctx),
       facts,
       partnerLabels: (cfg.programmePartners?.partners ?? []).map((p) => p.label),
+      typePages: findableAircraftPages(ctx).map((d) => d.slug),
     },
     200,
     latest.asOf
@@ -10872,6 +10873,12 @@ function hubFormNumber(url: URL): string | undefined {
   return typed || undefined;
 }
 
+/** The day beside that number (?date=), where it is a real one. */
+function hubFormDate(url: URL): string | undefined {
+  const day = url.searchParams.get("date") ?? "";
+  return isRealIsoDate(day) ? day : undefined;
+}
+
 const homePage: Handler = async (ctx) => {
   const { reader, tenant, site } = ctx;
   const content = getContent(tenant);
@@ -10947,6 +10954,7 @@ const homePage: Handler = async (ctx) => {
             : undefined,
         hubLinks: isHub ? hubHomeLinks(ctx) : undefined,
         typedFlightNumber: isHub ? hubFormNumber(ctx.url) : undefined,
+        typedDate: isHub ? hubFormDate(ctx.url) : undefined,
         flownAirports: isHub ? hubFlownAirports(ctx.getReader) : undefined,
         programme,
         fleetTypes: homeFleetTypes(ctx),

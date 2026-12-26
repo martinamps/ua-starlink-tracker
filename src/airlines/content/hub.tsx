@@ -234,6 +234,7 @@ const HubHero = ({
   recentInstalls = [],
   hubLinks,
   typedFlightNumber,
+  typedDate,
   flownAirports,
 }: HeroProps) => {
   return (
@@ -254,6 +255,7 @@ const HubHero = ({
           id="hub-check-flight"
           mode="check-any"
           flightNumber={typedFlightNumber}
+          date={typedDate}
           flownAirports={flownAirports}
           prefillDate
           hideLabels
