@@ -30,6 +30,7 @@ import {
   sectionOf,
   utc,
 } from "./helpers";
+import { expectLastingDescription } from "./lasting-description";
 
 const UA = SITES.united.canonicalHost;
 const HUB = SITES.airline.canonicalHost;
@@ -247,6 +248,8 @@ const visible = (page: string) =>
     .replace(/<[^>]+>/g, " ")
     .replace(/\s+/g, " ");
 const meta = (page: string) => page.match(/<meta name="description" content="([^"]*)"/)?.[1] ?? "";
+const shared = (page: string) =>
+  page.match(/<meta property="og:description" content="([^"]*)"/)?.[1] ?? "";
 const api = (flight: string) =>
   jsonOf(app, `/api/check-flight?flight_number=${flight}&date=${DATE}`, UA);
 const hub = (flight: string) =>
@@ -274,7 +277,8 @@ test.each(kinds)("a plane %s: its own page", async (_name, k) => {
 describe("a flight on a plane whose page says Not confirmed", () => {
   test.each(OPEN)("%s: the undated page", async (_name, k) => {
     const page = await html(`/check-flight/${k.flight}`);
-    expect(meta(page)).toStartWith("Not confirmed: ");
+    expect(shared(page)).toStartWith("Not confirmed: ");
+    expectLastingDescription(meta(page));
     const said = visible(page);
     expect(said).toContain("Not confirmed : as of");
     expect(said).toContain(`${note(k)} Don't count on Starlink on this flight.`);
@@ -357,7 +361,7 @@ describe("a flight on any other plane without Starlink", () => {
     const { tail, flight } = CONTRADICTED;
     const words = async () => [
       meta(await html(`/fleet/${tail}`)).split(".")[0],
-      meta(await html(`/check-flight/${flight}`)).split(":")[0],
+      shared(await html(`/check-flight/${flight}`)).split(":")[0],
       row(await html("/newly-equipped"), tail).match(/(No|Not confirmed) ?: our check read/)?.[1],
       "not_confirmed" in (await api(flight)) ? "Not confirmed" : "No",
     ];

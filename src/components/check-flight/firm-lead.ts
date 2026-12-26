@@ -203,11 +203,13 @@ export const SWAP_CAVEAT =
 const SWAP_NOTE = "Aircraft can be swapped before departure.";
 
 /**
- * The same answer for the search description of a page that opens with
- * firmLead: the answer word, the tail and the aircraft phrase are firmLead's
- * own, so the snippet and the page cannot disagree. A search engine keeps a
- * snippet for days, so it stays dated twice (when the assignment was seen, and
- * the departure's day) and is true however late it is read. Dates are short
+ * The same answer for the share text (og:description) of a page that opens
+ * with firmLead: the answer word, the tail and the aircraft phrase are
+ * firmLead's own, so the preview and the page cannot disagree. A preview is
+ * kept for days, so it stays dated twice (when the assignment was seen, and
+ * the departure's day) and is true however late it is read. The search
+ * description is kept for weeks, where one day's answer is true but of no more
+ * use: it gives the usual one (usual.ts, usualDescription). Dates are short
  * to fit `max`, and the swap note is added only when the whole of it fits.
  * Where the page opens on a departure we hold no answer for, so does this:
  * that leg and day first, then the assigned one under its own date.
@@ -291,7 +293,7 @@ const shortLeg = (flight: FlightFacts, u: UnheldDeparture) =>
   u.origin === null ? flight.flightNumber : `${flight.flightNumber} ${u.origin}–${u.destination}`;
 
 /**
- * The search description of a page that opens with a cancelled departure and
+ * The share text of a page that opens with a cancelled departure and
  * holds no assigned one after it. `usual`: the page's figure for other dates,
  * said when the whole of it fits.
  */

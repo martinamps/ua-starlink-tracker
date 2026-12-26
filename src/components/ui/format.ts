@@ -276,6 +276,10 @@ export function longDate(input: DateInput | null | undefined): string | undefine
     : undefined;
 }
 
+/** "September 2026" for the month a date falls in: a figure that drifts over
+ * weeks, in copy read long after it was written. */
+export const longMonth = (input: DateInput) => utc(input, { month: "long", year: "numeric" });
+
 /** "Sep 21, 2026". */
 export const shortDate = (input: DateInput) =>
   utc(input, { month: "short", day: "numeric", year: "numeric" });
