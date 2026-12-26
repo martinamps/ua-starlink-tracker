@@ -287,6 +287,7 @@ import {
   renderFlightAnswer,
   seenNote,
   shareOffered,
+  typeRuleYes,
   unansweredLegs,
 } from "../client/flight-answer";
 import AircraftTypePage from "../components/aircraft-type-page";
@@ -333,6 +334,7 @@ import {
 } from "../components/check-flight/flown-answer";
 import { sightingsShort } from "../components/check-flight/sightings";
 import type { FlownAnswer } from "../components/check-flight/types";
+import { type UnseenFlight, unseenLead } from "../components/check-flight/unseen";
 import { otherDatesLine } from "../components/check-flight/usual";
 import CheckTripPage from "../components/check-trip-page";
 import ChromePage, {
@@ -652,6 +654,7 @@ import {
   typedTail,
 } from "./typed-dead-ends";
 import { unheldBeforeLead } from "./unheld-departures";
+import { unseenFlight } from "./unseen-flight";
 import { VIEW_TAP_PATH, viewTap } from "./view-count";
 import { recordWatchCtaShown, sameDayAlternativesField, watchFeed } from "./watch";
 
@@ -5650,6 +5653,8 @@ function permalinkConversion(
   }
 }
 
+const withUnseen = (unseen: UnseenFlight | null) => (unseen ? { unseen } : {});
+
 const withOddsNote = (note: OddsNote | null) => (note ? { oddsNote: note } : {});
 
 /** The flight's figure for the permalink, its asked leg's when the page is
@@ -5757,6 +5762,7 @@ function permalinkTypeRule(
         label: answer.sf.label,
         ...(aircraft ? { aircraft: aircraft.sentence } : {}),
         ...(aircraft?.count ? { count: quotedCount(aircraft.count) } : {}),
+        ...(pen.pct >= 1 && !aircraft ? withUnseen(unseenFlight(cfg, reader, flightNumber)) : {}),
         ...(isBandShare(answer)
           ? {
               fleetWide: chart
@@ -5834,6 +5840,8 @@ function flightMetaAnswer(
       return " None of the aircraft we checked on it had Starlink.";
     }
   }
+  const unseen = facts.typeRule?.unseen;
+  if (unseen) return ` ${unseenLead(flightNumber, unseen, unixNow())}.`;
   try {
     if (cfg.flightHistoryModel) {
       const pred = predictLegOrFlight(reader, flightNumber);
@@ -5888,7 +5896,9 @@ export function datedPageLines(
     ? `${plane ? ` ${plane}` : ""} ${SWAP_CAVEAT}`
     : forecast
       ? ` ${forecastNote(dated.body, answerCtx)}`
-      : "";
+      : answer.rest
+        ? ` ${answer.rest}`
+        : "";
   const day = monthDay(dated.date, answerCtx.nowSec);
   // Plain text, a tail number or type name from outside feeds included: the
   // template escapes each value once as it fills the page (renderHtml), so
@@ -6235,6 +6245,7 @@ async function datedShown(
       ...(verdict.kind === "prediction" && verdict.unassigned
         ? { lowOddsNote: unassignedNote(verdict.unassigned, cfg.shortName) }
         : {}),
+      ...(typeRuleYes(body) ? withUnseen(unseenFlight(cfg, reader, flightNumber)) : {}),
       ...withOddsNote(
         verdict.kind === "prediction" && !legOffRoute(verdict)
           ? flightOddsNote(
@@ -7011,6 +7022,7 @@ const checkFlightPage: Handler = async (ctx) => {
           flown,
           ...(flownReports.length > 0 ? { flownReports } : {}),
           unknownFlight: fn,
+          ...withUnseen(date ? null : (permalinkTypeRule(reader, cfg, fn)?.unseen ?? null)),
           noticeKey: pageNoticeKey(ctx, dated),
           flightScore: unitedFlightScore(ctx, cfg, reader),
         }
