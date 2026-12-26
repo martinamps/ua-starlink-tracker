@@ -172,6 +172,16 @@ describe("hub /routes/{origin}-{destination}", () => {
     expect(html).toContain(`href="https://${UA}/route-planner/SFO/ORD"`);
   });
 
+  test("only an airline whose planner plans connections offers them", async () => {
+    const html = await (await page("/routes/SFO-ORD")).text();
+    const text = readableText(html).replace(/<!-- -->/g, "");
+    // Alaska flies the pair too, but its planner only lists nonstops.
+    expect(text).toContain("AS999");
+    expect(text).toContain("United connections");
+    expect(text).not.toContain("Alaska connections");
+    expect(html).not.toContain(`https://${AS_HOST}/route-planner`);
+  });
+
   test("the assigned Starlink plane ranks first, as on the airline's board", async () => {
     const html = await (await page("/routes/SFO-ORD")).text();
     expect(html.indexOf(">UA100<")).toBeLessThan(html.indexOf(">UA200<"));

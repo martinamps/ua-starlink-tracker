@@ -27,7 +27,8 @@ export interface HubRouteAirline {
   board: RouteFlightBoard;
   /** The page may say no nonstop of its was seen this week (notSeen). */
   notSeen: boolean;
-  /** The pair's route page on the airline's own live site, when it has one. */
+  /** The pair's route page on the airline's own live site, the way to its
+   * connections: null where the airline has none, or a planner that plans none. */
   routePage: string | null;
 }
 
@@ -156,9 +157,10 @@ export function buildHubRouteBoard(
       shortName: cfg.shortName,
       board,
       notSeen: board.flights.length === 0 && notSeen(cfg, reader, origin, destination),
-      routePage: planner
-        ? `https://${planner.canonicalHost}/route-planner/${origin}/${destination}`
-        : null,
+      routePage:
+        planner && cfg.flightHistoryModel
+          ? `https://${planner.canonicalHost}/route-planner/${origin}/${destination}`
+          : null,
     });
     for (const row of board.flights) {
       rows.push({
