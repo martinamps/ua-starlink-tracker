@@ -45,22 +45,19 @@ export function unseenFlight(
       )
       .map((r) => Math.min(r.departure_time ?? 0, now)),
   ];
-  const lastSeen = Math.max(0, ...seen);
-  if (lastSeen >= anchor - FLIGHT_UNSEEN_DAYS * DAY_SEC) return null;
-  return { lastSeen: lastSeen || null };
+  // The schedules and logged planes say how lately it flew. Where they hold
+  // nothing of the number, any other record of it still says it is real.
+  const lastSeen =
+    Math.max(0, ...seen) ||
+    reader.lastFlightNumberRecord(buildFlightLookupVariants(cfg, flightNumber), now);
+  if (lastSeen === null) return { lastSeen };
+  return lastSeen > 0 && lastSeen < anchor - FLIGHT_UNSEEN_DAYS * DAY_SEC ? { lastSeen } : null;
 }
 
-/**
- * Nothing of ours has ever shown the number, so a page may ask for a second
- * look at it. Wider than unseenFlight, which reads schedules and logged planes:
- * United's flights on planes without Starlink are seen by the ADS-B sweep
- * alone, which writes no route, and a lookup can return a flight before its
- * aircraft is named.
- */
-export function neverSeen(cfg: AirlineConfig, reader: ScopedReader, flightNumber: string): boolean {
-  return (
-    unseenFlight(cfg, reader, flightNumber)?.lastSeen === null &&
-    reader.getAdsbFlightDrawsFor(flightNumber, 0).length === 0 &&
-    !reader.wasDepartureReturned(buildAirlineFlightNumberVariants(cfg, flightNumber), null)
-  );
-}
+/** No record of ours (FLIGHT_NUMBER_RECORDS) has ever shown the number, so a
+ * page may ask for a second look at it. */
+export const neverSeen = (
+  cfg: AirlineConfig,
+  reader: ScopedReader,
+  flightNumber: string
+): boolean => unseenFlight(cfg, reader, flightNumber)?.lastSeen === null;

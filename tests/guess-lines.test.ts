@@ -161,9 +161,19 @@ describe("an unseen number above United's own", () => {
     expect(await card(PARTNER, 900)).toContain(`${NOTE} ${NOT_ON_SALE_NOTE}`);
   });
 
-  test("one of our own planes flew under it: no word of partners before a date is picked", async () => {
+  test("one of our own planes flew under it: no word of partners", async () => {
     seenRoute("UA8111", now - 3600);
-    expect(await page(SITES.united, "/check-flight/UA8111")).not.toContain("partner airlines");
+    for (const path of ["/UA8111", `/UA8111/${day(20)}`]) {
+      expect(await page(SITES.united, `/check-flight${path}`)).not.toContain("partner airlines");
+    }
+  });
+
+  test("its calendar event promises an aircraft only if it is one of United's", async () => {
+    const pending = "a yes or no once we see it assigned";
+    const partner = await page(SITES.united, `/check-flight/${PARTNER}/${day(20)}`);
+    expect(partner).toContain("only if we see one of United's own planes on the flight.");
+    expect(partner).not.toContain(pending);
+    expect(await page(SITES.united, `/check-flight/${UNKNOWN}/${day(20)}`)).toContain(pending);
   });
 
   test("a plane that a look-up has found is not called a partner's", () => {
