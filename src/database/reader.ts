@@ -225,6 +225,7 @@ import {
   listingTimes,
   routeOutlookFor,
 } from "./outlook";
+import { type RadarPairFlight, getRadarPairFlights } from "./radar-pairs";
 import type { ProgrammeHeadline } from "./roster";
 import {
   type KeptFlightLeg,
@@ -278,6 +279,12 @@ const AIRPORT_HISTORY_MEMO = { ttlSec: 900, maxEntries: 1 };
 // cache is keyed by a caller's URL, so it has a hard ceiling.
 const OUTLOOK_MEMO = { ttlSec: 900, maxEntries: 1 };
 const ROUTE_OUTLOOK_CACHE = { ttlSec: 900, maxEntries: 512 };
+/**
+ * A pair the census lists reads three weeks of departures (~0.1s at live
+ * size). An answer needs two dates, so an hour's age can't change it by more
+ * than that. Keyed by a caller's URL as well.
+ */
+const RADAR_PAIR_CACHE = { ttlSec: 3600, maxEntries: 512 };
 
 export type Scope = AirlineCode | "ALL";
 
@@ -489,8 +496,11 @@ export interface ScopedReader {
    * flown_assignments' year included, with when the log first held it (the
    * odds replay's log as of a past ask). */
   getKeptFlightLegs(fromDate: string): KeptFlightLeg[];
-  /** Marketed numbers the log's week and the flown record's year hold on a pair, one way round, on two days or more. */
+  /** Marketed numbers the log's week and the flown record's year hold on a pair, one way round, under the route cache's history rule. */
   getFlownRouteNumbers(origin: string, destination: string): string[];
+  /** Departures the ADS-B sweep saw make a pair a route these three weeks,
+   * either way round, read at most an hour ago. UA only, as getAdsbFlightDraws. */
+  getRadarPairFlights(origin: string, destination: string, nowSec: number): RadarPairFlight[];
   /** Local dates from `fromDate` on when the airline's own Starlink planes flew
    * a pair or are due to, either way round, whatever number they flew under. */
   getStarlinkPairDates(
@@ -803,6 +813,16 @@ function buildReader(db: Database, scope: Scope): ScopedReader {
   const outlookMemo = memo<AirlineOutlook>(OUTLOOK_MEMO);
   const listingMemo = memo<ReadonlyMap<string, number | null>>(OUTLOOK_MEMO);
   const routeOutlookCache = lruCache<RouteOutlookResult | null>(ROUTE_OUTLOOK_CACHE);
+  const radarPairCache = lruCache<RadarPairFlight[]>(RADAR_PAIR_CACHE);
+  const radarPairFlights = (o: string, d: string, nowSec: number): RadarPairFlight[] => {
+    const key = [o, d].sort().join("-");
+    let flights = radarPairCache.get(key, nowSec);
+    if (!flights) {
+      flights = getRadarPairFlights(db, "UA", o, d, nowSec);
+      radarPairCache.set(key, flights, nowSec);
+    }
+    return flights;
+  };
   const programmePartners = scope !== "ALL" && Boolean(AIRLINES[scope]?.programmePartners);
   const rolloutOutlook = (): AirlineOutlook | null =>
     scope === "ALL" || !hasBacktestedOutlook(scope)
@@ -985,6 +1005,7 @@ function buildReader(db: Database, scope: Scope): ScopedReader {
     getAllFlightLegs: () => getAllFlightLegs(db, soleAirline()),
     getKeptFlightLegs: (from) => getKeptFlightLegs(db, soleAirline(), from),
     getFlownRouteNumbers: (o, d) => getFlownRouteNumbers(db, soleAirline(), o, d),
+    getRadarPairFlights: (o, d, now) => (scope === "UA" ? radarPairFlights(o, d, now) : []),
     getStarlinkPairDates: (o, d, from, now) =>
       getStarlinkPairDates(db, soleAirline(), o, d, from, now),
     partnerReader: (code) => buildReader(db, code),

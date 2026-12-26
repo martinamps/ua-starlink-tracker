@@ -654,7 +654,8 @@ export function airportDistanceMiles(a: string, b: string): number | null {
   return milesBetween(ca[0], ca[1], cb[0], cb[1]);
 }
 
-function milesBetween(aLat: number, aLon: number, bLat: number, bLon: number): number {
+/** Great-circle statute miles between two positions. */
+export function milesBetween(aLat: number, aLon: number, bLat: number, bLon: number): number {
   const dLat = rad(bLat - aLat);
   const dLon = rad(bLon - aLon);
   const h =

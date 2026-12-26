@@ -227,6 +227,7 @@ import {
 } from "./sql/listed-not-counted";
 import { heldOnFutureTabSql } from "./sql/sightings";
 import {
+  CENSUS_MONTHS_SQL,
   DAY_SEC,
   DEPARTURE_WINDOW_HOURS,
   DEPARTURE_WINDOW_SEC,
@@ -3648,7 +3649,7 @@ export function getServedRoutePairs(db: Database, airline?: AirlineFilter): Set<
       db
         .query(
           `SELECT DISTINCT origin || '-' || dest AS r FROM bts_monthly_routes
-           WHERE month IN (SELECT DISTINCT month FROM bts_monthly_routes ORDER BY month DESC LIMIT 12)`
+           WHERE month IN (${CENSUS_MONTHS_SQL})`
         )
         .all() as { r: string }[]
     ).map((row) => row.r)

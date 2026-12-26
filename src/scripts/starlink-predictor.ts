@@ -3007,8 +3007,10 @@ function seenEarlier(
  * of any age, under the board's history rule, and the flown record's year,
  * which alone holds a nonstop only lookups have seen (Los Angeles-London).
  * So a summer-only Express route still reads as
- * Express rather than as the mainline share its absence would suggest. Empty
- * when the pair has no nonstop on record.
+ * Express rather than as the mainline share its absence would suggest. A pair
+ * on no record at all is read last from the radar sweep, which follows every
+ * United plane whoever looked it up (getRadarPairFlights). Empty when nothing
+ * holds the pair.
  */
 export function pairSubfleets(
   cfg: AirlineConfig,
@@ -3020,7 +3022,37 @@ export function pairSubfleets(
   const week = observedSubfleets(cfg, reader, origin, destination, nowSec);
   if (week.size > 0) return { seen: week, thisWeek: true };
   const numbers = recordNumbers(reader, origin, destination);
-  return { seen: bandsFlying(cfg, reader, origin, destination, numbers), thisWeek: false };
+  const seen = bandsFlying(cfg, reader, origin, destination, numbers);
+  if (seen.size > 0) return { seen, thisWeek: false };
+  const radar = reader.getRadarPairFlights(origin, destination, nowSec);
+  const typesByNumber = new Map<string, (string | null)[]>();
+  for (const f of radar) {
+    const types = typesByNumber.get(f.flight_number);
+    if (types) types.push(f.aircraft_type);
+    else typesByNumber.set(f.flight_number, [f.aircraft_type]);
+  }
+  const bands = [...typesByNumber].flatMap(([fn, types]) => numberBands(cfg, fn, types));
+  return {
+    seen: new Set(bands.map((sf) => sf.key)),
+    thisWeek: radar.some((f) => f.departed_at >= nowSec - ROUTE_RECENT_SEC),
+  };
+}
+
+/** The bands most of a number's departures flew, by their aircraft; by its
+ * number band where no aircraft is placed. */
+function numberBands(
+  cfg: AirlineConfig,
+  flightNumber: string,
+  types: readonly (string | null)[]
+): SubfleetDef[] {
+  const flown = new Map<SubfleetDef, number>();
+  for (const t of types) {
+    const sf = aircraftSubfleet(cfg, t);
+    if (sf) flown.set(sf, (flown.get(sf) ?? 0) + 1);
+  }
+  if (flown.size === 0) return cfg.subfleets.filter((s) => s.match(flightNumber)).slice(0, 1);
+  const most = Math.max(...flown.values());
+  return [...flown].filter(([, n]) => n === most).map(([sf]) => sf);
 }
 
 function bandsFlying(
@@ -3043,20 +3075,12 @@ function bandsFlying(
     return known;
   };
   const seen = new Set<string>();
-  const add = (sf: SubfleetDef | undefined) => {
-    if (sf && credited(sf)) seen.add(sf.key);
-  };
   for (const fn of numbers) {
-    const flown = new Map<SubfleetDef, number>();
-    for (const r of reader.getSightedAircraft(buildAirlineFlightNumberVariants(cfg, fn), "")) {
-      const sf = onPair(r.departure_airport, r.arrival_airport)
-        ? aircraftSubfleet(cfg, r.aircraft_type)
-        : undefined;
-      if (sf) flown.set(sf, (flown.get(sf) ?? 0) + 1);
-    }
-    const most = Math.max(0, ...flown.values());
-    if (most === 0) add(cfg.subfleets.find((s) => s.match(fn)));
-    for (const [sf, n] of flown) if (n === most) add(sf);
+    const types = reader
+      .getSightedAircraft(buildAirlineFlightNumberVariants(cfg, fn), "")
+      .filter((r) => onPair(r.departure_airport, r.arrival_airport))
+      .map((r) => r.aircraft_type);
+    for (const sf of numberBands(cfg, fn, types)) if (credited(sf)) seen.add(sf.key);
   }
   return seen;
 }
@@ -3125,7 +3149,7 @@ function partnerFlies(
  * on this route — equipped tails ÷ all tails in that subfleet, from the full
  * fleet roster. NOT a best-case-routing optimizer (the previous planItinerary
  * approach returned 97% for UA SFO-AUS via OMA, which nobody books).
- * A pair with no nonstop on record reads no_data: the subfleets we never see
+ * A pair with no nonstop on record or on radar reads no_data: the subfleets we never see
  * on it can't be inferred from that absence, since nothing says it is flown.
  * Returns null when the roster has no penetration data for the carrier.
  */

@@ -150,6 +150,9 @@ describe("route compare: the band of the aircraft seen on the pair", () => {
     flown("UA935", "N203UA", "LHR", "LAX", 30);
     // IAH-AMS: a daily 777 nonstop one lookup caught, once in the record.
     flown("UA20", "N203UA", "IAH", "AMS", 21);
+    // EWR-DEL: the same, but the feed gave no arrival, which is stored as 0.
+    flown("UA82", "N203UA", "EWR", "DEL", 21);
+    db.query("UPDATE flown_assignments SET arrival_time = 0 WHERE flight_number = 'UA82'").run();
     // SFO-BZN: a regional number held once, as a lookup miss leaves.
     flown("UA4801", "N101EX", "SFO", "BZN", 40, 2);
   });
@@ -265,6 +268,11 @@ describe("route compare: the band of the aircraft seen on the pair", () => {
     const r = compareRouteForAirline(AIRLINES.UA, ua(), "AMS", "IAH");
     expect(r?.breakdown.map((b) => b.key)).toEqual(["mainline"]);
     expect(r?.reason).toEndWith(" · no flight seen this week");
+  });
+
+  test("a nonstop held once with no arrival time still reads mainline", () => {
+    const r = compareRouteForAirline(AIRLINES.UA, ua(), "EWR", "DEL");
+    expect(r?.breakdown.map((b) => b.key)).toEqual(["mainline"]);
   });
 
   test("a regional number held once in the flown record is no nonstop", () => {

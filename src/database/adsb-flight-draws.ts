@@ -103,7 +103,7 @@ export function ensureAdsbFlightDrawsTable(db: Database): void {
   `);
 }
 
-function hasDrawsTable(db: Database): boolean {
+export function hasDrawsTable(db: Database): boolean {
   return !!db
     .query("SELECT 1 FROM sqlite_master WHERE type='table' AND name='adsb_flight_draws'")
     .get();
@@ -375,7 +375,7 @@ export function getAdsbFlightDrawsFor(
   if (!hasDrawsTable(db)) return [];
   return db
     .query(
-      `SELECT flight_number, tail_number, first_seen, last_seen
+      `SELECT flight_number, tail_number, first_seen, last_seen, origin, destination, landed_at
        FROM adsb_flight_draws WHERE flight_number = ? AND first_seen >= ?
        ORDER BY first_seen`
     )
