@@ -276,6 +276,10 @@ export function longDate(input: DateInput | null | undefined): string | undefine
     : undefined;
 }
 
+/** "September 2026" for the month a date falls in: a figure that drifts over
+ * weeks, in copy read long after it was written. */
+export const longMonth = (input: DateInput) => utc(input, { month: "long", year: "numeric" });
+
 /** "Sep 21, 2026". */
 export const shortDate = (input: DateInput) =>
   utc(input, { month: "short", day: "numeric", year: "numeric" });
@@ -353,6 +357,12 @@ export const longSourceDate = (asOf: string) =>
  * give this one answer, so none says there is no nonstop where another names one. */
 export const lastFlownNonstop = (airline: string, month: string) =>
   `${airline} flew this nonstop in ${utc(`${month}-01`, { month: "long", year: "numeric" })}. We don't know which planes it used, so we can't give its Starlink odds. Check with ${airline} whether it still flies.`;
+
+/** All the week says of a nonstop we have on record and saw no plane on: the
+ * route page, the planner, the comparison and the assistant tools give this
+ * one answer, so none says it isn't flown or gives it the whole fleet's share. */
+export const noStarlinkPlaneSeen = (airline: string) =>
+  `We saw none of ${airline}'s Starlink planes on this route in the past week. Its planes without Starlink may still fly it: we don't see all of those.`;
 
 /** "Sep 2026" for a YYYY-MM month key. */
 export const monthYear = (month: string) => utc(`${month}-01`, { month: "short", year: "numeric" });

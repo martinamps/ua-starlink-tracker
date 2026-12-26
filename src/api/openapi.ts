@@ -447,7 +447,10 @@ const SCHEMAS: Record<string, Schema> = {
             n_observations: int(),
             duration_hours: num(),
             last_flown_month: str(
-              "Only where we hold no nonstop on the pair: the newest month the airline is known to have flown it nonstop, as YYYY-MM."
+              "Only where we hold no nonstop this way round, and never beside `starlink_unseen`: the newest month the airline is known to have flown the pair nonstop, as YYYY-MM."
+            ),
+            starlink_unseen: bool(
+              "Only true: a nonstop is on record, and in the past week we saw none of the airline's Starlink aircraft on the pair, either way. `probability` and `expected_starlink_hours` are then the mainline fleet's share, not odds of this nonstop. Aircraft without Starlink may still fly it."
             ),
             expected_starlink_hours: num("0 on a plane known to have no Starlink."),
             departed: bool(
@@ -546,6 +549,9 @@ const SCHEMAS: Record<string, Schema> = {
         ["text", "name", "href"],
         "Beside odds that rest mostly on other planes than one the airline flies on this route by the asked day; absent otherwise."
       ),
+      starlink_unseen: bool(
+        "Only true, with no flights: none of the airline's Starlink aircraft was seen on the pair in the past week, either way. Aircraft without Starlink may still fly it."
+      ),
       page: orNull(str("This host's route page for the pair, on the date asked.")),
     },
     ["origin", "destination", "airline", "date", "nonstop", "flights", "note"]
@@ -573,6 +579,9 @@ const SCHEMAS: Record<string, Schema> = {
             reason: str(),
             flownMonth: str(
               "Only with `no_data`: the newest month the airline is known to have flown the pair nonstop, as YYYY-MM."
+            ),
+            starlinkUnseen: bool(
+              "Only true, with `no_data`: the pair has nonstops on record, and none of the airline's Starlink aircraft was seen on it in the past week. `reason` says so."
             ),
             page: orNull(str("The pair's route page on that airline's own site.")),
           },

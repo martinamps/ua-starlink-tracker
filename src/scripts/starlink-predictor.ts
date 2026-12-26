@@ -66,6 +66,7 @@ import {
   capitalize,
   lastFlownNonstop,
   lowerFirst,
+  noStarlinkPlaneSeen,
   zonedClock,
   zonedMinutes,
   zonedWeekday,
@@ -93,6 +94,7 @@ import { type ScopedReader, aggregatePenetration, createReaderFactory } from "..
 import { type KeptFlightLeg, type RouteFlightLeg, outranks } from "../database/route-flights";
 import { rowEvidence } from "../database/sql/equipped";
 import {
+  DAY_SEC,
   DEPARTURE_WINDOW_SEC,
   ROUTE_RECENT_DAYS,
   ROUTE_RECENT_SEC,
@@ -131,6 +133,7 @@ import {
   matchesLocalDate,
   zonedWallTimeSec,
 } from "../utils/airport-tz";
+import { flownConfirmed } from "../utils/ics";
 import { plainTypeName } from "../utils/outside-text";
 import { memo, perOwner } from "../utils/ttl-cache";
 import {
@@ -1440,6 +1443,12 @@ export interface RouteCompareResult {
    * month it did ("2026-10"). `reason` says so, and that no share is known.
    */
   flownMonth?: string;
+  /**
+   * On a no_data pair with nonstops on record: none was seen this week, nor
+   * any of the airline's Starlink planes on it, as `reason` says. The share of
+   * a fleet none of whose Starlink planes flies the pair is no odds for it.
+   */
+  starlinkUnseen?: true;
 }
 
 const fmt = (n: number) => n.toLocaleString("en-US");
@@ -3067,6 +3076,38 @@ function bandsFlying(
   return seen;
 }
 
+/**
+ * A pair with a route page, and none of the airline's Starlink planes on it
+ * this week, either way round. Those are the planes we follow, so their
+ * absence over a week is news; a plane without Starlink shows only when
+ * someone looks its flight up, so an empty board alone says nothing of whether
+ * the route flies (Washington-Albany, seen by none, flew several times a day
+ * in October 2026). Either way round because a route flown one way is flown
+ * back, and many are held one way only. Not said of a pair held only from
+ * ferries, charters or diversions (leftOutOfRouteCensus): nobody can book
+ * Tampa-Milwaukee, and "may still fly it" would say otherwise. Asked only of an
+ * airline whose flights we log plane by plane (United), and not once the feed
+ * itself has been quiet for a day.
+ */
+export function starlinkUnseenOnPair(
+  reader: ScopedReader,
+  origin: string,
+  destination: string,
+  nowSec = unixNow()
+): boolean {
+  if (reader.scope === "ALL" || !AIRLINES[reader.scope]?.flightHistoryModel) return false;
+  if (nowSec - reader.getObservationAnchor() > DAY_SEC) return false;
+  if (!reader.routeHasData(origin, destination) && !reader.routeHasData(destination, origin)) {
+    return false;
+  }
+  if (reader.leftOutOfRouteCensus(origin, destination, nowSec)) return false;
+  const from = isoDateDaysAgo(ROUTE_RECENT_DAYS, nowSec);
+  return (
+    reader.getStarlinkPairDates(origin, destination, from, nowSec).length === 0 &&
+    !reader.starlinkDrawOnPair(origin, destination, nowSec - ROUTE_RECENT_SEC)
+  );
+}
+
 /** Said after a route answer whose pair has records, none of them this week. */
 const UNSEEN_THIS_WEEK = " · no flight seen this week";
 
@@ -3186,7 +3227,16 @@ export function compareRouteForAirline(
   const dated = (reason: string) => (thisWeek ? reason : reason + UNSEEN_THIS_WEEK);
 
   let result: RouteCompareResult;
-  if (seen.size === 1) {
+  if (!thisWeek && starlinkUnseenOnPair(reader, o, d)) {
+    result = {
+      ...brand(cfg),
+      kind: "no_data",
+      probability: -1,
+      breakdown: [],
+      reason: noStarlinkPlaneSeen(cfg.shortName),
+      starlinkUnseen: true,
+    };
+  } else if (seen.size === 1) {
     const sf = penArr.find((p) => seen.has(p.key))!;
     // We can prove the high-pen subfleet flies the route, but NOT that the
     // low-pen one doesn't (it's invisible to us). When the seen subfleet is
@@ -3278,13 +3328,14 @@ export function compareRoute(
     if (r) out.push(r);
   }
 
-  // No carrier has a share or a month it flew the pair ⇒ garbage route ⇒ empty
-  // (the panel's empty-state copy covers it). If ANY has, keep the no_data rows
-  // for symmetry.
-  if (out.every((r) => r.kind === "no_data" && !r.flownMonth)) return [];
+  // No carrier has a share, a month it flew the pair, or a pair on record that
+  // no Starlink plane flew ⇒ garbage route ⇒ empty (the panel's empty-state copy
+  // covers it). If ANY has, keep the no_data rows for symmetry.
+  const says = (r: RouteCompareResult) => r.starlinkUnseen || r.flownMonth;
+  if (out.every((r) => r.kind === "no_data" && !says(r))) return [];
 
   // Sort: by upper bound desc, no_data last.
-  const rank = (r: RouteCompareResult) => (r.kind !== "no_data" ? 2 : r.flownMonth ? 1 : 0);
+  const rank = (r: RouteCompareResult) => (r.kind !== "no_data" ? 2 : says(r) ? 1 : 0);
   return out.sort((a, b) => rank(b) - rank(a) || (b.hi ?? b.probability) - (a.hi ?? a.probability));
 }
 
@@ -3569,9 +3620,9 @@ function flightDigits(fn: string): number {
  * A listed tail an earlier lookup logged on the flight, newer than our last
  * read of that tail's schedule, answers the flight check as the schedule row
  * it stands in for (getListedSightings), so it confirms the leg here too.
- * Only on the flight check's terms: a number with any schedule row on the
- * date answers from the schedule, not the log, and of the sightings left the
- * newest per departure decides, across spellings, so a later swap off the
+ * Only on the flight check's terms: a leg the schedule holds a plane for on
+ * the date answers from the schedule, not the log, and of the sightings left
+ * the newest per departure decides, across spellings, so a later swap off the
  * tail (another aircraft logged, or a lookup that withdrew it) wins.
  */
 function confirmSightings(
@@ -3594,17 +3645,18 @@ function confirmSightings(
       last_updated: row.last_updated,
     }));
   if (keyed.length === 0) return;
-  const sighted = new Set(keyed.map((k) => k.slot));
+  const departureOf = (slot: string, airport: string) => `${slot}|${icaoToIata(airport)}`;
+  const sighted = new Set(keyed.map((k) => departureOf(k.slot, k.row.departure_airport)));
   const digits = new Set(keyed.map((k) => flightDigits(k.row.flight_number)));
   // A slot key with no digits matches no prefix, so it is the spelling itself.
   const spellings = new Set(keyed.map((k) => k.row.flight_number));
   const scheduled = new Set<string>();
   for (const r of scheduleRows) {
     if (!digits.has(flightDigits(r.flight_number)) && !spellings.has(r.flight_number)) continue;
-    const slot = slotOf(r.flight_number);
-    if (sighted.has(slot) && !scheduled.has(slot) && onDate(r)) scheduled.add(slot);
+    const key = departureOf(slotOf(r.flight_number), r.departure_airport);
+    if (sighted.has(key) && !scheduled.has(key) && onDate(r)) scheduled.add(key);
   }
-  const open = keyed.filter((k) => !scheduled.has(k.slot));
+  const open = keyed.filter((k) => !scheduled.has(departureOf(k.slot, k.row.departure_airport)));
   let logged: Map<string, LoggedDepartureRow[]> | undefined;
   const loggedOn = () => {
     if (!logged) {
@@ -5714,7 +5766,7 @@ export interface RouteBaseline {
   n_observations: number;
   duration_hours: number;
   /**
-   * "great_circle" = no record of ours holds a United nonstop on the pair; the
+   * "great_circle" = no record of ours holds a United nonstop this way; the
    * duration is a distance estimate. "sparse_history" = a nonstop has been
    * seen only occasionally and may not operate on a given date.
    */
@@ -5722,6 +5774,13 @@ export interface RouteBaseline {
   /** On a "great_circle" pair the government's on-time file has United flying:
    * the newest month it did ("2026-10"), as the hub's comparison says. */
   last_flown_month?: string;
+  /**
+   * A nonstop is on record, this way or back, none was seen this way this
+   * week, and no Starlink plane of the airline either way (starlinkUnseenOnPair).
+   * `probability` is then the mainline fleet's share, no odds of this nonstop,
+   * and every surface gives noStarlinkPlaneSeen in its place.
+   */
+  starlink_unseen?: true;
   /** 0 on a plane known to have no Starlink, as for such a leg of a trip. */
   expected_starlink_hours: number;
   /** On a search for today: every nonstop on record was due to leave by now, so
@@ -5875,7 +5934,12 @@ export function routeBaseline(
   // nonstop the board calls regular is never an occasional one here.
   const source: DurationSource =
     best?.established && duration.source === "sparse_history" ? "schedule" : duration.source;
-  const lastFlown = source === "great_circle" ? reader.getLastCensusMonth(o, d, unixNow()) : null;
+  const starlinkUnseen = best === null && starlinkUnseenOnPair(reader, o, d);
+  // A pair on record, if only the way back, has its answer in starlinkUnseen.
+  const lastFlown =
+    source === "great_circle" && !starlinkUnseen
+      ? reader.getLastCensusMonth(o, d, unixNow())
+      : null;
   return {
     route: `${o}-${d}`,
     flight_number: flightNumber,
@@ -5887,6 +5951,7 @@ export function routeBaseline(
     ...(lastFlown ? { last_flown_month: lastFlown } : {}),
     expected_starlink_hours:
       best?.onDay?.basis === "no_starlink" ? 0 : probability * duration.hours,
+    ...(starlinkUnseen ? { starlink_unseen: true as const } : {}),
     ...(best?.departed ? { departed: true } : {}),
     ...(day && best?.onDay ? { on_date: { date: day.date, ...best.onDay } } : {}),
   };
@@ -6662,6 +6727,7 @@ function legDrawsAndSightings(
         family: known?.family ?? normalizeAircraftType(l.aircraft_type),
         type: known?.type ?? l.aircraft_type ?? "",
         source: "log",
+        ...(flownConfirmed({ ...l, withdrawn_at: null }) ? {} : { assigned: true as const }),
       };
     });
 
@@ -6670,6 +6736,7 @@ function legDrawsAndSightings(
     const near = draws.findIndex((x) => Math.abs(x.t - s.t) < LEG_DUPLICATE_SEC);
     const { exact, ...seen } = s;
     if (near === -1) draws.push(seen);
+    else if (draws[near].tail === s.tail) draws[near].assigned = undefined;
     // The plane seen flying beats the one logged for that same departure (the
     // log can keep a pre-swap tail), but only on an unambiguous match.
     else if (

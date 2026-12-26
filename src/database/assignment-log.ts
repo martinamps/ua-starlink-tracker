@@ -994,6 +994,9 @@ export function getHeldFlightNumbers(
  * The departure is the flight's, not one spelling's: a lookup logs the number
  * asked (AS3448), while a tail read logs FR24's callsign, which stays SKW3448
  * for SkyWest-for-Alaska, so a newer tail under any of `variants` outranks it.
+ * Nor does a tail count that was seen since on another flight it can't fly as
+ * well, being in the air at the same time or too far off to be back: a lookup
+ * that moves a plane reads neither the plane's schedule nor the flight it left.
  */
 export function getListedSightings(
   db: Database,
@@ -1039,6 +1042,10 @@ function listedLogRowSql(
        ${settledNegativeJoin("_neg", "sp.TailNumber", "sp.airline")}`;
 }
 
+/** A plane needs at least this long between landing at one airport and leaving
+ * another: two turns and the shortest hop between them. */
+const ELSEWHERE_WITHIN_SEC = 2 * 3600;
+
 function listedSightings(
   db: Database,
   airlines: readonly string[],
@@ -1055,6 +1062,12 @@ function listedSightings(
   const rivalFlight = variants
     ? `n.flight_number IN (${placeholders(variants)})`
     : "n.flight_number = l.flight_number";
+  // A row can hold no arrival, or 0 for one the feed didn't give.
+  const arrival = (row: string) =>
+    `MAX(COALESCE(${row}.arrival_time, 0), ${row}.departure_time + 1)`;
+  const sameFlight = variants
+    ? `o.flight_number IN (${placeholders(variants)})`
+    : "o.flight_number = l.flight_number";
   const rows = db
     .query(
       `${listedLogRowSql(listed.sql, "", variants ? "CROSS JOIN" : "INNER JOIN")}
@@ -1070,6 +1083,19 @@ function listedSightings(
              AND n.tail_number <> l.tail_number
              AND (n.last_seen > l.last_seen
                OR (n.last_seen = l.last_seen AND n.first_seen > l.first_seen)))
+         AND NOT EXISTS (
+           SELECT 1 FROM flight_assignment_log o
+           WHERE o.tail_number = l.tail_number AND o.last_seen > l.last_seen
+             AND NOT (${sameFlight})
+             AND NOT (o.departure_airport = l.departure_airport
+               AND o.departure_time = l.departure_time)
+             AND o.departure_time > l.departure_time - ${LONGEST_LEG_SEC + ELSEWHERE_WITHIN_SEC}
+             AND o.departure_time < ${arrival("l")}
+               + CASE WHEN o.departure_airport = l.arrival_airport
+                   THEN 0 ELSE ${ELSEWHERE_WITHIN_SEC} END
+             AND ${arrival("o")}
+               + CASE WHEN o.arrival_airport = l.departure_airport
+                   THEN 0 ELSE ${ELSEWHERE_WITHIN_SEC} END > l.departure_time)
          AND NOT ${heldBackListingSql("sp", "_neg")}
        ORDER BY ${newestLogRowFirst("l")}`
     )
@@ -1079,6 +1105,7 @@ function listedSightings(
       ...(variants ?? []),
       start,
       end,
+      ...(variants ?? []),
       ...(variants ?? [])
     ) as FlightAssignmentRow[];
   return rows.filter(printable);

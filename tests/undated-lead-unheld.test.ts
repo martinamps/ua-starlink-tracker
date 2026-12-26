@@ -35,6 +35,7 @@ import {
   req,
   sectionOf,
 } from "./helpers";
+import { expectLastingDescription } from "./lasting-description";
 
 const UA_HOST = "unitedstarlinktracker.com";
 const FN = "UA5763";
@@ -89,8 +90,10 @@ async function page(d: Database, path = `/check-flight/${FN}`) {
     header,
     opening: paragraphs[0] ?? "",
     caveat: paragraphs.slice(1).join(" "),
-    description: meta("description"),
-    ogDescription: meta("og:description"),
+    /** The share text, which answers for the same day as the opening. */
+    shared: meta("og:description"),
+    /** The search description, which never does. */
+    search: meta("description"),
     title: html.match(/<title>([^<]*)<\/title>/)?.[1] ?? "",
   };
 }
@@ -102,7 +105,8 @@ function expectVerdictOpening(p: Awaited<ReturnType<typeof page>>, word: "Yes" |
   expect(p.header).toContain(`data-verdict="${word.toLowerCase()}"`);
   // The view count reads the same verdict.
   expect(jsonIsland(p.html, "check-flight-undated")).toEqual({ kind: word.toLowerCase() });
-  expect(p.description).toMatch(new RegExp(`^${word}: as of `));
+  expect(p.shared).toMatch(new RegExp(`^${word}: as of `));
+  expectLastingDescription(p.search);
   expect(p.html).not.toContain("data-unheld-departure");
   expect(p.html).not.toContain('id="check-unheld-date"');
 }
@@ -135,14 +139,14 @@ function expectUnheldOpening(
     kind: "unknown",
     ask: { flightNumber: fn, next: { origin: want.from, destination: want.to, date: want.date } },
   });
-  for (const said of [p.opening, p.description, p.ogDescription]) {
+  for (const said of [p.opening, p.shared]) {
     expect(said).not.toMatch(/^(Yes|No|Likely yes)\b/);
   }
-  // The snippet names the flight and the leg it has nothing for, then the assigned one.
-  expect(p.description).toStartWith(`Not known yet for ${fn} ${want.from}–${want.to} on `);
-  expect(p.description).toContain(" is assigned N");
-  expect(p.description.length).toBeLessThanOrEqual(158);
-  expect(p.ogDescription).toBe(p.description);
+  // The share text names the flight and the leg it has nothing for, then the assigned one.
+  expect(p.shared).toStartWith(`Not known yet for ${fn} ${want.from}–${want.to} on `);
+  expect(p.shared).toContain(" is assigned N");
+  expect(p.shared.length).toBeLessThanOrEqual(158);
+  expectLastingDescription(p.search);
   // The dated check for that day and that leg, one tap away, in the caveat and
   // in the list. Without the leg the dated page answers the day's held leg.
   const href = `/check-flight/${fn}/${want.date}?origin=${want.from}&amp;destination=${want.to}`;
@@ -176,12 +180,10 @@ function expectUnroutedOpening(
   );
   expect(p.header).not.toContain("text-success");
   // No airport is named for the day anywhere: the assigned leg comes second.
-  expect(p.description).toMatch(
-    new RegExp(`^Not known yet for ${fn} on [A-Z][a-z]{2} \\d{1,2}[:.] `)
-  );
-  expect(p.description).toContain(" is assigned N");
-  expect(p.description.length).toBeLessThanOrEqual(158);
-  expect(p.ogDescription).toBe(p.description);
+  expect(p.shared).toMatch(new RegExp(`^Not known yet for ${fn} on [A-Z][a-z]{2} \\d{1,2}[:.] `));
+  expect(p.shared).toContain(" is assigned N");
+  expect(p.shared.length).toBeLessThanOrEqual(158);
+  expectLastingDescription(p.search);
   // With no leg to ask about, the check asks about the day; where we hold
   // another of the day's departures, about the leg its airport last flew,
   // or the dated page would answer the held one.
@@ -242,7 +244,7 @@ describe("undated flight page: a departure before the one we hold", () => {
     expect(p.opening).toBe(
       "Not known yet for UA5763 from DEN to EWR on Friday, December 4, 2026: we have no schedule or aircraft for it. On Saturday, December 5, UA5763 is assigned N601UX, an E175 with Starlink Wi-Fi, as of Dec 4, 2026, 13:30 UTC."
     );
-    expect(p.description).toBe(
+    expect(p.shared).toBe(
       "Not known yet for UA5763 DEN–EWR on Dec 4: no aircraft yet. Dec 5, 2026: DEN–EWR is assigned N601UX, an E175 with Starlink Wi-Fi, as of Dec 4, 13:30 UTC."
     );
     // The title names no verdict, and the swap caveat still stands.
@@ -309,7 +311,7 @@ describe("undated flight page: a departure before the one we hold", () => {
       to: "EWR",
     });
     expect(p.opening).toContain("On Saturday, December 5, UA5763 is assigned");
-    expect(p.description).toStartWith("Not known yet for UA5763 LAX–EWR on Dec 4: ");
+    expect(p.shared).toStartWith("Not known yet for UA5763 LAX–EWR on Dec 4: ");
     // Both links are labelled with the airport's day too, not the day in UTC.
     expect(p.caveat).toStartWith("Check Fri, Dec 4 and we'll look for its plane right away. ");
     expect(rowText(rows(p)[0])).toEndWith(" Check Dec 4");
@@ -460,8 +462,8 @@ describe("undated flight page: a number with two legs a day", () => {
       "On Saturday, December 5, UA5763 from EWR to RDU is assigned N34460"
     );
     expect(p.opening).not.toContain("Not known yet for EWR to RDU");
-    // The snippet names both legs: the title beside it names the assigned one alone.
-    expect(p.description).toBe(
+    // The share text names both legs: the title beside it names the assigned one alone.
+    expect(p.shared).toBe(
       "Not known yet for UA5763 RDU–ORD on Dec 4: no aircraft yet. Dec 5, 2026: EWR–RDU is assigned N34460, an E175 with Starlink Wi-Fi, as of Dec 4, 13:34 UTC."
     );
     // One unheld row: today's EWR to RDU left at 6:35 AM.
@@ -548,8 +550,8 @@ describe("undated flight page: a number with two legs a day", () => {
     // One day, two legs: the words set apart say which leg, and so does the calendar offer.
     expect(p.opening).toContain("On Friday, December 4, UA5763 from ORD to MKE is assigned N601UX");
     expect(p.header).toContain(">Add the ORD to MKE departure on Dec 4 to your calendar</a>");
-    expect(p.description).toStartWith("Not known yet for UA5763 ABE–ORD on Dec 4: ");
-    expect(p.description).toContain("Dec 4, 2026: ORD–MKE is assigned N601UX");
+    expect(p.shared).toStartWith("Not known yet for UA5763 ABE–ORD on Dec 4: ");
+    expect(p.shared).toContain("Dec 4, 2026: ORD–MKE is assigned N601UX");
     // In the list the unheld leg sits where it falls: before today's held one.
     const list = rows(p);
     expect(list.map((r) => r.includes("data-unheld-departure"))).toEqual([
@@ -688,10 +690,10 @@ describe("undated flight page: what the log knows of a leg", () => {
     );
     expect(p.header).toContain('data-verdict="unknown"');
     expect(p.header).not.toContain("text-success");
-    expect(p.description).toBe(
+    expect(p.shared).toBe(
       "Not answered here for UA5763 ORD–DEN on Dec 4: see that date. Dec 4, 2026: DEN–EWR is assigned N601UX, an E175 with Starlink Wi-Fi, as of Dec 4, 13:30 UTC."
     );
-    expect(p.description.length).toBeLessThanOrEqual(158);
+    expect(p.shared.length).toBeLessThanOrEqual(158);
     expect(p.header).toContain(
       '<a id="check-unheld-date" href="/check-flight/UA5763/2026-12-04?origin=ORD&amp;destination=DEN"'
     );
@@ -910,10 +912,10 @@ describe("undated flight page: the sooner departure is cancelled", () => {
     expect(p.header).not.toContain("text-success");
     expect(jsonIsland(p.html, "check-flight-undated")).toEqual({ kind: "unknown" });
     // Search engines read the same.
-    expect(p.description).toBe(
+    expect(p.shared).toBe(
       "UA5763 DEN–EWR on Dec 4 is listed as cancelled. Dec 5, 2026: DEN–EWR is assigned N601UX, an E175 with Starlink Wi-Fi, as of Dec 4, 13:30 UTC."
     );
-    expect(p.ogDescription).toBe(p.description);
+    expectLastingDescription(p.search);
     // It has its answer, so nothing asks to look its plane up, or calls it unknown.
     expect(p.header).not.toContain('id="check-unheld-date"');
     expect(p.html).not.toMatch(/Not known yet|No (schedule or )?aircraft on record/);
@@ -935,7 +937,7 @@ describe("undated flight page: the sooner departure is cancelled", () => {
     expect(p.opening).toStartWith(
       "UA5763 from DEN to EWR on Friday, December 4, 2026 may be cancelled. One plane's schedule says so, but another plane may fly it. Check with United Airlines. On Saturday, December 5, "
     );
-    expect(p.description).toStartWith("UA5763 DEN–EWR on Dec 4 may be cancelled. Dec 5, 2026: ");
+    expect(p.shared).toStartWith("UA5763 DEN–EWR on Dec 4 may be cancelled. Dec 5, 2026: ");
     expect(rowText(rows(p)[0])).toContain(" May be cancelled ");
     expect(p.html).not.toContain("listed as cancelled");
     // Only a look-up can tell whether another plane flies it.
@@ -985,11 +987,11 @@ describe("undated flight page: the sooner departure is cancelled", () => {
     expect(p.opening).toContain("A firm answer comes about 2 days before departure");
     expect(p.header).toContain('data-verdict="unknown"');
     expect(jsonIsland(p.html, "check-flight-undated")).toEqual({ kind: "unknown" });
-    expect(p.description).toMatch(
+    expect(p.shared).toMatch(
       /^UA5763 DEN–EWR on Dec 4, 2026 is listed as cancelled\. Check with United Airlines\. On other dates: \d+% /
     );
-    expect(p.description.length).toBeLessThanOrEqual(158);
-    expect(p.ogDescription).toBe(p.description);
+    expect(p.shared.length).toBeLessThanOrEqual(158);
+    expectLastingDescription(p.search);
     expect(p.header).not.toContain('id="assignment-caveat"');
   });
 
@@ -1037,7 +1039,7 @@ describe("undated flight page: the sooner departure is cancelled", () => {
     expect((await page(d)).opening).toStartWith("Yes: as of ");
   });
 
-  test("every form of the search description says cancelled, inside the limit", () => {
+  test("every form of the share text says cancelled, inside the limit", () => {
     const T = sec("2026-12-15T16:00:00Z");
     const off: UnheldDeparture = {
       origin: "ORD",
@@ -1381,7 +1383,7 @@ describe("undated flight page: a number moved to another route", () => {
       expect(p.opening).toContain(
         "On Saturday, December 5, UA5763 from ORD to FLL is assigned N601UX"
       );
-      expect(p.description).toStartWith(
+      expect(p.shared).toStartWith(
         "Not known yet for UA5763 on Dec 4: no aircraft yet. Dec 5, 2026: ORD–FLL is assigned N601UX, "
       );
       expect(p.caveat).toStartWith("Check Fri, Dec 4 and we'll look for its plane right away. ");
@@ -1635,7 +1637,7 @@ describe("undated flight page: the rule at several clocks", () => {
         /^Not known yet for UA5763 from [A-Z]{3} to SFO on [A-Z][a-z]+day, [A-Z][a-z]+ \d{1,2}, \d{4}: /
       );
       expect(unknown.opening).not.toMatch(/^(Yes|No|Likely yes)\b/);
-      expect(unknown.description).toStartWith("Not known yet for ");
+      expect(unknown.shared).toStartWith("Not known yet for ");
       // The day it names is the one its own link looks up, and is not the lead's.
       const linked = unknown.header.match(
         /id="check-unheld-date" href="[^"?]*\/(\d{4}-\d{2}-\d{2})\?origin=[A-Z]{3}&amp;destination=SFO"/
@@ -2192,7 +2194,7 @@ describe("unheldDeparturesBefore", () => {
   });
 });
 
-describe("the opening sentence and its search description", () => {
+describe("the opening sentence and its share text", () => {
   const flight = { flightNumber: FN, airlineName: "United Airlines" } as FlightFacts;
   const T = sec("2026-12-15T16:00:00Z");
   const base: AssignedDeparture = {
@@ -2216,7 +2218,7 @@ describe("the opening sentence and its search description", () => {
     scheduled: false,
     named: false,
   };
-  // A longer aircraft phrase takes a shorter form of the description. In
+  // A longer aircraft phrase takes a shorter form of the share text. In
   // turn it gives up the hour the aircraft was seen at, the reason, the words
   // "for" and "on", then the day it was seen. Every form keeps the flight,
   // both legs and both days.

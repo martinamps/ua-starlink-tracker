@@ -8,11 +8,12 @@ import { AIRLINES, SITES } from "../src/airlines/registry";
 import { esc } from "../src/client/esc";
 import { renderResult } from "../src/client/route-compare";
 import { type PlanBody, renderResults } from "../src/client/route-planner";
+import { noStarlinkPlaneSeen } from "../src/components/ui/format";
+import { getLastCensusMonth } from "../src/database/database";
 import { createReaderFactory } from "../src/database/reader";
-import { getLastCensusMonth } from "../src/database/route-flights";
 import { compareRoute, compareRouteForAirline } from "../src/scripts/starlink-predictor";
 import { createApp } from "../src/server/app";
-import { addPlane, jsonOf, makeFreshDb, mcpTool } from "./helpers";
+import { addPlane, jsonOf, makeFreshDb, mcpTool, readableText, req } from "./helpers";
 
 const HUB = SITES.airline.canonicalHost;
 const at = (iso: string) => Date.parse(iso) / 1000;
@@ -195,4 +196,66 @@ describe("the comparison", () => {
       expect(await ask("SFO", "FAI"), tool).toMatch(/no united nonstop/i);
     }
   });
+});
+
+test("a pair on record has one answer everywhere, and it is never the month", async () => {
+  // Held from before, one way round: a route United sells, and a team charter.
+  // DEN-IAD is there for a feed that reads today: a quiet one can't speak of a week.
+  const held = db.query(
+    `INSERT INTO flight_routes (flight_number, origin, destination, duration_sec, first_seen_at, last_seen_at, seen_count)
+     VALUES (?, ?, ?, 4500, ?, ?, 8)`
+  );
+  held.run("UA4401", "IAD", "CHO", NOW - 90 * 86400, NOW - 40 * 86400);
+  held.run("UA3784", "TPA", "MIA", NOW - 90 * 86400, NOW - 40 * 86400);
+  held.run("UA900", "DEN", "IAD", NOW - 90 * 86400, NOW - 3600);
+  flew("2026-10", "IAD", "CHO", 90);
+  flew("2026-10", "TPA", "MIA", 1);
+  const app = createApp(db);
+  const host = SITES.united.canonicalHost;
+  const page = async (path: string, on: string) =>
+    readableText(await (await app.dispatch(req(path, on))).text()).replace(/\s+/g, " ");
+  const answers = async (origin: string, destination: string) => {
+    const compared = (
+      await jsonOf(app, `/api/compare-route?origin=${origin}&destination=${destination}`, HUB)
+    ).results[0];
+    const out = { innerHTML: "" };
+    const plan = await jsonOf(
+      app,
+      `/api/plan-route?origin=${origin}&destination=${destination}`,
+      host
+    );
+    renderResults(out, plan as PlanBody, false);
+    // Never both keys: each stands for the whole answer.
+    expect(plan.baseline.starlink_unseen && plan.baseline.last_flown_month).toBeFalsy();
+    const ask = async (tool: string, on: string) =>
+      (await mcpTool(app, on, tool, { origin, destination })).text;
+    return {
+      compared: compared ? readableText(renderResult(compared, origin, destination)) : "",
+      planner: readableText(out.innerHTML),
+      plan: await ask("plan_starlink_itinerary", host),
+      predict: await ask("predict_route_starlink", host),
+      hub: await ask("predict_route_starlink", HUB),
+    };
+  };
+  const unseen = noStarlinkPlaneSeen("United");
+  for (const [o, d] of [
+    ["IAD", "CHO"],
+    ["CHO", "IAD"],
+  ])
+    for (const [where, text] of Object.entries(await answers(o, d))) {
+      expect(text, `${where} ${o}-${d}`).toContain(unseen);
+      expect(text, `${where} ${o}-${d}`).not.toMatch(/flew this nonstop in|no united nonstop/i);
+    }
+  expect(await page("/route-planner/IAD/CHO", host)).toContain(unseen);
+  for (const [where, text] of Object.entries(await answers("IAH", "JAN"))) {
+    expect(text, where).toContain(JACKSON);
+    expect(text, where).not.toContain(unseen);
+  }
+  for (const [o, d] of [
+    ["TPA", "MIA"],
+    ["MIA", "TPA"],
+  ])
+    for (const [where, text] of Object.entries(await answers(o, d)))
+      expect(text, `${where} ${o}-${d}`).not.toMatch(/may still fly it|flew this nonstop in/);
+  expect(await page("/route-planner/TPA/MIA", host)).toContain("No nonstop seen this week.");
 });

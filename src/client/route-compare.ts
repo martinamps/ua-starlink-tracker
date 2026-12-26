@@ -16,13 +16,14 @@ interface Breakdown {
 }
 
 interface CompareResult {
-  airline: string;
   kind: string;
   name: string;
   shortName?: string;
   reason?: string;
   /** On no_data: the airline flew the pair in this month, as `reason` says. */
   flownMonth?: string;
+  /** On no_data: the pair is on record and no Starlink plane was seen on it, as `reason` says. */
+  starlinkUnseen?: boolean;
   probability: number;
   accentText?: string;
   accentColor?: string;
@@ -60,13 +61,17 @@ function tip(cls: string, tipText: string, inner: string): string {
 }
 
 /** The planner's own search: it answers every pair, where /route-planner/IAH/JAN
- * is a 404 for a pair the airline has no record of. */
+ * is a 404 for a pair the airline has no record of this way round. */
 const plannerSearch = (base: string, O: string, D: string) =>
   `${base}?origin=${O}&destination=${D}`;
 
 export function renderResult(a: CompareResult, O: string, D: string): string {
   const color = a.accentText || a.accentColor || "var(--color-accent)";
-  const rp = a.routePlannerBase ? (a.page ?? plannerSearch(a.routePlannerBase, O, D)) : null;
+  const search = a.routePlannerBase ? plannerSearch(a.routePlannerBase, O, D) : null;
+  const rp = search && (a.page ?? search);
+  if (a.starlinkUnseen) {
+    return `<div class="mb-3"><div class="flex justify-between items-center font-mono text-xs"><span class="text-primary">${esc(a.name)}${search ? pill(search, "try a connection", color) : ""}</span><span class="text-muted">—</span></div><div class="font-mono text-xs text-muted">${esc(a.reason)}</div></div>`;
+  }
   if (a.kind === "no_data") {
     // A month it was flown is an answer, so it isn't dimmed like a gap.
     const [box, name, line] = a.flownMonth
@@ -129,9 +134,11 @@ export function wireRouteCompare(): void {
         footer?.classList.remove("hidden");
         // The hub has no planner of its own; United's is the one that exists.
         if (plannerLink)
-          plannerLink.href =
-            results.find((r) => r.airline === "UA")?.page ??
-            plannerSearch(plannerLink.href.replace(/\/route-planner.*$/, "/route-planner"), O, D);
+          plannerLink.href = plannerSearch(
+            plannerLink.href.replace(/\/route-planner.*$/, "/route-planner"),
+            O,
+            D
+          );
       })
       .catch(() => {
         out.textContent = "Lookup failed.";

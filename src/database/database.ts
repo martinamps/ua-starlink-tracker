@@ -2861,6 +2861,58 @@ export function isScheduledLeg(
   return seen.some((r) => r.span >= DAY_SEC);
 }
 
+/** Departures one way in a month that make a route sold: one a week. Extra
+ * flights for an event mostly stay under it, not always: two football weekends
+ * brought Newark-South Bend four each way in September 2026. */
+const CENSUS_ROUTE_MIN_DEPARTURES = 4;
+
+/** The BTS census's year up to now, from this month ("2025-12") on. */
+const censusSince = (now: number) => isoDateDaysAgo(365, now).slice(0, 7);
+
+/**
+ * The newest month ("2026-10") of the last year in which the BTS census has
+ * United flying a pair nonstop, either way round, or null where no month of
+ * that year clears the bar. It covers US airports only, its newest month is
+ * about two behind, and it counts every partner's flights: Houston-Jackson is
+ * all CommuteAir, which no record of ours holds. It keeps no aircraft here, so
+ * it can't give a share.
+ */
+export function getLastCensusMonth(
+  db: Database,
+  origin: string,
+  dest: string,
+  now: number
+): string | null {
+  const row = db
+    .query(
+      `SELECT MAX(month) AS month FROM bts_monthly_routes
+       WHERE ((origin = ?1 AND dest = ?2) OR (origin = ?2 AND dest = ?1)) AND month >= ?3
+       HAVING MAX(performed) >= ?4`
+    )
+    .get(origin, dest, censusSince(now), CENSUS_ROUTE_MIN_DEPARTURES) as { month: string } | null;
+  return row?.month ?? null;
+}
+
+/**
+ * Does the last year of the BTS census leave a pair out, either way round? Then
+ * what we hold of it is a ferry, a team charter or a diversion (Tampa-Milwaukee,
+ * UA3784), and no traveller can book it. The census covers United's domestic
+ * pairs only: false for a pair with an end abroad, and where no month is in.
+ */
+export function leftOutOfRouteCensus(
+  db: Database,
+  origin: string,
+  dest: string,
+  now: number
+): boolean {
+  if (airportCountry(origin) !== "US" || airportCountry(dest) !== "US") return false;
+  if (getLastCensusMonth(db, origin, dest, now)) return false;
+  return (
+    db.query("SELECT 1 FROM bts_monthly_routes WHERE month >= ? LIMIT 1").get(censusSince(now)) !==
+    null
+  );
+}
+
 export interface HubAirlineStat {
   code: string;
   starlink: number;
