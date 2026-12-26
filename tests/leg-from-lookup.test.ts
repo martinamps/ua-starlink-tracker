@@ -14,7 +14,7 @@ import type { Database } from "bun:sqlite";
 import { afterEach, beforeEach, describe, expect, setSystemTime, test } from "bun:test";
 import { AIRLINES, SITES } from "../src/airlines/registry";
 import { plannerStoredNo } from "../src/api/check-flight-core";
-import { setAssignmentFetcher } from "../src/api/flight-verdict";
+import { setAssignmentFetcher, setRouteFetcher } from "../src/api/flight-verdict";
 import { logResolvedAssignments } from "../src/database/assignment-log";
 import { noteLookupCancellations } from "../src/database/cancelled-departures";
 import { updateFlights, updateLastFlightCheck } from "../src/database/database";
@@ -121,6 +121,8 @@ beforeEach(() => {
     lookups++;
     return [];
   });
+  // A number we hold no route of is looked up for one.
+  setRouteFetcher(async () => []);
   db = makeFreshDb();
   starlink("N66801");
   starlink("N66803");
@@ -128,6 +130,7 @@ beforeEach(() => {
 });
 afterEach(() => {
   setAssignmentFetcher(null);
+  setRouteFetcher(null);
   setSystemTime();
   db.close();
 });
