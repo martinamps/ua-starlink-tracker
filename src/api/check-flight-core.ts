@@ -34,6 +34,7 @@ import {
 } from "../airlines/registry";
 import { conversionOddsNote } from "../airlines/type-conversions";
 import {
+  type CheckFlightBody,
   type DayLeg,
   type WireDayLeg,
   cancelledClause,
@@ -116,6 +117,7 @@ import {
   throughLegsOnFlightDate,
 } from "../utils/airport-tz";
 import { inFlyingOrder, legsInFlyingOrder } from "../utils/leg-order";
+import { unconfirmedNote } from "../utils/reported-reason";
 import {
   type FallbackSegment,
   STORED_SIGHTING_MAX_AGE_SEC,
@@ -363,6 +365,17 @@ export interface CancelledLeg {
   confirmed: boolean;
 }
 
+/** A plane that the community sheet lists with Starlink and our checks don't
+ * confirm: its own page says "Not confirmed" (getUnconfirmedListing), so an
+ * answer that names it says so too, never a bare no. */
+export interface UnconfirmedPlane {
+  tail: string;
+  /** Unix seconds of our newest reading of it; null without one. */
+  lastReadAt: number | null;
+  /** What the sheet lists and what our check read, in a sentence. */
+  note: string;
+}
+
 export type AnsweredVerdict =
   | {
       kind: "scheduled";
@@ -372,6 +385,8 @@ export type AnsweredVerdict =
       unverified: FlightAssignmentRow[];
       /** Set on a yes that leaves out a leg of the date (legsOfPart). */
       day?: DayLeg[];
+      /** The planes it names that their own pages call not confirmed (withUnconfirmed). */
+      unconfirmed?: UnconfirmedPlane[];
     }
   | {
       kind: "scheduled_no";
@@ -385,6 +400,8 @@ export type AnsweredVerdict =
       unchecked?: FallbackSegment[];
       /** Set on a no that leaves out a leg of the date (legsOfPart). */
       day?: DayLeg[];
+      /** The planes it names that their own pages call not confirmed (withUnconfirmed). */
+      unconfirmed?: UnconfirmedPlane[];
     }
   | {
       kind: "fr24";
@@ -393,6 +410,8 @@ export type AnsweredVerdict =
       starlink: FallbackSegment[];
       /** Set on a yes that leaves out a leg of the date (legsOfPart). */
       day?: DayLeg[];
+      /** The planes it names that their own pages call not confirmed (withUnconfirmed). */
+      unconfirmed?: UnconfirmedPlane[];
     }
   | {
       kind: "fr24_no";
@@ -404,6 +423,8 @@ export type AnsweredVerdict =
       storedAsOf?: number;
       /** Set on a no that leaves out a leg of the date (legsOfPart). */
       day?: DayLeg[];
+      /** The planes it names that their own pages call not confirmed (withUnconfirmed). */
+      unconfirmed?: UnconfirmedPlane[];
     }
   | {
       kind: "no_model";
@@ -590,6 +611,9 @@ export interface VerdictSummary {
    * no check of ours has verified it (database/listing-rule.ts). A surface
    * says "Probably", the day of the listing, and that we couldn't verify it. */
   listing: ListingCount | null;
+  /** The aircraft a no names is on the sheet's list and not confirmed by us:
+   * hasStarlink stays false, and every surface says "Not confirmed", and why. */
+  unconfirmed: UnconfirmedPlane | null;
   /** The no is for some of the date's legs only; every surface names them and
    * says what we hold of the rest. Null on any other answer. */
   partNo: PartAnswer | null;
@@ -657,6 +681,28 @@ export function listingField(
           listed_at: l.listedAt,
           note: listingNote(l.listedAt, cfg.verifySite),
         },
+      }
+    : {};
+}
+
+/**
+ * The additive wire key for the planes an answer names without a yes that the
+ * sheet lists with Starlink and our checks don't confirm, on whichever of its
+ * legs; absent where there is none. hasStarlink says what it always did: a
+ * reader is not to count on Starlink there. `note` is the sentence every
+ * surface shows.
+ */
+export function notConfirmedField(verdict: AnsweredVerdict): {
+  not_confirmed?: NonNullable<CheckFlightBody["not_confirmed"]>;
+} {
+  const planes = "unconfirmed" in verdict ? verdict.unconfirmed : undefined;
+  return planes?.length
+    ? {
+        not_confirmed: planes.map((p) => ({
+          tail_number: p.tail,
+          last_read_at: p.lastReadAt,
+          note: p.note,
+        })),
       }
     : {};
 }
@@ -835,6 +881,14 @@ export function verdictSummary(verdict: AnsweredVerdict): VerdictSummary {
     firstRead: null,
     shopExit: null,
     listing: null,
+    unconfirmed: null,
+  };
+  const noNames = (verdict: AssignedVerdict) => {
+    const assignment = verdictAssignment(verdict);
+    return {
+      assignment,
+      unconfirmed: verdict.unconfirmed?.find((p) => p.tail === assignment.tail) ?? null,
+    };
   };
   switch (verdict.kind) {
     case "scheduled":
@@ -873,7 +927,7 @@ export function verdictSummary(verdict: AnsweredVerdict): VerdictSummary {
         ...none,
         hasStarlink: false,
         confidence: "verified",
-        assignment: verdictAssignment(verdict),
+        ...noNames(verdict),
         partNo: partOf(verdict),
       };
     case "fr24_no":
@@ -881,7 +935,7 @@ export function verdictSummary(verdict: AnsweredVerdict): VerdictSummary {
         ...none,
         hasStarlink: false,
         confidence: null,
-        assignment: verdictAssignment(verdict),
+        ...noNames(verdict),
         partNo: partOf(verdict),
       };
     case "no_model": {
@@ -959,7 +1013,8 @@ export function slotVerdict(
     .find((r) => r.departure_airport === slot.departure_airport);
   if (!row || row.tail_number !== slot.tail_number) return null;
   const verdict = rowVerdict(row, window, normalized);
-  return (verdict.kind === "scheduled") === (slot.equipped === 1) ? verdict : null;
+  if ((verdict.kind === "scheduled") !== (slot.equipped === 1)) return null;
+  return withUnconfirmed(cfg, reader, verdict, now);
 }
 
 /**
@@ -1162,7 +1217,12 @@ export async function resolveFlightVerdict(
   asked: ResolveDeps = {}
 ): Promise<FlightVerdict> {
   const now = asked.now ?? unixNow();
-  const verdict = await verdictUnlessCancelled(cfg, reader, flightNumber, date, { ...asked, now });
+  const verdict = withUnconfirmed(
+    cfg,
+    reader,
+    await verdictUnlessCancelled(cfg, reader, flightNumber, date, { ...asked, now }),
+    now
+  );
   // For every caller at once, a prediction is lowered where no Starlink plane
   // is down to fly it that date. Not after a live lookup that ran and
   // found no plane either: that leaves the usual odds the better guess.
@@ -1648,6 +1708,42 @@ async function withLegsOfPart(
   return { ...verdict, day: priced };
 }
 
+/** `tail` as an answer names it where its own page says "Not confirmed"; else null. */
+export function unconfirmedPlane(
+  cfg: Pick<AirlineConfig, "verifySite">,
+  reader: ScopedReader,
+  tail: string,
+  now: number
+): UnconfirmedPlane | null {
+  const r = reader.getUnconfirmedListing(tail, now);
+  return r && { tail, lastReadAt: r.last_read_at, note: unconfirmedNote(r, cfg.verifySite) };
+}
+
+/** A firm answer with the planes it names that are not confirmed, on its own
+ * legs and on the day's others. Every other answer as it came. */
+function withUnconfirmed<V extends FlightVerdict>(
+  cfg: AirlineConfig,
+  reader: ScopedReader,
+  verdict: V,
+  now: number
+): V {
+  if (
+    verdict.kind !== "scheduled" &&
+    verdict.kind !== "scheduled_no" &&
+    verdict.kind !== "fr24" &&
+    verdict.kind !== "fr24_no"
+  ) {
+    return verdict;
+  }
+  const tails = [...legsHeldBy(verdict), ...(verdict.day ?? [])].flatMap((l) =>
+    l.tail && l.starlink !== true ? [l.tail] : []
+  );
+  const unconfirmed = [...new Set(tails)].flatMap(
+    (tail) => unconfirmedPlane(cfg, reader, tail, now) ?? []
+  );
+  return unconfirmed.length > 0 ? { ...verdict, unconfirmed } : verdict;
+}
+
 /** The legs a firm verdict holds a plane for, each with that plane's answer. */
 function legsHeldBy(verdict: AssignedVerdict) {
   const seen = (s: FallbackSegment) => ({ ...s, tail: s.tail_number, starlink: s.hasStarlink });
@@ -1704,8 +1800,16 @@ function legsOfPart(
     // A plane read too long ago to name is left out: the leg has odds instead.
     ({ lastRead, ...l }) => l
   );
-  if ([...held, ...beside].every((l) => l.starlink === isYes(verdict))) return null;
-  return inTravelOrder([...held, ...beside]);
+  for (const l of held) {
+    const plane = l.starlink !== true && l.tail && unconfirmedPlane(cfg, reader, l.tail, now);
+    if (plane) l.unconfirmed = plane.note;
+  }
+  const day = [...held, ...beside];
+  // One word for the whole day: a no beside a plane not confirmed is two.
+  const alike = day.every(
+    (l) => l.starlink === isYes(verdict) && !l.unconfirmed === !day[0].unconfirmed
+  );
+  return alike ? null : inTravelOrder(day);
 }
 
 /** Whether a local date has ended at the airport a leg leaves. */
@@ -2011,7 +2115,8 @@ export function storedNoOn(
   );
   const storedAsOf = storedSightingAsOf(segments);
   if (!segments || !storedAsOf || !segments.some((s) => s.hasStarlink === false)) return null;
-  return { kind: "fr24_no", window, normalized, segments, storedAsOf };
+  const no = { kind: "fr24_no" as const, window, normalized, segments, storedAsOf };
+  return withUnconfirmed(cfg, reader, no, now);
 }
 
 /**
@@ -2178,6 +2283,13 @@ export function flightDayLegs(
     );
   }
   for (const l of legs.values()) if (!l.tail && gone.has(l.origin)) l.left = true;
+  for (const l of legs.values()) {
+    for (const p of [l, l.lastRead]) {
+      const plane =
+        p?.tail && p.starlink !== true ? unconfirmedPlane(cfg, reader, p.tail, now) : null;
+      if (p && plane) p.unconfirmed = plane.note;
+    }
+  }
   for (const c of cancelledLegsOn(cfg, reader, normalized, date)) {
     for (const [key, l] of legs) if (l.origin === c.origin) legs.delete(key);
     const { origin, destination, departure_time } = c;

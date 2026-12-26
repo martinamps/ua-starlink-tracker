@@ -149,6 +149,8 @@ export interface NoticeLeg {
   starlink: boolean | null;
   /** The page answers "Probably": the plane is listed and not verified. */
   probably?: true;
+  /** The page answers "Not confirmed": listed, and our checks read otherwise. */
+  unconfirmed?: true;
   departure_time: number | null;
 }
 
@@ -204,14 +206,16 @@ function expiresAt(depDate: string, legs: NoticeLeg[]): number {
 const toldOf = (legs: NoticeLeg[]): Told =>
   Object.fromEntries(legs.map((l) => [l.dep, { tail: l.tail, starlink: l.starlink }]));
 
-const starlinkWords = ({ starlink: s, probably }: NoticeLeg) =>
-  s === true
-    ? probably
-      ? "It probably has Starlink: it is listed, not yet verified."
-      : "It has Starlink."
-    : s === false
-      ? "It doesn't have Starlink."
-      : "We don't know its Wi-Fi yet.";
+const starlinkWords = ({ starlink: s, probably, unconfirmed }: NoticeLeg) =>
+  unconfirmed
+    ? "It is listed with Starlink but our checks don't confirm it, so don't count on it."
+    : s === true
+      ? probably
+        ? "It probably has Starlink: it is listed, not yet verified."
+        : "It has Starlink."
+      : s === false
+        ? "It doesn't have Starlink."
+        : "We don't know its Wi-Fi yet.";
 
 export interface NoticePayload {
   title: string;

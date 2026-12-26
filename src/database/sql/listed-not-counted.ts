@@ -30,7 +30,8 @@ export type UncountedReason =
   | "many_at_once"
   /** Our check reads a named other provider. */
   | "other_provider"
-  /** Our check reads no Wi-Fi, and has never read Starlink on the tail. */
+  /** Our check reads no Wi-Fi, and has never read Starlink on the tail, or
+   * not for so long that the regional flap is over (regionalFlapSql). */
   | "no_wifi";
 
 /** A Starlink listing we didn't derive ourselves: not discovery, not a type

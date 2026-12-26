@@ -30,13 +30,18 @@ const NOT_STARLINK: Partial<Record<AssignedStarlink, string>> = {
   unknown: "Not checked",
 };
 
+/** The plane's own page's word for one the sheet lists and our checks don't confirm. */
+const UNCONFIRMED = "Not confirmed";
+
 export function assignedWords(a: RouteFlightAssignment): string {
   if (a.probably) return "Probably Starlink (listed, not yet verified)";
+  if (a.unconfirmed) return "Not confirmed to have Starlink";
   return NOT_STARLINK[a.starlink] ?? "Starlink";
 }
 
 export function assignedTone(a: RouteFlightAssignment | null | undefined): Tone {
   if (a?.probably) return "info";
+  if (a?.unconfirmed) return "warn";
   return a && a.starlink in NOT_STARLINK ? "neutral" : "success";
 }
 
@@ -44,6 +49,7 @@ export function assignedTone(a: RouteFlightAssignment | null | undefined): Tone 
 export function oddsCell(row: RouteFlightRow): string {
   const a = row.assignment;
   if (a?.probably) return "Probably";
+  if (a?.unconfirmed) return UNCONFIRMED;
   if (a) return NOT_STARLINK[a.starlink] ?? "Starlink";
   return row.odds_label;
 }

@@ -63,7 +63,7 @@ function starlinkTail(d: Database, tail: string) {
 }
 
 function otherTail(d: Database, tail: string, wifi: string) {
-  addPlane(d, tail, null, { aircraft: "Boeing 737-700" });
+  addPlane(d, tail, wifi, { aircraft: "Boeing 737-700" });
   addFleet(d, tail, "negative", { aircraftType: "Boeing 737-700", verifiedWifi: wifi });
 }
 

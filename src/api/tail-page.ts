@@ -284,6 +284,14 @@ function fittingAnswer(r: TailRecord) {
   return r.fitting && !r.fitting.unsure && r.kind !== "observed" ? r.fitting : null;
 }
 
+/** The page's answer in its few words: the hangar note's, then the pipeline's,
+ * then its kind's. Any other page that lists the plane prints these. */
+export function tailWord(r: TailRecord, site: string): { verdict: string; tone: Tone } {
+  if (fittingAnswer(r)) return { verdict: "Not yet", tone: "neutral" };
+  const { verdict, tone } = pipelineAnswer(r) ?? verdictFor(r, site);
+  return { verdict, tone };
+}
+
 const contradictedSentence = (tail: string, site: string, wifi: string | null) =>
   lastCheckClause(site)
     ? `The community fleet sheet lists ${tail} with Starlink, but when we last checked, ${site} showed ${wifiPhrase(wifi)}.`
@@ -439,14 +447,20 @@ function caseAnswer(
             : `${count} We have not confirmed that it has Starlink; this page changes when our own check reads it.${before}`,
         };
       }
+      const read =
+        r.checks.starlink === 0
+          ? "Our checks never read Starlink on this plane"
+          : `${fmt(r.checks.starlink)} of our ${fmt(r.checks.total)} checks read Starlink on this plane`;
       return {
         answer: contradictedSentence(tail, site, r.otherWifi),
         note: last
           ? reason === "no_wifi"
-            ? `${count} Our checks never read Starlink on this plane, and ${last}.`
+            ? `${count} ${read}, and ${last}.`
             : `${count} An airline's site can take several days to show a new install, and ${last}, so that reading may be out of date.`
           : reason === "no_wifi"
-            ? `${count} Our check has never read Starlink on this plane; this page changes when it does.`
+            ? r.checks.starlink === 0
+              ? `${count} Our check has never read Starlink on this plane; this page changes when it does.`
+              : `${count} ${read}; this page changes when they settle on it.`
             : `${count} An airline's site can take several days to show a new install; this page changes when our check agrees.`,
       };
     }
@@ -805,9 +819,7 @@ export function buildTailPage(
     airline: cfg.shortName,
     kind: r.kind,
     indexable: r.indexable,
-    ...verdictFor(r, site),
-    ...(inPipeline ? { verdict: inPipeline.verdict, tone: inPipeline.tone } : {}),
-    ...(fitting ? { verdict: "Not yet", tone: "neutral" as const } : {}),
+    ...tailWord(r, site),
     ...(siteOnly && !inPipeline && !fitting
       ? { ...siteOnlyVerdict(r, siteOnly), ...siteOnlyAnswer(r, siteOnly, nowSec) }
       : answerFor(r, site, nowSec)),

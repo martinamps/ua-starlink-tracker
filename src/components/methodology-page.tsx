@@ -3,6 +3,7 @@ import { AHEAD_SHARES, aheadFigures } from "../airlines/ahead-shares";
 import { type SiteConfig, lastUpdatedOwner, siteAirline } from "../airlines/registry";
 import { checksEndedOn } from "../airlines/united-checks";
 import { OPENAPI_PATH } from "../api/openapi";
+import { REPORTED_MAX_AGE_DAYS } from "../database/database";
 import { listingsCheckedSentence } from "../database/listing-note";
 import type { ListingHold } from "../database/listing-rule";
 import { shopExitLinesPhrase } from "../database/shop-exit";
@@ -245,7 +246,7 @@ export const UA_REPORTED_CASES: readonly ReportedCase[] = [
     evidence: { listed: UNREAD_LISTING, fleet: { starlink_status: "negative" } },
     until: "our checks read Starlink on it",
     stopped: UNTIL_CHECKED_AGAIN,
-    shown: NOT_CONFIRMED,
+    shown: `Its own page, its flights and the newly equipped page say "Not confirmed" for up to ${REPORTED_MAX_AGE_DAYS} days after we first saw the listing, and "No" from then on.`,
   },
   {
     when: "The spreadsheet's own note says the aircraft is still being fitted",

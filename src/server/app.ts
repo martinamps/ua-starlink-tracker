@@ -207,6 +207,7 @@ import {
   legsHeldTogether,
   listingField,
   normalizeAirportCode,
+  notConfirmedField,
   notListedText,
   oddsBeforeAircraft,
   parseLegQuery,
@@ -393,6 +394,7 @@ import { type AssetArchive, FINGERPRINTED_ASSET, assetArchive } from "./asset-ar
 
 import { startedYears, yearStart, yearStartTails } from "../airlines/year-starts";
 import { type HangarReplayData, REPLAY_PATH, replayDate, spanDays } from "../client/hangar-replay";
+import { fittingPhrase } from "../components/fleet/pipeline";
 import { countSplit, homeHeadline } from "../components/home/headline";
 import type { HomeInAirData } from "../components/home/in-air";
 import HubTimelinePage, {
@@ -407,6 +409,8 @@ import MethodologyPage, { hasMethodology } from "../components/methodology-page"
 import type { MonthSummary } from "../components/month-account-links";
 import NewlyEquippedPage, {
   firstFlightLabel,
+  REPORTED_PANEL_ROWS,
+  type ReportedWord,
   listedNotYetVerified,
   operatorLabel,
 } from "../components/newly-equipped-page";
@@ -707,6 +711,7 @@ import {
   buildTailPage,
   tailMetaDescription,
   tailPageTitle,
+  tailWord,
 } from "../api/tail-page";
 import {
   type CheckAnyBody,
@@ -1792,6 +1797,7 @@ function checkFlightBody(
         ...legField(verdict),
         ...cancelledFields(verdict),
         ...partField(summary),
+        ...notConfirmedField(verdict),
         flights: scheduledFlights(verdict).map((flight) =>
           checkFlightWireFlight({
             tail_number: flight.tail_number,
@@ -1815,10 +1821,11 @@ function checkFlightBody(
         message: withLegNote(
           `${noSentence(verdict, summary)}${verdict.fr24Error ? ` ${SWAP_DEGRADED_NOTE}` : ""}`,
           verdict
-        ).concat(afterNo(cfg.verifySite)),
+        ).concat(summary.unconfirmed ? "" : afterNo(cfg.verifySite)),
         ...legField(verdict),
         ...cancelledFields(verdict),
         ...partField(summary),
+        ...notConfirmedField(verdict),
         flights: [],
         ...sameDayAlternatives(reader, verdict, date),
       };
@@ -1836,6 +1843,7 @@ function checkFlightBody(
         ...legField(verdict),
         ...cancelledFields(verdict),
         ...partField(summary),
+        ...notConfirmedField(verdict),
         flights: verdict.starlink.map((s) =>
           checkFlightWireFlight({
             tail_number: s.tail_number,
@@ -1861,6 +1869,7 @@ function checkFlightBody(
         ...legField(verdict),
         ...cancelledFields(verdict),
         ...partField(summary),
+        ...notConfirmedField(verdict),
         flights: [],
         fallback: { segments: verdict.segments },
         ...sameDayAlternatives(reader, verdict, date),
@@ -2095,6 +2104,7 @@ async function checkAnyFlight(
         ...legField(verdict),
         ...cancelledFields(verdict),
         ...partField(summary),
+        ...notConfirmedField(verdict),
         flights: scheduledFlights(verdict).map((m) => ({
           tail_number: m.tail_number,
           aircraft_type: m.aircraft_type,
@@ -2116,10 +2126,11 @@ async function checkAnyFlight(
         reason: withLegNote(
           `${summary.partNo ? `${verdict.normalized} ${summary.partNo.leg}: ` : legPrefix(verdict)}${a.tail} (${a.aircraft}) — verified ${wifiLabel(a.wifi)} WiFi, not Starlink.${summary.partNo?.rest ? ` ${summary.partNo.rest}` : ""}`,
           verdict
-        ).concat(afterNo(cfg.verifySite)),
+        ).concat(summary.unconfirmed ? "" : afterNo(cfg.verifySite)),
         ...legField(verdict),
         ...cancelledFields(verdict),
         ...partField(summary),
+        ...notConfirmedField(verdict),
         flights: [],
         ...sameDayAlternatives(carrier.reader, verdict, date),
       });
@@ -4229,6 +4240,26 @@ function reportedPanelFor({ site, reader }: RequestContext): ReportedInstall[] |
   return site.scope === "UA" ? reader.getReportedPanel() : undefined;
 }
 
+/** The answer each shown plane's own page opens with, by tail. */
+function reportedWords(
+  reader: ScopedReader,
+  reported: readonly ReportedInstall[] | undefined
+): Record<string, ReportedWord> {
+  const words: Record<string, ReportedWord> = {};
+  for (const { TailNumber } of reported?.slice(0, REPORTED_PANEL_ROWS) ?? []) {
+    const record = reader.getTailRecord(TailNumber);
+    if (!record) continue;
+    const { fitting } = record;
+    words[TailNumber] = {
+      word: tailWord(record, AIRLINES[record.airline].verifySite).verdict,
+      ...(fitting && !fitting.unsure
+        ? { why: `the sheet's own note has it ${fittingPhrase(fitting)}` }
+        : {}),
+    };
+  }
+  return words;
+}
+
 /** The title's ending for a counted aircraft the tier rule calls "listed". */
 export const FEED_LISTED_TITLE = "probably has Starlink (listed, not yet verified)";
 
@@ -4432,9 +4463,11 @@ const newlyEquippedPage: Handler = (ctx) => {
         ogDescription:
           "Aircraft as they join Starlink-equipped fleets across tracked airlines — newest first.",
       };
+  const reported = reportedPanelFor(ctx);
   return renderSubPage(ctx, NewlyEquippedPage, "/newly-equipped", meta, {
     installs,
-    reported: reportedPanelFor(ctx),
+    reported,
+    reportedWords: reportedWords(ctx.reader, reported),
     likely: ctx.site.scope === "UA" ? ctx.reader.getLikelyShopExits() : undefined,
     airlines: ctx.reader.getPerAirlineStats(),
     firstFlights: firstFlightsFor(ctx.reader, installs),
@@ -5187,7 +5220,7 @@ function settledDeparture(
   row: Pick<DepartureSlot, "departure_airport" | "airline" | "last_updated">,
   now: number
 ): AssignedDeparture | null {
-  const { hasStarlink, confidence, assignment, listing } = verdictSummary(verdict);
+  const { hasStarlink, confidence, assignment, listing, unconfirmed } = verdictSummary(verdict);
   const departureZone = airportTimezone(row.departure_airport);
   if (hasStarlink === null || !assignment || !departureZone) return null;
   if (!AIRPORT_CODE_RE.test(assignment.destination)) return null;
@@ -5200,7 +5233,9 @@ function settledDeparture(
         )
       : null;
   return {
-    ...aheadField(cfg, hasStarlink, assignment, now),
+    ...(unconfirmed
+      ? { unconfirmed: unconfirmed.note }
+      : aheadField(cfg, hasStarlink, assignment, now)),
     hasStarlink,
     verified: confidence !== "likely",
     ...(basis ? { basis } : {}),
@@ -5332,7 +5367,10 @@ function storedDepartures(
     if (!verdict?.storedAsOf) continue;
     for (const s of verdict.segments) {
       if (s.hasStarlink !== false || s.departure_time <= now) continue;
-      const { hasStarlink, assignment } = verdictSummary({ ...verdict, segments: [s] });
+      const { hasStarlink, assignment, unconfirmed } = verdictSummary({
+        ...verdict,
+        segments: [s],
+      });
       const origin = normalizeAirportCode(s.origin);
       const destination = normalizeAirportCode(s.destination);
       const departureZone = origin ? airportTimezone(origin) : null;
@@ -5340,7 +5378,9 @@ function storedDepartures(
         continue;
       }
       out.push({
-        ...aheadField(cfg, false, assignment, now),
+        ...(unconfirmed
+          ? { unconfirmed: unconfirmed.note }
+          : aheadField(cfg, false, assignment, now)),
         hasStarlink: false,
         verified: true,
         tail: assignment.tail,
@@ -5444,12 +5484,14 @@ function buildFlightFacts(
       )
     : [];
   const unverified = reader.getUnverifiedTails();
-  // A listing that doesn't count yet, with no reading against it: neither a
-  // yes nor "Not Starlink", but what the plane's own page says.
+  // A listing we don't count: neither a yes nor "Not Starlink", but what the
+  // plane's own page says. A plane being fitted is told so there; here it
+  // reads "Not confirmed" until a reading of ours speaks against it.
   const listingWaits = (f: (typeof slots)[number]) =>
     f.equipped !== 1 &&
-    contradictingWifi(f) === null &&
-    reader.assignedTails.getStarlinkPlaneByTail(f.tail_number)?.held === 1;
+    (reader.getUnconfirmedListing(f.tail_number, now) !== null ||
+      (contradictingWifi(f) === null &&
+        reader.assignedTails.getStarlinkPlaneByTail(f.tail_number)?.held === 1));
   const upcoming = [
     ...slots.map((f) => {
       const starlink = f.equipped === 1;
@@ -5503,7 +5545,9 @@ function buildFlightFacts(
         ? unverified.has(d.tail)
           ? "Probably Starlink"
           : "Starlink"
-        : upcomingWifiLabel(d.wifi),
+        : d.unconfirmed
+          ? "Not confirmed"
+          : upcomingWifiLabel(d.wifi),
     })),
   ]
     .sort((a, b) => a.departure_time - b.departure_time)
@@ -6319,6 +6363,10 @@ export function shownNoticeLegs(
   origin: string | null
 ): NoticeLeg[] {
   const legs = new Map<string, NoticeLeg>();
+  const open = new Set([
+    ...(("unconfirmed" in verdict && verdict.unconfirmed) || []).map((p) => p.tail),
+    ...(dated.dayLegs ?? []).flatMap((l) => (l.tail && l.unconfirmed ? [l.tail] : [])),
+  ]);
   const put = (
     dep: string | null | undefined,
     arr: string | null | undefined,
@@ -6337,6 +6385,7 @@ export function shownNoticeLegs(
       aircraft: aircraft ?? null,
       starlink: starlink ?? null,
       ...(starlink && probably ? { probably: true as const } : {}),
+      ...(!starlink && open.has(tail) ? { unconfirmed: true as const } : {}),
       departure_time: departure ?? null,
     });
   };

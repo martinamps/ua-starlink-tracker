@@ -130,7 +130,7 @@ beforeAll(() => {
       verifiedAt: now - DAY,
     });
   }
-  addPlane(db, "N3NEG");
+  addPlane(db, "N3NEG", "Panasonic");
   addFleet(db, "N3NEG", "negative", { verifiedWifi: "Panasonic", verifiedAt: now - DAY });
   addFlight(db, "N3NEG", "UA464", "LAX", DEP, { arrivalAirport: "ORD", lastUpdated: now - 600 });
 

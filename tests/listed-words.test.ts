@@ -257,10 +257,34 @@ describe("a plane on its first day on the sheet, on its flight's page", () => {
     expect(past).not.toContain("No Starlink");
   });
 
-  test("once we read another system on it, they say so", async () => {
+  /** Our checks settle on another system after the sheet listed it. */
+  const readViasat = () => {
     db.query(
       "UPDATE united_fleet SET starlink_status = 'negative', verified_wifi = 'Viasat', verified_at = ? WHERE tail_number = ?"
     ).run(NOW - 60, LISTED);
+    db.query(
+      "UPDATE starlink_planes SET listing_hold = NULL, verified_wifi = 'Viasat', verified_at = ? WHERE TailNumber = ?"
+    ).run(NOW - 60, LISTED);
+  };
+  const ownWord = async () =>
+    (await bodyOf(createApp(db), `/fleet/${LISTED}`, HOST)).text.match(
+      /name="description" content="(No|Not confirmed)\./
+    )?.[1];
+
+  test("once we read another system on it, they still say what its own page says", async () => {
+    readViasat();
+    expect(await ownWord()).toBe("Not confirmed");
+    const { past } = await page();
+    expect(past).toMatch(/N555ZZ.*Not confirmed/s);
+    expect(past).not.toContain("No Starlink");
+  });
+
+  test("once its page says No, so do they", async () => {
+    readViasat();
+    db.query("UPDATE starlink_planes SET DateFound = '2026-11-20' WHERE TailNumber = ?").run(
+      LISTED
+    );
+    expect(await ownWord()).toBe("No");
     const { past } = await page();
     expect(past).toMatch(/N555ZZ.*No Starlink/s);
     expect(past).not.toContain("onfirmed");

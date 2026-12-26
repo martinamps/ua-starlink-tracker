@@ -59,6 +59,10 @@ export interface AssignedDeparture {
   /** On a plane counted by the community sheet's listing alone: the sentence
    * with the listing's day, and that we couldn't verify it (listingNote). */
   listing?: string;
+  /** On a no whose plane the community sheet lists with Starlink: its own page
+   * says "Not confirmed", and so does this answer. The sentence that says why
+   * (unconfirmedNote). */
+  unconfirmed?: string;
   tail: string;
   aircraft: string | null;
   /** The Wi-Fi a no names ("Panasonic", "no", "non-Starlink"); null on a yes. */

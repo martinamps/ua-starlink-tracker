@@ -130,7 +130,7 @@ beforeAll(() => {
     aircraftType: "Airbus A321neo",
   });
   addFleet(db, "N3AAA", "negative", { verifiedWifi: "Panasonic", verifiedAt: now - DAY });
-  addPlane(db, "N3NEG");
+  addPlane(db, "N3NEG", "Panasonic");
   addFleet(db, "N3NEG", "negative", { verifiedWifi: "Panasonic", verifiedAt: now - DAY });
   addFlight(db, "N3NEG", "UA464", "LAX", DEP, { arrivalAirport: "ORD", lastUpdated: now - 600 });
   for (let k = 2; k < 12; k++) {
