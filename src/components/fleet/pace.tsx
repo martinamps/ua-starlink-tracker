@@ -15,7 +15,9 @@ export function InstallPaceSection({
 }) {
   if (!pace || pace.weeks.length === 0) return null;
   const totalRecent = pace.weeks.reduce((s, w) => s + w.installs, 0);
-  if (totalRecent === 0 && pace.express.starlink === 0 && pace.mainline.starlink === 0) return null;
+  // The weeks leave out planes added in bulk, so a fleet can grow through ten
+  // empty ones, as Alaska's did; an empty chart would say that installs stopped.
+  if (totalRecent === 0) return null;
   const peak = Math.max(1, ...pace.weeks.map((w) => w.installs));
   const first = pace.weeks[0];
   const current = pace.weeks[pace.weeks.length - 1];

@@ -15,12 +15,19 @@ import { byDay } from "../target-words";
 import { fmt, monthYear } from "../ui/format";
 import {
   type ChartModel,
+  type PlotLabel,
+  type PlotLabelKind,
   type Point,
   chartDescription,
   chartModel,
   closingTargets,
+  labelsNeed,
+  monthCountsNeed,
   monthKey,
+  placePlotLabels,
+  plotLabels,
   requiredMonthlyPace,
+  yearsNeed,
 } from "./rollout-math";
 import { pathOf } from "./sparkline";
 
@@ -103,10 +110,61 @@ function PlotLines({ model, accent }: { model: ChartModel; accent: string }) {
   );
 }
 
-/** HTML over the plot: axis labels, milestone ticks, target and "now" markers. */
-function PlotOverlay({ model, accent }: { model: ChartModel; accent: string }) {
-  const { series, targets, chartNow, gridValues, years, halfYears, milestones, xPct, yPct } = model;
-  const [nowMs, nowValue] = series.now;
+/** Chart widths from which something is drawn. In rem, so they follow the
+ * reader's text size; written out, so Tailwind finds them. */
+const WIDTHS = [
+  { rem: 0, from: "", below: "hidden" },
+  { rem: 7, from: "hidden @min-[7rem]:block", below: "@min-[7rem]:hidden" },
+  { rem: 10, from: "hidden @min-[10rem]:block", below: "@min-[10rem]:hidden" },
+  { rem: 15, from: "hidden @min-[15rem]:block", below: "@min-[15rem]:hidden" },
+  { rem: 20, from: "hidden @min-[20rem]:block", below: "@min-[20rem]:hidden" },
+  { rem: 28, from: "hidden @min-[28rem]:block", below: "@min-[28rem]:hidden" },
+  { rem: 36, from: "hidden @min-[36rem]:block", below: "@min-[36rem]:hidden" },
+  { rem: 44, from: "hidden @min-[44rem]:block", below: "@min-[44rem]:hidden" },
+];
+const NEVER = { from: "hidden", below: "" };
+const widthFor = (rem: number) => WIDTHS.find((w) => rem <= w.rem) ?? NEVER;
+
+function Marker({ kind, accent }: { kind: PlotLabelKind; accent: string }) {
+  return kind === "now" ? (
+    <span className="block h-3 w-3 rounded-full" style={{ background: accent }} />
+  ) : (
+    <span
+      className="block h-3 w-3 rounded-full border-2 bg-base"
+      style={{ borderColor: kind === "chart" ? accent : "var(--color-text-primary)" }}
+    />
+  );
+}
+
+function PlotLabelText({ label, className }: { label: PlotLabel; className?: string }) {
+  return (
+    <span className={className}>
+      <strong className="font-semibold text-primary tabular-nums">{fmt(label.value)}</strong>{" "}
+      {label.words}
+    </span>
+  );
+}
+
+/** HTML over the plot: axis labels, milestone ticks, and the named markers. */
+function PlotOverlay({
+  model,
+  labels,
+  beside,
+  accent,
+}: {
+  model: ChartModel;
+  labels: Array<PlotLabel & { bottomPct: number }>;
+  /** Shows the labels beside their markers where the chart is wide enough. */
+  beside: string;
+  accent: string;
+}) {
+  const { gridValues, years, halfYears, milestones, xPct, yPct } = model;
+  const yearNeeds = yearsNeed(model);
+  // A count is drawn over the ring of a target that it has just reached.
+  const countsLast = [
+    ...labels.filter((l) => l.kind === "target"),
+    ...labels.filter((l) => l.kind !== "target"),
+  ];
   return (
     <>
       {gridValues.map((v) => (
@@ -118,10 +176,10 @@ function PlotOverlay({ model, accent }: { model: ChartModel; accent: string }) {
           {fmt(v)}
         </span>
       ))}
-      {years.map((ms) => (
+      {years.map((ms, i) => (
         <span
           key={ms}
-          className="absolute top-full -translate-x-1/2 pt-1.5 text-xs text-muted tabular-nums"
+          className={`absolute top-full -translate-x-1/2 pt-1.5 text-xs text-muted tabular-nums ${widthFor(yearNeeds[i]).from}`}
           style={{ left: `${xPct(ms)}%` }}
         >
           {new Date(ms).getUTCFullYear()}
@@ -144,66 +202,55 @@ function PlotOverlay({ model, accent }: { model: ChartModel; accent: string }) {
           style={{ left: `${xPct(ms)}%` }}
         />
       ))}
-      {targets.map(({ p, ms }) => (
+      {countsLast.map((l) => (
         <div
-          key={p.target.deadline}
-          className="absolute"
-          style={{ left: `${xPct(ms)}%`, top: `${yPct(p.targetCount)}%` }}
+          key={`${l.kind} ${l.ms}`}
+          className="absolute -translate-x-1/2 -translate-y-1/2"
+          style={{ left: `${xPct(l.ms)}%`, top: `${yPct(l.value)}%` }}
         >
-          <span
-            className="absolute block h-3 w-3 -translate-x-1/2 -translate-y-1/2 rounded-full border-2 bg-base"
-            style={{ borderColor: "var(--color-text-primary)" }}
-          />
-          <span className="absolute bottom-2 right-1 whitespace-nowrap text-right text-xs text-secondary">
-            <strong className="font-semibold text-primary tabular-nums">
-              {fmt(p.targetCount)}
-            </strong>{" "}
-            {byDay(p.target, monthYear(monthKey(ms)))}
-          </span>
+          <Marker kind={l.kind} accent={accent} />
         </div>
       ))}
-      <div className="absolute" style={{ left: `${xPct(nowMs)}%`, top: `${yPct(nowValue)}%` }}>
-        <span
-          className="absolute block h-3 w-3 -translate-x-1/2 -translate-y-1/2 rounded-full"
-          style={{ background: accent }}
-        />
-        {/* Beside the chart's count, ours is said below its
-            dot so the two labels never sit on one another. */}
-        {chartNow ? (
-          <span className="absolute top-2 right-1 whitespace-nowrap text-xs text-secondary">
-            <strong className="font-semibold text-primary tabular-nums">{fmt(nowValue)}</strong>
-            {" in our count"}
-          </span>
-        ) : (
-          <span className="absolute bottom-2 right-1 whitespace-nowrap text-xs text-secondary">
-            <strong className="font-semibold text-primary tabular-nums">{fmt(nowValue)}</strong> now
-          </span>
-        )}
-      </div>
-      {chartNow && (
+      {labels.map((l) => (
         <div
-          className="absolute"
-          style={{ left: `${xPct(chartNow.point[0])}%`, top: `${yPct(chartNow.point[1])}%` }}
+          key={`${l.kind} ${l.ms}`}
+          className={`absolute ${beside}`}
+          style={{ left: `${xPct(l.ms)}%`, bottom: `${l.bottomPct}%` }}
         >
-          <span
-            className="absolute block h-3 w-3 -translate-x-1/2 -translate-y-1/2 rounded-full border-2 bg-base"
-            style={{ borderColor: accent }}
+          <PlotLabelText
+            label={l}
+            className="absolute bottom-0 right-2 whitespace-nowrap text-xs text-secondary"
           />
-          <span className="absolute bottom-2 right-1 whitespace-nowrap text-xs text-secondary">
-            <strong className="font-semibold text-primary tabular-nums">
-              {fmt(chartNow.point[1])}
-            </strong>
-            {` on ${chartNow.per}'s chart`}
-          </span>
         </div>
-      )}
+      ))}
     </>
   );
 }
 
-function PlotLegend({ model, accent }: { model: ChartModel; accent: string }) {
+function PlotLegend({
+  model,
+  labels,
+  below,
+  accent,
+}: {
+  model: ChartModel;
+  labels: PlotLabel[];
+  /** Shows the labels here where the chart is too narrow to hold them. */
+  below: string;
+  accent: string;
+}) {
   return (
     <figcaption className="mt-8 flex flex-wrap gap-x-5 gap-y-1.5 text-xs text-muted">
+      <div className={`basis-full space-y-1 text-secondary ${below}`}>
+        {labels.map((l) => (
+          <div key={`${l.kind} ${l.ms}`} className="flex items-baseline gap-2">
+            <span className="shrink-0 translate-y-0.5" aria-hidden="true">
+              <Marker kind={l.kind} accent={accent} />
+            </span>
+            <PlotLabelText label={l} />
+          </div>
+        ))}
+      </div>
       <LegendItem label="Aircraft with Starlink">
         <span className="block h-0.5 w-5 rounded-full" style={{ background: accent }} />
       </LegendItem>
@@ -261,13 +308,20 @@ export function CumulativeInstallsChart({
 }) {
   const model = chartModel(stats, milestones);
   if (!model) return null;
+  const { placed, headroom, strays } = placePlotLabels(plotLabels(model), model.yPct);
+  const width = strays ? NEVER : widthFor(labelsNeed(placed, model.xPct));
   return (
-    <figure className="m-0" role="img" aria-label={chartDescription(model, airlineName, combined)}>
-      <div className="relative ml-11 mr-1 mt-5 h-56 sm:h-72">
+    <figure
+      className="@container mx-0 mb-0"
+      style={{ marginTop: `${Math.max(1.25, headroom).toFixed(2)}rem` }}
+      role="img"
+      aria-label={chartDescription(model, airlineName, combined)}
+    >
+      <div className="relative ml-11 mr-1 h-56 sm:h-72">
         <PlotLines model={model} accent={accent} />
-        <PlotOverlay model={model} accent={accent} />
+        <PlotOverlay model={model} labels={placed} beside={width.from} accent={accent} />
       </div>
-      <PlotLegend model={model} accent={accent} />
+      <PlotLegend model={model} labels={placed} below={width.below} accent={accent} />
     </figure>
   );
 }
@@ -364,21 +418,26 @@ export function MonthlyInstallsBars({
   if (months.length < 2) return null;
   const current = monthKey(stats.asOfMs);
   const max = Math.max(1, ...months.map((m) => m.installs));
+  // Where there is no room for every count, the tallest month's is the scale.
+  const tallest = months.find((m) => m.installs === max);
+  const everyCount = widthFor(monthCountsNeed(months.map((m) => m.installs))).from;
   const label = monthYear;
   const last = months[months.length - 1];
   const description = `Installs per month: ${months
     .map((m) => `${label(m.month)} ${fmt(m.installs)}${m.month === current ? " (so far)" : ""}`)
     .join(", ")}.`;
   return (
-    <figure className="m-0" role="img" aria-label={description}>
+    <figure className="@container m-0" role="img" aria-label={description}>
       <div className="flex h-28 items-end gap-[3px]" aria-hidden="true">
         {months.map((m) => {
           const partial = m.month === current;
           return (
-            <div key={m.month} className="flex h-full flex-1 flex-col justify-end">
-              <span className="mb-0.5 hidden text-center text-xs text-muted tabular-nums sm:block">
-                {m.installs > 0 ? fmt(m.installs) : ""}
-              </span>
+            <div key={m.month} className="flex h-full min-w-0 flex-1 flex-col justify-end">
+              <div
+                className={`mb-0.5 text-xs text-muted tabular-nums ${m === tallest ? "" : everyCount}`}
+              >
+                <span className="flex justify-center">{m.installs > 0 ? fmt(m.installs) : ""}</span>
+              </div>
               <div
                 className="rounded-t-sm"
                 title={`${label(m.month)}${partial ? " so far" : ""}: ${fmt(m.installs)}`}
