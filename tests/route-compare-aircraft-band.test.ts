@@ -22,6 +22,7 @@
 import type { Database } from "bun:sqlite";
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
 import { AIRLINES } from "../src/airlines/registry";
+import { noStarlinkPlaneSeen } from "../src/components/ui/format";
 import { departureLocalDate } from "../src/database/assignment-log";
 import { createReaderFactory } from "../src/database/reader";
 import { DAY_SEC, unixNow } from "../src/database/sql/windows";
@@ -91,7 +92,8 @@ describe("route compare: the band of the aircraft seen on the pair", () => {
 
     // SFO-HNL: two mainline numbers and a 3000-range one, all on mainline jets.
     route("UA638", "SFO", "HNL");
-    route("UA300", "HNL", "SFO");
+    // Held an hour ago, so the feed itself is fresh.
+    route("UA300", "HNL", "SFO", { lastSeenDaysAgo: 1 / 24 });
     route("UA3907", "SFO", "HNL");
     logged("UA638", "N201UA", "SFO", "HNL", 2);
     logged("UA300", "N203UA", "HNL", "SFO", 3);
@@ -208,16 +210,48 @@ describe("route compare: the band of the aircraft seen on the pair", () => {
     }
   });
 
-  test("a pair nobody flew this week reads its records, not an absent Express share", () => {
-    const r = compareRouteForAirline(AIRLINES.UA, ua(), "EWR", "ACK");
-    expect(r?.kind).toBe("observed_mixed");
-    expect(r?.breakdown.map((b) => b.key)).toEqual(["express", "mainline"]);
-    expect(r?.lo).toBeCloseTo(0.25, 6);
-    expect(r?.hi).toBeCloseTo(1, 6);
-    expect(r?.reason).toBe(
-      "United Express on the flights seen here · no flight seen this week. United mainline, if it flies this route too: ~25%"
-    );
-    expect(compareRouteForAirline(AIRLINES.UA, ua(), "ACK", "EWR")).toEqual(r);
+  /** The answers of a feed that last refreshed a flight two days ago. */
+  function onQuietFeed(check: () => void) {
+    db.exec("BEGIN");
+    try {
+      db.query("UPDATE flight_routes SET last_seen_at = min(last_seen_at, ?)").run(
+        now - 2 * DAY_SEC
+      );
+      check();
+    } finally {
+      db.exec("ROLLBACK");
+    }
+  }
+
+  test("a pair none of whose Starlink planes flew this week gets no share of either fleet", () => {
+    for (const [o, d] of [
+      ["EWR", "ACK"],
+      ["ACK", "EWR"],
+      ["SFO", "NRT"],
+    ]) {
+      const r = compareRouteForAirline(AIRLINES.UA, ua(), o, d);
+      expect(r, `${o}-${d}`).toMatchObject({
+        kind: "no_data",
+        probability: -1,
+        breakdown: [],
+        starlinkUnseen: true,
+        reason: noStarlinkPlaneSeen("United"),
+      });
+    }
+  });
+
+  test("on a quiet feed such a pair reads its records, not an absent Express share", () => {
+    onQuietFeed(() => {
+      const r = compareRouteForAirline(AIRLINES.UA, ua(), "EWR", "ACK");
+      expect(r?.kind).toBe("observed_mixed");
+      expect(r?.breakdown.map((b) => b.key)).toEqual(["express", "mainline"]);
+      expect(r?.lo).toBeCloseTo(0.25, 6);
+      expect(r?.hi).toBeCloseTo(1, 6);
+      expect(r?.reason).toBe(
+        "United Express on the flights seen here · no flight seen this week. United mainline, if it flies this route too: ~25%"
+      );
+      expect(compareRouteForAirline(AIRLINES.UA, ua(), "ACK", "EWR")).toEqual(r);
+    });
   });
 
   test("Express alone this week: mainline on record earlier is said to be", () => {
@@ -241,12 +275,14 @@ describe("route compare: the band of the aircraft seen on the pair", () => {
     );
   });
 
-  test("a mainline pair nobody flew this week reads mainline, and says so", () => {
-    const r = compareRouteForAirline(AIRLINES.UA, ua(), "SFO", "NRT");
-    expect(r?.kind).toBe("observed_single");
-    expect(r?.breakdown.map((b) => b.key)).toEqual(["mainline"]);
-    expect(r?.probability).toBeCloseTo(0.25, 6);
-    expect(r?.reason).toEndWith(" · no flight seen this week");
+  test("on a quiet feed a mainline pair nobody flew this week reads mainline, and says so", () => {
+    onQuietFeed(() => {
+      const r = compareRouteForAirline(AIRLINES.UA, ua(), "SFO", "NRT");
+      expect(r?.kind).toBe("observed_single");
+      expect(r?.breakdown.map((b) => b.key)).toEqual(["mainline"]);
+      expect(r?.probability).toBeCloseTo(0.25, 6);
+      expect(r?.reason).toEndWith(" · no flight seen this week");
+    });
   });
 
   test("a nonstop only lookups have seen reads from the flown record past the week", () => {

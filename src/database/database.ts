@@ -2861,6 +2861,34 @@ export function isScheduledLeg(
   return seen.some((r) => r.span >= DAY_SEC);
 }
 
+/** Departures one way in a month that make a route sold: one a week. */
+const CENSUS_ROUTE_MIN_DEPARTURES = 4;
+
+/**
+ * Does the last year of the BTS census leave a pair out, either way round? Then
+ * what we hold of it is a ferry, a team charter or a diversion (Tampa-Milwaukee,
+ * UA3784), and no traveller can book it. The census covers United's domestic
+ * pairs only: false for a pair with an end abroad, and where no month is in.
+ */
+export function leftOutOfRouteCensus(
+  db: Database,
+  origin: string,
+  dest: string,
+  now: number
+): boolean {
+  if (airportCountry(origin) !== "US" || airportCountry(dest) !== "US") return false;
+  const since = isoDateDaysAgo(365, now).slice(0, 7);
+  const row = db
+    .query(
+      `SELECT EXISTS (SELECT 1 FROM bts_monthly_routes WHERE month >= ?1) AS held,
+              EXISTS (SELECT 1 FROM bts_monthly_routes
+                      WHERE ((origin = ?2 AND dest = ?3) OR (origin = ?3 AND dest = ?2))
+                        AND month >= ?1 AND performed >= ?4) AS sold`
+    )
+    .get(since, origin, dest, CENSUS_ROUTE_MIN_DEPARTURES) as { held: number; sold: number };
+  return row.held === 1 && row.sold === 0;
+}
+
 export interface HubAirlineStat {
   code: string;
   starlink: number;

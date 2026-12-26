@@ -7471,7 +7471,7 @@ function routeDescription(
         : shown.length > 1
           ? `${shown.slice(0, -1).join(", ")} and ${shown.at(-1)}`
           : shown[0];
-    return `${cfg.shortName} has flown ${pair} as ${list}. No nonstop seen in the past week.`;
+    return `${cfg.shortName} has flown ${pair} as ${list}. ${board.starlink_unseen ? "We saw none of its Starlink planes here in the past week." : "No nonstop seen in the past week."}`;
   }
   const nonstops = `${n === 1 ? "the" : n === 2 ? "both" : `all ${fmt(n)}`} ${cfg.shortName} ${pair} nonstop${n === 1 ? "" : "s"}`;
   const odds = `Starlink odds for ${nonstops} seen in the past week.`;

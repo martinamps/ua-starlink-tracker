@@ -10,7 +10,7 @@ import type {
   RouteFlightBoard,
   RouteFlightRow,
 } from "../api/route-flights";
-import { flightLabel, fmt, probTier } from "./ui/format";
+import { flightLabel, fmt, noStarlinkPlaneSeen, probTier } from "./ui/format";
 import { PROB_TIER_TONE, type Tone } from "./ui/tone-classes";
 
 const WEEKDAY_NAME: Record<string, string> = {
@@ -124,7 +124,8 @@ export function hasVerifiedRow(board: RouteFlightBoard): boolean {
 
 /** The board's empty state, or null when it has rows. */
 export function emptyBoardMessage(board: RouteFlightBoard): string | null {
-  return board.flights.length > 0 ? null : "No nonstop seen this week.";
+  if (board.flights.length > 0) return null;
+  return board.starlink_unseen ? noStarlinkPlaneSeen(board.airline) : "No nonstop seen this week.";
 }
 
 /** The board without the numbers that no longer fly the leg: what a sentence

@@ -38,6 +38,7 @@ import {
   type AdsbFlightDraw,
   getAdsbFlightDraws,
   getAdsbFlightDrawsFor,
+  starlinkDrawOnPair,
 } from "./adsb-flight-draws";
 import {
   type AirlineTypeCount,
@@ -206,6 +207,7 @@ import {
   getVerificationSummary,
   getWifiMismatches,
   isRosterLapTail,
+  leftOutOfRouteCensus,
   requeueNamedTail,
   routeHasData,
   routeIsRecent,
@@ -446,6 +448,9 @@ export interface ScopedReader {
   getAdsbFlightDraws(sinceTs: number): AdsbFlightDraw[];
   /** getAdsbFlightDraws for one flight number, by departure. UA only. */
   getAdsbFlightDrawsFor(flightNumber: string, sinceTs: number): AdsbFlightDraw[];
+  /** One of the airline's Starlink planes seen flying the pair since `sinceTs`,
+   * either way round. UA only. */
+  starlinkDrawOnPair(origin: string, destination: string, sinceTs: number): boolean;
   getRouteFlights(origin: string | null, destination: string | null): RouteFlightRow[];
   getRouteGraphEdges(): RouteGraphEdge[];
   getRouteGraphSightings(): RouteGraphSighting[];
@@ -474,6 +479,8 @@ export interface ScopedReader {
   flightNumberHasData(variants: string[]): boolean;
   /** Existence gate for /route-planner/{origin}/{destination}; mirrors getSitemapRoutes. */
   routeHasData(origin: string, destination: string): boolean;
+  /** A US pair with no nonstop on sale, by the last year of the BTS census. UA only. */
+  leftOutOfRouteCensus(origin: string, destination: string, nowSec: number): boolean;
   /** Flown within the board's week; otherwise the route page goes noindex. */
   routeIsRecent(origin: string, destination: string): boolean;
   getRouteSummary(origin: string, destination: string): RouteSummary;
@@ -965,6 +972,7 @@ function buildReader(db: Database, scope: Scope): ScopedReader {
     getAdsbFlightDraws: (since) => (scope === "UA" ? getAdsbFlightDraws(db, since) : []),
     getAdsbFlightDrawsFor: (fn, since) =>
       scope === "UA" ? getAdsbFlightDrawsFor(db, fn, since) : [],
+    starlinkDrawOnPair: (o, d, since) => scope === "UA" && starlinkDrawOnPair(db, o, d, since),
     getRouteFlights: (o, d) => getRouteFlights(db, o, d, airlines),
     getRouteGraphEdges: () => getRouteGraphEdges(db, airlines),
     getRouteGraphSightings: () => getRouteGraphSightings(db, airlines),
@@ -981,6 +989,7 @@ function buildReader(db: Database, scope: Scope): ScopedReader {
 
     flightNumberHasData: (v) => flightNumberHasData(db, v, airlines),
     routeHasData: (o, d) => routeHasData(db, o, d, soleAirline()),
+    leftOutOfRouteCensus: (o, d, now) => scope === "UA" && leftOutOfRouteCensus(db, o, d, now),
     routeIsRecent: (o, d) => routeIsRecent(db, o, d, soleAirline()),
     getRouteSummary: (o, d) => getRouteSummary(db, o, d, soleAirline()),
     getRouteDepartures: (o, d) => getRouteDepartures(db, soleAirline(), o, d),

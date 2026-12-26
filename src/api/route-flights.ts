@@ -68,6 +68,7 @@ import {
   predictLegDraws,
   routeBoardFlights,
   sightedLegShare,
+  starlinkUnseenOnPair,
 } from "../scripts/starlink-predictor";
 import { airportCity } from "../utils/airport-places";
 import {
@@ -234,6 +235,9 @@ export interface RouteFlightBoard {
   /** Beside odds that rest mostly on other planes than one the airline
    * flies here by the board's day (odds-note.ts). Absent on every other board. */
   odds_note?: OddsNote;
+  /** On an empty board of a pair the airline has on record: none of its
+   * Starlink planes was seen on it this week, either way round. */
+  starlink_unseen?: true;
 }
 
 /** Yesterday through ~11 months out; anything else is a typo or a scrape. */
@@ -839,5 +843,8 @@ export function buildRouteFlightBoard(
     ...(zone ? {} : { utc_times: true as const }),
     ...(originCity ? { origin_city: originCity } : {}),
     ...(oddsNote ? { odds_note: oddsNote } : {}),
+    ...(rows.length === 0 && starlinkUnseenOnPair(reader, origin, destination, nowSec)
+      ? { starlink_unseen: true as const }
+      : {}),
   };
 }

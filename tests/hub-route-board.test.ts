@@ -9,6 +9,7 @@ import { beforeAll, describe, expect, test } from "bun:test";
 import { SITES } from "../src/airlines/registry";
 import { clockMinutes, hubRouteAirlines } from "../src/api/hub-route-board";
 import { oddsCell, rowAircraft } from "../src/components/route-flights-copy";
+import { noStarlinkPlaneSeen } from "../src/components/ui/format";
 import { departureLocalDate } from "../src/database/assignment-log";
 import { DAY_SEC, isoDateDaysAgo, unixNow } from "../src/database/sql/windows";
 import { createApp } from "../src/server/app";
@@ -229,7 +230,8 @@ describe("hub /routes/{origin}-{destination}", () => {
     expect(res.status).toBe(200);
     const html = await res.text();
     expect(html).toContain("noindex");
-    expect(readableText(html)).toContain("No nonstop seen this week.");
+    // United holds the pair, and none of its Starlink planes was on it.
+    expect(readableText(html)).toContain(noStarlinkPlaneSeen("United"));
     expect(await (await page("/routes/SFO-ORD")).text()).not.toContain("noindex");
   });
 
