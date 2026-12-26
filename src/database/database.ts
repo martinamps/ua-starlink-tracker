@@ -114,6 +114,7 @@ import {
 } from "./adsb-flight-draws";
 import {
   ASSIGNMENT_LOG_DDL,
+  cantFlyBothSql,
   departureLocalDate,
   logFlightAssignments,
   pruneAssignmentLog,
@@ -5009,6 +5010,89 @@ export function getStarlinkTailsByCheckAge(db: Database): string[] {
       )
       .all(...slow) as { TailNumber: string }[]
   ).map((r) => r.TailNumber);
+}
+
+/** A moved plane read less than this ago waits, its find kept: the shortest
+ * wait needsFlightCheck sets a plane with flights. */
+const MOVED_TAIL_REST_SEC = 3600;
+
+/** A leg a look-up put a plane on, as the log holds it. */
+interface MovedLeg {
+  tail_number: string;
+  flight_number: string;
+  airline: string;
+  departure_airport: string;
+  arrival_airport: string | null;
+  departure_time: number;
+}
+
+/**
+ * The main-queue plane whose stored schedule most needs another read, because
+ * a look-up of a flight has since found it elsewhere: on a leg its schedule
+ * doesn't hold and that it can't fly beside one the schedule does. Until its
+ * next read both flights say yes, and one of them is wrong. Soonest doubtful
+ * departure first; null when there is none.
+ *
+ * The find is its own mark, a log row first seen since the plane was last
+ * polled, so a restart loses none and two finds of one plane are one read.
+ * Any poll ends it, a failed one too, and a plane whose last read failed is
+ * never read early: a second empty answer takes the stored legs off
+ * (dropUnconfirmedSchedule), and that rule counts on the reads being an
+ * ordinary round apart. So a feed that answers the flight and the plane
+ * differently for days gets one early read per find, not one per look-up; the
+ * price is that a plane put back on a flight it once held waits its turn.
+ *
+ * A look-up that agrees with the schedule is no find, though a leg late past
+ * midnight, or stored under a partner's code, has a new row: a leg counts as
+ * held by its number (the schedule stores callsigns, hence slotFlightKey), or
+ * by its minute and airports where the callsign hides the number.
+ *
+ * Only planes that answer yes are read early, and only for a look-up's find,
+ * which comes from the same source as the schedule. The airline's own site
+ * can know of a swap hours before that source does: read then, the plane's old
+ * schedule would take the placed row off (site-swap.ts) and the right yes with
+ * it. So a check's find waits for the plane's ordinary turn.
+ */
+export function getMovedTailDue(db: Database, now = unixNow()): string | null {
+  const slow = slowLapAirlines().map((a) => a.code);
+  const skip = slow.length ? `AND sp.airline NOT IN (${placeholders(slow)})` : "";
+  // CROSS JOIN fixes the order: planes, then the few log rows newer than each
+  // one's last poll, and the schedule only for those.
+  const found = db
+    .query(
+      `SELECT l.tail_number, l.flight_number, l.airline, l.departure_airport, l.arrival_airport,
+              l.departure_time
+       FROM starlink_planes sp
+       CROSS JOIN flight_assignment_log l
+         ON l.tail_number = sp.TailNumber AND l.first_seen > sp.last_flight_check
+        AND l.departure_time > ? AND l.withdrawn_at IS NULL AND l.looked_up = 1
+       CROSS JOIN upcoming_flights u
+         ON u.tail_number = sp.TailNumber AND u.departure_time > ? AND ${scheduleReadRow("u")}
+        AND ${cantFlyBothSql("u", "l")}
+       WHERE sp.last_flight_check BETWEEN 1 AND ? AND COALESCE(sp.consecutive_failures, 0) = 0
+         ${skip}
+         AND ${equippedSql("sp")}
+       ORDER BY u.departure_time, sp.TailNumber`
+    )
+    .all(now - DAY_SEC, now, now - MOVED_TAIL_REST_SEC, ...slow) as MovedLeg[];
+  const stored = db.query(
+    `SELECT flight_number, airline, arrival_airport, departure_time FROM upcoming_flights
+     WHERE tail_number = ? AND departure_airport = ? AND ABS(departure_time - ?) < ${DAY_SEC / 2}
+       AND ${scheduleReadRow()}`
+  );
+  const held = (leg: MovedLeg) =>
+    (
+      stored.all(leg.tail_number, leg.departure_airport, leg.departure_time) as Omit<
+        MovedLeg,
+        "tail_number" | "departure_airport"
+      >[]
+    ).some(
+      (s) =>
+        slotFlightKey(s.flight_number, s.airline) ===
+          slotFlightKey(leg.flight_number, leg.airline) ||
+        (s.departure_time === leg.departure_time && s.arrival_airport === leg.arrival_airport)
+    );
+  return found.find((leg) => !held(leg))?.tail_number ?? null;
 }
 
 /**
