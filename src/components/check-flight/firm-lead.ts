@@ -11,7 +11,7 @@
  * after the aircraft.
  */
 import { aircraftName } from "../../airlines/aircraft-families";
-import { cancelledClause, cancelledDoubt } from "../../client/flight-answer";
+import { UNCONFIRMED_ADVICE, cancelledClause, cancelledDoubt } from "../../client/flight-answer";
 import { article } from "../../utils/grammar";
 import {
   capitalize,
@@ -28,7 +28,15 @@ import type { AssignedDeparture, FlightFacts, UnheldDeparture } from "./types";
 /** What an assigned plane's answer is worded from, whichever read named it. */
 export type NamedPlane = Pick<
   AssignedDeparture,
-  "hasStarlink" | "verified" | "basis" | "listing" | "tail" | "aircraft" | "wifi" | "ahead"
+  | "hasStarlink"
+  | "verified"
+  | "basis"
+  | "listing"
+  | "unconfirmed"
+  | "tail"
+  | "aircraft"
+  | "wifi"
+  | "ahead"
 > & { byType?: { probability: number; counted: string } };
 
 /** `short` where no listingClause follows, so the phrase says it all. */
@@ -47,13 +55,19 @@ function aircraftPhrase(a: NamedPlane, short = false): string {
       ? `${plane} with Starlink Wi-Fi`
       : `${plane} listed with Starlink Wi-Fi that we have not verified yet`;
   }
+  if (a.unconfirmed) {
+    if (!short) return plane;
+    const read = a.wifi === "no" ? "no Wi-Fi" : a.wifi && a.wifi !== "non-Starlink" ? a.wifi : null;
+    return `${plane} listed with Starlink that our check ${read ? `read as ${read}` : "did not confirm"}`;
+  }
   if (a.wifi === "no") return `${plane} with no Wi-Fi`;
   if (!a.wifi || a.wifi === "non-Starlink") return `${plane} without Starlink Wi-Fi`;
   return `${plane} with ${a.wifi} Wi-Fi, not Starlink`;
 }
 
 /** The listing's own sentences, after the one that names its plane. */
-const listingClause = (a: NamedPlane) => (a.listing ? ` ${a.listing}` : "");
+const listingClause = (a: NamedPlane) =>
+  a.unconfirmed ? ` ${a.unconfirmed} ${UNCONFIRMED_ADVICE}` : a.listing ? ` ${a.listing}` : "";
 
 /** The words that open the page in place of an answer (see unheldAnswer). */
 const unheldWord = (u: UnheldDeparture) => (u.named ? "Not answered here" : "Not known yet");
@@ -136,9 +150,11 @@ export const firmAnswer = (a: NamedPlane) =>
             a.basis
             ? "Likely yes"
             : "Probably"
-      : a.ahead?.unsure
-        ? "Not so far"
-        : "No";
+      : a.unconfirmed
+        ? "Not confirmed"
+        : a.ahead?.unsure
+          ? "Not so far"
+          : "No";
 
 /** The airline's count for the type, as the dated answer words it: a type
  * with none connected is "not yet", never our own no. */

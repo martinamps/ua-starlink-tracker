@@ -33,12 +33,22 @@ import {
 import { tailHref } from "./tail-link";
 import { fmt, monthDay, shortDate } from "./ui/format";
 
+export interface ReportedWord {
+  word: string;
+  /** Said in place of the row's own reason. */
+  why?: string;
+}
+
 interface NewlyEquippedPageProps {
   site: SiteConfig;
   installs: RecentInstall[];
   /** Sheet listings our own check has not confirmed. Rendered apart from
    * `installs` and never counted; empty on every tenant without a sheet. */
   reported?: ReportedInstall[];
+  /** By tail, the word that plane's own page answers with (tailWord), and the
+   * hangar note that leads it there: the panel's rows open with them, so a row
+   * and its page never part. */
+  reportedWords?: Record<string, ReportedWord>;
   /** United planes seen leaving a fit line that no list names yet: likely,
    * never counted, and apart from both lists (getLikelyShopExits). */
   likely?: LikelyShopExitRow[];
@@ -198,8 +208,9 @@ export const REPORTED_PANEL_ROWS = 20;
 function ReportedRow({
   site,
   row,
+  answer = { word: "Not confirmed" },
   airlineName,
-}: { site: SiteConfig; row: ReportedInstall; airlineName: string }) {
+}: { site: SiteConfig; row: ReportedInstall; answer?: ReportedWord; airlineName: string }) {
   const operator = operatorLabel(row.OperatedBy, airlineName);
   return (
     <div
@@ -219,9 +230,11 @@ function ReportedRow({
         ) : null}
       </div>
       <div className="text-xs text-muted mt-1">
-        Not confirmed: {reportedClause(row)}
-        {row.observed_at ? `, last checked ${monthDay(row.observed_at)}` : ""}.
-        {takenBackSentences(row, AIRLINES[row.airline]?.verifySite)}
+        {answer.word}: {answer.why ?? reportedClause(row)}
+        {row.observed_wifi && row.last_read_at && !answer.why
+          ? `, last checked ${monthDay(row.last_read_at)}`
+          : ""}
+        .{takenBackSentences(row, AIRLINES[row.airline]?.verifySite)}
       </div>
     </div>
   );
@@ -278,6 +291,7 @@ export default function NewlyEquippedPage({
   site,
   installs,
   reported,
+  reportedWords = {},
   likely,
   airlines,
   firstFlights,
@@ -380,6 +394,7 @@ export default function NewlyEquippedPage({
                     site={site}
                     key={r.TailNumber}
                     row={r}
+                    answer={reportedWords[r.TailNumber]}
                     airlineName={airlines.find((a) => a.code === r.airline)?.name ?? r.airline}
                   />
                 ))}

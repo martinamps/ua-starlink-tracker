@@ -2,6 +2,7 @@ import { MAP_HEIGHT, MAP_WIDTH } from "../../utils/map-projection";
 import { ClientScriptTag, Eyebrow, Panel, SectionTitle } from "../layout";
 import { type PageStamp, stampSentence } from "../page-stamp";
 import { fmt, pct } from "../ui/format";
+import { type NamedDot, placeNames } from "./names";
 import type { MapAirport, MapArc, RouteNetwork } from "./network";
 
 /** Below this share of departures on the map, the frame is the wrong one for
@@ -124,8 +125,13 @@ function arcBands(arcs: MapArc[], max: number): { level: number; d: string }[] {
   return [...bands].sort(([x], [y]) => x - y).map(([level, ds]) => ({ level, d: ds.join("") }));
 }
 
-const LABELS_WIDE = 10;
-const LABELS_NARROW = 5;
+/** The names drawn at each screen width: how many, and their size in map
+ * units. A phone's map is a third as wide, so its names are drawn larger and
+ * placed for themselves. */
+const NAME_SETS = [
+  { count: 5, font: 34, className: "text-[34px] sm:hidden" },
+  { count: 10, font: 17, className: "hidden text-[17px] sm:inline" },
+];
 const OFF_MAP_SHOWN = 12;
 
 /**
@@ -166,8 +172,10 @@ export function RoutesMap({
     ? `all ${fmt(linked.length)} airports`
     : `the ${fmt(linked.length)} airports with a page`;
   const hits = hitRadii(linked, maxAirport);
-  const wide = new Set(busiest.slice(0, LABELS_WIDE).map((a) => a.code));
-  const narrow = new Set(busiest.slice(0, LABELS_NARROW).map((a) => a.code));
+  const dots: NamedDot[] = busiest.map((a) => ({
+    ...a,
+    r: dotRadius(a.departures, maxAirport),
+  }));
   const shownOff = net.offMap.slice(0, OFF_MAP_SHOWN);
   const offFlights = net.totalDepartures - net.drawnDepartures;
   const summary = `${fmt(net.arcs.length)} routes between ${fmt(net.airports.length)} airports with ${airlineLabel}Starlink departures in the ${windowLabel}`;
@@ -254,27 +262,32 @@ export function RoutesMap({
                   );
                 })}
               </g>
-              {busiest
-                .filter((a) => wide.has(a.code))
-                .map((ap) => {
-                  const r = dotRadius(ap.departures, maxAirport);
-                  return (
+              {NAME_SETS.map(({ count, font, className }) => (
+                <g
+                  key={font}
+                  className={`fill-primary font-mono ${className}`}
+                  textAnchor="middle"
+                  paintOrder="stroke"
+                  stroke="#0a0f1a"
+                  strokeWidth="4"
+                  strokeLinejoin="round"
+                  pointerEvents="none"
+                >
+                  {placeNames(dots.slice(0, count), font, {
+                    width: MAP_WIDTH,
+                    height: MAP_HEIGHT,
+                  }).map((n) => (
                     <text
-                      key={ap.code}
-                      x={Math.round(ap.x + r + 4)}
-                      y={ap.y}
+                      key={n.code}
+                      x={Math.round(n.x)}
+                      y={Math.round(n.y)}
                       dominantBaseline="central"
-                      className={`fill-primary font-mono ${narrow.has(ap.code) ? "text-[34px] sm:text-[17px]" : "hidden text-[17px] sm:inline"}`}
-                      paintOrder="stroke"
-                      stroke="#0a0f1a"
-                      strokeWidth="4"
-                      strokeLinejoin="round"
-                      pointerEvents="none"
                     >
-                      {ap.code}
+                      {n.code}
                     </text>
-                  );
-                })}
+                  ))}
+                </g>
+              ))}
             </svg>
             {linked.length > 0 && (
               <div

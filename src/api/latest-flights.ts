@@ -32,15 +32,17 @@ export interface LatestFlight {
   starlink: boolean;
   /** It is counted on a listing our checks haven't verified: "Probably". */
   probably?: true;
-  /** It is listed and doesn't count yet, and no reading of ours speaks against
-   * it: neither a yes nor a no, as among the next departures. */
+  /** It is on the sheet's list and doesn't count, and its own page says "Not
+   * confirmed": neither a yes nor a no, as among the next departures. */
   unconfirmed?: true;
 }
 
-/** A listing of the tail that doesn't count yet, with no reading against it. */
+/** The plane's own page says "Not confirmed", or it is being fitted and no
+ * reading of ours speaks against it. */
 const listingWaits = (reader: ScopedReader, tail: string, nowSec: number) =>
-  reader.assignedTails.getStarlinkPlaneByTail(tail)?.held === 1 &&
-  resolveTailVerdict(reader, tail, nowSec, false).hasStarlink === null;
+  reader.getUnconfirmedListing(tail, nowSec) !== null ||
+  (reader.assignedTails.getStarlinkPlaneByTail(tail)?.held === 1 &&
+    resolveTailVerdict(reader, tail, nowSec, false).hasStarlink === null);
 
 export function latestFlights(
   reader: ScopedReader,

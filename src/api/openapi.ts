@@ -67,7 +67,20 @@ const obj = (
 const UNIX = "Unix time, seconds";
 
 const PART_LEGS =
-  "Set beside a `hasStarlink` of `true` or `false` that is not the answer for every leg the number flies, or may fly, that day: every leg we know of, in the order they fly. The answer is for the legs marked the same. Absent on an answer for the whole flight.";
+  "Set beside a `hasStarlink` of `true` or `false` that is not the answer for every leg the number flies, or may fly, that day: every leg we know of, in the order they fly. The answer is for the legs marked the same. Also set where every leg is `false` and `not_confirmed` names the aircraft of only some. Absent on an answer for the whole flight.";
+
+const NOT_CONFIRMED = (): Schema =>
+  arr(
+    obj(
+      {
+        tail_number: str(),
+        last_read_at: orNull(int("Unix seconds: our newest check of it, whatever that read.")),
+        note: str("What the sheet lists and what our check read, in a sentence."),
+      },
+      ["tail_number", "last_read_at", "note"]
+    ),
+    "The aircraft in the answer, on any of its legs, that the community fleet sheet lists with Starlink and our own checks don't confirm. `hasStarlink` stays `false` for them: don't count on Starlink there. Absent when there are none."
+  );
 
 const SCHEMAS: Record<string, Schema> = {
   Error: obj(
@@ -274,6 +287,7 @@ const SCHEMAS: Record<string, Schema> = {
       ),
       leg: ref("Leg"),
       legs: arr(ref("DayLeg"), PART_LEGS),
+      not_confirmed: NOT_CONFIRMED(),
       flights: arr(
         ref("CheckFlightFlight"),
         "Starlink-equipped aircraft assigned to the flight; empty when there is none, or none yet."
@@ -340,6 +354,7 @@ const SCHEMAS: Record<string, Schema> = {
       ),
       leg: ref("Leg"),
       legs: arr(ref("DayLeg"), PART_LEGS),
+      not_confirmed: NOT_CONFIRMED(),
       flights: arr(ref("AnyFlightLeg")),
       flight_number_note: str("Which number is sold today, for a retired flight-number code."),
     },
@@ -482,6 +497,9 @@ const SCHEMAS: Record<string, Schema> = {
             aircraft_type: orNull(str()),
             aircraft_name: orNull(str("`aircraft_type` as the board names it, such as `CRJ450`.")),
             starlink: str(),
+            unconfirmed: bool(
+              "Only true: the community fleet sheet lists the aircraft with Starlink, and our own checks don't confirm it. Absent otherwise."
+            ),
             past: bool(),
             label: str(),
           },

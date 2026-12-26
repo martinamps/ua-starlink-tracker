@@ -632,8 +632,17 @@ export default function CheckFlightPage({
   // the plane on the flight, which a forecast doesn't have yet. Nor beside an
   // answer that says how far to trust it hours ahead: the score compares two
   // readings of one moment, and follows no answer to the day of the flight.
+  // Nor beside "Not confirmed", which is an answer our reading didn't settle.
   const score =
-    !invalid && !flown && !answer?.ahead && !assigned?.ahead && !unheld ? flightScore : undefined;
+    !invalid &&
+    !flown &&
+    !answer?.ahead &&
+    answer?.tone !== "unconfirmed" &&
+    !assigned?.ahead &&
+    !assigned?.unconfirmed &&
+    !unheld
+      ? flightScore
+      : undefined;
   const firmAnswerShown = !!answer && answer.firm && !dated?.body.error;
   const crumbs = [
     { name: site.brand.title, path: "/" },

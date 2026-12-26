@@ -129,6 +129,7 @@ const ANSWER_FIGURE: Record<
   // A yes for some legs prints those legs, never a bare yes.
   partial: { figure: null, tone: "warn", caption: "The leg we know has Starlink" },
   no: { figure: "No", tone: "neutral", caption: FLIGHT_QUESTION },
+  unconfirmed: { figure: "Not confirmed", tone: "warn", caption: FLIGHT_QUESTION },
   // A forecast prints its odds, never a yes.
   likely: { figure: null, tone: PROB_TIER_TONE.likely, caption: ODDS_CAPTION },
   maybe: { figure: null, tone: PROB_TIER_TONE.maybe, caption: ODDS_CAPTION },
@@ -180,7 +181,9 @@ function datedFlightShareAnswer(
     figure,
     tone: shape.tone,
     caption: answer.noLegs
-      ? `The ${legs.length > 1 ? "legs" : "leg"} we know ${legs.length > 1 ? "have" : "has"} no Starlink`
+      ? answer.tone === "unconfirmed"
+        ? `Starlink isn't confirmed on the ${legs.length > 1 ? "legs" : "leg"} we know`
+        : `The ${legs.length > 1 ? "legs" : "leg"} we know ${legs.length > 1 ? "have" : "has"} no Starlink`
       : legs.length > 1
         ? "Legs we know have Starlink"
         : shape.caption,

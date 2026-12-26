@@ -3461,6 +3461,8 @@ interface ConfirmedPlane {
 interface WithoutStarlink {
   tail: string;
   usual: number;
+  /** The community sheet lists it with Starlink and our checks don't confirm it. */
+  unconfirmed: boolean;
 }
 
 /**
@@ -4003,7 +4005,7 @@ function datedLeg(
       : without
         ? {
             usual_probability: without.usual,
-            odds_note: `The plane assigned to it now, ${without.tail}, has no Starlink, so the trip's Starlink hours leave this flight out. Planes can still be swapped.`,
+            odds_note: `The plane assigned to it now, ${without.tail}, ${without.unconfirmed ? "is not confirmed to have Starlink" : "has no Starlink"}, so the trip's Starlink hours leave this flight out. Planes can still be swapped.`,
           }
         : {}),
   };
@@ -4372,6 +4374,15 @@ function searchRoute(
     return pred;
   };
   const storedNoMemo = new Map<string, readonly StoredNoLeg[] | null>();
+  const unconfirmedMemo = new Map<string, boolean>();
+  const unconfirmed = (tail: string): boolean => {
+    let held = unconfirmedMemo.get(tail);
+    if (held === undefined) {
+      held = reader.getUnconfirmedListing(tail, nowSec) !== null;
+      unconfirmedMemo.set(tail, held);
+    }
+    return held;
+  };
   // Every leg of a dated plan, the nonstop and each connection's, is read the
   // way the dated flight check scoped to that leg reads it, so the planner
   // never offers a leg at its usual odds on a day its own check says no.
@@ -4396,7 +4407,11 @@ function searchRoute(
       return {
         pred: { ...pred, probability: swapOdds(reader, flight, pred.probability, no, nowSec) },
         basis: "no_starlink",
-        without: { tail: no.tail_number, usual: pred.probability },
+        without: {
+          tail: no.tail_number,
+          usual: pred.probability,
+          unconfirmed: unconfirmed(no.tail_number),
+        },
       };
     }
     const day = oddsWithoutPlane(
@@ -5719,9 +5734,16 @@ export interface RouteBaseline {
    * the flight check reads `tail` on it, verified without Starlink;
    * "unassigned", no Starlink plane is down to fly it, for the reason `note`
    * gives; "projected", the installs expected by then. Absent undated, and
-   * where the day changes nothing.
+   * where the day changes nothing. `unconfirmed` beside "no_starlink": the
+   * community sheet lists `tail` with Starlink, and our checks don't confirm it.
    */
-  on_date?: { date: string; basis: NonstopDayBasis; tail?: string; note?: string };
+  on_date?: {
+    date: string;
+    basis: NonstopDayBasis;
+    tail?: string;
+    note?: string;
+    unconfirmed?: true;
+  };
 }
 
 /**
@@ -5773,6 +5795,7 @@ function bestNonstop(
           ? {
               basis: onDay.basis,
               ...(onDay.without ? { tail: onDay.without.tail } : {}),
+              ...(onDay.without?.unconfirmed ? { unconfirmed: true as const } : {}),
               ...(onDay.unassigned
                 ? { note: unassignedNote(onDay.unassigned, UA_CFG.shortName) }
                 : {}),
@@ -5799,7 +5822,7 @@ interface BestNonstop {
   pred: BasePrediction;
   established: boolean;
   departed: boolean;
-  onDay: { basis: NonstopDayBasis; tail?: string; note?: string } | null;
+  onDay: Omit<NonNullable<RouteBaseline["on_date"]>, "date"> | null;
 }
 
 /**
