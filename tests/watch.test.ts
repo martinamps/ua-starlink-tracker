@@ -13,7 +13,11 @@ import {
   departureLocalDate,
   logFlightAssignments,
 } from "../src/database/assignment-log";
-import { archivePastDepartures, updateFlights } from "../src/database/database";
+import {
+  archivePastDepartures,
+  updateFlights,
+  updateLastFlightCheck,
+} from "../src/database/database";
 import { noteLeftDepartures } from "../src/database/left-departures";
 import { createReaderFactory } from "../src/database/reader";
 import { createApp } from "../src/server/app";
@@ -643,6 +647,8 @@ describe("feed agrees with check-flight without its own FR24 call (synthetic)", 
     addPlane(db, "N11111", "Starlink");
     updateFlights(db, "N11111", [leg("UA675", "DEN", "ORD", denDep)]);
     updateFlights(db, "N11111", []);
+    // The updater stamps the read, so what it logged before is no sighting since.
+    updateLastFlightCheck(db, "N11111", true);
     updateFlights(db, "N64809", [leg("UA675", "ORD", "MSP", ordDep)]);
     const ics = await bodyOf(createApp(db), `/cal/UA675/${date}.ics`, UA_HOST);
     expectWellFormedIcs(ics.text);

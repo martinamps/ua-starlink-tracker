@@ -139,6 +139,9 @@ export interface RouteFlightHistory {
     starlink: boolean;
     /** Counted on a listing our checks haven't verified. */
     probably?: true;
+    /** Last seen on it too long before departure to say it flew, as an
+     * assignment's label tells it (flownConfirmed). */
+    assigned?: true;
   }>;
   /** The trend's two sides: the last two weeks, and the eight the bars show. */
   last_14_days: RouteFlightTally;
@@ -605,6 +608,7 @@ export function legHistory(
         type: d.type ? aircraftName(d.type) : null,
         starlink: d.equipped,
         ...(d.equipped && unverified.has(d.tail) ? { probably: true as const } : {}),
+        ...(d.assigned ? { assigned: true as const } : {}),
       })),
     last_14_days: tally(past.filter((d) => d.t > nowSec - TREND_RECENT_DAYS * DAY_SEC)),
     window: tally(past),

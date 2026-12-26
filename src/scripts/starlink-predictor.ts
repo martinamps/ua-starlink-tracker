@@ -130,6 +130,7 @@ import {
   matchesLocalDate,
   zonedWallTimeSec,
 } from "../utils/airport-tz";
+import { flownConfirmed } from "../utils/ics";
 import { plainTypeName } from "../utils/outside-text";
 import { memo, perOwner } from "../utils/ttl-cache";
 import {
@@ -3557,9 +3558,9 @@ function flightDigits(fn: string): number {
  * A listed tail an earlier lookup logged on the flight, newer than our last
  * read of that tail's schedule, answers the flight check as the schedule row
  * it stands in for (getListedSightings), so it confirms the leg here too.
- * Only on the flight check's terms: a number with any schedule row on the
- * date answers from the schedule, not the log, and of the sightings left the
- * newest per departure decides, across spellings, so a later swap off the
+ * Only on the flight check's terms: a leg the schedule holds a plane for on
+ * the date answers from the schedule, not the log, and of the sightings left
+ * the newest per departure decides, across spellings, so a later swap off the
  * tail (another aircraft logged, or a lookup that withdrew it) wins.
  */
 function confirmSightings(
@@ -3582,17 +3583,18 @@ function confirmSightings(
       last_updated: row.last_updated,
     }));
   if (keyed.length === 0) return;
-  const sighted = new Set(keyed.map((k) => k.slot));
+  const departureOf = (slot: string, airport: string) => `${slot}|${icaoToIata(airport)}`;
+  const sighted = new Set(keyed.map((k) => departureOf(k.slot, k.row.departure_airport)));
   const digits = new Set(keyed.map((k) => flightDigits(k.row.flight_number)));
   // A slot key with no digits matches no prefix, so it is the spelling itself.
   const spellings = new Set(keyed.map((k) => k.row.flight_number));
   const scheduled = new Set<string>();
   for (const r of scheduleRows) {
     if (!digits.has(flightDigits(r.flight_number)) && !spellings.has(r.flight_number)) continue;
-    const slot = slotOf(r.flight_number);
-    if (sighted.has(slot) && !scheduled.has(slot) && onDate(r)) scheduled.add(slot);
+    const key = departureOf(slotOf(r.flight_number), r.departure_airport);
+    if (sighted.has(key) && !scheduled.has(key) && onDate(r)) scheduled.add(key);
   }
-  const open = keyed.filter((k) => !scheduled.has(k.slot));
+  const open = keyed.filter((k) => !scheduled.has(departureOf(k.slot, k.row.departure_airport)));
   let logged: Map<string, LoggedDepartureRow[]> | undefined;
   const loggedOn = () => {
     if (!logged) {
@@ -6645,6 +6647,7 @@ function legDrawsAndSightings(
         family: known?.family ?? normalizeAircraftType(l.aircraft_type),
         type: known?.type ?? l.aircraft_type ?? "",
         source: "log",
+        ...(flownConfirmed({ ...l, withdrawn_at: null }) ? {} : { assigned: true as const }),
       };
     });
 
@@ -6653,6 +6656,7 @@ function legDrawsAndSightings(
     const near = draws.findIndex((x) => Math.abs(x.t - s.t) < LEG_DUPLICATE_SEC);
     const { exact, ...seen } = s;
     if (near === -1) draws.push(seen);
+    else if (draws[near].tail === s.tail) draws[near].assigned = undefined;
     // The plane seen flying beats the one logged for that same departure (the
     // log can keep a pre-swap tail), but only on an unambiguous match.
     else if (
