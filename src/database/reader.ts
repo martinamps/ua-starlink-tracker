@@ -217,6 +217,7 @@ import {
 } from "./database";
 import { getDayCounts } from "./day-counts";
 import { isThinFlightPage, thinFlightPages } from "./flight-answers";
+import { lastFlightNumberRecord } from "./flight-number-records";
 import type { InstallDayCount } from "./install-days";
 import { noteLeftDepartures } from "./left-departures";
 import {
@@ -655,6 +656,9 @@ export interface ScopedReader {
   ): LoggedDepartureTime[];
   /** A route, a scheduled leg or a logged assignment exists under one of the spellings. */
   isKnownFlightNumber(variants: readonly string[]): boolean;
+  /** When any stored record last showed the number (unix sec; 0 with no time),
+   * null when none ever did; spans operatingPartners. */
+  lastFlightNumberRecord(variants: readonly string[], now?: number): number | null;
   getSameDayStarlinkAlternatives(q: SameDayAlternativesQuery): SameDayAlternative[];
   logResolvedAssignments(
     flightNumber: string,
@@ -700,8 +704,8 @@ export interface ScopedReader {
    * named an aircraft there we could not read. */
   hasUnreadAircraft(variants: readonly string[], depDate: string, orLater?: boolean): boolean;
   /** Whether any lookup returned one of the flight's departures on that local
-   * date (null: on any), with an aircraft or without; spans operatingPartners. */
-  wasDepartureReturned(variants: readonly string[], depDate: string | null): boolean;
+   * date, with an aircraft or without; spans operatingPartners. */
+  wasDepartureReturned(variants: readonly string[], depDate: string): boolean;
 
   getQatarScheduleStats(): {
     total: number;
@@ -1069,6 +1073,7 @@ function buildReader(db: Database, scope: Scope): ScopedReader {
     getLoggedDepartureTimes: (v, from, to) =>
       getLoggedDepartureTimes(db, withOperatingPartners(airlines), v, from, to),
     isKnownFlightNumber: (v) => isKnownFlightNumber(db, airlines, v),
+    lastFlightNumberRecord: (v, now = unixNow()) => lastFlightNumberRecord(db, airlines, v, now),
     getSameDayStarlinkAlternatives: (q) => getSameDayStarlinkAlternatives(db, airlines, q),
     logResolvedAssignments: (fn, legs, now, flagReadAt) =>
       logResolvedAssignments(db, airlines, fn, legs, now, flagReadAt),
