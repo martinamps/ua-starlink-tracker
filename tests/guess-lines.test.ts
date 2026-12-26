@@ -17,7 +17,9 @@ import {
   renderFlightAnswer,
 } from "../src/client/flight-answer";
 import { answerContext } from "../src/components/check-flight-page";
+import { isPartnerNumber } from "../src/components/check-flight/unseen";
 import { utcDay } from "../src/database/chart-bounds";
+import { OWN_NUMBERS } from "../src/database/sql/sightings";
 import { DAY_SEC } from "../src/database/sql/windows";
 import { PROJECTION_HORIZON_DAYS } from "../src/outlook/odds-ahead";
 import { createApp } from "../src/server/app";
@@ -126,6 +128,57 @@ describe("a number we have never seen", () => {
   });
 });
 
+describe("an unseen number above United's own", () => {
+  const PARTNER = "UA8839";
+  const NOTE = `We haven't seen ${PARTNER} yet. UA7000 to UA9999 are mostly flights that partner airlines fly, and our estimate is only for United's own planes.`;
+
+  test("the range starts where United's own numbers end", () => {
+    const { last } = OWN_NUMBERS.UA;
+    expect(isPartnerNumber(`UA${last}`)).toBe(false);
+    expect(isPartnerNumber(`UA${last + 1}`)).toBe(true);
+    expect(isPartnerNumber("UA9999")).toBe(true);
+    for (const fn of ["UA881", "AS8839", "HA7000", "QR8000"]) {
+      expect(isPartnerNumber(fn)).toBe(false);
+    }
+  });
+
+  test("both pages say whose flights these are, and don't doubt the number", async () => {
+    for (const path of [`/${PARTNER}`, `/${PARTNER}/${day(20)}`]) {
+      const text = await page(SITES.united, `/check-flight${path}`);
+      expect(text).toContain(NOTE);
+      expect(text).not.toMatch(/check the number/i);
+    }
+  });
+
+  test("its card promises no firm answer, and keeps the odds and the date's line", async () => {
+    const card = async (fn: string, ahead: number) => {
+      const text = await page(SITES.united, `/check-flight/${fn}/${day(ahead)}`);
+      return text.slice(text.indexOf('id="flight-answer"'), text.indexOf("Share this"));
+    };
+    const near = await card(PARTNER, 20);
+    expect(near).not.toContain("firm answer");
+    expect(near).toMatch(/chance UA8839/);
+    expect(await card(PARTNER, 900)).toContain(`${NOTE} ${NOT_ON_SALE_NOTE}`);
+  });
+
+  test("one of our own planes flew under it: no word of partners before a date is picked", async () => {
+    seenRoute("UA8111", now - 3600);
+    expect(await page(SITES.united, "/check-flight/UA8111")).not.toContain("partner airlines");
+  });
+
+  test("a plane that a look-up has found is not called a partner's", () => {
+    const body = {
+      hasStarlink: null,
+      confidence: "predicted",
+      prediction: { probability: 0.4, n_observations: 0 },
+      assignment: { tail_number: "N12345" },
+    } as CheckFlightBody;
+    const dated = { flightNumber: PARTNER, date: day(1), daysOut: 1, body };
+    const ctx = answerContext(SITES.united, dated as never);
+    expect(renderFlightAnswer(body, ctx).html).not.toContain("partner airlines");
+  });
+});
+
 describe("a date more than a year ahead", () => {
   test("says it isn't on sale, in place of when the plane is assigned", async () => {
     for (const ahead of [367, 900]) {
@@ -167,12 +220,14 @@ test("the text for search engines carries neither line", async () => {
   for (const [site, path] of [
     [SITES.united, `/${UNKNOWN}`],
     [SITES.united, `/${UNKNOWN}/${day(20)}`],
+    [SITES.united, "/UA8839"],
+    [SITES.united, `/UA8839/${day(20)}`],
     [SITES.united, `/${ON_RECORD}/${day(900)}`],
     [SITES.alaska, `/AS2304/${day(900)}`],
   ] as const) {
     const text = description(await html(site, `/check-flight${path}`));
     expect(text).not.toBe("");
-    expect(text).not.toMatch(/on sale|check the number/i);
+    expect(text).not.toMatch(/on sale|check the number|partner airlines/i);
   }
   expect(description(await html(SITES.united, `/check-flight/${ON_RECORD}/${day(900)}`))).toContain(
     "Check again then for a firm answer."

@@ -11,7 +11,13 @@ import { type AheadNote, noAhead, yesAhead } from "../airlines/ahead-shares";
 import { aircraftName, normalizeAircraftType } from "../airlines/aircraft-families";
 import { AIRLINE_ASSIGNS, type AircraftTiming, checkAgainNote } from "../airlines/aircraft-timing";
 import type { OddsNote } from "../api/odds-note";
-import { type UnseenFlight, unseenLead, unseenRule } from "../components/check-flight/unseen";
+import {
+  type UnseenFlight,
+  isPartnerNumber,
+  partnerNumberNote,
+  unseenLead,
+  unseenRule,
+} from "../components/check-flight/unseen";
 import {
   ageLabel,
   capitalize,
@@ -1238,9 +1244,14 @@ export function forecastNote(body: CheckFlightBody, ctx: AnswerContext): string 
 }
 
 /** forecastNote as the card prints it. A date not on sale yet has its own
- * words there; the meta description keeps the sentence for every date. */
-const cardNote = (body: CheckFlightBody, ctx: AnswerContext): string =>
-  notOnSale(ctx) ? NOT_ON_SALE_NOTE : forecastNote(body, ctx);
+ * words there, and a partner's flight never gets a firm answer from us; the
+ * meta description keeps the sentence for every date and number. */
+const cardNote = (body: CheckFlightBody, ctx: AnswerContext, partner = false): string =>
+  notOnSale(ctx)
+    ? NOT_ON_SALE_NOTE
+    : partner
+      ? (degradedNote(body.message) ?? "")
+      : forecastNote(body, ctx);
 
 /**
  * An answer that rests on the airline's own count at either end of it: none
@@ -1631,20 +1642,24 @@ function answerCard(body: CheckFlightBody, ctx: AnswerContext): FlightAnswer {
     ? `Yes — every aircraft that flies ${fn} has Starlink`
     : `${capitalize(flightPhrase(pred.probability, n))} chance ${on} has Starlink`;
   // The headline already gives the number, so the API's "~N% Starlink probability:" lead goes.
+  const newNumber = body.confidence === "predicted" && n === 0 && !body.assignment?.tail_number;
+  const partner = newNumber && !ctx.lowOddsNote && isPartnerNumber(fn);
   const basis = ctx.lowOddsNote
     ? ""
     : body.confidence === "predicted"
       ? n > 0
         ? `Based on the aircraft on ${fmt(n)} recent ${fn} flights.`
-        : ctx.unseen?.lastSeen === null && !body.assignment?.tail_number
-          ? `We haven't seen ${fn} yet, so check the number. This is our estimate for flights like it.`
-          : `We haven't seen ${fn} yet, so this is our estimate for flights like it.`
+        : partner
+          ? partnerNumberNote(fn)
+          : newNumber && ctx.unseen?.lastSeen === null
+            ? `We haven't seen ${fn} yet, so check the number. This is our estimate for flights like it.`
+            : `We haven't seen ${fn} yet, so this is our estimate for flights like it.`
       : capitalize((body.message ?? "").replace(SHARE_LEAD, ""));
-  const note = cardNote(body, ctx);
+  const note = cardNote(body, ctx, partner);
   // A type rule's headline is the whole answer; the API's sentence would repeat it.
   const detail = typeRule
     ? ""
-    : `${probabilityBar(pred.probability, tone, n)} <p class="mt-3 text-sm text-secondary">${basis ? `${esc(basis)} ` : ""}${esc(note)}</p>`;
+    : `${probabilityBar(pred.probability, tone, n)} <p class="mt-3 text-sm text-secondary">${esc([basis, note].filter(Boolean).join(" "))}</p>`;
   const next = typeRule ? null : routeLine(ctx, { odds: pred.probability });
   // Beside odds alone: a type's share, or a named plane, answers another way.
   const planes =
