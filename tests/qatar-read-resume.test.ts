@@ -1624,6 +1624,8 @@ describe("the deploy of 1 Dec, replayed on the Qatar job", () => {
       delayMs: 0,
       processId: "hand",
     });
+    // Its first call comes a turn later, after the look at the reader's hold.
+    await new Promise((r) => setTimeout(r, 0));
     await tl.runUntil(at("19:30:30"));
     byHandQatar.state.killed = true;
     const byHand = calls.length;

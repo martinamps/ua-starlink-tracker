@@ -104,7 +104,7 @@ const equippedCount = (db: Database) =>
       .get() as { n: number }
   ).n;
 
-function schedule(db: Database, fn: string, date: string, eq: string) {
+function schedule(db: Database, fn: string, date: string, eq: string, readAt = NOW) {
   const dep = utc(`${date}T06:40:00Z`);
   upsertQatarSchedule(db, {
     flight_number: fn,
@@ -116,7 +116,7 @@ function schedule(db: Database, fn: string, date: string, eq: string) {
     equipment_code: eq,
     wifi_verdict: qatarEquipmentToWifi(eq),
     flight_status: "SCHEDULED",
-    last_updated: NOW,
+    last_updated: readAt,
   });
 }
 
@@ -325,8 +325,9 @@ describe("flight answers on a type with held-back aircraft", () => {
     const day = new Date(Date.now() + 86400_000).toISOString().slice(0, 10);
     const db = seedAsBefore();
     reconcileTypeDeterministicFleets(db);
-    schedule(db, "QR1", day, "77W");
-    schedule(db, "QR15", day, "359");
+    const readAt = Math.floor(Date.now() / 1000);
+    schedule(db, "QR1", day, "77W", readAt);
+    schedule(db, "QR15", day, "359", readAt);
     const app = createApp(db);
     const q = (fn: string) => `flight_number=${fn}&date=${day}`;
 

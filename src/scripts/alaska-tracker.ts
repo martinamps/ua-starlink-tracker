@@ -40,10 +40,19 @@ import {
   replaceFleetProgress,
   settleOfficiallyCompleteType,
 } from "../database/database";
-import { recordSyncOutcome } from "../database/source-health";
+import {
+  type RobotsFetcher,
+  fetchRobotsTxt,
+  mayAskSite,
+  recordAnswer,
+  recordRefusal,
+} from "../database/reader-hold";
+import { recordSourceFailure, recordSyncOutcome } from "../database/source-health";
 import { COUNTERS, GAUGES, metrics, normalizeAirlineTag, withSpan } from "../observability";
 import { type JobHandle, startJob } from "../utils/job-runner";
 import { info, error as logError, warn } from "../utils/logger";
+import { SiteRefusedError, readUnlessRefused } from "../utils/site-refusal";
+import { ALASKA_READER_USER_AGENT } from "../utils/tracker-agent";
 import {
   type ProgressSegment,
   type ProgressTypeRow,
@@ -53,7 +62,6 @@ import {
 const TRACKER_URL = AIRLINES.AS.officialTracker?.url ?? "";
 /** How often the tracker is read. Alaska's methodology page words it from this. */
 export const ALASKA_TRACKER_INTERVAL_MS = 24 * 3600 * 1000;
-const USER_AGENT = "ua-starlink-tracker (+https://unitedstarlinktracker.com)";
 
 // Family → the fleet_progress type code the type pages already map
 // (SHEET_CODE_TO_FAMILY) and the roster whose tails it names.
@@ -190,7 +198,9 @@ export function trackerProgressRows(parsed: ParsedTracker): ProgressTypeRow[] {
 }
 
 export interface AlaskaTrackerResult {
-  outcome: "success" | "error";
+  /** "refused": the newsroom refused this read. "paused": it refused an
+   * earlier one, and nothing was asked (database/reader-hold.ts). */
+  outcome: "success" | "error" | "refused" | "paused";
   rows: number;
   settled: number;
   /** Types the chart called complete that were not settled, because the chart
@@ -198,29 +208,56 @@ export interface AlaskaTrackerResult {
   withheld: number;
 }
 
-async function fetchTrackerHtml(): Promise<string> {
-  const res = await fetch(TRACKER_URL, {
-    headers: { "User-Agent": USER_AGENT, Accept: "text/html" },
+/** Only a test passes another URL: a stand-in on this machine. */
+export async function fetchTrackerHtml(url = TRACKER_URL): Promise<string> {
+  const res = await fetch(url, {
+    headers: { "User-Agent": ALASKA_READER_USER_AGENT, Accept: "text/html" },
     signal: AbortSignal.timeout(20_000),
   });
+  const html = await readUnlessRefused(res);
   if (!res.ok) throw new Error(`HTTP ${res.status}`);
-  return res.text();
+  return html;
 }
 
 export async function runAlaskaTrackerSync(
   db: Database,
   fetchHtml: () => Promise<string> = fetchTrackerHtml,
-  today = utcDay()
+  today = utcDay(),
+  fetchRobots: RobotsFetcher | null = fetchHtml === fetchTrackerHtml ? fetchRobotsTxt : null
 ): Promise<AlaskaTrackerResult> {
   return withSpan(
     "scraper.alaska_tracker",
     async (span): Promise<AlaskaTrackerResult> => {
       span.setTag("job.type", "background");
       const airlineTag = normalizeAirlineTag("AS");
+      const refusedNow = (): AlaskaTrackerResult => {
+        recordSourceFailure(db, "alaska_tracker", "AS", "blocked");
+        metrics.increment(COUNTERS.SCRAPER_SYNC, {
+          source: "alaska_tracker",
+          airline: airlineTag,
+          status: "refused",
+        });
+        span.setTag("result", "refused");
+        return { outcome: "refused", rows: 0, settled: 0, withheld: 0 };
+      };
+      const leave = await mayAskSite(db, "alaska_tracker", fetchRobots);
+      if (leave === "refused") return refusedNow();
+      if (leave === "held") {
+        info("alaska-tracker: the newsroom refused us; not asking it now, keeping the last chart");
+        span.setTag("result", "paused");
+        return { outcome: "paused", rows: 0, settled: 0, withheld: 0 };
+      }
+      const askedAt = Date.now();
       let parsed: ParsedTracker;
       try {
-        parsed = parseAlaskaTracker(await fetchHtml(), today);
+        const html = await fetchHtml();
+        recordAnswer(db, "alaska_tracker", askedAt);
+        parsed = parseAlaskaTracker(html, today);
       } catch (err) {
+        if (err instanceof SiteRefusedError) {
+          recordRefusal(db, "alaska_tracker", err, Date.now(), askedAt);
+          return refusedNow();
+        }
         if (err instanceof ChartRejected) reportChartRejected("AS", "parse", err.problem);
         warn("alaska-tracker: fetch/parse failed; keeping the last stored chart", err);
         metrics.increment(COUNTERS.SCRAPER_SYNC, {
@@ -333,7 +370,8 @@ export function startAlaskaTrackerJob(db: Database): JobHandle | undefined {
     initialDelayMs: 4 * 60 * 1000,
     run: async () => {
       // "error" covers the page that loads with no types on it, too.
-      recordSyncOutcome(db, "alaska_tracker", "AS", (await runAlaskaTrackerSync(db)).outcome);
+      const { outcome } = await runAlaskaTrackerSync(db);
+      recordSyncOutcome(db, "alaska_tracker", "AS", outcome);
     },
   });
 }

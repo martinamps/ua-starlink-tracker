@@ -99,7 +99,7 @@ import {
   getCancelledDepartures,
   noteLookupCancellations,
 } from "./cancelled-departures";
-import { getCountedAt } from "./count-date";
+import { getCountedAt, getTrackerReadAt } from "./count-date";
 import {
   type DepartureSlot,
   type DepartureSlotQuery,
@@ -173,6 +173,7 @@ import {
   getQatarEquipmentHistoryByWindow,
   getQatarFetchCoverage,
   getQatarHistoryRoutes,
+  getQatarLastRead,
   getQatarScheduleByFlight,
   getQatarScheduleByRoute,
   getQatarScheduleStats,
@@ -362,6 +363,8 @@ export interface ScopedReader {
    * (count-date.ts). lastUpdated is held back while any source is quiet; the
    * count isn't, so the two can differ. Null when never stamped. */
   getCountedAt(): string | null;
+  /** The same beside a count from the airline's own tracker (count-date.ts). */
+  getTrackerReadAt(): string | null;
   /** The newest upcoming_flights write itself, epoch seconds, not held back
    * by any other source: whether the schedule is still being written. */
   getNewestScheduleWrite(): number | null;
@@ -737,6 +740,7 @@ export interface ScopedReader {
     pairs: ReadonlyArray<{ origin: string; destination: string }>,
     fetchDates: readonly string[]
   ): Map<string, number>;
+  getQatarLastRead(): number | null;
 }
 
 const publicCodes = (): readonly AirlineCode[] => publicAirlines().map((a) => a.code);
@@ -883,6 +887,7 @@ function buildReader(db: Database, scope: Scope): ScopedReader {
         .filter((v): v is string => v !== null)
         .sort()
         .at(-1) ?? null,
+    getTrackerReadAt: () => (scope === "ALL" ? null : getTrackerReadAt(db, scope)),
     getNewestScheduleWrite: () =>
       Math.max(0, ...airlines.map((c) => getNewestScheduleWrite(db, c) ?? 0)) || null,
     getSitemapFlights: () => (scope === "ALL" ? [] : getSitemapFlights(db, scope)),
@@ -1031,6 +1036,7 @@ function buildReader(db: Database, scope: Scope): ScopedReader {
     getQatarEquipmentHistoryByWindow: (v, s, e) => getQatarEquipmentHistoryByWindow(db, v, s, e),
     getQatarHistoryRoutes: (v, s) => getQatarHistoryRoutes(db, v, s),
     getQatarFetchCoverage: (p, d) => getQatarFetchCoverage(db, p, d),
+    getQatarLastRead: () => getQatarLastRead(db),
 
     getAssignmentHistory: (v, d) => getAssignmentHistory(db, airlines, v, d),
     getLoggedAircraft: (v, d) => getLoggedAircraft(db, withOperatingPartners(airlines), v, d),

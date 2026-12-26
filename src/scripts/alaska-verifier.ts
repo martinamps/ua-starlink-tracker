@@ -23,6 +23,14 @@ import {
   touchFleetVerifiedAt,
   typeRuleCounts,
 } from "../database/database";
+import {
+  type RobotsFetcher,
+  fetchRobotsTxt,
+  mayAskSite,
+  recordAnswer,
+  recordRefusal,
+  recordSilentRun,
+} from "../database/reader-hold";
 import { recordSourceFailure, recordSourceSuccess } from "../database/source-health";
 import {
   COUNTERS,
@@ -43,17 +51,18 @@ import {
   startJob,
 } from "../utils/job-runner";
 import { info, error as logError } from "../utils/logger";
+import { SiteRefusedError } from "../utils/site-refusal";
 import { noteAlaskaFields } from "./alaska-field-report";
 
 const INTERVAL_MS = 90_000;
 const OUTAGE_FAILURE_THRESHOLD = 5;
 const OUTAGE_SKIP_TICKS = 10;
 
-// checkOne result → breaker outcome. no_target/no_flight never reached the
-// vendor, so they leave the failure streak untouched.
+// checkOne result → breaker outcome. no_target/no_flight/paused never reached
+// the vendor and a refusal has its own hold, so none touches the failure streak.
 function breakerOutcome(result: string): BreakerOutcome {
   if (result === "error") return "failure";
-  if (result === "no_target" || result === "no_flight") return "neutral";
+  if (["no_target", "no_flight", "paused", "refused"].includes(result)) return "neutral";
   return "success";
 }
 
@@ -84,7 +93,10 @@ function deriveWifi(
 export async function checkOne(
   db: Database,
   airline: "AS" | "HA",
-  fetchStatus: typeof fetchAlaskaFlightStatus = fetchAlaskaFlightStatus
+  fetchStatus: typeof fetchAlaskaFlightStatus = fetchAlaskaFlightStatus,
+  fetchRobots: RobotsFetcher | null = fetchStatus === fetchAlaskaFlightStatus
+    ? fetchRobotsTxt
+    : null
 ): Promise<string> {
   const target = getNextAlaskaVerifyTarget(db, airline);
   if (!target) return "no_target";
@@ -93,6 +105,26 @@ export async function checkOne(
   if (!flight) {
     touchFleetVerifiedAt(db, target.tail_number);
     return "no_flight";
+  }
+
+  const sourceTag = verifierSourceTag(AIRLINES[airline]);
+  const countRefusal = () => {
+    recordSourceFailure(db, "alaska_site", airline, "blocked");
+    metrics.increment(COUNTERS.VERIFICATION_CHECK, {
+      fleet: normalizeFleet(target.fleet),
+      aircraft_type: normalizeAircraftType(target.aircraft_type),
+      wifi_provider: normalizeWifiProvider(null),
+      result: "refused",
+      source: sourceTag,
+      airline: normalizeAirlineTag(airline),
+    });
+  };
+
+  const leave = await mayAskSite(db, "alaska_site", fetchRobots);
+  if (leave === "held") return "paused";
+  if (leave === "refused") {
+    countRefusal();
+    return "refused";
   }
 
   const flightNum = flight.flight_number.replace(/[^0-9]/g, "");
@@ -110,6 +142,7 @@ export async function checkOne(
   let status: Awaited<ReturnType<typeof fetchAlaskaFlightStatus>> = null;
   let dateUsed = dateLocal;
   let fetchFailed = false;
+  const askedAt = Date.now();
   try {
     status = await fetchStatus(flightNum, dateLocal, airline, keepNames);
     if (!status) {
@@ -128,8 +161,19 @@ export async function checkOne(
         }
       }
     }
+    recordAnswer(db, "alaska_site", askedAt);
   } catch (e) {
+    if (e instanceof SiteRefusedError) {
+      // Nothing was learned about this plane: no log row, no stamp, and it is
+      // the first one due when the site is asked again.
+      recordRefusal(db, "alaska_site", e, Date.now(), askedAt);
+      countRefusal();
+      return "refused";
+    }
     fetchFailed = true;
+    // A site can refuse by dropping the connection: enough checks in a row
+    // without an answer pause the reader too.
+    recordSilentRun(db, "alaska_site", Date.now(), target.tail_number);
     logError(`alaska-verifier ${airline} fetch failed for ${flightNum}@${dateLocal}`, e);
   }
 
@@ -138,7 +182,6 @@ export async function checkOne(
   const wifi = tailConfirmed === 1 ? deriveWifi(db, airline, equipmentType) : null;
   const hasStarlink = wifi === "Starlink" ? true : wifi === "None" ? false : null;
 
-  const sourceTag = verifierSourceTag(AIRLINES[airline]);
   logVerification(db, {
     tail_number: target.tail_number,
     source: sourceTag,

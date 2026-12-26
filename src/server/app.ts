@@ -8687,7 +8687,9 @@ const aircraftTypePage: Handler = (ctx) => {
         },
       ];
     });
-  const clockIso = stampedIso(ctx.reader.getCountedAt());
+  const clockIso = stampedIso(
+    answer.perAirline ? ctx.reader.getTrackerReadAt() : ctx.reader.getCountedAt()
+  );
   // One string for the page's "As of" line and its meta description, so a
   // search snippet never names a day for our count that the page doesn't print.
   const lastUpdated = clockIso ? shortDate(clockIso) : null;

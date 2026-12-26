@@ -1827,7 +1827,7 @@ export const COUNTERS = {
   PLANES_STARLINK_DETECTED: "planes.starlink_detected",
 
   // Per-tail verification check outcome
-  // tags: result (success|error|aircraft_mismatch|tail_unknown|not_published), fleet,
+  // tags: result (success|error|refused|aircraft_mismatch|tail_unknown|not_published), fleet,
   //   aircraft_type, wifi_provider, source (united|alaska), airline
   VERIFICATION_CHECK: "verification.check",
 
@@ -1839,7 +1839,9 @@ export const COUNTERS = {
   //   error | shed (our own daily cap, or a 429 pause still running)
   // fr24 assignments adds status:shed (request-path guard refused), tagged
   //   reason (breaker|bucket|queue), caller (page|extension|other) and airline
-  // qatar status values: success | error | partial
+  // qatar status values: success | http_error | parse_error | error | partial |
+  //   rate_limited | refused (the site refused us: database/reader-hold.ts)
+  // alaska status values: success | error | parse_error | rate_limited | refused
   VENDOR_REQUEST: "vendor.request",
   // Flights in FR24's answers by the status word it gave them, counted per
   // flight and read: how we know which word means cancelled (CANCELLED_WORDS)
@@ -2238,6 +2240,12 @@ export const GAUGES = {
   // 1 while that source is past its own quiet threshold, else 0: one monitor
   // covers every source without repeating the thresholds. tags: source, airline
   SOURCE_QUIET: "source.quiet",
+  // Whether a reader of an airline's site has been refused by it
+  // (database/reader-hold.ts): 0 reading, 1 paused with one try a day, 2
+  // stopped until a person clears it. Sampled every 5 minutes.
+  // tags: source (HeldReader), airline,
+  //   reason (forbidden | rate_limited | challenge | robots | silence; none while it reads)
+  SOURCE_HOLD: "source.hold",
   // Field names in Alaska's flight-status data (api/alaska-fields.ts), from the
   // answers the verifier already reads, sampled once a day — tags: airline.
   //   unknown: names our code does not read; new: of those, first seen in the

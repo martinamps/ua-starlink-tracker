@@ -28,23 +28,22 @@ function leg(
 ) {
   const dep = o.dep ?? "DOH";
   const now = o.now ?? NOW;
-  upsertQatarEquipmentHistory(
-    db,
-    {
-      flight_number: fn,
-      departure_airport: dep,
-      service_date: airportLocalDate(dep, depSec) ?? "",
-      arrival_airport: o.arr ?? "LHR",
-      departure_time: depSec,
-      arrival_time: depSec + 7 * 3600,
-      equipment_code: eq,
-      flight_status: o.status ?? (depSec < now ? "ARRIVED" : "SCHEDULED"),
-      fetch_origin: dep,
-      fetch_destination: o.arr ?? "LHR",
-      fetch_date: airportLocalDate(dep, depSec) ?? "",
-    },
-    Math.min(now, depSec - 5 * 86400)
-  );
+  const row = {
+    flight_number: fn,
+    departure_airport: dep,
+    service_date: airportLocalDate(dep, depSec) ?? "",
+    arrival_airport: o.arr ?? "LHR",
+    departure_time: depSec,
+    arrival_time: depSec + 7 * 3600,
+    equipment_code: eq,
+    flight_status: o.status ?? (depSec < now ? "ARRIVED" : "SCHEDULED"),
+    fetch_origin: dep,
+    fetch_destination: o.arr ?? "LHR",
+    fetch_date: airportLocalDate(dep, depSec) ?? "",
+  };
+  // First published days ahead, and read again since, as every date is.
+  upsertQatarEquipmentHistory(db, row, Math.min(now, depSec - 5 * 86400));
+  upsertQatarEquipmentHistory(db, row, now);
 }
 
 const qr = (db: Database) => createReaderFactory(db)("QR");

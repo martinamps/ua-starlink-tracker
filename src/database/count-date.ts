@@ -16,7 +16,7 @@ import type { Database } from "bun:sqlite";
 import { lastUpdatedOwner } from "../airlines/registry";
 import { requestMemo } from "../utils/ttl-cache";
 import { getMeta } from "./database";
-import { capToQuietSources, newestCountRead } from "./source-health";
+import { capToQuietSources, newestCountRead, readSourceState } from "./source-health";
 import { equippedSql } from "./sql/equipped";
 
 const DAY_START = "T00:00:00.000Z";
@@ -40,6 +40,19 @@ export function getCountedAt(db: Database, airline: string): string | null {
     const planeDay = newestCountedDay(db, airline, dayOf(at));
     return planeDay ? `${planeDay}${DAY_START}` : at;
   });
+}
+
+/**
+ * The date beside a count that is the airline's own tracker's: when we last
+ * read that tracker. A tracker that refuses us (reader-hold.ts) leaves its
+ * count standing, and the fleet list, which dates ours, goes on being read.
+ */
+export function getTrackerReadAt(db: Database, airline: string): string | null {
+  const counted = getCountedAt(db, airline);
+  const readMs = readSourceState(db, "alaska_tracker", airline)?.lastSuccessAt;
+  if (!counted || !readMs) return counted;
+  const read = new Date(readMs).toISOString();
+  return read < counted ? read : counted;
 }
 
 /** The newest listing day after `after` among the planes counted; null where

@@ -2828,11 +2828,11 @@ function resolveQatarLeg(
     const verdict = resolveQatarVerdict(reader, normalized, date, window, now);
     return deps.unscoped ? { ...verdict, leg: unscopedResolution(deps.unscoped) } : verdict;
   }
-  const dateRows = qatarLiveLegs(reader, normalized, date, window);
+  const dateRows = qatarLiveLegs(reader, normalized, date, window, now);
   const unscoped = resolveQatarVerdict(reader, normalized, date, window, now, dateRows);
   const prevWindow = leg.origin ? flightDateWindow(addDaysISO(date, -1), now) : null;
   const rows = prevWindow
-    ? qatarLegsDepartingOn(reader, normalized, date, window, prevWindow)
+    ? qatarLegsDepartingOn(reader, normalized, date, window, prevWindow, now)
     : dateRows;
   const dep = (r: QatarLeg) => normalizeAirportCode(r.departure_airport);
   const arr = (r: QatarLeg) => normalizeAirportCode(r.arrival_airport);

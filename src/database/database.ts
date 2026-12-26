@@ -158,6 +158,7 @@ import {
   applyExpressOperatorsFromFlights,
   faaRegistrant,
 } from "./operator-evidence";
+import { readerStatus } from "./reader-hold";
 import { countRoster, fleetRoster, programmeRoster, tenantProgrammeRoster } from "./roster";
 import { getSheetFitLabels } from "./sheet-fit-labels";
 import { type TailModNote, getSheetModNotes, replaceSheetModNotes } from "./sheet-mod-notes";
@@ -5482,6 +5483,13 @@ export function getNextAlaskaVerifyTarget(
   const cfg = AIRLINES[airline];
   const lapped = cfg ? rosterLapTails(db, cfg).map((t) => t.tail_number) : [];
   const skip = lapped.length ? `AND uf.tail_number NOT IN (${placeholders(lapped)})` : "";
+  // A paused reader makes one try a day (reader-hold.ts), and a tail whose
+  // flight has no page would use up every one: a failed tail is then left out
+  // for as long as one that was answered.
+  const failedHoldHours =
+    readerStatus(db, "alaska_site").state === "reading"
+      ? ALASKA_FETCH_FAILED_HOLD_HOURS
+      : ALASKA_VERIFY_THRESHOLD_HOURS;
   return db
     .query(`
       SELECT uf.tail_number, uf.aircraft_type, uf.fleet
@@ -5501,7 +5509,7 @@ export function getNextAlaskaVerifyTarget(
       airline,
       now - ALASKA_VERIFY_THRESHOLD_HOURS * 3600,
       now,
-      now - ALASKA_FETCH_FAILED_HOLD_HOURS * 3600,
+      now - failedHoldHours * 3600,
       ...lapped
     ) as {
     tail_number: string;
@@ -11229,6 +11237,16 @@ export function getQatarFetchCoverage(
   return out;
 }
 
+/** When any route and date of Qatar's schedule was last read; null when none
+ * is on record (the rows are kept ten days past the date they are about). */
+export function getQatarLastRead(db: Database): number | null {
+  if (!hasTable(db, "qatar_fetch_coverage")) return null;
+  const row = db.query("SELECT MAX(fetched_at) AS at FROM qatar_fetch_coverage").get() as {
+    at: number | null;
+  };
+  return row.at;
+}
+
 export function pruneQatarEquipmentHistory(db: Database, beforeDate: string): number {
   return db.query("DELETE FROM qatar_equipment_history WHERE service_date < ?").run(beforeDate)
     .changes;
@@ -11433,12 +11451,17 @@ function computeAircraftTypePages(
   // window and the two staleness rules (the install sheet's here, the
   // airline's own tracker's in answerFor) measure against it; the page
   // states the date of its count instead (count-date.ts).
-  const logClock = maxOf(
-    db,
-    "SELECT MAX(checked_at) AS t FROM starlink_verification_log WHERE airline = ?",
-    airline
-  );
+  // A reader that its site refused writes no rows, so its log's clock stops.
   const nowSec = unixNow();
+  const readerHeld =
+    cfg.verifierBackend === "alaska-json" && readerStatus(db, "alaska_site").state !== "reading";
+  const logClock = readerHeld
+    ? nowSec
+    : maxOf(
+        db,
+        "SELECT MAX(checked_at) AS t FROM starlink_verification_log WHERE airline = ?",
+        airline
+      );
   const clock = logClock ?? nowSec;
 
   // A sheet-tab import stamps one DateFound on a hundred tails under an
