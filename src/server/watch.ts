@@ -2,6 +2,8 @@
  * Starlink Watch routes: GET /cal/{FN}/{YYYY-MM-DD}[.ics] and the same-day
  * alternatives attached to firm-no check-flight answers. A date already flown
  * answers with a final event for a year (flownFeed), then 404.
+ * ?origin=&destination= makes it the entry of one leg, read as the check and
+ * the flight's page read them.
  *
  * Served from the DB only: a calendar app re-polls every subscription on its
  * own schedule, so an FR24 call per fetch would turn every subscriber into a
@@ -17,17 +19,27 @@ import {
 } from "../airlines/flight-number";
 import type { AirlineConfig, SiteConfig } from "../airlines/registry";
 import {
+  type CancelledLeg,
   type FlightVerdict,
+  type LegParse,
   type ResolveDeps,
-  cancelledLegsNote,
+  ambiguousLeg,
+  answersOtherLeg,
   cancelledLegsOn,
   cancelledText,
   countNoteSentence,
   dayLegsBeside,
+  legNote,
   listedWording,
+  normalizeAirportCode,
+  otherLegNote,
+  parseLegQuery,
   resolveFlightVerdict,
   saysProbably,
+  selectLeg,
+  unscopedLegNote,
   verdictSummary,
+  withLeg,
   withoutCancelledLegs,
   yesLegs,
 } from "../api/check-flight-core";
@@ -51,10 +63,12 @@ import {
   localDayEndSec,
 } from "../utils/airport-tz";
 import {
+  type EntryLeg,
   type WatchIcsInput,
   type WatchVerdict,
   buildFlownWatchIcs,
   buildWatchIcs,
+  entryKey,
   flownFeedState,
   watchFeedEnabled,
   watchFeedState,
@@ -92,6 +106,94 @@ export function parseWatchPath(
   const date = rawDate.replace(/\.ics$/i, "");
   if (!canonicalPermalinkFor(cfg).test(fn) || !isRealIsoDate(date)) return null;
   return { fn, date };
+}
+
+/** Both ends of a leg; an end we can't read is null. */
+interface LegEnds {
+  origin: string | null;
+  destination: string | null;
+}
+
+/** What we hold of the number's day: all of it, or of the leg asked for. */
+interface DayHeld {
+  /** The ask, as unscoped where it fits more than one of the day's legs. */
+  asked: LegParse;
+  history: readonly AssignmentLogRow[];
+  cancelled: CancelledLeg[];
+  /** The leg of the day that the ask met; null for the whole day, and where
+   * we hold nothing of the leg. */
+  met: LegEnds | null;
+}
+
+const endsOf = (r: AssignmentLogRow): LegEnds => ({
+  origin: normalizeAirportCode(r.departure_airport),
+  destination: normalizeAirportCode(r.arrival_airport),
+});
+const sameEnds = (a: LegEnds, b: LegEnds) =>
+  a.origin === b.origin && a.destination === b.destination;
+
+/** Two rows of one departure: a number's legs from one airport never overlap. */
+const oneDeparture = (a: AssignmentLogRow, b: AssignmentLogRow) =>
+  endsOf(a).origin === endsOf(b).origin &&
+  a.departure_time !== null &&
+  b.departure_time !== null &&
+  a.departure_time < (b.arrival_time ?? b.departure_time + 1) &&
+  b.departure_time < (a.arrival_time ?? a.departure_time + 1);
+
+/**
+ * The day cut to the leg asked for, by the check's own rule (selectLeg). Where
+ * a departure's destination changed, the row seen last says where it goes, and
+ * the planes seen on it before stay in its history.
+ */
+function heldOf(
+  asked: LegParse,
+  history: readonly AssignmentLogRow[],
+  cancelled: CancelledLeg[]
+): DayHeld {
+  const day = { asked, history, cancelled, met: null };
+  if (!asked.leg) return day;
+  const standing = history.filter(
+    (r) => !history.some((o) => o.last_seen > r.last_seen && oneDeparture(o, r))
+  );
+  const { items, match } = selectLeg<LegEnds>(
+    [...standing.map(endsOf), ...cancelled],
+    (l) => l.origin,
+    (l) => l.destination,
+    asked.leg
+  );
+  if (match === "ambiguous") {
+    return { ...day, asked: { leg: undefined, unscoped: ambiguousLeg(asked.leg) } };
+  }
+  const [met = null] = items;
+  if (!met) return { asked, history: [], cancelled: [], met };
+  const ours = standing.filter((r) => sameEnds(endsOf(r), met));
+  return {
+    asked,
+    history: history.filter((r) => ours.some((o) => o === r || oneDeparture(o, r))),
+    cancelled: cancelled.filter((l) => sameEnds(l, met)),
+    met,
+  };
+}
+
+/**
+ * The entry's leg: the one its answer is for, else the one asked for. None on
+ * an address without a leg, or with one that can't be read: that is the
+ * number's own entry, as ever.
+ */
+function entryLeg(
+  asked: LegParse,
+  answered: LegEnds | null | undefined,
+  whole: boolean,
+  dayLog: readonly AssignmentLogRow[]
+): EntryLeg | undefined {
+  if (!asked.leg) return undefined;
+  const origin = answered?.origin ?? asked.leg.origin;
+  const destination = answered?.destination ?? asked.leg.destination;
+  return {
+    asked: asked.leg,
+    route: !whole && origin && destination ? { origin, destination } : null,
+    dayLog,
+  };
 }
 
 interface WatchLeg {
@@ -318,17 +420,11 @@ export function recordWatchCtaShown(req: Request, site: SiteConfig, cfg: Airline
   });
 }
 
-function calendarResponse(
-  ctx: RequestContext,
-  body: string,
-  fn: string,
-  date: string,
-  cache: string
-): Response {
+function calendarResponse(ctx: RequestContext, body: string, key: string, cache: string): Response {
   return text(ctx.req.method === "HEAD" ? null : body, "text/calendar; charset=utf-8", {
     cache,
     headers: {
-      "Content-Disposition": `inline; filename="starlink-watch-${fn}-${date}.ics"`,
+      "Content-Disposition": `inline; filename="starlink-watch-${key}.ics"`,
       "X-Robots-Tag": "noindex",
       ...CORS_ANY_ORIGIN,
     },
@@ -347,15 +443,18 @@ function flownFeed(
   cfg: AirlineConfig,
   fn: string,
   date: string,
+  asked: LegParse,
   window: FlightDateWindow,
   now: number
 ): Response {
   if (window.daysOut < -FLOWN_RETENTION_DAYS) return watchNotFound();
-  const cancelledLegs = cancelledLegsOn(cfg, ctx.reader, fn, date);
-  const history = withoutCancelledLegs(
+  const dayCancelled = cancelledLegsOn(cfg, ctx.reader, fn, date);
+  const dayLog = withoutCancelledLegs(
     ctx.reader.getFlownAssignmentHistory(buildAirlineFlightNumberVariants(cfg, fn), date),
-    cancelledLegs
+    dayCancelled
   );
+  const held = heldOf(asked, dayLog, dayCancelled);
+  const { history, cancelled: cancelledLegs } = held;
   const cancellation = ctx.reader.getCancellationChanges(
     buildAirlineFlightNumberVariants(cfg, fn),
     date
@@ -369,9 +468,10 @@ function flownFeed(
     arrUnix: first.arrival_time,
     confirmed: cancelledLegs.every((l) => l.confirmed),
   };
+  // By the whole day: a leg we hold nothing of is still on a number we know.
   if (
-    !cancelled &&
-    history.length === 0 &&
+    dayLog.length === 0 &&
+    dayCancelled.length === 0 &&
     !ctx.reader.isKnownFlightNumber(buildFlightLookupVariants(cfg, fn))
   ) {
     return watchNotFound();
@@ -387,9 +487,23 @@ function flownFeed(
     history,
     cancelled,
     cancellation,
+    leg: entryLeg(asked, held.met, !held.asked.leg, dayLog),
+    legNote: flownLegNote(fn, held),
     now,
   });
-  return calendarResponse(ctx, body, fn, date, CACHE.day);
+  return calendarResponse(ctx, body, entryKey(fn, date, asked.leg), CACHE.day);
+}
+
+/** What a flown entry says where it isn't for just the leg asked for, in the
+ * check's own words (legNote); "" where it is, or none was asked for. */
+function flownLegNote(fn: string, { asked, met }: DayHeld): string {
+  if (asked.unscoped) return unscopedLegNote(fn, asked.unscoped.reason);
+  if (!asked.leg) return "";
+  return otherLegNote(fn, {
+    origin: asked.leg.origin ?? null,
+    destination: asked.leg.destination ?? null,
+    answered: met,
+  });
 }
 
 type DepartedRow = Pick<
@@ -451,17 +565,20 @@ export async function watchFeed(ctx: RequestContext): Promise<Response> {
   const now = unixNow();
   const window = flightDateWindow(parsed.date, now);
   if (!window || window.daysOut > WATCH_MAX_DAYS_OUT) return watchNotFound();
-  const cancelled = cancelledLegsOn(cfg, ctx.reader, parsed.fn, parsed.date);
-  const history = withoutCancelledLegs(
+  const { searchParams } = ctx.url;
+  const asked = parseLegQuery(searchParams.get("origin"), searchParams.get("destination"));
+  const dayCancelled = cancelledLegsOn(cfg, ctx.reader, parsed.fn, parsed.date);
+  const dayLog = withoutCancelledLegs(
     ctx.reader.getAssignmentHistory(buildAirlineFlightNumberVariants(cfg, parsed.fn), parsed.date),
-    cancelled
+    dayCancelled
   );
+  const held = heldOf(asked, dayLog, dayCancelled);
   // A flight that is all cancelled is over when it would have been: a final
   // event never turns live again, as its number would fall.
   const legs: readonly DepartedRow[] =
-    history.length > 0
-      ? history
-      : cancelled.map((l) => ({
+    held.history.length > 0
+      ? held.history
+      : held.cancelled.map((l) => ({
           departure_airport: l.origin,
           arrival_airport: l.destination,
           departure_time: l.departure_time,
@@ -471,18 +588,42 @@ export async function watchFeed(ctx: RequestContext): Promise<Response> {
   const over =
     window.daysOut < -1 || (window.daysOut === -1 && allDeparted(legs, parsed.date, now));
   if (over && allLeft(legs, now)) {
-    return flownFeed(ctx, cfg, parsed.fn, parsed.date, window, now);
+    return flownFeed(ctx, cfg, parsed.fn, parsed.date, asked, window, now);
   }
-  const verdict = await resolveFlightVerdict(cfg, ctx.reader, parsed.fn, parsed.date, {
-    now,
-    lookupTail: loggedTailLookup(history),
-    loggedLookup: true,
-    storedSightings: true,
-  });
+  // The log stands in for the lookup with one plane per airport. Where the
+  // number leaves the leg's airport twice that day, that is the leg's own.
+  const { history: ownRows, met } = held;
+  const lookedUp = dayLog.filter(
+    (r) => ownRows.includes(r) || normalizeAirportCode(r.departure_airport) !== met?.origin
+  );
+  const verdict = await resolveFlightVerdict(
+    cfg,
+    ctx.reader,
+    parsed.fn,
+    parsed.date,
+    withLeg(
+      {
+        now,
+        lookupTail: loggedTailLookup(lookedUp),
+        loggedLookup: true,
+        storedSightings: true,
+      },
+      held.asked
+    )
+  );
   if (verdict.kind === "invalid_date" || verdict.kind === "invalid_flight_number") {
     return watchNotFound();
   }
 
+  // The answer is for the whole number: no leg asked for, or none it could tell.
+  const whole = !verdict.leg || verdict.leg.match === "unscoped";
+  // Odds are for no leg, but the entry's times and planes are those of the leg
+  // we hold rows of: it goes by that name, and doesn't say we hold no such leg.
+  const answer =
+    met && verdict.leg?.answered === null && !whole
+      ? { ...verdict, leg: { ...verdict.leg, answered: met, otherLegs: [], liveLegs: [] } }
+      : verdict;
+  const history = whole ? dayLog : ownRows;
   const { verdict: seen, leg } = watchVerdictFrom(verdict, history);
   const watch: WatchVerdict =
     seen.state === "yes"
@@ -507,7 +648,9 @@ export async function watchFeed(ctx: RequestContext): Promise<Response> {
             ),
           }
         : seen;
-  const alternatives = sameDayAlternativesFor(ctx.reader, verdict, parsed.date) ?? [];
+  const alternatives = answersOtherLeg(answer.leg)
+    ? []
+    : (sameDayAlternativesFor(ctx.reader, verdict, parsed.date) ?? []);
 
   metrics.increment(COUNTERS.WATCH_FEED_FETCH, {
     airline: normalizeAirlineTag(cfg.code),
@@ -515,7 +658,7 @@ export async function watchFeed(ctx: RequestContext): Promise<Response> {
   });
 
   let partial: WatchIcsInput["partial"];
-  if (verdict.kind === "scheduled" || verdict.kind === "fr24") {
+  if (whole && (verdict.kind === "scheduled" || verdict.kind === "fr24")) {
     const covered = yesLegs(verdict);
     const others = uncoveredInOrder(
       covered,
@@ -541,7 +684,8 @@ export async function watchFeed(ctx: RequestContext): Promise<Response> {
     verdict: watch,
     history,
     alternatives,
-    cancelledNote: cancelledLegsNote(verdict),
+    leg: entryLeg(asked, answer.leg?.answered, whole, dayLog),
+    legNote: legNote(answer),
     cancellation: ctx.reader.getCancellationChanges(
       buildAirlineFlightNumberVariants(cfg, parsed.fn),
       parsed.date
@@ -549,5 +693,10 @@ export async function watchFeed(ctx: RequestContext): Promise<Response> {
     ...leg,
     now,
   });
-  return calendarResponse(ctx, body, parsed.fn, parsed.date, CACHE.fifteenMinutes);
+  return calendarResponse(
+    ctx,
+    body,
+    entryKey(parsed.fn, parsed.date, asked.leg),
+    CACHE.fifteenMinutes
+  );
 }
