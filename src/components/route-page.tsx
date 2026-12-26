@@ -11,7 +11,7 @@ import {
   directionSentence,
   followSentence,
 } from "./outlook-copy";
-import { RouteFlightsSection } from "./route-flights";
+import { RouteFlightsSection, type UnusedDate } from "./route-flights";
 import { bestOddsRow, stillFlying, upcomingStarlink } from "./route-flights-copy";
 import { fmt, monthDay, monthYear, pct, probTier } from "./ui/format";
 import { Meter } from "./ui/meter";
@@ -22,6 +22,8 @@ interface RoutePageProps {
   destination: string;
   /** Every nonstop on the pair with its odds and next assigned plane. */
   board: RouteFlightBoard;
+  /** The day asked for, where the board leaves it out. */
+  unusedDate?: UnusedDate | null;
   /** The answer in one dated sentence (routeLead); null on a board filtered
    * to one day or with no nonstop. */
   lead?: string | null;
@@ -271,6 +273,7 @@ export default function RoutePage({
   origin,
   destination,
   board,
+  unusedDate = null,
   lead = null,
   flightNumbers = [],
   reverseLinkable = false,
@@ -294,6 +297,7 @@ export default function RoutePage({
         board={board}
         path={routePlannerPath(origin, destination)}
         plannerHref={plannerHref}
+        unusedDate={unusedDate}
       />
       {outlook && <RouteOutlookSection outlook={outlook} />}
       {flightNumbers.length > 0 && (

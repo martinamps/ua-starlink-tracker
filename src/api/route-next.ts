@@ -10,8 +10,9 @@ import type { RouteDropped, RouteNext } from "../client/flight-answer";
 import { probTier } from "../components/ui/format";
 import type { ScopedReader } from "../database/reader";
 import { unixNow } from "../database/sql/windows";
+import { routeBoardDateOk } from "../utils/board-date";
 import { lruCache } from "../utils/ttl-cache";
-import { buildRouteFlightBoard, rankGroup, rankOdds, routeBoardDateOk } from "./route-flights";
+import { buildRouteFlightBoard, rankGroup, rankOdds } from "./route-flights";
 
 type Pair = { origin: string; destination: string };
 type Likely = Array<{ fn: string; p: number }>;

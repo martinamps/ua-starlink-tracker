@@ -25,6 +25,7 @@ import {
 } from "../components/ui/format";
 import type { PlanVia } from "../observability/view-words";
 import { orList, placeCodeAirports } from "../utils/airport-aliases";
+import { unusedDateNote } from "../utils/board-date";
 import { readRoutePair } from "../utils/typed-route";
 import type { AirportBox, attachAirportBox } from "./airport-picker";
 import { esc } from "./esc";
@@ -113,7 +114,13 @@ export interface PlanBody {
   message?: string;
   /** The API's refusal of the search itself (an airport it does not know). */
   error?: string;
+  /** Sent, null included, once both airports are on record and the trip was planned. */
+  page?: unknown;
 }
+
+/** Said above the whole answer, the nonstop list included (unusedDateNote). */
+export const dateNoteHtml = (note: string | null | undefined): string =>
+  note ? `<p class="mb-6 text-sm text-secondary text-pretty">${esc(note)}</p>` : "";
 
 const TIER_COLOR = {
   likely: "var(--color-success)",
@@ -686,8 +693,13 @@ export function wireRoutePlanner(): void {
     const ctrl = new AbortController();
     inFlight = ctrl;
     const date = dateInput?.value ?? "";
-    const query = `origin=${encodeURIComponent(origin)}&destination=${encodeURIComponent(dest)}${date ? `&date=${encodeURIComponent(date)}` : ""}`;
-    history.replaceState(null, "", `/route-planner?${query}`);
+    // A date the planner leaves out stays in the box and the address, so the
+    // link starts to use it once its day is near enough.
+    const dateNote = unusedDateNote(date);
+    const pair = `origin=${encodeURIComponent(origin)}&destination=${encodeURIComponent(dest)}`;
+    const dated = date ? `${pair}&date=${encodeURIComponent(date)}` : pair;
+    const query = dateNote ? pair : dated;
+    history.replaceState(null, "", `/route-planner?${dated}`);
     if (board) board.innerHTML = "";
     out.innerHTML = '<div class="text-center text-sm text-muted py-8">Finding flights…</div>';
     const boardReq = fetch(`/api/route-flights?${query}&history=1`, { signal: ctrl.signal })
@@ -698,7 +710,8 @@ export function wireRoutePlanner(): void {
       .then(([b, plan]) => {
         if (ctrl.signal.aborted) return;
         const rows = b ? renderRouteFlights(b) : "";
-        if (board) board.innerHTML = rows;
+        const note = plan !== "refused" && plan.page !== undefined ? dateNote : null;
+        if (board) board.innerHTML = dateNoteHtml(note) + rows;
         if (plan === "refused") renderRefused(out);
         else {
           renderResults(out, plan, rows !== "");
@@ -718,10 +731,11 @@ export function wireRoutePlanner(): void {
           // has come, or the one sentence that stands in its place. A refusal
           // and a failure speak for themselves, as alerts.
           if (status) {
-            status.textContent =
+            const said =
               rows || plan.itineraries?.length
                 ? `Flights from ${origin} to ${dest} are listed below the form.`
                 : out.textContent;
+            status.textContent = note ? `${note} ${said}` : said;
           }
         }
         if (backInForm) return;

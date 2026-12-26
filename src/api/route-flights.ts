@@ -71,12 +71,8 @@ import {
   starlinkUnseenOnPair,
 } from "../scripts/starlink-predictor";
 import { airportCity } from "../utils/airport-places";
-import {
-  airportTimezone,
-  flightDateWindow,
-  isHandPlacedAirportPair,
-  isRealIsoDate,
-} from "../utils/airport-tz";
+import { airportTimezone, flightDateWindow, isHandPlacedAirportPair } from "../utils/airport-tz";
+import { routeBoardDateOk } from "../utils/board-date";
 import { flownConfirmed } from "../utils/ics";
 import { normalizeAirportCode, verdictSummary } from "./check-flight-core";
 import { resolveTailVerdict } from "./flight-verdict";
@@ -88,10 +84,6 @@ export const ROUTE_BOARD_MIN_OBSERVATIONS = LEG_MIN_DRAWS;
 /** Weeks the odds history charts (the trend's window), and departures it lists. */
 const HISTORY_WEEKS = TREND_WINDOW_DAYS / 7;
 const HISTORY_RECENT = 6;
-
-/** A date the board answers for: yesterday through the booking horizon. */
-const DATE_PAST_DAYS = 1;
-const DATE_AHEAD_DAYS = 330;
 
 /** "unknown": an unlisted plane whose absence from our list says nothing yet.
  * It may be a type the airline is rebuilding with Starlink on a route it named
@@ -238,15 +230,6 @@ export interface RouteFlightBoard {
   /** On an empty board of a pair the airline has on record: none of its
    * Starlink planes was seen on it this week, either way round. */
   starlink_unseen?: true;
-}
-
-/** Yesterday through ~11 months out; anything else is a typo or a scrape. */
-export function routeBoardDateOk(date: string, nowSec = unixNow()): boolean {
-  if (!isRealIsoDate(date)) return false;
-  return (
-    date >= isoDateDaysAgo(DATE_PAST_DAYS, nowSec) &&
-    date <= isoDateDaysAgo(-DATE_AHEAD_DAYS, nowSec)
-  );
 }
 
 /** One leg per flight and local day: the tail seen last, so a swap replaces it. */

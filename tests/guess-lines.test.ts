@@ -30,7 +30,8 @@ const now = Math.floor(NOW_MS / 1000);
 const day = (n: number) => utcDay((now + n * DAY_SEC) * 1000);
 const UNKNOWN = "UA2988";
 const ON_RECORD = "UA2987";
-const CHECK_NUMBER = "so check the number. This is our estimate for flights like it.";
+const BOOKING = "If it's on your booking, the number is right. If not, check it.";
+const CHECK_NUMBER = `${BOOKING} The odds are our estimate for flights like it.`;
 
 let db: Database;
 let app: ReturnType<typeof createApp>;
@@ -69,14 +70,14 @@ const description = (text: string) =>
 describe("a number we have never seen", () => {
   test("its odds ask for a look at the number, and are called an estimate", async () => {
     const text = await page(SITES.united, `/check-flight/${UNKNOWN}/${day(20)}`);
-    expect(text).toContain(`We haven't seen ${UNKNOWN} yet, ${CHECK_NUMBER}`);
+    expect(text).toContain(`We haven't seen ${UNKNOWN} yet. ${CHECK_NUMBER}`);
     expect(text).toContain("Check again then for a firm answer.");
     expect(text).not.toMatch(/doesn't exist|no such flight/i);
   });
 
   test("its undated page says it before the date is picked", async () => {
     const said = (fn: string) =>
-      `We haven't seen ${fn} yet. Check the number, then pick your travel date.`;
+      `We haven't seen ${fn} yet. ${BOOKING} Then pick your travel date.`;
     expect(await page(SITES.united, `/check-flight/${UNKNOWN}`)).toContain(said(UNKNOWN));
     expect(await page(SITES.hawaiian, "/check-flight/HA998")).toContain(said("HA998"));
     // Qatar's flights come from its schedule, which the check doesn't read.
@@ -87,7 +88,7 @@ describe("a number we have never seen", () => {
 
   test("one we hold a route for isn't questioned", async () => {
     for (const path of [`/${ON_RECORD}`, `/${ON_RECORD}/${day(20)}`]) {
-      expect(await page(SITES.united, `/check-flight${path}`)).not.toMatch(/check the number/i);
+      expect(await page(SITES.united, `/check-flight${path}`)).not.toMatch(/the number is right/i);
     }
   });
 
@@ -100,7 +101,7 @@ describe("a number we have never seen", () => {
       "Pick your travel date to check UA2986."
     );
     expect(await page(SITES.united, `/check-flight/UA2986/${day(20)}`)).not.toMatch(
-      /check the number/i
+      /the number is right/i
     );
   });
 
@@ -110,7 +111,7 @@ describe("a number we have never seen", () => {
        VALUES ('UA', 'UA2985', ?, 'DEN', 0, ?)`
     ).run(day(1), now - 60);
     for (const path of ["/UA2985", `/UA2985/${day(1)}`, `/UA2985/${day(20)}`]) {
-      expect(await page(SITES.united, `/check-flight${path}`)).not.toMatch(/check the number/i);
+      expect(await page(SITES.united, `/check-flight${path}`)).not.toMatch(/the number is right/i);
     }
   });
 
@@ -122,9 +123,9 @@ describe("a number we have never seen", () => {
     } as CheckFlightBody;
     const dated = { flightNumber: UNKNOWN, date: day(1), daysOut: 1, body };
     const ctx = { ...answerContext(SITES.united, dated as never), unseen: { lastSeen: null } };
-    expect(renderFlightAnswer(body, ctx).html).toContain(CHECK_NUMBER);
+    expect(readableText(renderFlightAnswer(body, ctx).html)).toContain(CHECK_NUMBER);
     const found = { ...body, assignment: { tail_number: "N12345" } } as CheckFlightBody;
-    expect(renderFlightAnswer(found, ctx).html).not.toContain(CHECK_NUMBER);
+    expect(readableText(renderFlightAnswer(found, ctx).html)).not.toContain(CHECK_NUMBER);
   });
 });
 
@@ -146,7 +147,7 @@ describe("an unseen number above United's own", () => {
     for (const path of [`/${PARTNER}`, `/${PARTNER}/${day(20)}`]) {
       const text = await page(SITES.united, `/check-flight${path}`);
       expect(text).toContain(NOTE);
-      expect(text).not.toMatch(/check the number/i);
+      expect(text).not.toMatch(/the number is right/i);
     }
   });
 
@@ -237,7 +238,7 @@ test("the text for search engines carries neither line", async () => {
   ] as const) {
     const text = description(await html(site, `/check-flight${path}`));
     expect(text).not.toBe("");
-    expect(text).not.toMatch(/on sale|check the number|partner airlines/i);
+    expect(text).not.toMatch(/on sale|the number is right|partner airlines/i);
   }
   expect(description(await html(SITES.united, `/check-flight/${ON_RECORD}/${day(900)}`))).toContain(
     "Check again then for a firm answer."
