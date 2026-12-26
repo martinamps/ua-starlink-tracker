@@ -37,6 +37,7 @@ import {
   upsertFleetAircraft,
   upsertQatarEquipmentHistory,
 } from "../src/database/database";
+import { SHEET_DAILY_LIMIT } from "../src/database/listing-rule";
 import { createReaderFactory } from "../src/database/reader";
 import { checkOne, makeAlaskaTick } from "../src/scripts/alaska-verifier";
 import { ingestQatarSchedule } from "../src/scripts/qatar-schedule-ingester";
@@ -766,7 +767,7 @@ describe("updateDatabase roster floor", () => {
   test.each<[number, number, boolean]>([
     [30, 0, false], // 200-with-HTML body parses to 0 rows
     [100, 49, false], // just under the 50% shrink rule
-    [100, 50, true], // exactly 50% passes
+    [100, 50, true], // exactly 50% passes the floor; so many drops wait for a person
     [15, 5, true], // small roster (≤20): relative rule off
     [0, 10, true], // bootstrap on an empty roster
     [0, 0, false], // non-empty floor still applies
@@ -778,7 +779,8 @@ describe("updateDatabase roster floor", () => {
     const refusal = updateDatabase(db, 900, parsedRows(parsed), STATS, "UA");
 
     expect(refusal === null).toBe(replaced);
-    expect(sheetCount(db)).toBe(replaced ? parsed : existing);
+    const held = existing > SHEET_DAILY_LIMIT ? existing : 0;
+    expect(sheetCount(db)).toBe(replaced ? parsed + held : existing);
     expect(getMeta(db, "lastUpdated", "UA") === "OLD").toBe(!replaced);
     db.close();
   });

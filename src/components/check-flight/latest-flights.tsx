@@ -17,10 +17,15 @@ import { fmt, monthDay, weekdayName } from "../ui/format";
 export function latestFlightsCount(fn: string, flights: readonly LatestFlight[]): string {
   const n = flights.length;
   const k = flights.filter((f) => f.starlink).length;
+  const guessed = flights.filter((f) => f.starlink && f.probably).length;
   if (n === 1) {
-    return `The last ${fn} departure we saw was on a plane that ${k === 1 ? "has" : "doesn't have"} Starlink now.`;
+    const has = k === 0 ? "doesn't have" : guessed > 0 ? "probably has" : "has";
+    return `The last ${fn} departure we saw was on a plane that ${has} Starlink now.`;
   }
-  return `${fmt(k)} of the last ${fmt(n)} ${fn} departures we saw ${k === 1 ? "was" : "were"} on a plane that has Starlink now.`;
+  const count = `${fmt(k)} of the last ${fmt(n)} ${fn} departures we saw ${k === 1 ? "was" : "were"} on a plane that`;
+  if (guessed === 0) return `${count} has Starlink now.`;
+  if (guessed === k) return `${count} probably has Starlink now.`;
+  return `${count} has Starlink now, or probably has it (${fmt(guessed)}).`;
 }
 
 /**
@@ -107,9 +112,9 @@ export function LatestFlights({
                   </div>
                 </div>{" "}
                 <span
-                  className={`shrink-0 whitespace-nowrap ${f.starlink ? "text-success" : "text-muted"}`}
+                  className={`shrink-0 whitespace-nowrap ${f.probably ? "text-secondary" : f.starlink ? "text-success" : "text-muted"}`}
                 >
-                  {f.starlink ? "Starlink" : "No Starlink"}
+                  {f.probably ? "Probably Starlink" : f.starlink ? "Starlink" : "No Starlink"}
                 </span>
               </li>{" "}
             </React.Fragment>

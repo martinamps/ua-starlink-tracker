@@ -310,7 +310,9 @@ describe("the words that take a count back", () => {
     const note = shopExitNote(facts);
     expect(note).toContain("on 2026-12-06");
     expect(note).toContain("Our checks of united.com have not confirmed Starlink on it yet");
-    expect(note).toContain("Unless our checks confirm Starlink on it by 2026-12-11");
+    expect(note).toContain(
+      "If our checks still read another provider, or no Wi-Fi, on it on 2026-12-11, five days after that flight, the count is taken back."
+    );
     expect(note).not.toContain("still shows another provider");
   });
 

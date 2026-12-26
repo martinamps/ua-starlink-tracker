@@ -15,10 +15,20 @@ export function wifiPhrase(raw: string | null): string {
   return !raw || /^none$/i.test(raw) ? "no Wi-Fi" : `${raw} Wi-Fi`;
 }
 
+/** Listings our own rule holds back (database/listing-rule.ts), whatever our checks say. */
+const HELD_CLAUSE: Partial<Record<Reported["reason"], string>> = {
+  new_listing: "the sheet has listed it for less than a day",
+  workbook_mark: "the community progress sheet has it in the shop or awaiting verification",
+  many_at_once:
+    "the sheet added many aircraft within a day, and none of them counts until looked at",
+};
+
 /** After "Not confirmed: " or "the sheet lists it with Starlink; ". `who` is "our" or "this tracker's". */
 export function reportedClause(r: Reported, who: "our" | "this tracker's" = "our"): string {
   const we = who === "our" ? "we have" : "this tracker has";
   const check = who === "our" ? "our check" : "this tracker's own check of the airline's site";
+  const held = HELD_CLAUSE[r.reason];
+  if (held) return held;
   switch (r.reason) {
     case "other_provider":
       return `${check} still reads ${r.observed_wifi}`;

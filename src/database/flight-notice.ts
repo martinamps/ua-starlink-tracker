@@ -147,6 +147,8 @@ export interface NoticeLeg {
   tail: string;
   aircraft: string | null;
   starlink: boolean | null;
+  /** The page answers "Probably": the plane is listed and not verified. */
+  probably?: true;
   departure_time: number | null;
 }
 
@@ -202,9 +204,11 @@ function expiresAt(depDate: string, legs: NoticeLeg[]): number {
 const toldOf = (legs: NoticeLeg[]): Told =>
   Object.fromEntries(legs.map((l) => [l.dep, { tail: l.tail, starlink: l.starlink }]));
 
-const starlinkWords = (s: boolean | null) =>
+const starlinkWords = ({ starlink: s, probably }: NoticeLeg) =>
   s === true
-    ? "It has Starlink."
+    ? probably
+      ? "It probably has Starlink: it is listed, not yet verified."
+      : "It has Starlink."
     : s === false
       ? "It doesn't have Starlink."
       : "We don't know its Wi-Fi yet.";
@@ -243,15 +247,13 @@ export function noticeFor(
     const where = legs.length > 1 && leg.arr ? `${leg.dep} → ${leg.arr}: ` : "";
     if (!before) {
       kinds.add("assigned");
-      lines.push(`${where}${plane} is assigned. ${starlinkWords(leg.starlink)}`);
+      lines.push(`${where}${plane} is assigned. ${starlinkWords(leg)}`);
     } else if (before.tail !== leg.tail) {
       kinds.add("swap");
-      lines.push(
-        `${where}Plane changed from ${before.tail} to ${plane}. ${starlinkWords(leg.starlink)}`
-      );
+      lines.push(`${where}Plane changed from ${before.tail} to ${plane}. ${starlinkWords(leg)}`);
     } else if (before.starlink !== leg.starlink) {
       kinds.add("answer");
-      lines.push(`${where}${plane}: ${starlinkWords(leg.starlink)}`);
+      lines.push(`${where}${plane}: ${starlinkWords(leg)}`);
     }
   }
   if (kinds.size === 0) return null;

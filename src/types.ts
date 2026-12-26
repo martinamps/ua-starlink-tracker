@@ -88,6 +88,9 @@ export interface RecentInstall extends Partial<ShopExitColumns>, ShopExitTimelin
   starlink_settled_at?: number | null;
   /** The tier the one rule gives the counted tail (sql/equipped.ts equippedTier). */
   tier?: EquippedTier;
+  /** Unix seconds since when the community sheet lists an unverified plane:
+   * listedSinceSql (sql/listed-not-counted.ts). */
+  listed_since?: number | null;
 }
 
 /** A sheet listing our own check has not confirmed: shown apart, never counted. */
@@ -138,6 +141,9 @@ export interface ApiResponse {
   /** Per-airline subfleet split; null on the hub (no cross-airline aggregate). */
   fleetStats: FleetStats | null;
   flightsByTail: Record<string, Flight[]>;
+  /** Tails in `starlinkPlanes` counted on a listing our own checks could have
+   * verified and haven't; empty where no check of ours reads Wi-Fi. */
+  unverifiedTails: string[];
 }
 
 // Fleet discovery types

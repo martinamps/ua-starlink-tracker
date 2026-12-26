@@ -458,8 +458,8 @@ describe("the tail CSV gives a spreadsheet text, never a formula", () => {
 
   test("an ordinary row is written as it was", async () => {
     const lines = await csvOf(PLAIN_TYPE, PLAIN_OPERATOR);
-    expect(lines[0]).toBe("TailNumber,Aircraft,fleet,OperatedBy,DateFound");
-    expect(lines).toContain("N555ZZ,Testliner 100,express,SkyWest dba UAX,2026-01-01");
+    expect(lines[0]).toBe("TailNumber,Aircraft,fleet,OperatedBy,DateFound,Status");
+    expect(lines).toContain("N555ZZ,Testliner 100,express,SkyWest dba UAX,2026-01-01,verified");
   });
 
   test.each([
@@ -472,13 +472,15 @@ describe("the tail CSV gives a spreadsheet text, never a formula", () => {
     ['=A1&","&B1', `"'=A1&"",""&B1"`],
   ])("a cell reading %j is written %j", async (cell, written) => {
     const lines = await csvOf(cell, PLAIN_OPERATOR);
-    expect(lines).toContain(`N555ZZ,${written},express,SkyWest dba UAX,2026-01-01`);
+    expect(lines).toContain(`N555ZZ,${written},express,SkyWest dba UAX,2026-01-01,verified`);
     // The ordinary plane's row beside it is untouched.
     expect(lines.some((l) => l.startsWith("N556ZZ,Boeing 737-900,"))).toBe(true);
   });
 
   test("the usual quoting still holds for a cell that is no formula", async () => {
     const lines = await csvOf('Testliner "100", new', PLAIN_OPERATOR);
-    expect(lines).toContain('N555ZZ,"Testliner ""100"", new",express,SkyWest dba UAX,2026-01-01');
+    expect(lines).toContain(
+      'N555ZZ,"Testliner ""100"", new",express,SkyWest dba UAX,2026-01-01,verified'
+    );
   });
 });

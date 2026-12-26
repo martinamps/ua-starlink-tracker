@@ -23,7 +23,7 @@ import type { HangarReplayData } from "../client/hangar-replay";
 import type { InstallDays } from "../database/install-days";
 import type { AirlineChartCount, AirlineChartGaps } from "../database/roster";
 import type { FleetSearchResult } from "../server/fleet-search";
-import type { FleetAnchorRow, FleetPageData } from "../types";
+import type { FleetAnchorRow, FleetPageData, FleetStats } from "../types";
 import { ShareCardLink } from "./atoms";
 import { type CiteStat, CiteThis } from "./cite-this";
 import { FleetAnswerNote } from "./fleet/answer-note";
@@ -40,6 +40,7 @@ import {
   TypeBarsSection,
 } from "./fleet/type-bars";
 import { FleetTypeChips, fleetTypeChips } from "./fleet/type-chips";
+import { countSplit } from "./home/headline";
 import type { Link } from "./layout";
 import { ClientScriptTag, EYEBROW, PANEL, PageHeader, PageShell, SECTION_WIDE } from "./layout";
 import { SinceVisitLine } from "./since-visit";
@@ -193,6 +194,8 @@ interface FleetPageProps {
   asOf?: string;
   /** The log's day counts for the returning reader's line (SinceVisitLine). */
   sinceVisit?: InstallDays | null;
+  /** The verified and probable parts of an airline's count (countSplit). */
+  fleetStats?: FleetStats | null;
 }
 
 /**
@@ -204,12 +207,15 @@ export function fleetOpening(
   cfg: AirlineConfig,
   data: Pick<FleetPageData, "totalStarlink" | "totalFleet">,
   asOf: string | undefined,
+  /** For the count's two parts (countSplit); null leaves them out. */
+  fleetStats: FleetStats | null,
   /** The header's other cases: a partner's parts, or the airline's own chart. */
   other: { countParts?: string | null; airlineCount?: AirlineChartCount | null } = {}
 ): string | null {
   if (!asOf || data.totalFleet === 0 || other.countParts || other.airlineCount) return null;
   if (trackingMethod(cfg) === "type") return null;
-  return `As of ${asOf}, ${fmt(data.totalStarlink)} of ${fmt(data.totalFleet)} ${cfg.shortName} aircraft (${pct(data.totalStarlink, data.totalFleet)}) have Starlink.`;
+  const split = countSplit(cfg, fleetStats);
+  return `As of ${asOf}, ${fmt(data.totalStarlink)} of ${fmt(data.totalFleet)} ${cfg.shortName} aircraft (${pct(data.totalStarlink, data.totalFleet)}) have Starlink${split ? `: ${split}` : ""}.`;
 }
 
 export default function FleetPage({
@@ -233,6 +239,7 @@ export default function FleetPage({
   searchValue,
   asOf,
   sinceVisit = null,
+  fleetStats = null,
 }: FleetPageProps) {
   const pipeline: PipelineMap = new Map(data.progressTails.map((r) => [r.tail, r]));
   const marks: TailMarks = {
@@ -303,7 +310,7 @@ export default function FleetPage({
               .
             </>
           ) : (
-            (scopeCode && fleetOpening(AIRLINES[scopeCode], data, asOf)) || (
+            (scopeCode && fleetOpening(AIRLINES[scopeCode], data, asOf, fleetStats)) || (
               <>
                 {fmt(data.totalStarlink)} of {fmt(data.totalFleet)} aircraft (
                 {pct(data.totalStarlink, data.totalFleet)}) have Starlink.

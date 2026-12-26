@@ -27,11 +27,7 @@ import {
   methodologySources,
   reportedCasesReadme,
 } from "../src/components/methodology-page";
-import {
-  FOUND_DATE_NOTE,
-  listedNotYetVerified,
-  listedNote,
-} from "../src/components/newly-equipped-page";
+import { FOUND_DATE_NOTE, listedNotYetVerified } from "../src/components/newly-equipped-page";
 import { utcDay } from "../src/database/chart-bounds";
 import {
   computeWifiConsensus,
@@ -142,7 +138,7 @@ describe("United's methodology: when an aircraft is verified", () => {
     expect(tierOf(db, TAIL)).toBe("listed");
     expect(UA_VERIFIED_SENTENCE).toContain("One Starlink read is not enough");
     expect(UA_VERIFIED_SENTENCE).not.toMatch(/We saw Starlink listed/);
-    expect(await text(db, `/fleet/${TAIL}`)).toContain("Yes, not yet verified");
+    expect(await text(db, `/fleet/${TAIL}`)).toContain("probably has Starlink.");
   });
 
   test("two Starlink reads verify a tail with no other reads: 'at least two'", async () => {
@@ -252,13 +248,17 @@ describe("the cases of a reported aircraft: the words fit the evidence", () => {
   // Each kind of evidence, and the words its case must carry. Swapping two
   // cases' words, or dropping "settled" from the counted one, fails here.
   const WORDS: Record<string, RegExp> = {
-    listed: /no settled reading against it .*not settled/,
-    settled_negative: /settled reading of another Wi-Fi system, or of none/,
+    listed: /listed it for at least a day, and nothing below speaks against it/,
+    settled_negative:
+      /check, made after the spreadsheet listed it, read another Wi-Fi system, or none/,
+    new: /listed it for less than a day/,
+    workbook: /progress sheet has it in the shop, or waiting to be verified/,
+    many_at_once: /listed unusually many aircraft within a day/,
     in_mod: /note says the aircraft is still being fitted/,
     shop_exit: /flight data shows it leaving a Starlink installation line on a ferry flight/,
   };
 
-  test.each(UA_REPORTED_CASES.map((c) => [tailEvidence(c.evidence), c] as const))(
+  test.each(UA_REPORTED_CASES.map((c) => [c.hold ?? tailEvidence(c.evidence), c] as const))(
     "%s",
     (kind, c) => {
       expect(WORDS[kind]).toBeDefined();
@@ -298,7 +298,7 @@ describe("United's home page: how the tracker works", () => {
 
     const page = await text(db, "/");
     const answer = page.slice(page.indexOf("How does this tracker work?")).slice(0, 500);
-    expect(answer).toContain("not yet verified");
+    expect(answer).toContain('marked "Probably"');
     expect(answer).not.toMatch(/confirm each aircraft/);
   });
 });
@@ -351,10 +351,10 @@ describe("United's home page: its own table carries the mark the answer speaks o
     const db = seeded();
     const page = await text(db, "/");
     const answer = page.slice(page.indexOf("How does this tracker work?")).slice(0, 500);
-    expect(answer).toMatch(/is marked "not yet verified"/);
+    expect(answer).toMatch(/is marked "Probably"/);
     const table = await rows(db, UA_HOST);
     const unmarked = [...table].filter(
-      ([tail, row]) => tierOf(db, tail) === "listed" && !row.includes("not yet verified")
+      ([tail, row]) => tierOf(db, tail) === "listed" && !row.includes("Probably")
     );
     expect(unmarked.map(([tail]) => tail)).toEqual([]);
   });
@@ -401,7 +401,9 @@ describe("/newly-equipped: the 'listed, not yet verified' mark", () => {
     const page = await text(db, "/newly-equipped");
     const listed = rowOf(page, "N777ZZ");
     expect(listed).toContain(MARK);
-    expect(listed).toContain(listedNote("united.com"));
+    expect(listed).toContain(
+      "The community fleet sheet has listed this aircraft with Starlink since January 1, 2026. We haven't verified it on united.com yet."
+    );
     expect(rowOf(page, "N12345", "N777ZZ")).not.toContain(MARK);
     expect(page).toContain(FOUND_DATE_NOTE);
     // The same words as /fleet's square for the same tail.
@@ -434,7 +436,9 @@ describe("/newly-equipped: the 'listed, not yet verified' mark", () => {
 
     const page = await text(db, "/newly-equipped", HUB_HOST);
     expect(rowOf(page, "N777ZZ", "N778ZZ")).toContain(MARK);
-    expect(rowOf(page, "N777ZZ", "N778ZZ")).toContain(listedNote("united.com"));
+    expect(rowOf(page, "N777ZZ", "N778ZZ")).toContain(
+      "The community fleet sheet has listed this aircraft with Starlink since January 1, 2026. We haven't verified it on united.com yet."
+    );
     expect(rowOf(page, "N12345", "N777ZZ")).not.toContain(MARK);
     expect(rowOf(page, "N778ZZ")).not.toContain(MARK);
     expect(page.split(MARK).length - 1).toBe(capped.filter(listedNotYetVerified).length);

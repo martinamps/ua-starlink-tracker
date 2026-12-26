@@ -947,6 +947,13 @@ describe("a past-dated feed answers from the stored record alone (synthetic)", (
       first: dep(date) - 90000,
       last: dep(date),
     });
+    // Listed when it flew, and no check of ours ever settled it: no plain yes.
+    const unverified = await bodyOf(createApp(db), `/cal/UA123/${date}.ics`, UA_HOST);
+    expect(prop(unverified.text, "SUMMARY")).toBe(
+      "Flown: UA123 SFO→EWR · probably Starlink N11111"
+    );
+    expect(unverified.text.replace(/\r?\n[ \t]/g, "")).toContain("we haven't verified it");
+    addFleet(db, "N11111", "confirmed", { verifiedWifi: "Starlink" });
     const { status, text: body } = await bodyOf(createApp(db), `/cal/UA123/${date}.ics`, UA_HOST);
     expect(status).toBe(200);
     expectWellFormedIcs(body);
@@ -1060,6 +1067,8 @@ describe("a past-dated feed answers from the stored record alone (synthetic)", (
   const flownEntry = async (legs: LegRow[]) => {
     const db = makeSyntheticDb();
     const date = isoDaysFromNow(-3);
+    const starlinkTails = new Set(legs.filter((l) => l[3] === 1).map((l) => l[2]));
+    for (const tail of starlinkTails) addFleet(db, tail, "confirmed", { verifiedWifi: "Starlink" });
     for (const [from, to, tail, starlink, after, quiet = 1] of legs) {
       const leaves = dep(date) + after * 3600;
       db.query(

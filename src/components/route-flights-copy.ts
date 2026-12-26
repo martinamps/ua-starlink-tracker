@@ -30,16 +30,19 @@ const NOT_STARLINK: Partial<Record<AssignedStarlink, string>> = {
 };
 
 export function assignedWords(a: RouteFlightAssignment): string {
+  if (a.probably) return "Probably Starlink (listed, not yet verified)";
   return NOT_STARLINK[a.starlink] ?? "Starlink";
 }
 
 export function assignedTone(a: RouteFlightAssignment | null | undefined): Tone {
+  if (a?.probably) return "info";
   return a && a.starlink in NOT_STARLINK ? "neutral" : "success";
 }
 
 /** The big cell: the assigned plane's answer, else the forecast. */
 export function oddsCell(row: RouteFlightRow): string {
   const a = row.assignment;
+  if (a?.probably) return "Probably";
   if (a) return NOT_STARLINK[a.starlink] ?? "Starlink";
   return row.odds_label;
 }
@@ -128,11 +131,19 @@ export const stillFlying = (board: RouteFlightBoard): RouteFlightBoard => ({
 /** The board's flights with a Starlink plane assigned that hasn't left yet,
  * soonest first: what the route's description and lead sentence count. A plane
  * we haven't checked is none of them. */
-export function upcomingStarlink(board: RouteFlightBoard): { fn: string; t: number }[] {
+export function upcomingStarlink(
+  board: RouteFlightBoard
+): { fn: string; t: number; probably: boolean }[] {
   return board.flights
     .flatMap((f) =>
       f.assignment && !f.assignment.past && !(f.assignment.starlink in NOT_STARLINK)
-        ? [{ fn: f.flight_number, t: f.assignment.departure_time }]
+        ? [
+            {
+              fn: f.flight_number,
+              t: f.assignment.departure_time,
+              probably: f.assignment.probably === true,
+            },
+          ]
         : []
     )
     .sort((a, b) => a.t - b.t);

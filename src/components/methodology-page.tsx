@@ -2,6 +2,8 @@ import type React from "react";
 import { AHEAD_SHARES, aheadFigures } from "../airlines/ahead-shares";
 import { type SiteConfig, lastUpdatedOwner, siteAirline } from "../airlines/registry";
 import { OPENAPI_PATH } from "../api/openapi";
+import { listingsCheckedSentence } from "../database/listing-note";
+import type { ListingHold } from "../database/listing-rule";
 import { shopExitLinesPhrase } from "../database/shop-exit";
 import { type TailEvidenceInput, isEquipped, tailEvidence } from "../database/sql/equipped";
 import { ADSB_SWEEP_INTERVAL_MS } from "../scripts/adsb-sweep";
@@ -86,7 +88,7 @@ const SOURCES: Record<string, DataSource[]> = {
       name: "Community fleet spreadsheet",
       cadence: "hourly",
       detail:
-        "United fleet enthusiasts keep a per-aircraft equipment sheet. Its Starlink entries count as reports until our own check confirms or contradicts them.",
+        "United fleet enthusiasts keep a per-aircraft equipment sheet. Its Starlink entries are reports until our own check confirms or contradicts them.",
     },
     {
       name: "Flightradar24 fleet and schedules",
@@ -172,33 +174,63 @@ export interface ReportedCase {
   shown: string;
   /** For a counted case that ends by itself: what ends it, after the count's words. */
   ends?: string;
+  /** The listing rule's hold that makes the case (database/listing-rule.ts). */
+  hold?: ListingHold;
 }
 
 const UNREAD_LISTING = { verified_wifi: null };
+const HELD = { listed: UNREAD_LISTING, fleet: { starlink_status: "unknown" }, inMod: true };
+const NOT_CONFIRMED = 'The newly equipped page lists it as "Not confirmed".';
 
 export const UA_REPORTED_CASES: readonly ReportedCase[] = [
   {
-    // "Settled": one read settles nothing, so a tail read once, or read both
-    // ways, is still this case (sql/equipped.ts, evidence 5).
-    when: "Our checks hold no settled reading against it (we have never read it, it is new to our fleet list, or our reads of it have not settled)",
-    readme: "the tracker's checks hold no settled reading against it",
+    // database/listing-rule.ts: a full day on the sheet, whatever united.com
+    // read before the listing.
+    when: "The spreadsheet has listed it for at least a day, and nothing below speaks against it",
+    readme: "the sheet has listed it for at least a day and nothing named next speaks against it",
     evidence: { listed: UNREAD_LISTING, fleet: { starlink_status: "unknown" } },
     until: "our checks read Starlink on it",
-    shown: 'The newly equipped page lists it as "Not confirmed".',
+    shown: NOT_CONFIRMED,
+    ends: "for as long as the spreadsheet lists it",
   },
   {
-    when: "Our check holds a settled reading of another Wi-Fi system, or of none",
-    readme: "the tracker's checks hold a settled reading of another Wi-Fi system or of none",
+    when: "The spreadsheet has listed it for less than a day",
+    readme: "the sheet has listed it for less than a day",
+    evidence: HELD,
+    hold: "new",
+    until: "the day has passed",
+    shown: NOT_CONFIRMED,
+  },
+  {
+    when: "Our check, made after the spreadsheet listed it, read another Wi-Fi system, or none",
+    readme:
+      "a check of the tracker's own, made after the listing, read another Wi-Fi system or none",
     evidence: { listed: UNREAD_LISTING, fleet: { starlink_status: "negative" } },
     until: "our checks read Starlink on it",
-    shown: 'The newly equipped page lists it as "Not confirmed".',
+    shown: NOT_CONFIRMED,
   },
   {
     when: "The spreadsheet's own note says the aircraft is still being fitted",
     readme: "the sheet's own note says the aircraft is still being fitted",
-    evidence: { listed: UNREAD_LISTING, fleet: { starlink_status: "unknown" }, inMod: true },
+    evidence: HELD,
     until: "the note lapses or our checks read Starlink on it",
     shown: "Its own page says where it is being fitted.",
+  },
+  {
+    when: "The community's progress sheet has it in the shop, or waiting to be verified",
+    readme: "the community's progress sheet has it in the shop or waiting to be verified",
+    evidence: HELD,
+    hold: "workbook",
+    until: "that mark is gone or our checks read Starlink on it",
+    shown: NOT_CONFIRMED,
+  },
+  {
+    when: "The spreadsheet listed unusually many aircraft within a day",
+    readme: "the sheet listed unusually many aircraft within a day",
+    evidence: HELD,
+    hold: "many_at_once",
+    until: "we have looked at the change",
+    shown: NOT_CONFIRMED,
   },
   {
     // sql/equipped.ts, evidence 7: it outranks a settled reading of another
@@ -211,15 +243,19 @@ export const UA_REPORTED_CASES: readonly ReportedCase[] = [
       shopExit: true,
     },
     until: "our checks read Starlink on it",
-    shown: 'The newly equipped page lists it as "Not confirmed".',
-    ends: "for five days from that flight, even while our checks still read another Wi-Fi system. If our checks have not confirmed Starlink on it by the end of those five days, it comes out of the count, and if they had not read Starlink on it at all, its pages say the count was taken back. A ferry that a later lookup, made before it was due, no longer lists ends the count at once",
+    shown: NOT_CONFIRMED,
+    ends: "for five days from that flight, even while our checks still read another Wi-Fi system. After those five days it stays only where one of the other cases here counts it. If it comes out then, and our checks had not read Starlink on it at all, its pages say the count was taken back. A ferry that a later lookup, made before it was due, no longer lists ends the count at once",
   },
 ];
+
+/** How a listing leaves the count (settleDrops), and what holds a big change. */
+export const UA_DROPS_SENTENCE =
+  "When the spreadsheet stops listing an aircraft, it comes out of our count, unless our latest checks read Starlink on it. If unusually many aircraft leave the spreadsheet within a day, we look at the change before we take any of them out.";
 
 /** The words the tail pages and the newly-equipped page use for each side. */
 export function reportedCaseSentence(c: ReportedCase): string {
   return isEquipped(tailEvidence(c.evidence))
-    ? `${c.when}: it is in our count, shown as "Yes, not yet verified"${c.ends ? `, ${c.ends}` : ""}.`
+    ? `${c.when}: it is in our count, shown as "Probably"${c.ends ? `, ${c.ends}` : ""}.`
     : `${c.when}: it is not in our count until ${c.until}. ${c.shown}`;
 }
 
@@ -234,7 +270,7 @@ export function reportedCasesReadme(cases: readonly ReportedCase[] = UA_REPORTED
       .filter((c) => isEquipped(tailEvidence(c.evidence)) === counted)
       .map((c) => `when ${c.readme}`)
       .join(", or ");
-  return `A reported aircraft is in the count, as not yet verified, ${side(true)}. It is not in the count ${side(false)}.`;
+  return `A reported aircraft is in the count, as "probably", ${side(true)}. It is not in the count ${side(false)}.`;
 }
 
 /**
@@ -242,7 +278,7 @@ export function reportedCasesReadme(cases: readonly ReportedCase[] = UA_REPORTED
  * the sheet's fit note and our ferry sighting count a jet the sheet does not
  * list yet, through the shop-exit count alone (sql/equipped.ts, evidence 7).
  */
-export const UA_FIT_LINE_SENTENCE = `An aircraft the spreadsheet does not list yet is in our count too, shown as "Yes, not yet verified", when the spreadsheet's own note has it being fitted with Starlink at one of these lines (${shopExitLinesPhrase({ fitNote: true })}) and our own flight data shows it leaving that same line on a ferry flight. It stays in for five days from that flight at most: once the spreadsheet lists it, the cases above apply, and once our checks settle on Starlink for it, it is verified. It comes out at once if the spreadsheet drops its note or our checks read another Wi-Fi system on it.`;
+export const UA_FIT_LINE_SENTENCE = `An aircraft the spreadsheet does not list yet is in our count too, shown as "Probably", when the spreadsheet's own note has it being fitted with Starlink at one of these lines (${shopExitLinesPhrase({ fitNote: true })}) and our own flight data shows it leaving that same line on a ferry flight. It stays in for five days from that flight at most: once the spreadsheet lists it, the cases above apply, and once our checks settle on Starlink for it, it is verified. It comes out at once if the spreadsheet drops its note or our checks read another Wi-Fi system on it.`;
 
 /**
  * United's "Verified" sentence. "Settled" is the tier rule's word
@@ -261,7 +297,7 @@ export const UA_VERIFIED_SENTENCE =
  * own numbers. Both held by the same test.
  */
 export const UA_RECONCILE_SENTENCE =
-  "Once an hour we reconcile the sources. A settled reading of ours wins: once our checks settle on another Wi-Fi system for an aircraft, or on none, it comes out of the total, whatever the spreadsheet says. Apart from the ferry flights above, there is one exception, because united.com has at times named another system on aircraft it had listed with Starlink for weeks. An aircraft that has read Starlink at least three times, over three days or more, stays in while the spreadsheet lists it, even if later checks read another system or none. Without that listing it comes out after 30 days with no Starlink read and at least ten reads of another system.";
+  "Once an hour we reconcile the sources. A settled reading of ours wins: once our checks settle on another Wi-Fi system for an aircraft, or on none, it comes out of the total. A later listing in the spreadsheet can bring it back, as above. Apart from the ferry flights above, there is one exception, because united.com has at times named another system on aircraft it had listed with Starlink for weeks. An aircraft that has read Starlink at least three times, over three days or more, stays in while the spreadsheet lists it, even if later checks read another system or none. Without that listing it comes out after 30 days with no Starlink read and at least ten reads of another system.";
 
 /** What "verified" means and how the sources settle, per airline: United's
  * site shows each aircraft's Wi-Fi, Alaska's shows only its type. */
@@ -278,7 +314,7 @@ const CHECKS: Record<
   UA: {
     verified: UA_VERIFIED_SENTENCE,
     reported:
-      "The community spreadsheet lists it with Starlink, and our own check has not confirmed it. Whether it counts depends on what our checks hold:",
+      "The community spreadsheet lists it with Starlink, and our own check has not confirmed it. Whether it counts depends on what else we know:",
     reportedCases: UA_REPORTED_CASES,
     fitLine: UA_FIT_LINE_SENTENCE,
     reconcile: UA_RECONCILE_SENTENCE,
@@ -354,6 +390,7 @@ export default function MethodologyPage({
     lastUpdatedOwner(cfg.code) === "sheet-scrape"
       ? "We last read the community spreadsheet on"
       : "We last pulled the fleet list on";
+  const listingsRight = listingsCheckedSentence(Math.floor(Date.now() / 1000));
   const ahead = aheadPassage(Math.floor(Date.now() / 1000));
   const partners = cfg.programmePartners?.partners.map((p) => p.label).join(" and ");
 
@@ -394,13 +431,19 @@ export default function MethodologyPage({
               <span className="font-semibold text-primary">Reported.</span> {checks?.reported}
               {checks?.reportedCases && (
                 <ul className="mt-2 list-disc space-y-1 pl-5">
-                  {checks.reportedCases.map((c) => (
+                  {UA_REPORTED_CASES.map((c) => (
                     <li key={c.when}>{reportedCaseSentence(c)}</li>
                   ))}
                 </ul>
               )}
             </li>
           </ul>
+          {checks?.reportedCases && (
+            <p>
+              {UA_DROPS_SENTENCE}
+              {listingsRight && ` ${listingsRight}`}
+            </p>
+          )}
           {checks?.fitLine && <p>{checks.fitLine}</p>}
           <p>
             A flight more than about 2 days out has no aircraft yet, so its answer is a probability

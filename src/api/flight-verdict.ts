@@ -549,6 +549,8 @@ export interface FallbackSegment {
   fleet_type?: string | null;
   /** A first-read count that waits for its next read (database/first-read.ts). */
   first_read_at?: number | null;
+  /** Since when the community sheet lists an unverified plane (listedSinceSql). */
+  listed_since?: number | null;
   /** The exit a shop-exit count stands on (sql/equipped.ts, evidence 7). */
   shop_exit?: ShopExitFacts | null;
 }
@@ -579,7 +581,10 @@ export function resolveTailVerdict(
     // sources (alaska-json/qatar equipment inference) may still settle the
     // verdict, but at the spreadsheet/'likely' tier — a type rule must never
     // wear the same label as a united.com-observed banner.
-    const observed = reader.computeWifiConsensus(tail, { sources: OBSERVED_WIFI_SOURCES });
+    const observed = reader.computeWifiConsensus(tail, {
+      sources: OBSERVED_WIFI_SOURCES,
+      asSwept: true,
+    });
     if (observed.verdict === "Starlink") {
       return { hasStarlink: true, confidence: "verified", ...base };
     }
@@ -587,7 +592,8 @@ export function resolveTailVerdict(
     // provider, and is never "verified".
     const exit = shopExitFactsOf(sp);
     if (exit) return { hasStarlink: true, confidence: "spreadsheet", shop_exit: exit, ...base };
-    const consensus = observed.verdict !== null ? observed : reader.computeWifiConsensus(tail);
+    const consensus =
+      observed.verdict !== null ? observed : reader.computeWifiConsensus(tail, { asSwept: true });
     if (consensus.verdict === "Starlink") {
       return { hasStarlink: true, confidence: "spreadsheet", ...base };
     }
@@ -600,10 +606,15 @@ export function resolveTailVerdict(
     if (uf?.starlink_status === "negative") {
       return negativeTailVerdict(reader, tail, uf, nowSec, "disputed", base);
     }
+    // The settle that stands, as the count and the plane's own page read it.
+    if (sp.verified === 1) return { hasStarlink: true, confidence: "verified", ...base };
+    // A listing that doesn't count yet says nothing of the plane either way.
+    if (sp.held === 1) return { hasStarlink: null, confidence: "unknown", ...base };
     return {
       hasStarlink: true,
       confidence: "spreadsheet",
       first_read_at: uf?.first_read_counted_at ?? null,
+      listed_since: sp.listed_since,
       ...base,
     };
   }
@@ -636,6 +647,7 @@ interface TailVerdict {
   verified_wifi?: string | null;
   verified_at?: number | null;
   first_read_at?: number | null;
+  listed_since?: number | null;
   shop_exit?: ShopExitFacts | null;
 }
 
@@ -830,6 +842,7 @@ export async function lookupFlightTailVerdict(
       operated_by: v.operated_by,
       fleet_type: v.fleet_type,
       ...(v.first_read_at ? { first_read_at: v.first_read_at } : {}),
+      ...(v.listed_since != null ? { listed_since: v.listed_since } : {}),
       ...(v.shop_exit ? { shop_exit: v.shop_exit } : {}),
     });
   }

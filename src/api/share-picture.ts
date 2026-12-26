@@ -112,6 +112,7 @@ const ANSWER_FIGURE: Record<
   { figure: string | null; tone: Tone; caption: string }
 > = {
   yes: { figure: "Yes", tone: "success", caption: FLIGHT_QUESTION },
+  probably: { figure: "Probably", tone: "info", caption: FLIGHT_QUESTION },
   // A yes for some legs prints those legs, never a bare yes.
   partial: { figure: null, tone: "warn", caption: "The leg we know has Starlink" },
   no: { figure: "No", tone: "neutral", caption: FLIGHT_QUESTION },
@@ -143,9 +144,11 @@ function datedFlightShareAnswer(
   const legs = answer.yesLegs ?? answer.noLegs ?? [];
   // An answer likely enough to change is no bare yes or no (ahead-shares.ts).
   const notFinal = answer.ahead?.unsure
-    ? ({ yes: "Planned", no: "Not so far" } as Partial<Record<typeof answer.tone, string>>)[
-        answer.tone
-      ]
+    ? (
+        { yes: "Planned", probably: "Planned", no: "Not so far" } as Partial<
+          Record<typeof answer.tone, string>
+        >
+      )[answer.tone]
     : undefined;
   const figure =
     notFinal ??

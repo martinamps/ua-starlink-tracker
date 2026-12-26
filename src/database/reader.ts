@@ -13,6 +13,7 @@ import {
   airlineHomeUrl,
   publicAirlines,
   uiAccent,
+  verifierReadsWifi,
   withOperatingPartners,
 } from "../airlines/registry";
 import type {
@@ -107,6 +108,7 @@ import {
   type FlightHistorySummary,
   type FlightRoutePair,
   type HubAirlineStat,
+  type ListedPlane,
   type PopularFlight,
   type QatarHistoryRow,
   type QatarScheduleRow,
@@ -232,7 +234,6 @@ import {
   getStarlinkPairDates,
 } from "./route-flights";
 import { getRouteFlightLastSeen } from "./route-history";
-import type { ShopExitColumns } from "./shop-exit";
 import { capToQuietSources } from "./source-health";
 import { unixNow } from "./sql/windows";
 import type { StoredChart } from "./stored-chart";
@@ -296,6 +297,9 @@ export interface ScopedReader {
   getStarlinkPlanes(): Aircraft[];
   /** Counted tails in the tier rule's "listed" tier (no settled Starlink reading of ours). */
   getListedTierTails(): string[];
+  /** Those of them whose answer is "Probably": only where our own checks could
+   * have read Starlink on the plane (verifierReadsWifi). */
+  getUnverifiedTails(): ReadonlySet<string>;
   /** Equipped-tail count without hydrating the roster — for callers that only
    * wanted `.length` (the install/badge gates, on every HTML render). */
   countStarlinkPlanes(): number;
@@ -524,11 +528,11 @@ export interface ScopedReader {
   // else: a tenant's FR24 fallback must not resolve another airline's tail.
   getStarlinkPlaneByTail(
     tail: string
-  ): ({ Aircraft: string; OperatedBy: string; fleet: string } & Partial<ShopExitColumns>) | null;
+  ): ({ Aircraft: string; OperatedBy: string; fleet: string } & Partial<ListedPlane>) | null;
   getFleetEntryByTail(tail: string): ReturnType<typeof getFleetEntryByTail>;
   computeWifiConsensus(
     tail: string,
-    opts?: { sources?: readonly VerificationSource[] }
+    opts?: { sources?: readonly VerificationSource[]; asSwept?: boolean }
   ): WifiConsensus;
   bumpDiscoveryPriority(tail: string): void;
   /** The same four lookups for a tail found on one of this scope's flights.
@@ -789,6 +793,13 @@ function buildReader(db: Database, scope: Scope): ScopedReader {
     airlines,
     getStarlinkPlanes: () => getStarlinkPlanes(db, airlines),
     getListedTierTails: () => getListedTierTails(db, airlines),
+    getUnverifiedTails: () => {
+      const read = airlines.filter((code) => {
+        const cfg = AIRLINES[code];
+        return !!cfg && verifierReadsWifi(cfg);
+      });
+      return new Set(read.length > 0 ? getListedTierTails(db, read) : []);
+    },
     countStarlinkPlanes: () => countStarlinkPlanes(db, airlines),
     getAirlineByTail: () => getAirlineByTail(db, airlines),
     getRecentInstalls: (limit, perAirlineCap) =>

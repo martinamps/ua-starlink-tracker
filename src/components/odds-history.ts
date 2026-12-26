@@ -66,7 +66,7 @@ function recentList(h: RouteFlightHistory): string {
   const rows = h.recent
     .map(
       (f) =>
-        `<li class="oh-row"><span class="text-muted">${esc(monthDay(f.date))}</span><span class="font-mono">${esc(f.tail)}</span><span class="truncate">${esc(f.type ?? "—")}</span>${f.starlink ? '<span class="text-success">✓<span class="sr-only"> plane now has Starlink</span></span>' : '<span class="text-muted">·<span class="sr-only"> plane without Starlink</span></span>'}</li>`
+        `<li class="oh-row"><span class="text-muted">${esc(monthDay(f.date))}</span><span class="font-mono">${esc(f.tail)}</span><span class="truncate">${esc(f.type ?? "—")}</span>${f.probably ? '<span class="text-secondary">probably<span class="sr-only"> has Starlink, not yet verified</span></span>' : f.starlink ? '<span class="text-success">✓<span class="sr-only"> plane now has Starlink</span></span>' : '<span class="text-muted">·<span class="sr-only"> plane without Starlink</span></span>'}</li>`
     )
     .join("");
   return `<div class="mt-3 font-mono text-xs uppercase tracking-wider text-muted">Latest flights</div><ul class="mt-1.5 space-y-1 text-xs text-secondary tabular-nums">${rows}</ul>`;

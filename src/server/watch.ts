@@ -22,9 +22,11 @@ import {
   cancelledLegsNote,
   cancelledLegsOn,
   cancelledText,
+  countNoteSentence,
   dayLegsBeside,
   listedWording,
   resolveFlightVerdict,
+  saysProbably,
   verdictSummary,
   withoutCancelledLegs,
   yesLegs,
@@ -227,6 +229,9 @@ export function loggedTailLookup(
             verified_at: v.verified_at,
             operated_by: v.operated_by,
             fleet_type: v.fleet_type,
+            first_read_at: v.first_read_at,
+            listed_since: v.listed_since,
+            shop_exit: v.shop_exit,
           },
         ];
       });
@@ -468,7 +473,13 @@ export async function watchFeed(ctx: RequestContext): Promise<Response> {
   const { verdict: seen, leg } = watchVerdictFrom(verdict, history);
   const watch: WatchVerdict =
     seen.state === "yes"
-      ? { ...seen, listedStatus: listedWording(cfg).status }
+      ? {
+          ...seen,
+          listedStatus: listedWording(cfg).status,
+          ...(saysProbably(cfg, seen.confidence)
+            ? { probably: { why: countNoteSentence(verdict, cfg) } }
+            : {}),
+        }
       : seen.state === "prediction" &&
           seen.probability !== null &&
           verdict.kind === "prediction" &&

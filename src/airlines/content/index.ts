@@ -17,6 +17,8 @@ export interface ContentStats {
   starlinkCount: number;
   totalCount: number;
   fleetStats?: FleetStats | null;
+  /** What starlinkCount is made of, where part of it is only probable (countSplit). */
+  split?: string | null;
   /** Widebody types summed from /fleet's type rows; absent where no page
    * hands them over. */
   widebody?: { starlink: number; total: number };

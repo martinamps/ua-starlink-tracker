@@ -46,6 +46,7 @@ const TAP_PATH = ["", "static", "seen", "tap"];
 
 const TONE_KIND: Record<AnswerTone, AnswerKind> = {
   yes: "yes",
+  probably: "yes",
   partial: "yes",
   no: "no",
   likely: "likely",

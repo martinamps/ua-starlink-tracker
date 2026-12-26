@@ -12,7 +12,7 @@
 
 import { aircraftName, normalizeAircraftType } from "../airlines/aircraft-families";
 import { buildAirlineFlightNumberVariants, slotFlightKey } from "../airlines/flight-number";
-import type { AirlineConfig } from "../airlines/registry";
+import { type AirlineConfig, verifierReadsWifi } from "../airlines/registry";
 import { formatFactDate } from "../airlines/rollout-facts";
 import { aircraftOnlySite } from "../airlines/starlink-basis";
 import {
@@ -107,6 +107,8 @@ export interface RouteFlightAssignment {
   /** The plane's type as the board names types ("CRJ450"), null when unknown. */
   aircraft_name: string | null;
   starlink: AssignedStarlink;
+  /** With "listed", where our checks can verify a plane and haven't this one. */
+  probably?: true;
   /** Already departed: the plane that flew, not one that will. */
   past: boolean;
   /** "Thu Oct 9 · N37525", or "Sat Oct 3 · flew on N37525", or "was assigned
@@ -126,7 +128,14 @@ export interface RouteFlightHistory {
   weeks: Array<RouteFlightTally & { start: string }>;
   /** The latest departures on the leg, newest first. Date is origin-local.
    * The page always has them; GET /api/route-flights only with ?history=1. */
-  recent?: Array<{ date: string; tail: string; type: string | null; starlink: boolean }>;
+  recent?: Array<{
+    date: string;
+    tail: string;
+    type: string | null;
+    starlink: boolean;
+    /** Counted on a listing our checks haven't verified. */
+    probably?: true;
+  }>;
   /** The trend's two sides: the last two weeks, and the eight the bars show. */
   last_14_days: RouteFlightTally;
   window: RouteFlightTally;
@@ -269,6 +278,7 @@ function assignmentOf(
         ? null
         : aircraftName(leg.aircraft_type),
     starlink,
+    ...(starlink === "listed" && verifierReadsWifi(cfg) ? { probably: true as const } : {}),
     past,
     label: past
       ? `${day} · ${flownConfirmed(leg) ? "flew on" : "was assigned"} ${leg.tail_number}`
@@ -559,7 +569,8 @@ const WEEK_SEC = 7 * DAY_SEC;
 export function legHistory(
   draws: readonly LegDraw[],
   zone: string | undefined,
-  nowSec: number
+  nowSec: number,
+  unverified: ReadonlySet<string> = new Set()
 ): RouteFlightHistory {
   const localDate = (t: number) => (zone ? zonedIsoDate(t, zone) : isoDateDaysAgo(0, t));
   const from = nowSec - HISTORY_WEEKS * WEEK_SEC;
@@ -585,6 +596,7 @@ export function legHistory(
         tail: d.tail,
         type: d.type ? aircraftName(d.type) : null,
         starlink: d.equipped,
+        ...(d.equipped && unverified.has(d.tail) ? { probably: true as const } : {}),
       })),
     last_14_days: tally(past.filter((d) => d.t > nowSec - TREND_RECENT_DAYS * DAY_SEC)),
     window: tally(past),
@@ -686,6 +698,7 @@ export function buildRouteFlightBoard(
 
   const localDate = (t: number) => (zone ? zonedIsoDate(t, zone) : isoDateDaysAgo(0, t));
   const today = localDate(nowSec);
+  const unverified = reader.getUnverifiedTails();
   const rebuilt =
     conversionsFor(cfg.code).find((c) => onConversionRoute(c, origin, destination)) ?? null;
   let chartDate: string | null = null;
@@ -751,7 +764,7 @@ export function buildRouteFlightBoard(
       n_observations: odds.n_observations,
       n_effective: odds.n_effective,
       trend: odds.trend,
-      history: odds.draws?.length ? legHistory(odds.draws, zone, nowSec) : null,
+      history: odds.draws?.length ? legHistory(odds.draws, zone, nowSec, unverified) : null,
       confidence: odds.confidence,
       basis: odds.basis,
       enough_history: odds.enough_history,
