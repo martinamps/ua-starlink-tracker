@@ -27,9 +27,8 @@ export interface HubRouteAirline {
   board: RouteFlightBoard;
   /** The page may say no nonstop of its was seen this week (notSeen). */
   notSeen: boolean;
-  /** The pair's route page on the airline's own live site, the way to its
-   * connections: null where the airline has none, or a planner that plans none. */
-  routePage: string | null;
+  /** The airline's own planner searching the pair (connectionSearch). */
+  connections: string | null;
 }
 
 export interface HubRouteRow {
@@ -89,10 +88,26 @@ function liveSite(cfg: AirlineConfig, feature: "checkFlightPage" | "routePlanner
 }
 
 /**
- * A pair no airline here has flown nonstop: each airline's own planner search
- * for it, where that airline has a live planner and departs from both ends,
- * so a connection can still be found. Empty where none does. Alaska's planner
- * plans none: it only lists a pair's nonstops.
+ * The search of an airline's own planner that looks for connections on the
+ * pair, on the board's day. Null where it has no live planner, or one that
+ * plans none: Alaska's only lists a pair's nonstops. Never the pair's route
+ * page, which lists nonstops for every airline.
+ */
+function connectionSearch(
+  cfg: AirlineConfig,
+  origin: string,
+  destination: string,
+  date: string | null
+): string | null {
+  const planner = cfg.flightHistoryModel ? liveSite(cfg, "routePlannerPage") : null;
+  if (!planner) return null;
+  const query = new URLSearchParams({ origin, destination, ...(date ? { date } : {}) });
+  return `https://${planner.canonicalHost}/route-planner?${query}`;
+}
+
+/**
+ * A pair no airline here has flown nonstop: each airline's connectionSearch,
+ * where that airline departs from both ends. Empty where none does.
  */
 export function hubPlannerSearches(
   getReader: (code: string) => ScopedReader,
@@ -100,24 +115,12 @@ export function hubPlannerSearches(
   destination: string,
   date: string | null = null
 ): Array<{ shortName: string; href: string }> {
-  const query = new URLSearchParams({ origin, destination, ...(date ? { date } : {}) });
   return hubRouteAirlines().flatMap((cfg) => {
-    const planner = liveSite(cfg, "routePlannerPage");
+    const href = connectionSearch(cfg, origin, destination, date);
     const reader = getReader(cfg.code);
-    if (
-      !planner ||
-      !cfg.flightHistoryModel ||
-      !reader.airportHasData(origin) ||
-      !reader.airportHasData(destination)
-    ) {
-      return [];
-    }
-    return [
-      {
-        shortName: cfg.shortName,
-        href: `https://${planner.canonicalHost}/route-planner?${query}`,
-      },
-    ];
+    return href && reader.airportHasData(origin) && reader.airportHasData(destination)
+      ? [{ shortName: cfg.shortName, href }]
+      : [];
   });
 }
 
@@ -149,7 +152,6 @@ export function buildHubRouteBoard(
   for (const cfg of hubRouteAirlines()) {
     const reader = getReader(cfg.code);
     const board = buildRouteFlightBoard(cfg, reader, origin, destination, opts);
-    const planner = liveSite(cfg, "routePlannerPage");
     const flights = liveSite(cfg, "checkFlightPage");
     airlines.push({
       code: cfg.code,
@@ -157,10 +159,7 @@ export function buildHubRouteBoard(
       shortName: cfg.shortName,
       board,
       notSeen: board.flights.length === 0 && notSeen(cfg, reader, origin, destination),
-      routePage:
-        planner && cfg.flightHistoryModel
-          ? `https://${planner.canonicalHost}/route-planner/${origin}/${destination}`
-          : null,
+      connections: connectionSearch(cfg, origin, destination, board.date),
     });
     for (const row of board.flights) {
       rows.push({

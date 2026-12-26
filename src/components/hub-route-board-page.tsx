@@ -309,10 +309,10 @@ export default function HubRouteBoardPage({
             {withFlights.map((a) => (
               <p key={a.code}>
                 {a.shortName}: {sourceOf(a.board.note)}
-                {a.routePage && (
+                {a.connections && (
                   <>
                     {" "}
-                    <a href={a.routePage} className={LINK}>
+                    <a href={a.connections} className={LINK}>
                       {a.shortName} connections →
                     </a>
                   </>

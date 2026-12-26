@@ -169,7 +169,6 @@ describe("hub /routes/{origin}-{destination}", () => {
     const html = await (await page("/routes/SFO-ORD")).text();
     expect(html).toContain(`href="https://${UA}/check-flight/UA100"`);
     expect(html).toContain(`href="https://${AS_HOST}/check-flight/AS999"`);
-    expect(html).toContain(`href="https://${UA}/route-planner/SFO/ORD"`);
   });
 
   test("only an airline whose planner plans connections offers them", async () => {
@@ -177,6 +176,13 @@ describe("hub /routes/{origin}-{destination}", () => {
     const text = readableText(html).replace(/<!-- -->/g, "");
     // Alaska flies the pair too, but its planner only lists nonstops.
     expect(text).toContain("AS999");
+    // United's planner with both airports filled in; its route page plans nothing.
+    const search = `https://${UA}/route-planner?origin=SFO&amp;destination=ORD`;
+    expect(html).toContain(`href="${search}"`);
+    expect(html).not.toContain(`https://${UA}/route-planner/`);
+    const date = isoDateDaysAgo(-1);
+    const dated = await (await page(`/routes/SFO-ORD?date=${date}`)).text();
+    expect(dated).toContain(`href="${search}&amp;date=${date}"`);
     expect(text).toContain("United connections");
     expect(text).not.toContain("Alaska connections");
     expect(html).not.toContain(`https://${AS_HOST}/route-planner`);
