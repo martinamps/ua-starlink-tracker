@@ -48,7 +48,13 @@ import type {
   FlownAnswer,
   InvalidFlightQuery,
 } from "./check-flight/types";
-import { type UnseenFlight, unseenLead, unseenRule } from "./check-flight/unseen";
+import {
+  type UnseenFlight,
+  isPartnerNumber,
+  partnerNumberNote,
+  unseenLead,
+  unseenRule,
+} from "./check-flight/unseen";
 import { otherDatesLine, typeSettled, undatedOpening, usualAnswer } from "./check-flight/usual";
 import { Faq, type FaqEntry, JsonLd, breadcrumbJsonLd, scriptSafeJson } from "./faq";
 import { FlightSearchForm } from "./flight-search-form";
@@ -527,6 +533,8 @@ export default function CheckFlightPage({
       `${wholeDates(undatedOpening(flight, pageNowSec))}${typeSettled(flight) || flight.typeRule?.saysWhen ? "" : ` ${undatedLine(timing, airlineName)}`}`
     ) : fn && unseen ? (
       `${unseenLead(fn, unseen, pageNowSec)}. ${unseenRule(unseen)}`
+    ) : fn && neverSeen && isPartnerNumber(fn) ? (
+      partnerNumberNote(fn)
     ) : fn && neverSeen ? (
       `We haven't seen ${fn} yet. Check the number, then pick your travel date.`
     ) : fn ? (
