@@ -3076,9 +3076,11 @@ function bandsFlying(
  * someone looks its flight up, so an empty board alone says nothing of whether
  * the route flies (Washington-Albany, seen by none, flew several times a day
  * in October 2026). Either way round because a route flown one way is flown
- * back, and many are held one way only. Asked only of an airline whose flights
- * we log plane by plane (United), and not once the feed itself has been quiet
- * for a day.
+ * back, and many are held one way only. Not said of a pair held only from
+ * ferries, charters or diversions (leftOutOfRouteCensus): nobody can book
+ * Tampa-Milwaukee, and "may still fly it" would say otherwise. Asked only of an
+ * airline whose flights we log plane by plane (United), and not once the feed
+ * itself has been quiet for a day.
  */
 export function starlinkUnseenOnPair(
   reader: ScopedReader,
@@ -3091,8 +3093,12 @@ export function starlinkUnseenOnPair(
   if (!reader.routeHasData(origin, destination) && !reader.routeHasData(destination, origin)) {
     return false;
   }
+  if (reader.leftOutOfRouteCensus(origin, destination, nowSec)) return false;
   const from = isoDateDaysAgo(ROUTE_RECENT_DAYS, nowSec);
-  return reader.getStarlinkPairDates(origin, destination, from, nowSec).length === 0;
+  return (
+    reader.getStarlinkPairDates(origin, destination, from, nowSec).length === 0 &&
+    !reader.starlinkDrawOnPair(origin, destination, nowSec - ROUTE_RECENT_SEC)
+  );
 }
 
 /** Said after a route answer whose pair has records, none of them this week. */

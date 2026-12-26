@@ -101,6 +101,61 @@ describe("a pair on record that no Starlink plane was seen on this week", () => 
     expect(starlinkUnseenOnPair(reader(), "IAD", "SCE")).toBe(false);
   });
 
+  test("a Starlink plane only the ADS-B sweep saw on the pair ends it, either way round", () => {
+    const draw = db.query(
+      `INSERT INTO adsb_flight_draws
+         (flight_number, tail_number, first_seen, last_seen, origin, destination, landed_at)
+       VALUES ('UA4402', ?, ?, ?, 'CHO', 'IAD', ?)`
+    );
+    const flew = (tail: string, days: number) => {
+      db.exec("BEGIN");
+      try {
+        draw.run(tail, at(days), at(days) + 4500, at(days) + 4500);
+        return [
+          starlinkUnseenOnPair(reader(), "IAD", "CHO"),
+          starlinkUnseenOnPair(reader(), "CHO", "IAD"),
+        ];
+      } finally {
+        db.exec("ROLLBACK");
+      }
+    };
+    expect(flew("N111UA", -3)).toEqual([false, false]);
+    expect(flew("N221UA", -3)).toEqual([true, true]);
+    expect(flew("N111UA", -9)).toEqual([true, true]);
+  });
+
+  test("a pair the route census leaves out is not said to be flown", async () => {
+    const month = db.query(
+      "INSERT INTO bts_monthly_routes (month, origin, dest, performed) VALUES (?, ?, ?, ?)"
+    );
+    const flights = (o: string, d: string, n: number) =>
+      month.run(new Date(at(-60) * 1000).toISOString().slice(0, 7), o, d, n);
+    const held = db.query(
+      `INSERT INTO flight_routes (flight_number, origin, destination, duration_sec, first_seen_at, last_seen_at, seen_count)
+       VALUES (?, ?, ?, ?, ?, ?, 8)`
+    );
+    // A team charter seen eight times in a month, and a route abroad.
+    held.run("UA3784", "TPA", "MKE", 10500, at(-80), at(-50));
+    held.run("UA1901", "EWR", "YHZ", 7200, at(-80), at(-50));
+    try {
+      // No month in: nothing says which pairs are sold.
+      expect(starlinkUnseenOnPair(reader(), "TPA", "MKE")).toBe(true);
+      flights("CHO", "IAD", 90);
+      flights("TPA", "MKE", 1);
+      expect(starlinkUnseenOnPair(reader(), "TPA", "MKE")).toBe(false);
+      expect(starlinkUnseenOnPair(reader(), "MKE", "TPA")).toBe(false);
+      expect(starlinkUnseenOnPair(reader(), "IAD", "CHO")).toBe(true);
+      expect(starlinkUnseenOnPair(reader(), "EWR", "YHZ")).toBe(true);
+      expect(await words("/route-planner/TPA/MKE")).toContain("No nonstop seen this week.");
+      expect(await words("/route-planner?origin=MKE&destination=TPA")).toContain(
+        "No United nonstop on this pair"
+      );
+    } finally {
+      db.exec("DELETE FROM bts_monthly_routes");
+      db.exec("DELETE FROM flight_routes WHERE flight_number IN ('UA3784', 'UA1901')");
+    }
+  });
+
   test("other airlines and the all-airlines reader never say it", () => {
     const factory = createReaderFactory(db);
     expect(starlinkUnseenOnPair(factory("AS"), "IAD", "CHO")).toBe(false);
