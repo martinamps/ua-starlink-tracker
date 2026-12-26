@@ -333,11 +333,10 @@ const DEFS: readonly FreeTermsDef[] = [
   {
     slug: "ana",
     access: "unstated",
-    freeFor: "passengers in every cabin class on equipped Boeing 787s",
+    // The exclusion stands here because a row with a start prints no limit.
+    freeFor:
+      "passengers in every cabin class on Boeing 787s fitted with Starlink, which leaves out the long-haul international 787-9s announced for Viasat",
     need: null,
-    limit:
-      "Excludes long-haul international Boeing 787-9s announced for Viasat; gate-to-gate access depends on destination authority regulations",
-    lineLimit: "Excludes long-haul 787-9s announced for Viasat",
     starts: "Beginning in 2028",
     facts: ["https://www.ana.co.jp/group/en/pr/202612/20261225-1.pdf"],
   },

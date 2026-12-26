@@ -2930,7 +2930,7 @@ export const AIRLINE_FACTS: AirlineFactsEntry[] = [
     status: "announced",
     statusLabel: "Announced, installs from 2028",
     summary:
-      "ANA said on December 25, 2026 that it would progressively install SpaceX Starlink on its international and domestic Boeing 787s (787-8, 787-9, and 787-10) starting in 2028, free in every cabin class, excluding long-haul international 787-9s already announced for Viasat. In a separate release on December 25, 2026, ANA said Embraer E190-E2s would get SES multi-orbit Wi-Fi from 2028, with Viasat on its B767s and announced for its B777-9s.",
+      "ANA said on December 25, 2026 that it would progressively install SpaceX Starlink on its international and domestic Boeing 787s (787-8, 787-9, and 787-10) starting in 2028, free in every cabin class, excluding long-haul international 787-9s already announced for Viasat. In a separate release on December 25, 2026, ANA said the Embraer E190-E2s it was due to receive from 2028 would have SES multi-orbit Wi-Fi, with Viasat on its B767s and announced for its B777-9s.",
     facts: [
       {
         fact: "ANA announced it will progressively introduce SpaceX Starlink on its international and domestic Boeing 787 aircraft (787-8, 787-9, and 787-10) beginning in 2028, free in every cabin class from gate to gate (subject to destination authority regulations, where it may run from about five minutes after takeoff to five minutes before landing). Long-haul international Boeing 787-9 aircraft already announced for Viasat high-speed Wi-Fi are excluded; the release gives no aircraft count.",
@@ -2944,7 +2944,9 @@ export const AIRLINE_FACTS: AirlineFactsEntry[] = [
         },
       },
       {
-        fact: "In a separate release the same day, ANA said it will progressively introduce SES's multi-orbit (LEO and GEO) connectivity system on its Embraer E190-E2 regional jets starting in 2028, free in every cabin class, while noting Viasat high-speed Wi-Fi is already available on Boeing 767s and announced for upcoming Boeing 777-9 and long-haul international Boeing 787-9 aircraft.",
+        // The jets are on order: ANA is due to receive the first in 2028 and
+        // they come with the system (Ikaros on this release, December 25, 2026).
+        fact: "In a separate release on December 25, 2026, ANA said it will progressively introduce SES's multi-orbit (LEO and GEO) connectivity system on the Embraer E190-E2 regional jets it is due to receive from 2028, free in every cabin class, while noting Viasat high-speed Wi-Fi is already available on Boeing 767s and announced for upcoming Boeing 777-9 and long-haul international Boeing 787-9 aircraft.",
         asOf: "2026-12-25",
         // "Starting in 2028".
         goals: [{ by: "2028-12-31" }],
