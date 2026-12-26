@@ -639,7 +639,12 @@ const SCHEMAS: Record<string, Schema> = {
         ),
         "The Starlink aircraft we count."
       ),
-      lastUpdated: orNull(str()),
+      lastUpdated: orNull(
+        str("Held at the last good read of any source that has stopped answering us.")
+      ),
+      countedAt: orNull(
+        str("The date of the counts: the newest day a source that decides them was read.")
+      ),
       fleetStats: orNull(
         obj(
           {},
@@ -896,7 +901,7 @@ const OPS: Op[] = [
     operationId: "fleetData",
     summary: "Every Starlink aircraft this site counts, with its upcoming flights",
     description:
-      "The equipped aircraft, the fleet totals behind the headline percentage, and each aircraft's upcoming flights. Read `lastUpdated` with the counts.",
+      "The equipped aircraft, the fleet totals behind the headline percentage, and each aircraft's upcoming flights. Read `countedAt` with the counts.",
     on: () => true,
     parameters: () => [],
     answer: () => "FleetData",

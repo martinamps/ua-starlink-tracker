@@ -219,7 +219,6 @@ describe("answerFor and the FAQ word the bucket from its reads", () => {
     routeTotals: { departures: 0, pairs: 0 },
     flightNumbers: [],
     flightNumbersScope: "all",
-    dataClock: null,
     logClock: null,
     ...over,
   });

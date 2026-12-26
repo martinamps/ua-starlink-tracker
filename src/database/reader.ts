@@ -99,6 +99,7 @@ import {
   getCancelledDepartures,
   noteLookupCancellations,
 } from "./cancelled-departures";
+import { getCountedAt } from "./count-date";
 import {
   type DepartureSlot,
   type DepartureSlotQuery,
@@ -351,11 +352,16 @@ export interface ScopedReader {
    * provider leaves the time where it was. Null everywhere else. */
   getSiteAnsweredAt(): string | null;
   /** When the schedule this scope's flight pages list was last written: the
-   * newest upcoming_flights write, held back by a quiet source like the stamp
-   * above. Null while no flights are held. lastUpdated has one owning pipeline
+   * newest upcoming_flights write, held back while the schedule's own source is
+   * quiet. Null while no flights are held. lastUpdated has one owning pipeline
    * per airline and for most it is not the flight updater, so a page that
    * lists flights dates itself with this, never with that. */
   getScheduleUpdatedRaw(): string | null;
+  /** The date that stands beside this scope's count of Starlink planes, and
+   * the site's data date wherever a page, a feed or a picture gives one
+   * (count-date.ts). lastUpdated is held back while any source is quiet; the
+   * count isn't, so the two can differ. Null when never stamped. */
+  getCountedAt(): string | null;
   /** The newest upcoming_flights write itself, epoch seconds, not held back
    * by any other source: whether the schedule is still being written. */
   getNewestScheduleWrite(): number | null;
@@ -864,8 +870,16 @@ function buildReader(db: Database, scope: Scope): ScopedReader {
       airlines
         .map((c) => {
           const ts = getNewestScheduleWrite(db, c);
-          return ts === null ? null : capToQuietSources(db, c, new Date(ts * 1000).toISOString());
+          return ts === null
+            ? null
+            : capToQuietSources(db, c, new Date(ts * 1000).toISOString(), ["flight_schedule"]);
         })
+        .filter((v): v is string => v !== null)
+        .sort()
+        .at(-1) ?? null,
+    getCountedAt: () =>
+      airlines
+        .map((c) => getCountedAt(db, c))
         .filter((v): v is string => v !== null)
         .sort()
         .at(-1) ?? null,
