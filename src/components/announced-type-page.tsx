@@ -143,8 +143,8 @@ export default function AnnouncedTypePage({
             {model.verified.length + model.verifiedOldName.length === 0
               ? `No ${def.short} is verified yet. `
               : ""}
-            A rebuilt jet may still carry the {conv.fromShort} name in flight data, so we check{" "}
-            {airline}'s {conv.fromShort}s too.
+            A rebuilt jet may still carry the {conv.fromShort} name in flight data, so our checks
+            include {airline}'s {conv.fromShort}s too.
             {fromHref && (
               <>
                 {" "}

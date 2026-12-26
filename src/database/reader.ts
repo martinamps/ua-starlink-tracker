@@ -234,7 +234,7 @@ import {
   getStarlinkPairDates,
 } from "./route-flights";
 import { getRouteFlightLastSeen } from "./route-history";
-import { capToQuietSources } from "./source-health";
+import { capToQuietSources, readSourceState } from "./source-health";
 import { unixNow } from "./sql/windows";
 import type { StoredChart } from "./stored-chart";
 import {
@@ -336,6 +336,14 @@ export interface ScopedReader {
    * fallback is fine for display copy but would let sitemaps stamp request
    * time; freshness surfaces must use this and omit the field when null. */
   getLastUpdatedRaw(): string | null;
+  /** The same stamp, not held back by a quiet source: only for a sentence that
+   * names the job it dates ("We last read the community spreadsheet on"). */
+  getOwnStamp(): string | null;
+  /** When the airline's site last gave a check of ours a Wi-Fi reading. Only
+   * united.com shows us one, and its health record counts nothing else as a
+   * success (applyUnitedObservation): a refusal, an error or a page without a
+   * provider leaves the time where it was. Null everywhere else. */
+  getSiteAnsweredAt(): string | null;
   /** When the schedule this scope's flight pages list was last written: the
    * newest upcoming_flights write, held back by a quiet source like the stamp
    * above. Null while no flights are held. lastUpdated has one owning pipeline
@@ -838,6 +846,12 @@ function buildReader(db: Database, scope: Scope): ScopedReader {
         .filter((v): v is string => v !== null)
         .sort()
         .at(-1) ?? null,
+    getOwnStamp: () => (scope === "ALL" ? null : getMeta(db, "lastUpdated", scope)),
+    getSiteAnsweredAt: () => {
+      if (scope === "ALL" || !verifierReadsWifi(AIRLINES[scope])) return null;
+      const at = readSourceState(db, "united_site", scope)?.lastSuccessAt;
+      return at ? new Date(at).toISOString() : null;
+    },
     getScheduleUpdatedRaw: () =>
       airlines
         .map((c) => {
