@@ -285,6 +285,139 @@ export function chartModel(
   };
 }
 
+/** What a marker on the cumulative chart stands for: our count now, the
+ * airline's own chart count, or a stated target. */
+export type PlotLabelKind = "now" | "chart" | "target";
+
+export interface PlotLabel {
+  kind: PlotLabelKind;
+  ms: number;
+  value: number;
+  /** What follows the count: "now", "by Dec 2026". */
+  words: string;
+}
+
+// The chart's own sizes, in rem so that they follow the reader's text size.
+/** The plot at its lowest (h-56) and highest (sm:h-72). */
+const PLOT_LOW = 14;
+const PLOT_HIGH = 18;
+/** The axis numbers left of the plot and the sliver right of it (ml-11 mr-1). */
+const PLOT_MARGINS = 3;
+/** A line of text-xs, and the air between two of them. */
+const LABEL_LINE = 1;
+const LABEL_AIR = 0.1;
+/** Half a marker (h-3) with its air, and a label's lift over its own marker. */
+const MARKER_HALF = 0.45;
+const LABEL_LIFT = 0.5;
+/** Lifted further than this, a label sits nearer another marker than its own. */
+const MAX_LIFT = 1.7;
+/** Between a label's end and the middle of its marker (right-2). */
+const LABEL_END = 0.5;
+/** A character of text-xs, a little over what the site's font draws. */
+const LABEL_CHAR = 0.44;
+/** "2027" in text-xs, with air. */
+const YEAR_ROOM = 2.4;
+const COUNT_AIR = 0.15;
+
+/** Every marker the chart names: where the count stands, then the targets. */
+export function plotLabels({ series, chartNow, targets }: ChartModel): PlotLabel[] {
+  const [ms, value] = series.now;
+  const now: PlotLabel = { kind: "now", ms, value, words: chartNow ? "in our count" : "now" };
+  const chart: PlotLabel[] = chartNow
+    ? [
+        {
+          kind: "chart",
+          ms: chartNow.point[0],
+          value: chartNow.point[1],
+          words: `on ${chartNow.per}'s chart`,
+        },
+      ]
+    : [];
+  return [
+    now,
+    ...chart,
+    ...targets.map(
+      ({ p, ms }): PlotLabel => ({
+        kind: "target",
+        ms,
+        value: p.targetCount,
+        words: byDay(p.target, monthYear(monthKey(ms))),
+      })
+    ),
+  ];
+}
+
+/**
+ * Where each label sits, as the percent of the plot's height under it. A
+ * label ends beside its marker and starts just above it; where another label
+ * or a marker to its left is in the way, it steps up until it is clear. Lower
+ * counts are placed first, so the labels keep the order of their counts.
+ *
+ * Worked out on the plot at its lowest: the percentages spread on a taller
+ * one, so labels that are clear there are clear on both. `headroom` is what
+ * the highest label needs above the plot, in rem. `strays` says that so many
+ * markers stand together that a label can't stay by its own.
+ */
+export function placePlotLabels(
+  labels: readonly PlotLabel[],
+  yPct: ChartModel["yPct"]
+): { placed: Array<PlotLabel & { bottomPct: number }>; headroom: number; strays: boolean } {
+  const height = (l: PlotLabel) => ((100 - yPct(l.value)) / 100) * PLOT_LOW;
+  const bottoms = new Map<PlotLabel, number>();
+  for (const l of [...labels].sort((a, b) => a.value - b.value || a.ms - b.ms)) {
+    const taken = [
+      ...[...bottoms.values()].map((b) => [b - LABEL_AIR, b + LABEL_LINE + LABEL_AIR]),
+      ...labels
+        .filter((o) => o !== l && o.ms <= l.ms)
+        .map((o) => [height(o) - MARKER_HALF, height(o) + MARKER_HALF]),
+    ].sort((a, b) => a[0] - b[0]);
+    let bottom = height(l) + LABEL_LIFT;
+    for (const [from, to] of taken) {
+      if (bottom < to && from < bottom + LABEL_LINE) bottom = to;
+    }
+    bottoms.set(l, bottom);
+  }
+  const bottomOf = (l: PlotLabel) => bottoms.get(l) ?? 0;
+  const share = (l: PlotLabel) => bottomOf(l) / PLOT_LOW;
+  const highest = Math.max(0, ...labels.map(share));
+  return {
+    placed: labels.map((l) => ({ ...l, bottomPct: share(l) * 100 })),
+    headroom: Math.max(
+      0,
+      ...[PLOT_LOW, PLOT_HIGH].map((plot) => (highest - 1) * plot + LABEL_LINE)
+    ),
+    strays: labels.some((l) => bottomOf(l) - height(l) > MAX_LIFT),
+  };
+}
+
+/** The least chart width, in rem, at which every label fits between the axis
+ * and its own marker. */
+export function labelsNeed(labels: readonly PlotLabel[], xPct: ChartModel["xPct"]): number {
+  const need = labels.map((l) => {
+    const chars = fmt(l.value).length + 1 + l.words.length;
+    return (chars * LABEL_CHAR + LABEL_END) / (xPct(l.ms) / 100);
+  });
+  return Math.max(0, ...need) + PLOT_MARGINS;
+}
+
+/** The least chart width, in rem, at which each year is written: the last
+ * always, then every other year, and all of them once neighbours are clear. */
+export function yearsNeed({ years, xPct }: Pick<ChartModel, "years" | "xPct">): number[] {
+  return years.map((ms, i) => {
+    const fromLast = years.length - 1 - i;
+    if (fromLast === 0) return 0;
+    // The widest stride (1, 2, 4, …) that still lands on this year.
+    const stride = fromLast & -fromLast;
+    return YEAR_ROOM / ((xPct(years[i + stride]) - xPct(ms)) / 100) + PLOT_MARGINS;
+  });
+}
+
+/** The least width, in rem, at which every month's count fits over its bar. */
+export function monthCountsNeed(counts: readonly number[]): number {
+  const widest = Math.max(0, ...counts.map((n) => fmt(n).length));
+  return counts.length * (widest * LABEL_CHAR + COUNT_AIR);
+}
+
 /** One day of late listings, said as what it is: listed on one day, installed
  * over the weeks before, counted in the month listed like every listing. */
 export function lateListingSentence(d: { day: string; installs: number }): string {
