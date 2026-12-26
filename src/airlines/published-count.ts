@@ -414,6 +414,10 @@ export function statedLead(entry: AirlineFactsEntry): LeadCount | null {
   };
 }
 
+/** A group entry's own airline, as its page names that one brand. */
+const ownName = (entry: AirlineFactsEntry) =>
+  entry.ownBrand?.name ?? entry.titleName ?? entry.shortName;
+
 /** An entry named for several airlines (Korean Air & Asiana Airlines). */
 const namedForSeveral = (entry: AirlineFactsEntry) =>
   Boolean(entry.brandCodes || entry.sharedCodeBrands?.length);
@@ -431,10 +435,7 @@ export function listedLead(entry: AirlineFactsEntry): LeadCount | null {
   if (!lead || !namedForSeveral(entry)) return lead;
   const { of } = lead;
   if (of === "group") return lead;
-  const brand =
-    of === entry.iata
-      ? (entry.ownBrand?.name ?? entry.titleName ?? entry.shortName)
-      : of && entry.brandCodes?.[of]?.name;
+  const brand = of === entry.iata ? ownName(entry) : of && entry.brandCodes?.[of]?.name;
   return brand ? { ...lead, counts: `${lead.counts} at ${brand}` } : null;
 }
 
@@ -442,19 +443,27 @@ export function listedLead(entry: AirlineFactsEntry): LeadCount | null {
  * Whose count the page's figure says it is, in the figure's own line, or null
  * where the small credit under it is enough. Set for an entry named for
  * several airlines whose count does not say whose aircraft it counts: Korean
- * Air's 15 led a page whose next paragraph gives 42 for Korean Air and Asiana
- * together, and the source doesn't say whether Asiana's are among the 15. "By
- * Korean Air's count" says who counted and nothing about whose aircraft.
+ * Air's 15 of October 2026 once led a page whose next paragraph gave 42 for
+ * Korean Air and Asiana together, and the source doesn't say whether Asiana's
+ * are among the 15. "By Korean Air's count" says who counted and nothing about
+ * whose aircraft.
  */
 export function leadCountOwner(entry: AirlineFactsEntry, lead: LeadCount): string | null {
   return namedForSeveral(entry) && !lead.of && !lead.reportedBy ? entry.shortName : null;
 }
 
-/** "aircraft with Starlink", or "aircraft with Starlink, by Korean Air's
- * count": what follows the page's figure on its own line. */
+/** "aircraft with Starlink", "aircraft with Starlink, by Korean Air's count",
+ * or, for a count of the group's whole, "aircraft with Starlink, Korean Air
+ * and Asiana Airlines together": what follows the page's figure on its own
+ * line. The page's heading names one airline, so a bare 55 there would read
+ * as that airline's. */
 export function leadCountUnit(entry: AirlineFactsEntry, lead: LeadCount): string {
   const owner = leadCountOwner(entry, lead);
-  return `${lead.counts} with Starlink${owner ? `, by ${owner}'s count` : ""}`;
+  if (owner) return `${lead.counts} with Starlink, by ${owner}'s count`;
+  const brands = Object.values(entry.brandCodes ?? {}).map((b) => b.name);
+  return lead.of === "group" && brands.length > 0
+    ? `${lead.counts} with Starlink, ${listed([ownName(entry), ...brands])} together`
+    : `${lead.counts} with Starlink`;
 }
 
 const COUNT_WORDS = [

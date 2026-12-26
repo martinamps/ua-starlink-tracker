@@ -439,7 +439,7 @@ A request is counted when all of these hold on its `http.request` tags:
 | `engine` | On `source:search` only, never on another source: which engine's results page sent the click, from the Referer, else the Origin (`classifySearchEngine`, `src/observability/metrics.ts`). `google` (google.com and its country hosts, and the Google app on Android), `bing`, `duckduckgo`, `yahoo` (search.yahoo.com and its country hosts), `other` (every other host the search list names: Yandex, Baidu, Ecosia, Brave, Kagi, Startpage, Qwant, Naver, AOL, and Yahoo Japan, which is another company showing Google's results). DuckDuckGo and Yahoo show Bing's results: all three falling together points at Bing's index, one alone at that engine |
 | `tenant`, `airline`, `market` | As on `http.request` |
 
-**Budget: `page` 66 values, closed** (eleven words plus the 54 airline facts
+**Budget: `page` 68 values, closed** (twelve words plus the 56 airline facts
 slugs; a new facts entry adds one). No flight number, tail, airport code,
 date or any other piece of the address is ever a value: a slug is emitted
 only when it is already in the facts list, and a tail page is the word
@@ -1003,6 +1003,17 @@ and `/api/plan-route` do.
   a week. Taps on the day chips reach Plausible as the "Day chip" event from
   both the flight box and this search, so read its taps split by the `form`
   property: `home-route-search` is this search, any other value a flight box.
+  A flight number sent from a flight box to be answered reaches Plausible as
+  the "Check" event, with the box's id in `form` and `today`, `tomorrow`,
+  `other` or `none` (undated) in `day`. An airline's own site counts its own
+  flights, its regional airlines' codes (`SKW5212`) and its name ("United
+  544") included; the all-airlines site counts any airline's code and number.
+  A route, an airport, a tail, a ship number or any other text typed there
+  sends none, and neither does this search. The text typed is not put in the
+  event. Like every page view, the event carries the address of the page it
+  is sent from: an answer's own page has its flight there
+  (`/check-flight/UA544/2027-01-03`), and a page reached by typing something
+  else has that text.
 - `check_trip.step` (tags: `airline`, `action`): a check on the
   paste-a-booking page (`/check-trip`, every airline site and the hub, where
   `airline` is `all`), body `trip shown|read|answered`, each word at most
@@ -1364,7 +1375,7 @@ Every outside source a job reads on a schedule keeps a record in `meta` (`<scope
 | `starlink.source.quiet` | Gauge, same sweep and tags. `1` while the source is past its own threshold, else `0` |
 | `starlink.source.failure` | Count. Tags `source`, `airline`, `kind:error\|timeout\|blocked\|empty\|refused\|partial`. One per failed read. `source:flight_schedule,kind:empty` includes parked tails that have no schedule, so read that pair as a rate, not as errors. While 40% or more of an airline's listed tails have nothing from their latest read, an empty read no longer takes a tail's stored flights off; the read's span then carries `flights.source_blank:true` |
 
-Thresholds, in hours: `sheet_scrape` 6, `sheet_tabs` 6, `united_site` 6, `flight_schedule` 3, `adsb` 3, `qatar_schedule` 6, `alaska_site` 72 (its good reads come in bursts with ordinary gaps of about two days), `bts` 1488 (62 days; the file is monthly), `cloudflare_ranges` 30 (read twice a day and retried hourly, so a day's failed reads), and 72 for the daily jobs (`fleet_roster`, `alaska_tracker`, `fleet_progress`, `fleet_progress_tails`, `ship_numbers`, `faa_registry`, `sec_filings`, `starlink_geofeed`).
+Thresholds, in hours: `sheet_scrape` 6, `sheet_tabs` 6, `united_site` 6, `flight_schedule` 3, `adsb` 3, `qatar_schedule` 6, `alaska_site` 72 (its good reads come in bursts with ordinary gaps of about two days), `bts` 1488 (62 days; the file is monthly), `cloudflare_ranges` 30 (read twice a day and retried hourly, so a day's failed reads), `alaska_chart` 912 (38 days from the chart's own date; Alaska refreshes it monthly), `fleet_progress_date` 96 (from the oldest United progress tab's own "Updated" stamp, a day with no time or year), and 72 for the daily jobs (`fleet_roster`, `alaska_tracker`, `fleet_progress`, `fleet_progress_tails`, `ship_numbers`, `faa_registry`, `sec_filings`, `starlink_geofeed`).
 
 `sheet_tabs` is good only when the hourly sheet read read every tab. A read may hold up to two tabs it could not read (deleted upstream while listings still cite it, or failing to load, which includes an export with no `Reg #` or `WiFi` column): their stored listings stand while every other tab's new tails come in, and the read still counts for `sheet_scrape`, though a held tab's rows are not a current listing for a first-read count. Each held tab counts `starlink.sheet.tab_held{reason:vanished|failed}` on a read that was not refused and logs one error line each read, and the run counts `starlink.scraper.sync{source:sheet,status:partial}`; `sheet_tabs` fails with kind `partial`, so a hold that lasts past six hours raises the quiet notice below. A vanished tab stays held until a person sorts its tails and drops its gid from `FLEET_SHEETS` (src/utils/utils.ts). Three or more unreadable tabs at once fail the whole read (before holds, one was enough).
 

@@ -384,6 +384,13 @@ export function flightInputRules(cfg: AirlineConfig): FlightInputRules {
     iata: cfg.iata,
     icao: cfg.icao,
     permalink: canonicalPermalinkFor(cfg).source,
+    also: [
+      ...new Set([
+        ...cfg.carrierPrefixes,
+        ...(cfg.sharedOperators ?? []).flatMap((o) => [o.icao, o.iata]),
+        ...[cfg.shortName, cfg.name].map(lettersOnly),
+      ]),
+    ].filter((code) => code !== cfg.iata && code !== cfg.icao),
   };
 }
 

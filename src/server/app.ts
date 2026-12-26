@@ -560,7 +560,7 @@ import {
   ownChartPace,
   standingOn,
 } from "../utils/install-rate";
-import { flyingOrder } from "../utils/leg-order";
+import { chainedLegs, flyingOrder } from "../utils/leg-order";
 import { createLogThrottle } from "../utils/log-throttle";
 import { error as logError, info as logInfo, warn as logWarn } from "../utils/logger";
 import {
@@ -6240,7 +6240,13 @@ async function datedShown(
         ? []
         : reader.getAssignmentHistory(buildAirlineFlightNumberVariants(cfg, flightNumber), date);
     const body = checkFlightBody(cfg, reader, verdict, date, {}) as DatedAnswer["body"];
-    const dayLegs = datedDayLegs(cfg, reader, flightNumber, date, body, legParse);
+    const dayLegs = await withLegOdds(
+      cfg,
+      reader,
+      verdict,
+      date,
+      datedDayLegs(cfg, reader, flightNumber, date, body, legParse)
+    );
     const legSwaps = otherLegSwaps(reader, verdict, history, shownLegs(body, dayLegs));
     const assigned = assignedNoLeg(verdict, body);
     const unfinished = aircraftOnlySite(cfg) ? reader.getUnfinishedTypes() : [];
@@ -6400,6 +6406,38 @@ function datedDayLegs(
     date,
     body.flights ?? [],
     body.hasStarlink === true
+  );
+}
+
+/**
+ * An odds answer's legs, each with the figure its own page prints: that page's
+ * own verdict (datedShown with the leg named), so installs expected by a date
+ * ahead and a type under conversion count here as they do there. A leg whose
+ * page gives no odds gets no figure. The number's figure blends legs that can
+ * fly different aircraft, so it can sit below every leg it flies now (UA2610
+ * on Dec 11, 2026: 45% for the number, 72% SFO-LAX, 94% LAX-DEN).
+ */
+async function withLegOdds(
+  cfg: AirlineConfig,
+  reader: ScopedReader,
+  verdict: ShownVerdict,
+  date: string,
+  legs: DayLeg[]
+): Promise<DayLeg[]> {
+  if (verdict.kind !== "prediction" || legs.length < 2) return legs;
+  return Promise.all(
+    chainedLegs(legs).map(async (l) => {
+      const leg = { origin: l.origin, destination: l.destination };
+      const own = await resolveFlightVerdict(cfg, reader, verdict.normalized, date, {
+        ...DATED_PAGE_READS,
+        leg,
+      });
+      if (own.kind !== "prediction" || legOffRoute(own)) return l;
+      const said = verdictSummary(own);
+      return said.probability === null
+        ? l
+        : { ...l, odds: { probability: said.probability, n_observations: said.observations ?? 0 } };
+    })
   );
 }
 

@@ -1481,20 +1481,56 @@ export const AIRLINE_FACTS: AirlineFactsEntry[] = [
     shortName: "Iberia",
     iata: "IB",
     status: "installing",
-    statusLabel: "All 8 A321XLRs, some A350s and A330s",
-    // The A321XLR subfleet is done; the widebodies have no published count.
-    // "Yes — Rollout Under Way" would overstate a fleet you can plan around.
-    headline: "Does Iberia Have Starlink? On All A321XLRs, Some Widebodies",
+    statusLabel: "A321XLR fleet done, short-haul started",
+    // Iberia gives a count (17) but no fleet total, so the headline names the
+    // count and its month rather than a share; the summary carries the spring
+    // 2027 date.
+    headline: "Does Iberia Have Starlink? 17 Aircraft as of December 2026",
     // Iberia's own release (grupo.iberia.com, which 403s every automated
     // client) also gives a flight number and an end-2026 fleet share; neither
     // appears on a readable copy, so neither is published here.
     summary:
-      "Free Starlink in every cabin on all eight A321XLRs (completed November 12, 2026) and on several A350s and A330s. First flight June 23, 2026 (A330-300 EC-MAA, Madrid to Sao Paulo); part of IAG's 500+ aircraft Starlink deal.",
+      "Free Starlink in every cabin on 17 aircraft as of December 1, 2026 (all eight A321XLRs, five A330-300s, three A350s and the first A320neo), when Iberia planned to finish the whole fleet in spring 2027. First flight June 23, 2026 (A330-300 EC-MAA, Madrid to Sao Paulo); part of IAG's 500+ aircraft Starlink deal. Its sister airline Iberia Express began on November 26, 2026 and had it on eight A320-family aircraft of its own as of December 15, 2026.",
     facts: [
+      {
+        fact: "Iberia has Starlink installed and switched on in 17 aircraft: eight A321XLRs, five A330-300s, three A350s and one A320neo (EC-NZP), its first short-haul aircraft with it. It plans to finish the whole fleet in spring 2027. Free for every passenger regardless of cabin or fare, at up to 500 Mbps.",
+        asOf: "2026-12-01",
+        goals: [{ by: "2027-06-20" }],
+        source: {
+          label: "ON Economia (in Spanish)",
+          url: "https://www.elnacional.cat/oneconomia/es/empresas/iberia-wifi-elon-musk-17-aviones-toda-flota-primavera-2027_1734224_102.html",
+          by: "report",
+        },
+      },
+      {
+        // Iberia Express's own count, on its own aircraft: never added to
+        // Iberia's 17, which is two weeks older.
+        fact: "Iberia Express had Starlink on eight Airbus A320-family aircraft as reported on December 15, 2026, with installs on more of them scheduled. Almost 40,000 customers had connected since it began on November 26, 2026.",
+        asOf: "2026-12-15",
+        source: {
+          label: "Forbes España (in Spanish)",
+          url: "https://forbes.es/ultima-hora/1089344/iberia-express-roza-los-40-000-pasajeros-conectados-al-wifi-gratuito-de-starlink-en-tres-semanas/",
+          by: "report",
+        },
+      },
+      {
+        fact: "Iberia Express switched on free Starlink Wi-Fi on its first two aircraft on November 26, 2026, on flights to Mallorca and Gran Canaria. It said it planned to fit its whole Airbus A320-family fleet, free for every passenger regardless of cabin.",
+        asOf: "2026-11-26",
+        source: {
+          label: "Mallorca.com",
+          url: "https://www.mallorca.com/en/magazin/news/iberia-express-free-wifi-mallorca",
+          by: "report",
+        },
+      },
       {
         fact: "Iberia Express said on November 18, 2026 that it was about to start installing Starlink on its first aircraft and expected to equip 16 of its Airbus A321neo and A320ceo within two months of that date, free for every passenger regardless of cabin, on routes linking Madrid with the Canary and Balearic Islands.",
         asOf: "2026-11-18",
-        goals: [{ by: "2027-01-18" }],
+        goals: [
+          {
+            by: "2027-01-18",
+            since: "Iberia Express had Starlink on eight aircraft as of December 15, 2026.",
+          },
+        ],
         source: {
           label: "Europa Press",
           url: "https://www.europapress.es/economia/noticia-iberia-express-inicia-instalacion-conexion-starlink-espera-transformar-16-aviones-dos-meses-20261118115042.html",
@@ -1777,8 +1813,21 @@ export const AIRLINE_FACTS: AirlineFactsEntry[] = [
     status: "installing",
     statusLabel: "A350 fleet done",
     summary:
-      "All 12 A350s done June 2, 2026, five months early. As reported that day, 787 installs were not expected to start until the second half of 2026, with A330neo installs to follow in 2027, when Virgin planned to finish the fleet.",
+      "All 12 A350s done June 2, 2026, five months early. Virgin Atlantic's own page, read on December 23, 2026, dates the start of the 787 installs to early November 2026 and expected them to be completed in early 2027, with only some 787 flights having Starlink before that. As reported on June 2, 2026, the A330neos were to follow in 2027, when Virgin planned to finish the fleet.",
     facts: [
+      {
+        // Virgin's own 787 Wi-Fi page. It carries no date, and still words the
+        // November start in the future tense while saying some 787 flights are
+        // already switched on.
+        fact: "Virgin Atlantic gives early November 2026 for the start of Starlink installations on its Boeing 787 fleet and expects them to be completed in early 2027. Until then, it says, some 787 flights have Starlink and others keep the existing Wi-Fi, which is paid, with a full-flight messaging pass from £2.99.",
+        accessed: "2026-12-23",
+        goals: [{ by: "2027-04-30" }],
+        source: {
+          label: "Virgin Atlantic (B787 connectivity)",
+          url: "https://www.virginatlantic.com/en-US/experience/inflight-entertainment/connectivity/b787",
+          by: "airline",
+        },
+      },
       {
         fact: "Virgin Atlantic completed Starlink across all 12 of its A350s, five months ahead of schedule; 75% of customers now connect during an A350 flight, compared with 10% across the rest of the fleet.",
         asOf: "2026-06-02",
@@ -1792,7 +1841,14 @@ export const AIRLINE_FACTS: AirlineFactsEntry[] = [
         // said they complete by then, inverting it.
         fact: "As reported on June 2, 2026, Virgin Atlantic's Boeing 787 Starlink project was not expected to start until the second half of 2026, with A330neo installs then expected to commence at some point in 2027, after the 787 project. The airline said it planned to deliver 100% Starlink connectivity across its fleet in 2027.",
         asOf: "2026-06-02",
-        goals: [{ by: "2026-12-31" }, { by: "2027-12-31" }],
+        goals: [
+          {
+            by: "2026-12-31",
+            since:
+              "Virgin Atlantic's own page gives early November 2026 for the start of the 787 installs.",
+          },
+          { by: "2027-12-31" },
+        ],
         source: {
           label: "One Mile at a Time",
           url: "https://onemileatatime.com/news/virgin-atlantic-free-starlink-wi-fi/",
@@ -1988,7 +2044,7 @@ export const AIRLINE_FACTS: AirlineFactsEntry[] = [
     iata: "WN",
     status: "installing",
     statusLabel: "Installing",
-    // 47 of ~800 aircraft at the last count: an unqualified "Yes" would be the
+    // 100 of ~800 aircraft at the last count: an unqualified "Yes" would be the
     // wrong answer for most Southwest passengers. The headline carries the
     // dated plan rather than the count, which goes stale at the next install,
     // in Southwest's own words (its Q3 2026 results): installation "expected to
@@ -1997,7 +2053,7 @@ export const AIRLINE_FACTS: AirlineFactsEntry[] = [
     headline:
       "Does Southwest Have Starlink? Rolling Out — Southwest Announced Fleet-Wide Completion Expected in Fall 2027",
     summary:
-      "47 aircraft had Starlink on October 15, 2026, when Southwest expected more than 200 by the end of 2026 and every aircraft, including the older 737-700s, by fall 2027. We hold no later count. Free for Rapid Rewards members via T-Mobile.",
+      "Southwest said on December 2, 2026 that 100 of its aircraft had Starlink. On October 15, 2026 it had 47 and expected more than 200 by the end of 2026, with every aircraft, including the older 737-700s, by fall 2027. Free for Rapid Rewards members via T-Mobile.",
     facts: [
       {
         // The type is not in this source — Upgraded Points names the tail and
@@ -2047,11 +2103,11 @@ export const AIRLINE_FACTS: AirlineFactsEntry[] = [
         goals: [
           {
             by: "2026-10-31",
-            since: "We hold no later count from Southwest.",
+            since: "Southwest said on December 2, 2026 that 100 aircraft had Starlink.",
           },
           {
             by: "2026-12-31",
-            since: "We hold no later count from Southwest.",
+            since: "Southwest said on December 2, 2026 that 100 aircraft had Starlink.",
           },
           { by: "2027-12-20" },
         ],
@@ -2063,6 +2119,21 @@ export const AIRLINE_FACTS: AirlineFactsEntry[] = [
         source: {
           label: "CAPA, reporting Aviation Week",
           url: "https://centreforaviation.com/news/southwest-airlines-to-complete-starlink-wifi-installation-by-autumn-2027-1376299",
+        },
+      },
+      {
+        fact: "Southwest said on December 2, 2026 that it had rolled out Starlink to 100 aircraft, with plans to equip its entire fleet in fall 2027.",
+        asOf: "2026-12-02",
+        goals: [{ by: "2027-12-20" }],
+        statedCount: {
+          count: 100,
+          counts: "aircraft",
+          by: "airline",
+        },
+        source: {
+          label: "Southwest Airlines (LinkedIn)",
+          url: "https://www.linkedin.com/posts/southwest-airlines_achievement-unlocked-100-starlink-equipped-activity-7533959714813009920-TMdH",
+          by: "airline",
         },
       },
       {
@@ -2104,7 +2175,7 @@ export const AIRLINE_FACTS: AirlineFactsEntry[] = [
     // Asiana only: Jin Air, Air Busan and Air Seoul have their own entry
     // (jin-air), dated by Korean Air's December 5, 2025 release.
     summary:
-      "Korean Air began free Starlink on September 15, 2026 with three Airbus A350-900s and one Boeing 777-300ER, and said on October 26, 2026 that 15 aircraft were fitted and that its goal was to finish fitting most aircraft, Asiana's included, by the first half of 2027. A press report read November 17, 2026 put Korean Air and Asiana together at 42 aircraft, about 20% of their combined fleet of 208. Asiana's page lists 14 A350s and 7 A330s with it.",
+      "Korean Air began free Starlink on September 15, 2026. On December 10, 2026 it counted 55 aircraft with it, 30 at Korean Air and 25 at Asiana Airlines; its goal was to finish fitting most aircraft, Asiana's included, by the first half of 2027. Asiana became part of Korean Air on December 17, 2026, and its flights now carry Korean Air numbers.",
     // Korean Air's own words only: nothing held says how Asiana's portal works.
     flyerCheck: {
       text: "On a Korean Air aircraft with Starlink, you join the cabin network (wifi.koreanair.com) and the Korean Air Wi-Fi portal lets you on once you enter the name and seat number on your boarding pass and watch an advert. A Korean Air aircraft not yet converted keeps the airline's older paid Wi-Fi for the time being.",
@@ -2189,8 +2260,10 @@ export const AIRLINE_FACTS: AirlineFactsEntry[] = [
         // "Most" (대부분), not all: the September report above says all by
         // the end of 2027, and the airline's later words do not repeat that.
         // The article's own count is older than the November one below.
+        // Said again on December 10, in the report cited for the 55 below.
         fact: "Korean Air says its goal is to finish fitting most aircraft, Asiana's included, by the first half of 2027.",
         asOf: "2026-10-26",
+        goals: [{ by: "2027-06-30" }],
         source: {
           label: "Korean Air newsroom (interview, in Korean)",
           url: "https://news.koreanair.com/%ec%9d%b8%ed%84%b0%eb%b7%b0-%eb%8c%80%ed%95%9c%ed%95%ad%ea%b3%b5%ec%9d%98-%ec%8a%a4%ed%83%80%eb%a7%81%ed%81%ac-%ea%b8%b0%eb%b0%98-%ea%b8%b0%eb%82%b4-%ec%99%80%ec%9d%b4%ed%8c%8c%ec%9d%b4%eb%8a%94/",
@@ -2204,11 +2277,8 @@ export const AIRLINE_FACTS: AirlineFactsEntry[] = [
         // aircraft are among the 15, so the fact speaks for no one brand.
         fact: "Korean Air said equipment had been fitted on 15 aircraft a month and ten days after the service began, at two to three days of work per aircraft on average, and that fitted aircraft would fly domestic routes as well as short-, medium- and long-haul international ones.",
         asOf: "2026-10-26",
-        // Korean Air's own count. The interview does not say whether Asiana's
-        // aircraft are among the 15, and the 42 for both airlines is a press
-        // report from an undated page: a later figure, not a dated count of the
-        // airline's, so it stays in the summary. No `of`, for the first reason:
-        // the list, where this entry carries both names, prints no count.
+        // Korean Air's own count, with no `of`: the interview does not say
+        // whether Asiana's aircraft are among the 15.
         statedCount: {
           count: 15,
           counts: "aircraft",
@@ -2223,18 +2293,44 @@ export const AIRLINE_FACTS: AirlineFactsEntry[] = [
       {
         fact: "Korean Air and Asiana have expanded free Starlink from 14 to 42 aircraft, 20.2% of their combined fleet of 208.",
         accessed: "2026-11-17",
+        superseded: true,
+        replacedBy: { asOf: "2026-12-10", opens: "Korean Air said on December 10, 2026" },
         source: {
           label: "Aju Press",
           url: "https://www.ajupress.com/view/20261117160470611",
         },
       },
       {
-        fact: "Asiana offers Starlink on select routes flown by 14 A350s and 7 A330s, and says it cannot confirm in advance whether a given flight will have it because aircraft assignments can change.",
-        accessed: "2026-11-17",
+        // In Korean: "아시아나항공을 포함해 총 55대의 항공기에서 운영 중이라고
+        // 밝혔다", then each airline's aircraft by type.
+        fact: "Korean Air said on December 10, 2026 that its Starlink Wi-Fi was running on 55 aircraft, Asiana's included: 30 at Korean Air (21 Boeing 777-300ERs, two 737-800s, three Airbus A350-900s and four A330-300s) and 25 at Asiana Airlines (14 A350-900s and 11 A330-300s).",
+        asOf: "2026-12-10",
+        statedCount: {
+          count: 55,
+          counts: "aircraft",
+          by: "report",
+          of: "group",
+        },
+        source: {
+          label: "Sisa Magazine (in Korean)",
+          url: "https://www.sisamagazine.co.kr/article/1000000001506",
+          by: "report",
+        },
+      },
+      {
+        // Korean Air's release: "이날부터 기존 아시아나항공 항공편(OZ)은
+        // 대한항공 항공편(KE)으로 모두 변경된다" and "스타링크 기반 기내
+        // 와이파이는 통합 항공사 출범 이후 더 많은 항공기에서 이용할 수 있다".
+        // Held for Asiana's code, so that a lookup under OZ says it first.
+        // Asiana's own Wi-Fi page, which this entry cited for 14 A350s and
+        // seven A330s, went with its site.
+        fact: "Asiana Airlines became part of Korean Air on December 17, 2026, and from that day its flights carry Korean Air (KE) numbers. Korean Air said its Starlink Wi-Fi would be on more aircraft after the merger.",
+        asOf: "2026-12-17",
         brands: ["OZ"],
         source: {
-          label: "Asiana Airlines",
-          url: "https://flyasiana.com/C/US/EN/contents/inflight-wi-fi",
+          label: "Korean Air newsroom (in Korean)",
+          url: "https://news.koreanair.com/2026%eb%85%84-12%ec%9b%94-17%ec%9d%bc-%ed%86%b5%ed%95%a9-%eb%8c%80%ed%95%9c%ed%95%ad%ea%b3%b5-%ec%b6%9c%eb%b2%94-%eb%8c%80%ed%95%9c%eb%af%bc%ea%b5%ad-%ed%95%ad%ea%b3%b5%ec%82%b0%ec%97%85/",
+          by: "airline",
         },
       },
     ],
@@ -2827,6 +2923,81 @@ export const AIRLINE_FACTS: AirlineFactsEntry[] = [
     ],
   },
   {
+    slug: "ana",
+    name: "ANA (All Nippon Airways)",
+    shortName: "ANA",
+    iata: "NH",
+    status: "announced",
+    statusLabel: "Announced, installs from 2028",
+    summary:
+      "ANA said on December 25, 2026 that it would progressively install SpaceX Starlink on its international and domestic Boeing 787s (787-8, 787-9, and 787-10) starting in 2028, free in every cabin class, excluding long-haul international 787-9s already announced for Viasat. In a separate release on December 25, 2026, ANA said the Embraer E190-E2s it was due to receive from 2028 would have SES multi-orbit Wi-Fi, with Viasat on its B767s and announced for its B777-9s.",
+    facts: [
+      {
+        fact: "ANA announced it will progressively introduce SpaceX Starlink on its international and domestic Boeing 787 aircraft (787-8, 787-9, and 787-10) beginning in 2028, free in every cabin class from gate to gate (subject to destination authority regulations, where it may run from about five minutes after takeoff to five minutes before landing). Long-haul international Boeing 787-9 aircraft already announced for Viasat high-speed Wi-Fi are excluded; the release gives no aircraft count.",
+        asOf: "2026-12-25",
+        // "Beginning in 2028".
+        goals: [{ by: "2028-12-31" }],
+        source: {
+          label: "ANA press release",
+          url: "https://www.ana.co.jp/group/en/pr/202612/20261225-1.pdf",
+          by: "airline",
+        },
+      },
+      {
+        // The jets are on order: ANA is due to receive the first in 2028 and
+        // they come with the system (Ikaros on this release, December 25, 2026).
+        fact: "In a separate release on December 25, 2026, ANA said it will progressively introduce SES's multi-orbit (LEO and GEO) connectivity system on the Embraer E190-E2 regional jets it is due to receive from 2028, free in every cabin class, while noting Viasat high-speed Wi-Fi is already available on Boeing 767s and announced for upcoming Boeing 777-9 and long-haul international Boeing 787-9 aircraft.",
+        asOf: "2026-12-25",
+        // "Starting in 2028".
+        goals: [{ by: "2028-12-31" }],
+        source: {
+          label: "ANA press release (SES)",
+          url: "https://www.ana.co.jp/group/en/pr/202612/20261225-2.pdf",
+          by: "airline",
+        },
+      },
+      {
+        // Second failure for this one claim, in a second form. The per-type
+        // breakdown (18 B777-9s, 19 B787-9s) exists only in the release's fleet
+        // table IMAGE — ANA's prose stops at "Aircraft scheduled to offer
+        // Viasat in-flight internet service:" — and the "43 aircraft" total was
+        // ours, summed off that image. A number read out of a picture and a
+        // number added up from one are both unsourced; this now says only what
+        // ANA's own sentences say.
+        fact: "ANA said on August 5, 2025 that it had selected Viasat Amara, Viasat's next-generation in-flight connectivity solution, and was launching free, high-speed in-flight internet in all classes on international routes, starting with its B767-300ERs: three by the end of FY 2025 and all six by FY 2026, with the system also going into additional new international aircraft after FY 2026. ANA then aimed to offer the free service on more than 80% of its international fleet by the end of 2030.",
+        asOf: "2025-08-05",
+        goals: [
+          {
+            by: "2026-03-31",
+            since:
+              "ANA's international Wi-Fi page, read December 4, 2026, lists the B767 service as complimentary for all classes and gives no count of aircraft.",
+          },
+          {
+            by: "2027-03-31",
+            since:
+              "ANA's international Wi-Fi page, read December 4, 2026, lists the B767 service as complimentary for all classes and gives no count of aircraft.",
+          },
+          { by: "2030-12-31" },
+        ],
+        source: {
+          label: "ANA Group press release",
+          url: "https://www.anahd.co.jp/group/en/pr/202508/20250805.html",
+        },
+      },
+      {
+        // ANA's own page, undated: what it says of the B767 today. It gives no
+        // count of aircraft, so the 2025 counts above stay ANA's last word on them.
+        fact: 'Under B767, ANA\'s international Wi-Fi page says "Service is complimentary." and that "ANA Wi-Fi Service Powered by Viasat" is complimentary for all classes. The page gives no count of aircraft.',
+        accessed: "2026-12-04",
+        source: {
+          label: "ANA (international Wi-Fi page)",
+          url: "https://www.ana.co.jp/en/jp/guide/inflight/service/international/wifi/",
+          by: "airline",
+        },
+      },
+    ],
+  },
+  {
     slug: "easyjet",
     name: "easyJet",
     shortName: "easyJet",
@@ -3193,6 +3364,72 @@ export const AIRLINE_FACTS: AirlineFactsEntry[] = [
     ],
   },
   {
+    slug: "jetblue",
+    name: "JetBlue Airways",
+    shortName: "JetBlue",
+    iata: "B6",
+    status: "not_starlink",
+    negative: "chose",
+    statusLabel: "Chose Amazon Leo",
+    headline: "Does JetBlue Have Starlink? No — It Chose Amazon Leo",
+    insteadOf:
+      "Its free Fly-Fi Wi-Fi, with Amazon Leo (LEO satellites) announced for select aircraft from 2027",
+    summary:
+      "JetBlue said on September 4, 2025 that it had chosen Amazon Leo, then called Project Kuiper, to improve its free Fly-Fi Wi-Fi on select aircraft beginning in 2027.",
+    facts: [
+      {
+        fact: "JetBlue was announced as the first airline to use Amazon's low-Earth-orbit satellites (then called Project Kuiper), on select aircraft beginning in 2027, with its onboard Wi-Fi to stay free for all customers.",
+        asOf: "2025-09-04",
+        goals: [{ by: "2027-12-31" }],
+        source: {
+          label: "Amazon announcement",
+          url: "https://www.aboutamazon.com/news/innovation-at-amazon/jetblue-amazon-project-kuiper-in-flight-wifi-partnership",
+        },
+      },
+    ],
+  },
+  {
+    slug: "allegiant",
+    aliases: ["allegiant-air", "sun-country", "sun-country-airlines"],
+    name: "Allegiant Air",
+    shortName: "Allegiant",
+    iata: "G4",
+    status: "not_starlink",
+    negative: "chose",
+    statusLabel: "Chose Amazon Leo",
+    headline: "Does Allegiant Have Starlink? No — It Chose Amazon Leo",
+    insteadOf:
+      "No onboard Wi-Fi yet; Amazon Leo (LEO satellites) announced as its first, beginning in early 2028",
+    summary:
+      "Allegiant said on December 2, 2026 that it had chosen Amazon Leo for its first onboard Wi-Fi, free for Allways Rewards members, beginning in early 2028 and reaching Sun Country, which it owns, over time.",
+    facts: [
+      {
+        // The release's "combined fleet of nearly 200 aircraft" counts Sun
+        // Country's freighters too, and it does not say that all of them get
+        // it, so the figure is left out. "Neither Allegiant nor Sun Country
+        // has offered onboard Wi-Fi before" is its chief executive's quote.
+        fact: "Allegiant will introduce Amazon Leo Wi-Fi, free for Allways Rewards members, beginning in early 2028, with deployment expected across the combined Allegiant and Sun Country fleet. Its chief executive said that neither airline had offered onboard Wi-Fi before.",
+        asOf: "2026-12-02",
+        goals: [{ by: "2028-04-30" }],
+        source: {
+          label: "Allegiant newsroom",
+          url: "https://newsroom.allegiantair.com/press-releases/press-release-details/2026/Fast-Free-Wi-Fi-Powered-by-Amazon-Leo-Is-Taking-Off-on-Allegiant-Flights-Beginning-in-2028/default.aspx",
+          by: "airline",
+        },
+      },
+      {
+        fact: "Sun Country says the Amazon Leo Wi-Fi rollout is expected to begin in early 2028 and take place over time across the combined fleet, complimentary for Rewards members.",
+        asOf: "2026-12-02",
+        goals: [{ by: "2028-04-30" }],
+        source: {
+          label: "Sun Country",
+          url: "https://stories.suncountry.com/post/coming-aboard-fast-free-wi-fi",
+          by: "airline",
+        },
+      },
+    ],
+  },
+  {
     slug: "latam",
     aliases: ["latam-airlines"],
     name: "LATAM Airlines",
@@ -3230,62 +3467,6 @@ export const AIRLINE_FACTS: AirlineFactsEntry[] = [
         source: {
           label: "Air Data News",
           url: "https://www.airdatanews.com/latam-invests-us-25-million-in-multi-orbit-wi-fi-for-new-aircraft/",
-        },
-      },
-    ],
-  },
-  {
-    slug: "ana",
-    name: "ANA (All Nippon Airways)",
-    shortName: "ANA",
-    iata: "NH",
-    status: "not_starlink",
-    negative: "chose",
-    statusLabel: "Chose Viasat Amara",
-    insteadOf:
-      "Viasat Amara on its six B767-300ERs, then more new international aircraft; free Wi-Fi in all classes",
-    // Dated, and in the past tense: FY 2026 ends March 31, 2027, and the
-    // summary has no goal to hang a note on.
-    summary:
-      "ANA said on August 5, 2025 that it had chosen Viasat Amara, with free Wi-Fi in all classes on international routes: all six B767-300ERs were to have it by FY 2026, then new international aircraft, and ANA aimed for more than 80% of the international fleet by the end of 2030.",
-    facts: [
-      {
-        // Second failure for this one claim, in a second form. The per-type
-        // breakdown (18 B777-9s, 19 B787-9s) exists only in the release's fleet
-        // table IMAGE — ANA's prose stops at "Aircraft scheduled to offer
-        // Viasat in-flight internet service:" — and the "43 aircraft" total was
-        // ours, summed off that image. A number read out of a picture and a
-        // number added up from one are both unsourced; this now says only what
-        // ANA's own sentences say.
-        fact: "ANA said on August 5, 2025 that it had selected Viasat Amara, Viasat's next-generation in-flight connectivity solution, and was launching free, high-speed in-flight internet in all classes on international routes, starting with its B767-300ERs: three by the end of FY 2025 and all six by FY 2026, with the system also going into additional new international aircraft after FY 2026. ANA then aimed to offer the free service on more than 80% of its international fleet by the end of 2030.",
-        asOf: "2025-08-05",
-        goals: [
-          {
-            by: "2026-03-31",
-            since:
-              "ANA's international Wi-Fi page, read December 4, 2026, lists the B767 service as complimentary for all classes and gives no count of aircraft.",
-          },
-          {
-            by: "2027-03-31",
-            since:
-              "ANA's international Wi-Fi page, read December 4, 2026, lists the B767 service as complimentary for all classes and gives no count of aircraft.",
-          },
-          { by: "2030-12-31" },
-        ],
-        source: {
-          label: "ANA Group press release",
-          url: "https://www.anahd.co.jp/group/en/pr/202508/20250805.html",
-        },
-      },
-      {
-        // ANA's own page, undated: what it says of the B767 today. It gives no
-        // count of aircraft, so the 2025 counts above stay ANA's last word on them.
-        fact: 'Under B767, ANA\'s international Wi-Fi page says "Service is complimentary." and that "ANA Wi-Fi Service Powered by Viasat" is complimentary for all classes. The page gives no count of aircraft.',
-        accessed: "2026-12-04",
-        source: {
-          label: "ANA (international Wi-Fi page)",
-          url: "https://www.ana.co.jp/en/jp/guide/inflight/service/international/wifi/",
-          by: "airline",
         },
       },
     ],

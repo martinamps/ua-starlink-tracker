@@ -196,7 +196,6 @@ describe("a typed sentence names its year", () => {
    * words: with no year typed, the goal alone says which year they meant, so
    * it is pinned here. */
   const LEFT: Record<string, { opens: string; why: string; said?: string[]; by?: string[] }[]> = {
-    iberia: [{ opens: "", why: "left for the owner's open Iberia pull request" }],
     "jin-air": [{ opens: "", why: "left for the owner's open Jin Air pull request" }],
     azul: [
       {
@@ -413,7 +412,6 @@ describe("a hub line names a date from 2027 on only as said", () => {
     );
   /** An entry an open pull request of the owner's rewrites: its words are theirs. */
   const LEFT: Record<string, string> = {
-    "virgin-atlantic": "left for the owner's open Virgin Atlantic pull request",
     "jin-air": "left for the owner's open Jin Air pull request",
   };
 
