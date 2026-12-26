@@ -271,7 +271,6 @@ import {
 import {
   type RouteFlightBoard,
   buildRouteFlightBoard,
-  routeBoardDateOk,
   routePageIndexable,
 } from "../api/route-flights";
 import { routeNextFor } from "../api/route-next";
@@ -547,6 +546,7 @@ import {
   isRealIsoDate,
   secondsToFirstLocalMidnight,
 } from "../utils/airport-tz";
+import { routeBoardDateOk, unusedDateNote } from "../utils/board-date";
 import {
   API_CORS_HEADERS,
   BASE_RESPONSE_HEADERS,
@@ -2647,8 +2647,16 @@ function plannerSearch(ctx: RequestContext, cfg: AirlineConfig): PlannerSearch |
   const origin = box(typedOrigin);
   const destination = box(typedDestination);
   const asked = params.get("date")?.trim() ?? "";
-  const date = asked && routeBoardDateOk(asked) ? asked : "";
-  const search: PlannerSearch = { origin, destination, date, board: null, plan: null };
+  const dateNote = unusedDateNote(asked);
+  const date = asked && !dateNote ? asked : null;
+  const search: PlannerSearch = {
+    origin,
+    destination,
+    // A day left out of the answer stays in the box, beside the line that says so.
+    date: isRealIsoDate(asked) ? asked : "",
+    board: null,
+    plan: null,
+  };
   // One airport alone is a link's "plan a trip from here": a filled box, no answer yet.
   if (!typedOrigin || !typedDestination) return search;
   // The two airports and the date, by name: the form sends nothing else, so
@@ -2657,7 +2665,7 @@ function plannerSearch(ctx: RequestContext, cfg: AirlineConfig): PlannerSearch |
   const answer = planRouteAnswer(ctx, {
     origin: typedOrigin,
     destination: typedDestination,
-    date: date || null,
+    date,
     maxStops: PLAN_MAX_STOPS,
   });
   if ("error" in answer) {
@@ -2670,13 +2678,14 @@ function plannerSearch(ctx: RequestContext, cfg: AirlineConfig): PlannerSearch |
   const to = destination.value;
   const board =
     airportTimezone(from) && airportTimezone(to)
-      ? buildRouteFlightBoard(cfg, ctx.reader, from, to, { date: date || null })
+      ? buildRouteFlightBoard(cfg, ctx.reader, from, to, { date })
       : null;
   if (board) recordRouteFlightsView(cfg, "page", board);
   return {
     ...search,
     board,
     plan: answer.body as PlannerSearch["plan"],
+    dateNote,
     drawn: true,
     answered: true,
   };
@@ -7753,9 +7762,10 @@ function routeOutlookView(
 function plannerSearchFor(
   ctx: RequestContext,
   origin: string,
-  destination: string
+  destination: string,
+  date: string | null
 ): Response | null {
-  const url = plannerSearchUrl(ctx, origin, destination);
+  const url = plannerSearchUrl(ctx, origin, destination, date);
   return url ? redirect(url) : null;
 }
 
@@ -7910,7 +7920,8 @@ function typedPlannerAddress(ctx: RequestContext): Response | Promise<Response> 
   // A day typed as a last segment is the route page's ?date=.
   const typedDay = parts.length > 1 && isRealIsoDate(parts.at(-1) ?? "") ? parts.pop() : null;
   const asked = typedDay ?? ctx.url.searchParams.get("date");
-  const date = asked && routeBoardDateOk(asked) ? asked : null;
+  // Any real day goes along: the page it lands on says so when it leaves it out.
+  const date = asked && isRealIsoDate(asked) ? asked : null;
   const texts = parts.map(typedRouteText);
   if (texts.length === 0 || texts.length > 2) return miss();
   const [first, second] = texts;
@@ -7961,7 +7972,10 @@ function typedPlannerAddress(ctx: RequestContext): Response | Promise<Response> 
     });
     return redirect(`https://${ctx.site.canonicalHost}/route-planner?${query}`);
   }
-  const place = second === undefined ? typedPlace(ctx, first, date) : null;
+  const place =
+    second === undefined
+      ? typedPlace(ctx, first, date && routeBoardDateOk(date) ? date : null)
+      : null;
   return place?.kind === "go" ? redirect(place.href, place.permanent ? 301 : 302) : miss();
 }
 
@@ -8007,11 +8021,15 @@ const routePlannerPage: Handler = (ctx) => {
   if (trimmed !== "/route-planner") {
     const parsed = parseRoutePath(ctx.url.pathname);
     if (!parsed) return typedPlannerAddress(ctx);
+    const asked = ctx.url.searchParams.get("date")?.trim() ?? "";
+    const day = isRealIsoDate(asked) ? asked : "";
     // A pair with no page answers the same under every spelling, in one hop:
     // the planner's search, or a 404, never a 301 to a spelling that then
     // redirects again or 404s.
     if (!ctx.reader.routeHasData(parsed.origin, parsed.destination)) {
-      return plannerSearchFor(ctx, parsed.origin, parsed.destination) ?? notFound(ctx.site);
+      return (
+        plannerSearchFor(ctx, parsed.origin, parsed.destination, day || null) ?? notFound(ctx.site)
+      );
     }
     // One spelling per route: lowercase and trailing-slash variants 301 to the
     // canonical uppercase form, mirroring /check-flight, so no duplicate 200s.
@@ -8030,9 +8048,10 @@ const routePlannerPage: Handler = (ctx) => {
       ? firstIndexedAirports(ctx.reader, [parsed.origin, parsed.destination], 2)
       : [];
     const board = buildRouteFlightBoard(cfg, ctx.reader, parsed.origin, parsed.destination, {
-      date: ctx.url.searchParams.get("date"),
+      date: asked,
     });
     recordRouteFlightsView(cfg, "page", board);
+    const dateNote = unusedDateNote(asked);
     const flightNumbers = routeFlightNumbers(ctx, board);
     // A pair with an empty board that nobody flew this week stays reachable
     // (flight permalinks link it) but doesn't index, and the sitemap skips it.
@@ -8052,6 +8071,7 @@ const routePlannerPage: Handler = (ctx) => {
         origin: parsed.origin,
         destination: parsed.destination,
         board,
+        unusedDate: dateNote ? { day, note: dateNote } : null,
         lead: routeLead(cfg, board),
         flightNumbers,
         reverseLinkable,

@@ -256,8 +256,9 @@ describe("the planner page", () => {
     // Starlink (some 110 bytes), and the words for a plane that is only listed
     // (some 170 bytes) or that our checks don't confirm (some 60 bytes), and
     // what is said of a nonstop no Starlink plane flew this week (some 300
-    // bytes); the names table would add some 17 KB.
-    expect(ownCode.length).toBeLessThan(28_000);
+    // bytes), and the rule and the words for a date the planner leaves out
+    // (some 900 bytes); the names table would add some 17 KB.
+    expect(ownCode.length).toBeLessThan(29_000);
   });
 
   test("the airports the airline flies lead the list: codes only, from the page's own routes", () => {
