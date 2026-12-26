@@ -18,11 +18,14 @@ import {
 } from "./check-flight/flight-score";
 import type { Link } from "./layout";
 import { PageHeader, PageShell, Section, independenceSentence } from "./layout";
-import { longDate } from "./ui/format";
+import { capitalize, longDate } from "./ui/format";
 
 interface MethodologyPageProps {
   site: SiteConfig;
-  lastUpdated: string;
+  /** When the job that owns lastUpdated last ran, never held back by another source. */
+  stampedAt: string | null;
+  /** When the airline's site last gave one of our checks a Wi-Fi reading. */
+  siteAnsweredAt?: string | null;
   /** The site runs the automatic onboard check for Starlink connections. */
   onboardCheck?: boolean;
   /** United's stored flight score, quoted in its passage; absent when none may be. */
@@ -82,7 +85,7 @@ const SOURCES: Record<string, DataSource[]> = {
       // verifier's re-check window. "Scheduled": a run forced by hand is
       // counted against the ceiling but never refused by it.
       cadence: `at most ${UNITED_DAILY_CHECK_BUDGET} checks a day`,
-      detail: `We check an aircraft against the Wi-Fi United lists for its upcoming flight. Our scheduled checks number at most ${UNITED_DAILY_CHECK_BUDGET} in any 24 hours, across the whole fleet. An aircraft on our Starlink list comes due for a fresh check two to four days after its last one, sooner when the spreadsheet and our check disagree, and it waits longer when the day's checks are used up. Only this can mark an aircraft as verified.`,
+      detail: `When United's site answers, we check an aircraft against the Wi-Fi it lists for the aircraft's upcoming flight. Our scheduled checks number at most ${UNITED_DAILY_CHECK_BUDGET} in any 24 hours, across the whole fleet. An aircraft on our Starlink list comes due for a fresh check two to four days after its last one, sooner when the spreadsheet and our check disagree, and it waits longer when the day's checks are used up or the site doesn't answer. Only this can mark an aircraft as verified.`,
     },
     {
       name: "Community fleet spreadsheet",
@@ -339,8 +342,8 @@ const CHECKS: Record<
  */
 export const UA_FLIGHT_SCORE_PASSAGE = [
   `"Expected" is our last reading, on United's site, of the plane listed for the flight, not the answer or the odds a page gave.`,
-  "We check each flight in the last day or two before it leaves, so a plane swapped in after that isn't seen.",
-  "The flights scored are the ones our checker picks, to re-check planes we know and to find new ones: not every United flight.",
+  "Each flight scored was checked in the last day or two before it left, so a plane swapped in after that isn't seen.",
+  "The flights scored are the ones our checker picked, to re-check planes we know and to find new ones: not every United flight.",
   "Both readings are United's site, not what passengers got on board.",
 ].join(" ");
 
@@ -374,7 +377,8 @@ function Prose({ children }: { children: React.ReactNode }) {
 
 export default function MethodologyPage({
   site,
-  lastUpdated,
+  stampedAt,
+  siteAnsweredAt,
   onboardCheck = false,
   flightScore,
   pageLinks,
@@ -383,9 +387,10 @@ export default function MethodologyPage({
   const cfg = siteAirline(site);
   const sources = SOURCES[cfg.code] ?? [];
   const checks = CHECKS[cfg.code];
-  const dateLabel = longDate(lastUpdated);
+  const dateLabel = longDate(stampedAt);
+  const siteAnswered = longDate(siteAnsweredAt);
   const allRead = sources.every((s) => s.cadence !== NO_LONGER_READ);
-  // What lastUpdated dates: the job that stamps it, never the newest check.
+  // What stampedAt dates: the job that stamps it, never the newest check.
   const stamped =
     lastUpdatedOwner(cfg.code) === "sheet-scrape"
       ? "We last read the community spreadsheet on"
@@ -482,8 +487,10 @@ export default function MethodologyPage({
       <Section title="How fresh it is">
         <Prose>
           <p>
-            Checks and schedule updates run all day, and most pages show a change within a minute or
-            two. Flight odds, route plans and some aircraft look-ups can be up to an hour old.
+            Schedule updates run all day, and most pages show a change within a minute or two.
+            Flight odds, route plans and some aircraft look-ups can be up to an hour old.
+            {siteAnswered &&
+              ` ${capitalize(cfg.verifySite)} last answered one of our checks on ${siteAnswered}.`}
             {dateLabel && (
               <>
                 {" "}

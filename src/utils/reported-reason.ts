@@ -31,9 +31,9 @@ export function reportedClause(r: Reported, who: "our" | "this tracker's" = "our
   if (held) return held;
   switch (r.reason) {
     case "other_provider":
-      return `${check} still reads ${r.observed_wifi}`;
+      return `${check} read ${r.observed_wifi}`;
     case "no_wifi":
-      return `${check} reads no Wi-Fi, and has never read Starlink on it`;
+      return `${check} read no Wi-Fi, and has never read Starlink on it`;
     case "fit_pending":
       return "the sheet's own note says the install is under way or still to come";
     default:

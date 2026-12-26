@@ -410,7 +410,7 @@ export default function CheckFlightPage({
 
   const accuracyCopy =
     cfg.verifierBackend === "united"
-      ? "We check each aircraft's Wi-Fi on united.com and match aircraft to flights using flight schedule data."
+      ? "For an aircraft's Wi-Fi we go by our last check of it on united.com and by a community fleet sheet. We match aircraft to flights using flight schedule data."
       : cfg.verifierBackend === "alaska-json"
         ? `We combine ${shortName}'s own status data, public fleet data and the aircraft seen on each flight.`
         : "We combine public fleet data, rollout updates and the aircraft seen on each flight.";

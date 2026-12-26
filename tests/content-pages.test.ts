@@ -238,7 +238,7 @@ describe("intent pages", () => {
   // An Alaska answer about a known aircraft is verified only for a type
   // alaskaair.com settles; the lines a search result or an assistant shows
   // must not promise more than the page body.
-  test("alaska /how-to-check summaries promise no verified answer; united's still do", async () => {
+  test("/how-to-check summaries promise no verified answer", async () => {
     const descriptions = (html: string) =>
       [
         html.match(/<meta name="description" content="([^"]*)"/)?.[1],
@@ -249,7 +249,8 @@ describe("intent pages", () => {
     for (const d of alaska) expect(d).not.toMatch(/verified/i);
     const united = descriptions((await getText("/how-to-check", UA)).text);
     expect(united.length).toBe(2);
-    for (const d of united) expect(d).toMatch(/verified/i);
+    // Nor do United's: a check near departure may get no answer from united.com.
+    for (const d of united) expect(d).not.toMatch(/verified/i);
 
     const line = (llms: string) => llms.split("\n").find((l) => l.includes("/how-to-check)")) ?? "";
     expect(line((await getText("/llms.txt", AS)).text)).not.toMatch(/verified/i);

@@ -9213,7 +9213,8 @@ const methodologyPage: Handler = (ctx) => {
       pageJsonLd: datasetJsonLd,
     },
     {
-      lastUpdated: ctx.reader.getLastUpdated(),
+      stampedAt: ctx.reader.getOwnStamp(),
+      siteAnsweredAt: ctx.reader.getSiteAnsweredAt(),
       // The site's gate with the address test taken as passed: the page tells
       // every visitor, not only the ones the check would run for.
       onboardCheck: isPassengerVerifyAudience(true, ctx.site.scope),
@@ -9817,7 +9818,7 @@ const howToCheckPage: Handler = (ctx) => {
   const cfg = siteAirline(ctx.site);
   return renderSubPage(ctx, HowToCheckPage, "/how-to-check", {
     siteTitle: `How to Check If Your ${cfg.shortName} Flight Has Starlink Wi-Fi`,
-    siteDescription: `Enter your ${cfg.shortName} flight number and date to see if it has Starlink: ${verifierReadsWifi(cfg) ? "verified once the aircraft is assigned" : "an answer about the aircraft once it is known"}, a probability before that. Also by tail number or route.`,
+    siteDescription: `Enter your ${cfg.shortName} flight number and date to see if it has Starlink: an answer about the aircraft once it is known, a probability before that. Also by tail number or route.`,
     keywords: `how to check ${cfg.shortName.toLowerCase()} starlink, how to know if my flight has starlink, does my ${cfg.shortName.toLowerCase()} flight have starlink, check flight wifi`,
     ogTitle: `How to Check If Your ${cfg.shortName} Flight Has Starlink`,
     ogDescription: `How to tell whether ${article(cfg.name)} ${cfg.name} flight has Starlink Wi-Fi: by flight number, tail number or route.`,

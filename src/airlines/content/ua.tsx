@@ -368,9 +368,10 @@ export const content: AirlineContent = {
           a: () => (
             <>
               <p>
-                We combine fleet data from aviation data providers with flight schedules, then check
-                aircraft against the Wi-Fi united.com lists for their flights. An aircraft we count
-                before our checks have settled it is marked "Probably". The{" "}
+                We combine fleet data from aviation data providers with flight schedules. For an
+                aircraft's Wi-Fi we go by our last check of it on united.com and by a community
+                fleet sheet. An aircraft we count before our checks have settled it is marked
+                "Probably". The{" "}
                 <a href="/methodology" className={LINK}>
                   methodology page
                 </a>{" "}
