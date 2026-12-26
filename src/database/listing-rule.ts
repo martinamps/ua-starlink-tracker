@@ -192,7 +192,9 @@ export function settleListings(
        WHERE sp.airline = 'UA' AND sp.listed_at IS NOT NULL AND ${independentListingSql("sp")}`
     )
     .all(now - WORKBOOK_MARK_STANDS_SECS) as ListingRow[];
-  const over = overDailyLimit(rows.map((r) => r.listed_at));
+  // A plane our reads decide moves no count by being listed, so one deleted and
+  // put back uses up none of the day's limit.
+  const over = overDailyLimit(rows.filter((r) => !r.read_decides).map((r) => r.listed_at));
   const atStart = listingsCountedAtStart(db);
   const write = db.query(
     "UPDATE starlink_planes SET listing_hold = ?, reads_count_from = ? WHERE id = ?"

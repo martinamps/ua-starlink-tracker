@@ -1530,7 +1530,9 @@ function settleDrops(
     [...accepted, ...waiting.flatMap((r) => r.missing_since ?? [])],
     now
   );
-  if (stays.size > 0) for (const m of missing) if (m.read_against === 1) stays.add(m.tail);
+  if (stays.size > 0) {
+    for (const m of missing) if (m.counts !== 1 && m.read_against === 1) stays.add(m.tail);
+  }
   const list = (tails: Iterable<string>) => JSON.stringify([...tails]);
   // A plane the sheet lists again is missing no more.
   db.query(
