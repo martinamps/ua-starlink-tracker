@@ -1,0 +1,345 @@
+/**
+ * How often an answer given ahead of time was still true when the flight left,
+ * by the type of the plane we had named. THE one table of these figures:
+ * whatever says or ranks by how sure such an answer is reads it here.
+ *
+ * `yes` is measured: once a day over its dates, every United departure our
+ * schedule rows put on a listed Starlink plane, against the plane that public
+ * ADS-B data (adsb.lol) then saw leave under that number. It lasted if it left
+ * on a listed plane, the one we named or another. A cell needs 100 flights, 40
+ * planes-and-days and 5 days; anything thinner is null and nothing is said for
+ * it. United swaps regional jets more often than mainline, but there nearly
+ * every plane it swaps in has Starlink too.
+ *
+ * `no` is estimated, since nothing we can read kept our past noes: of flights
+ * down for a plane without Starlink, the share that left with it after all.
+ * Each figure is the middle one of three counts from the same daily schedule
+ * reads and departures, which 24 to 42 hours ahead differ by 13 points on the
+ * 737-800 and at most 5 elsewhere. Null where too few such flights leave to
+ * count. Beyond 48 hours only one of the counts reaches, so nothing is given.
+ *
+ * To re-measure: replace a side's dates and every figure of it together. A
+ * type is fitted fast enough that figures stop being quoted after MAX_AGE_DAYS.
+ *
+ * Bundled for the browser: keep the imports light.
+ */
+import { SURE_FROM, monthDay, probLabel, shortDate } from "../components/ui/format";
+import { article } from "../utils/grammar";
+import { normalizeAircraftType } from "./aircraft-families";
+
+/** Flights that left on a Starlink plane, of those scored. */
+type Lasted = readonly [lasted: number, scored: number];
+
+const HOUR = 3600;
+
+/** The columns below, by hours from the answer to the listed departure.
+ * `short`: the same hours as the pages say them (AheadNote.brief), the last
+ * no further than MEASURED_TO_HOURS. */
+const BANDS = [
+  { from: 0, words: "less than 12 hours ahead", short: "less than 12 hours ahead" },
+  { from: 12, words: "12 to 24 hours ahead", short: "12 to 24 hours ahead" },
+  { from: 24, words: "24 to 48 hours ahead", short: "a day or two ahead" },
+  { from: 48, words: "more than 48 hours ahead", short: "two or three days ahead" },
+] as const;
+
+/** The measurement reached no further ahead than this. */
+const MEASURED_TO_HOURS = 72;
+
+type Row<T> = readonly [T, T, T, T];
+
+/** Where a side's figures come from, and the days they cover. */
+interface Side {
+  basis: "measured" | "estimated";
+  from: string;
+  to: string;
+}
+
+export const AHEAD_SHARES: {
+  airline: string;
+  yes: Side;
+  no: Side;
+  types: ReadonlyArray<{
+    name: string;
+    families: readonly string[];
+    yes: Row<Lasted | null>;
+    no: Row<number | null>;
+    /** `no` 12 to 24 and 24 to 48 hours ahead as the sentence says it, where it is told. */
+    noWords?: readonly [string, string];
+  }>;
+  /** `yes` for every scored type together, for one with no figure of its own. */
+  fleets: Record<"mainline" | "express", Row<Lasted>>;
+} = {
+  airline: "UA",
+  yes: { basis: "measured", from: "2026-12-13", to: "2026-12-25" },
+  no: { basis: "estimated", from: "2026-12-14", to: "2026-12-25" },
+  types: [
+    {
+      name: "737 MAX 8",
+      families: ["B737-MAX8"],
+      yes: [
+        [500, 544],
+        [313, 381],
+        [533, 783],
+        [103, 254],
+      ],
+      no: [0.02, 0.06, 0.1, null],
+      noWords: ["about 1 in 15", "about 1 in 10"],
+    },
+    {
+      name: "737 MAX 9",
+      families: ["B737-MAX9"],
+      yes: [
+        [2016, 2184],
+        [877, 1037],
+        [1967, 2636],
+        [638, 1037],
+      ],
+      no: [0.08, 0.15, 0.24, null],
+      noWords: ["about 1 in 7", "about 1 in 4"],
+    },
+    {
+      name: "737-800",
+      families: ["B737-800"],
+      yes: [
+        [3428, 3583],
+        [1048, 1109],
+        [3766, 4162],
+        [1904, 2153],
+      ],
+      no: [0.21, 0.38, 0.53, null],
+      noWords: ["about 1 in 3", "about half"],
+    },
+    {
+      name: "737-900",
+      families: ["B737-900"],
+      yes: [
+        [2669, 2815],
+        [683, 756],
+        [2581, 2971],
+        [943, 1164],
+      ],
+      no: [0.15, 0.28, 0.38, null],
+      noWords: ["about 3 in 10", "about 4 in 10"],
+    },
+    {
+      name: "777, 787 or 767",
+      families: ["B777", "B787", "B767"],
+      yes: [null, null, [95, 131], null],
+      no: [0.01, 0.01, 0.01, null],
+    },
+    {
+      name: "A321neo",
+      families: ["A321"],
+      yes: [
+        [1889, 1903],
+        [754, 761],
+        [2178, 2210],
+        [562, 574],
+      ],
+      no: [null, null, null, null],
+    },
+    {
+      name: "CRJ550",
+      families: ["CRJ-550"],
+      yes: [
+        [4057, 4091],
+        [1101, 1115],
+        [4420, 4476],
+        [2419, 2462],
+      ],
+      no: [null, null, null, null],
+    },
+    {
+      name: "E175",
+      families: ["E175"],
+      yes: [
+        [9094, 9145],
+        [2565, 2574],
+        [10345, 10403],
+        [7581, 7630],
+      ],
+      no: [null, null, null, null],
+    },
+    {
+      name: "A319, A320, 757, 737-700, CRJ200 or E170",
+      families: ["A319", "A320", "B757", "B737-700", "CRJ-200", "E170"],
+      yes: [null, null, null, null],
+      no: [0.01, 0.01, 0.01, null],
+    },
+  ],
+  fleets: {
+    mainline: [
+      [10586, 11123],
+      [3775, 4158],
+      [11149, 12922],
+      [4160, 5198],
+    ],
+    express: [
+      [13178, 13264],
+      [3672, 3695],
+      [14798, 14913],
+      [10019, 10111],
+    ],
+  },
+};
+
+/** Past this the figures are no longer quoted; the words stay. */
+const MAX_AGE_DAYS = 60;
+
+/** From this many hours ahead a yes says how often such a yes lasted. Closer
+ * in, nine in ten last on every type and the plane is usually on its way. */
+const NOTE_FROM_HOURS = 12;
+
+/** From this many hours ahead a no says that it can still change. */
+const NO_NOTE_FROM_HOURS = 12;
+
+/** From this share of noes that turned, a no isn't worded as final. */
+const TURNS_FROM = 1 / 3;
+
+/** The A321XLR shares the A321neo's family and had too few flights to score. */
+const XLR = /XLR|\dNY\b/i;
+
+const bandOf = (hours: number) => Math.max(1, BANDS.filter((b) => hours >= b.from).length) - 1;
+
+function rowOf(type: string | null | undefined) {
+  if (type && XLR.test(type)) return undefined;
+  const family = normalizeAircraftType(type);
+  return AHEAD_SHARES.types.find((t) => t.families.includes(family));
+}
+
+const ratio = ([lasted, scored]: Lasted) => lasted / scored;
+
+/** A band too thin to count is no surer than the one before it, so it takes
+ * that one's figure; null where neither was counted. */
+const cellOf = <T>(row: Row<T | null> | undefined, band: number): T | null =>
+  row?.[band] ?? row?.[band - 1] ?? null;
+
+function quotable({ from, to }: Side, nowSec: number): boolean {
+  const day = (iso: string) => Date.parse(`${iso}T00:00:00Z`) / 1000;
+  return nowSec >= day(from) && nowSec < day(to) + MAX_AGE_DAYS * 24 * HOUR;
+}
+
+const datesOf = ({ from, to }: Side) => `${monthDay(from)} to ${shortDate(to)}`;
+
+/** Said of a yes in place of a figure: a type not scored, or figures too old. */
+export const SWAP_CAVEAT_ON_DAY =
+  "Aircraft can be swapped before departure, so check again on the day you fly.";
+
+/** What every note but SWAP_CAVEAT_ON_DAY opens with. */
+const CHANGES = "This can still change";
+
+/** The brief note for a page that has named another day beside this answer's
+ * own: "Saturday's plane can still change". */
+export const aheadOn = (brief: string, weekday: string): string =>
+  brief.replace(CHANGES, `${weekday}'s plane can still change`);
+
+export interface AheadNote {
+  /** What to say beside the answer, with the days its figure was measured on:
+   * for an assistant, which quotes it with nothing around it. */
+  note: string;
+  /** The same for a page, whose methodology gives the days (aheadFigures). */
+  brief: string;
+  /** Too many such answers broke for this one to be worded as a fact. */
+  unsure: boolean;
+}
+
+interface NamedLeg {
+  aircraft_type?: string | null;
+  departure_time?: number | null;
+}
+
+/**
+ * How far to trust a yes for the legs it names, or null when none leaves
+ * NOTE_FROM_HOURS or more from now. Over several legs the least certain one
+ * speaks for the answer. Only for AHEAD_SHARES.airline's flights.
+ */
+export function yesAhead(legs: readonly NamedLeg[], nowSec: number): AheadNote | null {
+  const ahead = legs.flatMap((l) => {
+    const hours = l.departure_time ? (l.departure_time - nowSec) / HOUR : 0;
+    return hours >= NOTE_FROM_HOURS
+      ? [{ hours, band: bandOf(hours), row: rowOf(l.aircraft_type) }]
+      : [];
+  });
+  if (ahead.length === 0) return null;
+  const unsure = ahead.some(({ row, band }) => {
+    const cell = cellOf(row?.yes, band);
+    return cell !== null && ratio(cell) < SURE_FROM;
+  });
+  const scored = ahead.flatMap(({ row, band, hours }) => {
+    const cell = row?.yes[band];
+    return cell && hours <= MEASURED_TO_HOURS ? [{ name: row.name, band, share: ratio(cell) }] : [];
+  });
+  if (scored.length === 0 || !quotable(AHEAD_SHARES.yes, nowSec))
+    return { note: SWAP_CAVEAT_ON_DAY, brief: SWAP_CAVEAT_ON_DAY, unsure };
+  const least = scored.reduce((a, b) => (b.share < a.share ? b : a));
+  const share = probLabel(least.share).replace(">", "over ");
+  const again = least.band >= 2 ? "on the day you fly" : "before you leave for the airport";
+  return {
+    note: `${CHANGES}. When we named ${article(least.name)} ${least.name} with Starlink ${BANDS[least.band].words}, ${share} of those flights left with Starlink (${datesOf(AHEAD_SHARES.yes)}). Check again ${again}.`,
+    brief: `${CHANGES}: of ${least.name.replace(" or ", " and ")} flights planned with Starlink ${BANDS[least.band].short}, ${share} left with it. Check again ${again}.`,
+    unsure,
+  };
+}
+
+/**
+ * How far to trust a no for the legs it names, or null when none leaves
+ * NO_NOTE_FROM_HOURS or more from now on a type whose noes turn, or may: over
+ * several legs the likeliest to turn speaks for the answer. Only for
+ * AHEAD_SHARES.airline's flights.
+ */
+export function noAhead(legs: readonly NamedLeg[], nowSec: number): AheadNote | null {
+  const ahead = legs.flatMap((l) => {
+    const hours = l.departure_time ? (l.departure_time - nowSec) / HOUR : 0;
+    const row = rowOf(l.aircraft_type);
+    if (hours < NO_NOTE_FROM_HOURS || !row || (row.no[2] !== null && !row.noWords)) return [];
+    const band = bandOf(hours);
+    return [{ row, band, share: row.no[Math.min(band, 2)] ?? 0 }];
+  });
+  if (ahead.length === 0) return null;
+  const { row, band, share } = ahead.reduce((a, b) => (b.share > a.share ? b : a));
+  const turn = band < 3 && quotable(AHEAD_SHARES.no, nowSec) ? row.noWords?.[band - 1] : undefined;
+  const said = turn
+    ? ` We estimate that ${turn}${turn.endsWith("half") ? " of the" : ""} flights assigned ${article(row.name)} ${row.name} without Starlink ${band === 1 ? BANDS[1].words : "a day or two ahead"} leave with Starlink after all (${datesOf(AHEAD_SHARES.no)}).`
+    : "";
+  const briefly = turn
+    ? `: of ${row.name} flights planned without Starlink ${BANDS[band].short}, we estimate that ${turn} leave with it after all`
+    : "";
+  const again = band === 1 ? "before you leave for the airport" : "on the day you fly";
+  return {
+    note: `${CHANGES}.${said} Check again ${again}.`,
+    brief: `${CHANGES}${briefly}. Check again ${again}.`,
+    unsure: share >= TURNS_FROM,
+  };
+}
+
+/** What the methodology page says of the figures above: the days each side
+ * covers, null once it is no longer quoted, and the types whose noes turn. */
+export const aheadFigures = (nowSec: number) => ({
+  yes: quotable(AHEAD_SHARES.yes, nowSec) ? datesOf(AHEAD_SHARES.yes) : null,
+  no: quotable(AHEAD_SHARES.no, nowSec) ? datesOf(AHEAD_SHARES.no) : null,
+  turning: AHEAD_SHARES.types.filter((t) => t.noWords).map((t) => t.name),
+  maxAgeDays: MAX_AGE_DAYS,
+});
+
+/**
+ * The shares themselves, for weighing one plane against another. They do not
+ * lapse with the quoted figures: the planner has to weigh an assigned plane by
+ * something, and the last measurement is nearer than a guess. Only for
+ * AHEAD_SHARES.airline's planes.
+ *
+ * Of flights down for a Starlink plane like this one, the share that leaves on
+ * one: the type's own, else its fleet's.
+ */
+export function yesShare(
+  type: string | null | undefined,
+  hoursAhead: number,
+  fleet: "mainline" | "express"
+): number {
+  const band = bandOf(hoursAhead);
+  return ratio(cellOf(rowOf(type)?.yes, band) ?? AHEAD_SHARES.fleets[fleet][band]);
+}
+
+/** Of flights down for a plane like this one without Starlink, the share that
+ * leaves with it after all; null for a type not counted. */
+export const noShare = (type: string | null | undefined, hoursAhead: number): number | null =>
+  cellOf(rowOf(type)?.no, bandOf(hoursAhead));

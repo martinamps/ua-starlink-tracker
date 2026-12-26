@@ -19,11 +19,11 @@ import { canonicalFlightInput } from "../airlines/flight-input";
 import { buildAirlineFlightNumberVariants, ensureAirlinePrefix } from "../airlines/flight-number";
 import type { AirlineConfig, SiteConfig } from "../airlines/registry";
 import {
+  countNoteSentence,
   decideCarrier,
-  firstReadField,
   isPlausibleFlightNumber,
   listedWording,
-  shopExitField,
+  saysProbably,
   slotVerdict,
   verdictSummary,
 } from "../api/check-flight-core";
@@ -321,7 +321,9 @@ function tellPlane(
     status =
       summary.confidence === "verified"
         ? `It has Starlink${since ? `, ${since}` : ""}.`
-        : `Starlink: ${listedWording(cfg).status}${since ? ` (${since})` : ""}.`;
+        : saysProbably(cfg, summary.confidence)
+          ? "It probably has Starlink: it is listed, not yet verified."
+          : `Starlink: ${listedWording(cfg).status}${since ? ` (${since})` : ""}.`;
   } else {
     status =
       a.wifi === "no"
@@ -330,15 +332,12 @@ function tellPlane(
           ? `It has ${a.wifi} Wi-Fi, not Starlink.`
           : "It does not have Starlink on our record.";
   }
-  const firstRead = firstReadField(summary, cfg).first_read as { note: string } | undefined;
-  const shopExit = shopExitField(summary, cfg).shop_exit as { note: string } | undefined;
   return {
     tail: a.tail,
     plane: planeName(a.tail, a.aircraft),
     wifi: status,
     note:
-      firstRead?.note ??
-      shopExit?.note ??
+      (countNoteSentence(verdict, cfg) || null) ??
       (summary.hasStarlink && summary.confidence !== "verified"
         ? listedWording(cfg).siteLimit
         : null),

@@ -59,12 +59,13 @@ export const listRowsWithin = (timeoutMs: number, nowSec: number): number =>
   timeoutMs < LIST_LONG_MIN_MS ? LIST_ROWS_SHORT : listRows(nowSec);
 
 /** Goes back to the short list after a long one that FR24 refused, or after
- * LIST_BARREN_MAX that were empty, broken or late, or that stopped ahead of the
- * day with no more rows than the short list has: FR24 may answer an ask it finds
- * too long with fewer rows than it was ever asked for. Only a longer list shows
- * that long asks work; a short one that reached the day shows neither. */
+ * LIST_BARREN_MAX that were empty, broken or late, that held no row we can read,
+ * or that stopped ahead of the day with no more rows than the short list has:
+ * FR24 may answer an ask it finds too long with fewer rows than it was ever
+ * asked for. Only a longer list shows that long asks work; a short one that
+ * reached the day shows neither. */
 function noteLongAsk(got: ListReply, nowSec: number, reach: ListReach | undefined): void {
-  if (typeof got !== "string" && got.length > 0) {
+  if (typeof got !== "string" && got.some(readable)) {
     if (got.length > LIST_ROWS_SHORT) resetListRows();
     if (got.length > LIST_ROWS_SHORT || reach !== "later") return;
   }
@@ -105,6 +106,7 @@ export function resetListRows(): void {
 type Codes = { code?: { iata?: unknown; icao?: unknown } | null } | null;
 /** What a day is read from; every part of it is an outside service's text. */
 export interface ListRow {
+  aircraft?: { registration?: unknown } | null;
   airport?: { origin?: Codes };
   time?: {
     scheduled?: { departure?: unknown };
@@ -137,6 +139,10 @@ function localDate(row: ListRow): string | null {
   const airport = iata || icao;
   return at > 0 && typeof airport === "string" ? airportLocalDate(airport, at) : null;
 }
+
+/** A row an answer could be made of: it has a day, and names its plane. */
+const readable = (row: ListRow): boolean =>
+  localDate(row) !== null && Boolean(row.aircraft?.registration);
 
 /**
  * Where a number's list stands to a date. "date": a row departs that day,

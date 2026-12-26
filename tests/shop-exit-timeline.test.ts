@@ -370,7 +370,7 @@ describe("one clock on a row", () => {
   async function planePage(db: Database): Promise<string> {
     const html = await (await createApp(db).dispatch(req("/fleet/N37699", HOST))).text();
     const body = words(html.replace(/<(style|script)[^>]*>[\s\S]*?<\/\1>/g, ""));
-    return body.slice(body.indexOf("N37699 is listed"));
+    return body.slice(body.indexOf("N37699 probably has Starlink"));
   }
 
   test("the plane's own page gives the row's day for each instant", async () => {
@@ -449,7 +449,7 @@ describe("one found day", () => {
     const app = createApp(lateFerryPlane());
     const csv = await (await app.dispatch(req("/data/starlink-tails.csv", HOST))).text();
     const line = csv.split("\r\n").find((l) => l.startsWith("N37698,"));
-    const fileDay = line?.split(",").at(-1);
+    const fileDay = line?.split(",").at(-2);
     expect(fileDay).toBe(utcDay(LISTED));
     const day = fileDay ?? "";
 

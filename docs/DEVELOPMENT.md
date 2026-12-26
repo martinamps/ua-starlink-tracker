@@ -34,6 +34,7 @@ bun run dev              # Dev server with hot reload (recompiles CSS on source 
 bun run start            # Production server
 bun run build:css        # Compile Tailwind → static/tailwind.css
 bun run lint             # Check code with Biome
+bun run typecheck        # Check types with TypeScript (src/, scripts/, server.ts, scrape.ts; not tests/)
 bun run format           # Auto-format
 bun run knip             # Unused files and exports (entries in knip.json)
 ```
@@ -218,10 +219,12 @@ their own. One-shot CLI scripts call `initializeDatabase()` (open + migrate).
 | Starlink verifier | 60 sec | Verify planes against United.com (48-96hr per plane) |
 | Fleet discovery | 90 sec | Find new Starlink planes across entire fleet |
 | Fleet sync | 24 hours | Sync full fleet from FlightRadar24 |
+| Day-ahead answers | 10 min | Keep the yes that stands 24 hours before each United departure (own database only) |
+| Answer record | 24 hours | Count each date's kept answers against the plane that flew: a log line and gauges, nothing public |
 
 ### Database Tables
 
-29 tables, all created by `setupTables` in `src/database/database.ts` (CLAUDE.md
+41 tables, all created by `setupTables` in `src/database/database.ts` (CLAUDE.md
 lists them by area). The ones most code touches:
 
 | Table | Purpose |
@@ -232,6 +235,7 @@ lists them by area). The ones most code touches:
 | `starlink_verification_log` | Audit trail of all verification attempts |
 | `departure_log` / `flight_assignment_log` | Past departures and tail assignments |
 | `flown_assignments` | Assignment rows over a week old, kept a year for past-dated calendar feeds |
+| `day_ahead_answers` | The yes that stood a day before each United departure and what then flew, kept 90 days; read by the answer record alone |
 | `flight_routes` | Accumulated flight-number → route pairs |
 | `meta` | Key-value store for stats (keys namespaced `AIRLINE:key`) |
 | `fleet_guide_tails` | Per-tail marks from a community fleet guide (AF) |

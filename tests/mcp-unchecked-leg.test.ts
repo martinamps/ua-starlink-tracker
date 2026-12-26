@@ -248,19 +248,24 @@ describe("what stays as it was", () => {
     expect(line).toContain("which we haven't checked");
   });
 
-  test("the hub runs no lookup, so it never learns of the unchecked leg", async () => {
+  test("the hub runs no lookup: it names the unchecked leg from the log of one made elsewhere", async () => {
     const estimate = verdictLine((await check(HUB, "UA457")).text);
     expect(estimate).toContain("Starlink probability");
     const scheduled = verdictLine((await check(HUB, "UA464")).text);
-    expect(scheduled).toStartWith("❌ No Starlink: UA464 on ");
+    expect(scheduled).toStartWith("⚠️ No Starlink on LAX → ORD: UA464 on ");
+    expect(scheduled).toContain("ORD → CLE is on N3UNK, which we haven't checked");
   });
 
-  test("/api/check-flight keeps its keys and its hasStarlink for both kinds of no", async () => {
+  test("/api/check-flight keeps its hasStarlink and every key, and lists the date's legs", async () => {
     const path = (fn: string) => `/api/check-flight?flight_number=${fn}&date=${DATE}`;
     const looked = await jsonOf(app, path("UA457"), UA);
     expect(looked.hasStarlink).toBe(false);
     expect(Object.keys(looked).sort()).toEqual(
-      ["fallback", "flights", "hasStarlink", "method", "sameDayAlternatives"].sort()
+      [
+        ...["fallback", "flights", "hasStarlink", "method", "sameDayAlternatives"],
+        // Added on a no that isn't for every leg (tests/part-no-answer.test.ts).
+        ...["legs", "message"],
+      ].sort()
     );
     expect(
       looked.fallback.segments.map((s: { hasStarlink: boolean | null }) => s.hasStarlink).sort()
@@ -269,8 +274,14 @@ describe("what stays as it was", () => {
     const scheduled = await jsonOf(app, path("UA464"), UA);
     expect(scheduled.hasStarlink).toBe(false);
     expect(Object.keys(scheduled).sort()).toEqual(
-      ["confidence", "flights", "hasStarlink", "message", "sameDayAlternatives"].sort()
+      ["confidence", "flights", "hasStarlink", "legs", "message", "sameDayAlternatives"].sort()
     );
+    for (const body of [looked, scheduled]) {
+      expect(body.legs.map((l: { hasStarlink: boolean | null }) => l.hasStarlink).sort()).toEqual([
+        false,
+        null,
+      ]);
+    }
   });
 
   test("/api/check-any-flight on the hub is an estimate for the looked-up case", async () => {

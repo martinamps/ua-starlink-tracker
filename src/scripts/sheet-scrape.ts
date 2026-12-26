@@ -12,16 +12,20 @@ import type { AirlineCode } from "../airlines/registry";
 import {
   type FirstReadEvent,
   SHEET_ROSTER_WHERE,
+  heldSheetChanges,
   reconcileConsensus,
   reconcileTypeDeterministicFleets,
   syncSpreadsheetToFleet,
   updateDatabase,
 } from "../database/database";
 import { admitFutureTabTails } from "../database/future-tails";
+import { SHEET_DAILY_LIMIT } from "../database/listing-rule";
+import { applySheetFitLabels } from "../database/sheet-fit-labels";
 import { applySubfleetOrder } from "../database/sheet-mod-notes";
 import { failureKindOf, recordSourceFailure, recordSourceSuccess } from "../database/source-health";
 import {
   COUNTERS,
+  GAUGES,
   metrics,
   normalizeAirlineTag,
   normalizeSheetHoldReason,
@@ -77,6 +81,22 @@ function reportSheetHolds(
   }
 }
 
+/** More planes added or dropped in a day than we let through wait for a person
+ * (listing-rule.ts): the log says so every read, with the way to let them in. */
+function reportHeldChanges(db: Database): void {
+  const held = heldSheetChanges(db, "UA");
+  for (const change of ["added", "dropped"] as const) {
+    metrics.gauge(GAUGES.SHEET_CHANGES_HELD, held[change].length, {
+      airline: normalizeAirlineTag("UA"),
+      change,
+    });
+    if (held[change].length === 0) continue;
+    logError(
+      `The sheet ${change} more than ${SHEET_DAILY_LIMIT} planes in a day. ${held[change].length} wait for a person, ${change === "added" ? "out of the count" : "still in it"}: ${held[change].join(", ")}. If the change is right, move SHEET_CHANGES_REVIEWED_THROUGH (database/listing-rule.ts) past it`
+    );
+  }
+}
+
 export async function runSheetScrape(
   db: Database,
   fetchSheets: typeof fetchAllSheets = fetchAllSheets,
@@ -116,6 +136,7 @@ export async function runSheetScrape(
           fleetStats,
           modNotes,
           sheetOrder,
+          fitLabels = [],
           held = [],
           readTails = new Set<string>(),
           futureTails = null,
@@ -191,6 +212,18 @@ export async function runSheetScrape(
           span.setTag("subfleet_order_hints", hinted);
         }
 
+        // Check pace only, and like the order never from a refused read.
+        if (!refusal) {
+          const moved = applySheetFitLabels(
+            db,
+            "UA",
+            fitLabels,
+            held.length > 0 ? readTails : undefined
+          );
+          span.setTag("fit_labels", fitLabels.length);
+          span.setTag("fit_label_moves", moved.length);
+        }
+
         // Sweep before the healers so the gauge measures pre-heal drift, not 0.
         const sweep = computeSurfaceContradictions(db);
         emitSweepGauges(sweep);
@@ -214,6 +247,8 @@ export async function runSheetScrape(
           info(`Consensus reconciliation healed ${healed} tails`);
           span.setTag("consensus_healed", healed);
         }
+
+        reportHeldChanges(db);
 
         const typeReconciled = reconcileTypeDeterministicFleets(db);
         if (typeReconciled > 0) span.setTag("type_reconciled", typeReconciled);

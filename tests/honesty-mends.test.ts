@@ -140,7 +140,7 @@ describe("the onboard check is told to visitors", () => {
   const render = (site: (typeof SITES)[keyof typeof SITES], onboardCheck: boolean) =>
     plain(
       renderToStaticMarkup(
-        MethodologyPage({ site, lastUpdated: "2026-11-01T00:00:00.000Z", onboardCheck })
+        MethodologyPage({ site, stampedAt: "2026-11-01T00:00:00.000Z", onboardCheck })
       )
     );
 

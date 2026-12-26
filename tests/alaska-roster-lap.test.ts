@@ -514,9 +514,11 @@ describe.each(CLOCKS)("an unlisted plane's flight, at %s", (iso) => {
     polled(d, "N500AS", [["AS750", now + 3 * HOUR]]);
     polled(d, "N800AS", [["AS750", now + 27 * HOUR]]);
     const p = await page(d, "/check-flight/AS750");
-    expect(p.opening).toStartWith("Not answered here for SEA to LAX on ");
-    expect(p.opening).toContain("The next departure we have an answer for, from SEA to LAX on ");
-    expect(p.opening).toContain("is assigned N800AS, a 737 MAX 8 on our list of Starlink aircraft");
+    expect(p.opening).toStartWith("Not answered here for AS750 from SEA to LAX on ");
+    expect(p.opening).toContain("day's page says what we know of its aircraft. On ");
+    expect(p.opening).toContain(
+      ", AS750 is assigned N800AS, a 737 MAX 8 on our list of Starlink aircraft"
+    );
     expect(p.verdict).toBe("unknown");
     expect(p.html).toContain('id="check-unheld-date"');
     const rows = upcomingRows(p.html, "AS750");

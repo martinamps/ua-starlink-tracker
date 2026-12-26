@@ -2,7 +2,7 @@
  * A /check-flight/{fn} permalink's crawlable substance: next departures, the
  * number's Starlink history, the routes it flies and its sibling numbers.
  */
-import React from "react";
+import React, { type ReactNode } from "react";
 import { aircraftName } from "../../airlines/aircraft-families";
 import type { SiteConfig } from "../../airlines/registry";
 import { airportWithCode, routePlaceNames } from "../../utils/airport-places";
@@ -27,12 +27,15 @@ export function FlightFactBlocks({
   flight,
   scheduledOnDate,
   latestShown = false,
+  latestOdds,
 }: {
   site: SiteConfig;
   flight: FlightFacts;
   scheduledOnDate: boolean;
   /** The page already printed the latest departures, under its forecast. */
   latestShown?: boolean;
+  /** The odds for other dates, where the opening left them to that list. */
+  latestOdds?: ReactNode;
 }) {
   const fn = flight.flightNumber;
   const flown = flight.starlinkFlown ?? null;
@@ -66,6 +69,7 @@ export function FlightFactBlocks({
                   key={`unheld-${row.unheld.origin ?? "day"}-${row.at}`}
                   fn={fn}
                   d={row.unheld}
+                  next={row.unheld === flight.unheld?.[0]}
                 />
               ) : (
                 <HeldRow key={`${row.held.tail_number}-${row.at}`} site={site} u={row.held} />
@@ -152,6 +156,7 @@ export function FlightFactBlocks({
           fn={fn}
           flights={flight.latestFlights}
           belowOdds={false}
+          odds={latestOdds}
           nowSec={Math.floor(Date.now() / 1000)}
         />
       )}
@@ -260,16 +265,25 @@ function HeldRow({ site, u }: { site: SiteConfig; u: FlightUpcomingDeparture }) 
           </div>
         </div>{" "}
         <span
-          className={`shrink-0 whitespace-nowrap ${u.starlink ? "text-success" : "text-muted"}`}
+          className={`shrink-0 whitespace-nowrap ${u.probably ? "text-secondary" : u.starlink ? "text-success" : "text-muted"}`}
         >
-          {u.starlink ? "Starlink" : u.wifiLabel}
+          {u.wifiLabel}
         </span>
       </li>{" "}
     </>
   );
 }
 
-function UnheldRow({ fn, d }: { fn: string; d: UnheldDeparture }) {
+function UnheldRow({
+  fn,
+  d,
+  next,
+}: {
+  fn: string;
+  d: UnheldDeparture;
+  /** The departure the page opens with: its look-up fills this row in too. */
+  next: boolean;
+}) {
   const when = zonedDeparture(d.expected, d.zone);
   return (
     <>
@@ -285,18 +299,24 @@ function UnheldRow({ fn, d }: { fn: string; d: UnheldDeparture }) {
               {d.origin} → {d.destination}
               <span className="text-secondary">
                 {" · "}
-                {d.scheduled ? when.full : `${when.day}, about ${when.time}`}
+                <span id={next ? "next-flight-time" : undefined}>
+                  {d.scheduled ? when.full : `${when.day}, about ${when.time}`}
+                </span>
               </span>
             </div>
           )}{" "}
-          <div className="text-muted">
-            {d.named
-              ? "An aircraft is on record: see that date"
-              : d.origin === null
-                ? "No schedule, route or aircraft on record yet"
-                : d.scheduled
-                  ? "No aircraft on record yet"
-                  : "No schedule or aircraft on record yet"}
+          <div id={next ? "next-flight-state" : undefined} className="text-muted">
+            {d.cancelled
+              ? d.cancelled.confirmed
+                ? "Listed as cancelled"
+                : "May be cancelled"
+              : d.named
+                ? "An aircraft is on record: see that date"
+                : d.origin === null
+                  ? "No schedule, route or aircraft on record yet"
+                  : d.scheduled
+                    ? "No aircraft on record yet"
+                    : "No schedule or aircraft on record yet"}
           </div>
         </div>{" "}
         <a

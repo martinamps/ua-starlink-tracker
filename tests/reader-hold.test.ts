@@ -24,6 +24,7 @@ import { qatarHistoryReason, qatarNoDataReason } from "../src/api/qatar-verdict"
 import {
   getAircraftTypePageData,
   logVerification,
+  setMeta,
   upsertQatarEquipmentHistory,
 } from "../src/database/database";
 import { createReaderFactory } from "../src/database/reader";
@@ -41,7 +42,12 @@ import {
   recordRefusal,
   recordSilentRun,
 } from "../src/database/reader-hold";
-import { readSourceState } from "../src/database/source-health";
+import {
+  checkSourceHealth,
+  readSourceState,
+  recordSourceSuccess,
+  recordSyncOutcome,
+} from "../src/database/source-health";
 import { COUNTERS, GAUGES, metrics } from "../src/observability/metrics";
 import { fetchTrackerHtml, runAlaskaTrackerSync } from "../src/scripts/alaska-tracker";
 import { checkOne, makeAlaskaTick } from "../src/scripts/alaska-verifier";
@@ -56,6 +62,8 @@ import { ALASKA_READER_USER_AGENT, QATAR_READER_USER_AGENT } from "../src/utils/
 import {
   addFleet,
   addFlight,
+  addPlane,
+  bodyOf,
   jsonOf,
   makeFreshDb,
   makeSyntheticDb,
@@ -1284,6 +1292,65 @@ describe("answers after an Alaska reader has stopped", () => {
     expect((await readTracker(db, site)).outcome).toBe("paused");
     expect(chart()).toEqual(stored);
     db.close();
+  });
+});
+
+describe("the date beside a count while a site refuses us", () => {
+  const ALASKA = "alaskastarlinktracker.com";
+  const LONGER = 50;
+  const chart = `<p>This chart was last updated on Nov. 10, 2026.</p>
+<table aria-label="Starlink tracker"><thead><tr><th>Aircraft type</th><th>Connected</th><th>Pending update</th></tr></thead>
+<tbody><tr><td>Embraer 175</td><td>40</td><td>Update complete</td></tr>
+<tr><td>Boeing 737-800</td><td>9</td><td>11</td></tr></tbody></table>`;
+
+  /** Read daily up to T0; then one site is refused and the rest are read on. */
+  async function daysAfter(refusedSite: "alaska_site" | "alaska_tracker") {
+    const db = makeSyntheticDb();
+    for (let i = 0; i < 60; i++) {
+      const [aircraftType, wifi] =
+        i < 40 ? ["Embraer E175LR", "Starlink"] : ["Boeing 737-890", i < 43 ? "Starlink" : null];
+      const tail = `N${600 + i}AK`;
+      const status = wifi ? "confirmed" : "unknown";
+      addFleet(db, tail, status, { airline: "AS", aircraftType, verifiedWifi: wifi });
+      if (wifi) addPlane(db, tail, wifi, { airline: "AS", aircraft: aircraftType });
+    }
+    const newsroom = standIn(() => htmlPage(chart));
+    for (let d = -1; d <= LONGER; d++) {
+      setNow(T0 + d * DAY);
+      if (d === 1 && refusedSite === "alaska_tracker") newsroom.answer = refused["a 403"];
+      if (d === 1 && refusedSite === "alaska_site") {
+        recordRefusal(db, "alaska_site", new SiteRefusedError("forbidden", "HTTP 403"));
+      }
+      setMeta(db, "lastUpdated", new Date(nowMs).toISOString(), "AS");
+      recordSourceSuccess(db, "fleet_roster", "AS", nowMs);
+      if (d < 1 || refusedSite === "alaska_tracker") {
+        recordSourceSuccess(db, "alaska_site", "AS", nowMs);
+      }
+      const { outcome } = await readTracker(db, newsroom);
+      recordSyncOutcome(db, "alaska_tracker", "AS", outcome);
+      await checkSourceHealth(db, { now: nowMs });
+    }
+    const app = createApp(db);
+    const asOf = async (path: string) =>
+      (await bodyOf(app, path, ALASKA)).text.replace(/<!-- -->/g, "").match(/ As of [^.<]+\./)?.[0];
+    const dates = { ownFigure: await asOf("/fleet/737-800"), ourCount: await asOf("/fleet/e175") };
+    db.close();
+    return dates;
+  }
+
+  test("a newsroom that refuses us leaves the date beside Alaska's own figure standing", async () => {
+    // The E175s count by their type, from the fleet list, which is read on.
+    expect(await daysAfter("alaska_tracker")).toEqual({
+      ownFigure: " As of Nov 16, 2026.",
+      ourCount: " As of Jan 5, 2027.",
+    });
+  });
+
+  test("the flight status site decides neither count, and its refusal holds neither date", async () => {
+    expect(await daysAfter("alaska_site")).toEqual({
+      ownFigure: " As of Jan 5, 2027.",
+      ourCount: " As of Jan 5, 2027.",
+    });
   });
 });
 

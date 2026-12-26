@@ -1,3 +1,4 @@
+import { AHEAD_SHARES, aheadOn } from "../airlines/ahead-shares";
 import { answerFromLine, undatedLine } from "../airlines/aircraft-timing";
 import { AIRLINES, type SiteConfig, siteAirline } from "../airlines/registry";
 import { wholeStarlinkTypes } from "../airlines/starlink-basis";
@@ -11,6 +12,7 @@ import {
   datePassed,
   renderFlightAnswer,
 } from "../client/flight-answer";
+import type { NextFlightAsk } from "../client/next-flight";
 import { type AnswerKind, answerKind } from "../client/view-count";
 import type { PopularFlight } from "../database/database";
 import type { RouteLineMiss } from "../observability/view-words";
@@ -27,7 +29,14 @@ import {
   offersExtensionLine,
 } from "./check-flight/extension-line";
 import { FlightFactBlocks } from "./check-flight/fact-blocks";
-import { SWAP_CAVEAT, firmAnswer, firmLead, unheldDateHref } from "./check-flight/firm-lead";
+import {
+  SWAP_CAVEAT,
+  firmAnswer,
+  firmLead,
+  unheldAnswer,
+  unheldDateHref,
+  unheldSentence,
+} from "./check-flight/firm-lead";
 import { type FlightScoreFigures, FlightScoreLine } from "./check-flight/flight-score";
 import { FlownAnswerPanel, NotWorkingNote } from "./check-flight/flown-answer";
 import { FlownReportPanel } from "./check-flight/flown-report";
@@ -39,7 +48,8 @@ import type {
   FlownAnswer,
   InvalidFlightQuery,
 } from "./check-flight/types";
-import { undatedOpening, usualAnswer, usualSummary } from "./check-flight/usual";
+import { type UnseenFlight, unseenLead, unseenRule } from "./check-flight/unseen";
+import { otherDatesLine, typeSettled, undatedOpening, usualAnswer } from "./check-flight/usual";
 import { Faq, type FaqEntry, JsonLd, breadcrumbJsonLd, scriptSafeJson } from "./faq";
 import { FlightSearchForm } from "./flight-search-form";
 import { freeAccess } from "./is-starlink-free-page";
@@ -53,14 +63,14 @@ import {
   Section,
   SectionTitle,
 } from "./layout";
-import { OddsNoteLine } from "./odds-note";
+import { OddsNoteLine, OddsNoteText } from "./odds-note";
 import {
   longDate,
-  lowerFirst,
   monthDay,
   wholeDates,
   zonedDeparture,
   zonedIsoDate,
+  zonedWeekdayName,
 } from "./ui/format";
 
 export type {
@@ -70,12 +80,17 @@ export type {
   InvalidFlightQuery,
 } from "./check-flight/types";
 
+/** After the link to a day we hold no plane for. */
+const LOOK_UP_NOTE = "and we'll look for its plane right away.";
+
 interface CheckFlightPageProps {
   site: SiteConfig;
   flight?: FlightFacts;
   /** A well-formed number we hold no rows for: no facts to show, but the page
    * still names it and keeps it in the form rather than dropping what was typed. */
   unknownFlight?: string;
+  /** Beside `unknownFlight`: its block's type rule says yes, and we never saw it fly. */
+  unseen?: UnseenFlight;
   invalid?: InvalidFlightQuery;
   /** Address-bar text that was no flight of this site, exactly as typed, kept
    * in the form so the traveller corrects it rather than types it again. */
@@ -125,23 +140,6 @@ export function zonesForPage(airports: Array<string | null | undefined>): Record
   return zones;
 }
 
-/** A type rule of all or nothing: no date can change the answer. */
-const typeSettled = (flight: FlightFacts) =>
-  !flight.prediction?.n_observations &&
-  !!flight.typeRule &&
-  !flight.typeRule.aircraft &&
-  flight.typeRule.probability !== null &&
-  (flight.typeRule.probability >= 1 || flight.typeRule.probability <= 0);
-
-/** A sentence carried on after a colon. One that opens with the airline's name
- * (the CRJ450 route note: "United named this route…") keeps its capital. */
-const midLine = (sentence: string, names: readonly string[]) =>
-  names.some((n) => sentence.startsWith(`${n} `)) ? sentence : lowerFirst(sentence);
-
-/** The flight has a number to quote for other dates, not just "no history yet". */
-const hasUsualFigure = (flight: FlightFacts) =>
-  !!flight.prediction?.n_observations || !!flight.typeRule || flight.observedTotal > 0;
-
 export function answerContext(
   site: SiteConfig,
   dated: DatedAnswer,
@@ -171,6 +169,7 @@ export function answerContext(
     listedStatus: listedWording(cfg).status,
     ...(wholeTypes ? { wholeTypes } : {}),
     aircraftTiming: aircraftTiming(cfg),
+    ...(cfg.code === AHEAD_SHARES.airline ? { aheadShares: true as const } : {}),
     zoneFor: (code) => airportTimezone(code),
     liveTv: site.features.liveTvPage ? SEATBACK_LIVE_TV_COPY : null,
     watchEnabled: watchFeedEnabled(site),
@@ -187,6 +186,7 @@ export function answerContext(
     ...(dated.routeUnread ? { routeUnread: dated.routeUnread } : {}),
     ...(dated.oddsNote ? { oddsNote: dated.oddsNote } : {}),
     ...(dated.lowOddsNote ? { lowOddsNote: dated.lowOddsNote } : {}),
+    ...(dated.unseen ? { unseen: dated.unseen } : {}),
   };
 }
 
@@ -336,6 +336,7 @@ export default function CheckFlightPage({
   site,
   flight,
   unknownFlight,
+  unseen,
   invalid,
   typed,
   dated,
@@ -409,7 +410,7 @@ export default function CheckFlightPage({
 
   const accuracyCopy =
     cfg.verifierBackend === "united"
-      ? "We check each aircraft's Wi-Fi on united.com and match aircraft to flights using flight schedule data."
+      ? "For an aircraft's Wi-Fi we go by our last check of it on united.com and by a community fleet sheet. We match aircraft to flights using flight schedule data."
       : cfg.verifierBackend === "alaska-json"
         ? `We combine ${shortName}'s own status data, public fleet data and the aircraft seen on each flight.`
         : "We combine public fleet data, rollout updates and the aircraft seen on each flight.";
@@ -425,7 +426,7 @@ export default function CheckFlightPage({
       // A dated page says the swap caveat once, in the answer card.
       a: answer
         ? accuracyCopy
-        : `${accuracyCopy} Aircraft can be swapped before departure, so check again the day before you fly.`,
+        : `${accuracyCopy} Aircraft can be swapped before departure, so check again on the day you fly.`,
     },
   ];
 
@@ -457,15 +458,29 @@ export default function CheckFlightPage({
   // of a description: the word first, then the sentence that keeps it true.
   // A departure expected sooner on a plane we have no answer for opens the page
   // in the assigned one's place: a later day's yes must not be the first word.
-  const unheld = assigned ? (flight?.unheld?.[0] ?? null) : null;
-  const lead = flight && assigned ? firmLead(flight, assigned, unheld) : null;
-  const verdict = assigned ? firmAnswer(assigned, unheld) : "";
+  // A cancelled one does so too where no plane is assigned.
+  const unheld = !invalid && !answer ? (flight?.unheld?.[0] ?? null) : null;
+  const otherDates =
+    flight && (assigned || unheld)
+      ? otherDatesLine(flight, [cfg.shortName, cfg.name, airlineName])
+      : null;
+  const lead = !flight
+    ? null
+    : assigned
+      ? firmLead(flight, assigned, unheld)
+      : unheld
+        ? [unheldSentence(flight, unheld), otherDates, undatedLine(timing, airlineName)]
+            .filter(Boolean)
+            .join(" ")
+        : null;
+  const verdict =
+    flight && unheld ? unheldAnswer(flight, unheld) : assigned ? firmAnswer(assigned) : "";
   // The kind the lead reads as: a type's count is a no only where it counts
   // none of the type connected, as the usual answer reads the same count.
-  const assignedKind: AnswerKind | null = !assigned
-    ? null
-    : unheld
-      ? "unknown"
+  const assignedKind: AnswerKind | null = unheld
+    ? "unknown"
+    : !assigned
+      ? null
       : assigned.byType
         ? assigned.byType.probability <= 0
           ? "no"
@@ -473,16 +488,42 @@ export default function CheckFlightPage({
         : assigned.hasStarlink
           ? "yes"
           : "no";
+  // Opened on a departure we hold no answer for, or one that only may be
+  // cancelled (a look-up alone settles it), the page looks its plane up
+  // itself once it is on a screen (src/client/next-flight.ts).
+  const lookedUp =
+    flight && unheld && !unheld.cancelled?.confirmed
+      ? { next: unheld, sentence: unheldSentence(flight, unheld) }
+      : null;
   const dek =
-    invalid || answer ? undefined : lead && assigned ? (
-      <span className="text-primary" data-verdict={assignedKind ?? undefined}>
-        <strong className={assignedKind === "yes" ? "font-semibold text-success" : "font-semibold"}>
+    invalid || answer ? undefined : lead ? (
+      <span
+        {...(lookedUp ? { id: "next-flight", "aria-live": "polite", "aria-atomic": true } : {})}
+        className="text-primary"
+        data-verdict={assignedKind ?? undefined}
+      >
+        <strong
+          className={
+            assignedKind === "yes" && assigned?.verified
+              ? "font-semibold text-success"
+              : "font-semibold"
+          }
+        >
           {verdict}
         </strong>
-        {lead.slice(verdict.length)}
+        {lookedUp ? (
+          <>
+            <span id="next-flight-why">{lookedUp.sentence.slice(verdict.length)}</span>
+            <span id="next-flight-later">{lead.slice(lookedUp.sentence.length)}</span>
+          </>
+        ) : (
+          lead.slice(verdict.length)
+        )}
       </span>
     ) : flight ? (
       `${wholeDates(undatedOpening(flight, pageNowSec))}${typeSettled(flight) || flight.typeRule?.saysWhen ? "" : ` ${undatedLine(timing, airlineName)}`}`
+    ) : fn && unseen ? (
+      `${unseenLead(fn, unseen, pageNowSec)}. ${unseenRule(unseen)}`
     ) : fn ? (
       `Pick your travel date to check ${fn}.`
     ) : (
@@ -509,10 +550,9 @@ export default function CheckFlightPage({
   // when it leads, else the usual answer the dek prints.
   const undatedKind: AnswerKind | null =
     invalid || answer || flown || !flight ? null : (assignedKind ?? usualAnswer(flight).kind);
-  const otherDates =
-    flight && assigned && !typeSettled(flight) && hasUsualFigure(flight)
-      ? `On other dates: ${midLine(usualSummary(flight), [cfg.shortName, cfg.name, airlineName])}`
-      : null;
+  // Under an opening that already names two days, the odds for the others wait
+  // for the list of flights they are weighed from, where the page has one.
+  const oddsWithLatest = !!unheld && !!assigned && !!flight?.latestFlights?.length;
 
   // Beside the undated odds, in the dek or as "On other dates"; a dated
   // forecast's card draws its own.
@@ -523,6 +563,54 @@ export default function CheckFlightPage({
         className="mx-auto mt-2 max-w-2xl text-sm text-secondary text-pretty"
       />
     ) : null;
+
+  // The sooner departure worth a look-up: one listed as cancelled has its answer,
+  // one that only may be is settled by the look-up alone.
+  const lookUp = flight?.unheld?.find((u) => !u.cancelled?.confirmed) ?? null;
+  const lookUpLine = lookUp && fn && (
+    <>
+      <a id="check-unheld-date" href={unheldDateHref(fn, lookUp)} rel="nofollow" className={LINK}>
+        {`Check ${zonedDeparture(lookUp.expected, lookUp.zone).day}`}
+      </a>{" "}
+      {lookedUp ? <span id="next-flight-note">{LOOK_UP_NOTE}</span> : LOOK_UP_NOTE}
+    </>
+  );
+  const trust = !assigned?.ahead
+    ? SWAP_CAVEAT
+    : wholeDates(
+        unheld
+          ? aheadOn(
+              assigned.ahead.brief,
+              zonedWeekdayName(assigned.departure, assigned.departureZone)
+            )
+          : assigned.ahead.brief
+      );
+  const askDaysOut = lookedUp ? flightDateWindow(lookedUp.next.date, nowSec)?.daysOut : undefined;
+  const wholeTypes = lookedUp ? wholeStarlinkTypes(cfg, flight?.unfinishedTypes ?? []) : null;
+  // On the terms a dated page asks again on (refresh, above).
+  const ask: NextFlightAsk | null =
+    lookedUp && fn && askDaysOut !== undefined && askDaysOut <= 2
+      ? {
+          flightNumber: fn,
+          airlineName,
+          daysOut: askDaysOut,
+          next: lookedUp.next,
+          listedStatus: listedWording(cfg).status,
+          ...(wholeTypes ? { wholeTypes } : {}),
+          ...(cfg.code === AHEAD_SHARES.airline ? { aheadShares: true as const } : {}),
+        }
+      : null;
+  const latestOdds = oddsWithLatest && otherDates && (
+    <>
+      {otherDates}
+      {flight?.oddsNote && (
+        <>
+          {" "}
+          <OddsNoteText note={flight.oddsNote} />
+        </>
+      )}
+    </>
+  );
 
   const scheduledOnDate = answer?.firm === true;
   // The undated page prints odds where its usual answer is the prediction: in
@@ -540,9 +628,12 @@ export default function CheckFlightPage({
   const earlierWeighed =
     latestUnderOdds &&
     (flight?.prediction?.n_observations ?? 0) > (flight?.latestFlights?.length ?? 0);
-  // Beside a yes or no, never beside odds: the score measures our reading of
-  // the plane on the flight, which a forecast doesn't have yet.
-  const score = !invalid && !flown ? flightScore : undefined;
+  // Beside a yes or no, never beside odds or a day we have no answer for: the score measures our reading of
+  // the plane on the flight, which a forecast doesn't have yet. Nor beside an
+  // answer that says how far to trust it hours ahead: the score compares two
+  // readings of one moment, and follows no answer to the day of the flight.
+  const score =
+    !invalid && !flown && !answer?.ahead && !assigned?.ahead && !unheld ? flightScore : undefined;
   const firmAnswerShown = !!answer && answer.firm && !dated?.body.error;
   const crumbs = [
     { name: site.brand.title, path: "/" },
@@ -560,34 +651,25 @@ export default function CheckFlightPage({
         {assigned ? (
           <>
             <p id="assignment-caveat" className="mx-auto max-w-2xl text-sm text-muted text-pretty">
-              {unheld && fn && (
-                <>
-                  <a
-                    id="check-unheld-date"
-                    href={unheldDateHref(fn, unheld)}
-                    rel="nofollow"
-                    className={LINK}
-                  >
-                    {`Check ${zonedDeparture(unheld.expected, unheld.zone).day}`}
-                  </a>{" "}
-                  to look up that day's aircraft.{" "}
-                </>
-              )}
-              {SWAP_CAVEAT}
-              {otherDates ? ` ${otherDates}` : ""}
+              {lookUpLine}
+              {lookUpLine && " "}
+              {lookedUp ? <span id="next-flight-trust">{trust}</span> : trust}
+              {otherDates && !oddsWithLatest ? ` ${otherDates}` : ""}
               {calendarHref && (
                 <>
                   {" "}
                   <a href={calendarHref} rel="nofollow" className={LINK}>
-                    {unheld && assigned
+                    {unheld
                       ? `Add the ${assigned.origin} to ${assigned.destination} departure on ${zonedDeparture(assigned.departure, assigned.departureZone).date} to your calendar`
                       : "Add this departure to your calendar"}
                   </a>
-                  : the event changes if we see a different aircraft on the flight.
+                  {unheld
+                    ? "."
+                    : ": the event changes if we see a different aircraft on the flight."}
                 </>
               )}
             </p>
-            {otherDates && undatedNote}
+            {otherDates && !oddsWithLatest && undatedNote}
             {score && " "}
             {score && (
               <FlightScoreLine
@@ -595,6 +677,14 @@ export default function CheckFlightPage({
                 className="mx-auto mt-2 max-w-2xl text-sm text-muted text-pretty"
               />
             )}
+          </>
+        ) : lookUpLine ? (
+          <>
+            <p className="mx-auto max-w-2xl text-sm text-muted text-pretty">
+              {lookUpLine}
+              {lookedUp && <span id="next-flight-trust" />}
+            </p>
+            {undatedNote}
           </>
         ) : (
           undatedNote
@@ -654,6 +744,7 @@ export default function CheckFlightPage({
           fn={fn}
           flights={flight.latestFlights}
           belowOdds
+          odds={latestOdds}
           earlierWeighed={earlierWeighed}
           nowSec={pageNowSec}
           className="max-sm:hidden"
@@ -710,6 +801,7 @@ export default function CheckFlightPage({
           fn={fn}
           flights={flight.latestFlights}
           belowOdds
+          odds={latestOdds}
           earlierWeighed={earlierWeighed}
           nowSec={pageNowSec}
           id="latest-flights-phone"
@@ -723,6 +815,7 @@ export default function CheckFlightPage({
           flight={flight}
           scheduledOnDate={scheduledOnDate}
           latestShown={latestUnderOdds}
+          latestOdds={latestOdds}
         />
       )}
       {!flight && popular.length > 0 && (
@@ -806,7 +899,9 @@ export default function CheckFlightPage({
           type="application/json"
           id="check-flight-undated"
           // biome-ignore lint/security/noDangerouslySetInnerHtml: escaped by scriptSafeJson
-          dangerouslySetInnerHTML={{ __html: scriptSafeJson({ kind: undatedKind }) }}
+          dangerouslySetInnerHTML={{
+            __html: scriptSafeJson({ kind: undatedKind, ...(ask ? { ask } : {}) }),
+          }}
         />
       )}
       <ClientScriptTag name="check-flight" />

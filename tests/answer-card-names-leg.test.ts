@@ -63,7 +63,8 @@ describe("a no card names the assigned plane's route", () => {
     test(`${name} page: Route and Departs rows, as the yes card has`, async () => {
       const { text } = await bodyOf(createApp(assignedNo()), path, UA_HOST);
       const c = card(text);
-      expect(c).toContain("No — UA123 on");
+      // A no a day ahead isn't worded as final on this type (ahead-shares.ts).
+      expect(c).toMatch(/No — UA123 on|UA123 on [A-Z][a-z]{2} \d+ has no Starlink plane planned/);
       expect(c).toContain("The assigned aircraft, N22222 , has Thales Wi-Fi.");
       expect(c).toMatch(
         /Route SFO → EWR Departs [A-Z][a-z]{2}, [A-Z][a-z]{2} \d{1,2}, \d{1,2}:\d{2} [AP]M P[SD]T/

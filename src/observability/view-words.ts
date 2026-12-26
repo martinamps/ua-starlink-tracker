@@ -91,6 +91,13 @@ export const STATEMENT_ASK_STEPS = [
 ] as const;
 export type StatementAskStep = (typeof STATEMENT_ASK_STEPS)[number];
 
+/** The undated page's third word where the page looked its next departure up
+ * itself ("nodate yes looked_up"), counted as the view's `action` tag: the
+ * answer beside it is what the look-up left on the screen, `unknown` where it
+ * found no plane, was refused or failed. None on a view that left first.
+ * "nodate not_found looked_up" (26 bytes) fits the beacon's 32. */
+export const LOOKED_UP_WORD = "looked_up";
+
 /** Why the server read no route for the line at all: the date is past the
  * route board's window, or the read threw. */
 export type RouteUnread = Extract<RouteLineMiss, "far" | "failed">;

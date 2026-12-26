@@ -83,9 +83,9 @@ export default function HowToCheckPage({ site, pageLinks, currentPath }: HowToCh
           text: `Once flight-tracking data names the aircraft flying the flight on that date, the answer is whether that aircraft is on the list of ${short} planes with Starlink. Before then, it is a probability based on the aircraft that recently flew that flight number.`,
         },
     {
-      name: "Check again the day before",
+      name: "Check again on the day you fly",
       body: <>Aircraft can change up to departure. The answer updates as assignments change.</>,
-      text: "Aircraft can change up to departure, so check again the day before you fly.",
+      text: "Aircraft can change up to departure, so check again on the day you fly.",
     },
   ];
 
@@ -168,7 +168,7 @@ export default function HowToCheckPage({ site, pageLinks, currentPath }: HowToCh
           <p className="text-sm leading-relaxed text-secondary">
             A <span className="font-semibold text-primary">verified yes</span> means{" "}
             {"we saw the assigned aircraft's Wi-Fi ourselves"}. A{" "}
-            <span className="font-semibold text-primary">likely yes</span> means that aircraft is in
+            <span className="font-semibold text-primary">probably</span> means that aircraft is in
             our count, but our checks have not confirmed it yet. A {probability} means we don't know
             the aircraft yet, so it's based on the flight's recent history. Some {short} aircraft
             still have older Wi-Fi while the{" "}
@@ -219,7 +219,7 @@ export default function HowToCheckPage({ site, pageLinks, currentPath }: HowToCh
           "@context": "https://schema.org",
           "@type": "HowTo",
           name: `How to check if ${article(cfg.name)} ${cfg.name} flight has Starlink Wi-Fi`,
-          description: `Check any ${cfg.name} flight for free Starlink Wi-Fi by flight number and date: ${readsWifi ? "verified near departure" : "an answer about the aircraft once it is known"}, a labeled probability before that.`,
+          description: `Check any ${cfg.name} flight for free Starlink Wi-Fi by flight number and date: an answer about the aircraft once it is known, a labeled probability before that.`,
           totalTime: "PT1M",
           step: steps.map((s, i) => ({
             "@type": "HowToStep",

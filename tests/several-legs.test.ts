@@ -28,7 +28,9 @@ import {
 import { type AnswerContext, renderFlightAnswer } from "../src/client/flight-answer";
 import { updateFlights } from "../src/database/database";
 import { COUNTERS, metrics, normalizeListRows } from "../src/observability/metrics";
+import { verifyPlane } from "../src/scripts/fleet-discovery";
 import { createApp } from "../src/server/app";
+import type { FleetAircraft } from "../src/types";
 import { addFleet, addPlane, jsonOf, makeFreshDb, mcpTool, utc } from "./helpers";
 
 const UA = SITES.united.canonicalHost;
@@ -289,6 +291,35 @@ describe("a long list that keeps coming to nothing", () => {
       expect((await check(TODAY, "", `UA${310 + i}`)).hasStarlink).toBe(true);
     }
     expect(limits()).toEqual([50, 50, 50, 50, 25, 25, 25]);
+  });
+
+  test("or that comes in a form we can't read costs four answers", async () => {
+    service = { rows: schedule(1) };
+    const changed = (change: object) => schedule(1).map((r) => ({ ...r, ...change }));
+    const forms: Record<string, unknown> = {
+      "no planes": changed({ aircraft: null }),
+      "no airports": changed({ airport: null }),
+      "no times": changed({ time: null }),
+      "a row that is none": [null, ...schedule(1)],
+      "not a list": { rows: schedule(1) },
+    };
+    for (const [form, data] of Object.entries(forms)) {
+      resetListRows();
+      resetFr24SlotClock();
+      asked = [];
+      const long = JSON.stringify({ result: { response: { data } } });
+      const api = new FlightRadar24API(async (url: string) =>
+        url.endsWith("limit=50") ? { status: 200, ok: true, body: long } : fetchList(url)
+      );
+      const at = utc("2026-12-24T12:00:00Z");
+      const named: boolean[] = [];
+      for (let i = 0; i < LIST_BARREN_MAX + 2; i++) {
+        setSystemTime(new Date(Date.now() + 3000));
+        const legs = await api.getFlightAssignments("UA225", at, { maxRetries: 0 }).catch(() => []);
+        named.push(legs.some((l) => l.tail_number === PLANE));
+      }
+      expect([form, ...named]).toEqual([form, false, false, false, false, true, true]);
+    }
   });
 
   test("a short list that reaches the day is no sign of it", () => {
@@ -700,6 +731,23 @@ describe("what is asked, and the counter", () => {
     expect(await counted(() => api().getUpcomingFlights(PLANE))).toMatchObject([
       { rows: "20", reach: "departed" },
     ]);
+  });
+
+  test("fleet discovery's look-up of a plane is counted as United's", async () => {
+    service.rows = [];
+    const plane = db.query("SELECT * FROM united_fleet WHERE tail_number = ?").get(PLANE);
+    const standIn = api();
+    const read = FlightRadar24API.prototype.getUpcomingFlights;
+    const lookup = spyOn(FlightRadar24API.prototype, "getUpcomingFlights").mockImplementation(
+      (...asks) => read.apply(standIn, asks)
+    );
+    try {
+      const seen = await counted(() => verifyPlane(db, plane as FleetAircraft));
+      expect(lookup).toHaveBeenCalledTimes(1);
+      expect(seen).toMatchObject([{ type: "flights", rows: "0", airline: "united" }]);
+    } finally {
+      lookup.mockRestore();
+    }
   });
 
   test("a number's routes on a date reach the day; undated they are asked as before", async () => {

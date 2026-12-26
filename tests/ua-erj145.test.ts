@@ -180,7 +180,6 @@ describe("United ERJ-145 programme exclusion", () => {
         routeTotals: { departures: 0, pairs: 0 },
         flightNumbers: [],
         flightNumbersScope: "all",
-        dataClock: 0,
         logClock: 0,
         outsideProgramme: { label: "Not in the programme" },
       },

@@ -91,11 +91,11 @@ beforeAll(() => {
   db.query("INSERT INTO meta (key, value) VALUES ('UA:lastUpdated', ?)").run(
     new Date((now - HOUR) * 1000).toISOString()
   );
-  addPlane(db, "N3SLK", "Starlink", { aircraft: "Boeing 737 MAX 8" });
+  addPlane(db, "N3SLK", "Starlink", { aircraft: "Airbus A321neo" });
   addFleet(db, "N3SLK", "confirmed", {
     verifiedWifi: "Starlink",
     verifiedAt: now - DAY,
-    aircraftType: "Boeing 737 MAX 8",
+    aircraftType: "Airbus A321neo",
   });
   addFlight(db, "N3SLK", "UA500", "LAX", DEP, { arrivalAirport: "ORD", lastUpdated: now - 600 });
   addFleet(db, "N3AAA", "negative", { verifiedWifi: "Panasonic", verifiedAt: now - DAY });

@@ -1,21 +1,29 @@
 /**
  * A planner leg's odds as its own flight page gives them. A leg on a plane
  * that is assigned and verified reads "Yes" on that page, so here it counts as
- * certain too, and an option's headline is read from the legs as shown. The
- * planner's own figures (joint_probability, expected_starlink_hours) keep the
- * measured swap allowance, and its ranking reads those. No JSX: the planner's
- * browser bundle imports it.
+ * certain too, and an option's headline is read from the legs as shown. Where
+ * too many such planes are swapped away the page says "planned" instead
+ * (SURE_FROM), and here the leg shows the share that lasted. The planner's own
+ * figures (joint_probability, expected_starlink_hours) keep the measured swap
+ * allowance, and its ranking reads those. No JSX: the planner's browser bundle
+ * imports it.
  */
+import { SURE_FROM } from "./ui/format";
 
 interface OddsLeg {
   probability: number;
   confirmed?: boolean;
 }
 
-export const shownLegProbability = (leg: OddsLeg): number => (leg.confirmed ? 1 : leg.probability);
+/** The leg's plane is assigned, verified and likely enough to stay. */
+export const legReadsYes = (leg: OddsLeg): boolean =>
+  leg.confirmed === true && leg.probability >= SURE_FROM;
 
-export const allConfirmed = (legs: readonly OddsLeg[]): boolean =>
-  legs.length > 0 && legs.every((l) => l.confirmed === true);
+export const shownLegProbability = (leg: OddsLeg): number =>
+  legReadsYes(leg) ? 1 : leg.probability;
+
+export const everyLegReadsYes = (legs: readonly OddsLeg[]): boolean =>
+  legs.length > 0 && legs.every(legReadsYes);
 
 /** Every leg on Starlink, from the legs as shown. */
 export const shownJoint = (legs: readonly OddsLeg[]): number =>

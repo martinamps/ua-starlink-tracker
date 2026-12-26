@@ -307,6 +307,46 @@ describe("getListedNotCounted", () => {
     expect(page).not.toContain("N4OLD");
   });
 
+  test("asks the database the same text whatever the clock says", () => {
+    const texts = new Set<string>();
+    const real = db.query;
+    db.query = ((sql: string) => {
+      texts.add(sql);
+      return real.call(db, sql);
+    }) as typeof db.query;
+    try {
+      getListedNotCounted(db, "UA", { now });
+      const first = texts.size;
+      expect(first).toBeGreaterThan(0);
+      for (let s = 1; s <= 5; s++) getListedNotCounted(db, "UA", { now: now + s });
+      expect(texts.size).toBe(first);
+    } finally {
+      db.query = real;
+    }
+  });
+
+  test("the regional flap ends by the clock it is given", () => {
+    const tail = "N75CLK";
+    list(tail, { verified: "None", foundDaysAgo: 10 });
+    addFleet(db, tail, "negative", { verifiedWifi: "None", verifiedAt: now - DAY });
+    try {
+      read(tail, "Starlink", 40);
+      for (let d = 39; d >= 30; d--) read(tail, "None", d);
+      const shownAt = (sec: number) =>
+        getListedNotCounted(db, "UA", { now: sec }).some((r) => r.TailNumber === tail);
+      expect(shownAt(now - 25 * DAY)).toBe(false);
+      expect(shownAt(now)).toBe(true);
+    } finally {
+      for (const [table, column] of [
+        ["starlink_planes", "TailNumber"],
+        ["starlink_verification_log", "tail_number"],
+        ["united_fleet", "tail_number"],
+      ]) {
+        db.query(`DELETE FROM ${table} WHERE ${column} = ?`).run(tail);
+      }
+    }
+  });
+
   test("an airline without a sheet has nothing to report", () => {
     expect(getListedNotCounted(db, "AS")).toEqual([]);
     expect(getListedNotCounted(db, undefined).every((r) => r.airline === "UA")).toBe(true);
@@ -424,13 +464,13 @@ describe("/newly-equipped and its feed", () => {
     };
     expect(row("N17AWT")).toContain("we have not checked it since first seeing the listing");
     expect(row("N79PRK")).toContain("our reads since the listing have not settled on a reading");
-    expect(row("N71NON")).toContain("our check reads no Wi-Fi, and has never read Starlink on it");
-    expect(row("N3OTH")).toContain("our check still reads Viasat");
+    expect(row("N71NON")).toContain("our check read no Wi-Fi, and has never read Starlink on it");
+    expect(row("N3OTH")).toContain("our check read Viasat");
     for (const tail of [...FLAPS, "N6DISC", "N9NOT"]) {
       expect(text, tail).not.toContain(`id="${tail}"`);
     }
     // Past the feed's age cap, still listed, still not counted: the panel keeps it.
-    expect(row("N4OLD")).toContain("our check still reads Viasat");
+    expect(row("N4OLD")).toContain("our check read Viasat");
     expect(row("N5OLDA")).toContain("First seen ");
     expect(row("N4NODT")).not.toContain("First seen");
     expect(panel).toContain("They are not in our count");
@@ -445,10 +485,10 @@ describe("/newly-equipped and its feed", () => {
       "This tracker has not checked it since first seeing the listing, so the aircraft is not confirmed"
     );
     expect(entry("N71NON")).toContain(
-      "This tracker&apos;s own check of the airline&apos;s site reads no Wi-Fi"
+      "This tracker&apos;s own check of the airline&apos;s site read no Wi-Fi"
     );
     expect(entry("N3OTH")).toContain(
-      "This tracker&apos;s own check of the airline&apos;s site still reads Viasat"
+      "This tracker&apos;s own check of the airline&apos;s site read Viasat"
     );
     for (const tail of Object.keys(SHOWN).filter((t) => !OFF_LOG.includes(t))) {
       expect(entry(tail), tail).toContain("reported with Starlink, not yet confirmed</title>");
@@ -477,7 +517,7 @@ describe("/fleet", () => {
     expect(titleOf(text, "N94IND")).toContain("due in a hangar at TPA");
     expect(titleOf(text, "N95MOD")).toContain("being fitted with Starlink at TPA");
     expect(titleOf(text, "N17AWT")).toContain("we have not checked it");
-    expect(titleOf(text, "N4OLD")).toContain("our check still reads Viasat");
+    expect(titleOf(text, "N4OLD")).toContain("our check read Viasat");
   });
 
   test("a flap, a counted tail and an unlisted one carry no such mark", async () => {
@@ -535,7 +575,7 @@ describe("/fleet/{tail}", () => {
   test("a lasting no Wi-Fi says we have never read Starlink on it", async () => {
     const body = await page("N71NON");
     expect(body).toContain(
-      "The community fleet sheet lists N71NON with Starlink, but our own check of united.com still reads no Wi-Fi."
+      "The community fleet sheet lists N71NON with Starlink, but our own check of united.com read no Wi-Fi."
     );
     expect(body).toContain("Our check has never read Starlink on this plane");
   });
@@ -563,7 +603,7 @@ describe("/fleet/{tail}", () => {
       expect(titleOf(fleet, tail), tail).toContain("sheet lists Starlink, not counted");
       const body = await page(tail);
       expect(body, tail).toContain(
-        `The community fleet sheet lists ${tail} with Starlink, but our own check of united.com still reads ${reads}.`
+        `The community fleet sheet lists ${tail} with Starlink, but our own check of united.com read ${reads}.`
       );
       expect(body, tail).toContain("It is not in our count");
       expect(body, tail).toContain(

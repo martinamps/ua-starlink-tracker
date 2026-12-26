@@ -170,7 +170,7 @@ async function getUpcomingFlightsForPlane(
   allFlights: FlightInfo["raw"][];
 } | null> {
   try {
-    const flights = await fr24Api.getUpcomingFlights(tailNumber, "callsign", "UA");
+    const flights = await fr24Api.getUpcomingFlights(tailNumber, { airlineCode: "UA" });
 
     if (flights.length === 0) {
       return null;
@@ -227,7 +227,7 @@ export function nextFlightTurn(
   return pickVerifiableFlight(flights.slice(at + 1), turn) ? turn : null;
 }
 
-/** The pick is the departure the awaited first reading looked at. */
+/** The pick is the departure the newest reading of an awaited tail looked at. */
 function isAwaitedDeparture(
   awaited: AwaitedSecondRead,
   flight: { flightNumber: string; origin: string; destination: string }
@@ -489,6 +489,7 @@ export async function verifyPlane(
           starlinkStatus: plane.starlink_status as StarlinkStatus,
           verifiedWifi: plane.verified_wifi,
           error: "No upcoming flights",
+          noFlights: true,
         });
         return null;
       }
@@ -497,8 +498,8 @@ export async function verifyPlane(
       span.setTag("flight_number", `UA${forVerification.flightNumber}`);
       span.setTag("route", `${forVerification.origin}-${forVerification.destination}`);
 
-      // The second reading the two-read rule waits on is taken on the tail's
-      // next flight. A pick that is still the departure the first reading
+      // The next reading the settling rule waits on is taken on the tail's
+      // next flight. A pick that is still the departure the newest reading
       // looked at is put off until that flight has landed, with no check and
       // no slot claimed; past the daily pace it is read as it always was.
       const awaited = awaitingSecondRead(db, plane.tail_number);
@@ -599,9 +600,10 @@ export async function verifyPlane(
               verdict.trusted && result.hasStarlink === true && starlinkStatus !== "confirmed",
           });
 
-          // A first Starlink reading of a tail the sheet does not list: the
-          // second, which the two-read rule waits on, goes on the next
-          // flight rather than a day later. The same check, sooner.
+          // A Starlink reading of a tail the sheet does not list, not yet
+          // settled: the next reading the settling rule waits on (the second
+          // of two, or of three in a row after another provider's) goes on
+          // the next flight rather than a day later. The same check, sooner.
           if (verdict.trusted && result.hasStarlink === true && starlinkStatus !== "confirmed") {
             const first = awaitingSecondRead(db, plane.tail_number);
             const turn =
@@ -611,7 +613,7 @@ export async function verifyPlane(
             if (first && turn !== null && turn < first.dailyTurn) {
               bringDiscoveryCheckForward(db, plane.tail_number, turn);
               info(
-                `${plane.tail_number}: first Starlink read, second on its next flight at ${new Date(turn * 1000).toISOString()}`
+                `${plane.tail_number}: Starlink read, the next on its next flight at ${new Date(turn * 1000).toISOString()}`
               );
             }
           }

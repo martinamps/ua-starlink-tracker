@@ -434,12 +434,12 @@ A request is counted when all of these hold on its `http.request` tags:
 | Tag | Values |
 |---|---|
 | `family` | The route of a page: `/`, `/check-flight`, `/route-planner`, `/fleet`, `/routes`, `/methodology`, `/timeline`, `/how-to-check`, `/check-trip`, `/is-starlink-free`, `/live-tv`, `/chrome`, `/airlines`, `/compare`, `/newly-equipped`, `/embed`, `/install-rate`, `/mcp` (its GET is the setup page). Never the API, `/static`, `/cal`, feeds, the badge, the CSV, robots, `llms.txt`, sitemaps or `unmatched` |
-| `page` | `/airlines`: `index`, or the airline's slug when the airline facts list (`AIRLINE_FACTS` in `src/airlines/rollout-facts.ts`) holds it, else `unknown`. `/check-flight`: `index`, `undated`, `dated`, or `flown` when the address's date is before the UTC day it was asked on. `/fleet`: `index`, `type` (a lowercase type slug) or `tail`. `/routes`: `index`, `airport` or `pair`. `/timeline`: `index` or `month`. `/route-planner`: `index` or `pair`. Everything else, the home page included: `page` |
+| `page` | `/airlines`: `index`, or the airline's slug when the airline facts list (`AIRLINE_FACTS` in `src/airlines/rollout-facts.ts`) holds it, else `unknown`. `/check-flight`: `index`, `undated`, `dated`, or `flown` when the address's date is before the UTC day it was asked on. `/fleet`: `index`, `type` (a lowercase type slug) or `tail`. `/routes`: `index`, `airport` or `pair`. `/timeline`: `index`, `month` or `year`. `/route-planner`: `index` or `pair`. Everything else, the home page included: `page` |
 | `source` | `search`, `assistant`, `social` (every `social-<network>` and `social`), `link` (`mcp-link`, our MCP answer's link), `extension` (`extension-link`, a click on the Chrome extension's badge, landed on the flight's page), `opensearch` (an address-bar search on this site, landed on the page it was sent to), `other` (another site, or a cross-site click with nothing named). `other` is kept apart so it can be left out: the team's clicked arrivals are the other six. `extension` is new with extension 2.5.0's badge link: before that version reaches people it reads nothing, and a series that filters `NOT source:other` gains it from then on. `opensearch` stands in for the search visit the same traveller used to make, so it is one of them |
 | `engine` | On `source:search` only, never on another source: which engine's results page sent the click, from the Referer, else the Origin (`classifySearchEngine`, `src/observability/metrics.ts`). `google` (google.com and its country hosts, and the Google app on Android), `bing`, `duckduckgo`, `yahoo` (search.yahoo.com and its country hosts), `other` (every other host the search list names: Yandex, Baidu, Ecosia, Brave, Kagi, Startpage, Qwant, Naver, AOL, and Yahoo Japan, which is another company showing Google's results). DuckDuckGo and Yahoo show Bing's results: all three falling together points at Bing's index, one alone at that engine |
 | `tenant`, `airline`, `market` | As on `http.request` |
 
-**Budget: `page` 65 values, closed** (eleven words plus the 54 airline facts
+**Budget: `page` 66 values, closed** (eleven words plus the 54 airline facts
 slugs; a new facts entry adds one). No flight number, tail, airport code,
 date or any other piece of the address is ever a value: a slug is emitted
 only when it is already in the facts list, and a tail page is the word
@@ -798,7 +798,20 @@ and `/api/plan-route` do.
   undated flight page's verdict: the assigned departure's yes or no where it
   leads the page (`unknown` where a sooner departure is unheld), else the
   usual answer its opening prints (odds are `likely`, "no history yet"
-  `unknown`). `recent` is `surface:recent`, one per "Your flights" row whose
+  `unknown`). Such an `unknown` page, unless the airline
+  lists the flight as cancelled, looks the departure up itself once it is on a
+  screen (`src/client/next-flight.ts`) and is still one view: it is
+  counted when the look-up ends, with the answer then on the screen and
+  `action:looked_up` (body `nodate <kind> looked_up`), so `answer:unknown`
+  there is a look-up that found no plane, a cancelled flight, a refusal, a
+  failure, or a page shown only after the departure had gone; a visitor who
+  leaves first is counted `unknown` with no `action`.
+  How often the look-up answers:
+  `sum:starlink.flight_answer.view{surface:undated,action:looked_up} by {answer}.as_count()`.
+  Before the page looked anything up, every such view was `unknown`: the old
+  number compares with `unknown` without `action`, plus every `looked_up` view
+  whatever its answer.
+  `recent` is `surface:recent`, one per "Your flights" row whose
   answer a homepage drew; a row that failed or whose date passed sends
   nothing. The dated count as it read before the two were added is
   `flight_answer.view{!surface:undated AND !surface:recent}`; the whole
@@ -1255,13 +1268,26 @@ nothing, so the count is retrofits only.
 The schedule behind it lives in `src/database/discovery-cadence.ts`. Negative tails are re-checked
 on a per-family interval (3 to 28 days, by installs found per negative tail over 30 days) that
 spends 90% of what the old flat 14 days did. The other 10% is a daily allowance of ground-gap
-checks, for negative tails of a family being retrofitted. The two never add up to more than the old
+checks, for negative tails of a family being retrofitted. A third of that allowance is kept for fit
+returns, tails the sheet doesn't list that its own note or United's progress sheet puts in a
+Starlink fit (not one our own fit-line listing counts already); they also go first in a sweep, and
+one never seen airborne since before its fit counts as silent from the first sweep on record. For a
+day after a pull, an empty flight lookup is tried again in two hours rather than on the parked
+tail's weekly pace (a lookup reads FR24, not united.com). The two never add up to more than the old
 budget, so `starlink.vendor.request{vendor:united}` should not rise because of them.
 
 `trigger:sheet` has a second use since the sheet sync began moving such a tail to the front of the
 discovery queue (once, on its first listing; a look already due within 36 hours is left alone; at
 most 10 tails a read). That changes how soon the tail is read, not this number: the point is still
 emitted at the listing, from our last non-Starlink reading.
+
+Tails the sheet's Wi-Fi column marks "SL MOD" (in the shop) or "SL unvrfd" (fit not confirmed) are
+not listed and not counted. Each is looked at daily instead of on its family's interval while the
+label stands, as it was when the sheet listed it (`src/database/sheet-fit-labels.ts`; at most 60
+tails, past which every label is ignored and a warning is logged; a label moves at most 10 turns up
+a day). These looks are on top of the
+interval plan's budget, as the verifier's daily look at a disputed listing is, and under the
+ceiling below.
 
 ### The united.com check ceiling
 
@@ -1316,6 +1342,7 @@ that claim.
 | `starlink.outlook.route_backtest.checks` | `airline`, `source`: how many route months the error above pools |
 | `starlink.odds_calibration.gap_points` | `airline`, `subfleet:mainline\|express\|all`, `horizon:3d\|7d\|14d\|21d`, `arm:shown\|projected`: United's unscoped flight odds replayed once a day (src/scripts/odds-calibration.ts): every ADS-B departure of the last 14 days priced as the answer would have priced it at midnight UTC that many days before its day, from the checks and draws made by then and each tail's status then; the share of them that flew a Starlink plane minus the mean odds, in points (positive: the odds ran low). `shown` is the figure served on today's fleet, after the swap pool; `projected` adds each type's last 30 days of installs as a per-plane rate carried to the departure (src/outlook/odds-ahead.ts), applied to that pooled figure, each part on its own planes and more than a week out with the pool weighted up to `SWAP_POOL_FAR_WEIGHT` by two weeks (`swapPoolWeight`, src/scripts/leg-estimate.ts), and counted to at most 21 days (`PROJECTION_HORIZON_DAYS`): the figure a dated answer two or more days out serves. Express answers don't project (`projectsOnDate`, src/scripts/starlink-predictor.ts), so Express's `projected` arm equals `shown`. One `odds-calibration` log line per subfleet, days ahead and odds band (`0-20%` … `80-100%`) gives the count, mean shown, flown and projected; one `all` line adds the Brier score of each arm; one `all` line per family of the tail that flew (`odds-calibration UA B737-MAX9 14d all …`, logged only) gives the same by type. Beside them, per mainline or Express and days ahead: `odds-calibration-split` lines split each band by the model that priced it (`path=leg`, `number` or `cold`), `odds-calibration-depth` lines by the draws behind the price (`draws=0-9`, `10-29`, `30+`), and `odds-calibration-type` lines give each priced type with 100+ departures; each adds `off_type` (departures flown by a type the price never drew), and the first two the flown share of the rest and the distinct tails. `odds-calibration-raw` lines band the mainline departures again by the odds before the swap pool (`SWAP_POOL_WEIGHT`, src/scripts/leg-estimate.ts), each with count, mean shown and flown, and an `all` line with the Brier score, so one run shows what the pool moved. `odds-calibration-ahead` lines band the mainline departures by the projected figure twice, each arm by its own figure: `arm=fixed` with the pool at `SWAP_POOL_WEIGHT` whatever the days ahead and `arm=rising` at the weight served (the `projected` arm), with the same fields as the raw lines, so one run shows what the rising weight moved. Two `odds-calibration-labels` lines (first and last cutoff) count roster tails whose newest check, which the number model labels by, disagrees with the listing, which the flown label reads |
 | `starlink.odds_calibration.departures` | `airline`, `subfleet`, `horizon`: the departures the gap above pools |
+| `starlink.answer_record.flights` | `airline`, `outcome:right\|wrong\|unplaced_right\|unplaced_wrong\|unheard\|unclear\|late`: the yes answers that stood 24 hours before each United departure of one local date, by what then flew (src/scripts/answer-record.ts), once a day about two and a half days after the date begins. The yes is a dated flight page's own answer with no live lookup, asked every ten minutes as flights come within a day of leaving, and kept once a flight (`day_ahead_answers`, 90 days). `right`: the plane that flew, whichever it is, counts as having Starlink on the day of the count (`equippedSql`); `wrong`: it doesn't, however late the change. The rest are not checked, never counted as either: `unplaced_right` and `unplaced_wrong` a plane flew under the number at that hour but was seen on the ground at neither end, by what it would have said; `unheard` no plane heard on the flight; `unclear` planes that disagree, or one listed on a later day than it left; `late` asked under 23 hours ahead, after a server stop. The seven add up to the answers kept. One `answer-record UA day=…` log line a date carries the same counts with the date, its sweeps (288 on a whole UTC day) and how many asked about the whole fleet (`whole_fleet`: the backup feed misses changes to planes we don't expect). A run that catches up on several dates logs each; the gauge holds the last. A warning log line names any departures nobody asked about because the server was down for over a day |
 | `starlink.adsb_draws.leg_match` | `airline`, `outcome:credited\|old_route\|wrong_class\|wrong_length\|wrong_airport\|tie\|one_day_unconfirmed`: once a day with the calibration run, every ADS-B sighting of the last 90 days at a logged leg's hour (within two hours of its clock), by what the per-leg match (`legSightings`, src/scripts/starlink-predictor.ts) made of it: credited to the leg, or kept off it as flown on a route the number has since left, before the route cache held the leg for it, as a mainline plane on an Express number or the reverse, too short or too long in the air, seen on the ground at another airport, equally near two legs logged on as many days, or on a leg logged on one day that no landing on another day confirmed. A sighting at two legs' hours counts for each. One `odds calibration UA: leg sightings` log line carries the same counts |
 | `starlink.adsb_draws.routes_stamped` | `airline`: route-cache pairs (`flight_routes`) one ADS-B sweep moved `last_seen_at` forward on, from draws seen on the ground at both ends whose landing has stood 20 minutes (`stampCachedRoutesFromDraws`, src/database/adsb-flight-draws.ts). Sent every 5-min sweep, 0 included, so a stall reads as zeros rather than as no data; not sent when the sweep's draw rollup failed before the stamp. The `adsb-shadow sweep` log line ends with the same count |
 | `starlink.process.zombies` | `airline:all`: the server's exited children not yet reaped (5-min sweep). 0 while the image runs the server under `tini`; a climb means it is PID 1 again and every United check's orphaned Chromium helpers pile up as zombies toward the container's task limit |
@@ -1341,6 +1368,8 @@ Every outside source a job reads on a schedule keeps a record in `meta` (`<scope
 Thresholds, in hours: `sheet_scrape` 6, `sheet_tabs` 6, `united_site` 6, `flight_schedule` 3, `adsb` 3, `qatar_schedule` 6, `alaska_site` 72 (its good reads come in bursts with ordinary gaps of about two days), `bts` 1488 (62 days; the file is monthly), `cloudflare_ranges` 30 (read twice a day and retried hourly, so a day's failed reads), and 72 for the daily jobs (`fleet_roster`, `alaska_tracker`, `fleet_progress`, `fleet_progress_tails`, `ship_numbers`, `faa_registry`, `sec_filings`, `starlink_geofeed`).
 
 `sheet_tabs` is good only when the hourly sheet read read every tab. A read may hold up to two tabs it could not read (deleted upstream while listings still cite it, or failing to load, which includes an export with no `Reg #` or `WiFi` column): their stored listings stand while every other tab's new tails come in, and the read still counts for `sheet_scrape`, though a held tab's rows are not a current listing for a first-read count. Each held tab counts `starlink.sheet.tab_held{reason:vanished|failed}` on a read that was not refused and logs one error line each read, and the run counts `starlink.scraper.sync{source:sheet,status:partial}`; `sheet_tabs` fails with kind `partial`, so a hold that lasts past six hours raises the quiet notice below. A vanished tab stays held until a person sorts its tails and drops its gid from `FLEET_SHEETS` (src/utils/utils.ts). Three or more unreadable tabs at once fail the whole read (before holds, one was enough).
+
+`starlink.sheet.changes_held` (gauge, tags `change:added|dropped`, `airline:united`) is the number of aircraft the hourly read holds for a person because the sheet added, or dropped, more than 15 within 24 hours (`SHEET_DAILY_LIMIT`, `src/database/listing-rule.ts`). It is set on every read, 0 while nothing is held, and each read that holds any also logs one error line with their registrations. Aircraft added this way are listed but not in the count; aircraft dropped this way stay as they were. To let a batch through, look at it in the sheet, then set `SHEET_CHANGES_REVIEWED_THROUGH` in that file to a time after it and deploy.
 
 The hourly read stores a Starlink row's sheet cells only in a plain shape: the tail a registration, the Aircraft cell a model name and the Operated By cell an operator name (letters, digits, spaces and `( ) . / -`, up to 60 characters; `src/utils/outside-text.ts`). A cell of any other shape keeps its plane listed: the row stands by its registration and the listing keeps the type and operator it had (a plane new that read takes a looked-up type, or none, and the airline's name as operator). A stored type or operator of the wrong shape is not used as that fallback. A tail cell that is no registration skips its row, as it always did. Each such cell counts `starlink.sheet.cell_dropped{field:tail|aircraft|operated_by|sheet_type}` every read, and logs one warning a process naming the tail, the tab and the value, escaped and cut to 40 characters. No real cell has had another shape (25 Nov to 6 Dec 2026), so any count is an edit to the sheet worth a look.
 

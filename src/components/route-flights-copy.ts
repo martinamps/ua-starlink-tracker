@@ -30,16 +30,19 @@ const NOT_STARLINK: Partial<Record<AssignedStarlink, string>> = {
 };
 
 export function assignedWords(a: RouteFlightAssignment): string {
+  if (a.probably) return "Probably Starlink (listed, not yet verified)";
   return NOT_STARLINK[a.starlink] ?? "Starlink";
 }
 
 export function assignedTone(a: RouteFlightAssignment | null | undefined): Tone {
+  if (a?.probably) return "info";
   return a && a.starlink in NOT_STARLINK ? "neutral" : "success";
 }
 
 /** The big cell: the assigned plane's answer, else the forecast. */
 export function oddsCell(row: RouteFlightRow): string {
   const a = row.assignment;
+  if (a?.probably) return "Probably";
   if (a) return NOT_STARLINK[a.starlink] ?? "Starlink";
   return row.odds_label;
 }
@@ -126,12 +129,21 @@ export const stillFlying = (board: RouteFlightBoard): RouteFlightBoard => ({
 });
 
 /** The board's flights with a Starlink plane assigned that hasn't left yet,
- * soonest first: what the route's description and lead sentence count. */
-export function upcomingStarlink(board: RouteFlightBoard): { fn: string; t: number }[] {
+ * soonest first: what the route's description and lead sentence count. A plane
+ * we haven't checked is none of them. */
+export function upcomingStarlink(
+  board: RouteFlightBoard
+): { fn: string; t: number; probably: boolean }[] {
   return board.flights
     .flatMap((f) =>
-      f.assignment && !f.assignment.past && f.assignment.starlink !== "none"
-        ? [{ fn: f.flight_number, t: f.assignment.departure_time }]
+      f.assignment && !f.assignment.past && !(f.assignment.starlink in NOT_STARLINK)
+        ? [
+            {
+              fn: f.flight_number,
+              t: f.assignment.departure_time,
+              probably: f.assignment.probably === true,
+            },
+          ]
         : []
     )
     .sort((a, b) => a.t - b.t);
@@ -157,9 +169,14 @@ export function bestOddsRow(board: RouteFlightBoard): RouteFlightRow | null {
 export const originPlace = (board: Pick<RouteFlightBoard, "origin" | "origin_city">): string =>
   board.origin_city ? `${board.origin_city} (${board.origin})` : board.origin;
 
+/** How a board's rows are ordered (rankOdds): an assigned Starlink plane stands
+ * before any odds, so the figures alone needn't fall from row to row. */
+export const boardOrder = (rows: number): string =>
+  rows === 1 ? "" : ", flights with a Starlink plane first, then by odds";
+
 export function boardDek(board: RouteFlightBoard): string {
   const n = board.flights.length;
-  const head = `${fmt(n)} ${board.airline} nonstop${n === 1 ? "" : "s"} seen on this route in the past week, best Starlink odds first. ${board.utc_times ? "Times in UTC" : `Times local to ${originPlace(board)}`}.`;
+  const head = `${fmt(n)} ${board.airline} nonstop${n === 1 ? "" : "s"} seen on this route in the past week${boardOrder(n)}. ${board.utc_times ? "Times in UTC" : `Times local to ${originPlace(board)}`}.`;
   const day = board.weekday ? WEEKDAY_NAME[board.weekday] : null;
   return day ? `${head} Flights not seen on a ${day} are listed last.` : head;
 }

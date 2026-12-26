@@ -331,6 +331,10 @@ export interface AirlineConfig {
    * row belongs to this airline because its airline column says so, and the
    * lookups that read these variants are airline-scoped. */
   sharedOperators?: readonly Operator[];
+  /** Airlines we don't track whose own flights this airline's aircraft fly,
+   * under that airline's numbers. A stored row of one keeps its number: VA22
+   * on a Qatar 777 is Virgin Australia's flight, and QR22 is another one. */
+  fliesFor?: readonly Operator[];
   subfleets: SubfleetDef[];
   /** Carriers whose metal flies this airline's marketed flight numbers and
    * whose upcoming_flights rows are stored under their own code (AS-numbered
@@ -469,6 +473,10 @@ export interface AirlineConfig {
     status: RolloutStatus;
     statusLabel: string;
     phaseNote: string;
+    /** The same story by aircraft type at a glance, for an airline whose
+     * phaseNote runs long: the hub's home shows these lines and folds the note
+     * under them. They never say more than the note does. */
+    phaseBrief?: readonly PhaseBriefLine[];
     /** Is the tracked roster the rollout's own denominator?
      *
      * False when the roster counts aircraft the programme deliberately excludes
@@ -595,7 +603,7 @@ const AIRLINE_DEFS = {
         "{{starlinkCount}} of {{totalAircraftCount}} United aircraft have Starlink. Check any United flight by number and date.",
       ogTitle: "United Starlink Tracker: Live Fleet Rollout",
       ogDescription:
-        "Starlink Wi-Fi on any United flight, any date: odds weeks ahead, a firm yes or no once a plane is assigned, and every equipped plane by tail number.",
+        "Starlink Wi-Fi on any United flight, any date: odds weeks ahead, an answer for the plane once it's assigned, and every equipped plane by tail number.",
       keywords: "united starlink tracker, united starlink wifi",
       accentColor: "#0ea5e9",
       accentColorDim: "#0284c7",
@@ -817,6 +825,8 @@ const AIRLINE_DEFS = {
     iata: "QR",
     icao: "QTR",
     operators: [{ icao: "QTR", iata: "QR" }],
+    // Virgin Australia's Doha flights, VA1 to VA29 (api/qatar-operated.ts).
+    fliesFor: [{ icao: "VOZ", iata: "VA" }],
     // QR runs the same flight number across very different equipment day-to-day
     // (DOH-CAI may be 359 on QR1303 and 788 on QR1301 same date), so flight-
     // number partition is meaningless. One bucket; UI can break out by type.
@@ -852,6 +862,9 @@ const AIRLINE_DEFS = {
       // table and the held-back list below, which this literal precedes.
       get phaseNote() {
         return qatarPhaseNote();
+      },
+      get phaseBrief() {
+        return qatarPhaseBrief();
       },
       // Roster counts ~277 including narrowbodies and freighters the programme
       // excludes; the in-scope widebody fleet is roughly half that.
@@ -1445,6 +1458,8 @@ export interface QatarProgrammeState {
   installing: string[];
   /** Types with a report and no word from Qatar. */
   unconfirmed: string[];
+  /** Passenger types outside the announced programme. */
+  outside: string[];
   held: number;
   /** What sets the held-back aircraft apart: "second-hand or leased". */
   heldGroups: string;
@@ -1474,6 +1489,10 @@ export function qatarProgrammeState(
       .map(name),
     unconfirmed: Object.keys(phases)
       .filter((f) => phases[f] === "unconfirmed")
+      .map(name),
+    // B777F and B747F are the freighters.
+    outside: Object.keys(phases)
+      .filter((f) => phases[f] === "negative" && !f.endsWith("F"))
       .map(name),
     held: counted.length,
     heldGroups: [...new Set(counted.map((h) => h.group))].join(" or "),
@@ -1530,7 +1549,29 @@ export function qatarPhaseNote(state: QatarProgrammeState = qatarProgrammeState(
     state.unconfirmed.length > 0
       ? ` The new A321neo (A321LR) isn't confirmed: ${QATAR_A321_REPORT}.`
       : "";
-  return `${parts.join("; ")}.${unconfirmed} The A380, A330, A320, 737 and freighters are not in the announced programme.`;
+  return `${parts.join("; ")}.${unconfirmed} The ${state.outside.join(", ")} and freighters are not in the announced programme.`;
+}
+
+/** One line of a rollout at a glance: "Most", "777, 787-8". */
+export interface PhaseBriefLine {
+  label: string;
+  types: string;
+}
+
+/** qatarPhaseNote at a glance, from the same state. A type is a plain yes only
+ * while none of its aircraft is held back ("Yes: most 777s" was read as yes).
+ * Qatar's own count takes in 787-9s, so that type isn't put with the A321neo,
+ * which only a report speaks for ("Maybe, unconfirmed" was read as none known). */
+export function qatarPhaseBrief(
+  state: QatarProgrammeState = qatarProgrammeState()
+): PhaseBriefLine[] {
+  return [
+    { label: "Yes", types: state.done.join(", ") },
+    { label: "Most", types: state.doneExcept.map((t) => t.name).join(", ") },
+    { label: "Some confirmed", types: state.installing.join(", ") },
+    { label: "Maybe", types: state.unconfirmed.length > 0 ? "A321neo" : "" },
+    { label: "No plan announced", types: state.outside.join(", ") },
+  ].filter((line) => line.types !== "");
 }
 
 /** Aircraft of an airline's finished types that its type rule doesn't settle. */

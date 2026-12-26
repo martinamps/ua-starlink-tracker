@@ -28,6 +28,7 @@ import {
   updateVerifiedWifi,
 } from "../database/database";
 import { reconcileFitLineListings } from "../database/fit-line-listing";
+import { settleListings } from "../database/listing-rule";
 import { type CheckedLeg, placeSiteAircraft } from "../database/site-swap";
 import { failureKindOf, recordSourceFailure, recordSourceSuccess } from "../database/source-health";
 import { unixNow } from "../database/sql/windows";
@@ -323,6 +324,7 @@ function settleConsensus(
   opts: { tag?: string; clearOnAmbiguous?: boolean } = {}
 ): WifiConsensus {
   const { tag = "", clearOnAmbiguous = true } = opts;
+  settleListings(db, undefined, tail);
   const consensus = computeWifiConsensus(db, tail, {
     sources: OBSERVED_WIFI_SOURCES,
     airline: "UA",

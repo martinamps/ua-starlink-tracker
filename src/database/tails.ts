@@ -67,6 +67,7 @@ import {
   tailEvidence,
 } from "./sql/equipped";
 import { isCleanAirportPair } from "./sql/fragments";
+import { listedSinceSql } from "./sql/listed-not-counted";
 import { DAY_SEC, TRAILING_WINDOW_DAYS, TRAILING_WINDOW_SEC, unixNow } from "./sql/windows";
 
 /**
@@ -107,7 +108,8 @@ interface TailClassInput {
   fleet: { starlink_status: string | null; verified_wifi: string | null } | null;
   /** In getListedNotCounted's "tail" scope: a sheet listing no count includes. */
   reported: boolean;
-  /** The sheet's hangar note holds for the tail (modNoteHolds). */
+  /** The listing doesn't count yet (listingHeldSql): the sheet's hangar note
+   * (modNoteHolds), or the listing rule's hold (database/listing-rule.ts). */
   inMod?: boolean;
   /** The listing's shop exit counts (shopExitSql). */
   shopExit?: boolean;
@@ -208,6 +210,8 @@ export interface TailListing {
   found: string | null;
   /** The date is a bulk import's, so the plane was equipped on or before it. */
   foundApprox: boolean;
+  /** Since when the community sheet lists an unverified plane (listedSinceSql). */
+  listed_since: number | null;
   /** Written by our own discovery rather than the airline's fleet sheet. */
   ownDiscovery: boolean;
   /** What wrote the listing, for an airline whose own check can't say. */
@@ -563,7 +567,9 @@ export function getTailRecord(
   const row = db
     .query(
       `SELECT aircraft, OperatedBy AS operated_by, fleet, verified_wifi, verified_at,
-              DateFound AS found, sheet_gid, sheet_subfleet, ${shopExitColumnsSql("starlink_planes")},
+              DateFound AS found, sheet_gid, sheet_subfleet, listing_hold,
+              ${listedSinceSql("starlink_planes")} AS listed_since,
+              ${shopExitColumnsSql("starlink_planes")},
               ${shopExitTimelineColumnsSql("starlink_planes")}
        FROM starlink_planes WHERE TailNumber = ? AND airline = ?
        ORDER BY ${LISTING_ORDER} LIMIT 1`
@@ -572,6 +578,7 @@ export function getTailRecord(
     | (Omit<TailListing, "foundApprox" | "ownDiscovery" | "origin"> & {
         sheet_gid: string | null;
         sheet_subfleet: string | null;
+        listing_hold: string | null;
       } & ShopExitColumns &
         ShopExitTimelineColumns)
     | null;
@@ -590,6 +597,7 @@ export function getTailRecord(
           found !== null &&
           (isBulkRow(row.sheet_gid, found, flyertalkFirstSyncDays(db)) ||
             massImportDays(db, airline).has(found)),
+        listed_since: row.listed_since,
         ownDiscovery: row.sheet_gid === "discovery",
         origin: listingOrigin(row.sheet_gid),
       }
@@ -604,7 +612,7 @@ export function getTailRecord(
     listing,
     fleet,
     reported: reportedRow !== null,
-    inMod: modNoteHolds(modNote, utcToday(nowSec * 1000)),
+    inMod: modNoteHolds(modNote, utcToday(nowSec * 1000)) || !!row?.listing_hold,
     shopExit: row?.shop_exit === 1,
   });
   const equipped = kind === "verified" || kind === "listed";
@@ -812,12 +820,13 @@ export function getTailIndex(db: Database, airline: string, nowSec = unixNow()):
       verified_wifi: string | null;
       found: string | null;
       sheet_gid: string | null;
+      listing_hold: string | null;
       shop_exit: number;
     }
   >();
   for (const r of db
     .query(
-      `SELECT TailNumber AS tail, verified_wifi, DateFound AS found, sheet_gid,
+      `SELECT TailNumber AS tail, verified_wifi, DateFound AS found, sheet_gid, listing_hold,
               CASE WHEN ${shopExitSql("starlink_planes")} THEN 1 ELSE 0 END AS shop_exit
        FROM starlink_planes WHERE airline = ? ORDER BY TailNumber, ${LISTING_ORDER}`
     )
@@ -826,6 +835,7 @@ export function getTailIndex(db: Database, airline: string, nowSec = unixNow()):
     verified_wifi: string | null;
     found: string | null;
     sheet_gid: string | null;
+    listing_hold: string | null;
     shop_exit: number;
   }>) {
     if (!listings.has(r.tail)) listings.set(r.tail, r);
@@ -852,7 +862,7 @@ export function getTailIndex(db: Database, airline: string, nowSec = unixNow()):
         listing: listing && { ...listing, origin: listingOrigin(listing.sheet_gid) },
         fleet: fleet.get(tail) ?? null,
         reported: reported.has(tail),
-        inMod: fitting.has(tail),
+        inMod: fitting.has(tail) || !!listing?.listing_hold,
         shopExit: listing?.shop_exit === 1,
       });
       const equipped = kind === "verified" || kind === "listed";

@@ -13,6 +13,7 @@ import type { ScopedReader } from "../database/reader";
 import { predictLeg, predictLegDraws, soleLeg } from "../scripts/starlink-predictor";
 import { toIata } from "../utils/airport-code";
 import { airportLocalDate } from "../utils/airport-tz";
+import { resolveTailVerdict } from "./flight-verdict";
 
 /** Rows a page lists: enough to count at a glance, few enough to read on a phone. */
 export const LATEST_FLIGHTS_SHOWN = 8;
@@ -29,7 +30,17 @@ export interface LatestFlight {
   type: string | null;
   /** The plane has Starlink now, by the one equipped test. */
   starlink: boolean;
+  /** It is counted on a listing our checks haven't verified: "Probably". */
+  probably?: true;
+  /** It is listed and doesn't count yet, and no reading of ours speaks against
+   * it: neither a yes nor a no, as among the next departures. */
+  unconfirmed?: true;
 }
+
+/** A listing of the tail that doesn't count yet, with no reading against it. */
+const listingWaits = (reader: ScopedReader, tail: string, nowSec: number) =>
+  reader.assignedTails.getStarlinkPlaneByTail(tail)?.held === 1 &&
+  resolveTailVerdict(reader, tail, nowSec, false).hasStarlink === null;
 
 export function latestFlights(
   reader: ScopedReader,
@@ -42,6 +53,7 @@ export function latestFlights(
   // rest, a list of planes would sit beside a figure it didn't make.
   if (!cfg.flightHistoryModel) return [];
   const seen = new Set<string>();
+  const unverified = reader.getUnverifiedTails();
   const rows: Array<LatestFlight & { t: number }> = [];
   for (const leg of legs.slice(0, LEGS_READ)) {
     const origin = toIata(leg.departure_airport);
@@ -59,13 +71,16 @@ export function latestFlights(
         tail: d.tail,
         type: d.type ? aircraftName(d.type) : null,
         starlink: d.equipped,
+        ...(d.equipped && unverified.has(d.tail) ? { probably: true as const } : {}),
       });
     }
   }
   return rows
     .sort((a, b) => b.t - a.t)
     .slice(0, LATEST_FLIGHTS_SHOWN)
-    .map(({ t: _, ...row }) => row);
+    .map(({ t: _, ...row }) =>
+      !row.starlink && listingWaits(reader, row.tail, nowSec) ? { ...row, unconfirmed: true } : row
+    );
 }
 
 /**

@@ -1,9 +1,8 @@
 /**
- * The day a /fleet/{slug} page prints beside its count. It may move only on a
- * check the airline's site answered, and is held back while a source behind
- * the airline's pages is quiet, as /fleet's own date is. The failing checks
- * here are written by the verifiers themselves, so the rows are the shapes an
- * outage leaves in the log.
+ * The day a /fleet/{slug} page prints beside its count (count-date.ts), and
+ * what a check may do to it: only one that the airline's site answered can
+ * move it. The failing checks here are written by the verifiers themselves,
+ * so the rows are the shapes an outage leaves in the log.
  */
 
 import type { Database } from "bun:sqlite";
@@ -13,7 +12,7 @@ import { formatFactDate } from "../src/airlines/rollout-facts";
 import type { AlaskaFlightStatus, fetchAlaskaFlightStatus } from "../src/api/alaska-status";
 import { getAircraftTypePageData, setMeta } from "../src/database/database";
 import { createReaderFactory } from "../src/database/reader";
-import { checkSourceHealth, recordSourceSuccess } from "../src/database/source-health";
+import { recordSourceSuccess } from "../src/database/source-health";
 import { checkOne } from "../src/scripts/alaska-verifier";
 import {
   applyUnitedObservation,
@@ -53,7 +52,7 @@ function logRow(
   );
 }
 
-/** Five United E175s, one good read of united.com three days ago. */
+/** Five United E175s; the sheet and united.com were last read three days ago. */
 function united(goodAt = GOOD): Database {
   const db = makeSyntheticDb();
   addFleet(db, "N101SY", "confirmed", { aircraftType: "ERJ-175", verifiedWifi: "Starlink" });
@@ -62,10 +61,12 @@ function united(goodAt = GOOD): Database {
   addFleet(db, "N104SY", "unknown", { aircraftType: "E175SC", verifiedWifi: null });
   addFleet(db, "N105SY", "negative", { aircraftType: "E175SC", verifiedWifi: "None" });
   logRow(db, "UA", "N101SY", goodAt);
+  recordSourceSuccess(db, "united_site", "UA", goodAt * 1000);
+  setMeta(db, "lastUpdated", new Date(goodAt * 1000).toISOString(), "UA");
   return db;
 }
 
-/** Five Alaska E175s with one good read three days ago, and a mainline 737
+/** Five Alaska E175s, the roster pulled three days ago, and a mainline 737
  * that is next in the verifier's queue. */
 function alaska(): Database {
   const db = makeSyntheticDb();
@@ -77,6 +78,7 @@ function alaska(): Database {
     });
   }
   logRow(db, "AS", "N600QX", GOOD);
+  setMeta(db, "lastUpdated", new Date(GOOD * 1000).toISOString(), "AS");
   addFleet(db, "N644AS", "unknown", {
     airline: "AS",
     aircraftType: "Boeing 737-890",
@@ -89,8 +91,10 @@ function alaska(): Database {
   return db;
 }
 
-const statedClock = (db: Database, airline: "UA" | "AS" = "UA") =>
-  getAircraftTypePageData(db, airline, "e175")?.dataClock;
+const statedClock = (db: Database, airline: "UA" | "AS" = "UA") => {
+  const at = createReaderFactory(db)(airline).getCountedAt();
+  return at === null ? null : Math.floor(Date.parse(at) / 1000);
+};
 
 const newestRow = (db: Database, airline: "UA" | "AS" = "UA") =>
   (
@@ -170,16 +174,17 @@ describe("a United type page's day", () => {
     const db = united();
     // The shape Alaska's verifier logs for a mainline tail, newer than any United read.
     logRow(db, "AS", "N644AS", NOW, { provider: null });
+    recordSourceSuccess(db, "alaska_site", "AS", NOW * 1000);
     expect(statedClock(db)).toBe(GOOD);
     db.close();
   });
 
-  // The page then prints the stored last-updated date, itself held by quiet sources.
-  test("is empty, not the failed check's time, when no check has ever been answered", () => {
+  test("is the sheet's, not the failed check's time, when no check has ever been answered", () => {
     const db = united();
     db.query("DELETE FROM starlink_verification_log").run();
+    db.query("DELETE FROM meta WHERE key LIKE '%source_health%'").run();
     logUnitedCheckFailure(db, "N101SY", "Timeout 30000ms exceeded", OPTS);
-    expect(statedClock(db)).toBeNull();
+    expect(statedClock(db)).toBe(GOOD);
     db.close();
   });
 });
@@ -218,7 +223,9 @@ describe("an Alaska type page's day", () => {
     db.close();
   });
 
-  test("moves on a read that finds the flight, though a mainline tail's read names no provider", async () => {
+  // alaskaair.com says which plane flies, never its Wi-Fi: the roster and
+  // Alaska's own chart decide the count.
+  test("stays where it was on a read that finds the flight", async () => {
     const db = alaska();
     expect(await checkOne(db, "AS", status("N644AS", "Boeing 737-890"))).toBe("success");
     const row = db
@@ -227,55 +234,7 @@ describe("an Alaska type page's day", () => {
       )
       .get() as { has_starlink: number | null; wifi_provider: string | null; error: string | null };
     expect(row).toEqual({ has_starlink: null, wifi_provider: null, error: null });
-    expect(statedClock(db, "AS")).toBeGreaterThanOrEqual(NOW);
-    db.close();
-  });
-});
-
-describe("a quiet source behind the airline's pages", () => {
-  const HOUR_MS = 3600 * 1000;
-  const nowMs = NOW * 1000;
-  const quietFrom = nowMs - 2 * DAY * 1000;
-
-  /** united.com answered an hour ago; the sheet scrape last worked two days
-   * ago, unless `sheetBack`. */
-  async function scene(sheetBack: boolean): Promise<Database> {
-    const db = united(NOW - 3600);
-    setMeta(db, "lastUpdated", new Date(nowMs).toISOString(), "UA");
-    recordSourceSuccess(db, "sheet_scrape", "UA", quietFrom);
-    recordSourceSuccess(db, "united_site", "UA", nowMs - HOUR_MS);
-    recordSourceSuccess(db, "flight_schedule", "ALL", nowMs);
-    recordSourceSuccess(db, "fleet_roster", "UA", nowMs);
-    const quiet = async () => checkSourceHealth(db, { now: nowMs, notify: async () => true });
-    await quiet();
-    if (sheetBack) {
-      recordSourceSuccess(db, "sheet_scrape", "UA", nowMs);
-      await quiet();
-    }
-    return db;
-  }
-
-  test("holds the day at that source's last good read, where /fleet's date is held", async () => {
-    const db = await scene(false);
-    expect(statedClock(db)).toBe(quietFrom / 1000);
-    expect(createReaderFactory(db)("UA").getLastUpdatedRaw()).toBe(
-      new Date(quietFrom).toISOString()
-    );
-    db.close();
-  });
-
-  test("lets it go when the source returns", async () => {
-    const db = await scene(true);
-    expect(statedClock(db)).toBe(NOW - 3600);
-    db.close();
-  });
-
-  test("never moves the day later than the newest answered check", async () => {
-    const db = united();
-    // united.com quiet since yesterday; its last answered row is older still.
-    recordSourceSuccess(db, "united_site", "UA", nowMs - DAY * 1000);
-    await checkSourceHealth(db, { now: nowMs, notify: async () => true });
-    expect(statedClock(db)).toBe(GOOD);
+    expect(statedClock(db, "AS")).toBe(GOOD);
     db.close();
   });
 });
@@ -297,7 +256,6 @@ describe("what still runs on the log's own clock", () => {
        VALUES ('UA', 'mainline_wb', '788', 12, 0, 1, 0, '8/29 1am', ?)`
     ).run(NOW - 15 * DAY);
     const d = getAircraftTypePageData(db, "UA", "787");
-    expect(d?.dataClock).toBe(NOW - 20 * DAY);
     expect(d?.logClock).toBe(NOW);
     expect(d?.pipeline).toBeNull();
     db.close();

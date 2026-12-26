@@ -17,7 +17,7 @@ import { usualAnswer } from "./usual";
 
 /** Figures that are themselves the answer; any other figure is a count or a
  * percent, whose band the tone already carries. */
-const ANSWER_FIGURES = new Set(["Yes", "No", "Depends", "No history yet"]);
+const ANSWER_FIGURES = new Set(["Yes", "No", "Depends", "Not sure yet", "No history yet"]);
 
 export function flightAnswerKey(facts: FlightFacts): string {
   const a = facts.nextAssigned;

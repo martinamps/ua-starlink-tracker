@@ -23,6 +23,7 @@ import {
   getLikelyShopExits,
   getRecentShopExits,
   getStarlinkPlaneByTail,
+  reconcileConsensus,
   updateDatabase,
   updateFlights,
   updateVerifiedWifi,
@@ -315,7 +316,7 @@ describe("the note and the ferry: a listing of our own, counted on the exit alon
     ).toBe(false);
     expect(countStarlinkPlanes(db, "UA")).toBe(2);
 
-    // Nor does the sheet's listing now: the line closed on 19 Dec 2026
+    // Nor does the sheet's listing now: the line closed on 20 Dec 2026
     // (SHOP_EXIT_LINES' closedAt), so the jet waits for a Starlink read.
     sheetRead(db, ["N76529"], []);
     expect(counted(db, "N76529")).toBe(false);
@@ -541,7 +542,7 @@ describe("five days at most, and taken back at once on a read that says not Star
     db.close();
   });
 
-  test("a sheet listing doesn't keep a jet read on another provider past day five; the note says so", () => {
+  test("a sheet listing keeps a jet past day five, whatever was read before it; the note says so", () => {
     const db = makeFreshDb();
     // N47412 was read on Thales before its fit (rosterJet); N47413 was never read.
     rosterJet(db, "N47412");
@@ -562,9 +563,12 @@ describe("five days at most, and taken back at once on a read that says not Star
       expect(listingOf(db, tail)?.sheet_gid, tail).toBe("100");
       expect(countedAt(db, tail, end - 1), tail).toBe(true);
     }
-    // Past day five only the jet our checks never read stays counted.
-    expect(countedAt(db, "N47412", end + 60)).toBe(false);
-    expect(countedAt(db, "N47413", end + 60)).toBe(true);
+    // The hourly read still finds both there when the five days end.
+    setSystemTime(new Date((end + 30) * 1000));
+    sheetRead(db, ["N47412", "N47413"], []);
+    setSystemTime();
+    reconcileConsensus(db, end + 60);
+    for (const tail of ["N47412", "N47413"]) expect(countedAt(db, tail, end + 60), tail).toBe(true);
 
     const note = shopExitNote({
       station: "MLB",
@@ -576,7 +580,7 @@ describe("five days at most, and taken back at once on a read that says not Star
     expect(note).not.toContain("If neither the sheet lists it");
     expect(note).toContain("five days after that flight, this count ends then");
     expect(note).toContain(
-      "that listing keeps it counted past that day only where our checks hold no settled reading of another provider"
+      "that listing keeps it counted past that day unless our checks then read another provider"
     );
     db.close();
   });
@@ -824,7 +828,7 @@ describe("what a visitor is told, and what reads it", () => {
 
     const page = await get(db, "/fleet/N47412");
     expect(page.status).toBe(200);
-    expect(page.body).toContain("Yes, not yet verified");
+    expect(page.body).toContain("probably has Starlink.");
     expect(page.body).toContain("notes have this aircraft being fitted with Starlink");
     expect(page.body).toContain(
       "found by our flight data leaving the Starlink installation line the community fleet sheet's notes named"

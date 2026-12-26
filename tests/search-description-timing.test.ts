@@ -95,14 +95,14 @@ test("both kinds of flight site are covered", () => {
 });
 
 describe("the flight checker's description", () => {
-  test("United's is the one it always had", async () => {
+  test("United's promises the aircraft's own answer, never a firm one", async () => {
     for (const site of unitedLike) {
       const short = siteAirline(site).shortName;
       const d = descriptions(await page(site, "/check-flight"));
-      const site_ = `Enter your ${short} flight number and date to see if your plane has Starlink Wi-Fi: a firm yes or no once the aircraft is assigned, and odds before that.`;
+      const site_ = `Enter your ${short} flight number and date to see if your plane has Starlink Wi-Fi: an answer for the aircraft itself once it's assigned, and odds before that.`;
       expect(d).toEqual({
         meta: site_,
-        og: `Enter your ${short} flight number and date: a firm yes or no once the aircraft is assigned, odds before that.`,
+        og: `Enter your ${short} flight number and date: an answer for the aircraft itself once it's assigned, odds before that.`,
         jsonLd: site_,
       });
     }

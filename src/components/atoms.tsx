@@ -3,12 +3,20 @@ import { aircraftName } from "../airlines/aircraft-families";
 import {
   ownCountAsOf,
   ownCountCredit,
+  ownCountCreditShort,
   trackedAirlineOrder,
   trackingMethod,
   typeSumCredit,
   typeSumParts,
 } from "../airlines/published-count";
-import { AIRLINES, type AirlineConfig, airlineHomeUrl } from "../airlines/registry";
+import {
+  AIRLINES,
+  type AirlineConfig,
+  type PhaseBriefLine,
+  SITES,
+  airlineHomeUrl,
+  airlineSlug,
+} from "../airlines/registry";
 import type { AirlineFactsEntry } from "../airlines/rollout-facts";
 import type { PopularFlight } from "../database/database";
 import type { PerAirlineStat, RecentInstall } from "../types";
@@ -16,8 +24,9 @@ import { routePlannerPath } from "../utils/airport-renames";
 import { denominatorIsPublishable } from "../utils/share-cards";
 import { PROVIDER_LABEL } from "./fleet/providers";
 import { operatorName } from "./home/aircraft-list";
-import { ButtonLink, Chip, Eyebrow, Panel } from "./layout";
+import { ButtonLink, Chip, Eyebrow, HUB_CHECK_ANCHOR, LINK, Panel } from "./layout";
 import { listedNotYetVerified } from "./newly-equipped-page";
+import { tailAnswerHref } from "./tail-link";
 import { fmt, monthDay, pct } from "./ui/format";
 import { Meter } from "./ui/meter";
 import { Pill, type Tone } from "./ui/tone";
@@ -315,6 +324,54 @@ function AirlineCountLine({
   );
 }
 
+/**
+ * A by-type rollout at a glance, for an airline whose phaseNote is too long to
+ * stand between two rows: which types have it, where to ask about one flight,
+ * and the note itself, whole, in a fold under them. The fold is plain markup,
+ * so it opens without a script and a search engine or assistant reads it.
+ */
+function PhaseAtAGlance({
+  cfg,
+  lines,
+  note,
+}: {
+  cfg: AirlineConfig;
+  lines: readonly PhaseBriefLine[];
+  note: string | undefined;
+}) {
+  return (
+    <div className="mt-1 text-sm text-secondary">
+      <dl className="flex flex-wrap gap-x-5">
+        {lines.map((l) => (
+          <React.Fragment key={l.label}>
+            <div>
+              <dt className="inline font-semibold text-primary">{l.label}:</dt>{" "}
+              <dd className="inline">{l.types}</dd>
+            </div>{" "}
+          </React.Fragment>
+        ))}
+      </dl>{" "}
+      <p>
+        Your plane can change:{" "}
+        <a href={`#${HUB_CHECK_ANCHOR}`} className={LINK}>
+          check your flight
+        </a>
+      </p>{" "}
+      <details>
+        <summary className="cursor-pointer pt-2 pb-1 text-accent hover:underline">
+          Details, dates and sources
+        </summary>{" "}
+        <p>{note}</p>{" "}
+        <p className="mt-2">
+          <a href={`/airlines/${airlineSlug(cfg)}`} className={LINK}>
+            {cfg.name}, type by type →
+          </a>
+        </p>
+      </details>
+    </div>
+  );
+}
+
 export function AirlineProgressList({ stats }: { stats: PerAirlineStat[] }) {
   const rows = trackedAirlineOrder(
     stats
@@ -325,6 +382,7 @@ export function AirlineProgressList({ stats }: { stats: PerAirlineStat[] }) {
     <ul className="divide-y divide-subtle">
       {rows.map(({ stat, cfg, published }) => {
         const publishable = published.basis === "tracked" && shareIsPublishable(cfg, stat);
+        const brief = cfg.rollout.phaseBrief;
         return (
           <React.Fragment key={cfg.code}>
             <li className="py-3 first:pt-0 last:pb-0">
@@ -337,7 +395,9 @@ export function AirlineProgressList({ stats }: { stats: PerAirlineStat[] }) {
               <div className="flex flex-wrap items-center justify-end gap-x-3 gap-y-1">
                 <span className="flex flex-1 flex-wrap items-baseline gap-x-2">
                   <a
-                    href={stat.href || "#"}
+                    // The home lists no aircraft of a hubContentOnly airline, so
+                    // stat.href's ?filter= would land on an empty list there.
+                    href={cfg.hubContentOnly ? `/airlines/${airlineSlug(cfg)}` : stat.href || "#"}
                     className="font-display text-base text-primary hover:text-accent transition-colors"
                   >
                     {cfg.name}
@@ -364,7 +424,7 @@ export function AirlineProgressList({ stats }: { stats: PerAirlineStat[] }) {
                   </span>
                 </div>
               ) : published.basis === "type" ? (
-                <p className="mt-1 text-sm text-secondary">{stat.phaseNote}</p>
+                !brief && <p className="mt-1 text-sm text-secondary">{stat.phaseNote}</p>
               ) : (
                 <p className="mt-1 text-sm text-secondary">
                   <strong className="font-semibold text-primary tabular-nums">
@@ -374,7 +434,7 @@ export function AirlineProgressList({ stats }: { stats: PerAirlineStat[] }) {
                   {published.basis !== "tracked" && (
                     <>
                       {published.basis === "airline"
-                        ? `, ${ownCountCredit(cfg, published)}`
+                        ? `, ${(brief ? ownCountCreditShort : ownCountCredit)(cfg, published)}`
                         : `: ${typeSumParts(published)}, ${typeSumCredit(published)}`}{" "}
                       {!published.reportedBy && "("}
                       <a
@@ -389,9 +449,14 @@ export function AirlineProgressList({ stats }: { stats: PerAirlineStat[] }) {
                     </>
                   )}
                   .{published.basis === "type-sum" && " The total is our sum of those counts."}{" "}
-                  {stat.phaseNote}
+                  {!brief && stat.phaseNote}
                 </p>
               )}{" "}
+              {brief && (
+                <>
+                  <PhaseAtAGlance cfg={cfg} lines={brief} note={stat.phaseNote} />{" "}
+                </>
+              )}
               {(stat.installs30d ?? 0) > 0 && (
                 <p className="mt-1 text-xs text-muted">
                   +{fmt(stat.installs30d ?? 0)} in the last 30 days
@@ -405,6 +470,12 @@ export function AirlineProgressList({ stats }: { stats: PerAirlineStat[] }) {
     </ul>
   );
 }
+
+/** A plane's own page on its airline's site; where that has none, the site's
+ * home with the tail typed into its list. The list holds only some of the
+ * planes, so on a site with pages it can say "No aircraft match" of a new one. */
+const newPlaneHref = (code: AirlineConfig["code"], tail: string) =>
+  tailAnswerHref(SITES.airline, tail, code) ?? airlineHomeUrl(code, { q: tail });
 
 export function RecentInstallsFeed({
   items,
@@ -437,7 +508,7 @@ export function RecentInstallsFeed({
                   {g.rows.map((r) => (
                     <React.Fragment key={r.TailNumber}>
                       <a
-                        href={airlineHomeUrl(g.cfg.code, { q: r.TailNumber })}
+                        href={newPlaneHref(g.cfg.code, r.TailNumber)}
                         className="flex items-center gap-2 px-2 py-1 rounded hover:bg-surface-elevated transition-colors group"
                       >
                         <span className="font-mono text-xs text-primary group-hover:text-accent transition-colors w-16">

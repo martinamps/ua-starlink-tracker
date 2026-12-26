@@ -4,13 +4,14 @@
  * sentence with nothing around it, so it carries everything that keeps it
  * true alone: the flight, the departure's date and airports, the tail, and
  * the time the assignment was last seen. When the number is expected to fly
- * sooner on a plane we have no answer for (types.ts, UnheldDeparture), it
- * opens with that departure instead, and the assigned one follows under its
- * date. An aircraft no list of ours names (AssignedDeparture.byType) opens
+ * sooner on a plane we have no answer for, or its sooner flight is listed as
+ * cancelled (types.ts, UnheldDeparture), it opens with that departure instead,
+ * and the assigned one follows under its date. An aircraft no list of ours names (AssignedDeparture.byType) opens
  * with its type's count in the same frame: the share as the word, the count
  * after the aircraft.
  */
 import { aircraftName } from "../../airlines/aircraft-families";
+import { cancelledClause, cancelledDoubt } from "../../client/flight-answer";
 import { article } from "../../utils/grammar";
 import {
   capitalize,
@@ -24,7 +25,14 @@ import {
 } from "../ui/format";
 import type { AssignedDeparture, FlightFacts, UnheldDeparture } from "./types";
 
-function aircraftPhrase(a: AssignedDeparture): string {
+/** What an assigned plane's answer is worded from, whichever read named it. */
+export type NamedPlane = Pick<
+  AssignedDeparture,
+  "hasStarlink" | "verified" | "basis" | "listing" | "tail" | "aircraft" | "wifi" | "ahead"
+> & { byType?: { probability: number; counted: string } };
+
+/** `short` where no listingClause follows, so the phrase says it all. */
+function aircraftPhrase(a: NamedPlane, short = false): string {
   const name = a.aircraft ? aircraftName(a.aircraft) : "aircraft";
   const plane = `${article(name)} ${name}`;
   // The type's count, said after it, is what this page holds of its Wi-Fi.
@@ -34,6 +42,7 @@ function aircraftPhrase(a: AssignedDeparture): string {
     if (a.basis?.by === "type")
       return `${plane} (every ${a.basis.airline} ${name} has Starlink Wi-Fi)`;
     if (a.basis) return `${plane} on our list of Starlink aircraft`;
+    if (a.listing && !short) return plane;
     return a.verified
       ? `${plane} with Starlink Wi-Fi`
       : `${plane} listed with Starlink Wi-Fi that we have not verified yet`;
@@ -43,29 +52,26 @@ function aircraftPhrase(a: AssignedDeparture): string {
   return `${plane} with ${a.wifi} Wi-Fi, not Starlink`;
 }
 
-/** The words that open the page in place of an answer (see firmAnswer). */
+/** The listing's own sentences, after the one that names its plane. */
+const listingClause = (a: NamedPlane) => (a.listing ? ` ${a.listing}` : "");
+
+/** The words that open the page in place of an answer (see unheldAnswer). */
 const unheldWord = (u: UnheldDeparture) => (u.named ? "Not answered here" : "Not known yet");
 
 /**
- * What we hold of the departure the page opens on instead of an answer. Its
- * time is that day's own only when `scheduled`; another day's clock time does
- * not show the number flies that day, so the sentence says it has no schedule
- * for it and where the time comes from.
+ * Why the page opens on this departure without an answer. Its time is not
+ * given: it is that day's own only when `scheduled`, and the list below says
+ * which. A day read from other days' times has no schedule, so the sentence
+ * never claims that the number flies on it.
  */
-function unheldReason(flight: FlightFacts, u: UnheldDeparture): string {
-  const { time } = zonedDeparture(u.expected, u.zone);
-  const that = `that day's ${flight.airlineName} flight ${flight.flightNumber}`;
+function unheldReason(u: UnheldDeparture): string {
   if (u.origin === null) {
     return u.sameDayLeg
-      ? `we have no schedule, route or aircraft for another departure of ${that}, and the days we know do not settle whether it still makes one`
-      : `we have no schedule or aircraft for ${that}, and it flies different routes on the days we know`;
+      ? "it may make another departure that day, and we have no schedule or aircraft for one"
+      : "its route varies by day, and we have no schedule or aircraft for this one";
   }
-  if (u.named) {
-    return `an aircraft is on record for ${that}, scheduled to leave ${u.origin} at ${time}, and that day's page says what we know of it`;
-  }
-  return u.scheduled
-    ? `we have no aircraft for ${that}, scheduled to leave ${u.origin} at ${time}`
-    : `we have no schedule or aircraft for ${that}, which leaves ${u.origin} at about ${time} on other days`;
+  if (u.named) return "that day's page says what we know of its aircraft";
+  return u.scheduled ? "we have no aircraft for it" : "we have no schedule or aircraft for it";
 }
 
 /** That day's check, for the leg the opening names: without the leg the
@@ -78,47 +84,103 @@ export function unheldDateHref(flightNumber: string, u: UnheldDeparture): string
   return leg ? `${base}?origin=${leg.origin}&destination=${leg.destination}` : base;
 }
 
-/** "ROC to ORD on " before the day, or nothing where no route is named. */
-const unheldLeg = (u: UnheldDeparture) =>
-  u.origin === null ? "" : `${u.origin} to ${u.destination} on `;
+/** "UA837 from SFO to NRT on Friday, December 25, 2026": the departure as the
+ * opening names it, before and after its plane is found. */
+export function unheldOn(
+  flightNumber: string,
+  u: Pick<UnheldDeparture, "origin" | "destination" | "expected" | "zone">
+): string {
+  const leg = u.origin === null ? "" : ` from ${u.origin} to ${u.destination}`;
+  return `${flightNumber}${leg} on ${zonedLongDate(u.expected, u.zone)}`;
+}
 
 /**
- * The words firmLead opens with; the page sets them apart as the answer. The
- * assigned aircraft's verdict, unless the number is expected to fly sooner on
- * a plane we have no answer for: then the opening names that leg and day and
- * says we do not know, so a later departure's yes is never the first word
- * read at the gate.
+ * The words the page opens with, set apart as its answer, where the number is
+ * expected to fly before the assigned departure on a plane we have no answer
+ * for: they name that flight and day and say we do not know, or that it is
+ * cancelled, so a later departure's yes is never the first word read at the
+ * gate.
  */
-export const firmAnswer = (a: AssignedDeparture, unheld?: UnheldDeparture | null) =>
-  unheld
-    ? `${unheldWord(unheld)} for ${unheldLeg(unheld)}${zonedLongDate(unheld.expected, unheld.zone)}`
-    : a.byType
-      ? typeWord(a.byType.probability)
-      : a.hasStarlink
-        ? a.verified
+export function unheldAnswer(
+  flight: Pick<FlightFacts, "flightNumber">,
+  u: UnheldDeparture
+): string {
+  const on = unheldOn(flight.flightNumber, u);
+  return u.cancelled ? `${on} ${cancelledClause([u.cancelled])}` : `${unheldWord(u)} for ${on}`;
+}
+
+/** unheldAnswer in its whole sentence: why we do not know, or whom to ask
+ * about a cancelled flight. */
+export function unheldSentence(
+  flight: Pick<FlightFacts, "flightNumber" | "airlineName">,
+  u: UnheldDeparture
+): string {
+  const answer = unheldAnswer(flight, u);
+  if (!u.cancelled) return `${answer}: ${unheldReason(u)}.`;
+  return [`${answer}.`, cancelledDoubt([u.cancelled]), `Check with ${flight.airlineName}.`]
+    .filter(Boolean)
+    .join(" ");
+}
+
+/** The assigned aircraft's verdict: the word firmLead opens with when no
+ * sooner departure takes its place. */
+export const firmAnswer = (a: NamedPlane) =>
+  a.byType
+    ? typeWord(a.byType.probability)
+    : a.hasStarlink
+      ? a.ahead?.unsure
+        ? "Planned"
+        : a.verified
           ? "Yes"
-          : "Likely yes"
+          : // Our checks can settle a United plane; no check settles the others'.
+            a.basis
+            ? "Likely yes"
+            : "Probably"
+      : a.ahead?.unsure
+        ? "Not so far"
         : "No";
 
 /** The airline's count for the type, as the dated answer words it: a type
  * with none connected is "not yet", never our own no. */
 const typeWord = (p: number) => (p <= 0 ? "Not yet" : `${capitalize(sharePhrase(p))} chance`);
 
+/** What the opening says in unheldSentence's place once a look-up has named
+ * the plane: the same departure, with the answer where "Not known yet" stood.
+ * `on` is unheldOn's. A type's count is the API's own sentence, which names
+ * the plane. */
+export function foundOpening(on: string, a: NamedPlane): { verdict: string; why: string } {
+  if (a.byType) {
+    const word = a.byType.probability <= 0 ? firmAnswer(a) : `${firmAnswer(a)} of Starlink`;
+    return { verdict: `${word} for ${on}`, why: `: ${a.byType.counted}` };
+  }
+  return {
+    verdict: `${firmAnswer(a)} for ${on}`,
+    why: `: it is assigned ${a.tail}, ${aircraftPhrase(a)}.${listingClause(a)}`,
+  };
+}
+
 export function firmLead(
   flight: FlightFacts,
   a: AssignedDeparture,
   unheld?: UnheldDeparture | null
 ): string {
-  const answer = firmAnswer(a, unheld);
   const on = zonedLongDate(a.departure, a.departureZone);
   const counted = a.byType ? ` ${a.byType.counted}` : "";
   if (unheld) {
-    return `${answer}: ${unheldReason(flight, unheld)}. The next departure we have an answer for, from ${a.origin} to ${a.destination} on ${on}, is assigned ${a.tail}, ${aircraftPhrase(a)}, as of ${utcDateTime(a.seenAt)}.${counted}`;
+    // The opening has just named the leg and the year; only what differs is said again.
+    const leg =
+      unheld.origin === a.origin && unheld.destination === a.destination
+        ? ""
+        : ` from ${a.origin} to ${a.destination}`;
+    const year = zonedLongDate(unheld.expected, unheld.zone).slice(-6);
+    const day = on.endsWith(year) ? on.slice(0, -6) : on;
+    return `${unheldSentence(flight, unheld)} On ${day}, ${flight.flightNumber}${leg} is assigned ${a.tail}, ${aircraftPhrase(a)}, as of ${utcDateTime(a.seenAt)}.${counted}${listingClause(a)}`;
   }
-  return `${answer}: as of ${utcDateTime(a.seenAt)}, ${flight.airlineName} flight ${flight.flightNumber} from ${a.origin} to ${a.destination} on ${on} is assigned ${a.tail}, ${aircraftPhrase(a)}.${counted}`;
+  return `${firmAnswer(a)}: as of ${utcDateTime(a.seenAt)}, ${flight.airlineName} flight ${flight.flightNumber} from ${a.origin} to ${a.destination} on ${on} is assigned ${a.tail}, ${aircraftPhrase(a)}.${counted}${listingClause(a)}`;
 }
 
-/** Said once, right under the lead: the one thing that can make it wrong. */
+/** Said once, right under the lead: the one thing that can make it wrong. A
+ * answer hours ahead says its own (AssignedDeparture.ahead) in its place. */
 export const SWAP_CAVEAT =
   "Aircraft can be swapped before departure, so check your date again on the day you fly.";
 
@@ -142,7 +204,7 @@ export function firmDescription(
 ): string {
   if (unheld) return unheldDescription(flight, a, max, unheld);
   const said = (seen: string) =>
-    `${firmAnswer(a)}: as of ${seen}, ${flight.flightNumber} ${a.origin}–${a.destination} on ${zonedShortDate(a.departure, a.departureZone)} is assigned ${a.tail}, ${aircraftPhrase(a)}.`;
+    `${firmAnswer(a)}: as of ${seen}, ${flight.flightNumber} ${a.origin}–${a.destination} on ${zonedShortDate(a.departure, a.departureZone)} is assigned ${a.tail}, ${aircraftPhrase(a, true)}.`;
   if (a.byType) {
     // The count is the answer, so every form keeps it: whole where it fits,
     // then its figures, then whose it is.
@@ -180,27 +242,50 @@ function unheldDescription(
   // The year rides on the assigned date alone; the unheld day is at most two before it.
   const day = zonedDeparture(unheld.expected, unheld.zone).date;
   const word = unheldWord(unheld);
-  const leg =
-    unheld.origin === null
-      ? flight.flightNumber
-      : `${flight.flightNumber} ${unheld.origin}–${unheld.destination}`;
+  const leg = shortLeg(flight, unheld);
   const why = unheld.named ? "see that date" : "no aircraft yet";
   const byType = a.byType
     ? ` (${typeWord(a.byType.probability).toLowerCase()}, by its type's count)`
     : "";
-  const assigned = `${zonedShortDate(a.departure, a.departureZone)}: ${a.origin}–${a.destination} is assigned ${a.tail}, ${aircraftPhrase(a)}${byType}`;
+  const assigned = `${zonedShortDate(a.departure, a.departureZone)}: ${a.origin}–${a.destination} is assigned ${a.tail}, ${aircraftPhrase(a, true)}${byType}`;
   const seen = monthDay(a.seenAt);
   // Every form names the flight and both legs (the unheld one where a route
   // is named for it): the title beside it names the assigned leg alone. A
   // long aircraft phrase gives up the hour it was seen at, then the reason,
   // then the day it was seen, and nothing else.
-  const forms = [
-    `${word} for ${leg} on ${day}: ${why}. ${assigned}, as of ${utcDayTime(a.seenAt)}.`,
-    `${word} for ${leg} on ${day}: ${why}. ${assigned}, as of ${seen}.`,
-    `${word} for ${leg} on ${day}. ${assigned}, as of ${seen}.`,
-    `${leg}, ${day}: ${word.toLowerCase()}. ${assigned}, as of ${seen}.`,
-  ];
+  const off = unheld.cancelled && cancelledClause([unheld.cancelled]);
+  const forms = off
+    ? [
+        `${leg} on ${day} ${off}. ${assigned}, as of ${utcDayTime(a.seenAt)}.`,
+        `${leg} on ${day} ${off}. ${assigned}, as of ${seen}.`,
+      ]
+    : [
+        `${word} for ${leg} on ${day}: ${why}. ${assigned}, as of ${utcDayTime(a.seenAt)}.`,
+        `${word} for ${leg} on ${day}: ${why}. ${assigned}, as of ${seen}.`,
+        `${word} for ${leg} on ${day}. ${assigned}, as of ${seen}.`,
+        `${leg}, ${day}: ${word.toLowerCase()}. ${assigned}, as of ${seen}.`,
+      ];
   return (
-    forms.find((f) => f.length <= max) ?? `${leg}, ${day}: ${word.toLowerCase()}. ${assigned}.`
+    forms.find((f) => f.length <= max) ??
+    `${leg}, ${day}: ${off ? off.replace(/^is /, "") : word.toLowerCase()}. ${assigned}.`
   );
+}
+
+const shortLeg = (flight: FlightFacts, u: UnheldDeparture) =>
+  u.origin === null ? flight.flightNumber : `${flight.flightNumber} ${u.origin}–${u.destination}`;
+
+/**
+ * The search description of a page that opens with a cancelled departure and
+ * holds no assigned one after it. `usual`: the page's figure for other dates,
+ * said when the whole of it fits.
+ */
+export function cancelledDescription(
+  flight: FlightFacts,
+  u: UnheldDeparture & { cancelled: { confirmed: boolean } },
+  max: number,
+  usual: string | null
+): string {
+  const said = `${shortLeg(flight, u)} on ${zonedShortDate(u.expected, u.zone)} ${cancelledClause([u.cancelled])}. Check with ${flight.airlineName}.`;
+  const whole = usual ? `${said} ${usual}` : said;
+  return whole.length <= max ? whole : said;
 }

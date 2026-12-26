@@ -1,3 +1,4 @@
+import { unixNow } from "../../database/sql/windows";
 import type { AnswerKind } from "../../observability/view-words";
 import {
   bandLabel,
@@ -17,6 +18,7 @@ import {
 import { PROB_TIER_TONE, type Tone } from "../ui/tone-classes";
 import { sightingsAnswer } from "./sightings";
 import type { FlightFacts } from "./types";
+import { unseenLead } from "./unseen";
 
 /** The undated answer in the page's sentence, and the same answer as a figure
  * for the share picture. One branch each, so the two cannot disagree. */
@@ -57,6 +59,16 @@ export function usualAnswer(flight: FlightFacts): UsualAnswer {
   if (rule?.aircraft) return aircraftAnswer(flight.airlineName, rule.aircraft, rule);
   if (rule && rule.probability !== null) {
     const band = bandLabel(rule.label);
+    if (rule.unseen) {
+      return {
+        sentence: `${unseenLead(fn, rule.unseen, unixNow())}. If it still flies, it's on ${band} aircraft, and every one has Starlink.`,
+        figure: "Not sure yet",
+        caption: QUESTION,
+        tone: "neutral",
+        kind: "unknown",
+        basis: "band",
+      };
+    }
     if (rule.probability >= 1) {
       return {
         sentence: `Yes: ${fn} flies ${band} aircraft, and every one has Starlink.`,
@@ -168,6 +180,30 @@ function aircraftAnswer(
 }
 
 export const usualSummary = (flight: FlightFacts): string => usualAnswer(flight).sentence;
+
+/** A type rule of all or nothing: no date can change the answer. */
+export const typeSettled = (flight: FlightFacts) =>
+  !flight.prediction?.n_observations &&
+  !!flight.typeRule &&
+  !flight.typeRule.aircraft &&
+  flight.typeRule.probability !== null &&
+  (flight.typeRule.probability >= 1 || flight.typeRule.probability <= 0);
+
+/** A sentence carried on after a colon. One that opens with the airline's name
+ * (the CRJ450 route note: "United named this route…") keeps its capital. */
+const midLine = (sentence: string, names: readonly string[]) =>
+  names.some((n) => sentence.startsWith(`${n} `)) ? sentence : lowerFirst(sentence);
+
+/** The flight has a number to quote for other dates, not just "no history yet". */
+const hasUsualFigure = (flight: FlightFacts) =>
+  !!flight.prediction?.n_observations || !!flight.typeRule || flight.observedTotal > 0;
+
+/** "On other dates: about 12% Starlink odds…", beside an answer for one date;
+ * null with nothing to say of the others. `names`: the airline's. */
+export const otherDatesLine = (flight: FlightFacts, names: readonly string[]): string | null =>
+  !typeSettled(flight) && hasUsualFigure(flight)
+    ? `On other dates: ${midLine(usualSummary(flight), names)}`
+    : null;
 
 /** " from DEN to ORD", or nothing: the leg that priced the odds. */
 const legWords = (leg: FlightFacts["oddsLeg"]) =>

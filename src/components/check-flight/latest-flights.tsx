@@ -4,7 +4,7 @@
  * that plane has Starlink now. Beneath a forecast it is the forecast's
  * evidence, counted in a sentence; elsewhere it sits with the number's history.
  */
-import React from "react";
+import React, { type ReactNode } from "react";
 import type { SiteConfig } from "../../airlines/registry";
 import type { LatestFlight } from "../../api/latest-flights";
 import { isoDateDaysAgo } from "../../database/sql/windows";
@@ -13,14 +13,27 @@ import { LINK, Section } from "../layout";
 import { tailHref } from "../tail-link";
 import { fmt, monthDay, weekdayName } from "../ui/format";
 
-/** "3 of the last 8 UA1492 departures we saw were on a plane that has Starlink now." */
+/** "3 of the last 8 UA1492 departures we saw were on a plane that has Starlink now."
+ * A plane whose listing doesn't count yet is counted beside them, never as one
+ * without Starlink. */
 export function latestFlightsCount(fn: string, flights: readonly LatestFlight[]): string {
   const n = flights.length;
   const k = flights.filter((f) => f.starlink).length;
+  const guessed = flights.filter((f) => f.starlink && f.probably).length;
+  const waits = flights.filter((f) => f.unconfirmed).length;
   if (n === 1) {
-    return `The last ${fn} departure we saw was on a plane that ${k === 1 ? "has" : "doesn't have"} Starlink now.`;
+    if (waits === 1) {
+      return `The last ${fn} departure we saw was on a plane whose Starlink isn't confirmed yet.`;
+    }
+    const has = k === 0 ? "doesn't have" : guessed > 0 ? "probably has" : "has";
+    return `The last ${fn} departure we saw was on a plane that ${has} Starlink now.`;
   }
-  return `${fmt(k)} of the last ${fmt(n)} ${fn} departures we saw ${k === 1 ? "was" : "were"} on a plane that has Starlink now.`;
+  const count = `${fmt(k)} of the last ${fmt(n)} ${fn} departures we saw ${k === 1 ? "was" : "were"} on a plane that`;
+  const beside =
+    waits > 0 ? `; ${fmt(waits)} ${waits === 1 ? "was" : "were"} on one not confirmed yet` : "";
+  if (guessed === 0) return `${count} has Starlink now${beside}.`;
+  if (guessed === k) return `${count} probably has Starlink now${beside}.`;
+  return `${count} has Starlink now, or probably has it (${fmt(guessed)})${beside}.`;
 }
 
 /**
@@ -50,6 +63,7 @@ export function LatestFlights({
   fn,
   flights,
   belowOdds,
+  odds,
   earlierWeighed = false,
   nowSec,
   id = "latest-flights",
@@ -60,6 +74,8 @@ export function LatestFlights({
   flights: readonly LatestFlight[];
   /** Placed under a forecast: say how the two relate. */
   belowOdds: boolean;
+  /** The odds themselves, on a page whose opening left them to this list. */
+  odds?: ReactNode;
   /** The odds also weigh departures older than the listed ones. */
   earlierWeighed?: boolean;
   nowSec: number;
@@ -73,7 +89,11 @@ export function LatestFlights({
     <Section title={`Latest ${fn} flights`} id={id} className={className}>
       <p className="mb-3 text-sm text-secondary text-pretty">
         {latestFlightsCount(fn, flights)}
-        {belowOdds && <span data-odds-note=""> {oddsWeighNote(earlierWeighed)}</span>}
+        {odds ? (
+          <span data-odds-note=""> {odds}</span>
+        ) : (
+          belowOdds && <span data-odds-note=""> {oddsWeighNote(earlierWeighed)}</span>
+        )}
       </p>
       <ul className="divide-y divide-subtle text-sm">
         {flights.map((f) => {
@@ -100,9 +120,15 @@ export function LatestFlights({
                   </div>
                 </div>{" "}
                 <span
-                  className={`shrink-0 whitespace-nowrap ${f.starlink ? "text-success" : "text-muted"}`}
+                  className={`shrink-0 whitespace-nowrap ${f.probably ? "text-secondary" : f.starlink ? "text-success" : "text-muted"}`}
                 >
-                  {f.starlink ? "Starlink" : "No Starlink"}
+                  {f.probably
+                    ? "Probably Starlink"
+                    : f.starlink
+                      ? "Starlink"
+                      : f.unconfirmed
+                        ? "Not confirmed"
+                        : "No Starlink"}
                 </span>
               </li>{" "}
             </React.Fragment>

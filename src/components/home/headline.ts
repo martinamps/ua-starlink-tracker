@@ -1,5 +1,6 @@
-import type { AirlineConfig } from "../../airlines/registry";
+import { type AirlineConfig, verifierReadsWifi } from "../../airlines/registry";
 import type { AirlineChartCount } from "../../database/roster";
+import type { FleetStats } from "../../types";
 import { denominatorIsPublishable } from "../../utils/share-cards";
 import { fmt, pct } from "../ui/format";
 
@@ -49,4 +50,21 @@ export function homeHeadline(
     // must never state a higher share than the page under it.
     share: pct(n, total),
   };
+}
+
+/**
+ * What the count is made of, where our own checks could verify every plane in
+ * it: "798 confirmed on united.com, 5 probable". Null for an airline whose site
+ * shows no Wi-Fi, and where every plane counted is verified.
+ */
+export function countSplit(
+  cfg: AirlineConfig,
+  fleetStats: FleetStats | null | undefined
+): string | null {
+  if (!fleetStats || !verifierReadsWifi(cfg)) return null;
+  const { express, mainline } = fleetStats;
+  const probable = express.unverified + mainline.unverified;
+  if (probable <= 0) return null;
+  const verified = express.starlink + mainline.starlink - probable;
+  return `${fmt(verified)} confirmed on ${cfg.verifySite}, ${fmt(probable)} probable`;
 }

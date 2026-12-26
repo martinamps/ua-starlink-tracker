@@ -14,6 +14,7 @@ import {
 } from "../database/database";
 import { type DayCountState, dayCountStates, recordDayCounts } from "../database/day-counts";
 import { scheduleReadRow } from "../database/sql/fragments";
+import { recordYearClose } from "../database/year-close";
 import {
   GAUGES,
   metrics,
@@ -512,6 +513,12 @@ export function startFreshnessEmitter(db: Database): JobHandle {
         recordDayCounts(db);
       } catch (err) {
         logError("Storing the day's counts failed", err);
+      }
+      // Apart from the count, so a year page's copy can never cost it.
+      try {
+        recordYearClose(db);
+      } catch (err) {
+        logError("Storing the year's closing list failed", err);
       }
       emitDataFreshness(db);
     },

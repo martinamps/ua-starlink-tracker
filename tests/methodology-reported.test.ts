@@ -85,8 +85,8 @@ describe("a reported United aircraft, case by case", () => {
 
       const tailPage = await text(db, `/fleet/${TAIL}`);
       if (counts) {
-        expect(sentence).toContain('it is in our count, shown as "Yes, not yet verified"');
-        expect(tailPage).toContain("Yes, not yet verified");
+        expect(sentence).toContain('it is in our count, shown as "Probably"');
+        expect(tailPage).toContain(`${TAIL} probably has Starlink.`);
         expect(tailPage).toContain("It is in our count.");
       } else {
         expect(sentence).toContain("it is not in our count until");

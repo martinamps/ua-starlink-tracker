@@ -13,7 +13,7 @@ import { fleetRoster } from "../src/database/roster";
 import { capToQuietSources } from "../src/database/source-health";
 import { createApp } from "../src/server/app";
 import { requestMemo, withRequestMemo } from "../src/utils/ttl-cache";
-import { bodyOf, snapshotInMemory } from "./helpers";
+import { addFlight, bodyOf, mcpTool, snapshotInMemory } from "./helpers";
 
 /** Every statement run while `on`, as SQL text plus its bound values. */
 function recordStatements(db: Database) {
@@ -91,6 +91,41 @@ describe("home reads each answer once per visit", () => {
     }
     expect(runs.filter((r) => STATS.test(r)).length).toBeGreaterThan(0);
     expect(repeated(runs, STATS)).toEqual([]);
+  });
+});
+
+// The anchor reads every route an airline has on record. The hub's comparison
+// asked for it nine times on one route, most of the answer's time.
+describe("a route comparison reads each airline's newest sighting once", () => {
+  const hub = SITES.airline.canonicalHost;
+  const recorded = () => {
+    const db = snapshotInMemory();
+    const inAnHour = Math.floor(Date.now() / 1000) + 3600;
+    addFlight(db, "N37502", "UA123", "ORD", inAnHour, { arrivalAirport: "RIC" });
+    const { runs, state } = recordStatements(db);
+    const app = createApp(db);
+    state.on = true;
+    return { app, runs };
+  };
+  const readsOnce = (runs: string[]) => {
+    const airlines = runs
+      .filter((r) => r.includes("AS anchor"))
+      .map((r) => JSON.parse(r.slice(r.lastIndexOf("AS anchor") + "AS anchor".length))[2]);
+    expect(airlines).toContain("UA");
+    expect(airlines).toEqual([...new Set(airlines)]);
+  };
+
+  test("on the hub's address", async () => {
+    const { app, runs } = recorded();
+    const path = "/api/compare-route?origin=ORD&destination=RIC";
+    expect((await bodyOf(app, path, hub)).status).toBe(200);
+    readsOnce(runs);
+  });
+
+  test("in the assistants' tool", async () => {
+    const { app, runs } = recorded();
+    await mcpTool(app, hub, "predict_route_starlink", { origin: "ORD", destination: "RIC" });
+    readsOnce(runs);
   });
 });
 

@@ -208,6 +208,68 @@ describe("buildShareCardSpecs", () => {
   });
 });
 
+describe("an airline whose page leads with its own count", () => {
+  const CHART = { installed: 171, total: 379, asOf: "2026-12-01" };
+  const withChart = (chart?: typeof CHART): Summary => ({
+    airlines: [{ ...airlineRow("AS", 50), ...(chart ? { airlineCount: chart } : {}) }],
+  });
+  // Dated finds that would draw our curve and stamp our own date.
+  const data: ApiData = {
+    starlinkPlanes: [{ DateFound: "2026-05-01" }, { DateFound: "2026-05-20" }],
+    lastUpdated: "2026-12-19T00:00:00.000Z",
+  };
+  const cards = async (summary: Summary) => {
+    const [og] = await buildCardSpecs(summary, async () => data, NOW);
+    const [share] = buildShareCardSpecs(summary, () => data.lastUpdated);
+    return { og: og.params, share: share.params };
+  };
+
+  test("both cards give that count, whose it is, what it includes and its own date", async () => {
+    const { og, share } = await cards(withChart(CHART));
+    for (const card of [og, share]) {
+      expect(card.get("count")).toBe("171");
+      expect(card.get("sub")).toBe("OF 379 PLANES HAVE STARLINK, PER ALASKA");
+      expect(card.get("note")).toBe("HAWAIIAN A321NEO & A330 INCLUDED");
+      expect(card.get("date")).toBe("2026-12-01");
+      // Neither our count nor our fleet list's total beside the airline's.
+      expect([...card.values()].join(" ")).not.toMatch(/\b(50|100)\b/);
+    }
+    // Our finds are no history of the airline's count.
+    expect(og.get("series")).toBe("");
+  });
+
+  test("without that count, ours returns with its own date and says whose aircraft it counts", async () => {
+    const impossible = { ...CHART, installed: 380 };
+    for (const summary of [withChart(), withChart(impossible)]) {
+      const { og, share } = await cards(summary);
+      for (const card of [og, share]) {
+        expect(card.get("count")).toBe("50");
+        expect(card.get("note")).toBe("ALASKA-OPERATED ONLY");
+        expect(card.get("date")).toBe("2026-12-19");
+      }
+      expect(og.get("series")).not.toBe("");
+      expect(share.get("sub")).toBe("OF 100 AIRCRAFT HAVE STARLINK");
+    }
+  });
+
+  test("an airline with no partner fleet carries no note", async () => {
+    const summary: Summary = { airlines: [airlineRow("UA", 50), airlineRow("HA", 42)] };
+    const specs = [
+      ...(await buildCardSpecs(summary, noData, NOW)),
+      ...buildShareCardSpecs(summary),
+    ].filter((s) => s.params.get("layout") === "count");
+    expect(specs).toHaveLength(4);
+    for (const s of specs) expect(s.params.get("note"), s.file).toBe("");
+  });
+
+  test("the template draws every value the cards send", async () => {
+    const template = readFileSync(join(import.meta.dir, "..", "static", "og.html"), "utf8");
+    const specs = await buildCardSpecs(withChart(CHART), async () => data, NOW);
+    const sent = new Set(specs.flatMap((s) => [...s.params.keys()]));
+    for (const key of sent) expect(template, key).toContain(`q.get("${key}")`);
+  });
+});
+
 describe("nightly workflow delivers every generated card", () => {
   // The commit step's globs ARE the delivery path: the server reads STATIC_DIR
   // from the image's own tree (Dockerfile COPY . ., generate-og never runs at

@@ -76,7 +76,7 @@ function searchReach(t: AircraftTiming, airlineName: string): string {
 }
 
 /** The flight checker's search descriptions (meta, then og). Only an airline
- * whose own check reads the Wi-Fi is promised a firm yes or no; odds are
+ * whose own check reads the Wi-Fi is promised the plane's own answer; odds are
  * named only where the check gives them before the aircraft is known. */
 export function checkerDescriptions(
   t: AircraftTiming,
@@ -84,11 +84,11 @@ export function checkerDescriptions(
   shortName: string,
   odds: boolean
 ): { site: string; og: string } {
-  // United's sentences predate this module and are kept word for word.
+  // Never a "firm yes or no": a plane only the fleet sheet lists gets "probably".
   if (t.by === "airline") {
     return {
-      site: `Enter your ${shortName} flight number and date to see if your plane has Starlink Wi-Fi: a firm yes or no once the aircraft is assigned, and odds before that.`,
-      og: `Enter your ${shortName} flight number and date: a firm yes or no once the aircraft is assigned, odds before that.`,
+      site: `Enter your ${shortName} flight number and date to see if your plane has Starlink Wi-Fi: an answer for the aircraft itself once it's assigned, and odds before that.`,
+      og: `Enter your ${shortName} flight number and date: an answer for the aircraft itself once it's assigned, odds before that.`,
     };
   }
   const reach = searchReach(t, airlineName);

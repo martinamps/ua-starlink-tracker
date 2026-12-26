@@ -123,7 +123,7 @@ function expectKind(e: Entry, host: string, notVerified: boolean) {
     expect(e.title, what).not.toContain("now has Starlink");
     expect(e.summary, what).not.toContain("first observed with Starlink");
     expect(e.summary, what).toContain(
-      "is listed with Starlink and is in this tracker&apos;s count"
+      "probably has Starlink: it is listed with it and is in this tracker&apos;s count"
     );
     expect(e.summary, what).toMatch(/not settled/);
   } else {
@@ -408,7 +408,7 @@ describe("the hub's home: its lists carry the mark", () => {
     const panel = html.slice(from, html.indexOf('id="answers"', from));
     return new Map(
       panel
-        .split(/<a href="[^"]*[?&]q=/)
+        .split(/<a href="[^"]*(?:[?&]q=|\/fleet\/)/)
         .slice(1)
         .map((row) => [row.match(/^([A-Z0-9-]+)/)?.[1] ?? "", row] as const)
     );
@@ -441,6 +441,20 @@ describe("the hub's home: its lists carry the mark", () => {
       "N777ZZ",
       "N779ZZ",
     ]);
+  });
+
+  test("Recent installs opens each plane's own page where its airline's site has them", async () => {
+    const db = seeded();
+    const app = createApp(db);
+    const html = await home(db);
+    const panel = html.slice(html.indexOf("Recent installs"), html.indexOf('id="answers"'));
+    const links = [...panel.matchAll(/<a href="(https:[^"]+)"/g)].map((m) => new URL(m[1]));
+    expect(links.length).toBe(5);
+    for (const { host, pathname, search } of links) {
+      const paged = host === UA_HOST || host === AS_HOST;
+      expect(`${host}${pathname}${search}`).toMatch(paged ? /\/fleet\/N\w+$/ : /\/\?.*q=/);
+      expect((await app.dispatch(req(pathname + search, host))).status).toBe(200);
+    }
   });
 
   test("the aircraft table marks each row the rule calls listed, and no other", async () => {

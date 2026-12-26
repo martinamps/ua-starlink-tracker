@@ -7,7 +7,8 @@
  */
 import type { RouteFlightBoard } from "../api/route-flights";
 import {
-  allConfirmed,
+  everyLegReadsYes,
+  legReadsYes,
   shownAtLeastOne,
   shownJoint,
   shownLegProbability,
@@ -71,11 +72,14 @@ interface Itinerary {
   joint_probability: number;
   at_least_one_probability: number;
   total_flight_hours?: number | null;
-  /** Σ leg odds × leg hours: with total_flight_hours, the figure the list is ranked by. */
+  /** Σ leg odds × leg hours, a leg on a plane known to have no Starlink left
+   * out: with total_flight_hours, the figure the list is ranked by. */
   expected_starlink_hours?: number | null;
   /** "same_day": each connection leaves after the previous leg usually lands. */
   schedule?: "same_day" | "unknown";
   connection_minutes?: Array<number | null>;
+  /** Door to door, connections included; null when the legs' times aren't known. */
+  elapsed_hours?: number | null;
 }
 
 interface Baseline {
@@ -144,8 +148,8 @@ function renderLeg(leg: Leg): string {
   const p = shownLegProbability(leg);
   const color = probColor(p);
   const [from, to] = leg.route.split("-").map(esc);
-  // An assigned verified plane reads as its flight page reads it: Yes.
-  const label = leg.confirmed ? "Yes" : flightLabel(leg.probability, leg.n_observations);
+  // An assigned verified plane reads as its flight page reads it.
+  const label = legReadsYes(leg) ? "Yes" : flightLabel(leg.probability, leg.n_observations);
   const odds = `<div class="flex items-center gap-2">${probBars(p, color)}<span class="text-xs w-10 text-right tabular-nums" style="color:${color}">${label}</span></div>`;
   if (leg.flight_number === "(any)") {
     return `<div class="flex items-center justify-between py-2 border-l-2 border-subtle pl-3 ml-1"><div class="text-sm"><div class="font-mono text-muted">${from} → ${to}</div><div class="text-xs text-muted">We know no flight here that connects. Find one before you count on this trip.</div></div>${odds}</div>`;
@@ -250,19 +254,17 @@ function flightPath(legs: Leg[]): string {
 function starlinkTime(it: Itinerary): string {
   const total = it.total_flight_hours;
   if (typeof total !== "number" || total <= 0) return "";
-  if (allConfirmed(it.legs)) {
+  if (everyLegReadsYes(it.legs)) {
     return `<div class="text-xs text-muted mb-3">~${fmtHours(total)} flying, all on Starlink planes</div>`;
   }
-  const expected = it.legs.some((l) => l.confirmed)
-    ? it.legs.reduce<number | null>(
-        (sum, l) =>
-          sum === null || typeof l.duration_hours !== "number"
-            ? null
-            : sum + shownLegProbability(l) * l.duration_hours,
-        0
-      )
-    : it.expected_starlink_hours;
-  if (typeof expected !== "number") return "";
+  if (typeof it.expected_starlink_hours !== "number") return "";
+  if (it.legs.some((l) => typeof l.duration_hours !== "number")) return "";
+  // The API's hours, which leave out a leg on a plane known to have no
+  // Starlink, and the swap allowance of each leg that says Yes.
+  const expected = it.legs.reduce(
+    (sum, l) => sum + (shownLegProbability(l) - l.probability) * (l.duration_hours ?? 0),
+    it.expected_starlink_hours
+  );
   return `<div class="text-xs text-muted mb-3">~${fmtHours(expected)} of ~${fmtHours(total)} flying expected on Starlink (${probLabel(expected / total)})</div>`;
 }
 
@@ -276,18 +278,24 @@ function renderItinerary(it: Itinerary, rank: number): string {
   const headerP = full ? shownJoint(legs) : shownAtLeastOne(legs);
   // A nonstop is one flight: its own number, a share until it has history.
   const headerPct =
-    full && allConfirmed(legs)
+    full && everyLegReadsYes(legs)
       ? "Yes"
       : legs.length === 1
         ? flightLabel(headerP, legs[0].n_observations)
         : probLabel(headerP);
   const headerLabel = full ? (direct ? "Starlink" : "all legs") : "at least one leg";
   const headerColor = probColor(headerP);
-  const flying =
-    typeof it.total_flight_hours === "number" ? ` · ${fmtHours(it.total_flight_hours)} flying` : "";
+  // The line below gives the hours in the air; how long the trip takes is what
+  // a connection is traded against the nonstop by.
+  const time =
+    typeof it.elapsed_hours === "number"
+      ? ` · ~${fmtHours(it.elapsed_hours)} total trip`
+      : typeof it.total_flight_hours === "number"
+        ? ` · ${fmtHours(it.total_flight_hours)} flying`
+        : "";
   const badge = direct
     ? '<span class="text-xs text-accent">Nonstop</span>'
-    : `<span class="text-xs text-muted">via <span class="font-mono">${via.map(esc).join("→")}</span> · ${via.length} stop${via.length > 1 ? "s" : ""}${flying}</span>`;
+    : `<span class="text-xs text-muted">via <span class="font-mono">${via.map(esc).join("→")}</span> · ${via.length} stop${via.length > 1 ? "s" : ""}${time}</span>`;
   const airports = `<span>${origin}</span>${via.map((v) => `<span class="text-center flex-1">${esc(v)}</span>`).join("")}${direct ? '<span class="flex-1"></span>' : ""}<span>${dest}</span>`;
   return `<div class="itin-card bg-surface border border-subtle rounded-lg p-4 mb-3 hover:border-accent/50 transition-colors"><div class="flex items-center justify-between mb-3"><div class="flex items-center gap-3"><span class="text-xs text-muted tabular-nums">#${rank}</span>${badge}</div><div class="font-display text-right" style="color:${headerColor}">${headerPct} <span class="text-xs text-muted font-normal">${headerLabel}</span></div></div>${starlinkTime(it)}<div class="mb-3"><div class="flex items-center gap-2 text-xs font-mono text-muted mb-1">${airports}</div>${flightPath(legs)}</div><div class="space-y-1">${legRows(it)}</div></div>`;
 }
@@ -308,7 +316,12 @@ function baselineHtml(b: Baseline | null | undefined): string {
       : b.established === false
         ? "Nonstop baseline, a flight seen once this week (may not run on your date): ~"
         : "Nonstop baseline: ~";
-  return `<div class="text-xs text-muted mb-3 leading-relaxed">${label}${flightLabel(b.probability, b.n_observations ?? 1)} Starlink · ~${fmtHours(b.expected_starlink_hours)} Starlink of ~${fmtHours(b.duration_hours)} flying${baselineDay(b)}</div>`;
+  // No hours of a plane known to have no Starlink, as on a trip's card.
+  const hours =
+    b.on_date?.basis === "no_starlink"
+      ? ""
+      : `~${fmtHours(b.expected_starlink_hours)} Starlink of `;
+  return `<div class="text-xs text-muted mb-3 leading-relaxed">${label}${flightLabel(b.probability, b.n_observations ?? 1)} Starlink · ${hours}~${fmtHours(b.duration_hours)} flying${baselineDay(b)}</div>`;
 }
 
 /** The nonstop's plane on the searched day, as its dated flight page names it. */
@@ -320,7 +333,7 @@ function baselineDay(b: Baseline): string {
       ? "a Starlink plane is assigned"
       : d.basis === "unassigned"
         ? "no Starlink plane so far"
-        : `on ${esc(d.tail ?? "a plane")}, no Starlink`;
+        : `on ${esc(d.tail ?? "a plane")}, no Starlink so far`;
   return ` · ${esc(monthDay(d.date))}: ${plane}`;
 }
 
@@ -658,10 +671,8 @@ export function wireRoutePlanner(): void {
     // keyboard stays up for as long as a box holds the focus, over the lower
     // half of the answer. With a mouse the focus stays where it is: a
     // keyboard user keeps their place in the form.
-    const held = document.activeElement;
-    if ((held === originInput || held === destInput) && window.matchMedia(TOUCH_SCREEN).matches) {
-      held.blur();
-    }
+    const held = [originInput, destInput].find((box) => box === document.activeElement);
+    if (held && window.matchMedia(TOUCH_SCREEN).matches) held.blur();
     backInForm = false;
     inFlight?.abort();
     const ctrl = new AbortController();

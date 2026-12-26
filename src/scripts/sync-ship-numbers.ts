@@ -15,7 +15,7 @@ import { initializeDatabase, setMeta, updateShipNumber } from "../database/datab
 import { recordSyncOutcome } from "../database/source-health";
 import { COUNTERS, metrics, normalizeAirlineTag } from "../observability/metrics";
 import { BROWSER_USER_AGENT } from "../utils/constants";
-import { info, error as logError } from "../utils/logger";
+import { info, error as logError, warn } from "../utils/logger";
 
 const SHIP_SHEET_ID = "1ZlYgN_IZmd6CSx_nXnuP0L0PiodapDRx3RmNkIpxXAo";
 const SHIP_SHEET_GIDS = [
@@ -76,6 +76,38 @@ export function shipSyncStatus(r: Omit<ShipSyncResult, "status">): ShipSyncStatu
   return r.changed === 0 ? "noop" : "success";
 }
 
+/** The last three digits of United's ship number are the registration's on
+ * nearly every 737, 757-300 and 787. It is no rule for the Airbuses, 767s and
+ * 777s, so it only decides between two tails that claim one number. */
+const numberFitsTail = (ship: string, tail: string) =>
+  tail.replace(/\D/g, "").endsWith(ship.slice(-3));
+
+/**
+ * Each tail's ship number once no two tails hold one. On 23 Dec 2026 the sheet
+ * had 7496 on N17496 and on N37498: the wrong plane's page showed it, and a
+ * united.com page for #7496 was read as whichever of the two came last out of
+ * the database. The number stays with the one claimant it fits; where it fits
+ * none or several, nobody holds it. A tail that loses it is left with none: the
+ * number it should have is in no source we read.
+ */
+export function settleShipNumbers(claims: ReadonlyMap<string, string>): Map<string, string | null> {
+  const claimants = new Map<string, string[]>();
+  for (const [tail, ship] of claims) claimants.set(ship, [...(claimants.get(ship) ?? []), tail]);
+  const settled = new Map<string, string | null>();
+  for (const [ship, tails] of claimants) {
+    const fits = tails.length > 1 ? tails.filter((t) => numberFitsTail(ship, t)) : tails;
+    for (const tail of tails) {
+      settled.set(tail, fits.length === 1 && fits[0] === tail ? ship : null);
+    }
+    if (tails.length > 1) {
+      warn(
+        `Ship number ${ship} is on ${tails.join(" and ")}; ${fits.length === 1 ? `kept for ${fits[0]}` : "kept for neither"}`
+      );
+    }
+  }
+  return settled;
+}
+
 export async function syncShipNumbers(deps: {
   db: Database;
   fetchSheet?: (gid: number) => Promise<string>;
@@ -83,6 +115,12 @@ export async function syncShipNumbers(deps: {
   const { db } = deps;
   const fetchGid = deps.fetchSheet ?? fetchSheet;
   const counts = { fetchedGids: 0, failedGids: 0, rowsSeen: 0, changed: 0 };
+  const roster = db.query("SELECT tail_number, ship_number FROM united_fleet").all() as Array<{
+    tail_number: string;
+    ship_number: string | null;
+  }>;
+  const known = new Set(roster.map((r) => r.tail_number));
+  const claims = new Map<string, string>();
 
   for (const gid of SHIP_SHEET_GIDS) {
     let csv: string;
@@ -103,9 +141,22 @@ export async function syncShipNumbers(deps: {
       const ship = cols[2]?.replace(/"/g, "").trim();
       if (!tail || !ship || !AIRLINES.UA.tailPattern.test(tail)) continue;
       counts.rowsSeen++;
-      counts.changed += updateShipNumber(db, tail, ship);
+      if (known.has(tail)) claims.set(tail, ship);
     }
   }
+  const onSheet = new Set(claims.values());
+  db.transaction(() => {
+    for (const { tail_number: tail, ship_number: ship } of roster) {
+      if (!ship || claims.has(tail)) continue;
+      // Not met this time: its tab failed to load and its claim stands, or the
+      // sheet has dropped it, and then a number it gives another tail is free.
+      if (counts.failedGids > 0 || !onSheet.has(ship)) claims.set(tail, ship);
+      else counts.changed += updateShipNumber(db, tail, null);
+    }
+    for (const [tail, ship] of settleShipNumbers(claims)) {
+      counts.changed += updateShipNumber(db, tail, ship);
+    }
+  })();
 
   const status = shipSyncStatus(counts);
   metrics.increment(COUNTERS.SCRAPER_SYNC, {

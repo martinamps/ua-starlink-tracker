@@ -11,6 +11,7 @@ import { AIRLINES } from "../src/airlines/registry";
 import { resolveFlightVerdict } from "../src/api/check-flight-core";
 import {
   ASSIGNMENT_EMPTY_CACHE_MIN_LEAD,
+  ASSIGNMENT_EMPTY_NEAR_TTL,
   ASSIGNMENT_EMPTY_TTL,
   FR24_BREAKER_BASE_SEC,
   FR24_REQUEST_BUCKET_PER_MIN,
@@ -202,7 +203,7 @@ describe("request-path throttle breaker", () => {
 });
 
 describe("empty-result caching", () => {
-  test("far-out empties are cached briefly; near-term empties re-poll", async () => {
+  test("an empty answer is kept for ten minutes far out, and for one near departure", async () => {
     const spy = countingFetcher();
     const farNow = TARGET - ASSIGNMENT_EMPTY_CACHE_MIN_LEAD - 60;
     await cachedFlightAssignments("UA10", TARGET, farNow);
@@ -212,7 +213,9 @@ describe("empty-result caching", () => {
     expect(spy.calls).toBe(2);
 
     await cachedFlightAssignments("UA11", TARGET, T0);
-    await cachedFlightAssignments("UA11", TARGET, T0 + 1);
+    await cachedFlightAssignments("UA11", TARGET, T0 + ASSIGNMENT_EMPTY_NEAR_TTL - 1);
+    expect(spy.calls).toBe(3);
+    await cachedFlightAssignments("UA11", TARGET, T0 + ASSIGNMENT_EMPTY_NEAR_TTL);
     expect(spy.calls).toBe(4);
   });
 });

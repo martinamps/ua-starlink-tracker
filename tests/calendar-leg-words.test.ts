@@ -1,0 +1,82 @@
+/**
+ * A calendar entry whose yes is for one leg of the day: a first leg that has
+ * landed is one that left, not one still waiting for a plane, and a leg that
+ * is cancelled is said so once, with whom to ask.
+ *
+ * Seeded through the real writers with the clock pinned; no outside request.
+ */
+
+import type { Database } from "bun:sqlite";
+import { afterEach, beforeEach, expect, setSystemTime, test } from "bun:test";
+import { SITES } from "../src/airlines/registry";
+import { setAssignmentFetcher } from "../src/api/flight-verdict";
+import { updateFlights } from "../src/database/database";
+import { noteLeftDepartures } from "../src/database/left-departures";
+import { createApp } from "../src/server/app";
+import { addFleet, addPlane, bodyOf, makeFreshDb, utc } from "./helpers";
+
+const HOUR = 3600;
+const FN = "UA540";
+/** EWR to DEN at 8 AM and DEN to SFO at noon, each on its own clock. */
+const FIRST = utc("2026-12-24T13:00:00Z");
+const leg = (from: string, to: string, departure_time: number) => ({
+  flight_number: FN,
+  departure_airport: from,
+  arrival_airport: to,
+  departure_time,
+  arrival_time: departure_time + 2 * HOUR,
+});
+const A = leg("EWR", "DEN", FIRST);
+const B = leg("DEN", "SFO", FIRST + 6 * HOUR);
+const clock = (at: number) => setSystemTime(new Date(at * 1000));
+
+let db: Database;
+beforeEach(() => {
+  clock(FIRST - 2 * HOUR);
+  setAssignmentFetcher(async () => []);
+  db = makeFreshDb();
+  addPlane(db, "N1YES", "Starlink", { aircraft: "Boeing 737-900" });
+  addFleet(db, "N1YES", "confirmed", { verifiedWifi: "Starlink", verifiedAt: FIRST - 24 * HOUR });
+  updateFlights(db, "N1YES", [A, B]);
+});
+afterEach(() => {
+  setAssignmentFetcher(null);
+  setSystemTime();
+  db.close();
+});
+
+async function entry() {
+  const path = `/cal/${FN}/2026-12-24.ics`;
+  const { text } = await bodyOf(createApp(db), path, SITES.united.canonicalHost);
+  const lines = text.replace(/\r\n /g, "").replace(/\\([,;])/g, "$1");
+  return {
+    title: lines.match(/SUMMARY:(.*)\r/)?.[1],
+    said: lines.match(/DESCRIPTION:(.*)\r/)?.[1].split("\\n")[1],
+  };
+}
+
+test("a first leg that has landed has left", async () => {
+  clock(FIRST + HOUR);
+  noteLeftDepartures(db, ["UA"], [{ ...A, departed_at: FIRST + 600 }], FIRST + HOUR, "N1YES");
+  clock(FIRST + 3.5 * HOUR);
+  updateFlights(db, "N1YES", [B]);
+  expect(await entry()).toEqual({
+    title: "UA540 · Starlink ✅ DEN→SFO, EWR→DEN already left · N1YES",
+    said: "Not the whole flight: the yes is for DEN → SFO; EWR → DEN has already left.",
+  });
+});
+
+test("a leg that may be cancelled is said so once", async () => {
+  updateFlights(db, "N1YES", [A, { ...B, cancelled: true }]);
+  const { title, said } = await entry();
+  expect(title).toBe("UA540 · Starlink ✅ EWR→DEN, DEN→SFO may be cancelled · N1YES");
+  expect(said).toBe("Not the whole flight: the yes is for EWR → DEN.");
+  const { text } = await bodyOf(
+    createApp(db),
+    `/cal/${FN}/2026-12-24.ics`,
+    SITES.united.canonicalHost
+  );
+  const body = text.replace(/\r\n /g, "").match(/DESCRIPTION:(.*)\r/)?.[1] ?? "";
+  expect(body.match(/may be cancelled/g)).toHaveLength(1);
+  expect(body).toContain("Its DEN → SFO leg may be cancelled. Check with United.");
+});
