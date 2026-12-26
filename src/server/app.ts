@@ -146,6 +146,7 @@ import {
   conversionForSlug,
   conversionOddsNote,
 } from "../airlines/type-conversions";
+import { afterNo, checksEndedOn, lastCheckClause } from "../airlines/united-checks";
 import { resolveAirline } from "../api/airline-status";
 import type { FallbackSegment } from "../api/flight-verdict";
 import {
@@ -1820,7 +1821,7 @@ function checkFlightBody(
         message: withLegNote(
           `${noSentence(verdict, summary)}${verdict.fr24Error ? ` ${SWAP_DEGRADED_NOTE}` : ""}`,
           verdict
-        ),
+        ).concat(summary.unconfirmed ? "" : afterNo(cfg.verifySite)),
         ...legField(verdict),
         ...cancelledFields(verdict),
         ...partField(summary),
@@ -2125,7 +2126,7 @@ async function checkAnyFlight(
         reason: withLegNote(
           `${summary.partNo ? `${verdict.normalized} ${summary.partNo.leg}: ` : legPrefix(verdict)}${a.tail} (${a.aircraft}) — verified ${wifiLabel(a.wifi)} WiFi, not Starlink.${summary.partNo?.rest ? ` ${summary.partNo.rest}` : ""}`,
           verdict
-        ),
+        ).concat(summary.unconfirmed ? "" : afterNo(cfg.verifySite)),
         ...legField(verdict),
         ...cancelledFields(verdict),
         ...partField(summary),
@@ -2750,6 +2751,7 @@ const apiMismatches: Handler = ({ reader, tenant }) => {
   const summary = reader.getVerificationSummary();
   const mismatches = reader.getWifiMismatches();
   const listedNotCounted = reader.getListedNotCounted();
+  const ended = checksEndedOn("united.com");
   // Only where our own check reads Wi-Fi is there a verified tier to count
   // and a check to date (United). Every other host's feed is unchanged.
   const cfg = tenantConfig(tenant);
@@ -2818,7 +2820,14 @@ const apiMismatches: Handler = ({ reader, tenant }) => {
       checks_since_listed: r.checks_since_listed,
       date_found: r.DateFound,
     })),
-    ...(counted && { notes: MISMATCH_NOTES }),
+    ...(counted && {
+      notes: {
+        ...MISMATCH_NOTES,
+        ...(ended && {
+          checks_stopped: `We no longer check aircraft on united.com. The last check it answered was on ${ended}, and attempts after that gave no reading. No re-check follows, whatever has_flight_to_check says.`,
+        }),
+      },
+    }),
   };
   return json(response, { pretty: true });
 };
@@ -3203,7 +3212,7 @@ const SITE_PAGES: SitePage[] = [
       const site = resolveSite(h);
       return site && !verifierReadsWifi(siteAirline(site))
         ? `- [How to check a flight](https://${h}/how-to-check) — step-by-step guide to checking a flight, and what each answer means`
-        : `- [How to check a flight](https://${h}/how-to-check) — step-by-step guide to a verified answer`;
+        : `- [How to check a flight](https://${h}/how-to-check) — step-by-step guide to ${site && checksEndedOn(siteAirline(site).verifySite) ? "checking a flight, and what each answer means" : "a verified answer"}`;
     },
   },
   {
@@ -3722,7 +3731,10 @@ function llmsKeyFacts(
   const checkedSites = codes
     .flatMap((code) => AIRLINES[code] ?? [])
     .filter(verifierReadsWifi)
-    .map((cfg) => ` our own checks of ${cfg.verifySite},`)
+    .map((cfg) => {
+      const ended = checksEndedOn(cfg.verifySite);
+      return ` our own checks of ${cfg.verifySite}${ended ? ` until ${ended}` : ""},`;
+    })
     .join("");
   const callLine = calls.length
     ? `\n- ${calls.join(" ")} Call rules are the airline's, not Starlink's; check them before planning a call.`
@@ -4239,7 +4251,7 @@ function reportedWords(
     if (!record) continue;
     const { fitting } = record;
     words[TailNumber] = {
-      word: tailWord(record).verdict,
+      word: tailWord(record, AIRLINES[record.airline].verifySite).verdict,
       ...(fitting && !fitting.unsure
         ? { why: `the sheet's own note has it ${fittingPhrase(fitting)}` }
         : {}),
@@ -4254,6 +4266,10 @@ export const FEED_LISTED_TITLE = "probably has Starlink (listed, not yet verifie
 /** listedNote's sentence in the feed's third person: an entry is read far
  * from the site, where "our" has no owner. */
 export function feedListedNote(site = "united.com"): string {
+  const last = lastCheckClause(site);
+  if (last) {
+    return `This tracker has not confirmed it itself: its${last.slice(3)}.`;
+  }
   return `This tracker's checks of ${site} have not settled on Starlink for this aircraft yet.`;
 }
 
@@ -6976,6 +6992,8 @@ function unitedFlightScore(
   reader: ScopedReader
 ): FlightScoreFigures | undefined {
   if (cfg.code !== "UA" || !ctx.site.features.methodologyPage) return undefined;
+  // The score says how our newest checks fared: with none running it says nothing.
+  if (checksEndedOn(cfg.verifySite)) return undefined;
   const raw = reader.getMeta(PRECISION_SCORE_KEY);
   return flightScoreFigures(parsePrecisionScore(raw), unixNow()) ?? undefined;
 }
@@ -9194,6 +9212,8 @@ function typeOutlookRef(
 /** What the Dataset description may claim of the airline's site: only a check
  * that reads Wi-Fi cross-references Wi-Fi against it. */
 function datasetSiteCheck(cfg: AirlineConfig): string {
+  const ended = checksEndedOn(cfg.verifySite);
+  if (ended) return `${cfg.verifySite} (until ${ended})`;
   return verifierReadsWifi(cfg)
     ? cfg.verifySite
     : `${cfg.verifySite}'s flight status (which aircraft flies a flight, not its Wi-Fi)`;
@@ -9222,7 +9242,7 @@ const methodologyPage: Handler = (ctx) => {
     "@context": "https://schema.org",
     "@type": "Dataset",
     name: `${cfg.name} Starlink WiFi rollout — per-aircraft installation status`,
-    description: `Per-aircraft Starlink WiFi installation status across the ${cfg.name} fleet: equipped tail numbers, verification records, and rollout counts, cross-referenced against ${datasetSiteCheck(cfg)}, fleet and schedule data, and officially reported fleet figures. Updated continuously.`,
+    description: `Per-aircraft Starlink WiFi installation status across the ${cfg.name} fleet: equipped tail numbers, verification records, and rollout counts, cross-referenced against ${datasetSiteCheck(cfg)}, fleet and schedule data, and officially reported fleet figures. Updated through the day.`,
     url: `https://${host}/methodology`,
     creator: { "@type": "Organization", name: ctx.site.brand.title, url: `https://${host}/` },
     isAccessibleForFree: true,

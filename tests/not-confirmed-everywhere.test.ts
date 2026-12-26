@@ -10,6 +10,7 @@
 import type { Database } from "bun:sqlite";
 import { afterEach, beforeEach, describe, expect, setSystemTime, test } from "bun:test";
 import { AIRLINES, SITES } from "../src/airlines/registry";
+import { setUnitedChecksStop } from "../src/airlines/united-checks";
 import { plannerStoredNo } from "../src/api/check-flight-core";
 import { setAssignmentFetcher, setRouteFetcher } from "../src/api/flight-verdict";
 import { checkAnyHtml, checkAnyLead } from "../src/client/flight-search";
@@ -543,4 +544,49 @@ test("a sure hangar note speaks before the listing, an unsure one doesn't", () =
   expect(getUnconfirmedListing(db, "UA", tail, NOW)).toBeNull();
   db.query("UPDATE sheet_mod_notes SET unsure = 1 WHERE tail_number = ?").run(tail);
   expect(getUnconfirmedListing(db, "UA", tail, NOW)?.TailNumber).toBe(tail);
+});
+
+describe("while our checks of united.com are stopped", () => {
+  const OLD_NO = /so a newer Starlink install may not show/g;
+  beforeEach(() => setUnitedChecksStop({ lastAnsweredAt: NOW - 20 * 3600 }));
+  afterEach(() => setUnitedChecksStop(null));
+
+  const answers = async (flight: string) => [
+    visible(await html(`/check-flight/${flight}`)),
+    visible(await html(`/check-flight/${flight}/${DATE}`)),
+    await calendar(flight),
+    await tool("check_flight", { flight_number: flight, date: DATE }),
+    checkAnyHtml(await hub(flight), false),
+    (await api(flight)).message,
+  ];
+
+  test.each(OPEN)("%s: its last check is dated once, in its own sentence", async (_name, k) => {
+    const said = await answers(k.flight);
+    for (const page of said) expect(page).not.toMatch(OLD_NO);
+    for (const page of said.slice(0, 5)) expect(page.split(note(k))).toHaveLength(2);
+  });
+
+  test("a sentence with no day of its own takes the day our checks stopped, once", async () => {
+    // The newest check read another system than the one our checks settled on.
+    read(db, CONTRADICTED.tail, 0.9, "Panasonic");
+    for (const page of (await answers(CONTRADICTED.flight)).slice(0, 5)) {
+      expect(page).toContain("our own check of united.com read Viasat Wi-Fi. Our last check of");
+      expect(page.match(OLD_NO)).toHaveLength(1);
+    }
+  });
+
+  test("a plain no keeps the date of our last check, once", async () => {
+    for (const page of await answers(KINDS["the same, past the list's window"].flight)) {
+      expect(page.match(OLD_NO)).toHaveLength(1);
+    }
+  });
+
+  test("no check read Starlink: only of a plane it is true of", async () => {
+    const page = await html("/newly-equipped");
+    expect(row(page, KINDS["read with no Wi-Fi"].tail)).toContain(
+      "and no check read Starlink on it"
+    );
+    const twice = KINDS["read with no Wi-Fi for months, after two readings of Starlink"].tail;
+    expect(row(page, twice)).toContain("though 2 of our earlier checks read Starlink on it");
+  });
 });

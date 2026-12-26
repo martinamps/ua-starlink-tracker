@@ -2,6 +2,7 @@ import { AHEAD_SHARES, aheadOn } from "../airlines/ahead-shares";
 import { answerFromLine, undatedLine } from "../airlines/aircraft-timing";
 import { AIRLINES, type SiteConfig, siteAirline } from "../airlines/registry";
 import { wholeStarlinkTypes } from "../airlines/starlink-basis";
+import { checksEndedOn, noMayBeOldNote } from "../airlines/united-checks";
 import { aircraftTiming, listedWording } from "../api/check-flight-core";
 import {
   type AnswerContext,
@@ -168,6 +169,7 @@ export function answerContext(
     airlineName: cfg.name,
     listedStatus: listedWording(cfg).status,
     ...(wholeTypes ? { wholeTypes } : {}),
+    noMayBeOld: noMayBeOldNote(cfg.verifySite) || undefined,
     aircraftTiming: aircraftTiming(cfg),
     ...(cfg.code === AHEAD_SHARES.airline ? { aheadShares: true as const } : {}),
     zoneFor: (code) => airportTimezone(code),
@@ -408,8 +410,10 @@ export default function CheckFlightPage({
   // the one who next searches Google Flights, where the extension marks them all.
   const extensionLine = !!answer && !flown && !dated?.body.error && offersExtensionLine(site);
 
-  const accuracyCopy =
-    cfg.verifierBackend === "united"
+  const ended = checksEndedOn(cfg.verifySite);
+  const accuracyCopy = ended
+    ? `We match aircraft to flights using flight schedule data. We checked each aircraft's Wi-Fi on united.com until ${ended}; changes since then come from a community fleet sheet and flights.`
+    : cfg.verifierBackend === "united"
       ? "For an aircraft's Wi-Fi we go by our last check of it on united.com and by a community fleet sheet. We match aircraft to flights using flight schedule data."
       : cfg.verifierBackend === "alaska-json"
         ? `We combine ${shortName}'s own status data, public fleet data and the aircraft seen on each flight.`
@@ -585,6 +589,12 @@ export default function CheckFlightPage({
             )
           : assigned.ahead.brief
       );
+  // Under a later day's no that rests on our own reading. The look-up of the
+  // next departure says it with a no of its own.
+  const oldNo =
+    assigned && !assigned.hasStarlink && !assigned.byType && !assigned.unconfirmed
+      ? noMayBeOldNote(cfg.verifySite)
+      : "";
   const askDaysOut = lookedUp ? flightDateWindow(lookedUp.next.date, nowSec)?.daysOut : undefined;
   const wholeTypes = lookedUp ? wholeStarlinkTypes(cfg, flight?.unfinishedTypes ?? []) : null;
   // On the terms a dated page asks again on (refresh, above).
@@ -598,6 +608,7 @@ export default function CheckFlightPage({
           listedStatus: listedWording(cfg).status,
           ...(wholeTypes ? { wholeTypes } : {}),
           ...(cfg.code === AHEAD_SHARES.airline ? { aheadShares: true as const } : {}),
+          noMayBeOld: (!oldNo && noMayBeOldNote(cfg.verifySite)) || undefined,
         }
       : null;
   const latestOdds = oddsWithLatest && otherDates && (
@@ -663,6 +674,7 @@ export default function CheckFlightPage({
               {lookUpLine}
               {lookUpLine && " "}
               {lookedUp ? <span id="next-flight-trust">{trust}</span> : trust}
+              {oldNo && ` ${oldNo}`}
               {otherDates && !oddsWithLatest ? ` ${otherDates}` : ""}
               {calendarHref && (
                 <>

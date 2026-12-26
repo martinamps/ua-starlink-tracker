@@ -14,6 +14,7 @@ import {
   stripFlightNumberZeros,
 } from "../airlines/flight-number";
 import { AIRLINES } from "../airlines/registry";
+import { exitWhileUnitedChecksStopped, unitedChecksStop } from "../airlines/united-checks";
 import { FlightRadar24API } from "../api/flightradar24-api";
 import {
   type AwaitedSecondRead,
@@ -25,6 +26,7 @@ import {
   bringDiscoveryCheckForward,
   cascadeSubfleetDiscovery,
   deferConfirmedRecheck,
+  deferUnreadTurn,
   dueSameLookFinds,
   flightNumberHasData,
   getFleetDiscoveryStats,
@@ -456,7 +458,7 @@ export async function verifyPlane(
 
       // No browser can start (utils/checking-browser.ts says why): nothing is
       // looked up, claimed or written, and the plane stays due.
-      if (checkingBrowserRefused()) {
+      if (!unitedChecksStop() && checkingBrowserRefused()) {
         span.setTag("result", "browser_refused");
         return null;
       }
@@ -495,6 +497,14 @@ export async function verifyPlane(
       }
 
       const { forVerification, allFlights } = flightData;
+      // While the checks are stopped the lookup above is the whole turn: it is
+      // what sees a ferry out of an installation line.
+      if (unitedChecksStop()) {
+        deferUnreadTurn(db, plane);
+        span.setTag("result", "checks_stopped");
+        return null;
+      }
+
       span.setTag("flight_number", `UA${forVerification.flightNumber}`);
       span.setTag("route", `${forVerification.origin}-${forVerification.destination}`);
 
@@ -808,8 +818,11 @@ export async function runDiscoveryBatch(
     }
   }
 
-  if (checkingBrowserRefused()) return stats;
-  const planes = getNextPlanesToVerify(db, limit, "UA");
+  const stopped = unitedChecksStop() !== null;
+  if (!stopped && checkingBrowserRefused()) return stats;
+  // A settled Starlink tail's turn is a re-check and nothing else, so it has
+  // none while the checks are stopped.
+  const planes = getNextPlanesToVerify(db, limit, "UA", undefined, { unsettledOnly: stopped });
   if (planes.length === 0) {
     debug("No planes need verification at this time");
     return stats;
@@ -822,7 +835,7 @@ export async function runDiscoveryBatch(
     try {
       const budgetClass = budgetClassOf(db, plane);
       if (alreadyRead(plane, budgetClass)) continue;
-      if (!unitedBudgetState(db).open[gateOf(budgetClass)]) {
+      if (!stopped && !unitedBudgetState(db).open[gateOf(budgetClass)]) {
         held ??= budgetClass;
         continue;
       }
@@ -957,6 +970,7 @@ export function startFleetDiscovery(
  * Verify a specific tail number manually
  */
 async function verifySpecificTail(tailNumber: string): Promise<void> {
+  exitWhileUnitedChecksStopped();
   const db = initializeDatabase();
 
   try {

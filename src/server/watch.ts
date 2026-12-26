@@ -16,6 +16,7 @@ import {
   ensureAirlinePrefix,
 } from "../airlines/flight-number";
 import type { AirlineConfig, SiteConfig } from "../airlines/registry";
+import { noMayBeOldNote } from "../airlines/united-checks";
 import {
   type FlightVerdict,
   type ResolveDeps,
@@ -546,6 +547,7 @@ export async function watchFeed(ctx: RequestContext): Promise<Response> {
       buildAirlineFlightNumberVariants(cfg, parsed.fn),
       parsed.date
     ),
+    noMayBeOld: noMayBeOldNote(cfg.verifySite),
     ...leg,
     now,
   });

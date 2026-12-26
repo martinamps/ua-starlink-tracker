@@ -1,6 +1,7 @@
 import type React from "react";
 import { AHEAD_SHARES, aheadFigures } from "../airlines/ahead-shares";
 import { type SiteConfig, lastUpdatedOwner, siteAirline } from "../airlines/registry";
+import { checksEndedOn } from "../airlines/united-checks";
 import { OPENAPI_PATH } from "../api/openapi";
 import { REPORTED_MAX_AGE_DAYS } from "../database/database";
 import { listingsCheckedSentence } from "../database/listing-note";
@@ -157,9 +158,35 @@ const SOURCES: Record<string, DataSource[]> = {
   ],
 };
 
+/** What each United source says once our checks of united.com have stopped
+ * (united-checks.ts), laid over its entry above. */
+function unitedSourcesAfter(ended: string): Record<string, Partial<DataSource>> {
+  return {
+    "United.com": {
+      cadence: `last checked ${ended}`,
+      detail: `Until ${ended} we checked aircraft against the Wi-Fi United lists for their upcoming flights. We no longer do. What those checks found still stands, and no aircraft has been newly verified since.`,
+    },
+    "Community fleet spreadsheet": {
+      detail: `United fleet enthusiasts keep a per-aircraft equipment sheet. Its Starlink entries are reports. Our own checks confirmed or contradicted them until ${ended}.`,
+    },
+    "Flightradar24 fleet and schedules": {
+      detail:
+        "The fleet list gives us the total and each aircraft's type. Schedules tell us which aircraft flies which flight, and when a listed aircraft leaves a Starlink installation line on a ferry flight.",
+    },
+    "ADS-B aircraft feeds": {
+      detail:
+        "We look up which flight number each United aircraft is broadcasting, and whether it is flying. We use this to learn which aircraft flew which flight: we compare it with the schedules' aircraft assignments, it adds to the flight history behind our predictions, and it shows whether a flight number usually changes aircraft on the way. We never show the positions.",
+    },
+  };
+}
+
 /** Every airline's sources, for the test that holds each cadence to its job. */
 export function methodologySources(code: string): readonly DataSource[] {
-  return SOURCES[code] ?? [];
+  const sources = SOURCES[code] ?? [];
+  const ended = code === "UA" ? checksEndedOn("united.com") : null;
+  if (!ended) return sources;
+  const after = unitedSourcesAfter(ended);
+  return sources.map((s) => ({ ...s, ...after[s.name] }));
 }
 
 /**
@@ -180,7 +207,14 @@ export interface ReportedCase {
   ends?: string;
   /** The listing rule's hold that makes the case (database/listing-rule.ts). */
   hold?: ListingHold;
+  /** Holds only while united.com is being checked, so no README sentence. */
+  whileChecked?: true;
+  /** `until` and `ends` while our checks of united.com are stopped, where they name a check. */
+  stopped?: Partial<Pick<ReportedCase, "until" | "ends">>;
 }
+
+/** Nothing but a check of ours clears these cases, and none runs. */
+const UNTIL_CHECKED_AGAIN = { until: "we can check it again" };
 
 const UNREAD_LISTING = { verified_wifi: null };
 const HELD = { listed: UNREAD_LISTING, fleet: { starlink_status: "unknown" }, inMod: true };
@@ -211,6 +245,7 @@ export const UA_REPORTED_CASES: readonly ReportedCase[] = [
       "a check of the tracker's own, made after the listing, read another Wi-Fi system or none",
     evidence: { listed: UNREAD_LISTING, fleet: { starlink_status: "negative" } },
     until: "our checks read Starlink on it",
+    stopped: UNTIL_CHECKED_AGAIN,
     shown: `Its own page, its flights and the newly equipped page say "Not confirmed" for up to ${REPORTED_MAX_AGE_DAYS} days after we first saw the listing, and "No" from then on.`,
   },
   {
@@ -218,6 +253,7 @@ export const UA_REPORTED_CASES: readonly ReportedCase[] = [
     readme: "the sheet's own note says the aircraft is still being fitted",
     evidence: HELD,
     until: "the note lapses or our checks read Starlink on it",
+    stopped: { until: "the note lapses" },
     shown: "Its own page says where it is being fitted.",
   },
   {
@@ -226,6 +262,7 @@ export const UA_REPORTED_CASES: readonly ReportedCase[] = [
     evidence: HELD,
     hold: "workbook",
     until: "that mark is gone or our checks read Starlink on it",
+    stopped: { until: "that mark is gone" },
     shown: NOT_CONFIRMED,
   },
   {
@@ -240,7 +277,7 @@ export const UA_REPORTED_CASES: readonly ReportedCase[] = [
     // sql/equipped.ts, evidence 7: it outranks a settled reading of another
     // system, so the case carries one, and the five days are its own end.
     when: `Our own flight data shows it leaving a Starlink installation line on a ferry flight, from a line where every such departure we measured before this rule began turned out to have Starlink (${shopExitLinesPhrase()}), within three days of the listing, or while the spreadsheet's own note has it being fitted at that line (only on these: ${shopExitLinesPhrase({ fitNote: true })})`,
-    readme: `the tracker's own flight data shows it leaving a Starlink installation line on a ferry flight, from a line where every such departure measured before this rule began turned out to have Starlink (${shopExitLinesPhrase()}), within three days of the listing, or while the sheet's own note has it being fitted at that line (only on these: ${shopExitLinesPhrase({ fitNote: true })}), for five days from that flight`,
+    readme: "",
     evidence: {
       listed: { verified_wifi: "Thales" },
       fleet: { starlink_status: "negative" },
@@ -249,15 +286,25 @@ export const UA_REPORTED_CASES: readonly ReportedCase[] = [
     until: "our checks read Starlink on it",
     shown: NOT_CONFIRMED,
     ends: "for five days from that flight, even while our checks still read another Wi-Fi system. After those five days it stays only where one of the other cases here counts it. If it comes out then, and our checks had not read Starlink on it at all, its pages say the count was taken back. A ferry that a later lookup, made before it was due, no longer lists ends the count at once",
+    whileChecked: true,
   },
 ];
+
+/** The cases the count goes by now: an early count on a ferry waits for a
+ * check of ours, so it ends with them (shopExitTiedSql). */
+export function reportedCasesNow(): readonly ReportedCase[] {
+  return checksEndedOn("united.com")
+    ? UA_REPORTED_CASES.filter((c) => !c.whileChecked)
+    : UA_REPORTED_CASES;
+}
 
 /** How a listing leaves the count (settleDrops), and what holds a big change. */
 export const UA_DROPS_SENTENCE =
   "When the spreadsheet stops listing an aircraft, it comes out of our count, unless our latest checks read Starlink on it. If unusually many aircraft leave the spreadsheet within a day, we look at the change before we take any of them out.";
 
 /** The words the tail pages and the newly-equipped page use for each side. */
-export function reportedCaseSentence(c: ReportedCase): string {
+export function reportedCaseSentence(reported: ReportedCase): string {
+  const c = checksEndedOn("united.com") ? { ...reported, ...reported.stopped } : reported;
   return isEquipped(tailEvidence(c.evidence))
     ? `${c.when}: it is in our count, shown as "Probably"${c.ends ? `, ${c.ends}` : ""}.`
     : `${c.when}: it is not in our count until ${c.until}. ${c.shown}`;
@@ -271,6 +318,7 @@ export function reportedCaseSentence(c: ReportedCase): string {
 export function reportedCasesReadme(cases: readonly ReportedCase[] = UA_REPORTED_CASES): string {
   const side = (counted: boolean) =>
     cases
+      .filter((c) => !c.whileChecked)
       .filter((c) => isEquipped(tailEvidence(c.evidence)) === counted)
       .map((c) => `when ${c.readme}`)
       .join(", or ");
@@ -302,6 +350,16 @@ export const UA_VERIFIED_SENTENCE =
  */
 export const UA_RECONCILE_SENTENCE =
   "Once an hour we reconcile the sources. A settled reading of ours wins: once our checks settle on another Wi-Fi system for an aircraft, or on none, it comes out of the total. A later listing in the spreadsheet can bring it back, as above. Apart from the ferry flights above, there is one exception, because united.com has at times named another system on aircraft it had listed with Starlink for weeks. An aircraft that has read Starlink at least three times, over three days or more, stays in while the spreadsheet lists it, even if later checks read another system or none. Without that listing it comes out after 30 days with no Starlink read and at least ten reads of another system.";
+
+/** United's three sentences above, once our checks of united.com have stopped. */
+function unitedChecksAfter(ended: string) {
+  return {
+    verified: `Our checks of united.com settled on Starlink for it, on or before ${ended}. One Starlink read was not enough: it took at least two, and more where earlier checks read another Wi-Fi system. Our checks also covered aircraft the spreadsheet did not list.`,
+    fitLine: undefined,
+    reconcile:
+      "Once an hour we reconcile the sources. A settled reading of ours still wins: an aircraft our checks settled on another Wi-Fi system, or on none, stays out of the total, unless the spreadsheet has listed it since, as above. There is one exception, because united.com has at times named another system on aircraft it had listed with Starlink for weeks. An aircraft that read Starlink at least three times, over three days or more, stays in while the spreadsheet lists it, even where later checks read another system or none.",
+  };
+}
 
 /** What "verified" means and how the sources settle, per airline: United's
  * site shows each aircraft's Wi-Fi, Alaska's shows only its type. */
@@ -386,11 +444,12 @@ export default function MethodologyPage({
   currentPath,
 }: MethodologyPageProps) {
   const cfg = siteAirline(site);
-  const sources = SOURCES[cfg.code] ?? [];
-  const checks = CHECKS[cfg.code];
+  const sources = methodologySources(cfg.code);
+  const ended = checksEndedOn(cfg.verifySite);
+  const checks = ended ? { ...CHECKS[cfg.code], ...unitedChecksAfter(ended) } : CHECKS[cfg.code];
   const dateLabel = longDate(stampedAt);
   const siteAnswered = longDate(siteAnsweredAt);
-  const allRead = sources.every((s) => s.cadence !== NO_LONGER_READ);
+  const allRead = !ended && sources.every((s) => s.cadence !== NO_LONGER_READ);
   // What stampedAt dates: the job that stamps it, never the newest check.
   const stamped =
     lastUpdatedOwner(cfg.code) === "sheet-scrape"
@@ -437,7 +496,7 @@ export default function MethodologyPage({
               <span className="font-semibold text-primary">Reported.</span> {checks?.reported}
               {checks?.reportedCases && (
                 <ul className="mt-2 list-disc space-y-1 pl-5">
-                  {UA_REPORTED_CASES.map((c) => (
+                  {reportedCasesNow().map((c) => (
                     <li key={c.when}>{reportedCaseSentence(c)}</li>
                   ))}
                 </ul>
@@ -464,7 +523,7 @@ export default function MethodologyPage({
         </Prose>
       </Section>
 
-      {cfg.code === "UA" && (
+      {cfg.code === "UA" && !ended && (
         <Section title="How we score our flight answers" id={FLIGHT_SCORE_ANCHOR}>
           <Prose>
             {flightScore && (
@@ -490,7 +549,8 @@ export default function MethodologyPage({
           <p>
             Schedule updates run all day, and most pages show a change within a minute or two.
             Flight odds, route plans and some aircraft look-ups can be up to an hour old.
-            {siteAnswered &&
+            {!ended &&
+              siteAnswered &&
               ` ${capitalize(cfg.verifySite)} last answered one of our checks on ${siteAnswered}.`}
             {dateLabel && (
               <>
@@ -499,6 +559,14 @@ export default function MethodologyPage({
               </>
             )}
           </p>
+          {ended && (
+            <p>
+              Our last check of united.com was on {ended}. You can still rely on what we verified by
+              then: United's own site showed Starlink on each of those aircraft in at least two
+              checks. Changes since then come from the community spreadsheet and our flight data,
+              and we have not confirmed them ourselves.
+            </p>
+          )}
         </Prose>
       </Section>
 

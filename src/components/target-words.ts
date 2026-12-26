@@ -7,7 +7,8 @@
  * account, the home answer and the type pages cannot tell it five ways.
  */
 import { airlineFigureFor, formatFactDate } from "../airlines/rollout-facts";
-import type { RolloutTargetDef } from "../airlines/targets";
+import { type RolloutTargetDef, rolloutTargets } from "../airlines/targets";
+import { lastCheckClause } from "../airlines/united-checks";
 import { deadlineEndMs } from "../utils/deadline";
 import type { DeadlineStanding } from "../utils/install-rate";
 import { fmt } from "./ui/format";
@@ -43,6 +44,15 @@ const READ_BACK = "read back from today's list by listing date";
 const shortBy = (short: number) => (short > 0 ? `, ${fmt(short)} short` : "");
 
 /**
+ * An aircraft fitted after our last check can be missing from our count. So
+ * once the checks of united.com have stopped, a sentence on United's count
+ * says when the last one was. Null for any other airline's, and while they
+ * run.
+ */
+const lastChecked = (p: PassedTarget): string | null =>
+  rolloutTargets("UA").includes(p.target) ? lastCheckClause("united.com") : null;
+
+/**
  * Our count for a passed target's day, without the target's quantity. Stored:
  * "our count stood at 807 on Dec 31, 2026". Not stored: "we stored no count
  * for Dec 31, 2026; read back from today's list by listing date, it comes to
@@ -51,7 +61,9 @@ const shortBy = (short: number) => (short > 0 ? `, ${fmt(short)} short` : "");
  * same sentence wherever it is stated.
  * `dayNamed`: the sentence has just given the date ("that day"). `scope`
  * names the count where the page is about something narrower (a type page:
- * "for the whole fleet").
+ * "for the whole fleet"). A sentence that names its day can stand alone, in a
+ * search result or on another page, so it also says when our checks ended
+ * (lastChecked); beside one that has given the day, the page says it once.
  */
 function countForDay(
   p: PassedTarget,
@@ -59,12 +71,14 @@ function countForDay(
   opts: { dayNamed?: boolean; scope?: string } = {}
 ): string {
   const scope = opts.scope ? ` ${opts.scope}` : "";
+  const ended = opts.dayNamed ? null : lastChecked(p);
+  const aside = ended ? ` (${ended})` : "";
   if (at.basis === "stored") {
     const day = opts.dayNamed ? "that day" : `on ${formatFactDate(p.target.deadline)}`;
-    return `our count${scope} stood at ${fmt(at.count)} ${day}`;
+    return `our count${scope} stood at ${fmt(at.count)} ${day}${aside}`;
   }
   const day = opts.dayNamed ? "that day" : formatFactDate(p.target.deadline);
-  return `we stored no count for ${day}; ${READ_BACK}, it comes to ${fmt(at.count)}${scope}`;
+  return `we stored no count for ${day}; ${READ_BACK}, it comes to ${fmt(at.count)}${scope}${aside}`;
 }
 
 /**
@@ -275,7 +289,8 @@ export function citedStanding(p: PassedTarget, shortName: string, noun: string):
   const at = p.atDeadline;
   if (!at || at.basis !== "stored") return null;
   const quantity = targetQuantity(p, shortName);
-  return `${fmt(at.count)} ${noun} with Starlink on ${formatFactDate(p.target.deadline)} (count stored at the end of that day, UTC), ${
+  const ended = lastChecked(p);
+  return `${fmt(at.count)} ${noun} with Starlink on ${formatFactDate(p.target.deadline)} (count stored at the end of that day, UTC${ended ? `; ${ended}` : ""}), ${
     at.short > 0 ? `${fmt(at.short)} short of ${quantity}` : `against ${quantity}`
   }`;
 }

@@ -7,6 +7,7 @@
  * exit, whose own notes (first-read.ts, shop-exit.ts) say why.
  */
 
+import { lastCheckClause } from "../airlines/united-checks";
 import { longDate } from "../components/ui/format";
 
 /** The count behind a "Probably" that rests on the listing alone. */
@@ -22,7 +23,11 @@ export interface ListingCount {
  * December 24, 2026. We haven't verified it on united.com yet."
  */
 export function listingNote(listedAt: number | null, site = "united.com"): string {
-  return `${listedSentence(listedAt)} We haven't verified it on ${site} yet.`;
+  const listed = listedSentence(listedAt);
+  const last = lastCheckClause(site);
+  return last
+    ? `${listed} We couldn't verify it: ${last}.`
+    : `${listed} We haven't verified it on ${site} yet.`;
 }
 
 /** Its first sentence, for a page that says more of our own checks after it. */

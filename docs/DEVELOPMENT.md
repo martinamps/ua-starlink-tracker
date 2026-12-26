@@ -23,7 +23,7 @@ upstream scraping), `DEV_SITE` / `DEV_TENANT` (which tenant localhost serves).
 |--------|---------|------------|
 | **Google Sheets** | Starlink installation reports, confirmed or contradicted by the United.com check | Hourly scrape |
 | **FlightRadar24 API** | Flight schedules (free, no auth) | 2s between requests |
-| **United.com** | Verification via Playwright scraping | 60s between checks |
+| **United.com** | Verification via Playwright scraping. Stopped since December 25, 2026: `UNITED_CHECKS_STOP` in `src/airlines/united-checks.ts` ([how](OBSERVABILITY.md#while-the-unitedcom-checks-are-stopped)) | 60s between checks |
 | **FlightAware AeroAPI** | Fallback for flight data (paid) | 1s between requests |
 
 ## Scripts

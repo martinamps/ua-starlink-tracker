@@ -39,7 +39,13 @@ import { type AnswerKind, answerKind } from "./view-count";
 export interface NextFlightAsk
   extends Pick<
     AnswerContext,
-    "flightNumber" | "daysOut" | "airlineName" | "listedStatus" | "wholeTypes" | "aheadShares"
+    | "flightNumber"
+    | "daysOut"
+    | "airlineName"
+    | "listedStatus"
+    | "wholeTypes"
+    | "aheadShares"
+    | "noMayBeOld"
   > {
   next: UnheldDeparture;
 }
@@ -236,13 +242,14 @@ export function nextFlightAnswer(
   }
 
   if (answer.firm) {
+    const old = answer.tone === "no" && ask.noMayBeOld ? ` ${ask.noMayBeOld}` : "";
     const found = onePlane(ask, body, answer);
     if (!found) {
       return {
         verdict: answer.headline,
         why: ".",
         kind,
-        trust: answer.ahead?.brief ?? CHANGE_NOTE,
+        trust: `${answer.ahead?.brief ?? CHANGE_NOTE}${old}`,
         row: { state: "An aircraft is on record: see that date" },
       };
     }
@@ -264,7 +271,7 @@ export function nextFlightAnswer(
     return {
       ...opening,
       kind,
-      trust: plane.ahead?.brief ?? CHANGE_NOTE,
+      trust: `${plane.ahead?.brief ?? CHANGE_NOTE}${old}`,
       row: {
         ...(departure !== null && origin === next.origin
           ? { time: zonedDeparture(departure, next.zone).full }

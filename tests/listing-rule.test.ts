@@ -1,12 +1,13 @@
 /**
  * When a plane counts because the community sheet lists it
  * (src/database/listing-rule.ts), told through the sheet's own hourly read:
- * updateDatabase and the reconcile after it, on a clock the test moves. Where a
- * case writes no read, united.com is silent.
+ * updateDatabase and the reconcile after it, on a clock the test moves. Each
+ * case runs with our checks of united.com stopped and running.
  */
 
 import type { Database } from "bun:sqlite";
 import { afterEach, describe, expect, setSystemTime, test } from "bun:test";
+import { setUnitedChecksStop } from "../src/airlines/united-checks";
 import { resolveTailVerdict } from "../src/api/flight-verdict";
 import { tailStarlinkFlag } from "../src/database/assignment-log";
 import {
@@ -33,9 +34,11 @@ const HOUR = 3600;
 const DAY = 24 * HOUR;
 /** The first hourly read of each case, well after the last reviewed change. */
 const T0 = utc("2027-01-10T00:00:00Z");
+const STOPPED = { lastAnsweredAt: T0 + 40 * DAY };
 const FILLER = Array.from({ length: 60 }, (_, i) => `N${20000 + i}`);
 
 afterEach(() => {
+  setUnitedChecksStop(null);
   setSystemTime();
 });
 
@@ -123,8 +126,12 @@ function start(fleet: { status?: string; wifi?: string } = {}): Database {
   return db;
 }
 
-describe("a plane the sheet lists", () => {
+describe.each([
+  ["checks stopped", () => setUnitedChecksStop({ lastAnsweredAt: T0 - DAY })],
+  ["checks running", () => setUnitedChecksStop(null)],
+] as const)("a plane the sheet lists, %s", (_mode, setMode) => {
   test("counts from its second day on, as long as the sheet lists it", () => {
+    setMode();
     const db = start();
     sheet(db, T0, [X]);
     expect(counts(db, X)).toBe(false);
@@ -143,6 +150,7 @@ describe("a plane the sheet lists", () => {
   });
 
   test("is told as listed, never as verified, with the listing's day", () => {
+    setMode();
     const db = start();
     sheet(db, T0, [X]);
     sheet(db, T0 + 2 * DAY, [X]);
@@ -152,6 +160,7 @@ describe("a plane the sheet lists", () => {
   });
 
   test("counts whatever united.com read before the listing", () => {
+    setMode();
     for (const reads of [
       ["Viasat", "Viasat", "Viasat"],
       ["Starlink", "Viasat", "Viasat"],
@@ -173,6 +182,7 @@ describe("a plane the sheet lists", () => {
   });
 
   test("waits while the progress workbook has it in the shop or awaiting verification", () => {
+    setMode();
     for (const state of ["in_mod", "verification_needed"]) {
       const db = start();
       mark(db, X, state, T0);
@@ -188,6 +198,7 @@ describe("a plane the sheet lists", () => {
   });
 
   test("goes with the listing, and the reads it had set aside speak again", () => {
+    setMode();
     const db = start({ status: "negative", wifi: "Viasat" });
     for (const d of [8, 6, 4]) read(db, X, T0 - d * DAY, "Viasat");
     sheet(db, T0, [X]);
@@ -210,6 +221,7 @@ describe("a plane the sheet lists", () => {
   });
 
   test("stays without the listing where united.com's last answers were Starlink", () => {
+    setMode();
     const db = start();
     for (const d of [8, 6, 4]) read(db, X, T0 - d * DAY, "Starlink");
     sheet(db, T0, [X]);
@@ -239,10 +251,11 @@ describe("a read of united.com after the listing", () => {
     db.close();
   });
 
-  test("stays the answer while united.com is silent", () => {
+  test("stays the answer once the checks stop", () => {
     const db = start();
     sheet(db, T0, [X]);
     read(db, X, T0 + 30 * HOUR, "Viasat");
+    setUnitedChecksStop({ lastAnsweredAt: T0 + 30 * HOUR });
     for (const d of [2, 10, 45, 100]) {
       sheet(db, T0 + d * DAY, [X]);
       expect(counts(db, X), `day ${d}`).toBe(false);
@@ -255,6 +268,7 @@ describe("more than fifteen planes in a day", () => {
   const many = (n: number) => Array.from({ length: n }, (_, i) => `N${70000 + i}`);
 
   test("listed at once wait for a person; fifteen do not", () => {
+    setUnitedChecksStop(STOPPED);
     for (const n of [SHEET_DAILY_LIMIT, SHEET_DAILY_LIMIT + 1]) {
       const db = start();
       const tails = many(n);
@@ -271,6 +285,7 @@ describe("more than fifteen planes in a day", () => {
   });
 
   test("gone at once stay until a person has looked; fewer go", () => {
+    setUnitedChecksStop(STOPPED);
     const db = start();
     const gone = FILLER.slice(0, SHEET_DAILY_LIMIT + 1);
     const rest = FILLER.slice(SHEET_DAILY_LIMIT + 1);
@@ -290,6 +305,7 @@ describe("more than fifteen planes in a day", () => {
   });
 
   test("taken off a few at a time are still that many", () => {
+    setUnitedChecksStop(STOPPED);
     const db = start();
     sheet(db, T0, []);
     for (let i = 1; i <= 5; i++) sheet(db, T0 + i * HOUR, [], FILLER.slice(5 * i));
@@ -465,6 +481,7 @@ test("two last Starlink reads over older ones of another system: the look-up say
 });
 
 test("listings from before the dates were kept change nothing on the first start", () => {
+  setUnitedChecksStop({ lastAnsweredAt: T0 - DAY });
   const db = start();
   sheet(db, T0, [X]);
   db.query(
@@ -549,6 +566,7 @@ test("whatever was read and when, the count and the look-up agree, and silence f
   const lives = new Map(
     Array.from({ length: 60 }, (_, i) => [`N${40000 + i}`, randomLife(i + 1)] as const)
   );
+  setUnitedChecksStop({ lastAnsweredAt: T0 + 40 * DAY });
   const db = start();
   for (const tail of lives.keys()) addFleet(db, tail, "unknown", { verifiedAt: null });
   let shown = 0;

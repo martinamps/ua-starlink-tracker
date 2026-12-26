@@ -16,6 +16,7 @@
  */
 
 import type { Database } from "bun:sqlite";
+import { unitedChecksStop } from "../airlines/united-checks";
 import { info, warn } from "../utils/logger";
 import type { SheetFitLabel } from "../utils/sheet-fit-label";
 import { CLEAN_OBSERVATION_WHERE, getMeta, setMeta } from "./database";
@@ -84,6 +85,7 @@ export function applySheetFitLabels(
     next.clear();
   }
   const moved: string[] = [];
+  const checksOver = airline === "UA" && unitedChecksStop() !== null;
   const recent = movesSince(db, airline, now - DAY_SEC);
   db.transaction(() => {
     setMeta(db, LABELS_META, JSON.stringify([...next]), airline);
@@ -103,7 +105,8 @@ export function applySheetFitLabels(
     );
     for (const [tail, label] of next) {
       if (recent.length + moved.length >= FIT_LABEL_MOVES_PER_DAY) break;
-      if (label !== "unverified") continue;
+      // With no check to come there is no pace to keep (united-checks.ts).
+      if (label !== "unverified" || checksOver) continue;
       if (move.run(tail, FIT_LABEL_RECHECK_SECS, airline, now).changes > 0) moved.push(tail);
     }
     if (moved.length > 0) {

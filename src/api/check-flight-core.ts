@@ -609,7 +609,7 @@ export interface VerdictSummary {
   shopExit: ({ tail: string } & ShopExitFacts) | null;
   /** The named aircraft is counted because the community sheet lists it, and
    * no check of ours has verified it (database/listing-rule.ts). A surface
-   * says "Probably", the day of the listing, and that we haven't verified it. */
+   * says "Probably", the day of the listing, and that we couldn't verify it. */
   listing: ListingCount | null;
   /** The aircraft a no names is on the sheet's list and not confirmed by us:
    * hasStarlink stays false, and every surface says "Not confirmed", and why. */

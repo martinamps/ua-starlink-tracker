@@ -3,8 +3,9 @@ preload = ["./src/playwright-env.ts"]
 
 [test]
 # The second one refuses any attempt by a test to reach a host that is not this machine;
-# the third prints one line at the end of a run that skipped browser tests.
-preload = ["./src/playwright-env.ts", "./tests/no-outside-hosts.ts", "./tests/skipped-browser-tests.ts"]
+# the third prints one line at the end of a run that skipped browser tests; the fourth runs
+# the tests with our checks of united.com on, whatever src/airlines/united-checks.ts says.
+preload = ["./src/playwright-env.ts", "./tests/no-outside-hosts.ts", "./tests/skipped-browser-tests.ts", "./tests/united-checks-running.ts"]
 
 [install]
 registry = "https://registry.npmjs.org/"

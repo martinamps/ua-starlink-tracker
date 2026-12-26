@@ -50,6 +50,7 @@ import {
   factsStamp,
   formatFactDate,
 } from "../airlines/rollout-facts";
+import { checksEndedOn } from "../airlines/united-checks";
 import { siteShowsAircraftNotWifi } from "../api/check-flight-core";
 import type { PerAirlineStat } from "../types";
 import {
@@ -1251,6 +1252,9 @@ function RosterTable({
  * reads a Wi-Fi listing; the others see which aircraft flies a flight, so a
  * tail there is listed from a report and never checked. */
 function restOfFleetNote(cfg: AirlineConfig): string {
+  const ended = checksEndedOn(cfg.verifySite);
+  if (ended)
+    return `The rest was checked one aircraft at a time against ${cfg.verifySite} until ${ended}.`;
   return cfg.verifierBackend === "united"
     ? `The rest is checked one aircraft at a time against ${cfg.verifySite}.`
     : `The rest is listed only where a report names the aircraft: ${siteShowsAircraftNotWifi(cfg)}.`;
@@ -1374,6 +1378,7 @@ export function AirlineDetailPage({
   // counts only tails we hold rows for and would quote a higher share.
   const fleet = stat.total;
   const showBlended = fleet > 0 && !phases;
+  const ended = checksEndedOn(cfg.verifySite);
   return (
     <PageShell site={site} pageLinks={pageLinks} currentPath={currentPath}>
       {/* The page opens with the answer, then what the airline has said, dated.
@@ -1421,7 +1426,9 @@ export function AirlineDetailPage({
           )}
           <p className="text-sm text-muted leading-relaxed mt-3">
             {checkedPlaneByPlane(cfg)
-              ? `Counted plane by plane, from our checks of ${cfg.verifySite} and a community fleet sheet.`
+              ? ended
+                ? `Checked plane by plane against ${cfg.verifySite} until ${ended}. Changes since then come from a community fleet sheet and flights.`
+                : `Counted plane by plane, from our checks of ${cfg.verifySite} and a community fleet sheet.`
               : partlyByType(cfg)
                 ? `Part of the fleet follows aircraft type, per ${cfg.shortName}'s announcements. ${restOfFleetNote(cfg)}`
                 : `Status follows aircraft type, per ${cfg.shortName}'s announcements.`}

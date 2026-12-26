@@ -1,6 +1,7 @@
 import { aircraftName } from "../airlines/aircraft-families";
 import { marketingFlightNumber } from "../airlines/flight-number";
 import { AIRLINES, type SiteConfig, verifierReadsWifi } from "../airlines/registry";
+import { checksEndedOn, lastCheckClause } from "../airlines/united-checks";
 import { firstReadNote } from "../database/first-read";
 import { listingNote, listingReadNote } from "../database/listing-note";
 import {
@@ -117,6 +118,10 @@ export function listedNotYetVerified(install: RecentInstall): boolean {
  * the sheet's listing with its date, where the count rests on one. */
 export function listedNote(site = "united.com", since?: number | null): string {
   if (since != null) return listingNote(since || null, site);
+  const last = lastCheckClause(site);
+  if (last) {
+    return `Listed with Starlink and in our count. We have not confirmed it ourselves: ${last}.`;
+  }
   return `Listed with Starlink and in our count. Our checks of ${site} have not settled on Starlink for this aircraft yet.`;
 }
 
@@ -306,6 +311,7 @@ export default function NewlyEquippedPage({
   const grouped = airlines
     .map((a) => ({ cfg: a, rows: installs.filter((i) => i.airline === a.code) }))
     .filter((g) => g.rows.length > 0);
+  const ended = checksEndedOn("united.com");
 
   return (
     <PageShell site={site} currentPath={currentPath} pageLinks={pageLinks}>
@@ -386,8 +392,11 @@ export default function NewlyEquippedPage({
                   The community fleet sheet lists these aircraft with Starlink. They are not in our
                   count: they are new on the sheet, or something speaks against the listing, like
                   our own check of the airline's site. Each row says what. An airline's site can
-                  take several days to show a new install. A plane moves to the list above once
-                  nothing holds it back.
+                  take several days to show a new install
+                  {ended
+                    ? `, and our last check of united.com was on ${ended}, so some may have Starlink by now`
+                    : ""}
+                  . A plane moves to the list above once nothing holds it back.
                 </p>
                 {reported.slice(0, REPORTED_PANEL_ROWS).map((r) => (
                   <ReportedRow

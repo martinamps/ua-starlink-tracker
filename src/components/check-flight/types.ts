@@ -57,7 +57,7 @@ export interface AssignedDeparture {
    * on a no, and where our check reads the Wi-Fi (United). */
   basis?: StarlinkBasis;
   /** On a plane counted by the community sheet's listing alone: the sentence
-   * with the listing's day, and that we haven't verified it (listingNote). */
+   * with the listing's day, and that we couldn't verify it (listingNote). */
   listing?: string;
   /** On a no whose plane the community sheet lists with Starlink: its own page
    * says "Not confirmed", and so does this answer. The sentence that says why

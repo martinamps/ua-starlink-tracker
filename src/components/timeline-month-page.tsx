@@ -2,6 +2,7 @@ import React from "react";
 import { aircraftName, aircraftVariantName } from "../airlines/aircraft-families";
 import { AIRLINES, type SiteConfig, siteAirline } from "../airlines/registry";
 import { formatFactDate } from "../airlines/rollout-facts";
+import { checksEndedOn } from "../airlines/united-checks";
 import { airportCityWithCode } from "../utils/airport-places";
 import { type MonthAccount, type MonthPace, addMonths } from "../utils/month-account";
 import { PROVIDER_LABEL } from "./fleet/providers";
@@ -153,6 +154,7 @@ export default function TimelineMonthPage({
   const listed = a.listings.length;
   const listedTier = listed - a.verified;
   const verifySite = AIRLINES[cfg.code]?.verifySite;
+  const ended = checksEndedOn(verifySite ?? "");
   const batch = a.batchDays.reduce((n, d) => n + d.installs, 0);
 
   return (
@@ -190,8 +192,8 @@ export default function TimelineMonthPage({
           {verifySite && listedTier > 0 && (
             <>
               Our own check of {verifySite} had read Starlink on <StatInline n={a.verified} /> of
-              the {fmt(listed)} by {asOf}; the other <StatInline n={listedTier} /> are counted on
-              their listing and marked below.{" "}
+              the {fmt(listed)} by {ended ?? asOf}; the other <StatInline n={listedTier} /> are
+              counted on their listing and marked below.{" "}
             </>
           )}
           {batch > 0 &&

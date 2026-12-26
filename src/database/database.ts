@@ -44,6 +44,7 @@ import {
 } from "../airlines/registry";
 import { aircraftOnlySite } from "../airlines/starlink-basis";
 import { conversionAnnouncedSec, conversionsFor } from "../airlines/type-conversions";
+import { checksEndedOn, unitedChecksStop, unitedReadsClock } from "../airlines/united-checks";
 import { instrumentDatabase } from "../observability/db-timing";
 import {
   COUNTERS,
@@ -6135,18 +6136,24 @@ export function computeWifiConsensus(
   };
   const sources = opts.sources ?? VERIFICATION_SOURCES;
   const now = opts.now ?? unixNow();
-  const cutoff = now - rule.windowDays * DAY_SEC;
+  const windowSecs = rule.windowDays * DAY_SEC;
   const preService = preServiceReadSql(now);
   // Accepted sources derive from the registry (each enabled airline's
   // verifier backend), so AS/HA evidence weighs in — not just united rows.
   const base = withAirline(
     `tail_number = ? AND source IN (${placeholders(sources)})
-    AND checked_at >= ?
+    AND checked_at >= IIF(source = 'united', ?, ?)
     AND ${CLEAN_OBSERVATION_WHERE}
     AND NOT ${preService.sql}`,
     opts.airline,
     "",
-    [tailNumber, ...sources, cutoff, ...preService.params]
+    [
+      tailNumber,
+      ...sources,
+      unitedReadsClock(now) - windowSecs,
+      now - windowSecs,
+      ...preService.params,
+    ]
   );
 
   let history: StarlinkHistory | null | undefined;
@@ -6166,7 +6173,11 @@ export function computeWifiConsensus(
   if (confirmed === null) return NONE_ONLY_AFTER_STARLINK;
   if (confirmed.length > 0) {
     const settled = withFirstRead(
-      holdEstablishedStarlink(settleConsensus(confirmed, rule), historyOf, now),
+      holdEstablishedStarlink(
+        settleConsensus(confirmed, rule),
+        historyOf,
+        confirmed[0].source === "united" ? unitedReadsClock(now) : now
+      ),
       confirmed,
       rule,
       now,
@@ -6304,13 +6315,16 @@ function withFirstRead(
   const ordinary = (o: ConsensusObservation[]) => settleConsensus(o, rule);
   if (!firstReadDecision(obs, true, settled.verdict, ordinary)) return settled;
   const f = facts();
-  const readAt = obs[0]?.checked_at;
+  const newest = obs[0];
   const d = firstReadDecision(
     obs,
     f.sheetRow && (f.importCurrent || f.standing),
     settled.verdict,
     ordinary,
-    f.standing || now === null || readAt === undefined ? null : now - readAt
+    // FIRST_READ_MAX_AGE_SECS says why the last answered check closes this too.
+    f.standing || now === null || newest?.checked_at === undefined
+      ? null
+      : (newest.source === "united" ? unitedReadsClock(now) : now) - newest.checked_at
   );
   if (!d) return settled;
   return { ...settled, verdict: d.verdict, reason: d.reason, rule: d.rule };
@@ -6621,6 +6635,8 @@ export function bumpDiscoveryPriority(
  * N13954, 18 Dec 2026: discovery found N29984 on UA3818, a calendar feed for
  * UA32 named N13954 23 seconds later, and the next tick read the UA3818 page
  * again. A clean reading is no bar: the hour after one is takeTurnFromSameLook's.
+ * Nothing is queued while the checks are stopped: no reading could come of it,
+ * and each request would cost another flight lookup.
  */
 export function requeueNamedTail(
   db: Database,
@@ -6628,6 +6644,7 @@ export function requeueNamedTail(
   airline?: AirlineFilter,
   now = unixNow()
 ): void {
+  if (unitedChecksStop()) return;
   const newest = db
     .query(
       `SELECT checked_at, (${CLEAN_OBSERVATION_WHERE}) AS clean FROM starlink_verification_log
@@ -6990,6 +7007,7 @@ function reconcileAirlineConsensus(
   firstReads: FirstReadEvent[]
 ): number {
   const rule = DEFAULT_CONSENSUS_RULE;
+  const readsNow = airline === "UA" ? unitedReadsClock(now) : now;
   const obsByTail = new Map<string, ConsensusObservation[]>();
   const preService = preServiceReadSql(now);
   const rows = db
@@ -7003,7 +7021,7 @@ function reconcileAirlineConsensus(
     .all(
       airline,
       ...OBSERVED_WIFI_SOURCES,
-      now - rule.windowDays * DAY_SEC,
+      readsNow - rule.windowDays * DAY_SEC,
       ...preService.params
     ) as Array<ConsensusObservation & { tail_number: string }>;
   for (const { tail_number, ...o } of rows) {
@@ -7057,7 +7075,7 @@ function reconcileAirlineConsensus(
     );
     if (!obs?.length) return [];
     const settled = withFirstRead(
-      holdEstablishedStarlink(settleConsensus(obs, rule), () => historyOf(tail), now),
+      holdEstablishedStarlink(settleConsensus(obs, rule), () => historyOf(tail), readsNow),
       obs,
       rule,
       now,
@@ -7234,11 +7252,12 @@ function retrofittedNegatives(db: Database, now: number, tail?: string): Retrofi
                WHERE tail_number = f.tail_number AND airline = f.airline AND tail_confirmed = 1
                  AND source IN (${sources}) AND ${CLEAN_OBSERVATION_WHERE}
                ORDER BY checked_at DESC LIMIT 2
-             ) WHERE has_starlink = 1 AND checked_at >= ?) = 2`
+             ) WHERE has_starlink = 1 AND checked_at >= IIF(f.airline = 'UA', ?, ?)) = 2`
     )
     .all(
       ...(tail === undefined ? [] : [tail]),
       ...OBSERVED_WIFI_SOURCES,
+      unitedReadsClock(now) - TRAILING_WINDOW_SEC,
       now - TRAILING_WINDOW_SEC
     ) as RetrofitCandidate[];
 }
@@ -8622,6 +8641,27 @@ export function getNextPlanesToVerify(
       b.p.last_seen_at - a.p.last_seen_at
   );
   return keyed.slice(0, limit).map((x) => x.p);
+}
+
+/**
+ * A discovery turn that made no reading, only the flight lookup (the checks
+ * of united.com are stopped). The next comes at the pace this tail's standing
+ * has always had. Its verdict and the time of its last reading stay; the
+ * streak of lookups that found no flight has ended.
+ */
+export function deferUnreadTurn(db: Database, plane: FleetAircraft, now = unixNow()): void {
+  const delay = discoveryRecheckDelaySecs(
+    db,
+    plane.tail_number,
+    { ...plane, airline: "UA" },
+    { starlinkStatus: plane.starlink_status as StarlinkStatus },
+    null,
+    now
+  );
+  db.query(
+    `UPDATE united_fleet SET next_check_after = ?, check_attempts = 0, last_check_error = NULL
+     WHERE tail_number = ?`
+  ).run(now + jitteredRecheck(delay), plane.tail_number);
 }
 
 // 10 consecutive errors with the 1h→24h backoff is ~6 days off the schedule —
@@ -11624,7 +11664,10 @@ function computeAircraftTypePages(
     if (sheetRows.length > 0) {
       const fetchedAt = Math.max(...sheetRows.map((r) => r.fetched_at));
       const asOf = sheetRows.find((r) => r.sheet_updated)?.sheet_updated ?? null;
-      if (logClock !== null && logClock - fetchedAt > SHEET_STALE_SEC) {
+      // The log's clock stands still once United's checks have stopped; the
+      // sheet has to be current all the same.
+      const staleClock = checksEndedOn(cfg.verifySite ?? "") ? nowSec : logClock;
+      if (staleClock !== null && staleClock - fetchedAt > SHEET_STALE_SEC) {
         debug(`${airline} ${def.slug}: fleet-progress sheet stale, pipeline dropped`);
       } else if (tracker) {
         // The airline's own counts: an official figure, not a mod-line

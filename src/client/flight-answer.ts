@@ -260,6 +260,8 @@ export interface AnswerContext {
    * Wi-Fi, so no answer here rests on a check: the aircraft families every
    * one of which has Starlink, with whose they are (wholeStarlinkTypes). */
   wholeTypes?: Record<string, string>;
+  /** Said with a no that rests on our own reading, where those have stopped (noMayBeOldNote). */
+  noMayBeOld?: string;
   /** Who names what the answer reads, and about when (aircraftTiming);
    * United's when absent. */
   aircraftTiming?: AircraftTiming;
@@ -592,7 +594,7 @@ const unreadPlane = (ctx: Pick<AnswerContext, "wholeTypes">) =>
   ctx.wholeTypes ? UNLISTED_PLANE : UNREAD_PLANE;
 /** The same, for the Wi-Fi row. */
 const unreadWifi = (ctx: Pick<AnswerContext, "wholeTypes">) =>
-  ctx.wholeTypes ? "Not on our list of Starlink aircraft" : "Not checked yet";
+  ctx.wholeTypes ? "Not on our list of Starlink aircraft" : "Not checked";
 
 /** What a yes names where too many like it were swapped away to call it had. */
 const PLANNED = "a Starlink plane planned";
@@ -1337,6 +1339,9 @@ function cancelledLegsHtml(body: CheckFlightBody, ctx: AnswerContext): string {
   return ` <p class="mt-3 text-sm text-secondary">${esc(text)}</p>`;
 }
 
+const oldNoHtml = (ctx: AnswerContext) =>
+  ctx.noMayBeOld ? ` <p class="mt-2 text-sm text-secondary">${esc(ctx.noMayBeOld)}</p>` : "";
+
 function answerCard(body: CheckFlightBody, ctx: AnswerContext): FlightAnswer {
   const fn = ctx.flightNumber;
   const on = `${fn} on ${monthDay(ctx.date, ctx.nowSec)}`;
@@ -1476,6 +1481,7 @@ function answerCard(body: CheckFlightBody, ctx: AnswerContext): FlightAnswer {
           );
         return ` <dl class="mt-3 space-y-1.5 text-sm">${rows.join("")}</dl>`;
       })
+      .concat(firmNo && !open ? oldNoHtml(ctx) : "")
       .join("");
     const tone: AnswerTone = open ? "unconfirmed" : firmNo ? "no" : "unknown";
     const next = firmNo
@@ -1511,7 +1517,7 @@ function answerCard(body: CheckFlightBody, ctx: AnswerContext): FlightAnswer {
     const detail = m
       ? note
         ? notConfirmedHtml(m[1], note, ctx)
-        : `The assigned aircraft, ${tail(m[1])}, has ${esc(wifiPhrase(m[2]))}.`
+        : `The assigned aircraft, ${tail(m[1])}, has ${esc(wifiPhrase(m[2]))}.${ctx.noMayBeOld ? ` ${esc(ctx.noMayBeOld)}` : ""}`
       : esc(body.message ?? body.reason ?? "The assigned aircraft doesn't have Starlink.");
     const degraded =
       body.message && /degraded/i.test(body.message)
