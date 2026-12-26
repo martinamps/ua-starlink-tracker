@@ -61,7 +61,7 @@ export interface TailFlightRow {
   /** /check-flight/{number}, when that page serves. */
   flightHref: string | null;
   route: string;
-  /** /route-planner/{origin}/{destination}, when the pair is a clean one. */
+  /** /route-planner/{origin}/{destination}, when that page serves. */
   routeHref: string | null;
   /** "Mon, Nov 23" and "8:15 AM CST", local to the departure airport. */
   day: string;
@@ -581,14 +581,17 @@ function planeFacts(r: TailRecord, cfg: AirlineConfig, typeHref: string | null):
   return facts;
 }
 
-function flightRow(f: TailFlight, opts: TailPageOptions): TailFlightRow {
+function flightRow(f: TailFlight, reader: ScopedReader, opts: TailPageOptions): TailFlightRow {
   const at = zonedDeparture(f.departure_time, airportTimezone(f.origin));
   const pair = tailFlightPair(f);
   return {
     flight_number: f.flight_number,
     flightHref: opts.flightLinks && f.linkable ? `/check-flight/${f.flight_number}` : null,
     route: f.destination ? `${f.origin} to ${f.destination}` : `from ${f.origin}`,
-    routeHref: opts.routeLinks && pair ? routePlannerPath(pair.origin, pair.destination) : null,
+    routeHref:
+      opts.routeLinks && pair && reader.routeHasData(pair.origin, pair.destination)
+        ? routePlannerPath(pair.origin, pair.destination)
+        : null,
     day: at.day,
     time: at.time,
     departure_time: f.departure_time,
@@ -797,9 +800,9 @@ export function buildTailPage(
     upcoming: upcoming
       .filter((f) => f.departure_time >= nowSec)
       .slice(0, TAIL_FLIGHT_ROWS)
-      .map((f) => flightRow(f, opts)),
+      .map((f) => flightRow(f, reader, opts)),
     upcomingTotal: upcoming.length,
-    recent: recent.slice(0, TAIL_FLIGHT_ROWS).map((f) => flightRow(f, opts)),
+    recent: recent.slice(0, TAIL_FLIGHT_ROWS).map((f) => flightRow(f, reader, opts)),
     recentTotal: recent.length,
     recentDays: TAIL_RECENT_DAYS,
     departures: {
