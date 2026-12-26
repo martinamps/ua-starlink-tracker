@@ -213,6 +213,63 @@ describe("one leg in the schedule, the other named by a lookup", () => {
     expect(lookups).toBe(0);
   });
 
+  // Both sites look the leg up live, and here find nothing (the fetcher above).
+  test("an airline's own tool and API give the leg's stored plane when the lookup finds nothing", async () => {
+    starlink("N801AK", "AS");
+    starlink("N802AK", "AS");
+    polled("N801AK", NOW - 2 * HOUR, ["AS396", FIRST]);
+    polled("N802AK", NOW - 3 * HOUR);
+    lookedUp("AS396", "N802AK", NOW - 300, SECOND);
+    for (const [fn, tail, host] of [
+      ["UA2396", "N66803", UA],
+      ["AS396", "N802AK", SITES.alaska.canonicalHost],
+    ]) {
+      for (const leg of [
+        { origin: "EWR", destination: "MCO" },
+        { origin: "EWR" },
+        { destination: "MCO" },
+      ]) {
+        const args = { flight_number: fn, date: DATE, ...leg };
+        const { text } = await mcpTool(app, host, "check_flight", args);
+        expect(text).toContain(`Yes! Flight ${fn} EWR → MCO`);
+        expect(text).toContain(tail);
+        const q = new URLSearchParams(args);
+        const body = await jsonOf(app, `/api/check-flight?${q}`, host);
+        expect([body.hasStarlink, body.leg.match]).toEqual([true, "exact"]);
+        expect(body.flights.map((f: { tail_number: string }) => f.tail_number)).toEqual([tail]);
+      }
+    }
+    expect(lookups).toBeGreaterThan(0);
+  });
+
+  test("a lookup that finds another plane on the leg, or none, outranks the stored one", async () => {
+    const args = { flight_number: "UA2396", date: DATE, origin: "EWR", destination: "MCO" };
+    addFleet(db, "N66899", "negative", { verifiedWifi: "Viasat", verifiedAt: NOW - 86400 });
+    for (const tail of ["N66899", null]) {
+      lookedUp("UA2396", "N66803", NOW - 300, SECOND);
+      setAssignmentFetcher(async () => [
+        {
+          tail_number: tail,
+          aircraft_model: "Boeing 737-900",
+          origin: SECOND.from,
+          destination: SECOND.to,
+          departure_time: utc(SECOND.dep),
+          arrival_time: utc(SECOND.dep) + 3 * HOUR,
+        },
+      ]);
+      const { text } = await mcpTool(app, UA, "check_flight", args);
+      expect(text).not.toContain("N66803");
+      expect(text).not.toContain("Yes!");
+    }
+  });
+
+  test("a leg no lookup ever named stays unknown", async () => {
+    const args = { flight_number: "UA2396", date: DATE, origin: "MCO", destination: "IAH" };
+    const { text } = await mcpTool(app, UA, "check_flight", args);
+    expect(text).toContain("We hold no MCO → IAH leg for UA2396");
+    expect(text).not.toContain("Yes!");
+  });
+
   test("the first leg's own page still answers from the schedule", async () => {
     const page = await answer(`UA2396/${scoped(FIRST)}`);
     expect(page).toContain("Yes — UA2396");

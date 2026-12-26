@@ -567,7 +567,9 @@ const SCHEMAS: Record<string, Schema> = {
             name: str(),
             shortName: str(),
             canonicalHost: str("That airline's tracker."),
-            routePlannerBase: orNull(str()),
+            routePlannerBase: orNull(
+              str("That tracker's route planner, where it has one that plans connections.")
+            ),
             kind: {
               type: "string",
               enum: ["type_rule", "observed_single", "observed_mixed", "no_data"],

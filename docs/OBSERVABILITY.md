@@ -1401,7 +1401,10 @@ Each query's leading `max(...)` is the monitor's own evaluation over its window,
 
 Background job spans:
 - `scraper.update_data` - Hourly spreadsheet scrape and database update
-- `flight_updater.run` - Flight data update cycle (trickle, every 30s)
+- `flight_updater.run` - Flight data update cycle (one plane a tick). `queue.tier` says
+  whose turn the plane took: `starlink` (the main queue), `moved` (in the main queue's
+  place, a plane that a look-up has since found on another flight), `slow_lap`,
+  `roster_lap`, `fleet` or `community`
 - `flight_updater.update_tail` - Single tail number update
 - `flight_updater.check_new_planes` - Check flights for newly discovered planes
 - `starlink_verifier.run` - Verification batch cycle

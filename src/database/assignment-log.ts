@@ -1046,6 +1046,24 @@ function listedLogRowSql(
  * another: two turns and the shortest hop between them. */
 const ELSEWHERE_WITHIN_SEC = 2 * 3600;
 
+/**
+ * SQL: one plane can't fly both the leg aliased `a` and the leg aliased `b`:
+ * they overlap, or one leaves less than ELSEWHERE_WITHIN_SEC after the other
+ * lands somewhere else. The aliases are rows of the log or of the schedule.
+ */
+export function cantFlyBothSql(a: string, b: string): string {
+  // A row can hold no arrival, or 0 for one the feed didn't give.
+  const arrival = (row: string) =>
+    `MAX(COALESCE(${row}.arrival_time, 0), ${row}.departure_time + 1)`;
+  return `(${a}.departure_time > ${b}.departure_time - ${LONGEST_LEG_SEC + ELSEWHERE_WITHIN_SEC}
+             AND ${a}.departure_time < ${arrival(b)}
+               + CASE WHEN ${a}.departure_airport = ${b}.arrival_airport
+                   THEN 0 ELSE ${ELSEWHERE_WITHIN_SEC} END
+             AND ${arrival(a)}
+               + CASE WHEN ${a}.arrival_airport = ${b}.departure_airport
+                   THEN 0 ELSE ${ELSEWHERE_WITHIN_SEC} END > ${b}.departure_time)`;
+}
+
 function listedSightings(
   db: Database,
   airlines: readonly string[],
@@ -1062,9 +1080,6 @@ function listedSightings(
   const rivalFlight = variants
     ? `n.flight_number IN (${placeholders(variants)})`
     : "n.flight_number = l.flight_number";
-  // A row can hold no arrival, or 0 for one the feed didn't give.
-  const arrival = (row: string) =>
-    `MAX(COALESCE(${row}.arrival_time, 0), ${row}.departure_time + 1)`;
   const sameFlight = variants
     ? `o.flight_number IN (${placeholders(variants)})`
     : "o.flight_number = l.flight_number";
@@ -1089,13 +1104,7 @@ function listedSightings(
              AND NOT (${sameFlight})
              AND NOT (o.departure_airport = l.departure_airport
                AND o.departure_time = l.departure_time)
-             AND o.departure_time > l.departure_time - ${LONGEST_LEG_SEC + ELSEWHERE_WITHIN_SEC}
-             AND o.departure_time < ${arrival("l")}
-               + CASE WHEN o.departure_airport = l.arrival_airport
-                   THEN 0 ELSE ${ELSEWHERE_WITHIN_SEC} END
-             AND ${arrival("o")}
-               + CASE WHEN o.arrival_airport = l.departure_airport
-                   THEN 0 ELSE ${ELSEWHERE_WITHIN_SEC} END > l.departure_time)
+             AND ${cantFlyBothSql("o", "l")})
          AND NOT ${heldBackListingSql("sp", "_neg")}
        ORDER BY ${newestLogRowFirst("l")}`
     )
