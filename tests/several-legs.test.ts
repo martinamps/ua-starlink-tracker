@@ -28,7 +28,9 @@ import {
 import { type AnswerContext, renderFlightAnswer } from "../src/client/flight-answer";
 import { updateFlights } from "../src/database/database";
 import { COUNTERS, metrics, normalizeListRows } from "../src/observability/metrics";
+import { verifyPlane } from "../src/scripts/fleet-discovery";
 import { createApp } from "../src/server/app";
+import type { FleetAircraft } from "../src/types";
 import { addFleet, addPlane, jsonOf, makeFreshDb, mcpTool, utc } from "./helpers";
 
 const UA = SITES.united.canonicalHost;
@@ -729,6 +731,23 @@ describe("what is asked, and the counter", () => {
     expect(await counted(() => api().getUpcomingFlights(PLANE))).toMatchObject([
       { rows: "20", reach: "departed" },
     ]);
+  });
+
+  test("fleet discovery's look-up of a plane is counted as United's", async () => {
+    service.rows = [];
+    const plane = db.query("SELECT * FROM united_fleet WHERE tail_number = ?").get(PLANE);
+    const standIn = api();
+    const read = FlightRadar24API.prototype.getUpcomingFlights;
+    const lookup = spyOn(FlightRadar24API.prototype, "getUpcomingFlights").mockImplementation(
+      (...asks) => read.apply(standIn, asks)
+    );
+    try {
+      const seen = await counted(() => verifyPlane(db, plane as FleetAircraft));
+      expect(lookup).toHaveBeenCalledTimes(1);
+      expect(seen).toMatchObject([{ type: "flights", rows: "0", airline: "united" }]);
+    } finally {
+      lookup.mockRestore();
+    }
   });
 
   test("a number's routes on a date reach the day; undated they are asked as before", async () => {

@@ -86,7 +86,7 @@ async function download(): Promise<
     let last = 0;
     let bytes = 0;
     for (;;) {
-      let piece: ReadableStreamReadResult<Uint8Array>;
+      let piece: Awaited<ReturnType<typeof reader.read>>;
       try {
         piece = await reader.read();
       } catch {
