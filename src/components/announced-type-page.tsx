@@ -140,14 +140,14 @@ export default function AnnouncedTypePage({
           {model.unchecked.length > 0 && (
             <div className="mb-3">
               <p className="text-sm text-secondary">
-                Named as {def.short}s in our fleet data, not yet checked:
+                Named as {def.short}s in our fleet data, not {ended ? "" : "yet "}checked:
               </p>{" "}
               <TailList site={site} tails={model.unchecked} />
             </div>
           )}{" "}
           <p className="text-sm text-muted">
             {model.verified.length + model.verifiedOldName.length === 0
-              ? `No ${def.short} is verified yet. `
+              ? `No ${def.short} is verified${ended ? "" : " yet"}. `
               : ""}
             A rebuilt jet may still carry the {conv.fromShort} name in flight data, so{" "}
             {ended ? `until ${ended} we checked` : "our checks include"} {airline}'s{" "}

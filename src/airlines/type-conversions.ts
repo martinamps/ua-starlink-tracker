@@ -230,7 +230,7 @@ export function announcedAnswer(m: AnnouncedType): { headline: string; sentence:
   const listed =
     n === 0
       ? ""
-      : ` The fleet sheet lists ${n === 1 ? "one" : n}${v === 0 ? "" : " more"} with Starlink, not yet verified by us.`;
+      : ` The fleet sheet lists ${n === 1 ? "one" : n}${v === 0 ? "" : " more"} with Starlink, not ${ended ? "" : "yet "}verified by us.`;
   return { headline: `Yes, per ${airline}.`, sentence: `${claim} ${ours}${listed}` };
 }
 
@@ -262,6 +262,12 @@ export function announcedFaq(m: AnnouncedType): Array<{ q: string; a: string }> 
 export function announcedDescription(m: AnnouncedType): string {
   const { conv, airline } = m;
   const v = m.verified.length + m.verifiedOldName.length;
-  const ours = v === 0 ? "None verified by us yet." : `${tailsWord(v)} verified by us so far.`;
+  const ended = checksEndedOn(m.site);
+  const ours =
+    v === 0
+      ? ended
+        ? `We had verified none by ${ended}.`
+        : "None verified by us yet."
+      : `${tailsWord(v)} verified by us ${ended ? `up to ${ended}` : "so far"}.`;
   return `${airline} says its new ${conv.short}, a rebuilt ${conv.fromShort}, has Starlink free for MileagePlus members; first flight ${formatFactDate(conv.firstFlight)}. ${ours.charAt(0).toUpperCase()}${ours.slice(1)}`;
 }

@@ -9,7 +9,7 @@
 
 import type { Database } from "bun:sqlite";
 import { afterAll, afterEach, beforeAll, describe, expect, setSystemTime, test } from "bun:test";
-import { recentDays } from "../src/airlines/aircraft-pages";
+import { recentDays, uncheckedWords } from "../src/airlines/aircraft-pages";
 import { SITES } from "../src/airlines/registry";
 import {
   UNITED_CHECKS_STOP,
@@ -24,6 +24,7 @@ import {
   setRouteFetcher,
 } from "../src/api/flight-verdict";
 import { type NextFlightAsk, nextFlightAnswer } from "../src/client/next-flight";
+import { PROVIDER_LABEL, tailLabel } from "../src/components/fleet/providers";
 import { deadlineHead } from "../src/components/install-rate-page";
 import { assignedWords } from "../src/components/route-flights-copy";
 import {
@@ -438,10 +439,27 @@ test("a type page's flights are of the 30 days before the checks ended", () => {
 });
 
 test("a plane nobody will check is not one we haven't checked yet", () => {
-  const plane = { tail_number: "N20011", starlink: "unknown" } as never;
-  expect(assignedWords(plane)).toBe("Not checked yet");
+  const read = { wifi: V, starlink: false, checks: 1 } as never;
+  const labels = () => [
+    PROVIDER_LABEL.unknown,
+    uncheckedWords(2, 1),
+    tailLabel({ provider: "unknown", read }),
+  ];
+  expect(labels()).toEqual([
+    "Not checked yet",
+    "1 not checked yet, 1 checked but not settled",
+    "No Starlink read yet: our one check read Viasat Wi-Fi",
+  ]);
   setUnitedChecksStop(STOP);
-  expect(assignedWords(plane)).toBe("Not checked");
+  expect(labels()).toEqual([
+    "Not checked",
+    "1 not checked, 1 checked but not settled",
+    "No Starlink read: our one check read Viasat Wi-Fi",
+  ]);
+  // The browser's scripts don't carry the switch, so their word fits both.
+  expect(assignedWords({ tail_number: "N20011", starlink: "unknown" } as never)).toBe(
+    "Not checked"
+  );
 });
 
 describe("our count beside United's own figure says that our checks have ended", () => {
@@ -802,6 +820,7 @@ describe("no page, feed or tool answer says that we check united.com", () => {
     /\b(checked|verified) (one aircraft at a time |plane by plane )?(on|against) united\.com(?! (until|up to|by) )/i,
     /not (yet )?(verified|checked)( yet)? (on|against) united\.com(?! by )/i,
     /on united\.com yet/i,
+    /\bnot (checked|verified|settled) yet\b|\bnot yet checked\b|\b(verified( by us)?|Starlink read) yet\b/i,
     /\b(our|this tracker's) (own )?checks?\b[^.]*\b(still reads?|has not confirmed it yet|have not (settled|confirmed|read)( [a-z]+){0,3} yet|reads it|agrees|run all day)\b/i,
     /united\.com continuously|every few days|\bchecks a day\b/i,
     /when our (own )?check (reads|agrees)|until our check(?!s of united\.com ended)|after our check/i,

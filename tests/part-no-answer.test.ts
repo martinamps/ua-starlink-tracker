@@ -288,7 +288,7 @@ describe("the dated page of a day whose no is for one leg", () => {
     const p = await dated("UA1633");
     expect(p.heading).toMatch(/^No Starlink (so far )?on UA1633 LAX → MCO/);
     expect(p.text).toContain("N7UNK");
-    expect(p.text).toContain("Not checked yet");
+    expect(p.text).toContain("Not checked");
     expect(p.text).not.toMatch(/\d+% chance of Starlink/);
   });
 

@@ -1340,11 +1340,8 @@ function OwnFigureNote({ cfg, entry }: { cfg: AirlineConfig; entry: AirlineFacts
   const stamp = factStamp(fact);
   return (
     <p className="text-sm text-secondary leading-relaxed mb-2" data-own-figure="">
-      This is our count today
-      {checkedPlaneByPlane(cfg)
-        ? `, ${checksEndedOn(cfg.verifySite) ? "made" : "checked"} plane by plane`
-        : ""}
-      . The “{own.words}” above is {own.owner}'s own figure, {stamp.label}{" "}
+      This is our count today{checkedPlaneByPlane(cfg) ? ", plane by plane" : ""}. The “{own.words}”
+      above is {own.owner}'s own figure, {stamp.label}{" "}
       <span className="whitespace-nowrap">{formatFactDate(stamp.date)}</span>
       {own.counts ? `, and counts ${own.counts}` : ""}.
     </p>
@@ -1431,7 +1428,7 @@ export function AirlineDetailPage({
             {checkedPlaneByPlane(cfg)
               ? ended
                 ? `Checked plane by plane against ${cfg.verifySite} until ${ended}. Changes since then come from a community fleet sheet and flights.`
-                : `Checked plane by plane against ${cfg.verifySite}.`
+                : `Counted plane by plane, from our checks of ${cfg.verifySite} and a community fleet sheet.`
               : partlyByType(cfg)
                 ? `Part of the fleet follows aircraft type, per ${cfg.shortName}'s announcements. ${restOfFleetNote(cfg)}`
                 : `Status follows aircraft type, per ${cfg.shortName}'s announcements.`}

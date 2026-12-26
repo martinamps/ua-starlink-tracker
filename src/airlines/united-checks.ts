@@ -74,9 +74,14 @@ export function noMayBeOldNote(site: string): string {
   return last ? `Our${last.slice(3)}, so a newer Starlink install may not show.` : "";
 }
 
-/** For a plane no check of ours has read: "yet" only while one can still come. */
+/** The "yet" of a label that says what our checks haven't done: only while one can still come. */
+export function notYet(): string {
+  return stop ? "" : " yet";
+}
+
+/** For a plane no check of ours has read. */
 export function notCheckedLabel(): string {
-  return `Not checked${stop ? "" : " yet"}`;
+  return `Not checked${notYet()}`;
 }
 
 export class UnitedChecksStopped extends Error {

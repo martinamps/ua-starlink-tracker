@@ -3,7 +3,6 @@
  * server-rendered route page and the planner's browser bundle so the two
  * never phrase a row differently. No JSX: browser bundles import it.
  */
-import { notCheckedLabel } from "../airlines/united-checks";
 import type {
   AssignedStarlink,
   RouteFleetShare,
@@ -27,9 +26,8 @@ const WEEKDAY_NAME: Record<string, string> = {
 /** The assigned plane's answer in words, where it isn't Starlink. */
 const NOT_STARLINK: Partial<Record<AssignedStarlink, string>> = {
   none: "No Starlink",
-  get unknown() {
-    return notCheckedLabel();
-  },
+  // No "yet": it would promise a check, and none may come (united-checks.ts).
+  unknown: "Not checked",
 };
 
 export function assignedWords(a: RouteFlightAssignment): string {

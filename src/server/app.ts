@@ -9193,7 +9193,7 @@ const methodologyPage: Handler = (ctx) => {
     "@context": "https://schema.org",
     "@type": "Dataset",
     name: `${cfg.name} Starlink WiFi rollout — per-aircraft installation status`,
-    description: `Per-aircraft Starlink WiFi installation status across the ${cfg.name} fleet: equipped tail numbers, verification records, and rollout counts, cross-referenced against ${datasetSiteCheck(cfg)}, fleet and schedule data, and officially reported fleet figures. Updated continuously.`,
+    description: `Per-aircraft Starlink WiFi installation status across the ${cfg.name} fleet: equipped tail numbers, verification records, and rollout counts, cross-referenced against ${datasetSiteCheck(cfg)}, fleet and schedule data, and officially reported fleet figures. Updated through the day.`,
     url: `https://${host}/methodology`,
     creator: { "@type": "Organization", name: ctx.site.brand.title, url: `https://${host}/` },
     isAccessibleForFree: true,

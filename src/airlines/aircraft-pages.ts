@@ -21,7 +21,7 @@ import { sheetDated } from "../utils/sheet-stamp";
 import { passedGoalSuffix } from "./fact-goal";
 import { type RolloutFact, factsForCode, formatFactDate } from "./rollout-facts";
 import { conversionFrom } from "./type-conversions";
-import { checksEndedOn } from "./united-checks";
+import { checksEndedOn, notYet } from "./united-checks";
 
 export type AircraftPageTenant = "UA" | "AS";
 
@@ -478,7 +478,9 @@ export const PROVIDER_NAMES: Record<WifiProvider, string> = {
   panasonic: "Panasonic",
   thales: "Thales",
   none: "no Wi-Fi",
-  unknown: "not checked yet",
+  get unknown() {
+    return `not checked${notYet()}`;
+  },
 };
 
 const plural = (n: number, one: string, many = `${one}s`) => (n === 1 ? one : many);
@@ -498,7 +500,7 @@ export function uncheckedWords(unchecked: number, unsettled: number, noun = ""):
   const read = Math.min(unsettled, unchecked);
   const never = unchecked - read;
   const n = (k: number) => (noun ? `${k} ${plural(k, noun)}` : `${k}`);
-  const notChecked = checksEndedOn("united.com") ? "not checked" : "not checked yet";
+  const notChecked = PROVIDER_NAMES.unknown;
   if (read === 0) return `${n(never)} ${notChecked}`;
   if (never === 0) return `${n(read)} ${UNSETTLED_LABEL}`;
   return `${n(never)} ${notChecked}, ${read} ${UNSETTLED_LABEL}`;
@@ -815,14 +817,14 @@ export function answerFor(
       finished > 0
         ? `${finished} ${plural(finished, "install")} finished per ${sheet}, none verified on united.com ${ended ? `by ${ended}` : "yet"} for the ${short}.${modTail}${L > 0 ? ` ${listed}` : ""}`
         : `${copy.airline} ${short}: ${listed}${modTail}`;
-    return build("verifying", "Not verified yet.", sentence);
+    return build("verifying", `Not verified${notYet()}.`, sentence);
   }
 
   if (copy.checksEveryTail && K === 0) {
     const install = `${inMod} ${plural(inMod, "is", "are")} being installed per ${sheet}.`;
     return build(
       "unknown",
-      R > 0 ? "Not settled yet." : ended ? "Not checked." : "Not checked yet.",
+      `Not ${R > 0 ? "settled" : "checked"}${notYet()}.`,
       `${
         R > 0
           ? `None of ${copy.possessive} ${T} ${shorts} ${ended ? `had a settled reading on united.com by ${ended}` : "has a settled reading on united.com yet"}: ${uncheckedWords(U, R)}.`
@@ -1143,8 +1145,8 @@ export function aircraftTypeTitle(
       ladder.push(`${airline} ${s} Starlink: ${E} of ${T}`);
       break;
     case "verifying":
-      ladder.push(`Does ${possessive} ${s} Have Starlink? Not Verified Yet`);
-      ladder.push(`${airline} ${s} Starlink: Not Verified Yet`);
+      ladder.push(`Does ${possessive} ${s} Have Starlink? Not Verified${notYet() && " Yet"}`);
+      ladder.push(`${airline} ${s} Starlink: Not Verified${notYet() && " Yet"}`);
       break;
     case "installing":
       ladder.push(`${airline} ${s} Starlink: Not Yet, Installs Under Way`);
