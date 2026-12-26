@@ -705,6 +705,10 @@ export function storedSightingAsOf(segments: FallbackSegment[] | null | undefine
  * tail that would answer yes, and the answer is null: the caller says what it
  * said before this existed. A yes from a tail the updater does not track has
  * nothing to correct it between lookups, so it is never replayed.
+ *
+ * But a leg that left with a listed plane (leftOnListed) is why the schedule
+ * dropped it. That yes stands on its own, however long ago the plane was last
+ * read, and the date's other legs are told beside it.
  */
 export function storedTailSightings(
   reader: ScopedReader,
@@ -736,22 +740,27 @@ export function storedTailSightings(
 
   const segments: FallbackSegment[] = [];
   let asOf = nowSec;
+  let open = false;
+  let flewWithStarlink = false;
   for (const [departure, r] of newest) {
-    if (reader.assignedTails.getStarlinkPlaneByTail(r.tail_number)) {
-      if (scheduled.has(storedSightingKey(departure, r.tail_number))) continue;
-      return null;
-    }
+    const listed = reader.assignedTails.getStarlinkPlaneByTail(r.tail_number) !== null;
+    if (listed && scheduled.has(storedSightingKey(departure, r.tail_number))) continue;
     if (
       r.withdrawn_at ||
       r.departure_time === null ||
       r.arrival_time === null ||
       !r.arrival_airport ||
-      nowSec - r.last_seen > STORED_SIGHTING_MAX_AGE_SEC
+      (!r.departed_at && nowSec - r.last_seen > STORED_SIGHTING_MAX_AGE_SEC)
     ) {
-      return null;
+      open = true;
+      continue;
     }
     const v = resolveTailVerdict(reader, r.tail_number, nowSec, false);
-    if (v.hasStarlink === true) return null;
+    if (listed ? !leftOnListed(r, v.hasStarlink) : v.hasStarlink === true) {
+      open = true;
+      continue;
+    }
+    if (v.hasStarlink === true) flewWithStarlink = true;
     segments.push({
       tail_number: r.tail_number,
       aircraft_model:
@@ -768,14 +777,27 @@ export function storedTailSightings(
       verified_at: v.verified_at,
       operated_by: v.operated_by,
       fleet_type: v.fleet_type,
+      ...(v.hasStarlink === true
+        ? { first_read_at: v.first_read_at, listed_since: v.listed_since, shop_exit: v.shop_exit }
+        : {}),
     });
-    asOf = Math.min(asOf, r.last_seen);
+    asOf = Math.min(asOf, Math.max(r.last_seen, r.departed_at ?? 0));
   }
-  if (segments.length === 0) return null;
+  if (segments.length === 0 || (open && !flewWithStarlink)) return null;
   segments.sort(flyingOrder);
   storedAsOf.set(segments, asOf);
   return segments;
 }
+
+/**
+ * Did the leg leave on this listed plane, which is why the schedule dropped it?
+ * Only where we knew then what we say now: a plane fitted since turns no flight
+ * it flew into a yes.
+ */
+export const leftOnListed = (
+  r: { departed_at?: number | null; starlink: number | null },
+  hasStarlink: boolean | null
+): boolean => Boolean(r.departed_at) && r.starlink !== null && (r.starlink === 1) === hasStarlink;
 
 /** A departure and the tail on it, spelled one way for the log and the schedule. */
 export const storedSightingKey = (departureAirport: string, tail: string) =>

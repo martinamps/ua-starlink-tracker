@@ -180,6 +180,7 @@ export function answerContext(
     shareUrl: datedAnswerUrl(site, dated),
     ...(dated.dayLegs?.length ? { dayLegs: dated.dayLegs } : {}),
     ...(dated.seenAt ? { seenAt: dated.seenAt } : {}),
+    ...(dated.leftOn?.length ? { leftOn: dated.leftOn } : {}),
     ...(dated.assignedLeg ? { assignedLeg: dated.assignedLeg } : {}),
     ...(dated.routeNext?.length ? { routeNext: dated.routeNext } : {}),
     ...(dated.routeDropped?.length ? { routeDropped: dated.routeDropped } : {}),
