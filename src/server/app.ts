@@ -8018,7 +8018,7 @@ function fleetItemListJsonLd(
 }
 
 const fleetTypeLinks = (ctx: RequestContext): FleetTypeLink[] =>
-  servedAircraftPages(ctx).map((d) => ({ family: d.family, slug: d.slug, short: d.short }));
+  findableAircraftPages(ctx).map((d) => ({ family: d.family, slug: d.slug, short: d.short }));
 
 /** The by-type list's rows that have no type page here, named as the list
  * names them, for the search box to point at instead of saying "no such type". */
@@ -8323,6 +8323,7 @@ function renderFleet(
         ctx.site.features.installRatePage && hasInstallRate(ctx) ? "/install-rate" : null,
       hangarReplay: replayLink ? replayLink.replay : fleetHangarReplay(ctx, data),
       basemapHref: ROUTES_BASEMAP_HREF,
+      scheduleAt: ctx.reader.getNewestScheduleWrite(),
       search,
       searchValue: rawQuery?.replace(/\s+/g, " ").trim().slice(0, FLEET_QUERY_MAX),
       asOf,
@@ -8337,11 +8338,12 @@ function renderFleet(
 // ─────────────────────────────────────────────────────────────────────────────
 
 /**
- * The one source for which type pages exist on this host. The handler, the
- * sitemap, llms.txt, /fleet's chip row, permalink type links and sibling links
- * all read it, so no surface links a page the handler 404s. One boolean gate
- * per def because memoGate caches booleans; it reads the cheap per-family
- * gate, never the full type-page pass, so permalinks don't pay for it.
+ * The one source for which ordinary type pages exist on this host: the
+ * handler, the sitemap, llms.txt, /fleet's chip row and sibling links read it.
+ * Links to a type read findableAircraftPages, which adds the announced pages,
+ * so no surface links a page the handler 404s. One boolean gate per def because
+ * memoGate caches booleans; it reads the cheap per-family gate, never the full
+ * type-page pass, so permalinks don't pay for it.
  */
 function servedAircraftPages(ctx: RequestContext): AircraftPageDef[] {
   const cfg = tenantConfig(ctx.tenant);
@@ -8690,8 +8692,9 @@ function announcedAircraftPages(ctx: RequestContext): AircraftPageDef[] {
 }
 
 /** Every page /fleet/{slug} answers 200 for on this host: the served type
- * pages and the announced ones, so the find box sends a type to its page
- * whichever kind it has today. */
+ * pages and the announced ones. The find box, /fleet's and home's type rows,
+ * and a plane's or flight's type link read it, so a type is linked whichever
+ * kind of page it has today, and never to a 404. */
 function findableAircraftPages(ctx: RequestContext): AircraftPageDef[] {
   return [...servedAircraftPages(ctx), ...announcedAircraftPages(ctx)];
 }
@@ -8824,7 +8827,7 @@ function tailPage(ctx: RequestContext): Promise<Response> | Response | null {
   const model = buildTailPage(cfg, ctx.reader, tail, {
     typeHrefFor: (raw) => {
       const family = normalizeAircraftType(raw);
-      const def = servedAircraftPages(ctx).find((d) => d.family === family);
+      const def = findableAircraftPages(ctx).find((d) => d.family === family);
       return def ? `/fleet/${def.slug}` : null;
     },
     flightLinks: features.checkFlightPage,
@@ -9064,7 +9067,7 @@ function aircraftTypeLinks(
   labels: string[]
 ): Array<{ label: string; href: string | null }> {
   const cfg = tenantConfig(ctx.tenant);
-  const served = cfg ? servedAircraftPages(ctx) : [];
+  const served = cfg ? findableAircraftPages(ctx) : [];
   const used = new Set<string>();
   return labels.map((label) => {
     const def = served.find((d) => d.family === normalizeAircraftType(label));
@@ -9089,7 +9092,7 @@ function typeOutlookRef(
   const outlook = all?.families.find((f) => f.family === family);
   const def = aircraftPageForFamily(cfg.code, family);
   if (!all || !outlook || !def || !hasTypeOutlook(outlook)) return null;
-  const served = tenantConfig(ctx.tenant) && servedAircraftPages(ctx).includes(def);
+  const served = tenantConfig(ctx.tenant) && findableAircraftPages(ctx).includes(def);
   return {
     airline: cfg.shortName,
     short: def.short,

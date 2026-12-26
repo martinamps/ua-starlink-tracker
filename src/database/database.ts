@@ -359,6 +359,22 @@ const FIRST_FLIGHTS_DDL = `
   CREATE INDEX IF NOT EXISTS idx_ff_airline ON first_flights(airline, departed_at);
 `;
 
+// The scheduled departures of legs updateFlights held back for overlapping
+// another of the plane's legs (withoutOverlappingLegs). A held leg never
+// reaches upcoming_flights, so departure_log can't see it either, and the
+// plane may have flown it: recordFirstFlights abstains for a tail with one
+// between its install date and the flight it would name. Trimmed with
+// departure_log, whose window covers the watch's 14-day gate.
+const OVERLAP_HELD_LEGS_DDL = `
+  CREATE TABLE IF NOT EXISTS overlap_held_legs (
+    tail_number TEXT NOT NULL,
+    airline TEXT NOT NULL,
+    departure_time INTEGER NOT NULL,
+    held_at INTEGER NOT NULL,
+    PRIMARY KEY (tail_number, airline, departure_time)
+  );
+`;
+
 export type VerificationSource = "united" | "flightradar24" | "spreadsheet" | "alaska" | "qatar";
 
 export interface VerificationLogEntry {
@@ -581,6 +597,7 @@ export function setupTables(db: Database) {
   migrateFirstFlightsKey(db);
   // When takeBackFirstFlights found the claim wrong; NULL while it stands.
   addColumn(db, "first_flights", "withdrawn_at", "INTEGER");
+  db.exec(OVERLAP_HELD_LEGS_DDL);
 
   // Persistent FR24 route lookup cache. Append-only: builds route knowledge over
   // time (which routes a flight number operates, durations) and reduces FR24 calls.
@@ -2500,6 +2517,12 @@ export function getDailyInstalls(
  *     own 30-day retention. Past that the veto has nothing left to see and
  *     could not refute a fabricated first even in principle.
  *
+ * departure_log only archives stored rows, and updateFlights holds back a
+ * plane's legs that overlap another of its legs (withoutOverlappingLegs), so
+ * a leg the plane may have flown can be missing from it. A held leg between
+ * DateFound and the candidate (overlap_held_legs) is a departure the veto
+ * cannot see, so the watch abstains for that tail as well.
+ *
  * Only a lasting count names a first flight (lastingEquippedSql): a count on
  * a shop exit alone can be taken back five days on, and a row here would
  * outlive it.
@@ -2561,6 +2584,12 @@ export function recordFirstFlights(db: Database, now = unixNow()): FirstFlight[]
                AND fal.withdrawn_at IS NULL
                AND ${mainlineFerrySql("fal.flight_number", "c.fleet")}
            )
+       )
+       AND NOT EXISTS (
+         SELECT 1 FROM overlap_held_legs h
+         WHERE h.tail_number = c.tail_number AND h.airline = c.airline
+           AND h.departure_time >= strftime('%s', c.date_found)
+           AND h.departure_time < c.departed_at
        )`
     )
     .all(...enabled, now, now) as FirstFlightCandidate[];
@@ -3143,6 +3172,17 @@ export function updateFlights(db: Database, tailNumber: string, given: FlightWri
     // Before the archive, which counts a stored leg whose time has passed as flown.
     notePlaneCancellations(db, airline, tailNumber, cancelled, dated, now);
     archivePastDepartures(db, now, tailNumber);
+    // departure_log never sees a held leg; the first-flight watch reads these.
+    if (held > 0) {
+      const kept = new Set(valid);
+      const noteHeld = db.query(
+        `INSERT OR IGNORE INTO overlap_held_legs (tail_number, airline, departure_time, held_at)
+         VALUES (?, ?, ?, ?)`
+      );
+      for (const f of collapsed) {
+        if (!kept.has(f)) noteHeld.run(tailNumber, airline, f.departure_time, now);
+      }
+    }
     // A flight taken off this plane changes its dated page as much as one
     // put on, and only the second reaches the aircraft log's writer.
     const dropped = db
@@ -3322,6 +3362,9 @@ export function archivePastDepartures(db: Database, now = unixNow(), tailNumber?
   // lock, so it stays off the read path and off every per-tail refresh.
   if (!tailNumber) {
     db.query("DELETE FROM departure_log WHERE departed_at < ?").run(now - TRAILING_WINDOW_SEC);
+    db.query("DELETE FROM overlap_held_legs WHERE departure_time < ?").run(
+      now - TRAILING_WINDOW_SEC
+    );
     pruneAssignmentLog(db, now);
   }
   return changes;

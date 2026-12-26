@@ -1,4 +1,4 @@
-import { describe, expect, test } from "bun:test";
+import { describe, expect, spyOn, test } from "bun:test";
 import { ensureAdsbFlightDrawsTable } from "../src/database/adsb-flight-draws";
 import { createReaderFactory } from "../src/database/reader";
 import type { KeptFlightLeg } from "../src/database/route-flights";
@@ -594,6 +594,51 @@ describe("odds calibration: the replay", () => {
     const run = await runOddsCalibration(db, "UA", now);
     const again = await replayOdds(db, "UA", now);
     expect(run.rows).toEqual(again.rows);
+  });
+
+  test("the daily run pauses between its summaries", async () => {
+    const { db, now } = seeded();
+    const summaries = {
+      types: "odds-calibration UA B737-MAX9",
+      table: "odds-calibration UA ",
+      split: "odds-calibration-split",
+      raw: "odds-calibration-raw",
+      ahead: "odds-calibration-ahead",
+      arms: "odds-calibration-arms",
+      pool: "odds-calibration-near-pool",
+      sightings: "leg sightings",
+    };
+    const heldTogether: string[][] = [];
+    let since = new Set<string>();
+    let running = true;
+    const eachTurn = () => {
+      if (since.size) heldTogether.push([...since]);
+      since = new Set();
+      if (running) setImmediate(eachTurn);
+    };
+    setImmediate(eachTurn);
+    const log = spyOn(console, "log").mockImplementation((line: unknown) => {
+      const of = Object.entries(summaries).find(([, head]) => String(line).includes(head));
+      if (of) since.add(of[0]);
+    });
+    try {
+      await runOddsCalibration(db, "UA", now);
+      await new Promise((done) => setTimeout(done, 5));
+    } finally {
+      running = false;
+      log.mockRestore();
+    }
+    // Every summary is logged, and the loop turns after each.
+    expect(heldTogether).toEqual([
+      ["table"],
+      ["types"],
+      ["split"],
+      ["raw"],
+      ["ahead"],
+      ["arms"],
+      ["pool"],
+      ["sightings"],
+    ]);
   });
 
   test("no replay outside United, whose sweep and model it reads", async () => {

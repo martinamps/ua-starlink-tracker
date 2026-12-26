@@ -473,6 +473,10 @@ export interface AirlineConfig {
     status: RolloutStatus;
     statusLabel: string;
     phaseNote: string;
+    /** The same story by aircraft type at a glance, for an airline whose
+     * phaseNote runs long: the hub's home shows these lines and folds the note
+     * under them. They never say more than the note does. */
+    phaseBrief?: readonly PhaseBriefLine[];
     /** Is the tracked roster the rollout's own denominator?
      *
      * False when the roster counts aircraft the programme deliberately excludes
@@ -858,6 +862,9 @@ const AIRLINE_DEFS = {
       // table and the held-back list below, which this literal precedes.
       get phaseNote() {
         return qatarPhaseNote();
+      },
+      get phaseBrief() {
+        return qatarPhaseBrief();
       },
       // Roster counts ~277 including narrowbodies and freighters the programme
       // excludes; the in-scope widebody fleet is roughly half that.
@@ -1451,6 +1458,8 @@ export interface QatarProgrammeState {
   installing: string[];
   /** Types with a report and no word from Qatar. */
   unconfirmed: string[];
+  /** Passenger types outside the announced programme. */
+  outside: string[];
   held: number;
   /** What sets the held-back aircraft apart: "second-hand or leased". */
   heldGroups: string;
@@ -1480,6 +1489,10 @@ export function qatarProgrammeState(
       .map(name),
     unconfirmed: Object.keys(phases)
       .filter((f) => phases[f] === "unconfirmed")
+      .map(name),
+    // B777F and B747F are the freighters.
+    outside: Object.keys(phases)
+      .filter((f) => phases[f] === "negative" && !f.endsWith("F"))
       .map(name),
     held: counted.length,
     heldGroups: [...new Set(counted.map((h) => h.group))].join(" or "),
@@ -1536,7 +1549,28 @@ export function qatarPhaseNote(state: QatarProgrammeState = qatarProgrammeState(
     state.unconfirmed.length > 0
       ? ` The new A321neo (A321LR) isn't confirmed: ${QATAR_A321_REPORT}.`
       : "";
-  return `${parts.join("; ")}.${unconfirmed} The A380, A330, A320, 737 and freighters are not in the announced programme.`;
+  return `${parts.join("; ")}.${unconfirmed} The ${state.outside.join(", ")} and freighters are not in the announced programme.`;
+}
+
+/** One line of a rollout at a glance: "Most", "777, 787-8". */
+export interface PhaseBriefLine {
+  label: string;
+  types: string;
+}
+
+/** qatarPhaseNote at a glance, from the same state. A type is a plain yes only
+ * while none of its aircraft is held back ("Yes: most 777s" was read as yes),
+ * and the 787-9 is a maybe here as in every flight answer. */
+export function qatarPhaseBrief(
+  state: QatarProgrammeState = qatarProgrammeState()
+): PhaseBriefLine[] {
+  const maybe = [...state.installing, ...(state.unconfirmed.length > 0 ? ["new A321neo"] : [])];
+  return [
+    { label: "Yes", types: state.done.join(", ") },
+    { label: "Most", types: state.doneExcept.map((t) => t.name).join(", ") },
+    { label: "Maybe, unconfirmed", types: maybe.join(", ") },
+    { label: "No plan announced", types: state.outside.join(", ") },
+  ].filter((line) => line.types !== "");
 }
 
 /** Aircraft of an airline's finished types that its type rule doesn't settle. */
