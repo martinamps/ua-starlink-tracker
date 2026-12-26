@@ -1042,6 +1042,8 @@ const CALENDAR_LEAD_FIRM =
   "The event shows this answer and changes if we see a different aircraft on the flight.";
 const CALENDAR_LEAD_PENDING =
   "The event shows today's answer, then the aircraft and a yes or no once we see it assigned, usually about 2 days before departure. It changes again if the aircraft is swapped.";
+const CALENDAR_LEAD_PARTNER =
+  "The event shows today's answer. It names an aircraft only if we see one of United's own planes on the flight.";
 const CALENDAR_LAG =
   "Your calendar app fetches changes on its own schedule, from about hourly to once a day, so this is not an instant alert.";
 
@@ -1067,14 +1069,14 @@ const CHEVRON =
  * The calendar offer. The two subscriptions keep fetching the feed; the file
  * is imported once and never fetched again, so it is set apart and says so.
  */
-function watchRow(ctx: AnswerContext, firm: boolean): string {
+function watchRow(ctx: AnswerContext, firm: boolean, partner = false): string {
   if (!calendarOffered(ctx)) return "";
   const path = `/cal/${encodeURIComponent(ctx.flightNumber)}/${encodeURIComponent(ctx.date)}.ics`;
   const webcal = `webcal://${ctx.host}${path}`;
   const google = `https://calendar.google.com/calendar/r?cid=${encodeURIComponent(webcal)}`;
   const heading = `${CALENDAR_OFFER_ID}-title`;
   const add = '<span class="sr-only">Add to </span>';
-  return ` <section id="${CALENDAR_OFFER_ID}" aria-labelledby="${heading}" class="mt-3 border-t border-subtle sm:mt-4 sm:pt-4"><details class="group/cal ${CALENDAR_FOLD}"><summary class="${CALENDAR_SUMMARY}">${CALENDAR_TITLE}${CHEVRON}</summary> <h3 id="${heading}" class="text-sm font-semibold text-primary max-sm:sr-only">${CALENDAR_TITLE}</h3> <p class="mt-1 text-sm text-secondary">${firm ? CALENDAR_LEAD_FIRM : CALENDAR_LEAD_PENDING}</p> <ul class="mt-3 flex flex-wrap gap-2"><li><a href="${esc(webcal)}" data-watch="webcal" class="${CALENDAR_BUTTON}">${add}Apple Calendar or Outlook</a></li> <li><a href="${esc(google)}" data-watch="google" target="_blank" rel="noopener noreferrer" class="${CALENDAR_BUTTON}">${add}Google Calendar</a></li></ul> <p class="mt-3 text-xs text-muted">${CALENDAR_LAG} Or <a href="${esc(path)}" data-watch="ics" download class="text-accent underline hover:no-underline">download the event as a file</a>, a one-time copy that will not update.</p>${noticeRow(ctx)}</details></section>`;
+  return ` <section id="${CALENDAR_OFFER_ID}" aria-labelledby="${heading}" class="mt-3 border-t border-subtle sm:mt-4 sm:pt-4"><details class="group/cal ${CALENDAR_FOLD}"><summary class="${CALENDAR_SUMMARY}">${CALENDAR_TITLE}${CHEVRON}</summary> <h3 id="${heading}" class="text-sm font-semibold text-primary max-sm:sr-only">${CALENDAR_TITLE}</h3> <p class="mt-1 text-sm text-secondary">${partner ? CALENDAR_LEAD_PARTNER : firm ? CALENDAR_LEAD_FIRM : CALENDAR_LEAD_PENDING}</p> <ul class="mt-3 flex flex-wrap gap-2"><li><a href="${esc(webcal)}" data-watch="webcal" class="${CALENDAR_BUTTON}">${add}Apple Calendar or Outlook</a></li> <li><a href="${esc(google)}" data-watch="google" target="_blank" rel="noopener noreferrer" class="${CALENDAR_BUTTON}">${add}Google Calendar</a></li></ul> <p class="mt-3 text-xs text-muted">${CALENDAR_LAG} Or <a href="${esc(path)}" data-watch="ics" download class="text-accent underline hover:no-underline">download the event as a file</a>, a one-time copy that will not update.</p>${noticeRow(ctx)}</details></section>`;
 }
 
 /** The notice control's wrapper, found by the page script. */
@@ -1643,7 +1645,9 @@ function answerCard(body: CheckFlightBody, ctx: AnswerContext): FlightAnswer {
     : `${capitalize(flightPhrase(pred.probability, n))} chance ${on} has Starlink`;
   // The headline already gives the number, so the API's "~N% Starlink probability:" lead goes.
   const newNumber = body.confidence === "predicted" && n === 0 && !body.assignment?.tail_number;
-  const partner = newNumber && !ctx.lowOddsNote && isPartnerNumber(fn);
+  const unseen = newNumber && ctx.unseen?.lastSeen === null;
+  // One a plane of ours has flown under is no partner's.
+  const partner = unseen && !ctx.lowOddsNote && isPartnerNumber(fn);
   const basis = ctx.lowOddsNote
     ? ""
     : body.confidence === "predicted"
@@ -1651,7 +1655,7 @@ function answerCard(body: CheckFlightBody, ctx: AnswerContext): FlightAnswer {
         ? `Based on the aircraft on ${fmt(n)} recent ${fn} flights.`
         : partner
           ? partnerNumberNote(fn)
-          : newNumber && ctx.unseen?.lastSeen === null
+          : unseen
             ? `We haven't seen ${fn} yet, so check the number. This is our estimate for flights like it.`
             : `We haven't seen ${fn} yet, so this is our estimate for flights like it.`
       : capitalize((body.message ?? "").replace(SHARE_LEAD, ""));
@@ -1659,7 +1663,7 @@ function answerCard(body: CheckFlightBody, ctx: AnswerContext): FlightAnswer {
   // A type rule's headline is the whole answer; the API's sentence would repeat it.
   const detail = typeRule
     ? ""
-    : `${probabilityBar(pred.probability, tone, n)} <p class="mt-3 text-sm text-secondary">${esc([basis, note].filter(Boolean).join(" "))}</p>`;
+    : `${probabilityBar(pred.probability, tone, n)} <p class="mt-3 text-sm text-secondary">${basis ? `${esc(basis)} ` : ""}${esc(note)}</p>`;
   const next = typeRule ? null : routeLine(ctx, { odds: pred.probability });
   // Beside odds alone: a type's share, or a named plane, answers another way.
   const planes =
@@ -1674,7 +1678,7 @@ function answerCard(body: CheckFlightBody, ctx: AnswerContext): FlightAnswer {
   const html = card(
     tone,
     headline,
-    `${detail}${today}${planes}${next?.html ?? ""}${watchRow(ctx, false)}`
+    `${detail}${today}${planes}${next?.html ?? ""}${watchRow(ctx, false, partner)}`
   );
   return typeRule
     ? { tone, headline, html, firm: false }
