@@ -19,6 +19,7 @@ import { Fr24UnavailableError } from "../src/api/flightradar24-api";
 import { noteLookupCancellations } from "../src/database/cancelled-departures";
 import { COUNTERS, metrics } from "../src/observability/metrics";
 import { createApp } from "../src/server/app";
+import { airportLocalDate } from "../src/utils/airport-tz";
 import { CHROMIUM, NO_CHROMIUM, browserDescribe, describe, test } from "./browser";
 import { addFleet, addFlight, addPlane, closeBrowser, makeSyntheticDb } from "./helpers";
 
@@ -27,6 +28,11 @@ const DAY = 86400;
 const now = Math.floor(Date.now() / 1000);
 /** The departure no page holds a plane for; the next day's is held. */
 const NEXT = now - (now % 300) + 2 * 3600;
+/** NEXT as the look-up times it, ten minutes off and always on NEXT's own day
+ * in Denver: the page asks about that day, and before midnight ten minutes
+ * later is the next one. */
+const RETIMED =
+  airportLocalDate("DEN", NEXT + 600) === airportLocalDate("DEN", NEXT) ? NEXT + 600 : NEXT - 600;
 const PERSON =
   "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/142.0.0.0 Safari/537.36";
 
@@ -215,7 +221,7 @@ browserDescribe(import.meta.path, NO_CHROMIUM, "the undated page's own look-up",
 
   describe("an answer found", () => {
     flow("a yes takes the opening's place, green, with the row, and is one view", async () => {
-      setAssignmentFetcher(async () => on("N602UX", { departure_time: NEXT + 600 }));
+      setAssignmentFetcher(async () => on("N602UX", { departure_time: RETIMED }));
       const fn = flight();
       const t = await open(fn);
       try {
