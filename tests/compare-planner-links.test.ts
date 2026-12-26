@@ -109,6 +109,33 @@ describe("planner links in the comparison", () => {
     expect((await bodyOf(app, "/route-planner/IAD/SEA", UA)).status).toBe(404);
   });
 
+  test('"try a connection" opens the search, though the pair has a page', async () => {
+    const own = makeFreshDb();
+    try {
+      for (const [tail, fleet, status] of [
+        ["N111UA", "mainline", "confirmed"],
+        ["N221UA", "mainline", "negative"],
+        ["N222UA", "mainline", "negative"],
+        ["N111EX", "express", "confirmed"],
+      ]) {
+        if (status === "confirmed") addPlane(own, tail, "Starlink");
+        addFleet(own, tail, status, { verifiedAt: now });
+        own.query("UPDATE united_fleet SET fleet = ? WHERE tail_number = ?").run(fleet, tail);
+      }
+      addFlight(own, "N111UA", "UA1500", "SFO", now + DAY_SEC, { arrivalAirport: "EWR" });
+      const site = createApp(own);
+      const body = await jsonOf(site, "/api/compare-route?origin=SFO&destination=EWR", HUB);
+      const united = body.results.find((r: { airline: string }) => r.airline === "UA");
+      expect(united.page).toBe(`https://${UA}/route-planner/SFO/EWR`);
+      const row = renderResult(united, "SFO", "EWR");
+      expect(readableText(row)).toContain("try a connection");
+      // The page plans no connection; the search lists them.
+      expect(row).toContain(`href="https://${UA}/route-planner?origin=SFO&amp;destination=EWR"`);
+    } finally {
+      own.close();
+    }
+  });
+
   test("the assistant's comparison says the same of the airline", async () => {
     const { text } = await mcpTool(app, HUB, "predict_route_starlink", {
       origin: "IAD",

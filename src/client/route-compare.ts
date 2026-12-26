@@ -28,8 +28,6 @@ interface CompareResult {
   accentText?: string;
   accentColor?: string;
   routePlannerBase?: string | null;
-  /** The pair's route page on the airline's own site, or null where none answers it. */
-  page?: string | null;
   breakdown?: Breakdown[];
 }
 
@@ -60,17 +58,14 @@ function tip(cls: string, tipText: string, inner: string): string {
   return `<span class="${cls} tip" tabindex="0" data-tip="${tipText}">${inner}</span>`;
 }
 
-/** The planner's own search: it answers every pair, where /route-planner/IAH/JAN
- * is a 404 for a pair the airline has no record of this way round. */
-const plannerSearch = (base: string, O: string, D: string) =>
-  `${base}?origin=${O}&destination=${D}`;
-
 export function renderResult(a: CompareResult, O: string, D: string): string {
   const color = a.accentText || a.accentColor || "var(--color-accent)";
-  const search = a.routePlannerBase ? plannerSearch(a.routePlannerBase, O, D) : null;
-  const rp = search && (a.page ?? search);
+  // The planner's search, not the pair's page: the page plans no connection,
+  // and a pair held one way round has none the other.
+  const rp = a.routePlannerBase ? `${a.routePlannerBase}?origin=${O}&destination=${D}` : null;
   if (a.starlinkUnseen) {
-    return `<div class="mb-3"><div class="flex justify-between items-center font-mono text-xs"><span class="text-primary">${esc(a.name)}${search ? pill(search, "try a connection", color) : ""}</span><span class="text-muted">—</span></div><div class="font-mono text-xs text-muted">${esc(a.reason)}</div></div>`;
+    const search = rp ? pill(rp, "try a connection", color) : "";
+    return `<div class="mb-3"><div class="flex justify-between items-center font-mono text-xs"><span class="text-primary">${esc(a.name)}${search}</span><span class="text-muted">—</span></div><div class="font-mono text-xs text-muted">${esc(a.reason)}</div></div>`;
   }
   if (a.kind === "no_data") {
     // A month it was flown is an answer, so it isn't dimmed like a gap.
@@ -134,11 +129,7 @@ export function wireRouteCompare(): void {
         footer?.classList.remove("hidden");
         // The hub has no planner of its own; United's is the one that exists.
         if (plannerLink)
-          plannerLink.href = plannerSearch(
-            plannerLink.href.replace(/\/route-planner.*$/, "/route-planner"),
-            O,
-            D
-          );
+          plannerLink.href = `${plannerLink.href.replace(/\/route-planner.*$/, "/route-planner")}?origin=${O}&destination=${D}`;
       })
       .catch(() => {
         out.textContent = "Lookup failed.";

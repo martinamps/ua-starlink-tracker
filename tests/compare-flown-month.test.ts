@@ -150,14 +150,12 @@ describe("the comparison", () => {
     expect(drawn).toContain("United flew this nonstop in October 2026.");
     expect(drawn).not.toContain("%<");
     // /route-planner/IAH/JAN is a 404 with no record of the pair, so every
-    // airline's link runs the planner's search; a pair with a page links it.
+    // airline's link runs the planner's search.
     for (const r of body.results.filter((r: { routePlannerBase?: string }) => r.routePlannerBase)) {
       expect(renderResult(r, "IAH", "JAN"), r.airline).toContain(
         `href="${r.routePlannerBase}?origin=IAH&amp;destination=JAN"`
       );
     }
-    const page = "https://unitedstarlinktracker.com/route-planner/SFO/EWR";
-    expect(renderResult({ ...body.results[0], page }, "SFO", "EWR")).toContain(`href="${page}"`);
     expect(renderResult({ ...body.results[0], flownMonth: undefined }, "IAH", "JAN")).toContain(
       "No route data yet"
     );
