@@ -138,6 +138,7 @@ describe("landingPage", () => {
       ["/routes", "/routes/SFO-LAX", "pair"],
       ["/timeline", "/timeline", "index"],
       ["/timeline", "/timeline/2025-10", "month"],
+      ["/timeline", "/timeline/2026", "year"],
       ["/route-planner", "/route-planner", "index"],
       ["/route-planner", "/route-planner/SFO-LAX", "pair"],
       ["/compare", "/compare/united-vs-alaska", "page"],

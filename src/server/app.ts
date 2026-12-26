@@ -388,6 +388,7 @@ import {
 import { reportedClause, takenBackSentences } from "../utils/reported-reason";
 import { type AssetArchive, FINGERPRINTED_ASSET, assetArchive } from "./asset-archive";
 
+import { startedYears, yearStart, yearStartTails } from "../airlines/year-starts";
 import { type HangarReplayData, REPLAY_PATH, replayDate, spanDays } from "../client/hangar-replay";
 import { countSplit, homeHeadline } from "../components/home/headline";
 import type { HomeInAirData } from "../components/home/in-air";
@@ -430,6 +431,12 @@ import TimelineMonthPage, {
   monthTitle,
 } from "../components/timeline-month-page";
 import TimelinePage, { getTimeline, hasTimeline } from "../components/timeline-page";
+import TimelineYearPage, {
+  yearBlocks,
+  yearLead,
+  yearPath,
+  yearTitle,
+} from "../components/timeline-year-page";
 import {
   approxShare,
   capitalize,
@@ -454,6 +461,7 @@ import {
 import { type InstallDays, installDaysOnPage } from "../database/install-days";
 import { contradictingWifi, foundDay } from "../database/sql/equipped";
 import { unixNow } from "../database/sql/windows";
+import { programmeFamilies } from "../database/year-close";
 import {
   COUNTERS,
   OWN_OPENSEARCH_UTM,
@@ -548,6 +556,7 @@ import {
   hasInstallRateContent,
   lateListingDays,
   ownChartPace,
+  standingOn,
 } from "../utils/install-rate";
 import { flyingOrder } from "../utils/leg-order";
 import { createLogThrottle } from "../utils/log-throttle";
@@ -564,6 +573,7 @@ import { csvCell, escapeHeadMarkup, escapeHeadText } from "../utils/outside-text
 import { sleep } from "../utils/sleep";
 import { lruCache, memo, perOwner, withRequestMemo } from "../utils/ttl-cache";
 import { nDigitFlightSegment, readRoutePair } from "../utils/typed-route";
+import { type YearAccount, buildYearAccount, dayAt, yearOver } from "../utils/year-account";
 import { baseHeadersFor } from "./redirect-referrer";
 import {
   CACHE,
@@ -686,6 +696,7 @@ import {
   sharePictureDate,
   sharePicturePath,
   tailShareAnswer,
+  yearShareAnswer,
 } from "../api/share-picture";
 import {
   type TailPageModel,
@@ -713,7 +724,7 @@ import {
 import { tailAnswerHref } from "../components/tail-link";
 import TailPage from "../components/tail-page";
 import { headStatesDay, passedTargetNotes } from "../components/target-words";
-import { drawHangarCard, drawShareCard } from "../share/card";
+import { drawHangarCard, drawShareCard, drawYearCard } from "../share/card";
 import { DAILY_PICTURE_CACHE, isDailyPicture, versionedPicture } from "./picture-version";
 
 type Handler = (ctx: RequestContext) => Response | Promise<Response>;
@@ -3645,6 +3656,13 @@ const sitemap: Handler = (ctx) => {
       changefreq: "monthly",
       priority: "0.6",
       lastmod: `${addMonths(month, 1)}-01`,
+    })),
+    // A year moves with the count until it is over, then stands.
+    ...accountYears(ctx).map((year) => ({
+      path: yearPath(year),
+      changefreq: yearOver(year, Date.now()) ? "yearly" : "daily",
+      priority: "0.7",
+      lastmod: yearChanged(ctx, year, Date.now()),
     })),
     ...airlineEntries,
     ...factsEntries,
@@ -8045,8 +8063,19 @@ function listedWithoutPage(ctx: RequestContext, families: FleetPageData["familie
  * at once, which would play as a rollout that never happened. Its import days
  * are the ones /install-rate draws as a data import, by the same two steps. */
 function fleetHangarReplay(ctx: RequestContext, data: FleetPageData): HangarReplayData | null {
-  const listed = ctx.reader.getListingTimes();
-  if (!listed) return null;
+  const times = ctx.reader.getListingTimes();
+  if (!times) return null;
+  const listed = new Map(times);
+  const code = tenantConfig(ctx.tenant)?.code ?? "";
+  for (const year of startedYears(code)) {
+    // On the list when the year began, whatever later date a relisting left:
+    // the first frame of the year's own page.
+    const began = Date.UTC(year, 0, 1) / 1000;
+    const start = yearStart(code, year);
+    for (const tail of start ? yearStartTails(start) : []) {
+      if ((listed.get(tail) ?? 0) > began) listed.set(tail, began);
+    }
+  }
   const split = excludeMassWriteDays(ctx.reader.getDailyInstalls());
   const { imports } = lateListingDays(split.excluded, split.kept);
   return hangarReplay(
@@ -9603,6 +9632,7 @@ const timelinePage: Handler = (ctx) => {
       asOfDate: pace.asOfDate,
       accent: pace.accentColor,
       accountMonths: accountMonths(ctx),
+      accountYears: accountYears(ctx),
     }
   );
 };
@@ -9617,6 +9647,7 @@ const timelinePage: Handler = (ctx) => {
 const timelineMonthPage: Handler = (ctx) => {
   const month = ctx.url.pathname.slice("/timeline/".length);
   if (month === "") return redirect("/timeline", 301);
+  if (/^\d{4}$/.test(month)) return timelineYearPage(ctx, Number(month));
   const nowMs = Date.now();
   if (!servesMonthAccounts(ctx) || !isFinishedMonth(month, nowMs)) return notFound(ctx.site);
   const cfg = siteAirline(ctx.site);
@@ -9654,12 +9685,132 @@ const timelineMonthPage: Handler = (ctx) => {
     {
       account,
       months: accountMonths(ctx, nowMs).map((m) => m.month),
+      years: accountYears(ctx, nowMs),
       asOf: asOfLabel(reader.getLastUpdatedRaw(), nowMs),
     },
     200,
     `${addMonths(month, 1)}-01`
   );
 };
+
+/**
+ * A year of the rollout, plane by plane, from stored rows only
+ * (utils/year-account.ts). Null where the airline has no saved list for the
+ * year's start, and before the year begins.
+ */
+function yearAccountFor(ctx: RequestContext, year: number, nowMs: number): YearAccount | null {
+  if (!servesMonthAccounts(ctx)) return null;
+  const cfg = siteAirline(ctx.site);
+  const start = yearStart(cfg.code, year);
+  if (!start || nowMs < Date.UTC(year, 0, 1)) return null;
+  const { reader } = ctx;
+  const names = new Map(fleetTypeLinks(ctx).map((t) => [t.family, t]));
+  return buildYearAccount({
+    year,
+    nowMs,
+    start,
+    planes: reader.getYearPlanes(),
+    families: programmeFamilies(reader.getProgrammeFleetPageData().families),
+    fleet: reader.getTotalCount(),
+    close: reader.getYearClose(year),
+    dayCounts: reader.getDayCounts(),
+    nameOf: (family) => familyLabel(family, names),
+  });
+}
+
+/** The years this site has a page for, oldest first: what the sitemap and the
+ * links to a year page read. */
+const accountYears = (ctx: RequestContext, nowMs = Date.now()): number[] =>
+  servesMonthAccounts(ctx)
+    ? startedYears(siteAirline(ctx.site).code).filter((y) => nowMs >= Date.UTC(y, 0, 1))
+    : [];
+
+/** The day the year's figures are of: the data's own date while it runs, its
+ * last day after. */
+const yearAsOf = (ctx: RequestContext, account: YearAccount): string | null =>
+  account.basis === "live"
+    ? sharePictureDate(ctx.reader.getLastUpdatedRaw())
+    : dayAt(account.year, account.last);
+
+/** When the page last changed: with the data while the year runs, for good at
+ * its end. The sitemap's date and the page's own. */
+const yearChanged = (ctx: RequestContext, year: number, nowMs: number) =>
+  yearOver(year, nowMs) ? `${year + 1}-01-01` : stampedIso(ctx.reader.getLastUpdatedRaw());
+
+/** The year's share picture: the page's own last frame. */
+function yearPicture(
+  ctx: RequestContext,
+  year: number,
+  account = yearAccountFor(ctx, year, Date.now())
+): SharePicture | null {
+  if (!account) return null;
+  const airline = siteAirline(ctx.site).shortName;
+  const asOf = yearAsOf(ctx, account);
+  return {
+    path: sharePicturePath("year", String(year)),
+    answer: yearShareAnswer(account, airline, asOf),
+    asOf,
+    ramp: yearBlocks(account),
+  };
+}
+
+/** /timeline/{YYYY}, served by the month page's handler, so it rides the
+ * /timeline route tag too. */
+function timelineYearPage(ctx: RequestContext, year: number): Response | Promise<Response> {
+  const nowMs = Date.now();
+  const account = yearAccountFor(ctx, year, nowMs);
+  if (!account) return notFound(ctx.site);
+  const cfg = siteAirline(ctx.site);
+  const { reader } = ctx;
+  const asOf = asOfLabel(reader.getLastUpdatedRaw(), nowMs);
+  const stated = rolloutTargets(cfg.code).find(
+    (t) => t.deadline === `${year}-12-31` && t.count !== undefined && t.countWords
+  );
+  const target = stated?.count
+    ? {
+        target: stated,
+        targetCount: stated.count,
+        atEnd: deadlinePassed(stated.deadline, nowMs)
+          ? standingOn({
+              equippedNow: reader.getStarlinkPlanes().length,
+              daily: reader.getDailyInstalls(),
+              deadline: stated.deadline,
+              targetCount: stated.count,
+              dayCounts: reader.getDayCounts(),
+            })
+          : null,
+      }
+    : null;
+  const milestone = yearStart(cfg.code, year)?.widebodyMilestone;
+  const lead = yearLead(account, cfg.shortName, asOf);
+  const title = yearTitle(account, cfg.shortName);
+  return renderSubPage(
+    ctx,
+    TimelineYearPage,
+    yearPath(year),
+    {
+      siteTitle: title,
+      siteDescription: lead,
+      keywords: null,
+      ogTitle: title,
+      ogDescription: lead,
+      ogType: "article",
+      ...sharePictureMeta(ctx, yearPicture(ctx, year, account)),
+    },
+    {
+      account,
+      asOf,
+      target,
+      widebody:
+        getTimeline(cfg.code)?.milestones.find(
+          (m) => m.date === milestone && /widebody/i.test(m.title)
+        ) ?? null,
+      accountMonths: accountMonths(ctx, nowMs).map((m) => m.month),
+    },
+    200,
+    yearChanged(ctx, year, nowMs)
+  );
+}
 
 const howToCheckPage: Handler = (ctx) => {
   const cfg = siteAirline(ctx.site);
@@ -10797,6 +10948,8 @@ interface SharePicture {
   asOf?: string | null;
   /** The hangar replay's squares: drawn as the hangar, not as an answer card. */
   hangar?: { squares: HangarSquares; legend: readonly [string, string, string] };
+  /** A year page's planes by type: drawn as the page draws its last frame. */
+  ramp?: ReturnType<typeof yearBlocks>;
 }
 
 const pictureOf = (
@@ -10831,6 +10984,7 @@ async function sharePictureFor(
   const { features } = ctx.site;
   if (r.kind === "replay") return replayShare(ctx)?.picture ?? null;
   if (r.kind === "pace") return pacePicture(ctx, r.id);
+  if (r.kind === "year") return yearPicture(ctx, Number(r.id));
   if (r.kind === "airline") {
     if (!features.airlinesPages) return null;
     const share = hubAirlineShare(ctx, r.id);
@@ -11007,7 +11161,11 @@ function createSharePictureHandler(limits: SharePictureLimits): Handler {
         asOf,
       };
       bytes = (
-        picture.hangar ? drawHangarCard({ ...card, ...picture.hangar }) : drawShareCard(card)
+        picture.hangar
+          ? drawHangarCard({ ...card, ...picture.hangar })
+          : picture.ramp
+            ? drawYearCard({ ...card, groups: picture.ramp })
+            : drawShareCard(card)
       ).buffer as ArrayBuffer;
     } catch (err) {
       // A picture is an extra: a drawing fault must not cost the link its preview.

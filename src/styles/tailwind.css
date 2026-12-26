@@ -339,6 +339,183 @@
     scale: 150%;
   }
 }
+/* The year page's play-back (client/year-view.ts). Orange is regional and blue
+   mainline; the darker step of each is a plane the year began with. The chart
+   and the slider's thumb share one scale: both are inset by half a thumb. */
+.year-view {
+  --year-regional: #d0803f;
+  --year-regional-start: #8a5632;
+  --year-mainline: #0ea5e9;
+  --year-mainline-start: #16658d;
+  --year-none: #28344a;
+  --thumb: 1.5rem;
+}
+.year-bar {
+  background: var(--color-base);
+  padding-block: 0.5rem;
+  margin-bottom: 1rem;
+}
+/* The bar stays in view over the planes only on a screen tall enough at the
+   reader's text size to leave most of it to them. */
+@media (min-height: 40rem) {
+  .year-bar {
+    position: sticky;
+    top: 0;
+    z-index: 10;
+  }
+}
+.year-track {
+  margin-top: 0.75rem;
+  padding-inline: calc(var(--thumb) / 2);
+}
+.year-chart {
+  height: clamp(4.5rem, 13vh, 8rem);
+  border-bottom: 1px solid var(--color-border);
+  cursor: ew-resize;
+  touch-action: pan-y;
+  user-select: none;
+}
+.year-line {
+  fill: none;
+  stroke-width: 2.5px;
+  stroke-linejoin: round;
+  vector-effect: non-scaling-stroke;
+}
+.year-line.year-regional {
+  stroke: var(--year-regional);
+}
+.year-line.year-mainline {
+  stroke: var(--year-mainline);
+}
+.year-past {
+  clip-path: inset(-4px calc(100% - var(--at) * 100%) -4px -4px);
+}
+.year-head {
+  position: absolute;
+  inset-block: 0 -0.25rem;
+  left: calc(var(--at) * 100%);
+  width: 1px;
+  background: var(--color-text-primary);
+}
+.year-step {
+  position: absolute;
+  inset-inline: 0;
+  border-top: 1px solid color-mix(in srgb, var(--color-border) 60%, transparent);
+  font-size: 0.625rem;
+  line-height: 1.2;
+}
+/* Play and the slider keep their room until the script that runs them is in,
+   so nothing moves then; with no script they are not there at all. */
+.year-view:not(.is-ready) .year-control {
+  visibility: hidden;
+}
+@media (scripting: none) {
+  .year-view .year-control {
+    display: none;
+  }
+}
+.year-scrub {
+  display: block;
+  appearance: none;
+  background: none;
+  width: calc((100% * var(--reach)) + var(--thumb));
+  height: 2rem;
+  margin: -0.5rem calc(var(--thumb) / -2) 0;
+  cursor: ew-resize;
+  touch-action: pan-y;
+}
+.year-scrub::-webkit-slider-runnable-track {
+  height: 0.25rem;
+  border-radius: 1rem;
+  background: var(--color-border);
+}
+.year-scrub::-moz-range-track {
+  height: 0.25rem;
+  border-radius: 1rem;
+  background: var(--color-border);
+}
+.year-scrub::-webkit-slider-thumb {
+  appearance: none;
+  width: var(--thumb);
+  height: var(--thumb);
+  margin-top: -0.625rem;
+  border: 3px solid var(--color-base);
+  border-radius: 50%;
+  background: var(--color-text-primary);
+}
+.year-scrub::-moz-range-thumb {
+  box-sizing: border-box;
+  width: var(--thumb);
+  height: var(--thumb);
+  border: 3px solid var(--color-base);
+  border-radius: 50%;
+  background: var(--color-text-primary);
+}
+.year-months {
+  height: 1.25rem;
+}
+.year-months > span {
+  position: absolute;
+}
+.year-key {
+  display: inline-block;
+  width: 0.75rem;
+  height: 0.75rem;
+  border-radius: 0.1875rem;
+}
+.year-key.year-regional {
+  background: var(--year-regional);
+}
+.year-key.year-mainline {
+  background: var(--year-mainline);
+}
+/* Room for the longest note, so the planes under it never move. */
+.year-note {
+  min-height: 2.5rem;
+  margin-top: 0.5rem;
+}
+@media (min-width: 40rem) {
+  .year-note {
+    min-height: 1.25rem;
+  }
+}
+.year-ramp.is-plane {
+  cursor: pointer;
+}
+.year-sky {
+  position: absolute;
+  inset: 0;
+  z-index: 20;
+  overflow: hidden;
+  pointer-events: none;
+}
+.year-plane {
+  position: absolute;
+  top: 0;
+  left: 0;
+  will-change: transform;
+}
+.year-plane.year-regional {
+  fill: var(--year-regional);
+}
+.year-plane.year-mainline {
+  fill: var(--year-mainline);
+}
+.year-tip:not([hidden]) {
+  position: absolute;
+  z-index: 30;
+  translate: -50% calc(-100% - 0.375rem);
+  width: max-content;
+  max-width: 16rem;
+  padding: 0.375rem 0.625rem;
+  border: 1px solid var(--color-neutral);
+  border-radius: 0.375rem;
+  background: var(--color-surface-elevated);
+}
+.year-tip a {
+  color: var(--color-accent);
+  text-decoration: underline;
+}
 /* The hangar's replay of the rollout (client/hangar-replay.ts): while it
    runs every square is unlit until its aircraft's day, then shows its own
    Starlink colour; the rest stay unlit to the end. The bar over the squares

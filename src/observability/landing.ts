@@ -108,6 +108,7 @@ const PAGE_WORDS = [
   "airport",
   "pair",
   "month",
+  "year",
   "unknown",
   "page",
 ] as const;
@@ -161,7 +162,7 @@ export function landingPage(family: string, pathname: string, nowMs: number): st
     case "/routes":
       return tail.includes("-") ? "pair" : "airport";
     case "/timeline":
-      return "month";
+      return /^\d{4}$/.test(tail) ? "year" : "month";
     case "/route-planner":
       return "pair";
     default:
