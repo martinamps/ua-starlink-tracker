@@ -9,10 +9,11 @@
  * ran may replace a read-back answer. Odds the page lowered, no Starlink plane
  * being down to fly the flight, stand the same way, with the reason beside
  * them, until a lookup has run: one that finds no plane named yet gives the
- * usual odds back.
+ * usual odds back. A plane we saw the flight leave on stands against any
+ * answer that names none.
  */
 import { FR24_OUTAGE_NOTE, FR24_SHED_NOTE } from "../api/lookup-notes";
-import type { CheckFlightBody } from "./flight-answer";
+import { type CheckFlightBody, isOff } from "./flight-answer";
 
 /**
  * Past the server's own lookup deadline and queue wait together, so a reply
@@ -71,10 +72,15 @@ export function lookupDidNotAnswer(body: CheckFlightBody): boolean {
  * with a seen time) or lowered odds are held, and only against a lookup that
  * did not answer: a lookup that ran replaces it whatever it found, since a swap
  * is exactly what the re-check is for. The held answer keeps its seen time on the page.
+ * But a leg we saw leave has its plane: a lookup that ran and names no aircraft
+ * knows less, and odds for it would be for a flight already flown.
  */
 export function sentAnswerStands(
-  sent: { seenAt?: number; lowOddsNote?: string },
+  sent: { seenAt?: number; lowOddsNote?: string; leftOn?: string[] },
   body: CheckFlightBody
 ): boolean {
+  if (sent.seenAt !== undefined && sent.leftOn?.length && body.hasStarlink === null) {
+    return !isOff(body);
+  }
   return (sent.seenAt !== undefined || !!sent.lowOddsNote) && lookupDidNotAnswer(body);
 }

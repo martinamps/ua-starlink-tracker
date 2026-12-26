@@ -299,6 +299,9 @@ export interface AnswerContext {
   /** An answer hours ahead says how often such an answer lasted (ahead-shares.ts); set
    * for the airline that was measured, absent for the others. */
   aheadShares?: true;
+  /** The legs of the date a read showed gone, each with the plane it left on
+   * (leftKey): an answer about them is in the past tense. Absent for none. */
+  leftOn?: string[];
   /** The answer's aircraft is a logged sighting read back, last seen then
    * (unix seconds); absent for an answer made now. */
   seenAt?: number;
@@ -322,6 +325,8 @@ export interface FlightAnswer {
   html: string;
   /** True when the answer names an assigned aircraft; a live re-check can't improve it. */
   firm: boolean;
+  /** Every leg the answer is about has left: no plane on it can change now. */
+  left?: true;
   /** Set on an answer given far enough ahead to say how far to trust it. */
   ahead?: AheadNote;
   /** A partial answer's Starlink legs ("ORD → FLL"), for surfaces that print a figure. */
@@ -439,6 +444,26 @@ const tailPagePath = (t: string) => ["", "fleet", esc(t)].join("/");
 
 const typeName = (t: string | null | undefined) => (t ? ` · ${esc(aircraftName(t))}` : "");
 
+/** A leg and the plane it left on, as AnswerContext.leftOn lists them. */
+export const leftKey = (origin: string | null | undefined, tail: string | null | undefined) =>
+  `${toIata(origin)}|${tail ?? ""}`;
+
+const hasLeft = (
+  ctx: Pick<AnswerContext, "leftOn">,
+  origin: string | null | undefined,
+  tail: string | null | undefined
+) => !!ctx.leftOn?.includes(leftKey(origin, tail));
+
+const flightLeft = (f: WireFlight, ctx: AnswerContext) =>
+  hasLeft(ctx, f.departure_airport, f.tail_number);
+
+/** Nothing of the day is still to fly beside legs that have left. */
+const noneAhead = (others: DayLeg[], ctx: AnswerContext) =>
+  others.every((l) => l.left || l.cancelled || l.over || hasLeft(ctx, l.origin, l.tail));
+
+/** The time row's label: the time is the scheduled one, before and after. */
+const timeLabel = (left: boolean) => (left ? "Scheduled" : "Departs");
+
 function flightRows(f: WireFlight, ctx: AnswerContext): string {
   const dep = toIata(f.departure_airport);
   const arr = toIata(f.arrival_airport);
@@ -446,7 +471,7 @@ function flightRows(f: WireFlight, ctx: AnswerContext): string {
   if (dep && arr) rows.push(row("Route", `${esc(dep)} → ${esc(arr)}`));
   if (f.departure_time) {
     const when = departs(f.departure_time, dep, ctx);
-    rows.push(row("Departs", `${esc(when.day)}, ${esc(when.time)}`));
+    rows.push(row(timeLabel(flightLeft(f, ctx)), `${esc(when.day)}, ${esc(when.time)}`));
   }
   if (f.tail_number) {
     rows.push(
@@ -465,7 +490,9 @@ function assignedRows(leg: AssignedLeg, ctx: AnswerContext): string {
   const rows = [row("Route", `${esc(leg.origin)} → ${esc(leg.destination)}`)];
   if (leg.departure_time) {
     const when = departs(leg.departure_time, leg.origin, ctx);
-    rows.push(row("Departs", `${esc(when.day)}, ${esc(when.time)}`));
+    rows.push(
+      row(timeLabel(hasLeft(ctx, leg.origin, leg.tail)), `${esc(when.day)}, ${esc(when.time)}`)
+    );
   }
   return ` <dl class="mt-3 space-y-1.5 text-sm">${rows.join("")}</dl>`;
 }
@@ -667,6 +694,10 @@ function otherLegClause(l: DayLeg, unread: string, readWhen: (l: LastReadLeg) =>
 const mayFly = (l: DayLeg) =>
   !l.dated && !l.over && !l.left && !l.cancelled && !l.tail && !l.lastRead;
 
+/** A yes's verb: past once every leg it is for has left. */
+const haveStarlink = (flights: WireFlight[], ctx: AnswerContext) =>
+  `${flights.length > 0 && flights.every((f) => flightLeft(f, ctx)) ? "had" : "has"} Starlink`;
+
 /**
  * The headline of a yes that holds for some of the date's legs only. It names
  * the legs it is for and says what we hold of each other leg, and never
@@ -690,7 +721,7 @@ function partialHeadline(
       : `${flights.map((f, i) => (f.tail_number ? `${labels[i]} on ${f.tail_number}` : labels[i])).join(", ")} (${status})`;
   const has = planned
     ? `has ${PLANNED}`
-    : `${status === LISTED_UNVERIFIED ? "probably " : ""}has Starlink`;
+    : `${status === LISTED_UNVERIFIED ? "probably " : ""}${haveStarlink(flights, ctx)}`;
   return `${on} ${has} on ${yes}${otherLegsClauses(
     others.filter((l) => !mayFly(l)),
     ctx.nowSec,
@@ -830,7 +861,8 @@ const noHeadline = (
   ctx: AnswerContext,
   part: ReturnType<typeof partNo>,
   ahead: AheadNote | null,
-  unconfirmed: boolean
+  unconfirmed: boolean,
+  left: boolean
 ): string => {
   const day = monthDay(ctx.date, ctx.nowSec);
   const openLegs = listed(part?.openLegs ?? [], "or");
@@ -842,7 +874,7 @@ const noHeadline = (
     ? `No Starlink ${open ? "so far " : ""}on ${ctx.flightNumber} ${listed(part.noLegs, "or")} on ${day}${openLegs && `, not confirmed on ${openLegs}`}`
     : open
       ? `${ctx.flightNumber} on ${day} has no Starlink plane planned so far`
-      : `No — ${ctx.flightNumber} on ${day} doesn't have Starlink`;
+      : `No — ${ctx.flightNumber} on ${day} ${left ? "didn't" : "doesn't"} have Starlink`;
 };
 
 /** A leg's plane from a read too old to name it now: the read, dated, and no Wi-Fi answer. */
@@ -1098,6 +1130,7 @@ export const NOTICE_LEAD =
 
 /** The page's one swap caveat: firm cards carry it, nothing else repeats it. */
 export const CHANGE_NOTE = "Aircraft can be swapped before departure.";
+const LEFT_NOTE = "This flight has left.";
 
 /** How far to trust an answer hours ahead, straight under its headline: the
  * share is part of the answer, and the card then has no CHANGE_NOTE. */
@@ -1106,9 +1139,12 @@ const aheadLine = (ahead: AheadNote | null) =>
     ? `<p data-ahead class="mt-2 text-sm text-secondary">${wholeDates(esc(ahead.brief))}</p>`
     : "";
 
-/** The caveat with its remedy right under it: a calendar event that follows a swap. */
-function swapNote(ctx: AnswerContext, ahead: AheadNote | null): string {
-  const said = [ctx.seenAt ? seenNote(ctx.seenAt) : "", ahead ? "" : CHANGE_NOTE].filter(Boolean);
+/** The caveat with its remedy right under it: a calendar event that follows a
+ * swap. A flight that has left can't be swapped, and says so instead. */
+function swapNote(ctx: AnswerContext, ahead: AheadNote | null, left: boolean): string {
+  const said = left
+    ? [LEFT_NOTE]
+    : [ctx.seenAt ? seenNote(ctx.seenAt) : "", ahead ? "" : CHANGE_NOTE].filter(Boolean);
   const note =
     said.length > 0 ? ` <p class="mt-3 text-sm text-muted">${esc(said.join(" "))}</p>` : "";
   return `${note}${watchRow(ctx, true)}`;
@@ -1437,22 +1473,24 @@ function answerCard(body: CheckFlightBody, ctx: AnswerContext): FlightAnswer {
     const ahead = ctx.aheadShares ? yesAhead(flights, ctx.nowSec) : null;
     const planned = ahead?.unsure === true;
     const probably = status === LISTED_UNVERIFIED;
+    const left = flights.every((f) => flightLeft(f, ctx)) && noneAhead(others, ctx);
     const why = (body.first_read ?? body.shop_exit ?? body.listing)?.note;
     const headline = partial
       ? partialHeadline(on, flights, others, status, ctx, planned)
-      : `${planned ? `${on} has ${PLANNED}` : `${probably ? "Probably" : "Yes"} — ${on} has Starlink`} (${[yesPlanes(flights, ctx), status].filter(Boolean).join(", ")})`;
+      : `${planned ? `${on} has ${PLANNED}` : `${probably ? "Probably" : "Yes"} — ${on} ${haveStarlink(flights, ctx)}`} (${[yesPlanes(flights, ctx), status].filter(Boolean).join(", ")})`;
     const legs = flights.map((f) => flightRows(f, ctx)).join("");
     const tone: AnswerTone = partial ? "partial" : probably ? "probably" : "yes";
     const html = card(
       tone,
       headline,
-      `${why ? `<p class="mt-2 text-sm text-secondary">${esc(why)}</p>` : ""}${aheadLine(ahead)}${legs}${body.message ? ` <p class="mt-3 text-sm text-secondary">${esc(body.message)}</p>` : ""}${liveTvLines(flights, ctx)}${flightAwareLink(first, ctx)}${otherLegsHtml(others, ctx)}${mayFlyLines(others, ctx)}${swapNote(ctx, ahead)}`
+      `${why ? `<p class="mt-2 text-sm text-secondary">${esc(why)}</p>` : ""}${aheadLine(ahead)}${legs}${body.message ? ` <p class="mt-3 text-sm text-secondary">${esc(body.message)}</p>` : ""}${liveTvLines(flights, ctx)}${flightAwareLink(first, ctx)}${otherLegsHtml(others, ctx)}${mayFlyLines(others, ctx)}${swapNote(ctx, ahead, left)}`
     );
     return {
       tone,
       headline,
       html,
       firm: true,
+      ...(left ? { left } : {}),
       ...(ahead ? { ahead } : {}),
       ...(partial ? { yesLegs: [...new Set(flights.map((f) => legLabel(f) ?? ""))] } : {}),
       ...(others.some(mayFly) ? { rest: restInBrief(others.filter(mayFly)) } : {}),
@@ -1486,8 +1524,11 @@ function answerCard(body: CheckFlightBody, ctx: AnswerContext): FlightAnswer {
             ctx.nowSec
           )
         : null;
+    const left =
+      segments.every((s) => hasLeft(ctx, s.origin, s.tail_number)) &&
+      noneAhead(part?.others ?? [], ctx);
     const headline = firmNo
-      ? noHeadline(ctx, part, ahead, open)
+      ? noHeadline(ctx, part, ahead, open, left)
       : uncheckedHeadline(on, segments, ctx, notes);
     const segHtml = segments
       .map((s) => {
@@ -1515,13 +1556,14 @@ function answerCard(body: CheckFlightBody, ctx: AnswerContext): FlightAnswer {
     const html = card(
       tone,
       headline,
-      `${why}${aheadLine(ahead)}${segHtml}${otherLegsHtml(part?.others ?? [], ctx)}${next?.html ?? ""}${mayFlyLines(part?.others ?? [], ctx)}${swapNote(ctx, ahead)}${alternativesHtml(body.sameDayAlternatives, ctx, first.origin ?? ctx.origin)}`
+      `${why}${aheadLine(ahead)}${segHtml}${otherLegsHtml(part?.others ?? [], ctx)}${next?.html ?? ""}${mayFlyLines(part?.others ?? [], ctx)}${swapNote(ctx, ahead, left)}${alternativesHtml(body.sameDayAlternatives, ctx, first.origin ?? ctx.origin)}`
     );
     return {
       tone,
       headline,
       html,
       firm: true,
+      ...(left ? { left } : {}),
       ...(firmNo && part ? { ...partLegs(part), rest: part.rest } : {}),
       ...(ahead ? { ahead } : {}),
       ...missOf(next),
@@ -1562,20 +1604,22 @@ function answerCard(body: CheckFlightBody, ctx: AnswerContext): FlightAnswer {
       leg && !open && ctx.aheadShares
         ? noAhead([{ aircraft_type: leg.aircraft, departure_time: leg.departure_time }], ctx.nowSec)
         : null;
-    const headline = noHeadline(ctx, part, ahead, open);
+    const left = !!leg && hasLeft(ctx, leg.origin, leg.tail) && noneAhead(part?.others ?? [], ctx);
+    const headline = noHeadline(ctx, part, ahead, open, left);
     const tone: AnswerTone = open ? "unconfirmed" : "no";
     const origin = body.flights?.[0]?.departure_airport ?? leg?.origin ?? ctx.origin;
     const next = routeLine(ctx, { no: true, origin: leg?.origin, destination: leg?.destination });
     const html = card(
       tone,
       headline,
-      `${aheadLine(ahead)}<p class="mt-2 text-sm text-secondary">${detail}${degraded}</p>${leg ? assignedRows(leg, ctx) : ""}${otherLegsHtml(part?.others ?? [], ctx)}${next.html}${mayFlyLines(part?.others ?? [], ctx)}${swapNote(ctx, ahead)}${alternativesHtml(body.sameDayAlternatives, ctx, origin)}`
+      `${aheadLine(ahead)}<p class="mt-2 text-sm text-secondary">${detail}${degraded}</p>${leg ? assignedRows(leg, ctx) : ""}${otherLegsHtml(part?.others ?? [], ctx)}${next.html}${mayFlyLines(part?.others ?? [], ctx)}${swapNote(ctx, ahead, left)}${alternativesHtml(body.sameDayAlternatives, ctx, origin)}`
     );
     return {
       tone,
       headline,
       html,
       firm: true,
+      ...(left ? { left } : {}),
       ...(part ? { ...partLegs(part), rest: part.rest } : {}),
       ...(ahead ? { ahead } : {}),
       ...missOf(next),
