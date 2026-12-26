@@ -1223,6 +1223,22 @@ export async function resolveFlightVerdict(
     await verdictUnlessCancelled(cfg, reader, flightNumber, date, { ...asked, now }),
     now
   );
+  // The schedule holds another leg of the number and the live lookup had
+  // nothing on this one. The whole number's answer lists the plane an earlier
+  // lookup stored for it (assignmentRowsOn), so the leg's own answer does too.
+  if (
+    asked.lookupTail !== null &&
+    "leg" in verdict &&
+    verdict.leg?.match === "unmatched" &&
+    verdict.leg.answered === null
+  ) {
+    const stored = await resolveFlightVerdict(cfg, reader, flightNumber, date, {
+      ...asked,
+      now,
+      lookupTail: null,
+    });
+    if (stored.kind === "scheduled" && stored.leg?.match === "exact") return stored;
+  }
   // For every caller at once, a prediction is lowered where no Starlink plane
   // is down to fly it that date. Not after a live lookup that ran and
   // found no plane either: that leaves the usual odds the better guess.
