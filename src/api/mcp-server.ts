@@ -2698,7 +2698,7 @@ function formatHubRouteComparison(
   }
   const results = compareRoute(getReader, origin, destination);
   const lookupLines = hubLookupRouteLines(getReader, origin, destination);
-  const answered = results.length > 0 || lookupLines.length > 0;
+  const answered = results.some((r) => r.kind !== "no_data") || lookupLines.length > 0;
   recordFlightLookup("mcp", answered ? "predicted" : "no_data", answered ? "low" : "none", "ALL");
   if (results.length === 0) {
     const lookupNames = HUB_LOOKUP_ONLY.map((a) => `${a.name} (${a.iata}…)`).join(", ");
@@ -2709,7 +2709,9 @@ function formatHubRouteComparison(
     );
   }
   const lines = results.map((r) => {
-    if (r.kind === "no_data") return `- **${r.name}**: no route data yet`;
+    if (r.kind === "no_data") {
+      return `- **${r.name}**: ${r.flownMonth ? r.reason : "no route data yet"}`;
+    }
     return `- **${r.name}**: ${routeOdds(r)} Starlink${r.reason ? ` — ${r.reason}` : ""}`;
   });
   lines.push(...lookupLines);

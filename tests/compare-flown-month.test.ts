@@ -1,0 +1,154 @@
+// A United nonstop on none of our records says the month the government's
+// on-time file last has it flown, and gives no share: Houston-Jackson is flown
+// only on planes nobody has looked up. It answered "No route data yet".
+
+import type { Database } from "bun:sqlite";
+import { afterAll, beforeEach, describe, expect, setSystemTime, test } from "bun:test";
+import { AIRLINES, SITES } from "../src/airlines/registry";
+import { renderResult } from "../src/client/route-compare";
+import { createReaderFactory } from "../src/database/reader";
+import { getLastCensusMonth } from "../src/database/route-flights";
+import { compareRoute, compareRouteForAirline } from "../src/scripts/starlink-predictor";
+import { createApp } from "../src/server/app";
+import { addPlane, jsonOf, makeFreshDb, mcpTool } from "./helpers";
+
+const HUB = SITES.airline.canonicalHost;
+const at = (iso: string) => Date.parse(iso) / 1000;
+const NOW = at("2026-12-26T12:00:00Z");
+const JACKSON =
+  "United flew this nonstop in October 2026. We don't know which planes it used, so we have no Starlink share";
+let db: Database;
+
+/** A month of the file: flights completed one way. */
+const flew = (month: string, origin: string, dest: string, performed: number) =>
+  db
+    .query("INSERT INTO bts_monthly_routes (month, origin, dest, performed) VALUES (?, ?, ?, ?)")
+    .run(month, origin, dest, performed);
+const month = (o: string, d: string, now = NOW) => getLastCensusMonth(db, o, d, now);
+const united = (o: string, d: string) =>
+  compareRouteForAirline(AIRLINES.UA, createReaderFactory(db)("UA"), o, d);
+
+function rostered(tail: string, type: string, fleet: string) {
+  db.query(
+    `INSERT INTO united_fleet (tail_number, aircraft_type, fleet, first_seen_source,
+       first_seen_at, last_seen_at, starlink_status, airline)
+     VALUES (?, ?, ?, 'test', 1, 1, 'confirmed', 'UA')`
+  ).run(tail, type, fleet);
+  addPlane(db, tail, "Starlink", { aircraft: type });
+}
+
+beforeEach(() => {
+  setSystemTime(new Date(NOW * 1000));
+  db?.close();
+  db = makeFreshDb();
+  rostered("N101EX", "Embraer E175LR", "express");
+  rostered("N201UA", "Boeing 737 MAX 9", "mainline");
+  flew("2026-09", "IAH", "JAN", 130);
+  flew("2026-10", "IAH", "JAN", 134);
+  flew("2026-10", "JAN", "IAH", 134);
+});
+afterAll(() => {
+  setSystemTime();
+  db.close();
+});
+
+describe("the month a pair was last flown", () => {
+  test("the newest one, either way round", () => {
+    expect(month("IAH", "JAN")).toBe("2026-10");
+    expect(month("JAN", "IAH")).toBe("2026-10");
+    flew("2026-08", "ANC", "EWR", 20);
+    expect(month("EWR", "ANC")).toBe("2026-08");
+  });
+
+  test("weekly counts; a football weekend's extra flights don't", () => {
+    flew("2026-10", "IAH", "BZN", 4);
+    flew("2026-10", "SFO", "SBN", 3);
+    flew("2026-10", "SBN", "SFO", 3);
+    expect(month("IAH", "BZN")).toBe("2026-10");
+    expect(month("SFO", "SBN")).toBeNull();
+  });
+
+  test("a year back and no further, whatever the hour", () => {
+    flew("2025-12", "EWR", "EGE", 15);
+    flew("2025-11", "EWR", "ACK", 15);
+    for (let h = 0; h < 24; h++) expect(month("EWR", "EGE", NOW + h * 3600)).toBe("2025-12");
+    expect(month("EWR", "EGE", at("2026-12-31T23:59:59Z"))).toBe("2025-12");
+    expect(month("EWR", "EGE", at("2027-01-01T00:00:00Z"))).toBeNull();
+    expect(month("EWR", "ACK")).toBeNull();
+  });
+
+  test("two airports that United flies from, but not between", () => {
+    // UA5068 flies Victoria-Houston-Meridian on one plane; UA875 came down at
+    // Fairbanks once. The file lists each leg as flown, and no diversion.
+    for (const [o, d] of [
+      ["VCT", "IAH"],
+      ["IAH", "MEI"],
+      ["DEN", "FAI"],
+      ["SFO", "HNL"],
+    ])
+      flew("2026-10", o, d, 30);
+    expect(month("VCT", "MEI")).toBeNull();
+    expect(month("SFO", "FAI")).toBeNull();
+    expect(month("FAI", "HND")).toBeNull();
+  });
+});
+
+describe("the comparison", () => {
+  test("names the month and gives no share", () => {
+    expect(united("IAH", "JAN")).toMatchObject({
+      kind: "no_data",
+      probability: -1,
+      breakdown: [],
+      reason: JACKSON,
+      flownMonth: "2026-10",
+    });
+    const other = united("SFO", "FAI");
+    expect(other?.reason).toBe("No route data yet");
+    expect(other).not.toHaveProperty("flownMonth");
+  });
+
+  test("a pair on record keeps its share", () => {
+    db.query(
+      `INSERT INTO flight_routes (flight_number, origin, destination, duration_sec, first_seen_at, last_seen_at, seen_count)
+       VALUES ('UA1500', 'IAH', 'JAN', 5400, ?, ?, 9)`
+    ).run(NOW - 90 * 86400, NOW - 3600);
+    const r = united("IAH", "JAN");
+    expect(r?.kind).toBe("observed_single");
+    expect(r).not.toHaveProperty("flownMonth");
+  });
+
+  test("the file is United's: no other airline's line reads it", () => {
+    const readers = createReaderFactory(db);
+    for (const scope of ["AS", "HA", "ALL"] as const) {
+      expect(readers(scope).getLastCensusMonth("IAH", "JAN", NOW)).toBeNull();
+    }
+    const rows = compareRoute(readers, "IAH", "JAN");
+    expect(rows[0]).toMatchObject({ airline: "UA", flownMonth: "2026-10" });
+    expect(rows.slice(1).every((r) => r.flownMonth === undefined)).toBe(true);
+    expect(compareRoute(readers, "SFO", "FAI")).toEqual([]);
+  });
+
+  test("the site and the assistants say it", async () => {
+    const app = createApp(db);
+    const body = await jsonOf(app, "/api/compare-route?origin=IAH&destination=JAN", HUB);
+    expect(body.results[0]).toMatchObject({
+      airline: "UA",
+      kind: "no_data",
+      probability: -1,
+      reason: JACKSON,
+      flownMonth: "2026-10",
+      page: null,
+    });
+    const drawn = renderResult(body.results[0], "IAH", "JAN");
+    expect(drawn).toContain("United flew this nonstop in October 2026.");
+    expect(drawn).not.toContain("%<");
+    expect(renderResult({ ...body.results[0], flownMonth: undefined }, "IAH", "JAN")).toContain(
+      "No route data yet"
+    );
+
+    const ask = async (origin: string, destination: string) =>
+      (await mcpTool(app, HUB, "predict_route_starlink", { origin, destination })).text;
+    expect(await ask("IAH", "JAN")).toContain(`**United Airlines**: ${JACKSON}`);
+    expect(await ask("SFO", "FAI")).toContain("No route data for SFO→FAI");
+  });
+});

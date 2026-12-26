@@ -64,6 +64,7 @@ import {
   approxShare,
   bandLabel,
   capitalize,
+  longSourceDate,
   lowerFirst,
   zonedClock,
   zonedMinutes,
@@ -1434,6 +1435,11 @@ export interface RouteCompareResult {
    * routeOdds gives the share of the one seen. /api/compare-route leaves it out.
    */
   oneKindSeen?: true;
+  /**
+   * On a no_data pair the airline is known to have flown nonstop: the newest
+   * month it did ("2026-10"). `reason` says so, and that no share is known.
+   */
+  flownMonth?: string;
 }
 
 const fmt = (n: number) => n.toLocaleString("en-US");
@@ -3007,10 +3013,8 @@ function seenEarlier(
  * of any age, under the board's history rule, and the flown record's year,
  * which alone holds a nonstop only lookups have seen (Los Angeles-London).
  * So a summer-only Express route still reads as
- * Express rather than as the mainline share its absence would suggest. A pair
- * on no record at all is read last from the radar sweep, which follows every
- * United plane whoever looked it up (getRadarPairFlights). Empty when nothing
- * holds the pair.
+ * Express rather than as the mainline share its absence would suggest. Empty
+ * when the pair has no nonstop on record.
  */
 export function pairSubfleets(
   cfg: AirlineConfig,
@@ -3022,37 +3026,7 @@ export function pairSubfleets(
   const week = observedSubfleets(cfg, reader, origin, destination, nowSec);
   if (week.size > 0) return { seen: week, thisWeek: true };
   const numbers = recordNumbers(reader, origin, destination);
-  const seen = bandsFlying(cfg, reader, origin, destination, numbers);
-  if (seen.size > 0) return { seen, thisWeek: false };
-  const radar = reader.getRadarPairFlights(origin, destination, nowSec);
-  const typesByNumber = new Map<string, (string | null)[]>();
-  for (const f of radar) {
-    const types = typesByNumber.get(f.flight_number);
-    if (types) types.push(f.aircraft_type);
-    else typesByNumber.set(f.flight_number, [f.aircraft_type]);
-  }
-  const bands = [...typesByNumber].flatMap(([fn, types]) => numberBands(cfg, fn, types));
-  return {
-    seen: new Set(bands.map((sf) => sf.key)),
-    thisWeek: radar.some((f) => f.departed_at >= nowSec - ROUTE_RECENT_SEC),
-  };
-}
-
-/** The bands most of a number's departures flew, by their aircraft; by its
- * number band where no aircraft is placed. */
-function numberBands(
-  cfg: AirlineConfig,
-  flightNumber: string,
-  types: readonly (string | null)[]
-): SubfleetDef[] {
-  const flown = new Map<SubfleetDef, number>();
-  for (const t of types) {
-    const sf = aircraftSubfleet(cfg, t);
-    if (sf) flown.set(sf, (flown.get(sf) ?? 0) + 1);
-  }
-  if (flown.size === 0) return cfg.subfleets.filter((s) => s.match(flightNumber)).slice(0, 1);
-  const most = Math.max(...flown.values());
-  return [...flown].filter(([, n]) => n === most).map(([sf]) => sf);
+  return { seen: bandsFlying(cfg, reader, origin, destination, numbers), thisWeek: false };
 }
 
 function bandsFlying(
@@ -3075,12 +3049,20 @@ function bandsFlying(
     return known;
   };
   const seen = new Set<string>();
+  const add = (sf: SubfleetDef | undefined) => {
+    if (sf && credited(sf)) seen.add(sf.key);
+  };
   for (const fn of numbers) {
-    const types = reader
-      .getSightedAircraft(buildAirlineFlightNumberVariants(cfg, fn), "")
-      .filter((r) => onPair(r.departure_airport, r.arrival_airport))
-      .map((r) => r.aircraft_type);
-    for (const sf of numberBands(cfg, fn, types)) if (credited(sf)) seen.add(sf.key);
+    const flown = new Map<SubfleetDef, number>();
+    for (const r of reader.getSightedAircraft(buildAirlineFlightNumberVariants(cfg, fn), "")) {
+      const sf = onPair(r.departure_airport, r.arrival_airport)
+        ? aircraftSubfleet(cfg, r.aircraft_type)
+        : undefined;
+      if (sf) flown.set(sf, (flown.get(sf) ?? 0) + 1);
+    }
+    const most = Math.max(0, ...flown.values());
+    if (most === 0) add(cfg.subfleets.find((s) => s.match(fn)));
+    for (const [sf, n] of flown) if (n === most) add(sf);
   }
   return seen;
 }
@@ -3149,8 +3131,11 @@ function partnerFlies(
  * on this route — equipped tails ÷ all tails in that subfleet, from the full
  * fleet roster. NOT a best-case-routing optimizer (the previous planItinerary
  * approach returned 97% for UA SFO-AUS via OMA, which nobody books).
- * A pair with no nonstop on record or on radar reads no_data: the subfleets we never see
+ * A pair with no nonstop on record reads no_data: the subfleets we never see
  * on it can't be inferred from that absence, since nothing says it is flown.
+ * Where the government's on-time file has it flown, no_data names the month,
+ * and still no share: some such pairs are all ERJ-145s, which are outside
+ * the programme, so the Express share would mislead.
  * Returns null when the roster has no penetration data for the carrier.
  */
 export function compareRouteForAirline(
@@ -3258,12 +3243,16 @@ export function compareRouteForAirline(
     // Always render every public airline so the panel is symmetric — a
     // missing carrier reads as inconsistent ("why is AS shown but UA
     // isn't on the same route?"). no_data is honest about the gap.
+    const flownMonth = reader.getLastCensusMonth(o, d, unixNow());
     result = {
       ...brand(cfg),
       kind: "no_data",
       probability: -1,
       breakdown: [],
-      reason: "No route data yet",
+      reason: flownMonth
+        ? `${cfg.shortName} flew this nonstop in ${longSourceDate(flownMonth)}. We don't know which planes it used, so we have no Starlink share`
+        : "No route data yet",
+      ...(flownMonth ? { flownMonth } : {}),
     };
   }
 
@@ -3291,12 +3280,13 @@ export function compareRoute(
     if (r) out.push(r);
   }
 
-  // Every-carrier-no_data ⇒ garbage route ⇒ empty (the panel's empty-state copy
-  // covers it). If ANY carrier has data, keep the no_data rows for symmetry.
-  if (out.every((r) => r.kind === "no_data")) return [];
+  // No carrier has a share or a month it flew the pair ⇒ garbage route ⇒ empty
+  // (the panel's empty-state copy covers it). If ANY has, keep the no_data rows
+  // for symmetry.
+  if (out.every((r) => r.kind === "no_data" && !r.flownMonth)) return [];
 
   // Sort: by upper bound desc, no_data last.
-  const rank = (r: RouteCompareResult) => (r.kind === "no_data" ? 0 : 1);
+  const rank = (r: RouteCompareResult) => (r.kind !== "no_data" ? 2 : r.flownMonth ? 1 : 0);
   return out.sort((a, b) => rank(b) - rank(a) || (b.hi ?? b.probability) - (a.hi ?? a.probability));
 }
 

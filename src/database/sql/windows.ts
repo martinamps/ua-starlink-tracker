@@ -23,11 +23,6 @@ export const DEPARTURE_WINDOW_SEC = DEPARTURE_WINDOW_HOURS * 3600;
 export const TRAILING_WINDOW_DAYS = 30;
 export const TRAILING_WINDOW_SEC = TRAILING_WINDOW_DAYS * DAY_SEC;
 
-/** The months of the government's route census (bts_monthly_routes) that count
- * as flown: the last 12 ingested, enough to hold every season. */
-export const CENSUS_MONTHS_SQL =
-  "SELECT DISTINCT month FROM bts_monthly_routes ORDER BY month DESC LIMIT 12";
-
 /** `YYYY-MM-DD` (UTC) `days` before `now` — the SQL date('now', '-N day') twin with an injected clock. */
 export function isoDateDaysAgo(days: number, now = unixNow()): string {
   return new Date((now - days * DAY_SEC) * 1000).toISOString().slice(0, 10);

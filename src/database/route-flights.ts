@@ -352,3 +352,30 @@ export function getKeptFlightLegs(
 ): KeptFlightLeg[] {
   return loggedLegs(db, airline, null, null, "kept", fromDate) as KeptFlightLeg[];
 }
+
+/** Flights a month that make a route of a pair: one a week. United's extra
+ * flights for a football game are three at most. */
+const CENSUS_ROUTE_MIN_FLIGHTS = 4;
+
+/**
+ * The newest month ("2026-10") of the last year in which the government's
+ * on-time file has United flying a pair nonstop, either way round, or null.
+ * The file covers US airports only, its newest month is about two behind, and
+ * it names every partner's flights: Houston-Jackson is all CommuteAir, which
+ * no record of ours holds. It keeps no aircraft here, so it can't give a share.
+ */
+export function getLastCensusMonth(
+  db: Database,
+  origin: string,
+  destination: string,
+  nowSec: number
+): string | null {
+  const row = db
+    .query(
+      `SELECT MAX(month) AS month FROM bts_monthly_routes
+       WHERE ((origin = ?1 AND dest = ?2) OR (origin = ?2 AND dest = ?1))
+         AND performed >= ?3 AND month >= strftime('%Y-%m', ?4, 'unixepoch', '-1 year')`
+    )
+    .get(origin, destination, CENSUS_ROUTE_MIN_FLIGHTS, nowSec) as { month: string | null } | null;
+  return row?.month ?? null;
+}

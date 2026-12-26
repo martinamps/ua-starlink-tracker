@@ -550,6 +550,9 @@ const SCHEMAS: Record<string, Schema> = {
             hi: num(),
             breakdown: arr(obj({})),
             reason: str(),
+            flownMonth: str(
+              "Only with `no_data`: the newest month the airline is known to have flown the pair nonstop, as YYYY-MM."
+            ),
             page: orNull(str("The pair's route page on that airline's own site.")),
           },
           ["airline", "name", "kind", "probability", "reason"]

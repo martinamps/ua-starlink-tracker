@@ -3,10 +3,9 @@
  * which Starlink-equipped tails are airborne and what callsign they're flying,
  * then compare against the FR24-derived upcoming_flights assignments. The
  * comparison is shadow only — delta metrics in Datadog and rows in
- * adsb_observations. What does reach serving is the adsb_flight_draws rollup:
- * callsign-derived flight-to-tail departures the predictor counts as unbiased
- * tail draws (PREDICTOR_ADSB_DRAWS), and which show that a pair no record
- * holds is flown (radar-pairs.ts).
+ * adsb_observations. The one thing that does reach serving is the
+ * adsb_flight_draws rollup: callsign-derived flight-to-tail departures the
+ * predictor counts as unbiased tail draws (PREDICTOR_ADSB_DRAWS).
  */
 
 import type { Database } from "bun:sqlite";
