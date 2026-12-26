@@ -91,6 +91,9 @@ export interface RecentInstall extends Partial<ShopExitColumns>, ShopExitTimelin
   /** Unix seconds since when the community sheet lists an unverified plane:
    * listedSinceSql (sql/listed-not-counted.ts). */
   listed_since?: number | null;
+  /** How many of our checks read Starlink on a plane they haven't settled on,
+   * as its own page counts them; null on a settled one. */
+  starlink_reads?: number | null;
 }
 
 /** A sheet listing our own check has not confirmed: shown apart, never counted. */
@@ -139,7 +142,10 @@ interface FleetMetrics {
 export interface ApiResponse {
   totalCount: number;
   starlinkPlanes: Aircraft[];
+  /** The site's stamp, held back while any source behind its pages is quiet. */
   lastUpdated: string;
+  /** The date of the counts (database/count-date.ts). */
+  countedAt: string | null;
   /** Per-airline subfleet split; null on the hub (no cross-airline aggregate). */
   fleetStats: FleetStats | null;
   flightsByTail: Record<string, Flight[]>;
@@ -660,11 +666,6 @@ export interface AircraftTypePageData {
   /** "starlink_only" where the verifier logs Starlink tails only (Alaska). */
   flightNumbersScope: "all" | "starlink_only";
   lastmodIso?: string;
-  /** The time the page states beside its count (unix sec): the airline's
-   * newest check its site answered, held back while a source behind the
-   * airline's pages is quiet. Null when no check has been answered yet, and
-   * while the airline's checks are stopped. */
-  dataClock: number | null;
   /** Newest row in the airline's check log, failed checks included (unix
    * sec): the log's own "now", for rules that measure how old something is. */
   logClock: number | null;

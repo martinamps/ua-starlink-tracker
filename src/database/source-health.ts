@@ -64,6 +64,9 @@ interface SourceDef {
   /** Decides what a page says about a plane or a flight, so a page's "last
    * updated" may not read fresher than this source's last good read. */
   feedsPages?: boolean;
+  /** The airlines whose count of Starlink planes a good read brings up to
+   * date: it can add a plane or take one out (newestCountRead). */
+  counts?: () => string[];
   /** For a job that already stores each good run in a table of its own: read
    * the last one from there (ms) instead of having the job report it. */
   lastSuccessFrom?: (db: Database) => number | null;
@@ -85,6 +88,7 @@ export const SOURCES: Record<SourceId, SourceDef> = {
     label: "Community sheet scrape",
     cadence: "hourly",
     quietAfterHours: HOURLY_QUIET_HOURS,
+    counts: only("UA"),
     feedsPages: true,
     scopes: only("UA"),
   },
@@ -102,6 +106,7 @@ export const SOURCES: Record<SourceId, SourceDef> = {
     label: "united.com Wi-Fi check",
     cadence: "a check every few minutes",
     quietAfterHours: 6,
+    counts: only("UA"),
     feedsPages: true,
     // Stopped on purpose is not quiet: no alarm, no gauge, and no hold on the
     // pages' "last updated", which goes by the sources still read.
@@ -123,6 +128,12 @@ export const SOURCES: Record<SourceId, SourceDef> = {
       enabledAirlines()
         .filter((a) => a.fr24Slug)
         .map((a) => a.code),
+    // Where the type decides, a plane counts from the roster that lists it.
+    // Elsewhere the roster says nothing of a plane's Wi-Fi.
+    counts: () =>
+      enabledAirlines()
+        .filter((a) => a.typeDeterministicWifi)
+        .map((a) => a.code),
   },
   alaska_site: {
     label: "alaskaair.com flight status check",
@@ -142,6 +153,7 @@ export const SOURCES: Record<SourceId, SourceDef> = {
     quietAfterHours: DAILY_QUIET_HOURS,
     feedsPages: true,
     scopes: () => (AIRLINES.AS?.enabled && AIRLINES.AS.officialTracker?.url ? ["AS"] : []),
+    counts: only("AS"),
   },
   qatar_schedule: {
     label: "Qatar equipment schedule",
@@ -519,18 +531,23 @@ const PAGE_SOURCES = (Object.keys(SOURCES) as SourceId[]).filter((id) => SOURCES
  * source behind that airline's pages that is quiet right now. The stamp
  * itself follows one owning pipeline per airline (stampLastUpdated), so
  * without this a dead united.com check sat behind a date that still moved
- * with every sheet scrape. Untouched while nothing is quiet.
+ * with every sheet scrape. Untouched while nothing is quiet. `sources` narrows
+ * it, for a date that rests on fewer of them. The date beside a count is not
+ * this one: the other sources go on adding planes (count-date.ts).
  */
 export function capToQuietSources(
   db: Database,
   airline: string,
-  stampIso: string | null
+  stampIso: string | null,
+  sources: readonly SourceId[] = PAGE_SOURCES
 ): string | null {
   const stampMs = stampIso ? Date.parse(stampIso) : Number.NaN;
   if (!stampIso || !Number.isFinite(stampMs)) return stampIso;
   let quiet: number | null;
   try {
-    quiet = requestMemo(db, `quietSince:${airline}`, () => oldestQuietSince(db, airline));
+    quiet = requestMemo(db, `quietSince:${airline}:${sources.join()}`, () =>
+      oldestQuietSince(db, airline, sources)
+    );
   } catch (err) {
     logError("source-health: last-updated cap failed", err);
     return stampIso;
@@ -538,24 +555,38 @@ export function capToQuietSources(
   return quiet !== null && quiet < stampMs ? new Date(quiet).toISOString() : stampIso;
 }
 
-/** The earliest open quiet episode among the sources behind an airline's pages. */
-function oldestQuietSince(db: Database, airline: string): number | null {
-  const keys = PAGE_SOURCES.flatMap((id) =>
+/** The earliest open quiet episode among `sources` for an airline. */
+function oldestQuietSince(
+  db: Database,
+  airline: string,
+  sources: readonly SourceId[]
+): number | null {
+  const keys = sources.flatMap((id) =>
     SOURCES[id]
       .scopes()
       .filter((scope) => scope === airline || scope === "ALL")
       .map((scope) => metaKey(id, scope))
   );
-  if (keys.length === 0) return null;
+  const since = storedStates(db, keys).flatMap((s) => s.quietSince ?? []);
+  return since.length > 0 ? Math.min(...since) : null;
+}
+
+/** When a source that decides which of an airline's planes count last gave a
+ * good read (ms); null where none has reported. */
+export function newestCountRead(db: Database, airline: string): number | null {
+  const keys = (Object.keys(SOURCES) as SourceId[])
+    .filter((id) => SOURCES[id].counts?.().includes(airline))
+    .map((id) => metaKey(id, airline));
+  const reads = storedStates(db, keys).flatMap((s) => s.lastSuccessAt ?? []);
+  return reads.length > 0 ? Math.max(...reads) : null;
+}
+
+function storedStates(db: Database, keys: readonly string[]): SourceState[] {
+  if (keys.length === 0) return [];
   const rows = db
     .query(`SELECT value FROM meta WHERE key IN (${placeholders(keys)})`)
     .all(...keys) as { value: string }[];
-  let oldest: number | null = null;
-  for (const row of rows) {
-    const quietSince = parseSourceState(row.value)?.quietSince;
-    if (quietSince != null && (oldest === null || quietSince < oldest)) oldest = quietSince;
-  }
-  return oldest;
+  return rows.flatMap((r) => parseSourceState(r.value) ?? []);
 }
 
 export function startSourceHealthJob(db: Database): JobHandle {

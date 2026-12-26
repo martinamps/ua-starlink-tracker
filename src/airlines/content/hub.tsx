@@ -474,8 +474,10 @@ export const content: AirlineContent = {
               <p>
                 Fleet rosters and flight schedules come from public aviation data.{" "}
                 {countingMethodSentences(publicAirlines(), "tracked")} A United aircraft's Wi-Fi{" "}
-                {ended ? `was checked on united.com until ${ended}` : "is checked on united.com"}.
-                Alaska's site shows which aircraft flies, not its Wi-Fi, so the mainline jets we
+                {ended
+                  ? `was checked on united.com until ${ended}`
+                  : "comes from our last check of it on united.com or from a community fleet sheet"}
+                . Alaska's site shows which aircraft flies, not its Wi-Fi, so the mainline jets we
                 list there come from community reports. Airlines that have finished whole types are
                 tracked by aircraft type (Hawaiian, Qatar). Other airlines get a status page with
                 dated sources.
@@ -491,7 +493,7 @@ export const content: AirlineContent = {
               <p>
                 {ended
                   ? `For United we checked aircraft against united.com until ${ended}; changes since then come from a community fleet sheet and flights.`
-                  : "For United we check the aircraft on our list against united.com every few days."}{" "}
+                  : "For United we go by our last check of each aircraft on united.com and by a community fleet sheet."}{" "}
                 Type-based answers (Hawaiian, Qatar) are as good as the airline's own type list.
                 Aircraft swaps close to departure are the main source of error on any airline.
               </p>

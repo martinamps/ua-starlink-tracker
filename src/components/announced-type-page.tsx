@@ -150,7 +150,8 @@ export default function AnnouncedTypePage({
               ? `No ${def.short} is verified yet. `
               : ""}
             A rebuilt jet may still carry the {conv.fromShort} name in flight data, so{" "}
-            {ended ? `until ${ended} we checked` : "we check"} {airline}'s {conv.fromShort}s too.
+            {ended ? `until ${ended} we checked` : "our checks include"} {airline}'s{" "}
+            {conv.fromShort}s too.
             {fromHref && (
               <>
                 {" "}

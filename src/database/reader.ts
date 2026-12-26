@@ -33,6 +33,7 @@ import type {
 } from "../types";
 import type { DayCount } from "../utils/day-counts";
 import { lruCache, memo } from "../utils/ttl-cache";
+import type { YearClose, YearPlane } from "../utils/year-account";
 import {
   type AdsbFlightDraw,
   getAdsbFlightDraws,
@@ -40,7 +41,6 @@ import {
 } from "./adsb-flight-draws";
 import {
   type AirlineTypeCount,
-  type StoredChart,
   airlineTypeCount,
   leftOutTypeCount,
   namedOfType,
@@ -99,6 +99,7 @@ import {
   getCancelledDepartures,
   noteLookupCancellations,
 } from "./cancelled-departures";
+import { getCountedAt } from "./count-date";
 import {
   type DepartureSlot,
   type DepartureSlotQuery,
@@ -235,8 +236,9 @@ import {
   getStarlinkPairDates,
 } from "./route-flights";
 import { getRouteFlightLastSeen } from "./route-history";
-import { capToQuietSources } from "./source-health";
+import { capToQuietSources, readSourceState } from "./source-health";
 import { unixNow } from "./sql/windows";
+import type { StoredChart } from "./stored-chart";
 import {
   type TailDepartures,
   type TailFlight,
@@ -253,6 +255,7 @@ import {
   resolveShip,
   resolveTail,
 } from "./tails";
+import { getYearClose, yearPlanes } from "./year-close";
 
 export type { Database };
 
@@ -324,6 +327,10 @@ export interface ScopedReader {
   /** This airline's stored count for each UTC day (equipped_by_day), oldest
    * first; empty on the hub, where no one count is stored. */
   getDayCounts(): DayCount[];
+  /** The equipped list as a year page reads it (database/year-close.ts). */
+  getYearPlanes(): YearPlane[];
+  /** The list stored as `year` closed; null while there is none. */
+  getYearClose(year: number): YearClose | null;
   getPerAirlineStats(): PerAirlineStat[];
   getUpcomingFlights(tailNumber?: string): Flight[];
   /** Per-airline subfleet split; null on the hub (no cross-airline aggregate exists). */
@@ -336,12 +343,25 @@ export interface ScopedReader {
    * fallback is fine for display copy but would let sitemaps stamp request
    * time; freshness surfaces must use this and omit the field when null. */
   getLastUpdatedRaw(): string | null;
+  /** The same stamp, not held back by a quiet source: only for a sentence that
+   * names the job it dates ("We last read the community spreadsheet on"). */
+  getOwnStamp(): string | null;
+  /** When the airline's site last gave a check of ours a Wi-Fi reading. Only
+   * united.com shows us one, and its health record counts nothing else as a
+   * success (applyUnitedObservation): a refusal, an error or a page without a
+   * provider leaves the time where it was. Null everywhere else. */
+  getSiteAnsweredAt(): string | null;
   /** When the schedule this scope's flight pages list was last written: the
-   * newest upcoming_flights write, held back by a quiet source like the stamp
-   * above. Null while no flights are held. lastUpdated has one owning pipeline
+   * newest upcoming_flights write, held back while the schedule's own source is
+   * quiet. Null while no flights are held. lastUpdated has one owning pipeline
    * per airline and for most it is not the flight updater, so a page that
    * lists flights dates itself with this, never with that. */
   getScheduleUpdatedRaw(): string | null;
+  /** The date that stands beside this scope's count of Starlink planes, and
+   * the site's data date wherever a page, a feed or a picture gives one
+   * (count-date.ts). lastUpdated is held back while any source is quiet; the
+   * count isn't, so the two can differ. Null when never stamped. */
+  getCountedAt(): string | null;
   /** The newest upcoming_flights write itself, epoch seconds, not held back
    * by any other source: whether the schedule is still being written. */
   getNewestScheduleWrite(): number | null;
@@ -813,6 +833,8 @@ function buildReader(db: Database, scope: Scope): ScopedReader {
     getFirstFlights: (tails) => getFirstFlights(db, tails, airlines),
     getDailyInstalls: () => getDailyInstalls(db, airlines),
     getDayCounts: () => (scope === "ALL" ? [] : getDayCounts(db, scope)),
+    getYearPlanes: () => (scope === "ALL" ? [] : yearPlanes(db, scope)),
+    getYearClose: (year) => (scope === "ALL" ? null : getYearClose(db, scope, year)),
     getPerAirlineStats: () => buildPerAirlineStats(db, airlines),
     getUpcomingFlights: (t) => getUpcomingFlights(db, t, airlines),
     // FleetStats shape is subfleet-specific (express/mainline); there is no
@@ -838,12 +860,26 @@ function buildReader(db: Database, scope: Scope): ScopedReader {
         .filter((v): v is string => v !== null)
         .sort()
         .at(-1) ?? null,
+    getOwnStamp: () => (scope === "ALL" ? null : getMeta(db, "lastUpdated", scope)),
+    getSiteAnsweredAt: () => {
+      if (scope === "ALL" || !verifierReadsWifi(AIRLINES[scope])) return null;
+      const at = readSourceState(db, "united_site", scope)?.lastSuccessAt;
+      return at ? new Date(at).toISOString() : null;
+    },
     getScheduleUpdatedRaw: () =>
       airlines
         .map((c) => {
           const ts = getNewestScheduleWrite(db, c);
-          return ts === null ? null : capToQuietSources(db, c, new Date(ts * 1000).toISOString());
+          return ts === null
+            ? null
+            : capToQuietSources(db, c, new Date(ts * 1000).toISOString(), ["flight_schedule"]);
         })
+        .filter((v): v is string => v !== null)
+        .sort()
+        .at(-1) ?? null,
+    getCountedAt: () =>
+      airlines
+        .map((c) => getCountedAt(db, c))
         .filter((v): v is string => v !== null)
         .sort()
         .at(-1) ?? null,

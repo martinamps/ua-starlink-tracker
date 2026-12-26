@@ -3648,7 +3648,7 @@ function toolGetFleetStats(
   hostScope: Scope,
   speed?: SpeedFigures
 ): ToolResult {
-  const lastUpdated = reader.getLastUpdated();
+  const countedAt = reader.getCountedAt() ?? reader.getLastUpdated();
 
   // Null fleetStats = hub scope: per-airline breakdown — there is no
   // single-airline subfleet split, and the hub must never present one
@@ -3680,7 +3680,7 @@ function toolGetFleetStats(
       leftOut.length > 0
         ? `**${listed(per.filter((a) => !byType(a)).map((a) => a.name))}, counted on this site**: ${per.some(floor) ? "at least " : ""}${aircraftShare(split.counted.starlink, split.counted.total, split.counted.rosterIsProgramScope)} have Starlink WiFi. Not in this total: ${listed(leftOut)}, ${BY_TYPE_METHOD} (below).`
         : `**All tracked airlines**: ${per.some(floor) ? "at least " : ""}${aircraftShare(agg.starlink, agg.total, per.every(inScope))} have Starlink WiFi`;
-    const text = `Starlink Installation Progress (as of ${lastUpdated}):
+    const text = `Starlink Installation Progress (as of ${countedAt}):
 
 ${total}
 
@@ -3745,7 +3745,7 @@ ${lines.join("\n")}`;
   const sum = typed && chartLedTypeSum(typed);
   const split = countSplit(cfg, fleetStats);
   const text = [
-    `${cfg.name} Starlink Installation Progress (as of ${lastUpdated}):`,
+    `${cfg.name} Starlink Installation Progress (as of ${countedAt}):`,
     chartLine,
     trackingMethod(cfg) === "type"
       ? `**Combined Fleet**: ${byTypeCount(starlinkPlanes.length, heldBackCount(cfg.code))}.${own ? `\n**The airline's own figure**: ${ownFigure(own)}` : sum ? `\n**Per-type counts on file**: ${typeSumLine(sum)}` : ""}`

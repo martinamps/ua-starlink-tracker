@@ -39,6 +39,24 @@ export function listedSentence(listedAt: number | null, plane = "this aircraft")
 }
 
 /**
+ * listingNote for a plane on which our checks have read Starlink without
+ * settling on it: its own page names those reads, so "we haven't verified it"
+ * alone would seem to contradict that page. It promises no further check, so it
+ * stays true if our checks of the site end.
+ */
+export function listingReadNote(
+  listedAt: number | null,
+  reads: number,
+  site = "united.com"
+): string {
+  const said =
+    reads === 1
+      ? `One check of ours on ${site} has read Starlink on it, and it takes at least two before we call an aircraft verified.`
+      : `${reads} checks of ours on ${site} read Starlink on it, but they have not settled it.`;
+  return `${listedSentence(listedAt)} ${said}`;
+}
+
+/**
  * How often the sheet's new listings turned out right: of the planes it first
  * listed from `from` to `to` and still listed a day later, how many our checks
  * of united.com had read Starlink on by `checkedTo`. The one copy of these

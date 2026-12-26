@@ -343,11 +343,12 @@ function countsTableFaults(width: number, textSize: number): Promise<string[]> {
  * Each line of words in an opened fold on the page, at 200% text, that is
  * narrower than three of its letters: a row that keeps its tail and words
  * side by side can squeeze the words into a column one letter wide, which
- * scrolls nothing sideways and so passes the check above. Also says "no
+ * scrolls nothing sideways and so passes the check above. From 640px a row
+ * holds more beside its words (a type, a second column). Also says "no
  * folds" when none drew, so the fixture can't quietly stop covering them.
  */
-function squeezedFoldWords(host: string, path: string): Promise<string[]> {
-  return onPage(host, path, 320, (page) =>
+function squeezedFoldWords(host: string, path: string, width: number): Promise<string[]> {
+  return onPage(host, path, width, (page) =>
     page.evaluate(async () => {
       document.documentElement.style.fontSize = "200%";
       for (const d of document.querySelectorAll("details")) d.open = true;
@@ -361,7 +362,7 @@ function squeezedFoldWords(host: string, path: string): Promise<string[]> {
           const text = (words.textContent ?? "").trim().replace(/\s+/g, " ");
           const box = words.getBoundingClientRect();
           const letter = Number.parseFloat(getComputedStyle(words).fontSize);
-          if (text.length > 6 && box.width > 0 && box.width < 3 * letter) {
+          if (text.length > 6 && words.checkVisibility() && box.width < 3 * letter) {
             faults.push(`${title}: "${text.slice(0, 30)}" ${Math.round(box.width)}px wide`);
           }
         }
@@ -497,12 +498,14 @@ browserDescribe(import.meta.path, NO_CHROMIUM, "pages at twice the text size", (
   );
 
   test.each([
-    [UA, "/fleet"],
-    [UA, "/fleet/replay"],
+    [UA, "/fleet", 320],
+    [UA, "/fleet", 640],
+    [UA, "/fleet", 768],
+    [UA, "/fleet/replay", 320],
   ] as const)(
-    "%s%s at 320px: every fold's words stay wider than three letters",
-    async (host, path) => {
-      expect(await squeezedFoldWords(host, path)).toEqual([]);
+    "%s%s at %ipx: every fold's words stay wider than three letters",
+    async (host, path, width) => {
+      expect(await squeezedFoldWords(host, path, width)).toEqual([]);
     },
     30_000
   );

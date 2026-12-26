@@ -224,7 +224,7 @@ export default function HowToCheckPage({ site, pageLinks, currentPath }: HowToCh
           "@context": "https://schema.org",
           "@type": "HowTo",
           name: `How to check if ${article(cfg.name)} ${cfg.name} flight has Starlink Wi-Fi`,
-          description: `Check any ${cfg.name} flight for free Starlink Wi-Fi by flight number and date: ${readsWifi && !ended ? "verified near departure" : "an answer about the aircraft once it is known"}, a labeled probability before that.`,
+          description: `Check any ${cfg.name} flight for free Starlink Wi-Fi by flight number and date: an answer about the aircraft once it is known, a labeled probability before that.`,
           totalTime: "PT1M",
           step: steps.map((s, i) => ({
             "@type": "HowToStep",

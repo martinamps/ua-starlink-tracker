@@ -169,7 +169,6 @@ describe("the status tool and the hub pages", () => {
       routeTotals: { departures: 0, pairs: 0 },
       flightNumbers: [],
       flightNumbersScope: "all",
-      dataClock: clock,
       logClock: clock,
     } as unknown as AircraftTypePageData;
     const faq = (iso: string) => {
@@ -227,7 +226,6 @@ describe("United's goals for the end of 2026", () => {
       routeTotals: { departures: 0, pairs: 0 },
       flightNumbers: [],
       flightNumbersScope: "all",
-      dataClock: clock,
       logClock: clock,
     } as unknown as AircraftTypePageData;
   };

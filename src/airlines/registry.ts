@@ -1559,16 +1559,17 @@ export interface PhaseBriefLine {
 }
 
 /** qatarPhaseNote at a glance, from the same state. A type is a plain yes only
- * while none of its aircraft is held back ("Yes: most 777s" was read as yes),
- * and the 787-9 is a maybe here as in every flight answer. */
+ * while none of its aircraft is held back ("Yes: most 777s" was read as yes).
+ * Qatar's own count takes in 787-9s, so that type isn't put with the A321neo,
+ * which only a report speaks for ("Maybe, unconfirmed" was read as none known). */
 export function qatarPhaseBrief(
   state: QatarProgrammeState = qatarProgrammeState()
 ): PhaseBriefLine[] {
-  const maybe = [...state.installing, ...(state.unconfirmed.length > 0 ? ["new A321neo"] : [])];
   return [
     { label: "Yes", types: state.done.join(", ") },
     { label: "Most", types: state.doneExcept.map((t) => t.name).join(", ") },
-    { label: "Maybe, unconfirmed", types: maybe.join(", ") },
+    { label: "Some confirmed", types: state.installing.join(", ") },
+    { label: "Maybe", types: state.unconfirmed.length > 0 ? "A321neo" : "" },
     { label: "No plan announced", types: state.outside.join(", ") },
   ].filter((line) => line.types !== "");
 }

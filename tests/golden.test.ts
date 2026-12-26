@@ -57,6 +57,7 @@ describe("/api/data structural contract", () => {
     const live = await jsonOf(app, "/api/data", UA);
 
     expect(Object.keys(live).sort()).toEqual([
+      "countedAt",
       "fleetStats",
       "flightsByTail",
       "lastUpdated",

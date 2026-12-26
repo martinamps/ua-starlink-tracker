@@ -191,6 +191,10 @@ const NONE: WatchVerdict = { state: "none", message: null };
  * usable rows) falls through to the prediction, exactly like a date outside
  * FR24's window. Legs key on the IATA spelling, since one leg's rows can carry
  * KSFO and SFO.
+ *
+ * Nor does a plane off our list turn the flight into a yes, whatever its fleet
+ * row still says: the flight's page gives the odds then (storedTailSightings),
+ * for the whole number, so the calendar does too.
  */
 export function loggedTailLookup(
   history: readonly AssignmentLogRow[]
@@ -209,6 +213,7 @@ export function loggedTailLookup(
         byLeg.set(dep, r);
       }
     }
+    let offListYes = false;
     const segments = [...byLeg.values()]
       .filter((r) => !r.withdrawn_at)
       .sort((a, b) => (a.departure_time ?? 0) - (b.departure_time ?? 0))
@@ -216,6 +221,7 @@ export function loggedTailLookup(
         const listed = reader.assignedTails.getStarlinkPlaneByTail(r.tail_number) !== null;
         const v = resolveTailVerdict(reader, r.tail_number, now, !listed);
         if (listed && !leftOn(r, v.hasStarlink)) return [];
+        if (!listed && v.hasStarlink) offListYes = true;
         return [
           {
             tail_number: r.tail_number,
@@ -236,7 +242,7 @@ export function loggedTailLookup(
           },
         ];
       });
-    return segments.length > 0 ? segments : null;
+    return segments.length > 0 && !offListYes ? segments : null;
   };
 }
 

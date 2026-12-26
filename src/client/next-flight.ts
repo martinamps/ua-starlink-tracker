@@ -5,9 +5,10 @@
  * then opens "Not known yet" (firm-lead.ts, unheldAnswer) with a link to that
  * day's page, whose own re-check looks the plane up. This makes the same
  * request from the page itself, once it is on a screen, and says in the
- * opening's own words what came back: a named plane, a cancelled flight, or
- * a day the number isn't listed on. Anything else, a refusal, a failure or
- * odds without a plane, is null and the page stays as it was sent.
+ * opening's own words what came back: a named plane, a number that only
+ * Starlink aircraft fly, a cancelled flight, or a day the number isn't listed
+ * on. Anything else, a refusal, a failure or odds without a plane, is null and
+ * the page stays as it was sent.
  *
  * Bundled for the browser: keep the imports light.
  */
@@ -270,6 +271,16 @@ export function nextFlightAnswer(
           .filter(Boolean)
           .join(" · "),
       },
+    };
+  }
+
+  // Every aircraft that can fly the number has it: a yes that needs no plane.
+  if (answer.tone === "yes") {
+    return {
+      verdict: answer.headline,
+      why: ".",
+      kind,
+      row: { state: "Every aircraft on it has Starlink" },
     };
   }
 

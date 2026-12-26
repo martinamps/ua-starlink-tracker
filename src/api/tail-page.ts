@@ -215,16 +215,17 @@ function uncheckedReadAnswer(r: TailRecord, last: TailCheck, site: string) {
   };
 }
 
-/** The provider as what our check read, never as what the plane has: the
- * reading can trail an install by days. */
+/** The provider as what our check read, never as what the plane has, and in
+ * the past: the reading can trail an install by days, and the site may not
+ * have answered a check since. */
 function readingSentence(r: TailRecord, site: string): string {
   if (!r.otherWifi) return "";
   if (lastCheckClause(site)) {
     return ` When we last checked, ${site} showed ${wifiPhrase(r.otherWifi)}.`;
   }
   return /^none$/i.test(r.otherWifi)
-    ? ` ${capitalize(site)} lists no Wi-Fi on it.`
-    : ` Our check of ${site} reads ${wifiPhrase(r.otherWifi)}.`;
+    ? ` ${capitalize(site)} listed no Wi-Fi on it.`
+    : ` Our check of ${site} read ${wifiPhrase(r.otherWifi)}.`;
 }
 
 /**
@@ -286,7 +287,7 @@ function fittingAnswer(r: TailRecord) {
 const contradictedSentence = (tail: string, site: string, wifi: string | null) =>
   lastCheckClause(site)
     ? `The community fleet sheet lists ${tail} with Starlink, but when we last checked, ${site} showed ${wifiPhrase(wifi)}.`
-    : `The community fleet sheet lists ${tail} with Starlink, but our own check of ${site} still reads ${wifiPhrase(wifi)}.`;
+    : `The community fleet sheet lists ${tail} with Starlink, but our own check of ${site} read ${wifiPhrase(wifi)}.`;
 
 /**
  * For a listing whose reads "have not settled" while the rows below show a

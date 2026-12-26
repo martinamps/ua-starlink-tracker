@@ -172,9 +172,14 @@ export function bestOddsRow(board: RouteFlightBoard): RouteFlightRow | null {
 export const originPlace = (board: Pick<RouteFlightBoard, "origin" | "origin_city">): string =>
   board.origin_city ? `${board.origin_city} (${board.origin})` : board.origin;
 
+/** How a board's rows are ordered (rankOdds): an assigned Starlink plane stands
+ * before any odds, so the figures alone needn't fall from row to row. */
+export const boardOrder = (rows: number): string =>
+  rows === 1 ? "" : ", flights with a Starlink plane first, then by odds";
+
 export function boardDek(board: RouteFlightBoard): string {
   const n = board.flights.length;
-  const head = `${fmt(n)} ${board.airline} nonstop${n === 1 ? "" : "s"} seen on this route in the past week, best Starlink odds first. ${board.utc_times ? "Times in UTC" : `Times local to ${originPlace(board)}`}.`;
+  const head = `${fmt(n)} ${board.airline} nonstop${n === 1 ? "" : "s"} seen on this route in the past week${boardOrder(n)}. ${board.utc_times ? "Times in UTC" : `Times local to ${originPlace(board)}`}.`;
   const day = board.weekday ? WEEKDAY_NAME[board.weekday] : null;
   return day ? `${head} Flights not seen on a ${day} are listed last.` : head;
 }

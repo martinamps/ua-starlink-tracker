@@ -12,6 +12,7 @@ import {
 } from "../src/database/database";
 import { fleetRejectReason, isAirlinerModel } from "../src/database/fleet-admission";
 import { parseExpectedFleetSize, parseFleetRows } from "../src/scripts/flightradar24-scraper";
+import { findInvalidFleetRows, pruneInvalidFleetRows } from "../src/scripts/prune-invalid-fleet";
 import {
   FLEET_SHEETS,
   type SheetTab,
@@ -314,5 +315,33 @@ describe("sheet tab reconciliation", () => {
     expect(result.held).toContainEqual({ gid: 13, fleet: "express", reason: "failed" });
     expect(result.held.every((h) => h.gid === 13 && h.reason === "failed")).toBe(true);
     expect(result.starlinkAircraft.length).toBeGreaterThan(0);
+  });
+});
+
+describe("prune-invalid-fleet", () => {
+  test("a refused row takes its held legs along, and another plane keeps its own", () => {
+    const db = makeSyntheticDb();
+    const bad = "Boeing 757-224";
+    const hold = db.query(
+      "INSERT INTO overlap_held_legs (tail_number, airline, departure_time, held_at) VALUES (?, 'UA', 1000, 900)"
+    );
+    for (const [tail, type] of [
+      [bad, null],
+      ["N17752", "Boeing 737-824"],
+    ] as const) {
+      db.query(
+        "INSERT INTO united_fleet (tail_number, airline, aircraft_type, first_seen_source, first_seen_at, last_seen_at) VALUES (?, 'UA', ?, 'fr24', 1, 1)"
+      ).run(tail, type);
+      hold.run(tail);
+    }
+    const found = findInvalidFleetRows(db);
+    expect(found.map((c) => c.tail)).toEqual([bad]);
+    expect(pruneInvalidFleetRows(db, found)).toMatchObject({
+      overlap_held_legs: 1,
+      united_fleet: 1,
+    });
+    expect(db.query("SELECT tail_number FROM overlap_held_legs").all()).toEqual([
+      { tail_number: "N17752" },
+    ]);
   });
 });

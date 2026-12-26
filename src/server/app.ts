@@ -288,6 +288,7 @@ import {
   renderFlightAnswer,
   seenNote,
   shareOffered,
+  typeRuleYes,
   unansweredLegs,
 } from "../client/flight-answer";
 import AircraftTypePage from "../components/aircraft-type-page";
@@ -334,6 +335,7 @@ import {
 } from "../components/check-flight/flown-answer";
 import { sightingsShort } from "../components/check-flight/sightings";
 import type { FlownAnswer } from "../components/check-flight/types";
+import { type UnseenFlight, unseenLead } from "../components/check-flight/unseen";
 import { otherDatesLine } from "../components/check-flight/usual";
 import CheckTripPage from "../components/check-trip-page";
 import ChromePage, {
@@ -389,6 +391,7 @@ import {
 import { reportedClause, takenBackSentences } from "../utils/reported-reason";
 import { type AssetArchive, FINGERPRINTED_ASSET, assetArchive } from "./asset-archive";
 
+import { startedYears, yearStart, yearStartTails } from "../airlines/year-starts";
 import { type HangarReplayData, REPLAY_PATH, replayDate, spanDays } from "../client/hangar-replay";
 import { countSplit, homeHeadline } from "../components/home/headline";
 import type { HomeInAirData } from "../components/home/in-air";
@@ -431,6 +434,12 @@ import TimelineMonthPage, {
   monthTitle,
 } from "../components/timeline-month-page";
 import TimelinePage, { getTimeline, hasTimeline } from "../components/timeline-page";
+import TimelineYearPage, {
+  yearBlocks,
+  yearLead,
+  yearPath,
+  yearTitle,
+} from "../components/timeline-year-page";
 import {
   approxShare,
   capitalize,
@@ -455,6 +464,7 @@ import {
 import { type InstallDays, installDaysOnPage } from "../database/install-days";
 import { contradictingWifi, foundDay } from "../database/sql/equipped";
 import { unixNow } from "../database/sql/windows";
+import { programmeFamilies } from "../database/year-close";
 import {
   COUNTERS,
   OWN_OPENSEARCH_UTM,
@@ -549,6 +559,7 @@ import {
   hasInstallRateContent,
   lateListingDays,
   ownChartPace,
+  standingOn,
 } from "../utils/install-rate";
 import { flyingOrder } from "../utils/leg-order";
 import { createLogThrottle } from "../utils/log-throttle";
@@ -565,6 +576,7 @@ import { csvCell, escapeHeadMarkup, escapeHeadText } from "../utils/outside-text
 import { sleep } from "../utils/sleep";
 import { lruCache, memo, perOwner, withRequestMemo } from "../utils/ttl-cache";
 import { nDigitFlightSegment, readRoutePair } from "../utils/typed-route";
+import { type YearAccount, buildYearAccount, dayAt, yearOver } from "../utils/year-account";
 import { baseHeadersFor } from "./redirect-referrer";
 import {
   CACHE,
@@ -653,6 +665,7 @@ import {
   typedTail,
 } from "./typed-dead-ends";
 import { unheldBeforeLead } from "./unheld-departures";
+import { unseenFlight } from "./unseen-flight";
 import { VIEW_TAP_PATH, viewTap } from "./view-count";
 import { recordWatchCtaShown, sameDayAlternativesField, watchFeed } from "./watch";
 
@@ -687,6 +700,7 @@ import {
   sharePictureDate,
   sharePicturePath,
   tailShareAnswer,
+  yearShareAnswer,
 } from "../api/share-picture";
 import {
   type TailPageModel,
@@ -714,7 +728,7 @@ import {
 import { tailAnswerHref } from "../components/tail-link";
 import TailPage from "../components/tail-page";
 import { headStatesDay, passedTargetNotes } from "../components/target-words";
-import { drawHangarCard, drawShareCard } from "../share/card";
+import { drawHangarCard, drawShareCard, drawYearCard } from "../share/card";
 import { DAILY_PICTURE_CACHE, isDailyPicture, versionedPicture } from "./picture-version";
 
 type Handler = (ctx: RequestContext) => Response | Promise<Response>;
@@ -1357,6 +1371,7 @@ const apiData: Handler = ({ reader }) => {
     totalCount,
     starlinkPlanes,
     lastUpdated,
+    countedAt: reader.getCountedAt(),
     fleetStats,
     flightsByTail,
     unverifiedTails: [...reader.getUnverifiedTails()].sort(),
@@ -3371,7 +3386,7 @@ function llmsOpeningSection(ctx: RequestContext): string {
       starlinkCount: reader.getStarlinkPlanes().length,
       totalCount: reader.getTotalCount(),
       fleetStats: reader.getFleetStats(),
-      lastUpdated: reader.getLastUpdated(),
+      lastUpdated: reader.getCountedAt() ?? undefined,
       programme,
     }),
     site
@@ -3382,7 +3397,7 @@ function llmsOpeningSection(ctx: RequestContext): string {
       ? fleetOpening(
           cfg,
           reader.getProgrammeFleetPageData(),
-          longDate(reader.getLastUpdatedRaw()),
+          longDate(reader.getCountedAt()),
           reader.getFleetStats(),
           {
             countParts: programme ? programmePartsText(cfg, programme) : null,
@@ -3545,7 +3560,7 @@ function stampedIso(raw: string | null): string | undefined {
  * the entry's <lastmod> and its WebPage dateModified. */
 function sitePageIso(ctx: RequestContext, page: SitePage): string | undefined {
   if (page.undated) return undefined;
-  return page.lastmodFor?.(ctx) ?? page.lastmod ?? stampedIso(ctx.reader.getLastUpdatedRaw());
+  return page.lastmodFor?.(ctx) ?? page.lastmod ?? stampedIso(ctx.reader.getCountedAt());
 }
 
 const sitemap: Handler = (ctx) => {
@@ -3617,7 +3632,7 @@ const sitemap: Handler = (ctx) => {
     path: `/airlines/${airlineSlug(cfg)}`,
     changefreq: "daily",
     priority: "0.7",
-    lastmod: stampedIso(getReader(cfg.code).getLastUpdatedRaw()),
+    lastmod: stampedIso(getReader(cfg.code).getCountedAt()),
   }));
   // A facts page changes when a fact enters it — that date IS the honest
   // lastmod (never the request clock; "YYYY-MM" parses to the 1st).
@@ -3631,7 +3646,7 @@ const sitemap: Handler = (ctx) => {
   // data stamps is when its content last changed.
   const compareEntries = hubUrls.comparePairs.map(([a, b]) => {
     const stamps = [a, b]
-      .map((cfg) => stampedIso(getReader(cfg.code).getLastUpdatedRaw()))
+      .map((cfg) => stampedIso(getReader(cfg.code).getCountedAt()))
       .filter((s): s is string => Boolean(s))
       .sort();
     return {
@@ -3654,6 +3669,13 @@ const sitemap: Handler = (ctx) => {
       changefreq: "monthly",
       priority: "0.6",
       lastmod: `${addMonths(month, 1)}-01`,
+    })),
+    // A year moves with the count until it is over, then stands.
+    ...accountYears(ctx).map((year) => ({
+      path: yearPath(year),
+      changefreq: yearOver(year, Date.now()) ? "yearly" : "daily",
+      priority: "0.7",
+      lastmod: yearChanged(ctx, year, Date.now()),
     })),
     ...airlineEntries,
     ...factsEntries,
@@ -3958,14 +3980,14 @@ ${bestLink}`;
     trackingMethod(cfg) === "type"
       ? `## Citing the headline number
 
-The homepage element with HTML id \`starlink-stat\` gives a sum by aircraft type, not a count of installs: how many ${counted} on this site's fleet list are of ${byTypeSumBasis(cfg.code)}. The page's "Data last updated" line dates it. Cite it as "As of {date}, {n} ${counted} on the tracker's fleet list are of ${byTypeSumBasis(cfg.code)}, counted by aircraft type", never as "{n} aircraft have Starlink". It is regenerated from the live database on every request, and the date is the data's last-updated stamp, not the page load time.${verify}`
+The homepage element with HTML id \`starlink-stat\` gives a sum by aircraft type, not a count of installs: how many ${counted} on this site's fleet list are of ${byTypeSumBasis(cfg.code)}. The page's "Data last updated" line dates it. Cite it as "As of {date}, {n} ${counted} on the tracker's fleet list are of ${byTypeSumBasis(cfg.code)}, counted by aircraft type", never as "{n} aircraft have Starlink". It is regenerated from the live database on every request, and the date is the day the count is from, not the page load time.${verify}`
       : `## Citing the headline number
 
 The homepage element with HTML id \`starlink-stat\` gives the count: how many ${counted} have Starlink, out of how many${citeParts ? ", and the count's two parts" : ", and the share"}. The page's "Data last updated" line dates it, and the homepage FAQPage JSON-LD states the same figures as one dated sentence. Cite ${chart ? "this site's count" : "them"} as ${
           citeParts
             ? `"As of {date}, {n} of {total} ${counted} on the tracker's fleet list have Starlink: {a} ${cfg.shortName}-operated aircraft counted on the site and {b} ${listed((cfg.programmePartners?.partners ?? []).map((p) => p.label))} ${BY_TYPE_METHOD}," never as one count with a share.`
             : `"As of {date}, {n} of {total} ${counted} ({percent}%) have Starlink${split ? `: {a} confirmed on ${cfg.verifySite}, {b} probable` : ""}."`
-        } Both are regenerated from the live database on every request, and the date is the data's last-updated stamp, not the page load time.${split ? ` The element gives both parts, now ${split}. Probable: the community fleet sheet lists the aircraft with Starlink, or it left a Starlink installation line, and this site's own checks haven't verified it.` : ""}${twoCounts}${verify}`;
+        } Both are regenerated from the live database on every request, and the date is the day the count is from, not the page load time.${split ? ` The element gives both parts, now ${split}. Probable: the community fleet sheet lists the aircraft with Starlink, or it left a Starlink installation line, and this site's own checks haven't verified it.` : ""}${twoCounts}${verify}`;
 
   // A week out, so agents copying the example never query a date in the past.
   const exampleDay = new Date(Date.now() + 7 * 86400_000);
@@ -4482,7 +4504,7 @@ function airlineInstallRate(
     // THIS airline's stamp. The hub renders several tenants in one response;
     // dating them all with the serving reader's stamp post-dated a stale
     // airline's figures by four months, on the sentence meant to be quoted.
-    asOfDate: asOfLabel(r.getLastUpdatedRaw(), nowMs),
+    asOfDate: asOfLabel(r.getCountedAt(), nowMs),
     noun: programme
       ? tenantScope
         ? programme.noun
@@ -4838,7 +4860,7 @@ function buildBaseTemplateVars(
   const starlinkCount = precomputed ? precomputed.starlinkCount : reader.getStarlinkPlanes().length;
   // The data's own freshness — the same value the sitemap gives these URLs.
   // Never the request clock: that made every page claim it changed this second.
-  const contentIso = stampedIso(reader.getLastUpdatedRaw());
+  const contentIso = stampedIso(reader.getCountedAt());
 
   const statVars: Record<string, string> = {
     // {{totalCount}} historically held the Starlink count (not the fleet total).
@@ -4847,7 +4869,7 @@ function buildBaseTemplateVars(
     starlinkCount: fmt(starlinkCount),
     totalCount: fmt(starlinkCount),
     totalAircraftCount: fmt(totalCount),
-    lastUpdated: precomputed ? precomputed.lastUpdated : reader.getLastUpdated(),
+    lastUpdated: precomputed ? precomputed.lastUpdated : (reader.getCountedAt() ?? ""),
     currentDate: new Date().toLocaleDateString(),
     mainlineCount: (fleetStats?.mainline.starlink || 0).toString(),
     expressCount: (fleetStats?.express.starlink || 0).toString(),
@@ -5666,6 +5688,8 @@ function permalinkConversion(
   }
 }
 
+const withUnseen = (unseen: UnseenFlight | null) => (unseen ? { unseen } : {});
+
 const withOddsNote = (note: OddsNote | null) => (note ? { oddsNote: note } : {});
 
 /** The flight's figure for the permalink, its asked leg's when the page is
@@ -5773,6 +5797,7 @@ function permalinkTypeRule(
         label: answer.sf.label,
         ...(aircraft ? { aircraft: aircraft.sentence } : {}),
         ...(aircraft?.count ? { count: quotedCount(aircraft.count) } : {}),
+        ...(pen.pct >= 1 && !aircraft ? withUnseen(unseenFlight(cfg, reader, flightNumber)) : {}),
         ...(isBandShare(answer)
           ? {
               fleetWide: chart
@@ -5850,6 +5875,8 @@ function flightMetaAnswer(
       return " None of the aircraft we checked on it had Starlink.";
     }
   }
+  const unseen = facts.typeRule?.unseen;
+  if (unseen) return ` ${unseenLead(flightNumber, unseen, unixNow())}.`;
   try {
     if (cfg.flightHistoryModel) {
       const pred = predictLegOrFlight(reader, flightNumber);
@@ -5904,7 +5931,9 @@ export function datedPageLines(
     ? `${plane ? ` ${plane}` : ""} ${SWAP_CAVEAT}`
     : forecast
       ? ` ${forecastNote(dated.body, answerCtx)}`
-      : "";
+      : answer.rest
+        ? ` ${answer.rest}`
+        : "";
   const day = monthDay(dated.date, answerCtx.nowSec);
   // Plain text, a tail number or type name from outside feeds included: the
   // template escapes each value once as it fills the page (renderHtml), so
@@ -6251,6 +6280,7 @@ async function datedShown(
       ...(verdict.kind === "prediction" && verdict.unassigned
         ? { lowOddsNote: unassignedNote(verdict.unassigned, cfg.shortName) }
         : {}),
+      ...(typeRuleYes(body) ? withUnseen(unseenFlight(cfg, reader, flightNumber)) : {}),
       ...withOddsNote(
         verdict.kind === "prediction" && !legOffRoute(verdict)
           ? flightOddsNote(
@@ -7029,6 +7059,7 @@ const checkFlightPage: Handler = async (ctx) => {
           flown,
           ...(flownReports.length > 0 ? { flownReports } : {}),
           unknownFlight: fn,
+          ...withUnseen(date ? null : (permalinkTypeRule(reader, cfg, fn)?.unseen ?? null)),
           noticeKey: pageNoticeKey(ctx, dated),
           flightScore: unitedFlightScore(ctx, cfg, reader),
         }
@@ -7724,9 +7755,9 @@ function typedPlace(ctx: RequestContext, raw: string, date: string | null): Type
     const { origin, destination } = pair;
     // Said to have no flights only between airports someone placed by hand:
     // the register holds a code for most three-letter words ("THE CAT").
-    const unflown =
+    const unflown: TypedPlace | null =
       readRoutePair(raw, false) && isHandPlacedAirportPair(origin, destination)
-        ? ({ kind: "none", place: "route", codes: [origin, destination] } as const)
+        ? { kind: "none", place: "route", codes: [origin, destination] }
         : null;
     if (isHubSite(ctx)) {
       return hubRouteHasData(ctx.getReader, origin, destination)
@@ -8063,8 +8094,19 @@ function listedWithoutPage(ctx: RequestContext, families: FleetPageData["familie
  * at once, which would play as a rollout that never happened. Its import days
  * are the ones /install-rate draws as a data import, by the same two steps. */
 function fleetHangarReplay(ctx: RequestContext, data: FleetPageData): HangarReplayData | null {
-  const listed = ctx.reader.getListingTimes();
-  if (!listed) return null;
+  const times = ctx.reader.getListingTimes();
+  if (!times) return null;
+  const listed = new Map(times);
+  const code = tenantConfig(ctx.tenant)?.code ?? "";
+  for (const year of startedYears(code)) {
+    // On the list when the year began, whatever later date a relisting left:
+    // the first frame of the year's own page.
+    const began = Date.UTC(year, 0, 1) / 1000;
+    const start = yearStart(code, year);
+    for (const tail of start ? yearStartTails(start) : []) {
+      if ((listed.get(tail) ?? 0) > began) listed.set(tail, began);
+    }
+  }
   const split = excludeMassWriteDays(ctx.reader.getDailyInstalls());
   const { imports } = lateListingDays(split.excluded, split.kept);
   return hangarReplay(
@@ -8300,7 +8342,7 @@ function renderFleet(
   // Structured data points only at pages the index may carry.
   const indexed = new Set(typeAnswers.filter((t) => t.answer.indexable).map((t) => t.def.slug));
   const ldLinks = typeLinks.filter((l) => indexed.has(l.slug));
-  const asOf = longDate(ctx.reader.getLastUpdatedRaw());
+  const asOf = longDate(ctx.reader.getCountedAt());
   const countParts = cfg && programme ? programmePartsText(cfg, programme) : null;
   const airlineCount = programme?.airlineCount ?? null;
   // The header's dated count leads the description where the header has that
@@ -8663,9 +8705,7 @@ const aircraftTypePage: Handler = (ctx) => {
         },
       ];
     });
-  const clockIso = data.dataClock
-    ? new Date(data.dataClock * 1000).toISOString()
-    : stampedIso(ctx.reader.getLastUpdatedRaw());
+  const clockIso = stampedIso(ctx.reader.getCountedAt());
   // One string for the page's "As of" line and its meta description, so a
   // search snippet never names a day for our count that the page doesn't print.
   const lastUpdated = clockIso ? shortDate(clockIso) : null;
@@ -9148,7 +9188,7 @@ const methodologyPage: Handler = (ctx) => {
   const coverageStart = [ctx.reader.getDailyInstalls()[0]?.day, anchors.at(-1)?.as_of_date]
     .filter((d): d is string => !!d)
     .sort()[0];
-  const modified = stampedIso(ctx.reader.getLastUpdatedRaw());
+  const modified = stampedIso(ctx.reader.getCountedAt());
   const datasetJsonLd = jsonLdBlock({
     "@context": "https://schema.org",
     "@type": "Dataset",
@@ -9192,7 +9232,8 @@ const methodologyPage: Handler = (ctx) => {
       pageJsonLd: datasetJsonLd,
     },
     {
-      lastUpdated: ctx.reader.getLastUpdated(),
+      stampedAt: ctx.reader.getOwnStamp(),
+      siteAnsweredAt: ctx.reader.getSiteAnsweredAt(),
       // The site's gate with the address test taken as passed: the page tells
       // every visitor, not only the ones the check would run for.
       onboardCheck: isPassengerVerifyAudience(true, ctx.site.scope),
@@ -9623,6 +9664,7 @@ const timelinePage: Handler = (ctx) => {
       asOfDate: pace.asOfDate,
       accent: pace.accentColor,
       accountMonths: accountMonths(ctx),
+      accountYears: accountYears(ctx),
     }
   );
 };
@@ -9637,6 +9679,7 @@ const timelinePage: Handler = (ctx) => {
 const timelineMonthPage: Handler = (ctx) => {
   const month = ctx.url.pathname.slice("/timeline/".length);
   if (month === "") return redirect("/timeline", 301);
+  if (/^\d{4}$/.test(month)) return timelineYearPage(ctx, Number(month));
   const nowMs = Date.now();
   if (!servesMonthAccounts(ctx) || !isFinishedMonth(month, nowMs)) return notFound(ctx.site);
   const cfg = siteAirline(ctx.site);
@@ -9674,18 +9717,127 @@ const timelineMonthPage: Handler = (ctx) => {
     {
       account,
       months: accountMonths(ctx, nowMs).map((m) => m.month),
-      asOf: asOfLabel(reader.getLastUpdatedRaw(), nowMs),
+      years: accountYears(ctx, nowMs),
+      asOf: asOfLabel(reader.getCountedAt(), nowMs),
     },
     200,
     `${addMonths(month, 1)}-01`
   );
 };
 
+/**
+ * A year of the rollout, plane by plane, from stored rows only
+ * (utils/year-account.ts). Null where the airline has no saved list for the
+ * year's start, and before the year begins.
+ */
+function yearAccountFor(ctx: RequestContext, year: number, nowMs: number): YearAccount | null {
+  if (!servesMonthAccounts(ctx)) return null;
+  const cfg = siteAirline(ctx.site);
+  const start = yearStart(cfg.code, year);
+  if (!start || nowMs < Date.UTC(year, 0, 1)) return null;
+  const { reader } = ctx;
+  const names = new Map(fleetTypeLinks(ctx).map((t) => [t.family, t]));
+  return buildYearAccount({
+    year,
+    nowMs,
+    start,
+    planes: reader.getYearPlanes(),
+    families: programmeFamilies(reader.getProgrammeFleetPageData().families),
+    fleet: reader.getTotalCount(),
+    close: reader.getYearClose(year),
+    dayCounts: reader.getDayCounts(),
+    nameOf: (family) => familyLabel(family, names),
+  });
+}
+
+/** The years this site has a page for, oldest first: what the sitemap and the
+ * links to a year page read. */
+const accountYears = (ctx: RequestContext, nowMs = Date.now()): number[] =>
+  servesMonthAccounts(ctx)
+    ? startedYears(siteAirline(ctx.site).code).filter((y) => nowMs >= Date.UTC(y, 0, 1))
+    : [];
+
+/** When the page last changed: with the data while the year runs, for good at
+ * its end. The sitemap's date and the page's own. */
+const yearChanged = (ctx: RequestContext, year: number, nowMs: number) =>
+  yearOver(year, nowMs) ? `${year + 1}-01-01` : stampedIso(ctx.reader.getCountedAt());
+
+/** The year's share picture: the page's own last frame. */
+function yearPicture(
+  ctx: RequestContext,
+  year: number,
+  account = yearAccountFor(ctx, year, Date.now())
+): SharePicture | null {
+  if (!account) return null;
+  return {
+    path: sharePicturePath("year", String(year)),
+    answer: yearShareAnswer(account, siteAirline(ctx.site).shortName),
+    asOf: dayAt(account.year, account.last),
+    ramp: yearBlocks(account),
+  };
+}
+
+/** /timeline/{YYYY}, served by the month page's handler, so it rides the
+ * /timeline route tag too. */
+function timelineYearPage(ctx: RequestContext, year: number): Response | Promise<Response> {
+  const nowMs = Date.now();
+  const account = yearAccountFor(ctx, year, nowMs);
+  if (!account) return notFound(ctx.site);
+  const cfg = siteAirline(ctx.site);
+  const { reader } = ctx;
+  const stated = rolloutTargets(cfg.code).find(
+    (t) => t.deadline === `${year}-12-31` && t.count !== undefined && t.countWords
+  );
+  const target = stated?.count
+    ? {
+        target: stated,
+        targetCount: stated.count,
+        atEnd: deadlinePassed(stated.deadline, nowMs)
+          ? standingOn({
+              equippedNow: reader.getStarlinkPlanes().length,
+              daily: reader.getDailyInstalls(),
+              deadline: stated.deadline,
+              targetCount: stated.count,
+              dayCounts: reader.getDayCounts(),
+            })
+          : null,
+      }
+    : null;
+  const milestone = yearStart(cfg.code, year)?.widebodyMilestone;
+  const lead = yearLead(account, cfg.shortName);
+  const title = yearTitle(account, cfg.shortName);
+  return renderSubPage(
+    ctx,
+    TimelineYearPage,
+    yearPath(year),
+    {
+      siteTitle: title,
+      siteDescription: lead,
+      keywords: null,
+      ogTitle: title,
+      ogDescription: lead,
+      ogType: "article",
+      ...sharePictureMeta(ctx, yearPicture(ctx, year, account)),
+    },
+    {
+      account,
+      target,
+      widebody:
+        getTimeline(cfg.code)?.milestones.find(
+          (m) => m.date === milestone && /widebody/i.test(m.title)
+        ) ?? null,
+      accountMonths: accountMonths(ctx, nowMs).map((m) => m.month),
+    },
+    200,
+    yearChanged(ctx, year, nowMs)
+  );
+}
+
 const howToCheckPage: Handler = (ctx) => {
   const cfg = siteAirline(ctx.site);
   return renderSubPage(ctx, HowToCheckPage, "/how-to-check", {
     siteTitle: `How to Check If Your ${cfg.shortName} Flight Has Starlink Wi-Fi`,
-    siteDescription: `Enter your ${cfg.shortName} flight number and date to see if it has Starlink: ${verifierReadsWifi(cfg) && !checksEndedOn(cfg.verifySite) ? "verified once the aircraft is assigned" : "an answer about the aircraft once it is known"}, a probability before that. Also by tail number or route.`,
+    siteDescription: `Enter your ${cfg.shortName} flight number and date to see if it has Starlink: an answer about the aircraft once it is known, a probability before that. Also by tail number or route.`,
     keywords: `how to check ${cfg.shortName.toLowerCase()} starlink, how to know if my flight has starlink, does my ${cfg.shortName.toLowerCase()} flight have starlink, check flight wifi`,
     ogTitle: `How to Check If Your ${cfg.shortName} Flight Has Starlink`,
     ogDescription: `How to tell whether ${article(cfg.name)} ${cfg.name} flight has Starlink Wi-Fi: by flight number, tail number or route.`,
@@ -9800,7 +9952,7 @@ function freePagePlanes(ctx: RequestContext): { planes?: React.ReactNode } {
     starlinkCount: reader.getStarlinkPlanes().length,
     totalCount: reader.getTotalCount(),
     fleetStats: reader.getFleetStats(),
-    lastUpdated: reader.getLastUpdated(),
+    lastUpdated: reader.getCountedAt() ?? undefined,
     programme: reader.getProgrammeHeadline(),
   });
   return { planes: answer(stats) };
@@ -9867,7 +10019,7 @@ function citeStat(ctx: RequestContext): CiteStat | null {
     // The airline's chart figure cites the chart's own date and whose it is.
     credit: lead.own && cfg ? `${cfg.shortName}'s own count` : undefined,
     // Raw, never the now() fallback: an unstamped fleet cites no date at all.
-    lastUpdated: lead.own?.asOf ?? ctx.reader.getLastUpdatedRaw() ?? undefined,
+    lastUpdated: lead.own?.asOf ?? ctx.reader.getCountedAt() ?? undefined,
   };
 }
 
@@ -10036,7 +10188,7 @@ const airlinesIndexPage: Handler = (ctx) => {
     200,
     // Matches this URL's own sitemap lastmod (the hub's data stamp), so the
     // roster page doesn't claim to have changed on every crawl either.
-    stampedIso(ctx.reader.getLastUpdatedRaw())
+    stampedIso(ctx.reader.getCountedAt())
   );
 };
 
@@ -10128,7 +10280,7 @@ function trackedAirlineShare(
     slug: airlineSlug(cfg),
     preview: trackedAirlinePreview(cfg, stat, facts),
     asOf: laterDate(
-      sharePictureDate(ctx.getReader(cfg.code).getLastUpdatedRaw()),
+      sharePictureDate(ctx.getReader(cfg.code).getCountedAt()),
       facts ? factsStamp(facts).date : null
     ),
   };
@@ -10154,7 +10306,10 @@ function factsAirlineShare(entry: AirlineFactsEntry): AirlineShare {
 /** The page's own lead as its descriptions (search, og, twitter: the dated
  * summary, cut clean), og/twitter title, and picture. The search title stays
  * as it was. */
-function airlinePreviewMeta(ctx: RequestContext, share: AirlineShare): Partial<PageMeta> {
+function airlinePreviewMeta(
+  ctx: RequestContext,
+  share: AirlineShare
+): Partial<PageMeta> & Pick<PageMeta, "siteDescription" | "ogTitle" | "ogDescription"> {
   return {
     siteDescription: share.preview.summary,
     metaDescription: share.preview.description,
@@ -10235,7 +10390,6 @@ const airlineDetailPage: Handler = (ctx) => {
     if (redirect) return redirect;
     if (cfg.communitySource) return communityAirlinePage(ctx, cfg);
     const overview = airlineOverview(ctx.getReader, cfg);
-    const liveTracker = siteForAirline(cfg.code, true);
     const indexable = hubAirlinePageIndexable(cfg);
     const facts = hubFacts(cfg.code);
     const shared = trackedAirlineShare(ctx, cfg, overview.stat, facts);
@@ -10249,9 +10403,6 @@ const airlineDetailPage: Handler = (ctx) => {
         siteTitle: indexable
           ? `Does ${cfg.shortName} Have Starlink? By Aircraft Type`
           : `${cfg.name} Starlink Rollout`,
-        siteDescription: indexable
-          ? `${cfg.name} Starlink by aircraft type. ${cfg.rollout.phaseNote}`
-          : `${cfg.rollout.phaseNote} Check a flight at ${liveTracker!.canonicalHost}.`,
         keywords: indexable
           ? `${cfg.name.toLowerCase()} starlink rollout, ${cfg.shortName.toLowerCase()} starlink compared, airlines with starlink wifi`
           : `${cfg.name.toLowerCase()} starlink compared, ${cfg.shortName.toLowerCase()} starlink hub`,
@@ -10268,7 +10419,7 @@ const airlineDetailPage: Handler = (ctx) => {
       200,
       // Same stamp the sitemap gives this URL when indexable; noindex pages still
       // use the airline's data freshness for WebPage dateModified consistency.
-      stampedIso(ctx.getReader(cfg.code).getLastUpdatedRaw())
+      stampedIso(ctx.getReader(cfg.code).getCountedAt())
     );
   }
 
@@ -10333,7 +10484,7 @@ function communityAirlinePage(
       nowMs: Date.now(),
     },
     200,
-    stampedIso(reader.getLastUpdatedRaw())
+    stampedIso(reader.getCountedAt())
   );
 }
 
@@ -10489,7 +10640,7 @@ const comparePage: Handler = (ctx) => {
     // The page renders both airlines' data, so it last changed when the later
     // of the two did — the same rule the sitemap uses for this URL.
     [first, second]
-      .map((cfg) => stampedIso(ctx.getReader(cfg.code).getLastUpdatedRaw()))
+      .map((cfg) => stampedIso(ctx.getReader(cfg.code).getCountedAt()))
       .filter((s): s is string => Boolean(s))
       .sort()
       .at(-1)
@@ -10661,7 +10812,7 @@ const homePage: Handler = async (ctx) => {
   // previously queried twice per homepage render (React tree + template vars).
   const total = reader.getTotalCount();
   const starlink = reader.getStarlinkPlanes();
-  const lastUpdated = reader.getLastUpdated();
+  const lastUpdated = reader.getCountedAt() ?? undefined;
   const fleetStats = reader.getFleetStats();
   const programme = reader.getProgrammeHeadline();
   const flightsByTail = groupEquippedFlightsByTail(starlink, reader.getUpcomingFlights());
@@ -10775,7 +10926,7 @@ const homePage: Handler = async (ctx) => {
     fleetStats,
     totalCount: stats.totalCount,
     starlinkCount: stats.starlinkCount,
-    lastUpdated,
+    lastUpdated: lastUpdated ?? "",
   });
   const meta = homeMeta(site, stats);
   const pageVars = meta
@@ -10785,7 +10936,7 @@ const homePage: Handler = async (ctx) => {
           path: "/",
           name: meta.siteTitle,
           description: meta.siteDescription,
-          isoDate: stampedIso(reader.getLastUpdatedRaw()),
+          isoDate: stampedIso(reader.getCountedAt()),
         }),
       }
     : {};
@@ -10795,11 +10946,7 @@ const homePage: Handler = async (ctx) => {
       withClampedMeta({
         ...baseVars,
         ...pageVars,
-        faqJsonLd: homeFaqJsonLd(
-          allFaqEntries(content),
-          stats,
-          stampedIso(reader.getLastUpdatedRaw())
-        ),
+        faqJsonLd: homeFaqJsonLd(allFaqEntries(content), stats, stampedIso(reader.getCountedAt())),
       })
     )
   );
@@ -10818,6 +10965,8 @@ interface SharePicture {
   asOf?: string | null;
   /** The hangar replay's squares: drawn as the hangar, not as an answer card. */
   hangar?: { squares: HangarSquares; legend: readonly [string, string, string] };
+  /** A year page's planes by type: drawn as the page draws its last frame. */
+  ramp?: ReturnType<typeof yearBlocks>;
 }
 
 const pictureOf = (
@@ -10852,6 +11001,7 @@ async function sharePictureFor(
   const { features } = ctx.site;
   if (r.kind === "replay") return replayShare(ctx)?.picture ?? null;
   if (r.kind === "pace") return pacePicture(ctx, r.id);
+  if (r.kind === "year") return yearPicture(ctx, Number(r.id));
   if (r.kind === "airline") {
     if (!features.airlinesPages) return null;
     const share = hubAirlineShare(ctx, r.id);
@@ -10937,9 +11087,7 @@ function paceDayAhead(ctx: RequestContext, r: SharePictureRequest): boolean {
 }
 
 function pictureDate(ctx: RequestContext, picture: SharePicture | null): string | null {
-  return picture?.asOf !== undefined
-    ? picture.asOf
-    : sharePictureDate(ctx.reader.getLastUpdatedRaw());
+  return picture?.asOf !== undefined ? picture.asOf : sharePictureDate(ctx.reader.getCountedAt());
 }
 
 const SHARE_PICTURE_TTL_SEC = 900;
@@ -11028,7 +11176,11 @@ function createSharePictureHandler(limits: SharePictureLimits): Handler {
         asOf,
       };
       bytes = (
-        picture.hangar ? drawHangarCard({ ...card, ...picture.hangar }) : drawShareCard(card)
+        picture.hangar
+          ? drawHangarCard({ ...card, ...picture.hangar })
+          : picture.ramp
+            ? drawYearCard({ ...card, groups: picture.ramp })
+            : drawShareCard(card)
       ).buffer as ArrayBuffer;
     } catch (err) {
       // A picture is an extra: a drawing fault must not cost the link its preview.

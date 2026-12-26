@@ -16,6 +16,7 @@ import type { Link } from "./layout";
 import { LINK, PageHeader, PageShell, Section, StatInline, WRAP_AT_LARGE_TEXT } from "./layout";
 import type { MonthSummary } from "./month-account-links";
 import { standingSentence } from "./target-words";
+import { yearLinkLabel, yearPath } from "./timeline-year-page";
 import { fmt, longSourceDate, pct } from "./ui/format";
 
 /** The /timeline handler 404s for an airline without a timeline, the same
@@ -68,6 +69,8 @@ interface TimelinePageProps {
   accent: string;
   /** Finished months with an account (/timeline/{YYYY-MM}), oldest first. */
   accountMonths?: MonthSummary[];
+  /** Years with a page of their own (/timeline/{YYYY}), oldest first. */
+  accountYears?: number[];
   pageLinks?: Link[];
   currentPath?: string;
 }
@@ -78,6 +81,7 @@ export default function TimelinePage({
   asOfDate,
   accent,
   accountMonths,
+  accountYears = [],
   pageLinks,
   currentPath,
 }: TimelinePageProps) {
@@ -114,6 +118,7 @@ export default function TimelinePage({
     ...(site.features.fleetPage ? [{ href: "/fleet", label: "Fleet" }] : []),
     ...(site.features.checkFlightPage ? [{ href: "/check-flight", label: "Check a flight" }] : []),
     ...(showPace ? [{ href: "/install-rate", label: "Install pace" }] : []),
+    ...[...accountYears].reverse().map((y) => ({ href: yearPath(y), label: yearLinkLabel(y) })),
   ];
 
   return (

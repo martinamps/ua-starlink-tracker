@@ -1,3 +1,4 @@
+import { unixNow } from "../../database/sql/windows";
 import type { AnswerKind } from "../../observability/view-words";
 import {
   bandLabel,
@@ -17,6 +18,7 @@ import {
 import { PROB_TIER_TONE, type Tone } from "../ui/tone-classes";
 import { sightingsAnswer } from "./sightings";
 import type { FlightFacts } from "./types";
+import { unseenLead } from "./unseen";
 
 /** The undated answer in the page's sentence, and the same answer as a figure
  * for the share picture. One branch each, so the two cannot disagree. */
@@ -57,6 +59,16 @@ export function usualAnswer(flight: FlightFacts): UsualAnswer {
   if (rule?.aircraft) return aircraftAnswer(flight.airlineName, rule.aircraft, rule);
   if (rule && rule.probability !== null) {
     const band = bandLabel(rule.label);
+    if (rule.unseen) {
+      return {
+        sentence: `${unseenLead(fn, rule.unseen, unixNow())}. If it still flies, it's on ${band} aircraft, and every one has Starlink.`,
+        figure: "Not sure yet",
+        caption: QUESTION,
+        tone: "neutral",
+        kind: "unknown",
+        basis: "band",
+      };
+    }
     if (rule.probability >= 1) {
       return {
         sentence: `Yes: ${fn} flies ${band} aircraft, and every one has Starlink.`,

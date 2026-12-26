@@ -49,6 +49,7 @@ import type {
   FlownAnswer,
   InvalidFlightQuery,
 } from "./check-flight/types";
+import { type UnseenFlight, unseenLead, unseenRule } from "./check-flight/unseen";
 import { otherDatesLine, typeSettled, undatedOpening, usualAnswer } from "./check-flight/usual";
 import { Faq, type FaqEntry, JsonLd, breadcrumbJsonLd, scriptSafeJson } from "./faq";
 import { FlightSearchForm } from "./flight-search-form";
@@ -89,6 +90,8 @@ interface CheckFlightPageProps {
   /** A well-formed number we hold no rows for: no facts to show, but the page
    * still names it and keeps it in the form rather than dropping what was typed. */
   unknownFlight?: string;
+  /** Beside `unknownFlight`: its block's type rule says yes, and we never saw it fly. */
+  unseen?: UnseenFlight;
   invalid?: InvalidFlightQuery;
   /** Address-bar text that was no flight of this site, exactly as typed, kept
    * in the form so the traveller corrects it rather than types it again. */
@@ -185,6 +188,7 @@ export function answerContext(
     ...(dated.routeUnread ? { routeUnread: dated.routeUnread } : {}),
     ...(dated.oddsNote ? { oddsNote: dated.oddsNote } : {}),
     ...(dated.lowOddsNote ? { lowOddsNote: dated.lowOddsNote } : {}),
+    ...(dated.unseen ? { unseen: dated.unseen } : {}),
   };
 }
 
@@ -334,6 +338,7 @@ export default function CheckFlightPage({
   site,
   flight,
   unknownFlight,
+  unseen,
   invalid,
   typed,
   dated,
@@ -409,7 +414,7 @@ export default function CheckFlightPage({
   const accuracyCopy = ended
     ? `We match aircraft to flights using flight schedule data. We checked each aircraft's Wi-Fi on united.com until ${ended}; changes since then come from a community fleet sheet and flights.`
     : cfg.verifierBackend === "united"
-      ? "We check each aircraft's Wi-Fi on united.com and match aircraft to flights using flight schedule data."
+      ? "For an aircraft's Wi-Fi we go by our last check of it on united.com and by a community fleet sheet. We match aircraft to flights using flight schedule data."
       : cfg.verifierBackend === "alaska-json"
         ? `We combine ${shortName}'s own status data, public fleet data and the aircraft seen on each flight.`
         : "We combine public fleet data, rollout updates and the aircraft seen on each flight.";
@@ -521,6 +526,8 @@ export default function CheckFlightPage({
       </span>
     ) : flight ? (
       `${wholeDates(undatedOpening(flight, pageNowSec))}${typeSettled(flight) || flight.typeRule?.saysWhen ? "" : ` ${undatedLine(timing, airlineName)}`}`
+    ) : fn && unseen ? (
+      `${unseenLead(fn, unseen, pageNowSec)}. ${unseenRule(unseen)}`
     ) : fn ? (
       `Pick your travel date to check ${fn}.`
     ) : (

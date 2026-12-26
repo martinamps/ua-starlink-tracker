@@ -35,10 +35,15 @@ export interface Summary {
 }
 export interface ApiData {
   starlinkPlanes: Array<{ DateFound: string | null; sheet_gid?: string | null }>;
-  /** The tenant's own data stamp. A shared PNG outlives its numbers, so every
-   * card is stamped with the date the data behind it was last updated. */
   lastUpdated?: string;
+  /** Absent from a server that predates it. */
+  countedAt?: string | null;
 }
+
+/** A shared PNG outlives its numbers, so every card carries the date of the
+ * counts on it: lastUpdated is held back while a source is quiet, and the
+ * counts go on. */
+export const countDate = (data: ApiData | null | undefined) => data?.countedAt ?? data?.lastUpdated;
 
 export interface CardSpec {
   file: string;
@@ -232,7 +237,7 @@ export async function buildCardSpecs(
     // The curve is the aircraft we found, so it never stands beside a count
     // that is the airline's own.
     const series = data && !figure.asOf ? rolloutSeries(data.starlinkPlanes, nowMs) : [];
-    stamps.push(data?.lastUpdated);
+    stamps.push(countDate(data));
 
     specs.push({
       file: path.basename(cfg.brand.socialImagePath),
@@ -245,7 +250,7 @@ export async function buildCardSpecs(
         sub: figure.ogSub,
         note: figure.note,
         series: series.join(","),
-        date: cardDate(figure.asOf ?? data?.lastUpdated),
+        date: cardDate(figure.asOf ?? countDate(data)),
       }),
       desc: `${a.code} count=${figure.count} sparkline=${series.length > 1}`,
     });
@@ -279,7 +284,7 @@ export async function buildCardSpecs(
  */
 export function buildShareCardSpecs(
   summary: Summary,
-  lastUpdatedOf: (code: string) => string | null | undefined = () => null
+  countDateOf: (code: string) => string | null | undefined = () => null
 ): CardSpec[] {
   const specs: CardSpec[] = [];
 
@@ -299,7 +304,7 @@ export function buildShareCardSpecs(
         count: String(figure.count),
         sub: figure.shareSub,
         note: figure.note,
-        date: cardDate(figure.asOf ?? lastUpdatedOf(a.code)),
+        date: cardDate(figure.asOf ?? countDateOf(a.code)),
       }),
       desc: `share ${a.code} ${figure.count} ${figure.shareSub}`,
     });
@@ -315,7 +320,7 @@ export function buildShareCardSpecs(
       accent: SITES.airline.brand.accentColor.replace("#", ""),
       cards: JSON.stringify(cards),
       caption: "PER-AIRCRAFT STARLINK WIFI STATUS",
-      date: oldestCardDate(summary.airlines.map((a) => lastUpdatedOf(a.code))),
+      date: oldestCardDate(summary.airlines.map((a) => countDateOf(a.code))),
     }),
     desc: `share hub ${cards.map(cardDesc).join(" ")}`,
   });
@@ -331,7 +336,7 @@ async function main() {
   }
 
   // One fetch pass feeds both spec builders: the og cards need the rollout
-  // history, the share cards need the same payload's lastUpdated stamp, and
+  // history, the share cards need the same payload's count date, and
   // fetching twice would let the two card families date differently.
   const dataByCode = new Map<string, ApiData | null>();
   const specs = await buildCardSpecs(summary, async (code, host) => {
@@ -340,7 +345,7 @@ async function main() {
     }
     return dataByCode.get(code) ?? null;
   });
-  specs.push(...buildShareCardSpecs(summary, (code) => dataByCode.get(code)?.lastUpdated));
+  specs.push(...buildShareCardSpecs(summary, (code) => countDate(dataByCode.get(code))));
 
   const browser = await chromium.launch({ headless: true, args: ["--no-sandbox"] });
   const viewport = { width: W, height: H };

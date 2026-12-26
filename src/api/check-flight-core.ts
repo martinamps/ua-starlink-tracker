@@ -1750,12 +1750,12 @@ async function legOdds(
  */
 function onItsDate(
   reader: ScopedReader,
-  verdict: FlightVerdict,
+  verdict: AnsweredVerdict,
   pricedOn: LegQuery | "flight" | null,
   now: number,
   /** The leg asked, where `pricedOn` is "flight". */
   asked?: LegQuery
-): FlightVerdict {
+): AnsweredVerdict {
   if (verdict.kind !== "prediction") return verdict;
   const rebuilt = conversionVerdict(reader, verdict, pricedOn, now, asked);
   if (rebuilt) return rebuilt;
@@ -1776,11 +1776,11 @@ function onItsDate(
  */
 function conversionVerdict(
   reader: ScopedReader,
-  verdict: Extract<FlightVerdict, { kind: "prediction" }>,
+  verdict: Extract<AnsweredVerdict, { kind: "prediction" }>,
   pricedOn: LegQuery | "flight" | null,
   now: number,
   asked?: LegQuery
-): FlightVerdict | null {
+): AnsweredVerdict | null {
   const leg = pricedOn === "flight" ? asked : pricedOn;
   const day = new Date(verdict.window.mid * 1000).toISOString().slice(0, 10);
   const conv = oddsConversion(
