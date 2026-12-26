@@ -12,10 +12,12 @@ import { aircraftName, normalizeAircraftType } from "../airlines/aircraft-famili
 import { AIRLINE_ASSIGNS, type AircraftTiming, checkAgainNote } from "../airlines/aircraft-timing";
 import type { OddsNote } from "../api/odds-note";
 import {
+  BOOKING_CHECK,
   type UnseenFlight,
   isPartnerNumber,
   partnerNumberNote,
   unseenLead,
+  unseenPreview,
   unseenRule,
 } from "../components/check-flight/unseen";
 import {
@@ -1630,13 +1632,16 @@ function answerCard(body: CheckFlightBody, ctx: AnswerContext): FlightAnswer {
   // offer: its event gives the plain yes (src/utils/ics.ts).
   if (typeRule && ctx.unseen) {
     const headline = unseenLead(fn, ctx.unseen, ctx.nowSec);
-    const rest = unseenRule(ctx.unseen);
     return {
       tone: "unknown",
       headline,
       firm: false,
-      rest,
-      html: card("unknown", headline, `<p class="mt-2 text-sm text-secondary">${esc(rest)}</p>`),
+      rest: unseenPreview(ctx.unseen),
+      html: card(
+        "unknown",
+        headline,
+        `<p class="mt-2 text-sm text-secondary">${esc(unseenRule(ctx.unseen))}</p>`
+      ),
     };
   }
   const tone: AnswerTone = typeRule ? "yes" : probTier(pred.probability);
@@ -1656,7 +1661,7 @@ function answerCard(body: CheckFlightBody, ctx: AnswerContext): FlightAnswer {
         : partner
           ? partnerNumberNote(fn)
           : unseen
-            ? `We haven't seen ${fn} yet, so check the number. This is our estimate for flights like it.`
+            ? `We haven't seen ${fn} yet. ${BOOKING_CHECK} The odds are our estimate for flights like it.`
             : `We haven't seen ${fn} yet, so this is our estimate for flights like it.`
       : capitalize((body.message ?? "").replace(SHARE_LEAD, ""));
   const note = cardNote(body, ctx, partner);
