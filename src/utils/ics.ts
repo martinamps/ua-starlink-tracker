@@ -9,7 +9,12 @@
  */
 
 import type { SiteConfig } from "../airlines/registry";
-import { type DayLeg, cancelledClause, otherLegsClauses } from "../client/flight-answer";
+import {
+  type DayLeg,
+  UNCONFIRMED_ADVICE,
+  cancelledClause,
+  otherLegsClauses,
+} from "../client/flight-answer";
 import { capitalize, coldShare, flightLabel, flightShare } from "../components/ui/format";
 import type { AssignmentLogRow, SameDayAlternative } from "../database/assignment-log";
 import { toIata } from "./airport-code";
@@ -48,6 +53,9 @@ export type WatchVerdict =
       tail: string | null;
       aircraft: string | null;
       wifi: string | null;
+      /** The plane is on the community sheet's list and not confirmed by our
+       * checks: the sentence that says so. The event then says "not confirmed". */
+      unconfirmed?: string;
       /** A no for one leg of the date: that leg, and what we hold of the rest. */
       part?: { leg: string; rest: string };
     }
@@ -185,11 +193,13 @@ export function watchSummary(input: WatchIcsInput): string {
         : `${fn}${route} · ${mark} ${verdict.tail}${aircraft}`;
       break;
     }
-    case "no":
-      body = `${fn} · No Starlink${verdict.part ? ` on ${verdict.part.leg.replace(" → ", "→")}` : ""}${aircraftSuffix(
-        [verdict.tail, isNoWifi(verdict.wifi) ? "no WiFi" : (verdict.wifi?.trim() ?? null)]
+    case "no": {
+      const wifi = isNoWifi(verdict.wifi) ? "no WiFi" : (verdict.wifi?.trim() ?? null);
+      body = `${fn} · ${verdict.unconfirmed ? "Starlink not confirmed" : "No Starlink"}${verdict.part ? ` on ${verdict.part.leg.replace(" → ", "→")}` : ""}${aircraftSuffix(
+        [verdict.tail, verdict.unconfirmed ? null : wifi]
       )}`;
       break;
+    }
     case "cancelled":
       body = cancelledSummary(fn, dep, arr, verdict.confirmed);
       break;
@@ -224,6 +234,7 @@ function partialTitle(partial: PartialYes): string {
     const pair = `${l.origin}→${l.destination}`;
     if (l.cancelled) return `${pair} ${cancelledClause([l])}`;
     if (l.left) return `${pair} already left`;
+    if (l.unconfirmed) return `${pair} not confirmed`;
     if (l.starlink === false) return `not ${pair}`;
     return l.dated ? `${pair} unknown` : `${pair} unknown if flown`;
   });
@@ -299,12 +310,14 @@ export function watchDescription(input: WatchIcsInput): string[] {
       if (verdict.probably?.why) lines.push(verdict.probably.why);
       if (input.partial) {
         lines.push(notWholeFlight(input.partial, input.now, verdict.probably ? "this" : "the yes"));
+        lines.push(...new Set(input.partial.others.flatMap((l) => l.unconfirmed ?? [])));
       }
       break;
     case "no":
       lines.push(
-        `Aircraft: ${verdict.tail ?? "assigned"}${verdict.aircraft ? ` (${verdict.aircraft})` : ""} — ${describeNonStarlinkWifi(verdict.wifi)}, not Starlink.`
+        `Aircraft: ${verdict.tail ?? "assigned"}${verdict.aircraft ? ` (${verdict.aircraft})` : ""} — ${verdict.unconfirmed ? "Starlink not confirmed" : `${describeNonStarlinkWifi(verdict.wifi)}, not Starlink`}.`
       );
+      if (verdict.unconfirmed) lines.push(`${verdict.unconfirmed} ${UNCONFIRMED_ADVICE}`);
       if (verdict.part) {
         const { leg, rest } = verdict.part;
         lines.push(`That is the ${leg} leg only.${rest ? ` ${rest}` : ""}`);

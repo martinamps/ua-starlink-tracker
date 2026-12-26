@@ -115,6 +115,12 @@ function legsToCome(body: CheckFlightBody, nowSec: number): CheckFlightBody | nu
 const ASSIGNED_NO =
   /(?:([A-Z]{3}) → ([A-Z]{3}) )?is assigned to tail (\S+), verified as (.+?) WiFi/;
 
+/** The sentence a plane that is listed and not confirmed carries, as NamedPlane's. */
+function notConfirmed(body: CheckFlightBody, tail: string): { unconfirmed?: string } {
+  const note = body.not_confirmed?.find((p) => p.tail_number === tail)?.note;
+  return note ? { unconfirmed: note } : {};
+}
+
 /** The one plane on the one leg that a yes or no is about; null for an answer
  * over several, whose own headline tells them apart. */
 function onePlane(ask: NextFlightAsk, body: CheckFlightBody, answer: FlightAnswer): Found | null {
@@ -142,9 +148,10 @@ function onePlane(ask: NextFlightAsk, body: CheckFlightBody, answer: FlightAnswe
       departure: f.departure_time ?? null,
     };
   }
-  if (answer.tone !== "no" || answer.noLegs) return null;
+  if ((answer.tone !== "no" && answer.tone !== "unconfirmed") || answer.noLegs) return null;
   const no = (tail: string, aircraft: string | null, wifi: string | null | undefined) => ({
     ...ahead,
+    ...notConfirmed(body, tail),
     hasStarlink: false,
     verified: true,
     tail,
@@ -247,11 +254,13 @@ export function nextFlightAnswer(
     );
     const wifi = plane.hasStarlink
       ? "Starlink"
-      : plane.wifi === "no"
-        ? "no Wi-Fi"
-        : !plane.wifi || plane.wifi === "non-Starlink"
-          ? "not Starlink"
-          : plane.wifi;
+      : plane.unconfirmed
+        ? "Not confirmed"
+        : plane.wifi === "no"
+          ? "no Wi-Fi"
+          : !plane.wifi || plane.wifi === "non-Starlink"
+            ? "not Starlink"
+            : plane.wifi;
     return {
       ...opening,
       kind,

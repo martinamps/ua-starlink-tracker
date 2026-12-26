@@ -109,6 +109,10 @@ export interface RouteFlightAssignment {
   starlink: AssignedStarlink;
   /** With "listed", where our checks can verify a plane and haven't this one. */
   probably?: true;
+  /** Without a Starlink answer: the community sheet lists the plane with it,
+   * and our checks don't confirm it. The board then says "Not confirmed", as
+   * the plane's own page does. */
+  unconfirmed?: true;
   /** Already departed: the plane that flew, not one that will. */
   past: boolean;
   /** "Thu Oct 9 · N37525", or "Sat Oct 3 · flew on N37525", or "was assigned
@@ -266,6 +270,9 @@ function assignmentOf(
         : (rebuilt && mayBeRebuilt(rebuilt, leg)) || mayHaveStarlink(cfg, reader, leg, nowSec)
           ? "unknown"
           : "none";
+  const unconfirmed =
+    (starlink === "none" || starlink === "unknown") &&
+    reader.getUnconfirmedListing(leg.tail_number, nowSec) !== null;
   const past = leg.departure_time <= nowSec;
   const day = `${zonedWeekday(leg.departure_time, zone)} ${zonedDeparture(leg.departure_time, zone).date}`;
   return {
@@ -279,6 +286,7 @@ function assignmentOf(
         : aircraftName(leg.aircraft_type),
     starlink,
     ...(starlink === "listed" && verifierReadsWifi(cfg) ? { probably: true as const } : {}),
+    ...(unconfirmed ? { unconfirmed: true as const } : {}),
     past,
     label: past
       ? `${day} · ${flownConfirmed(leg) ? "flew on" : "was assigned"} ${leg.tail_number}`

@@ -25,6 +25,7 @@ import {
   listedWording,
   saysProbably,
   slotVerdict,
+  unconfirmedPlane,
   verdictSummary,
 } from "../api/check-flight-core";
 import { tailHref } from "../components/tail-link";
@@ -275,6 +276,8 @@ function notInAir(
   );
 }
 
+const unconfirmedWords = (note: string) => `Its Starlink is not confirmed. ${note}`;
+
 interface ToldPlane {
   tail: string;
   plane: string;
@@ -300,13 +303,16 @@ function tellPlane(
     // it, or it holds it and the count doesn't (held for its fit by a hangar
     // note, say), and the two read differently.
     if (slot.equipped === 1) return null;
+    const open = unconfirmedPlane(cfg, reader, slot.tail_number, now);
     const listed = reader.assignedTails.getStarlinkPlaneByTail(slot.tail_number) !== null;
     return {
       tail: slot.tail_number,
       plane: planeName(slot.tail_number, slot.aircraft_type),
-      wifi: listed
-        ? "It is on our Starlink list, but our records don't count it as equipped."
-        : "It is not on our Starlink list.",
+      wifi: open
+        ? unconfirmedWords(open.note)
+        : listed
+          ? "It is on our Starlink list, but our records don't count it as equipped."
+          : "It is not on our Starlink list.",
       note: null,
       // Not a no: we hold no settled reading of the plane, only how it is listed.
       hasStarlink: null,
@@ -325,8 +331,9 @@ function tellPlane(
           ? "It probably has Starlink: it is listed, not yet verified."
           : `Starlink: ${listedWording(cfg).status}${since ? ` (${since})` : ""}.`;
   } else {
-    status =
-      a.wifi === "no"
+    status = summary.unconfirmed
+      ? unconfirmedWords(summary.unconfirmed.note)
+      : a.wifi === "no"
         ? "It has no Wi-Fi on our record."
         : a.wifi && a.wifi !== "non-Starlink"
           ? `It has ${a.wifi} Wi-Fi, not Starlink.`

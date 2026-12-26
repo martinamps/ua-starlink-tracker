@@ -70,7 +70,7 @@ beforeEach(() => {
     addPlane(db, tail, "Starlink", { aircraft: "Boeing 737-900" });
     addFleet(db, tail, "confirmed", { verifiedWifi: "Starlink", verifiedAt: NOW - DAY });
   }
-  addPlane(db, NO);
+  addPlane(db, NO, "Panasonic");
   addFleet(db, NO, "negative", { verifiedWifi: "Viasat", verifiedAt: NOW - DAY });
 });
 afterEach(() => {

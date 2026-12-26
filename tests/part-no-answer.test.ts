@@ -118,7 +118,7 @@ beforeAll(() => {
       verifiedAt: now - DAY,
     });
   }
-  addPlane(db, "N3NEG");
+  addPlane(db, "N3NEG", "Panasonic");
   addFleet(db, "N3NEG", "negative", { verifiedWifi: "Panasonic", verifiedAt: now - DAY });
 
   // UA1621, as live for 25 Dec: the first leg's plane read back from an earlier

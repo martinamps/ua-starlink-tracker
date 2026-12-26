@@ -27,8 +27,10 @@ function verifiedTail(db: Db, tail: string) {
   addFleet(db, tail, "confirmed", { aircraftType: "ERJ-175", verifiedWifi: "Starlink" });
 }
 
+/** Read as another system months after the sheet listed it, long enough ago
+ * that its own page answers No. */
 function settledNoTail(db: Db, tail: string, wifi: string) {
-  addPlane(db, tail, null, { aircraft: "ERJ-175" });
+  addPlane(db, tail, wifi, { aircraft: "ERJ-175" });
   addFleet(db, tail, "negative", { aircraftType: "ERJ-175", verifiedWifi: wifi });
 }
 

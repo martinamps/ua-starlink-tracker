@@ -59,7 +59,11 @@ function seed(c: ReportedCase): Database {
     ).run(TAIL);
     stampShopExit(db, TAIL, { at, station: "MLB", family: "B737-MAX9", listedAt: at - 3600 });
   }
-  if (c.evidence.inMod) {
+  // Held by the listing rule itself, or by the sheet's hangar note: with that
+  // note the plane's page says where it is, and so does every row naming it.
+  if (c.hold) {
+    db.query("UPDATE starlink_planes SET listing_hold = ? WHERE TailNumber = ?").run(c.hold, TAIL);
+  } else if (c.evidence.inMod) {
     db.query(
       `INSERT INTO sheet_mod_notes (airline, tail_number, station, started, unsure, holds_until, read_at)
        VALUES ('UA', ?, 'TPA', date('now', '-2 days'), 0, date('now', '+7 days'), unixepoch())`
