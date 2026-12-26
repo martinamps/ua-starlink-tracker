@@ -121,7 +121,7 @@ async function sameHeadButTheCell(
   const headA = headOf(a.text);
   const headB = headOf(b.text);
   // The cell is on the page at all, or the rest proves nothing.
-  expect(`${titleOf(headA)} ${metaOf(headA, "name", "description")}`).toContain(PLAIN_TYPE);
+  expect(`${titleOf(headA)} ${metaOf(headA, "property", "og:description")}`).toContain(PLAIN_TYPE);
 
   // Same elements either way: the cell opened none and closed none.
   expect(elementsOf(headB)).toEqual(elementsOf(headA));

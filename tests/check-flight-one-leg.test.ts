@@ -1,6 +1,7 @@
 /**
  * An undated flight page for a number that flies two legs: the title, the
- * description, the share picture and the opening answer all name one leg.
+ * share text, the share picture and the opening answer all name one leg. The
+ * search description is about the number on any day, so it names none.
  * The route history ranks IAH → SFO first, while the next departure is
  * SFO → IAH; the page used to title the one and answer for the other.
  */
@@ -10,6 +11,7 @@ import { setAssignmentFetcher } from "../src/api/flight-verdict";
 import { updateFlights } from "../src/database/database";
 import { createApp } from "../src/server/app";
 import { addPlane, bodyOf, makeSyntheticDb } from "./helpers";
+import { expectLastingDescription } from "./lasting-description";
 
 const UA_HOST = "unitedstarlinktracker.com";
 const FN = "UA1777";
@@ -20,7 +22,7 @@ const meta = (html: string, name: string) =>
 /** The opening answer's airports: "from X to Y" in the lead. */
 const leadLeg = (html: string) => html.match(/flight UA\d+ from ([A-Z]{3}) to ([A-Z]{3}) on /);
 const titleLeg = (s: string) => s.match(/\(([A-Z]{3}) → ([A-Z]{3})\)/);
-const descriptionLeg = (s: string) => s.match(/UA\d+ ([A-Z]{3})–([A-Z]{3}) on /);
+const shareLeg = (s: string) => s.match(/UA\d+ ([A-Z]{3})–([A-Z]{3}) on /);
 
 describe("undated flight page names one leg (synthetic)", () => {
   const now = Math.floor(Date.now() / 1000);
@@ -75,19 +77,20 @@ describe("undated flight page names one leg (synthetic)", () => {
     ["the next departure flies the less-seen leg", () => nextIsMinor],
     ["the next departure flies the most-seen leg", () => nextIsMajor],
   ] as const) {
-    test(`${name}: title, description and answer agree`, async () => {
+    test(`${name}: title, share text and answer agree`, async () => {
       const page = await lines(app());
       const fromTitle = titleLeg(page.title);
       const fromLead = leadLeg(page.text);
-      const fromDescription = descriptionLeg(page.description);
+      const fromShare = shareLeg(page.ogDescription);
       expect(fromTitle).not.toBeNull();
       expect(fromLead).not.toBeNull();
-      expect(fromDescription).not.toBeNull();
+      expect(fromShare).not.toBeNull();
       const pair = (m: RegExpMatchArray | null) => `${m?.[1]}-${m?.[2]}`;
       expect(pair(fromLead)).toBe(pair(fromTitle));
-      expect(pair(fromDescription)).toBe(pair(fromTitle));
+      expect(pair(fromShare)).toBe(pair(fromTitle));
       expect(page.ogTitle).toBe(page.title);
-      expect(page.ogDescription).toBe(page.description);
+      expectLastingDescription(page.description);
+      expect(page.description).not.toMatch(/[A-Z]{3}–[A-Z]{3}/);
       // The Flight JSON-LD names the same airports.
       const ld = page.text.match(
         /"departureAirport":\{"@type":"Airport","iataCode":"([A-Z]{3})"\},"arrivalAirport":\{"@type":"Airport","iataCode":"([A-Z]{3})"\}/

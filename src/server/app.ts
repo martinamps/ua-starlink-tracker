@@ -336,7 +336,7 @@ import {
 import { sightingsShort } from "../components/check-flight/sightings";
 import type { FlownAnswer } from "../components/check-flight/types";
 import { type UnseenFlight, unseenLead } from "../components/check-flight/unseen";
-import { otherDatesLine } from "../components/check-flight/usual";
+import { otherDatesLine, usualDescription } from "../components/check-flight/usual";
 import CheckTripPage from "../components/check-trip-page";
 import ChromePage, {
   CHROME_OG_IMAGE_ALT,
@@ -6009,16 +6009,22 @@ function flightPageMeta(
   flightNumber: string,
   cfg: AirlineConfig,
   facts: FlightFacts,
+  dateAsked: boolean,
   dated?: DatedAnswer,
   leg?: LegQuery
 ): PageMeta {
   const route = facts.routes[0] ?? null;
   const routeLabel = route ? ` (${route.departure_airport} → ${route.arrival_airport})` : "";
   const answer = flightMetaAnswer(reader, cfg, flightNumber, facts, leg);
+  // A search engine shows its copy of the undated page for weeks, so the
+  // search description gives the flight's usual answer, not one day's. A URL
+  // that asks a date we hold no answer for is not the page a search engine keeps.
+  const usual = dateAsked
+    ? null
+    : usualDescription(facts, aircraftTiming(cfg), cfg.shortName, unixNow(), META_DESCRIPTION_MAX);
   // The undated page opens with the assigned aircraft's answer when it has
-  // one (check-flight-page.tsx), and the description then says that, not odds
-  // the page no longer leads with. A dated URL canonicalizes to the undated
-  // page, so its own description is not what a search engine keeps.
+  // one (check-flight-page.tsx), and a shared link then says that, not odds
+  // the page no longer leads with.
   const unheld = facts.unheld?.[0];
   const firm = dated
     ? null
@@ -6064,6 +6070,7 @@ function flightPageMeta(
     siteTitle: title,
     siteDescription:
       ownDate?.description ??
+      usual ??
       firm ??
       `Does ${cfg.name} ${flightNumber}${routeLabel} have free Starlink Wi-Fi?${answer} ${flightDescriptionDateLine(aircraftTiming(cfg), cfg.shortName)}`,
     keywords: `${flightNumber} starlink, does ${flightNumber} have wifi, ${flightNumber} wifi, ${cfg.name} ${flightNumber} starlink`,
@@ -7117,19 +7124,20 @@ const checkFlightPage: Handler = async (ctx) => {
     // page that gains its own evidence indexes on this read, not the next
     // hourly pass. A dated page answers for its date and keeps its rule.
     const thin = !date && answersNothingOwn(facts) && reader.isThinFlightPage(fn);
+    const priced = { ...facts, ...withOddsLeg(oddsLeg(reader, cfg, fn, legParse.leg)) };
     return renderSubPage(
       ctx,
       CheckFlightPage,
       `/check-flight/${fn}`,
       {
-        ...flightPageMeta(ctx, reader, fn, cfg, facts, dated, legParse.leg),
+        ...flightPageMeta(ctx, reader, fn, cfg, priced, Boolean(date), dated, legParse.leg),
         ...flownPageLines(flown),
         ...(thin ? { robotsMeta: "noindex, follow" } : {}),
       },
       {
         ...(thin ? { noindex: true } : {}),
         flight: {
-          ...facts,
+          ...priced,
           aircraftTypeLinks: aircraftTypeLinks(ctx, facts.aircraftTypes),
           airportLinks: flightAirportLinks(ctx, facts.routes),
           // The type seen on the number most recently: what the next one is likeliest to be.
@@ -7144,7 +7152,6 @@ const checkFlightPage: Handler = async (ctx) => {
             unixNow()
           ),
           oddsFromLatest: oddsFromLatestFlights(reader, cfg, fn, legParse.leg, unixNow()),
-          ...withOddsLeg(oddsLeg(reader, cfg, fn, legParse.leg)),
         },
         dated,
         flown,

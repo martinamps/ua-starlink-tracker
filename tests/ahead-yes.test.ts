@@ -15,6 +15,7 @@ import { storePrecisionScore } from "../src/database/precision-store";
 import { createApp } from "../src/server/app";
 import { airportLocalDate } from "../src/utils/airport-tz";
 import { addFleet, addFlight, addPlane, makeFreshDb, readableText, req, utc } from "./helpers";
+import { expectLastingDescription } from "./lasting-description";
 
 const UA = SITES.united.canonicalHost;
 const HOUR = 3600;
@@ -81,6 +82,8 @@ async function page(path: string, host = UA) {
 const dated = (departs: number, from = "EWR") =>
   page(`/check-flight/${FN}/${airportLocalDate(from, departs)}`);
 const meta = (html: string) => html.match(/<meta name="description" content="([^"]*)"/)?.[1] ?? "";
+const shared = (html: string) =>
+  html.match(/<meta property="og:description" content="([^"]*)"/)?.[1] ?? "";
 
 const share = (name: string, band: number) => {
   const cell = AHEAD_SHARES.types.find((t) => t.name === name)?.yes[band];
@@ -267,7 +270,8 @@ describe("the undated page", () => {
     expect(html).toMatch(/<strong[^>]*>Planned<\/strong>: as of /);
     expect(text).toContain(`${share("737 MAX 9", 2)} left with it.`);
     expect(text).not.toContain("Checked against United's site");
-    expect(meta(html)).toMatch(/^Planned: as of /);
+    expect(shared(html)).toMatch(/^Planned: as of /);
+    expectLastingDescription(meta(html));
   });
 
   test("keeps the yes of a type that lasts, and the page close to departure", async () => {
