@@ -49,6 +49,7 @@ import type {
   InvalidFlightQuery,
 } from "./check-flight/types";
 import {
+  BOOKING_CHECK,
   type UnseenFlight,
   isPartnerNumber,
   partnerNumberNote,
@@ -188,6 +189,7 @@ export function answerContext(
     shareUrl: datedAnswerUrl(site, dated),
     ...(dated.dayLegs?.length ? { dayLegs: dated.dayLegs } : {}),
     ...(dated.seenAt ? { seenAt: dated.seenAt } : {}),
+    ...(dated.leftOn?.length ? { leftOn: dated.leftOn } : {}),
     ...(dated.assignedLeg ? { assignedLeg: dated.assignedLeg } : {}),
     ...(dated.routeNext?.length ? { routeNext: dated.routeNext } : {}),
     ...(dated.routeDropped?.length ? { routeDropped: dated.routeDropped } : {}),
@@ -536,7 +538,7 @@ export default function CheckFlightPage({
     ) : fn && neverSeen && isPartnerNumber(fn) ? (
       partnerNumberNote(fn)
     ) : fn && neverSeen ? (
-      `We haven't seen ${fn} yet. Check the number, then pick your travel date.`
+      `We haven't seen ${fn} yet. ${BOOKING_CHECK} Then pick your travel date.`
     ) : fn ? (
       `Pick your travel date to check ${fn}.`
     ) : (

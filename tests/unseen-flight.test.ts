@@ -126,7 +126,8 @@ describe("a flight page's first words", () => {
   test.each(MADE_UP)("%s, never seen: that first, then what holds if it flies", async (fn) => {
     const db = fixture();
     const lead = `We haven't seen ${fn} fly`;
-    const rest = "Check the number. If it's right, every aircraft that flies it has Starlink.";
+    const rest =
+      "If it's on your booking, the number is right, and every aircraft that flies it has Starlink. If it isn't, check the number.";
     for (const path of [`/check-flight/${fn}`, `/check-flight/${fn}/${DATE}`]) {
       const html = await page(db, path);
       const said = text(html.slice(html.indexOf("</h1>")));
@@ -135,7 +136,10 @@ describe("a flight page's first words", () => {
       expect(said).not.toMatch(FLAT_YES);
     }
     const dated = await page(db, `/check-flight/${fn}/${DATE}`);
-    expect(metaOf(dated)).toBe(`${lead}. ${rest}`);
+    // The search description keeps the words it had.
+    expect(metaOf(dated)).toBe(
+      `${lead}. Check the number. If it's right, every aircraft that flies it has Starlink.`
+    );
     db.close();
   });
 

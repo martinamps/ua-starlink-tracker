@@ -305,6 +305,8 @@ export interface DatedAnswer {
   /** The body's aircraft is a logged sighting read back (storedTailSightings),
    * last seen then: the card dates it and the browser still re-checks it. */
   seenAt?: number;
+  /** The legs asked about that our log shows gone, with their planes (AnswerContext.leftOn). */
+  leftOn?: string[];
   /** Routes with flights likely to have Starlink, for the line under a no or
    * odds answer (src/api/route-next.ts); pages only, absent where none has one. */
   routeNext?: RouteNext[];

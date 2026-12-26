@@ -283,6 +283,7 @@ import {
   forecastNote,
   inTravelOrder,
   isOff,
+  leftKey,
   noPlaneLine,
   renderFlightAnswer,
   seenNote,
@@ -5966,7 +5967,7 @@ export function datedPageLines(
   // A no for some legs says what we hold of the others in that place.
   const plane = answer.rest ?? noPlaneLine(dated.body);
   const after = answer.firm
-    ? `${plane ? ` ${plane}` : ""} ${SWAP_CAVEAT}`
+    ? `${plane ? ` ${plane}` : ""}${answer.left ? "" : ` ${SWAP_CAVEAT}`}`
     : forecast
       ? ` ${forecastNote(dated.body, answerCtx)}`
       : answer.rest
@@ -5978,9 +5979,9 @@ export function datedPageLines(
   // an escape here would show its entities to the reader. Cut to length
   // here, before that escape, so the cut never splits an entity.
   return {
-    title: `Does ${dated.flightNumber}${datedLegLabel(facts, dated.leg)} on ${day} Have Starlink Wi-Fi?`,
+    title: `${answer.left ? "Did" : "Does"} ${dated.flightNumber}${datedLegLabel(facts, dated.leg)} on ${day} Have Starlink Wi-Fi?`,
     description:
-      answer.firm && dated.seenAt
+      answer.firm && dated.seenAt && !answer.left
         ? readBackDescription(seenNote(dated.seenAt), `${answer.headline}.`, plane)
         : clampMetaDescription(`${answer.headline}.${after}`),
   };
@@ -6305,6 +6306,14 @@ async function datedShown(
     const legSwaps = otherLegSwaps(reader, verdict, history, shownLegs(body, dayLegs));
     const assigned = assignedNoLeg(verdict, body);
     const unfinished = aircraftOnlySite(cfg) ? reader.getUnfinishedTypes() : [];
+    const flying = history.filter((h) => !h.withdrawn_at && onLeg(h, legParse.leg));
+    const left = flying.filter((h) => h.departed_at);
+    const gone = new Set(left.map((h) => toIata(h.departure_airport)));
+    // The schedule's no names its first leg alone, so its card can't see that
+    // another leg without Starlink is still to come: no leg is told as left then.
+    const oneToCome =
+      verdict.kind === "scheduled_no" && flying.some((h) => !gone.has(toIata(h.departure_airport)));
+    const leftOn = oneToCome ? [] : left.map((h) => leftKey(h.departure_airport, h.tail_number));
     const dated: DatedAnswer = {
       flightNumber,
       date,
@@ -6313,7 +6322,10 @@ async function datedShown(
       ...(legParse.leg ? { leg: legParse.leg } : {}),
       body,
       ...(dayLegs.length > 0 ? { dayLegs } : {}),
-      ...(verdict.kind === "fr24_no" && verdict.storedAsOf ? { seenAt: verdict.storedAsOf } : {}),
+      ...((verdict.kind === "fr24" || verdict.kind === "fr24_no") && verdict.storedAsOf
+        ? { seenAt: verdict.storedAsOf }
+        : {}),
+      ...(leftOn.length > 0 ? { leftOn } : {}),
       swap: planeSwapFor(
         reader,
         verdict,
