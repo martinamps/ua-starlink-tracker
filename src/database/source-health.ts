@@ -18,6 +18,7 @@
 import type { Database } from "bun:sqlite";
 import { AIRLINES, enabledAirlines } from "../airlines/registry";
 import { COUNTERS, GAUGES, metrics, normalizeScopeTag } from "../observability/metrics";
+import { DB_COPY_DIR } from "../utils/constants";
 import { type JobHandle, startJob } from "../utils/job-runner";
 import { info, error as logError, warn } from "../utils/logger";
 import { SLACK_MENTION, notifySlack } from "../utils/notify";
@@ -41,7 +42,8 @@ export type SourceId =
   | "bts"
   | "starlink_geofeed"
   | "cloudflare_ranges"
-  | "adsb";
+  | "adsb"
+  | "database_copy";
 
 /** Closed set: it is a metric tag. */
 export type SourceFailureKind =
@@ -216,6 +218,14 @@ export const SOURCES: Record<SourceId, SourceDef> = {
         .get() as { ts: number | null } | null;
       return row?.ts ? row.ts * 1000 : null;
     },
+  },
+  // Not a source we read, but watched the same way: the daily copy of this
+  // database (src/scripts/copy-database.ts). Two missed days.
+  database_copy: {
+    label: "Daily database copy",
+    cadence: "daily",
+    quietAfterHours: 50,
+    scopes: () => (DB_COPY_DIR ? ["ALL"] : []),
   },
 };
 

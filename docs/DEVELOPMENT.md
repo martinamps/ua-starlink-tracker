@@ -90,6 +90,7 @@ bun run scrape           # Fetch fleet data from Google Sheets
 bun run db-status        # Database overview
 bun run db-status --full # Detailed per-plane status (alias: -f)
 bun run update-flights   # Bulk update flight data for all planes
+bun run copy-database    # Make a private copy now (see Deployment)
 ```
 
 ### Verification
@@ -304,6 +305,59 @@ Returns all Starlink aircraft with upcoming flights.
 docker build -t ua-starlink-tracker .
 docker run -p 3000:3000 -v /path/to/data:/srv/ua-starlink-tracker ua-starlink-tracker
 ```
+
+The first start on an empty data folder needs `-e NEW_DATABASE=1`; take it away
+after that. Without it, a production server that finds no database logs an
+error and exits, so that a data folder that isn't attached is never taken for a
+new, empty site.
+
+### The daily database copy
+
+Every Wi-Fi check, which plane flew which flight and each first flight are
+history that no source gives twice. Once a day the server starts
+`src/scripts/copy-database.ts` as a process of its own (by hand,
+`bun run copy-database`), first 30 minutes after a start. It keeps private
+copies in `DB_COPY_DIR`, a folder that only the server's user can open and that
+no route serves. An empty `DB_COPY_DIR=` turns the job off.
+
+The script only reads the live database, with SQLite's `VACUUM INTO` while the
+site runs. From the copy it takes out visitors' network codes and browser
+fingerprints, the flight, plane and date that an on-flight report names, the
+flight-notice subscriptions and keys, the flight numbers held for speed checks,
+and speed checks that could turn a year old before the copy goes (`TAKE_OUT` in
+the script). A new table that can say anything about a visitor belongs there
+too; `tests/copy-database.test.ts` fails until a new table has been looked at.
+It also empties `adsb_observations`, the raw aircraft sightings, which nothing
+reads after half an hour. Then it checks the copy, packs it, reads it back to
+compare, and only then gives it its name:
+`plane-data-<time>-<n>-checks-<n>-flights.sqlite.gz`.
+
+- **Room:** it uses up to three times the database's size in the temp folder,
+  and doesn't start with less than five times free there or in `DB_COPY_DIR`.
+- **One at a time:** a second run beside the first stops at once.
+- **Cut off:** the server ends a run after ten minutes. What a cut run left goes
+  at the next run or the next start of the server.
+- **When a copy goes:** once it is over seven days old and seven newer ones are
+  there, each with at least three quarters of its checks and flown flights. So
+  while runs fail, or the database has lost history, the older copies stay. At
+  180 days a copy goes in any case, before a speed check in it turns a year old.
+
+A run fails, after its copy is stored, when an older copy holds far more checks
+or flown flights. If that history was meant to go, delete the older copies by
+hand. A failed run says why in the log, and the next one comes a day later. A
+copy that stops coming raises the notice and the gauges under
+[Source health](OBSERVABILITY.md#source-health) (`source:database_copy`).
+
+To put a copy back:
+
+1. In the data folder, unpack the newest good one:
+   `gunzip -c copies/plane-data-<…>.sqlite.gz > restored.sqlite`. It says so if
+   the file is damaged.
+2. Stop the server. Move `plane-data.sqlite` and its `-wal` and `-shm` files out
+   of the folder: a copy beside an old `-wal` file can't be read.
+3. Rename `restored.sqlite` to `plane-data.sqlite` and start the server.
+4. Once the site looks right, and within a day, delete the files you moved out:
+   they still hold what the site promises visitors to erase.
 
 ### The browser's own user
 
