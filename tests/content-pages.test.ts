@@ -34,7 +34,7 @@ import { createReaderFactory } from "../src/database/reader";
 import { API_RATE_LIMIT, createApp } from "../src/server/app";
 import { CHROME_EXTENSION_URL } from "../src/utils/chrome-extension";
 import { deadlinePassed } from "../src/utils/deadline";
-import { makeSyntheticDb, openSnapshot, req } from "./helpers";
+import { addFlight, makeSyntheticDb, openSnapshot, req } from "./helpers";
 
 let app: ReturnType<typeof createApp>;
 let db: ReturnType<typeof openSnapshot>;
@@ -615,6 +615,22 @@ describe("popular flights (permalink un-orphaning)", () => {
     expect(flights.map((f) => f.flight_number)).toEqual(["UA42"]);
     expect(flights[0].times).toBe(2);
     expect(flights[0].origin).toBe("SFO");
+    sdb.close();
+  });
+
+  test("the route is the one the number flies next, else the one seen most", () => {
+    const sdb = makeSyntheticDb();
+    const now = Math.floor(Date.now() / 1000);
+    for (let i = 0; i < 3; i++) {
+      cacheFlightRoute(sdb, "UA3705", "YYZ", "EWR", 3600);
+      cacheFlightRoute(sdb, "UA3706", "DEN", "ORD", 3600);
+    }
+    addFlight(sdb, "N1AAA", "UA3705", "PDX", now + 3600, { arrivalAirport: "EWR" });
+    addFlight(sdb, "N1AAA", "UA3706", "IAH", now - 7200, { arrivalAirport: "EWR" });
+    const routes = Object.fromEntries(
+      getPopularFlights(sdb, "UA").map((f) => [f.flight_number, `${f.origin}-${f.destination}`])
+    );
+    expect(routes).toEqual({ UA3705: "PDX-EWR", UA3706: "DEN-ORD" });
     sdb.close();
   });
 

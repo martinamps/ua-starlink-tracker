@@ -4224,17 +4224,24 @@ function computePopularFlights(db: Database, cfg: AirlineConfig, limit: number):
   const live = db
     .query(
       `SELECT flight_number, departure_airport AS origin, arrival_airport AS destination,
-              COUNT(*) AS seen_count
+              COUNT(*) AS seen_count, SUM(departure_time > ?) AS ahead
        FROM upcoming_flights
        WHERE airline = ? AND flight_number IS NOT NULL
        GROUP BY flight_number, departure_airport, arrival_airport`
     )
-    .all(cfg.code) as typeof cached;
+    .all(unixNow(), cfg.code) as Array<(typeof cached)[number] & { ahead: number }>;
+  // The route is the one the number is about to fly, most departures first:
+  // numbers move to other routes, and the pair seen most of all time then named
+  // one that the flight's own page doesn't show. That pair stands in where we
+  // hold no departure ahead.
   const agg = new Map<
     string,
-    { times: number; best: { origin: string; destination: string; times: number } | null }
+    {
+      times: number;
+      best: { origin: string; destination: string; times: number; ahead: number } | null;
+    }
   >();
-  for (const r of [...cached, ...live]) {
+  for (const r of [...cached.map((c) => ({ ...c, ahead: 0 })), ...live]) {
     // Zero-padded spellings collapse onto the canonical permalink, same as
     // getSitemapFlights — the padded URL would 301.
     const fn = permalinkFlightNumber(cfg, r.flight_number);
@@ -4243,9 +4250,16 @@ function computePopularFlights(db: Database, cfg: AirlineConfig, limit: number):
     cur.times += r.seen_count;
     if (
       isCleanAirportPair(r.origin, r.destination) &&
-      (!cur.best || r.seen_count > cur.best.times)
+      (!cur.best ||
+        r.ahead > cur.best.ahead ||
+        (r.ahead === cur.best.ahead && r.seen_count > cur.best.times))
     ) {
-      cur.best = { origin: r.origin, destination: r.destination, times: r.seen_count };
+      cur.best = {
+        origin: r.origin,
+        destination: r.destination,
+        times: r.seen_count,
+        ahead: r.ahead,
+      };
     }
     agg.set(fn, cur);
   }
