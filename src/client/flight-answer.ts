@@ -296,7 +296,8 @@ export interface AnswerContext {
   /** The answer's aircraft is a logged sighting read back, last seen then
    * (unix seconds); absent for an answer made now. */
   seenAt?: number;
-  /** A type rule's yes for a number we never saw fly, or not lately. */
+  /** A type rule's yes, or the estimate for a new number, is for one we never
+   * saw fly, or not lately. */
   unseen?: UnseenFlight;
   /** Host for webcal:// links. */
   host: string;
@@ -334,6 +335,18 @@ export interface FlightAnswer {
 }
 
 const WATCH_MAX_DAYS_OUT = 330;
+
+/** Past this many days ahead no airline here sells the date: United's calendar
+ * opens about 11 months out, the furthest of the others within a year. A day
+ * over the year, since daysOut counts UTC days. */
+const ON_SALE_MAX_DAYS_OUT = 366;
+
+/** Said of a date nobody can have booked. Odds count at most three weeks of
+ * installs (PROJECTION_HORIZON_DAYS), and a type rule only the fleet's now. */
+export const NOT_ON_SALE_NOTE =
+  "The date isn't on sale yet, so this answer is for flights around now. Check again nearer the day.";
+
+const notOnSale = (ctx: Pick<AnswerContext, "daysOut">) => ctx.daysOut > ON_SALE_MAX_DAYS_OUT;
 
 /** Departure clock at the airport, like a boarding pass: "Sun, Sep 21" / "8:38 AM PDT".
  * Without an airport it falls back to the flight's usual origin, then UTC. */
@@ -1213,7 +1226,7 @@ function degradedNote(message: string | undefined): string | null {
 /** The sentence a forecast card prints after its basis: a degraded lookup's
  * notice, else the swap caveat when an aircraft is already named, else when a
  * firm answer comes. Odds lowered for want of a Starlink plane say why
- * instead. A dated page's meta description reuses it word for word. */
+ * instead. A dated page's meta description prints it too. */
 export function forecastNote(body: CheckFlightBody, ctx: AnswerContext): string {
   return (
     degradedNote(body.message) ??
@@ -1223,6 +1236,11 @@ export function forecastNote(body: CheckFlightBody, ctx: AnswerContext): string 
       : checkAgainNote(ctx.aircraftTiming ?? AIRLINE_ASSIGNS, ctx.airlineName, ctx.daysOut))
   );
 }
+
+/** forecastNote as the card prints it. A date not on sale yet has its own
+ * words there; the meta description keeps the sentence for every date. */
+const cardNote = (body: CheckFlightBody, ctx: AnswerContext): string =>
+  notOnSale(ctx) ? NOT_ON_SALE_NOTE : forecastNote(body, ctx);
 
 /**
  * An answer that rests on the airline's own count at either end of it: none
@@ -1258,7 +1276,7 @@ function countedAnswer(
       : `Not yet for ${on}, by ${whose}`;
   const tone: AnswerTone = every ? "unknown" : probTier(0);
   const said = capitalize((body.message ?? "").replace(SHARE_LEAD, ""));
-  const note = forecastNote(body, ctx);
+  const note = cardNote(body, ctx);
   const next = every ? null : routeLine(ctx, { odds: 0 });
   const html = card(
     tone,
@@ -1618,9 +1636,11 @@ function answerCard(body: CheckFlightBody, ctx: AnswerContext): FlightAnswer {
     : body.confidence === "predicted"
       ? n > 0
         ? `Based on the aircraft on ${fmt(n)} recent ${fn} flights.`
-        : `We haven't seen ${fn} yet, so this is our estimate for flights like it.`
+        : ctx.unseen?.lastSeen === null && !body.assignment?.tail_number
+          ? `We haven't seen ${fn} yet, so check the number. This is our estimate for flights like it.`
+          : `We haven't seen ${fn} yet, so this is our estimate for flights like it.`
       : capitalize((body.message ?? "").replace(SHARE_LEAD, ""));
-  const note = forecastNote(body, ctx);
+  const note = cardNote(body, ctx);
   // A type rule's headline is the whole answer; the API's sentence would repeat it.
   const detail = typeRule
     ? ""
@@ -1631,7 +1651,16 @@ function answerCard(body: CheckFlightBody, ctx: AnswerContext): FlightAnswer {
     body.confidence === "predicted" && !body.assignment?.tail_number
       ? oddsNoteHtml(ctx.oddsNote, "mt-3 text-sm text-secondary")
       : "";
-  const html = card(tone, headline, `${detail}${planes}${next?.html ?? ""}${watchRow(ctx, false)}`);
+  // A yes for a type is said of any date; one nobody can book yet says so.
+  const today =
+    typeRule && notOnSale(ctx)
+      ? `<p class="mt-2 text-sm text-secondary">${NOT_ON_SALE_NOTE}</p>`
+      : "";
+  const html = card(
+    tone,
+    headline,
+    `${detail}${today}${planes}${next?.html ?? ""}${watchRow(ctx, false)}`
+  );
   return typeRule
     ? { tone, headline, html, firm: false }
     : {

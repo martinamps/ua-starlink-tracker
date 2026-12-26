@@ -2,10 +2,10 @@
  * Whether a flight number is one we have reason to think flies. A type rule
  * answers for every number in its block (Alaska's AS2000-8999, all E175s), so
  * it says yes to one that somebody made up as readily as to a daily flight.
- * Read only where such a rule says yes: there our polls follow every plane of
- * the type, so a number that none of them has shown is news. Elsewhere it says
- * little (we see United's planes without Starlink only when someone looks a
- * flight up).
+ * It counts most there: our polls follow every plane of the type, so a number
+ * that none of them has shown is news. Elsewhere it says little (we see
+ * United's planes without Starlink only when someone looks a flight up), so a
+ * page asks for no more than a look at the number, and only for one never seen.
  */
 
 import {
