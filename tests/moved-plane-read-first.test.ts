@@ -193,18 +193,29 @@ describe("a look-up that moves a plane", () => {
     db.close();
   });
 
-  test("a check of the airline's site that puts it on another flight counts too", () => {
+  test("a check of the airline's site is no look-up, and its flight keeps the plane", async () => {
     const db = oneMoved();
     const [flight_number, departure_airport, arrival_airport, departure_time, arrival_time] = NEW;
-    placeSiteAircraft(
-      db,
-      "UA",
-      { flight_number, departure_airport, arrival_airport, departure_time, arrival_time },
-      "N66803",
-      "united",
-      { now: T0 - 60 }
-    );
-    expect(pick(db)).toEqual({ tail: "N66803", tier: "moved" });
+    const leg = { flight_number, departure_airport, arrival_airport, departure_time, arrival_time };
+    placeSiteAircraft(db, "UA", leg, "N66803", "united", { now: T0 - 60 });
+    expect(pick(db)).toEqual(STALEST);
+    // The feed still lists the plane's old day, as it can until the flight leaves.
+    const handle = startFlightUpdater(db, {
+      api: { getUpcomingFlights: async (tail) => (tail === "N66803" ? flights([OLD]) : []) },
+    });
+    try {
+      for (let i = 0; i < 20; i++) {
+        clock(T0 + i * TICK);
+        await handle?.tick();
+      }
+    } finally {
+      handle?.stop();
+    }
+    const on = db.query("SELECT tail_number FROM upcoming_flights WHERE flight_number = 'UA2396'");
+    expect(on.all()).toEqual([{ tail_number: "N66803" }]);
+    // A look-up that then names the plane there too is a find like any other.
+    lookUp(db, "N66803", NEW, T0 + HOUR);
+    expect(getMovedTailDue(db, T0 + HOUR)).toBe("N66803");
     db.close();
   });
 });

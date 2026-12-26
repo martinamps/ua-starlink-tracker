@@ -5019,9 +5019,11 @@ interface MovedLeg {
  * held by its number (the schedule stores callsigns, hence slotFlightKey), or
  * by its minute and airports where the callsign hides the number.
  *
- * Only planes that answer yes are read early. A check of the airline's site
- * that puts a plane on another flight (site-swap.ts) counts as a look-up: its
- * placed row is no read of the plane's schedule.
+ * Only planes that answer yes are read early, and only for a look-up's find,
+ * which comes from the same source as the schedule. The airline's own site
+ * can know of a swap hours before that source does: read then, the plane's old
+ * schedule would take the placed row off (site-swap.ts) and the right yes with
+ * it. So a check's find waits for the plane's ordinary turn.
  */
 export function getMovedTailDue(db: Database, now = unixNow()): string | null {
   const slow = slowLapAirlines().map((a) => a.code);
@@ -5035,7 +5037,7 @@ export function getMovedTailDue(db: Database, now = unixNow()): string | null {
        FROM starlink_planes sp
        CROSS JOIN flight_assignment_log l
          ON l.tail_number = sp.TailNumber AND l.first_seen > sp.last_flight_check
-        AND l.departure_time > ? AND l.withdrawn_at IS NULL
+        AND l.departure_time > ? AND l.withdrawn_at IS NULL AND l.looked_up = 1
        CROSS JOIN upcoming_flights u
          ON u.tail_number = sp.TailNumber AND u.departure_time > ? AND ${scheduleReadRow("u")}
         AND ${cantFlyBothSql("u", "l")}
