@@ -683,6 +683,35 @@ describe("the days and airports around it", () => {
     expect(found?.verdict).toBe("Yes for AS2304 from SEA to PDX on Friday, December 4, 2026");
     expect(found?.why).not.toContain("verified");
   });
+
+  test("a number that only Starlink aircraft fly is a yes with no plane known", async () => {
+    setSystemTime(new Date(NOW * 1000));
+    db = makeSyntheticDb();
+    listed([]);
+    const app = createApp(db);
+    const ask = {
+      flightNumber: "AS3491",
+      daysOut: 0,
+      airlineName: "Alaska Airlines",
+      next: {
+        origin: "SAN",
+        destination: "FAT",
+        date: "2026-12-04",
+        zone: "America/Los_Angeles",
+        expected: TODAY,
+      },
+    } as unknown as NextFlightAsk;
+    const body = (await jsonOf(app, nextFlightUrl(ask), AS)) as CheckFlightBody;
+    expect(body).toMatchObject({ confidence: "type", hasStarlink: null });
+    const found = nextFlightAnswer(ask, body, NOW);
+    const day = await app.dispatch(req("/check-flight/AS3491/2026-12-04", AS));
+    expect(await day.text()).toContain(found?.verdict as string);
+    expect(found).toMatchObject({
+      verdict: "Yes — every aircraft that flies AS3491 has Starlink",
+      kind: "yes",
+    });
+    expect(found?.trust).toBeUndefined();
+  });
 });
 
 test("the server reads the look-up's word on the undated line alone", () => {

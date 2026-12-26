@@ -13,6 +13,7 @@ import {
   AIRLINES,
   type AirlineConfig,
   type PhaseBriefLine,
+  SITES,
   airlineHomeUrl,
   airlineSlug,
 } from "../airlines/registry";
@@ -25,6 +26,7 @@ import { PROVIDER_LABEL } from "./fleet/providers";
 import { operatorName } from "./home/aircraft-list";
 import { ButtonLink, Chip, Eyebrow, HUB_CHECK_ANCHOR, LINK, Panel } from "./layout";
 import { listedNotYetVerified } from "./newly-equipped-page";
+import { tailAnswerHref } from "./tail-link";
 import { fmt, monthDay, pct } from "./ui/format";
 import { Meter } from "./ui/meter";
 import { Pill, type Tone } from "./ui/tone";
@@ -469,6 +471,12 @@ export function AirlineProgressList({ stats }: { stats: PerAirlineStat[] }) {
   );
 }
 
+/** A plane's own page on its airline's site; where that has none, the site's
+ * home with the tail typed into its list. The list holds only some of the
+ * planes, so on a site with pages it can say "No aircraft match" of a new one. */
+const newPlaneHref = (code: AirlineConfig["code"], tail: string) =>
+  tailAnswerHref(SITES.airline, tail, code) ?? airlineHomeUrl(code, { q: tail });
+
 export function RecentInstallsFeed({
   items,
   airlines,
@@ -500,7 +508,7 @@ export function RecentInstallsFeed({
                   {g.rows.map((r) => (
                     <React.Fragment key={r.TailNumber}>
                       <a
-                        href={airlineHomeUrl(g.cfg.code, { q: r.TailNumber })}
+                        href={newPlaneHref(g.cfg.code, r.TailNumber)}
                         className="flex items-center gap-2 px-2 py-1 rounded hover:bg-surface-elevated transition-colors group"
                       >
                         <span className="font-mono text-xs text-primary group-hover:text-accent transition-colors w-16">

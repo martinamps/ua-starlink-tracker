@@ -85,6 +85,14 @@ const assignedNone = (fn: string, probability: number, odds_label: string) =>
     },
   });
 
+describe("how the route boards say their order", () => {
+  test("a Starlink plane first, then the odds, and nothing of one flight's order", () => {
+    const two = boardDek(board([row("UA1"), row("UA2")]));
+    expect(two).toContain(", flights with a Starlink plane first, then by odds. Times local to");
+    expect(boardDek(board([row("UA1")]))).toContain("in the past week. Times local to");
+  });
+});
+
 describe("route board clock line", () => {
   test("names the origin's city beside its code when the answer carries one", () => {
     const b = board([row("UA1")], { origin_city: "St. Kitts" });

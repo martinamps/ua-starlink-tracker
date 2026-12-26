@@ -9,7 +9,9 @@ import type { Database } from "bun:sqlite";
 import { afterEach, beforeEach, describe, expect, setSystemTime, test } from "bun:test";
 import { SITES } from "../src/airlines/registry";
 import { setAssignmentFetcher } from "../src/api/flight-verdict";
+import type { LatestFlight } from "../src/api/latest-flights";
 import { checkAnyLead } from "../src/client/flight-search";
+import { latestFlightsCount } from "../src/components/check-flight/latest-flights";
 import { logFlightAssignments } from "../src/database/assignment-log";
 import { createApp } from "../src/server/app";
 import {
@@ -22,6 +24,7 @@ import {
   makeFreshDb,
   mcpTool,
   readableText,
+  sectionOf,
   utc,
 } from "./helpers";
 
@@ -160,6 +163,33 @@ describe("a listed plane beside a verified one", () => {
     expect(plainYeses(text, THE_LISTED)).toEqual([]);
   });
 
+  test("a listed plane our check has read once: the log tells the same as its own page", async () => {
+    const log = async () =>
+      sentences(readableText((await bodyOf(app, "/newly-equipped", HOST)).text)).filter((l) =>
+        l.includes("of ours on")
+      );
+    expect(await log()).toEqual([]);
+    const readOnce = (at: number) =>
+      db
+        .query(
+          `INSERT INTO starlink_verification_log (tail_number, source, checked_at, has_starlink,
+             wifi_provider, aircraft_type, flight_number, tail_confirmed, airline)
+           VALUES (?, 'united', ?, 1, 'Starlink', 'Boeing 737-900', 'UA1111', 1, 'UA')`
+        )
+        .run(LISTED, at);
+    readOnce(NOW - 4 * DAY);
+    expect(await log()).toEqual([
+      "One check of ours on united.com has read Starlink on it, and it takes at least two before we call an aircraft verified.",
+    ]);
+    expect((await bodyOf(app, `/fleet/${LISTED}`, HOST)).text).toContain(
+      "One check of ours on united.com read Starlink on it."
+    );
+    readOnce(NOW - 3 * DAY);
+    expect(await log()).toEqual([
+      "2 checks of ours on united.com read Starlink on it, but they have not settled it.",
+    ]);
+  });
+
   test("the two public addresses: true, never verified, and why", async () => {
     for (const [path, host] of [
       [`/api/check-flight?flight_number=UA1111&date=${DATE}`, HOST],
@@ -186,19 +216,70 @@ describe("a listed plane beside a verified one", () => {
   });
 });
 
-test("a plane on its first day on the sheet is never called Not Starlink on its flight page", async () => {
-  setSystemTime(new Date(NOW * 1000));
-  setAssignmentFetcher(async () => []);
-  const db = fixture();
-  db.query("UPDATE united_fleet SET starlink_status = 'unknown' WHERE tail_number = ?").run(LISTED);
-  db.query(
-    "UPDATE starlink_planes SET listing_hold = 'new', listed_at = ? WHERE TailNumber = ?"
-  ).run(NOW - 3600, LISTED);
-  const app = createApp(db);
-  const page = readableText((await bodyOf(app, "/check-flight/UA1111", HOST)).text);
-  expect(page).toMatch(/Next UA1111 departures.*N555ZZ.*Not confirmed/s);
-  expect(page).not.toContain("Not Starlink");
-  setSystemTime();
-  setAssignmentFetcher(null);
-  db.close();
+describe("a plane on its first day on the sheet, on its flight's page", () => {
+  let db: Database;
+  beforeEach(() => {
+    setSystemTime(new Date(NOW * 1000));
+    setAssignmentFetcher(async () => []);
+    db = fixture();
+    db.query("UPDATE united_fleet SET starlink_status = 'unknown' WHERE tail_number = ?").run(
+      LISTED
+    );
+    db.query(
+      "UPDATE starlink_planes SET listing_hold = 'new', listed_at = ? WHERE TailNumber = ?"
+    ).run(NOW - 3600, LISTED);
+  });
+  afterEach(() => {
+    setSystemTime();
+    setAssignmentFetcher(null);
+    db.close();
+  });
+  const page = async () => {
+    const { text } = await bodyOf(createApp(db), "/check-flight/UA1111", HOST);
+    return {
+      text: readableText(text),
+      past: readableText(sectionOf(text, "Latest UA1111 flights")),
+    };
+  };
+
+  test("its next and its past flights say Not confirmed, never that it has none", async () => {
+    const { text, past } = await page();
+    expect(text).toMatch(/Next UA1111 departures.*N555ZZ.*Not confirmed/s);
+    expect(text).not.toContain("Not Starlink");
+    expect(past).toMatch(/N555ZZ.*Not confirmed/s);
+    expect(past).toContain("3 were on one not confirmed yet.");
+    expect(past).not.toContain("No Starlink");
+  });
+
+  test("once we read another system on it, they say so", async () => {
+    db.query(
+      "UPDATE united_fleet SET starlink_status = 'negative', verified_wifi = 'Viasat', verified_at = ? WHERE tail_number = ?"
+    ).run(NOW - 60, LISTED);
+    const { past } = await page();
+    expect(past).toMatch(/N555ZZ.*No Starlink/s);
+    expect(past).not.toContain("onfirmed");
+  });
+});
+
+test("the sentence over the past flights, by how many planes wait", () => {
+  const flight = (o: Partial<LatestFlight>): LatestFlight => ({
+    date: "2027-01-09",
+    origin: "SFO",
+    destination: "DEN",
+    tail: LISTED,
+    type: null,
+    starlink: false,
+    ...o,
+  });
+  const waits = flight({ unconfirmed: true });
+  const said = (...flights: LatestFlight[]) => latestFlightsCount("UA1", flights);
+  expect(said(waits)).toBe(
+    "The last UA1 departure we saw was on a plane whose Starlink isn't confirmed yet."
+  );
+  expect(said(waits, flight({}), flight({ starlink: true }))).toBe(
+    "1 of the last 3 UA1 departures we saw was on a plane that has Starlink now; 1 was on one not confirmed yet."
+  );
+  expect(said(flight({}), flight({ starlink: true }))).toBe(
+    "1 of the last 2 UA1 departures we saw was on a plane that has Starlink now."
+  );
 });

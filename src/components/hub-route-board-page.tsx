@@ -20,6 +20,7 @@ import {
   VERIFIED_LEGEND,
   assignedTone,
   assignmentPill,
+  boardOrder,
   emptyBoardMessage,
   rowAircraft,
   rowMarker,
@@ -147,7 +148,7 @@ function boardDek(board: HubRouteBoard, airlinesWithFlights: string[]): string {
   const times = board.utc_times
     ? "Times in UTC"
     : `Times local to ${airportCityWithCode(board.origin)}`;
-  return `${fmt(n)} ${who} nonstop${n === 1 ? "" : "s"} seen on this route in the past week, best Starlink odds first. ${times}.`;
+  return `${fmt(n)} ${who} nonstop${n === 1 ? "" : "s"} seen on this route in the past week${boardOrder(n)}. ${times}.`;
 }
 
 export interface NoNonstop {

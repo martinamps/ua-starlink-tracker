@@ -147,12 +147,13 @@ describe("the programme state is read from the phase table and the held-back lis
 describe("the hub home's short lines on Qatar", () => {
   const typesUnder = (label: string, lines = qatarPhaseBrief()) =>
     (lines.find((l) => l.label === label)?.types ?? "").split(", ").filter(Boolean);
-  const named = (type: string) => (type === "new A321neo" ? "A321" : type);
+  const named = (type: string) => (type === "A321neo" ? "A321" : type);
 
   test("every passenger type stands under the one label its phase and held-back list allow", () => {
     const label = (family: string, phase: string) => {
       if (phase === "negative") return "No plan announced";
-      if (phase !== "confirmed") return "Maybe, unconfirmed";
+      if (phase === "rolling") return "Some confirmed";
+      if (phase !== "confirmed") return "Maybe";
       return HELD_TYPES.includes(shortName(family)) ? "Most" : "Yes";
     };
     const want = Object.entries(wifiPhaseFamilies("QR") ?? {})
@@ -170,7 +171,8 @@ describe("the hub home's short lines on Qatar", () => {
     const answer = {
       Yes: "yes",
       Most: "yes",
-      "Maybe, unconfirmed": /rolling|unknown/,
+      "Some confirmed": "rolling",
+      Maybe: "unknown",
       "No plan announced": "no",
     };
     for (const code of codes) {
@@ -185,9 +187,14 @@ describe("the hub home's short lines on Qatar", () => {
     const phases = { ...(wifiPhaseFamilies("QR") ?? {}), "B787-9": "confirmed", A380: "rolling" };
     const state = qatarProgrammeState(phases as Parameters<typeof qatarProgrammeState>[0], []);
     const lines = qatarPhaseBrief(state);
-    expect(lines.map((l) => l.label)).toEqual(["Yes", "Maybe, unconfirmed", "No plan announced"]);
+    expect(lines.map((l) => l.label)).toEqual([
+      "Yes",
+      "Some confirmed",
+      "Maybe",
+      "No plan announced",
+    ]);
     expect(typesUnder("Yes", lines)).toContain("787-9");
-    expect(typesUnder("Maybe, unconfirmed", lines)).toContain("A380");
+    expect(typesUnder("Some confirmed", lines)).toContain("A380");
     expect(typesUnder("No plan announced", lines)).not.toContain("A380");
     expect(qatarPhaseNote(state)).toContain(". The A330, A320, 737 and freighters are not in ");
   });

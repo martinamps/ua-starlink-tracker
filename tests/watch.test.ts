@@ -874,6 +874,42 @@ describe("the feed never says no where the flight page says yes (synthetic)", ()
     expect(await feed(db)).not.toContain("No Starlink");
   });
 
+  // The sheet dropped the plane; the fleet row it left behind still says
+  // "confirmed". The page counts only planes on the list.
+  describe("a plane taken off our list whose fleet row still says Starlink", () => {
+    const A = leg("DEN", "ORD", now + 3 * HOUR);
+    const offList = () => {
+      const db = seed();
+      addFleet(db, "N4OFF", "confirmed");
+      look(db, "N4OFF", A, now - HOUR);
+      return db;
+    };
+
+    test("the entry gives the odds, as the page does, and no yes", async () => {
+      const db = offList();
+      const answer = await page(db);
+      expect(answer.hasStarlink).toBeNull();
+      const html = await bodyOf(createApp(db), `/check-flight/UA675/${date}`, UA_HOST);
+      expect(/About \d+% chance UA675/.test(html.text)).toBe(true);
+      const said = await feed(db);
+      expect(said).not.toMatch(/✅|No Starlink|Probably|N4OFF/);
+    });
+
+    test("a no on another leg isn't given for the whole flight either", async () => {
+      const db = offList();
+      look(db, "N2NOT", leg("ORD", "MSP", now + 6 * HOUR), now - HOUR);
+      expect((await page(db)).hasStarlink).not.toBe(false);
+      expect(await feed(db)).not.toMatch(/✅|No Starlink|Probably/);
+    });
+
+    test("back on the list, its flight is a yes again", async () => {
+      const db = offList();
+      addPlane(db, "N4OFF", "Starlink");
+      expect((await page(db)).hasStarlink).toBe(true);
+      expect(await feed(db)).toContain("N4OFF");
+    });
+  });
+
   test("a leg that left on its Starlink plane keeps its yes for the day", async () => {
     const db = seed();
     const A = leg("DEN", "ORD", now - 3 * HOUR);

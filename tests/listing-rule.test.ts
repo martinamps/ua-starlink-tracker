@@ -392,6 +392,32 @@ describe("more than fifteen planes in a day", () => {
     db.close();
   });
 
+  test("while a removal waits, a plane truly gone later still goes", () => {
+    const db = start();
+    const gone = FILLER.slice(0, SHEET_DAILY_LIMIT + 5);
+    sheet(db, T0, [], FILLER.slice(gone.length));
+    for (const [i, d] of [3, 6].entries()) {
+      sheet(db, T0 + d * DAY, [], FILLER.slice(gone.length + 1 + i));
+      expect(counts(db, FILLER[gone.length + i])).toBe(false);
+      expect(heldSheetChanges(db, "UA").dropped).toEqual(gone);
+    }
+    expect(gone.every((t) => counts(db, t))).toBe(true);
+    db.close();
+  });
+
+  test("verified planes deleted and put back hold up no true listing of that day", () => {
+    const db = start();
+    const slip = FILLER.slice(0, SHEET_DAILY_LIMIT);
+    for (const t of slip) for (const h of [50, 30]) read(db, t, T0 - h * HOUR, "Starlink");
+    sheet(db, T0 - HOUR, []);
+    sheet(db, T0, [], FILLER.slice(slip.length));
+    sheet(db, T0 + HOUR, []);
+    for (const h of [2, 26, 27]) sheet(db, T0 + h * HOUR, [X]);
+    expect(slip.every((t) => counts(db, t))).toBe(true);
+    expect(counts(db, X)).toBe(true);
+    db.close();
+  });
+
   test("a removal that waits isn't let through because one of its planes stops counting", () => {
     const db = start();
     const gone = many(SHEET_DAILY_LIMIT + 1);

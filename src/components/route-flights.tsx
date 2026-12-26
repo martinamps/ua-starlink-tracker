@@ -38,7 +38,7 @@ function FlightCell({ row, board }: { row: RouteFlightRow; board: RouteFlightBoa
   );
 }
 
-/** The nonstop board: every flight on the pair, best Starlink odds first. */
+/** The nonstop board: every flight on the pair, in boardOrder. */
 export function RouteFlightsSection({
   board,
   path,

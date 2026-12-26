@@ -34,7 +34,7 @@ bun run dev              # Dev server with hot reload (recompiles CSS on source 
 bun run start            # Production server
 bun run build:css        # Compile Tailwind → static/tailwind.css
 bun run lint             # Check code with Biome
-bun run typecheck        # Check types with TypeScript (src/, server.ts, scrape.ts; not tests/)
+bun run typecheck        # Check types with TypeScript (src/, scripts/, server.ts, scrape.ts; not tests/)
 bun run format           # Auto-format
 bun run knip             # Unused files and exports (entries in knip.json)
 ```
