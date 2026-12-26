@@ -217,6 +217,7 @@ import {
 } from "./database";
 import { getDayCounts } from "./day-counts";
 import { isThinFlightPage, thinFlightPages } from "./flight-answers";
+import { lastFlightNumberRecord } from "./flight-number-records";
 import type { InstallDayCount } from "./install-days";
 import { noteLeftDepartures } from "./left-departures";
 import {
@@ -655,6 +656,9 @@ export interface ScopedReader {
   ): LoggedDepartureTime[];
   /** A route, a scheduled leg or a logged assignment exists under one of the spellings. */
   isKnownFlightNumber(variants: readonly string[]): boolean;
+  /** When any stored record last showed the number (unix sec; 0 with no time),
+   * null when none ever did; spans operatingPartners. */
+  lastFlightNumberRecord(variants: readonly string[], now?: number): number | null;
   getSameDayStarlinkAlternatives(q: SameDayAlternativesQuery): SameDayAlternative[];
   logResolvedAssignments(
     flightNumber: string,
@@ -1069,6 +1073,7 @@ function buildReader(db: Database, scope: Scope): ScopedReader {
     getLoggedDepartureTimes: (v, from, to) =>
       getLoggedDepartureTimes(db, withOperatingPartners(airlines), v, from, to),
     isKnownFlightNumber: (v) => isKnownFlightNumber(db, airlines, v),
+    lastFlightNumberRecord: (v, now = unixNow()) => lastFlightNumberRecord(db, airlines, v, now),
     getSameDayStarlinkAlternatives: (q) => getSameDayStarlinkAlternatives(db, airlines, q),
     logResolvedAssignments: (fn, legs, now, flagReadAt) =>
       logResolvedAssignments(db, airlines, fn, legs, now, flagReadAt),

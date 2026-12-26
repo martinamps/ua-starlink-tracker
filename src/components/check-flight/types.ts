@@ -315,7 +315,8 @@ export interface DatedAnswer {
   /** Said under odds that rest mostly on other planes than one now flying the
    * route (src/api/odds-note.ts); never beside a plane's own answer. */
   oddsNote?: OddsNote;
-  /** The type rule's yes is for a number we never saw fly, or not lately. */
+  /** The type rule's yes, or the estimate for a new number, is for one we
+   * never saw fly, or not lately. */
   unseen?: UnseenFlight;
   /** Why the odds are lower than the flight's usual ones: no Starlink plane is
    * down to fly it (src/outlook/unassigned-odds.ts). */

@@ -21,3 +21,15 @@ export const unseenRule = (u: UnseenFlight): string =>
   u.lastSeen === null
     ? "Check the number. If it's right, every aircraft that flies it has Starlink."
     : "It may no longer fly. If it does, every aircraft that flies it has Starlink.";
+
+/**
+ * Above the numbers United flies itself or as United Express (OWN_NUMBERS):
+ * the block it sells partners' flights under, UA8839 on Lufthansa's plane. Not
+ * all of it: our own planes fly a charter or a ferry there now and then.
+ */
+export const isPartnerNumber = (fn: string): boolean => /^UA[7-9]\d{3}$/.test(fn);
+
+/** Said of an unseen one, whose ticket may well be right: nothing here knows
+ * the partner's plane, and the odds are those of United's mainline. */
+export const partnerNumberNote = (fn: string): string =>
+  `We haven't seen ${fn} yet. UA7000 to UA9999 are mostly flights that partner airlines fly, and our estimate is only for United's own planes.`;

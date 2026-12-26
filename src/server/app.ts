@@ -668,7 +668,7 @@ import {
   typedTail,
 } from "./typed-dead-ends";
 import { unheldBeforeLead } from "./unheld-departures";
-import { unseenFlight } from "./unseen-flight";
+import { neverSeen, unseenFlight } from "./unseen-flight";
 import { VIEW_TAP_PATH, viewTap } from "./view-count";
 import { recordWatchCtaShown, sameDayAlternativesField, watchFeed } from "./watch";
 
@@ -6315,7 +6315,11 @@ async function datedShown(
       ...(verdict.kind === "prediction" && verdict.unassigned
         ? { lowOddsNote: unassignedNote(verdict.unassigned, cfg.shortName) }
         : {}),
-      ...(typeRuleYes(body) ? withUnseen(unseenFlight(cfg, reader, flightNumber)) : {}),
+      ...(typeRuleYes(body)
+        ? withUnseen(unseenFlight(cfg, reader, flightNumber))
+        : newNumberEstimate(body) && neverSeen(cfg, reader, flightNumber)
+          ? { unseen: { lastSeen: null } }
+          : {}),
       ...withOddsNote(
         verdict.kind === "prediction" && !legOffRoute(verdict)
           ? flightOddsNote(
@@ -6335,6 +6339,10 @@ async function datedShown(
     return undefined;
   }
 }
+
+/** Odds priced as any new number's: the flight has no history of its own. */
+const newNumberEstimate = (body: DatedAnswer["body"]): boolean =>
+  body.confidence === "predicted" && body.prediction?.n_observations === 0;
 
 /** A listed plane on a live or logged look-up that our own checks could verify. */
 const unverifiedSegment = (
@@ -7076,6 +7084,10 @@ const checkFlightPage: Handler = async (ctx) => {
       // The card can still answer the date from stored data; its lines go with it.
       const ownDate = datedPageLines(ctx.site, undefined, dated);
       const unknown = unknownFlightMeta(fn, cfg);
+      const ruleUnseen = date ? null : (permalinkTypeRule(reader, cfg, fn)?.unseen ?? null);
+      // Qatar's flights are read from its schedule, where neverSeen doesn't look.
+      const askNumber =
+        !date && !ruleUnseen && aircraftTiming(cfg).by !== "schedule" && neverSeen(cfg, reader, fn);
       return renderSubPage(
         ctx,
         CheckFlightPage,
@@ -7097,7 +7109,8 @@ const checkFlightPage: Handler = async (ctx) => {
           flown,
           ...(flownReports.length > 0 ? { flownReports } : {}),
           unknownFlight: fn,
-          ...withUnseen(date ? null : (permalinkTypeRule(reader, cfg, fn)?.unseen ?? null)),
+          ...withUnseen(ruleUnseen),
+          ...(askNumber ? { neverSeen: true } : {}),
           noticeKey: pageNoticeKey(ctx, dated),
           flightScore: unitedFlightScore(ctx, cfg, reader),
         }

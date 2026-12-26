@@ -11,7 +11,13 @@ import { type AheadNote, noAhead, yesAhead } from "../airlines/ahead-shares";
 import { aircraftName, normalizeAircraftType } from "../airlines/aircraft-families";
 import { AIRLINE_ASSIGNS, type AircraftTiming, checkAgainNote } from "../airlines/aircraft-timing";
 import type { OddsNote } from "../api/odds-note";
-import { type UnseenFlight, unseenLead, unseenRule } from "../components/check-flight/unseen";
+import {
+  type UnseenFlight,
+  isPartnerNumber,
+  partnerNumberNote,
+  unseenLead,
+  unseenRule,
+} from "../components/check-flight/unseen";
 import {
   ageLabel,
   capitalize,
@@ -296,7 +302,8 @@ export interface AnswerContext {
   /** The answer's aircraft is a logged sighting read back, last seen then
    * (unix seconds); absent for an answer made now. */
   seenAt?: number;
-  /** A type rule's yes for a number we never saw fly, or not lately. */
+  /** A type rule's yes, or the estimate for a new number, is for one we never
+   * saw fly, or not lately. */
   unseen?: UnseenFlight;
   /** Host for webcal:// links. */
   host: string;
@@ -334,6 +341,18 @@ export interface FlightAnswer {
 }
 
 const WATCH_MAX_DAYS_OUT = 330;
+
+/** Past this many days ahead no airline here sells the date: United's calendar
+ * opens about 11 months out, the furthest of the others within a year. A day
+ * over the year, since daysOut counts UTC days. */
+const ON_SALE_MAX_DAYS_OUT = 366;
+
+/** Said of a date nobody can have booked. Odds count at most three weeks of
+ * installs (PROJECTION_HORIZON_DAYS), and a type rule only the fleet's now. */
+export const NOT_ON_SALE_NOTE =
+  "The date isn't on sale yet, so this answer is for flights around now. Check again nearer the day.";
+
+const notOnSale = (ctx: Pick<AnswerContext, "daysOut">) => ctx.daysOut > ON_SALE_MAX_DAYS_OUT;
 
 /** Departure clock at the airport, like a boarding pass: "Sun, Sep 21" / "8:38 AM PDT".
  * Without an airport it falls back to the flight's usual origin, then UTC. */
@@ -1023,6 +1042,8 @@ const CALENDAR_LEAD_FIRM =
   "The event shows this answer and changes if we see a different aircraft on the flight.";
 const CALENDAR_LEAD_PENDING =
   "The event shows today's answer, then the aircraft and a yes or no once we see it assigned, usually about 2 days before departure. It changes again if the aircraft is swapped.";
+const CALENDAR_LEAD_PARTNER =
+  "The event shows today's answer. It names an aircraft only if we see one of United's own planes on the flight.";
 const CALENDAR_LAG =
   "Your calendar app fetches changes on its own schedule, from about hourly to once a day, so this is not an instant alert.";
 
@@ -1048,14 +1069,14 @@ const CHEVRON =
  * The calendar offer. The two subscriptions keep fetching the feed; the file
  * is imported once and never fetched again, so it is set apart and says so.
  */
-function watchRow(ctx: AnswerContext, firm: boolean): string {
+function watchRow(ctx: AnswerContext, firm: boolean, partner = false): string {
   if (!calendarOffered(ctx)) return "";
   const path = `/cal/${encodeURIComponent(ctx.flightNumber)}/${encodeURIComponent(ctx.date)}.ics`;
   const webcal = `webcal://${ctx.host}${path}`;
   const google = `https://calendar.google.com/calendar/r?cid=${encodeURIComponent(webcal)}`;
   const heading = `${CALENDAR_OFFER_ID}-title`;
   const add = '<span class="sr-only">Add to </span>';
-  return ` <section id="${CALENDAR_OFFER_ID}" aria-labelledby="${heading}" class="mt-3 border-t border-subtle sm:mt-4 sm:pt-4"><details class="group/cal ${CALENDAR_FOLD}"><summary class="${CALENDAR_SUMMARY}">${CALENDAR_TITLE}${CHEVRON}</summary> <h3 id="${heading}" class="text-sm font-semibold text-primary max-sm:sr-only">${CALENDAR_TITLE}</h3> <p class="mt-1 text-sm text-secondary">${firm ? CALENDAR_LEAD_FIRM : CALENDAR_LEAD_PENDING}</p> <ul class="mt-3 flex flex-wrap gap-2"><li><a href="${esc(webcal)}" data-watch="webcal" class="${CALENDAR_BUTTON}">${add}Apple Calendar or Outlook</a></li> <li><a href="${esc(google)}" data-watch="google" target="_blank" rel="noopener noreferrer" class="${CALENDAR_BUTTON}">${add}Google Calendar</a></li></ul> <p class="mt-3 text-xs text-muted">${CALENDAR_LAG} Or <a href="${esc(path)}" data-watch="ics" download class="text-accent underline hover:no-underline">download the event as a file</a>, a one-time copy that will not update.</p>${noticeRow(ctx)}</details></section>`;
+  return ` <section id="${CALENDAR_OFFER_ID}" aria-labelledby="${heading}" class="mt-3 border-t border-subtle sm:mt-4 sm:pt-4"><details class="group/cal ${CALENDAR_FOLD}"><summary class="${CALENDAR_SUMMARY}">${CALENDAR_TITLE}${CHEVRON}</summary> <h3 id="${heading}" class="text-sm font-semibold text-primary max-sm:sr-only">${CALENDAR_TITLE}</h3> <p class="mt-1 text-sm text-secondary">${partner ? CALENDAR_LEAD_PARTNER : firm ? CALENDAR_LEAD_FIRM : CALENDAR_LEAD_PENDING}</p> <ul class="mt-3 flex flex-wrap gap-2"><li><a href="${esc(webcal)}" data-watch="webcal" class="${CALENDAR_BUTTON}">${add}Apple Calendar or Outlook</a></li> <li><a href="${esc(google)}" data-watch="google" target="_blank" rel="noopener noreferrer" class="${CALENDAR_BUTTON}">${add}Google Calendar</a></li></ul> <p class="mt-3 text-xs text-muted">${CALENDAR_LAG} Or <a href="${esc(path)}" data-watch="ics" download class="text-accent underline hover:no-underline">download the event as a file</a>, a one-time copy that will not update.</p>${noticeRow(ctx)}</details></section>`;
 }
 
 /** The notice control's wrapper, found by the page script. */
@@ -1213,7 +1234,7 @@ function degradedNote(message: string | undefined): string | null {
 /** The sentence a forecast card prints after its basis: a degraded lookup's
  * notice, else the swap caveat when an aircraft is already named, else when a
  * firm answer comes. Odds lowered for want of a Starlink plane say why
- * instead. A dated page's meta description reuses it word for word. */
+ * instead. A dated page's meta description prints it too. */
 export function forecastNote(body: CheckFlightBody, ctx: AnswerContext): string {
   return (
     degradedNote(body.message) ??
@@ -1223,6 +1244,16 @@ export function forecastNote(body: CheckFlightBody, ctx: AnswerContext): string 
       : checkAgainNote(ctx.aircraftTiming ?? AIRLINE_ASSIGNS, ctx.airlineName, ctx.daysOut))
   );
 }
+
+/** forecastNote as the card prints it. A date not on sale yet has its own
+ * words there, and a partner's flight never gets a firm answer from us; the
+ * meta description keeps the sentence for every date and number. */
+const cardNote = (body: CheckFlightBody, ctx: AnswerContext, partner = false): string =>
+  notOnSale(ctx)
+    ? NOT_ON_SALE_NOTE
+    : partner
+      ? (degradedNote(body.message) ?? "")
+      : forecastNote(body, ctx);
 
 /**
  * An answer that rests on the airline's own count at either end of it: none
@@ -1258,7 +1289,7 @@ function countedAnswer(
       : `Not yet for ${on}, by ${whose}`;
   const tone: AnswerTone = every ? "unknown" : probTier(0);
   const said = capitalize((body.message ?? "").replace(SHARE_LEAD, ""));
-  const note = forecastNote(body, ctx);
+  const note = cardNote(body, ctx);
   const next = every ? null : routeLine(ctx, { odds: 0 });
   const html = card(
     tone,
@@ -1613,14 +1644,22 @@ function answerCard(body: CheckFlightBody, ctx: AnswerContext): FlightAnswer {
     ? `Yes — every aircraft that flies ${fn} has Starlink`
     : `${capitalize(flightPhrase(pred.probability, n))} chance ${on} has Starlink`;
   // The headline already gives the number, so the API's "~N% Starlink probability:" lead goes.
+  const newNumber = body.confidence === "predicted" && n === 0 && !body.assignment?.tail_number;
+  const unseen = newNumber && ctx.unseen?.lastSeen === null;
+  // One a plane of ours has flown under is no partner's.
+  const partner = unseen && !ctx.lowOddsNote && isPartnerNumber(fn);
   const basis = ctx.lowOddsNote
     ? ""
     : body.confidence === "predicted"
       ? n > 0
         ? `Based on the aircraft on ${fmt(n)} recent ${fn} flights.`
-        : `We haven't seen ${fn} yet, so this is our estimate for flights like it.`
+        : partner
+          ? partnerNumberNote(fn)
+          : unseen
+            ? `We haven't seen ${fn} yet, so check the number. This is our estimate for flights like it.`
+            : `We haven't seen ${fn} yet, so this is our estimate for flights like it.`
       : capitalize((body.message ?? "").replace(SHARE_LEAD, ""));
-  const note = forecastNote(body, ctx);
+  const note = cardNote(body, ctx, partner);
   // A type rule's headline is the whole answer; the API's sentence would repeat it.
   const detail = typeRule
     ? ""
@@ -1631,7 +1670,16 @@ function answerCard(body: CheckFlightBody, ctx: AnswerContext): FlightAnswer {
     body.confidence === "predicted" && !body.assignment?.tail_number
       ? oddsNoteHtml(ctx.oddsNote, "mt-3 text-sm text-secondary")
       : "";
-  const html = card(tone, headline, `${detail}${planes}${next?.html ?? ""}${watchRow(ctx, false)}`);
+  // A yes for a type is said of any date; one nobody can book yet says so.
+  const today =
+    typeRule && notOnSale(ctx)
+      ? `<p class="mt-2 text-sm text-secondary">${NOT_ON_SALE_NOTE}</p>`
+      : "";
+  const html = card(
+    tone,
+    headline,
+    `${detail}${today}${planes}${next?.html ?? ""}${watchRow(ctx, false, partner)}`
+  );
   return typeRule
     ? { tone, headline, html, firm: false }
     : {

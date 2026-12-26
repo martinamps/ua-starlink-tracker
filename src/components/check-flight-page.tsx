@@ -48,7 +48,13 @@ import type {
   FlownAnswer,
   InvalidFlightQuery,
 } from "./check-flight/types";
-import { type UnseenFlight, unseenLead, unseenRule } from "./check-flight/unseen";
+import {
+  type UnseenFlight,
+  isPartnerNumber,
+  partnerNumberNote,
+  unseenLead,
+  unseenRule,
+} from "./check-flight/unseen";
 import { otherDatesLine, typeSettled, undatedOpening, usualAnswer } from "./check-flight/usual";
 import { Faq, type FaqEntry, JsonLd, breadcrumbJsonLd, scriptSafeJson } from "./faq";
 import { FlightSearchForm } from "./flight-search-form";
@@ -91,6 +97,8 @@ interface CheckFlightPageProps {
   unknownFlight?: string;
   /** Beside `unknownFlight`: its block's type rule says yes, and we never saw it fly. */
   unseen?: UnseenFlight;
+  /** Beside `unknownFlight`, where no such rule answers: we never saw it fly. */
+  neverSeen?: boolean;
   invalid?: InvalidFlightQuery;
   /** Address-bar text that was no flight of this site, exactly as typed, kept
    * in the form so the traveller corrects it rather than types it again. */
@@ -337,6 +345,7 @@ export default function CheckFlightPage({
   flight,
   unknownFlight,
   unseen,
+  neverSeen = false,
   invalid,
   typed,
   dated,
@@ -524,6 +533,10 @@ export default function CheckFlightPage({
       `${wholeDates(undatedOpening(flight, pageNowSec))}${typeSettled(flight) || flight.typeRule?.saysWhen ? "" : ` ${undatedLine(timing, airlineName)}`}`
     ) : fn && unseen ? (
       `${unseenLead(fn, unseen, pageNowSec)}. ${unseenRule(unseen)}`
+    ) : fn && neverSeen && isPartnerNumber(fn) ? (
+      partnerNumberNote(fn)
+    ) : fn && neverSeen ? (
+      `We haven't seen ${fn} yet. Check the number, then pick your travel date.`
     ) : fn ? (
       `Pick your travel date to check ${fn}.`
     ) : (

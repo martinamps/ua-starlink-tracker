@@ -90,7 +90,8 @@ function liveSite(cfg: AirlineConfig, feature: "checkFlightPage" | "routePlanner
 /**
  * A pair no airline here has flown nonstop: each airline's own planner search
  * for it, where that airline has a live planner and departs from both ends,
- * so a connection can still be found. Empty where none does.
+ * so a connection can still be found. Empty where none does. Alaska's planner
+ * plans none: it only lists a pair's nonstops.
  */
 export function hubPlannerSearches(
   getReader: (code: string) => ScopedReader,
@@ -102,7 +103,12 @@ export function hubPlannerSearches(
   return hubRouteAirlines().flatMap((cfg) => {
     const planner = liveSite(cfg, "routePlannerPage");
     const reader = getReader(cfg.code);
-    if (!planner || !reader.airportHasData(origin) || !reader.airportHasData(destination)) {
+    if (
+      !planner ||
+      !cfg.flightHistoryModel ||
+      !reader.airportHasData(origin) ||
+      !reader.airportHasData(destination)
+    ) {
       return [];
     }
     return [
