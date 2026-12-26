@@ -700,8 +700,8 @@ export interface ScopedReader {
    * named an aircraft there we could not read. */
   hasUnreadAircraft(variants: readonly string[], depDate: string, orLater?: boolean): boolean;
   /** Whether any lookup returned one of the flight's departures on that local
-   * date, with an aircraft or without; spans operatingPartners. */
-  wasDepartureReturned(variants: readonly string[], depDate: string): boolean;
+   * date (null: on any), with an aircraft or without; spans operatingPartners. */
+  wasDepartureReturned(variants: readonly string[], depDate: string | null): boolean;
 
   getQatarScheduleStats(): {
     total: number;

@@ -664,14 +664,15 @@ export function hasUnreadAircraft(
 
 /**
  * Did any lookup, of whichever date, return one of the flight's departures on
- * that local date. Every departure returned has its row here, marked or
- * cleared (noteUnreadAircraft), with or without an aircraft.
+ * that local date, or, with null, on any date the log still holds. Every
+ * departure returned has its row here, marked or cleared (noteUnreadAircraft),
+ * with or without an aircraft.
  */
 export function wasDepartureReturned(
   db: Database,
   airlines: readonly string[],
   variants: readonly string[],
-  depDate: string
+  depDate: string | null
 ): boolean {
   if (variants.length === 0) return false;
   const a = airlineIn(airlines);
@@ -679,9 +680,9 @@ export function wasDepartureReturned(
     return !!db
       .query(
         `SELECT 1 FROM unread_aircraft_log
-         WHERE ${a.sql} AND flight_number IN (${placeholders(variants)}) AND dep_date = ? LIMIT 1`
+         WHERE ${a.sql} AND flight_number IN (${placeholders(variants)}) ${depDate === null ? "" : "AND dep_date = ?"} LIMIT 1`
       )
-      .get(...a.params, ...variants, depDate);
+      .get(...a.params, ...variants, ...(depDate === null ? [] : [depDate]));
   } catch {
     return false;
   }

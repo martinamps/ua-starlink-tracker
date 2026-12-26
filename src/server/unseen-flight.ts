@@ -49,3 +49,18 @@ export function unseenFlight(
   if (lastSeen >= anchor - FLIGHT_UNSEEN_DAYS * DAY_SEC) return null;
   return { lastSeen: lastSeen || null };
 }
+
+/**
+ * Nothing of ours has ever shown the number, so a page may ask for a second
+ * look at it. Wider than unseenFlight, which reads schedules and logged planes:
+ * United's flights on planes without Starlink are seen by the ADS-B sweep
+ * alone, which writes no route, and a lookup can return a flight before its
+ * aircraft is named.
+ */
+export function neverSeen(cfg: AirlineConfig, reader: ScopedReader, flightNumber: string): boolean {
+  return (
+    unseenFlight(cfg, reader, flightNumber)?.lastSeen === null &&
+    reader.getAdsbFlightDrawsFor(flightNumber, 0).length === 0 &&
+    !reader.wasDepartureReturned(buildAirlineFlightNumberVariants(cfg, flightNumber), null)
+  );
+}

@@ -89,6 +89,29 @@ describe("a number we have never seen", () => {
     }
   });
 
+  test("nor one the ADS-B sweep saw fly, which writes no route", async () => {
+    db.query(
+      `INSERT INTO adsb_flight_draws (flight_number, tail_number, first_seen, last_seen)
+       VALUES ('UA2986', 'N28987', ?1, ?1)`
+    ).run(now - 40 * DAY_SEC);
+    expect(await page(SITES.united, "/check-flight/UA2986")).toContain(
+      "Pick your travel date to check UA2986."
+    );
+    expect(await page(SITES.united, `/check-flight/UA2986/${day(20)}`)).not.toMatch(
+      /check the number/i
+    );
+  });
+
+  test("nor one a look-up returned before its plane was named", async () => {
+    db.query(
+      `INSERT INTO unread_aircraft_log (airline, flight_number, dep_date, departure_airport, seen_at, cleared_at)
+       VALUES ('UA', 'UA2985', ?, 'DEN', 0, ?)`
+    ).run(day(1), now - 60);
+    for (const path of ["/UA2985", `/UA2985/${day(1)}`, `/UA2985/${day(20)}`]) {
+      expect(await page(SITES.united, `/check-flight${path}`)).not.toMatch(/check the number/i);
+    }
+  });
+
   test("nor one a look-up has found a plane on", () => {
     const body: CheckFlightBody = {
       hasStarlink: null,
