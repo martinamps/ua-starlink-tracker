@@ -11,6 +11,7 @@ import { type AheadNote, noAhead, yesAhead } from "../airlines/ahead-shares";
 import { aircraftName, normalizeAircraftType } from "../airlines/aircraft-families";
 import { AIRLINE_ASSIGNS, type AircraftTiming, checkAgainNote } from "../airlines/aircraft-timing";
 import type { OddsNote } from "../api/odds-note";
+import { type UnseenFlight, unseenLead, unseenRule } from "../components/check-flight/unseen";
 import {
   ageLabel,
   capitalize,
@@ -286,6 +287,8 @@ export interface AnswerContext {
   /** The answer's aircraft is a logged sighting read back, last seen then
    * (unix seconds); absent for an answer made now. */
   seenAt?: number;
+  /** A type rule's yes for a number we never saw fly, or not lately. */
+  unseen?: UnseenFlight;
   /** Host for webcal:// links. */
   host: string;
   /** This answer's own page: canonical host, with its date and leg. Absent
@@ -310,7 +313,8 @@ export interface FlightAnswer {
   /** The legs a no is for ("LAX → MCO"), where it isn't for the whole day. */
   noLegs?: string[];
   /** What we hold of the legs that the headline leaves out, short enough for a
-   * preview: all beside a no's, and beside a yes's those that may not fly. */
+   * preview: all beside a no's, and beside a yes's those that may not fly.
+   * Beside a flight we haven't seen: what is true if it flies. */
   rest?: string;
   /** A forecast's figure as its headline prints it ("74%", "<1%"). */
   odds?: string;
@@ -1231,6 +1235,10 @@ export function answerTails(body: CheckFlightBody): string[] {
 export const shareOffered = (body: CheckFlightBody, ctx: AnswerContext) =>
   !!ctx.shareUrl && !body.error && !datePassed(ctx);
 
+/** Every aircraft that can fly the number has Starlink, by its type alone. */
+export const typeRuleYes = (body: CheckFlightBody): boolean =>
+  body.confidence === "type" && (body.prediction?.probability ?? 0) >= 1 && !body.airline_count;
+
 /** The answer card, with the share control as its last line for every verdict alike. */
 export function renderFlightAnswer(body: CheckFlightBody, ctx: AnswerContext): FlightAnswer {
   const answer = answerCard(body, ctx);
@@ -1497,7 +1505,20 @@ function answerCard(body: CheckFlightBody, ctx: AnswerContext): FlightAnswer {
 
   // A type rule is a yes for every aircraft that can fly the number, not a forecast.
   const n = pred.n_observations ?? 0;
-  const typeRule = body.confidence === "type" && pred.probability >= 1 && !body.airline_count;
+  const typeRule = typeRuleYes(body);
+  // It knows the number's block, not whether the number flies. No calendar
+  // offer: its event gives the plain yes (src/utils/ics.ts).
+  if (typeRule && ctx.unseen) {
+    const headline = unseenLead(fn, ctx.unseen, ctx.nowSec);
+    const rest = unseenRule(ctx.unseen);
+    return {
+      tone: "unknown",
+      headline,
+      firm: false,
+      rest,
+      html: card("unknown", headline, `<p class="mt-2 text-sm text-secondary">${esc(rest)}</p>`),
+    };
+  }
   const tone: AnswerTone = typeRule ? "yes" : probTier(pred.probability);
   const headline = typeRule
     ? `Yes — every aircraft that flies ${fn} has Starlink`

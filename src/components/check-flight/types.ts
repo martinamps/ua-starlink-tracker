@@ -11,6 +11,7 @@ import type {
 } from "../../client/flight-answer";
 import type { RouteUnread } from "../../observability/view-words";
 import type { TypeOutlookRef } from "../outlook-copy";
+import type { UnseenFlight } from "./unseen";
 
 export interface FlightRouteFact {
   departure_airport: string;
@@ -175,6 +176,8 @@ export interface FlightFacts {
      * number in the band: `per` names the airline whose chart counted it, on
      * `asOf`, or is null where the share is the tails we list. */
     fleetWide?: { per: string; asOf: string } | { per: null; asOf: null };
+    /** Set beside a yes for a number we haven't seen lately. */
+    unseen?: UnseenFlight;
   } | null;
   aircraftTypes: string[];
   /** Newest flown departure of the number on a plane we held as Starlink when
@@ -308,6 +311,8 @@ export interface DatedAnswer {
   /** Said under odds that rest mostly on other planes than one now flying the
    * route (src/api/odds-note.ts); never beside a plane's own answer. */
   oddsNote?: OddsNote;
+  /** The type rule's yes is for a number we never saw fly, or not lately. */
+  unseen?: UnseenFlight;
   /** Why the odds are lower than the flight's usual ones: no Starlink plane is
    * down to fly it (src/outlook/unassigned-odds.ts). */
   lowOddsNote?: string;
