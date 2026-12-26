@@ -13,6 +13,7 @@ import type { ScopedReader } from "../database/reader";
 import { predictLeg, predictLegDraws, soleLeg } from "../scripts/starlink-predictor";
 import { toIata } from "../utils/airport-code";
 import { airportLocalDate } from "../utils/airport-tz";
+import { resolveTailVerdict } from "./flight-verdict";
 
 /** Rows a page lists: enough to count at a glance, few enough to read on a phone. */
 export const LATEST_FLIGHTS_SHOWN = 8;
@@ -31,7 +32,15 @@ export interface LatestFlight {
   starlink: boolean;
   /** It is counted on a listing our checks haven't verified: "Probably". */
   probably?: true;
+  /** It is listed and doesn't count yet, and no reading of ours speaks against
+   * it: neither a yes nor a no, as among the next departures. */
+  unconfirmed?: true;
 }
+
+/** A listing of the tail that doesn't count yet, with no reading against it. */
+const listingWaits = (reader: ScopedReader, tail: string, nowSec: number) =>
+  reader.assignedTails.getStarlinkPlaneByTail(tail)?.held === 1 &&
+  resolveTailVerdict(reader, tail, nowSec, false).hasStarlink === null;
 
 export function latestFlights(
   reader: ScopedReader,
@@ -69,7 +78,9 @@ export function latestFlights(
   return rows
     .sort((a, b) => b.t - a.t)
     .slice(0, LATEST_FLIGHTS_SHOWN)
-    .map(({ t: _, ...row }) => row);
+    .map(({ t: _, ...row }) =>
+      !row.starlink && listingWaits(reader, row.tail, nowSec) ? { ...row, unconfirmed: true } : row
+    );
 }
 
 /**

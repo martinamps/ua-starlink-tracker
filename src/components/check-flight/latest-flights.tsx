@@ -13,19 +13,27 @@ import { LINK, Section } from "../layout";
 import { tailHref } from "../tail-link";
 import { fmt, monthDay, weekdayName } from "../ui/format";
 
-/** "3 of the last 8 UA1492 departures we saw were on a plane that has Starlink now." */
+/** "3 of the last 8 UA1492 departures we saw were on a plane that has Starlink now."
+ * A plane whose listing doesn't count yet is counted beside them, never as one
+ * without Starlink. */
 export function latestFlightsCount(fn: string, flights: readonly LatestFlight[]): string {
   const n = flights.length;
   const k = flights.filter((f) => f.starlink).length;
   const guessed = flights.filter((f) => f.starlink && f.probably).length;
+  const waits = flights.filter((f) => f.unconfirmed).length;
   if (n === 1) {
+    if (waits === 1) {
+      return `The last ${fn} departure we saw was on a plane whose Starlink isn't confirmed yet.`;
+    }
     const has = k === 0 ? "doesn't have" : guessed > 0 ? "probably has" : "has";
     return `The last ${fn} departure we saw was on a plane that ${has} Starlink now.`;
   }
   const count = `${fmt(k)} of the last ${fmt(n)} ${fn} departures we saw ${k === 1 ? "was" : "were"} on a plane that`;
-  if (guessed === 0) return `${count} has Starlink now.`;
-  if (guessed === k) return `${count} probably has Starlink now.`;
-  return `${count} has Starlink now, or probably has it (${fmt(guessed)}).`;
+  const beside =
+    waits > 0 ? `; ${fmt(waits)} ${waits === 1 ? "was" : "were"} on one not confirmed yet` : "";
+  if (guessed === 0) return `${count} has Starlink now${beside}.`;
+  if (guessed === k) return `${count} probably has Starlink now${beside}.`;
+  return `${count} has Starlink now, or probably has it (${fmt(guessed)})${beside}.`;
 }
 
 /**
@@ -114,7 +122,13 @@ export function LatestFlights({
                 <span
                   className={`shrink-0 whitespace-nowrap ${f.probably ? "text-secondary" : f.starlink ? "text-success" : "text-muted"}`}
                 >
-                  {f.probably ? "Probably Starlink" : f.starlink ? "Starlink" : "No Starlink"}
+                  {f.probably
+                    ? "Probably Starlink"
+                    : f.starlink
+                      ? "Starlink"
+                      : f.unconfirmed
+                        ? "Not confirmed"
+                        : "No Starlink"}
                 </span>
               </li>{" "}
             </React.Fragment>
