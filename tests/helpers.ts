@@ -45,14 +45,15 @@ export function snapshotInMemory(file = TEST_DB): Database {
 }
 
 /**
- * Closes a Playwright browser, then makes Bun collect at once. Bun 1.3.13 (the
- * pin) closes a spawned child's pipe descriptors when the child exits and a
- * second time when the collector reaches its handle, seconds later. By then
- * the kernel may have given the same numbers to a later test file's snapshot
- * handle: every lock on it then fails EBADF, SQLite reports "disk I/O error"
- * and the pages that read it answer 500, at random. Collecting here lands the
- * second close while the numbers are still nobody's. The pause between the
- * two passes lets the finalizers queued by the first one run.
+ * Closes a Playwright browser, then makes Bun collect at once. Bun 1.3.13, on
+ * which GitHub's check ran until Dec 2026, closes a spawned child's pipe
+ * descriptors when the child exits and a second time when the collector
+ * reaches its handle, seconds later. By then the kernel may have given the same
+ * numbers to a later test file's snapshot handle: every lock on it then fails
+ * EBADF, SQLite reports "disk I/O error" and the pages that read it answer 500,
+ * at random. Collecting here lands the second close while the numbers are still
+ * nobody's. The pause between the two passes lets the finalizers queued by the
+ * first one run.
  */
 export async function closeBrowser(browser: { close(): Promise<void> } | undefined): Promise<void> {
   await browser?.close();

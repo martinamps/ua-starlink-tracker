@@ -47,23 +47,34 @@ const STATS = {
   mainline: { total: 100, starlink: 0, unverified: 0, percentage: 0 },
 } as unknown as FleetStats;
 
-/** The hourly read at `at`: the sheet lists the filler and `tails`. */
-function sheet(db: Database, at: number, tails: readonly string[], filler = FILLER): string | null {
+/** The hourly read at `at`: the sheet lists the filler and `tails`, those in
+ * `tab2` on a second tab, which `unread` says this read couldn't open. */
+function sheet(
+  db: Database,
+  at: number,
+  tails: readonly string[],
+  filler = FILLER,
+  o: { tab2?: readonly string[]; unread?: boolean } = {}
+): string | null {
   setSystemTime(new Date(at * 1000));
+  const all = [...filler, ...tails].filter((t) => !(o.unread && o.tab2?.includes(t)));
   const refusal = updateDatabase(
     db,
     100,
-    [...filler, ...tails].map((TailNumber) => ({
+    all.map((TailNumber) => ({
       TailNumber,
       Aircraft: "Boeing 737-900",
       WiFi: "StrLnk",
-      sheet_gid: "100",
+      sheet_gid: o.tab2?.includes(TailNumber) ? "200" : "100",
       sheet_type: "739",
       fleet: "mainline",
       OperatedBy: "United Airlines",
     })) as never,
     STATS,
-    "UA"
+    "UA",
+    undefined,
+    undefined,
+    o.unread ? { tabs: [{ gid: "200", fleet: "mainline" }], readTails: new Set(all) } : undefined
   );
   reconcileConsensus(db, at);
   return refusal;
@@ -301,6 +312,131 @@ describe("more than fifteen planes in a day", () => {
     const left = FILLER.slice(0, 25).filter((t) => counts(db, t));
     expect(left.length).toBeGreaterThanOrEqual(10);
     expect(heldSheetChanges(db, "UA").dropped).toEqual(left);
+    // Time lets none of them go: only a person, or the sheet, does.
+    for (const d of [20, 31, 45]) sheet(db, T0 + d * DAY, [], FILLER.slice(25));
+    expect(heldSheetChanges(db, "UA").dropped).toEqual(left);
+    expect(left.every((t) => counts(db, t))).toBe(true);
+    db.close();
+  });
+
+  test("a slip that is taken back leaves nothing behind", () => {
+    for (const n of [SHEET_DAILY_LIMIT, SHEET_DAILY_LIMIT + 5]) {
+      const db = start();
+      const slip = many(n);
+      const rest = FILLER.slice(1);
+      sheet(db, T0, []);
+      sheet(db, T0 + HOUR, slip);
+      // Taken back within the hour, on a day the sheet drops one plane for good.
+      sheet(db, T0 + 2 * HOUR, [], rest);
+      expect(heldSheetChanges(db, "UA")).toEqual({ added: [], dropped: [] });
+      expect(counts(db, FILLER[0])).toBe(false);
+      // A plane listed for real that day counts a day later, and none of the slip does.
+      for (const at of [T0 + 6 * HOUR, T0 + 3 * DAY, T0 + 40 * DAY]) sheet(db, at, [X], rest);
+      expect(counts(db, X)).toBe(true);
+      expect(slip.some((t) => counts(db, t))).toBe(false);
+      db.close();
+    }
+  });
+
+  test("a slip taken back in steps, or with a sign against its planes, leaves nothing either", () => {
+    const slip = many(SHEET_DAILY_LIMIT);
+    const rest = FILLER.slice(1);
+    for (const against of [
+      () => {},
+      (db: Database, t: string) => mark(db, t, "in_mod", T0 + HOUR),
+      (db: Database, t: string) => read(db, t, T0 + 90 * 60, "Viasat"),
+    ]) {
+      const db = start();
+      sheet(db, T0, []);
+      sheet(db, T0 + HOUR, slip);
+      for (const t of slip) against(db, t);
+      sheet(db, T0 + 2 * HOUR, slip.slice(5));
+      // A restart changes nothing.
+      migrate(db);
+      sheet(db, T0 + 3 * HOUR, [], rest);
+      expect(heldSheetChanges(db, "UA")).toEqual({ added: [], dropped: [] });
+      // Nor does it use up the day's limit for a plane that is really gone.
+      for (const at of [T0 + 4 * HOUR, T0 + 30 * DAY]) {
+        sheet(db, at, [], FILLER.slice(2));
+        expect([...FILLER.slice(0, 2), ...slip].some((t) => counts(db, t))).toBe(false);
+      }
+      db.close();
+    }
+  });
+
+  test("of a slip that is partly taken back, what still stands counts once it is few enough", () => {
+    const db = start();
+    const slip = many(SHEET_DAILY_LIMIT + 5);
+    sheet(db, T0, slip);
+    sheet(db, T0 + HOUR, slip.slice(0, SHEET_DAILY_LIMIT + 1));
+    sheet(db, T0 + 2 * DAY, slip.slice(0, SHEET_DAILY_LIMIT + 1));
+    expect(slip.some((t) => counts(db, t))).toBe(false);
+    sheet(db, T0 + 3 * DAY, slip.slice(0, 8));
+    expect(slip.filter((t) => counts(db, t))).toEqual(slip.slice(0, 8));
+    db.close();
+  });
+
+  test("a listing on a tab we can't read waits for a read that still shows it", () => {
+    const db = start();
+    const slip = many(SHEET_DAILY_LIMIT - 1);
+    const tab2 = [...slip, X];
+    sheet(db, T0, tab2, FILLER, { tab2 });
+    // The slip is taken back while the tab can't be read.
+    for (const h of [1, 24, 40, 72]) {
+      sheet(db, T0 + h * HOUR, [X], FILLER, { tab2, unread: true });
+      expect(tab2.some((t) => counts(db, t))).toBe(false);
+    }
+    sheet(db, T0 + 73 * HOUR, [X], FILLER.slice(1), { tab2 });
+    expect(counts(db, X)).toBe(true);
+    expect([FILLER[0], ...slip].some((t) => counts(db, t))).toBe(false);
+    expect(heldSheetChanges(db, "UA").dropped).toEqual([]);
+    db.close();
+  });
+
+  test("gone at once and put back, a plane that united.com showed otherwise is still held back", () => {
+    const db = start();
+    sheet(db, T0, [X]);
+    read(db, X, T0 + 30 * HOUR, "Viasat");
+    sheet(db, T0 + 2 * DAY, [X]);
+    sheet(db, T0 + 3 * DAY, [], FILLER.slice(20));
+    expect(heldSheetChanges(db, "UA").dropped).toEqual([...FILLER.slice(0, 20), X]);
+    for (const d of [4, 6, 12]) {
+      sheet(db, T0 + d * DAY, [X]);
+      expect(counts(db, X), `day ${d}`).toBe(false);
+      expect(FILLER.every((t) => counts(db, t))).toBe(true);
+    }
+    db.close();
+  });
+
+  test("a removal that waits isn't let through because one of its planes stops counting", () => {
+    const db = start();
+    const gone = many(SHEET_DAILY_LIMIT + 1);
+    // Listed a few a day, so none of them waits for a person.
+    for (const d of [0, 2]) sheet(db, T0 + d * DAY, gone.slice(0, d ? undefined : 8));
+    sheet(db, T0 + 4 * DAY, gone);
+    expect(gone.every((t) => counts(db, t))).toBe(true);
+    sheet(db, T0 + 5 * DAY, []);
+    read(db, gone[0], T0 + 5 * DAY + HOUR, "Viasat");
+    for (const d of [6, 40]) {
+      sheet(db, T0 + d * DAY, []);
+      expect(counts(db, gone[0])).toBe(false);
+      expect(heldSheetChanges(db, "UA").dropped).toEqual(gone);
+    }
+    db.close();
+  });
+
+  test("gone from two tabs stay while one of them can't be read", () => {
+    const db = start();
+    const gone = FILLER.slice(0, SHEET_DAILY_LIMIT + 5);
+    const tab2 = FILLER.filter((_, i) => i % 2 === 0);
+    const rest = FILLER.slice(gone.length);
+    sheet(db, T0, [], FILLER, { tab2 });
+    sheet(db, T0 + HOUR, [], rest, { tab2 });
+    for (const unread of [true, false, false]) {
+      sheet(db, T0 + 2 * HOUR, [], rest, { tab2, unread });
+      expect(heldSheetChanges(db, "UA").dropped).toEqual(gone);
+      expect(gone.every((t) => counts(db, t))).toBe(true);
+    }
     db.close();
   });
 });

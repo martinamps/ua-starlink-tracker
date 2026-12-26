@@ -315,7 +315,7 @@ describe("the hold", () => {
     // Listed again later, with no note: it counts as any listing does, a day on.
     updateDatabase(db, 2, rows, STATS, "UA", []);
     expect(countStarlinkPlanes(db, "UA")).toBe(1);
-    settleListings(db, unixNow() + DAY_SEC);
+    settleListings(db, unixNow() + DAY_SEC, undefined, new Set(["N94750"]));
     expect(countStarlinkPlanes(db, "UA")).toBe(2);
     db.close();
   });

@@ -184,6 +184,8 @@ interface FleetPageProps {
   hangarReplay?: HangarReplayData | null;
   /** The /routes coastline image; without it the in-the-air block draws no map. */
   basemapHref?: string | null;
+  /** The schedule's own newest write (epoch seconds), for the in-the-air block. */
+  scheduleAt: number | null;
   /** The answer to /fleet?q=, when the visit carried one. */
   search?: FleetSearchResult | null;
   /** The query as typed, refilled into the box. */
@@ -232,6 +234,7 @@ export default function FleetPage({
   installRateHref = null,
   hangarReplay = null,
   basemapHref = null,
+  scheduleAt,
   search = null,
   searchValue,
   asOf,
@@ -411,7 +414,7 @@ export default function FleetPage({
         airlineCounts={airlineCounts}
         replay={hangarReplay}
       />{" "}
-      <InTheAir pulse={data.pulse} site={site} basemapHref={basemapHref} />{" "}
+      <InTheAir pulse={data.pulse} site={site} basemapHref={basemapHref} scheduleAt={scheduleAt} />{" "}
       <InstallPaceSection pace={data.installPace} projectionHref={installRateHref} />{" "}
       <InstallPipelineSection
         progress={data.progress}

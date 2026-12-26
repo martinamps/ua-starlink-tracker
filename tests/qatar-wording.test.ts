@@ -16,11 +16,13 @@ import {
   heldBackCount,
   qatarEquipment,
   qatarHeldBackTails,
+  qatarPhaseBrief,
   qatarPhaseNote,
   qatarProgrammeState,
   wifiPhaseFamilies,
 } from "../src/airlines/registry";
 import { airlineOwnCount, factsForCode, formatFactDate } from "../src/airlines/rollout-facts";
+import { qatarEquipmentClass } from "../src/api/qatar-status";
 import { reconcileTypeDeterministicFleets } from "../src/database/database";
 import { createApp } from "../src/server/app";
 import { bodyOf, makeFreshDb, mcpTool } from "./helpers";
@@ -139,6 +141,73 @@ describe("the programme state is read from the phase table and the held-back lis
       expect(callsComplete(old, "777"), old).not.toBeNull();
     }
     expect(callsComplete("787-8 done · 787-9 installing", "787-8")).not.toBeNull();
+  });
+});
+
+describe("the hub home's short lines on Qatar", () => {
+  const typesUnder = (label: string, lines = qatarPhaseBrief()) =>
+    (lines.find((l) => l.label === label)?.types ?? "").split(", ").filter(Boolean);
+  const named = (type: string) => (type === "new A321neo" ? "A321" : type);
+
+  test("every passenger type stands under the one label its phase and held-back list allow", () => {
+    const label = (family: string, phase: string) => {
+      if (phase === "negative") return "No plan announced";
+      if (phase !== "confirmed") return "Maybe, unconfirmed";
+      return HELD_TYPES.includes(shortName(family)) ? "Most" : "Yes";
+    };
+    const want = Object.entries(wifiPhaseFamilies("QR") ?? {})
+      .filter(([family]) => !/^B7\d7F$/.test(family))
+      .map(([family, phase]) => `${shortName(family)}: ${label(family, phase)}`);
+    const got = qatarPhaseBrief().flatMap((l) =>
+      typesUnder(l.label).map((type) => `${named(type)}: ${l.label}`)
+    );
+    expect(want.length).toBeGreaterThan(5);
+    expect(got.sort()).toEqual(want.sort());
+  });
+
+  test("a label agrees with the answer a flight on that type gets", () => {
+    const codes = ["77W", "77L", "359", "351", "788", "789", "321", "388", "332", "333", "320"];
+    const answer = {
+      Yes: "yes",
+      Most: "yes",
+      "Maybe, unconfirmed": /rolling|unknown/,
+      "No plan announced": "no",
+    };
+    for (const code of codes) {
+      const type = shortName(qatarEquipment(code)?.family ?? "");
+      const line = qatarPhaseBrief().find((l) => typesUnder(l.label).map(named).includes(type));
+      expect(line, code).toBeDefined();
+      expect(qatarEquipmentClass(code), code).toMatch(answer[line?.label as keyof typeof answer]);
+    }
+  });
+
+  test("a type moves with its phase, in the lines and the note alike, and no line is empty", () => {
+    const phases = { ...(wifiPhaseFamilies("QR") ?? {}), "B787-9": "confirmed", A380: "rolling" };
+    const state = qatarProgrammeState(phases as Parameters<typeof qatarProgrammeState>[0], []);
+    const lines = qatarPhaseBrief(state);
+    expect(lines.map((l) => l.label)).toEqual(["Yes", "Maybe, unconfirmed", "No plan announced"]);
+    expect(typesUnder("Yes", lines)).toContain("787-9");
+    expect(typesUnder("Maybe, unconfirmed", lines)).toContain("A380");
+    expect(typesUnder("No plan announced", lines)).not.toContain("A380");
+    expect(qatarPhaseNote(state)).toContain(". The A330, A320, 737 and freighters are not in ");
+  });
+
+  test("the row shows the lines, folds the whole note under them, and leads to Qatar's page", async () => {
+    const html = (await bodyOf(createApp(seed()), "/", HUB)).text;
+    const list = html.slice(html.indexOf("Where each tracked rollout stands"));
+    const at = list.indexOf(">Qatar Airways</a>");
+    const row = list.slice(list.lastIndexOf("<li", at), list.indexOf("</li>", at));
+    const [open, fold] = row.split("<details>");
+    const shown = textOf(open);
+    for (const l of qatarPhaseBrief()) expect(shown).toContain(`${l.label}: ${l.types}`);
+    expect(shown).not.toContain(qatarPhaseNote());
+    expect(open).toContain('href="/airlines/qatar"');
+    expect(open).toContain('href="#check"');
+    expect(html).toContain('id="check"');
+    expect(textOf(fold)).toContain(`Details, dates and sources ${qatarPhaseNote()}`);
+    expect(fold).toContain('href="/airlines/qatar"');
+    // The one row that folds: every other airline's text stands open.
+    expect(list.slice(0, list.indexOf("</ul>")).split("<details").length - 1).toBe(1);
   });
 });
 

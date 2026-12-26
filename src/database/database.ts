@@ -360,6 +360,22 @@ const FIRST_FLIGHTS_DDL = `
   CREATE INDEX IF NOT EXISTS idx_ff_airline ON first_flights(airline, departed_at);
 `;
 
+// The scheduled departures of legs updateFlights held back for overlapping
+// another of the plane's legs (withoutOverlappingLegs). A held leg never
+// reaches upcoming_flights, so departure_log can't see it either, and the
+// plane may have flown it: recordFirstFlights abstains for a tail with one
+// between its install date and the flight it would name. Trimmed with
+// departure_log, whose window covers the watch's 14-day gate.
+const OVERLAP_HELD_LEGS_DDL = `
+  CREATE TABLE IF NOT EXISTS overlap_held_legs (
+    tail_number TEXT NOT NULL,
+    airline TEXT NOT NULL,
+    departure_time INTEGER NOT NULL,
+    held_at INTEGER NOT NULL,
+    PRIMARY KEY (tail_number, airline, departure_time)
+  );
+`;
+
 export type VerificationSource = "united" | "flightradar24" | "spreadsheet" | "alaska" | "qatar";
 
 export interface VerificationLogEntry {
@@ -582,6 +598,7 @@ export function setupTables(db: Database) {
   migrateFirstFlightsKey(db);
   // When takeBackFirstFlights found the claim wrong; NULL while it stands.
   addColumn(db, "first_flights", "withdrawn_at", "INTEGER");
+  db.exec(OVERLAP_HELD_LEGS_DDL);
 
   // Persistent FR24 route lookup cache. Append-only: builds route knowledge over
   // time (which routes a flight number operates, durations) and reduces FR24 calls.
@@ -1431,16 +1448,23 @@ function sheetHeldTabs(db: Database, airline: string): ReadonlySet<string> {
   }
 }
 
-/** Meta key: when the sheet's drops of the last 30 days were let through, as
- * a JSON array of unix seconds (holdDrops). */
+/** Meta key: when the sheet's drops of the last 30 days, or of those before the
+ * oldest one still held, were let through, as a JSON array of unix seconds
+ * (holdDrops). */
 const SHEET_DROPS_META = "sheetDrops";
 
-function acceptedDrops(db: Database, airline: string, now: number): number[] {
+/** `oldestHeld`: a held drop is weighed with the drops of its own day, so those
+ * are kept for as long as it waits. */
+function acceptedDrops(
+  db: Database,
+  airline: string,
+  now: number,
+  oldestHeld: number | null
+): number[] {
+  const from = Math.min(now, oldestHeld ?? now) - TRAILING_WINDOW_SEC;
   try {
     const times: unknown = JSON.parse(getMeta(db, SHEET_DROPS_META, airline) ?? "[]");
-    return Array.isArray(times)
-      ? times.map(Number).filter((t) => t > now - TRAILING_WINDOW_SEC && t <= now)
-      : [];
+    return Array.isArray(times) ? times.map(Number).filter((t) => t > from && t <= now) : [];
   } catch {
     return [];
   }
@@ -1449,8 +1473,12 @@ function acceptedDrops(db: Database, airline: string, now: number): number[] {
 /**
  * Decide on the planes the sheet's read lists no more, before their rows go
  * (listing-rule.ts):
- *  - too many at once, and every one of them stays as it is, marked
+ *  - too many planes that count, gone at once, stay as they are, marked
  *    `missing_since`, until a person has looked;
+ *  - one that doesn't count moves no count: it uses up none of that limit and
+ *    goes, so a slip that is taken back leaves nothing behind. Only while many
+ *    wait does it stay too where our reads speak against the listing, since
+ *    back on the sheet it would be a new listing that they no longer speak to;
  *  - one whose last answers from united.com were Starlink stays on those, as a
  *    find of our own: the sheet's cell never was all that counted it;
  *  - any other goes with its row.
@@ -1465,10 +1493,12 @@ function settleDrops(
 ): Set<string> {
   const listed = new Set(listedNow.map((a) => a.TailNumber ?? ""));
   const held = hold.isHeld ? `(${hold.isHeld})` : "0";
-  const missing = (
+  const rows = (
     db
       .query(
         `SELECT TailNumber AS tail, missing_since, ${held} AS held_tab,
+                ${equippedSql("starlink_planes")} AS counts,
+                COALESCE(listing_hold, 'other_reading') = 'other_reading' AS read_against,
                 (verified_wifi IS 'Starlink' OR (
                   SELECT COUNT(*) = 2 AND MIN(has_starlink) = 1 FROM (
                     SELECT has_starlink FROM starlink_verification_log
@@ -1478,17 +1508,36 @@ function settleDrops(
          FROM starlink_planes WHERE ${SHEET_ROSTER_WHERE}`
       )
       .all(...hold.heldParams, airline) as Array<
-      MissingRow & { held_tab: number; read_starlink: number }
+      MissingRow & {
+        held_tab: number;
+        counts: number;
+        read_against: number;
+        read_starlink: number;
+      }
     >
-  ).filter((r) => !listed.has(r.tail) && (r.held_tab !== 1 || hold.readTails?.has(r.tail)));
-
-  const accepted = acceptedDrops(db, airline, now);
-  const stays = holdDrops(missing, accepted, now);
+  ).filter((r) => !listed.has(r.tail));
+  const isRead = (r: { tail: string; held_tab: number }) =>
+    r.held_tab !== 1 || !!hold.readTails?.has(r.tail);
+  const missing = rows.filter(isRead);
+  const weighs = (r: { counts: number; missing_since: number | null }) =>
+    r.counts === 1 || r.missing_since !== null;
+  // Held before, and on a tab this read couldn't read: still held, and still
+  // part of the change a person has to look at.
+  const waiting = rows.filter((r) => !isRead(r) && r.missing_since !== null);
+  const since = [...missing, ...waiting].flatMap((r) => r.missing_since ?? []);
+  const accepted = acceptedDrops(db, airline, now, since.length ? Math.min(...since) : null);
+  const stays = holdDrops(
+    missing.filter(weighs),
+    [...accepted, ...waiting.flatMap((r) => r.missing_since ?? [])],
+    now
+  );
+  if (stays.size > 0) for (const m of missing) if (m.read_against === 1) stays.add(m.tail);
   const list = (tails: Iterable<string>) => JSON.stringify([...tails]);
   // A plane the sheet lists again is missing no more.
-  db.query(`UPDATE starlink_planes SET missing_since = NULL WHERE ${SHEET_ROSTER_WHERE}`).run(
-    airline
-  );
+  db.query(
+    `UPDATE starlink_planes SET missing_since = NULL
+     WHERE ${SHEET_ROSTER_WHERE} AND TailNumber NOT IN (SELECT value FROM json_each(?))`
+  ).run(airline, list(waiting.map((r) => r.tail)));
   const mark = db.query(
     `UPDATE starlink_planes SET missing_since = ? WHERE ${SHEET_ROSTER_WHERE} AND TailNumber = ?`
   );
@@ -1506,7 +1555,12 @@ function settleDrops(
       tails: ours,
     });
   }
-  setMeta(db, SHEET_DROPS_META, JSON.stringify([...accepted, ...goes.map(() => now)]), airline);
+  setMeta(
+    db,
+    SHEET_DROPS_META,
+    JSON.stringify([...accepted, ...goes.filter(weighs).map(() => now)]),
+    airline
+  );
   return stays;
 }
 
@@ -1946,7 +2000,9 @@ export function updateDatabase(
     ).run(airline);
     noteListingsDropped(db, airline, listedBefore);
     restoreSettles(db, airline, takenBack, now);
-    if (airline === "UA") settleListings(db, now);
+    if (airline === "UA") {
+      settleListings(db, now, undefined, new Set(starlinkAircraft.map((a) => a.TailNumber ?? "")));
+    }
 
     if (airline === "UA") operatorOverrides = applyExpressOperatorsFromFlights(db);
   })();
@@ -2462,6 +2518,12 @@ export function getDailyInstalls(
  *     own 30-day retention. Past that the veto has nothing left to see and
  *     could not refute a fabricated first even in principle.
  *
+ * departure_log only archives stored rows, and updateFlights holds back a
+ * plane's legs that overlap another of its legs (withoutOverlappingLegs), so
+ * a leg the plane may have flown can be missing from it. A held leg between
+ * DateFound and the candidate (overlap_held_legs) is a departure the veto
+ * cannot see, so the watch abstains for that tail as well.
+ *
  * Only a lasting count names a first flight (lastingEquippedSql): a count on
  * a shop exit alone can be taken back five days on, and a row here would
  * outlive it.
@@ -2523,6 +2585,12 @@ export function recordFirstFlights(db: Database, now = unixNow()): FirstFlight[]
                AND fal.withdrawn_at IS NULL
                AND ${mainlineFerrySql("fal.flight_number", "c.fleet")}
            )
+       )
+       AND NOT EXISTS (
+         SELECT 1 FROM overlap_held_legs h
+         WHERE h.tail_number = c.tail_number AND h.airline = c.airline
+           AND h.departure_time >= strftime('%s', c.date_found)
+           AND h.departure_time < c.departed_at
        )`
     )
     .all(...enabled, now, now) as FirstFlightCandidate[];
@@ -3105,6 +3173,17 @@ export function updateFlights(db: Database, tailNumber: string, given: FlightWri
     // Before the archive, which counts a stored leg whose time has passed as flown.
     notePlaneCancellations(db, airline, tailNumber, cancelled, dated, now);
     archivePastDepartures(db, now, tailNumber);
+    // departure_log never sees a held leg; the first-flight watch reads these.
+    if (held > 0) {
+      const kept = new Set(valid);
+      const noteHeld = db.query(
+        `INSERT OR IGNORE INTO overlap_held_legs (tail_number, airline, departure_time, held_at)
+         VALUES (?, ?, ?, ?)`
+      );
+      for (const f of collapsed) {
+        if (!kept.has(f)) noteHeld.run(tailNumber, airline, f.departure_time, now);
+      }
+    }
     // A flight taken off this plane changes its dated page as much as one
     // put on, and only the second reaches the aircraft log's writer.
     const dropped = db
@@ -3284,6 +3363,9 @@ export function archivePastDepartures(db: Database, now = unixNow(), tailNumber?
   // lock, so it stays off the read path and off every per-tail refresh.
   if (!tailNumber) {
     db.query("DELETE FROM departure_log WHERE departed_at < ?").run(now - TRAILING_WINDOW_SEC);
+    db.query("DELETE FROM overlap_held_legs WHERE departure_time < ?").run(
+      now - TRAILING_WINDOW_SEC
+    );
     pruneAssignmentLog(db, now);
   }
   return changes;

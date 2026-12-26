@@ -105,7 +105,7 @@ import {
   oddsReplay,
   projectedOdds,
   projectsOnDate,
-  sightingTally,
+  sightingTallySteps,
 } from "./starlink-predictor";
 
 /** Days before the departure's day that the odds are priced. 2 is the
@@ -330,13 +330,19 @@ export function tabulate(departures: readonly Priced[]): CalibrationRun["rows"] 
 }
 
 export function tabulateTypes(departures: ScoredDeparture[]): TypeRow[] {
-  const families = [...new Set(departures.map((d) => d.family))].sort();
-  return families
+  const byFamily = new Map<string, ScoredDeparture[]>();
+  for (const d of departures) {
+    const list = byFamily.get(d.family);
+    if (list) list.push(d);
+    else byFamily.set(d.family, [d]);
+  }
+  return [...byFamily.keys()]
+    .sort()
     .flatMap((family) =>
       CALIBRATION_HORIZONS.map((horizon) => ({
         family,
         horizon,
-        all: summaryOf(departures.filter((d) => d.family === family && d.horizon === horizon)),
+        all: summaryOf((byFamily.get(family) ?? []).filter((d) => d.horizon === horizon)),
       }))
     )
     .filter((r) => r.all.n > 0);
@@ -1105,10 +1111,11 @@ export async function replayOdds(
   }
   const asOfs = [...cutoffs.keys()].sort((a, b) => a - b);
 
-  const replay = oddsReplay(reader, now, asOfs[0] ?? now);
   // It runs inside the server: every block of work below ends in a pause, so
   // requests get through between them.
   const pause = () => sleep(opts.yieldMs ?? 0);
+  await pause();
+  const replay = oddsReplay(reader, now, asOfs[0] ?? now);
   await pause();
   // The rows oddsReplay rebuilds each ask's log from, by number, to tell a
   // pair the ask held from one a later revision may have made.
@@ -1253,14 +1260,18 @@ export async function replayOdds(
   const sharedDays = [...byDay.keys()]
     .filter((day) => SHARED_HORIZONS.every((h) => rebuiltOn.get(h)?.has(day)))
     .sort((a, b) => a - b);
+  const rows = tabulate(departures);
+  await pause();
+  const types = tabulateTypes(departures);
+  await pause();
   return {
     departures,
     labels,
     coverage: [...coverage.values()],
     keptFrom: replay.keptFrom,
     sharedDays,
-    rows: tabulate(departures),
-    types: tabulateTypes(departures),
+    rows,
+    types,
   };
 }
 
@@ -1285,22 +1296,35 @@ export async function runOddsCalibration(
       arm: "projected",
     });
   }
-  for (const row of run.types) info(formatTypeLine(airline, row));
-  for (const row of tabulateSplits(run.departures).rows) {
-    for (const line of formatSplitLines(airline, row)) info(line);
+  const { departures } = run;
+  // Each of these reads every departure scored: a pause before each, as in
+  // replayOdds.
+  const blocks: Array<() => string[]> = [
+    () => run.types.map((row) => formatTypeLine(airline, row)),
+    () => tabulateSplits(departures).rows.flatMap((row) => formatSplitLines(airline, row)),
+    () => formatRawLines(airline, departures),
+    () => formatAheadLines(airline, departures),
+    () => formatArmLines(airline, departures),
+    () => formatLeakLines(airline, departures),
+    () => formatCoverageLines(airline, run),
+    () => formatSharedLines(airline, departures, run.sharedDays ?? []),
+    () => formatNearPoolLines(airline, departures),
+    () => formatOwnLines(airline, departures),
+  ];
+  for (const lines of blocks) {
+    await sleep(0);
+    for (const line of lines()) info(line);
   }
-  for (const line of formatRawLines(airline, run.departures)) info(line);
-  for (const line of formatAheadLines(airline, run.departures)) info(line);
-  for (const line of formatArmLines(airline, run.departures)) info(line);
-  for (const line of formatLeakLines(airline, run.departures)) info(line);
-  for (const line of formatCoverageLines(airline, run)) info(line);
-  for (const line of formatSharedLines(airline, run.departures, run.sharedDays ?? [])) info(line);
-  for (const line of formatNearPoolLines(airline, run.departures)) info(line);
-  for (const line of formatOwnLines(airline, run.departures)) info(line);
   for (const l of run.labels ?? []) info(formatLabelLine(airline, l));
   try {
     const oneDay: OneDayPair[] = [];
-    const sightings = sightingTally(createReaderFactory(db)(airline), now, oneDay);
+    const steps = sightingTallySteps(createReaderFactory(db)(airline), now, oneDay);
+    let step = steps.next();
+    while (!step.done) {
+      await sleep(0);
+      step = steps.next();
+    }
+    const sightings = step.value;
     info(`odds calibration ${airline}: leg sightings ${JSON.stringify(sightings)}`);
     for (const line of formatOneDayLines(airline, oneDay)) info(line);
     for (const [outcome, value] of Object.entries(sightings)) {

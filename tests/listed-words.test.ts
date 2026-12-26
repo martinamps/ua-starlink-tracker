@@ -22,6 +22,7 @@ import {
   jsonOf,
   makeFreshDb,
   mcpTool,
+  readableText,
   utc,
 } from "./helpers";
 
@@ -189,4 +190,21 @@ describe.each([
     const { text } = await bodyOf(app, `/check-flight/UA2222/${DATE}`, HOST);
     expect(plainYeses(text, THE_CHECKED)).not.toEqual([]);
   });
+});
+
+test("a plane on its first day on the sheet is never called Not Starlink on its flight page", async () => {
+  setSystemTime(new Date(NOW * 1000));
+  setAssignmentFetcher(async () => []);
+  const db = fixture();
+  db.query("UPDATE united_fleet SET starlink_status = 'unknown' WHERE tail_number = ?").run(LISTED);
+  db.query(
+    "UPDATE starlink_planes SET listing_hold = 'new', listed_at = ? WHERE TailNumber = ?"
+  ).run(NOW - 3600, LISTED);
+  const app = createApp(db);
+  const page = readableText((await bodyOf(app, "/check-flight/UA1111", HOST)).text);
+  expect(page).toMatch(/Next UA1111 departures.*N555ZZ.*Not confirmed/s);
+  expect(page).not.toContain("Not Starlink");
+  setSystemTime();
+  setAssignmentFetcher(null);
+  db.close();
 });
