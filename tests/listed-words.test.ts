@@ -179,14 +179,14 @@ describe("a listed plane beside a verified one", () => {
         .run(LISTED, at);
     readOnce(NOW - 4 * DAY);
     expect(await log()).toEqual([
-      "One check of ours on united.com has read Starlink on it so far, and we ask for more than one before we call it verified.",
+      "One check of ours on united.com has read Starlink on it, and it takes at least two before we call an aircraft verified.",
     ]);
     expect((await bodyOf(app, `/fleet/${LISTED}`, HOST)).text).toContain(
       "One check of ours on united.com read Starlink on it."
     );
     readOnce(NOW - 3 * DAY);
     expect(await log()).toEqual([
-      "2 checks of ours on united.com read Starlink on it, but they have not settled it yet.",
+      "2 checks of ours on united.com read Starlink on it, but they have not settled it.",
     ]);
   });
 
