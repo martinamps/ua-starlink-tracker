@@ -87,6 +87,7 @@ import {
   approxProb,
   approxShare as approxShareLabel,
   bandLabel,
+  lastFlownNonstop,
   pct as pctLabel,
   probLabel,
   seenOnDays,
@@ -2497,7 +2498,9 @@ function buildAlternativesBlock(
       });
     } else if (noNonstop) {
       notes.push(
-        `${segment}: no ${cfg.shortName} nonstop has been observed, so every option connects.`
+        base?.last_flown_month
+          ? `${segment}: ${lastFlownNonstop(cfg.shortName, base.last_flown_month)}`
+          : `${segment}: no ${cfg.shortName} nonstop has been observed, so every option connects.`
       );
     } else if (base?.departed) {
       notes.push(`${segment}: today's nonstops on record were due to leave already.`);
@@ -2745,7 +2748,7 @@ function formatHubRouteComparison(
   }
   const results = compareRoute(getReader, origin, destination);
   const lookupLines = hubLookupRouteLines(getReader, origin, destination);
-  const answered = results.length > 0 || lookupLines.length > 0;
+  const answered = results.some((r) => r.kind !== "no_data") || lookupLines.length > 0;
   recordFlightLookup("mcp", answered ? "predicted" : "no_data", answered ? "low" : "none", "ALL");
   if (results.length === 0) {
     const lookupNames = HUB_LOOKUP_ONLY.map((a) => `${a.name} (${a.iata}…)`).join(", ");
@@ -2756,7 +2759,9 @@ function formatHubRouteComparison(
     );
   }
   const lines = results.map((r) => {
-    if (r.kind === "no_data") return `- **${r.name}**: no route data yet`;
+    if (r.kind === "no_data") {
+      return `- **${r.name}**: ${r.flownMonth ? r.reason : "no route data yet"}`;
+    }
     return `- **${r.name}**: ${routeOdds(r)} Starlink${r.reason ? ` — ${r.reason}` : ""}`;
   });
   lines.push(...lookupLines);
@@ -3221,6 +3226,8 @@ function toolPlanStarlinkItinerary(
     ),
   ];
   const nonstopNote = routeOddsNote(cfg, reader, byOdds, orig, dest, dateStr || null)?.text;
+  const lastFlown =
+    baseline?.last_flown_month && lastFlownNonstop("United", baseline.last_flown_month);
   const baselineOdds = !baseline
     ? ""
     : baseline.departed
@@ -3229,7 +3236,9 @@ function toolPlanStarlinkItinerary(
         ? `**Occasional nonstop** (${sparseFlight ?? "United nonstop"}, seen only occasionally — it may not operate on the requested date${dayNote}): ${nonstopStats}`
         : hasNonstop
           ? `**Nonstop baseline** (${baseline.flight_number ?? "typical nonstop"}${baseline.established === false ? ", seen once this week — may not be a regular nonstop" : ""}${dayNote}): ${nonstopStats}`
-          : `**No United nonstop** ${orig}→${dest} has been observed, so every option connects (straight-line flying time ~${fmtBaseH(baseline.duration_hours)} for reference).`;
+          : lastFlown
+            ? `**Nonstop not on our record** (${orig}→${dest}, straight-line flying time ~${fmtBaseH(baseline.duration_hours)}): ${lastFlown}`
+            : `**No United nonstop** ${orig}→${dest} has been observed, so every option connects (straight-line flying time ~${fmtBaseH(baseline.duration_hours)} for reference).`;
   const lowOdds = baseline?.departed ? null : baseline?.on_date?.note;
   const baselineLine = [baselineOdds, lowOdds, nonstopNote].filter(Boolean).join("\n\n");
 
@@ -3272,10 +3281,12 @@ function toolPlanStarlinkItinerary(
       ? `otherwise advise checking whether the occasional nonstop${sparseFlight ? ` (${sparseFlight})` : ""} operates on the date, else the fastest United connection`
       : hasNonstop
         ? "otherwise advise booking the nonstop — no Starlink routing meaningfully improves odds on mainline-only routes"
-        : `otherwise advise the fastest United connection — ${baseline?.departed ? "today's nonstops on record were due to leave already" : "there is no nonstop to fall back on"}`;
+        : lastFlown
+          ? "otherwise advise checking with United whether that nonstop still flies, else the fastest United connection"
+          : `otherwise advise the fastest United connection — ${baseline?.departed ? "today's nonstops on record were due to leave already" : "there is no nonstop to fall back on"}`;
     const why = empty ? `\n\n${emptyPlanMessage(empty, dest)}` : "";
     return textResult(
-      `${headline}${baselineLine ? `\n\n${baselineLine}` : ""}${why}\n\nNo reasonable path through the Starlink route graph connects these airports. This may be a mainline-only route, where fleet-wide coverage is much lower than on express.\n\n**Fallbacks**: (1) \`search_starlink_flights\` with just \`destination="${dest}"\` or \`origin="${orig}"\` — near-term assignments to Starlink aircraft may exist even when historical probability is low; (2) if the user has a specific flight, \`predict_flight_starlink\` for a per-flight estimate; (3) ${lastResort}.`
+      `${headline}${baselineLine ? `\n\n${baselineLine}` : ""}${why}\n\nNo reasonable path through the Starlink route graph connects these airports.${lastFlown ? "" : " This may be a mainline-only route, where fleet-wide coverage is much lower than on express."}\n\n**Fallbacks**: (1) \`search_starlink_flights\` with just \`destination="${dest}"\` or \`origin="${orig}"\` — near-term assignments to Starlink aircraft may exist even when historical probability is low; (2) if the user has a specific flight, \`predict_flight_starlink\` for a per-flight estimate; (3) ${lastResort}.`
     );
   }
 
@@ -3514,7 +3525,7 @@ function toolPredictRouteStarlink(
         { origin: origin.toUpperCase(), destination: destination.toUpperCase() },
       ]);
       return textResult(
-        `No DIRECT Starlink flight on ${origin.toUpperCase()}→${destination.toUpperCase()} — this tool only finds single-route flights. Connection-based alternatives below:\n\n${alt}`
+        `No DIRECT Starlink flight on record for ${origin.toUpperCase()}→${destination.toUpperCase()} — this tool only finds single-route flights. Connection-based alternatives below:\n\n${alt}`
       );
     }
     return textResult(

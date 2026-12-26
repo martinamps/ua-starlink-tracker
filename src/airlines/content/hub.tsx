@@ -212,7 +212,7 @@ function RouteComparePanel() {
         id="hub-compare-footer"
         className="mt-3 text-xs font-mono text-muted leading-relaxed hidden"
       >
-        An airline appears once one of its Starlink planes has flown this route.{" "}
+        An airline gets a share once we have seen one of its planes on this route.{" "}
         {/* Static href must be a real page: /route-planner 404s on the hub, and
             crawlers see this SSR value — client JS only rewrites it to the
             per-route URL after a comparison runs. */}

@@ -16,6 +16,7 @@ import {
 import {
   flightLabel,
   formatDuration,
+  lastFlownNonstop,
   monthDay,
   probLabel,
   probTier,
@@ -85,6 +86,8 @@ interface Itinerary {
 interface Baseline {
   duration_hours?: number;
   duration_source?: "great_circle" | "sparse_history" | string;
+  /** On a great_circle pair: the newest month United is known to have flown it nonstop. */
+  last_flown_month?: string;
   probability: number;
   /** 0 when `probability` is a fleet share; absent from an answer cached before the key. */
   n_observations?: number;
@@ -307,6 +310,9 @@ function renderItinerary(it: Itinerary, rank: number): string {
 function baselineHtml(b: Baseline | null | undefined): string {
   if (!b || typeof b.duration_hours !== "number") return "";
   if (b.duration_source === "great_circle") {
+    if (b.last_flown_month) {
+      return `<div class="text-xs text-muted mb-3 leading-relaxed">${esc(lastFlownNonstop("United", b.last_flown_month))} Straight-line flying time: ~${fmtHours(b.duration_hours)}.</div>`;
+    }
     return `<div class="text-xs text-muted mb-3 leading-relaxed">No United nonstop on this pair, so every option connects (~${fmtHours(b.duration_hours)} straight-line for reference).</div>`;
   }
   if (b.departed) {

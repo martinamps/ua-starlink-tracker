@@ -348,6 +348,12 @@ export const longSourceDate = (asOf: string) =>
     ? utc(`${asOf}-01`, { month: "long", year: "numeric" })
     : (longDate(asOf) ?? asOf);
 
+/** All we can say of a nonstop that only the government's monthly file holds
+ * (`month` is YYYY-MM): the comparison, the planner and the assistant tools
+ * give this one answer, so none says there is no nonstop where another names one. */
+export const lastFlownNonstop = (airline: string, month: string) =>
+  `${airline} flew this nonstop in ${utc(`${month}-01`, { month: "long", year: "numeric" })}. We don't know which planes it used, so we can't give its Starlink odds. Check with ${airline} whether it still flies.`;
+
 /** "Sep 2026" for a YYYY-MM month key. */
 export const monthYear = (month: string) => utc(`${month}-01`, { month: "short", year: "numeric" });
 

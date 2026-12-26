@@ -274,7 +274,8 @@ export function getFlownRouteNumbers(
   const scope = slotScope(airline, true);
   const arm = (table: string) =>
     `SELECT uf.airline, uf.flight_number, uf.dep_date,
-            uf.arrival_time - uf.departure_time AS block FROM ${table} uf
+            CASE WHEN uf.arrival_time > uf.departure_time
+              THEN uf.arrival_time - uf.departure_time END AS block FROM ${table} uf
      WHERE uf.departure_airport = ? AND uf.arrival_airport = ?
        AND uf.departure_time IS NOT NULL AND ${scope.sql}`;
   const params = [origin, destination, ...scope.params];
@@ -350,4 +351,35 @@ export function getKeptFlightLegs(
   fromDate: string
 ): KeptFlightLeg[] {
   return loggedLegs(db, airline, null, null, "kept", fromDate) as KeptFlightLeg[];
+}
+
+/** Flights in some month that make a route of a pair: one a week. Extra flights for
+ * an event mostly stay under it, not always: two football weekends brought
+ * Newark-South Bend four each way in September 2026. So the month says that
+ * the pair was flown, never that it is a regular route. */
+const CENSUS_ROUTE_MIN_FLIGHTS = 4;
+
+/**
+ * The newest month ("2026-10") of the last year in which the government's
+ * on-time file has United flying a pair nonstop, either way round, or null
+ * where no month of that year clears the bar.
+ * The file covers US airports only, its newest month is about two behind, and
+ * it names every partner's flights: Houston-Jackson is all CommuteAir, which
+ * no record of ours holds. It keeps no aircraft here, so it can't give a share.
+ */
+export function getLastCensusMonth(
+  db: Database,
+  origin: string,
+  destination: string,
+  nowSec: number
+): string | null {
+  const row = db
+    .query(
+      `SELECT MAX(month) AS month FROM bts_monthly_routes
+       WHERE ((origin = ?1 AND dest = ?2) OR (origin = ?2 AND dest = ?1))
+         AND month >= strftime('%Y-%m', ?3, 'unixepoch', '-1 year')
+       HAVING MAX(performed) >= ?4`
+    )
+    .get(origin, destination, nowSec, CENSUS_ROUTE_MIN_FLIGHTS) as { month: string | null } | null;
+  return row?.month ?? null;
 }

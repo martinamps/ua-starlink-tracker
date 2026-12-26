@@ -64,6 +64,7 @@ import {
   approxShare,
   bandLabel,
   capitalize,
+  lastFlownNonstop,
   lowerFirst,
   zonedClock,
   zonedMinutes,
@@ -1434,6 +1435,11 @@ export interface RouteCompareResult {
    * routeOdds gives the share of the one seen. /api/compare-route leaves it out.
    */
   oneKindSeen?: true;
+  /**
+   * On a no_data pair the airline is known to have flown nonstop: the newest
+   * month it did ("2026-10"). `reason` says so, and that no share is known.
+   */
+  flownMonth?: string;
 }
 
 const fmt = (n: number) => n.toLocaleString("en-US");
@@ -3127,6 +3133,9 @@ function partnerFlies(
  * approach returned 97% for UA SFO-AUS via OMA, which nobody books).
  * A pair with no nonstop on record reads no_data: the subfleets we never see
  * on it can't be inferred from that absence, since nothing says it is flown.
+ * Where the government's on-time file has it flown, no_data names the month,
+ * and still no share: some such pairs are all ERJ-145s, which are outside
+ * the programme, so the Express share would mislead.
  * Returns null when the roster has no penetration data for the carrier.
  */
 export function compareRouteForAirline(
@@ -3234,12 +3243,14 @@ export function compareRouteForAirline(
     // Always render every public airline so the panel is symmetric — a
     // missing carrier reads as inconsistent ("why is AS shown but UA
     // isn't on the same route?"). no_data is honest about the gap.
+    const flownMonth = reader.getLastCensusMonth(o, d, unixNow());
     result = {
       ...brand(cfg),
       kind: "no_data",
       probability: -1,
       breakdown: [],
-      reason: "No route data yet",
+      reason: flownMonth ? lastFlownNonstop(cfg.shortName, flownMonth) : "No route data yet",
+      ...(flownMonth ? { flownMonth } : {}),
     };
   }
 
@@ -3267,12 +3278,13 @@ export function compareRoute(
     if (r) out.push(r);
   }
 
-  // Every-carrier-no_data ⇒ garbage route ⇒ empty (the panel's empty-state copy
-  // covers it). If ANY carrier has data, keep the no_data rows for symmetry.
-  if (out.every((r) => r.kind === "no_data")) return [];
+  // No carrier has a share or a month it flew the pair ⇒ garbage route ⇒ empty
+  // (the panel's empty-state copy covers it). If ANY has, keep the no_data rows
+  // for symmetry.
+  if (out.every((r) => r.kind === "no_data" && !r.flownMonth)) return [];
 
   // Sort: by upper bound desc, no_data last.
-  const rank = (r: RouteCompareResult) => (r.kind === "no_data" ? 0 : 1);
+  const rank = (r: RouteCompareResult) => (r.kind !== "no_data" ? 2 : r.flownMonth ? 1 : 0);
   return out.sort((a, b) => rank(b) - rank(a) || (b.hi ?? b.probability) - (a.hi ?? a.probability));
 }
 
@@ -5147,14 +5159,14 @@ export function emptyPlanMessage(why: EmptyPlanReason, destination: string): str
     case "no_route": {
       const odds = `Starlink odds of ${Math.round(MIN_LEG_PROBABILITY * 100)}% or more`;
       return why.max_stops === 0
-        ? `No nonstop with ${odds} flies between these airports.`
+        ? `No nonstop with ${odds} is on record between these airports.`
         : `No flights with ${odds} connect these airports within ${why.max_stops} stop${why.max_stops === 1 ? "" : "s"}.`;
     }
     case "nonstop_better":
       return `The ${why.flight_number} nonstop is the better trip: it flies in about ${hours(why.nonstop_hours)}, and each connection with Starlink odds takes longer${why.others_gated ? ": those near its time for a smaller share of Starlink, the rest for too little Starlink to be worth the extra time and stops" : " for a smaller share of Starlink"}, so none is listed.`;
     case "unplaced_airport": {
       const odds = `Starlink odds of ${Math.round(MIN_LEG_PROBABILITY * 100)}% or more`;
-      return `${why.airports.join(" and ")} ${why.airports.length === 1 ? "is" : "are"} not in our airport tables yet, so a connection can't be checked for how far out of the way it goes and none is listed. No nonstop with ${odds} flies between these airports.`;
+      return `${why.airports.join(" and ")} ${why.airports.length === 1 ? "is" : "are"} not in our airport tables yet, so a connection can't be checked for how far out of the way it goes and none is listed. No nonstop with ${odds} is on record between these airports.`;
     }
   }
 }
@@ -5702,11 +5714,14 @@ export interface RouteBaseline {
   n_observations: number;
   duration_hours: number;
   /**
-   * "great_circle" = no United nonstop has ever been observed on the pair; the
+   * "great_circle" = no record of ours holds a United nonstop on the pair; the
    * duration is a distance estimate. "sparse_history" = a nonstop has been
    * seen only occasionally and may not operate on a given date.
    */
   duration_source: DurationSource;
+  /** On a "great_circle" pair the government's on-time file has United flying:
+   * the newest month it did ("2026-10"), as the hub's comparison says. */
+  last_flown_month?: string;
   /** 0 on a plane known to have no Starlink, as for such a leg of a trip. */
   expected_starlink_hours: number;
   /** On a search for today: every nonstop on record was due to leave by now, so
@@ -5860,6 +5875,7 @@ export function routeBaseline(
   // nonstop the board calls regular is never an occasional one here.
   const source: DurationSource =
     best?.established && duration.source === "sparse_history" ? "schedule" : duration.source;
+  const lastFlown = source === "great_circle" ? reader.getLastCensusMonth(o, d, unixNow()) : null;
   return {
     route: `${o}-${d}`,
     flight_number: flightNumber,
@@ -5868,6 +5884,7 @@ export function routeBaseline(
     n_observations: pred ? pred.n_observations : 0,
     duration_hours: duration.hours,
     duration_source: source,
+    ...(lastFlown ? { last_flown_month: lastFlown } : {}),
     expected_starlink_hours:
       best?.onDay?.basis === "no_starlink" ? 0 : probability * duration.hours,
     ...(best?.departed ? { departed: true } : {}),
