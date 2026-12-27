@@ -261,6 +261,7 @@ import {
   resolveShip,
   resolveTail,
 } from "./tails";
+import { untilWrite } from "./until-write";
 import { getYearClose, yearPlanes } from "./year-close";
 
 export type { Database };
@@ -445,6 +446,10 @@ export interface ScopedReader {
   getWifiMismatches(): WifiMismatch[];
 
   // Predictor / route-graph
+  /** One read of a whole day or table shared by the requests that ask for it
+   * before the database next changes (untilWrite). The value is shared too:
+   * never change it. */
+  untilWrite<T>(key: string, read: () => T): T;
   getVerificationObservations(): VerificationObservation[];
   /** ADS-B departures since `sinceTs`. UA only: the callsign-to-marketing-number
    * mapping and the fleet sweep behind it exist for no other scope. */
@@ -976,6 +981,7 @@ function buildReader(db: Database, scope: Scope): ScopedReader {
     getVerificationSummary: () => getVerificationSummary(db, airlines),
     getWifiMismatches: () => getWifiMismatches(db, airlines),
 
+    untilWrite: (key, read) => untilWrite(db, `${scope}|${key}`, read),
     getVerificationObservations: () => getVerificationObservations(db, airlines),
     getAdsbFlightDraws: (since) => (scope === "UA" ? getAdsbFlightDraws(db, since) : []),
     getAdsbFlightDrawsFor: (fn, since) =>

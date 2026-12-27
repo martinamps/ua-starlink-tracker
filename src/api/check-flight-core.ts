@@ -2364,19 +2364,31 @@ export function storedNoOn(
  */
 export function plannerStoredNo(cfg: AirlineConfig, reader: ScopedReader): StoredNoOn {
   // A plan asks about every leg it weighs, and most numbers hold no row that
-  // day: one read of the day's numbers spares each of those its own reads.
-  const heldOn = new Map<string, ReadonlySet<string>>();
-  const held = (date: string, window: FlightDateWindow) => {
-    const end = window.queryEnd + THROUGH_SPAN_SEC;
-    const key = `${date}|${window.queryStart}|${end}`;
-    let numbers = heldOn.get(key);
-    if (!numbers) {
-      numbers = reader.getHeldFlightNumbers(date, window.queryStart, end);
-      heldOn.set(key, numbers);
+  // day: one read of the day's numbers spares each of those its own reads. Plans
+  // for the same day weigh many of the same legs, so they share the answers.
+  interface PlannedDay {
+    held?: ReadonlySet<string>;
+    answers: Map<string, ReturnType<StoredNoOn>>;
+  }
+  const days = new Map<string, PlannedDay>();
+  const plannedDay = (date: string): PlannedDay => {
+    let day = days.get(date);
+    if (!day) {
+      day = reader.untilWrite(`plannedDay:${cfg.code}:${date}`, () => ({ answers: new Map() }));
+      days.set(date, day);
     }
-    return numbers;
+    return day;
   };
-  return (flightNumber, date, nowSec) => {
+  const held = (date: string, window: FlightDateWindow) => {
+    const day = plannedDay(date);
+    day.held ??= reader.getHeldFlightNumbers(
+      date,
+      window.queryStart,
+      window.queryEnd + THROUGH_SPAN_SEC
+    );
+    return day.held;
+  };
+  const read: StoredNoOn = (flightNumber, date, nowSec) => {
     const day = storedDayRows(cfg, reader, flightNumber, date, nowSec, held);
     if (!day) return null;
     if (day.rows.length === 0) {
@@ -2409,6 +2421,15 @@ export function plannerStoredNo(cfg: AirlineConfig, reader: ScopedReader): Store
         .filter((s) => !heldFrom.has(toIata(s.origin)))
         .map((s) => ({ ...s, aircraft_type: s.aircraft_model })),
     ];
+  };
+  return (flightNumber, date, nowSec) => {
+    const { answers } = plannedDay(date);
+    let answer = answers.get(flightNumber);
+    if (answer === undefined) {
+      answer = read(flightNumber, date, nowSec);
+      answers.set(flightNumber, answer);
+    }
+    return answer;
   };
 }
 

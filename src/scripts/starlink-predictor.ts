@@ -4585,7 +4585,7 @@ function searchRoute(
   const planesOn = (date: string) => {
     let m = planesMemo.get(date);
     if (!m) {
-      m = starlinkPlanesOn(reader, date);
+      m = reader.untilWrite(`planesOn:${date}`, () => starlinkPlanesOn(reader, date));
       planesMemo.set(date, m);
     }
     return m;
@@ -4619,7 +4619,7 @@ function searchRoute(
     return d;
   };
   const projections: DateProjections = new Map();
-  const datedMemo = new Map<string, Prediction>();
+  let datedMemo = new Map<string, Prediction>();
   const datedOdds: DatedOdds = (hist, flight, from, to, date) => {
     const daysOut = daysOutOf(date);
     const days = daysToProject(daysOut);
@@ -4708,11 +4708,21 @@ function searchRoute(
       ...(day.without ? { without: day.without } : {}),
     };
   };
-  const graph = buildRouteGraph(reader, minLegProb, planesOn, searchedDate, datedOdds);
+  // The same for every trip on the date, and most of a search's time. The odds
+  // it priced come with it, to be copied: the ones a search adds are its own.
+  const day = reader.untilWrite(
+    `routeGraph:${searchedDate}:${searchedDate && daysOutOf(searchedDate)}:${minLegProb}`,
+    () => ({
+      graph: buildRouteGraph(reader, minLegProb, planesOn, searchedDate, datedOdds),
+      priced: new Map(datedMemo),
+    })
+  );
+  const { graph } = day;
+  datedMemo = new Map(day.priced);
   // Usual times are clock times; an undated search lays them on today.
   const clockDate = searchedDate ?? new Date().toISOString().slice(0, 10);
   const itineraries: Itinerary[] = [];
-  const positioningPrior = loadFleetPriors(reader).mainline;
+  const positioningPrior = reader.untilWrite("fleetPriors", () => loadFleetPriors(reader)).mainline;
 
   const hoursMemo = new Map<string, number | null>();
   const pairHours = (a: string, b: string): number | null => {
