@@ -5656,7 +5656,11 @@ function buildFlightFacts(
                       origin: toIata(s.departure_airport),
                       destination: toIata(s.arrival_airport),
                       departure: s.departure_time,
-                      answer: () => assignedDeparture(cfg, reader, flightNumber, s, now),
+                      answer: () =>
+                        nextAssigned?.departure === s.departure_time &&
+                        nextAssigned.origin === toIata(s.departure_airport)
+                          ? nextAssigned
+                          : assignedDeparture(cfg, reader, flightNumber, s, now),
                     },
                   ]
                 : []
