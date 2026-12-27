@@ -3444,16 +3444,16 @@ function llmsOpeningSection(ctx: RequestContext): string {
   const { reader, site, tenant } = ctx;
   const host = site.canonicalHost;
   const programme = reader.getProgrammeHeadline();
-  const home = getContent(tenant).opening?.(
-    buildContentStats({
-      starlinkCount: reader.getStarlinkPlanes().length,
-      totalCount: reader.getTotalCount(),
-      fleetStats: reader.getFleetStats(),
-      lastUpdated: reader.getCountedAt() ?? undefined,
-      programme,
-    }),
-    site
-  );
+  const content = getContent(tenant);
+  const stats = buildContentStats({
+    starlinkCount: reader.getStarlinkPlanes().length,
+    totalCount: reader.getTotalCount(),
+    fleetStats: reader.getFleetStats(),
+    lastUpdated: reader.getCountedAt() ?? undefined,
+    programme,
+  });
+  const home = content.opening?.(stats, site);
+  const homeCounts = content.openingCounts?.(stats, site);
   const cfg = tenantConfig(tenant);
   const fleet =
     cfg && site.features.fleetPage
@@ -3480,6 +3480,7 @@ function llmsOpeningSection(ctx: RequestContext): string {
     });
   const lines = [
     home ? `- [Homepage](https://${host}/): ${home}` : null,
+    homeCounts ? `- [Homepage counts](https://${host}/): ${homeCounts}` : null,
     fleet ? `- [Fleet](https://${host}/fleet): ${fleet}` : null,
     ...airlinePages,
   ].filter(Boolean);
@@ -3490,7 +3491,7 @@ function llmsOpeningSection(ctx: RequestContext): string {
       : "";
   return `## The answer, page by page
 
-The homepage and fleet lines are the sentence each of those pages opens with, dated.${airlineNote} Quote the line whole, with its date, and link the page.
+The homepage and fleet lines are the sentence each of those pages opens with, dated.${homeCounts ? " The homepage counts line gives the figures of its heading and count panel." : ""}${airlineNote} Quote the line whole, with its date, and link the page.
 
 ${lines.join("\n")}
 

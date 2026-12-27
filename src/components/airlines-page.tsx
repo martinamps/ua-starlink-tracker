@@ -40,6 +40,7 @@ import {
   type WifiPhase,
   airlineHomeUrl,
   airlineSlug,
+  hubLookupAirlines,
 } from "../airlines/registry";
 import {
   type AirlineFactsEntry,
@@ -49,8 +50,10 @@ import {
   factStamp,
   factsStamp,
   formatFactDate,
+  rolloutTally,
 } from "../airlines/rollout-facts";
 import { siteShowsAircraftNotWifi } from "../api/check-flight-core";
+import { qatarOperatedNumbers } from "../api/qatar-operated";
 import type { PerAirlineStat } from "../types";
 import {
   completeScope,
@@ -1516,6 +1519,26 @@ export function factsHeadline(entry: AirlineFactsEntry): string {
   }
 }
 
+/**
+ * "We can't check single Emirates flights.": under the summary of an airline
+ * that flies or installs Starlink and whose flights the hub's lookup doesn't
+ * answer, since the menu's "Check a flight" and the links below it read as if
+ * it did. Kept out of the summary, which search results show. Null where
+ * there is a check, and where nothing flies.
+ */
+export function noFlightCheckLine(entry: AirlineFactsEntry): string | null {
+  if (rolloutTally([entry]).flying === 0) return null;
+  if (hubLookupAirlines().some((a) => a.iata === entry.iata)) return null;
+  // A group's page speaks for each of its airlines, and none has a check.
+  const airline = entry.brandCodes
+    ? entry.name.replace(/ \(.*\)$/, "")
+    : (entry.titleName ?? entry.shortName);
+  const answered = qatarOperatedNumbers(entry.iata);
+  return answered
+    ? `We can check ${answered}, but no other ${airline} flight.`
+    : `We can't check single ${airline} flights.`;
+}
+
 export function AirlineFactsPage({
   site,
   entry,
@@ -1536,12 +1559,21 @@ export function AirlineFactsPage({
   currentPath?: string;
 }) {
   const rowIds = brandFactIds(entry);
+  const noCheck = noFlightCheckLine(entry);
   return (
     <PageShell site={site} pageLinks={pageLinks} currentPath={currentPath}>
       <PageHeader
         title={factsHeadline(entry)}
         figure={leadFigure(entry, today)}
-        dek={entry.summary}
+        dek={
+          noCheck ? (
+            <>
+              {entry.summary} {noCheck}
+            </>
+          ) : (
+            entry.summary
+          )
+        }
       />
       {flightBox && <FlightBoxPanel site={site} box={flightBox} />}
       <GroupBrandsPanel entry={entry} rowIds={rowIds} />

@@ -122,6 +122,7 @@ export function buildContentStats(input: {
     noun: programme?.noun,
     airlineCount: programme?.airlineCount,
     chartGaps: programme?.chartGaps,
+    chartTypes: programme?.chartTypes,
     chartRefused: programme?.chartRefused,
     partners: programme?.partners.map((p) => ({
       label: p.label,
