@@ -501,6 +501,21 @@ describe("an established Starlink tail is not settled negative by a noisy feed",
     db.close();
   });
 
+  test("one that was outvoted while it counted leaves the verdict as it was", () => {
+    const db = makeSyntheticDb();
+    addFleet(db, "N15713", "negative", { verifiedWifi: "Viasat" });
+    check(db, "N15713", NOW - 28 * 86400, "Starlink");
+    for (let d = 20; d >= 1; d--) check(db, "N15713", NOW - d * 86400, "Viasat");
+    for (const days of [0, 4, 12]) {
+      expect(settledIn(db, "N15713", days)).toMatchObject({
+        days,
+        verdict: "Viasat",
+        status: "negative",
+      });
+    }
+    db.close();
+  });
+
   test("a thin Starlink history (one swap-misattributed flight) does not hold", () => {
     const db = makeSyntheticDb();
     check(db, "N1THIN", NOW - 20 * 86400, "Starlink");

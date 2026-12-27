@@ -17,6 +17,7 @@ import { FlightRadar24API, resetFr24SlotClock } from "../src/api/flightradar24-a
 import { datePassed } from "../src/client/flight-answer";
 import { pruneAssignmentLog } from "../src/database/assignment-log";
 import { hasLeft } from "../src/database/left-departures";
+import { getTailRecentFlights } from "../src/database/tails";
 import { createApp } from "../src/server/app";
 import { addFleet, addPlane, bodyOf, makeFreshDb, readableText, utc } from "./helpers";
 
@@ -279,4 +280,24 @@ test("a number that leaves several airports is past its date once it is over at 
   expect(datePassed({ ...at("2026-12-24T07:28:00Z"), ...zones })).toBe(false);
   expect(datePassed({ ...at("2026-12-24T08:00:00Z"), ...zones })).toBe(true);
   expect(datePassed({ ...at("2026-12-24T07:28:00Z"), originZone: "America/Chicago" })).toBe(true);
+});
+
+test("a leg whose plane the feed then lists on another flight over the same hours is not told as its own", async () => {
+  const flown = () =>
+    getTailRecentFlights(db, "UA", PLANE, ARR + 5 * HOUR).map((f) => f.flight_number);
+  const other = {
+    identification: { id: null, row: 2, number: { default: "UA5333" }, callsign: "SKW5333" },
+    airport: { ...entry().airport, destination: { code: { iata: "SBA", icao: "KSBA" } } },
+  };
+  await poll(entry());
+  clock(ARR + 600);
+  const out = DEP + 1260;
+  const time = {
+    scheduled: { departure: out, arrival: ARR + 3 * HOUR },
+    estimated: { departure: null, arrival: null },
+    real: { departure: out, arrival: null },
+  };
+  await poll({ ...other, time }, later);
+  clock(ARR + 5 * HOUR);
+  expect(flown()).not.toContain("UA5591");
 });

@@ -445,7 +445,8 @@ export function withdrawReplacedLegs(
   landed?: readonly ScheduledLeg[]
 ): AssignmentWrite[] {
   const departure = (l: ScheduledLeg) => `${icaoToIata(l.departure_airport)}|${l.departure_time}`;
-  const read = new Set(listed.map(departure));
+  // A landed leg too: one that came down elsewhere may name another arrival.
+  const read = new Set([...listed, ...(landed ?? [])].map(departure));
   const missing = (
     db
       .query(

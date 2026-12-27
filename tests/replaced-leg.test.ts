@@ -242,6 +242,15 @@ describe("a short leg due to have landed when the swap is first read", () => {
     }
   });
 
+  test("stays where the read lists it landed at another airport than planned", () => {
+    const db = freshDb();
+    read(db, "22 12:00", [UA5771]);
+    const diverted = { ...UA5771, arrival_airport: "GJT" };
+    read(db, "22 19:30", [BACK], TAIL, [diverted]);
+    expect(takenOff(db, UA5771)).toBe(false);
+    db.close();
+  });
+
   test("stays after a read that doesn't say what the plane flew", () => {
     const db = freshDb();
     read(db, "22 12:00", [UA5771]);
