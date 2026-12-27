@@ -7128,27 +7128,25 @@ export function legsFlownNow(
       regular: establishedOnLeg(reader, flightNumber, origin, destination, days.size, nowSec),
     };
   });
-  const lastDay = [...legs[0].days.keys()]
-    .filter((day) => legs.every((l) => l.days.has(day)))
-    .sort()
-    .pop();
-  if (lastDay) legs.sort((a, b) => (a.days.get(lastDay) ?? 0) - (b.days.get(lastDay) ?? 0));
   const connect = (a: Leg, b: Leg) => a.destination === b.origin || b.destination === a.origin;
   const shareEnd = (a: Leg, b: Leg) => a.origin === b.origin || a.destination === b.destination;
-  return legs
-    .filter(
-      (l) =>
-        l.planned ||
-        (legStoppedAt(reader, flightNumber, l.leg.origin, l.leg.destination, nowSec) === null &&
-          !legs.some(
-            (o) =>
-              o !== l &&
-              o.regular &&
-              ((l.last < o.first && !connect(l.leg, o.leg)) ||
-                (!l.regular && shareEnd(l.leg, o.leg)))
-          ))
-    )
-    .map((l) => l.leg);
+  const flying = legs.filter(
+    (l) =>
+      l.planned ||
+      (legStoppedAt(reader, flightNumber, l.leg.origin, l.leg.destination, nowSec) === null &&
+        !legs.some(
+          (o) =>
+            o !== l &&
+            o.regular &&
+            ((l.last < o.first && !connect(l.leg, o.leg)) || (!l.regular && shareEnd(l.leg, o.leg)))
+        ))
+  );
+  const lastDay = [...(flying[0]?.days.keys() ?? [])]
+    .filter((day) => flying.every((l) => l.days.has(day)))
+    .sort()
+    .pop();
+  if (lastDay) flying.sort((a, b) => (a.days.get(lastDay) ?? 0) - (b.days.get(lastDay) ?? 0));
+  return flying.map((l) => l.leg);
 }
 
 /**

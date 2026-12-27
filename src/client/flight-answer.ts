@@ -312,9 +312,10 @@ export interface AnswerContext {
    * than one now flying the route (src/api/odds-note.ts); absent elsewhere. */
   oddsNote?: OddsNote;
   /** The legs' own odds of a number asked with no airport, in place of a
-   * forecast's one figure where they are far apart (legsApart). Beside a yes or
-   * no, those its body leaves out: a leg at 0% or 100%. Absent elsewhere. */
+   * forecast's one figure where they are far apart (legsApart); absent elsewhere. */
   legOdds?: LegOdds[];
+  /** Beside a yes or no: the odds its body leaves out, of a leg at 0% or 100%. */
+  legsAtEnds?: LegOdds[];
   /** Aircraft types by tail, for the legs a body gives a no without one. */
   planeTypes?: Record<string, string>;
   /** On the page of a number asked with no airport: its airports' cities. The
@@ -1365,10 +1366,10 @@ function legOver(l: DayLeg, ctx: AnswerContext): boolean {
   return l.over === true || (!!zone && ctx.date < zonedIsoDate(ctx.nowSec, zone));
 }
 
-/** The odds a leg's own page gives: the body's, else the page's (AnswerContext.legOdds). */
+/** The odds a leg's own page gives: the body's, else the page's (legsAtEnds). */
 function ownOdds(l: DayLeg, ctx: AnswerContext): DayLeg["odds"] | null {
   if (l.odds) return l.odds;
-  const own = ctx.legOdds?.find((o) => samePair(o, l));
+  const own = ctx.legsAtEnds?.find((o) => samePair(o, l));
   return own && own.probability !== null
     ? { probability: own.probability, n_observations: own.n_observations }
     : null;

@@ -10,6 +10,8 @@
 
 import type { Database } from "bun:sqlite";
 import { afterAll, beforeAll, describe, expect, setSystemTime, test } from "bun:test";
+import { createElement } from "react";
+import { renderToString } from "react-dom/server";
 import { setAssignmentFetcher, setRouteFetcher } from "../src/api/flight-verdict";
 import {
   type AnswerContext,
@@ -19,7 +21,7 @@ import {
   routeNextLine,
 } from "../src/client/flight-answer";
 import { type LegOdds, afterLookup } from "../src/client/leg-odds";
-import { undatedLegs } from "../src/components/check-flight/leg-answers";
+import { LegAnswers, undatedLegs } from "../src/components/check-flight/leg-answers";
 import { departureLocalDate } from "../src/database/assignment-log";
 import { createReaderFactory } from "../src/database/reader";
 import { DAY_SEC, unixNow } from "../src/database/sql/windows";
@@ -142,7 +144,8 @@ describe("a number whose legs have odds far apart (synthetic)", () => {
     // Tomorrow's plane is known.
     // Out and back, the later half on record first.
     flown("UA2212", "DEN", "ORD", 20, TRIPLE);
-    flown("UA2212", "ORD", "DEN", 14, NEO);
+    flown("UA2212", "ORD", "DEN", 14, NEO, [1, 2, 3, 4, 5]);
+    flown("UA2212", "ORD", "COS", 14, NEO, [6]);
     flown("UA2209", "SFO", "EWR", 20, TRIPLE);
     flown("UA2209", "ORD", "SFO", 12, NEO);
     db.query(
@@ -800,6 +803,23 @@ describe("a yes or no for some of the date's legs", () => {
 });
 
 describe("the undated page's legs", () => {
+  test("a leg we know nothing of says so", () => {
+    const leg = (origin: string, destination: string) => ({
+      origin,
+      destination,
+      probability: null,
+      n_observations: 0,
+    });
+    const html = renderToString(
+      createElement(LegAnswers, {
+        flightNumber: "UA837",
+        legs: [leg("SFO", "NRT"), leg("NRT", "KHH")],
+        cities: {},
+      })
+    );
+    expect(html.match(/Not known<\/p>/g)).toHaveLength(2);
+  });
+
   const nowSec = Date.parse("2026-12-27T12:00:00Z") / 1000;
   const odds = (a: number, b: number): LegOdds[] => [
     { origin: "SFO", destination: "NRT", probability: a, n_observations: 9 },

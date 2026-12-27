@@ -106,10 +106,10 @@ interface CheckFlightPageProps {
    * in the form so the traveller corrects it rather than types it again. */
   typed?: string;
   dated?: DatedAnswer;
-  /** Asked with no airport: the odds of each of the number's legs (pageLegOdds),
-   * or, beside a yes or no, of those its body leaves out (legRowFacts). */
+  /** Asked with no airport: the odds of each of the number's legs (pageLegOdds). */
   legOdds?: LegOdds[];
-  planeTypes?: Record<string, string>;
+  /** What the rows of a yes or no need and its body leaves out (legRowFacts). */
+  rowFacts?: Pick<AnswerContext, "legsAtEnds" | "planeTypes">;
   /** The date has passed and this host answers past flights: what our stored
    * rows say flew it, shown in place of the answer card. */
   flown?: FlownAnswer;
@@ -382,7 +382,7 @@ export default function CheckFlightPage({
   typed,
   dated,
   legOdds,
-  planeTypes,
+  rowFacts,
   flown,
   popular = [],
   pageLinks,
@@ -425,7 +425,7 @@ export default function CheckFlightPage({
     ? {
         ...answerContext(site, dated, flight),
         ...(legOdds ? { legOdds } : {}),
-        ...(planeTypes ? { planeTypes } : {}),
+        ...rowFacts,
         ...(dated.leg ? {} : withCities([...datedLegs(dated), ...(legOdds ?? []), ...routeLegs])),
         ...(noticeKey ? { noticeKey } : {}),
       }
