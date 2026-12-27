@@ -9501,6 +9501,14 @@ export function parseHubRoutePath(
   return { origin, destination };
 }
 
+/** The day a hub route address asks for, or "" where it names no real one. The
+ * board may leave it out (unusedDateNote); it stays in the box and the links,
+ * so the page that answers can say so. */
+function hubRouteDay(ctx: RequestContext): string {
+  const asked = ctx.url.searchParams.get("date")?.trim() ?? "";
+  return isRealIsoDate(asked) ? asked : "";
+}
+
 const hubRouteSearchMeta: PageMeta = {
   siteTitle: "Starlink on Every Flight Between Two Airports",
   siteDescription:
@@ -9518,14 +9526,14 @@ const hubRouteSearchMeta: PageMeta = {
  */
 function hubRouteSearch(ctx: RequestContext): Response | Promise<Response> {
   const q = ctx.url.searchParams;
+  const date = hubRouteDay(ctx);
   const values = {
     from: (q.get("from") ?? "").slice(0, AIRPORT_QUERY_MAX),
     to: (q.get("to") ?? "").slice(0, AIRPORT_QUERY_MAX),
-    date: (q.get("date") ?? "").trim(),
+    date,
   };
   if (!values.from.trim() && !values.to.trim())
     return redirect(`https://${ctx.site.canonicalHost}/`);
-  const date = values.date && routeBoardDateOk(values.date) ? values.date : "";
   const sides = (["from", "to"] as const).map((side) => ({
     side,
     typed: values[side].trim(),
@@ -9550,12 +9558,12 @@ function hubRouteSearch(ctx: RequestContext): Response | Promise<Response> {
         s.found.kind === "choose"
           ? s.found.matches.map((m) => ({
               ...m,
-              href: `/routes/?${new URLSearchParams({ ...values, date, [s.side]: m.code })}`,
+              href: `/routes/?${new URLSearchParams({ ...values, [s.side]: m.code })}`,
             }))
           : [],
     }));
   return renderSubPage(ctx, HubRouteBoardPage, "/routes/", hubRouteSearchMeta, {
-    values: { ...values, date },
+    values,
     choices,
     sameAirport: from && from === to ? from : undefined,
     noNonstop: from && to && from !== to ? noNonstopOn(ctx, from, to, date || null) : undefined,
@@ -9586,6 +9594,7 @@ function hubRouteMiss(
   pair: { origin: string; destination: string } | null,
   from = ""
 ): Promise<Response> {
+  const date = hubRouteDay(ctx);
   return renderSubPage(
     ctx,
     HubRouteBoardPage,
@@ -9593,10 +9602,10 @@ function hubRouteMiss(
     hubRouteSearchMeta,
     pair
       ? {
-          values: { from: pair.origin, to: pair.destination, date: "" },
-          noNonstop: noNonstopOn(ctx, pair.origin, pair.destination, null),
+          values: { from: pair.origin, to: pair.destination, date },
+          noNonstop: noNonstopOn(ctx, pair.origin, pair.destination, date || null),
         }
-      : { values: { from, to: "", date: "" }, unread: true },
+      : { values: { from, to: "", date }, unread: true },
     404
   );
 }
@@ -9627,8 +9636,8 @@ function hubTypedRoute(ctx: RequestContext): Promise<Response> | Response {
   if (text === null) return notFound(ctx.site);
   const pair = typedAirportPair(text);
   if (pair && hubRouteHasData(ctx.getReader, pair.origin, pair.destination)) {
-    const date = ctx.url.searchParams.get("date");
-    const day = date && routeBoardDateOk(date) ? `?${new URLSearchParams({ date })}` : "";
+    const date = hubRouteDay(ctx);
+    const day = date ? `?${new URLSearchParams({ date })}` : "";
     return redirect(
       `https://${ctx.site.canonicalHost}/routes/${pair.origin}-${pair.destination}${day}`,
       301
@@ -9653,9 +9662,8 @@ const hubRoutePage: Handler = (ctx) => {
   if (ctx.url.pathname !== canonicalPath) {
     return redirect(`https://${ctx.site.canonicalHost}${canonicalPath}${ctx.url.search}`, 301);
   }
-  const board = buildHubRouteBoard(ctx.getReader, origin, destination, {
-    date: ctx.url.searchParams.get("date"),
-  });
+  const asked = ctx.url.searchParams.get("date")?.trim() ?? "";
+  const board = buildHubRouteBoard(ctx.getReader, origin, destination, { date: asked });
   for (const a of board.airlines) {
     const cfg = AIRLINES[a.code];
     if (cfg) recordRouteFlightsView(cfg, "hub", a.board);
@@ -9682,7 +9690,8 @@ const hubRoutePage: Handler = (ctx) => {
     },
     {
       board,
-      values: { from: origin, to: destination, date: board.date ?? "" },
+      values: { from: origin, to: destination, date: hubRouteDay(ctx) },
+      dateNote: unusedDateNote(asked),
       reverseLinkable: hubRouteHasData(ctx.getReader, destination, origin),
     }
   );
