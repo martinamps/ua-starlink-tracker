@@ -94,7 +94,7 @@ const ONE_KIND =
   "Mainline (737/787), if it flies this route too: ~16%.";
 const TWO_KINDS =
   "16%–100% Starlink — Depends on flight number. " +
-  "Regional E175 (AS2000-8999): ~100%; " +
+  "Regional E175 (AS2000-2599 and AS3000-3499): ~100%; " +
   "Mainline (737/787, AS1-799 and AS1300-1999): ~16%.";
 
 describe("Alaska's planner on a route with more than one kind", () => {

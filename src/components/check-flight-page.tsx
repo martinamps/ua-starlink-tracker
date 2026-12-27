@@ -1,5 +1,6 @@
 import { AHEAD_SHARES, aheadOn } from "../airlines/ahead-shares";
 import { answerFromLine, undatedLine } from "../airlines/aircraft-timing";
+import { isPartnerNumber, ownPlanes, partnerWifiUnknown } from "../airlines/partner-numbers";
 import { AIRLINES, type SiteConfig, siteAirline } from "../airlines/registry";
 import { wholeStarlinkTypes } from "../airlines/starlink-basis";
 import { aircraftTiming, listedWording } from "../api/check-flight-core";
@@ -50,8 +51,8 @@ import type {
   InvalidFlightQuery,
 } from "./check-flight/types";
 import {
+  BOOKING_CHECK,
   type UnseenFlight,
-  isPartnerNumber,
   partnerNumberNote,
   unseenLead,
   unseenRule,
@@ -190,6 +191,7 @@ export function answerContext(
     ...(dated.leg ? { leg: dated.leg } : {}),
     ...(dated.dayLegs?.length ? { dayLegs: dated.dayLegs } : {}),
     ...(dated.seenAt ? { seenAt: dated.seenAt } : {}),
+    ...(dated.leftOn?.length ? { leftOn: dated.leftOn } : {}),
     ...(dated.assignedLeg ? { assignedLeg: dated.assignedLeg } : {}),
     ...(dated.routeNext?.length ? { routeNext: dated.routeNext } : {}),
     ...(dated.routeDropped?.length ? { routeDropped: dated.routeDropped } : {}),
@@ -423,12 +425,16 @@ export default function CheckFlightPage({
       : cfg.verifierBackend === "alaska-json"
         ? `We combine ${shortName}'s own status data, public fleet data and the aircraft seen on each flight.`
         : "We combine public fleet data, rollout updates and the aircraft seen on each flight.";
+  // A date brings one of these an answer only if one of its own planes shows.
+  const partnersFly = !!fn && !cfg.flightHistoryModel && isPartnerNumber(fn);
   const faq: FaqEntry[] = [
     {
       q: `How do I check if ${fn ?? `my ${shortName} flight`} has Starlink?`,
-      a: fn
-        ? `Pick your travel date above. ${answerFromLine(timing, airlineName)} Before that, you get ${cfg.flightHistoryModel ? `Starlink odds from recent ${fn} flights, weighted to the latest` : `the share of the aircraft flying ${fn} that have Starlink`}.`
-        : `Enter your flight number (for example ${flightExample}) and travel date above. We check the aircraft scheduled for that flight against our list of Starlink aircraft.`,
+      a: partnersFly
+        ? `Pick your travel date above. If we see one of ${ownPlanes(fn)} on the flight, the answer comes from that plane. ${partnerWifiUnknown(fn)}`
+        : fn
+          ? `Pick your travel date above. ${answerFromLine(timing, airlineName)} Before that, you get ${cfg.flightHistoryModel ? `Starlink odds from recent ${fn} flights, weighted to the latest` : `the share of the aircraft flying ${fn} that have Starlink`}.`
+          : `Enter your flight number (for example ${flightExample}) and travel date above. We check the aircraft scheduled for that flight against our list of Starlink aircraft.`,
     },
     {
       q: "How accurate is this?",
@@ -536,7 +542,7 @@ export default function CheckFlightPage({
     ) : fn && neverSeen && isPartnerNumber(fn) ? (
       partnerNumberNote(fn)
     ) : fn && neverSeen ? (
-      `We haven't seen ${fn} yet. Check the number, then pick your travel date.`
+      `We haven't seen ${fn} yet. ${BOOKING_CHECK} Then pick your travel date.`
     ) : fn ? (
       `Pick your travel date to check ${fn}.`
     ) : (

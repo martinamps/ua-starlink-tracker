@@ -43,7 +43,7 @@ import {
   withoutCancelledLegs,
   yesLegs,
 } from "../api/check-flight-core";
-import { type FallbackSegment, resolveTailVerdict } from "../api/flight-verdict";
+import { type FallbackSegment, leftOnListed, resolveTailVerdict } from "../api/flight-verdict";
 import { uncoveredInOrder } from "../client/flight-answer";
 import {
   type AssignmentLogRow,
@@ -55,6 +55,7 @@ import { hasLeft } from "../database/left-departures";
 import { unixNow } from "../database/sql/windows";
 import { COUNTERS, metrics, normalizeAirlineTag } from "../observability/metrics";
 import { unassignedAnswer } from "../outlook/unassigned-odds";
+import { isPartnerAnswer } from "../scripts/starlink-predictor";
 import { toIata } from "../utils/airport-code";
 import {
   type FlightDateWindow,
@@ -284,6 +285,9 @@ export function watchVerdictFrom(
       leg,
     };
   }
+  if (verdict.kind === "no_model" && isPartnerAnswer(verdict.answer)) {
+    return { verdict: { state: "none", message: verdict.answer.reason, partner: true }, leg };
+  }
   return { verdict: NONE, leg };
 }
 
@@ -294,7 +298,7 @@ const NONE: WatchVerdict = { state: "none", message: null };
  * This only runs when neither upcoming_flights nor a sighting newer than the
  * plane's last schedule read (storedSightings) puts a Starlink plane on the
  * flight, so a listed plane seen last has moved off, unless the leg has left
- * with it (leftOn). Then no older sighting of another plane is the answer
+ * with it (leftOnListed). Then no older sighting of another plane is the answer
  * either, and nor is a plane that a later lookup took off the flight. null (no
  * usable rows) falls through to the prediction, exactly like a date outside
  * FR24's window. Legs key on the IATA spelling, since one leg's rows can carry
@@ -328,7 +332,7 @@ export function loggedTailLookup(
       .flatMap((r): FallbackSegment[] => {
         const listed = reader.assignedTails.getStarlinkPlaneByTail(r.tail_number) !== null;
         const v = resolveTailVerdict(reader, r.tail_number, now, !listed);
-        if (listed && !leftOn(r, v.hasStarlink)) return [];
+        if (listed && !leftOnListed(r, v.hasStarlink)) return [];
         if (!listed && v.hasStarlink) offListYes = true;
         return [
           {
@@ -353,14 +357,6 @@ export function loggedTailLookup(
     return segments.length > 0 && !offListYes ? segments : null;
   };
 }
-
-/**
- * Did the leg leave on this listed plane, which is why the schedule dropped it?
- * Only where we knew then what we say now: a plane fitted since turns no flight
- * it flew into a yes.
- */
-const leftOn = (r: AssignmentLogRow, hasStarlink: boolean | null) =>
-  Boolean(r.departed_at) && r.starlink !== null && (r.starlink === 1) === hasStarlink;
 
 /**
  * Same-day Starlink departures on the firm-no leg, or null when the verdict

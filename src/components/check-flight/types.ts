@@ -176,6 +176,9 @@ export interface FlightFacts {
     /** Set when `aircraft` already says when to check again (the CRJ450
      * route note), so the page adds no timing line of its own. */
     saysWhen?: true;
+    /** Set when partners fly the number, or may, so `aircraft` is all there is
+     * to say of it, for any date (partner-numbers.ts). */
+    partner?: true;
     /** Set when `probability` is the band's own share, the same for every
      * number in the band: `per` names the airline whose chart counted it, on
      * `asOf`, or is null where the share is the tails we list. */
@@ -305,6 +308,8 @@ export interface DatedAnswer {
   /** The body's aircraft is a logged sighting read back (storedTailSightings),
    * last seen then: the card dates it and the browser still re-checks it. */
   seenAt?: number;
+  /** The legs asked about that our log shows gone, with their planes (AnswerContext.leftOn). */
+  leftOn?: string[];
   /** Routes with flights likely to have Starlink, for the line under a no or
    * odds answer (src/api/route-next.ts); pages only, absent where none has one. */
   routeNext?: RouteNext[];

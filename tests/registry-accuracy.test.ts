@@ -40,8 +40,15 @@ describe("AS subfleets", () => {
     ["AS799", "mainline"],
     ["AS1300", "mainline"],
     ["AS1999", "mainline"],
-    ["AS2100", "horizon"],
-    ["AS8999", "horizon"],
+    ["AS2000", "horizon"],
+    ["AS2599", "horizon"],
+    ["AS2600", null],
+    ["AS2999", null],
+    ["AS3000", "horizon"],
+    ["AS3499", "horizon"],
+    ["AS3500", null],
+    ["AS4618", null],
+    ["AS8999", null],
     ["ASA9411", null],
   ])("%s → %p", (fn, key) => {
     expect(asSubfleet(fn)).toBe(key);

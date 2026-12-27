@@ -408,6 +408,8 @@ export type AnsweredVerdict =
       window: FlightDateWindow;
       normalized: string;
       starlink: FallbackSegment[];
+      /** As fr24_no's: the legs left on these planes, by our log. Never serialized. */
+      storedAsOf?: number;
       /** Set on a yes that leaves out a leg of the date (legsOfPart). */
       day?: DayLeg[];
       /** The planes it names that their own pages call not confirmed (withUnconfirmed). */
@@ -2134,7 +2136,9 @@ function storedDayRows(
  * storedAsOf), and null everywhere else. The undated flight page reads it to
  * open with the aircraft the dated page would name, so it follows that read
  * step for step: the schedule answers first, a community carrier never reads
- * the log, and storedTailSightings keeps its all-or-nothing rule.
+ * the log, and storedTailSightings keeps its all-or-nothing rule. Beside a leg
+ * that left with Starlink, where the dated page leads with that yes, it holds
+ * the date's other legs: both readers ask leg by leg.
  */
 export function storedNoOn(
   cfg: AirlineConfig,
@@ -2146,7 +2150,7 @@ export function storedNoOn(
   const day = storedDayRows(cfg, reader, flightNumber, date, now);
   if (!day || day.rows.length > 0) return null;
   const { window, normalized } = day;
-  const segments = storedTailSightings(
+  const seen = storedTailSightings(
     reader,
     buildAirlineFlightNumberVariants(cfg, normalized),
     date,
@@ -2155,8 +2159,9 @@ export function storedNoOn(
     new Set(),
     now
   );
-  const storedAsOf = storedSightingAsOf(segments);
-  if (!segments || !storedAsOf || !segments.some((s) => s.hasStarlink === false)) return null;
+  const storedAsOf = storedSightingAsOf(seen);
+  const segments = seen?.filter((s) => s.hasStarlink !== true) ?? [];
+  if (!storedAsOf || !segments.some((s) => s.hasStarlink === false)) return null;
   const no = { kind: "fr24_no" as const, window, normalized, segments, storedAsOf };
   return withUnconfirmed(cfg, reader, no, now);
 }
@@ -2698,9 +2703,11 @@ async function verdictFromRows(
     if (segments !== null) {
       live = segments;
       const starlink = segments.filter((s) => s.hasStarlink);
+      const storedAsOf = storedSightingAsOf(raw);
+      const stored = storedAsOf ? { storedAsOf } : {};
       if (starlink.length > 0) {
         return {
-          verdict: { kind: "fr24", window, normalized, starlink },
+          verdict: { kind: "fr24", window, normalized, starlink, ...stored },
           segments: raw,
           ...scopedTo,
         };
@@ -2720,15 +2727,8 @@ async function verdictFromRows(
       // verified non-Starlink tail is. With our own firm-no rows in hand,
       // prefer those (they carry per-row reasons); otherwise fr24_no.
       if (nonStarlink.length === 0 && segments.some((s) => s.hasStarlink === false)) {
-        const storedAsOf = storedSightingAsOf(raw);
         return {
-          verdict: {
-            kind: "fr24_no",
-            window,
-            normalized,
-            segments,
-            ...(storedAsOf ? { storedAsOf } : {}),
-          },
+          verdict: { kind: "fr24_no", window, normalized, segments, ...stored },
           segments: raw,
           ...scopedTo,
         };

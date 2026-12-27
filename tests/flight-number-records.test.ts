@@ -130,14 +130,14 @@ describe("a number that one record alone holds", () => {
     expect(doubted(code, `${code}2976`)).toBe(true);
     if (code !== "UA") return;
     for (const path of [fn, `${fn}/${day(20)}`]) {
-      expect(await page(path)).not.toMatch(/check the number/i);
+      expect(await page(path)).not.toMatch(/the number is right/i);
     }
   });
 });
 
 test("the controls: a number that no record holds is questioned on both pages", async () => {
   for (const path of ["UA2977", `UA2977/${day(20)}`]) {
-    expect(await page(path)).toMatch(/check the number/i);
+    expect(await page(path)).toMatch(/the number is right/i);
   }
 });
 
