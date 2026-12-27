@@ -1,10 +1,5 @@
 import { type AircraftTiming, dateInvites } from "../../airlines/aircraft-timing";
-import {
-  PARTNER_TOO,
-  isPartnerNumber,
-  partnerOddsNote,
-  partnerWifi,
-} from "../../airlines/partner-numbers";
+import { PARTNER_TOO, partnerOddsNote, partnerWifi } from "../../airlines/partner-numbers";
 import { unixNow } from "../../database/sql/windows";
 import type { AnswerKind } from "../../observability/view-words";
 import {
@@ -48,7 +43,7 @@ export interface UsualAnswer {
 
 /** The word on partners beside a figure of this number's own flights. */
 export const oddsPartnerNote = (flight: FlightFacts): string | null =>
-  flight.prediction ? partnerOddsNote(flight.flightNumber) : null;
+  flight.prediction?.n_observations ? partnerOddsNote(flight.flightNumber) : null;
 
 const QUESTION = "Does this flight have Starlink?";
 
@@ -276,10 +271,7 @@ export function usualDescription(
   // A date brings a partner's flight no answer, so none is asked for.
   if (flight.typeRule?.partner) return said;
   // On a number partners fly too, that comes before how to use the site.
-  const more =
-    flight.prediction && isPartnerNumber(flight.flightNumber)
-      ? [PARTNER_TOO]
-      : dateInvites(timing, shortName);
+  const more = oddsPartnerNote(flight) ? [PARTNER_TOO] : dateInvites(timing, shortName);
   const whole = more.map((sentence) => `${said} ${sentence}`);
   return whole.find((d) => d.length <= max) ?? said;
 }

@@ -30,6 +30,7 @@ import {
 import { AIRLINES } from "../src/airlines/registry";
 import { setAssignmentFetcher, setRouteFetcher } from "../src/api/flight-verdict";
 import { buildRouteFlightBoard } from "../src/api/route-flights";
+import { type CheckAnyBody, checkAnyHtml } from "../src/client/flight-search";
 import { answersNothingOwn } from "../src/components/check-flight/evidence";
 import type { FlightFacts } from "../src/components/check-flight/types";
 import { logFlightAssignments } from "../src/database/assignment-log";
@@ -39,7 +40,17 @@ import { createReaderFactory } from "../src/database/reader";
 import { OWN_NUMBERS } from "../src/database/sql/sightings";
 import { planItinerary, predictRoute } from "../src/scripts/starlink-predictor";
 import { createApp } from "../src/server/app";
-import { addFleet, addPlane, bodyOf, jsonOf, makeFreshDb, mcpTool, readableText } from "./helpers";
+import {
+  addFleet,
+  addFlight,
+  addPlane,
+  bodyOf,
+  jsonOf,
+  makeFreshDb,
+  mcpTool,
+  readableText,
+  utc,
+} from "./helpers";
 
 const UA_HOST = "unitedstarlinktracker.com";
 const HUB_HOST = "airlinestarlinktracker.com";
@@ -93,6 +104,17 @@ function flown(
   ).run(fn, leg.departure_airport, leg.arrival_airport, at, at);
 }
 
+/** Checks of a flight on the Starlink E175, all before the log's last week. */
+function checked(fn: string): void {
+  for (let d = 10; d < 16; d++) {
+    db.query(
+      `INSERT INTO starlink_verification_log
+         (tail_number, source, checked_at, has_starlink, wifi_provider, aircraft_type, flight_number, tail_confirmed, airline)
+       VALUES (?, 'united', ?, 1, 'Starlink', 'E175', ?, 1, 'UA')`
+    ).run(E175, now - d * DAY, fn);
+  }
+}
+
 /** What each surface says of a flight number, by name. */
 async function said(fn: string, date = LATER): Promise<Record<string, string>> {
   const query = `flight_number=${fn}&date=${date}`;
@@ -130,8 +152,8 @@ async function said(fn: string, date = LATER): Promise<Record<string, string>> {
   };
 }
 
-const descriptions = async (path: string) => {
-  const { text } = await bodyOf(app, path, UA_HOST);
+const descriptions = async (path: string, host = UA_HOST) => {
+  const { text } = await bodyOf(app, path, host);
   return [...text.matchAll(/<meta (?:name|property)="(?:og:)?description" content="([^"]*)"/g)].map(
     (m) => readableText(m[1])
   );
@@ -166,6 +188,7 @@ describe("a number none of our records show", () => {
     ["UA8099", "UA6380 to UA8099 are mostly flights that partner airlines fly"],
     ["UA8100", "A partner airline may fly UA8100"],
     ["UA8299", "A partner airline may fly UA8299"],
+    ["UA8300", "UA8300 to UA9999 are mostly flights that partner airlines fly"],
     ["UA8839", "UA8300 to UA9999 are mostly flights that partner airlines fly"],
   ])("%s: every surface says whose flight it is, and gives no odds", async (fn, whose) => {
     const why = `${whose}, and we can't tell which Wi-Fi a partner's plane has. Your booking names the airline that flies it.`;
@@ -181,6 +204,12 @@ describe("a number none of our records show", () => {
     }
   });
 
+  test("the page of one we never saw opens with it", async () => {
+    const { page } = await said("UA8211");
+    const opening = page.slice(0, page.indexOf("Flight number"));
+    expect(opening).toContain(`We haven't seen UA8211 yet. ${partnerWifiUnknown("UA8211")}`);
+  });
+
   test("the search description says it too, and asks for no date", async () => {
     for (const path of ["/check-flight/UA8839", `/check-flight/UA8839/${LATER}`]) {
       const texts = await descriptions(path);
@@ -191,6 +220,12 @@ describe("a number none of our records show", () => {
       }
     }
     expect(await descriptions("/check-flight/UA8839")).toContain(partnerWifi("UA8839"));
+    // Alaska's page of a day that is over gives the flight's usual answer.
+    flown("AS3600", null);
+    const over = `/check-flight/AS3600/${utcDay((now - 9 * DAY) * 1000)}`;
+    for (const text of await descriptions(over, "alaskastarlinktracker.com")) {
+      expect(text).toEndWith(partnerWifi("AS3600"));
+    }
   });
 
   test("the answers keep their shape, and carry no odds", async () => {
@@ -280,6 +315,46 @@ describe("a partner's number that one of United's own planes flew", () => {
     }
   });
 
+  test("the hub's form says it beside the figure", async () => {
+    flown("UA8143", B737);
+    const body = await jsonOf(
+      app,
+      `/api/check-any-flight?flight_number=UA8143&date=${LATER}`,
+      HUB_HOST
+    );
+    const shown = readableText(checkAnyHtml(body as CheckAnyBody, false));
+    expect(shown).toMatch(/\d%/);
+    expect(shown).toEndWith(partnerOddsNote("UA8143") ?? "-");
+  });
+
+  test("its page's question on other dates has both answers", async () => {
+    flown("UA8143", B737);
+    const { page } = await said("UA8143");
+    const { page: own } = await said("UA2143");
+    const answered = "If we see one of United's own planes on the flight, the answer comes from";
+    expect(page).toContain(`${answered} that plane. ${partnerWifiUnknown("UA8143")}`);
+    expect(own).not.toContain(answered);
+  });
+
+  test("a leg we hold nothing for has the word in the assistants' answer", async () => {
+    flown("UA6491", null);
+    checked("UA6491");
+    // Afternoon in Denver, so the day is the same there.
+    addFlight(db, E175, "UA6491", "DEN", utc(`${SOON}T20:00:00Z`), {
+      arrivalAirport: "GEG",
+      lastUpdated: now,
+    });
+    const { text } = await mcpTool(app, UA_HOST, "check_flight", {
+      flight_number: "UA6491",
+      date: SOON,
+      origin: "SEA",
+      destination: "DEN",
+    });
+    expect(text).toContain("leg unmatched");
+    expect(text).toMatch(/\d% Starlink probability/);
+    expect(text).toContain(partnerOddsNote("UA6491") ?? "-");
+  });
+
   test("its page says so once, in place of when the plane is assigned", async () => {
     flown("UA8143", B737);
     const { page } = await said("UA8143");
@@ -302,6 +377,18 @@ describe("a partner's number that one of United's own planes flew", () => {
     expect(page).not.toMatch(/No history|new mainline/);
   });
 
+  test("its own departure names its route, where the number's is a partner's", async () => {
+    const toAthens = { departure_airport: "YYZ", arrival_airport: "ATH" };
+    flown("UA8101", E175);
+    flown("UA8101", PARTNER_PLANE, 1, toAthens);
+    db.query("UPDATE flight_routes SET seen_count = 1 WHERE origin = 'DEN'").run();
+    const { page } = await said("UA8101");
+    const list = page.slice(page.indexOf("Latest UA8101 flights"), page.indexOf("Routes UA8101"));
+    expect(list).toContain("The last UA8101 departure we saw");
+    expect(list).toContain("DEN → GEG");
+    expect(page).not.toContain(PARTNER_PLANE);
+  });
+
   test("a leg it wasn't seen on is no flight for odds to rest on", async () => {
     flown("UA8143", B737);
     const leg = "origin=YYZ&destination=ATH";
@@ -319,17 +406,19 @@ describe("a partner's number that one of United's own planes flew", () => {
     }
     const seen = `/api/check-flight?flight_number=UA8143&date=${LATER}&origin=DEN&destination=GEG`;
     expect(await jsonOf(app, seen, UA_HOST)).toHaveProperty("prediction");
+    flown("UA8143", PARTNER_PLANE, 1, { departure_airport: "YYZ", arrival_airport: "ATH" });
+    const reader = createReaderFactory(db)("UA");
+    const onBoard = (from: string, to: string) =>
+      buildRouteFlightBoard(AIRLINES.UA, reader, from, to).flights.find(
+        (f) => f.flight_number === "UA8143"
+      )?.odds_label;
+    expect(onBoard("YYZ", "ATH")).toBe("Depends on aircraft");
+    expect(onBoard("DEN", "GEG")).not.toBe("Depends on aircraft");
   });
 
   test("odds rest on its checks too, once its flights are past the log's week", async () => {
     flown("UA6491", null);
-    for (let d = 10; d < 16; d++) {
-      db.query(
-        `INSERT INTO starlink_verification_log
-           (tail_number, source, checked_at, has_starlink, wifi_provider, aircraft_type, flight_number, tail_confirmed, airline)
-         VALUES (?, 'united', ?, 1, 'Starlink', 'E175', 'UA6491', 1, 'UA')`
-      ).run(E175, now - d * DAY);
-    }
+    checked("UA6491");
     const { api, page } = await said("UA6491");
     expect(JSON.parse(api).prediction.n_observations).toBeGreaterThan(0);
     expect(JSON.parse(api).partner_note).toBe(partnerOddsNote("UA6491"));
@@ -368,6 +457,14 @@ describe("a partner's number that our records show", () => {
         expect(text).not.toMatch(/enter (a|your) date|\d%/i);
       }
     }
+  });
+
+  test("beside a plane of United's own for one day, it speaks of no odds for others", async () => {
+    flown("UA8143", null);
+    addFlight(db, E175, "UA8143", "DEN", now + DAY, { arrivalAirport: "GEG", lastUpdated: now });
+    const { page } = await said("UA8143");
+    expect(page).toContain("On other dates: a partner airline may fly UA8143");
+    expect(page).not.toContain("These odds");
   });
 
   test("on a partner's own plane it is a partner's, the charters' numbers too", async () => {

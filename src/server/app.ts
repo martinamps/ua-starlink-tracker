@@ -5799,7 +5799,6 @@ function permalinkPrediction(
   if (!cfg.flightHistoryModel) return null;
   if (permalinkConversion(reader, cfg, flightNumber, leg)) return null;
   try {
-    if (partnerInPlaceOfOdds(reader, flightNumber, { leg })) return null;
     const p = predictLegOrFlight(reader, flightNumber, leg?.origin, leg?.destination);
     return {
       probability: p.probability,
