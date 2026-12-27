@@ -510,12 +510,14 @@ export function yesLegs(verdict: Extract<FlightVerdict, { kind: "scheduled" } | 
         arrival_airport: f.arrival_airport,
         departure_time: f.departure_time,
         tail_number: f.tail_number,
+        aircraft_type: f.aircraft_type,
       }))
     : verdict.starlink.map((s) => ({
         departure_airport: s.origin,
         arrival_airport: s.destination,
         departure_time: s.departure_time,
         tail_number: s.tail_number,
+        aircraft_type: s.aircraft_model,
       }));
 }
 

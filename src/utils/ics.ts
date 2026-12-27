@@ -122,9 +122,15 @@ export interface WatchIcsInput {
   verdict: WatchVerdict;
   history: readonly AssignmentLogRow[];
   alternatives: readonly SameDayAlternative[];
-  /** A yes for some of the date's legs: the ones it covers, and the rest. */
+  /** A yes for some of the date's legs, or for legs on different planes: the
+   * ones it covers, and the rest. */
   partial?: {
-    covered: readonly { origin: string; destination: string; tail: string }[];
+    covered: readonly {
+      origin: string;
+      destination: string;
+      tail: string;
+      aircraft?: string | null;
+    }[];
     others: DayLeg[];
   };
   /** The leg the address asked for. */
@@ -312,6 +318,20 @@ function coveredLegs(partial: PartialYes, arrow: string): string {
     .join(" and ");
 }
 
+/** The planes of a yes, each with its leg where there are several. */
+function namedPlanes(
+  yes: Extract<WatchVerdict, { state: "yes" }>,
+  partial: PartialYes | undefined
+): string {
+  const named = (tail: string, aircraft: string | null | undefined) =>
+    `${tail}${aircraft ? ` (${aircraft})` : ""}`;
+  return partial && !onePlane(partial)
+    ? partial.covered
+        .map((l) => `${named(l.tail, l.aircraft)} on ${l.origin} → ${l.destination}`)
+        .join(", ")
+    : named(yes.tail, yes.aircraft);
+}
+
 /** A yes for some legs says which in the title, which a traveller on another one reads too. */
 function partialTitle(partial: PartialYes): string {
   const rest = partial.others.map((l) => {
@@ -394,11 +414,11 @@ export function watchDescription(input: WatchIcsInput): string[] {
       break;
     case "yes":
       lines.push(
-        `${verdict.planned ? "Planned aircraft" : "Aircraft"}: ${verdict.tail}${verdict.aircraft ? ` (${verdict.aircraft})` : ""} — ${verdict.typed ?? `Starlink ${verdict.confidence === "verified" ? "verified" : (verdict.listedStatus ?? "listed, not yet verified")}.`}`
+        `${verdict.planned ? "Planned aircraft" : "Aircraft"}: ${namedPlanes(verdict, input.partial)} — ${verdict.typed ?? `Starlink ${verdict.confidence === "verified" ? "verified" : (verdict.listedStatus ?? "listed, not yet verified")}.`}`
       );
       if (verdict.probably?.why) lines.push(verdict.probably.why);
       if (verdict.planned) lines.push(verdict.planned);
-      if (input.partial) {
+      if (input.partial && input.partial.others.length > 0) {
         lines.push(
           notWholeFlight(
             input.partial,

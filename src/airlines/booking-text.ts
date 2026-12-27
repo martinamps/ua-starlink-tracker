@@ -621,6 +621,14 @@ function blankTripLists(text: string, flights: FlightHit[]): string {
   const flownText = text.slice(0, flown);
   let fareOrBags = false;
   const pairs = [...text.matchAll(PAIR)];
+  // Where each earlier flight's route follows its number, the last one's does.
+  const between = (from: number, to: number) =>
+    pairs.some((p) => (p.index ?? 0) >= from && after(p, p[1]) < to);
+  const routeAfter =
+    flights.length > 1 &&
+    !between(0, flights[0].start) &&
+    flights.slice(0, -1).every((f, k) => between(f.end, flights[k + 1].start));
+  const ownRoute = (start: number) => routeAfter && !between(flown, start);
   for (const [i, m] of pairs.entries()) {
     const start = after(m, m[1]);
     const end = (m.index ?? 0) + m[0].length;
@@ -638,7 +646,8 @@ function blankTripLists(text: string, flights: FlightHit[]): string {
       start >= flown &&
       (/\n\s*$/.test(lead)
         ? !!label && !flownText.includes(label)
-        : !!label || SEATS_LABEL.test(lead));
+        : !!label || SEATS_LABEL.test(lead)) &&
+      !ownRoute(start);
     const entry = last
       ? seat ||
         (!last.seat && bare < flights.length && NEXT_ENTRY.test(lead)) ||

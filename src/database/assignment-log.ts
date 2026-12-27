@@ -523,7 +523,9 @@ export interface ReturnedDeparture {
  * lookup no longer vouches for it. The row is stamped, not deleted, since the
  * Watch feed's swap history reads it; getListedSightings skips a stamped row,
  * and seeing the tail on the departure again clears the stamp. A departure the
- * lookup did not return at all withdraws nothing: absence is not a swap.
+ * lookup did not return at all withdraws nothing: absence is not a swap. One
+ * retimed past midnight is returned, under its next date: there too, another
+ * tail on it takes this one off.
  * `now` is when the lookup was fetched, so a cached one replayed later
  * withdraws no sighting made after it.
  */
@@ -557,29 +559,50 @@ export function withdrawUnreturnedSightings(
       : tailsAt(unplaced, r.departure_time);
     if (r.tail_number) tails.add(r.tail_number);
   }
+  type Logged = {
+    id: number;
+    departure_airport: string;
+    dep_date: string;
+    departure_time: number | null;
+    tail_number: string;
+    departed_at: number | null;
+  };
+  const wentPastMidnight = (row: Logged): boolean => {
+    const { departure_time: was, departed_at } = row;
+    const origin = icaoToIata(row.departure_airport);
+    if (was === null || departed_at || placed.has(departureKey(origin, row.dep_date))) return false;
+    const later = returned.filter(
+      (r) =>
+        icaoToIata(r.origin) === origin &&
+        r.departure_time > was &&
+        r.departure_time - was < SAME_DEPARTURE_SEC
+    );
+    return (
+      later.length > 0 && later.every((r) => r.tail_number && r.tail_number !== row.tail_number)
+    );
+  };
   const a = airlineIn(airlines);
   try {
     const rows = db
       .query(
-        `SELECT rowid AS id, departure_airport, dep_date, departure_time, tail_number
+        `SELECT rowid AS id, departure_airport, dep_date, departure_time, tail_number, departed_at
          FROM flight_assignment_log
          WHERE ${a.sql} AND flight_number IN (${placeholders(variants)})
            AND last_seen <= ? AND withdrawn_at IS NULL`
       )
-      .all(...a.params, ...variants, now) as Array<{
-      id: number;
-      departure_airport: string;
-      dep_date: string;
-      departure_time: number | null;
-      tail_number: string;
-    }>;
+      .all(...a.params, ...variants, now) as Logged[];
     const stamp = db.query("UPDATE flight_assignment_log SET withdrawn_at = ? WHERE rowid = ?");
     for (const row of rows) {
       const returnedAt = [
         placed.get(departureKey(row.departure_airport, row.dep_date)),
         row.departure_time === null ? undefined : unplaced.get(row.departure_time),
       ];
-      if (returnedAt.some((tails) => tails && !tails.has(row.tail_number))) stamp.run(now, row.id);
+      if (
+        returnedAt.some((tails) => tails && !tails.has(row.tail_number)) ||
+        wentPastMidnight(row)
+      ) {
+        stamp.run(now, row.id);
+      }
     }
   } catch {}
 }

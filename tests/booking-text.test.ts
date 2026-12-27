@@ -683,6 +683,32 @@ DEN-MTJ`;
     }
   );
 
+  test.each([["Bags"], ["Checked bag"], ["Fare rules"]])(
+    "a button above the last flight's route alone is no list for the trip: %j",
+    (line) => {
+      const text = `UA1234 Mon, Dec 28\nGEG-DEN\nUA1235 Mon, Dec 28\n${line}\nDEN-MTJ`;
+      expect(read(text).legs).toEqual(LEGS.slice(0, 2));
+      expect(read(`${text}\nBags GEG-DEN, DEN-MTJ`).legs).toEqual(LEGS.slice(0, 2));
+    }
+  );
+
+  test("a bag said straight before each flight's route leaves both routes", () => {
+    const text = "UA1234 Dec 28 1 checked bag GEG-DEN\nUA1235 Dec 28 1 checked bag DEN-MTJ";
+    expect(read(text).legs).toEqual(LEGS.slice(0, 2));
+  });
+
+  test("bags listed after flights whose airports stand above them, or were not read, set no route", () => {
+    const list = "Baggage\nGEG-DEN 1st bag $40.00\nDEN-MTJ 1st bag $40.00";
+    const above =
+      "Spokane (GEG) to Denver (DEN)\nUA 1234 · Mon, Dec 28\n\nDenver (DEN) to Montrose (MTJ)\nUA 1235 · Mon, Dec 28";
+    expect(read(`${above}\n\n${list}`).legs).toEqual(LEGS.slice(0, 2));
+    const unread = "UA1234 Mon, Dec 28 Seats GEG-DEN\nUA1235 Mon, Dec 28 Seats DEN-MTJ";
+    expect(read(`${unread}\n${list}`).legs).toEqual([
+      leg("UA1234", "2026-12-28"),
+      leg("UA1235", "2026-12-28"),
+    ]);
+  });
+
   test("one flight's fare rules name its own airports", () => {
     expect(read("UA1234 Dec 28\nFare Rules: GEG-DEN").legs).toEqual(LEGS.slice(0, 1));
   });
