@@ -3183,8 +3183,17 @@ export function noteCancelledLegs(db: Database, tailNumber: string, given: Fligh
   db.transaction(() => notePlaneCancellations(db, airline, tailNumber, cancelled, [], unixNow()))();
 }
 
-/** Returns how many legs were held back for overlapping another of the tail's legs. */
-export function updateFlights(db: Database, tailNumber: string, given: FlightWrite[]): number {
+/**
+ * Stores a read of the tail's schedule. `landed` is the legs the read says the
+ * plane has flown, from a caller that asked for them. Returns how many legs were
+ * held back for overlapping another of the tail's legs.
+ */
+export function updateFlights(
+  db: Database,
+  tailNumber: string,
+  given: FlightWrite[],
+  landed?: FlightWrite[]
+): number {
   const now = unixNow();
   const flights = withAirportCodes(given);
   if (flights.length < given.length) {
@@ -3264,7 +3273,7 @@ export function updateFlights(db: Database, tailNumber: string, given: FlightWri
         );
       }
       logFlightAssignments(db, airline, tailNumber, valid, now, now, "poll");
-      noteAssignmentWrites(db, withdrawReplacedLegs(db, tailNumber, dated, valid, now));
+      noteAssignmentWrites(db, withdrawReplacedLegs(db, tailNumber, dated, valid, now, landed));
     }
 
     // Mirror routes into the long-lived flight_routes cache so it accumulates

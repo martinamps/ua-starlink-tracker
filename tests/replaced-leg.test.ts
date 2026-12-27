@@ -66,10 +66,11 @@ function freshDb(): Database {
   return db;
 }
 
-/** The flight updater's read of `tail` at `when`, listing `flights`. */
-function read(db: Database, when: string, flights: Leg[], tail = TAIL): void {
+/** The flight updater's read of `tail` at `when`, listing `flights`, and
+ * `landed` as flown where the read names those too. */
+function read(db: Database, when: string, flights: Leg[], tail = TAIL, landed?: Leg[]): void {
   setSystemTime(new Date(utc(when) * 1000));
-  updateFlights(db, tail, flights);
+  updateFlights(db, tail, flights, landed);
   updateLastFlightCheck(db, tail, true);
 }
 
@@ -198,7 +199,7 @@ describe("a short leg due to have landed when the swap is first read", () => {
   test("is off the plane's page once it is read on a flight over the same minutes", () => {
     const db = freshDb();
     read(db, "22 12:00", [UA5771]);
-    read(db, "22 17:30", [UA5333, BACK]);
+    read(db, "22 17:30", [UA5333, BACK], TAIL, []);
     expect(takenOff(db, UA5771)).toBe(true);
     read(db, "22 23:00", [LATER]);
     const flown = getTailRecentFlights(db, "UA", TAIL, utc("23 02:00"));
@@ -210,7 +211,7 @@ describe("a short leg due to have landed when the swap is first read", () => {
     const db = freshDb();
     const late = { ...UA5771, arrival_time: utc("22 17:25") };
     read(db, "22 16:10", [late]);
-    read(db, "22 17:30", [leg("UA5772", "ASE-DEN", "22 17:20", "22 18:15"), BACK]);
+    read(db, "22 17:30", [leg("UA5772", "ASE-DEN", "22 17:20", "22 18:15"), BACK], TAIL, []);
     expect(takenOff(db, UA5771)).toBe(false);
     db.close();
   });
@@ -218,7 +219,33 @@ describe("a short leg due to have landed when the swap is first read", () => {
   test("stays where the read lists nothing over the same minutes", () => {
     const db = freshDb();
     read(db, "22 12:00", [UA5771]);
-    read(db, "22 17:30", [BACK]);
+    read(db, "22 17:30", [BACK], TAIL, []);
+    expect(takenOff(db, UA5771)).toBe(false);
+    db.close();
+  });
+
+  test("goes when the flight over the same minutes has landed too", () => {
+    const db = freshDb();
+    read(db, "22 12:00", [UA5771]);
+    read(db, "22 19:30", [BACK], TAIL, [UA5333]);
+    expect(takenOff(db, UA5771)).toBe(true);
+    db.close();
+  });
+
+  test("stays where the read says the plane flew it, retimed or not, beside a stale flight", () => {
+    for (const flown of [UA5771, { ...UA5771, departure_time: utc("22 16:10") }]) {
+      const db = freshDb();
+      read(db, "22 12:00", [UA5771]);
+      read(db, "22 17:30", [UA5333, BACK], TAIL, [flown]);
+      expect(takenOff(db, UA5771)).toBe(false);
+      db.close();
+    }
+  });
+
+  test("stays after a read that doesn't say what the plane flew", () => {
+    const db = freshDb();
+    read(db, "22 12:00", [UA5771]);
+    read(db, "22 17:30", [UA5333, BACK]);
     expect(takenOff(db, UA5771)).toBe(false);
     db.close();
   });
