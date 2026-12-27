@@ -29,6 +29,7 @@ export function FlightFactBlocks({
   latestShown = false,
   latestOdds,
   day = null,
+  account = null,
 }: {
   site: SiteConfig;
   flight: FlightFacts;
@@ -40,6 +41,9 @@ export function FlightFactBlocks({
   /** The day the page answers for, unless it's over: links to the route and to
    * its other flights keep it. */
   day?: string | null;
+  /** The whole account of the aircraft behind the odds, where the opening gave
+   * the short one (brief.ts). */
+  account?: ReactNode;
 }) {
   const fn = flight.flightNumber;
   const flown = flight.starlinkFlown ?? null;
@@ -47,7 +51,8 @@ export function FlightFactBlocks({
     flight.observedTotal > 0 ||
     flight.aircraftTypes.length > 0 ||
     flight.lastStarlink !== null ||
-    flown !== null;
+    flown !== null ||
+    !!account;
   const pred = flight.prediction;
   const modelled = !!pred && pred.n_observations > 0;
   const checked = flight.observedTotal > 0;
@@ -149,6 +154,14 @@ export function FlightFactBlocks({
                 {countSentence(outlook.outlook, `${outlook.airline} ${outlook.short}s`)}{" "}
                 {followSentence(outlook.outlook, outlook.airline, outlook.now)}
               </p>
+            )}{" "}
+            {account && (
+              <details data-account="">
+                <summary className="cursor-pointer py-1">
+                  How we worked out the answer above
+                </summary>
+                <p className="mt-1">{account}</p>
+              </details>
             )}
           </div>
         </Section>

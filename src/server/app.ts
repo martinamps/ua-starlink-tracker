@@ -5907,6 +5907,7 @@ function permalinkTypeRule(
         probability: pen.pct,
         label: answer.sf.label,
         ...(aircraft ? { aircraft: aircraft.sentence } : {}),
+        ...(aircraft?.brief ? { brief: aircraft.brief } : {}),
         ...(aircraft?.count ? { count: quotedCount(aircraft.count) } : {}),
         ...withUnseen(answer.unseen ? { lastSeen: answer.unseen.lastSeen } : null),
         ...(isBandShare(answer)
@@ -5924,6 +5925,7 @@ function permalinkTypeRule(
           probability: null,
           label: "",
           aircraft: answer.aircraft.sentence,
+          ...(answer.aircraft.brief ? { brief: answer.aircraft.brief } : {}),
           ...(answer.aircraft.count ? { count: quotedCount(answer.aircraft.count) } : {}),
         }
       : null;

@@ -23,6 +23,7 @@ import {
   seenOnDays,
   weekdayName,
 } from "../components/ui/format";
+import { isoDateDaysAgo, unixNow } from "../database/sql/windows";
 import type { PlanVia } from "../observability/view-words";
 import { orList, placeCodeAirports } from "../utils/airport-aliases";
 import { unusedDateNote } from "../utils/board-date";
@@ -118,7 +119,7 @@ export interface PlanBody {
   page?: unknown;
 }
 
-/** Said above the whole answer, the nonstop list included (unusedDateNote). */
+/** Said above the whole answer, the nonstop list included (unusedDateNote, scheduleNote). */
 export const dateNoteHtml = (note: string | null | undefined): string =>
   note ? `<p class="mb-6 text-sm text-secondary text-pretty">${esc(note)}</p>` : "";
 
@@ -352,12 +353,39 @@ function baselineDay(b: Baseline): string {
   return ` · ${esc(monthDay(d.date))}: ${plane}`;
 }
 
-/** A dated plan no leg of which is on that day's schedule yet rests on what each flight usually does. */
-function scheduleNote(itins: Itinerary[]): string {
+/** Rows of a day this close may lack a plane because the airline runs none
+ * with Starlink there, not because its schedule is still to come. */
+const SCHEDULE_DAYS = 2;
+
+/**
+ * Said above the whole answer while the searched day's schedule is still to
+ * come: its times and odds are what each flight usually has. Any leg on that
+ * day's schedule, or known to be missing from it, says that we hold it.
+ *
+ * The nonstops are listed first and can name that day's planes before the
+ * connections do, so with one of them the note says that the day is in part.
+ * An answer of nonstops alone has no legs to tell by, and Alaska's have no
+ * day: there the note waits for a day beyond any schedule.
+ */
+export function scheduleNote(
+  itins: Itinerary[],
+  board: Pick<RouteFlightBoard, "date" | "flights"> | null,
+  nowSec = unixNow()
+): string | null {
   const legs = itins.flatMap((it) => it.legs);
-  const date = legs.find((l) => l.date)?.date;
-  if (!date || legs.some((l) => l.seen_on_date !== undefined)) return "";
-  return `<div class="text-xs text-muted mb-3 leading-relaxed">We don't have the ${esc(monthDay(date))} schedule yet. Times and odds are what each flight usually has, so check that it flies that day before you book.</div>`;
+  if (legs.some((l) => l.seen_on_date !== undefined)) return null;
+  const rows = board?.date ? board.flights : [];
+  const planes = rows.some((r) => r.assignment || r.usual_probability !== undefined);
+  const legDay = legs.find((l) => l.date)?.date;
+  const beyond =
+    board?.date && rows.length > 0 && board.date > isoDateDaysAgo(-SCHEDULE_DAYS, nowSec);
+  const day = legDay ?? (beyond && !planes ? board.date : null);
+  if (!day) return null;
+  const schedule = `the ${monthDay(day)} schedule`;
+  const said = planes
+    ? `We have only part of ${schedule} so far. A flight listed with no plane has its usual time and odds`
+    : `We don't have ${schedule} yet. Times and odds are what each flight usually has`;
+  return `${said}, so check that it flies that day before you book.`;
 }
 
 /** The card a one-sentence answer is drawn in. */
@@ -393,7 +421,7 @@ export function renderResults(
     return;
   }
   const baseline = itins.some((i) => i.via.length === 0) ? "" : baselineHtml(data.baseline);
-  out.innerHTML = `${baseline}${scheduleNote(itins)}${itins.map((it, i) => renderItinerary(it, i + 1)).join("")}`;
+  out.innerHTML = `${baseline}${itins.map((it, i) => renderItinerary(it, i + 1)).join("")}`;
 }
 
 /** The status the server answers past its per-minute cap on API calls from one address. */
@@ -710,7 +738,11 @@ export function wireRoutePlanner(): void {
       .then(([b, plan]) => {
         if (ctrl.signal.aborted) return;
         const rows = b ? renderRouteFlights(b) : "";
-        const note = plan !== "refused" && plan.page !== undefined ? dateNote : null;
+        const note =
+          plan === "refused"
+            ? null
+            : ((plan.page !== undefined ? dateNote : null) ??
+              scheduleNote(plan.itineraries ?? [], b));
         if (board) board.innerHTML = dateNoteHtml(note) + rows;
         if (plan === "refused") renderRefused(out);
         else {
