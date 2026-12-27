@@ -4,9 +4,11 @@
  * The pasted text holds names and confirmation codes, so it is never kept.
  *
  * They are held in the page's own entry in this tab's history (history.state).
- * That is in no address and in no request, no other page can read it, and it
- * goes with the tab. Back and a reload return to the entry; a link, a typed
- * address or a new tab starts a visit that holds nothing (isNewVisit).
+ * That is in no address and in no request, and no other page can read it. The
+ * browser keeps it with the tab: a copied tab, a closed one that is reopened
+ * and a session restored after a restart bring it along, as Back and a reload
+ * do. A link, a typed address or a new tab starts a visit that holds nothing
+ * (isNewVisit).
  */
 import {
   TRIP_MAX_LEGS,

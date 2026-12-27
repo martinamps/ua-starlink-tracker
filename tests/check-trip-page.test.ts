@@ -83,10 +83,12 @@ describe("the page", () => {
     }
   });
 
-  test.each(hosts)("%s says what the tab keeps, and until when", async (_k, host) => {
+  test.each(hosts)("%s says what the browser keeps with the tab", async (_k, host) => {
     const { text } = await bodyOf(app, "/check-trip", host);
     const line = text.match(/<p id="trip-privacy"[^>]*>([\s\S]*?)<\/p>/)?.[1] ?? "";
-    expect(readableText(line)).toMatch(/This tab keeps those flights until you close it/);
+    expect(readableText(line)).toContain(
+      "Your browser keeps those flights with this tab, so they show again on Back, or if you reopen the tab after closing it."
+    );
   });
 
   test("the page's script uses no storage, address or cookie; its history entry takes the flights alone", () => {
