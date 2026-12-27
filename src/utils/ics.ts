@@ -41,6 +41,8 @@ export type WatchVerdict =
        * every plane that can fly it has Starlink, or we have no recent record
        * of the number. The title after the number, and the line below. */
       said?: { title: string; line: string };
+      /** Whose planes the odds are about, on a number partners may fly too. */
+      partnerNote?: string;
     }
   | {
       state: "yes";
@@ -388,6 +390,7 @@ export function watchDescription(input: WatchIcsInput): string[] {
                   ? `${pending} ${capitalize(flightShare(verdict.probability, fn, verdict.observations))}.`
                   : `${pending} ${coldShare(verdict.probability, fn)}.`))
       );
+      if (verdict.partnerNote) lines.push(verdict.partnerNote);
       break;
     case "yes":
       lines.push(

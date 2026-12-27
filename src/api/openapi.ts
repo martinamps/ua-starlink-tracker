@@ -90,6 +90,11 @@ const LAST_SEEN = (): Schema =>
       "Set beside a `probability` of 1 by aircraft type, for a flight number we have no recent record of: the day we last saw it fly (UTC), or `null` where we never have. The share is of the aircraft that would fly it, not the chance that it flies. Absent otherwise.",
   });
 
+const PARTNER_NOTE = (): Schema =>
+  str(
+    "Set beside odds for a flight number that a partner airline may fly too: the odds are only for the airline's own aircraft. One or more sentences to show with the odds. Absent otherwise."
+  );
+
 const SCHEMAS: Record<string, Schema> = {
   Error: obj(
     {
@@ -249,6 +254,7 @@ const SCHEMAS: Record<string, Schema> = {
         "Odds from the flight's history, when no aircraft is assigned yet."
       ),
       last_seen: LAST_SEEN(),
+      partner_note: PARTNER_NOTE(),
       message: str("The answer in one or two sentences."),
       method: str(
         "`fr24_tail_lookup` when the aircraft came from a live lookup, or, with `read_back`, from an earlier one."
@@ -343,6 +349,7 @@ const SCHEMAS: Record<string, Schema> = {
       ),
       probability: num("0 to 1, when the answer is odds rather than an assignment."),
       last_seen: LAST_SEEN(),
+      partner_note: PARTNER_NOTE(),
       basis: str(
         "What an answer by type or odds rests on, such as `schedule` or `history` for Qatar Airways, or `airline_statement` for a Virgin Australia number Qatar Airways flies."
       ),
@@ -382,6 +389,7 @@ const SCHEMAS: Record<string, Schema> = {
       flight_number: str(),
       probability: num("0 to 1"),
       last_seen: LAST_SEEN(),
+      partner_note: PARTNER_NOTE(),
       confidence: str(),
       method: str("What the odds rest on."),
       n_observations: int(),

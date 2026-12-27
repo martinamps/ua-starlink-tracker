@@ -30,6 +30,7 @@ import {
   detectAirline,
   ensureAirlinePrefix,
   normalizeAirlineFlightNumber,
+  slotFlightKey,
 } from "../airlines/flight-number";
 import { AIRLINES, type AirlineConfig } from "../airlines/registry";
 import type { Flight } from "../types";
@@ -412,6 +413,8 @@ type ScheduledLeg = Pick<
   "departure_airport" | "arrival_airport" | "departure_time" | "arrival_time"
 >;
 
+type NumberedLeg = ScheduledLeg & Pick<Flight, "flight_number">;
+
 /** No scheduled leg is longer: how far back one still in the air can have left. */
 const LONGEST_LEG_SEC = 20 * 3600;
 
@@ -442,10 +445,15 @@ export function withdrawReplacedLegs(
   listed: readonly ScheduledLeg[],
   standing: readonly ScheduledLeg[],
   now: number,
-  landed?: readonly ScheduledLeg[]
+  landed?: readonly NumberedLeg[]
 ): AssignmentWrite[] {
   const departure = (l: ScheduledLeg) => `${icaoToIata(l.departure_airport)}|${l.departure_time}`;
   const read = new Set(listed.map(departure));
+  // A landed leg too: one that came down elsewhere may name another arrival.
+  // By its number as well, since two flights often leave an airport at the same
+  // minute, and a plane moved from one to the other flew only the second.
+  const named = (l: NumberedLeg) => `${departure(l)}|${slotFlightKey(l.flight_number)}`;
+  const flew = new Set(landed?.map(named));
   const missing = (
     db
       .query(
@@ -458,7 +466,7 @@ export function withdrawReplacedLegs(
       .all(tail, now - LONGEST_LEG_SEC, now) as Array<
       ScheduledLeg & AssignmentWrite & { id: number }
     >
-  ).filter((l) => !read.has(departure(l)));
+  ).filter((l) => !read.has(departure(l)) && !flew.has(named(l)));
   if (missing.length === 0) return [];
   const isStanding = new Set(standing);
   const overlaps = (a: ScheduledLeg, b: ScheduledLeg) =>

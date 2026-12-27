@@ -5,6 +5,7 @@
  * evidence, counted in a sentence; elsewhere it sits with the number's history.
  */
 import React, { type ReactNode } from "react";
+import { isPartnerNumber } from "../../airlines/partner-numbers";
 import type { SiteConfig } from "../../airlines/registry";
 import type { LatestFlight } from "../../api/latest-flights";
 import { isoDateDaysAgo } from "../../database/sql/windows";
@@ -93,7 +94,10 @@ export function LatestFlights({
   className?: string;
 }) {
   if (flights.length === 0) return null;
-  const legs = new Set(flights.map((f) => `${f.origin}-${f.destination}`));
+  // Shared with partners, the number's route is often theirs, so each departure
+  // of the airline's own names where it went.
+  const namesLeg =
+    isPartnerNumber(fn) || new Set(flights.map((f) => `${f.origin}-${f.destination}`)).size > 1;
   return (
     <Section title={`Latest ${fn} flights`} id={id} className={className}>
       <p className="mb-3 text-sm text-secondary text-pretty">
@@ -113,7 +117,7 @@ export function LatestFlights({
                 <div className="min-w-0 flex-1 basis-40">
                   <div className="text-primary">
                     {`${weekdayName(f.date).slice(0, 3)}, ${monthDay(f.date, nowSec)}`}
-                    {legs.size > 1 ? (
+                    {namesLeg ? (
                       <span className="text-secondary">{` · ${f.origin} → ${f.destination}`}</span>
                     ) : null}
                   </div>{" "}
