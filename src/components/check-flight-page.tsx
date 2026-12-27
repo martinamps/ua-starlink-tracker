@@ -470,9 +470,9 @@ export default function CheckFlightPage({
   // An assigned next departure with a settled aircraft opens the page; the
   // odds then describe the other dates instead of standing in for an answer.
   const assigned = !invalid && !answer ? (flight?.nextAssigned ?? null) : null;
-  // The day lines above carry the verdict and its color; this is the sentence
-  // that keeps the first of them true, in the grey of a description. A second
-  // green yes, for today, was what a reader who flies tomorrow took away.
+  // The day lines above carry the verdict; this is the sentence that keeps the
+  // first of them true, in the grey of a description. A green yes, for today,
+  // was what a reader who flies tomorrow took away.
   // A departure expected sooner on a plane we have no answer for opens the page
   // in the assigned one's place: a later day's yes must not be the first word.
   // A cancelled one does so too where no plane is assigned.

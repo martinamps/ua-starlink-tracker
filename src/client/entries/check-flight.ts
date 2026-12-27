@@ -259,7 +259,6 @@ function lookUpNext(ask: NextFlightAsk, view: ReturnType<typeof arrivedUndatedVi
       opening.dataset.verdict = found.kind;
       verdict.textContent = found.verdict;
       if (word) word.textContent = found.word;
-      word?.classList.toggle("text-success", found.kind === "yes");
       const leg = el("-leg");
       if (leg && found.leg) leg.textContent = found.leg;
       why.textContent = found.why;

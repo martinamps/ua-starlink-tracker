@@ -6,6 +6,9 @@
  * The server names each day by its weekday and date. "Today" and "Tomorrow"
  * are true for hours, and copies of this page are kept for weeks, so only the
  * open page says them, beside the date (src/client/day-words.ts).
+ *
+ * No answer here is green: of several days', the one in color was read first
+ * by people who fly on another.
  */
 import { Fragment } from "react";
 import { routePlaceNames } from "../../utils/airport-places";
@@ -21,8 +24,6 @@ import {
 import { dayWord, unheldDateHref } from "./firm-lead";
 import type { DayDeparture, FlightDay, FlightFacts } from "./types";
 import { typeSettled, usualAnswer } from "./usual";
-
-const isYes = (d: DayDeparture) => !!d.answer?.hasStarlink && d.answer.verified;
 
 function wordOf(d: DayDeparture): string {
   const off = d.cancelled ?? d.unheld?.cancelled;
@@ -109,7 +110,7 @@ export function DayList({
                       ) : (
                         <strong
                           id={first ? "next-flight-word" : undefined}
-                          className={`block font-semibold ${isYes(d) ? "text-success" : "text-primary"}`}
+                          className="block font-semibold text-primary"
                         >
                           {wordOf(d)}
                         </strong>

@@ -131,7 +131,7 @@ const read = (page: Page) =>
       time: said("#next-flight-time"),
       state: said("#next-flight-state"),
       kind: document.getElementById("next-flight")?.dataset.verdict,
-      green: document.querySelector("#next-flight-word")?.classList.contains("text-success"),
+      green: !!document.querySelector("header .text-success"),
     };
   });
 const settle = (page: Page) => page.waitForTimeout(400);
@@ -231,7 +231,7 @@ browserDescribe(import.meta.path, NO_CHROMIUM, "the undated page's own look-up",
   const flow = (name: string, body: () => Promise<void>) => test(name, body, 40_000);
 
   describe("an answer found", () => {
-    flow("a yes takes the opening's place, green, with the row, and is one view", async () => {
+    flow("a yes takes the opening's place with the row, in no color, and is one view", async () => {
       setAssignmentFetcher(async () => on("N602UX", { departure_time: RETIMED }));
       const fn = flight();
       const t = await open(fn);
@@ -240,7 +240,7 @@ browserDescribe(import.meta.path, NO_CHROMIUM, "the undated page's own look-up",
         const r = await read(t.page);
         expect(r.opening).toStartWith(`Yes for ${fn} from DEN to EWR on `);
         expect(r.opening).toContain(": it is assigned N602UX, an E175 with Starlink Wi-Fi.");
-        expect(r).toMatchObject({ kind: "yes", green: true, state: "N602UX · E175 · Starlink" });
+        expect(r).toMatchObject({ kind: "yes", green: false, state: "N602UX · E175 · Starlink" });
         expect(r.word).toBe("Yes");
         expect(r.link).toStartWith("See ");
         expect(r.time).not.toContain("about");
@@ -328,7 +328,7 @@ browserDescribe(import.meta.path, NO_CHROMIUM, "the undated page's own look-up",
       }
     );
 
-    flow("a no comes first and in no green; the later day's yes stays behind it", async () => {
+    flow("a no comes first; the later day's yes stays behind it", async () => {
       setAssignmentFetcher(async () => on("N2846U"));
       const fn = flight();
       const t = await open(fn, { width: 1280 });

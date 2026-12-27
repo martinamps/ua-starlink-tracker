@@ -310,11 +310,10 @@ describe("the lines on the page", () => {
     expect(p.lines[0]).toMatch(/^Friday Dec 4: Yes/);
     expect(p.lines[1]).toMatch(/^Saturday Dec 5: No/);
     expect(p.lines[2]).toMatch(/^Other dates: .*Choose your day$/);
-    // The one green word is today's yes, in today's line.
-    expect(p.html.match(/text-success/g)?.length).toBeGreaterThan(0);
-    expect(p.list.match(/text-success/g)).toHaveLength(1);
     const header = p.html.slice(p.html.indexOf("<h1"), p.html.indexOf("</header>"));
-    expect(header.replace(p.list, "")).not.toContain("text-success");
+    // A green yes, for today, was read first by people who fly tomorrow.
+    expect(header).toContain(p.list);
+    expect(header).not.toContain("text-success");
     expect(header.indexOf("flight-days")).toBeLessThan(header.indexOf("as of "));
   });
 
