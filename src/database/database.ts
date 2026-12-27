@@ -244,6 +244,7 @@ import {
   unixNow,
 } from "./sql/windows";
 import { type ChartRead, chartFromRows, chartOwnerOf } from "./stored-chart";
+import { untilWrite } from "./until-write";
 
 export type { AirlineFilter };
 export { DEPARTURE_WINDOW_HOURS, ROUTE_AIRPORT_RE };
@@ -4433,12 +4434,17 @@ export const PERMALINK_STALE_NOTE_DAYS = 30;
  * stalled ingest (or an old snapshot) ages nothing out; future timestamps are
  * corrupt rows and never set the anchor. 0 when the airline has no data.
  *
- * Read once per request: it goes through every route the airline has on record,
- * and one route comparison asks for it up to nine times.
+ * Read once per request, and for the present once until a write: it goes
+ * through every route the airline has on record, and one route comparison asks
+ * for it up to nine times.
  */
 export function getObservationAnchor(db: Database, airline: string, now?: number): number {
   return requestMemo(db, `observationAnchor:${airline}:${now ?? ""}`, () =>
-    readObservationAnchor(db, airline, now ?? unixNow())
+    now === undefined
+      ? untilWrite(db, `observationAnchor:${airline}`, () =>
+          readObservationAnchor(db, airline, unixNow())
+        )
+      : readObservationAnchor(db, airline, now)
   );
 }
 
