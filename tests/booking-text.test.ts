@@ -709,6 +709,64 @@ DEN-MTJ`;
     ]);
   });
 
+  const DAY = "Mon, Dec 28";
+  const routes = (text: string) =>
+    read(text).legs.map((l) => (l.origin ? `${l.origin}-${l.destination}` : null));
+
+  test.each([
+    ["Spokane (GEG) to Denver (DEN)"],
+    ["GEG 6:00 AM\nDEN 9:10 AM"],
+    ["GEG\nDEN"],
+    ["GEG → DEN"],
+  ])("a button above the last route, the first one written its own way: %j", (first) => {
+    expect(routes(`UA1234 ${DAY}\n${first}\nUA1235 ${DAY}\nBags\nDEN-MTJ`)).toEqual([
+      "GEG-DEN",
+      "DEN-MTJ",
+    ]);
+  });
+
+  test.each<[string, string, string, string | null]>([
+    ["brackets", "\nGEG-DEN", "\nDenver (DEN) to Montrose (MTJ)\nBaggage: GEG-MTJ 1PC", "DEN-MTJ"],
+    ["brackets", "\nGEG-DEN", "\nDenver (DEN) to Montrose (MTJ)\nFare Rules: GEG-MTJ", "DEN-MTJ"],
+    ["two lines", "\nGEG-DEN", "\nDEN 6:00 AM\nMTJ 9:10 AM\nBaggage: GEG-MTJ 1PC", "DEN-MTJ"],
+    ["nothing", " GEG-DEN", "\nChecked bags GEG-MTJ", null],
+    [
+      "two lines, a bag's pair on the first",
+      "\nSpokane (GEG)  6:00 AM\nDenver (DEN)  9:10 AM\nBags GEG-DEN 1PC",
+      "\nDenver (DEN)  11:00 AM\nMontrose (MTJ)  12:10 PM\nBaggage allowance: GEG-MTJ 1PC",
+      "DEN-MTJ",
+    ],
+  ])("the trip's list sets no route, the last flight's written as: %s", (_, first, last, want) => {
+    expect(routes(`UA1234 ${DAY}${first}\nUA1235 ${DAY}${last}`)).toEqual(["GEG-DEN", want]);
+  });
+
+  test.each([
+    ["its label on the pair's line", "Bags DEN-MTJ"],
+    ["a price beside the pair", "Checked bags\nDEN-MTJ $40"],
+    ["another pair under it", "Baggage\nDEN-MTJ\nGEG-DEN"],
+    ["a start where the first flight did not land", "Fare rules\nGEG-MTJ"],
+  ])("a last flight with no airports takes none from a list with %s", (_, list) => {
+    expect(routes(`UA1234 ${DAY}\nGEG-DEN\nUA1235 ${DAY}\n${list}`)).toEqual(["GEG-DEN", null]);
+  });
+
+  test("nor from one airport beside it, nor a flight in between from the next one's route", () => {
+    expect(routes(`UA1234 ${DAY} GEG-DEN\nUA1235 ${DAY} DEN 6:00 AM`)).toEqual(["GEG-DEN", null]);
+    const third = `UA1234 ${DAY}\nGEG-DEN\nUA1235 ${DAY}\nUA1236 ${DAY}\nDEN-MTJ`;
+    expect(routes(third)).toEqual(["GEG-DEN", null, "DEN-MTJ"]);
+  });
+
+  test("nor from a pair flown already, under a trip's heading, or after a flight with none", () => {
+    const trip = `UA1234 ${DAY}\nGEG-DEN\nUA1235 ${DAY}\n`;
+    expect(routes(`${trip}DEN-GEG\nUA1236 ${DAY}\nBags\nGEG-DEN`)).toEqual([
+      "GEG-DEN",
+      "DEN-GEG",
+      null,
+    ]);
+    const headed = `GEG-MTJ\nUA1234 ${DAY}\nUA1235 ${DAY}\nBags\nMTJ-GEG`;
+    expect(routes(headed).at(-1)).toBeNull();
+    expect(routes(`UA1233 ${DAY}\n${trip}Bags\nDEN-MTJ`)).toEqual([null, "GEG-DEN", null]);
+  });
+
   test("one flight's fare rules name its own airports", () => {
     expect(read("UA1234 Dec 28\nFare Rules: GEG-DEN").legs).toEqual(LEGS.slice(0, 1));
   });

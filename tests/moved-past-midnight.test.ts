@@ -129,3 +129,11 @@ test("a flight known to have left keeps the plane it left on", async () => {
   const row = db.query("SELECT withdrawn_at FROM flight_assignment_log WHERE tail_number = ?");
   expect(row.get(STARLINK)).toEqual({ withdrawn_at: null });
 });
+
+test("an airport logged as KSFO is the look-up's SFO", async () => {
+  await lookUp(EVE, NOW, { hoursLater: 0, tail: STARLINK });
+  db.query("UPDATE flight_assignment_log SET departure_airport = 'KSFO'").run();
+  await lookUp(NEW_YEAR, NOW + HOUR, { hoursLater: 1.5, tail: OTHER });
+  const row = db.query("SELECT withdrawn_at FROM flight_assignment_log WHERE tail_number = ?");
+  expect(row.get(STARLINK)).toEqual({ withdrawn_at: NOW + HOUR });
+});

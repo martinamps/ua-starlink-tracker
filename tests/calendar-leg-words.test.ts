@@ -113,3 +113,12 @@ test("two legs on one plane: it is named once, as before", async () => {
   expect((await entry()).title).toBe("UA540 EWR→DEN · Starlink ✅ N1YES (Boeing 737-900)");
   expect((await description())[0]).toBe("Aircraft: N1YES (Boeing 737-900) — Starlink verified.");
 });
+
+test("one plane on two legs beside another without Starlink: named without its legs", async () => {
+  updateFlights(db, "N1YES", [A, B]);
+  addFleet(db, "N2NOT", "negative", { verifiedWifi: "Viasat", verifiedAt: FIRST - 24 * HOUR });
+  updateFlights(db, "N2NOT", [leg("SFO", "SEA", FIRST + 9 * HOUR)]);
+  const [plane, whole] = await description();
+  expect(plane).toBe("Aircraft: N1YES (Boeing 737-900) — Starlink verified.");
+  expect(whole).toStartWith("Not the whole flight");
+});
