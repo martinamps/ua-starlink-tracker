@@ -6043,7 +6043,7 @@ export function datedPageLines(
   const after = answer.firm
     ? `${plane ? ` ${plane}` : ""}${answer.left ? "" : ` ${SWAP_CAVEAT}`}`
     : forecast
-      ? `${dated.body.partner_note ? ` ${PARTNER_TOO}` : ""} ${forecastNote(dated.body, answerCtx)}`
+      ? ` ${dated.body.partner_note ? PARTNER_TOO : forecastNote(dated.body, answerCtx)}`
       : answer.rest
         ? ` ${answer.rest}`
         : "";

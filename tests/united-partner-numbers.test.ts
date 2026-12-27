@@ -78,15 +78,19 @@ afterEach(() => {
 });
 
 /** A departure two days ago, on the tail if any, and its line in the routes. */
-function flown(fn: string, tail: string | null, daysAgo = 2): void {
+function flown(
+  fn: string,
+  tail: string | null,
+  daysAgo = 2,
+  leg = { departure_airport: "DEN", arrival_airport: "GEG" }
+): void {
   const at = now - daysAgo * DAY;
-  const leg = { departure_airport: "DEN", arrival_airport: "GEG" };
   const row = { flight_number: fn, ...leg, departure_time: at, arrival_time: at + 7200 };
   if (tail) logFlightAssignments(db, "UA", tail, [row], now, now, "lookup");
   db.query(
     `INSERT OR REPLACE INTO flight_routes (flight_number, origin, destination, duration_sec, first_seen_at, last_seen_at, seen_count)
-     VALUES (?, 'DEN', 'GEG', 7200, ?, ?, 3)`
-  ).run(fn, at, at);
+     VALUES (?, ?, ?, 7200, ?, ?, 3)`
+  ).run(fn, leg.departure_airport, leg.arrival_airport, at, at);
 }
 
 /** What each surface says of a flight number, by name. */
@@ -284,6 +288,18 @@ describe("a partner's number that one of United's own planes flew", () => {
     expect(opening).toContain(partnerOddsNote("UA8143") ?? "-");
     expect(opening).not.toMatch(/firm answer/i);
     expect(page.split("These odds are only for")).toHaveLength(2);
+  });
+
+  test("a charter that flew two routes once each is priced from both", async () => {
+    flown("UA8100", E175);
+    flown("UA8100", E175, 5, { departure_airport: "ORD", arrival_airport: "PDX" });
+    const { api, page } = await said("UA8100");
+    expect(JSON.parse(api)).toMatchObject({
+      prediction: { n_observations: 2 },
+      partner_note: partnerOddsNote("UA8100"),
+    });
+    expect(page).toContain("2 of the last 2 UA8100 departures we saw");
+    expect(page).not.toMatch(/No history|new mainline/);
   });
 
   test("a leg it wasn't seen on is no flight for odds to rest on", async () => {

@@ -7138,7 +7138,8 @@ export function soleLeg(
  * together, the same weighting over the planes the number flies this week,
  * rather than from its checks, which reach back to routes it has left. Null,
  * so the number's own history answers as before, when there is no leg, or
- * the legs together hold too few departures to stand alone.
+ * the legs together hold too few departures to stand alone (a partner's
+ * number without checks is priced from them all the same).
  */
 function legsPrediction(
   reader: ScopedReader,
@@ -7163,7 +7164,11 @@ function legsPrediction(
         legPoolsFor(reader, flightNumber, nowSec)
       )
     : null;
-  const answer = pooled?.basis === "leg_history" ? pooled : null;
+  // A charter's number flies another route each time, and has no checks to
+  // fall back on: its few departures together are all its odds can rest on.
+  const alone =
+    isPartnerNumber(flightNumber) && predictFlight(reader, flightNumber).n_observations === 0;
+  const answer = pooled?.basis === "leg_history" || alone ? pooled : null;
   index.answers.set(key, answer);
   return answer;
 }
