@@ -6,7 +6,7 @@
  */
 
 import { afterAll, beforeAll, describe, expect, setSystemTime, test } from "bun:test";
-import { setAssignmentFetcher } from "../src/api/flight-verdict";
+import { setAssignmentFetcher, storedTailSightings } from "../src/api/flight-verdict";
 import { renderFlightAnswer } from "../src/client/flight-answer";
 import {
   type AssignmentLogRow,
@@ -21,7 +21,6 @@ import {
 import { noteLeftDepartures } from "../src/database/left-departures";
 import { createReaderFactory } from "../src/database/reader";
 import { createApp } from "../src/server/app";
-import { loggedTailLookup } from "../src/server/watch";
 import {
   type WatchIcsInput,
   buildFlownWatchIcs,
@@ -449,7 +448,10 @@ describe("assignment log and same-day alternatives (synthetic)", () => {
     updateFlights(db, "N11111", []);
     const after = await bodyOf(app, `/cal/UA123/${date}.ics`, UA_HOST);
     expectWellFormedIcs(after.text);
-    expect(prop(after.text, "SUMMARY")).toBe("Swapped: UA123 · No Starlink (N22222\\, Thales)");
+    // "So far" goes by the hours still ahead, which move with the clock.
+    expect(prop(after.text, "SUMMARY")?.replace(" so far", "")).toBe(
+      "Swapped: UA123 · No Starlink (N22222\\, Thales)"
+    );
     expect(Number(prop(after.text, "SEQUENCE"))).toBe(2);
 
     const rows = db.query("SELECT tail_number, starlink FROM flight_assignment_log").all();
@@ -633,7 +635,9 @@ describe("feed agrees with check-flight without its own FR24 call (synthetic)", 
     expect(fr24Calls).toBe(callsBefore);
     expectWellFormedIcs(ics.text);
     const text = icsLines(ics.text).join("");
-    expect(prop(ics.text, "SUMMARY")).toBe("UA675 · No Starlink (N14502\\, Viasat)");
+    expect(prop(ics.text, "SUMMARY")?.replace(" so far", "")).toBe(
+      "UA675 · No Starlink (N14502\\, Viasat)"
+    );
     expect(prop(ics.text, "DTSTART")).toBe(
       `${new Date(denDep * 1000).toISOString().slice(0, 19).replace(/[-:]/g, "")}Z`
     );
@@ -1086,7 +1090,9 @@ describe("a past-dated feed answers from the stored record alone (synthetic)", (
       last_seen: 1_790_870_400 - 6 * 3600,
     };
     expect(flownConfirmed(row)).toBe(true);
-    expect(flownSummary("UA123", row)).toBe("Flown: UA123 SFO→EWR · Starlink ✅ N24508");
+    expect(flownSummary("UA123", row)).toBe(
+      "Flown: UA123 SFO→EWR · was assigned a Starlink plane: N24508"
+    );
     const quiet = { ...row, last_seen: row.last_seen - 1 };
     expect(flownConfirmed(quiet)).toBe(false);
     expect(flownSummary("UA123", quiet)).toContain("aircraft not confirmed");
@@ -1275,7 +1281,7 @@ describe("a past-dated feed answers from the stored record alone (synthetic)", (
   });
 });
 
-describe("logged-tail fallback: one segment per leg (synthetic)", () => {
+describe("stored look-ups: one segment per leg (synthetic)", () => {
   const now = Math.floor(Date.now() / 1000);
   const row = (
     departure_airport: string,
@@ -1296,21 +1302,25 @@ describe("logged-tail fallback: one segment per leg (synthetic)", () => {
     first_seen: last_seen - 600,
     last_seen,
   });
-  const lookup = (rows: AssignmentLogRow[]) =>
-    loggedTailLookup(rows)(createReaderFactory(makeSyntheticDb())("UA"), "UA1234", "", 0, 0, now);
+  const stored = (rows: AssignmentLogRow[]) => {
+    const reader = createReaderFactory(makeSyntheticDb())("UA");
+    const logged = { ...reader, getAssignmentHistory: () => rows };
+    const date = "2026-12-01";
+    return storedTailSightings(logged, ["UA1234"], date, now, now + 86400, new Set(), now);
+  };
 
-  test("KSFO and SFO rows of one leg give one segment, the newest tail", async () => {
+  test("KSFO and SFO rows of one leg give one segment, the newest tail", () => {
     const dep = now + 86400;
-    const segs = await lookup([
+    const segs = stored([
       row("KSFO", "KDEN", "N11111", dep, now - 3600),
       row("SFO", "DEN", "N22222", dep, now - 60),
     ]);
     expect(segs?.map((s) => s.tail_number)).toEqual(["N22222"]);
   });
 
-  test("a true two-leg flight keeps one segment per leg, in order; unmapped codes pass through", async () => {
+  test("a true two-leg flight keeps one segment per leg, in order; unmapped codes pass through", () => {
     const dep = now + 86400;
-    const segs = await lookup([
+    const segs = stored([
       row("MMUN", "KIAH", "N33333", dep, now - 60),
       row("IAH", "SFO", "N44444", dep + 4 * 3600, now - 60),
       row("KIAH", "KSFO", "N55555", dep + 4 * 3600, now - 600),

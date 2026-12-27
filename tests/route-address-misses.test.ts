@@ -41,6 +41,9 @@ beforeAll(() => {
   addFlight(db, "N4UA", "SKW5366", "DEN", soon, { arrivalAirport: "MOT" });
   // SkyWest flying for Alaska, stored under its own code on an Alaska row.
   addFlight(db, "N5AS", "SKW3448", "SEA", soon, { arrivalAirport: "PDX", airline: "AS" });
+  // Alaska departs SEA, IAD and ANC: its planner lists nonstops, and connects nothing.
+  addFlight(db, "N8AS", "AS308", "IAD", soon, { arrivalAirport: "SAN", airline: "AS" });
+  addFlight(db, "N9AS", "AS120", "ANC", soon, { arrivalAirport: "SEA", airline: "AS" });
   // Hawaiian, which has no route planner of its own, departs both LIH and OGG.
   addFlight(db, "N6HA", "HA101", "LIH", soon, { arrivalAirport: "HNL", airline: "HA" });
   addFlight(db, "N7HA", "HA102", "OGG", soon, { arrivalAirport: "HNL", airline: "HA" });
@@ -142,14 +145,17 @@ describe("the hub's route search and addresses", () => {
     expect(text).toContain("no nonstop on record from");
     expect(text).toContain("United's route planner looks for connections");
     expect(html).toContain(`https://${UA}/route-planner?origin=SEA&amp;destination=IAD`);
+    expect(text).not.toContain("Alaska connections");
   });
 
   test("with no planner to offer, it claims only what the planners hold", async () => {
     // MOT is only ever arrived at here; LIH and OGG are departed only by an
-    // airline with no planner, which may well fly between them.
+    // airline with no planner, which may well fly between them; ANC only by
+    // Alaska, whose planner plans no connection.
     for (const [from, to] of [
       ["SEA", "MOT"],
       ["LIH", "OGG"],
+      ["ANC", "IAD"],
     ]) {
       const r = await get(`/routes/?from=${from}&to=${to}`, HUB);
       expect(r.status, from + to).toBe(200);
@@ -157,7 +163,7 @@ describe("the hub's route search and addresses", () => {
       const text = readableText(html);
       expect(text, from + to).toContain("no nonstop on record from");
       expect(text, from + to).toContain(
-        "None of our route planners has departures on record from both airports"
+        "No route planner of ours that looks for connections has departures on record from both airports"
       );
       expect(text, from + to).not.toMatch(/fl(y|ies) from both airports/);
       // A planner may still find a connection; the note says only what it holds.

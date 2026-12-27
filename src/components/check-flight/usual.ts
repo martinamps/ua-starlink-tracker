@@ -1,4 +1,5 @@
 import { type AircraftTiming, dateInvites } from "../../airlines/aircraft-timing";
+import { PARTNER_TOO, partnerOddsNote, partnerWifi } from "../../airlines/partner-numbers";
 import { unixNow } from "../../database/sql/windows";
 import type { AnswerKind } from "../../observability/view-words";
 import {
@@ -39,6 +40,10 @@ export interface UsualAnswer {
    * nothing yet. */
   basis: "flight_history" | "aircraft" | "band" | "checks" | "estimate" | "none";
 }
+
+/** The word on partners beside a figure of this number's own flights. */
+export const oddsPartnerNote = (flight: FlightFacts): string | null =>
+  flight.prediction?.n_observations ? partnerOddsNote(flight.flightNumber) : null;
 
 const QUESTION = "Does this flight have Starlink?";
 
@@ -148,6 +153,15 @@ export function usualAnswer(flight: FlightFacts): UsualAnswer {
  * number in the band shares, not anything of this flight's own. */
 export const answersByBand = (flight: FlightFacts): boolean => usualAnswer(flight).basis === "band";
 
+/**
+ * A figure made from the aircraft on this number, in words. A chance, as the
+ * dated page words the same figure, not a share of the aircraft that fly it:
+ * days with no known aircraft are priced by the airline's chart, so a number
+ * seen with Starlink on half its known departures can read 22%.
+ */
+export const aircraftChance = (p: number, fn: string): string =>
+  `The chance of Starlink on ${fn} is ${sharePhrase(p)}`;
+
 /** The answer the aircraft on this number decided: the airline's own count
  * for its type as the figure, never a yes or no the count can't carry. */
 function aircraftAnswer(
@@ -178,7 +192,11 @@ function aircraftAnswer(
   return {
     sentence,
     figure: shareLabel(probability),
-    caption: "Of the aircraft that fly it have Starlink",
+    // A chance and no share of the aircraft that fly it (aircraftChance).
+    caption:
+      probability > 0 && probability < 1
+        ? "Chance of Starlink on this flight"
+        : "Of the aircraft that fly it have Starlink",
     tone: PROB_TIER_TONE[probTier(probability)],
     kind: probability >= 1 ? "yes" : probability <= 0 ? "no" : "likely",
     basis: "aircraft",
@@ -197,18 +215,20 @@ export const typeSettled = (flight: FlightFacts) =>
 
 /** A sentence carried on after a colon. One that opens with the airline's name
  * (the CRJ450 route note: "United named this route…") keeps its capital. */
-const midLine = (sentence: string, names: readonly string[]) =>
+export const midLine = (sentence: string, names: readonly string[]) =>
   names.some((n) => sentence.startsWith(`${n} `)) ? sentence : lowerFirst(sentence);
 
 /** The flight has a number to quote for other dates, not just "no history yet". */
 const hasUsualFigure = (flight: FlightFacts) =>
   !!flight.prediction?.n_observations || !!flight.typeRule || flight.observedTotal > 0;
 
+const joined = (...sentences: Array<string | null>) => sentences.filter(Boolean).join(" ");
+
 /** "On other dates: about 12% Starlink odds…", beside an answer for one date;
  * null with nothing to say of the others. `names`: the airline's. */
 export const otherDatesLine = (flight: FlightFacts, names: readonly string[]): string | null =>
   !typeSettled(flight) && hasUsualFigure(flight)
-    ? `On other dates: ${midLine(usualSummary(flight), names)}`
+    ? joined(`On other dates: ${midLine(usualSummary(flight), names)}`, oddsPartnerNote(flight))
     : null;
 
 /** " from DEN to ORD", or nothing: the leg that priced the odds. */
@@ -248,7 +268,11 @@ export function usualDescription(
   max: number
 ): string {
   const said = lastingAnswer(flight, nowSec);
-  const whole = dateInvites(timing, shortName).map((invite) => `${said} ${invite}`);
+  // A date brings a partner's flight no answer, so none is asked for.
+  if (flight.typeRule?.partner) return said;
+  // On a number partners fly too, that comes before how to use the site.
+  const more = oddsPartnerNote(flight) ? [PARTNER_TOO] : dateInvites(timing, shortName);
+  const whole = more.map((sentence) => `${said} ${sentence}`);
   return whole.find((d) => d.length <= max) ?? said;
 }
 
@@ -264,17 +288,15 @@ function lastingAnswer(flight: FlightFacts, nowSec: number): string {
     );
   }
   if (usual.basis === "aircraft" && rule) {
+    if (rule.partner) return partnerWifi(fn);
     // The page's whole account of the aircraft runs past any description.
     if (rule.probability === null)
       return `Starlink on ${fn} depends on the aircraft that flies it.`;
-    // Never a bare 0%: it reads as a verdict on every date to come. A chance,
-    // as the dated page words the same figure, not a share of the aircraft that
-    // fly it: days with no known aircraft are priced by the airline's chart, so
-    // a number seen with Starlink on half its known departures can read 22%.
+    // Never a bare 0%: it reads as a verdict on every date to come.
     return inMonth(
       rule.probability <= 0
         ? `${fn} usually flies aircraft without Starlink`
-        : `The chance of Starlink on ${fn} is ${sharePhrase(rule.probability)}`
+        : aircraftChance(rule.probability, fn)
     );
   }
   if (usual.basis === "band" && rule) {

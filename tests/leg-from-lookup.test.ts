@@ -220,9 +220,9 @@ describe("one leg in the schedule, the other named by a lookup", () => {
     polled("N801AK", NOW - 2 * HOUR, ["AS396", FIRST]);
     polled("N802AK", NOW - 3 * HOUR);
     lookedUp("AS396", "N802AK", NOW - 300, SECOND);
-    for (const [fn, tail, host] of [
-      ["UA2396", "N66803", UA],
-      ["AS396", "N802AK", SITES.alaska.canonicalHost],
+    for (const [fn, tail, host, yes] of [
+      ["UA2396", "N66803", UA, "Yes! Flight"],
+      ["AS396", "N802AK", SITES.alaska.canonicalHost, "Likely yes —"],
     ]) {
       for (const leg of [
         { origin: "EWR", destination: "MCO" },
@@ -231,7 +231,7 @@ describe("one leg in the schedule, the other named by a lookup", () => {
       ]) {
         const args = { flight_number: fn, date: DATE, ...leg };
         const { text } = await mcpTool(app, host, "check_flight", args);
-        expect(text).toContain(`Yes! Flight ${fn} EWR → MCO`);
+        expect(text).toContain(`${yes} ${fn} EWR → MCO`);
         expect(text).toContain(tail);
         const q = new URLSearchParams(args);
         const body = await jsonOf(app, `/api/check-flight?${q}`, host);

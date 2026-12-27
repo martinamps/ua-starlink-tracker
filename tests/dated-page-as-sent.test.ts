@@ -315,7 +315,9 @@ describe("the page as sent and the browser's answer agree", () => {
   test("UA6: a Starlink leg in the schedule and a logged no leg: no bare yes", async () => {
     const p = await sent(`/check-flight/UA6/${DATE_UA1}`);
     expect(p.firstLine).not.toMatch(/^Yes — UA6 on \w{3} \d{1,2}(, \d{4})? has Starlink \(/);
-    expect(p.firstLine).toMatch(/SFO → DEN/);
+    expect(p.description).toContain("on SFO → DEN");
+    expect(p.firstLine).toContain("UA6 covers two flights.");
+    expect(p.html).toMatch(/San Francisco → Denver<[\s\S]*?>Yes<[\s\S]*?>Denver → [\s\S]*?>No</);
   });
 
   test("UA9: a number known only from the log still sends its card's line", async () => {

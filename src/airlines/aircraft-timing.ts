@@ -50,6 +50,13 @@ export function undatedLine(t: AircraftTiming, airlineName: string): string {
   return `A firm answer comes ${when}, once the aircraft is assigned.`;
 }
 
+/** undatedLine after an answer that has just said what the odds rest on: what
+ * is left to do, and when it pays. */
+export function chooseDayLine(t: AircraftTiming, airlineName: string): string {
+  if (t.by !== "source") return undatedLine(t, airlineName);
+  return `Choose your day below: about ${t.days} days before departure, we can usually see which plane flies it.`;
+}
+
 /** A forecast card's closing sentence, when it names no aircraft yet. */
 export function checkAgainNote(t: AircraftTiming, airlineName: string, daysOut: number): string {
   if (daysOut > t.days) {

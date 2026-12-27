@@ -86,9 +86,9 @@ describe("a forum-named Alaska 737", () => {
     [HUB, "/api/check-flight"],
     [HUB, "/api/check-any-flight"],
   ] as const) {
-    test(`still answers yes, as likely, in the same shape: ${host}${path}`, async () => {
+    test(`answers a likely yes, marked or not, in the same shape: ${host}${path}`, async () => {
       const before = await answer(host, path);
-      expect(before).toMatchObject({ hasStarlink: true, confidence: "verified" });
+      expect(before).toMatchObject({ hasStarlink: true, confidence: "likely" });
       clearAlaskaForumWifiMarks(db);
       const after = await answer(host, path);
       expect(after).toMatchObject({ hasStarlink: true, confidence: "likely" });

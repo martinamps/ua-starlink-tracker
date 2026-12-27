@@ -16,8 +16,10 @@ import {
   SITES,
   airlineHomeUrl,
   airlineSlug,
+  siteForAirline,
 } from "../airlines/registry";
 import type { AirlineFactsEntry } from "../airlines/rollout-facts";
+import { yesBasis } from "../airlines/starlink-basis";
 import type { PopularFlight } from "../database/database";
 import type { PerAirlineStat, RecentInstall } from "../types";
 import { routePlannerPath } from "../utils/airport-renames";
@@ -395,9 +397,13 @@ export function AirlineProgressList({ stats }: { stats: PerAirlineStat[] }) {
               <div className="flex flex-wrap items-center justify-end gap-x-3 gap-y-1">
                 <span className="flex flex-1 flex-wrap items-baseline gap-x-2">
                   <a
-                    // The home lists no aircraft of a hubContentOnly airline, so
-                    // stat.href's ?filter= would land on an empty list there.
-                    href={cfg.hubContentOnly ? `/airlines/${airlineSlug(cfg)}` : stat.href || "#"}
+                    // An airline with no site of its own is answered on its page
+                    // here: stat.href's ?filter= opens the home again, at the top.
+                    href={
+                      siteForAirline(cfg.code, true)
+                        ? stat.href || "#"
+                        : `/airlines/${airlineSlug(cfg)}`
+                    }
                     className="font-display text-base text-primary hover:text-accent transition-colors"
                   >
                     {cfg.name}
@@ -477,6 +483,12 @@ export function AirlineProgressList({ stats }: { stats: PerAirlineStat[] }) {
 const newPlaneHref = (code: AirlineConfig["code"], tail: string) =>
   tailAnswerHref(SITES.airline, tail, code) ?? airlineHomeUrl(code, { q: tail });
 
+/** An install that our list alone counts, at an airline whose yes says so. */
+const listedOnly = (r: RecentInstall): boolean => {
+  const cfg = AIRLINES[r.airline];
+  return !!cfg && yesBasis(cfg, [r.Aircraft], [])?.by === "list";
+};
+
 export function RecentInstallsFeed({
   items,
   airlines,
@@ -529,6 +541,11 @@ export function RecentInstallsFeed({
                       {listedNotYetVerified(r) && (
                         <div className="px-2 pb-1 text-xs text-secondary">
                           {PROVIDER_LABEL.starlink_listed}
+                        </div>
+                      )}
+                      {listedOnly(r) && (
+                        <div className="px-2 pb-1 text-xs text-secondary">
+                          Listed, not confirmed
                         </div>
                       )}
                     </React.Fragment>

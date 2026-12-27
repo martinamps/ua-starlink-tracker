@@ -254,7 +254,7 @@ describe("the dated page", () => {
     const departs = NOW + 30 * HOUR;
     addFlight(db, "N979AK", "AS100", "SEA", departs, { arrivalAirport: "LAX", airline: "AS" });
     const { text } = await page(`/check-flight/AS100/${airportLocalDate("SEA", departs)}`, as);
-    expect(text).toContain("Yes — AS100 on Dec 26 has Starlink");
+    expect(text).toContain("Likely yes — AS100 on Dec 26 has Starlink");
     expect(text).toContain("Aircraft can be swapped before departure.");
     expect(text).not.toContain("left with it");
   });

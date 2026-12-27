@@ -1,8 +1,10 @@
 import { AHEAD_SHARES, aheadOn } from "../airlines/ahead-shares";
 import { answerFromLine, undatedLine } from "../airlines/aircraft-timing";
-import { AIRLINES, type SiteConfig, siteAirline } from "../airlines/registry";
+import { ownPlanes, partnerWifiUnknown } from "../airlines/partner-numbers";
+import { AIRLINES, type AirlineConfig, type SiteConfig, siteAirline } from "../airlines/registry";
 import { wholeStarlinkTypes } from "../airlines/starlink-basis";
 import { aircraftTiming, listedWording } from "../api/check-flight-core";
+import { answerPath, legQuery } from "../client/answer-path";
 import {
   type AnswerContext,
   CALENDAR_OFFER_ID,
@@ -12,6 +14,7 @@ import {
   datePassed,
   renderFlightAnswer,
 } from "../client/flight-answer";
+import type { Cities, LegOdds } from "../client/leg-odds";
 import type { NextFlightAsk } from "../client/next-flight";
 import { type AnswerKind, answerKind } from "../client/view-count";
 import type { PopularFlight } from "../database/database";
@@ -19,10 +22,13 @@ import type { RouteLineMiss } from "../observability/view-words";
 import type { ReportLeg } from "../server/flown-report";
 import { SEATBACK_LIVE_TV_COPY } from "../utils/aircraft-specs";
 import { toIata } from "../utils/airport-code";
+import { airportCity } from "../utils/airport-places";
 import { AIRPORT_TZ, airportTimezone, flightDateWindow } from "../utils/airport-tz";
 import { article } from "../utils/grammar";
 import { watchFeedEnabled } from "../utils/ics";
 import { PopularFlightsLinks } from "./atoms";
+import { briefAnswer, briefOpening, briefOtherDates } from "./check-flight/brief";
+import { DayList } from "./check-flight/day-list";
 import {
   ExtensionLine,
   HIDDEN_WHERE_EXTENSION_LINE,
@@ -30,6 +36,7 @@ import {
 } from "./check-flight/extension-line";
 import { FlightFactBlocks } from "./check-flight/fact-blocks";
 import {
+  NONE_YET,
   SWAP_CAVEAT,
   firmAnswer,
   firmLead,
@@ -41,15 +48,23 @@ import { type FlightScoreFigures, FlightScoreLine } from "./check-flight/flight-
 import { FlownAnswerPanel, NotWorkingNote } from "./check-flight/flown-answer";
 import { FlownReportPanel } from "./check-flight/flown-report";
 import { LatestFlights, oddsWeighAll } from "./check-flight/latest-flights";
+import { LegAnswers, undatedLegs } from "./check-flight/leg-answers";
 import { PlaneSwapNote } from "./check-flight/plane-swap";
 import type {
   DatedAnswer,
   FlightFacts,
   FlownAnswer,
   InvalidFlightQuery,
+  UnheldDeparture,
 } from "./check-flight/types";
-import { type UnseenFlight, unseenLead, unseenRule } from "./check-flight/unseen";
-import { otherDatesLine, typeSettled, undatedOpening, usualAnswer } from "./check-flight/usual";
+import { BOOKING_CHECK, type UnseenFlight, unseenLead, unseenRule } from "./check-flight/unseen";
+import {
+  oddsPartnerNote,
+  otherDatesLine,
+  typeSettled,
+  undatedOpening,
+  usualAnswer,
+} from "./check-flight/usual";
 import { Faq, type FaqEntry, JsonLd, breadcrumbJsonLd, scriptSafeJson } from "./faq";
 import { FlightSearchForm } from "./flight-search-form";
 import { freeAccess } from "./is-starlink-free-page";
@@ -91,11 +106,20 @@ interface CheckFlightPageProps {
   unknownFlight?: string;
   /** Beside `unknownFlight`: its block's type rule says yes, and we never saw it fly. */
   unseen?: UnseenFlight;
+  /** Beside `unknownFlight`, where no such rule answers: we never saw it fly. */
+  neverSeen?: boolean;
+  /** Beside `unknownFlight`: a partner flies the number, or may, and we never
+   * saw one of the airline's own planes on it. */
+  partner?: boolean;
   invalid?: InvalidFlightQuery;
   /** Address-bar text that was no flight of this site, exactly as typed, kept
    * in the form so the traveller corrects it rather than types it again. */
   typed?: string;
   dated?: DatedAnswer;
+  /** Asked with no airport: the odds of each of the number's legs (pageLegOdds). */
+  legOdds?: LegOdds[];
+  /** What the rows of a yes or no need and its body leaves out (legRowFacts). */
+  rowFacts?: Pick<AnswerContext, "legsAtEnds" | "planeTypes">;
   /** The date has passed and this host answers past flights: what our stored
    * rows say flew it, shown in place of the answer card. */
   flown?: FlownAnswer;
@@ -140,6 +164,27 @@ export function zonesForPage(airports: Array<string | null | undefined>): Record
   return zones;
 }
 
+/** What a look-up of an undated page's departure is worded with, by the page's
+ * script and by the server's read of that day's stored answer (day-said.ts). */
+export function nextFlightAsk(
+  cfg: AirlineConfig,
+  flightNumber: string,
+  next: UnheldDeparture,
+  unfinishedTypes: string[],
+  nowSec: number
+): NextFlightAsk {
+  const wholeTypes = wholeStarlinkTypes(cfg, unfinishedTypes);
+  return {
+    flightNumber,
+    airlineName: cfg.name,
+    daysOut: flightDateWindow(next.date, nowSec)?.daysOut ?? 0,
+    next,
+    listedStatus: listedWording(cfg).status,
+    ...(wholeTypes ? { wholeTypes } : {}),
+    ...(cfg.code === AHEAD_SHARES.airline ? { aheadShares: true as const } : {}),
+  };
+}
+
 export function answerContext(
   site: SiteConfig,
   dated: DatedAnswer,
@@ -178,8 +223,10 @@ export function answerContext(
     ...(partners.length ? { partnerOperators: partners.map((p) => AIRLINES[p].name) } : {}),
     host: site.canonicalHost,
     shareUrl: datedAnswerUrl(site, dated),
+    ...(dated.leg ? { leg: dated.leg } : {}),
     ...(dated.dayLegs?.length ? { dayLegs: dated.dayLegs } : {}),
     ...(dated.seenAt ? { seenAt: dated.seenAt } : {}),
+    ...(dated.leftOn?.length ? { leftOn: dated.leftOn } : {}),
     ...(dated.assignedLeg ? { assignedLeg: dated.assignedLeg } : {}),
     ...(dated.routeNext?.length ? { routeNext: dated.routeNext } : {}),
     ...(dated.routeDropped?.length ? { routeDropped: dated.routeDropped } : {}),
@@ -192,11 +239,9 @@ export function answerContext(
 
 /** The dated answer's own address: the canonical host and path, the leg kept. */
 function datedAnswerUrl(site: SiteConfig, dated: DatedAnswer): string {
-  const leg = new URLSearchParams();
-  if (dated.leg?.origin) leg.set("origin", dated.leg.origin);
-  if (dated.leg?.destination) leg.set("destination", dated.leg.destination);
+  const leg = legQuery(dated.leg);
   const path = `/check-flight/${encodeURIComponent(dated.flightNumber)}/${encodeURIComponent(dated.date)}`;
-  return `https://${site.canonicalHost}${path}${leg.size ? `?${leg}` : ""}`;
+  return `https://${site.canonicalHost}${path}${leg ? `?${leg}` : ""}`;
 }
 
 function InvalidQueryNotice({
@@ -332,14 +377,43 @@ function flownKind(flown: FlownAnswer): AnswerKind {
     : "unknown";
 }
 
+const citiesOf = (legs: ReadonlyArray<{ origin: string; destination: string }>): Cities =>
+  Object.fromEntries(
+    [...new Set(legs.flatMap((l) => [l.origin, l.destination]))].flatMap((code) => {
+      const city = airportCity(code);
+      return city ? [[code, city]] : [];
+    })
+  );
+
+/** The cities of a number's airports, for a card that may open on each of its legs. */
+const withCities = (legs: ReadonlyArray<{ origin: string; destination: string }>) =>
+  new Set(legs.map((l) => `${l.origin}-${l.destination}`)).size > 1
+    ? { cities: citiesOf(legs) }
+    : {};
+
+/** The legs a dated answer may name. */
+const datedLegs = ({ body, dayLegs }: DatedAnswer) =>
+  [
+    ...(body.flights ?? []).map((f) => ({
+      origin: f.departure_airport,
+      destination: f.arrival_airport,
+    })),
+    ...(body.legs ?? []),
+    ...(dayLegs ?? []),
+  ].map((l) => ({ origin: toIata(l.origin), destination: toIata(l.destination) }));
+
 export default function CheckFlightPage({
   site,
   flight,
   unknownFlight,
   unseen,
+  neverSeen = false,
+  partner = false,
   invalid,
   typed,
   dated,
+  legOdds,
+  rowFacts,
   flown,
   popular = [],
   pageLinks,
@@ -374,8 +448,18 @@ export default function CheckFlightPage({
         />
       </Section>
     ) : null;
+  const routeLegs = (flight?.routes ?? []).map((r) => ({
+    origin: toIata(r.departure_airport),
+    destination: toIata(r.arrival_airport),
+  }));
   const ctx = dated
-    ? { ...answerContext(site, dated, flight), ...(noticeKey ? { noticeKey } : {}) }
+    ? {
+        ...answerContext(site, dated, flight),
+        ...(legOdds ? { legOdds } : {}),
+        ...rowFacts,
+        ...(dated.leg ? {} : withCities([...datedLegs(dated), ...(legOdds ?? []), ...routeLegs])),
+        ...(noticeKey ? { noticeKey } : {}),
+      }
     : null;
   const answer: FlightAnswer | null = dated && ctx ? renderFlightAnswer(dated.body, ctx) : null;
   // A prediction near departure may firm up from the API's live schedule
@@ -384,6 +468,13 @@ export default function CheckFlightPage({
   // browser asks as often as it did when this page served odds here.
   const refresh =
     !!ctx && !!answer && (!answer.firm || !!dated?.seenAt) && !datePassed(ctx) && ctx.daysOut <= 2;
+
+  // Beside a yes or no for another of the date's flights: those whose planes we
+  // don't know, which the browser looks up as their own pages would.
+  const lookUpLegs =
+    ctx && answer && !flown && !refresh && !datePassed(ctx) && ctx.daysOut <= 2
+      ? answer.unknownLegs
+      : undefined;
 
   // What the homepage's "Your flights" compares a later answer with
   // (src/client/recent-checks.ts): only for an answer worth coming back to.
@@ -414,12 +505,19 @@ export default function CheckFlightPage({
       : cfg.verifierBackend === "alaska-json"
         ? `We combine ${shortName}'s own status data, public fleet data and the aircraft seen on each flight.`
         : "We combine public fleet data, rollout updates and the aircraft seen on each flight.";
+  // A date brings one of these an answer only if one of its own planes shows.
+  // Alaska's numbers that our records show on one are no partner's; United's
+  // charters share theirs, so the odds there say whose planes they are about.
+  const oddsPartners = flight ? oddsPartnerNote(flight) : null;
+  const partnersFly = !!fn && (flight ? !!flight.typeRule?.partner || !!oddsPartners : partner);
   const faq: FaqEntry[] = [
     {
       q: `How do I check if ${fn ?? `my ${shortName} flight`} has Starlink?`,
-      a: fn
-        ? `Pick your travel date above. ${answerFromLine(timing, airlineName)} Before that, you get ${cfg.flightHistoryModel ? `Starlink odds from recent ${fn} flights, weighted to the latest` : `the share of the aircraft flying ${fn} that have Starlink`}.`
-        : `Enter your flight number (for example ${flightExample}) and travel date above. We check the aircraft scheduled for that flight against our list of Starlink aircraft.`,
+      a: partnersFly
+        ? `Pick your travel date above. If we see one of ${ownPlanes(fn)} on the flight, the answer comes from that plane. ${partnerWifiUnknown(fn)}`
+        : fn
+          ? `Pick your travel date above. ${answerFromLine(timing, airlineName)} Before that, you get ${cfg.flightHistoryModel ? `Starlink odds from recent ${fn} flights, weighted to the latest` : `the share of the aircraft flying ${fn} that have Starlink`}.`
+          : `Enter your flight number (for example ${flightExample}) and travel date above. We check the aircraft scheduled for that flight against our list of Starlink aircraft.`,
     },
     {
       q: "How accurate is this?",
@@ -454,31 +552,47 @@ export default function CheckFlightPage({
   // An assigned next departure with a settled aircraft opens the page; the
   // odds then describe the other dates instead of standing in for an answer.
   const assigned = !invalid && !answer ? (flight?.nextAssigned ?? null) : null;
-  // The verdict reads as one, in the answer card's colors, and not as the grey
-  // of a description: the word first, then the sentence that keeps it true.
+  // The day lines above carry the verdict; this is the sentence that keeps the
+  // first of them true, in the grey of a description. A green yes, for today,
+  // was what a reader who flies tomorrow took away.
   // A departure expected sooner on a plane we have no answer for opens the page
   // in the assigned one's place: a later day's yes must not be the first word.
   // A cancelled one does so too where no plane is assigned.
   const unheld = !invalid && !answer ? (flight?.unheld?.[0] ?? null) : null;
+  // That day's own page may have settled it from more of our rows.
+  const ownPage = unheld && fn ? flight?.daySaid?.[unheldDateHref(fn, unheld)] : undefined;
+  const settled = ownPage?.found;
+  const noneYet = ownPage?.word === NONE_YET;
+  const nextSentence =
+    !flight || !unheld
+      ? ""
+      : settled
+        ? `${settled.verdict}${settled.why}`
+        : unheldSentence(flight, unheld, noneYet);
+  const names = [cfg.shortName, cfg.name, airlineName];
   const otherDates =
     flight && (assigned || unheld)
-      ? otherDatesLine(flight, [cfg.shortName, cfg.name, airlineName])
+      ? (briefOtherDates(flight, names) ?? otherDatesLine(flight, names))
       : null;
+  const opening = flight && briefOpening(flight, timing, airlineName, names);
   const lead = !flight
     ? null
     : assigned
-      ? firmLead(flight, assigned, unheld)
+      ? firmLead(flight, assigned, unheld, nextSentence)
       : unheld
-        ? [unheldSentence(flight, unheld), otherDates, undatedLine(timing, airlineName)]
-            .filter(Boolean)
-            .join(" ")
+        ? [nextSentence, otherDates, undatedLine(timing, airlineName)].filter(Boolean).join(" ")
         : null;
   const verdict =
-    flight && unheld ? unheldAnswer(flight, unheld) : assigned ? firmAnswer(assigned) : "";
+    settled?.verdict ??
+    (flight && unheld
+      ? unheldAnswer(flight, unheld, noneYet)
+      : assigned
+        ? firmAnswer(assigned)
+        : "");
   // The kind the lead reads as: a type's count is a no only where it counts
   // none of the type connected, as the usual answer reads the same count.
   const assignedKind: AnswerKind | null = unheld
-    ? "unknown"
+    ? (settled?.kind ?? "unknown")
     : !assigned
       ? null
       : assigned.byType
@@ -492,25 +606,58 @@ export default function CheckFlightPage({
   // cancelled (a look-up alone settles it), the page looks its plane up
   // itself once it is on a screen (src/client/next-flight.ts).
   const lookedUp =
-    flight && unheld && !unheld.cancelled?.confirmed
-      ? { next: unheld, sentence: unheldSentence(flight, unheld) }
+    flight && unheld && !unheld.cancelled?.confirmed && !settled
+      ? { next: unheld, sentence: nextSentence }
       : null;
+  // A number that covers several flights opens on each of them, where one
+  // opening isn't true of all.
+  const legs =
+    flight && !invalid && !answer && !flown ? undatedLegs(flight, legOdds, pageNowSec) : null;
+  // A departure whose route we don't know is no leg's: it keeps its sentence.
+  const unheldOnLeg = !!unheld && !!legs?.some((l) => l.unheld === unheld);
+  // The number's one figure is true of none of them, and has no line here.
+  const oddsDated =
+    flight && legs?.some((l) => l.probability !== null)
+      ? `The chances weigh recent ${flight.flightNumber} flights, as of ${longDate(pageNowSec)}.`
+      : "";
+  const legsLead =
+    flight && legs ? (
+      <>
+        <LegAnswers
+          flightNumber={flight.flightNumber}
+          legs={legs}
+          days={flight.days ?? []}
+          daySaid={flight.daySaid}
+          cities={citiesOf(legs)}
+          lookedUp={lookedUp?.next}
+        />
+        {!unheldOnLeg && unheld ? (
+          <p
+            {...(lookedUp ? { id: "next-flight", "aria-live": "polite", "aria-atomic": true } : {})}
+            className="mx-auto mt-3 max-w-2xl text-sm text-secondary text-pretty"
+          >
+            <strong className="font-semibold">{verdict}</strong>
+            <span id="next-flight-why">{nextSentence.slice(verdict.length)}</span>
+          </p>
+        ) : null}
+        {!assigned && (
+          <p className="mx-auto mt-3 max-w-2xl text-sm text-muted text-pretty">
+            {`${oddsDated} ${oddsPartners ?? undatedLine(timing, airlineName)}`}
+          </p>
+        )}
+      </>
+    ) : null;
+  // The day before the answer: most readers come from a search engine, with no
+  // date asked, and would take the next departure's answer as their own.
+  const days = lead && !legs ? (flight?.days ?? []) : [];
   const dek =
-    invalid || answer ? undefined : lead ? (
+    invalid || answer || legs ? undefined : lead ? (
       <span
         {...(lookedUp ? { id: "next-flight", "aria-live": "polite", "aria-atomic": true } : {})}
-        className="text-primary"
+        className="text-sm"
         data-verdict={assignedKind ?? undefined}
       >
-        <strong
-          className={
-            assignedKind === "yes" && assigned?.verified
-              ? "font-semibold text-success"
-              : "font-semibold"
-          }
-        >
-          {verdict}
-        </strong>
+        <strong className="font-normal">{verdict}</strong>
         {lookedUp ? (
           <>
             <span id="next-flight-why">{lookedUp.sentence.slice(verdict.length)}</span>
@@ -520,17 +667,34 @@ export default function CheckFlightPage({
           lead.slice(verdict.length)
         )}
       </span>
+    ) : opening ? (
+      wholeDates(opening)
     ) : flight ? (
-      `${wholeDates(undatedOpening(flight, pageNowSec))}${typeSettled(flight) || flight.typeRule?.saysWhen ? "" : ` ${undatedLine(timing, airlineName)}`}`
+      `${wholeDates(undatedOpening(flight, pageNowSec))}${typeSettled(flight) || flight.typeRule?.saysWhen ? "" : ` ${oddsPartners ?? undatedLine(timing, airlineName)}`}`
     ) : fn && unseen ? (
       `${unseenLead(fn, unseen, pageNowSec)}. ${unseenRule(unseen)}`
+    ) : fn && partner ? (
+      `${neverSeen ? `We haven't seen ${fn} yet. ` : ""}${partnerWifiUnknown(fn)}`
+    ) : fn && neverSeen ? (
+      `We haven't seen ${fn} yet. ${BOOKING_CHECK} Then pick your travel date.`
     ) : fn ? (
       `Pick your travel date to check ${fn}.`
     ) : (
       "Enter your flight number and date to see whether your aircraft has Starlink."
     );
   // The assigned departure's dated page carries the calendar links; null where
-  // no feed serves it (the hub, Qatar, a date already over at the airport).
+  // no feed serves it (the hub, Qatar, a date already over at the airport). A
+  // number seen on other legs too is asked for this one: that day's page would
+  // offer the entry of its first.
+  const ownLeg =
+    assigned &&
+    flight?.routes.some(
+      (r) =>
+        toIata(r.departure_airport) !== assigned.origin ||
+        toIata(r.arrival_airport) !== assigned.destination
+    )
+      ? { o: assigned.origin, a: assigned.destination }
+      : {};
   const assignedDate = assigned ? zonedIsoDate(assigned.departure, assigned.departureZone) : null;
   const nowSec = Math.floor(Date.now() / 1000);
   const calendarHref =
@@ -544,7 +708,7 @@ export default function CheckFlightPage({
       nowSec,
       originZone: assigned.departureZone,
     })
-      ? `/check-flight/${fn}/${assignedDate}#${CALENDAR_OFFER_ID}`
+      ? `${answerPath({ f: fn, d: assignedDate, ...ownLeg })}#${CALENDAR_OFFER_ID}`
       : null;
   // The undated page's verdict, for the view count: the assigned departure's
   // when it leads, else the usual answer the dek prints.
@@ -552,7 +716,7 @@ export default function CheckFlightPage({
     invalid || answer || flown || !flight ? null : (assignedKind ?? usualAnswer(flight).kind);
   // Under an opening that already names two days, the odds for the others wait
   // for the list of flights they are weighed from, where the page has one.
-  const oddsWithLatest = !!unheld && !!assigned && !!flight?.latestFlights?.length;
+  const oddsWithLatest = !legs && !!unheld && !!assigned && !!flight?.latestFlights?.length;
 
   // Beside the undated odds, in the dek or as "On other dates"; a dated
   // forecast's card draws its own.
@@ -566,39 +730,38 @@ export default function CheckFlightPage({
 
   // The sooner departure worth a look-up: one listed as cancelled has its answer,
   // one that only may be is settled by the look-up alone.
-  const lookUp = flight?.unheld?.find((u) => !u.cancelled?.confirmed) ?? null;
+  const lookUp =
+    flight?.unheld?.find(
+      (u) =>
+        !u.cancelled?.confirmed && !flight.daySaid?.[unheldDateHref(flight.flightNumber, u)]?.found
+    ) ?? null;
+  // Under several flights, the check says which one's day it is.
+  const lookUpOn = legs && lookUp ? (lookUp.origin === null ? lookUp.sameDayLeg : lookUp) : null;
   const lookUpLine = lookUp && fn && (
     <>
       <a id="check-unheld-date" href={unheldDateHref(fn, lookUp)} rel="nofollow" className={LINK}>
-        {`Check ${zonedDeparture(lookUp.expected, lookUp.zone).day}`}
+        {`Check ${lookUpOn ? `${lookUpOn.origin} → ${lookUpOn.destination} on ` : ""}${zonedDeparture(lookUp.expected, lookUp.zone).day}`}
       </a>{" "}
       {lookedUp ? <span id="next-flight-note">{LOOK_UP_NOTE}</span> : LOOK_UP_NOTE}
     </>
   );
-  const trust = !assigned?.ahead
-    ? SWAP_CAVEAT
-    : wholeDates(
-        unheld
-          ? aheadOn(
-              assigned.ahead.brief,
-              zonedWeekdayName(assigned.departure, assigned.departureZone)
-            )
-          : assigned.ahead.brief
-      );
+  // Over several flights, the caveat that holds for each: a share is one plane's.
+  const trust =
+    legs || !assigned?.ahead
+      ? SWAP_CAVEAT
+      : wholeDates(
+          unheld
+            ? aheadOn(
+                assigned.ahead.brief,
+                zonedWeekdayName(assigned.departure, assigned.departureZone)
+              )
+            : assigned.ahead.brief
+        );
   const askDaysOut = lookedUp ? flightDateWindow(lookedUp.next.date, nowSec)?.daysOut : undefined;
-  const wholeTypes = lookedUp ? wholeStarlinkTypes(cfg, flight?.unfinishedTypes ?? []) : null;
   // On the terms a dated page asks again on (refresh, above).
   const ask: NextFlightAsk | null =
     lookedUp && fn && askDaysOut !== undefined && askDaysOut <= 2
-      ? {
-          flightNumber: fn,
-          airlineName,
-          daysOut: askDaysOut,
-          next: lookedUp.next,
-          listedStatus: listedWording(cfg).status,
-          ...(wholeTypes ? { wholeTypes } : {}),
-          ...(cfg.code === AHEAD_SHARES.airline ? { aheadShares: true as const } : {}),
-        }
+      ? nextFlightAsk(cfg, fn, lookedUp.next, flight?.unfinishedTypes ?? [], nowSec)
       : null;
   const latestOdds = oddsWithLatest && otherDates && (
     <>
@@ -654,7 +817,17 @@ export default function CheckFlightPage({
 
   return (
     <PageShell site={site} currentPath={currentPath} pageLinks={pageLinks}>
-      <PageHeader title={title} dek={dek}>
+      <PageHeader
+        title={title}
+        figure={
+          flight && days.length > 0 ? (
+            <DayList flight={flight} days={days} lookedUp={!!lookedUp} />
+          ) : (
+            legsLead
+          )
+        }
+        dek={dek}
+      >
         {/* One child or none: PageHeader wraps any truthy children in a
             spaced block, so a list of empty slots would print an empty one. */}
         {assigned ? (
@@ -663,16 +836,16 @@ export default function CheckFlightPage({
               {lookUpLine}
               {lookUpLine && " "}
               {lookedUp ? <span id="next-flight-trust">{trust}</span> : trust}
-              {otherDates && !oddsWithLatest ? ` ${otherDates}` : ""}
+              {legs ? ` ${oddsDated}` : otherDates && !oddsWithLatest ? ` ${otherDates}` : ""}
               {calendarHref && (
                 <>
                   {" "}
                   <a href={calendarHref} rel="nofollow" className={LINK}>
-                    {unheld
+                    {unheld || legs
                       ? `Add the ${assigned.origin} to ${assigned.destination} departure on ${zonedDeparture(assigned.departure, assigned.departureZone).date} to your calendar`
-                      : "Add this departure to your calendar"}
+                      : `Add the ${zonedDeparture(assigned.departure, assigned.departureZone).date} departure to your calendar`}
                   </a>
-                  {unheld
+                  {unheld || legs
                     ? "."
                     : ": the event changes if we see a different aircraft on the flight."}
                 </>
@@ -825,6 +998,12 @@ export default function CheckFlightPage({
           scheduledOnDate={scheduledOnDate}
           latestShown={latestUnderOdds}
           latestOdds={latestOdds}
+          day={ctx && !datePassed(ctx) ? ctx.date : null}
+          account={
+            !invalid && !answer && briefAnswer(flight, names)
+              ? wholeDates(flight.typeRule?.aircraft ?? "")
+              : null
+          }
         />
       )}
       {!flight && popular.length > 0 && (
@@ -837,9 +1016,16 @@ export default function CheckFlightPage({
         <ul className="space-y-2 text-sm leading-relaxed text-secondary">
           <li>
             Know your tail number? Search it on the{" "}
-            <a href="/" className={LINK}>
-              homepage
-            </a>
+            {site.features.fleetPage ? (
+              // Its Find box takes any plane we track; the homepage's lists some.
+              <a href="/fleet" className={LINK}>
+                fleet page
+              </a>
+            ) : (
+              <a href="/" className={LINK}>
+                homepage
+              </a>
+            )}
             .
           </li>{" "}
           {site.features.chromeExtension && (
@@ -877,25 +1063,26 @@ export default function CheckFlightPage({
               zoneFor: undefined,
               nowSec: undefined,
               refresh,
-              zones: refresh
-                ? zonesForPage([
-                    ctx?.origin,
-                    dated.leg?.destination,
-                    ...(dated.body.flights ?? []).flatMap((f) => [
-                      f.departure_airport,
-                      f.arrival_airport,
-                    ]),
-                    ...(dated.body.fallback?.segments ?? []).flatMap((g) => [
-                      g.origin,
-                      g.destination,
-                    ]),
-                    ...(flight?.routes ?? []).flatMap((r) => [
-                      r.departure_airport,
-                      r.arrival_airport,
-                    ]),
-                  ])
-                : {},
-              ...(dated.leg ? { leg: dated.leg } : {}),
+              ...(lookUpLegs ? { lookUpLegs } : {}),
+              zones:
+                refresh || lookUpLegs
+                  ? zonesForPage([
+                      ctx?.origin,
+                      dated.leg?.destination,
+                      ...(dated.body.flights ?? []).flatMap((f) => [
+                        f.departure_airport,
+                        f.arrival_airport,
+                      ]),
+                      ...(dated.body.fallback?.segments ?? []).flatMap((g) => [
+                        g.origin,
+                        g.destination,
+                      ]),
+                      ...(flight?.routes ?? []).flatMap((r) => [
+                        r.departure_airport,
+                        r.arrival_airport,
+                      ]),
+                    ])
+                  : {},
               ...(seen ? { seen } : {}),
               ...(viewKind ? { kind: viewKind } : {}),
               ...(viewMiss ? { miss: viewMiss } : {}),

@@ -14,7 +14,7 @@ import { aircraftName, normalizeAircraftType } from "../airlines/aircraft-famili
 import { buildAirlineFlightNumberVariants, slotFlightKey } from "../airlines/flight-number";
 import { type AirlineConfig, verifierReadsWifi } from "../airlines/registry";
 import { formatFactDate } from "../airlines/rollout-facts";
-import { aircraftOnlySite } from "../airlines/starlink-basis";
+import { aircraftOnlySite, yesBasis } from "../airlines/starlink-basis";
 import {
   type TypeConversion,
   conversionOddsLabel,
@@ -64,6 +64,7 @@ import {
   legStoppedAt,
   oddsConversion,
   oddsWithoutPlane,
+  partnerInPlaceOfOdds,
   predictLeg,
   predictLegDraws,
   routeBoardFlights,
@@ -71,13 +72,9 @@ import {
   starlinkUnseenOnPair,
 } from "../scripts/starlink-predictor";
 import { airportCity } from "../utils/airport-places";
-import {
-  airportTimezone,
-  flightDateWindow,
-  isHandPlacedAirportPair,
-  isRealIsoDate,
-} from "../utils/airport-tz";
-import { flownConfirmed } from "../utils/ics";
+import { airportTimezone, flightDateWindow, isHandPlacedAirportPair } from "../utils/airport-tz";
+import { routeBoardDateOk } from "../utils/board-date";
+import { seenNearDeparture } from "../utils/ics";
 import { normalizeAirportCode, verdictSummary } from "./check-flight-core";
 import { resolveTailVerdict } from "./flight-verdict";
 import { type OddsNote, routeOddsNote } from "./odds-note";
@@ -88,10 +85,6 @@ export const ROUTE_BOARD_MIN_OBSERVATIONS = LEG_MIN_DRAWS;
 /** Weeks the odds history charts (the trend's window), and departures it lists. */
 const HISTORY_WEEKS = TREND_WINDOW_DAYS / 7;
 const HISTORY_RECENT = 6;
-
-/** A date the board answers for: yesterday through the booking horizon. */
-const DATE_PAST_DAYS = 1;
-const DATE_AHEAD_DAYS = 330;
 
 /** "unknown": an unlisted plane whose absence from our list says nothing yet.
  * It may be a type the airline is rebuilding with Starlink on a route it named
@@ -110,6 +103,9 @@ export interface RouteFlightAssignment {
   starlink: AssignedStarlink;
   /** With "listed", where our checks can verify a plane and haven't this one. */
   probably?: true;
+  /** With "listed", where our list alone counts the plane and no check can
+   * confirm it: the flight page's "Likely yes" (yesBasis). */
+  likely?: true;
   /** Without a Starlink answer: the community sheet lists the plane with it,
    * and our checks don't confirm it. The board then says "Not confirmed", as
    * the plane's own page does. */
@@ -118,7 +114,7 @@ export interface RouteFlightAssignment {
   past: boolean;
   /** "Thu Oct 9 · N37525", or "Sat Oct 3 · flew on N37525", or "was assigned
    * N37525" where our last sighting is too long before departure to say it
-   * flew (flownConfirmed, the dated page's own test). */
+   * flew (seenNearDeparture, the dated page's own test). */
   label: string;
 }
 
@@ -141,7 +137,7 @@ export interface RouteFlightHistory {
     /** Counted on a listing our checks haven't verified. */
     probably?: true;
     /** Last seen on it too long before departure to say it flew, as an
-     * assignment's label tells it (flownConfirmed). */
+     * assignment's label tells it (seenNearDeparture). */
     assigned?: true;
   }>;
   /** The trend's two sides: the last two weeks, and the eight the bars show. */
@@ -240,15 +236,6 @@ export interface RouteFlightBoard {
   starlink_unseen?: true;
 }
 
-/** Yesterday through ~11 months out; anything else is a typo or a scrape. */
-export function routeBoardDateOk(date: string, nowSec = unixNow()): boolean {
-  if (!isRealIsoDate(date)) return false;
-  return (
-    date >= isoDateDaysAgo(DATE_PAST_DAYS, nowSec) &&
-    date <= isoDateDaysAgo(-DATE_AHEAD_DAYS, nowSec)
-  );
-}
-
 /** One leg per flight and local day: the tail seen last, so a swap replaces it. */
 function latestPerDay(legs: readonly RouteFlightLeg[]): RouteFlightLeg[] {
   const best = new Map<string, RouteFlightLeg>();
@@ -293,10 +280,14 @@ function assignmentOf(
         : aircraftName(leg.aircraft_type),
     starlink,
     ...(starlink === "listed" && verifierReadsWifi(cfg) ? { probably: true as const } : {}),
+    ...(starlink === "listed" &&
+    yesBasis(cfg, [leg.aircraft_type], reader.getUnfinishedTypes())?.by === "list"
+      ? { likely: true as const }
+      : {}),
     ...(unconfirmed ? { unconfirmed: true as const } : {}),
     past,
     label: past
-      ? `${day} · ${flownConfirmed(leg) ? "flew on" : "was assigned"} ${leg.tail_number}`
+      ? `${day} · ${seenNearDeparture(leg) ? "flew on" : "was assigned"} ${leg.tail_number}`
       : `${day} · ${leg.tail_number}`,
   };
 }
@@ -390,6 +381,9 @@ function legOdds(
   const window = flightDateWindow(windowDate, nowSec);
   if (!window) return NO_HISTORY;
   if (cfg.flightHistoryModel) {
+    if (partnerInPlaceOfOdds(reader, flightNumber, { leg: { origin, destination }, nowSec })) {
+      return { ...NO_HISTORY, basis: "aircraft_type", odds_label: "Depends on aircraft" };
+    }
     const leg = predictLeg(reader, flightNumber, origin, destination, nowSec);
     if (!leg) return NO_HISTORY;
     const rebuilt = oddsConversion(reader, flightNumber, origin, destination, windowDate, nowSec);

@@ -2,7 +2,7 @@ import { Fragment } from "react";
 import type { SiteConfig } from "../airlines/registry";
 import type { RouteFlightBoard } from "../api/route-flights";
 import { airportWithCode, routePairLabel } from "../utils/airport-places";
-import { routePlannerPath } from "../utils/airport-renames";
+import { onDay, routePlannerPath } from "../utils/airport-renames";
 import type { Link } from "./layout";
 import { ButtonLink, Chip, LINK, PageHeader, PageShell, Section } from "./layout";
 import {
@@ -11,7 +11,7 @@ import {
   directionSentence,
   followSentence,
 } from "./outlook-copy";
-import { RouteFlightsSection } from "./route-flights";
+import { RouteFlightsSection, type UnusedDate } from "./route-flights";
 import { bestOddsRow, stillFlying, upcomingStarlink } from "./route-flights-copy";
 import { fmt, monthDay, monthYear, pct, probTier } from "./ui/format";
 import { Meter } from "./ui/meter";
@@ -22,6 +22,8 @@ interface RoutePageProps {
   destination: string;
   /** Every nonstop on the pair with its odds and next assigned plane. */
   board: RouteFlightBoard;
+  /** The day asked for, where the board leaves it out. */
+  unusedDate?: UnusedDate | null;
   /** The answer in one dated sentence (routeLead); null on a board filtered
    * to one day or with no nonstop. */
   lead?: string | null;
@@ -251,13 +253,12 @@ function PhoneConnections({ board: listed, href }: { board: RouteFlightBoard; hr
         ? unknownOddsSentence(board)
         : allStoppedSentence(listed);
   if (!answer && !lagging) return null;
-  const dated = board.date ? `${href}&date=${board.date}` : href;
   return (
     <div id="phone-connections" className="mx-auto mb-6 w-full max-w-3xl text-center sm:hidden">
       <p className="text-sm text-secondary text-pretty">
         {`${answer ? `${answer} ` : ""}The planner ranks connections by how much of the trip is on Starlink.`}
       </p>{" "}
-      <ButtonLink href={dated} variant="secondary" className="mt-2 min-h-11 w-full">
+      <ButtonLink {...onDay(href, board.date)} variant="secondary" className="mt-2 min-h-11 w-full">
         Compare connections
       </ButtonLink>
     </div>
@@ -271,6 +272,7 @@ export default function RoutePage({
   origin,
   destination,
   board,
+  unusedDate = null,
   lead = null,
   flightNumbers = [],
   reverseLinkable = false,
@@ -294,6 +296,7 @@ export default function RoutePage({
         board={board}
         path={routePlannerPath(origin, destination)}
         plannerHref={plannerHref}
+        unusedDate={unusedDate}
       />
       {outlook && <RouteOutlookSection outlook={outlook} />}
       {flightNumbers.length > 0 && (
@@ -311,13 +314,13 @@ export default function RoutePage({
         <p className="text-sm text-secondary">
           {reverseLinkable && (
             <>
-              <a href={routePlannerPath(destination, origin)} className={LINK}>
+              <a {...onDay(routePlannerPath(destination, origin), board.date)} className={LINK}>
                 {destination} to {origin}
               </a>
               {" · "}
             </>
           )}
-          <a href={plannerHref} className={LINK}>
+          <a {...onDay(plannerHref, board.date)} className={LINK}>
             Connections
           </a>
           {airportLinks.map((airport) => (

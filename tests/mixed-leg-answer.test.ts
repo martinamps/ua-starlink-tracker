@@ -27,8 +27,10 @@ import {
   addFleet,
   addFlight,
   addPlane,
+  cardHeadline,
   jsonIsland,
   jsonOf,
+  legRows,
   makeFreshDb,
   mcpTool,
   readableText,
@@ -250,9 +252,8 @@ async function page(path: string, host = UA) {
     ogDescription: meta("property", "og:description"),
     imageAlt: meta("property", "og:image:alt"),
     // The card keeps a date on one line with a no-break space.
-    heading: decode(html.match(/<h2 class="font-display[^>]*>(.*?)<\/h2>/)?.[1] ?? "")
-      .replace(/<[^>]+>/g, "")
-      .replace(/\u00a0/g, " "),
+    heading: cardHeadline(html),
+    rows: legRows(html),
     tone: html.match(/data-tone="(\w+)"/)?.[1],
     text: readableText(html),
     flights: [
@@ -287,13 +288,12 @@ describe("a dated page, no leg chosen, whose yes holds for one leg only", () => 
   test("the card shows the other leg and links its own page", async () => {
     const p = await page(`/check-flight/UA403/${DATE}`);
     // Held for other days only: never told as a leg of this one.
-    expect(p.text).toMatch(
-      withDay(
-        /UA403 also flies DEN → FLL on some days\. If it does on <day>, the chance of Starlink is (?:about \d+|under 1)%\. <a [^>]+>Check DEN → FLL/,
-        DATE
-      )
+    expect(p.rows).toHaveLength(2);
+    expect(p.rows[0]).toMatch(/DEN → FLL · no schedule or plane yet (About \d+|<1)% chance$/);
+    expect(p.rows[1]).toMatch(/FLL → ORD · .* Yes$/);
+    expect(p.text).not.toMatch(
+      /The other leg that day|it may fly that day|Not known to us yet|also flies/
     );
-    expect(p.text).not.toMatch(/The other leg that day|it may fly that day|Not known to us yet/);
     expect(decode(p.html)).toContain(
       `href="/check-flight/UA403/${DATE}?origin=DEN&destination=FLL"`
     );
@@ -352,8 +352,9 @@ describe("a dated page, no leg chosen, whose yes holds for one leg only", () => 
 
   test("two routings into one airport count as one leg, the more usual one", async () => {
     const p = await page(`/check-flight/UA1740/${DATE}`);
-    expect(p.text).toContain("UA1740 also flies DEN → FLL on some days.");
-    expect(p.text).not.toContain("also flies IAD");
+    expect(p.rows).toHaveLength(2);
+    expect(p.rows[0]).toContain("DEN → FLL");
+    expect(p.rows[1]).toContain("FLL → ORD");
     expect(p.heading).not.toContain("IAD");
   });
 
@@ -362,7 +363,9 @@ describe("a dated page, no leg chosen, whose yes holds for one leg only", () => 
     expect(p.heading).toMatch(
       withDay(/^AS1900 on <day> has Starlink on SEA → PDX \(N1ASYES, [^)]+\)$/, DATE)
     );
-    expect(p.text).toContain("AS1900 also flies PDX → SFO on some days.");
+    expect(p.rows).toHaveLength(2);
+    expect(p.rows[0]).toMatch(/SEA → PDX · .* (Yes|Probably)$/);
+    expect(p.rows[1]).toContain("PDX → SFO · no schedule or plane yet");
     expect(p.description).toStartWith(`${p.heading}. `);
     expect(p.flights).toEqual(["SEA-PDX", "PDX-SFO"]);
   });
@@ -435,7 +438,7 @@ describe("the assistant's check_flight on a day its yes holds for some legs only
     ["UA403", SITES.airline.canonicalHost, UA],
     ["AS1900", SITES.alaska.canonicalHost, SITES.alaska.canonicalHost],
   ])("%s on %s opens as the page heads it, never with a yes", async (fn, host, pageHost) => {
-    const { heading, text: card } = await page(`/check-flight/${fn}/${DATE}`, pageHost);
+    const { heading, rows } = await page(`/check-flight/${fn}/${DATE}`, pageHost);
     const { text, isError } = await mcpTool(app, host, "check_flight", {
       flight_number: fn,
       date: DATE,
@@ -452,8 +455,9 @@ describe("the assistant's check_flight on a day its yes holds for some legs only
     expect(sure(firstLine(text).replace(clause, ""))).toBe(
       `⚠️ Starlink on some legs only — ${fn} on ${DATE}${sure(pageClauses(heading))}.`
     );
-    if (other) expect(card).toContain(`${fn} also flies ${other} on some days.`);
-    else expect(card).not.toContain("also flies");
+    const unscheduled = rows.filter((r) => r.includes("no schedule or plane yet"));
+    expect(unscheduled).toHaveLength(other ? 1 : 0);
+    if (other) expect(unscheduled[0]).toContain(other);
     expect(text).not.toContain("Yes!");
     expect(text).toContain("check_flight again with its origin and destination");
   });

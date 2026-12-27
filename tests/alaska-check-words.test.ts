@@ -299,8 +299,8 @@ describe("the basis follows each airline's own rule", () => {
         const dated = await textOf(host, `/check-flight/${fn}/${DATE}`);
         expect(every.test(page), fn).toBe(whole);
         expect(every.test(dated), fn).toBe(whole);
-        // Either way the plane keeps its yes, on the type's word or our list's.
-        expect(dated).toContain(`Yes — ${fn} on `);
+        // Either way the plane keeps its yes: the type's, or our list's "likely".
+        expect(dated).toContain(`${whole ? "Yes" : "Likely yes"} — ${fn} on `);
         if (!whole) {
           expect(page).toContain("on our list of Starlink aircraft");
           expect(dated).toContain("listed, not confirmed)");

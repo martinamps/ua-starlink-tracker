@@ -22,6 +22,11 @@ import { type LegParse, type LegResolution, legField, unscopedLegNote } from "./
 const FIRST = 1;
 const LAST = 29;
 
+/** "VA1 to VA29": the numbers of this code that a lookup answers although the
+ * airline's own flights are not checked; null for every other code. */
+export const qatarOperatedNumbers = (iata: string): string | null =>
+  iata === "VA" ? `VA${FIRST} to VA${LAST}` : null;
+
 /** "VA1" for "VA 001", "va-1", "VA01"; null outside VA1-VA29. */
 export function qatarOperatedVaNumber(flightNumber: string): string | null {
   const m = canonicalFlightInput(flightNumber).match(/^VA(\d{1,4})$/);

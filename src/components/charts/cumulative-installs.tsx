@@ -15,6 +15,7 @@ import { byDay } from "../target-words";
 import { fmt, monthYear } from "../ui/format";
 import {
   type ChartModel,
+  type PlacedLabel,
   type PlotLabel,
   type PlotLabelKind,
   type Point,
@@ -153,7 +154,7 @@ function PlotOverlay({
   accent,
 }: {
   model: ChartModel;
-  labels: Array<PlotLabel & { bottomPct: number }>;
+  labels: PlacedLabel[];
   /** Shows the labels beside their markers where the chart is wide enough. */
   beside: string;
   accent: string;
@@ -309,7 +310,7 @@ export function CumulativeInstallsChart({
   const model = chartModel(stats, milestones);
   if (!model) return null;
   const { placed, headroom, strays } = placePlotLabels(plotLabels(model), model.yPct);
-  const width = strays ? NEVER : widthFor(labelsNeed(placed, model.xPct));
+  const width = strays ? NEVER : widthFor(labelsNeed(placed, model));
   return (
     <figure
       className="@container mx-0 mb-0"

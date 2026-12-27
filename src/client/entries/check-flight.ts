@@ -1,5 +1,6 @@
 import { wholeDates } from "../../components/ui/format";
 import type { ExtensionLineAction, RouteLineMiss } from "../../observability/view-words";
+import { wireDayWords } from "../day-words";
 /**
  * /check-flight: the shared search form, plus a live re-check of a dated
  * permalink whose server-rendered answer was only a prediction. The server
@@ -11,13 +12,21 @@ import {
   CALENDAR_OFFER_ID,
   CHANGE_NOTE,
   answerShown,
+  foundLeg,
   renderFlightAnswer,
 } from "../flight-answer";
 import { wireFlightNotice } from "../flight-notice";
 import { wireFlightSearchForms } from "../flight-search";
 import { wireFlownReports } from "../flown-report";
-import { fetchRecheck, sentAnswerStands } from "../live-recheck";
-import { type NextFlightAsk, nextFlightAnswer, nextFlightUrl, stillNext } from "../next-flight";
+import { afterLookup, legRowHtml } from "../leg-odds";
+import { fetchRecheck, lookupDidNotAnswer, sentAnswerStands } from "../live-recheck";
+import {
+  type NextFlightAsk,
+  chanceWord,
+  nextFlightAnswer,
+  nextFlightUrl,
+  stillNext,
+} from "../next-flight";
 import { onReady } from "../ready";
 import { type Shown, browserStore, rememberCheck } from "../recent-checks";
 import { wireShareControls } from "../share";
@@ -34,10 +43,11 @@ import {
 
 interface CheckFlightConfig extends Omit<AnswerContext, "zoneFor" | "nowSec"> {
   refresh: boolean;
+  /** Other flights of the date, beside the one answered, whose planes we don't
+   * know: looked up as their own pages would. Never beside `refresh`. */
+  lookUpLegs?: Array<{ origin: string; destination: string }>;
   /** Zone → concatenated 3-letter IATA codes. */
   zones: Record<string, string>;
-  /** The leg the page answers; absent asks for every leg, as the page did. */
-  leg?: { origin?: string; destination?: string };
   /** What the served answer said, for the homepage's "Your flights"; absent
    * for an answer not worth coming back to (an error, a date already over). */
   seen?: Shown;
@@ -167,9 +177,8 @@ function refreshAnswer(
   }
   const ctx: AnswerContext = {
     ...config,
-    // The answer fetched below is made now; the served one's sighting date
-    // goes, and so does its reason for low odds.
-    seenAt: undefined,
+    // The answer fetched below has its own sighting date, if any, and the
+    // served one's reason for low odds goes.
     lowOddsNote: undefined,
     zoneFor: zoneLookup(config.zones),
     nowSec: Math.floor(Date.now() / 1000),
@@ -180,10 +189,11 @@ function refreshAnswer(
   if (config.leg?.destination) query.set("destination", config.leg.destination);
   fetchRecheck(`/api/check-flight?${query}`)
     .then((body) => {
+      if (ctx.legOdds && body && !lookupDidNotAnswer(body)) ctx.legOdds = afterLookup(ctx.legOdds);
       // No answer, or an estimate made without a lookup over a plane the page
       // already names: the server's answer stands, with its own seen time.
       if (!body || sentAnswerStands(config, body)) return;
-      const answer = renderFlightAnswer(body, ctx);
+      const answer = renderFlightAnswer(body, { ...ctx, seenAt: body.read_back?.seen_at });
       const wasOpen = calendarFold()?.open ?? false;
       target.innerHTML = answer.html;
       // As the server draws it: never beside an answer that can still change.
@@ -205,6 +215,40 @@ function refreshAnswer(
       // Left as sent: the count carries the served answer.
       view?.settle();
     });
+}
+
+/**
+ * On a number that covers several flights, looks up those whose planes the page
+ * doesn't know and puts each answer in its row: a traveller on one would
+ * otherwise have to notice, and open that flight's own page. On the undated
+ * look-up's terms: the page is on a screen, and no program drives the browser.
+ * One after the other, since the server keeps the first look-up of a number
+ * for all of its flights that day.
+ */
+function lookUpLegs(config: CheckFlightConfig): void {
+  const { lookUpLegs: legs, cities, flightNumber, date } = config;
+  if (!legs || !cities || navigator.webdriver) return;
+  onceLookedAt(async () => {
+    const rows = legs.map((leg) => {
+      const row = document.querySelector(`[data-leg="${leg.origin}-${leg.destination}"]`);
+      const detail = row?.querySelector("[data-leg-detail]");
+      const sent = detail?.textContent ?? "";
+      if (detail) detail.textContent = "looking it up now";
+      const asSent = () => {
+        if (detail) detail.textContent = sent;
+      };
+      return { leg, row, asSent };
+    });
+    for (const { leg, row, asSent } of rows) {
+      const query = new URLSearchParams({ flight_number: flightNumber, date, ...leg });
+      const body = await fetchRecheck(`/api/check-flight?${query}`);
+      const nowSec = Math.floor(Date.now() / 1000);
+      const ctx = { ...config, zoneFor: zoneLookup(config.zones), nowSec };
+      const found = body && !lookupDidNotAnswer(body) ? foundLeg(body, leg, ctx) : null;
+      if (row && found) row.outerHTML = legRowHtml(flightNumber, date, found, cities);
+      else asSent();
+    }
+  });
 }
 
 /**
@@ -236,6 +280,7 @@ function lookUpNext(ask: NextFlightAsk, view: ReturnType<typeof arrivedUndatedVi
   const why = el("-why");
   const note = el("-note");
   const trust = el("-trust");
+  const word = el("-word");
   if (!opening || !verdict || !why || !stillNext(ask.next, Math.floor(Date.now() / 1000))) {
     view.settle();
     return;
@@ -246,19 +291,33 @@ function lookUpNext(ask: NextFlightAsk, view: ReturnType<typeof arrivedUndatedVi
   const openingFits = holdHeight(opening.parentElement);
   const caveatFits = holdHeight(note?.parentElement);
   const rowFits = holdHeight(state?.parentElement);
+  holdHeight(word?.closest("li"));
+  let unknown = word?.textContent ?? "";
   if (note) note.textContent = "or wait: we're looking now.";
+  if (word && !ask.next.cancelled) word.textContent = "Looking it up…";
+  let settled = false;
   fetchRecheck(nextFlightUrl(ask))
     .then((body) => {
-      const found = body && nextFlightAnswer(ask, body, Math.floor(Date.now() / 1000));
+      const nowSec = Math.floor(Date.now() / 1000);
+      const found = body && nextFlightAnswer(ask, body, nowSec);
       if (!found) {
-        if (note) note.textContent = asked;
+        // No plane yet: the chance that the day's own page gives after the same
+        // look-up. "May be cancelled" stands, as it does in the sentence below.
+        if (body && !ask.next.cancelled) unknown = chanceWord(ask, body, nowSec) ?? unknown;
         return;
       }
+      settled = true;
       opening.dataset.verdict = found.kind;
-      verdict.textContent = found.verdict;
-      verdict.classList.toggle("text-success", found.kind === "yes");
-      why.textContent = found.why;
-      const { trust: caveat } = found;
+      // A leg's row has its flight and day in front of the word.
+      const inRow = verdict === word;
+      verdict.textContent = inRow ? found.word : found.verdict;
+      if (word) word.textContent = found.word;
+      const leg = el("-leg");
+      if (leg && found.leg && leg.dataset.codes !== found.leg) leg.textContent = found.leg;
+      why.textContent = inRow ? "" : found.why;
+      // Under the boxes of several flights, a share is one plane's: the caveat for all.
+      const caveat =
+        found.trust && document.querySelector("header [data-legs]") ? CHANGE_NOTE : found.trust;
       const lead = trust?.textContent ? "" : " ";
       if (caveat && trust) trust.textContent = `${lead}${wholeDates(caveat)}`;
       if (link) link.textContent = (link.textContent ?? "").replace(/^Check/, "See");
@@ -286,8 +345,14 @@ function lookUpNext(ask: NextFlightAsk, view: ReturnType<typeof arrivedUndatedVi
       view.settle(found.kind);
     })
     .catch(() => {})
-    // Left as sent: the count carries the served verdict.
-    .finally(() => view.settle());
+    .finally(() => {
+      if (!settled) {
+        if (note) note.textContent = asked;
+        if (word) word.textContent = unknown;
+      }
+      // Left as sent: the count carries the served verdict.
+      view.settle();
+    });
 }
 
 /**
@@ -318,6 +383,7 @@ function init(): void {
   wireShareControls(() => document.title);
   wireFlownReports();
   settleCalendarFold();
+  wireDayWords();
   const answer = document.getElementById("flight-answer");
   answer?.addEventListener("click", (e) => {
     const next = (e.target as Element | null)?.closest?.("[data-route-next] a");
@@ -350,6 +416,7 @@ function init(): void {
         })
       : undefined;
     if (config.refresh) refreshAnswer(config, view);
+    else lookUpLegs(config);
   } catch {
     // Server-rendered answer stands.
   }

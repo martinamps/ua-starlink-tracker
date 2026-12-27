@@ -16,14 +16,14 @@ export const SIGHTING_WINDOW_DAYS = TRAILING_WINDOW_DAYS;
 
 /**
  * The flight numbers an airline flies on its own and its Express partners'
- * aircraft. United: mainline below 3000, United Express 3000–6999 (the
- * registry's subfleets). Higher numbers include codeshares on partners'
- * aircraft, so they are no evidence the tail is United's. The log's writer
+ * aircraft. United: mainline below 3000, United Express 3000–6379 (the
+ * registry's subfleets). Higher numbers are mostly codeshares on partners'
+ * aircraft (partner-numbers.ts), so they are no evidence the tail is United's. The log's writer
  * has already turned an operator prefix (SKW5209) into United's number. An
  * airline missing here makes no rows from sightings.
  */
 export const OWN_NUMBERS: Record<string, { expressFirst: number; last: number }> = {
-  UA: { expressFirst: 3000, last: 6999 },
+  UA: { expressFirst: 3000, last: 6379 },
 };
 
 /** The window's bounds at `now`: departures from `since`, on local dates from `sinceDate`. */

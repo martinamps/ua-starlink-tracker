@@ -38,7 +38,10 @@ function faults(labels: readonly PlotLabel[], yPct: ChartModel["yPct"], plotRem:
   const found: string[] = [];
   for (const [i, a] of placed.entries()) {
     if (bottom(a) + 1 > plotRem + headroom + 1e-9) found.push(`${a.value} over the headroom`);
-    if (bottom(a) < marker(a) + 0.375) found.push(`${a.value} on its own marker`);
+    const own = a.under
+      ? bottom(a) + 1 <= marker(a) - 0.375 && bottom(a) >= 0.625
+      : bottom(a) >= marker(a) + 0.375;
+    if (!own) found.push(`${a.value} on its own marker`);
     for (const [j, b] of placed.entries()) {
       if (i < j && Math.abs(bottom(a) - bottom(b)) < 1) found.push(`${a.value} x ${b.value}`);
       // A label ends left of its own marker, so only markers up to it are in its way.
@@ -80,6 +83,8 @@ describe("the names of a chart's markers", () => {
         const value = base + next(50);
         return { kind: "target", ms: next(6), value, words: "now" };
       });
+      // Our own count may go under its dot, so half of the rounds have one.
+      if (round % 2) labels[0].kind = "now";
       for (const rem of [14, 18]) expect(faults(labels, yPct, rem)).toEqual([]);
     }
   });
@@ -104,14 +109,47 @@ describe("the names of a chart's markers", () => {
     for (const day of CLOCK_DAYS) {
       for (const count of COUNTS) {
         const model = modelOf(unitedStats(count, day));
-        expect(labelsNeed(plotLabels(model), model.xPct)).toBeLessThanOrEqual(15.4);
+        expect(labelsNeed(plotLabels(model), model)).toBeLessThanOrEqual(15.4);
         expect(placePlotLabels(plotLabels(model), model.yPct).strays).toBe(false);
       }
     }
     const alaska = modelOf(alaskaStats("2027-01-15"));
     expect(plotLabels(alaska).map((l) => l.kind)).toEqual(["now", "chart", "target", "target"]);
-    expect(labelsNeed(plotLabels(alaska), alaska.xPct)).toBeGreaterThan(19.8);
-    expect(placePlotLabels(plotLabels(alaska), alaska.yPct).strays).toBe(true);
+    const { placed } = placePlotLabels(plotLabels(alaska), alaska.yPct);
+    expect(labelsNeed(placed, alaska)).toBeGreaterThan(19.8);
+  });
+
+  test("Alaska's four stand beside their markers on a wide screen, our count under its dot", () => {
+    for (const day of CLOCK_DAYS) {
+      const model = modelOf(alaskaStats(day));
+      const { placed, strays } = placePlotLabels(plotLabels(model), model.yPct);
+      expect(strays).toBe(false);
+      expect(placed.filter((l) => l.under).map((l) => l.kind)).toEqual(["now"]);
+      // The chart is 45.4rem wide there, and the widest width it is asked for 44.
+      if (day >= "2027") expect(labelsNeed(placed, model)).toBeLessThanOrEqual(44);
+      for (const rem of [14, 18]) expect(faults(plotLabels(model), model.yPct, rem)).toEqual([]);
+    }
+  });
+
+  test("a count under its dot waits for a chart wide enough to clear the line", () => {
+    const need = (daily: Array<{ day: string; installs: number }>) => {
+      const model = modelOf(alaskaStats("2027-01-15", daily));
+      return labelsNeed(placePlotLabels(plotLabels(model), model.yPct).placed, model);
+    };
+    const flat = need([
+      { day: "2026-05-18", installs: 7 },
+      { day: "2026-05-20", installs: 5 },
+    ]);
+    // The line rises through the words' own height, ever nearer to its end.
+    const jumps = ["2026-10-10", "2026-12-01", "2027-01-10"].map((day) =>
+      need([
+        { day: "2026-05-18", installs: 7 },
+        { day, installs: 60 },
+      ])
+    );
+    const all = [flat, ...jumps];
+    expect(all).toEqual([...all].sort((a, b) => a - b));
+    expect(jumps[2]).toBeGreaterThan(44);
   });
 });
 

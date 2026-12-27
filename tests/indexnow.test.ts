@@ -2751,10 +2751,12 @@ describe("a first-read count that is taken back", () => {
   };
   /** What the first-read rule writes when it takes a count back. */
   const unCount = (tail: string) => {
-    db.query("UPDATE starlink_planes SET verified_wifi = 'Viasat' WHERE TailNumber = ?").run(tail);
     db.query(
-      "UPDATE united_fleet SET starlink_status = 'negative', verified_wifi = 'Viasat' WHERE tail_number = ?"
-    ).run(tail);
+      "UPDATE starlink_planes SET verified_wifi = 'Viasat', verified_at = ? WHERE TailNumber = ?"
+    ).run(now(), tail);
+    db.query(
+      "UPDATE united_fleet SET starlink_status = 'negative', verified_wifi = 'Viasat', verified_at = ? WHERE tail_number = ?"
+    ).run(now(), tail);
   };
   const waiting = () =>
     JSON.parse(

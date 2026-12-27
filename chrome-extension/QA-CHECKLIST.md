@@ -220,7 +220,7 @@ The reference list, section by section.
       (installed)" badges appear on some results within a few seconds
 - [ ] Search the same route ~2 weeks out. Gray "Starlink ~NN%" badges appear
       only on mainline nonstops (UA1-2999) at ≥60%, and on connections and
-      UA3000-6999 at ≥80%; no badge on the rest
+      UA3000-6379 at ≥80%; no badge on the rest
 - [ ] Hover each badge tier — tooltip explains verified / installed / predicted
       wording and (for predictions) observation count
 - [ ] A gray United badge's tooltip is worded as in 2.2.0: "~NN% chance this

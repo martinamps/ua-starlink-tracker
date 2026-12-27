@@ -1,11 +1,11 @@
 /**
  * Whether a flight number is one we have reason to think flies. A type rule
- * answers for every number in its block (Alaska's AS2000-8999, all E175s), so
- * it says yes to one that somebody made up as readily as to a daily flight.
- * Read only where such a rule says yes: there our polls follow every plane of
- * the type, so a number that none of them has shown is news. Elsewhere it says
- * little (we see United's planes without Starlink only when someone looks a
- * flight up).
+ * answers for every number in its block (Alaska's AS2000s, all E175s), so it
+ * says yes to one that somebody made up as readily as to a daily flight.
+ * It counts most there: our polls follow every plane of the type, so a number
+ * that none of them has shown is news. Elsewhere it says little (we see
+ * United's planes without Starlink only when someone looks a flight up), so a
+ * page asks for no more than a look at the number, and only for one never seen.
  */
 
 import {
@@ -45,7 +45,19 @@ export function unseenFlight(
       )
       .map((r) => Math.min(r.departure_time ?? 0, now)),
   ];
-  const lastSeen = Math.max(0, ...seen);
-  if (lastSeen >= anchor - FLIGHT_UNSEEN_DAYS * DAY_SEC) return null;
-  return { lastSeen: lastSeen || null };
+  // The schedules and logged planes say how lately it flew. Where they hold
+  // nothing of the number, any other record of it still says it is real.
+  const lastSeen =
+    Math.max(0, ...seen) ||
+    reader.lastFlightNumberRecord(buildFlightLookupVariants(cfg, flightNumber), now);
+  if (lastSeen === null) return { lastSeen };
+  return lastSeen > 0 && lastSeen < anchor - FLIGHT_UNSEEN_DAYS * DAY_SEC ? { lastSeen } : null;
 }
+
+/** No record of ours (FLIGHT_NUMBER_RECORDS) has ever shown the number, so a
+ * page may ask for a second look at it. */
+export const neverSeen = (
+  cfg: AirlineConfig,
+  reader: ScopedReader,
+  flightNumber: string
+): boolean => unseenFlight(cfg, reader, flightNumber)?.lastSeen === null;

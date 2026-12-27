@@ -320,6 +320,7 @@ const UNHELD_MAX = 4;
  * answer (`passed`: a plane the roster lap polls and no count prices) holds
  * nothing either. With no departure to open with (`lead` null) the page opens
  * with the number's odds, and only a cancelled one goes before those.
+ * `until` reaches past the lead, for the other legs of the days it shows.
  */
 export function unheldBeforeLead(
   cfg: AirlineConfig,
@@ -329,19 +330,20 @@ export function unheldBeforeLead(
   lead: AssignedDeparture | null,
   leg: LegQuery | undefined,
   now: number,
-  passed: readonly { departure_airport: string; departure_time: number }[] = []
+  passed: readonly { departure_airport: string; departure_time: number }[] = [],
+  until?: number
 ): UnheldDeparture[] {
   const since = now - UNHELD_GRACE_SEC;
   // Every day we hold, past the lead too, says which airports go together.
-  const until = now + REFERENCE_MAX_DAYS * 86400;
+  const furthest = now + REFERENCE_MAX_DAYS * 86400;
   const iso = (sec: number) => new Date(sec * 1000).toISOString().slice(0, 10);
-  const leadDeparture = lead?.departure ?? now + DEPARTURE_WINDOW_SEC;
+  const leadDeparture = until ?? lead?.departure ?? now + DEPARTURE_WINDOW_SEC;
   const cancelled = cancelledBetween(cfg, reader, flightNumber, since, leadDeparture);
   if (!lead && cancelled.length === 0) return [];
   const isPassed = (d: DepartureTime) =>
     passed.some((p) => p.departure_time === d.departure && p.departure_airport === d.origin);
   const slots: DepartureTime[] = reader
-    .getDepartureSlots({ from: since, to: until, partners: true, flightNumbers: variants })
+    .getDepartureSlots({ from: since, to: furthest, partners: true, flightNumbers: variants })
     .flatMap((s) =>
       s.arrival_airport
         ? [
@@ -357,7 +359,7 @@ export function unheldBeforeLead(
   const logged = reader.getLoggedDepartureTimes(
     variants,
     iso(now - (REFERENCE_MAX_DAYS + 1) * 86400),
-    iso(until + 86400)
+    iso(furthest + 86400)
   );
   const fromLog = (l: (typeof logged)[number]): DepartureTime => ({
     origin: l.departure_airport,
@@ -389,7 +391,7 @@ export function unheldBeforeLead(
   // schedule unchanged since, which takes the days before it to tell.
   const back = (WEEKDAY_REACH_DAYS + REFERENCE_MAX_DAYS + 1) * 86400;
   const earlier = reader
-    .getHeldLegDays(variants, iso(now - back), iso(until + 86400))
+    .getHeldLegDays(variants, iso(now - back), iso(furthest + 86400))
     .map((l) => ({ origin: l.departure_airport, date: l.dep_date }));
   return unheldDeparturesBefore({
     now,

@@ -35,7 +35,7 @@ const DATE = utcDay((now + 13 * DAY) * 1000);
 const DAILY = "AS851";
 const WEEKLY = "AS3491";
 const STALE = "AS929";
-const MADE_UP = ["AS5000", "AS990"];
+const MADE_UP = ["AS2588", "AS990"];
 const STALE_AT = now - (FLIGHT_UNSEEN_DAYS + 12) * DAY;
 
 function seenRoute(db: Database, fn: string, at: number): void {
@@ -89,8 +89,8 @@ describe("which numbers we have seen", () => {
     const db = fixture();
     expect(unseen(db, DAILY)).toBeNull();
     expect(unseen(db, WEEKLY)).toBeNull();
-    seenRoute(db, "AS3500", now - FLIGHT_UNSEEN_DAYS * DAY + 3600);
-    expect(unseen(db, "AS3500")).toBeNull();
+    seenRoute(db, "AS3488", now - FLIGHT_UNSEEN_DAYS * DAY + 3600);
+    expect(unseen(db, "AS3488")).toBeNull();
     db.close();
   });
 
@@ -113,7 +113,7 @@ describe("which numbers we have seen", () => {
 
   test("a stalled feed ages nothing, and an empty store says nothing", () => {
     const db = makeFreshDb();
-    expect(unseen(db, "AS5000")).toBeNull();
+    expect(unseen(db, "AS2588")).toBeNull();
     seenRoute(db, DAILY, now - 40 * DAY);
     seenRoute(db, WEEKLY, now - 45 * DAY);
     expect(unseen(db, DAILY)).toBeNull();
@@ -126,7 +126,8 @@ describe("a flight page's first words", () => {
   test.each(MADE_UP)("%s, never seen: that first, then what holds if it flies", async (fn) => {
     const db = fixture();
     const lead = `We haven't seen ${fn} fly`;
-    const rest = "Check the number. If it's right, every aircraft that flies it has Starlink.";
+    const rest =
+      "If it's on your booking, the number is right, and every aircraft that flies it has Starlink. If it isn't, check the number.";
     for (const path of [`/check-flight/${fn}`, `/check-flight/${fn}/${DATE}`]) {
       const html = await page(db, path);
       const said = text(html.slice(html.indexOf("</h1>")));
@@ -179,16 +180,16 @@ describe("a flight page's first words", () => {
 test("the page's re-check in the browser says the same", async () => {
   const db = fixture();
   const app = createApp(db);
-  const { text: html } = await bodyOf(app, `/check-flight/AS5000/${DATE}`, AS_HOST);
+  const { text: html } = await bodyOf(app, `/check-flight/AS2588/${DATE}`, AS_HOST);
   const config = jsonIsland<{ unseen?: { lastSeen: number | null } }>(html, "check-flight-config");
   expect(config.unseen).toEqual({ lastSeen: null });
   const body: CheckFlightBody = await jsonOf(
     app,
-    `/api/check-flight?flight_number=AS5000&date=${DATE}`,
+    `/api/check-flight?flight_number=AS2588&date=${DATE}`,
     AS_HOST
   );
   const answer = renderFlightAnswer(body, {
-    flightNumber: "AS5000",
+    flightNumber: "AS2588",
     date: DATE,
     host: AS_HOST,
     nowSec: now,
@@ -202,7 +203,7 @@ test("the page's re-check in the browser says the same", async () => {
   db.close();
 });
 
-test("the public answers are the type rule's own, whatever we have seen", async () => {
+test("the public answers say what we have seen, with the same key for a program to read", async () => {
   const db = fixture();
   const app = createApp(db);
   const as = (fn: string, s: string) => s.replaceAll(fn, "FN");
@@ -216,7 +217,25 @@ test("the public answers are the type rule's own, whatever we have seen", async 
       as(fn, tool.text).split("\n")[0],
     ];
   };
-  expect(await answers("AS5000")).toEqual(await answers(WEEKLY));
-  expect(await answers(STALE)).toEqual(await answers(DAILY));
+  for (const [fn, said, lastSeen] of [
+    ["AS2588", "We haven't seen FN fly. If it's on your booking,", null],
+    [STALE, `We haven't seen FN since ${monthDay(STALE_AT, now)}. It may no longer fly.`, STALE_AT],
+  ] as const) {
+    const [check, any, tool] = await answers(fn);
+    for (const body of [JSON.parse(check), JSON.parse(any)]) {
+      expect(body.hasStarlink).toBeNull();
+      expect(body.message ?? body.reason).toStartWith(said);
+      expect(body.last_seen).toBe(lastSeen && new Date(lastSeen * 1000).toISOString().slice(0, 10));
+    }
+    expect(tool).toContain(said);
+    expect(check + any + tool).not.toMatch(/100%|Yes: every/);
+  }
+  for (const fn of [DAILY, WEEKLY]) {
+    const [check, any, tool] = await answers(fn);
+    for (const said of [check, any, tool]) {
+      expect(said).toContain("Yes: every ");
+      expect(said).not.toContain("last_seen");
+    }
+  }
   db.close();
 });

@@ -84,7 +84,8 @@ describe("flight page opening", () => {
     const { html, rest } = await page(db);
     const href = `/check-flight/${FN}/${airportLocalDate("DEN", T)}#flight-calendar`;
     expect(html).toContain(`href="${href}"`);
-    expect(rest.join(" ")).toContain("Add this departure to your calendar");
+    // By its date: the lines above name another day too.
+    expect(rest.join(" ")).toMatch(/Add the [A-Z][a-z]{2} \d{1,2} departure to your calendar/);
     const target = await (await app.dispatch(req(href.split("#")[0], UA_HOST))).text();
     expect(target).toContain('id="flight-calendar"');
     db.close();

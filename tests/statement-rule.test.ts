@@ -529,3 +529,125 @@ describe("what the second look found", () => {
     expect(r.text).not.toMatch(/\d{4}-\d{2}-\d{2}/);
   });
 });
+
+// Aer Lingus sells American's flights under numbers from EI7000, and American
+// alone flies Dublin to Dallas and Charlotte. The statement is about Aer
+// Lingus's own planes (partner-numbers.ts, `flownBy` in registry.ts).
+describe("a partner airline's flight", () => {
+  const asked = (
+    flightNumber: string,
+    origin?: string,
+    destination?: string,
+    date: string | null = FLIGHT_DAY
+  ) => statementAnswer(cfg, { flightNumber, origin, destination, date, today: TODAY });
+
+  test.each(["EI7000", "EI7113", "EI8373", "EI9999"])(
+    "%s is a partner's by its number, on any route or none",
+    (fn) => {
+      for (const [o, d] of [[], ["DUB", "JFK"], ["DUB", "DFW"], ["DUB", "LHR"]]) {
+        const a = asked(fn, o, d);
+        expect([a.outcome, a.partner]).toEqual(["not_covered", true]);
+        expect(a.sentence).toStartWith(
+          `No yes or no for ${fn}. EI7000 to EI9999 are mostly flights that partner airlines fly, and we can't tell which Wi-Fi a partner's plane has.`
+        );
+        expect(a.sentence).toContain(rule.claim);
+        expect(a.sentence).toEndWith("That is about Aer Lingus's own planes.");
+        expect(a.sentence).not.toMatch(/likely|give the origin/i);
+      }
+    }
+  );
+
+  test.each([
+    ["DUB", "DFW"],
+    ["DFW", "DUB"],
+    ["SNN", "DFW"],
+    ["DUB", "CLT"],
+    ["CLT", "DUB"],
+  ])("%s to %s is American's, whatever the number", (o, d) => {
+    for (const a of [asked("EI105", o, d), ask(o, d)]) {
+      expect([a.outcome, a.partner]).toEqual(["not_covered", true]);
+      expect(a.sentence).toStartWith(
+        `No yes or no for ${o} → ${d}. American Airlines flies it for Aer Lingus, and we can't tell which Wi-Fi a partner's plane has.`
+      );
+    }
+  });
+
+  test("Aer Lingus's own numbers and routes keep their answers, with no word of a partner", () => {
+    for (const fn of ["EI1", "EI105", "EI3930", "EI6999"]) {
+      expect(asked(fn, "DUB", "JFK")).toEqual(ask("DUB", "JFK"));
+      expect(asked(fn)).toEqual(ask());
+      expect(asked(fn, "DUB", "LHR")).toEqual(ask("DUB", "LHR"));
+    }
+    for (const far of NORTH_AMERICA)
+      expect(asked("EI105", "DUB", far)).not.toHaveProperty("partner");
+  });
+
+  test("outside the statement's dates it is the date that is refused", () => {
+    const a = asked("EI7113", "DUB", "DFW", "2027-04-01");
+    expect(a.outcome).toBe("outside_dates");
+    expect(a).not.toHaveProperty("partner");
+  });
+
+  test("its answer page on the hub opens no airport fields, as they bring it no answer", async () => {
+    setSystemTime(new Date(`${TODAY}T12:00:00Z`));
+    try {
+      const airports = async (fn: string) => {
+        const { text } = await bodyOf(app, `/check-flight/${fn}/${FLIGHT_DAY}`, HUB);
+        return elementAttrs(text, "hub-answer-check-route").class;
+      };
+      expect(await airports("EI105")).not.toContain("hidden");
+      expect(await airports("EI7113")).toContain("hidden");
+    } finally {
+      setSystemTime();
+    }
+  });
+
+  test("the hub's answer, its page and the assistants' tools say one sentence", async () => {
+    setSystemTime(new Date(`${TODAY}T12:00:00Z`));
+    try {
+      const cases: [string, string?, string?][] = [
+        ["EI7113"],
+        ["EIN7113"],
+        ["EI7113", "DUB", "JFK"],
+        ["EI105", "DUB", "DFW"],
+        ["EI105", "DUB", "CLT"],
+      ];
+      for (const [fn, origin, destination] of cases) {
+        const want = asked(fn.replace("EIN", "EI"), origin, destination);
+        const leg = origin ? `&origin=${origin}&destination=${destination}` : "";
+        const body = await jsonOf(
+          app,
+          `/api/check-any-flight?flight_number=${fn}&date=${FLIGHT_DAY}${leg}`,
+          HUB
+        );
+        expect(body.hasStarlink).toBeNull();
+        expect(body.reason).toBe(want.sentence);
+        expect(body.airline_statement).toEqual({
+          answer: "not_covered",
+          partner: true,
+          quote: rule.quote,
+          as_of: rule.asOf,
+          source: rule.source,
+          valid_through: rule.validThrough,
+        });
+        const html = checkAnyHtml(body, false);
+        expect(html).toStartWith('<span class="text-muted">Partner airline\'s flight</span>');
+        const tool = await mcpTool(app, HUB, "check_flight", {
+          flight_number: fn,
+          date: FLIGHT_DAY,
+          ...(origin ? { origin, destination } : {}),
+        });
+        expect(tool.text).toContain(want.sentence);
+      }
+      const predict = await mcpTool(app, HUB, "predict_flight_starlink", {
+        flight_number: "EI7113",
+      });
+      expect(predict.text).toContain(
+        "EI7000 to EI9999 are mostly flights that partner airlines fly"
+      );
+      expect(predict.text).not.toMatch(/likely|origin and destination/i);
+    } finally {
+      setSystemTime();
+    }
+  });
+});

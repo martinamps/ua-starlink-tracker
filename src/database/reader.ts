@@ -127,6 +127,7 @@ import {
   type StarlinkEdgeRow,
   type SubfleetPenetration,
   type TypeProgress,
+  type TypeRuleCount,
   type UnequippedAssignment,
   type VerificationObservation,
   type VerificationSource,
@@ -212,12 +213,14 @@ import {
   requeueNamedTail,
   routeHasData,
   routeIsRecent,
+  typeRuleCounts,
   unfinishedRuleTypes,
   warmFleetPageData,
   warmPopularFlights,
 } from "./database";
 import { getDayCounts } from "./day-counts";
 import { isThinFlightPage, thinFlightPages } from "./flight-answers";
+import { lastFlightNumberRecord } from "./flight-number-records";
 import type { InstallDayCount } from "./install-days";
 import { noteLeftDepartures } from "./left-departures";
 import {
@@ -259,6 +262,7 @@ import {
   resolveShip,
   resolveTail,
 } from "./tails";
+import { untilWrite } from "./until-write";
 import { getYearClose, yearPlanes } from "./year-close";
 
 export type { Database };
@@ -443,6 +447,10 @@ export interface ScopedReader {
   getWifiMismatches(): WifiMismatch[];
 
   // Predictor / route-graph
+  /** One read of a whole day or table shared by the requests that ask for it
+   * before the database next changes (untilWrite). The value is shared too:
+   * never change it. */
+  untilWrite<T>(key: string, read: () => T): T;
   getVerificationObservations(): VerificationObservation[];
   /** ADS-B departures since `sinceTs`. UA only: the callsign-to-marketing-number
    * mapping and the fleet sweep behind it exist for no other scope. */
@@ -635,6 +643,8 @@ export interface ScopedReader {
   /** Aircraft families, a partner's included, that count by their type and are
    * not whole today (unfinishedRuleTypes); none on the hub. */
   getUnfinishedTypes(): string[];
+  /** The figures behind it, for every such family; none on the hub. */
+  getTypeRuleCounts(): TypeRuleCount[];
   /** Aircraft of the family this site lists as equipped; 0 on the hub. */
   getNamedOfType(family: string): number;
   /** The airline's roster lap polls this tail (rosterPollLap): a plane of
@@ -659,6 +669,9 @@ export interface ScopedReader {
   ): LoggedDepartureTime[];
   /** A route, a scheduled leg or a logged assignment exists under one of the spellings. */
   isKnownFlightNumber(variants: readonly string[]): boolean;
+  /** When any stored record last showed the number (unix sec; 0 with no time),
+   * null when none ever did; spans operatingPartners. */
+  lastFlightNumberRecord(variants: readonly string[], now?: number): number | null;
   getSameDayStarlinkAlternatives(q: SameDayAlternativesQuery): SameDayAlternative[];
   logResolvedAssignments(
     flightNumber: string,
@@ -972,6 +985,7 @@ function buildReader(db: Database, scope: Scope): ScopedReader {
     getVerificationSummary: () => getVerificationSummary(db, airlines),
     getWifiMismatches: () => getWifiMismatches(db, airlines),
 
+    untilWrite: (key, read) => untilWrite(db, `${scope}|${key}`, read),
     getVerificationObservations: () => getVerificationObservations(db, airlines),
     getAdsbFlightDraws: (since) => (scope === "UA" ? getAdsbFlightDraws(db, since) : []),
     getAdsbFlightDrawsFor: (fn, since) =>
@@ -1061,12 +1075,14 @@ function buildReader(db: Database, scope: Scope): ScopedReader {
     getFlaggedLogRows: (v, d) => getFlaggedLogRows(db, withOperatingPartners(airlines), v, d),
     getListedSightingsBetween: (s, e) => getListedSightingsBetween(db, airlines, s, e),
     getUnfinishedTypes: () => (scope === "ALL" ? [] : unfinishedRuleTypes(db, flown)),
+    getTypeRuleCounts: () => (scope === "ALL" ? [] : flown.flatMap((a) => typeRuleCounts(db, a))),
     getAirlineTypeCount: (family) => (scope === "ALL" ? null : airlineTypeCount(db, scope, family)),
     getLeftOutType: (family) => (scope === "ALL" ? null : leftOutTypeCount(db, scope, family)),
     getNamedOfType: (family) => (scope === "ALL" ? 0 : namedOfType(db, scope, family)),
     isRosterLapTail: (tail) => scope !== "ALL" && isRosterLapTail(db, scope, tail),
     getTailStarlinkFlag: (tail, airline) => tailStarlinkFlag(db, tail, airline),
-    getFlownAssignmentHistory: (v, d) => getFlownAssignmentHistory(db, airlines, v, d),
+    getFlownAssignmentHistory: (v, d) =>
+      getFlownAssignmentHistory(db, withOperatingPartners(airlines), v, d),
     getOldestAssignmentDate: () => getOldestAssignmentDate(db, airlines),
     getListedSince: (tail) => getListedSince(db, withOperatingPartners(airlines), tail),
     getHeldLegDays: (v, from, to) =>
@@ -1074,6 +1090,7 @@ function buildReader(db: Database, scope: Scope): ScopedReader {
     getLoggedDepartureTimes: (v, from, to) =>
       getLoggedDepartureTimes(db, withOperatingPartners(airlines), v, from, to),
     isKnownFlightNumber: (v) => isKnownFlightNumber(db, airlines, v),
+    lastFlightNumberRecord: (v, now = unixNow()) => lastFlightNumberRecord(db, airlines, v, now),
     getSameDayStarlinkAlternatives: (q) => getSameDayStarlinkAlternatives(db, airlines, q),
     logResolvedAssignments: (fn, legs, now, flagReadAt) =>
       logResolvedAssignments(db, airlines, fn, legs, now, flagReadAt),

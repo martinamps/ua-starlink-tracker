@@ -33,12 +33,15 @@ export function unitedStats(count: number, day: string): InstallRateStats {
 }
 
 /** Alaska: our count, its own chart's, and two targets measured on that chart. */
-export function alaskaStats(day: string): InstallRateStats {
+export function alaskaStats(
+  day: string,
+  daily: DailyInstalls[] = [
+    { day: "2026-09-01", installs: 1 },
+    { day: "2026-09-18", installs: 5 },
+  ]
+): InstallRateStats {
   return computeInstallRate({
-    daily: [
-      { day: "2026-05-18", installs: 7 },
-      { day: "2026-09-20", installs: 5 },
-    ],
+    daily,
     equipped: 147,
     total: 390,
     targets: rolloutTargets("AS"),

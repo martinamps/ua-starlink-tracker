@@ -82,6 +82,19 @@ const NOT_CONFIRMED = (): Schema =>
     "The aircraft in the answer, on any of its legs, that the community fleet sheet lists with Starlink and our own checks don't confirm. `hasStarlink` stays `false` for them: don't count on Starlink there. Absent when there are none."
   );
 
+const LAST_SEEN = (): Schema =>
+  orNull({
+    type: "string",
+    format: "date",
+    description:
+      "Set beside a `probability` of 1 by aircraft type, for a flight number we have no recent record of: the day we last saw it fly (UTC), or `null` where we never have. The share is of the aircraft that would fly it, not the chance that it flies. Absent otherwise.",
+  });
+
+const PARTNER_NOTE = (): Schema =>
+  str(
+    "Set beside odds for a flight number that a partner airline may fly too: the odds are only for the airline's own aircraft. One or more sentences to show with the odds. Absent otherwise."
+  );
+
 const SCHEMAS: Record<string, Schema> = {
   Error: obj(
     {
@@ -225,7 +238,7 @@ const SCHEMAS: Record<string, Schema> = {
       airline: str("The airline the number was read as. Hub host only."),
       confidence: orNull(
         str(
-          "What the answer rests on: `verified` for an aircraft our own checks read, or another word such as `likely`, `type`, `statement` or `predicted`. Absent beside `method` on a no from a live lookup. The model's own grade is in `prediction.confidence`."
+          "What the answer rests on: `verified` for an aircraft our own checks read, `type` for one of a type whose every aircraft has Starlink, `likely` for one that is only listed with it, or another word such as `statement` or `predicted`. Absent beside `method` on a no from a live lookup. The model's own grade is in `prediction.confidence`."
         )
       ),
       prediction: obj(
@@ -240,8 +253,17 @@ const SCHEMAS: Record<string, Schema> = {
         ["probability"],
         "Odds from the flight's history, when no aircraft is assigned yet."
       ),
+      last_seen: LAST_SEEN(),
+      partner_note: PARTNER_NOTE(),
       message: str("The answer in one or two sentences."),
-      method: str("`fr24_tail_lookup` when the aircraft came from a live lookup."),
+      method: str(
+        "`fr24_tail_lookup` when the aircraft came from a live lookup, or, with `read_back`, from an earlier one."
+      ),
+      read_back: obj(
+        { seen_at: int(UNIX), lookup: str("`busy` or `failed`") },
+        ["seen_at", "lookup"],
+        "Set when the live lookup was refused by our own limits (`busy`) or failed, and the answer is from the last one that worked: when that one saw the aircraft on the flight. Absent otherwise."
+      ),
       first_read: obj(
         {},
         [],
@@ -323,9 +345,11 @@ const SCHEMAS: Record<string, Schema> = {
       ),
       airline: str("Display name of the airline detected from the flight number."),
       confidence: str(
-        "`verified`, a model grade (`high`, `medium`, `low`), `type` for an answer by aircraft type, or another word naming what the answer rests on."
+        "`verified`, a model grade (`high`, `medium`, `low`), `type` for an answer by aircraft type, `likely` for an aircraft that is only listed with Starlink, or another word naming what the answer rests on."
       ),
       probability: num("0 to 1, when the answer is odds rather than an assignment."),
+      last_seen: LAST_SEEN(),
+      partner_note: PARTNER_NOTE(),
       basis: str(
         "What an answer by type or odds rests on, such as `schedule` or `history` for Qatar Airways, or `airline_statement` for a Virgin Australia number Qatar Airways flies."
       ),
@@ -364,6 +388,8 @@ const SCHEMAS: Record<string, Schema> = {
     {
       flight_number: str(),
       probability: num("0 to 1"),
+      last_seen: LAST_SEEN(),
+      partner_note: PARTNER_NOTE(),
       confidence: str(),
       method: str("What the odds rest on."),
       n_observations: int(),
@@ -463,6 +489,9 @@ const SCHEMAS: Record<string, Schema> = {
       ),
       message: str(
         "Why nothing is offered, or the answer in words for an airline without a flight-history model."
+      ),
+      date_note: str(
+        "Set where the date asked is not used, as it is too far ahead, over or unreadable: why, in a sentence. The plan is then for flights around now."
       ),
       page: orNull(str("This host's route planner, searching the same trip.")),
     },

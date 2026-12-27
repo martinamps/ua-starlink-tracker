@@ -15,8 +15,11 @@ import { setZoneOffsets, zonedDeparture } from "../components/ui/format";
 import { unixNow } from "../database/sql/windows";
 import { toIata } from "./airport-code";
 import { registerAirport } from "./airport-register";
+import { isRealIsoDate } from "./board-date";
 import { debug } from "./logger";
 import { zoneOffsetSec } from "./zone-table";
+
+export { isRealIsoDate };
 
 // Every airport's zone on the server comes from this file, so whoever prints a
 // time in one has loaded it, and the printed clock and the dates here agree.
@@ -742,13 +745,6 @@ export interface FlightDateWindow {
   daysOut: number;
 }
 
-/** Strict YYYY-MM-DD that names a real calendar day — Date.parse rolls 2026-02-30 over to March 2. */
-export function isRealIsoDate(date: string): boolean {
-  if (!/^\d{4}-\d{2}-\d{2}$/.test(date)) return false;
-  const t = Date.parse(`${date}T00:00:00Z`);
-  return !Number.isNaN(t) && new Date(t).toISOString().slice(0, 10) === date;
-}
-
 export function flightDateWindow(date: string, nowSec = unixNow()): FlightDateWindow | null {
   if (!isRealIsoDate(date)) return null;
   const t = Date.parse(`${date}T00:00:00Z`);
@@ -787,6 +783,15 @@ export function matchesLocalDate(
     debug(`no timezone mapping for airport ${iata} — using strict UTC day window`);
   }
   return departureTimeSec >= fallbackStart && departureTimeSec < fallbackEnd;
+}
+
+/** The one date matchesLocalDate takes for a departure: the one its flight's
+ * dated page answers it under. */
+export function departureDay(airport: string, departureTimeSec: number): string {
+  return (
+    airportLocalDate(airport, departureTimeSec) ??
+    new Date(departureTimeSec * 1000).toISOString().slice(0, 10)
+  );
 }
 
 /**
