@@ -104,7 +104,7 @@ test("a yes for the next leg says the first has left, on every surface", async (
     zoneFor: () => undefined,
   };
   const card = readableText(renderFlightAnswer(body as CheckFlightBody, ctx).html);
-  expect(card).toContain("Has already left");
+  expect(card).toMatch(/Newark → Denver<[\s\S]*?>Has left<[\s\S]*?>Denver → San Francisco</);
   expect(card).not.toContain("Not known to us yet");
 });
 

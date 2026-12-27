@@ -8,10 +8,10 @@ export function legQuery(leg?: { origin?: string; destination?: string }): strin
   return query.toString();
 }
 
-/** The flight's own page on this site, with its date and leg. */
-export function answerPath(c: { f: string; d: string; o?: string; a?: string }): string {
+/** The flight's own page on this site, with its date and leg, where it has them. */
+export function answerPath(c: { f: string; d?: string; o?: string; a?: string }): string {
   const query = legQuery({ origin: c.o, destination: c.a });
   // Joined at run time so the bundle holds no address template a crawler can
   // lift and request (see tailPagePath in flight-answer.ts).
-  return `${["", "check-flight", encodeURIComponent(c.f), encodeURIComponent(c.d)].join("/")}${query ? `?${query}` : ""}`;
+  return `${["", "check-flight", ...[c.f, ...(c.d ? [c.d] : [])].map(encodeURIComponent)].join("/")}${query ? `?${query}` : ""}`;
 }

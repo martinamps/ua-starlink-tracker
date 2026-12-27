@@ -31,6 +31,7 @@ import {
   addFlight,
   addPlane,
   jsonIsland,
+  legRows,
   makeSyntheticDb,
   req,
   sectionOf,
@@ -79,7 +80,9 @@ async function page(d: Database, path = `/check-flight/${FN}`) {
   // The day lines over the opening are read apart: there each day's answer
   // stands beside its own name, a later day's yes included.
   const top = html.match(/<h1[^>]*>.*?<\/h1>(.*?)<\/header>/s)?.[1] ?? "";
-  const list = top.match(/<ul id="flight-days".*?<\/ul>/s)?.[0] ?? "";
+  const list = top.includes("data-legs")
+    ? ""
+    : (top.match(/<ul id="flight-days".*?<\/ul>/s)?.[0] ?? "");
   const header = top.replace(list, "");
   const paragraphs = [...header.matchAll(/<p[^>]*>(.*?)<\/p>/gs)].map((m) =>
     m[1].replace(/<[^>]+>/g, "").replace(/&#x27;/g, "'")
@@ -174,14 +177,13 @@ function expectUnheldOpening(
 /** The opening is a day we hold nothing for and cannot name a route for. */
 function expectUnroutedOpening(
   p: Awaited<ReturnType<typeof page>>,
-  want: { day: string; date: string; fn?: string; sameDayLeg?: [string, string] }
+  want: { day: string; date: string; fn?: string }
 ) {
   const fn = want.fn ?? FN;
   expect(p.status).toBe(200);
-  const why = want.sameDayLeg
-    ? "it may make another departure that day, and we have no schedule or aircraft for one"
-    : "its route varies by day, and we have no schedule or aircraft for this one";
-  expect(p.opening).toStartWith(`Not known yet for ${fn} on ${want.day}: ${why}. On `);
+  expect(p.opening).toStartWith(
+    `Not known yet for ${fn} on ${want.day}: its route varies by day, and we have no schedule or aircraft for this one. On `
+  );
   // With no leg named for the day, the assigned one is always named.
   expect(p.opening).toMatch(new RegExp(`, ${fn} from [A-Z]{3} to [A-Z]{3} is assigned N`));
   expect(p.header).toContain(
@@ -193,11 +195,8 @@ function expectUnroutedOpening(
   expect(p.shared).toContain(" is assigned N");
   expect(p.shared.length).toBeLessThanOrEqual(158);
   expectLastingDescription(p.search);
-  // With no leg to ask about, the check asks about the day; where we hold
-  // another of the day's departures, about the leg its airport last flew,
-  // or the dated page would answer the held one.
-  const [o, d] = want.sameDayLeg ?? [];
-  const href = `/check-flight/${fn}/${want.date}${o ? `?origin=${o}&amp;destination=${d}` : ""}`;
+  // With no leg to ask about, the check asks about the day.
+  const href = `/check-flight/${fn}/${want.date}`;
   expect(p.header).toContain(`<a id="check-unheld-date" href="${href}" rel="nofollow"`);
   const unrouted = rows(p, fn).filter(
     (r) => r.includes("data-unheld-departure") && rowText(r).includes("No schedule, route")
@@ -208,9 +207,7 @@ function expectUnroutedOpening(
     /^[A-Z][a-z]{2}, [A-Z][a-z]{2} \d{1,2} No schedule, route or aircraft on record yet Check [A-Z][a-z]{2} \d{1,2}$/
   );
   expect(unrouted[0]).toContain(`href="${href}" rel="nofollow"`);
-  if (!o) expect(p.html).not.toContain(`${want.date}?origin=`);
-  // The leg the check asks about is not named as the day's route.
-  if (o) expect(p.html).not.toContain(`${o} to ${d}`);
+  expect(p.html).not.toContain(`${want.date}?origin=`);
 }
 
 /** The rows of "Next departures", in order. */
@@ -1335,14 +1332,17 @@ describe("undated flight page: a number moved to another route", () => {
     }
     held(d, "N601UX", "PHX", "DEN", sec("2026-12-06T16:00:00Z"), now);
     const p = await page(d);
-    // Friday's PHX to DEN left on a plane we held. Friday's DEN to SJC is not
-    // named: the days since say nothing of it, so Friday is named alone, and
-    // its check asks about that leg, not the day's held PHX to DEN.
-    expectUnroutedOpening(p, {
-      day: "Friday, December 4, 2026",
-      date: "2026-12-04",
-      sameDayLeg: ["DEN", "SJC"],
-    });
+    // Friday's PHX to DEN left on a plane we held. Friday's DEN to SJC has
+    // its row, not known; the list below names Friday alone, since the days
+    // since say nothing of that leg, and its check asks about it.
+    const [phx, den] = legRows(p.header);
+    expect(phx).toMatch(
+      /PHX → DEN Saturday Dec 5 : Not known yet Check Dec 5 Sunday Dec 6 : Yes, as planned now Other dates : /
+    );
+    expect(den).toMatch(/DEN → SJC Friday Dec 4 : Not known yet Other dates : /);
+    expect(p.header).toContain(
+      '<a id="check-unheld-date" href="/check-flight/UA5763/2026-12-04?origin=DEN&amp;destination=SJC" rel="nofollow"'
+    );
     expect(p.html.match(/data-unheld-departure/g)?.length).toBe(2);
     expect(rows(p).map(rowText)[1]).toStartWith("PHX → DEN · Sat, Dec 5");
     expect(rows(p).map(rowText).join(" ")).not.toContain("SJC");
@@ -1365,14 +1365,18 @@ describe("undated flight page: a number moved to another route", () => {
     }
     held(d, "N601UX", "DEN", "IND", sec("2026-12-05T22:00:00Z"), now);
     const p = await page(d);
-    expectUnroutedOpening(p, {
-      day: "Saturday, December 5, 2026",
-      date: "2026-12-05",
-      sameDayLeg: ["YEG", "DEN"],
-    });
-    expect(p.opening).toContain(
-      "On Saturday, December 5, UA5763 from DEN to IND is assigned N601UX"
+    // Each leg has its row: the first, with no plane, before the held one's yes.
+    const [yeg, den] = legRows(p.header);
+    expect(yeg).toMatch(
+      /YEG → DEN Saturday Dec 5 : Not known yet (Sunday Dec 6 : Not known yet Check Dec 6 )?Other dates : /
     );
+    expect(den).toMatch(
+      /DEN → IND Saturday Dec 5 : Yes(, as planned now)? Sunday Dec 6 : Not known yet Check Dec 6 Other dates : /
+    );
+    expect(p.header).toContain(
+      '<a id="check-unheld-date" href="/check-flight/UA5763/2026-12-05?origin=YEG&amp;destination=DEN" rel="nofollow"'
+    );
+    expect(p.shared).toStartWith("Not known yet for UA5763 on Dec 5");
     expect(p.header).not.toContain('data-verdict="yes"');
   });
 
@@ -1420,8 +1424,18 @@ describe("undated flight page: a number moved to another route", () => {
     logged(d, "N605UX", "EWR", "ATL", sec("2026-11-28T18:03:00Z"));
     held(d, "N601UX", "ROC", "ORD", sec("2026-12-06T22:00:00Z"), now);
     const p = await page(d);
-    expectUnroutedOpening(p, { day: "Saturday, December 5, 2026", date: "2026-12-05" });
-    expect(p.opening).toContain("On Sunday, December 6, UA5763 from ROC to ORD is assigned N601UX");
+    // Its two routes have their rows, the yes dated, and Saturday its sentence.
+    const rowsSaid = legRows(p.header);
+    expect(rowsSaid).toHaveLength(2);
+    expect(rowsSaid.find((r) => r.includes("ROC → ORD"))).toContain(
+      "Sunday Dec 6 : Yes, as planned now"
+    );
+    expect(rowsSaid.find((r) => r.includes("EWR → ATL"))).not.toContain("Dec");
+    expect(p.header.replace(/<[^>]+>/g, "")).toContain(
+      "Not known yet for UA5763 on Saturday, December 5, 2026: its route varies by day, and we have no schedule or aircraft for this one."
+    );
+    expect(p.header).toContain('<a id="check-unheld-date" href="/check-flight/UA5763/2026-12-05"');
+    expect(p.shared).toStartWith("Not known yet for UA5763 on Dec 5");
   });
 
   test("the same weekday three weeks back is read from the flown record", async () => {

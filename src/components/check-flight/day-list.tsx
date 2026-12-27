@@ -25,7 +25,7 @@ import { dayWord, unheldDateHref } from "./firm-lead";
 import type { DayDeparture, FlightDay, FlightFacts } from "./types";
 import { typeSettled, usualAnswer } from "./usual";
 
-function wordOf(d: DayDeparture): string {
+export function wordOf(d: DayDeparture): string {
   const off = d.cancelled ?? d.unheld?.cancelled;
   if (off) return off.confirmed ? "Listed as cancelled" : "May be cancelled";
   return d.answer ? dayWord(d.answer) : "Not known yet";
@@ -75,17 +75,7 @@ export function DayList({
         {days.map((day) => (
           <Fragment key={day.date}>
             <li className={ROW}>
-              <span className={DAY}>
-                <span
-                  data-day={day.date}
-                  data-zone={day.zone}
-                  className="block font-semibold text-primary"
-                >
-                  {weekdayName(day.date)}
-                </span>{" "}
-                <span className="block text-sm text-secondary">{monthDay(day.date)}</span>
-              </span>
-              <span className="sr-only">: </span>
+              <DayName date={day.date} zone={day.zone} />
               <span className="min-w-0 flex-1">
                 {day.departures.length === 0 &&
                   (settled ? (
@@ -134,10 +124,7 @@ export function DayList({
           </Fragment>
         ))}
         <li className={ROW}>
-          <span className={DAY}>
-            <span className="block font-semibold text-primary">Other dates</span>
-          </span>
-          <span className="sr-only">: </span>
+          <OtherDates />
           <span className="min-w-0 flex-1">
             {other && <strong className="block font-semibold text-primary">{other}</strong>}{" "}
             <a href="#check-flight-form" className={`${LINK} text-sm`}>
@@ -150,10 +137,36 @@ export function DayList({
   );
 }
 
+/** A line's day, as the server names it; the open page says "Today" (day-words.ts). */
+export function DayName({ date, zone }: { date: string; zone: string }) {
+  return (
+    <>
+      <span className={DAY}>
+        <span data-day={date} data-zone={zone} className="block font-semibold text-primary">
+          {weekdayName(date)}
+        </span>{" "}
+        <span className="block text-sm text-secondary">{monthDay(date)}</span>
+      </span>
+      <span className="sr-only">: </span>
+    </>
+  );
+}
+
+export function OtherDates() {
+  return (
+    <>
+      <span className={DAY}>
+        <span className="block font-semibold text-primary">Other dates</span>
+      </span>
+      <span className="sr-only">: </span>
+    </>
+  );
+}
+
 const ROW = "flex items-baseline gap-3 px-4 py-2.5";
 const DAY = "w-24 shrink-0";
 
-function Unknown({ href, date, short }: { href: string; date: string; short?: boolean }) {
+export function Unknown({ href, date, short }: { href: string; date: string; short?: boolean }) {
   return (
     <>
       <strong className={`${short ? "" : "block "}font-semibold text-primary`}>

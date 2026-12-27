@@ -12,12 +12,14 @@ import {
   CALENDAR_OFFER_ID,
   CHANGE_NOTE,
   answerShown,
+  foundLeg,
   renderFlightAnswer,
 } from "../flight-answer";
 import { wireFlightNotice } from "../flight-notice";
 import { wireFlightSearchForms } from "../flight-search";
 import { wireFlownReports } from "../flown-report";
-import { fetchRecheck, sentAnswerStands } from "../live-recheck";
+import { afterLookup, legRowHtml } from "../leg-odds";
+import { fetchRecheck, lookupDidNotAnswer, sentAnswerStands } from "../live-recheck";
 import { type NextFlightAsk, nextFlightAnswer, nextFlightUrl, stillNext } from "../next-flight";
 import { onReady } from "../ready";
 import { type Shown, browserStore, rememberCheck } from "../recent-checks";
@@ -35,6 +37,9 @@ import {
 
 interface CheckFlightConfig extends Omit<AnswerContext, "zoneFor" | "nowSec"> {
   refresh: boolean;
+  /** Other flights of the date, beside the one answered, whose planes we don't
+   * know: looked up as their own pages would. Never beside `refresh`. */
+  lookUpLegs?: Array<{ origin: string; destination: string }>;
   /** Zone → concatenated 3-letter IATA codes. */
   zones: Record<string, string>;
   /** What the served answer said, for the homepage's "Your flights"; absent
@@ -178,6 +183,7 @@ function refreshAnswer(
   if (config.leg?.destination) query.set("destination", config.leg.destination);
   fetchRecheck(`/api/check-flight?${query}`)
     .then((body) => {
+      if (ctx.legOdds && body && !lookupDidNotAnswer(body)) ctx.legOdds = afterLookup(ctx.legOdds);
       // No answer, or an estimate made without a lookup over a plane the page
       // already names: the server's answer stands, with its own seen time.
       if (!body || sentAnswerStands(config, body)) return;
@@ -203,6 +209,40 @@ function refreshAnswer(
       // Left as sent: the count carries the served answer.
       view?.settle();
     });
+}
+
+/**
+ * On a number that covers several flights, looks up those whose planes the page
+ * doesn't know and puts each answer in its row: a traveller on one would
+ * otherwise have to notice, and open that flight's own page. On the undated
+ * look-up's terms: the page is on a screen, and no program drives the browser.
+ * One after the other, since the server keeps the first look-up of a number
+ * for all of its flights that day.
+ */
+function lookUpLegs(config: CheckFlightConfig): void {
+  const { lookUpLegs: legs, cities, flightNumber, date } = config;
+  if (!legs || !cities || navigator.webdriver) return;
+  onceLookedAt(async () => {
+    const rows = legs.map((leg) => {
+      const row = document.querySelector(`[data-leg="${leg.origin}-${leg.destination}"]`);
+      const detail = row?.querySelector("[data-leg-detail]");
+      const sent = detail?.textContent ?? "";
+      if (detail) detail.textContent = "looking it up now";
+      const asSent = () => {
+        if (detail) detail.textContent = sent;
+      };
+      return { leg, row, asSent };
+    });
+    for (const { leg, row, asSent } of rows) {
+      const query = new URLSearchParams({ flight_number: flightNumber, date, ...leg });
+      const body = await fetchRecheck(`/api/check-flight?${query}`);
+      const nowSec = Math.floor(Date.now() / 1000);
+      const ctx = { ...config, zoneFor: zoneLookup(config.zones), nowSec };
+      const found = body && !lookupDidNotAnswer(body) ? foundLeg(body, leg, ctx) : null;
+      if (row && found) row.outerHTML = legRowHtml(flightNumber, date, found, cities);
+      else asSent();
+    }
+  });
 }
 
 /**
@@ -256,12 +296,16 @@ function lookUpNext(ask: NextFlightAsk, view: ReturnType<typeof arrivedUndatedVi
       if (!found) return;
       settled = true;
       opening.dataset.verdict = found.kind;
-      verdict.textContent = found.verdict;
+      // A leg's row has its flight and day in front of the word.
+      const inRow = verdict === word;
+      verdict.textContent = inRow ? found.word : found.verdict;
       if (word) word.textContent = found.word;
       const leg = el("-leg");
       if (leg && found.leg) leg.textContent = found.leg;
-      why.textContent = found.why;
-      const { trust: caveat } = found;
+      why.textContent = inRow ? "" : found.why;
+      // Under the boxes of several flights, a share is one plane's: the caveat for all.
+      const caveat =
+        found.trust && document.querySelector("header [data-legs]") ? CHANGE_NOTE : found.trust;
       const lead = trust?.textContent ? "" : " ";
       if (caveat && trust) trust.textContent = `${lead}${wholeDates(caveat)}`;
       if (link) link.textContent = (link.textContent ?? "").replace(/^Check/, "See");
@@ -360,6 +404,7 @@ function init(): void {
         })
       : undefined;
     if (config.refresh) refreshAnswer(config, view);
+    else lookUpLegs(config);
   } catch {
     // Server-rendered answer stands.
   }

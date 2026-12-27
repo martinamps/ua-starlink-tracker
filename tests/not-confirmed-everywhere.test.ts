@@ -522,7 +522,8 @@ describe("a number that flies several legs that day", () => {
     fly(db, STARLINK, "UA1601", "SFO", "DEN", DEPARTS);
     fly(db, CONTRADICTED.tail, "UA1601", "DEN", "ORD", DEPARTS + 5 * 3600);
     const { page, event, said, body, lead } = await legs("UA1601");
-    expect(page).toContain("not confirmed on DEN → ORD (N501NC)");
+    expect(page).toMatch(/SFO → DEN · [^%]*? Yes Denver → Chicago DEN → ORD · .*? Not confirmed /);
+    expect(page).toContain("N501NC Starlink Not confirmed");
     expect(page).toContain(note(CONTRADICTED));
     expect(event).toContain("DEN→ORD not confirmed");
     expect(event).toContain(note(CONTRADICTED));
@@ -538,7 +539,7 @@ describe("a number that flies several legs that day", () => {
     fly(db, CONTRADICTED.tail, "UA1602", "DEN", "ORD", DEPARTS + 5 * 3600);
     const { page, said, body, lead } = await legs("UA1602");
     expect(page).toMatch(
-      /No Starlink (so far )?on UA1602 SFO → DEN on Jan 11, not confirmed on DEN → ORD/
+      /SFO → DEN · .*? (No|Not so far can change) Denver → Chicago DEN → ORD · .*? Not confirmed /
     );
     expect(page).toContain(note(CONTRADICTED));
     expect(said).toStartWith("⚠️ Not confirmed on DEN → ORD, so don't count on Starlink: ");

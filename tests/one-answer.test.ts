@@ -28,6 +28,7 @@ import {
   addFleet,
   addPlane,
   bodyOf,
+  cardHeadline,
   jsonOf,
   makeFreshDb,
   mcpTool,
@@ -245,7 +246,7 @@ async function words(fn: string, leg?: Leg): Promise<Record<string, Word>> {
         "predict_flight_starlink, hub": await tool(HUB, "predict_flight_starlink"),
       };
   return {
-    page: wordOf(headlineOf(html)),
+    page: wordOf(cardHeadline(html)),
     calendar: wordOf((await calendarOf(fn, DATE, query)).title),
     "check_flight, United": await tool(UA, "check_flight"),
     "check_flight, hub": await tool(HUB, "check_flight"),

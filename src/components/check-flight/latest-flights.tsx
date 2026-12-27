@@ -94,14 +94,21 @@ export function LatestFlights({
   className?: string;
 }) {
   if (flights.length === 0) return null;
+  const legOf = (f: LatestFlight) => `${f.origin} → ${f.destination}`;
+  const legs = new Set(flights.map(legOf));
+  // One count over the number's flights reads as each traveller's own. A leg
+  // seen once, as a diversion or a charter's, is no flight of the number.
+  const byLeg = [...legs].map((leg) => ({ leg, on: flights.filter((f) => legOf(f) === leg) }));
+  const apart = legs.size > 1 && byLeg.every(({ on }) => on.length > 1);
   // Shared with partners, the number's route is often theirs, so each departure
   // of the airline's own names where it went.
-  const namesLeg =
-    isPartnerNumber(fn) || new Set(flights.map((f) => `${f.origin}-${f.destination}`)).size > 1;
+  const namesLeg = isPartnerNumber(fn) || legs.size > 1;
   return (
     <Section title={`Latest ${fn} flights`} id={id} className={className}>
       <p className="mb-3 text-sm text-secondary text-pretty">
-        {latestFlightsCount(fn, flights)}
+        {apart
+          ? byLeg.map(({ leg, on }) => latestFlightsCount(`${fn} ${leg}`, on)).join(" ")
+          : latestFlightsCount(fn, flights)}
         {odds ? (
           <span data-odds-note=""> {odds}</span>
         ) : (
