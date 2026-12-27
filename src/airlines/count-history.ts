@@ -18,10 +18,12 @@
  * Left out on purpose: a count of one aircraft type on a day another type
  * also had Starlink (Emirates' "25 Boeing 777-300ER", its "33 Boeing 777 and
  * three A380s"), Alaska's and Hawaiian's per-type charts, a count with no
- * date of its own (Korean Air and Asiana's 42), one airline's count under a
- * line for two (the four Korean Air began with, while Asiana had ten), and a
- * count from months before the first line begins where the airline has stated
- * none since (WestJet's 100th aircraft in October 2025, JSX's 40 in 2023).
+ * date of its own (Korean Air and Asiana's 42), a count that is or
+ * may be one airline's under a line for two (the four Korean Air began with,
+ * while Asiana had ten; its 15 of October 26, 2026, which it gave without
+ * saying whether Asiana's were among them), and a count from months before the
+ * first line begins where the airline has stated none since (WestJet's 100th
+ * aircraft in October 2025, JSX's 40 in 2023).
  */
 
 import { fmt, longDate } from "../components/ui/format";
@@ -38,9 +40,6 @@ export interface EarlierCount {
   on?: string;
   /** Whose page the fact cites, set by what that page is. */
   by: "airline" | "report";
-  /** What the fact leaves open about the count under this line's name, in
-   * this site's words, shown with the point. */
-  note?: string;
   fact: { asOf: string; opens: string };
 }
 
@@ -90,14 +89,6 @@ export const EARLIER_COUNTS: Readonly<Record<string, readonly EarlierCount[]>> =
       fact: { asOf: "2026-11-19", opens: "Starlink Wi-Fi is now on 74 Emirates aircraft" },
     },
   ],
-  "korean-air": [
-    {
-      count: 15,
-      by: "airline",
-      note: "Korean Air did not say whether Asiana's aircraft are among them",
-      fact: { asOf: "2026-10-26", opens: "Korean Air said equipment had been fitted on 15" },
-    },
-  ],
   southwest: [
     {
       count: 47,
@@ -123,8 +114,6 @@ export interface CountPoint {
   /** The day the count held, YYYY-MM-DD. */
   on: string;
   by: "airline" | "report";
-  /** EarlierCount.note. */
-  note?: string;
   source: RolloutFact["source"];
 }
 
@@ -196,7 +185,6 @@ function pointsOf(entry: AirlineFactsEntry, earlier: readonly EarlierCount[]): C
       atLeast: held.atLeast === true,
       on: held.on ?? held.fact.asOf,
       by: held.by,
-      ...(held.note ? { note: held.note } : {}),
       source: fact.source,
     });
   }

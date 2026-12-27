@@ -198,14 +198,11 @@ describe("the counts the chart reads", () => {
     ]);
   });
 
-  // Korean Air's 15 of October 26, 2026 on the line it shares with Asiana.
-  test("what a source leaves open about a count is said beside its point", () => {
-    const noted = points.filter(({ point }) => point.note);
-    expect(noted.length).toBeGreaterThan(0);
-    const html = readableText(renderToStaticMarkup(createElement(StatedCountsSection, { series })));
-    for (const { point } of noted) {
-      expect(html.split(`. ${point.note}`).length, point.note).toBeGreaterThan(1);
-    }
+  // On September 15, 2026 the two had 14 between them, so Korean Air's 15 of
+  // October 26 beside the pair's 55 would draw a climb that nobody reported.
+  test("the line Korean Air shares with Asiana holds only counts of both", () => {
+    const line = series.find((s) => s.slug === "korean-air");
+    expect(line?.points.map((p) => p.on)).toEqual(["2026-12-10"]);
   });
 
   test("an earlier count whose fact no longer says so is dropped, not drawn", () => {
