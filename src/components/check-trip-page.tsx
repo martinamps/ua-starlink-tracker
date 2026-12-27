@@ -80,7 +80,10 @@ export default function CheckTripPage({ site, pageLinks, currentPath }: CheckTri
 
       <Section bare className="max-sm:mb-6">
         <Panel>
-          <form id="trip-check" action={CHECK_TRIP_PATH} method="get">
+          {/* "dialog": until the script takes the form over, pressing the
+              button goes nowhere, so the pasted text stays in the box. A GET
+              reloaded the page and emptied it. */}
+          <form id="trip-check" method="dialog" className="group/trip">
             <label htmlFor="trip-text" className="mb-1 block text-sm font-medium text-primary">
               Your booking
             </label>{" "}
@@ -106,7 +109,21 @@ export default function CheckTripPage({ site, pageLinks, currentPath }: CheckTri
             </p>{" "}
             <button type="submit" className={`${buttonClass()} mt-3 min-h-11 max-sm:w-full`}>
               Check these flights
-            </button>
+            </button>{" "}
+            <div aria-live="polite" className="[@media(scripting:none)]:hidden">
+              <p
+                id="trip-loading"
+                className="mt-3 hidden text-sm leading-relaxed text-secondary group-[&:not([data-wired]):has(textarea:not(:placeholder-shown))]/trip:block"
+              >
+                This check is still loading, so the button does nothing yet. Your text stays in the
+                box. If this line doesn't go away, your connection may have dropped: copy your text
+                and reload the page, or{" "}
+                <a href={hub ? "/#check" : "/check-flight"} className={LINK}>
+                  check one flight at a time
+                </a>
+                .
+              </p>
+            </div>
           </form>{" "}
           <noscript>
             <p className="mt-3 text-sm leading-relaxed text-secondary">

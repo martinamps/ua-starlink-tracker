@@ -242,7 +242,7 @@ function RouteComparePanel() {
           </Fragment>
         ))}
       </div>{" "}
-      <div id="hub-compare-result" className="mt-3 hidden" />{" "}
+      <div id="hub-compare-result" aria-live="polite" className="mt-3 hidden" />{" "}
       <div
         id="hub-compare-footer"
         className="mt-3 text-xs font-mono text-muted leading-relaxed hidden"

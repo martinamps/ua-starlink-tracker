@@ -32,6 +32,7 @@ import type { AirportBox, attachAirportBox } from "./airport-picker";
 import { esc } from "./esc";
 import { HINT_ERROR, HINT_PLAIN } from "./hint-classes";
 import { renderRouteFlights } from "./route-flights";
+import { ANSWER_TIMEOUT_MS, inTime } from "./timed-fetch";
 import {
   arrivedFresh,
   arrivedPlanView,
@@ -504,11 +505,17 @@ export function wireAirportNames(
   const sentAsTyped = new Map<HTMLInputElement, string>();
   if (searched) for (const box of boxes) sentAsTyped.set(box, box.value);
   let loading: Promise<void> | null = null;
+  let tries = 0;
   const load = () => {
     loading ??= new Promise<void>((done) => {
       const script = document.createElement("script");
-      script.src = src;
+      // An address of its own for each new try: at the same one the browser
+      // waits on the request that hangs.
+      script.src = tries ? `${src}?${tries}` : src;
+      tries++;
+      const late = setTimeout(() => script.onerror?.(""), ANSWER_TIMEOUT_MS);
       script.onload = () => {
+        clearTimeout(late);
         const attach = (window as unknown as { attachAirportBox?: typeof attachAirportBox })
           .attachAirportBox;
         for (const box of boxes) {
@@ -523,9 +530,12 @@ export function wireAirportNames(
         }
         done();
       };
-      // Offline, or blocked: the boxes still take codes, and the next name
-      // sent asks for the list again rather than failing until a reload.
+      // Offline, blocked, or on a connection that hangs: the boxes still take
+      // codes, and the next name sent asks for the list again rather than
+      // failing until a reload.
       script.onerror = () => {
+        clearTimeout(late);
+        script.onload = null;
         script.remove();
         loading = null;
         done();
@@ -733,10 +743,12 @@ export function wireRoutePlanner(): void {
     history.replaceState(null, "", `/route-planner?${dated}`);
     if (board) board.innerHTML = "";
     out.innerHTML = '<div class="text-center text-sm text-muted py-8">Finding flights…</div>';
-    const boardReq = fetch(`/api/route-flights?${query}&history=1`, { signal: ctrl.signal })
-      .then((r) => (r.ok ? (r.json() as Promise<RouteFlightBoard>) : null))
-      .catch(() => null);
-    const planReq = fetch(`/api/plan-route?${query}`, { signal: ctrl.signal }).then(readPlan);
+    const get = <T>(url: string, read: (r: Response) => Promise<T>) =>
+      inTime(async (signal) => read(await fetch(url, { signal })), { until: ctrl.signal });
+    const boardReq = get(`/api/route-flights?${query}&history=1`, async (r) =>
+      r.ok ? ((await r.json()) as RouteFlightBoard) : null
+    ).catch(() => null);
+    const planReq = get(`/api/plan-route?${query}`, readPlan);
     Promise.all([boardReq, planReq])
       .then(([b, plan]) => {
         if (ctrl.signal.aborted) return;
@@ -779,8 +791,7 @@ export function wireRoutePlanner(): void {
       })
       .catch(() => {
         if (ctrl.signal.aborted) return;
-        out.innerHTML =
-          '<div class="text-sm text-danger text-center" role="alert">Something went wrong. Please try again.</div>';
+        out.innerHTML = `<div class="text-sm text-danger text-center" role="alert">Couldn't get the flights. Check your connection and try again.</div>`;
       });
   };
   form.addEventListener("submit", (e) => {

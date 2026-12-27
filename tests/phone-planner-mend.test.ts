@@ -162,8 +162,8 @@ describe("a plan call the server refused", () => {
     const source = await Bun.file(
       new URL("../src/client/route-planner.ts", import.meta.url).pathname
     ).text();
-    const calls = source.match(/fetch\(`\/api\/plan-route[^\n]*/g) ?? [];
+    const calls = source.match(/\(`\/api\/plan-route[^\n]*/g) ?? [];
     expect(calls.length).toBe(1);
-    expect(calls[0]).toContain(".then(readPlan)");
+    expect(calls[0]).toMatch(/, readPlan\);$/);
   });
 });

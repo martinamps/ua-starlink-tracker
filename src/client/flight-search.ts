@@ -32,6 +32,7 @@ import {
   notConfirmed,
 } from "./flight-answer";
 import { shareControlHtml } from "./share";
+import { inTime } from "./timed-fetch";
 
 export function permalinkFor(rules: FlightInputRules, raw: string, date: string): string {
   // A route typed with its codes apart ("ord to lax", "KORD KLAX") keeps them
@@ -728,8 +729,10 @@ function wireCheckAny(form: HTMLFormElement, hand: AirportReader, onChecked?: On
     out.textContent = "Checking…";
     out.setAttribute("aria-busy", "true");
     if (button) button.disabled = true;
-    fetch(`/api/check-any-flight?${params}`)
-      .then(async (r) => [(await r.json()) as CheckAnyBody, r.status] as const)
+    inTime(async (signal) => {
+      const r = await fetch(`/api/check-any-flight?${params}`, { signal });
+      return [(await r.json()) as CheckAnyBody, r.status] as const;
+    })
       .then(([d, status]) => {
         if (search !== searches) return;
         // A route rule's key carries no `by`; a whole-fleet rule asks for

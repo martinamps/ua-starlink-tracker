@@ -1087,10 +1087,13 @@ function countRequest(
   }
 }
 
+/** async, not defer: deferred scripts run in the order of the page, so a
+ * counter that hung (another host's, on a poor connection) kept every script
+ * of ours after it from running, and the pages without their buttons. */
 function analyticsSnippet(site: SiteConfig): string {
   const analytics = site.analytics;
   if (!analytics) return "";
-  return `<script defer data-domain="${analytics.dataDomain}" src="${analytics.scriptSrc}"></script>`;
+  return `<script async data-domain="${analytics.dataDomain}" src="${analytics.scriptSrc}"></script>`;
 }
 
 // llms.txt's brand-description resolver. Its vocabulary is deliberately just
@@ -5208,7 +5211,8 @@ function parseCheckFlightPath(pathname: string): CheckFlightPath {
  * Where the search form's no-JS submit lands: the permalink its script would
  * have built, in one hop. A pinned host completes bare digits with its own
  * code; anything that still isn't a permalink goes to the router, which
- * explains itself. Origin and destination ride along as query.
+ * explains itself. The airports, and the aircraft type the hub's form asks
+ * for, ride along as query.
  */
 export function noJsPermalink(pinned: AirlineConfig | null, params: URLSearchParams): string {
   const raw = params.get("flight_number") ?? "";
@@ -5225,7 +5229,7 @@ export function noJsPermalink(pinned: AirlineConfig | null, params: URLSearchPar
         stripFlightNumberZeros(icaoCallsignToIata(canonicalFlightInput(raw)))));
   const date = params.get("date") ?? "";
   const leg = new URLSearchParams();
-  for (const key of ["origin", "destination"]) {
+  for (const key of HUB_ANSWER_QUERY) {
     const v = params.get(key)?.trim();
     if (v) leg.set(key, v);
   }
@@ -7015,9 +7019,16 @@ function addressBarSearch(ctx: RequestContext): Response | Promise<Response> {
 }
 
 /** The exact /check-flight route: an address-bar search on every host, else
- * the page, where this host has one. */
+ * the page, where this host has one. The hub has none: there it is only where
+ * the form goes when its script hasn't run, on to the answer's own address
+ * (hubFlightAnswerPage), or to a typed route's page. */
 const checkFlightEntry: Handler = (ctx) => {
   if (ctx.url.searchParams.has("q")) return addressBarSearch(ctx);
+  const typed = ctx.url.searchParams.get("flight_number")?.trim();
+  if (typed && isHubSite(ctx)) {
+    const place = typedFlight(typed) ? null : typedPlace(ctx, typed, null);
+    return redirect(place?.kind === "go" ? place.href : noJsPermalink(null, ctx.url.searchParams));
+  }
   return ctx.site.features.checkFlightPage ? checkFlightPage(ctx) : notFound(ctx.site);
 };
 

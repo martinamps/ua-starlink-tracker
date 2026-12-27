@@ -37,6 +37,7 @@ import {
   hubRowLink,
   hubWords,
 } from "./recent-checks";
+import { TimedOut } from "./timed-fetch";
 import { tripSteps } from "./view-count";
 
 /** What the server puts on the page (CheckTripPage). */
@@ -259,6 +260,9 @@ export function wireCheckTrip(airport: AirportReader): void {
     out.scrollIntoView({ block: "start", behavior: "smooth" });
   });
 
+  // Takes down the page's "still loading" line (CheckTripPage).
+  form.dataset.wired = "";
+
   // Back to a trip, or a reload of it: each flight is asked for again, as the
   // check did. Nobody pressed Check, so nothing is counted, the page stays
   // where the browser puts it, and the button is free for another booking.
@@ -269,7 +273,9 @@ export function wireCheckTrip(airport: AirportReader): void {
 
 /** Each dated leg's answer, one request at a time, into its row; a leg whose
  * date reads two ways gets one for each day. `answered` runs for each row
- * drawn with an answer, not a failure. */
+ * drawn with an answer, not a failure. Once a look-up has timed out the
+ * connection is gone, so the rows after it fail at once: six in a row would
+ * hold the visitor, and the button, for two minutes. */
 async function answerAll(
   legs: TripLeg[],
   config: CheckTripConfig,
@@ -278,6 +284,7 @@ async function answerAll(
   answered: () => void
 ): Promise<void> {
   out.setAttribute("aria-busy", "true");
+  let lost = false;
   try {
     for (const [i, leg] of legs.entries()) {
       if (!current()) return;
@@ -290,10 +297,12 @@ async function answerAll(
         if (!current()) return;
         const slot = out.querySelector(`[data-trip-row="${i}"] ${at}`);
         if (!slot) continue;
-        const row = await answerHtml({ ...leg, date }, config).catch(() => ({
+        const row: DrawnRow = await answerHtml({ ...leg, date }, config, lost).catch(() => ({
           html: esc(config.hub ? FAILED : FAILED_OPEN),
           answer: false,
+          timedOut: false,
         }));
+        lost ||= row.timedOut;
         if (!current()) continue;
         slot.innerHTML = row.html;
         if (row.answer) answered();
@@ -305,24 +314,40 @@ async function answerAll(
 }
 
 /** A row's HTML, and whether it is an answer rather than a failure. */
+interface DrawnRow {
+  html: string;
+  answer: boolean;
+  timedOut: boolean;
+}
+
+/** With the connection `lost`, the failure is told without asking. */
 async function answerHtml(
   leg: TripLeg & { date: string },
-  config: CheckTripConfig
-): Promise<{ html: string; answer: boolean }> {
+  config: CheckTripConfig,
+  lost: boolean
+): Promise<DrawnRow> {
   const check = asCheck(leg);
+  let timedOut = false;
+  const got = <T>(ask: () => Promise<T | null>): Promise<T | null> =>
+    lost
+      ? Promise.resolve(null)
+      : ask().catch((e) => {
+          timedOut = e instanceof TimedOut;
+          return null;
+        });
   if (!config.hub) {
-    const answer = await askAirlineSite(check);
+    const answer = await got(() => askAirlineSite(check));
     return answer
-      ? { html: airlineAnswerHtml(answer, null), answer: true }
-      : { html: esc(FAILED_OPEN), answer: false };
+      ? { html: airlineAnswerHtml(answer, null), answer: true, timedOut }
+      : { html: esc(FAILED_OPEN), answer: false, timedOut };
   }
   // A refused lookup (Safari before 16.4 sends no Sec-Fetch-Site, so the
   // server answers "Not found") is a failure that still links the page.
-  const body = await askHub(check, TRIP_CHECK).catch(() => null);
+  const body = await got(() => askHub(check, TRIP_CHECK));
   const words = body ? hubWords(body) : null;
   if (!body || !words?.h) {
     const link = hubRowLink(config.airlines[leg.carrier]?.name, config.pages, check);
-    return { html: `${esc(FAILED)}${link}`, answer: false };
+    return { html: `${esc(FAILED)}${link}`, answer: false, timedOut };
   }
   return {
     html: hubAnswerHtml(
@@ -331,5 +356,6 @@ async function answerHtml(
       hubRowLink(words.k ?? config.airlines[leg.carrier]?.name, config.pages, check)
     ),
     answer: true,
+    timedOut,
   };
 }
