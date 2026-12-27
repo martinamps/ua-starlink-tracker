@@ -189,6 +189,41 @@ describe("the airport's Starlink departures already gone", () => {
   });
 });
 
+describe("a short leg due to have landed when the swap is first read", () => {
+  // N632SY's page listed both, 21 minutes apart out of Denver.
+  const UA5771 = leg("UA5771", "DEN-ASE", "22 16:00", "22 16:52");
+  const UA5333 = leg("UA5333", "DEN-SBA", "22 16:21", "22 19:05");
+  const BACK = leg("UA5334", "SBA-DEN", "22 19:45", "22 22:10");
+
+  test("is off the plane's page once it is read on a flight over the same minutes", () => {
+    const db = freshDb();
+    read(db, "22 12:00", [UA5771]);
+    read(db, "22 17:30", [UA5333, BACK]);
+    expect(takenOff(db, UA5771)).toBe(true);
+    read(db, "22 23:00", [LATER]);
+    const flown = getTailRecentFlights(db, "UA", TAIL, utc("23 02:00"));
+    expect(flown.map((f) => f.flight_number)).toEqual(["UA5334", "UA5333"]);
+    db.close();
+  });
+
+  test("stays where the overlap is only a delay: the next leg leaves from where it landed", () => {
+    const db = freshDb();
+    const late = { ...UA5771, arrival_time: utc("22 17:25") };
+    read(db, "22 16:10", [late]);
+    read(db, "22 17:30", [leg("UA5772", "ASE-DEN", "22 17:20", "22 18:15"), BACK]);
+    expect(takenOff(db, UA5771)).toBe(false);
+    db.close();
+  });
+
+  test("stays where the read lists nothing over the same minutes", () => {
+    const db = freshDb();
+    read(db, "22 12:00", [UA5771]);
+    read(db, "22 17:30", [BACK]);
+    expect(takenOff(db, UA5771)).toBe(false);
+    db.close();
+  });
+});
+
 describe("a leg whose plane is next read leaving from somewhere else", () => {
   test("is taken off", () => {
     const db = freshDb();
