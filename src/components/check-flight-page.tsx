@@ -4,6 +4,7 @@ import { isPartnerNumber, ownPlanes, partnerWifiUnknown } from "../airlines/part
 import { AIRLINES, type SiteConfig, siteAirline } from "../airlines/registry";
 import { wholeStarlinkTypes } from "../airlines/starlink-basis";
 import { aircraftTiming, listedWording } from "../api/check-flight-core";
+import { answerPath, legQuery } from "../client/answer-path";
 import {
   type AnswerContext,
   CALENDAR_OFFER_ID,
@@ -187,6 +188,7 @@ export function answerContext(
     ...(partners.length ? { partnerOperators: partners.map((p) => AIRLINES[p].name) } : {}),
     host: site.canonicalHost,
     shareUrl: datedAnswerUrl(site, dated),
+    ...(dated.leg ? { leg: dated.leg } : {}),
     ...(dated.dayLegs?.length ? { dayLegs: dated.dayLegs } : {}),
     ...(dated.seenAt ? { seenAt: dated.seenAt } : {}),
     ...(dated.leftOn?.length ? { leftOn: dated.leftOn } : {}),
@@ -202,11 +204,9 @@ export function answerContext(
 
 /** The dated answer's own address: the canonical host and path, the leg kept. */
 function datedAnswerUrl(site: SiteConfig, dated: DatedAnswer): string {
-  const leg = new URLSearchParams();
-  if (dated.leg?.origin) leg.set("origin", dated.leg.origin);
-  if (dated.leg?.destination) leg.set("destination", dated.leg.destination);
+  const leg = legQuery(dated.leg);
   const path = `/check-flight/${encodeURIComponent(dated.flightNumber)}/${encodeURIComponent(dated.date)}`;
-  return `https://${site.canonicalHost}${path}${leg.size ? `?${leg}` : ""}`;
+  return `https://${site.canonicalHost}${path}${leg ? `?${leg}` : ""}`;
 }
 
 function InvalidQueryNotice({
@@ -549,7 +549,18 @@ export default function CheckFlightPage({
       "Enter your flight number and date to see whether your aircraft has Starlink."
     );
   // The assigned departure's dated page carries the calendar links; null where
-  // no feed serves it (the hub, Qatar, a date already over at the airport).
+  // no feed serves it (the hub, Qatar, a date already over at the airport). A
+  // number seen on other legs too is asked for this one: that day's page would
+  // offer the entry of its first.
+  const ownLeg =
+    assigned &&
+    flight?.routes.some(
+      (r) =>
+        toIata(r.departure_airport) !== assigned.origin ||
+        toIata(r.arrival_airport) !== assigned.destination
+    )
+      ? { o: assigned.origin, a: assigned.destination }
+      : {};
   const assignedDate = assigned ? zonedIsoDate(assigned.departure, assigned.departureZone) : null;
   const nowSec = Math.floor(Date.now() / 1000);
   const calendarHref =
@@ -563,7 +574,7 @@ export default function CheckFlightPage({
       nowSec,
       originZone: assigned.departureZone,
     })
-      ? `/check-flight/${fn}/${assignedDate}#${CALENDAR_OFFER_ID}`
+      ? `${answerPath({ f: fn, d: assignedDate, ...ownLeg })}#${CALENDAR_OFFER_ID}`
       : null;
   // The undated page's verdict, for the view count: the assigned departure's
   // when it leads, else the usual answer the dek prints.
@@ -922,7 +933,6 @@ export default function CheckFlightPage({
                     ]),
                   ])
                 : {},
-              ...(dated.leg ? { leg: dated.leg } : {}),
               ...(seen ? { seen } : {}),
               ...(viewKind ? { kind: viewKind } : {}),
               ...(viewMiss ? { miss: viewMiss } : {}),

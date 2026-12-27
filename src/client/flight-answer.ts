@@ -43,6 +43,7 @@ import type { RouteDropReason, RouteLineMiss, RouteUnread } from "../observabili
 import { type SeatbackLiveTv, seatbackLiveTv } from "../utils/aircraft-specs";
 import { toIata } from "../utils/airport-code";
 import { inFlyingOrder } from "../utils/leg-order";
+import { legQuery } from "./answer-path";
 import { esc } from "./esc";
 import { meterHtml } from "./meter";
 import { oddsNoteHtml } from "./odds-note";
@@ -319,6 +320,8 @@ export interface AnswerContext {
   /** This answer's own page: canonical host, with its date and leg. Absent
    * where the answer has no page of its own. */
   shareUrl?: string;
+  /** The leg the page answers; absent for the whole flight. */
+  leg?: { origin?: string; destination?: string };
   /** The flight-change notice's public key, beside the calendar offer; absent
    * while its switch is off, and the card is then the one it always was. */
   noticeKey?: string;
@@ -1120,15 +1123,18 @@ const CHEVRON =
 /**
  * The calendar offer. The two subscriptions keep fetching the feed; the file
  * is imported once and never fetched again, so it is set apart and says so.
+ * On a page for one leg the address names it, so that the entry is for the
+ * flight on the page and not for the number's first one that day.
  */
 function watchRow(ctx: AnswerContext, firm: boolean, partner = false): string {
   if (!calendarOffered(ctx)) return "";
-  const path = `/cal/${encodeURIComponent(ctx.flightNumber)}/${encodeURIComponent(ctx.date)}.ics`;
+  const leg = legQuery(ctx.leg);
+  const path = `/cal/${encodeURIComponent(ctx.flightNumber)}/${encodeURIComponent(ctx.date)}.ics${leg ? `?${leg}` : ""}`;
   const webcal = `webcal://${ctx.host}${path}`;
   const google = `https://calendar.google.com/calendar/r?cid=${encodeURIComponent(webcal)}`;
   const heading = `${CALENDAR_OFFER_ID}-title`;
   const add = '<span class="sr-only">Add to </span>';
-  return ` <section id="${CALENDAR_OFFER_ID}" aria-labelledby="${heading}" class="mt-3 border-t border-subtle sm:mt-4 sm:pt-4"><details class="group/cal ${CALENDAR_FOLD}"><summary class="${CALENDAR_SUMMARY}">${CALENDAR_TITLE}${CHEVRON}</summary> <h3 id="${heading}" class="text-sm font-semibold text-primary max-sm:sr-only">${CALENDAR_TITLE}</h3> <p class="mt-1 text-sm text-secondary">${partner ? CALENDAR_LEAD_PARTNER : firm ? CALENDAR_LEAD_FIRM : CALENDAR_LEAD_PENDING}</p> <ul class="mt-3 flex flex-wrap gap-2"><li><a href="${esc(webcal)}" data-watch="webcal" class="${CALENDAR_BUTTON}">${add}Apple Calendar or Outlook</a></li> <li><a href="${esc(google)}" data-watch="google" target="_blank" rel="noopener noreferrer" class="${CALENDAR_BUTTON}">${add}Google Calendar</a></li></ul> <p class="mt-3 text-xs text-muted">${CALENDAR_LAG} Or <a href="${esc(path)}" data-watch="ics" download class="text-accent underline hover:no-underline">download the event as a file</a>, a one-time copy that will not update.</p>${noticeRow(ctx)}</details></section>`;
+  return ` <section id="${CALENDAR_OFFER_ID}" aria-labelledby="${heading}" class="mt-3 border-t border-subtle sm:mt-4 sm:pt-4"><details class="group/cal ${CALENDAR_FOLD}"><summary class="${CALENDAR_SUMMARY}">${CALENDAR_TITLE}${CHEVRON}</summary> <h3 id="${heading}" class="text-sm font-semibold text-primary max-sm:sr-only">${CALENDAR_TITLE}</h3> <p class="mt-1 text-sm text-secondary">${partner ? CALENDAR_LEAD_PARTNER : firm ? CALENDAR_LEAD_FIRM : CALENDAR_LEAD_PENDING}</p> <ul class="mt-3 flex flex-wrap gap-2"><li><a href="${esc(webcal)}" data-watch="webcal" class="${CALENDAR_BUTTON}">${add}Apple Calendar or Outlook</a></li> <li><a href="${esc(google)}" data-watch="google" target="_blank" rel="noopener noreferrer" class="${CALENDAR_BUTTON}">${add}Google Calendar</a></li></ul> <p class="mt-3 text-xs text-muted">${CALENDAR_LAG} Or <a href="${esc(path)}" data-watch="ics" download${leg ? ' rel="nofollow"' : ""} class="text-accent underline hover:no-underline">download the event as a file</a>, a one-time copy that will not update.</p>${noticeRow(ctx)}</details></section>`;
 }
 
 /** The notice control's wrapper, found by the page script. */
