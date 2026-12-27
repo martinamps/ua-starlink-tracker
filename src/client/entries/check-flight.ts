@@ -1,4 +1,4 @@
-import { wholeDates } from "../../components/ui/format";
+import { lowerFirst, wholeDates } from "../../components/ui/format";
 import type { ExtensionLineAction, RouteLineMiss } from "../../observability/view-words";
 /**
  * /check-flight: the shared search form, plus a live re-check of a dated
@@ -11,12 +11,13 @@ import {
   CALENDAR_OFFER_ID,
   CHANGE_NOTE,
   answerShown,
+  foundLeg,
   renderFlightAnswer,
 } from "../flight-answer";
 import { wireFlightNotice } from "../flight-notice";
 import { wireFlightSearchForms } from "../flight-search";
 import { wireFlownReports } from "../flown-report";
-import { afterLookup } from "../leg-odds";
+import { afterLookup, legRowHtml } from "../leg-odds";
 import { fetchRecheck, lookupDidNotAnswer, sentAnswerStands } from "../live-recheck";
 import { type NextFlightAsk, nextFlightAnswer, nextFlightUrl, stillNext } from "../next-flight";
 import { onReady } from "../ready";
@@ -35,6 +36,9 @@ import {
 
 interface CheckFlightConfig extends Omit<AnswerContext, "zoneFor" | "nowSec"> {
   refresh: boolean;
+  /** Other flights of the date, beside the one answered, whose planes we don't
+   * know: looked up as their own pages would. Never beside `refresh`. */
+  lookUpLegs?: Array<{ origin: string; destination: string }>;
   /** Zone → concatenated 3-letter IATA codes. */
   zones: Record<string, string>;
   /** What the served answer said, for the homepage's "Your flights"; absent
@@ -208,6 +212,40 @@ function refreshAnswer(
 }
 
 /**
+ * On a number that covers several flights, looks up those whose planes the page
+ * doesn't know and puts each answer in its row: a traveller on one would
+ * otherwise have to notice, and open that flight's own page. On the undated
+ * look-up's terms: the page is on a screen, and no program drives the browser.
+ * One after the other, since the server keeps the first look-up of a number
+ * for all of its flights that day.
+ */
+function lookUpLegs(config: CheckFlightConfig): void {
+  const { lookUpLegs: legs, cities, flightNumber, date } = config;
+  if (!legs || !cities || navigator.webdriver) return;
+  onceLookedAt(async () => {
+    const rows = legs.map((leg) => {
+      const row = document.querySelector(`[data-leg="${leg.origin}-${leg.destination}"]`);
+      const detail = row?.querySelector("[data-leg-detail]");
+      const sent = detail?.textContent ?? "";
+      if (detail) detail.textContent = "looking it up now";
+      const asSent = () => {
+        if (detail) detail.textContent = sent;
+      };
+      return { leg, row, asSent };
+    });
+    for (const { leg, row, asSent } of rows) {
+      const query = new URLSearchParams({ flight_number: flightNumber, date, ...leg });
+      const body = await fetchRecheck(`/api/check-flight?${query}`);
+      const nowSec = Math.floor(Date.now() / 1000);
+      const ctx = { ...config, zoneFor: zoneLookup(config.zones), nowSec };
+      const found = body && !lookupDidNotAnswer(body) ? foundLeg(body, leg, ctx) : null;
+      if (row && found) row.outerHTML = legRowHtml(flightNumber, date, found, cities);
+      else asSent();
+    }
+  });
+}
+
+/**
  * The undated page's verdict, counted as a view like a dated answer. Where the
  * page opened on a departure it had no answer for, it looks that one up first,
  * on the signal the count goes by: the page is on a screen, and no program
@@ -255,9 +293,14 @@ function lookUpNext(ask: NextFlightAsk, view: ReturnType<typeof arrivedUndatedVi
         return;
       }
       opening.dataset.verdict = found.kind;
-      verdict.textContent = found.verdict;
-      verdict.classList.toggle("text-success", found.kind === "yes");
-      why.textContent = found.why;
+      // A leg's row has its flight and day in front of the word.
+      const inRow = !!opening.dataset.day;
+      const [word, named] = found.verdict.split(` for ${ask.flightNumber}`);
+      verdict.textContent = !inRow
+        ? found.verdict
+        : lowerFirst(named === undefined ? found.row.state : word);
+      verdict.classList.toggle("text-success", found.kind === "yes" && !inRow);
+      why.textContent = inRow ? "" : found.why;
       const { trust: caveat } = found;
       const lead = trust?.textContent ? "" : " ";
       if (caveat && trust) trust.textContent = `${lead}${wholeDates(caveat)}`;
@@ -350,6 +393,7 @@ function init(): void {
         })
       : undefined;
     if (config.refresh) refreshAnswer(config, view);
+    else lookUpLegs(config);
   } catch {
     // Server-rendered answer stands.
   }

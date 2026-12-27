@@ -1,8 +1,9 @@
 /**
- * A page asked by flight number alone prints one figure. Where the number
- * flies one leg on a type that mostly has Starlink and another on one that
- * mostly hasn't, that figure is wrong for both, so the page lists each leg's
- * own under it. The figure, the APIs and the assistant tools don't change.
+ * A page asked by flight number alone gave one answer. Where the number flies
+ * one leg on a type that mostly has Starlink and another on one that mostly
+ * hasn't, or one leg's plane is known and the other's isn't, that answer is
+ * wrong for somebody, so the page opens on each leg with its own. The titles,
+ * the odds, the APIs and the assistant tools don't change.
  *
  * Every flight here is made up.
  */
@@ -13,10 +14,12 @@ import { setAssignmentFetcher, setRouteFetcher } from "../src/api/flight-verdict
 import {
   type AnswerContext,
   type CheckFlightBody,
+  foundLeg,
   renderFlightAnswer,
   routeNextLine,
 } from "../src/client/flight-answer";
-import { type LegOdds, afterLookup, legOddsHtml } from "../src/client/leg-odds";
+import { type LegOdds, afterLookup } from "../src/client/leg-odds";
+import { undatedLegs } from "../src/components/check-flight/leg-answers";
 import { departureLocalDate } from "../src/database/assignment-log";
 import { createReaderFactory } from "../src/database/reader";
 import { DAY_SEC, unixNow } from "../src/database/sql/windows";
@@ -28,7 +31,23 @@ const UA = "unitedstarlinktracker.com";
 const HUB = "airlinestarlinktracker.com";
 const NEO = ["N14501", "N14502", "N14503", "N14504"];
 const TRIPLE = ["N204UA", "N206UA", "N209UA", "N210UA"];
-const LIST = /<div data-leg-odds[\s\S]*?<\/ul><\/div>/g;
+const LIST = /<div data-legs[\s\S]*?<\/ul><\/div>/g;
+/** Each leg's row, as a reader sees it, and where it leads. */
+const rowsIn = (html: string) =>
+  [...(html.match(LIST)?.[0] ?? "").matchAll(/<li[\s\S]*?<\/li>/g)].map(([li]) => {
+    const text = li
+      .replace(/<[^>]+>/g, " ")
+      .replaceAll("&lt;", "<")
+      .replaceAll("&gt;", ">")
+      .replace(/\s+/g, " ")
+      .trim();
+    return {
+      leg: text.match(/[A-Z]{3} → [A-Z]{3}/)?.[0],
+      text,
+      odds: text.match(/(?:<1|>99|\d+)%/)?.[0],
+      href: li.match(/href="([^"]+)"/)?.[1].replaceAll("&amp;", "&") ?? "",
+    };
+  });
 
 describe("a number whose legs have odds far apart (synthetic)", () => {
   const now = unixNow();
@@ -143,20 +162,13 @@ describe("a number whose legs have odds far apart (synthetic)", () => {
     expect(r.status, path).toBe(200);
     return r.text();
   };
-  /** The list's rows: the leg, its places, its figure and its link. */
   const rowsOf = (page: string) => {
-    const lists = page.match(LIST) ?? [];
-    expect(lists.length).toBeLessThanOrEqual(1);
-    return [...(lists[0] ?? "").matchAll(/<li[\s\S]*?<\/li>/g)].map(([li]) => ({
-      leg: li.match(/[A-Z]{3} → [A-Z]{3}/)?.[0],
-      places: li.match(/block text-secondary">([^<]+)</)?.[1],
-      odds: li.match(/>About ([^<]+)<\/span><\/li>/)?.[1],
-      href: li.match(/href="([^"]+)"/)?.[1].replaceAll("&amp;", "&") ?? "",
-    }));
+    expect((page.match(LIST) ?? []).length).toBeLessThanOrEqual(1);
+    return rowsIn(page);
   };
-  /** The figure a page opens with, dated or not. */
+  /** The one figure of a page, dated or not. */
   const figure = (page: string) =>
-    page.match(/bout ((?:\d+|&lt;1|&gt;99)%) (?:chance UA|Starlink odds)/)?.[1];
+    page.match(/bout ((?:\d+|&lt;1|&gt;99)%)(?: chance UA| Starlink odds|\.| on recent)/)?.[1];
 
   test("the page lists each leg in travel order, with the figure of the leg's own page", async () => {
     for (const [fn, legs] of [
@@ -179,19 +191,97 @@ describe("a number whose legs have odds far apart (synthetic)", () => {
         }
       }
     }
-    expect(rowsOf(await get("/check-flight/UA2204"))[0].places).toBe(
-      "San Francisco to Tokyo Narita"
-    );
+    const bare = await get("/check-flight/UA2204");
+    expect(rowsOf(bare)[0].text).toStartWith("San Francisco → Tokyo SFO → NRT Chance: about ");
+    expect(bare.replace(/<[^>]+>/g, "")).toContain("UA2204 covers two flights. Starlink on each:");
   });
 
-  test("the number's one figure stays, between its legs'", async () => {
+  test("they stand first, where one answer for the number stood", async () => {
+    const dated = await get(`/check-flight/UA2201/${inDays(6)}`);
+    const card = dated.split('id="flight-answer"')[1].split("</section>")[0];
+    expect(card).toMatch(/^[^>]*><div [^>]*data-tone="[a-z]+"><div data-legs/);
+    expect(card).not.toMatch(/chance UA2201|role="meter"/);
+    const bare = await get("/check-flight/UA2201");
+    expect(
+      bare
+        .split("</h1>")[1]
+        .replace(/<[^>]+>/g, "")
+        .trim()
+    ).toStartWith("UA2201 covers two");
+  });
+
+  test("the number's one figure, true of neither, is on the page no more", async () => {
     const r = reader();
     const neo = predictLeg(r, "UA2201", "ORD", "SFO")?.probability ?? 0;
     const triple = predictLeg(r, "UA2201", "SFO", "EWR")?.probability ?? 1;
     const bare = predictLegOrFlight(r, "UA2201").probability;
     expect(bare).toBeLessThan(neo);
     expect(bare).toBeGreaterThan(triple);
-    expect(figure(await get("/check-flight/UA2201"))).toBe(`${Math.round(bare * 100)}%`);
+    const share = `${Math.round(bare * 100)}%`;
+    const opening = (html: string) =>
+      html
+        .split("</h1>")[1]
+        .split("<form")[0]
+        .replace(/<[^>]+>/g, "");
+    const undated = opening(await get("/check-flight/UA2201"));
+    expect(undated).not.toContain(share);
+    expect(undated).toMatch(/The chances weigh recent UA2201 flights, as of \w+ \d+, \d{4}\./);
+    expect(opening(await get(`/check-flight/UA2201/${inDays(1)}`))).not.toContain(share);
+  });
+
+  test("a leg on a type often swapped is planned, and one beside it a yes, as on their pages", async () => {
+    // What each page says of the plane it names; both are down to fly tomorrow.
+    const flights = [
+      ["N1OFT", "737 MAX 8", "SFO", "NRT"],
+      ["N1NOW", "737-800", "NRT", "KHH"],
+    ].map(([tail_number, aircraft_type, departure_airport, arrival_airport], i) => ({
+      tail_number,
+      aircraft_type: `Boeing ${aircraft_type}`,
+      departure_airport,
+      arrival_airport,
+      departure_time: Date.parse("2026-12-26T17:00:00Z") / 1000 + i * 6 * 3600,
+    }));
+    const ctx = {
+      flightNumber: "UA837",
+      date: "2026-12-26",
+      daysOut: 1,
+      nowSec: Date.parse("2026-12-25T06:00:00Z") / 1000,
+      aheadShares: true,
+      zoneFor: () => "UTC",
+      cities: { SFO: "San Francisco", NRT: "Tokyo", KHH: "Kaohsiung", TPE: "Taipei" },
+    } as unknown as AnswerContext;
+    const alone = flights.map(
+      (f) =>
+        renderFlightAnswer({ hasStarlink: true, confidence: "verified", flights: [f] }, ctx)
+          .headline
+    );
+    expect(alone[0]).toContain("planned");
+    expect(alone[1]).toStartWith("Yes");
+    const legs = [
+      ...flights.map((f) => ({
+        origin: f.departure_airport,
+        destination: f.arrival_airport,
+        scheduled: true,
+        departure_time: f.departure_time,
+        tail_number: f.tail_number,
+        hasStarlink: true,
+      })),
+      {
+        origin: "KHH",
+        destination: "TPE",
+        scheduled: false,
+        departure_time: null,
+        tail_number: null,
+        hasStarlink: null,
+      },
+    ] as CheckFlightBody["legs"];
+    const { html } = renderFlightAnswer(
+      { hasStarlink: true, confidence: "verified", flights, legs },
+      ctx
+    );
+    const said = rowsIn(html).map((r) => r.text);
+    expect(said[0]).toEndWith("Planned can change");
+    expect(said[1]).toEndWith("Yes");
   });
 
   test("no list for one leg, for legs alike, or once an airport is asked", async () => {
@@ -220,16 +310,24 @@ describe("a number whose legs have odds far apart (synthetic)", () => {
       expect(rowsOf(await get(`/check-flight/${fn}/${inDays(6)}`)), fn).toEqual([]);
   });
 
-  test("a date with a known plane answers from it, and only the other dates have odds by leg", async () => {
-    const dated = await get(`/check-flight/UA2209/${inDays(1)}`);
+  test("beside one leg's known plane the other keeps its own odds, dated or not", async () => {
+    const path = `/check-flight/UA2209/${inDays(1)}`;
+    const dated = await get(path);
     expect(dated).toContain("N14501");
-    expect(rowsOf(dated)).toEqual([]);
-    expect(dated).not.toContain("legOdds");
+    const [first, second] = rowsOf(dated);
+    expect(first.text).toMatch(/^Chicago → San Francisco ORD → SFO · \d+:00 [AP]M C[SD]T Yes$/);
+    expect(second.text).toMatch(
+      /^San Francisco → Newark SFO → EWR · no schedule or plane yet About \d+% chance$/
+    );
+    expect(second.odds).toBe(figure(await get(second.href)));
+    // Said once: not again as a leg "on some days", nor as the headline's.
+    expect(dated).not.toMatch(/also flies|<h2[^>]*>UA2209 on/);
+    expect(dated).toContain('"lookUpLegs":[{"origin":"SFO","destination":"EWR"}]');
 
-    const bare = await get("/check-flight/UA2209");
-    expect(bare).toContain("On other dates: about");
-    expect(bare).toContain("so on other dates the odds differ by leg:");
-    expect(rowsOf(bare)).toHaveLength(2);
+    const bare = rowsOf(await get("/check-flight/UA2209"));
+    expect(bare.map((r) => r.leg)).toEqual(["ORD → SFO", "SFO → EWR"]);
+    expect(bare[0].text).toMatch(/\w{3}, \w{3} \d+: yes Other days: about \d+%$/);
+    expect(bare[1].text).toMatch(/SFO → EWR (.*not known yet Other days|Chance): about \d+%$/);
   });
 
   test("a date that has passed gets no odds", async () => {
@@ -239,8 +337,11 @@ describe("a number whose legs have odds far apart (synthetic)", () => {
   test("the title and description for search don't mention the legs", async () => {
     for (const path of ["/check-flight/UA2201", `/check-flight/UA2201/${inDays(6)}`]) {
       const head = (await get(path)).split("</head>")[0];
-      expect(head, path).not.toMatch(/by leg|a different plane/);
+      expect(head, path).not.toMatch(/covers two|both flights/);
     }
+    // The preview keeps the headline that the card no longer prints.
+    const known = await get(`/check-flight/UA2209/${inDays(1)}`);
+    expect(known.split("</head>")[0]).toMatch(/UA2209 on \w+ \d+.* has Starlink on ORD → SFO/);
   });
 
   test("the APIs and the assistant tools answer as before", async () => {
@@ -335,11 +436,10 @@ describe("tomorrow, with the planes' schedules read (synthetic)", () => {
   const page = async (path: string) =>
     (await createApp(db).dispatch(req(path, UA, { headers: { Accept: "text/html" } }))).text();
   const listed = (html: string) =>
-    [
-      ...(html.match(LIST)?.[0] ?? "").matchAll(
-        /([A-Z]{3}) → ([A-Z]{3})[\s\S]*?whitespace-nowrap[^>]*>(?:About )?([^<]+)</g
-      ),
-    ].map(([, from, to, odds]) => ({ from, to, odds }));
+    rowsIn(html).map(({ leg = "", odds }) => {
+      const [from, to] = leg.split(" → ");
+      return { from, to, odds };
+    });
   const sent = (html: string) =>
     JSON.parse(html.match(/id="check-flight-config"[^>]*>([\s\S]*?)<\/script>/)?.[1] ?? "{}") as {
       legOdds?: LegOdds[];
@@ -408,24 +508,24 @@ describe("tomorrow, with the planes' schedules read (synthetic)", () => {
   });
 });
 
-describe("the list itself", () => {
+const DAY = "2100-01-01";
+const context = (more: Partial<AnswerContext> = {}) =>
+  ({
+    flightNumber: "UA837",
+    date: DAY,
+    daysOut: 1,
+    nowSec: Date.parse("2099-12-31T12:00:00Z") / 1000,
+    zoneFor: (code: string) =>
+      ({ SFO: "America/Los_Angeles", NRT: "Asia/Tokyo", KHH: "Asia/Taipei" })[code],
+    cities: { SFO: "San Francisco", NRT: "Tokyo", KHH: "Kaohsiung" },
+    ...more,
+  }) as unknown as AnswerContext;
+
+describe("a forecast's card", () => {
   const legs: LegOdds[] = [
-    {
-      origin: "SFO",
-      destination: "NRT",
-      places: "San Francisco to <b>",
-      probability: 0.02,
-      n_observations: 9,
-      usual: 0.06,
-    },
-    { origin: "NRT", destination: "KHH", places: null, probability: 0.5, n_observations: 9 },
+    { origin: "SFO", destination: "NRT", probability: 0.02, n_observations: 9, usual: 0.06 },
+    { origin: "NRT", destination: "KHH", probability: 0.5, n_observations: 9 },
   ];
-
-  test("a live lookup that found no plane brings back the odds a leg's page then gives", () => {
-    expect(afterLookup(legs).map((l) => l.probability)).toEqual([0.06, 0.5]);
-    expect(legOddsHtml("UA837", "2026-12-31", afterLookup(legs))).toContain(">About 6%<");
-  });
-
   const card = (figure: number, more: Partial<CheckFlightBody> = {}, legOdds = legs) =>
     renderFlightAnswer(
       {
@@ -434,54 +534,223 @@ describe("the list itself", () => {
         prediction: { probability: figure, n_observations: 18 },
         ...more,
       },
-      { flightNumber: "UA837", date: "2100-01-01", legOdds } as unknown as AnswerContext
+      context({ legOdds })
     ).html;
 
-  test("a card lists them where they, or one and its own figure, are far apart", () => {
-    expect(card(0.3)).toContain("data-leg-odds");
-    const alike = legs.map((l) => ({ ...l, probability: 0.5 }));
-    expect(card(0.5, {}, alike)).not.toContain("data-leg-odds");
-    expect(card(0.25, {}, alike)).toContain("data-leg-odds");
-    expect(card(0.3, {}, [])).not.toContain("data-leg-odds");
+  test("a live lookup that found no plane brings back the odds a leg's page then gives", () => {
+    expect(afterLookup(legs).map((l) => l.probability)).toEqual([0.06, 0.5]);
+    expect(rowsIn(card(0.3, {}, afterLookup(legs)))[0].text).toEndWith("About 6% chance");
   });
 
-  test("a card that says a leg is cancelled lists the odds of the other alone", () => {
+  test("opens on them where they, or one and its own figure, are far apart", () => {
+    expect(card(0.3)).toContain("data-legs");
+    const alike = legs.map((l) => ({ ...l, probability: 0.5 }));
+    expect(card(0.5, {}, alike)).not.toContain("data-legs");
+    expect(card(0.25, {}, alike)).toContain("data-legs");
+    expect(card(0.3, {}, [])).not.toContain("data-legs");
+  });
+
+  test("gives a cancelled leg no odds, and one we can't price none", () => {
     const off = card(0.3, {
       cancelled_legs: [{ origin: "NRT", destination: "KHH", confirmed: true }],
     });
-    const list = off.match(LIST)?.[0] ?? "";
-    expect(list).toContain("SFO → NRT");
-    expect(list).not.toContain("NRT → KHH");
-    expect(off).toContain("NRT → KHH");
+    expect(rowsIn(off).map((r) => r.text)).toEqual([
+      "San Francisco → Tokyo SFO → NRT About 2% chance",
+      "Tokyo → Kaohsiung NRT → KHH Cancelled",
+    ]);
+    const unpriced = [legs[0], { ...legs[1], probability: null }];
+    expect(rowsIn(card(0.3, {}, unpriced))[1].text).toEndWith("NRT → KHH Not known");
   });
 
   test("the line to better flights on a leg's route goes by that leg's odds", () => {
     const flight = (p: number) => ({ p }) as never;
-    const ctx = {
-      flightNumber: "UA837",
-      date: "2100-01-01",
+    const ctx = context({
       routePlannerEnabled: true,
       routeNext: [
         {
           origin: "NRT",
           destination: "KHH",
-          date: "2100-01-01",
+          date: DAY,
           lead: true,
           flights: [flight(0.4), flight(0.7)],
         },
       ],
-    } as unknown as AnswerContext;
+    });
     expect(routeNextLine(ctx, { odds: 0.3 })).toContain("See 2 NRT → KHH flights with better");
     expect(routeNextLine({ ...ctx, legOdds: legs }, { odds: 0.3 })).toContain(
       "See the NRT → KHH flight with better"
     );
   });
+});
 
-  test("text is escaped, and no legs draw nothing", () => {
-    const html = legOddsHtml("UA837", null, legs);
-    expect(html).toContain("San Francisco to &lt;b&gt;");
-    expect(html).toContain('href="/check-flight/UA837?origin=SFO&amp;destination=NRT"');
-    expect(legOddsHtml("UA837", null, [])).toBe("");
-    expect(legOddsHtml("UA837", null, undefined)).toBe("");
+describe("a yes or no for some of the date's legs", () => {
+  const time = (iso: string) => Date.parse(iso) / 1000;
+  const KHH = {
+    origin: "NRT",
+    destination: "KHH",
+    scheduled: true,
+    departure_time: time("2100-01-01T09:00:00Z"),
+    tail_number: "N1YES",
+    hasStarlink: true,
+  };
+  const TOKYO = {
+    origin: "SFO",
+    destination: "NRT",
+    scheduled: false,
+    departure_time: null,
+    tail_number: null,
+    hasStarlink: null,
+    probability: 0.07,
+    n_observations: 9,
+  };
+  const yes = (tokyo: object = TOKYO): CheckFlightBody => ({
+    hasStarlink: true,
+    confidence: "verified",
+    flights: [
+      {
+        tail_number: "N1YES",
+        aircraft_type: "Boeing 737 MAX 8",
+        departure_airport: "NRT",
+        arrival_airport: "KHH",
+        departure_time: KHH.departure_time,
+      },
+    ],
+    legs: [KHH, tokyo] as CheckFlightBody["legs"],
+  });
+  const texts = (body: CheckFlightBody, more?: Partial<AnswerContext>) =>
+    rowsIn(renderFlightAnswer(body, context(more)).html).map((r) => r.text);
+
+  test("opens on each in the order the number flies them, not by the clock", () => {
+    // The evening flight from Tokyo leaves before that day's from San Francisco.
+    const no = {
+      ...TOKYO,
+      scheduled: true,
+      departure_time: time("2100-01-01T19:00:00Z"),
+      tail_number: "N1NOT",
+      hasStarlink: false,
+    };
+    expect(texts(yes(no))).toEqual([
+      "San Francisco → Tokyo SFO → NRT · 11:00 AM PST No",
+      "Tokyo → Kaohsiung NRT → KHH · 6:00 PM GMT+9 Yes",
+    ]);
+    expect(texts(yes())[0]).toBe(
+      "San Francisco → Tokyo SFO → NRT · no schedule or plane yet About 7% chance"
+    );
+  });
+
+  test("words a leg that left, one cancelled and one whose plane we can't answer for", () => {
+    const row = (leg: object) => texts(yes({ ...TOKYO, ...leg }))[0].split("NRT ")[1];
+    expect(row({ left: true })).toBe("Has left");
+    expect(row({ cancelled: true })).toBe("Cancelled");
+    expect(row({ possibly_cancelled: true })).toBe("May be cancelled");
+    expect(row({ scheduled: true, tail_number: "N1NEW" })).toBe("Not checked");
+    expect(row({ scheduled: true, probability: undefined })).toBe("· no plane yet Not known");
+  });
+
+  test("names the legs worth a look-up, and none where a plane is known", () => {
+    const asks = (tokyo: object) => renderFlightAnswer(yes(tokyo), context()).unknownLegs;
+    expect(asks(TOKYO)).toEqual([{ origin: "SFO", destination: "NRT" }]);
+    expect(asks({ ...TOKYO, tail_number: "N1NOT", hasStarlink: false })).toBeUndefined();
+    expect(asks({ ...TOKYO, cancelled: true })).toBeUndefined();
+    expect(asks({ ...TOKYO, left: true })).toBeUndefined();
+  });
+
+  test("keeps its one headline where one answer holds for all, or a page has no cities", () => {
+    const whole = { ...yes(), legs: undefined };
+    expect(renderFlightAnswer(whole, context()).html).toContain("Yes — UA837 on");
+    const without = renderFlightAnswer(yes(), context({ cities: undefined }));
+    expect(without.html).toContain("has Starlink on NRT → KHH (N1YES, verified)</h2>");
+    // Both kinds of page keep the headline for the title and the preview.
+    expect(renderFlightAnswer(yes(), context()).headline).toBe(without.headline);
+  });
+
+  test("a no with another leg unknown opens on both", () => {
+    const no: CheckFlightBody = {
+      hasStarlink: false,
+      message: "UA837 SFO → NRT is assigned to tail N1NOT, verified as Viasat WiFi.",
+      legs: [
+        { ...TOKYO, scheduled: true, tail_number: "N1NOT", hasStarlink: false },
+        { ...KHH, tail_number: null, hasStarlink: null, probability: 0.5, n_observations: 9 },
+      ] as CheckFlightBody["legs"],
+    };
+    expect(texts(no)[0]).toEndWith("SFO → NRT No");
+    expect(texts(no)[1]).toEndWith("no plane yet About 50% chance");
+  });
+
+  test("a leg's own look-up is worded as its row", () => {
+    const leg = { origin: "SFO", destination: "NRT" };
+    const said = (body: CheckFlightBody) => foundLeg(body, leg, context());
+    expect(
+      said({
+        hasStarlink: false,
+        fallback: {
+          segments: [
+            {
+              tail_number: "N1NOT",
+              aircraft_model: "Boeing 777-222",
+              origin: "SFO",
+              destination: "NRT",
+              departure_time: time("2100-01-01T19:00:00Z"),
+              hasStarlink: false,
+            },
+          ],
+        },
+      })
+    ).toMatchObject({ ...leg, word: "No", detail: "11:00 AM PST, 777" });
+    expect(
+      said({
+        hasStarlink: null,
+        confidence: "predicted",
+        prediction: { probability: 0.07, n_observations: 9 },
+      })
+    ).toMatchObject({ word: "About 7%", note: "chance" });
+    expect(said({ hasStarlink: null, cancelled: true })).toMatchObject({ word: "Cancelled" });
+    expect(said({ hasStarlink: null })).toBeNull();
+  });
+
+  test("a city's name is escaped", () => {
+    const cities = { SFO: "<b>", NRT: "Tokyo", KHH: "Kaohsiung" };
+    expect(renderFlightAnswer(yes(), context({ cities })).html).toContain("&lt;b&gt; → Tokyo");
+  });
+});
+
+describe("the undated page's legs", () => {
+  const nowSec = Date.parse("2026-12-27T12:00:00Z") / 1000;
+  const odds = (a: number, b: number): LegOdds[] => [
+    { origin: "SFO", destination: "NRT", probability: a, n_observations: 9 },
+    { origin: "NRT", destination: "KHH", probability: b, n_observations: 9 },
+  ];
+  const up = (from: string, to: string, hours: number, more: object = {}) => ({
+    departure_airport: from,
+    arrival_airport: to,
+    departure_time: nowSec + hours * 3600,
+    departure_tz: "Asia/Tokyo",
+    tail_number: "N1YES",
+    aircraft_type: null,
+    airline: "UA",
+    starlink: true,
+    wifiLabel: "Starlink",
+    ...more,
+  });
+  const legs = (upcoming: object[], o = odds(0.5, 0.5), more: object = {}) =>
+    undatedLegs({ upcoming, prediction: { probability: 0.5 }, ...more } as never, o, nowSec);
+
+  test("are named where one's next answer is not the other's, or their odds are far apart", () => {
+    expect(legs([])).toBeNull();
+    expect(legs([up("NRT", "KHH", 2)])?.map((l) => l.next?.word)).toEqual([undefined, "Yes"]);
+    expect(legs([up("NRT", "KHH", 2), up("SFO", "NRT", 5)])).toBeNull();
+    const no = up("SFO", "NRT", 5, { starlink: false, wifiLabel: "No Starlink" });
+    expect(legs([up("NRT", "KHH", 2), no])?.map((l) => l.next?.word)).toEqual(["No", "Yes"]);
+    expect(legs([], odds(0.1, 0.6))).toHaveLength(2);
+    expect(legs([], odds(0.1, 0.6).slice(1))).toBeNull();
+  });
+
+  test("keep the words of a plane not confirmed, and of a departure we hold no plane for", () => {
+    const open = up("SFO", "NRT", 5, { starlink: false, wifiLabel: "Not confirmed" });
+    expect(legs([open])?.[0].next?.word).toBe("Not confirmed");
+    const unheld = { origin: "SFO", destination: "NRT", expected: nowSec + 3600 };
+    const [first, second] = legs([up("SFO", "NRT", 30)], undefined, { unheld: [unheld] }) ?? [];
+    expect(first).toMatchObject({ unheld, next: { word: "Yes" } });
+    expect(second).not.toHaveProperty("next");
   });
 });

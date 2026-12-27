@@ -33,6 +33,7 @@ import {
   bodyOf,
   jsonIsland,
   jsonOf,
+  legRows,
   makeFreshDb,
   mcpTool,
   readableText,
@@ -352,9 +353,7 @@ describe("a leg known from other days only is never stated as flying", () => {
       date: DATE,
     });
     const page = readableText(html);
-    expect(page).toMatch(
-      /UA1701 also flies MCO → SFO on some days\. If it does on [A-Z][a-z]{2}\s\d+, the chance of Starlink is /
-    );
+    expect(legRows(html)[1]).toMatch(/MCO → SFO · no schedule or plane yet About \d+% chance$/);
     expect(assistant).toContain("it may also fly MCO → SFO (no aircraft yet)");
     expect((await any("UA1701")).reason).toMatch(MAY_FLY);
     for (const said of [page, assistant]) {

@@ -202,6 +202,7 @@ import {
   legFilter,
   legNote,
   legOffRoute,
+  legPairKey,
   legPrefix,
   legSubject,
   legsHeldTogether,
@@ -541,12 +542,7 @@ import {
   isAirportOnRecord,
   typedCodeRivals,
 } from "../utils/airport-on-record";
-import {
-  airportCityWithCode,
-  airportSpokenPlace,
-  routePairLabel,
-  routePlaceNames,
-} from "../utils/airport-places";
+import { airportCityWithCode, airportSpokenPlace, routePairLabel } from "../utils/airport-places";
 import { currentAirportCode } from "../utils/airport-renames";
 import { AIRPORT_QUERY_MAX, resolveAirport } from "../utils/airport-search";
 import {
@@ -5795,11 +5791,12 @@ function oddsLeg(
 
 /**
  * The odds of each leg of a number asked with no airport, in travel order, as
- * each leg's own page prints them, where they are far apart (legsApart), as
- * sent or as a live lookup may leave them; none otherwise. The page's one figure can't answer for such legs: UA837
- * flies a 777 SFO-NRT and a 737 NRT-KHH, and its 43% was the 737's. Only
- * beside odds from the number's flights: an answer from a plane or a rule has
- * no figure to split. A leg we can't price has no row.
+ * each leg's own page prints them. The page's one figure can't answer for legs
+ * whose own are far apart: UA837 flies a 777 SFO-NRT and a 737 NRT-KHH, and its
+ * 43% was the 737's. Beside odds for a date, only where they are (legsApart),
+ * as sent or as a live lookup may leave them; the undated page also needs them
+ * where it knows one leg's next plane (undatedLegs). Only for a number whose
+ * odds come from its own flights.
  */
 async function pageLegOdds(
   reader: ScopedReader,
@@ -5813,24 +5810,32 @@ async function pageLegOdds(
   if (!cfg.flightHistoryModel || leg || !one?.n_observations) return [];
   try {
     const now = unixNow();
-    const legs = legsFlownNow(reader, flightNumber, now);
+    const flown = legsFlownNow(reader, flightNumber, now);
+    if (flown.length < 2) return [];
+    // By the codes its own page reads: a renamed airport's two are one.
+    const legs = flown
+      .map((l) => ({
+        origin: normalizeAirportCode(l.origin) ?? l.origin,
+        destination: normalizeAirportCode(l.destination) ?? l.destination,
+      }))
+      .filter((l, i, all) => all.findIndex((o) => legPairKey(o) === legPairKey(l)) === i);
     if (legs.length < 2) return [];
     const priced: LegOdds[] = [];
     for (const l of legs) {
-      // A code its page would turn into another (a renamed airport): no figure is its own.
-      if (normalizeAirportCode(l.origin) !== l.origin) continue;
-      if (normalizeAirportCode(l.destination) !== l.destination) continue;
-      if (!predictLeg(reader, flightNumber, l.origin, l.destination)) continue;
-      const own = date
-        ? await ownPageOdds(cfg, reader, date, flightNumber, l, now)
-        : permalinkPrediction(reader, cfg, flightNumber, l);
-      if (!own) continue;
-      const { probability, n_observations } = own;
-      const usual = "usual" in own ? { usual: own.usual } : {};
-      const places = routePlaceNames(l.origin, l.destination);
-      priced.push({ ...l, places, probability, n_observations, ...usual });
+      const own = !predictLeg(reader, flightNumber, l.origin, l.destination)
+        ? null
+        : date
+          ? await ownPageOdds(cfg, reader, date, flightNumber, l, now)
+          : permalinkPrediction(reader, cfg, flightNumber, l);
+      priced.push({
+        ...l,
+        probability: own?.probability ?? null,
+        n_observations: own?.n_observations ?? 0,
+        ...(own && "usual" in own ? { usual: own.usual } : {}),
+      });
     }
-    return legsApart(one.probability, priced) ||
+    return !date ||
+      legsApart(one.probability, priced) ||
       legsApart(one.usual ?? one.probability, afterLookup(priced))
       ? inTravelOrder(priced)
       : [];

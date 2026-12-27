@@ -167,6 +167,41 @@ export function jsonIsland<T = Record<string, unknown>>(html: string, id: string
   return JSON.parse(body) as T;
 }
 
+/**
+ * A dated answer's own sentence: the card's heading. Where the card opens on
+ * each flight of the number instead, the one the page keeps for its preview
+ * and for the homepage's "Your flights".
+ */
+export function cardHeadline(html: string): string {
+  const card = html.split('id="flight-answer"')[1] ?? html;
+  const heading = card.match(/<h2 class="font-display[^>]*>(.*?)<\/h2>/s)?.[1] ?? "";
+  const said = card.match(/<div data-legs/)
+    ? jsonIsland<{ seen: { headline: string } }>(html, "check-flight-config").seen.headline
+    : heading
+        .replace(/<[^>]+>/g, "")
+        .replace(/&quot;/g, '"')
+        .replace(/&#x27;|&#39;/g, "'")
+        .replace(/&lt;/g, "<")
+        .replace(/&gt;/g, ">")
+        .replace(/&amp;/g, "&");
+  return said.replace(/\u00a0/g, " ");
+}
+
+/** The rows a card or the undated page opens with where its number covers
+ * several flights: "Denver → Fort Lauderdale DEN → FLL · no plane yet About 2% chance". */
+export const legRows = (html: string): string[] =>
+  [...(html.match(/<div data-legs[\s\S]*?<\/ul>/)?.[0] ?? "").matchAll(/<li [\s\S]*?<\/li>/g)].map(
+    ([li]) =>
+      li
+        .replace(/<[^>]+>/g, " ")
+        .replace(/&lt;/g, "<")
+        .replace(/&gt;/g, ">")
+        .replace(/&#x27;|&#39;/g, "'")
+        .replace(/&amp;/g, "&")
+        .replace(/\s+/g, " ")
+        .trim()
+  );
+
 export const utc = (iso: string) => Math.floor(Date.parse(iso) / 1000);
 
 // ── dispatch helpers (shared by isolation + tenant-matrix) ──────────────────

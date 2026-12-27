@@ -59,7 +59,7 @@ import { flightLabel, labelPhrase, probTier } from "../src/components/ui/format"
 import { COUNTERS, metrics, normalizeRecentAction } from "../src/observability/metrics";
 import { createApp } from "../src/server/app";
 import { RECENT_PREFIX, RECENT_TAP_PATH } from "../src/server/recent-checks";
-import { addFleet, addFlight, addPlane, makeFreshDb, req } from "./helpers";
+import { addFleet, addFlight, addPlane, cardHeadline, makeFreshDb, req } from "./helpers";
 
 const UA = SITES.united.canonicalHost;
 const AS = SITES.alaska.canonicalHost;
@@ -888,14 +888,6 @@ const pageHtml = async (host: string, path: string) => (await get(host, path, {}
 /** The local date at `zone` of a departure, by default one seeded at now + 2 days. */
 const dateAt = (zone: string, departure = now + 2 * DAY) =>
   new Intl.DateTimeFormat("en-CA", { timeZone: zone }).format(new Date(departure * 1000));
-const plain = (html: string) =>
-  html
-    .replace(/<[^>]+>/g, "")
-    .replaceAll(" ", " ")
-    .replaceAll("&#39;", "'")
-    .replaceAll("&amp;", "&");
-const cardHeadline = (html: string) =>
-  plain(html.match(/id="flight-answer"[^>]*>.*?<h2[^>]*>(.*?)<\/h2>/s)?.[1] ?? "");
 
 describe("a row's answer", () => {
   // Each test asks for a row's answer and then for the flight page, and
