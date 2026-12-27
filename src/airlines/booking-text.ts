@@ -572,6 +572,9 @@ function tailDates(text: string, flights: FlightHit[], dates: DateHit[]): Map<Da
 const PAIR =
   /(^|[^A-Za-z0-9])([A-Z]{3})\s*(?:→|⟶|➔|➝|⇒|=>|-+>?|–|—|>|\/|\s(?:to|TO|To)\s)\s*([A-Z]{3})(?![A-Za-z0-9])/g;
 
+/** A line that holds one pair and nothing else. */
+const PAIR_LINE = new RegExp(String.raw`^\s*${PAIR.source}\s*$`);
+
 const SEAT = String.raw`\d{1,3}[A-L](?![A-Za-z0-9])`;
 /** Text that ends in the label a list of seats opens with: "Seats: ", or
  * "Seats: 24C (" where each seat comes before its flight. "Seat 24C SFO-EWR"
@@ -790,6 +793,35 @@ function routeOf(hits: AirportHit[], side: Side): [string, string] | null {
 }
 
 /**
+ * The last flight's route where only `blankTripLists` hid it: "Bags" or "Fare
+ * rules" can be a button above a flight's route, as well as a list's label.
+ * `hits` are the text's airports with nothing blanked. It is the first route
+ * after the last flight, where each `earlier` flight's stands after its number,
+ * and it goes on from where the flight before it landed, on no route flown
+ * already. It is on the flight's own line or alone on one: a list has its label
+ * or a price there, or runs on underneath.
+ */
+function routeUnderLabel(
+  text: string,
+  flights: FlightHit[],
+  hits: AirportHit[],
+  earlier: TripLeg[]
+): [string, string] | null {
+  const last = flights[earlier.length];
+  const k = hits.findIndex((h) => h.start >= last.end);
+  const [own, next] = [hits[k], hits[k + 1]];
+  if (own?.codes.length !== 2 || hits[0].start < flights[0].start) return null;
+  const [from, to] = own.codes;
+  if (earlier.some((l) => !l.origin || (l.origin === from && l.destination === to))) return null;
+  if (earlier.at(-1)?.destination !== from) return null;
+  const lines = text.split("\n");
+  const alone = (h: AirportHit) => PAIR_LINE.test(lines[h.line]);
+  if (own.line !== last.line && !alone(own)) return null;
+  if (next?.line === own.line + 1 && alone(next)) return null;
+  return [from, to];
+}
+
+/**
  * The flights in `raw`, read by `rules`. `today` is the reader's own
  * calendar day (YYYY-MM-DD), which settles a date written without its year;
  * `airport` says which codes are airports.
@@ -808,9 +840,11 @@ export function readBookingText(
   const onFlights = found.dates.filter((d) => !flights.some((f) => overlaps(f, d)));
   const tails = tailDates(text, flights, onFlights);
   const dates = onFlights.filter((d) => !tails.has(d));
-  const airports = findAirports(blankTripLists(text, flights), starts, airport).filter(
-    (a) => !flights.some((f) => overlaps(f, a)) && !dates.some((d) => overlaps(d, a))
-  );
+  const airportsIn = (t: string) =>
+    findAirports(t, starts, airport).filter(
+      (a) => !flights.some((f) => overlaps(f, a)) && !dates.some((d) => overlaps(d, a))
+    );
+  const airports = airportsIn(blankTripLists(text, flights));
   // A date on another flight's line still says which side the text writes
   // dates on, and one that heads two flights is carried to the second; an
   // airport is never carried, so another flight's line's airports say
@@ -878,7 +912,10 @@ export function readBookingText(
     const route =
       routeOf(near.own(near[routeSide]), routeSide) ??
       routeOf(near.own(near[other]), other) ??
-      routeOf(near[routeSide], routeSide);
+      routeOf(near[routeSide], routeSide) ??
+      (i > 0 && i === flights.length - 1
+        ? routeUnderLabel(text, flights, airportsIn(text), all)
+        : null);
     all.push({
       flight: `${f.carrier}${f.digits}`,
       carrier: f.carrier,

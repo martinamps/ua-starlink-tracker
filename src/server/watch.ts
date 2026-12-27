@@ -714,12 +714,14 @@ export async function watchFeed(ctx: RequestContext): Promise<Response> {
       covered,
       dayLegsBeside(cfg, ctx.reader, verdict.normalized, parsed.date, covered, true, now)
     );
-    if (others.length > 0) {
+    // On one plane throughout, naming it answers for every leg.
+    if (others.length > 0 || new Set(covered.map((l) => l.tail_number)).size > 1) {
       partial = {
         covered: covered.map((l) => ({
           origin: toIata(l.departure_airport),
           destination: toIata(l.arrival_airport),
           tail: l.tail_number,
+          aircraft: l.aircraft_type,
         })),
         others,
       };
