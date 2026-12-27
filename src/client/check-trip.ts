@@ -1,7 +1,9 @@
 /**
  * /check-trip in the browser. The pasted text is read here
  * (readBookingText) and goes nowhere: not to the server, not into the
- * address, not into storage. Each flight found is asked for the way the site
+ * address, not into storage. The flights found in it are kept with this visit,
+ * in this tab alone, so Back from one of them draws the trip again
+ * (kept-trip.ts). Each flight found is asked for the way the site
  * already asks for one flight, one at a time: an airline site the way its
  * homepage's "Your flights" does (the flight page's own sentence, from the
  * database alone), the hub with its flight box's answer, asked at an address
@@ -24,6 +26,7 @@ import { answerPath } from "./answer-path";
 import { localDay } from "./day-chips";
 import { esc } from "./esc";
 import type { CheckPages } from "./flight-search";
+import { keptTrip, tripFrom } from "./kept-trip";
 import {
   FAILED,
   FAILED_OPEN,
@@ -159,8 +162,15 @@ function elsewhereHtml(read: TripRead, config: CheckTripConfig, today: string): 
 }
 
 /** What the reader found, before any answer: a line saying so, then a row
- * for each flight; or, where it found none, what it reads. */
-export function tripResultHtml(read: TripRead, config: CheckTripConfig, today: string): string {
+ * for each flight; or, where it found none, what it reads. `again` is a trip
+ * drawn from what this visit kept, with the box empty above it: how many
+ * flights were left out isn't kept, so a full list says that it may be cut. */
+export function tripResultHtml(
+  read: TripRead,
+  config: CheckTripConfig,
+  today: string,
+  again = false
+): string {
   const whose = config.airline ? `${config.airline} ` : "";
   if (read.legs.length === 0) {
     const single = config.hub ? "/#check" : "/check-flight";
@@ -172,7 +182,11 @@ export function tripResultHtml(read: TripRead, config: CheckTripConfig, today: s
   }
   const over =
     read.over > 0 ? `; it checks the first ${TRIP_MAX_LEGS} and leaves ${read.over} out` : "";
-  const found = `Found ${plural(read.legs.length, `${whose}flight`, `${whose}flights`)} in your text${over}.`;
+  const flights = plural(read.legs.length, `${whose}flight`, `${whose}flights`);
+  const most = read.legs.length === TRIP_MAX_LEGS ? ", the most that one check takes" : "";
+  const found = again
+    ? `From the text you checked: ${flights}${most}.`
+    : `Found ${flights} in your text${over}.`;
   const rows = read.legs.map((leg, i) => legRowHtml(leg, i, config, today)).join(" ");
   return `<p class="text-sm text-primary">${esc(found)}</p> <ul class="mt-2">${rows}</ul>${elsewhereHtml(read, config, today)}`;
 }
@@ -206,6 +220,16 @@ export function wireCheckTrip(airport: AirportReader): void {
   // empty box is no check and counts nothing.
   const step = tripSteps();
 
+  const draw = (read: TripRead, again: boolean, answered: () => void) => {
+    const mine = ++run;
+    out.classList.remove("hidden");
+    out.innerHTML = tripResultHtml(read, config, localDay(), again);
+    if (button) button.disabled = !again;
+    void answerAll(read.legs, config, out, () => mine === run, answered).finally(() => {
+      if (mine === run && button) button.disabled = false;
+    });
+  };
+
   form.addEventListener("submit", (e) => {
     e.preventDefault();
     const text = box.value;
@@ -213,11 +237,13 @@ export function wireCheckTrip(airport: AirportReader): void {
       box.focus();
       return;
     }
-    const mine = ++run;
-    const today = localDay();
-    const read = readBookingText(text, config.rules, today, airport);
-    out.classList.remove("hidden");
-    out.innerHTML = tripResultHtml(read, config, today);
+    const read = readBookingText(text, config.rules, localDay(), airport);
+    try {
+      history.replaceState(keptTrip(read), "");
+    } catch {
+      // Not kept: Back then finds the box empty.
+    }
+    draw(read, false, () => step("answered"));
     step("shown");
     // Another airline's flight, named and left out on an airline site, is
     // still a flight the reader found.
@@ -227,12 +253,13 @@ export function wireCheckTrip(airport: AirportReader): void {
     // Submitting from the keyboard leaves it open over the answers on a phone.
     if (document.activeElement instanceof HTMLElement) document.activeElement.blur();
     out.scrollIntoView({ block: "start", behavior: "smooth" });
-    if (button) button.disabled = true;
-    const answered = () => step("answered");
-    void answerAll(read.legs, config, out, () => mine === run, answered).finally(() => {
-      if (mine === run && button) button.disabled = false;
-    });
   });
+
+  // Back to a trip, or a reload of it: each flight is asked for again, as the
+  // check did. Nobody pressed Check, so nothing is counted, the page stays
+  // where the browser puts it, and the button is free for another booking.
+  const kept = tripFrom(history.state, config.rules);
+  if (kept) draw(kept, true, () => {});
 }
 
 /** Each dated leg's answer, one request at a time, into its row; a leg whose
