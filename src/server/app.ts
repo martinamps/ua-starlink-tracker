@@ -72,7 +72,12 @@ import {
 } from "../airlines/flight-number";
 import { freeTermsFlying, freeTermsLatest } from "../airlines/free-terms";
 import { brandAnchor } from "../airlines/group-brands";
-import { isPartnerNumber, partnerWifi } from "../airlines/partner-numbers";
+import {
+  PARTNER_TOO,
+  isPartnerNumber,
+  partnerOddsNote,
+  partnerWifi,
+} from "../airlines/partner-numbers";
 import {
   BY_TYPE_METHOD,
   byTypeBadgeValue,
@@ -216,6 +221,7 @@ import {
   parseLegQuery,
   partField,
   plannerStoredNo,
+  readBackField,
   recordFlightLookup,
   recordLegScope,
   recordPrediction,
@@ -511,6 +517,7 @@ import {
   compareRoute,
   describeCarrierPrediction,
   emptyPlanMessage,
+  flownPairs,
   isBandShare,
   isPartnerAnswer,
   joinSentences,
@@ -636,6 +643,7 @@ import {
   type ListedType,
   resolveFleetQuery,
 } from "./fleet-search";
+import { flightDays } from "./flight-days";
 import { NOTICE_PREFIX, countNotice, createNoticeHandler } from "./flight-notice";
 import { flownAnswerFor, unheldLegs } from "./flown-answer";
 import {
@@ -1787,6 +1795,10 @@ type CheckFlightVerdict = Exclude<
 const lastSeenField = (unseen: UnseenFlight | null | undefined): { last_seen?: string | null } =>
   unseen ? { last_seen: unseen.lastSeen === null ? null : isoDateDaysAgo(0, unseen.lastSeen) } : {};
 
+/** Additive, beside odds on a number partners may fly too: whose planes the odds are about. */
+const partnerNoteField = (note: string | null | undefined): { partner_note?: string } =>
+  note ? { partner_note: note } : {};
+
 /**
  * The /api/check-flight body for an answered, non-Qatar verdict. Separate
  * from the handler so the dated permalink renders its answer card from the
@@ -1816,6 +1828,7 @@ function checkFlightBody(
         ...cancelledFields(verdict),
         ...partField(summary),
         ...notConfirmedField(verdict),
+        ...readBackField(verdict),
         flights: scheduledFlights(verdict).map((flight) =>
           checkFlightWireFlight({
             tail_number: flight.tail_number,
@@ -1862,6 +1875,7 @@ function checkFlightBody(
         ...cancelledFields(verdict),
         ...partField(summary),
         ...notConfirmedField(verdict),
+        ...readBackField(verdict),
         flights: verdict.starlink.map((s) =>
           checkFlightWireFlight({
             tail_number: s.tail_number,
@@ -1888,6 +1902,7 @@ function checkFlightBody(
         ...cancelledFields(verdict),
         ...partField(summary),
         ...notConfirmedField(verdict),
+        ...readBackField(verdict),
         flights: [],
         fallback: { segments: verdict.segments },
         ...sameDayAlternatives(reader, verdict, date),
@@ -1954,6 +1969,7 @@ function checkFlightBody(
               : `${assignmentNote}${coldEstimate(pred.probability, pred.method, verdict.normalized)}`,
           verdict
         ),
+        ...partnerNoteField(verdict.partnerNote),
         ...legField(verdict),
         ...cancelledFields(verdict),
         flights: [],
@@ -2201,6 +2217,7 @@ async function checkAnyFlight(
         confidence: pred.confidence,
         n_recent_observations: pred.n_recent_observations,
         reason: withLegNote(lead ? `${lead}${history}` : capitalize(history), verdict),
+        ...partnerNoteField(verdict.partnerNote),
         ...legField(verdict),
         ...cancelledFields(verdict),
         flights: [],
@@ -2376,6 +2393,7 @@ const apiPredictFlight: Handler = ({ req, url, reader, getReader, tenant, site }
     method: pred.method,
     n_observations: pred.n_observations,
     n_recent_observations: pred.n_recent_observations,
+    ...partnerNoteField(partnerOddsNote(asked)),
     page: page(),
   });
 };
@@ -5466,9 +5484,9 @@ interface FlightFactsOptions {
    * and goes with who last asked, which is not a change to date a page by. */
   storedSightings?: boolean;
   /** Work out the departures expected before the assigned one that we have
-   * no answer for: the undated page's opening. Off elsewhere: the answer
-   * key leaves a departure's date out on purpose, and a dated page answers
-   * for its own date. */
+   * no answer for, and the two days its top lines are for: the undated page's
+   * opening. Off elsewhere: the answer key leaves a departure's date out on
+   * purpose, and a dated page answers for its own date. */
   unheldDepartures?: boolean;
 }
 
@@ -5504,15 +5522,15 @@ function buildFlightFacts(
   // One row per physical departure, newest assignment first, then the same
   // equipped test the date lookup answers with: a swap onto a non-Starlink
   // tail replaces the stale Starlink row instead of listing both.
-  const slots = reader
+  const allSlots = reader
     .getDepartureSlots({
       from: now,
       to: now + DEPARTURE_WINDOW_HOURS * 3600,
       partners: true,
       flightNumbers: variants,
     })
-    .filter((f) => AIRPORT_CODE_RE.test(f.departure_airport))
-    .slice(0, 5);
+    .filter((f) => AIRPORT_CODE_RE.test(f.departure_airport));
+  const slots = allSlots.slice(0, 5);
   const stored = opts.storedSightings
     ? storedDepartures(cfg, reader, flightNumber, slots, now).filter(
         (d) => d.departure <= now + DEPARTURE_WINDOW_HOURS * 3600
@@ -5630,6 +5648,65 @@ function buildFlightFacts(
   const unheld = opts.unheldDepartures
     ? unheldBeforeLead(cfg, reader, flightNumber, variants, nextAssigned, leg, now, passed)
     : [];
+  const days = opts.unheldDepartures
+    ? flightDays({
+        now,
+        lead: nextAssigned,
+        unheld,
+        // One leg a day needs no second reading: a day without it is unknown.
+        otherLegs:
+          !leg && nextAssigned && flownPairs(reader, flightNumber, now).length > 1
+            ? unheldBeforeLead(
+                cfg,
+                reader,
+                flightNumber,
+                variants,
+                nextAssigned,
+                leg,
+                now,
+                passed,
+                now + DEPARTURE_WINDOW_HOURS * 3600
+              )
+            : [],
+        // Past the five the list below shows: a day's last leg can be the sixth.
+        held: [
+          ...allSlots
+            .filter((s) => onLeg(s, leg))
+            .flatMap((s) =>
+              s.arrival_airport
+                ? [
+                    {
+                      origin: toIata(s.departure_airport),
+                      destination: toIata(s.arrival_airport),
+                      departure: s.departure_time,
+                      answer: () =>
+                        nextAssigned?.departure === s.departure_time &&
+                        nextAssigned.origin === toIata(s.departure_airport)
+                          ? nextAssigned
+                          : assignedDeparture(cfg, reader, flightNumber, s, now),
+                    },
+                  ]
+                : []
+            ),
+          ...stored
+            .filter((d) =>
+              onLeg({ departure_airport: d.origin, arrival_airport: d.destination }, leg)
+            )
+            .map((d) => ({
+              origin: d.origin,
+              destination: d.destination,
+              departure: d.departure,
+              answer: () => d,
+            })),
+        ],
+        cancelledOn: (date) =>
+          cfg.code === "QR"
+            ? []
+            : cancelledLegsOn(cfg, reader, flightNumber, date).filter((c) =>
+                onLeg({ departure_airport: c.origin, arrival_airport: c.destination }, leg)
+              ),
+      })
+    : [];
   if (!leg && nextAssigned) {
     const opened = legOf({
       departure_airport: nextAssigned.origin,
@@ -5674,6 +5751,7 @@ function buildFlightFacts(
     upcoming,
     nextAssigned,
     ...(unheld.length > 0 ? { unheld } : {}),
+    ...(days.length > 0 ? { days } : {}),
     ...(unheld.length > 0 && aircraftSite ? { unfinishedTypes: reader.getUnfinishedTypes() } : {}),
     ...withOddsNote(flightOddsNote(cfg, reader, flightNumber, leg, null, "page")),
     siblings,
@@ -5793,7 +5871,6 @@ function permalinkPrediction(
   if (!cfg.flightHistoryModel) return null;
   if (permalinkConversion(reader, cfg, flightNumber, leg)) return null;
   try {
-    if (partnerInPlaceOfOdds(reader, flightNumber)) return null;
     const p = predictLegOrFlight(reader, flightNumber, leg?.origin, leg?.destination);
     return {
       probability: p.probability,
@@ -5968,7 +6045,7 @@ function permalinkTypeRule(
   leg?: LegQuery
 ): FlightFacts["typeRule"] {
   if (cfg.flightHistoryModel) {
-    const partner = partnerInPlaceOfOdds(reader, flightNumber);
+    const partner = partnerInPlaceOfOdds(reader, flightNumber, { leg });
     if (partner) return partnerRule(partner.reason);
     const conv = permalinkConversion(reader, cfg, flightNumber, leg);
     return conv
@@ -5992,6 +6069,7 @@ function permalinkTypeRule(
         probability: pen.pct,
         label: answer.sf.label,
         ...(aircraft ? { aircraft: aircraft.sentence } : {}),
+        ...(aircraft?.brief ? { brief: aircraft.brief } : {}),
         ...(aircraft?.count ? { count: quotedCount(aircraft.count) } : {}),
         ...withUnseen(answer.unseen ? { lastSeen: answer.unseen.lastSeen } : null),
         ...(isBandShare(answer)
@@ -6009,6 +6087,7 @@ function permalinkTypeRule(
           probability: null,
           label: "",
           aircraft: answer.aircraft.sentence,
+          ...(answer.aircraft.brief ? { brief: answer.aircraft.brief } : {}),
           ...(answer.aircraft.count ? { count: quotedCount(answer.aircraft.count) } : {}),
         }
       : null;
@@ -6061,7 +6140,8 @@ function flightMetaAnswer(
   // raw check tally is checks, not departures.
   const modelled = facts.prediction;
   if (modelled && modelled.n_observations > 0) {
-    return ` ${capitalize(flightShare(modelled.probability, flightNumber))}.`;
+    const shared = isPartnerNumber(flightNumber) ? ` ${PARTNER_TOO}` : "";
+    return ` ${capitalize(flightShare(modelled.probability, flightNumber))}.${shared}`;
   }
   // Where our readings show no Wi-Fi, they come last, after the answer the
   // page itself opens with.
@@ -6131,7 +6211,7 @@ export function datedPageLines(
   const after = answer.firm
     ? `${plane ? ` ${plane}` : ""}${answer.left ? "" : ` ${SWAP_CAVEAT}`}`
     : forecast
-      ? ` ${forecastNote(dated.body, answerCtx)}`
+      ? ` ${dated.body.partner_note ? PARTNER_TOO : forecastNote(dated.body, answerCtx)}`
       : answer.rest
         ? ` ${answer.rest}`
         : "";
@@ -7281,7 +7361,10 @@ const checkFlightPage: Handler = async (ctx) => {
       // The card can still answer the date from stored data; its lines go with it.
       const ownDate = datedPageLines(ctx.site, undefined, dated);
       const rule = permalinkTypeRule(reader, cfg, fn);
-      const unknown = unknownFlightMeta(fn, cfg, !!rule?.partner);
+      // This page gives no figure. Where checks of ours price the number, its
+      // dated pages say the odds aren't a partner's, and this one who may fly it.
+      const partner = !!rule?.partner || (!!cfg.flightHistoryModel && isPartnerNumber(fn));
+      const unknown = unknownFlightMeta(fn, cfg, partner);
       const ruleUnseen = date ? null : (rule?.unseen ?? null);
       // Qatar's flights are read from its schedule, where neverSeen doesn't look.
       const askNumber =
@@ -7310,7 +7393,7 @@ const checkFlightPage: Handler = async (ctx) => {
           unknownFlight: fn,
           ...withUnseen(ruleUnseen),
           ...(askNumber ? { neverSeen: true } : {}),
-          ...(rule?.partner ? { partner: true } : {}),
+          ...(partner ? { partner: true } : {}),
           noticeKey: pageNoticeKey(ctx, dated),
           flightScore: unitedFlightScore(ctx, cfg, reader),
         }

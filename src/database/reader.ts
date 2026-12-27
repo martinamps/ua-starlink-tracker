@@ -127,6 +127,7 @@ import {
   type StarlinkEdgeRow,
   type SubfleetPenetration,
   type TypeProgress,
+  type TypeRuleCount,
   type UnequippedAssignment,
   type VerificationObservation,
   type VerificationSource,
@@ -211,6 +212,7 @@ import {
   requeueNamedTail,
   routeHasData,
   routeIsRecent,
+  typeRuleCounts,
   unfinishedRuleTypes,
   warmFleetPageData,
   warmPopularFlights,
@@ -632,6 +634,8 @@ export interface ScopedReader {
   /** Aircraft families, a partner's included, that count by their type and are
    * not whole today (unfinishedRuleTypes); none on the hub. */
   getUnfinishedTypes(): string[];
+  /** The figures behind it, for every such family; none on the hub. */
+  getTypeRuleCounts(): TypeRuleCount[];
   /** Aircraft of the family this site lists as equipped; 0 on the hub. */
   getNamedOfType(family: string): number;
   /** The airline's roster lap polls this tail (rosterPollLap): a plane of
@@ -1060,12 +1064,14 @@ function buildReader(db: Database, scope: Scope): ScopedReader {
     getFlaggedLogRows: (v, d) => getFlaggedLogRows(db, withOperatingPartners(airlines), v, d),
     getListedSightingsBetween: (s, e) => getListedSightingsBetween(db, airlines, s, e),
     getUnfinishedTypes: () => (scope === "ALL" ? [] : unfinishedRuleTypes(db, flown)),
+    getTypeRuleCounts: () => (scope === "ALL" ? [] : flown.flatMap((a) => typeRuleCounts(db, a))),
     getAirlineTypeCount: (family) => (scope === "ALL" ? null : airlineTypeCount(db, scope, family)),
     getLeftOutType: (family) => (scope === "ALL" ? null : leftOutTypeCount(db, scope, family)),
     getNamedOfType: (family) => (scope === "ALL" ? 0 : namedOfType(db, scope, family)),
     isRosterLapTail: (tail) => scope !== "ALL" && isRosterLapTail(db, scope, tail),
     getTailStarlinkFlag: (tail, airline) => tailStarlinkFlag(db, tail, airline),
-    getFlownAssignmentHistory: (v, d) => getFlownAssignmentHistory(db, airlines, v, d),
+    getFlownAssignmentHistory: (v, d) =>
+      getFlownAssignmentHistory(db, withOperatingPartners(airlines), v, d),
     getOldestAssignmentDate: () => getOldestAssignmentDate(db, airlines),
     getListedSince: (tail) => getListedSince(db, withOperatingPartners(airlines), tail),
     getHeldLegDays: (v, from, to) =>

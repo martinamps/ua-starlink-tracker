@@ -17,7 +17,7 @@ export interface LegDraw {
   type: string;
   source: "log" | "adsb";
   /** Last seen on the flight too long before it left to say this plane flew it
-   * (flownConfirmed), and not seen flying it. The odds weigh it all the same. */
+   * (seenNearDeparture), and not seen flying it. The odds weigh it all the same. */
   assigned?: true;
 }
 

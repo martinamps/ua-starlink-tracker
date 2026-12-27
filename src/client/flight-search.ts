@@ -114,6 +114,8 @@ export interface CheckAnyBody {
   airline?: string;
   reason?: string;
   message?: string;
+  /** Whose planes the odds are about, on a number partners may fly too. */
+  partner_note?: string;
   flights?: unknown;
   /** What the count of the plane rests on, where the sheet's listing alone. */
   listing?: { note: string };
@@ -234,7 +236,7 @@ export function checkAnyHtml(d: CheckAnyBody, community: boolean, tracked: strin
   }
   const { label, cls } = verdictLabel(d);
   const ahead = hubYesAhead(d);
-  return `<span class="${cls}">${esc(label)}</span> · ${esc(d.airline || "")} · ${sentence}${ahead ? `${sentence.endsWith(".") ? "" : "."} ${wholeDates(esc(ahead.brief))}` : ""}`;
+  return `<span class="${cls}">${esc(label)}</span> · ${esc(d.airline || "")} · ${sentence}${ahead ? `${sentence.endsWith(".") ? "" : "."} ${wholeDates(esc(ahead.brief))}` : ""}${d.partner_note ? ` ${esc(d.partner_note)}` : ""}`;
 }
 
 /** The colours a check-any label takes; "Your flights" keeps one by name. */
@@ -279,9 +281,11 @@ function verdictLabel(d: CheckAnyBody): AnswerLead {
     // A plane the community sheet lists and our checks never verified. Only
     // United's answers tell the two apart: elsewhere "likely" is a type's rule.
     const probably = d.airline === "United Airlines" && d.confidence === "likely";
-    // Alaska's plane is on our list alone: its types with Starlink on every
-    // plane answer "type". Hawaiian's still answer "likely" by their type.
-    const likely = d.airline === "Alaska Airlines" && d.confidence === "likely";
+    // Alaska's or Hawaiian's plane is on our list alone: their types with
+    // Starlink on every plane answer "type".
+    const likely =
+      (d.airline === "Alaska Airlines" || d.airline === "Hawaiian Airlines") &&
+      d.confidence === "likely";
     const yes = probably
       ? "Probably Starlink"
       : likely

@@ -18,7 +18,8 @@
  * UA6376. The published schedules put partners on UA6455 up (Airlink's UA6475,
  * flydubai's UA6532, Lufthansa's UA8839) and none of United's own; neither
  * source shows a flight on UA6380-6454. UA8100-8299 is two things: partners
- * are sold there, and our records show United's own charters and ferries.
+ * are sold there (at least 69 of the 200), and our records show United's own
+ * charters and ferries, on another route each time.
  *
  * Aer Lingus's, from the published schedules of 26 Dec 2026: its own flights
  * end at EI3930, and every number seen from EI7000 up is American's or British
@@ -31,16 +32,13 @@ interface PartnerBlock {
   to: number;
   /** "mostly": partners were seen flying it. "maybe": nobody was. */
   partners: "mostly" | "maybe";
-  /** The airline's own charters and ferries fly here too, often with no plane
-   * on record: any record of ours is then taken for one of its own. */
-  ownCharters?: true;
 }
 
 const PARTNER_BLOCKS: Record<string, readonly PartnerBlock[]> = {
   // Above the numbers United flies itself or as United Express (OWN_NUMBERS).
   UA: [
     { from: 6380, to: 8099, partners: "mostly" },
-    { from: 8100, to: 8299, partners: "maybe", ownCharters: true },
+    { from: 8100, to: 8299, partners: "maybe" },
     { from: 8300, to: 9999, partners: "mostly" },
   ],
   AS: [
@@ -64,9 +62,6 @@ const blockOf = (fn: string): PartnerBlock | null => {
   return m ? partnerBlock(m[1], Number(m[2])) : null;
 };
 
-/** The number's block holds the airline's own charters as well. */
-export const inCharterBlock = (fn: string): boolean => blockOf(fn)?.ownCharters === true;
-
 /** The ticket number (UA8839, AS4618) is in a block partners fly, or may. */
 export const isPartnerNumber = (fn: string): boolean => blockOf(fn) !== null;
 
@@ -85,3 +80,13 @@ export const partnerWifi = (fn: string): string =>
 /** The whole answer to give for one: no odds, and who can say more. */
 export const partnerWifiUnknown = (fn: string): string =>
   `${partnerWifi(fn)} Your booking names the airline that flies it.`;
+
+/** partnerOddsNote for a search description, which has room for a few words. */
+export const PARTNER_TOO = "A partner airline may fly it too.";
+
+/** What to say beside odds that a partner's number keeps, since the airline
+ * flew it too: whose planes they are about. Null for every other number. */
+export const partnerOddsNote = (fn: string): string | null =>
+  isPartnerNumber(fn)
+    ? `These odds are only for ${ownPlanes(fn)}. A partner airline may fly ${fn} too, and we can't tell which Wi-Fi a partner's plane has. Your booking names the airline that flies it.`
+    : null;

@@ -5,7 +5,7 @@
  * same united.com page again: N13954 on 18 Dec 2026, read for UA3818 at
  * 05:53:07 (the page showed N29984), named by a calendar feed for UA32 at
  * 05:53:37, read for UA3818 again at 05:54:37. The real discovery batch and
- * calendar lookup run here against a stand-in checker and a fake clock: no
+ * calendar's own request run here against a stand-in checker and a fake clock: no
  * test reaches united.com, FR24 or any other host.
  */
 
@@ -20,15 +20,17 @@ import {
   spyOn,
   test,
 } from "bun:test";
-import type { AssignmentLogRow } from "../src/database/assignment-log";
+import { SITES } from "../src/airlines/registry";
+import { logFlightAssignments } from "../src/database/assignment-log";
 import { setMeta } from "../src/database/database";
-import { createReaderFactory } from "../src/database/reader";
 import { DAY_SEC } from "../src/database/sql/windows";
 import { type VerifyPlaneDeps, runDiscoveryBatch } from "../src/scripts/fleet-discovery";
 import type { StarlinkCheckResult } from "../src/scripts/united-starlink-checker";
-import { loggedTailLookup } from "../src/server/watch";
-import { makeFreshDb, utc } from "./helpers";
+import { createApp } from "../src/server/app";
+import { bodyOf, makeFreshDb, utc } from "./helpers";
 
+const UA = SITES.united.canonicalHost;
+const DEP_DATE = "2026-12-18";
 const TAIL = "N13954";
 const OTHER = "N29984";
 const T0 = utc("2026-12-18T05:53:07Z");
@@ -138,20 +140,15 @@ function seed(opts: { status?: "negative" | "unknown"; pageShows?: string } = {}
     ],
   });
 
-  const ua32: AssignmentLogRow = {
-    airline: "UA",
+  const ua32 = {
     flight_number: "UA32",
-    dep_date: "2026-12-18",
     departure_airport: "KLAX",
     arrival_airport: "RJAA",
-    tail_number: TAIL,
-    starlink: 0,
     departure_time: T0 + 18 * HOUR,
     arrival_time: T0 + 30 * HOUR,
-    first_seen: T0 - 6 * HOUR,
-    last_seen: T0 - HOUR,
   };
-  const reader = createReaderFactory(db)("UA");
+  logFlightAssignments(db, "UA", TAIL, [ua32], T0 - HOUR);
+  const app = createApp(db);
 
   return {
     db,
@@ -164,8 +161,8 @@ function seed(opts: { status?: "negative" | "unknown"; pageShows?: string } = {}
         }
       ).next_check_after,
     async calendarRead() {
-      const now = Math.floor(Date.now() / 1000);
-      await loggedTailLookup([ua32])(reader, "32", "2026-12-18", 0, 0, now);
+      const { status } = await bodyOf(app, `/cal/${ua32.flight_number}/${DEP_DATE}.ics`, UA);
+      expect(status).toBe(200);
     },
   };
 }

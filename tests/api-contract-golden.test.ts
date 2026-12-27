@@ -16,6 +16,7 @@ import { setAssignmentFetcher } from "../src/api/flight-verdict";
 import { Fr24UnavailableError } from "../src/api/flightradar24-api";
 import { qatarEquipmentToWifi } from "../src/api/qatar-status";
 import { addDaysISO } from "../src/api/qatar-verdict";
+import { logResolvedAssignments } from "../src/database/assignment-log";
 import { upsertQatarEquipmentHistory, upsertQatarSchedule } from "../src/database/database";
 import { createApp } from "../src/server/app";
 import { airportLocalDate } from "../src/utils/airport-tz";
@@ -61,6 +62,7 @@ const FR24: Record<string, Leg[] | "down"> = {
   UA1006: [leg("N3005", "IAH", "ORD", at(D1, "14:00"))],
   UA1007: [leg("N3999", "IAH", "SFO", at(D1, "14:00"))],
   UA1008: "down",
+  UA1011: "down",
 };
 
 function observations(db: Database, fn: string, tails: [string, 0 | 1][]): void {
@@ -141,6 +143,14 @@ function seed(): Database {
   addFlight(db, "N3004", "UA1004", "ORD", at(D1, "20:00"), { arrivalAirport: "DEN" });
   // FR24 no: a settled-negative roster tail.
   addFleet(db, "N3005", "negative", { verifiedWifi: "Thales", verifiedAt: 1 });
+  // A yes that an hour-old lookup stored, for a flight whose lookup now fails.
+  logResolvedAssignments(
+    db,
+    ["UA"],
+    "UA1011",
+    [leg("N3001", "IAH", "DEN", at(D1, "22:00"))],
+    NOW - 3600
+  );
   // Informed prediction.
   observations(db, "UA1009", [
     ["N3101", 1],
@@ -214,6 +224,7 @@ const UA_FLIGHTS: [string, string][] = [
   ["UA1006", D1], // fr24 no
   ["UA1007", D1], // fr24 unknown tail → prediction
   ["UA1008", D1], // fr24 outage → degraded prediction
+  ["UA1011", D1], // fr24 outage → the last lookup's plane (read_back)
   ["UA1009", FAR], // informed prediction
   ["UA1010", FAR], // cold prediction
   ["UA1010", PAST], // past date
@@ -506,6 +517,7 @@ describe("public flight-lookup contracts", () => {
       '"confidence":"verified"',
       '"confidence":"likely"',
       '"method":"fr24_tail_lookup"',
+      '"read_back"',
       '"confidence":"predicted"',
       '"sameDayAlternatives"',
       '"basis":"history"',

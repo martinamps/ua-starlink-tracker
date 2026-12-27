@@ -41,9 +41,14 @@ export type WatchVerdict =
        * every plane that can fly it has Starlink, or we have no recent record
        * of the number. The title after the number, and the line below. */
       said?: { title: string; line: string };
+      /** Whose planes the odds are about, on a number partners may fly too. */
+      partnerNote?: string;
     }
   | {
       state: "yes";
+      /** Too many such answers break for this one to be told as a fact: why
+       * (ahead-shares.ts). The title then says "planned", as the page does. */
+      planned?: string;
       tail: string;
       aircraft: string | null;
       confidence: "verified" | "type" | "likely";
@@ -59,6 +64,8 @@ export type WatchVerdict =
     }
   | {
       state: "no";
+      /** As a yes's `planned`: the title then says "so far". */
+      soFar?: string;
       tail: string | null;
       aircraft: string | null;
       wifi: string | null;
@@ -186,6 +193,16 @@ export function legRows(
   return history.filter((h) => toIata(h.departure_airport) === at);
 }
 
+/** Rows in first-seen order, less a plane's second row of one departure: a
+ * partner's flight is logged under its own code and under the number's. */
+const firstSightings = (rows: readonly AssignmentLogRow[]) =>
+  rows.filter(
+    (r, i) =>
+      rows.findIndex(
+        (o) => o.tail_number === r.tail_number && o.departure_time === r.departure_time
+      ) === i
+  );
+
 /** Tails seen on the leg, in first-seen order. */
 function legTails(history: readonly AssignmentLogRow[], dep: string | null): string[] {
   const rows = legRows(history, dep);
@@ -248,11 +265,13 @@ export function watchSummary(input: WatchIcsInput): string {
     case "yes": {
       const route = dep && arr ? ` ${toIata(dep)}→${toIata(arr)}` : "";
       const aircraft = verdict.aircraft ? ` (${verdict.aircraft})` : "";
-      const mark = verdict.probably
-        ? "Probably Starlink:"
-        : verdict.likely
-          ? "Likely Starlink:"
-          : "Starlink ✅";
+      const mark = verdict.planned
+        ? "Starlink planned:"
+        : verdict.probably
+          ? "Probably Starlink:"
+          : verdict.likely
+            ? "Likely Starlink:"
+            : "Starlink ✅";
       body = input.partial
         ? `${fn} · ${mark} ${partialTitle(input.partial)}`
         : `${fn}${route} · ${mark} ${verdict.tail}${aircraft}`;
@@ -260,7 +279,7 @@ export function watchSummary(input: WatchIcsInput): string {
     }
     case "no": {
       const wifi = isNoWifi(verdict.wifi) ? "no WiFi" : (verdict.wifi?.trim() ?? null);
-      body = `${flight} · ${verdict.unconfirmed ? "Starlink not confirmed" : "No Starlink"}${verdict.part ? ` on ${verdict.part.leg.replace(" → ", "→")}` : ""}${aircraftSuffix(
+      body = `${flight} · ${verdict.unconfirmed ? "Starlink not confirmed" : verdict.soFar ? "No Starlink so far" : "No Starlink"}${verdict.part ? ` on ${verdict.part.leg.replace(" → ", "→")}` : ""}${aircraftSuffix(
         [verdict.tail, verdict.unconfirmed ? null : wifi]
       )}`;
       break;
@@ -371,18 +390,20 @@ export function watchDescription(input: WatchIcsInput): string[] {
                   ? `${pending} ${capitalize(flightShare(verdict.probability, fn, verdict.observations))}.`
                   : `${pending} ${coldShare(verdict.probability, fn)}.`))
       );
+      if (verdict.partnerNote) lines.push(verdict.partnerNote);
       break;
     case "yes":
       lines.push(
-        `Aircraft: ${verdict.tail}${verdict.aircraft ? ` (${verdict.aircraft})` : ""} — ${verdict.typed ?? `Starlink ${verdict.confidence === "verified" ? "verified" : (verdict.listedStatus ?? "listed, not yet verified")}.`}`
+        `${verdict.planned ? "Planned aircraft" : "Aircraft"}: ${verdict.tail}${verdict.aircraft ? ` (${verdict.aircraft})` : ""} — ${verdict.typed ?? `Starlink ${verdict.confidence === "verified" ? "verified" : (verdict.listedStatus ?? "listed, not yet verified")}.`}`
       );
       if (verdict.probably?.why) lines.push(verdict.probably.why);
+      if (verdict.planned) lines.push(verdict.planned);
       if (input.partial) {
         lines.push(
           notWholeFlight(
             input.partial,
             input.now,
-            verdict.probably || verdict.likely ? "this" : "the yes"
+            verdict.planned || verdict.probably || verdict.likely ? "this" : "the yes"
           )
         );
         lines.push(...new Set(input.partial.others.flatMap((l) => l.unconfirmed ?? [])));
@@ -393,6 +414,7 @@ export function watchDescription(input: WatchIcsInput): string[] {
         `Aircraft: ${verdict.tail ?? "assigned"}${verdict.aircraft ? ` (${verdict.aircraft})` : ""} — ${verdict.unconfirmed ? "Starlink not confirmed" : `${describeNonStarlinkWifi(verdict.wifi)}, not Starlink`}.`
       );
       if (verdict.unconfirmed) lines.push(`${verdict.unconfirmed} ${UNCONFIRMED_ADVICE}`);
+      if (verdict.soFar) lines.push(verdict.soFar);
       if (verdict.part) {
         const { leg, rest } = verdict.part;
         lines.push(`That is the ${leg} leg only.${rest ? ` ${rest}` : ""}`);
@@ -406,7 +428,7 @@ export function watchDescription(input: WatchIcsInput): string[] {
 
   if (onLeg.length > 0) {
     lines.push("", "Assignment history:");
-    for (const r of onLeg) {
+    for (const r of firstSightings(onLeg)) {
       lines.push(`${r.tail_number} first seen assigned ${formatLocal(r.first_seen, dep)}`);
     }
   }
@@ -664,10 +686,33 @@ export function flownConfirmed(
   );
 }
 
+/**
+ * "Close to departure" in words. One still on the flight at departure is
+ * re-read every 1 to 1.5 hours, so it was seen inside two; a longer silence
+ * before departure is a missed read or a plane that moved off, and every
+ * surface then says "was assigned", never that the plane flew it.
+ */
+const CLOSE_TO_DEPARTURE_SEC = 2 * 3600;
+
+/** Was the record seen on the flight close to its departure: flownConfirmed's
+ * stricter half, the only record told as the plane that flew. */
+export function seenNearDeparture(record: Parameters<typeof flownConfirmed>[0]): boolean {
+  return (
+    flownConfirmed(record) &&
+    record.departure_time !== null &&
+    record.last_seen >= record.departure_time - CLOSE_TO_DEPARTURE_SEC
+  );
+}
+
 /** A flown yes in the title: as sure as the least sure plane it names. */
 function flownMark(records: readonly AssignmentLogRow[]): string {
-  const yes = records.filter((r) => r.starlink === 1);
-  return yes.some((r) => r.starlink_unverified)
+  const yes = records.filter((r) => r.starlink === 1 && flownConfirmed(r));
+  const probably = yes.some((r) => r.starlink_unverified);
+  // Last seen on the flight hours before it left: the page says no more either.
+  if (!yes.every(seenNearDeparture)) {
+    return `${probably ? "probably " : ""}was assigned a Starlink plane:`;
+  }
+  return probably
     ? "probably Starlink"
     : yes.some((r) => r.starlink_listed)
       ? "likely Starlink"
@@ -693,7 +738,9 @@ export function flownSummary(
     return `Flown: ${flight} · ${tail}, counted as Starlink then, count since taken back`;
   }
   return record.starlink === 0
-    ? `Flown: ${flight} · No Starlink (${tail})`
+    ? seenNearDeparture(record)
+      ? `Flown: ${flight} · No Starlink (${tail})`
+      : `Flown: ${flight} · was assigned a plane without Starlink: ${tail}`
     : `Flown: ${flight} · ${tail}, Starlink not recorded`;
 }
 
@@ -734,7 +781,13 @@ function flownLegsSummary(fn: string, records: readonly AssignmentLogRow[]): str
   const yes = legsAnswering(legs, true);
   if (yes) return `Flown: ${fn} · ${flownMark(records)} ${partialTitle(yes)}`;
   const no = legsAnswering(legs, false);
-  if (no) return `Flown: ${fn} · No Starlink: ${partialTitle(no)}`;
+  if (no) {
+    const near = records
+      .filter((r) => r.starlink === 0 && flownConfirmed(r))
+      .every(seenNearDeparture);
+    const mark = near ? "No Starlink:" : "was assigned planes without Starlink:";
+    return `Flown: ${fn} · ${mark} ${partialTitle(no)}`;
+  }
   const pairs = legs.map((l) => `${l.origin}→${l.destination}`).join(" and ");
   return `${records.some(flownConfirmed) ? "Flown" : "Date passed"}: ${fn} · Starlink unknown for ${pairs}`;
 }
@@ -795,7 +848,7 @@ export function flownDescription(input: FlownWatchInput): string[] {
     }
     lines.push("", "Assignment history:");
     for (const record of legs) {
-      for (const r of legRows(history, record.departure_airport)) {
+      for (const r of firstSightings(legRows(history, record.departure_airport))) {
         lines.push(
           `${label(record)}${r.tail_number} first seen assigned ${formatLocal(r.first_seen, record.departure_airport)}`
         );

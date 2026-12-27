@@ -240,7 +240,7 @@ describe("an undated page asked about one leg", () => {
     const leg = opening(await html("/check-flight/UA700?origin=DEN&destination=ORD"));
     expect(whole).toContain("UA700 covers two flights.");
     expect(leg.match(ODDS)?.[1]).not.toBe(predictFlightFigure());
-    expect(legRows(whole)[1]).toEndWith(`Chance: ${leg.match(ODDS)?.[1]}`);
+    expect(legRows(whole)[1]).toEndWith(` ${leg.match(ODDS)?.[1]} chance`);
     expect(whole).toMatch(/The chances weigh recent UA700 flights, as of [A-Z][a-z]+ \d{1,2}, /);
   });
 });

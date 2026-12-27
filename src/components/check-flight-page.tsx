@@ -27,6 +27,8 @@ import { AIRPORT_TZ, airportTimezone, flightDateWindow } from "../utils/airport-
 import { article } from "../utils/grammar";
 import { watchFeedEnabled } from "../utils/ics";
 import { PopularFlightsLinks } from "./atoms";
+import { briefAnswer, briefOpening, briefOtherDates } from "./check-flight/brief";
+import { DayList } from "./check-flight/day-list";
 import {
   ExtensionLine,
   HIDDEN_WHERE_EXTENSION_LINE,
@@ -54,7 +56,13 @@ import type {
   InvalidFlightQuery,
 } from "./check-flight/types";
 import { BOOKING_CHECK, type UnseenFlight, unseenLead, unseenRule } from "./check-flight/unseen";
-import { otherDatesLine, typeSettled, undatedOpening, usualAnswer } from "./check-flight/usual";
+import {
+  oddsPartnerNote,
+  otherDatesLine,
+  typeSettled,
+  undatedOpening,
+  usualAnswer,
+} from "./check-flight/usual";
 import { Faq, type FaqEntry, JsonLd, breadcrumbJsonLd, scriptSafeJson } from "./faq";
 import { FlightSearchForm } from "./flight-search-form";
 import { freeAccess } from "./is-starlink-free-page";
@@ -475,9 +483,10 @@ export default function CheckFlightPage({
         ? `We combine ${shortName}'s own status data, public fleet data and the aircraft seen on each flight.`
         : "We combine public fleet data, rollout updates and the aircraft seen on each flight.";
   // A date brings one of these an answer only if one of its own planes shows.
-  // A number our records already show on one is no partner's, and the page's
-  // answer says so.
-  const partnersFly = !!fn && (flight ? !!flight.typeRule?.partner : partner);
+  // Alaska's numbers that our records show on one are no partner's; United's
+  // charters share theirs, so the odds there say whose planes they are about.
+  const oddsPartners = flight ? oddsPartnerNote(flight) : null;
+  const partnersFly = !!fn && (flight ? !!flight.typeRule?.partner || !!oddsPartners : partner);
   const faq: FaqEntry[] = [
     {
       q: `How do I check if ${fn ?? `my ${shortName} flight`} has Starlink?`,
@@ -520,16 +529,19 @@ export default function CheckFlightPage({
   // An assigned next departure with a settled aircraft opens the page; the
   // odds then describe the other dates instead of standing in for an answer.
   const assigned = !invalid && !answer ? (flight?.nextAssigned ?? null) : null;
-  // The verdict reads as one, in the answer card's colors, and not as the grey
-  // of a description: the word first, then the sentence that keeps it true.
+  // The day lines above carry the verdict; this is the sentence that keeps the
+  // first of them true, in the grey of a description. A green yes, for today,
+  // was what a reader who flies tomorrow took away.
   // A departure expected sooner on a plane we have no answer for opens the page
   // in the assigned one's place: a later day's yes must not be the first word.
   // A cancelled one does so too where no plane is assigned.
   const unheld = !invalid && !answer ? (flight?.unheld?.[0] ?? null) : null;
+  const names = [cfg.shortName, cfg.name, airlineName];
   const otherDates =
     flight && (assigned || unheld)
-      ? otherDatesLine(flight, [cfg.shortName, cfg.name, airlineName])
+      ? (briefOtherDates(flight, names) ?? otherDatesLine(flight, names))
       : null;
+  const opening = flight && briefOpening(flight, timing, airlineName);
   const lead = !flight
     ? null
     : assigned
@@ -578,6 +590,7 @@ export default function CheckFlightPage({
         <LegAnswers
           flightNumber={flight.flightNumber}
           legs={legs}
+          days={flight.days ?? []}
           cities={citiesOf(legs)}
           lookedUp={lookedUp?.next}
         />
@@ -592,27 +605,22 @@ export default function CheckFlightPage({
         ) : null}
         {!assigned && (
           <p className="mx-auto mt-3 max-w-2xl text-sm text-muted text-pretty">
-            {`${oddsDated} ${undatedLine(timing, airlineName)}`}
+            {`${oddsDated} ${oddsPartners ?? undatedLine(timing, airlineName)}`}
           </p>
         )}
       </>
     ) : null;
+  // The day before the answer: most readers come from a search engine, with no
+  // date asked, and would take the next departure's answer as their own.
+  const days = lead && !legs ? (flight?.days ?? []) : [];
   const dek =
     invalid || answer || legs ? undefined : lead ? (
       <span
         {...(lookedUp ? { id: "next-flight", "aria-live": "polite", "aria-atomic": true } : {})}
-        className="text-primary"
+        className="text-sm"
         data-verdict={assignedKind ?? undefined}
       >
-        <strong
-          className={
-            assignedKind === "yes" && assigned?.verified
-              ? "font-semibold text-success"
-              : "font-semibold"
-          }
-        >
-          {verdict}
-        </strong>
+        <strong className="font-normal">{verdict}</strong>
         {lookedUp ? (
           <>
             <span id="next-flight-why">{lookedUp.sentence.slice(verdict.length)}</span>
@@ -622,8 +630,10 @@ export default function CheckFlightPage({
           lead.slice(verdict.length)
         )}
       </span>
+    ) : opening ? (
+      wholeDates(opening)
     ) : flight ? (
-      `${wholeDates(undatedOpening(flight, pageNowSec))}${typeSettled(flight) || flight.typeRule?.saysWhen ? "" : ` ${undatedLine(timing, airlineName)}`}`
+      `${wholeDates(undatedOpening(flight, pageNowSec))}${typeSettled(flight) || flight.typeRule?.saysWhen ? "" : ` ${oddsPartners ?? undatedLine(timing, airlineName)}`}`
     ) : fn && unseen ? (
       `${unseenLead(fn, unseen, pageNowSec)}. ${unseenRule(unseen)}`
     ) : fn && partner ? (
@@ -775,7 +785,17 @@ export default function CheckFlightPage({
 
   return (
     <PageShell site={site} currentPath={currentPath} pageLinks={pageLinks}>
-      <PageHeader title={title} figure={legsLead} dek={dek}>
+      <PageHeader
+        title={title}
+        figure={
+          flight && days.length > 0 ? (
+            <DayList flight={flight} days={days} lookedUp={!!lookedUp} />
+          ) : (
+            legsLead
+          )
+        }
+        dek={dek}
+      >
         {/* One child or none: PageHeader wraps any truthy children in a
             spaced block, so a list of empty slots would print an empty one. */}
         {assigned ? (
@@ -791,7 +811,7 @@ export default function CheckFlightPage({
                   <a href={calendarHref} rel="nofollow" className={LINK}>
                     {unheld || legs
                       ? `Add the ${assigned.origin} to ${assigned.destination} departure on ${zonedDeparture(assigned.departure, assigned.departureZone).date} to your calendar`
-                      : "Add this departure to your calendar"}
+                      : `Add the ${zonedDeparture(assigned.departure, assigned.departureZone).date} departure to your calendar`}
                   </a>
                   {unheld || legs
                     ? "."
@@ -947,6 +967,11 @@ export default function CheckFlightPage({
           latestShown={latestUnderOdds}
           latestOdds={latestOdds}
           day={ctx && !datePassed(ctx) ? ctx.date : null}
+          account={
+            !invalid && !answer && briefAnswer(flight)
+              ? wholeDates(flight.typeRule?.aircraft ?? "")
+              : null
+          }
         />
       )}
       {!flight && popular.length > 0 && (

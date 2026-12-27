@@ -1,5 +1,6 @@
-import { lowerFirst, wholeDates } from "../../components/ui/format";
+import { wholeDates } from "../../components/ui/format";
 import type { ExtensionLineAction, RouteLineMiss } from "../../observability/view-words";
+import { wireDayWords } from "../day-words";
 /**
  * /check-flight: the shared search form, plus a live re-check of a dated
  * permalink whose server-rendered answer was only a prediction. The server
@@ -170,9 +171,8 @@ function refreshAnswer(
   }
   const ctx: AnswerContext = {
     ...config,
-    // The answer fetched below is made now; the served one's sighting date
-    // goes, and so does its reason for low odds.
-    seenAt: undefined,
+    // The answer fetched below has its own sighting date, if any, and the
+    // served one's reason for low odds goes.
     lowOddsNote: undefined,
     zoneFor: zoneLookup(config.zones),
     nowSec: Math.floor(Date.now() / 1000),
@@ -187,7 +187,7 @@ function refreshAnswer(
       // No answer, or an estimate made without a lookup over a plane the page
       // already names: the server's answer stands, with its own seen time.
       if (!body || sentAnswerStands(config, body)) return;
-      const answer = renderFlightAnswer(body, ctx);
+      const answer = renderFlightAnswer(body, { ...ctx, seenAt: body.read_back?.seen_at });
       const wasOpen = calendarFold()?.open ?? false;
       target.innerHTML = answer.html;
       // As the server draws it: never beside an answer that can still change.
@@ -274,6 +274,7 @@ function lookUpNext(ask: NextFlightAsk, view: ReturnType<typeof arrivedUndatedVi
   const why = el("-why");
   const note = el("-note");
   const trust = el("-trust");
+  const word = el("-word");
   if (!opening || !verdict || !why || !stillNext(ask.next, Math.floor(Date.now() / 1000))) {
     view.settle();
     return;
@@ -284,24 +285,27 @@ function lookUpNext(ask: NextFlightAsk, view: ReturnType<typeof arrivedUndatedVi
   const openingFits = holdHeight(opening.parentElement);
   const caveatFits = holdHeight(note?.parentElement);
   const rowFits = holdHeight(state?.parentElement);
+  holdHeight(word?.closest("li"));
+  const unknown = word?.textContent ?? "";
   if (note) note.textContent = "or wait: we're looking now.";
+  if (word && !ask.next.cancelled) word.textContent = "Looking it up…";
+  let settled = false;
   fetchRecheck(nextFlightUrl(ask))
     .then((body) => {
       const found = body && nextFlightAnswer(ask, body, Math.floor(Date.now() / 1000));
-      if (!found) {
-        if (note) note.textContent = asked;
-        return;
-      }
+      if (!found) return;
+      settled = true;
       opening.dataset.verdict = found.kind;
       // A leg's row has its flight and day in front of the word.
-      const inRow = !!opening.dataset.day;
-      const [word, named] = found.verdict.split(` for ${ask.flightNumber}`);
-      verdict.textContent = !inRow
-        ? found.verdict
-        : lowerFirst(named === undefined ? found.row.state : word);
-      verdict.classList.toggle("text-success", found.kind === "yes" && !inRow);
+      const inRow = verdict === word;
+      verdict.textContent = inRow ? found.word : found.verdict;
+      if (word) word.textContent = found.word;
+      const leg = el("-leg");
+      if (leg && found.leg) leg.textContent = found.leg;
       why.textContent = inRow ? "" : found.why;
-      const { trust: caveat } = found;
+      // Under the boxes of several flights, a share is one plane's: the caveat for all.
+      const caveat =
+        found.trust && document.querySelector("header [data-legs]") ? CHANGE_NOTE : found.trust;
       const lead = trust?.textContent ? "" : " ";
       if (caveat && trust) trust.textContent = `${lead}${wholeDates(caveat)}`;
       if (link) link.textContent = (link.textContent ?? "").replace(/^Check/, "See");
@@ -329,8 +333,14 @@ function lookUpNext(ask: NextFlightAsk, view: ReturnType<typeof arrivedUndatedVi
       view.settle(found.kind);
     })
     .catch(() => {})
-    // Left as sent: the count carries the served verdict.
-    .finally(() => view.settle());
+    .finally(() => {
+      if (!settled) {
+        if (note) note.textContent = asked;
+        if (word) word.textContent = unknown;
+      }
+      // Left as sent: the count carries the served verdict.
+      view.settle();
+    });
 }
 
 /**
@@ -361,6 +371,7 @@ function init(): void {
   wireShareControls(() => document.title);
   wireFlownReports();
   settleCalendarFold();
+  wireDayWords();
   const answer = document.getElementById("flight-answer");
   answer?.addEventListener("click", (e) => {
     const next = (e.target as Element | null)?.closest?.("[data-route-next] a");

@@ -115,6 +115,8 @@ export interface CheckFlightBody {
   reason?: string;
   error?: string;
   prediction?: { probability: number; confidence?: string; n_observations?: number };
+  /** Whose planes the odds are about, on a number partners may fly too. */
+  partner_note?: string;
   flights?: WireFlight[];
   /** Every leg of the date, on a yes or no that isn't for all of them. */
   legs?: WireDayLeg[];
@@ -150,6 +152,8 @@ export interface CheckFlightBody {
   /** The live lookup lists the number on these days, before and after the
    * date asked, and not on it. */
   not_listed?: { previous: string; next: string };
+  /** The live lookup did not answer: these are the planes an earlier one saw, and when. */
+  read_back?: { seen_at: number };
 }
 
 type MaybeCancelled = { confirmed?: boolean };
@@ -1864,8 +1868,9 @@ function answerCard(body: CheckFlightBody, ctx: AnswerContext): FlightAnswer {
               legNo(l, ctx, segments.find((s) => s.tail_number === l.tail)?.aircraft_model),
           })
         : null;
-    const onLeg = segments.length === 1 && first.origin && first.destination;
-    const about = top && onLeg ? { origin: onLeg, destination: first.destination ?? "" } : null;
+    const { origin, destination } = first;
+    const about =
+      top && segments.length === 1 && origin && destination ? { origin, destination } : null;
     const html = card(
       tone,
       headline,
@@ -2033,10 +2038,13 @@ function answerCard(body: CheckFlightBody, ctx: AnswerContext): FlightAnswer {
   // Beside odds alone: a type's share, or a named plane, answers another way.
   const byPlanes = body.confidence === "predicted" && !body.assignment?.tail_number;
   const top = byPlanes ? legOddsTop(pred.probability, body, ctx) : null;
+  const partner = body.partner_note
+    ? `<p class="mt-3 text-sm text-secondary">${esc(body.partner_note)}</p>`
+    : "";
   // A type rule's headline is the whole answer; the API's sentence would repeat it.
   const detail = typeRule
     ? ""
-    : `${top ? "" : probabilityBar(pred.probability, tone, n)} <p class="mt-3 text-sm text-secondary">${basis ? `${esc(basis)} ` : ""}${esc(note)}</p>`;
+    : `${top ? "" : probabilityBar(pred.probability, tone, n)} <p class="mt-3 text-sm text-secondary">${basis ? `${esc(basis)} ` : ""}${esc(note)}</p>${partner}`;
   const next = typeRule ? null : routeLine(ctx, { odds: pred.probability });
   const planes = byPlanes ? oddsNoteHtml(ctx.oddsNote, "mt-3 text-sm text-secondary") : "";
   // A yes for a type is said of any date; one nobody can book yet says so.

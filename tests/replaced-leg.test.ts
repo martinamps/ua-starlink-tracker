@@ -242,6 +242,27 @@ describe("a short leg due to have landed when the swap is first read", () => {
     }
   });
 
+  test("stays where the read lists it landed at another airport than planned", () => {
+    const db = freshDb();
+    read(db, "22 12:00", [UA5771]);
+    // The feed gives the callsign, the log keeps the number it is sold under.
+    const diverted = { ...UA5771, flight_number: "SKW5771", arrival_airport: "GJT" };
+    read(db, "22 19:30", [BACK], TAIL, [diverted]);
+    expect(takenOff(db, UA5771)).toBe(false);
+    db.close();
+  });
+
+  test("goes when the plane flew another flight out at the same minute", () => {
+    const db = freshDb();
+    const other = { ...UA5333, departure_time: UA5771.departure_time };
+    read(db, "22 12:00", [UA5771]);
+    read(db, "22 15:00", [other, BACK]);
+    read(db, "22 19:30", [BACK], TAIL, [other]);
+    expect(takenOff(db, UA5771)).toBe(true);
+    expect(takenOff(db, UA5333)).toBe(false);
+    db.close();
+  });
+
   test("stays after a read that doesn't say what the plane flew", () => {
     const db = freshDb();
     read(db, "22 12:00", [UA5771]);
@@ -341,7 +362,7 @@ describe("the same flight moved to a plane we do follow", () => {
   test("is told on the new plane, read on it last", () => {
     const db = freshDb();
     read(db, "22 12:30", [INTO, UA793, ONWARD]);
-    read(db, "22 12:40", [UA793, ONWARD], OTHER);
+    read(db, "22 16:30", [UA793, ONWARD], OTHER);
     read(db, "22 17:10", [TO_HOUSTON, LATER]);
     const { label, ...rest } = said(db);
     expect(label).toEndWith(`flew on ${OTHER}`);

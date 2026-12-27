@@ -77,7 +77,13 @@ function held(d: Database, tail: string, dep: string, arr: string, departure: nu
 async function page(d: Database, path = `/check-flight/${FN}`) {
   const res = await createApp(d).dispatch(req(path, UA_HOST));
   const html = (await res.text()).replace(/<!-- -->/g, "");
-  const header = html.match(/<h1[^>]*>.*?<\/h1>(.*?)<\/header>/s)?.[1] ?? "";
+  // The day lines over the opening are read apart: there each day's answer
+  // stands beside its own name, a later day's yes included.
+  const top = html.match(/<h1[^>]*>.*?<\/h1>(.*?)<\/header>/s)?.[1] ?? "";
+  const list = top.includes("data-legs")
+    ? ""
+    : (top.match(/<ul id="flight-days".*?<\/ul>/s)?.[0] ?? "");
+  const header = top.replace(list, "");
   const paragraphs = [...header.matchAll(/<p[^>]*>(.*?)<\/p>/gs)].map((m) =>
     m[1].replace(/<[^>]+>/g, "").replace(/&#x27;/g, "'")
   );
@@ -89,6 +95,7 @@ async function page(d: Database, path = `/check-flight/${FN}`) {
     status: res.status,
     html,
     header,
+    dayLines: list.match(/<li.*?<\/li>/gs) ?? [],
     opening: paragraphs[0] ?? "",
     caveat: paragraphs.slice(1).join(" "),
     /** The share text, which answers for the same day as the opening. */
@@ -131,10 +138,14 @@ function expectUnheldOpening(
   );
   // The words set apart as the answer name the leg and the day, and stop there.
   expect(p.header).toContain(
-    `data-verdict="unknown"><strong class="font-semibold">Not known yet for ${fn} from ${want.from} to ${want.to} on ${want.day}</strong>`
+    `data-verdict="unknown"><strong class="font-normal">Not known yet for ${fn} from ${want.from} to ${want.to} on ${want.day}</strong>`
   );
   // The answer colour belongs to a verdict; this opening is none.
   expect(p.header).not.toContain("text-success");
+  expect(p.dayLines[0]).toContain(`data-day="${want.date}"`);
+  expect(p.dayLines[0]).toContain(
+    '<strong id="next-flight-word" class="block font-semibold text-primary">Not known yet</strong>'
+  );
   // The page looks that same leg and day up itself (tests/next-flight.test.ts).
   expect(jsonIsland(p.html, "check-flight-undated")).toMatchObject({
     kind: "unknown",
@@ -176,7 +187,7 @@ function expectUnroutedOpening(
   // With no leg named for the day, the assigned one is always named.
   expect(p.opening).toMatch(new RegExp(`, ${fn} from [A-Z]{3} to [A-Z]{3} is assigned N`));
   expect(p.header).toContain(
-    `data-verdict="unknown"><strong class="font-semibold">Not known yet for ${fn} on ${want.day}</strong>`
+    `data-verdict="unknown"><strong class="font-normal">Not known yet for ${fn} on ${want.day}</strong>`
   );
   expect(p.header).not.toContain("text-success");
   // No airport is named for the day anywhere: the assigned leg comes second.
@@ -902,7 +913,7 @@ describe("undated flight page: the sooner departure is cancelled", () => {
       "UA5763 from DEN to EWR on Friday, December 4, 2026 is listed as cancelled. Check with United Airlines. On Saturday, December 5, UA5763 is assigned N601UX, an E175 with Starlink Wi-Fi, as of Dec 4, 2026, 13:30 UTC."
     );
     expect(p.header).toContain(
-      'data-verdict="unknown"><strong class="font-semibold">UA5763 from DEN to EWR on Friday, December 4, 2026 is listed as cancelled</strong>'
+      'data-verdict="unknown"><strong class="font-normal">UA5763 from DEN to EWR on Friday, December 4, 2026 is listed as cancelled</strong>'
     );
     expect(p.header).not.toContain("text-success");
     expect(jsonIsland(p.html, "check-flight-undated")).toEqual({ kind: "unknown" });
@@ -1325,8 +1336,10 @@ describe("undated flight page: a number moved to another route", () => {
     // its row, not known; the list below names Friday alone, since the days
     // since say nothing of that leg, and its check asks about it.
     const [phx, den] = legRows(p.header);
-    expect(phx).toMatch(/PHX → DEN Sat, Dec 5: not known yet Sun, Dec 6: yes Other days: /);
-    expect(den).toMatch(/DEN → SJC Fri, Dec 4: not known yet( Other days: .*)?$/);
+    expect(phx).toMatch(
+      /PHX → DEN Saturday Dec 5 : Not known yet Check Dec 5 Sunday Dec 6 : Yes, as planned now Other dates : /
+    );
+    expect(den).toMatch(/DEN → SJC Friday Dec 4 : Not known yet Other dates : /);
     expect(p.header).toContain(
       '<a id="check-unheld-date" href="/check-flight/UA5763/2026-12-04?origin=DEN&amp;destination=SJC" rel="nofollow"'
     );
@@ -1354,8 +1367,12 @@ describe("undated flight page: a number moved to another route", () => {
     const p = await page(d);
     // Each leg has its row: the first, with no plane, before the held one's yes.
     const [yeg, den] = legRows(p.header);
-    expect(yeg).toMatch(/YEG → DEN Sat, Dec 5: not known yet( Other days: .*)?$/);
-    expect(den).toMatch(/DEN → IND Sat, Dec 5: yes( Other days: .*)?$/);
+    expect(yeg).toMatch(
+      /YEG → DEN Saturday Dec 5 : Not known yet (Sunday Dec 6 : Not known yet Check Dec 6 )?Other dates : /
+    );
+    expect(den).toMatch(
+      /DEN → IND Saturday Dec 5 : Yes(, as planned now)? Sunday Dec 6 : Not known yet Check Dec 6 Other dates : /
+    );
     expect(p.header).toContain(
       '<a id="check-unheld-date" href="/check-flight/UA5763/2026-12-05?origin=YEG&amp;destination=DEN" rel="nofollow"'
     );
@@ -1410,7 +1427,9 @@ describe("undated flight page: a number moved to another route", () => {
     // Its two routes have their rows, the yes dated, and Saturday its sentence.
     const rowsSaid = legRows(p.header);
     expect(rowsSaid).toHaveLength(2);
-    expect(rowsSaid.find((r) => r.includes("ROC → ORD"))).toContain("Sun, Dec 6: yes");
+    expect(rowsSaid.find((r) => r.includes("ROC → ORD"))).toContain(
+      "Sunday Dec 6 : Yes, as planned now"
+    );
     expect(rowsSaid.find((r) => r.includes("EWR → ATL"))).not.toContain("Dec");
     expect(p.header.replace(/<[^>]+>/g, "")).toContain(
       "Not known yet for UA5763 on Saturday, December 5, 2026: its route varies by day, and we have no schedule or aircraft for this one."

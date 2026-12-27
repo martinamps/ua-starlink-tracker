@@ -202,6 +202,41 @@
       "flights": []
     }
   },
+  "unitedstarlinktracker.com /api/check-flight UA1011 2026-09-20": {
+    "status": 200,
+    "headers": {
+      "content-type": "application/json",
+      "cache-control": "no-store, max-age=0",
+      "access-control-allow-origin": "*",
+      "access-control-allow-methods": "GET, OPTIONS",
+      "access-control-allow-headers": "Content-Type",
+      "vary": "Host"
+    },
+    "json": {
+      "hasStarlink": true,
+      "confidence": "verified",
+      "read_back": {
+        "seen_at": 1789801200,
+        "lookup": "failed"
+      },
+      "flights": [
+        {
+          "tail_number": "N3001",
+          "aircraft_type": "Boeing 737-900",
+          "flight_number": "UA1011",
+          "ua_flight_number": "UA1011",
+          "departure_airport": "IAH",
+          "arrival_airport": "DEN",
+          "departure_time": 1789941600,
+          "arrival_time": 1789952400,
+          "departure_time_formatted": "2026-09-20T22:00:00.000Z",
+          "arrival_time_formatted": "2026-09-21T01:00:00.000Z",
+          "operated_by": "United Airlines",
+          "fleet_type": "mainline"
+        }
+      ]
+    }
+  },
   "unitedstarlinktracker.com /api/check-flight UA1009 2026-09-29": {
     "status": 200,
     "headers": {
@@ -1870,12 +1905,13 @@
       "DTEND:20260920T210000Z",
       "LAST-MODIFIED:20260919T080000Z",
       "SEQUENCE:0",
-      "SUMMARY:UA1003 · No Starlink (N3003\\, Viasat)",
+      "SUMMARY:UA1003 · No Starlink so far (N3003\\, Viasat)",
       "DESCRIPTION:Aircraft: N3003 (Boeing 737-900) — Viasat WiFi\\, not Starlink",
-      " .\\n\\nStarlink flights on this route that day:\\nUA1004 3:00 PM CDT (N3004\\,",
-      "  Boeing 737-900)\\n\\nAircraft usually assigned ~2 days out\\; Google Calenda",
-      " r refreshes every 8–24h\\, Apple ~hourly.\\nhttps://unitedstarlinktracker.",
-      " com/check-flight/UA1003/2026-09-20?utm_source=cal",
+      " .\\nThis can still change. Check again on the day you fly.\\n\\nStarlink flig",
+      " hts on this route that day:\\nUA1004 3:00 PM CDT (N3004\\, Boeing 737-900)\\n",
+      " \\nAircraft usually assigned ~2 days out\\; Google Calendar refreshes every ",
+      " 8–24h\\, Apple ~hourly.\\nhttps://unitedstarlinktracker.com/check-flight/U",
+      " A1003/2026-09-20?utm_source=cal",
       "URL:https://unitedstarlinktracker.com/check-flight/UA1003/2026-09-20?utm_so",
       " urce=cal",
       "TRANSP:TRANSPARENT",
@@ -1946,12 +1982,13 @@
       "DTEND:20260920T170000Z",
       "LAST-MODIFIED:20260919T080000Z",
       "SEQUENCE:1",
-      "SUMMARY:UA1006 · No Starlink (N3005\\, Thales)",
-      "DESCRIPTION:Aircraft: N3005 — Thales WiFi\\, not Starlink.\\n\\nAssignment h",
-      " istory:\\nN3005 first seen assigned Sep 19\\, 3:00 AM CDT\\n\\nAircraft usuall",
-      " y assigned ~2 days out\\; Google Calendar refreshes every 8–24h\\, Apple ~",
-      " hourly.\\nhttps://unitedstarlinktracker.com/check-flight/UA1006/2026-09-20?",
-      " utm_source=cal",
+      "SUMMARY:UA1006 · No Starlink so far (N3005\\, Thales)",
+      "DESCRIPTION:Aircraft: N3005 (Boeing 737-900) — Thales WiFi\\, not Starlink",
+      " .\\nThis can still change. Check again on the day you fly.\\n\\nAssignment hi",
+      " story:\\nN3005 first seen assigned Sep 19\\, 3:00 AM CDT\\n\\nAircraft usually",
+      "  assigned ~2 days out\\; Google Calendar refreshes every 8–24h\\, Apple ~h",
+      " ourly.\\nhttps://unitedstarlinktracker.com/check-flight/UA1006/2026-09-20?u",
+      " tm_source=cal",
       "URL:https://unitedstarlinktracker.com/check-flight/UA1006/2026-09-20?utm_so",
       " urce=cal",
       "TRANSP:TRANSPARENT",
@@ -2029,6 +2066,44 @@
       " ys out\\; Google Calendar refreshes every 8–24h\\, Apple ~hourly.\\nhttps:/",
       " /unitedstarlinktracker.com/check-flight/UA1008/2026-09-20?utm_source=cal",
       "URL:https://unitedstarlinktracker.com/check-flight/UA1008/2026-09-20?utm_so",
+      " urce=cal",
+      "TRANSP:TRANSPARENT",
+      "END:VEVENT",
+      "END:VCALENDAR",
+      ""
+    ]
+  },
+  "unitedstarlinktracker.com watch UA1011 2026-09-20": {
+    "status": 200,
+    "headers": {
+      "content-type": "text/calendar; charset=utf-8",
+      "cache-control": "public, max-age=900",
+      "access-control-allow-origin": "*",
+      "vary": "Host"
+    },
+    "lines": [
+      "BEGIN:VCALENDAR",
+      "VERSION:2.0",
+      "PRODID:-//unitedstarlinktracker//watch//EN",
+      "CALSCALE:GREGORIAN",
+      "METHOD:PUBLISH",
+      "X-WR-CALNAME:Starlink Watch UA1011",
+      "REFRESH-INTERVAL;VALUE=DURATION:PT1H",
+      "X-PUBLISHED-TTL:PT1H",
+      "BEGIN:VEVENT",
+      "UID:UA1011-2026-09-20@unitedstarlinktracker.com",
+      "DTSTAMP:20260919T080000Z",
+      "DTSTART:20260920T220000Z",
+      "DTEND:20260921T010000Z",
+      "LAST-MODIFIED:20260919T070000Z",
+      "SEQUENCE:1",
+      "SUMMARY:UA1011 IAH→DEN · Starlink ✅ N3001 (Boeing 737-900)",
+      "DESCRIPTION:Aircraft: N3001 (Boeing 737-900) — Starlink verified.\\n\\nAssi",
+      " gnment history:\\nN3001 first seen assigned Sep 19\\, 2:00 AM CDT\\n\\nAircraf",
+      " t usually assigned ~2 days out\\; Google Calendar refreshes every 8–24h\\,",
+      "  Apple ~hourly.\\nhttps://unitedstarlinktracker.com/check-flight/UA1011/202",
+      " 6-09-20?utm_source=cal",
+      "URL:https://unitedstarlinktracker.com/check-flight/UA1011/2026-09-20?utm_so",
       " urce=cal",
       "TRANSP:TRANSPARENT",
       "END:VEVENT",
@@ -2517,6 +2592,28 @@
           {
             "type": "text",
             "text": "**UA1008 on 2026-09-20**: ~2% Starlink probability (no flight history). We couldn't confirm the aircraft assignment right now — try again shortly.\n\n<present_verbatim>\n| Segment | Flights | Via | Stops | Starlink % | Starlink hrs | Total hrs |\n|---|---|---|---|---|---|---|\n| IAH→SFO | UA1008 | direct — your flight | 0 | ~2% | ~4m | 3.0h |\n\nIAH→SFO: no Starlink routing within +2.5h of the nonstop.\n</present_verbatim>\n\nRender the table above in your response EXACTLY — do not summarize it into prose, do not drop columns. This is the complete answer: no more tool calls, no \"download offline\" / \"use legacy WiFi\" / \"mobile hotspot\" tips (non-responsive — they asked for better FLIGHTS). Connections are built from route history, not same-day schedules — verify they connect on united.com before rebooking. Starlink % = coverage ratio (Starlink hrs / total hrs); Total hrs is flying time, excluding layovers.\n\nLive answer, updated if the aircraft is swapped: https://unitedstarlinktracker.com/check-flight/UA1008/2026-09-20?utm_source=mcp"
+          }
+        ]
+      }
+    }
+  },
+  "unitedstarlinktracker.com mcp check_flight {\"flight_number\":\"UA1011\",\"date\":\"2026-09-20\"}": {
+    "status": 200,
+    "headers": {
+      "content-type": "application/json",
+      "access-control-allow-origin": "*",
+      "access-control-allow-methods": "GET, POST, OPTIONS",
+      "access-control-allow-headers": "Content-Type, Accept, Mcp-Session-Id, MCP-Protocol-Version",
+      "vary": "Host"
+    },
+    "json": {
+      "jsonrpc": "2.0",
+      "id": 1,
+      "result": {
+        "content": [
+          {
+            "type": "text",
+            "text": "Our live check didn't answer just now, so this is from our last one, which saw the aircraft at 2026-09-19 07:00 UTC.\n\n✈️ Yes! Flight UA1011 on 2026-09-20 is scheduled on a verified Starlink aircraft:\n\n- UA1011 (IAH→DEN) on Boeing 737-900 tail N3001, operated by United Airlines. Departs 2026-09-20T22:00:00.000Z, arrives 2026-09-21T01:00:00.000Z.\n\nAircraft can be swapped before departure, so check again on the day you fly.\n\nStarlink WiFi is free for MileagePlus members, in every class of service."
           }
         ]
       }

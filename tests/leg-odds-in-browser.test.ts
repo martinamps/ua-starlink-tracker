@@ -237,19 +237,48 @@ browserDescribe(import.meta.path, NO_CHROMIUM, "each leg's odds after the live l
     const sent = (await bodyOf(createApp(db), path, UA)).text;
     const row = sent.split("<li ").find((li) => li.includes('id="next-flight"')) ?? "";
     const [, origin, destination] = row.match(/data-leg="(\w+)-(\w+)"/) ?? [];
-    expect(row).toContain("not known yet");
+    expect(row).toContain("Not known yet");
     const [segment] = NO.fallback?.segments ?? [];
     const said = await open(
       path,
       sent,
       () => ({ ...NO, fallback: { segments: [{ ...segment, origin, destination }] } }),
       async (page) => {
-        await page.locator("#next-flight strong", { hasText: /^no$/ }).waitFor();
+        await page.locator("#next-flight strong", { hasText: /^No$/ }).waitFor();
         return page.locator("#next-flight").innerText();
       },
       true
     );
-    expect(said).toMatch(/^\w{3}, \w{3} \d+: no$/);
+    expect(said).toBe("No");
+  }, 20_000);
+
+  test("a found plane's share of changes isn't said of every flight", async () => {
+    const path = "/check-flight/UA839";
+    const sent = (await bodyOf(createApp(db), path, UA)).text;
+    const [, origin, destination] =
+      sent
+        .split("<li ")
+        .find((li) => li.includes('id="next-flight"'))
+        ?.match(/data-leg="(\w+)-(\w+)"/) ?? [];
+    const [segment] = NO.fallback?.segments ?? [];
+    const far = { aircraft_model: "Boeing 737-824", departure_time: now + 30 * 3600 };
+    const said = await open(
+      path,
+      sent,
+      () => ({ ...NO, fallback: { segments: [{ ...segment, origin, destination, ...far }] } }),
+      async (page) => {
+        const trust = new Set<string>();
+        for (const width of [360, 390, 600, 1280]) {
+          await page.setViewportSize({ width, height: 800 });
+          await page.reload();
+          await page.locator("#next-flight strong", { hasText: "so far" }).waitFor();
+          trust.add((await page.locator("#next-flight-trust").innerText()).trim());
+        }
+        return [...trust];
+      },
+      true
+    );
+    expect(said).toEqual(["Aircraft can be swapped before departure."]);
   }, 20_000);
 
   test("and in the sentence of a departure whose route varies by day", async () => {
