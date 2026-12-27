@@ -245,9 +245,21 @@ describe("a short leg due to have landed when the swap is first read", () => {
   test("stays where the read lists it landed at another airport than planned", () => {
     const db = freshDb();
     read(db, "22 12:00", [UA5771]);
-    const diverted = { ...UA5771, arrival_airport: "GJT" };
+    // The feed gives the callsign, the log keeps the number it is sold under.
+    const diverted = { ...UA5771, flight_number: "SKW5771", arrival_airport: "GJT" };
     read(db, "22 19:30", [BACK], TAIL, [diverted]);
     expect(takenOff(db, UA5771)).toBe(false);
+    db.close();
+  });
+
+  test("goes when the plane flew another flight out at the same minute", () => {
+    const db = freshDb();
+    const other = { ...UA5333, departure_time: UA5771.departure_time };
+    read(db, "22 12:00", [UA5771]);
+    read(db, "22 15:00", [other, BACK]);
+    read(db, "22 19:30", [BACK], TAIL, [other]);
+    expect(takenOff(db, UA5771)).toBe(true);
+    expect(takenOff(db, UA5333)).toBe(false);
     db.close();
   });
 
