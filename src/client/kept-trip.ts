@@ -5,8 +5,8 @@
  *
  * They are held in the page's own entry in this tab's history (history.state).
  * That is in no address and in no request, no other page can read it, and it
- * goes with the tab. An entry is one visit: Back and a reload return to it,
- * while a link, a typed address or a new tab starts one that holds nothing.
+ * goes with the tab. Back and a reload return to the entry; a link, a typed
+ * address or a new tab starts a visit that holds nothing (isNewVisit).
  */
 import {
   TRIP_MAX_LEGS,
@@ -33,6 +33,16 @@ export function keptTrip(read: TripRead): { trip: KeptFlight[] } | null {
       : {}),
   }));
   return trip.length > 0 ? { trip } : null;
+}
+
+/**
+ * Whether this page was opened by a link or an address, not by Back or a
+ * reload. Opening the address the tab is already on takes over its history
+ * entry with what that holds, so the entry alone can't tell.
+ */
+export function isNewVisit(): boolean {
+  const [opened] = performance.getEntriesByType("navigation") as PerformanceNavigationTiming[];
+  return opened?.type === "navigate";
 }
 
 const isAirport = (v: unknown) => typeof v === "string" && /^[A-Z]{3}$/.test(v);

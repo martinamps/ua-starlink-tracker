@@ -26,7 +26,7 @@ import { answerPath } from "./answer-path";
 import { localDay } from "./day-chips";
 import { esc } from "./esc";
 import type { CheckPages } from "./flight-search";
-import { keptTrip, tripFrom } from "./kept-trip";
+import { isNewVisit, keptTrip, tripFrom } from "./kept-trip";
 import {
   FAILED,
   FAILED_OPEN,
@@ -220,6 +220,14 @@ export function wireCheckTrip(airport: AirportReader): void {
   // empty box is no check and counts nothing.
   const step = tripSteps();
 
+  const keep = (state: ReturnType<typeof keptTrip>) => {
+    try {
+      history.replaceState(state, "");
+    } catch {
+      // Not kept: Back then finds the box empty.
+    }
+  };
+
   const draw = (read: TripRead, again: boolean, answered: () => void) => {
     const mine = ++run;
     out.classList.remove("hidden");
@@ -238,11 +246,7 @@ export function wireCheckTrip(airport: AirportReader): void {
       return;
     }
     const read = readBookingText(text, config.rules, localDay(), airport);
-    try {
-      history.replaceState(keptTrip(read), "");
-    } catch {
-      // Not kept: Back then finds the box empty.
-    }
+    keep(keptTrip(read));
     draw(read, false, () => step("answered"));
     step("shown");
     // Another airline's flight, named and left out on an airline site, is
@@ -259,7 +263,8 @@ export function wireCheckTrip(airport: AirportReader): void {
   // check did. Nobody pressed Check, so nothing is counted, the page stays
   // where the browser puts it, and the button is free for another booking.
   const kept = tripFrom(history.state, config.rules);
-  if (kept) draw(kept, true, () => {});
+  if (kept && isNewVisit()) keep(null);
+  else if (kept) draw(kept, true, () => {});
 }
 
 /** Each dated leg's answer, one request at a time, into its row; a leg whose

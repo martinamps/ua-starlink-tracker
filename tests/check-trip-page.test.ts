@@ -94,10 +94,9 @@ describe("the page", () => {
       .map((f) => readFileSync(join(import.meta.dir, `../src/client/${f}.ts`), "utf8"))
       .join("\n");
     expect(src).not.toMatch(/localStorage|sessionStorage|indexedDB|location\.|document\.cookie/);
-    // One write, of what keptTrip made of the read, with no address beside it.
-    expect(src.match(/history\.\w+\([^\n]*/g)).toEqual([
-      'history.replaceState(keptTrip(read), "");',
-    ]);
+    // One write, with no address beside it: what keptTrip made of the read, or nothing.
+    expect(src.match(/history\.\w+\([^\n]*/g)).toEqual(['history.replaceState(state, "");']);
+    expect(src.match(/\bkeep\([^\n]*/g)).toEqual(["keep(keptTrip(read));", "keep(null);"]);
   });
 });
 

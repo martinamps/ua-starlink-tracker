@@ -237,12 +237,16 @@ browserDescribe(import.meta.path, NO_CHROMIUM, "Back to a checked booking", () =
       const other = await context.newPage();
       await openTrip(other, "united");
       await isEmpty(other);
-      // By a link from the home page, then by the address again.
+      // By the address the tab is already on, which leaves nothing for a reload
+      // to bring back, then by a link from the home page.
+      await openTrip(page, "united");
+      await isEmpty(page);
+      await page.reload({ waitUntil: "load" });
+      await isEmpty(page);
+      await check(page);
       await page.goto(`${origin.united}/`, { waitUntil: "load" });
       await page.locator("#home-trip-link").click();
       await page.waitForURL(/\/check-trip$/);
-      await isEmpty(page);
-      await openTrip(page, "united");
       await isEmpty(page);
     });
   }, 30_000);
