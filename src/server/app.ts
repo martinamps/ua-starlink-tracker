@@ -4951,7 +4951,7 @@ function buildBaseTemplateVars(
 
   const fleetStats = precomputed ? precomputed.fleetStats : reader.getFleetStats();
   const totalCount = precomputed ? precomputed.totalCount : reader.getTotalCount();
-  const starlinkCount = precomputed ? precomputed.starlinkCount : reader.getStarlinkPlanes().length;
+  const starlinkCount = precomputed ? precomputed.starlinkCount : reader.countStarlinkPlanes();
   // The data's own freshness — the same value the sitemap gives these URLs.
   // Never the request clock: that made every page claim it changed this second.
   const contentIso = stampedIso(reader.getCountedAt());

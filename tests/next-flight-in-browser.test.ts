@@ -383,6 +383,7 @@ browserDescribe(import.meta.path, NO_CHROMIUM, "the undated page's own look-up",
     const clock = noon ?? 0;
 
     flow("is today and tomorrow, and still true after midnight", async () => {
+      setAssignmentFetcher(async () => on(null));
       const t = await open(flight(), { zone: "America/Denver", clock });
       try {
         expect(await named(t.page)).toEqual(["Today", "Tomorrow"]);
@@ -394,6 +395,7 @@ browserDescribe(import.meta.path, NO_CHROMIUM, "the undated page's own look-up",
     });
 
     flow("is the weekday where the reader's date is another than the airport's", async () => {
+      setAssignmentFetcher(async () => on(null));
       const t = await open(flight(), { zone: "Asia/Tokyo", clock });
       try {
         const said = await named(t.page);
