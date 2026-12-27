@@ -1597,6 +1597,11 @@ export interface AircraftBasis {
   aircraftType: string | null;
   /** The answer in prose, without the probability lead. */
   sentence: string;
+  /** The one fact of `sentence` that a traveller choosing a day can use, for
+   * the flight's undated page, which keeps the whole of it further down. With
+   * a probability it is what stands beside the figure; without one it is the
+   * whole answer. Absent where `sentence` is as short. No API sends it. */
+  brief?: string;
   /** The sentence past the aircraft it names: what the counts say of it.
    * Set where one type's count prices the aircraft. */
   counted?: string;
@@ -2455,6 +2460,16 @@ function chartCountClause(cfg: AirlineConfig, c: AirlineTypeCount): string {
   return `${cfg.shortName}'s own chart (${formatFactDate(c.asOf)}) counts ${share} as connected`;
 }
 
+/** chartCountClause for a reader who has just been told the type. */
+function briefCount(cfg: AirlineConfig, c: AirlineTypeCount): string {
+  if (c.leftOut) return `we know of none of ${cfg.shortName}'s with Starlink`;
+  if (c.connected >= c.total) {
+    return `${cfg.shortName} says all ${c.total} of them have Starlink, but we haven't confirmed each plane`;
+  }
+  const n = c.connected <= 0 ? "none of those" : `${c.connected} of its ${c.total}`;
+  return `${cfg.shortName} says ${n} had Starlink on ${formatFactDate(c.asOf)}`;
+}
+
 /** The tails we name beside the chart's line, or null when we name none.
  * The chart can trail our list, so "of them" is said only when it doesn't. */
 function namedClause(c: AirlineTypeCount, tail: string | null): string | null {
@@ -2524,7 +2539,17 @@ function aircraftAnswer(
       ...notes.map(capitalize),
       "Starlink depends on which aircraft flies yours"
     );
-    return { kind: "no_model", reason: sentence, aircraft: { ...base, sentence, count: null } };
+    const brief = scheduled
+      ? {}
+      : {
+          brief:
+            "We have seen it on more than one type of plane, so Starlink depends on which one flies yours.",
+        };
+    return {
+      kind: "no_model",
+      reason: sentence,
+      aircraft: { ...base, sentence, ...brief, count: null },
+    };
   }
 
   const family = families[0];
@@ -2545,6 +2570,7 @@ function aircraftAnswer(
   const count: QuotedCount | null = line
     ? { ...line, airline: cfg.shortName, aircraft: aircraftName(family) }
     : null;
+  const seenOn = `We have seen it on ${typed.length === 1 ? aLabel : plural(label(family))}`;
   if (home && count) {
     const chart = chartCountClause(cfg, count);
     // A stray type on a fixed band's number: for a type we name tails of, the
@@ -2560,7 +2586,11 @@ function aircraftAnswer(
         namedClause(count, null),
         "Starlink depends on which aircraft flies yours"
       );
-      return { kind: "no_model", reason: sentence, aircraft: { ...base, sentence, count } };
+      const brief = joinSentences(
+        seenOn,
+        `${capitalize(briefCount(cfg, count))}, so it depends on which one flies yours`
+      );
+      return { kind: "no_model", reason: sentence, aircraft: { ...base, sentence, brief, count } };
     }
     // A chart is the airline's count, never our yes for a flight: a line it
     // marks complete is quoted under its name and date, with no number a
@@ -2571,7 +2601,14 @@ function aircraftAnswer(
         chart,
         `That is ${cfg.shortName}'s count, not ours: we have not confirmed ${one ? `${one.tail} ourselves` : "these aircraft tail by tail"}`
       );
-      return { kind: "no_model", reason: sentence, aircraft: { ...base, sentence, count } };
+      const brief = scheduled
+        ? {}
+        : { brief: joinSentences(seenOn, capitalize(briefCount(cfg, count))) };
+      return {
+        kind: "no_model",
+        reason: sentence,
+        aircraft: { ...base, sentence, ...brief, count },
+      };
     }
     // An aircraft we don't name can only be among the connected aircraft the
     // chart counts beyond the ones we do.
@@ -2586,7 +2623,13 @@ function aircraftAnswer(
       kind: "penetration",
       sf: home,
       pen: { synthetic: false, equipped: count.connected, total: count.total, pct },
-      aircraft: { ...base, sentence, counted, count: airlineLine(count) },
+      aircraft: {
+        ...base,
+        sentence,
+        ...(scheduled ? {} : { brief: joinSentences(`${seenOn}, and ${briefCount(cfg, count)}`) }),
+        counted,
+        count: airlineLine(count),
+      },
     };
   }
   if (!fixed) return null;
@@ -2721,7 +2764,13 @@ function sightedAnswer(
         ? `That is ${cfg.shortName}'s count, not ours: we have not confirmed these aircraft tail by tail`
         : "We have not confirmed which aircraft flies yours"
     );
-    return { kind: "no_model", reason: sentence, aircraft: { ...base, sentence } };
+    const all = counts.map((c) => plural(c.aircraft)).join(" and ");
+    const brief = counts.every((c) => c.connected >= c.total)
+      ? {
+          brief: `${cfg.shortName} says all of its ${all} have Starlink, but we haven't confirmed each plane.`,
+        }
+      : {};
+    return { kind: "no_model", reason: sentence, aircraft: { ...base, sentence, ...brief } };
   }
   const sentence = joinSentences(
     capitalize(strays ? `${subject}, ${overruledClause(sf)}` : subject),
@@ -2752,7 +2801,15 @@ function sightedAnswer(
             total: unnamedCount(counts).total,
             pct: est.pct,
           };
-  return { kind: "penetration", sf, pen, aircraft: { ...base, sentence } };
+  const lately = `${est.window.days === 1 ? `On ${since}` : `In the last ${est.window.days} days`}${where}`;
+  const brief =
+    k > 0
+      ? `${lately}, ${k} of its departures had a plane with Starlink.`
+      : one?.named === 0
+        ? `We have seen it on ${plural(label(one.family))}, and ${briefCount(cfg, one)}.`
+        : // The rest of the odds are the connected planes that we don't name.
+          `${lately}, we haven't seen it on a plane with Starlink${est.pct > 0 ? ", but we don't know every plane that has it" : ""}.`;
+  return { kind: "penetration", sf, pen, aircraft: { ...base, sentence, brief } };
 }
 
 /** What we can say of one family on its own: its band's fixed answer, or the

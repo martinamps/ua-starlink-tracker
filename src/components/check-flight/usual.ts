@@ -211,7 +211,7 @@ export const typeSettled = (flight: FlightFacts) =>
 
 /** A sentence carried on after a colon. One that opens with the airline's name
  * (the CRJ450 route note: "United named this route…") keeps its capital. */
-const midLine = (sentence: string, names: readonly string[]) =>
+export const midLine = (sentence: string, names: readonly string[]) =>
   names.some((n) => sentence.startsWith(`${n} `)) ? sentence : lowerFirst(sentence);
 
 /** The flight has a number to quote for other dates, not just "no history yet". */
