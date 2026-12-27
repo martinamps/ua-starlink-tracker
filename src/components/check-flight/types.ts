@@ -138,6 +138,29 @@ export interface UnheldDeparture {
   sameDayLeg?: { origin: string; destination: string };
 }
 
+/** One departure of a FlightDay: `unheld` or `cancelled` in place of an
+ * answer, or none of the three where our rows name a plane whose Wi-Fi we
+ * don't know. */
+export interface DayDeparture {
+  at: number;
+  /** Null where the day's route isn't settled (UnheldDeparture). */
+  origin: string | null;
+  destination: string | null;
+  answer?: AssignedDeparture | null;
+  unheld?: UnheldDeparture;
+  cancelled?: { confirmed: boolean };
+}
+
+/** A day the undated page answers for at its top (src/server/flight-days.ts). */
+export interface FlightDay {
+  /** YYYY-MM-DD at the departure airport. */
+  date: string;
+  /** IANA zone the date is read in. */
+  zone: string;
+  /** Soonest first; empty for a day we hold nothing for. */
+  departures: DayDeparture[];
+}
+
 /** Server-assembled facts for a /check-flight/{fn} permalink — the page's
  * unique crawlable substance; the client lookup flow layers on top. */
 export interface FlightFacts {
@@ -213,6 +236,9 @@ export interface FlightFacts {
   /** Departures expected before nextAssigned's that we have no answer for,
    * soonest first. Set on the undated page only, and only beside nextAssigned. */
   unheld?: UnheldDeparture[];
+  /** The undated page's first lines, a day each: that of the departure it
+   * opens with, and the one after. Set on that page only. */
+  days?: FlightDay[];
   /** Other marketing flight numbers on this flight's primary route — sibling
    * permalinks, so the corpus links laterally instead of only via /routes. */
   siblings: string[];

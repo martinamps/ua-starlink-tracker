@@ -1,5 +1,6 @@
 import { wholeDates } from "../../components/ui/format";
 import type { ExtensionLineAction, RouteLineMiss } from "../../observability/view-words";
+import { wireDayWords } from "../day-words";
 /**
  * /check-flight: the shared search form, plus a live re-check of a dated
  * permalink whose server-rendered answer was only a prediction. The server
@@ -233,6 +234,7 @@ function lookUpNext(ask: NextFlightAsk, view: ReturnType<typeof arrivedUndatedVi
   const why = el("-why");
   const note = el("-note");
   const trust = el("-trust");
+  const word = el("-word");
   if (!opening || !verdict || !why || !stillNext(ask.next, Math.floor(Date.now() / 1000))) {
     view.settle();
     return;
@@ -243,17 +245,21 @@ function lookUpNext(ask: NextFlightAsk, view: ReturnType<typeof arrivedUndatedVi
   const openingFits = holdHeight(opening.parentElement);
   const caveatFits = holdHeight(note?.parentElement);
   const rowFits = holdHeight(state?.parentElement);
+  holdHeight(word?.closest("li"));
+  const unknown = word?.textContent ?? "";
   if (note) note.textContent = "or wait: we're looking now.";
+  if (word && !ask.next.cancelled) word.textContent = "Looking it up…";
+  let settled = false;
   fetchRecheck(nextFlightUrl(ask))
     .then((body) => {
       const found = body && nextFlightAnswer(ask, body, Math.floor(Date.now() / 1000));
-      if (!found) {
-        if (note) note.textContent = asked;
-        return;
-      }
+      if (!found) return;
+      settled = true;
       opening.dataset.verdict = found.kind;
       verdict.textContent = found.verdict;
-      verdict.classList.toggle("text-success", found.kind === "yes");
+      if (word) word.textContent = found.word;
+      const leg = el("-leg");
+      if (leg && found.leg) leg.textContent = found.leg;
       why.textContent = found.why;
       const { trust: caveat } = found;
       const lead = trust?.textContent ? "" : " ";
@@ -283,8 +289,14 @@ function lookUpNext(ask: NextFlightAsk, view: ReturnType<typeof arrivedUndatedVi
       view.settle(found.kind);
     })
     .catch(() => {})
-    // Left as sent: the count carries the served verdict.
-    .finally(() => view.settle());
+    .finally(() => {
+      if (!settled) {
+        if (note) note.textContent = asked;
+        if (word) word.textContent = unknown;
+      }
+      // Left as sent: the count carries the served verdict.
+      view.settle();
+    });
 }
 
 /**
@@ -315,6 +327,7 @@ function init(): void {
   wireShareControls(() => document.title);
   wireFlownReports();
   settleCalendarFold();
+  wireDayWords();
   const answer = document.getElementById("flight-answer");
   answer?.addEventListener("click", (e) => {
     const next = (e.target as Element | null)?.closest?.("[data-route-next] a");
