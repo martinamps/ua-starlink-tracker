@@ -19,6 +19,7 @@ import {
   ensureAirlinePrefix,
   prefixBelongsTo,
 } from "../airlines/flight-number";
+import { partnerOddsNote } from "../airlines/partner-numbers";
 import {
   AIRLINES,
   type AirlineConfig,
@@ -452,6 +453,8 @@ export type AnsweredVerdict =
       pred: Prediction;
       /** Set where `pred` is lower than the flight's usual odds, and why. */
       unassigned?: Unassigned;
+      /** Whose planes the odds are about, on a number partners may fly too. */
+      partnerNote?: string;
       fr24Error: boolean;
       fr24Shed?: boolean;
     }
@@ -2842,11 +2845,15 @@ async function verdictFromRows(
   const ownLive = live.some((s) => reader.assignedTails.getFleetEntryByTail(s.tail_number));
   const partner = ownLive
     ? null
-    : partnerInPlaceOfOdds(
-        reader,
-        normalized,
-        live.map((s) => ({ tail: s.tail_number, aircraftType: s.aircraft_model, equipped: false }))
-      );
+    : partnerInPlaceOfOdds(reader, normalized, {
+        leg,
+        found: live.map((s) => ({
+          tail: s.tail_number,
+          aircraftType: s.aircraft_model,
+          equipped: false,
+        })),
+        nowSec: now,
+      });
   if (partner) {
     return {
       verdict: {
@@ -2869,11 +2876,13 @@ async function verdictFromRows(
     ((r: ScopedReader, fn: string) =>
       predictLegOrFlight(r, fn, leg?.origin ?? null, leg?.destination ?? null, now));
   const pred = predict(reader, normalized);
+  const partnerNote = ownLive ? null : partnerOddsNote(normalized);
   return {
     verdict: {
       kind: "prediction",
       window,
       normalized,
+      ...(partnerNote ? { partnerNote } : {}),
       // The date is near enough to look up, our own list holds no Starlink
       // plane for the flight, and the lookup that would have named its plane
       // was refused or failed. The odds count neither, so the figure stands

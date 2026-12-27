@@ -381,7 +381,7 @@ function legOdds(
   const window = flightDateWindow(windowDate, nowSec);
   if (!window) return NO_HISTORY;
   if (cfg.flightHistoryModel) {
-    if (partnerInPlaceOfOdds(reader, flightNumber)) {
+    if (partnerInPlaceOfOdds(reader, flightNumber, { leg: { origin, destination }, nowSec })) {
       return { ...NO_HISTORY, basis: "aircraft_type", odds_label: "Depends on aircraft" };
     }
     const leg = predictLeg(reader, flightNumber, origin, destination, nowSec);

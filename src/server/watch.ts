@@ -293,6 +293,9 @@ export function watchVerdictFrom(
         probability: s.probability,
         observations: s.observations,
         ...(said ? { said } : {}),
+        ...(verdict.kind === "prediction" && verdict.partnerNote
+          ? { partnerNote: verdict.partnerNote }
+          : {}),
       },
       leg,
     };

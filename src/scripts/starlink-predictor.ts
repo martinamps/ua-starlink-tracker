@@ -35,7 +35,7 @@ import {
   inferSubfleet,
   slotFlightKey,
 } from "../airlines/flight-number";
-import { inCharterBlock, isPartnerNumber, partnerWifiUnknown } from "../airlines/partner-numbers";
+import { isPartnerNumber, partnerWifiUnknown } from "../airlines/partner-numbers";
 import {
   AIRLINES,
   type AirlineConfig,
@@ -1873,33 +1873,35 @@ function numberBand(
 
 type PartnerAnswer = Extract<CarrierPrediction, { kind: "no_model" }> & { partner: true };
 
+/** What an ask names beyond the flight number. */
+interface PartnerAsk {
+  leg?: { origin?: string | null; destination?: string | null };
+  /** The aircraft a look-up found for the date, none of them the airline's. */
+  found?: readonly AircraftSighting[];
+  nowSec?: number;
+}
+
 /**
  * The answer in place of an airline's own odds (flightHistoryModel) for a
- * number partners fly, or may: its history and its fleet's share are about
- * its own planes. Null for every other number, and once our records show one
- * of its own planes on it: a check or a sweep that priced it, or a logged
- * departure on a plane of its fleet. Among the numbers its charters share
- * with partners, any record of the flight will do that names no other plane.
+ * number partners fly, or may. Null for every other number, and where the odds
+ * rest on a flight of one of the airline's own planes: they are then its own
+ * planes' alone, and partnerOddsNote says so beside them. Without such a flight
+ * they would be the fleet's share, "for new mainline flight numbers", on a
+ * number that is neither. A look-up that found only others' planes for the day
+ * outweighs any history: that flight is a partner's.
  */
 export function partnerInPlaceOfOdds(
   reader: ScopedReader,
   flightNumber: string,
-  scheduled: readonly AircraftSighting[] = []
+  { leg, found = [], nowSec }: PartnerAsk = {}
 ): PartnerAnswer | null {
   if (reader.scope === "ALL" || !isPartnerNumber(flightNumber)) return null;
-  const cfg = AIRLINES[reader.scope];
-  if (!cfg?.flightHistoryModel) return null;
-  if (predictFlight(reader, flightNumber).n_observations > 0) return null;
-  const flown = sightedOn(cfg, reader, flightNumber);
-  if (flown.some((r) => r.aircraft_type !== null || r.equipped)) return null;
-  if (
-    inCharterBlock(flightNumber) &&
-    flown.length === 0 &&
-    reader.lastFlightNumberRecord(buildAirlineFlightNumberVariants(cfg, flightNumber)) !== null
-  ) {
-    return null;
+  if (!AIRLINES[reader.scope]?.flightHistoryModel) return null;
+  if (found.length === 0) {
+    const own = predictLegOrFlight(reader, flightNumber, leg?.origin, leg?.destination, nowSec);
+    if (own.n_observations > 0) return null;
   }
-  return partnerAnswer(flightNumber, scheduled);
+  return partnerAnswer(flightNumber, found);
 }
 
 /** For a partner's number: whose flight it is, after any aircraft a look-up
@@ -5514,7 +5516,9 @@ function loggedNonstopLegs(
   // A partner's flight that a look-up logged has no odds to rank a trip by.
   return reader
     .getRouteFlightLegs(origin, destination, Math.floor(Date.now() / 1000))
-    .filter((l) => !partnerInPlaceOfOdds(reader, l.flight_number));
+    .filter(
+      (l) => !partnerInPlaceOfOdds(reader, l.flight_number, { leg: { origin, destination } })
+    );
 }
 
 /** Local days each logged number flew the pair: two or more is a regular nonstop. */
@@ -5592,7 +5596,6 @@ function loggedSchedule(reader: ScopedReader): LoggedSchedule {
   type PairSoFar = { blocks: number[]; departures: LoggedPair["departures"] };
   const acc = new Map<string, PairSoFar>();
   for (const l of perDay.values()) {
-    if (partnerInPlaceOfOdds(reader, l.flight_number)) continue;
     const pair = pairOf(l);
     const a: PairSoFar = acc.get(pair) ?? { blocks: [], departures: new Map() };
     const byDate = a.departures.get(l.flight_number) ?? new Map<string, LoggedDeparture>();
@@ -6273,7 +6276,10 @@ function legIndex(reader: ScopedReader): LegIndex {
 
 function buildLegIndex(reader: ScopedReader): LegIndex {
   const legs = new Map<string, RouteFlightLeg[]>();
+  const own = legFleet(reader).tails;
   for (const l of reader.getAllFlightLegs()) {
+    // A partner's plane under a number of ours: no flight for our odds to rest on.
+    if (!l.equipped && isPartnerNumber(l.flight_number) && !own.has(l.tail_number)) continue;
     const list = legs.get(l.flight_number);
     if (list) list.push(l);
     else legs.set(l.flight_number, [l]);

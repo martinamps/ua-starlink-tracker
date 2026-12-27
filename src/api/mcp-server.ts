@@ -34,6 +34,7 @@ import {
   toolFlightInput,
 } from "../airlines/flight-number";
 import { freeLineLimit, freeTermsFor } from "../airlines/free-terms";
+import { partnerOddsNote } from "../airlines/partner-numbers";
 import {
   BY_TYPE_METHOD,
   byTypeSumBasis,
@@ -1584,7 +1585,7 @@ async function unmatchedLegText(
     : `${fn}'s history`;
   const estimate =
     pred.n_observations > 0
-      ? `For your ${asked} departing on ${date} we hold nothing to answer from; ${source} puts it at ${flightPct(pred.probability, pred.n_observations)} Starlink probability (${pred.n_observations} historical obs).`
+      ? `For your ${asked} departing on ${date} we hold nothing to answer from; ${source} puts it at ${flightPct(pred.probability, pred.n_observations)} Starlink probability (${pred.n_observations} historical obs).${verdict.partnerNote ? ` ${verdict.partnerNote}` : ""}`
       : `For your ${asked} departing on ${date} we hold nothing to answer from and no flight history, so we can't say whether it has Starlink.`;
   return [
     `**${fn} on ${date}**: leg unmatched. We hold no ${asked} for ${fn} departing on ${date}.`,
@@ -2136,7 +2137,7 @@ export async function renderCheckFlightVerdict(
       const unseenNote =
         neverSeen && !routeFound ? ` ${neverSeenNote(cfg, normalized, askedLeg)}` : "";
       const probLine = withLegNote(
-        `**${normalized} on ${date}**: ${flightPct(pred.probability, pred.n_observations)} Starlink probability ${pred.n_observations > 0 ? `(${pred.n_observations} historical obs)` : "(no flight history)"}.${verdict.unassigned ? ` ${unassignedNote(verdict.unassigned, cfg.shortName)}` : ""}${unseenNote}${assignmentNote ? ` ${assignmentNote}` : ""}`,
+        `**${normalized} on ${date}**: ${flightPct(pred.probability, pred.n_observations)} Starlink probability ${pred.n_observations > 0 ? `(${pred.n_observations} historical obs)` : "(no flight history)"}.${verdict.unassigned ? ` ${unassignedNote(verdict.unassigned, cfg.shortName)}` : ""}${verdict.partnerNote ? ` ${verdict.partnerNote}` : ""}${unseenNote}${assignmentNote ? ` ${assignmentNote}` : ""}`,
         verdict
       );
 
@@ -3053,9 +3054,12 @@ async function toolPredictFlightStarlink(
     ? ` ${unassignedNote(unassigned, cfg.shortName)}${hostReader.scope === "ALL" ? "" : " check_flight looks its aircraft up live."}`
     : "";
 
+  const partnerNote = partnerOddsNote(forPredict);
+  const partners = partnerNote ? ` ${partnerNote}` : "";
+
   // A fleet prior is a share of aircraft, and rounds down as the fleet page does.
   const tracked = pred.method === "flight_history_smoothed" ? Math.max(1, pred.n_observations) : 0;
-  const probLine = `**${forPredict}**: ${flightPct(pred.probability, tracked)} Starlink probability ${pred.method === "flight_history_smoothed" ? confidenceTag(pred.n_observations, pred.confidence) : "(fleet prior)"}. ${details}${lowered}`;
+  const probLine = `**${forPredict}**: ${flightPct(pred.probability, tracked)} Starlink probability ${pred.method === "flight_history_smoothed" ? confidenceTag(pred.n_observations, pred.confidence) : "(fleet prior)"}. ${details}${partners}${lowered}`;
 
   // Alternatives LAST so it's the agent's final impression (recency bias).
   let altBlock = "";

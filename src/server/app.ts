@@ -72,7 +72,12 @@ import {
 } from "../airlines/flight-number";
 import { freeTermsFlying, freeTermsLatest } from "../airlines/free-terms";
 import { brandAnchor } from "../airlines/group-brands";
-import { isPartnerNumber, partnerWifi } from "../airlines/partner-numbers";
+import {
+  PARTNER_TOO,
+  isPartnerNumber,
+  partnerOddsNote,
+  partnerWifi,
+} from "../airlines/partner-numbers";
 import {
   BY_TYPE_METHOD,
   byTypeBadgeValue,
@@ -1781,6 +1786,10 @@ type CheckFlightVerdict = Exclude<
 const lastSeenField = (unseen: UnseenFlight | null | undefined): { last_seen?: string | null } =>
   unseen ? { last_seen: unseen.lastSeen === null ? null : isoDateDaysAgo(0, unseen.lastSeen) } : {};
 
+/** Additive, beside odds on a number partners may fly too: whose planes the odds are about. */
+const partnerNoteField = (note: string | null | undefined): { partner_note?: string } =>
+  note ? { partner_note: note } : {};
+
 /**
  * The /api/check-flight body for an answered, non-Qatar verdict. Separate
  * from the handler so the dated permalink renders its answer card from the
@@ -1948,6 +1957,7 @@ function checkFlightBody(
               : `${assignmentNote}${coldEstimate(pred.probability, pred.method, verdict.normalized)}`,
           verdict
         ),
+        ...partnerNoteField(verdict.partnerNote),
         ...legField(verdict),
         ...cancelledFields(verdict),
         flights: [],
@@ -2195,6 +2205,7 @@ async function checkAnyFlight(
         confidence: pred.confidence,
         n_recent_observations: pred.n_recent_observations,
         reason: withLegNote(lead ? `${lead}${history}` : capitalize(history), verdict),
+        ...partnerNoteField(verdict.partnerNote),
         ...legField(verdict),
         ...cancelledFields(verdict),
         flights: [],
@@ -2370,6 +2381,7 @@ const apiPredictFlight: Handler = ({ req, url, reader, getReader, tenant, site }
     method: pred.method,
     n_observations: pred.n_observations,
     n_recent_observations: pred.n_recent_observations,
+    ...partnerNoteField(partnerOddsNote(asked)),
     page: page(),
   });
 };
@@ -5787,7 +5799,7 @@ function permalinkPrediction(
   if (!cfg.flightHistoryModel) return null;
   if (permalinkConversion(reader, cfg, flightNumber, leg)) return null;
   try {
-    if (partnerInPlaceOfOdds(reader, flightNumber)) return null;
+    if (partnerInPlaceOfOdds(reader, flightNumber, { leg })) return null;
     const p = predictLegOrFlight(reader, flightNumber, leg?.origin, leg?.destination);
     return {
       probability: p.probability,
@@ -5867,7 +5879,7 @@ function permalinkTypeRule(
   leg?: LegQuery
 ): FlightFacts["typeRule"] {
   if (cfg.flightHistoryModel) {
-    const partner = partnerInPlaceOfOdds(reader, flightNumber);
+    const partner = partnerInPlaceOfOdds(reader, flightNumber, { leg });
     if (partner) return partnerRule(partner.reason);
     const conv = permalinkConversion(reader, cfg, flightNumber, leg);
     return conv
@@ -5960,7 +5972,8 @@ function flightMetaAnswer(
   // raw check tally is checks, not departures.
   const modelled = facts.prediction;
   if (modelled && modelled.n_observations > 0) {
-    return ` ${capitalize(flightShare(modelled.probability, flightNumber))}.`;
+    const shared = isPartnerNumber(flightNumber) ? ` ${PARTNER_TOO}` : "";
+    return ` ${capitalize(flightShare(modelled.probability, flightNumber))}.${shared}`;
   }
   // Where our readings show no Wi-Fi, they come last, after the answer the
   // page itself opens with.
@@ -6030,7 +6043,7 @@ export function datedPageLines(
   const after = answer.firm
     ? `${plane ? ` ${plane}` : ""}${answer.left ? "" : ` ${SWAP_CAVEAT}`}`
     : forecast
-      ? ` ${forecastNote(dated.body, answerCtx)}`
+      ? `${dated.body.partner_note ? ` ${PARTNER_TOO}` : ""} ${forecastNote(dated.body, answerCtx)}`
       : answer.rest
         ? ` ${answer.rest}`
         : "";

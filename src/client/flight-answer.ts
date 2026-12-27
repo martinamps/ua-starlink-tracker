@@ -106,6 +106,8 @@ export interface CheckFlightBody {
   reason?: string;
   error?: string;
   prediction?: { probability: number; confidence?: string; n_observations?: number };
+  /** Whose planes the odds are about, on a number partners may fly too. */
+  partner_note?: string;
   flights?: WireFlight[];
   /** Every leg of the date, on a yes or no that isn't for all of them. */
   legs?: WireDayLeg[];
@@ -1748,10 +1750,13 @@ function answerCard(body: CheckFlightBody, ctx: AnswerContext): FlightAnswer {
           : `We haven't seen ${fn} yet, so this is our estimate for flights like it.`
       : capitalize((body.message ?? "").replace(SHARE_LEAD, ""));
   const note = cardNote(body, ctx);
+  const partner = body.partner_note
+    ? `<p class="mt-3 text-sm text-secondary">${esc(body.partner_note)}</p>`
+    : "";
   // A type rule's headline is the whole answer; the API's sentence would repeat it.
   const detail = typeRule
     ? ""
-    : `${probabilityBar(pred.probability, tone, n)} <p class="mt-3 text-sm text-secondary">${basis ? `${esc(basis)} ` : ""}${esc(note)}</p>`;
+    : `${probabilityBar(pred.probability, tone, n)} <p class="mt-3 text-sm text-secondary">${basis ? `${esc(basis)} ` : ""}${esc(note)}</p>${partner}`;
   const next = typeRule ? null : routeLine(ctx, { odds: pred.probability });
   // Beside odds alone: a type's share, or a named plane, answers another way.
   const planes =

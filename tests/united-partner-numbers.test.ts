@@ -2,8 +2,9 @@
  * United sells partners' flights under numbers of its own: UA8839 is on
  * Lufthansa's plane, UA6532 on flydubai's. United Express ends at UA6379
  * (partner-numbers.ts, with the sources). Every surface says of the numbers
- * above it that a partner flies them, or may, and gives no odds, unless our
- * records hold one of United's own planes on the number.
+ * above it that a partner flies them, or may. Odds stand only where they rest
+ * on a flight of one of United's own planes on the number, and beside them
+ * every surface says whose planes they are about.
  *
  * Seeded on a fresh database: no outside request is made.
  */
@@ -19,7 +20,13 @@ import {
   setSystemTime,
   test,
 } from "bun:test";
-import { isPartnerNumber, partnerWifi, partnerWifiUnknown } from "../src/airlines/partner-numbers";
+import {
+  PARTNER_TOO,
+  isPartnerNumber,
+  partnerOddsNote,
+  partnerWifi,
+  partnerWifiUnknown,
+} from "../src/airlines/partner-numbers";
 import { AIRLINES } from "../src/airlines/registry";
 import { setAssignmentFetcher, setRouteFetcher } from "../src/api/flight-verdict";
 import { buildRouteFlightBoard } from "../src/api/route-flights";
@@ -71,8 +78,8 @@ afterEach(() => {
 });
 
 /** A departure two days ago, on the tail if any, and its line in the routes. */
-function flown(fn: string, tail: string | null): void {
-  const at = now - 2 * DAY;
+function flown(fn: string, tail: string | null, daysAgo = 2): void {
+  const at = now - daysAgo * DAY;
   const leg = { departure_airport: "DEN", arrival_airport: "GEG" };
   const row = { flight_number: fn, ...leg, departure_time: at, arrival_time: at + 7200 };
   if (tail) logFlightAssignments(db, "UA", tail, [row], now, now, "lookup");
@@ -217,30 +224,133 @@ test.each(["UA2999", "UA3000", "UA6379"])("%s, one of United's own, keeps its od
   expect(body).toMatchObject({ confidence: "predicted", prediction: { n_observations: 0 } });
 });
 
-describe("a partner's number that our records show", () => {
+describe("a partner's number that one of United's own planes flew", () => {
   test.each([
     ["UA6491", E175],
     ["UA9911", E175],
     ["UA7001", B737],
     ["UA8143", B737],
-  ])("%s on United's own %s keeps its odds, and no word of partners", async (fn, tail) => {
+  ])("%s on %s: odds, and on every surface whose planes they are about", async (fn, tail) => {
     flown(fn, tail);
-    for (const [surface, text] of Object.entries(await said(fn))) {
-      expect([surface, text]).toEqual([surface, expect.not.stringContaining("partner airline")]);
+    const note = partnerOddsNote(fn) ?? "";
+    expect(note).toStartWith("These odds are only for United's own planes. A partner airline may");
+    for (const date of [LATER, SOON]) {
+      for (const [surface, raw] of Object.entries(await said(fn, date))) {
+        const text = raw.replaceAll("\\,", ",");
+        expect([surface, text]).toEqual([surface, expect.stringContaining(note)]);
+        // The estimate for "new flight numbers" is for neither of the two.
+        expect([surface, text]).toEqual([
+          surface,
+          expect.not.stringMatching(/new (mainline )?flight numbers|No history/),
+        ]);
+      }
     }
-    const body = await jsonOf(app, `/api/check-flight?flight_number=${fn}&date=${LATER}`, UA_HOST);
-    expect(body).toHaveProperty("prediction.probability");
   });
 
-  test("a route with no plane is United's own charter from UA8100 to UA8299 alone", async () => {
-    for (const fn of ["UA8143", "UA6532"]) flown(fn, null);
-    expect(JSON.parse((await said("UA8143")).api)).toHaveProperty("prediction");
-    const other = await said("UA6532");
-    expect(JSON.parse(other.api)).not.toHaveProperty("prediction");
-    expect(other.page).toContain("partner airlines fly");
-    for (const text of await descriptions("/check-flight/UA6532")) {
-      expect(text).toContain("partner airlines fly");
-      expect(text).not.toMatch(/enter a date|\d%/i);
+  test("the answers gain one key, and change no other", async () => {
+    flown("UA8143", E175);
+    flown("UA2143", E175);
+    const q = `date=${LATER}&flight_number=`;
+    for (const [path, host] of [
+      [`/api/check-flight?${q}`, UA_HOST],
+      [`/api/check-any-flight?${q}`, HUB_HOST],
+      ["/api/predict-flight?flight_number=", UA_HOST],
+    ]) {
+      const { partner_note, ...shared } = await jsonOf(app, `${path}UA8143`, host);
+      const own = await jsonOf(app, `${path}UA2143`, host);
+      expect(partner_note).toBe(partnerOddsNote("UA8143"));
+      expect(own).not.toHaveProperty("partner_note");
+      expect(JSON.stringify(shared)).toBe(JSON.stringify(own).replaceAll("UA2143", "UA8143"));
+    }
+  });
+
+  test("the search and share descriptions say it in a few words, whole", async () => {
+    flown("UA8143", B737);
+    for (const path of ["/check-flight/UA8143", `/check-flight/UA8143/${LATER}`]) {
+      const texts = await descriptions(path);
+      expect(texts.length).toBeGreaterThan(1);
+      for (const text of texts) {
+        expect(text).toMatch(/\d%/);
+        expect(text).toContain(PARTNER_TOO);
+      }
+    }
+  });
+
+  test("its page says so once, in place of when the plane is assigned", async () => {
+    flown("UA8143", B737);
+    const { page } = await said("UA8143");
+    const opening = page.slice(0, page.indexOf("Flight number"));
+    expect(opening).toMatch(/\d% Starlink odds/);
+    expect(opening).toContain(partnerOddsNote("UA8143") ?? "-");
+    expect(opening).not.toMatch(/firm answer/i);
+    expect(page.split("These odds are only for")).toHaveLength(2);
+  });
+
+  test("a leg it wasn't seen on is no flight for odds to rest on", async () => {
+    flown("UA8143", B737);
+    const leg = "origin=YYZ&destination=ATH";
+    const api = await jsonOf(
+      app,
+      `/api/check-flight?flight_number=UA8143&date=${LATER}&${leg}`,
+      UA_HOST
+    );
+    expect(api).not.toHaveProperty("prediction");
+    expect(api.message).toContain(partnerWifiUnknown("UA8143"));
+    for (const path of ["/check-flight/UA8143", `/check-flight/UA8143/${LATER}`]) {
+      const { text } = await bodyOf(app, `${path}?${leg}`, UA_HOST);
+      expect(readableText(text)).toContain(partnerWifiUnknown("UA8143"));
+      expect(readableText(text)).not.toMatch(/about \d+% (Starlink|chance)/i);
+    }
+    const seen = `/api/check-flight?flight_number=UA8143&date=${LATER}&origin=DEN&destination=GEG`;
+    expect(await jsonOf(app, seen, UA_HOST)).toHaveProperty("prediction");
+  });
+
+  test("odds rest on its checks too, once its flights are past the log's week", async () => {
+    flown("UA6491", null);
+    for (let d = 10; d < 16; d++) {
+      db.query(
+        `INSERT INTO starlink_verification_log
+           (tail_number, source, checked_at, has_starlink, wifi_provider, aircraft_type, flight_number, tail_confirmed, airline)
+         VALUES (?, 'united', ?, 1, 'Starlink', 'E175', 'UA6491', 1, 'UA')`
+      ).run(E175, now - d * DAY);
+    }
+    const { api, page } = await said("UA6491");
+    expect(JSON.parse(api).prediction.n_observations).toBeGreaterThan(0);
+    expect(JSON.parse(api).partner_note).toBe(partnerOddsNote("UA6491"));
+    expect(page).toContain(partnerOddsNote("UA6491") ?? "-");
+  });
+
+  test("a partner's plane on it is no part of the odds", async () => {
+    flown("UA8143", E175, 2);
+    const alone = JSON.parse((await said("UA8143")).api).prediction;
+    db.close();
+    db = makeFreshDb();
+    addFleet(db, E175, "confirmed", { aircraftType: "E175", verifiedWifi: "Starlink" });
+    addPlane(db, E175, "Starlink", { aircraft: "E175" });
+    app = createApp(db);
+    flown("UA8143", E175, 2);
+    for (const day of [3, 4, 5]) flown("UA8143", PARTNER_PLANE, day);
+    const beside = JSON.parse((await said("UA8143")).api).prediction;
+    expect(beside.n_observations).toBe(alone.n_observations);
+    expect(beside.n_observations).toBe(1);
+  });
+});
+
+describe("a partner's number that our records show", () => {
+  test("a route with no plane is no flight of United's, on any of the numbers", async () => {
+    for (const fn of ["UA8143", "UA6532"]) {
+      flown(fn, null);
+      for (const [surface, text] of Object.entries(await said(fn))) {
+        expect([surface, text]).toEqual([surface, expect.not.stringMatching(PROMISE)]);
+        expect([surface, text.replaceAll("\\,", ",")]).toEqual([
+          surface,
+          expect.stringContaining(partnerWifiUnknown(fn)),
+        ]);
+      }
+      for (const text of await descriptions(`/check-flight/${fn}`)) {
+        expect(text).toContain("partner airline");
+        expect(text).not.toMatch(/enter (a|your) date|\d%/i);
+      }
     }
   });
 
@@ -299,11 +409,25 @@ describe("a plane that a look-up finds for the day", () => {
     expect(body).toHaveProperty("prediction");
     expect(JSON.stringify(body)).not.toContain("partner airline");
   });
+
+  test("a partner's outweighs a charter that United flew before", async () => {
+    flown("UA8143", E175);
+    expect(await ask("UA8143")).toHaveProperty("prediction");
+    app = createApp(db);
+    found(PARTNER_PLANE, "Airbus A330-343");
+    const body = await ask("UA8143");
+    expect(body).not.toHaveProperty("prediction");
+    expect(body.message).toContain(`UA8143 is scheduled on ${PARTNER_PLANE}`);
+    expect(body.message).toContain(partnerWifiUnknown("UA8143"));
+  });
 });
 
 describe("a partner's flight that a look-up logged", () => {
   const reader = () => createReaderFactory(db)("UA");
-  beforeEach(() => flown("UA8839", PARTNER_PLANE));
+  // On two days, as a regular nonstop is: the planner times those.
+  beforeEach(() => {
+    for (const day of [2, 3]) flown("UA8839", PARTNER_PLANE, day);
+  });
 
   test("the route's board gives it no odds", () => {
     const board = buildRouteFlightBoard(AIRLINES.UA, reader(), "DEN", "GEG");
