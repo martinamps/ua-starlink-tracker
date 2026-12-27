@@ -60,6 +60,7 @@ import {
   conversionsFor,
   onConversionRoute,
 } from "../airlines/type-conversions";
+import { type UnseenFlight, unseenLead, unseenRule } from "../components/check-flight/unseen";
 import { SURE_FROM } from "../components/ui/format";
 import {
   approxShare,
@@ -117,6 +118,7 @@ import {
   unassignedNote,
   unassignedOdds,
 } from "../outlook/unassigned-odds";
+import { unseenFlight } from "../server/unseen-flight";
 import type { Flight } from "../types";
 import {
   airportCoords,
@@ -1509,6 +1511,8 @@ export function subfleetPenetration(
 // by construction. Don't quote a number off it.
 const MIN_PENETRATION_TOTAL = 5;
 
+export type UnseenNumber = UnseenFlight & { flightNumber: string };
+
 /**
  * Per-flight answer for carriers without a flight-history model
  * (cfg.flightHistoryModel === false). Registry-driven only — the UA-trained
@@ -1517,7 +1521,15 @@ const MIN_PENETRATION_TOTAL = 5;
  * number; otherwise subfleet penetration; otherwise an honest no-model.
  */
 export type CarrierPrediction =
-  | { kind: "penetration"; sf: SubfleetDef; pen: ResolvedPenetration; aircraft?: AircraftBasis }
+  | {
+      kind: "penetration";
+      sf: SubfleetDef;
+      pen: ResolvedPenetration;
+      aircraft?: AircraftBasis;
+      /** Set where the block's planes all have Starlink and we have no recent
+       * record of the number: its lead is said in place of the yes. */
+      unseen?: UnseenNumber;
+    }
   | { kind: "type_split"; groups: { phase: WifiPhase; families: string[] }[] }
   // partner: the number is one partners fly (partner-numbers.ts), and none of
   // the airline's own planes was seen on it. The reason is the whole answer.
@@ -1824,7 +1836,16 @@ export function carrierPrediction(
             : null;
     if (byType) return byType;
   }
-  return sf ? blendOrNoModel(cfg, reader, sf, noModel) : noModel;
+  const blend = sf ? blendOrNoModel(cfg, reader, sf, noModel) : noModel;
+  // A block's yes answers for a number nobody flies as readily as for a daily one.
+  if (blend.kind !== "penetration" || blend.pen.pct < 1) return blend;
+  const unseen = unseenFlight(
+    cfg,
+    reader,
+    flightNumber,
+    Math.floor((ctx.nowMs ?? Date.now()) / 1000)
+  );
+  return unseen ? { ...blend, unseen: { ...unseen, flightNumber } } : blend;
 }
 
 /**
@@ -2933,6 +2954,13 @@ export function describeCarrierPrediction(
     );
   }
   const { sf, pen } = answer;
+  if (answer.unseen) {
+    const { flightNumber } = answer.unseen;
+    return joinSentences(
+      unseenLead(flightNumber, answer.unseen, unixNow()),
+      unseenRule(answer.unseen)
+    );
+  }
   // The fleet page's percent for the same counts: a share, rounded down.
   const lead = `${approxShare(pen.pct)} Starlink probability`;
   if (answer.aircraft) {
@@ -2944,7 +2972,7 @@ export function describeCarrierPrediction(
   // A band that settles the answer gets no airline-wide rollout note: a
   // Hawaiian A330 flight has nothing to do with Alaska's 737s.
   if (pen.synthetic) {
-    if (pen.pct >= 1) return joinSentences(`${lead}: every ${band} has Starlink`);
+    if (pen.pct >= 1) return joinSentences(`Yes: every ${band} has Starlink`);
     if (pen.pct <= 0) return joinSentences(`${lead}: ${band} don't have Starlink`);
     return joinSentences(`${lead}: ${band}`);
   }

@@ -16,14 +16,18 @@ import {
   ensureAirlinePrefix,
 } from "../airlines/flight-number";
 import type { AirlineConfig, SiteConfig } from "../airlines/registry";
+import { yesBasis, yesSaysBasis } from "../airlines/starlink-basis";
 import {
   type FlightVerdict,
   type ResolveDeps,
+  type VerdictSummary,
+  basisSentence,
   cancelledLegsNote,
   cancelledLegsOn,
   cancelledText,
   countNoteSentence,
   dayLegsBeside,
+  everyPlaneHasIt,
   listedWording,
   resolveFlightVerdict,
   saysProbably,
@@ -33,6 +37,8 @@ import {
 } from "../api/check-flight-core";
 import { type FallbackSegment, leftOnListed, resolveTailVerdict } from "../api/flight-verdict";
 import { uncoveredInOrder } from "../client/flight-answer";
+import { unseenLead, unseenRule } from "../components/check-flight/unseen";
+import { monthDay } from "../components/ui/format";
 import {
   type AssignmentLogRow,
   FLOWN_RETENTION_DAYS,
@@ -158,7 +164,7 @@ export function watchVerdictFrom(
         state: "yes",
         tail: a.tail,
         aircraft: a.aircraft,
-        confidence: s.confidence as "verified" | "likely",
+        confidence: s.confidence as "verified" | "type" | "likely",
       },
       leg,
     };
@@ -178,8 +184,14 @@ export function watchVerdictFrom(
     };
   }
   if (s.probability !== null && s.observations !== null) {
+    const said = saidOfNumber(verdict.normalized, s);
     return {
-      verdict: { state: "prediction", probability: s.probability, observations: s.observations },
+      verdict: {
+        state: "prediction",
+        probability: s.probability,
+        observations: s.observations,
+        ...(said ? { said } : {}),
+      },
       leg,
     };
   }
@@ -187,6 +199,27 @@ export function watchVerdictFrom(
     return { verdict: { state: "none", message: verdict.answer.reason, partner: true }, leg };
   }
   return { verdict: NONE, leg };
+}
+
+/** What the number alone answers, in the flight page's words, where that is no odds. */
+function saidOfNumber(
+  fn: string,
+  s: VerdictSummary
+): Extract<WatchVerdict, { state: "prediction" }>["said"] {
+  if (s.unseen) {
+    const { lastSeen } = s.unseen;
+    const now = unixNow();
+    return {
+      title: `not seen ${lastSeen === null ? "yet" : `since ${monthDay(lastSeen, now)}`}`,
+      line: `${unseenLead(fn, s.unseen, now)}. ${unseenRule(s.unseen)}`,
+    };
+  }
+  return everyPlaneHasIt(s)
+    ? {
+        title: "Starlink ✅ on every aircraft that flies it",
+        line: `Every aircraft that flies ${fn} has Starlink.`,
+      }
+    : undefined;
 }
 
 const NONE: WatchVerdict = { state: "none", message: null };
@@ -291,6 +324,13 @@ export function sameDayAlternativesFor(
   });
 }
 
+/** What a yes rests on, for an airline whose yes says it (withBasis). */
+function yesBasisWords(verdict: VerdictWithWindow): { typed?: string; likely?: true } {
+  const basis = "restsOn" in verdict ? verdict.restsOn : undefined;
+  if (!basis) return {};
+  return basis.by === "type" ? { typed: basisSentence(basis) } : { likely: true };
+}
+
 /** Spread into a check-flight response body; adds nothing unless populated. */
 export function sameDayAlternativesField(
   reader: ScopedReader,
@@ -331,6 +371,25 @@ function calendarResponse(
   });
 }
 
+/** The rows, with a plane that our list alone counts marked, so that a flight
+ * that was "likely" before it left is not a plain yes afterwards. */
+function withListedOnly(
+  cfg: AirlineConfig,
+  reader: ScopedReader,
+  rows: AssignmentLogRow[]
+): AssignmentLogRow[] {
+  if (!yesSaysBasis(cfg)) return rows;
+  const unfinished = reader.getUnfinishedTypes();
+  const { getFleetEntryByTail, getStarlinkPlaneByTail } = reader.assignedTails;
+  const typeOf = (tail: string) =>
+    getFleetEntryByTail(tail)?.aircraft_type ?? getStarlinkPlaneByTail(tail)?.Aircraft;
+  return rows.map((r) =>
+    r.starlink === 1 && yesBasis(cfg, [typeOf(r.tail_number)], unfinished)?.by === "list"
+      ? { ...r, starlink_listed: true as const }
+      : r
+  );
+}
+
 /**
  * A date more than a day past, or the day after once the flight is over
  * (allDeparted). A calendar app keeps polling a subscription
@@ -349,7 +408,11 @@ function flownFeed(
   if (window.daysOut < -FLOWN_RETENTION_DAYS) return watchNotFound();
   const cancelledLegs = cancelledLegsOn(cfg, ctx.reader, fn, date);
   const history = withoutCancelledLegs(
-    ctx.reader.getFlownAssignmentHistory(buildAirlineFlightNumberVariants(cfg, fn), date),
+    withListedOnly(
+      cfg,
+      ctx.reader,
+      ctx.reader.getFlownAssignmentHistory(buildAirlineFlightNumberVariants(cfg, fn), date)
+    ),
     cancelledLegs
   );
   const cancellation = ctx.reader.getCancellationChanges(
@@ -485,6 +548,7 @@ export async function watchFeed(ctx: RequestContext): Promise<Response> {
       ? {
           ...seen,
           listedStatus: listedWording(cfg).status,
+          ...yesBasisWords(verdict),
           ...(saysProbably(cfg, seen.confidence)
             ? { probably: { why: countNoteSentence(verdict, cfg) } }
             : {}),

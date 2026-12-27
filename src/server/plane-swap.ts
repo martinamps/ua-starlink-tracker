@@ -112,13 +112,16 @@ export function planeSwapFor(
   if (seen.state !== "yes" && seen.state !== "no") return null;
   const tail = seen.tail;
   if (!tail || !isSwap(history, seen, leg.dep)) return null;
-  return swapOn(
+  const swap = swapOn(
     reader,
     legRows(history, leg.dep),
     tail,
     seen.state === "yes",
     legsFlown(history, listedDeps) > 1
   );
+  return swap && "restsOn" in verdict && verdict.restsOn?.by === "list"
+    ? { ...swap, likely: true }
+    : swap;
 }
 
 /** A leg the answer card names, with the plane it shows on it. */

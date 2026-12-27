@@ -63,8 +63,10 @@ function Plane({ d, tailPages }: { d: AirportBoardDeparture; tailPages: boolean 
   const mark =
     d.starlink === "verified" ? (
       ` ${VERIFIED_MARK}`
-    ) : d.probably ? (
-      <span className="font-sans text-xs text-secondary"> probably</span>
+    ) : d.probably || d.likely ? (
+      <span className="font-sans text-xs text-secondary">
+        {d.probably ? " probably" : " likely"}
+      </span>
     ) : null;
   return tailPages && !d.partner ? (
     <a href={`/fleet/${d.tail_number}`} className={`${FLIGHT_LINK} whitespace-nowrap`}>
@@ -291,6 +293,7 @@ export default function AirportPage({
   const max = destinations[0]?.departures.length ?? 0;
   const anyVerified = departures.some((d) => d.starlink === "verified");
   const anyProbable = departures.some((d) => d.probably);
+  const anyLikely = departures.some((d) => d.likely);
   return (
     <PageShell site={site} currentPath={currentPath} pageLinks={pageLinks}>
       <PageHeader title={`Which flights from ${place} have Starlink?`} dek={airportDek(board)} />
@@ -325,6 +328,7 @@ export default function AirportPage({
             Counts only planes assigned so far, and planes can be swapped before departure.
             {anyVerified && ` ${VERIFIED_LEGEND}`}
             {anyProbable && " Probably: the plane is listed with Starlink, not yet verified."}
+            {anyLikely && " Likely: the plane is listed with Starlink, not confirmed."}
             {stampSentence(stamp)}
           </p>
         </Section>

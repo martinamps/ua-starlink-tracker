@@ -104,7 +104,12 @@ export interface CheckAnyBody {
   };
   hasStarlink?: boolean | null;
   probability?: number;
+  /** Beside a type's share, for a number we have no recent record of: the day
+   * we last saw it, null for never. */
+  last_seen?: string | null;
   confidence?: string;
+  /** The airline's own dated count, where that decided the answer. */
+  airline_count?: unknown;
   basis?: unknown;
   airline?: string;
   reason?: string;
@@ -274,19 +279,29 @@ function verdictLabel(d: CheckAnyBody): AnswerLead {
     // A plane the community sheet lists and our checks never verified. Only
     // United's answers tell the two apart: elsewhere "likely" is a type's rule.
     const probably = d.airline === "United Airlines" && d.confidence === "likely";
+    // Alaska's plane is on our list alone: its types with Starlink on every
+    // plane answer "type". Hawaiian's still answer "likely" by their type.
+    const likely = d.airline === "Alaska Airlines" && d.confidence === "likely";
     const yes = probably
       ? "Probably Starlink"
-      : hubYesAhead(d)?.unsure
-        ? "Starlink planned"
-        : "Starlink";
+      : likely
+        ? "Likely Starlink"
+        : hubYesAhead(d)?.unsure
+          ? "Starlink planned"
+          : "Starlink";
     return d.hasStarlink
       ? on.length > 0
         ? { label: `${yes} on ${on.join(" and ")}`, cls: "text-warn" }
-        : { label: yes, cls: probably ? "text-accent" : "text-success" }
+        : { label: yes, cls: probably || likely ? "text-accent" : "text-success" }
       : {
           label: on.length > 0 ? `No Starlink on ${on.join(" or ")}` : "No Starlink",
           cls: "text-muted",
         };
+  }
+  if (d.last_seen !== undefined) return { label: "Not sure yet", cls: "text-muted" };
+  // Every plane that can fly the number has it, whichever one is assigned.
+  if (p !== null && p >= 1 && d.confidence === "type" && !d.airline_count) {
+    return { label: "Starlink", cls: "text-success" };
   }
   if (p !== null && d.basis && p === 0) return { label: "Unlikely", cls: "text-muted" };
   if (p !== null) {

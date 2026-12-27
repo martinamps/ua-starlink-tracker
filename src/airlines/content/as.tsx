@@ -297,8 +297,10 @@ export const content: AirlineContent = {
           <a href="/check-flight" className={LINK}>
             flight check
           </a>
-          . Once we see the aircraft on your flight, usually a day or two out, you get a yes or no
-          for that plane.
+          . Once we see the aircraft on your flight, usually a day or two out, the answer is for
+          that plane: yes for a regional E175, and likely yes for a mainline plane on our Starlink
+          list. Alaska doesn't say which of its other planes have it, so for those you get its count
+          for the type. Only Hawaiian's Boeing 717s get a no.
         </p>
       ),
     },

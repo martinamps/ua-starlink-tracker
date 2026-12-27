@@ -21,6 +21,7 @@
  */
 
 import { AHEAD_SHARES, type AheadNote, noAhead, yesAhead } from "../airlines/ahead-shares";
+import { aircraftName } from "../airlines/aircraft-families";
 import { chartLedTypeSum } from "../airlines/chart-fact";
 import {
   buildAirlineFlightNumberVariants,
@@ -64,6 +65,7 @@ import {
   factsForCode,
   formatFactDate,
 } from "../airlines/rollout-facts";
+import { yesBasis, yesSaysBasis } from "../airlines/starlink-basis";
 import { conversionOddsNote } from "../airlines/type-conversions";
 import { retiredCodeNote, untrackedAirlineInfo } from "../airlines/untracked-airline";
 import {
@@ -161,6 +163,8 @@ import {
   airportTimezone,
   matchesLocalDate,
 } from "../utils/airport-tz";
+import { unusedDateNote } from "../utils/board-date";
+import { article } from "../utils/grammar";
 import { debug, error as logError } from "../utils/logger";
 import { isAirportCode, toolCell } from "../utils/outside-text";
 import { denominatorIsPublishable } from "../utils/share-cards";
@@ -188,6 +192,7 @@ import {
   countNoteSentence,
   dayLegsBeside,
   decideCarrier,
+  everyPlaneHasIt,
   flightDateWindow,
   fr24DegradedNote,
   isPlausibleFlightNumber,
@@ -528,6 +533,19 @@ function buildTools(scope: Scope) {
         ? "PROBABLY"
         : "LIKELY YES";
 
+  // What a yes rests on: the hub's airlines differ, and Alaska's is the type alone.
+  const yesPlane =
+    scope === "ALL"
+      ? "a plane verified to have Starlink, or of a type whose every aircraft has it"
+      : yesSaysBasis(AIRLINES[scope as AirlineCode])
+        ? "a plane of a type whose every aircraft has Starlink"
+        : "a plane verified to have Starlink";
+  // Alaska names no plane of its own without Starlink (alaska-verifier.ts).
+  const noPlane =
+    scope !== "ALL" && yesSaysBasis(AIRLINES[scope as AirlineCode])
+      ? "a Boeing 717, which has no WiFi"
+      : "a plane verified to have other WiFi";
+
   // Hub only: the airlines answered from a statement about one aircraft type.
   const typeRuled =
     scope === "ALL"
@@ -540,7 +558,7 @@ function buildTools(scope: Scope) {
   const tools = [
     {
       name: "check_flight",
-      description: `Use when the user asks "does my flight have Starlink/WiFi?" with a specific ${carrierAdj} flight number and date. Returns YES if the published aircraft assignment is a plane verified to have Starlink, ${listedSays} if that plane is listed as Starlink-equipped but ${listedBut}, NO if it is a plane verified to have other WiFi, or a probability estimate if no assignment exists yet (assignments publish ~2 days out). An assignment can still change through an aircraft swap. For dates further out, call predict_flight_starlink directly — check_flight just falls through to the same estimate with extra latency.`,
+      description: `Use when the user asks "does my flight have Starlink/WiFi?" with a specific ${carrierAdj} flight number and date. Returns YES if the published aircraft assignment is ${yesPlane}, ${listedSays} if that plane is listed as Starlink-equipped but ${listedBut}, NO if it is ${noPlane}, or a probability estimate if no assignment exists yet (assignments publish ~2 days out). An assignment can still change through an aircraft swap. For dates further out, call predict_flight_starlink directly — check_flight just falls through to the same estimate with extra latency.`,
       inputSchema: {
         type: "object",
         properties: {
@@ -1308,12 +1326,14 @@ async function toolCheckFlight(
   recordLegScope("mcp", verdict, cfg.code, mcpClientTags());
   const resolveUnscoped = () => resolveFlightVerdict(cfg, reader, flightNumber, date, baseDeps);
   const uncheckedText =
-    (await uncheckedLegText(verdict, date, resolveUnscoped)) ??
+    (await uncheckedLegText(cfg, reader, verdict, date, resolveUnscoped)) ??
     allUncheckedText(verdict, date, lookedUp.legs);
   if (uncheckedText) noteAnswer("unknown");
   const legText =
     uncheckedText ??
     (await unmatchedLegText(
+      cfg,
+      reader,
       verdict,
       date,
       resolveUnscoped,
@@ -1362,6 +1382,11 @@ interface HeldLeg {
 const code = (raw: string | null | undefined) => normalizeAirportCode(raw) ?? raw ?? "?";
 /** A stored type name inside a sentence: the sheet's cell, or the lookup's. */
 const typeCell = (name: string | null | undefined) => toolCell(name || "") || "aircraft";
+/** "an E175": the type by its short name, as "every Alaska E175" names it. */
+const typeWithArticle = (name: string | null | undefined) => {
+  const short = aircraftName(name);
+  return `${article(short)} ${short}`;
+};
 const notStarlink = (wifi: string) =>
   `a ${wifi === "no" ? "no-WiFi" : `${wifi} WiFi`} aircraft, not Starlink`;
 
@@ -1388,7 +1413,16 @@ function withUncheckedLegs(held: HeldLeg[], live: OtherLeg[] | undefined): HeldL
 }
 
 /** The legs an assignment answer holds, each with what its aircraft carries; [] for an estimate. */
-function heldLegs(v: Answered): HeldLeg[] {
+function heldLegs(cfg: AirlineConfig, reader: ScopedReader, v: Answered): HeldLeg[] {
+  const unfinished = reader.getUnfinishedTypes();
+  const listedPlane = (type: string | null | undefined, usual: string) => {
+    const basis = yesBasis(cfg, [type], unfinished);
+    return !basis
+      ? usual
+      : basis.by === "type"
+        ? `${typeWithArticle(type)}, and ${basis.every[0]} has Starlink`
+        : "an aircraft on our list of Starlink aircraft, not confirmed";
+  };
   const open = new Set("unconfirmed" in v ? v.unconfirmed?.map((p) => p.tail) : []);
   const without = (tail: string, wifi: string) =>
     open.has(tail)
@@ -1408,9 +1442,9 @@ function heldLegs(v: Answered): HeldLeg[] {
       s.hasStarlink === null
         ? uncheckedAircraft(s.tail_number)
         : s.confidence === "verified"
-          ? "a verified Starlink aircraft"
+          ? listedPlane(s.aircraft_model, "a verified Starlink aircraft")
           : s.confidence === "spreadsheet"
-            ? "a Starlink-listed aircraft, not yet verified"
+            ? listedPlane(s.aircraft_model, "a Starlink-listed aircraft, not yet verified")
             : s.confidence === "negative"
               ? without(s.tail_number, wifiLabel(s.verified_wifi))
               : "an aircraft we don't track as Starlink",
@@ -1418,8 +1452,12 @@ function heldLegs(v: Answered): HeldLeg[] {
   const legs =
     v.kind === "scheduled"
       ? [
-          ...v.verified.map((r) => row(r, "a verified Starlink aircraft")),
-          ...v.unverified.map((r) => row(r, "a Starlink-listed aircraft, not yet verified")),
+          ...v.verified.map((r) =>
+            row(r, listedPlane(r.aircraft_type, "a verified Starlink aircraft"))
+          ),
+          ...v.unverified.map((r) =>
+            row(r, listedPlane(r.aircraft_type, "a Starlink-listed aircraft, not yet verified"))
+          ),
         ]
       : v.kind === "scheduled_no"
         ? v.flights.map((r) => row(r, without(r.tail_number, negativeWifi(r))))
@@ -1448,6 +1486,8 @@ const heldList = (held: HeldLeg[], date: string) =>
  * `hasStarlink` stays null in the APIs.
  */
 async function uncheckedLegText(
+  cfg: AirlineConfig,
+  reader: ScopedReader,
   verdict: Answered,
   date: string,
   resolveUnscoped: () => Promise<FlightVerdict>
@@ -1465,7 +1505,7 @@ async function uncheckedLegText(
   const fromRows =
     unscoped.kind === "invalid_date" || unscoped.kind === "invalid_flight_number"
       ? []
-      : heldLegs(unscoped);
+      : heldLegs(cfg, reader, unscoped);
   const others = withUncheckedLegs(fromRows, leg.liveLegs).filter(
     (h) => pairKey(h) !== pairKey(on)
   );
@@ -1490,6 +1530,8 @@ async function uncheckedLegText(
  * Null when nothing is held for the date: the estimate and its note stand.
  */
 async function unmatchedLegText(
+  cfg: AirlineConfig,
+  reader: ScopedReader,
   verdict: Answered,
   date: string,
   resolveUnscoped: () => Promise<FlightVerdict>,
@@ -1509,7 +1551,7 @@ async function unmatchedLegText(
   if (leg.match === "no_data" && !lookedUp?.length) return null;
   const unscoped = await resolveUnscoped();
   if (unscoped.kind === "invalid_date" || unscoped.kind === "invalid_flight_number") return null;
-  const held = withUncheckedLegs(heldLegs(unscoped), leg.liveLegs);
+  const held = withUncheckedLegs(heldLegs(cfg, reader, unscoped), leg.liveLegs);
   if (held.length === 0) return null;
 
   const fn = verdict.normalized;
@@ -1618,9 +1660,11 @@ function partialYesText(
     dayLegsBeside(cfg, reader, verdict.normalized, date, covered, true)
   );
   if (others.length === 0) return null;
-  const verified = verdictConfidence(verdict) === "verified";
+  const basis = verdict.restsOn;
+  const verified = verdictConfidence(verdict) !== "likely";
   const { status: listed, siteLimit } = listedWording(cfg);
-  const status = verified ? "verified" : listed;
+  const status =
+    basis?.by === "type" ? `${basis.every.join(" and ")} has it` : verified ? "verified" : listed;
   const label = (f: (typeof covered)[number]) =>
     `${toIata(f.departure_airport)} → ${toIata(f.arrival_airport)}`;
   const tails = new Set(covered.map((f) => f.tail_number));
@@ -1644,8 +1688,10 @@ function partialYesText(
   const probably = saysProbably(cfg, verdictConfidence(verdict));
   const has = ahead?.unsure
     ? "has a Starlink plane planned"
-    : `${probably ? "probably " : ""}has Starlink`;
-  return `⚠️ Starlink on some legs only — ${legSubject(verdict)} on ${date} ${has} on ${yes}${otherLegsClauses(others, unixNow())}.\n\n${rows.join("\n")}\n\nThis is not a yes for the whole flight: say which leg has Starlink. To answer the leg the traveller flies, call check_flight again with its origin and destination.${firstRead ? ` ${firstRead}` : ""}${unconfirmed}${notes ? ` ${notes}` : ""}${ahead ? ` ${ahead.note}` : ""}${free ? ` ${free}` : ""}`;
+    : `${probably ? "probably " : basis?.by === "list" ? "likely " : ""}has Starlink`;
+  // The other leg's plane is on no list of ours, and no check of ours reads its Wi-Fi.
+  const unread = basis ? "which isn't on our list of Starlink aircraft" : undefined;
+  return `⚠️ Starlink on some legs only — ${legSubject(verdict)} on ${date} ${has} on ${yes}${otherLegsClauses(others, unixNow(), unread)}.\n\n${rows.join("\n")}\n\nThis is not a yes for the whole flight: say which leg has Starlink. To answer the leg the traveller flies, call check_flight again with its origin and destination.${firstRead ? ` ${firstRead}` : ""}${unconfirmed}${notes ? ` ${notes}` : ""}${ahead ? ` ${ahead.note}` : ""}${free ? ` ${free}` : ""}`;
 }
 
 const CHECK_BOOKING_LEG = "If the number or an airport may be wrong, check the booking.";
@@ -1729,6 +1775,8 @@ export async function renderCheckFlightVerdict(
   const now = unixNow();
   const normalized = verdict.normalized;
 
+  const unfinished = reader.getUnfinishedTypes();
+
   const renderAssignment = (f: FlightAssignmentRow): string => {
     const dep = new Date(f.departure_time * 1000).toISOString();
     const arr = new Date(f.arrival_time * 1000).toISOString();
@@ -1739,8 +1787,12 @@ export async function renderCheckFlightVerdict(
   const renderSeg = (s: FallbackSegment): string => {
     const dep = new Date(s.departure_time * 1000).toISOString();
     const ac = typeCell(s.aircraft_model);
-    const conf =
-      s.confidence === "verified"
+    const basis = s.hasStarlink ? yesBasis(cfg, [s.aircraft_model], unfinished) : null;
+    const conf = basis
+      ? basis.by === "type"
+        ? `${basis.every[0]} has Starlink`
+        : "on our list of Starlink aircraft (not confirmed)"
+      : s.confidence === "verified"
         ? "verified Starlink"
         : s.confidence === "spreadsheet"
           ? "tracked as Starlink (unverified)"
@@ -1766,7 +1818,16 @@ export async function renderCheckFlightVerdict(
       const partial = partialYesText(cfg, reader, verdict, date, renderAssignment, renderSeg);
       if (partial) return textResult(withLegNote(partial, verdict));
       const ahead = yesAheadOf(cfg, verdict);
-      if (verdict.verified.length > 0) {
+      if (verdict.restsOn?.by === "type") {
+        const flights = scheduledFlights(verdict);
+        return textResult(
+          withLegNote(
+            `✈️ Yes — ${legSubject(verdict)} on ${date} is assigned to ${typeWithArticle(flights[0].aircraft_type)}, and ${verdict.restsOn.every.join(" and ")} has Starlink:\n\n${[flights.map(renderAssignment).join("\n"), free].filter(Boolean).join("\n\n")}`,
+            verdict
+          )
+        );
+      }
+      if (verdict.verified.length > 0 && !verdict.restsOn) {
         return textResult(
           withLegNote(
             `${yesLead(ahead)} ${legSubject(verdict)} on ${date} is scheduled on a verified Starlink aircraft:\n\n${[verdict.verified.map(renderAssignment).join("\n"), ahead?.note, free].filter(Boolean).join("\n\n")}`,
@@ -1797,7 +1858,7 @@ export async function renderCheckFlightVerdict(
             };
       return textResult(
         withLegNote(
-          `${listedLead} — ${legSubject(verdict)} on ${date} is assigned to a tail ${source.where}:\n\n${verdict.unverified.map(renderAssignment).join("\n")}\n\n${firstRead ? `${firstRead} ` : ""}${source.caveat}${ahead ? `\n\n${ahead.note}` : ""}`,
+          `${listedLead} — ${legSubject(verdict)} on ${date} is assigned to a tail ${source.where}:\n\n${(verdict.restsOn ? scheduledFlights(verdict) : verdict.unverified).map(renderAssignment).join("\n")}\n\n${firstRead ? `${firstRead} ` : ""}${source.caveat}${ahead ? `\n\n${ahead.note}` : ""}${verdict.restsOn && free ? `\n\n${free}` : ""}`,
           verdict
         )
       );
@@ -1880,11 +1941,13 @@ export async function renderCheckFlightVerdict(
       const firstRead = countNoteSentence(verdict, cfg);
       const ahead = yesAheadOf(cfg, verdict);
       const lead =
-        verdictConfidence(verdict) === "verified"
-          ? `${yesLead(ahead)} ${legSubject(verdict)} on ${date} is assigned to a verified Starlink aircraft (via live tail lookup):`
-          : siteLimit
-            ? `Likely yes — ${legSubject(verdict)} on ${date} is assigned to a Starlink-listed aircraft, not confirmed: ${siteLimit} (via live tail lookup):`
-            : `${listedLead} — ${legSubject(verdict)} on ${date} is assigned to a Starlink-listed aircraft not yet verified against ${cfg.verifySite} (via live tail lookup):`;
+        verdict.restsOn?.by === "type"
+          ? `✈️ Yes — ${legSubject(verdict)} on ${date} is assigned to ${typeWithArticle(verdict.starlink[0].aircraft_model)}, and ${verdict.restsOn.every.join(" and ")} has Starlink (via live tail lookup):`
+          : verdictConfidence(verdict) === "verified"
+            ? `${yesLead(ahead)} ${legSubject(verdict)} on ${date} is assigned to a verified Starlink aircraft (via live tail lookup):`
+            : siteLimit
+              ? `Likely yes — ${legSubject(verdict)} on ${date} is assigned to a Starlink-listed aircraft, not confirmed: ${siteLimit} (via live tail lookup):`
+              : `${listedLead} — ${legSubject(verdict)} on ${date} is assigned to a Starlink-listed aircraft not yet verified against ${cfg.verifySite} (via live tail lookup):`;
       return textResult(
         withLegNote(
           [
@@ -1967,17 +2030,27 @@ export async function renderCheckFlightVerdict(
       // "no assignment data" would be a lie during an FR24 outage — the same
       // couldn't-confirm caveat the prediction branch uses — and for a
       // community carrier's named tail, which is itself the assignment.
+      const said = describeCarrierPrediction(cfg, verdict.answer, { date });
+      // A yes for any plane the number can fly on comes first: that none is
+      // assigned yet changes nothing of it.
+      const summary = verdictSummary(verdict);
+      if (everyPlaneHasIt(summary) || summary.unseen) {
+        return textResult(
+          withLegNote(
+            joinSentences(
+              `${normalized} on ${date}: ${said}`,
+              verdict.fr24Error ? fr24DegradedNote(verdict) : "No aircraft is assigned yet"
+            ),
+            verdict
+          )
+        );
+      }
       const lead = verdict.fr24Error
         ? `${fr24DegradedNote(verdict)} `
         : noModelConfidence(verdict.answer) !== "type" || namesScheduledAircraft(verdict.answer)
           ? ""
           : "no assignment data. ";
-      return textResult(
-        withLegNote(
-          `${normalized} on ${date}: ${lead}${describeCarrierPrediction(cfg, verdict.answer, { date })}`,
-          verdict
-        )
-      );
+      return textResult(withLegNote(`${normalized} on ${date}: ${lead}${said}`, verdict));
     }
 
     case "prediction": {
@@ -2643,7 +2716,7 @@ function formatCarrierPrediction(
   recordFlightLookup("mcp", t.outcome, t.confidence, reader.scope);
   const text =
     answer.kind === "penetration"
-      ? `**${normalized}**: ${joinSentences(describeCarrierPrediction(cfg, answer), "For a firm answer, use check_flight with a date to see the scheduled aircraft")}`
+      ? `**${normalized}**: ${joinSentences(describeCarrierPrediction(cfg, answer), answer.pen.pct >= 1 && !answer.aircraft ? "Use check_flight with a date to see the scheduled aircraft" : "For a firm answer, use check_flight with a date to see the scheduled aircraft")}`
       : answer.kind === "statement" && answer.answer.partner
         ? `**${normalized}**: ${answer.answer.sentence}`
         : answer.kind === "statement"
@@ -2879,7 +2952,10 @@ async function toolPredictFlightStarlink(
     !!givenDate &&
     cancelledLegsOn(cfg, reader, forPredict, givenDate).length > 0 &&
     (await ownDay())?.kind === "cancelled";
-  if (!cfg.flightHistoryModel && !offThatDay) {
+  // An airline whose yes says what it rests on answers a day by its plane too:
+  // odds for a listed plane would differ from check_flight's "Likely yes".
+  const byItsPlane = yesSaysBasis(cfg) && !!givenDate && (await ownDay()) !== null;
+  if (!cfg.flightHistoryModel && !offThatDay && !byItsPlane) {
     return withLivePageNoted(
       formatCarrierPrediction(cfg, reader, forPredict, givenDate || null),
       livePage
@@ -3155,14 +3231,18 @@ function toolPlanStarlinkItinerary(
   const { origin, destination } = airports as Record<AirportKey, string>;
   if (origin === destination) return sameAirportError(origin);
 
+  const dated = read ? datedAs(read, () => origin, "the origin") : null;
+  // A date we hold nothing for is left out of the plan, as /api/plan-route does.
+  const unused = unusedDateNote(dated?.date ?? "");
+
   // Hub scope: per-airline comparison — the planner is the UA model and must
   // not score the multi-airline reader's edges.
   if (reader.scope === "ALL") {
+    noteDateLine(unused);
     return formatHubRouteComparison(getReader, origin.toUpperCase(), destination.toUpperCase());
   }
-  const dated = read ? datedAs(read, () => origin, "the origin") : null;
-  noteDateLine(dated?.line ?? null);
-  const dateStr = dated?.date ?? "";
+  noteDateLine([dated?.line, unused].filter(Boolean).join(" ") || null);
+  const dateStr = (!unused && dated?.date) || "";
   const dateWindow = dateStr ? flightDateWindow(dateStr) : null;
   const targetDateUnix = dateWindow ? dateWindow.mid : undefined;
   const cfg = scopeCfg(reader.scope);
@@ -3823,6 +3903,17 @@ ${lines.join("\n")}`;
   return textResult(text);
 }
 
+/** Whether a listed plane of an airline counts on our list alone (yesBasis). */
+function listOnlyOf(
+  reader: ScopedReader
+): (airline: string | null | undefined, aircraftType: string | null | undefined) => boolean {
+  const unfinished = reader.getUnfinishedTypes();
+  return (airline, aircraftType) => {
+    const cfg = airline ? AIRLINES[airline as AirlineCode] : undefined;
+    return !!cfg && yesBasis(cfg, [aircraftType], unfinished)?.by === "list";
+  };
+}
+
 function toolListStarlinkAircraft(
   reader: ScopedReader,
   args: { fleet?: unknown; limit?: unknown }
@@ -3859,9 +3950,18 @@ function toolListStarlinkAircraft(
   // than render "first seen null".
   // The sheet's cells as stored: each kept to its own place on its own line.
   const unverified = reader.getUnverifiedTails();
+  const likely = listOnlyOf(reader);
+  const airlineOf = (tail: string) =>
+    reader.scope === "ALL" ? airlineOfTail[tail] : (reader.scope as string);
+  const doubt = (p: (typeof shown)[number]) =>
+    unverified.has(p.TailNumber)
+      ? "Probably (listed, not yet verified): "
+      : likely(airlineOf(p.TailNumber), p.Aircraft)
+        ? "Likely (listed, not confirmed): "
+        : "";
   const lines = shown.map(
     (p) =>
-      `${unverified.has(p.TailNumber) ? "Probably (listed, not yet verified): " : ""}${toolCell(p.TailNumber)} — ${toolCell(p.Aircraft || "") || "Unknown type"} (${toolCell(p.fleet)}, ${toolCell(p.OperatedBy)}${p.DateFound ? `, first seen ${toolCell(p.DateFound)}` : ""})`
+      `${doubt(p)}${toolCell(p.TailNumber)} — ${toolCell(p.Aircraft || "") || "Unknown type"} (${toolCell(p.fleet)}, ${toolCell(p.OperatedBy)}${p.DateFound ? `, first seen ${toolCell(p.DateFound)}` : ""})`
   );
 
   const carrier =
@@ -4043,9 +4143,14 @@ function toolSearchStarlinkFlights(
   // Hub rows span airlines — normalize each flight number under its OWN
   // carrier's config (never United's against another airline's rows).
   const listedOnly = reader.getUnverifiedTails();
+  const likely = listOnlyOf(reader);
   const lines = shown.map((f) => {
     const rowCfg = pinnedCfg ?? AIRLINES[f.airline] ?? null;
-    const probably = listedOnly.has(f.tail_number) ? ", probably: listed, not yet verified" : "";
+    const probably = listedOnly.has(f.tail_number)
+      ? ", probably: listed, not yet verified"
+      : likely(f.airline, f.aircraft_type)
+        ? ", likely: listed, not confirmed"
+        : "";
     const fn = rowCfg ? marketingFlightNumber(rowCfg, f.flight_number) : f.flight_number;
     const dep = new Date(f.departure_time * 1000).toISOString().slice(0, 16).replace("T", " ");
     return `${toolCell(fn)} ${toolCell(f.departure_airport)}→${toolCell(f.arrival_airport)} dep ${dep}Z (tail ${toolCell(f.tail_number)}${probably}), departure date ${localDay(f)}`;

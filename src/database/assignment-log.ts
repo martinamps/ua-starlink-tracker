@@ -182,6 +182,9 @@ export interface AssignmentLogRow {
   /** `starlink` is 1 for a plane no reading of ours has settled on Starlink to
    * this day: it was listed, and a reader is told "probably". */
   starlink_unverified?: true;
+  /** `starlink` is 1 for a plane our list alone counts, at an airline whose yes
+   * says so (withListedOnly): a reader is told "likely". */
+  starlink_listed?: true;
   /** The day that count ended, at the fit line's own calendar (YYYY-MM-DD). */
   starlink_taken_back_on?: string;
 }

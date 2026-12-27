@@ -156,6 +156,19 @@ function seed(): Database {
     arrivalAirport: "LAX",
     airline: "AS",
   });
+  // AS: a yes by the type, today's and further ahead, and a regional number
+  // nobody has seen.
+  addPlane(db, "N620QX", "Starlink", { airline: "AS", aircraft: "Embraer E175LR" });
+  addFleet(db, "N620QX", "confirmed", {
+    airline: "AS",
+    aircraftType: "Embraer E175LR",
+    verifiedWifi: "Starlink",
+  });
+  addFlight(db, "N620QX", "AS2100", "SEA", at(D1, "18:00"), {
+    arrivalAirport: "GEG",
+    airline: "AS",
+  });
+  route(db, "AS2100", "SEA", "GEG");
   // QR: published yes / no / rolling / cancelled, history beyond the window, and no data.
   // A roster for the two types with held-back aircraft, so their odds are pinned.
   for (let i = 0; i < 48; i++) addFleet(db, `A7-B${i}`, "confirmed", QR_777);
@@ -185,6 +198,13 @@ const api = (host: string, path: string, fn: string, date: string, extra = ""): 
   host,
   path: `${path}?flight_number=${fn}&date=${date}${extra}`,
 });
+
+/** Alaska's regional numbers: assigned, not yet assigned, and never seen. */
+const AS_REGIONAL: [string, string][] = [
+  ["AS2100", D1],
+  ["AS2100", FAR],
+  ["AS2588", FAR],
+];
 
 const UA_FLIGHTS: [string, string][] = [
   ["UA1001", D1], // scheduled verified
@@ -242,6 +262,7 @@ const CASES: Case[] = [
       ["HA100", FAR],
       ["DL100", D1],
       ["UA12345", D1],
+      ...AS_REGIONAL,
     ] as [string, string][]
   ).map(([fn, d]) => api(HUB, "/api/check-any-flight", fn, d)),
   api(HUB, "/api/check-any-flight", "UA1001", "bad"),
@@ -258,13 +279,9 @@ const CASES: Case[] = [
   api(HUB, "/api/check-any-flight", "SK903", EI_DAY),
   api(HUB, "/api/check-any-flight", "SK903", EI_DAY, "&aircraft_type=Airbus%20A320neo"),
   api(HUB, "/api/check-any-flight", "SK903", EI_DAY, "&aircraft_type=Airbus%20A320"),
-  ...(
-    [
-      ["AS100", D1],
-      ["AS200", D1],
-      ["AS200", FAR],
-    ] as [string, string][]
-  ).map(([fn, d]) => api(AS, "/api/check-flight", fn, d)),
+  ...([["AS100", D1], ["AS200", D1], ["AS200", FAR], ...AS_REGIONAL] as [string, string][]).map(
+    ([fn, d]) => api(AS, "/api/check-flight", fn, d)
+  ),
   ...(
     [
       ["QR1", D1],
@@ -282,6 +299,13 @@ const CASES: Case[] = [
   ),
   { name: `${AS} watch AS100 ${D1}`, host: AS, path: `/cal/AS100/${D1}.ics` },
   { name: `${AS} watch AS200 ${FAR}`, host: AS, path: `/cal/AS200/${FAR}.ics` },
+  ...AS_REGIONAL.map(
+    ([fn, d]): Case => ({
+      name: `${AS} watch ${fn} ${d}`,
+      host: AS,
+      path: `/cal/${fn}/${d}.ics`,
+    })
+  ),
 ];
 
 const MCP_CASES: { host: string; args: Record<string, string> }[] = [
@@ -291,6 +315,7 @@ const MCP_CASES: { host: string; args: Record<string, string> }[] = [
   { host: UA, args: { flight_number: "DL100", date: D1 } },
   { host: UA, args: { flight_number: "UA1001", date: "nope" } },
   { host: UA, args: { flight_number: "UA1001" } },
+  ...AS_REGIONAL.map(([fn, d]) => ({ host: AS, args: { flight_number: fn, date: d } })),
   ...(
     [
       ["UA1001", D1],
