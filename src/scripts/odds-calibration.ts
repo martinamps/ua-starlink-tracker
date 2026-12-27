@@ -778,8 +778,6 @@ export function formatNearPoolLines(
   return lines;
 }
 
-/** Number-path departures by whether the number had a leg in the log at the
- * ask (legsAtAsk): all of them, then each side. */
 const LAST_SEVEN: ReadonlyArray<readonly [string, (k: number | null) => boolean]> = [
   ["any", () => true],
   ["none", (k) => k === 0],
@@ -816,6 +814,8 @@ export function formatWidebodyLines(
   return lines;
 }
 
+/** Number-path departures by whether the number had a leg in the log at the
+ * ask (legsAtAsk): all of them, then each side. */
 const LEGS_AT_ASK: ReadonlyArray<readonly [string, (d: ScoredDeparture) => boolean]> = [
   ["all", () => true],
   ["yes", (d) => d.legsAtAsk],

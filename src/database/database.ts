@@ -6396,9 +6396,18 @@ interface FirstReadFacts {
   sheetRow: boolean;
   /** That row is from a current import that read its tab. */
   importCurrent: boolean;
-  /** A first-read count stands on the tail. */
+  /** The tail is counted already, on a first read (its stamp) or on the
+   * listing itself. */
   standing: boolean;
 }
+
+/** The tail's listing counts it, for good (lastingEquippedSql). */
+const listingCounts = (db: Database, tail: string, airline: string): boolean =>
+  db
+    .query(
+      `SELECT 1 FROM starlink_planes sp WHERE sp.TailNumber = ? AND sp.airline = ? AND ${lastingEquippedSql("sp")}`
+    )
+    .get(tail, airline) != null;
 
 const NO_FIRST_READ_FACTS: FirstReadFacts = {
   sheetRow: false,
@@ -6435,7 +6444,7 @@ function firstReadFacts(
           sheetHeldTabs(db, code),
           row
         ),
-        standing: row.stamp !== null,
+        standing: row.stamp !== null || listingCounts(db, tail, code),
       };
     }
   }
@@ -6452,7 +6461,9 @@ function firstReadFacts(
  * on the row as last read. Without this a second Starlink read during an
  * outage fell through to the ordinary rule, which older reads of another
  * provider still outvoted, and the count was taken back by a read that
- * agreed with it.
+ * agreed with it. A listing that counted before our first Starlink read of the
+ * tail is kept the same way: left to its age, that read took the tail off the
+ * count three days later with no newer one behind it.
  */
 function withFirstRead(
   settled: WifiConsensus,
@@ -6564,16 +6575,9 @@ export function applyFirstRead(
   } | null;
   if (!row) return null;
   const standing = row.first_read_counted_at !== null;
-  const counted = () =>
-    db
-      .query(
-        `SELECT 1 FROM starlink_planes sp WHERE sp.TailNumber = ? AND sp.airline = ? AND ${lastingEquippedSql("sp")}`
-      )
-      .get(tail, airline) != null;
-
   let event: FirstReadEvent | null = null;
   if (consensus.rule === "first_read") {
-    if (standing || counted()) return null;
+    if (standing || listingCounts(db, tail, airline)) return null;
     const noteHolds = db.query(`SELECT ${modHoldSql("?1", "?2")} AS held`).get(tail, airline) as {
       held: number;
     };
@@ -6598,7 +6602,7 @@ export function applyFirstRead(
            WHERE tail_number = ? AND airline = ?`
         ).run(tail, airline);
       }
-      if (!counted()) return;
+      if (!listingCounts(db, tail, airline)) return;
       const stamp = readAt ?? now;
       db.query(
         `UPDATE united_fleet
@@ -7231,7 +7235,7 @@ function reconcileAirlineConsensus(
           () => ({
             sheetRow: sheet_row === 1,
             importCurrent: sheetRowCurrent(sheetCurrent, heldTabs, { sheet_gid, fleet }),
-            standing: stamped.has(tail),
+            standing: stamped.has(tail) || listingCounts(db, tail, airline),
           })
         );
       }
