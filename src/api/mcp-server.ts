@@ -68,6 +68,7 @@ import {
 } from "../airlines/rollout-facts";
 import { aircraftOnlySite, yesBasis } from "../airlines/starlink-basis";
 import { conversionOddsNote } from "../airlines/type-conversions";
+import { afterNo, checksEndedOn, hasNone, noMayBeOldNote } from "../airlines/united-checks";
 import { retiredCodeNote, untrackedAirlineInfo } from "../airlines/untracked-airline";
 import {
   qatarOperatedAnswer,
@@ -80,6 +81,7 @@ import {
   type DayLeg,
   cancelledClause,
   otherLegsClauses,
+  plainNo,
   restOfDaySentences,
   uncoveredInOrder,
 } from "../client/flight-answer";
@@ -222,6 +224,7 @@ import {
   wifiLabel,
   withLeg,
   withLegNote,
+  withOldNo,
   yesLegs,
 } from "./check-flight-core";
 import {
@@ -1396,6 +1399,8 @@ interface HeldLeg {
   destination: string;
   departure: number;
   aircraft: string;
+  /** Set where `aircraft` is a plain no. */
+  no?: true;
 }
 
 const code = (raw: string | null | undefined) => normalizeAirportCode(raw) ?? raw ?? "?";
@@ -1447,6 +1452,7 @@ function heldLegs(cfg: AirlineConfig, reader: ScopedReader, v: Answered): HeldLe
     open.has(tail)
       ? "an aircraft listed with Starlink that our checks don't confirm"
       : notStarlink(wifi);
+  const plain = (tail: string) => (open.has(tail) ? {} : { no: true as const });
   const row = (r: FlightAssignmentRow, aircraft: string): HeldLeg => ({
     origin: code(r.departure_airport),
     destination: code(r.arrival_airport),
@@ -1454,6 +1460,7 @@ function heldLegs(cfg: AirlineConfig, reader: ScopedReader, v: Answered): HeldLe
     aircraft,
   });
   const seg = (s: FallbackSegment): HeldLeg => ({
+    ...(s.hasStarlink === false ? plain(s.tail_number) : {}),
     origin: code(s.origin),
     destination: code(s.destination),
     departure: s.departure_time,
@@ -1479,7 +1486,10 @@ function heldLegs(cfg: AirlineConfig, reader: ScopedReader, v: Answered): HeldLe
           ),
         ]
       : v.kind === "scheduled_no"
-        ? v.flights.map((r) => row(r, without(r.tail_number, negativeWifi(r))))
+        ? v.flights.map((r) => ({
+            ...row(r, without(r.tail_number, negativeWifi(r))),
+            ...plain(r.tail_number),
+          }))
         : v.kind === "fr24"
           ? v.starlink.map(seg)
           : v.kind === "fr24_no"
@@ -1488,13 +1498,16 @@ function heldLegs(cfg: AirlineConfig, reader: ScopedReader, v: Answered): HeldLe
   return legs.sort((x, y) => x.departure - y.departure);
 }
 
-const heldList = (held: HeldLeg[], date: string) =>
-  held
+const heldList = (cfg: AirlineConfig, held: HeldLeg[], date: string) => {
+  const list = held
     .map(
       (h) =>
         `- ${h.origin} → ${h.destination}, departs ${airportLocalDate(h.origin, h.departure) ?? date} local time, on ${h.aircraft}`
     )
     .join("\n");
+  const old = held.some((h) => h.no) && noMayBeOldNote(cfg.verifySite);
+  return old ? `${list}\n\n${old}` : list;
+};
 
 /**
  * check_flight text for a leg the live lookup put on a tail no check of ours
@@ -1532,7 +1545,7 @@ async function uncheckedLegText(
     other ? `${lead} ${other}` : lead,
     ...(others.length > 0
       ? [
-          `The other legs we hold for ${fn} on ${date}, which are not an answer for ${pair}:\n${heldList(others, date)}`,
+          `The other legs we hold for ${fn} on ${date}, which are not an answer for ${pair}:\n${heldList(cfg, others, date)}`,
         ]
       : []),
   ].join("\n\n");
@@ -1580,7 +1593,7 @@ async function unmatchedLegText(
       ? `${leg.origin} → ${leg.destination} leg`
       : `leg from ${leg.origin}`;
   const localDate = (h: HeldLeg) => airportLocalDate(h.origin, h.departure) ?? date;
-  const list = heldList(held, date);
+  const list = heldList(cfg, held, date);
   const later = held.find(
     (h) =>
       (!leg.origin || h.origin === leg.origin) &&
@@ -1681,7 +1694,15 @@ function partialYesText(
     : `${probably ? "probably " : basis?.by === "list" ? "likely " : ""}has Starlink`;
   // The other leg's plane is on no list of ours, and no check of ours reads its Wi-Fi.
   const unread = basis ? "which isn't on our list of Starlink aircraft" : undefined;
-  return `⚠️ Starlink on some legs only — ${legSubject(verdict)} on ${date} ${has} on ${yes}${otherLegsClauses(others, unixNow(), unread)}.\n\n${rows.join("\n")}\n\nThis is not a yes for the whole flight: say which leg has Starlink. To answer the leg the traveller flies, call check_flight again with its origin and destination.${firstRead ? ` ${firstRead}` : ""}${unconfirmed}${notes ? ` ${notes}` : ""}${ahead ? ` ${ahead.note}` : ""}${free ? ` ${free}` : ""}`;
+  return `⚠️ Starlink on some legs only — ${legSubject(verdict)} on ${date} ${has} on ${yes}${otherLegsClauses(others, unixNow(), unread)}.\n\n${rows.join("\n")}\n\nThis is not a yes for the whole flight: say which leg has Starlink. To answer the leg the traveller flies, call check_flight again with its origin and destination.${firstRead ? ` ${firstRead}` : ""}${unconfirmed}${notes ? ` ${notes}` : ""}${ahead ? ` ${ahead.note}` : ""}${free ? ` ${free}` : ""}${others.some(plainNo) ? afterNo(cfg.verifySite) : ""}`;
+}
+
+/** What a listed plane still lacks: our own reading of the airline's site. */
+function unverifiedOn(cfg: AirlineConfig): string {
+  const ended = checksEndedOn(cfg.verifySite);
+  return ended
+    ? `not verified on ${cfg.verifySite} by our last check, on ${ended}`
+    : `not yet verified against ${cfg.verifySite}`;
 }
 
 const CHECK_BOOKING_LEG = "If the number or an airport may be wrong, check the booking.";
@@ -1830,7 +1851,7 @@ export async function renderCheckFlightVerdict(
       }
       const { siteLimit } = listedWording(cfg);
       const firstRead = countNoteSentence(verdict, cfg);
-      const unverifiedAgainst = `not yet verified against ${cfg.verifySite}`;
+      const unverifiedAgainst = unverifiedOn(cfg);
       const confirmOnSite = `Check ${cfg.verifySite} or the flight status 24h out to confirm.`;
       const source = cfg.communitySource
         ? {
@@ -1881,45 +1902,49 @@ export async function renderCheckFlightVerdict(
       return textResult(
         withAlt(
           altBlock,
-          withLegNote(
-            verdict.unchecked?.length
-              ? partNoText(
-                  legSubject(verdict),
-                  date,
-                  verdict.unchecked,
-                  [
-                    {
-                      leg: {
-                        tail_number: a.tail,
-                        origin: a.origin,
-                        destination: a.destination,
-                        departure_time: a.departure,
-                      },
-                      plane: `tail ${a.tail} (${typeCell(a.aircraft)})${unconfirmed ? "" : `, verified as ${wifi} WiFi`}`,
-                      unconfirmed: unconfirmed !== null,
-                    },
-                  ],
-                  verdict.day,
-                  ahead,
-                  notes
-                )
-              : partNo
-                ? legNoText(
-                    normalized,
+          withOldNo(
+            cfg,
+            verdict,
+            withLegNote(
+              verdict.unchecked?.length
+                ? partNoText(
+                    legSubject(verdict),
                     date,
-                    partNo,
-                    `tail ${a.tail} (${typeCell(a.aircraft)})${unconfirmed ? "" : `, verified as ${wifi} WiFi`}`,
-                    verdict.fr24Error ? ` ${SWAP_DEGRADED_NOTE}` : "",
+                    verdict.unchecked,
+                    [
+                      {
+                        leg: {
+                          tail_number: a.tail,
+                          origin: a.origin,
+                          destination: a.destination,
+                          departure_time: a.departure,
+                        },
+                        plane: `tail ${a.tail} (${typeCell(a.aircraft)})${unconfirmed ? "" : `, verified as ${wifi} WiFi`}`,
+                        unconfirmed: unconfirmed !== null,
+                      },
+                    ],
+                    verdict.day,
                     ahead,
-                    notes,
-                    unconfirmed !== null
+                    notes
                   )
-                : `${
-                    unconfirmed
-                      ? `${UNCONFIRMED_LEAD} ${legSubject(verdict)} on ${date} is assigned to tail ${a.tail} (${typeCell(a.aircraft)}). ${notes}`
-                      : `${noLead(ahead)} ${legSubject(verdict)} on ${date} is assigned to tail ${a.tail} (${typeCell(a.aircraft)}), verified as ${wifi} WiFi — NOT Starlink.`
-                  } ${ahead?.note ?? FIRM_NO}${verdict.fr24Error ? ` ${SWAP_DEGRADED_NOTE}` : ""}`,
-            verdict
+                : partNo
+                  ? legNoText(
+                      normalized,
+                      date,
+                      partNo,
+                      `tail ${a.tail} (${typeCell(a.aircraft)})${unconfirmed ? "" : `, verified as ${wifi} WiFi`}`,
+                      verdict.fr24Error ? ` ${SWAP_DEGRADED_NOTE}` : "",
+                      ahead,
+                      notes,
+                      unconfirmed !== null
+                    )
+                  : `${
+                      unconfirmed
+                        ? `${UNCONFIRMED_LEAD} ${legSubject(verdict)} on ${date} is assigned to tail ${a.tail} (${typeCell(a.aircraft)}). ${notes}`
+                        : `${noLead(ahead)} ${legSubject(verdict)} on ${date} is assigned to tail ${a.tail} (${typeCell(a.aircraft)}), verified as ${wifi} WiFi — NOT Starlink.`
+                    } ${ahead?.note ?? FIRM_NO}${verdict.fr24Error ? ` ${SWAP_DEGRADED_NOTE}` : ""}`,
+              verdict
+            )
           )
         )
       );
@@ -1942,7 +1967,7 @@ export async function renderCheckFlightVerdict(
             ? `${yesLead(ahead)} ${legSubject(verdict)} on ${date} is assigned to a verified Starlink aircraft${via}:`
             : siteLimit
               ? `Likely yes — ${legSubject(verdict)} on ${date} is assigned to a Starlink-listed aircraft, not confirmed: ${siteLimit}${via}:`
-              : `${listedLead} — ${legSubject(verdict)} on ${date} is assigned to a Starlink-listed aircraft not yet verified against ${cfg.verifySite}${via}:`;
+              : `${listedLead} — ${legSubject(verdict)} on ${date} is assigned to a Starlink-listed aircraft ${unverifiedOn(cfg)}${via}:`;
       return textResult(
         withLegNote(
           [
@@ -1987,38 +2012,42 @@ export async function renderCheckFlightVerdict(
       return textResult(
         withAlt(
           altBlock,
-          withLegNote(
-            unchecked.length > 0
-              ? partNoText(
-                  legSubject(verdict),
-                  date,
-                  unchecked,
-                  no.map((s) => ({
-                    leg: s,
-                    plane: `tail ${s.tail_number} (${typeCell(s.aircraft_model)}${isOpen(s) ? "" : `, ${wifiLabel(s.verified_wifi)} WiFi`})`,
-                    unconfirmed: isOpen(s),
-                  })),
-                  verdict.day,
-                  ahead,
-                  notes
-                )
-              : partNo
-                ? legNoText(
-                    normalized,
+          withOldNo(
+            cfg,
+            verdict,
+            withLegNote(
+              unchecked.length > 0
+                ? partNoText(
+                    legSubject(verdict),
                     date,
-                    partNo,
-                    `tail ${no[0].tail_number} (${typeCell(no[0].aircraft_model)}${unconfirmed ? "" : `, ${wifiLabel(no[0].verified_wifi)} WiFi`})`,
-                    "",
-                    unconfirmed ? null : ahead,
-                    notes,
-                    unconfirmed !== null
+                    unchecked,
+                    no.map((s) => ({
+                      leg: s,
+                      plane: `tail ${s.tail_number} (${typeCell(s.aircraft_model)}${isOpen(s) ? "" : `, ${wifiLabel(s.verified_wifi)} WiFi`})`,
+                      unconfirmed: isOpen(s),
+                    })),
+                    verdict.day,
+                    ahead,
+                    notes
                   )
-                : `${
-                    open
-                      ? `${UNCONFIRMED_LEAD} ${legSubject(verdict)} on ${date} is assigned to ${no.map((s) => `tail ${s.tail_number} (${typeCell(s.aircraft_model)})`).join("; ")}. ${notes}`
-                      : `${noLead(ahead)} ${legSubject(verdict)} on ${date} is assigned to ${no.map((s) => `tail ${s.tail_number} (${typeCell(s.aircraft_model)}, ${wifiLabel(s.verified_wifi)} WiFi)`).join("; ")} — NOT Starlink.${notes ? ` ${notes}` : ""}`
-                  } ${ahead?.note ?? FIRM_NO}`,
-            verdict
+                : partNo
+                  ? legNoText(
+                      normalized,
+                      date,
+                      partNo,
+                      `tail ${no[0].tail_number} (${typeCell(no[0].aircraft_model)}${unconfirmed ? "" : `, ${wifiLabel(no[0].verified_wifi)} WiFi`})`,
+                      "",
+                      unconfirmed ? null : ahead,
+                      notes,
+                      unconfirmed !== null
+                    )
+                  : `${
+                      open
+                        ? `${UNCONFIRMED_LEAD} ${legSubject(verdict)} on ${date} is assigned to ${no.map((s) => `tail ${s.tail_number} (${typeCell(s.aircraft_model)})`).join("; ")}. ${notes}`
+                        : `${noLead(ahead)} ${legSubject(verdict)} on ${date} is assigned to ${no.map((s) => `tail ${s.tail_number} (${typeCell(s.aircraft_model)}, ${wifiLabel(s.verified_wifi)} WiFi)`).join("; ")} — NOT Starlink.${notes ? ` ${notes}` : ""}`
+                    } ${ahead?.note ?? FIRM_NO}`,
+              verdict
+            )
           )
         )
       );
@@ -3296,7 +3325,7 @@ function toolPlanStarlinkItinerary(
   const nonstopStats = baseline
     ? `${flightPct(baseline.probability, baseline.n_observations)} Starlink · ${nonstopHours}~${fmtBaseH(baseline.duration_hours)} flying`
     : "";
-  const dayNote = baseline ? nonstopDayNote(baseline) : "";
+  const dayNote = baseline ? nonstopDayNote(baseline, cfg.verifySite) : "";
   // Beside the nonstop's odds, the baseline's or a listed one's, unless the
   // day's assigned plane answers in their place.
   const planned = baseline?.on_date?.basis;
@@ -4025,14 +4054,14 @@ export const listedPct = (p: number, tracked: number) =>
  * assigned plane is what that date's flight page leads with. "" undated, and
  * where the day changes nothing.
  */
-function nonstopDayNote(base: RouteBaseline): string {
+function nonstopDayNote(base: RouteBaseline, site: string): string {
   const day = base.on_date;
   if (!day) return "";
   switch (day.basis) {
     case "starlink":
       return `; on ${day.date} it is assigned to a verified Starlink aircraft — planes can be swapped`;
     case "no_starlink":
-      return `; on ${day.date} our latest read has it on ${day.tail ?? "an aircraft"}, ${day.unconfirmed ? "listed with Starlink but not confirmed by our checks (don't count on it)" : "which has no Starlink"} — planes can be swapped`;
+      return `; on ${day.date} our latest read has it on ${day.tail ?? "an aircraft"}, ${day.unconfirmed ? "listed with Starlink but not confirmed by our checks (don't count on it)" : `which ${hasNone(site)}`} — planes can be swapped`;
     case "unassigned":
       return `; no Starlink aircraft is assigned to it on ${day.date} so far`;
     case "projected":

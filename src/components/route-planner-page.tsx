@@ -1,5 +1,6 @@
 import { plannerCheckLine } from "../airlines/aircraft-timing";
 import { type SiteConfig, siteAirline } from "../airlines/registry";
+import { afterNo } from "../airlines/united-checks";
 import { aircraftTiming } from "../api/check-flight-core";
 import type { RouteFlightBoard } from "../api/route-flights";
 import { clientScriptSrc } from "../client/bundle";
@@ -206,6 +207,7 @@ export default function RoutePlannerPage({
                 Check your flight
               </a>{" "}
               {plannerCheckLine(aircraftTiming(cfg), airlineName)}
+              {afterNo(cfg.verifySite)}
             </p>
           </div>
         </Panel>

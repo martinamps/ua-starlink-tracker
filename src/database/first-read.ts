@@ -39,6 +39,8 @@
  * so the stamp never outlives the count it dates.
  */
 
+import { checksEndedOn } from "../airlines/united-checks";
+
 /**
  * How old our newest Starlink read may be for a count to be made on it. The
  * 30 days this rule was tested on are all tails the sheet listed at the time
@@ -50,6 +52,12 @@
  * the jet did not fly, or the reads failed. Past it nothing is lost but
  * time: the ordinary rule still counts the tail on its next reads. A count
  * already standing has no such limit; it was made on a fresh read.
+ *
+ * Once our checks of united.com have stopped (united-checks.ts), the age is
+ * taken at the last answered one, as the 30 days of reads are. No follow-up
+ * was missed: the read is our last word on the jet, no next read can count it,
+ * and a listing that comes later agrees with it. The rest of the rule stands:
+ * the sheet has to list the tail itself, and no read may contradict it.
  */
 export const FIRST_READ_MAX_AGE_SECS = 72 * 3600;
 
@@ -149,6 +157,10 @@ export function firstReadNote(
   dayOf: (sec: number) => string = (sec) => new Date(sec * 1000).toISOString().slice(0, 10)
 ): string {
   const day = dayOf(readAtSec);
+  const ended = checksEndedOn(site);
+  if (ended) {
+    return `Counted on two sources: the community fleet sheet lists this aircraft with Starlink, and our check of ${site} read Starlink on ${day}. Our last check of ${site} was on ${ended}, so no second reading has settled it: if the sheet drops the listing, the count is taken back.`;
+  }
   return `Counted on two sources: the community fleet sheet lists this aircraft with Starlink, and our check of ${site} read Starlink on ${day}. Our checks have not settled it yet: if a later check names another provider, or the sheet drops the listing, the count is taken back.`;
 }
 

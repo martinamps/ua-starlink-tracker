@@ -134,6 +134,8 @@ export interface WatchIcsInput {
   legNote?: string;
   /** How often our word on its cancellation changed, and when last. */
   cancellation?: CancellationChanges;
+  /** noMayBeOldNote's sentence where the event says no of a leg; "" while our checks run. */
+  noMayBeOld?: string;
   dep: string | null;
   arr: string | null;
   depUnix: number | null;
@@ -425,6 +427,7 @@ export function watchDescription(input: WatchIcsInput): string[] {
       break;
   }
   if (input.legNote) lines.push(input.legNote);
+  if (input.noMayBeOld) lines.push(input.noMayBeOld);
 
   if (onLeg.length > 0) {
     lines.push("", "Assignment history:");

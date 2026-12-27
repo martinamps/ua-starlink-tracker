@@ -17,6 +17,7 @@
 import type { FleetFamily, FleetTail } from "../types";
 import { normalizeAircraftType } from "./aircraft-families";
 import { formatFactDate } from "./rollout-facts";
+import { checksEndedOn } from "./united-checks";
 
 export interface TypeConversion {
   /** Family the rebuilt aircraft come from (normalizeAircraftType). */
@@ -218,15 +219,18 @@ export function announcedAnswer(m: AnnouncedType): { headline: string; sentence:
   const { conv, airline } = m;
   const claim = `${airline} says its ${conv.short} comes with Starlink Wi-Fi, free for MileagePlus members.`;
   const v = m.verified.length + m.verifiedOldName.length;
+  const ended = checksEndedOn(m.site);
   const ours =
     v === 0
-      ? `We haven't verified a ${conv.short} on ${m.site} yet.`
-      : `We've verified ${tailsWord(v)} with Starlink on ${m.site}.`;
+      ? ended
+        ? `Our checks of ${m.site} ended on ${ended} without verifying a ${conv.short}.`
+        : `We haven't verified a ${conv.short} on ${m.site} yet.`
+      : `We've verified ${tailsWord(v)} with Starlink on ${m.site}${ended ? ` up to ${ended}` : ""}.`;
   const n = m.listed.length;
   const listed =
     n === 0
       ? ""
-      : ` The fleet sheet lists ${n === 1 ? "one" : n}${v === 0 ? "" : " more"} with Starlink, not yet verified by us.`;
+      : ` The fleet sheet lists ${n === 1 ? "one" : n}${v === 0 ? "" : " more"} with Starlink, not ${ended ? "" : "yet "}verified by us.`;
   return { headline: `Yes, per ${airline}.`, sentence: `${claim} ${ours}${listed}` };
 }
 
@@ -249,7 +253,7 @@ export function announcedFaq(m: AnnouncedType): Array<{ q: string; a: string }> 
     },
     {
       q: `How do I know if my flight has a ${conv.short}?`,
-      a: `${airline} assigns the aircraft about 1–2 days before departure. Check your flight then: a rebuilt jet may still show as a ${conv.fromShort} in flight data until we verify its tail.`,
+      a: `${airline} assigns the aircraft about 1–2 days before departure. Check your flight then: a rebuilt jet may still show as a ${conv.fromShort} in flight data${checksEndedOn(m.site) ? "" : " until we verify its tail"}.`,
     },
   ];
 }
@@ -258,6 +262,12 @@ export function announcedFaq(m: AnnouncedType): Array<{ q: string; a: string }> 
 export function announcedDescription(m: AnnouncedType): string {
   const { conv, airline } = m;
   const v = m.verified.length + m.verifiedOldName.length;
-  const ours = v === 0 ? "None verified by us yet." : `${tailsWord(v)} verified by us so far.`;
+  const ended = checksEndedOn(m.site);
+  const ours =
+    v === 0
+      ? ended
+        ? `We had verified none by ${ended}.`
+        : "None verified by us yet."
+      : `${tailsWord(v)} verified by us ${ended ? `up to ${ended}` : "so far"}.`;
   return `${airline} says its new ${conv.short}, a rebuilt ${conv.fromShort}, has Starlink free for MileagePlus members; first flight ${formatFactDate(conv.firstFlight)}. ${ours.charAt(0).toUpperCase()}${ours.slice(1)}`;
 }

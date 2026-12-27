@@ -6,6 +6,11 @@
 
 import type { Database } from "bun:sqlite";
 import {
+  UnitedChecksStopped,
+  exitWhileUnitedChecksStopped,
+  unitedChecksStop,
+} from "../airlines/united-checks";
+import {
   getAllStarlinkPlanes,
   getLastCheckTimes,
   getSettledStarlinkTails,
@@ -316,6 +321,7 @@ export async function verifyPlaneStarlink(
   },
   deps: VerifyPlaneStarlinkDeps = {}
 ): Promise<StarlinkCheckResult | null> {
+  if (unitedChecksStop()) throw new UnitedChecksStopped();
   // Discovery is deciding on or reading this tail now; its row, once
   // written, makes the tail not due here. Taken before the log is asked.
   if (!forceCheck && !startReadingTail(tailNumber)) return null;
@@ -627,7 +633,7 @@ export async function runVerifierTick(
   db: Database,
   deps: VerifyPlaneStarlinkDeps = {}
 ): Promise<{ checked: number; held: GatedClass | null }> {
-  if (checkingBrowserRefused()) return { checked: 0, held: null };
+  if (unitedChecksStop() || checkingBrowserRefused()) return { checked: 0, held: null };
   // ~97% of ticks find nothing to do — skip span creation on no-op runs.
   const { toVerify, held, noFlight } = getPlanesNeedingVerification(
     db,
@@ -677,6 +683,7 @@ export function startStarlinkVerifier(db: Database): JobHandle {
   let lastHeartbeat = Date.now();
 
   const runVerification = async () => {
+    if (unitedChecksStop()) return;
     runCount++;
 
     // Heartbeat log every 10 minutes to show scheduler is alive
@@ -708,6 +715,7 @@ export function startStarlinkVerifier(db: Database): JobHandle {
 if (import.meta.main) {
   const args = process.argv.slice(2);
   const forceAll = args.includes("--force");
+  exitWhileUnitedChecksStopped();
   const tailArg = args.find((a) => a.startsWith("--tail="));
   const tailNumber = tailArg?.split("=")[1];
 

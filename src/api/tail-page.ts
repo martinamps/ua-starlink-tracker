@@ -17,6 +17,7 @@ import {
   VERIFIER_SITE,
   verifierReadsWifi,
 } from "../airlines/registry";
+import { lastCheckClause } from "../airlines/united-checks";
 import { fittingPhrase, pipelinePhrase } from "../components/fleet/pipeline";
 import { firstFlightLabel, operatorLabel } from "../components/newly-equipped-page";
 import { capitalize, fmt, shortDate, zonedDeparture } from "../components/ui/format";
@@ -194,18 +195,22 @@ const VERDICT: Record<TailAnswerKind, { verdict: string; tone: Tone }> = {
  * answer says what it read, so the page never says both "not checked" and
  * what a check showed.
  */
-function verdictFor(r: TailRecord): { verdict: string; tone: Tone } {
-  if (r.kind !== "unchecked" || !r.checks.last) return VERDICT[r.kind];
+function verdictFor(r: TailRecord, site: string): { verdict: string; tone: Tone } {
+  const yet = lastCheckClause(site) ? "" : " yet";
+  if (r.kind !== "unchecked") return VERDICT[r.kind];
+  if (!r.checks.last) return { ...VERDICT.unchecked, verdict: `Not checked${yet}` };
   return r.checks.starlink > 0
     ? { verdict: "Not confirmed", tone: "warn" }
-    : { verdict: "No Starlink read yet", tone: "neutral" };
+    : { verdict: `No Starlink read${yet}`, tone: "neutral" };
 }
 
 function uncheckedReadAnswer(r: TailRecord, last: TailCheck, site: string) {
   const which = r.checks.total === 1 ? "Our one check" : "Our latest check";
   const unsettled = r.fleet?.verified_wifi
     ? "."
-    : ", and our checks have not settled on a reading for it yet.";
+    : lastCheckClause(site)
+      ? ", and our checks did not settle on a reading for it."
+      : ", and our checks have not settled on a reading for it yet.";
   return {
     answer: `${which} of ${site} read ${readingLabel(last.wifi_provider)} on ${r.tail}${unsettled}`,
     note: "It is not on any Starlink list we read, so it is not in our count.",
@@ -217,6 +222,9 @@ function uncheckedReadAnswer(r: TailRecord, last: TailCheck, site: string) {
  * have answered a check since. */
 function readingSentence(r: TailRecord, site: string): string {
   if (!r.otherWifi) return "";
+  if (lastCheckClause(site)) {
+    return ` When we last checked, ${site} showed ${wifiPhrase(r.otherWifi)}.`;
+  }
   return /^none$/i.test(r.otherWifi)
     ? ` ${capitalize(site)} listed no Wi-Fi on it.`
     : ` Our check of ${site} read ${wifiPhrase(r.otherWifi)}.`;
@@ -257,6 +265,12 @@ const PIPELINE_ANSWER: Record<
   },
 };
 
+/** What a page that waited on our own check can still promise once there is none. */
+function installNote(whileChecking: string, site: string): string {
+  const last = lastCheckClause(site);
+  return last ? `${capitalize(last)}, so we can't confirm the install ourselves.` : whileChecking;
+}
+
 /** The pipeline's answer applies where the page would otherwise say "No" or
  * "Not checked yet"; a reported or observed tail keeps its own wording. */
 function pipelineAnswer(r: TailRecord) {
@@ -274,9 +288,9 @@ function fittingAnswer(r: TailRecord) {
 
 /** The page's answer in its few words: the hangar note's, then the pipeline's,
  * then its kind's. Any other page that lists the plane prints these. */
-export function tailWord(r: TailRecord): { verdict: string; tone: Tone } {
+export function tailWord(r: TailRecord, site: string): { verdict: string; tone: Tone } {
   if (fittingAnswer(r)) return { verdict: "Not yet", tone: "neutral" };
-  const { verdict, tone } = pipelineAnswer(r) ?? verdictFor(r);
+  const { verdict, tone } = pipelineAnswer(r) ?? verdictFor(r, site);
   return { verdict, tone };
 }
 
@@ -295,22 +309,24 @@ function contradictedSentence(r: TailRecord, site: string): string {
   );
 }
 
-const someReadStarlink = ({ checks }: TailRecord) =>
-  `${fmt(checks.starlink)} of our ${fmt(checks.total)} checks read Starlink on this plane; this page changes when they settle on it.`;
+/** After a contradictedSentence, which already gives the day of our last check. */
+const someReadStarlink = ({ checks }: TailRecord, last: string | null) =>
+  `${fmt(checks.starlink)} of our ${fmt(checks.total)} checks read Starlink on this plane${last ? "" : "; this page changes when they settle on it"}.`;
 
 /**
  * For a listing whose reads "have not settled" while the rows below show a
  * "Settled reading": that row is the roster's verdict on the plane, and the
  * unsettled one is the listing's. Empty when the row is not shown.
  */
-function settledRowNote(r: TailRecord): string {
+function settledRowNote(r: TailRecord, site: string): string {
   const { fleet, listing } = r;
   if (!fleet?.verified_at || !fleet.verified_wifi) return "";
   const listedSec = listing?.found ? Date.parse(`${listing.found}T00:00:00Z`) / 1000 : Number.NaN;
   const reading = `The settled reading below, ${wifiPhrase(fleet.verified_wifi)},`;
+  const yet = lastCheckClause(site) ? "" : " yet";
   return fleet.verified_at < listedSec
     ? ` ${reading} was made before we saw the listing.`
-    : ` ${reading} is our verdict on the plane; no verdict of ours stands on the listing itself yet.`;
+    : ` ${reading} is our verdict on the plane; no verdict of ours stands on the listing itself${yet}.`;
 }
 
 /**
@@ -343,17 +359,24 @@ function listedNote(r: TailRecord, site: string): string {
   }
   if (r.shopExit) return shopExitNote(r.shopExit, site);
   const { starlink } = r.checks;
+  const last = lastCheckClause(site);
   const since = r.listing?.listed_since ?? null;
   const listed = since === null ? "" : `${listedSentence(since || null)} `;
   if (starlink > 0) {
     const reads = starlink === 1 ? "One check" : `${fmt(starlink)} checks`;
+    if (last) {
+      return `${listed}${reads} of ours on ${site} read Starlink on it. Our checks had not settled on Starlink for this aircraft when they ended: ${last}.`;
+    }
     return `${listed}${reads} of ours on ${site} read Starlink on it. Our checks of ${site} have not settled on Starlink for this aircraft yet.`;
   }
   const boundary = boundaryPhrase(r);
   if (boundary && r.checks.before?.total === r.checks.total) {
-    return `${listed}Our own check of ${site} has not confirmed it yet: every check of ours on record came before ${boundary.words}.`;
+    return last
+      ? `${listed}Our own checks did not confirm it: every one on record came before ${boundary.words}, and ${last}.`
+      : `${listed}Our own check of ${site} has not confirmed it yet: every check of ours on record came before ${boundary.words}.`;
   }
   if (since !== null) return `${listingNote(since || null, site)}${readBefore(r, since, site)}`;
+  if (last) return `Our own checks did not confirm it: ${last}.`;
   return `Our own check of ${site} has not confirmed it yet.`;
 }
 
@@ -395,18 +418,19 @@ function caseAnswer(
   nowSec: number
 ): { answer: string; note: string | null } {
   const { tail } = r;
+  const last = lastCheckClause(site);
   const fitting = fittingAnswer(r);
   if (fitting) {
     return {
       answer: `${tail} is ${fittingPhrase(fitting, utcToday(nowSec * 1000))}, per the community fleet sheet. Not in our count yet.${readingSentence(r, site)}`,
-      note: "The date is the sheet's estimate. This page changes when that note goes, or our own check reads Starlink on the plane.",
+      note: `The date is the sheet's estimate. ${installNote("This page changes when that note goes, or our own check reads Starlink on the plane.", site)}`,
     };
   }
   const inPipeline = pipelineAnswer(r);
   if (inPipeline) {
     return {
       answer: `${inPipeline.lead(tail)} Not in our count yet.${readingSentence(r, site)}`,
-      note: inPipeline.note,
+      note: installNote(inPipeline.note, site),
     };
   }
   switch (r.kind) {
@@ -430,22 +454,28 @@ function caseAnswer(
         const before =
           unchecked && r.fleet?.verified_wifi
             ? ` Our last settled reading, ${wifiPhrase(r.fleet.verified_wifi)}, dates from before we saw the listing.`
-            : settledRowNote(r);
+            : settledRowNote(r, site);
         return {
           answer: unchecked
             ? `The community fleet sheet lists ${tail} with Starlink. We have not checked it on ${site} since we first saw the listing.`
-            : `The community fleet sheet lists ${tail} with Starlink. Our reads of it on ${site} since the listing have not settled on a reading.`,
-          note: `${count} We have not confirmed that it has Starlink; this page changes when our own check reads it.${before}`,
+            : `The community fleet sheet lists ${tail} with Starlink. Our reads of it on ${site} since the listing ${last ? "did not settle" : "have not settled"} on a reading.`,
+          note: last
+            ? `${count} We have not confirmed that it has Starlink, and ${last}.${before}`
+            : `${count} We have not confirmed that it has Starlink; this page changes when our own check reads it.${before}`,
         };
       }
       return {
         answer: contradictedSentence(r, site),
         note:
           reason === "no_wifi"
-            ? r.checks.starlink === 0
-              ? `${count} Our check has never read Starlink on this plane; this page changes when it does.`
-              : `${count} ${someReadStarlink(r)}`
-            : `${count} An airline's site can take several days to show a new install; this page changes when our check agrees.`,
+            ? r.checks.starlink > 0
+              ? `${count} ${someReadStarlink(r, last)}`
+              : last
+                ? `${count} Our checks never read Starlink on this plane.`
+                : `${count} Our check has never read Starlink on this plane; this page changes when it does.`
+            : last
+              ? `${count} An airline's site can take several days to show a new install, so that reading may be out of date.`
+              : `${count} An airline's site can take several days to show a new install; this page changes when our check agrees.`,
       };
     }
     case "observed":
@@ -460,17 +490,25 @@ function caseAnswer(
         return {
           answer: contradictedSentence(r, site),
           note:
-            r.checks.starlink === 0
-              ? "It is not in our count: our check has not agreed with the listing. This page changes if it does."
-              : `It is not in our count. ${someReadStarlink(r)}`,
+            r.checks.starlink > 0
+              ? `It is not in our count. ${someReadStarlink(r, last)}`
+              : last
+                ? "It is not in our count: our checks did not agree with the listing."
+                : "It is not in our count: our check has not agreed with the listing. This page changes if it does.",
+        };
+      }
+      if (last) {
+        return {
+          answer: `${tail} did not have Starlink when we last checked: ${site} showed ${wifiPhrase(r.otherWifi)}.`,
+          note: `${capitalize(last)}. A Starlink listing on the community fleet sheet since then would show here.`,
         };
       }
       return { answer: `${tail} does not have Starlink.${readingSentence(r, site)}`, note: null };
     default:
       if (r.checks.last) return uncheckedReadAnswer(r, r.checks.last, site);
       return {
-        answer: `We have no Wi-Fi reading for ${tail} yet.`,
-        note: "It is not on any Starlink list we read.",
+        answer: `We have no Wi-Fi reading for ${tail}${last ? "" : " yet"}.`,
+        note: `It is not on any Starlink list we read.${last ? ` ${capitalize(last)}.` : ""}`,
       };
   }
 }
@@ -803,7 +841,7 @@ export function buildTailPage(
     airline: cfg.shortName,
     kind: r.kind,
     indexable: r.indexable,
-    ...tailWord(r),
+    ...tailWord(r, site),
     ...(siteOnly && !inPipeline && !fitting
       ? { ...siteOnlyVerdict(r, siteOnly), ...siteOnlyAnswer(r, siteOnly, nowSec) }
       : answerFor(r, site, nowSec)),

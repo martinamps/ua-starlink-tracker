@@ -22,6 +22,12 @@ function lastSeenLabel(sec: number | null): string | null {
   return `last seen ${shortDate(sec)}`;
 }
 
+/** The list of next departures has one on a plane that our own reading says has no Starlink. */
+const upcomingSaysNo = (flight: FlightFacts) =>
+  flight.upcoming.some(
+    (u) => !u.starlink && u.wifiLabel !== "Not known" && u.wifiLabel !== "Not confirmed"
+  );
+
 export function FlightFactBlocks({
   site,
   flight,
@@ -30,6 +36,7 @@ export function FlightFactBlocks({
   latestOdds,
   day = null,
   account = null,
+  noMayBeOld,
 }: {
   site: SiteConfig;
   flight: FlightFacts;
@@ -44,6 +51,8 @@ export function FlightFactBlocks({
   /** The whole account of the aircraft behind the odds, where the opening gave
    * the short one (brief.ts). */
   account?: ReactNode;
+  /** noMayBeOldNote's sentence, for the first of the two lists that says no. */
+  noMayBeOld?: string;
 }) {
   const fn = flight.flightNumber;
   const flown = flight.starlinkFlown ?? null;
@@ -85,6 +94,9 @@ export function FlightFactBlocks({
               )
             )}
           </ul>
+          {upcomingSaysNo(flight) && noMayBeOld && (
+            <p className="mt-3 text-sm text-secondary">{noMayBeOld}</p>
+          )}
         </Section>
       )}
 
@@ -174,6 +186,7 @@ export function FlightFactBlocks({
           flights={flight.latestFlights}
           belowOdds={false}
           odds={latestOdds}
+          noMayBeOld={upcomingSaysNo(flight) ? undefined : noMayBeOld}
           nowSec={Math.floor(Date.now() / 1000)}
         />
       )}

@@ -26,7 +26,8 @@ const WEEKDAY_NAME: Record<string, string> = {
 /** The assigned plane's answer in words, where it isn't Starlink. */
 const NOT_STARLINK: Partial<Record<AssignedStarlink, string>> = {
   none: "No Starlink",
-  unknown: "Not checked yet",
+  // No "yet": it would promise a check, and none may come (united-checks.ts).
+  unknown: "Not checked",
 };
 
 /** The plane's own page's word for one the sheet lists and our checks don't confirm. */

@@ -3,6 +3,7 @@ import { answerFromLine, undatedLine } from "../airlines/aircraft-timing";
 import { ownPlanes, partnerWifiUnknown } from "../airlines/partner-numbers";
 import { AIRLINES, type SiteConfig, siteAirline } from "../airlines/registry";
 import { wholeStarlinkTypes } from "../airlines/starlink-basis";
+import { checksEndedOn, noMayBeOldNote } from "../airlines/united-checks";
 import { aircraftTiming, listedWording } from "../api/check-flight-core";
 import { answerPath, legQuery } from "../client/answer-path";
 import {
@@ -39,6 +40,7 @@ import {
   SWAP_CAVEAT,
   firmAnswer,
   firmLead,
+  readNo,
   unheldAnswer,
   unheldDateHref,
   unheldSentence,
@@ -46,7 +48,7 @@ import {
 import { type FlightScoreFigures, FlightScoreLine } from "./check-flight/flight-score";
 import { FlownAnswerPanel, NotWorkingNote } from "./check-flight/flown-answer";
 import { FlownReportPanel } from "./check-flight/flown-report";
-import { LatestFlights, oddsWeighAll } from "./check-flight/latest-flights";
+import { LatestFlights, latestSaysNo, oddsWeighAll } from "./check-flight/latest-flights";
 import { LegAnswers, undatedLegs } from "./check-flight/leg-answers";
 import { PlaneSwapNote } from "./check-flight/plane-swap";
 import type {
@@ -190,6 +192,7 @@ export function answerContext(
     airlineName: cfg.name,
     listedStatus: listedWording(cfg).status,
     ...(wholeTypes ? { wholeTypes } : {}),
+    noMayBeOld: noMayBeOldNote(cfg.verifySite) || undefined,
     aircraftTiming: aircraftTiming(cfg),
     ...(cfg.code === AHEAD_SHARES.airline ? { aheadShares: true as const } : {}),
     zoneFor: (code) => airportTimezone(code),
@@ -476,8 +479,10 @@ export default function CheckFlightPage({
   // the one who next searches Google Flights, where the extension marks them all.
   const extensionLine = !!answer && !flown && !dated?.body.error && offersExtensionLine(site);
 
-  const accuracyCopy =
-    cfg.verifierBackend === "united"
+  const ended = checksEndedOn(cfg.verifySite);
+  const accuracyCopy = ended
+    ? `We match aircraft to flights using flight schedule data. We checked each aircraft's Wi-Fi on united.com until ${ended}; changes since then come from a community fleet sheet and flights.`
+    : cfg.verifierBackend === "united"
       ? "For an aircraft's Wi-Fi we go by our last check of it on united.com and by a community fleet sheet. We match aircraft to flights using flight schedule data."
       : cfg.verifierBackend === "alaska-json"
         ? `We combine ${shortName}'s own status data, public fleet data and the aircraft seen on each flight.`
@@ -716,6 +721,16 @@ export default function CheckFlightPage({
               )
             : assigned.ahead.brief
         );
+  // Under any no above that rests on our own reading, whichever day or flight
+  // it is for. The look-up of the next departure says it with a no of its own.
+  const oldNo =
+    (assigned && readNo(assigned)) ||
+    legs?.some((l) => l.next?.no || l.after?.no) ||
+    (legs ? (flight?.days ?? []) : days).some((d) =>
+      d.departures.some((o) => !o.cancelled && o.answer && readNo(o.answer))
+    )
+      ? noMayBeOldNote(cfg.verifySite)
+      : "";
   const askDaysOut = lookedUp ? flightDateWindow(lookedUp.next.date, nowSec)?.daysOut : undefined;
   const wholeTypes = lookedUp ? wholeStarlinkTypes(cfg, flight?.unfinishedTypes ?? []) : null;
   // On the terms a dated page asks again on (refresh, above).
@@ -729,8 +744,12 @@ export default function CheckFlightPage({
           listedStatus: listedWording(cfg).status,
           ...(wholeTypes ? { wholeTypes } : {}),
           ...(cfg.code === AHEAD_SHARES.airline ? { aheadShares: true as const } : {}),
+          noMayBeOld: (!oldNo && noMayBeOldNote(cfg.verifySite)) || undefined,
         }
       : null;
+  // Beside an answer that says no of nothing, the lists below may still.
+  const oldNoBelow =
+    oldNo || answer?.mayBeOld ? undefined : noMayBeOldNote(cfg.verifySite) || undefined;
   const latestOdds = oddsWithLatest && otherDates && (
     <>
       {otherDates}
@@ -804,6 +823,7 @@ export default function CheckFlightPage({
               {lookUpLine}
               {lookUpLine && " "}
               {lookedUp ? <span id="next-flight-trust">{trust}</span> : trust}
+              {oldNo && ` ${oldNo}`}
               {legs ? ` ${oddsDated}` : otherDates && !oddsWithLatest ? ` ${otherDates}` : ""}
               {calendarHref && (
                 <>
@@ -833,7 +853,13 @@ export default function CheckFlightPage({
             <p className="mx-auto max-w-2xl text-sm text-muted text-pretty">
               {lookUpLine}
               {lookedUp && <span id="next-flight-trust" />}
+              {oldNo && ` ${oldNo}`}
             </p>
+            {undatedNote}
+          </>
+        ) : oldNo ? (
+          <>
+            <p className="mx-auto max-w-2xl text-sm text-muted text-pretty">{oldNo}</p>
             {undatedNote}
           </>
         ) : (
@@ -896,6 +922,7 @@ export default function CheckFlightPage({
           belowOdds
           odds={latestOdds}
           earlierWeighed={earlierWeighed}
+          noMayBeOld={oldNoBelow}
           nowSec={pageNowSec}
           className="max-sm:hidden"
         />
@@ -953,6 +980,7 @@ export default function CheckFlightPage({
           belowOdds
           odds={latestOdds}
           earlierWeighed={earlierWeighed}
+          noMayBeOld={oldNoBelow}
           nowSec={pageNowSec}
           id="latest-flights-phone"
           className="sm:hidden"
@@ -965,6 +993,9 @@ export default function CheckFlightPage({
           flight={flight}
           scheduledOnDate={scheduledOnDate}
           latestShown={latestUnderOdds}
+          noMayBeOld={
+            latestUnderOdds && latestSaysNo(flight.latestFlights ?? []) ? undefined : oldNoBelow
+          }
           latestOdds={latestOdds}
           day={ctx && !datePassed(ctx) ? ctx.date : null}
           account={

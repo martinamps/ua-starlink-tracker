@@ -2,6 +2,7 @@ import type React from "react";
 import { partlyByType } from "../airlines/published-count";
 import { AIRLINES, type SiteConfig, programmeExclusionCaveat } from "../airlines/registry";
 import { formatFactDate, rolloutTimeline } from "../airlines/rollout-facts";
+import { afterNo } from "../airlines/united-checks";
 import {
   type InstallRateStats,
   MIN_PROJECTED_PACE,
@@ -255,6 +256,8 @@ function AirlineSection({ a }: { a: AirlineInstallRate }) {
               ` ${stats.paceBasis.per}'s count changed by under half an aircraft a month between ${paceWindowText(stats)}, too little to carry forward${withUncalled(", so", stats)}.`}
           </>
         )}
+        {/* The count and the pace are ours, and miss what we no longer check. */}
+        {afterNo(AIRLINES[a.code]?.verifySite ?? "")}
         {/* With a target, the pace sits in the bullets below; say it once. */}
         {stats.paceMonthly !== null && !gap && !closing && (
           <>

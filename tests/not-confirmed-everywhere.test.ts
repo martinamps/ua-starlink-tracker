@@ -10,6 +10,7 @@
 import type { Database } from "bun:sqlite";
 import { afterEach, beforeEach, describe, expect, setSystemTime, test } from "bun:test";
 import { AIRLINES, SITES } from "../src/airlines/registry";
+import { setUnitedChecksStop } from "../src/airlines/united-checks";
 import { plannerStoredNo } from "../src/api/check-flight-core";
 import { setAssignmentFetcher, setRouteFetcher } from "../src/api/flight-verdict";
 import { checkAnyHtml, checkAnyLead } from "../src/client/flight-search";
@@ -677,4 +678,101 @@ test("a sure hangar note speaks before the listing, an unsure one doesn't", () =
   expect(getUnconfirmedListing(db, "UA", tail, NOW)).toBeNull();
   db.query("UPDATE sheet_mod_notes SET unsure = 1 WHERE tail_number = ?").run(tail);
   expect(getUnconfirmedListing(db, "UA", tail, NOW)?.TailNumber).toBe(tail);
+});
+
+describe("while our checks of united.com are stopped", () => {
+  const OLD_NO = /so a newer Starlink install may not show/g;
+  beforeEach(() => setUnitedChecksStop({ lastAnsweredAt: NOW - 20 * 3600 }));
+  afterEach(() => setUnitedChecksStop(null));
+
+  const answers = async (flight: string) => [
+    visible(await html(`/check-flight/${flight}`)),
+    visible(await html(`/check-flight/${flight}/${DATE}`)),
+    await calendar(flight),
+    await tool("check_flight", { flight_number: flight, date: DATE }),
+    checkAnyHtml(await hub(flight), false),
+    (await api(flight)).message,
+  ];
+
+  test.each(OPEN)("%s: its last check is dated once, in its own sentence", async (_name, k) => {
+    const said = await answers(k.flight);
+    for (const page of said) expect(page).not.toMatch(OLD_NO);
+    for (const page of said.slice(0, 5)) expect(page.split(note(k))).toHaveLength(2);
+  });
+
+  test("a sentence with no day of its own takes the day our checks stopped, once", async () => {
+    // The newest check read another system than the one our checks settled on.
+    read(db, CONTRADICTED.tail, 0.9, "Panasonic");
+    for (const page of (await answers(CONTRADICTED.flight)).slice(0, 5)) {
+      expect(page).toContain("our own check of united.com read Viasat Wi-Fi. Our last check of");
+      expect(page.match(OLD_NO)).toHaveLength(1);
+    }
+  });
+
+  test("a plain no keeps the date of our last check, once", async () => {
+    for (const page of await answers(KINDS["the same, past the list's window"].flight)) {
+      expect(page.match(OLD_NO)).toHaveLength(1);
+    }
+  });
+
+  // Whichever leg the answer leads with: a traveller on the other reads its no too.
+  test.each([
+    ["Starlink, then a plain no", STARLINK, PLAIN.tail, 1],
+    ["a plain no, then Starlink", PLAIN.tail, STARLINK, 1],
+    ["a plain no, then not confirmed", PLAIN.tail, CONTRADICTED.tail, 1],
+    ["not confirmed, then a plain no", CONTRADICTED.tail, PLAIN.tail, 1],
+    ["a plain no, then a plane never checked", PLAIN.tail, "N599NC", 1],
+    ["a plain no, then no plane known", PLAIN.tail, null, 1],
+    ["a plain no on both", PLAIN.tail, PLAIN.tail, 1],
+    ["Starlink, then not confirmed", STARLINK, CONTRADICTED.tail, 0],
+    ["Starlink on both", STARLINK, STARLINK, 0],
+  ])("a number with two flights, %s", async (_name, first, second, times) => {
+    // The usual flights of its other days, so that both legs are the number's.
+    for (let d = 1; d <= 6; d++) {
+      fly(db, STARLINK, "UA1650", "SFO", "DEN", DEPARTS - d * DAY);
+      fly(db, STARLINK, "UA1650", "DEN", "ORD", DEPARTS - d * DAY + 5 * 3600);
+    }
+    if (second === "N599NC") addFleet(db, second, "unknown");
+    fly(db, first, "UA1650", "SFO", "DEN", DEPARTS);
+    if (second) fly(db, second, "UA1650", "DEN", "ORD", DEPARTS + 5 * 3600);
+    const seen = (tail: string, origin: string, destination: string, at: number) => ({
+      tail_number: tail,
+      aircraft_model: "Boeing 737-900",
+      origin,
+      destination,
+      departure_time: at,
+      arrival_time: at + 3 * 3600,
+    });
+    setAssignmentFetcher(async () => [
+      seen(first, "SFO", "DEN", DEPARTS),
+      ...(second ? [seen(second, "DEN", "ORD", DEPARTS + 5 * 3600)] : []),
+    ]);
+    const [undated, dated, event, said, onHub, message] = await answers("UA1650");
+    const counted = { undated, dated, event, said, onHub, message: message ?? null };
+    const no = Object.fromEntries(
+      Object.entries(counted).map(([k, v]) => [
+        k,
+        v === null ? null : (v.match(OLD_NO)?.length ?? 0),
+      ])
+    );
+    expect(no).toEqual({
+      undated: times,
+      dated: times,
+      event: times,
+      said: times,
+      // It looks nothing up, and beside an unchecked plane has odds alone.
+      onHub: second === "N599NC" ? 0 : times,
+      // The public answer has a sentence of its own beside a no alone.
+      message: message === undefined ? null : times,
+    });
+  });
+
+  test("no check read Starlink: only of a plane it is true of", async () => {
+    const page = await html("/newly-equipped");
+    expect(row(page, KINDS["read with no Wi-Fi"].tail)).toContain(
+      "and no check read Starlink on it"
+    );
+    const twice = KINDS["read with no Wi-Fi for months, after two readings of Starlink"].tail;
+    expect(row(page, twice)).toContain("though 2 of our earlier checks read Starlink on it");
+  });
 });

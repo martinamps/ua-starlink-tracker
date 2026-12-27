@@ -1,5 +1,6 @@
 import type React from "react";
 import { Fragment } from "react";
+import { notCheckedLabel, notYet } from "../../airlines/united-checks";
 import type { FleetTail, WifiProvider } from "../../types";
 import { wifiPhrase } from "../../utils/reported-reason";
 
@@ -22,7 +23,9 @@ export const PROVIDER_LABEL: Record<WifiProvider, string> = {
   panasonic: "Panasonic",
   thales: "Thales",
   none: "No Wi-Fi",
-  unknown: "Not checked yet",
+  get unknown() {
+    return notCheckedLabel();
+  },
 };
 
 /** Spelled out whole so the class names appear verbatim in source. */
@@ -68,7 +71,7 @@ export function tailLabel(
   labels: Record<WifiProvider, string> = PROVIDER_LABEL
 ): string {
   if (!t.read) return labels[t.provider];
-  const verdict = t.read.starlink ? "Not confirmed" : "No Starlink read yet";
+  const verdict = t.read.starlink ? "Not confirmed" : `No Starlink read${notYet()}`;
   const which = t.read.checks === 1 ? "our one check" : "our latest check";
   const reading = /^starlink$/i.test(t.read.wifi) ? "Starlink" : wifiPhrase(t.read.wifi);
   return `${verdict}: ${which} read ${reading}`;

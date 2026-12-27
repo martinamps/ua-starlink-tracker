@@ -5,6 +5,7 @@
  * box, what it reads, and the reader's rules (src/server/check-trip.ts).
  */
 import { SITES, type SiteConfig, hubLookupAirlines, siteAirline } from "../airlines/registry";
+import { afterNo } from "../airlines/united-checks";
 import type { CheckTripConfig } from "../client/check-trip";
 import { CHECK_TRIP_PATH, tripReadRules } from "../server/check-trip";
 import { scriptSafeJson } from "./faq";
@@ -159,6 +160,7 @@ export default function CheckTripPage({ site, pageLinks, currentPath }: CheckTri
             {hub
               ? "is the one the flight check on our home page gives. Its link opens the flight's own page, with the whole answer: on the airline's site where it has one, else here."
               : "is the one the flight's own page gives now. Tap a flight for the whole answer, which checks again close to departure."}
+            {afterNo(cfg?.verifySite ?? "united.com")}
           </li>
           {short && (
             <li>

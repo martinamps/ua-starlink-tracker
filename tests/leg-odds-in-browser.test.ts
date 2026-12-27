@@ -8,16 +8,17 @@
  */
 
 import type { Database } from "bun:sqlite";
-import { afterAll, beforeAll, expect } from "bun:test";
+import { afterAll, afterEach, beforeAll, beforeEach, expect } from "bun:test";
 import { type Browser, type Page, chromium } from "playwright";
 import { SITES } from "../src/airlines/registry";
+import { setUnitedChecksStop } from "../src/airlines/united-checks";
 import { setAssignmentFetcher } from "../src/api/flight-verdict";
 import { FR24_SHED_NOTE } from "../src/api/lookup-notes";
 import type { CheckFlightBody } from "../src/client/flight-answer";
 import { departureLocalDate } from "../src/database/assignment-log";
 import { DAY_SEC, unixNow } from "../src/database/sql/windows";
 import { createApp } from "../src/server/app";
-import { CHROMIUM, NO_CHROMIUM, browserDescribe, test } from "./browser";
+import { CHROMIUM, NO_CHROMIUM, browserDescribe, describe, test } from "./browser";
 import { addFleet, addFlight, addPlane, bodyOf, closeBrowser, makeFreshDb } from "./helpers";
 
 const UA = SITES.united.canonicalHost;
@@ -231,6 +232,64 @@ browserDescribe(import.meta.path, NO_CHROMIUM, "each leg's odds after the live l
     expect(shed.rows).toEqual(robot.rows);
     expect(shed.rows[0]).toMatch(/no schedule or plane yet (About )?[<\d]+% chance$/);
   }, 20_000);
+
+  describe("while our checks of united.com are stopped", () => {
+    const OLD_NO = /so a newer Starlink install may not show/g;
+    beforeEach(() => setUnitedChecksStop({ lastAnsweredAt: now - 40 * 3600 }));
+    afterEach(() => setUnitedChecksStop(null));
+
+    test("a no found for one flight says once that it may be old, under them all", async () => {
+      const path = `/check-flight/UA839/${departureLocalDate("LAX", KNOWN)}`;
+      const sent = (await bodyOf(createApp(db), path, UA)).text;
+      const card = (body: CheckFlightBody) =>
+        open(
+          path,
+          sent,
+          () => body,
+          async (page) => {
+            await page.waitForLoadState("networkidle");
+            return page.locator("#flight-answer").innerText();
+          },
+          true
+        );
+      expect((await card(NO)).match(OLD_NO)).toHaveLength(1);
+      expect((await card({ ...ODDS, message: FR24_SHED_NOTE })).match(OLD_NO)).toBeNull();
+    }, 20_000);
+
+    test("the undated page keeps it through every shortening of its lines", async () => {
+      const path = "/check-flight/UA839";
+      const sent = (await bodyOf(createApp(db), path, UA)).text;
+      const [, origin, destination] =
+        sent
+          .split("<li ")
+          .find((li) => li.includes('id="next-flight"'))
+          ?.match(/data-leg="(\w+)-(\w+)"/) ?? [];
+      const [segment] = NO.fallback?.segments ?? [];
+      const far = { aircraft_model: "Boeing 737-824", departure_time: now + 30 * 3600 };
+      for (const plane of [{}, far]) {
+        const said = await open(
+          path,
+          sent,
+          () => ({
+            ...NO,
+            fallback: { segments: [{ ...segment, origin, destination, ...plane }] },
+          }),
+          async (page) => {
+            const seen: string[] = [];
+            for (const width of [360, 1280]) {
+              await page.setViewportSize({ width, height: 800 });
+              await page.reload();
+              await page.locator("#next-flight strong", { hasText: /^No/ }).waitFor();
+              seen.push(await page.locator("#assignment-caveat").innerText());
+            }
+            return seen;
+          },
+          true
+        );
+        for (const text of said) expect(text.match(OLD_NO)).toHaveLength(1);
+      }
+    }, 30_000);
+  });
 
   test("the undated page's look-up answers in the row of the leg it is for", async () => {
     const path = "/check-flight/UA839";

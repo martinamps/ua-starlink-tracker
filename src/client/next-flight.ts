@@ -41,7 +41,13 @@ import { type AnswerKind, answerKind } from "./view-count";
 export interface NextFlightAsk
   extends Pick<
     AnswerContext,
-    "flightNumber" | "daysOut" | "airlineName" | "listedStatus" | "wholeTypes" | "aheadShares"
+    | "flightNumber"
+    | "daysOut"
+    | "airlineName"
+    | "listedStatus"
+    | "wholeTypes"
+    | "aheadShares"
+    | "noMayBeOld"
   > {
   next: UnheldDeparture;
 }
@@ -59,6 +65,8 @@ export interface NextFlightAnswer {
   /** That the plane named can still be swapped, as the day's own page says it:
    * with the share that change, for an answer hours ahead. */
   trust?: string;
+  /** noMayBeOld's sentence, where what was found says no of a leg. */
+  old?: string;
   /** The departure's row in the list below: its own time, where the plane was
    * found with one, and the line under it. */
   row: { time?: string; state: string };
@@ -247,6 +255,7 @@ export function nextFlightAnswer(
   }
 
   if (answer.firm) {
+    const old = answer.mayBeOld ? { old: ask.noMayBeOld } : {};
     const found = onePlane(ask, body, answer);
     if (!found) {
       return {
@@ -255,6 +264,7 @@ export function nextFlightAnswer(
         why: ".",
         kind,
         trust: answer.ahead?.brief ?? CHANGE_NOTE,
+        ...old,
         row: { state: "An aircraft is on record: see that date" },
       };
     }
@@ -279,6 +289,7 @@ export function nextFlightAnswer(
       ...(leg ? { leg: `${leg.origin} to ${leg.destination}` } : {}),
       kind,
       trust: plane.ahead?.brief ?? CHANGE_NOTE,
+      ...old,
       row: {
         ...(departure !== null && origin === next.origin
           ? { time: zonedDeparture(departure, next.zone).full }

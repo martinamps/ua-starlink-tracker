@@ -57,6 +57,8 @@ export interface LegAnswer {
   note?: "chance" | "can change";
   /** After its airports: when it leaves, or what we don't know of it. */
   detail?: string;
+  /** A no that rests on our own reading, where those have stopped. */
+  mayBeOld?: true;
 }
 
 /** A leg's odds as its row words them. */

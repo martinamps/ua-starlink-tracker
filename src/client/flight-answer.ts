@@ -227,6 +227,15 @@ export interface DayLeg {
   odds?: { probability: number; n_observations: number };
 }
 
+/** A leg said to be on a plane without Starlink by our own reading. One whose
+ * plane is listed and not confirmed isn't: its own sentence gives our last check. */
+export const plainNo = (
+  l: Pick<DayLeg, "starlink" | "unconfirmed" | "cancelled" | "lastRead">
+): boolean => {
+  const { starlink, unconfirmed } = l.lastRead ?? l;
+  return starlink === false && !unconfirmed && !l.cancelled;
+};
+
 /**
  * The other flights on one route that are likely to have Starlink, as that
  * route's page ranks them (src/api/route-next.ts): what a no or odds answer
@@ -288,6 +297,8 @@ export interface AnswerContext {
    * Wi-Fi, so no answer here rests on a check: the aircraft families every
    * one of which has Starlink, with whose they are (wholeStarlinkTypes). */
   wholeTypes?: Record<string, string>;
+  /** Said with a no that rests on our own reading, where those have stopped (noMayBeOldNote). */
+  noMayBeOld?: string;
   /** Who names what the answer reads, and about when (aircraftTiming);
    * United's when absent. */
   aircraftTiming?: AircraftTiming;
@@ -373,6 +384,8 @@ export interface FlightAnswer {
    * preview: all beside a no's, and beside a yes's those that may not fly.
    * Beside a flight we haven't seen: what is true if it flies. */
   rest?: string;
+  /** Says no of a leg from our own reading, where noMayBeOld goes with one. */
+  mayBeOld?: true;
   /** A forecast's figure as its headline prints it ("74%", "<1%"). */
   odds?: string;
   /** The flights of the date whose planes we don't know, named with the others
@@ -681,7 +694,7 @@ const unreadPlane = (ctx: Pick<AnswerContext, "wholeTypes">) =>
   ctx.wholeTypes ? UNLISTED_PLANE : UNREAD_PLANE;
 /** The same, for the Wi-Fi row. */
 const unreadWifi = (ctx: Pick<AnswerContext, "wholeTypes">) =>
-  ctx.wholeTypes ? "Not on our list of Starlink aircraft" : "Not checked yet";
+  ctx.wholeTypes ? "Not on our list of Starlink aircraft" : "Not checked";
 
 /** What a yes names where too many like it were swapped away to call it had. */
 const PLANNED = "a Starlink plane planned";
@@ -1512,7 +1525,12 @@ export function foundLeg(
   };
   const said = words[answer.tone];
   return said
-    ? { ...pair, ...said, ...(detail.length > 0 ? { detail: detail.join(", ") } : {}) }
+    ? {
+        ...pair,
+        ...said,
+        ...(detail.length > 0 ? { detail: detail.join(", ") } : {}),
+        ...(answer.mayBeOld ? { mayBeOld: true } : {}),
+      }
     : null;
 }
 
@@ -1669,6 +1687,17 @@ function cancelledLegsHtml(body: CheckFlightBody, ctx: AnswerContext): string {
   return ` <p class="mt-3 text-sm text-secondary">${esc(text)}</p>`;
 }
 
+/** What a card that says no of any leg (`saysNo`) adds, where our own readings
+ * have stopped: once, under the legs, whichever of them the no is for. */
+function oldNo(ctx: AnswerContext, saysNo: boolean): { html: string; flag: { mayBeOld?: true } } {
+  return ctx.noMayBeOld && saysNo
+    ? {
+        html: ` <p class="mt-2 text-sm text-secondary">${esc(ctx.noMayBeOld)}</p>`,
+        flag: { mayBeOld: true },
+      }
+    : { html: "", flag: {} };
+}
+
 function answerCard(body: CheckFlightBody, ctx: AnswerContext): FlightAnswer {
   const fn = ctx.flightNumber;
   const on = `${fn} on ${monthDay(ctx.date, ctx.nowSec)}`;
@@ -1735,6 +1764,7 @@ function answerCard(body: CheckFlightBody, ctx: AnswerContext): FlightAnswer {
       return sent ? { ...l, lastRead: sent.lastRead, over: sent.over } : l;
     });
     const partial = others.length > 0;
+    const old = oldNo(ctx, others.some(plainNo));
     const ahead = ctx.aheadShares ? yesAhead(flights, ctx.nowSec) : null;
     const planned = ahead?.unsure === true;
     const probably = status === LISTED_UNVERIFIED;
@@ -1787,7 +1817,7 @@ function answerCard(body: CheckFlightBody, ctx: AnswerContext): FlightAnswer {
     const html = card(
       tone,
       headline,
-      `${top && oneLeg ? legHeading(onLeg, ctx) : ""}${why ? `<p class="mt-2 text-sm text-secondary">${esc(why)}</p>` : ""}${aheadLine(ahead)}${legs}${body.message ? ` <p class="mt-3 text-sm text-secondary">${esc(body.message)}</p>` : ""}${liveTvLines(flights, ctx)}${flightAwareLink(first, ctx)}${otherLegsHtml(others, ctx, !!top)}${top ? "" : mayFlyLines(others, ctx)}${swapNote(ctx, ahead, left)}`,
+      `${top && oneLeg ? legHeading(onLeg, ctx) : ""}${why ? `<p class="mt-2 text-sm text-secondary">${esc(why)}</p>` : ""}${aheadLine(ahead)}${legs}${body.message ? ` <p class="mt-3 text-sm text-secondary">${esc(body.message)}</p>` : ""}${liveTvLines(flights, ctx)}${flightAwareLink(first, ctx)}${otherLegsHtml(others, ctx, !!top)}${old.html}${top ? "" : mayFlyLines(others, ctx)}${swapNote(ctx, ahead, left)}`,
       top?.html
     );
     return {
@@ -1799,6 +1829,7 @@ function answerCard(body: CheckFlightBody, ctx: AnswerContext): FlightAnswer {
       ...(ahead ? { ahead } : {}),
       ...(partial ? { yesLegs: [...new Set(flights.map((f) => legLabel(f) ?? ""))] } : {}),
       ...unknownLegs(top),
+      ...old.flag,
       ...(others.some(mayFly) ? { rest: restInBrief(others.filter(mayFly)) } : {}),
     };
   }
@@ -1860,6 +1891,11 @@ function answerCard(body: CheckFlightBody, ctx: AnswerContext): FlightAnswer {
       ? routeLine(ctx, { no: true, origin: first.origin, destination: first.destination })
       : null;
     const legs = answerLegs(body);
+    const old = oldNo(
+      ctx,
+      segments.some((s) => s.hasStarlink === false && !notes.has(s.tail_number)) ||
+        legs.some(plainNo)
+    );
     const top =
       part || (!firmNo && legs.length > 1)
         ? dayLegsTop(legs, ctx, {
@@ -1874,7 +1910,7 @@ function answerCard(body: CheckFlightBody, ctx: AnswerContext): FlightAnswer {
     const html = card(
       tone,
       headline,
-      `${about ? legHeading(about, ctx) : ""}${why}${aheadLine(ahead)}${segHtml}${otherLegsHtml(part?.others ?? [], ctx, !!top)}${next?.html ?? ""}${top ? "" : mayFlyLines(part?.others ?? [], ctx)}${swapNote(ctx, ahead, left)}${alternativesHtml(body.sameDayAlternatives, ctx, first.origin ?? ctx.origin)}`,
+      `${about ? legHeading(about, ctx) : ""}${why}${aheadLine(ahead)}${segHtml}${otherLegsHtml(part?.others ?? [], ctx, !!top)}${old.html}${next?.html ?? ""}${top ? "" : mayFlyLines(part?.others ?? [], ctx)}${swapNote(ctx, ahead, left)}${alternativesHtml(body.sameDayAlternatives, ctx, first.origin ?? ctx.origin)}`,
       top?.html
     );
     return {
@@ -1885,6 +1921,7 @@ function answerCard(body: CheckFlightBody, ctx: AnswerContext): FlightAnswer {
       ...(left ? { left } : {}),
       ...(firmNo && part ? { ...partLegs(part), rest: part.rest } : {}),
       ...unknownLegs(top),
+      ...old.flag,
       ...(ahead ? { ahead } : {}),
       ...missOf(next),
     };
@@ -1906,6 +1943,8 @@ function answerCard(body: CheckFlightBody, ctx: AnswerContext): FlightAnswer {
         ? notConfirmedHtml(m[1], note, ctx)
         : `The assigned aircraft, ${tail(m[1])}, has ${esc(wifiPhrase(m[2]))}.`
       : esc(body.message ?? body.reason ?? "The assigned aircraft doesn't have Starlink.");
+    // A message we can't read the plane out of is shown whole, with its own.
+    const old = oldNo(ctx, m ? !note || answerLegs(body).some(plainNo) : false);
     const degraded =
       body.message && /degraded/i.test(body.message)
         ? " We couldn't run the live swap check just now."
@@ -1938,7 +1977,7 @@ function answerCard(body: CheckFlightBody, ctx: AnswerContext): FlightAnswer {
     const html = card(
       tone,
       headline,
-      `${top && leg ? legHeading(leg, ctx) : ""}${aheadLine(ahead)}<p class="mt-2 text-sm text-secondary">${detail}${degraded}</p>${leg ? assignedRows(leg, ctx) : ""}${otherLegsHtml(part?.others ?? [], ctx, !!top)}${next.html}${top ? "" : mayFlyLines(part?.others ?? [], ctx)}${swapNote(ctx, ahead, left)}${alternativesHtml(body.sameDayAlternatives, ctx, origin)}`,
+      `${top && leg ? legHeading(leg, ctx) : ""}${aheadLine(ahead)}<p class="mt-2 text-sm text-secondary">${detail}${degraded}</p>${leg ? assignedRows(leg, ctx) : ""}${otherLegsHtml(part?.others ?? [], ctx, !!top)}${old.html}${next.html}${top ? "" : mayFlyLines(part?.others ?? [], ctx)}${swapNote(ctx, ahead, left)}${alternativesHtml(body.sameDayAlternatives, ctx, origin)}`,
       top?.html
     );
     return {
@@ -1949,6 +1988,7 @@ function answerCard(body: CheckFlightBody, ctx: AnswerContext): FlightAnswer {
       ...(left ? { left } : {}),
       ...(part ? { ...partLegs(part), rest: part.rest } : {}),
       ...unknownLegs(top),
+      ...old.flag,
       ...(ahead ? { ahead } : {}),
       ...missOf(next),
     };

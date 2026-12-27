@@ -75,7 +75,7 @@ describe("a route's list says no only of a plane the flight page says no to", ()
     expect(plane("UA202").starlink).toBe("none");
     expect(plane("UA203").starlink).toBe("unknown");
     expect(plane("UA204").starlink).toBe("unknown");
-    expect(assignedWords(plane("UA203"))).toBe("Not checked yet");
+    expect(assignedWords(plane("UA203"))).toBe("Not checked");
 
     const reader = createReaderFactory(db)("UA");
     for (const fn of ["UA202", "UA203", "UA204"]) {

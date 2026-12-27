@@ -21,6 +21,7 @@ import {
   conversionsFor,
   onConversionRoute,
 } from "../airlines/type-conversions";
+import { afterNo } from "../airlines/united-checks";
 import {
   assignedWords,
   fleetLabel,
@@ -815,6 +816,9 @@ export function buildRouteFlightBoard(
     date,
     nowSec
   );
+  const old = rows.some((r) => r.assignment?.starlink === "none" && !r.assignment.unconfirmed)
+    ? afterNo(cfg.verifySite)
+    : "";
   const bases = new Set(rows.map((r) => r.basis));
   const source =
     bases.size === 2
@@ -832,8 +836,8 @@ export function buildRouteFlightBoard(
     min_observations: ROUTE_BOARD_MIN_OBSERVATIONS,
     flights: rows.map(({ minutes: _, ...r }) => r),
     note: chartDate
-      ? `Odds come from ${source}; by type, from ${cfg.shortName}'s own chart (${formatFactDate(chartDate)}). Planes can be swapped before departure.`
-      : `Odds come from ${source}. Planes can be swapped before departure.`,
+      ? `Odds come from ${source}; by type, from ${cfg.shortName}'s own chart (${formatFactDate(chartDate)}). Planes can be swapped before departure.${old}`
+      : `Odds come from ${source}. Planes can be swapped before departure.${old}`,
     ...(zone ? {} : { utc_times: true as const }),
     ...(originCity ? { origin_city: originCity } : {}),
     ...(oddsNote ? { odds_note: oddsNote } : {}),

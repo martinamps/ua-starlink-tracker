@@ -211,6 +211,15 @@ function refreshAnswer(
     });
 }
 
+/** Under the flights' answers, unless the card already says it. */
+function sayOldNo(row: Element, said?: string): void {
+  if (!said || document.getElementById("flight-answer")?.textContent?.includes(said)) return;
+  const p = document.createElement("p");
+  p.className = "mt-2 text-sm text-secondary";
+  p.textContent = said;
+  row.closest("[data-legs]")?.append(" ", p);
+}
+
 /**
  * On a number that covers several flights, looks up those whose planes the page
  * doesn't know and puts each answer in its row: a traveller on one would
@@ -239,8 +248,10 @@ function lookUpLegs(config: CheckFlightConfig): void {
       const nowSec = Math.floor(Date.now() / 1000);
       const ctx = { ...config, zoneFor: zoneLookup(config.zones), nowSec };
       const found = body && !lookupDidNotAnswer(body) ? foundLeg(body, leg, ctx) : null;
-      if (row && found) row.outerHTML = legRowHtml(flightNumber, date, found, cities);
-      else asSent();
+      if (row && found) {
+        if (found.mayBeOld) sayOldNo(row, config.noMayBeOld);
+        row.outerHTML = legRowHtml(flightNumber, date, found, cities);
+      } else asSent();
     }
   });
 }
@@ -307,7 +318,8 @@ function lookUpNext(ask: NextFlightAsk, view: ReturnType<typeof arrivedUndatedVi
       const caveat =
         found.trust && document.querySelector("header [data-legs]") ? CHANGE_NOTE : found.trust;
       const lead = trust?.textContent ? "" : " ";
-      if (caveat && trust) trust.textContent = `${lead}${wholeDates(caveat)}`;
+      const old = found.old ? ` ${wholeDates(found.old)}` : "";
+      if (caveat && trust) trust.textContent = `${lead}${wholeDates(caveat)}${old}`;
       if (link) link.textContent = (link.textContent ?? "").replace(/^Check/, "See");
       if (note) note.textContent = "for the full answer.";
       const time = el("-time");
@@ -326,7 +338,7 @@ function lookUpNext(ask: NextFlightAsk, view: ReturnType<typeof arrivedUndatedVi
         },
         // The share that change is a long sentence; that it can is not.
         () => {
-          if (caveat && trust) trust.textContent = `${lead}${CHANGE_NOTE}`;
+          if (caveat && trust) trust.textContent = `${lead}${CHANGE_NOTE}${old}`;
         }
       );
       rowFits();

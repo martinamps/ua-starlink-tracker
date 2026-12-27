@@ -19,6 +19,7 @@ import {
 } from "../airlines/flight-number";
 import type { AirlineConfig, SiteConfig } from "../airlines/registry";
 import { aircraftOnlySite, yesBasis } from "../airlines/starlink-basis";
+import { noMayBeOldNote } from "../airlines/united-checks";
 import {
   type CancelledLeg,
   DATED_PAGE_READS,
@@ -40,6 +41,7 @@ import {
   otherLegNote,
   parseLegQuery,
   resolveFlightVerdict,
+  saysPlainNo,
   saysProbably,
   selectLeg,
   unscopedLegNote,
@@ -50,7 +52,7 @@ import {
 } from "../api/check-flight-core";
 import { resolveTailVerdict } from "../api/flight-verdict";
 import { flownDepartureRecords, readOnFlightDay } from "../api/flown-record";
-import { uncoveredInOrder } from "../client/flight-answer";
+import { plainNo, uncoveredInOrder } from "../client/flight-answer";
 import { unseenLead, unseenRule } from "../components/check-flight/unseen";
 import { monthDay } from "../components/ui/format";
 import {
@@ -740,6 +742,8 @@ export async function watchFeed(ctx: RequestContext): Promise<Response> {
       buildAirlineFlightNumberVariants(cfg, parsed.fn),
       parsed.date
     ),
+    noMayBeOld:
+      saysPlainNo(verdict) || partial?.others.some(plainNo) ? noMayBeOldNote(cfg.verifySite) : "",
     ...leg,
     now,
   });

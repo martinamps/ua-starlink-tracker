@@ -60,6 +60,7 @@ import {
   conversionsFor,
   onConversionRoute,
 } from "../airlines/type-conversions";
+import { hasNone } from "../airlines/united-checks";
 import { type UnseenFlight, unseenLead, unseenRule } from "../components/check-flight/unseen";
 import { SURE_FROM } from "../components/ui/format";
 import {
@@ -4264,7 +4265,7 @@ function datedLeg(
       : without
         ? {
             usual_probability: without.usual,
-            odds_note: `The plane assigned to it now, ${without.tail}, ${without.unconfirmed ? "is not confirmed to have Starlink" : "has no Starlink"}, so the trip's Starlink hours leave this flight out. Planes can still be swapped.`,
+            odds_note: `The plane assigned to it now, ${without.tail}, ${without.unconfirmed ? "is not confirmed to have Starlink" : hasNone(UA_CFG.verifySite)}, so the trip's Starlink hours leave this flight out. Planes can still be swapped.`,
           }
         : {}),
   };

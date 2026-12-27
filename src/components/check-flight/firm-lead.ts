@@ -160,6 +160,9 @@ export const firmAnswer = (a: NamedPlane) =>
  * with none connected is "not yet", never our own no. */
 const typeWord = (p: number) => (p <= 0 ? "Not yet" : `${capitalize(sharePhrase(p))} chance`);
 
+/** A no that rests on our own reading of the plane. */
+export const readNo = (a: NamedPlane): boolean => !a.hasStarlink && !a.byType && !a.unconfirmed;
+
 /**
  * firmAnswer beside a day's name, where no sentence follows to explain it: a
  * bare "Planned" or "Not so far" would leave the reader to guess at what. An

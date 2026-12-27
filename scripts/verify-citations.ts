@@ -43,6 +43,7 @@ import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { AIRLINES } from "../src/airlines/registry";
 import { AIRLINE_FACTS, ROLLOUT_TIMELINES, type RolloutFact } from "../src/airlines/rollout-facts";
+import { isUnitedSite, unitedChecksStop } from "../src/airlines/united-checks";
 import { citationUserAgent } from "./citations/agent";
 import { BLOCKED_HOSTS } from "./citations/allowlist";
 import { dateSkewDays, extractPublishedDates } from "./citations/pubdate";
@@ -141,6 +142,14 @@ async function verifyFact(slug: string, subject: string, fact: RolloutFact, inde
   const host = new URL(url).hostname;
   const add = (check: string, severity: Severity, expected: string, found: string) =>
     report({ slug, factIndex: index, check, severity, expected, found });
+
+  if (unitedChecksStop() && isUnitedSite(url)) {
+    skipped++;
+    console.log(
+      `  SKIP  ${slug}#${index}  ${host} — nothing asks united.com while its checks are stopped`
+    );
+    return;
+  }
 
   if (BLOCKED_HOSTS[host]) {
     // Never a pass. The claim stands unverified until a human re-confirms it,

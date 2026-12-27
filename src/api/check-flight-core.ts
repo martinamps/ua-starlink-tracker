@@ -36,6 +36,7 @@ import {
 } from "../airlines/registry";
 import { type YesBasis, yesBasis } from "../airlines/starlink-basis";
 import { conversionOddsNote } from "../airlines/type-conversions";
+import { noMayBeOldNote } from "../airlines/united-checks";
 import {
   type CheckFlightBody,
   type DayLeg,
@@ -45,6 +46,7 @@ import {
   cancelledKinds,
   datePassed,
   inTravelOrder,
+  plainNo,
   restOfDaySentences,
   unansweredLegs,
 } from "../client/flight-answer";
@@ -649,7 +651,7 @@ export interface VerdictSummary {
   shopExit: ({ tail: string } & ShopExitFacts) | null;
   /** The named aircraft is counted because the community sheet lists it, and
    * no check of ours has verified it (database/listing-rule.ts). A surface
-   * says "Probably", the day of the listing, and that we haven't verified it. */
+   * says "Probably", the day of the listing, and that we couldn't verify it. */
   listing: ListingCount | null;
   /** The aircraft a no names is on the sheet's list and not confirmed by us:
    * hasStarlink stays false, and every surface says "Not confirmed", and why. */
@@ -1042,6 +1044,37 @@ export function verdictSummary(verdict: AnsweredVerdict): VerdictSummary {
         probability: verdict.probability,
       };
   }
+}
+
+/** Whether the answer says no (plainNo) of any leg of the date, whichever leg it leads with. */
+export function saysPlainNo(verdict: AnsweredVerdict): boolean {
+  switch (verdict.kind) {
+    case "scheduled":
+    case "fr24":
+      return !!verdict.day?.some(plainNo);
+    case "scheduled_no":
+    case "fr24_no":
+      break;
+    default:
+      return false;
+  }
+  if (verdict.day?.some(plainNo)) return true;
+  const nos =
+    verdict.kind === "fr24_no"
+      ? verdict.segments.filter((s) => s.hasStarlink === false).map((s) => s.tail_number)
+      : [verdictAssignment(verdict).tail];
+  return nos.some((tail) => !verdict.unconfirmed?.some((p) => p.tail === tail));
+}
+
+/** `said`, an answer's text, with noMayBeOldNote's sentence once where the
+ * answer says a plain no; as it is while our checks run. */
+export function withOldNo(
+  cfg: Pick<AirlineConfig, "verifySite">,
+  verdict: AssignedVerdict,
+  said: string
+): string {
+  const note = noMayBeOldNote(cfg.verifySite);
+  return note && saysPlainNo(verdict) && !said.includes(note) ? `${said} ${note}` : said;
 }
 
 /**

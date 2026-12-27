@@ -7,6 +7,7 @@
 import React, { type ReactNode } from "react";
 import { isPartnerNumber } from "../../airlines/partner-numbers";
 import type { SiteConfig } from "../../airlines/registry";
+import { notYet } from "../../airlines/united-checks";
 import type { LatestFlight } from "../../api/latest-flights";
 import { isoDateDaysAgo } from "../../database/sql/windows";
 import { LEG_WEIGHTING } from "../../scripts/leg-estimate";
@@ -31,20 +32,26 @@ export function latestFlightsCount(fn: string, flights: readonly LatestFlight[])
   const waits = flew.filter((f) => f.unconfirmed).length;
   if (n === 1) {
     if (waits === 1) {
-      return `The last ${fn} departure we saw was on a plane whose Starlink isn't confirmed yet.`;
+      return `The last ${fn} departure we saw was on a plane whose Starlink isn't confirmed${notYet()}.`;
     }
     const has = k === 0 ? "doesn't have" : guessed > 0 ? "probably has" : "has";
     return `The last ${fn} departure we saw was on a plane that ${has} Starlink now.`;
   }
   const count = `${fmt(k)} of the last ${fmt(n)} ${fn} departures we saw ${k === 1 ? "was" : "were"} on a plane that`;
   const beside = [
-    waits > 0 ? `; ${fmt(waits)} ${waits === 1 ? "was" : "were"} on one not confirmed yet` : "",
+    waits > 0
+      ? `; ${fmt(waits)} ${waits === 1 ? "was" : "were"} on one not confirmed${notYet()}`
+      : "",
     unsure > 0 ? `; for ${fmt(unsure)} we can't confirm which plane flew` : "",
   ].join("");
   if (guessed === 0) return `${count} has Starlink now${beside}.`;
   if (guessed === k) return `${count} probably has Starlink now${beside}.`;
   return `${count} has Starlink now, or probably has it (${fmt(guessed)})${beside}.`;
 }
+
+/** A departure listed was on a plane that our own reading says has no Starlink. */
+export const latestSaysNo = (flights: readonly LatestFlight[]): boolean =>
+  flights.some((f) => !f.starlink && !f.unconfirmed);
 
 /**
  * Every listed departure is one the leg's odds weigh: one pair, and none
@@ -75,6 +82,7 @@ export function LatestFlights({
   belowOdds,
   odds,
   earlierWeighed = false,
+  noMayBeOld,
   nowSec,
   id = "latest-flights",
   className,
@@ -88,6 +96,8 @@ export function LatestFlights({
   odds?: ReactNode;
   /** The odds also weigh departures older than the listed ones. */
   earlierWeighed?: boolean;
+  /** noMayBeOldNote's sentence, said where a row says no; absent where the page has said it. */
+  noMayBeOld?: string;
   nowSec: number;
   /** A second copy that a page renders for another width takes its own id. */
   id?: string;
@@ -114,6 +124,7 @@ export function LatestFlights({
         ) : (
           belowOdds && <span data-odds-note=""> {oddsWeighNote(earlierWeighed)}</span>
         )}
+        {noMayBeOld && latestSaysNo(flights) && ` ${noMayBeOld}`}
       </p>
       <ul className="divide-y divide-subtle text-sm">
         {flights.map((f) => {

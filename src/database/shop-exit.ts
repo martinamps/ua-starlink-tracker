@@ -17,6 +17,7 @@
 
 import type { Database } from "bun:sqlite";
 import { aircraftName, normalizeAircraftType } from "../airlines/aircraft-families";
+import { lastCheckClause, unitedReadsClock } from "../airlines/united-checks";
 import type { FleetProgressTailRow, SheetModNote } from "../types";
 import { airportCountry } from "../utils/airport-geo";
 import { airportLocalDate, icaoToIata } from "../utils/airport-tz";
@@ -402,6 +403,12 @@ function exitPhrase(e: ShopExitFacts): string {
  */
 export function shopExitNote(e: ShopExitFacts, site = "united.com"): string {
   const ends = stationDay(e, e.departsAt + SHOP_EXIT_STANDS_SECS);
+  const last = lastCheckClause(site);
+  if (last) {
+    return e.fitLine
+      ? `Counted on two sources: the community fleet sheet's notes have this aircraft being fitted with Starlink at ${stationPhrase(e.station)}, and our flight data shows it leaving that installation line on ${exitPhrase(e)}. The sheet does not list it with Starlink yet, and we can't confirm it ourselves: ${last}. This count ends on ${ends}, five days after that flight. If the sheet lists it meanwhile, that listing keeps it counted past that day. Before then, the count is taken back at once if the sheet drops its note.`
+      : `Counted on two sources: the community fleet sheet lists this aircraft with Starlink, and our flight data shows it leaving the Starlink installation line on ${exitPhrase(e)}. We can't confirm it ourselves: ${last}. That flight counts it for five days, until ${ends}. After that the sheet's listing counts it.`;
+  }
   if (e.fitLine) {
     return `Counted on two sources: the community fleet sheet's notes have this aircraft being fitted with Starlink at ${stationPhrase(e.station)}, and our flight data shows it leaving that installation line on ${exitPhrase(e)}. The sheet does not list it with Starlink yet, and our checks of ${site} have not confirmed Starlink on it; the site often lags an installation by a few days. Unless our checks confirm Starlink on it by ${ends}, five days after that flight, this count ends then. If the sheet lists it meanwhile, that listing keeps it counted past that day unless our checks then read another provider, or no Wi-Fi, on it. Before then, the count is taken back at once if the sheet drops its note, or our checks read another provider on it after that flight.`;
   }
@@ -426,7 +433,11 @@ export function shopExitTakenBackNote(e: ShopExitFacts, site = "united.com"): st
   if (e.withdrawnAt != null && e.withdrawnAt < e.departsAt + SHOP_EXIT_STANDS_SECS) {
     return `Correction (${ended}): we counted this aircraft on the community sheet's listing and our flight data showing it due to leave the Starlink installation line on ${exitPhrase(e)}. A later lookup, made before that flight was due, no longer listed it, so the count was taken back.`;
   }
-  return `Correction (${ended}): we counted this aircraft on the community sheet's listing and our flight data showing it leave the Starlink installation line on ${exitPhrase(e)}. Our checks of ${site} had not read Starlink on it by ${ended}, five days after that flight, so the count was taken back.`;
+  const last = unitedReadsClock(shopExitEndsAt(e)) < shopExitEndsAt(e) && lastCheckClause(site);
+  const why = last
+    ? `We could not confirm Starlink on it by ${ended}, five days after that flight, as ${last}, so the count was taken back.`
+    : `Our checks of ${site} had not read Starlink on it by ${ended}, five days after that flight, so the count was taken back.`;
+  return `Correction (${ended}): we counted this aircraft on the community sheet's listing and our flight data showing it leave the Starlink installation line on ${exitPhrase(e)}. ${why}`;
 }
 
 /** "Melbourne, FL for the 737 MAX 9, and Wichita, KS for the 737 MAX 8":

@@ -8,6 +8,7 @@
 import type { Database } from "bun:sqlite";
 import { afterEach, beforeEach, describe, expect, setSystemTime, test } from "bun:test";
 import { SITES } from "../src/airlines/registry";
+import { setUnitedChecksStop } from "../src/airlines/united-checks";
 import { setAssignmentFetcher } from "../src/api/flight-verdict";
 import type { LatestFlight } from "../src/api/latest-flights";
 import { checkAnyLead } from "../src/client/flight-search";
@@ -135,17 +136,22 @@ const TOOLS: Array<[tool: string, args: Record<string, unknown>, says: RegExp]> 
   ["get_fleet_stats", {}, /1 confirmed on united\.com, 1 probable/],
 ];
 
-describe("a listed plane beside a verified one", () => {
+describe.each([
+  ["running", null],
+  ["stopped", { lastAnsweredAt: NOW - 2 * DAY }],
+] as const)("with our checks of united.com %s", (_, stop) => {
   let db: Database;
   let app: ReturnType<typeof createApp>;
   beforeEach(() => {
     setSystemTime(new Date(NOW * 1000));
+    setUnitedChecksStop(stop);
     setAssignmentFetcher(async () => []);
     db = fixture();
     app = createApp(db);
   });
   afterEach(() => {
     setSystemTime();
+    setUnitedChecksStop(null);
     setAssignmentFetcher(null);
     db.close();
   });

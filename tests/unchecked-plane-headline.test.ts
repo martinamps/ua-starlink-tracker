@@ -153,7 +153,7 @@ describe("the card's headline, drawn from an API body", () => {
       expect(answer.tone).toBe("unknown");
       // The card prints the same line, and one aircraft block per segment.
       expect(readableText(answer.html)).toContain(answer.headline);
-      expect(answer.html.match(/Not checked yet/g)?.length).toBe(
+      expect(answer.html.match(/Not checked/g)?.length).toBe(
         segments.filter((s) => s.hasStarlink !== false).length
       );
     });

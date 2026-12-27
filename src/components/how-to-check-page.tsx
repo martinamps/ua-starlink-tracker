@@ -1,5 +1,6 @@
 import type React from "react";
 import { type SiteConfig, siteAirline, verifierReadsWifi } from "../airlines/registry";
+import { checksEndedOn } from "../airlines/united-checks";
 import { siteShowsAircraftNotWifi } from "../api/check-flight-core";
 import { article } from "../utils/grammar";
 import { JsonLd } from "./faq";
@@ -31,6 +32,7 @@ export default function HowToCheckPage({ site, pageLinks, currentPath }: HowToCh
   // see the aircraft, so every claim there is about the aircraft, never a
   // Wi-Fi reading, and no line says when the airline assigns it.
   const readsWifi = verifierReadsWifi(cfg);
+  const ended = checksEndedOn(cfg.verifySite);
   const probability = <span className="font-semibold text-primary">probability</span>;
 
   const steps: Step[] = [
@@ -63,9 +65,10 @@ export default function HowToCheckPage({ site, pageLinks, currentPath }: HowToCh
           body: (
             <>
               About 2 days before departure, {short} assigns the aircraft, and the answer comes from
-              our record of that aircraft: what {cfg.verifySite} listed when we last checked it, or
-              the community spreadsheet where our checks have not confirmed it. Earlier than that,
-              you get a probability based on the aircraft that recently flew that flight number.
+              our record of that aircraft: what {cfg.verifySite} listed{" "}
+              {ended ? `up to ${ended}` : "when we last checked it"}, or the community spreadsheet
+              where our checks have not confirmed it. Earlier than that, you get a probability based
+              on the aircraft that recently flew that flight number.
             </>
           ),
           text: "About 2 days before departure the answer comes from our record of the assigned aircraft. Earlier, it is a probability based on the aircraft that recently flew that flight number.",
@@ -167,11 +170,13 @@ export default function HowToCheckPage({ site, pageLinks, currentPath }: HowToCh
         {readsWifi ? (
           <p className="text-sm leading-relaxed text-secondary">
             A <span className="font-semibold text-primary">verified yes</span> means{" "}
-            {"we saw the assigned aircraft's Wi-Fi ourselves"}. A{" "}
-            <span className="font-semibold text-primary">probably</span> means that aircraft is in
-            our count, but our checks have not confirmed it yet. A {probability} means we don't know
-            the aircraft yet, so it's based on the flight's recent history. Some {short} aircraft
-            still have older Wi-Fi while the{" "}
+            {ended
+              ? `we saw Starlink on the assigned aircraft ourselves, on ${cfg.verifySite}, by ${ended}`
+              : "we saw the assigned aircraft's Wi-Fi ourselves"}
+            . A <span className="font-semibold text-primary">probably</span> means that aircraft is
+            in our count, but our checks have not confirmed it{ended ? "" : " yet"}. A {probability}{" "}
+            means we don't know the aircraft yet, so it's based on the flight's recent history. Some{" "}
+            {short} aircraft still have older Wi-Fi while the{" "}
             <a href="/fleet" className="text-accent hover:underline">
               rollout
             </a>{" "}

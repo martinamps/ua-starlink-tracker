@@ -346,7 +346,7 @@ describe("a dated page, no leg chosen, whose yes holds for one leg only", () => 
     expect(p.heading).toMatch(
       /has Starlink on ORD → FLL \(N3YES, verified\); FLL → IAD is on N77UNK, which we haven't checked$/
     );
-    expect(p.text).toContain("Not checked yet");
+    expect(p.text).toContain("Not checked");
     expect(p.text).not.toContain("No Starlink");
   });
 

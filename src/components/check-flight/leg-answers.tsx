@@ -20,7 +20,7 @@ import { airportTimezone, localDateISO } from "../../utils/airport-tz";
 import { LINK } from "../layout";
 import { capitalize, flightPhrase } from "../ui/format";
 import { DayName, OtherDates, Unknown, wordOf } from "./day-list";
-import { dayWord } from "./firm-lead";
+import { type NamedPlane, dayWord, readNo } from "./firm-lead";
 import type {
   DayDeparture,
   FlightDay,
@@ -35,6 +35,8 @@ interface NextAnswer {
   departure: number;
   zone: string | null | undefined;
   word: string;
+  /** A no that rests on our own reading (readNo). */
+  no?: true;
 }
 
 export interface UndatedLeg extends LegOdds {
@@ -52,8 +54,16 @@ const same = (a: Pair, b: Pair) =>
   (normalizeAirportCode(a.origin) ?? a.origin) === b.origin &&
   (normalizeAirportCode(a.destination) ?? a.destination) === b.destination;
 
+const planeAnswer = (a: NamedPlane): Pick<NextAnswer, "word" | "no"> => ({
+  word: dayWord(a),
+  ...(readNo(a) ? { no: true } : {}),
+});
+
 /** An assigned plane's answer in dayWord's words. */
-function upcomingWord(u: FlightUpcomingDeparture, nowSec: number): string | null {
+function upcomingAnswer(
+  u: FlightUpcomingDeparture,
+  nowSec: number
+): Pick<NextAnswer, "word" | "no"> | null {
   // Its answer is worded as a count or not at all: the leg's own page has it.
   if (u.wifiLabel === "Not known") return null;
   const unconfirmed = u.wifiLabel === "Not confirmed";
@@ -63,7 +73,7 @@ function upcomingWord(u: FlightUpcomingDeparture, nowSec: number): string | null
   // A stored no names no airline: it is the number's own.
   const measured = (u.airline ?? AHEAD_SHARES.airline) === AHEAD_SHARES.airline;
   const ahead = measured ? (u.starlink ? yesAhead : noAhead)([u], nowSec) : null;
-  return dayWord({
+  return planeAnswer({
     hasStarlink: u.starlink,
     verified: !u.probably,
     ...(unconfirmed ? { unconfirmed: u.wifiLabel } : {}),
@@ -98,14 +108,14 @@ export function undatedLegs(
         ? {
             departure: a.departure,
             zone: a.departureZone,
-            word: dayWord(a),
+            ...planeAnswer(a),
           }
         : null;
     const upcoming = flight.upcoming
       .filter((u) => same({ origin: u.departure_airport, destination: u.arrival_airport }, l))
       .flatMap((u): NextAnswer[] => {
-        const word = upcomingWord(u, nowSec);
-        return word ? [{ departure: u.departure_time, zone: u.departure_tz, word }] : [];
+        const answer = upcomingAnswer(u, nowSec);
+        return answer ? [{ departure: u.departure_time, zone: u.departure_tz, ...answer }] : [];
       })
       // Two planes on record for one day, with different answers, are none.
       .filter((u, _, all) => all.every((v) => dayOf(v) !== dayOf(u) || v.word === u.word));

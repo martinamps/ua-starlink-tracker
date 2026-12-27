@@ -41,7 +41,8 @@
  *     shopExitSql), tied to that fit by the sheet's listing within three
  *     days of the ferry, or by the sheet's own fit note for the jet at that
  *     same line where the line takes one (SHOP_EXIT_LINES' fitNote), from a
- *     line still open when the ferry left (SHOP_EXIT_LINES' closedAt). The listing is the sheet's, or one of our own that
+ *     line still open when the ferry left (SHOP_EXIT_LINES' closedAt), and
+ *     no later than our last check of united.com. The listing is the sheet's, or one of our own that
  *     database/fit-line-listing.ts writes on the note and the exit before
  *     the sheet lists the jet. Outranks 1, 2 and 4 for five days from the
  *     ferry's departure, and nothing after: then the tail is whatever the
@@ -50,6 +51,7 @@
  * Equipped = 3, 5 or 7.
  */
 
+import { unitedChecksStop } from "../../airlines/united-checks";
 import type { StarlinkStatus, WifiProvider } from "../../types";
 import { DAY_SEC, unixNow } from "./windows";
 
@@ -238,6 +240,8 @@ export function shopExitCounts(
   if (["discovery", "type_deterministic"].includes(listing.sheet_gid ?? "")) return false;
   const at = stamp.shop_exit_at;
   if (at === null || stamp.shop_exit_withdrawn_at != null) return false;
+  const stop = unitedChecksStop();
+  if (stop && at >= stop.lastAnsweredAt) return false;
   if (!shopExitLineCounts(stamp.shop_exit_station, stamp.shop_exit_family, at)) return false;
   const near = (t: number | null | undefined) =>
     t != null && Math.abs(at - t) <= SHOP_EXIT_LISTING_SECS;
@@ -268,7 +272,12 @@ export const SQL_NOW = "CAST(strftime('%s', 'now') AS INTEGER)";
  * left (fitNoteTiesSql). Whether it stands or has ended is the caller's clock.
  */
 export function shopExitTiedSql(uf: string): string {
-  return `${shopExitLineSql(uf)}
+  const stop = unitedChecksStop();
+  // The count is an early one that a check of ours then settles. A ferry
+  // since our last check has none to wait for, so it counts nothing: the
+  // sheet's listing decides alone (database/listing-rule.ts).
+  const checked = stop ? `AND ${uf}.shop_exit_at < ${stop.lastAnsweredAt}` : "";
+  return `${shopExitLineSql(uf)} ${checked}
           AND (COALESCE(${listingNearExitSql(uf)}, 0) OR ${fitNoteTiesSql(uf)})`;
 }
 

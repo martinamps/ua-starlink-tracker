@@ -17,6 +17,7 @@
 
 import type { Database } from "bun:sqlite";
 import { AIRLINES, enabledAirlines } from "../airlines/registry";
+import { unitedChecksStop } from "../airlines/united-checks";
 import { COUNTERS, GAUGES, metrics, normalizeScopeTag } from "../observability/metrics";
 import { type JobHandle, startJob } from "../utils/job-runner";
 import { info, error as logError, warn } from "../utils/logger";
@@ -107,7 +108,9 @@ export const SOURCES: Record<SourceId, SourceDef> = {
     quietAfterHours: 6,
     counts: only("UA"),
     feedsPages: true,
-    scopes: only("UA"),
+    // Stopped on purpose is not quiet: no alarm, no gauge, and no hold on the
+    // pages' "last updated", which goes by the sources still read.
+    scopes: () => (unitedChecksStop() ? [] : only("UA")()),
   },
   flight_schedule: {
     label: "Flight schedule lookups",

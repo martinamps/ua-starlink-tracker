@@ -2,6 +2,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { type Browser, type Page, chromium } from "playwright";
 import { looksLikeValidTailNumber } from "../airlines/registry";
+import { assertUnitedCheckAllowed } from "../airlines/united-checks";
 import { launchCheckingBrowser } from "../utils/checking-browser";
 import { LOG_DIR, info, warn } from "../utils/logger";
 import { sleep } from "../utils/sleep";
@@ -156,6 +157,7 @@ export async function checkStarlinkStatus(
   destination: string,
   site = UNITED_SITE
 ): Promise<StarlinkCheckResult> {
+  assertUnitedCheckAllowed(site);
   const result: StarlinkCheckResult = {
     hasStarlink: null,
     tailNumber: null,

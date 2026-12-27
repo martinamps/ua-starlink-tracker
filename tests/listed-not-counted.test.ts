@@ -11,6 +11,7 @@
 import type { Database } from "bun:sqlite";
 import { beforeAll, describe, expect, test } from "bun:test";
 import { SITES } from "../src/airlines/registry";
+import { setUnitedChecksStop } from "../src/airlines/united-checks";
 import { longDate } from "../src/components/ui/format";
 import {
   REPORTED_MAX_AGE_DAYS,
@@ -596,6 +597,10 @@ describe("/fleet/{tail}", () => {
       "The settled reading below, Viasat Wi-Fi, is our verdict on the plane; no verdict of ours stands on the listing itself yet."
     );
     expect(newer).not.toContain("was made before we saw the listing");
+    // No verdict will come once our checks have stopped.
+    setUnitedChecksStop({ lastAnsweredAt: now });
+    expect(await page("N7NEWR")).toContain("no verdict of ours stands on the listing itself.");
+    setUnitedChecksStop(null);
   });
 
   test("a lasting no Wi-Fi says we have never read Starlink on it", async () => {
