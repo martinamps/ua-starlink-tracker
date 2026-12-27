@@ -222,6 +222,9 @@ export interface RouteStatementRule extends StatementRuleBase {
   covers: (origin: string, destination: string) => boolean;
   /** Names `covers`, completing "we apply that only to …". */
   coversLabel: string;
+  /** The partner that flies the pair under the airline's numbers, where the
+   * airline flies none of its own there: the statement speaks for its planes. */
+  flownBy?: (origin: string, destination: string) => string | null;
 }
 
 /**
@@ -533,10 +536,11 @@ const AIRLINE_DEFS = {
       {
         key: "express",
         label: "United Express",
-        flightNumberHint: "UA3000-6999",
+        // Partners' numbers start at UA6380 (partner-numbers.ts).
+        flightNumberHint: "UA3000-6379",
         match: (fn) => {
           const n = flightNum(fn);
-          return n >= 3000 && n <= 6999;
+          return n >= 3000 && n <= 6379;
         },
       },
       {
@@ -545,7 +549,7 @@ const AIRLINE_DEFS = {
         flightNumberHint: "UA1-2999",
         match: (fn) => {
           const n = flightNum(fn);
-          return Number.isFinite(n) && !(n >= 3000 && n <= 6999);
+          return Number.isFinite(n) && !(n >= 3000 && n <= 6379);
         },
       },
     ],
@@ -1033,6 +1037,13 @@ const AIRLINE_DEFS = {
         return (a === "IE" && farSide(b)) || (b === "IE" && farSide(a));
       },
       coversLabel: "flights between Ireland and North America",
+      // Aer Lingus sells American's Dublin to Dallas and Charlotte (EI7113,
+      // EI7115) and, by the published schedules of December 26, 2026, flies
+      // neither itself.
+      flownBy: (o, d) => {
+        const far = airportCountry(o) === "IE" ? d : airportCountry(d) === "IE" ? o : null;
+        return far === "DFW" || far === "CLT" ? "American Airlines" : null;
+      },
       // The last day of the winter 2026-27 schedule season, the one the
       // statement was made in. The summer schedule (from March 28, 2027) can
       // bring routes and leased aircraft the statement never saw. Read again

@@ -2795,7 +2795,7 @@ const NOT_FORUM_DATED = `(sp.sheet_gid IS NULL OR sp.sheet_gid NOT LIKE 'flyerta
 
 /**
  * A flight of United's own jets under a number from its Express range
- * (UA3000-6999, the express subfleet in registry.ts): a ferry or a delivery,
+ * or the partners' above it (UA3000-6999, partner-numbers.ts): a ferry or a delivery,
  * which nobody can book. Not UA3000-3099, though: United puts replacement
  * flights there, with passengers (UA3010 took UA875's from Fairbanks to San
  * Francisco on 9 Dec 2026).
@@ -4679,7 +4679,7 @@ export function historyCorroborated(
   if (regional && d && d > REGIONAL_MAX_BLOCK_SEC) return false;
   if (seen.times >= 2) return true;
   const n = Number.parseInt(flightNumber.slice(cfg.iata.length), 10);
-  if (regional || n >= CHARTER_RANGE_MIN) return false;
+  if (regional || isPartnerNumber(flightNumber) || n >= CHARTER_RANGE_MIN) return false;
   return !d || (d >= MIN_PLAUSIBLE_BLOCK_SEC && d <= MAX_PLAUSIBLE_BLOCK_SEC);
 }
 

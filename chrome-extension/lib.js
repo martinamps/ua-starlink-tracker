@@ -711,7 +711,7 @@ const StarlinkTrackerLib = (() => {
   // has no such test, and on a connection the figure is only the weakest leg's,
   // so both keep the 80% bar. So does a flight number read from the card's
   // text, which can be one leg of a connection, and so does United Express
-  // (UA3000-6999, the site's own rule in src/airlines/registry.ts): given
+  // (UA3000-6379, the site's own rule in src/airlines/registry.ts): given
   // about 70%, it flew Starlink only 52% of the time three days ahead.
   const FLIGHT_ODDS_BADGE_THRESHOLD = 0.6;
   const UNITED_MAINLINE_RE = /^UA0*[12]?\d{1,3}$/;

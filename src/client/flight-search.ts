@@ -11,6 +11,7 @@ import {
   designatorFlight,
   stripFlightNumberZeros,
 } from "../airlines/flight-input";
+import { isPartnerNumber } from "../airlines/partner-numbers";
 import { sisterLinkAttr } from "../airlines/sister-links";
 import { longDate, probLabel, shareLabel, shortDate, wholeDates } from "../components/ui/format";
 import {
@@ -78,6 +79,13 @@ const STATEMENT_LABELS: Record<string, [string, string]> = {
   outside_dates: ["No answer for this date", "text-muted"],
 };
 
+/** Of a flight that is a partner airline's by its number or route: no other
+ * route or type would bring an answer. */
+const PARTNER_LABEL: [string, string] = ["Partner airline's flight", "text-muted"];
+
+const statementLabel = (s: CheckAnyBody["airline_statement"]): [string, string] | undefined =>
+  s?.partner ? PARTNER_LABEL : s && STATEMENT_LABELS[s.answer];
+
 export interface CheckAnyBody {
   error?: string;
   airline_info?: AirlineInfo;
@@ -88,6 +96,8 @@ export interface CheckAnyBody {
     /** "aircraft_type" when the statement is about one type, "fleet" when
      * it is about the whole fleet; absent for a statement about routes. */
     by?: string;
+    /** The flight is a partner airline's, which the statement doesn't cover. */
+    partner?: boolean;
     /** The newer aircraft a whole-fleet statement leaves out, and the source
      * of what the airline said of it. */
     exception?: { source: { label: string; url: string } };
@@ -208,7 +218,7 @@ export function checkAnyHtml(d: CheckAnyBody, community: boolean, tracked: strin
     const { label, cls } = verdictLabel(d);
     return `${d.hasStarlink === true ? `<span class="${cls}">${esc(label)} (listed, not confirmed)</span> · ` : ""}${sentence}`;
   }
-  const stated = d.airline_statement ? STATEMENT_LABELS[d.airline_statement.answer] : undefined;
+  const stated = statementLabel(d.airline_statement);
   if (d.airline_statement && stated) {
     const reason = d.reason ?? "";
     const lead = SAID_BY_LABEL.find((l) => reason.startsWith(l)) ?? "";
@@ -299,7 +309,7 @@ function verdictLabel(d: CheckAnyBody): AnswerLead {
  */
 export function checkAnyLead(d: CheckAnyBody, community: boolean): AnswerLead | null {
   if (d.error || community) return null;
-  const stated = d.airline_statement ? STATEMENT_LABELS[d.airline_statement.answer] : undefined;
+  const stated = statementLabel(d.airline_statement);
   if (d.airline_statement && stated) {
     return { label: stated[0], cls: stated[1] === "text-accent" ? "text-accent" : "text-muted" };
   }
@@ -700,7 +710,9 @@ function wireCheckAny(form: HTMLFormElement, hand: AirportReader, onChecked?: On
         const by = d.airline_statement?.by;
         // SAS909 typed opens SK's box, as SK909 does.
         const code = d.airline_statement ? carrierCode(designatorFlight(typed, callsigns)) : null;
-        route.show(by === undefined ? code : null);
+        // Airports bring a partner's number no answer.
+        const partners = isPartnerNumber(designatorFlight(typed, callsigns));
+        route.show(by === undefined && !partners ? code : null);
         type.show(by === "aircraft_type" ? code : null);
         if (typeInput && by === "aircraft_type" && code) {
           typeInput.placeholder = typeExamples[code] ?? servedTypeExample;

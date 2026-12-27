@@ -11,6 +11,19 @@
  * shows a flight, and two that our own records hold were no regional jets:
  * AS3971 flew London to Seattle, AS3992 Auckland to Honolulu by Pago Pago.
  * AS9000 up is Alaska's own charters and positioning.
+ *
+ * United's, as read on 27 Dec 2026. The same record holds 2.06 million flights
+ * sold as United's from July 2025 to October 2026, and none above UA6379; our
+ * own schedules of 13 to 26 Dec 2026, Mexico and Canada among them, end at
+ * UA6376. The published schedules put partners on UA6455 up (Airlink's UA6475,
+ * flydubai's UA6532, Lufthansa's UA8839) and none of United's own; neither
+ * source shows a flight on UA6380-6454. UA8100-8299 is two things: partners
+ * are sold there, and our records show United's own charters and ferries.
+ *
+ * Aer Lingus's, from the published schedules of 26 Dec 2026: its own flights
+ * end at EI3930, and every number seen from EI7000 up is American's or British
+ * Airways' (EI7113 to Dallas, EI8325 to London). Iberia flies a few below
+ * (EI5791), on European routes that its statement doesn't cover anyway.
  */
 
 interface PartnerBlock {
@@ -18,17 +31,24 @@ interface PartnerBlock {
   to: number;
   /** "mostly": partners were seen flying it. "maybe": nobody was. */
   partners: "mostly" | "maybe";
+  /** The airline's own charters and ferries fly here too, often with no plane
+   * on record: any record of ours is then taken for one of its own. */
+  ownCharters?: true;
 }
 
 const PARTNER_BLOCKS: Record<string, readonly PartnerBlock[]> = {
   // Above the numbers United flies itself or as United Express (OWN_NUMBERS).
-  // Our own planes fly a charter or a ferry there now and then.
-  UA: [{ from: 7000, to: 9999, partners: "mostly" }],
+  UA: [
+    { from: 6380, to: 8099, partners: "mostly" },
+    { from: 8100, to: 8299, partners: "maybe", ownCharters: true },
+    { from: 8300, to: 9999, partners: "mostly" },
+  ],
   AS: [
     { from: 2600, to: 2999, partners: "maybe" },
     { from: 3500, to: 3999, partners: "maybe" },
     { from: 4000, to: 8999, partners: "mostly" },
   ],
+  EI: [{ from: 7000, to: 9999, partners: "mostly" }],
 };
 
 /** The block a number of the airline falls in, null for its own numbers. */
@@ -43,6 +63,9 @@ const blockOf = (fn: string): PartnerBlock | null => {
   const m = fn.match(/^([A-Z]{2})(\d{1,4})$/);
   return m ? partnerBlock(m[1], Number(m[2])) : null;
 };
+
+/** The number's block holds the airline's own charters as well. */
+export const inCharterBlock = (fn: string): boolean => blockOf(fn)?.ownCharters === true;
 
 /** The ticket number (UA8839, AS4618) is in a block partners fly, or may. */
 export const isPartnerNumber = (fn: string): boolean => blockOf(fn) !== null;

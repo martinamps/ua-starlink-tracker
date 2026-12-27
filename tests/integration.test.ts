@@ -940,8 +940,8 @@ describe("flight number utils", () => {
     expect(inferFleet("UA2999")).toBe("mainline");
     expect(inferFleet("UA3000")).toBe("express");
     expect(inferFleet("UA5212")).toBe("express");
-    expect(inferFleet("UA6999")).toBe("express");
-    expect(inferFleet("UA7000")).toBe("mainline");
+    expect(inferFleet("UA6379")).toBe("express");
+    expect(inferFleet("UA6380")).toBe("mainline");
     expect(inferFleet("SKW4680")).toBe("express");
   });
 });
