@@ -79,6 +79,7 @@ export function FlightFactBlocks({
                   fn={fn}
                   d={row.unheld}
                   next={row.unheld === flight.unheld?.[0]}
+                  state={flight.daySaid?.[unheldDateHref(fn, row.unheld)]?.found?.row.state}
                 />
               ) : (
                 <HeldRow key={`${row.held.tail_number}-${row.at}`} site={site} u={row.held} />
@@ -299,9 +300,12 @@ function UnheldRow({
   fn,
   d,
   next,
+  state,
 }: {
   fn: string;
   d: UnheldDeparture;
+  /** What that day's page has settled of its plane. */
+  state?: string;
   /** The departure the page opens with: its look-up fills this row in too. */
   next: boolean;
 }) {
@@ -327,17 +331,18 @@ function UnheldRow({
             </div>
           )}{" "}
           <div id={next ? "next-flight-state" : undefined} className="text-muted">
-            {d.cancelled
-              ? d.cancelled.confirmed
-                ? "Listed as cancelled"
-                : "May be cancelled"
-              : d.named
-                ? "An aircraft is on record: see that date"
-                : d.origin === null
-                  ? "No schedule, route or aircraft on record yet"
-                  : d.scheduled
-                    ? "No aircraft on record yet"
-                    : "No schedule or aircraft on record yet"}
+            {state ??
+              (d.cancelled
+                ? d.cancelled.confirmed
+                  ? "Listed as cancelled"
+                  : "May be cancelled"
+                : d.named
+                  ? "An aircraft is on record: see that date"
+                  : d.origin === null
+                    ? "No schedule, route or aircraft on record yet"
+                    : d.scheduled
+                      ? "No aircraft on record yet"
+                      : "No schedule or aircraft on record yet")}
           </div>
         </div>{" "}
         <a

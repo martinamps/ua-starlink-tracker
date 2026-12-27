@@ -2799,11 +2799,12 @@ function sightedAnswer(
         : "We have not confirmed which aircraft flies yours"
     );
     const all = counts.map((c) => plural(c.aircraft)).join(" and ");
-    const brief = counts.every((c) => c.connected >= c.total)
-      ? {
-          brief: `${cfg.shortName} says all of its ${all} have Starlink, but we haven't confirmed each plane.`,
-        }
-      : {};
+    const brief =
+      counts.length > 0 && counts.every((c) => c.connected >= c.total)
+        ? {
+            brief: `${cfg.shortName} says all of its ${all} have Starlink, but we haven't confirmed each plane.`,
+          }
+        : {};
     return { kind: "no_model", reason: sentence, aircraft: { ...base, sentence, ...brief } };
   }
   const sentence = joinSentences(

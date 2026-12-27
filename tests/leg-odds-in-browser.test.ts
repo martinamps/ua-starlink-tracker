@@ -237,7 +237,7 @@ browserDescribe(import.meta.path, NO_CHROMIUM, "each leg's odds after the live l
     const sent = (await bodyOf(createApp(db), path, UA)).text;
     const row = sent.split("<li ").find((li) => li.includes('id="next-flight"')) ?? "";
     const [, origin, destination] = row.match(/data-leg="(\w+)-(\w+)"/) ?? [];
-    expect(row).toContain("Not known yet");
+    expect(row).toMatch(/id="next-flight-word"[^>]*>About \d+% chance</);
     const [segment] = NO.fallback?.segments ?? [];
     const said = await open(
       path,

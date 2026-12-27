@@ -149,6 +149,20 @@ describe("a number whose legs have odds far apart (synthetic)", () => {
     flown("UA2212", "DEN", "ORD", 20, TRIPLE);
     flown("UA2212", "ORD", "DEN", 14, NEO, [1, 2, 3, 4, 5]);
     flown("UA2212", "ORD", "COS", 14, NEO, [6]);
+    // Flown on to Newark each day until last week, then no further than San
+    // Francisco. Only the sweep, still up at that hour, says that it stopped.
+    flown("UA2213", "ORD", "SFO", 12, NEO);
+    flown("UA2213", "SFO", "EWR", 20, TRIPLE, [8, 9, 10, 11, 12, 13]);
+    for (let d = 1; d <= 14; d++) {
+      const dep = today - d * DAY_SEC + 20 * 3600;
+      const draw = db.query(
+        `INSERT INTO adsb_flight_draws
+           (flight_number, tail_number, first_seen, last_seen, origin, destination, landed_at)
+         VALUES (?, ?, ?, ?, ?, ?, NULL)`
+      );
+      draw.run("UA2299", TRIPLE[0], dep, dep + 14000, "DEN", "EWR");
+      if (d >= 8) draw.run("UA2213", TRIPLE[1], dep, dep + 14000, "SFO", "EWR");
+    }
     flown("UA2209", "SFO", "EWR", 20, TRIPLE);
     flown("UA2209", "ORD", "SFO", 12, NEO);
     db.query(
@@ -314,6 +328,7 @@ describe("a number whose legs have odds far apart (synthetic)", () => {
     expect(legs("UA2210")).toEqual(["IAD-LAX"]);
     expect(legs("UA2211").sort()).toEqual(["IAD-LAX", "ORD-SFO"]);
     expect(legs("UA2208")).toEqual(["ORD-SFO"]);
+    expect(legs("UA2213")).toEqual(["ORD-SFO"]);
     expect(legs("UA2204").sort()).toEqual(["NRT-KHH", "SFO-NRT"]);
     for (const fn of ["UA2206", "UA2207", "UA2208"])
       expect(rowsOf(await get(`/check-flight/${fn}/${inDays(6)}`)), fn).toEqual([]);
@@ -356,8 +371,16 @@ describe("a number whose legs have odds far apart (synthetic)", () => {
     expect(bare.map((r) => r.leg)).toEqual(["ORD → SFO", "SFO → EWR"]);
     expect(bare[0].text).toMatch(/ : Yes(, as planned now)? .*Other dates : About \d+% chance$/);
     expect(bare[1].text).toMatch(
-      /SFO → EWR (.* : Not known yet .*Other dates : )?About \d+% chance$/
+      /SFO → EWR .* : About \d+% chance Check .*Other dates : About \d+% chance$/
     );
+    // Each day's line says what the page it leads to says.
+    const row = undated.split('data-leg="SFO-EWR"')[1].split("</li>")[0];
+    const lines = [...row.matchAll(/<strong[^>]*>([^<]*)<\/strong> <a href="([^"]+)"/g)];
+    expect(lines.length).toBeGreaterThan(0);
+    for (const [, word, href] of lines)
+      expect(figure(await get(href.replaceAll("&amp;", "&"))), href).toBe(
+        word.match(/bout (.*%)/)?.[1]
+      );
   });
 
   test("a date that has passed gets no odds", async () => {

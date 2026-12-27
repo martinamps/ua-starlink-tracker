@@ -9,6 +9,7 @@ import type {
   RouteDropped,
   RouteNext,
 } from "../../client/flight-answer";
+import type { NextFlightAnswer } from "../../client/next-flight";
 import type { RouteUnread } from "../../observability/view-words";
 import type { TypeOutlookRef } from "../outlook-copy";
 import type { UnseenFlight } from "./unseen";
@@ -157,8 +158,19 @@ export interface FlightDay {
   date: string;
   /** IANA zone the date is read in. */
   zone: string;
+  /** The leg the page was asked about, which its day's page is asked about too.
+   * Null where one airport was given and more than one leg, or none, has it. */
+  leg?: { origin: string; destination: string } | null;
   /** Soonest first; empty for a day we hold nothing for. */
   departures: DayDeparture[];
+}
+
+/** What a day's own page answers, worded for its line on the undated page. */
+export interface DaySaid {
+  word: string;
+  /** Set where that page's answer is settled without another look-up: a plane,
+   * every plane alike, or a cancelled flight. Absent beside odds. */
+  found?: NextFlightAnswer;
 }
 
 /** Server-assembled facts for a /check-flight/{fn} permalink — the page's
@@ -239,6 +251,9 @@ export interface FlightFacts {
   /** The undated page's first lines, a day each: that of the departure it
    * opens with, and the one after. Set on that page only. */
   days?: FlightDay[];
+  /** What each day's own page says for the lines `days` holds no plane for, by
+   * that page's address (src/server/day-said.ts). */
+  daySaid?: Record<string, DaySaid>;
   /** Other marketing flight numbers on this flight's primary route — sibling
    * permalinks, so the corpus links laterally instead of only via /routes. */
   siblings: string[];

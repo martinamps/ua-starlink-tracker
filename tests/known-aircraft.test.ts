@@ -1859,7 +1859,7 @@ describe("a date in a headline is never split across lines", () => {
     logged(db, "AS121", tail("b787", 1), 2);
     const page = await bodyOf(app, "/check-flight/AS121", AS_HOST);
     const whole = formatFactDate(CHART_DATE).replaceAll(" ", NBSP);
-    const lede = page.text.slice(page.text.indexOf("AS121 usually flies planes without"));
+    const lede = page.text.slice(page.text.indexOf("Not yet for AS121"));
     expect(lede.slice(0, 400)).toContain(`had Starlink on ${whole}.`);
     // The whole account behind it keeps the chart's date whole too.
     const account = page.text.slice(page.text.indexOf("data-account"));

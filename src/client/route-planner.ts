@@ -364,6 +364,7 @@ const SCHEDULE_DAYS = 2;
  *
  * The nonstops are listed first and can name that day's planes before the
  * connections do, so with one of them the note says that the day is in part.
+ * So it does for today and tomorrow, whose schedule comes in hour by hour.
  * An answer of nonstops alone has no legs to tell by, and Alaska's have no
  * day: there the note waits for a day beyond any schedule.
  */
@@ -382,9 +383,11 @@ export function scheduleNote(
   const day = legDay ?? (beyond && !planes ? board.date : null);
   if (!day) return null;
   const schedule = `the ${monthDay(day)} schedule`;
-  const said = planes
-    ? `We have only part of ${schedule} so far. A flight listed with no plane has its usual time and odds`
-    : `We don't have ${schedule} yet. Times and odds are what each flight usually has`;
+  // Some of tomorrow's hours are always in; these legs leave in the others.
+  const said =
+    planes || day <= isoDateDaysAgo(-1, nowSec)
+      ? `We have only part of ${schedule} so far. A flight listed with no plane has its usual time and odds`
+      : `We don't have ${schedule} yet. Times and odds are what each flight usually has`;
   return `${said}, so check that it flies that day before you book.`;
 }
 

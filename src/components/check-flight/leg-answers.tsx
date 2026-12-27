@@ -19,10 +19,11 @@ import {
 import { airportTimezone, localDateISO } from "../../utils/airport-tz";
 import { LINK } from "../layout";
 import { capitalize, flightPhrase } from "../ui/format";
-import { DayName, OtherDates, Unknown, wordOf } from "./day-list";
+import { DayName, DayWord, OtherDates, isOpen, wordOf } from "./day-list";
 import { dayWord } from "./firm-lead";
 import type {
   DayDeparture,
+  DaySaid,
   FlightDay,
   FlightFacts,
   FlightUpcomingDeparture,
@@ -129,7 +130,7 @@ export function undatedLegs(
  * with the number's next departure. Where that is another leg's, late on the
  * 24th, they end before this leg's tomorrow, the 26th, and a plane we know
  * would read as odds for "other dates". */
-function legDays(l: UndatedLeg, days: readonly FlightDay[]): LegDay[] {
+export function legDays(l: UndatedLeg, days: readonly FlightDay[]): LegDay[] {
   const own = airportTimezone(l.origin);
   const shown = days.flatMap(({ date, zone: first, departures }): LegDay[] => {
     // The day's own zone is that of its first departure, which may be another leg's.
@@ -156,6 +157,10 @@ function legDays(l: UndatedLeg, days: readonly FlightDay[]): LegDay[] {
   return lines.sort((a, b) => a.date.localeCompare(b.date));
 }
 
+/** The leg's own page, for a day or for all of them. */
+export const legLineHref = (flightNumber: string, l: Pair, date?: string) =>
+  answerPath({ f: flightNumber, d: date, o: l.origin, a: l.destination });
+
 interface LegDay {
   date: string;
   zone: string;
@@ -175,12 +180,14 @@ export function LegAnswers({
   flightNumber,
   legs,
   days,
+  daySaid,
   cities,
   lookedUp,
 }: {
   flightNumber: string;
   legs: UndatedLeg[];
   days: readonly FlightDay[];
+  daySaid?: Record<string, DaySaid>;
   cities: Cities;
   /** The departure the page looks up once it is on a screen: its words carry
    * the ids that src/client/entries/check-flight.ts writes the answer to. */
@@ -203,6 +210,7 @@ export function LegAnswers({
               flightNumber={flightNumber}
               leg={l}
               lines={legDays(l, days)}
+              daySaid={daySaid}
               cities={cities}
               lookedUp={l.unheld === lookedUp ? lookedUp : null}
             />
@@ -224,21 +232,21 @@ function LegRow({
   flightNumber,
   leg: l,
   lines,
+  daySaid,
   cities,
   lookedUp,
 }: {
   flightNumber: string;
   leg: UndatedLeg;
   lines: LegDay[];
+  daySaid?: Record<string, DaySaid>;
   cities: Cities;
   lookedUp?: UnheldDeparture | null;
 }) {
   const odds = l.probability === null ? null : flightPhrase(l.probability, l.n_observations);
-  const href = (date?: string) =>
-    answerPath({ f: flightNumber, d: date, o: l.origin, a: l.destination });
   return (
     <li data-leg={`${l.origin}-${l.destination}`} className="px-4 py-3">
-      <a href={href()} rel="nofollow" className="group block">
+      <a href={legLineHref(flightNumber, l)} rel="nofollow" className="group block">
         <span className="font-semibold text-accent group-hover:underline">
           {legCities(l, cities)}
         </span>{" "}
@@ -248,7 +256,10 @@ function LegRow({
       </a>{" "}
       {lines.map(({ date, zone, d, word }) => {
         const asked = !!lookedUp && d?.unheld === lookedUp;
-        const said = word ?? (d ? wordOf(d) : "Not known yet");
+        const href = legLineHref(flightNumber, l, date);
+        const open = !word && (!d || isOpen(d));
+        const said = open ? daySaid?.[href] : undefined;
+        const shown = said?.word ?? word ?? (d ? wordOf(d) : "Not known yet");
         return (
           // As in day-list.tsx: a kept copy of a day's yes or no is soon untrue.
           <div key={date} data-nosnippet className={LINE}>
@@ -261,16 +272,16 @@ function LegRow({
                 className="min-w-0 flex-1 text-primary"
               >
                 <strong id="next-flight-word" className="font-semibold">
-                  {said}
+                  {shown}
                 </strong>
                 <span id="next-flight-why" />
               </span>
             ) : (
               <span className="min-w-0 flex-1">
-                {said === "Not known yet" ? (
-                  <Unknown href={href(date)} date={date} short />
+                {open ? (
+                  <DayWord href={href} date={date} said={said} short />
                 ) : (
-                  <strong className="font-semibold text-primary">{said}</strong>
+                  <strong className="font-semibold text-primary">{shown}</strong>
                 )}
               </span>
             )}

@@ -318,11 +318,12 @@ import AnnouncedTypePage from "../components/announced-type-page";
 import { factsStage, trackedPageStage } from "../components/atoms";
 import { paceWindowSpan } from "../components/charts/rollout-math";
 import CheckFlightPage, {
-  answerContext,
   type AssignedDeparture,
   type DatedAnswer,
   type FlightFacts,
   type InvalidFlightQuery,
+  answerContext,
+  nextFlightAsk,
 } from "../components/check-flight-page";
 import {
   type FlipSide,
@@ -334,7 +335,11 @@ import {
   starlinkFlip,
 } from "../components/check-flight/answer-key";
 import { answersNothingOwn } from "../components/check-flight/evidence";
-import { cancelledDescription, firmDescription } from "../components/check-flight/firm-lead";
+import {
+  cancelledDescription,
+  firmDescription,
+  unheldLeg,
+} from "../components/check-flight/firm-lead";
 import {
   type FlightScoreFigures,
   flightScoreFigures,
@@ -345,8 +350,9 @@ import {
   flownPlaneLine,
   flownVerdict,
 } from "../components/check-flight/flown-answer";
+import { openLines } from "../components/check-flight/open-lines";
 import { sightingsShort } from "../components/check-flight/sightings";
-import type { FlownAnswer } from "../components/check-flight/types";
+import type { FlightDay, FlownAnswer } from "../components/check-flight/types";
 import { type UnseenFlight, unseenLead } from "../components/check-flight/unseen";
 import { aircraftChance, otherDatesLine, usualDescription } from "../components/check-flight/usual";
 import CheckTripPage from "../components/check-trip-page";
@@ -637,6 +643,7 @@ import {
   tenantScope,
 } from "./context";
 import { type CrawlerDns, createCrawlerVerifier } from "./crawler-verify";
+import { daySaid } from "./day-said";
 import {
   FLEET_QUERY_MAX,
   type FleetPlace,
@@ -5491,6 +5498,18 @@ interface FlightFactsOptions {
   unheldDepartures?: boolean;
 }
 
+/** The one leg that a page was asked about, by both its airports or by one. */
+function wholeLeg(
+  { origin, destination }: LegQuery,
+  routes: ReadonlyArray<{ departure_airport: string; arrival_airport: string }>
+): FlightDay["leg"] {
+  if (origin && destination) return { origin, destination };
+  const [only, ...others] = routes.filter((r) => onLeg(r, { origin, destination }));
+  return only && others.length === 0
+    ? { origin: toIata(only.departure_airport), destination: toIata(only.arrival_airport) }
+    : null;
+}
+
 function buildFlightFacts(
   reader: ScopedReader,
   cfg: AirlineConfig,
@@ -5652,6 +5671,7 @@ function buildFlightFacts(
   const days = opts.unheldDepartures
     ? flightDays({
         now,
+        leg: leg && wholeLeg(leg, routes),
         lead: nextAssigned,
         unheld,
         // One leg a day needs no second reading: a day without it is unknown.
@@ -5753,7 +5773,7 @@ function buildFlightFacts(
     nextAssigned,
     ...(unheld.length > 0 ? { unheld } : {}),
     ...(days.length > 0 ? { days } : {}),
-    ...(unheld.length > 0 && aircraftSite ? { unfinishedTypes: reader.getUnfinishedTypes() } : {}),
+    ...(days.length > 0 && aircraftSite ? { unfinishedTypes: unfinished } : {}),
     ...withOddsNote(flightOddsNote(cfg, reader, flightNumber, leg, null, "page")),
     siblings,
     notObservedSince: notObservedSince(reader, routes, slots.length > 0, now),
@@ -5940,11 +5960,9 @@ async function pageLegOdds(
     if (legs.length < 2) return [];
     const priced: LegOdds[] = [];
     for (const l of legs) {
-      const own = !predictLeg(reader, flightNumber, l.origin, l.destination)
-        ? null
-        : date
-          ? await ownPageOdds(cfg, reader, date, flightNumber, l, now)
-          : permalinkPrediction(reader, cfg, flightNumber, l);
+      const own = date
+        ? await ownPageOdds(cfg, reader, date, flightNumber, l, now)
+        : permalinkPrediction(reader, cfg, flightNumber, l);
       priced.push({
         ...l,
         probability: own?.probability ?? null,
@@ -7429,6 +7447,13 @@ const checkFlightPage: Handler = async (ctx) => {
       : facts.prediction;
     const legOdds = await pageLegOdds(reader, cfg, fn, legParse.leg, one, date);
     const rowFacts = flown ? {} : await legRowFacts(reader, cfg, dated);
+    const now = unixNow();
+    const said = await daySaid(
+      facts.days ? openLines(facts, legOdds, now) : [],
+      (next) => nextFlightAsk(cfg, fn, next, facts.unfinishedTypes ?? [], now),
+      (next) => datedPageAnswer(cfg, reader, fn, next.date, { leg: unheldLeg(next) }),
+      now
+    );
     return renderSubPage(
       ctx,
       CheckFlightPage,
@@ -7442,6 +7467,7 @@ const checkFlightPage: Handler = async (ctx) => {
         ...(thin ? { noindex: true } : {}),
         flight: {
           ...priced,
+          ...(Object.keys(said).length > 0 ? { daySaid: said } : {}),
           aircraftTypeLinks: aircraftTypeLinks(ctx, facts.aircraftTypes),
           airportLinks: flightAirportLinks(ctx, facts.routes),
           // The type seen on the number most recently: what the next one is likeliest to be.

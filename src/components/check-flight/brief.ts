@@ -11,31 +11,33 @@ import { type AircraftTiming, chooseDayLine } from "../../airlines/aircraft-timi
 import type { FlightFacts } from "./types";
 import { aircraftChance, midLine } from "./usual";
 
-/** Null where the page's usual sentence is short already. */
-export function briefAnswer(flight: FlightFacts): string | null {
+/** Null where the page's usual sentence is short already. `names`: the airline's. */
+export function briefAnswer(flight: FlightFacts, names: readonly string[]): string | null {
   const rule = flight.typeRule;
   if (!rule?.brief || flight.prediction?.n_observations) return null;
   if (rule.probability === null) return rule.brief;
   const fn = flight.flightNumber;
-  const odds =
-    rule.probability <= 0
-      ? `${fn} usually flies planes without Starlink`
-      : aircraftChance(rule.probability, fn);
-  return `${odds}. ${rule.brief}`;
+  // The words of every day's own page. Not "usually flies planes without
+  // Starlink": that can rest on two sightings.
+  if (rule.probability <= 0) return `Not yet for ${fn}: ${midLine(rule.brief, names)}`;
+  return `${aircraftChance(rule.probability, fn)}. ${rule.brief}`;
 }
 
 /** The page's opening with no departure to lead with. */
 export function briefOpening(
   flight: FlightFacts,
   timing: AircraftTiming,
-  airlineName: string
+  airlineName: string,
+  names: readonly string[]
 ): string | null {
-  const brief = briefAnswer(flight);
+  const brief = briefAnswer(flight, names);
   return brief && `${brief} ${chooseDayLine(timing, airlineName)}`;
 }
 
-/** otherDatesLine, beside the answer for one departure. `names`: the airline's. */
+/** otherDatesLine, beside the answer for one departure. */
 export function briefOtherDates(flight: FlightFacts, names: readonly string[]): string | null {
-  const brief = briefAnswer(flight);
-  return brief && `On other dates: ${midLine(brief, names)}`;
+  const brief = briefAnswer(flight, names);
+  if (!brief) return null;
+  const { probability, brief: rest } = flight.typeRule ?? {};
+  return `On other dates: ${probability === 0 ? `not yet. ${rest}` : midLine(brief, names)}`;
 }
