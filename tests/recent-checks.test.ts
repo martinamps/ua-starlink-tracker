@@ -900,7 +900,7 @@ describe("a row's answer", () => {
     [UA, "UA500", "America/Chicago", "", "no", now + 2 * DAY],
     [UA, "UA403", "America/Los_Angeles", "", "partial", UA403_SFO],
     [UA, "UA403", "America/Chicago", "?origin=ORD&destination=FLL", "no", UA403_ORD],
-    [AS, "AS12", "America/Los_Angeles", "", "yes", now + 2 * DAY],
+    [AS, "AS12", "America/Los_Angeles", "", "likely_yes", now + 2 * DAY],
   ];
 
   test.each(flights)(

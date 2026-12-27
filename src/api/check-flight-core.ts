@@ -32,6 +32,7 @@ import {
   verifierReadsWifi,
   wifiPhaseFamilies,
 } from "../airlines/registry";
+import { type YesBasis, yesBasis } from "../airlines/starlink-basis";
 import { conversionOddsNote } from "../airlines/type-conversions";
 import {
   type CheckFlightBody,
@@ -45,6 +46,7 @@ import {
   restOfDaySentences,
   unansweredLegs,
 } from "../client/flight-answer";
+import type { UnseenFlight } from "../components/check-flight/unseen";
 import { type AssignmentLogRow, departureLocalDate } from "../database/assignment-log";
 import type {
   DepartureSlot,
@@ -384,6 +386,8 @@ export type AnsweredVerdict =
       normalized: string;
       verified: FlightAssignmentRow[];
       unverified: FlightAssignmentRow[];
+      /** Set for an airline whose yes says what it rests on (withBasis). */
+      restsOn?: YesBasis;
       /** Set on a yes that leaves out a leg of the date (legsOfPart). */
       day?: DayLeg[];
       /** The planes it names that their own pages call not confirmed (withUnconfirmed). */
@@ -409,6 +413,8 @@ export type AnsweredVerdict =
       window: FlightDateWindow;
       normalized: string;
       starlink: FallbackSegment[];
+      /** Set for an airline whose yes says what it rests on (withBasis). */
+      restsOn?: YesBasis;
       /** As fr24_no's: the legs left on these planes, by our log. Never serialized. */
       storedAsOf?: number;
       /** Set on a yes that leaves out a leg of the date (legsOfPart). */
@@ -490,16 +496,21 @@ export function yesLegs(verdict: Extract<FlightVerdict, { kind: "scheduled" } | 
       }));
 }
 
-/** Response-facing confidence label for firm-yes verdicts. */
+/** Response-facing confidence label for firm-yes verdicts. "verified" is a
+ * check that read the plane's Wi-Fi, so a yes by type is "type", as Qatar's is. */
 export function verdictConfidence(
   verdict: Extract<FlightVerdict, { kind: "scheduled" } | { kind: "fr24" }>
-): "verified" | "likely" {
-  const allVerified =
-    verdict.kind === "scheduled"
-      ? verdict.unverified.length === 0
-      : verdict.starlink.every((s) => s.confidence === "verified");
-  return allVerified ? "verified" : "likely";
+): "verified" | "type" | "likely" {
+  if (verdict.restsOn) return verdict.restsOn.by === "type" ? "type" : "likely";
+  return allVerified(verdict) ? "verified" : "likely";
 }
+
+const allVerified = (
+  verdict: Extract<FlightVerdict, { kind: "scheduled" } | { kind: "fr24" }>
+): boolean =>
+  verdict.kind === "scheduled"
+    ? verdict.unverified.length === 0
+    : verdict.starlink.every((s) => s.confidence === "verified");
 
 export interface VerdictTelemetry {
   /** type_yes/type_no: answered from a scheduled aircraft TYPE (QR), kept
@@ -523,12 +534,12 @@ export function verdictTelemetry(
     case "scheduled":
       return {
         outcome: "verified_yes",
-        confidence: verdictConfidence(verdict) === "verified" ? "high" : "medium",
+        confidence: allVerified(verdict) ? "high" : "medium",
       };
     case "scheduled_no":
       return { outcome: "verified_no", confidence: "high" };
     case "fr24":
-      return verdictConfidence(verdict) === "verified"
+      return allVerified(verdict)
         ? { outcome: "verified_yes", confidence: "high" }
         : { outcome: "predicted", confidence: "medium" };
     case "fr24_no":
@@ -597,6 +608,9 @@ export interface VerdictSummary {
   probability: number | null;
   /** Flight-history observations behind `probability`; 0 for a type share. */
   observations: number | null;
+  /** The type rule answers yes for the number's block, and we have no recent
+   * record of the number. Every surface says that first, and gives no odds. */
+  unseen: UnseenFlight | null;
   assignment: VerdictAssignment | null;
   /** The airline's own dated count, where that count and not ours decided the
    * answer. Every surface words such an answer as the airline's, with its
@@ -835,6 +849,25 @@ export function saysProbably(
   return verifierReadsWifi(cfg) && confidence === "likely";
 }
 
+/** No plane is assigned yet, and every one that can fly the number has
+ * Starlink: the flight page's "Yes", which no surface gives as odds. */
+export const everyPlaneHasIt = (
+  s: Pick<VerdictSummary, "hasStarlink" | "confidence" | "probability" | "airlineCount" | "unseen">
+): boolean =>
+  s.hasStarlink === null &&
+  s.confidence === "type" &&
+  (s.probability ?? 0) >= 1 &&
+  !s.airlineCount &&
+  !s.unseen;
+
+/** What a yes rests on, as a sentence of its own; "" where the airline's yes doesn't say. */
+export const basisSentence = (basis: YesBasis | undefined): string =>
+  !basis
+    ? ""
+    : basis.by === "type"
+      ? `${capitalized(basis.every.join(" and "))} has Starlink.`
+      : "On our list of Starlink aircraft, not confirmed.";
+
 /** What a yes or no says of the date's legs, where it isn't one for all of them. */
 export interface PartAnswer {
   /** The leg on the assignment's plane: "LAX → MCO". */
@@ -879,6 +912,7 @@ export function verdictSummary(verdict: AnsweredVerdict): VerdictSummary {
     partYes: null,
     probability: null,
     observations: null,
+    unseen: null,
     assignment: null,
     airlineCount: null,
     firstRead: null,
@@ -953,6 +987,7 @@ export function verdictSummary(verdict: AnsweredVerdict): VerdictSummary {
         confidence: noModelConfidence(verdict.answer),
         probability: pen,
         observations: pen === null ? null : 0,
+        unseen: (answer.kind === "penetration" && answer.unseen) || null,
       };
     }
     case "prediction":
@@ -1017,7 +1052,7 @@ export function slotVerdict(
   if (!row || row.tail_number !== slot.tail_number) return null;
   const verdict = rowVerdict(row, window, normalized);
   if ((verdict.kind === "scheduled") !== (slot.equipped === 1)) return null;
-  return withUnconfirmed(cfg, reader, verdict, now);
+  return withBasis(cfg, reader, withUnconfirmed(cfg, reader, verdict, now));
 }
 
 /**
@@ -1027,6 +1062,7 @@ export function slotVerdict(
  */
 export function sightingVerdict(
   cfg: AirlineConfig,
+  reader: ScopedReader,
   flightNumber: string,
   row: FlightAssignmentRow,
   now: number = unixNow()
@@ -1035,7 +1071,7 @@ export function sightingVerdict(
   const window = date ? flightDateWindow(date, now) : null;
   if (!window) return null;
   const verdict = rowVerdict(row, window, ensureAirlinePrefix(cfg, flightNumber));
-  return verdict.kind === "scheduled" ? verdict : null;
+  return verdict.kind === "scheduled" ? withBasis(cfg, reader, verdict) : null;
 }
 
 function rowVerdict(
@@ -1220,11 +1256,15 @@ export async function resolveFlightVerdict(
   asked: ResolveDeps = {}
 ): Promise<FlightVerdict> {
   const now = asked.now ?? unixNow();
-  const verdict = withUnconfirmed(
+  const verdict = withBasis(
     cfg,
     reader,
-    await verdictUnlessCancelled(cfg, reader, flightNumber, date, { ...asked, now }),
-    now
+    withUnconfirmed(
+      cfg,
+      reader,
+      await verdictUnlessCancelled(cfg, reader, flightNumber, date, { ...asked, now }),
+      now
+    )
   );
   // The schedule holds another leg of the number and the live lookup had
   // nothing on this one. The whole number's answer lists the plane an earlier
@@ -1761,6 +1801,21 @@ function withUnconfirmed<V extends FlightVerdict>(
     (tail) => unconfirmedPlane(cfg, reader, tail, now) ?? []
   );
   return unconfirmed.length > 0 ? { ...verdict, unconfirmed } : verdict;
+}
+
+/** A yes with what it rests on, for an airline whose yes says it. */
+function withBasis<V extends FlightVerdict>(
+  cfg: AirlineConfig,
+  reader: ScopedReader,
+  verdict: V
+): V {
+  if (verdict.kind !== "scheduled" && verdict.kind !== "fr24") return verdict;
+  const types =
+    verdict.kind === "scheduled"
+      ? scheduledFlights(verdict).map((f) => f.aircraft_type)
+      : verdict.starlink.map((s) => s.aircraft_model);
+  const basis = yesBasis(cfg, types, reader.getUnfinishedTypes());
+  return basis ? { ...verdict, restsOn: basis } : verdict;
 }
 
 /** The legs a firm verdict holds a plane for, each with that plane's answer. */

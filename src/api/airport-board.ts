@@ -14,7 +14,7 @@ import { aircraftName } from "../airlines/aircraft-families";
 import { TITLE_MAX } from "../airlines/aircraft-pages";
 import { listed, typeGapSentences } from "../airlines/published-count";
 import type { AirlineConfig } from "../airlines/registry";
-import { aircraftOnlySite } from "../airlines/starlink-basis";
+import { aircraftOnlySite, yesBasis } from "../airlines/starlink-basis";
 import { fmt, zonedDeparture } from "../components/ui/format";
 import { countOnLocalDay, nextLocalDay } from "../database/airports";
 import type { ScopedReader } from "../database/reader";
@@ -50,6 +50,8 @@ export interface AirportBoardDeparture {
   starlink: "verified" | "listed";
   /** Listed, where our own checks could have verified it and haven't. */
   probably?: true;
+  /** Listed, where our list alone counts the plane and no check can confirm it. */
+  likely?: true;
   /** A partner flies it (Hawaiian, on an Alaska number): no page for the plane here. */
   partner?: true;
 }
@@ -123,6 +125,7 @@ export function buildAirportBoard(
 ): AirportBoard {
   const zone = airportTimezone(airport);
   const unverified = reader.getUnverifiedTails();
+  const unfinished = reader.getUnfinishedTypes();
   const departures: AirportBoardDeparture[] = reader
     .getAirportStarlinkDepartures(airport)
     .filter((d) => d.departure_time >= nowSec)
@@ -138,6 +141,9 @@ export function buildAirportBoard(
         aircraft: d.aircraft_type ? aircraftName(d.aircraft_type) : null,
         starlink: d.verified && !aircraftOnlySite(cfg) ? "verified" : "listed",
         ...(unverified.has(d.tail_number) ? { probably: true as const } : {}),
+        ...(yesBasis(cfg, [d.aircraft_type], unfinished)?.by === "list"
+          ? { likely: true as const }
+          : {}),
         ...(d.airline !== cfg.code ? { partner: true as const } : {}),
       };
     });

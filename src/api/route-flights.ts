@@ -14,7 +14,7 @@ import { aircraftName, normalizeAircraftType } from "../airlines/aircraft-famili
 import { buildAirlineFlightNumberVariants, slotFlightKey } from "../airlines/flight-number";
 import { type AirlineConfig, verifierReadsWifi } from "../airlines/registry";
 import { formatFactDate } from "../airlines/rollout-facts";
-import { aircraftOnlySite } from "../airlines/starlink-basis";
+import { aircraftOnlySite, yesBasis } from "../airlines/starlink-basis";
 import {
   type TypeConversion,
   conversionOddsLabel,
@@ -103,6 +103,9 @@ export interface RouteFlightAssignment {
   starlink: AssignedStarlink;
   /** With "listed", where our checks can verify a plane and haven't this one. */
   probably?: true;
+  /** With "listed", where our list alone counts the plane and no check can
+   * confirm it: the flight page's "Likely yes" (yesSaysBasis). */
+  likely?: true;
   /** Without a Starlink answer: the community sheet lists the plane with it,
    * and our checks don't confirm it. The board then says "Not confirmed", as
    * the plane's own page does. */
@@ -277,6 +280,10 @@ function assignmentOf(
         : aircraftName(leg.aircraft_type),
     starlink,
     ...(starlink === "listed" && verifierReadsWifi(cfg) ? { probably: true as const } : {}),
+    ...(starlink === "listed" &&
+    yesBasis(cfg, [leg.aircraft_type], reader.getUnfinishedTypes())?.by === "list"
+      ? { likely: true as const }
+      : {}),
     ...(unconfirmed ? { unconfirmed: true as const } : {}),
     past,
     label: past

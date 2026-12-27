@@ -137,7 +137,7 @@ import {
   latestFactDate,
 } from "../airlines/rollout-facts";
 import { markSisterLinks } from "../airlines/sister-links";
-import { aircraftOnlySite, starlinkBasis } from "../airlines/starlink-basis";
+import { aircraftOnlySite, starlinkBasis, yesBasis } from "../airlines/starlink-basis";
 import { rolloutTargets } from "../airlines/targets";
 import {
   type TypeConversion,
@@ -189,6 +189,7 @@ import {
   aircraftTiming,
   airlineCountField,
   answersOtherLeg,
+  basisSentence,
   cancelledFields,
   cancelledLegsOn,
   cancelledText,
@@ -470,7 +471,7 @@ import {
 } from "../database/database";
 import { type InstallDays, installDaysOnPage } from "../database/install-days";
 import { contradictingWifi, foundDay } from "../database/sql/equipped";
-import { unixNow } from "../database/sql/windows";
+import { isoDateDaysAgo, unixNow } from "../database/sql/windows";
 import { programmeFamilies } from "../database/year-close";
 import {
   COUNTERS,
@@ -1777,6 +1778,14 @@ type CheckFlightVerdict = Exclude<
 >;
 
 /**
+ * Additive, beside a type share for a number we have no recent record of: the
+ * day we last saw it, or null where we never have. The share is of the planes
+ * that could fly it, and says nothing of whether it flies.
+ */
+const lastSeenField = (unseen: UnseenFlight | null | undefined): { last_seen?: string | null } =>
+  unseen ? { last_seen: unseen.lastSeen === null ? null : isoDateDaysAgo(0, unseen.lastSeen) } : {};
+
+/**
  * The /api/check-flight body for an answered, non-Qatar verdict. Separate
  * from the handler so the dated permalink renders its answer card from the
  * same object the extension and the page's live re-check receive.
@@ -1897,6 +1906,7 @@ function checkFlightBody(
         ...(summary.probability !== null
           ? { prediction: { probability: summary.probability } }
           : {}),
+        ...lastSeenField(summary.unseen),
         ...communityWireFields(verdict.answer),
         ...airlineCountField(summary),
         message,
@@ -2102,7 +2112,16 @@ async function checkAnyFlight(
         ...head,
         confidence: summary.confidence,
         reason: withLegNote(
-          `${legPrefix(verdict)}${a.tail} (${a.aircraft}) — ${a.origin} → ${a.destination}${summary.partYes?.rest ? `. ${summary.partYes.rest}` : ""}`,
+          `${legPrefix(verdict)}${[
+            `${a.tail} (${a.aircraft}) — ${a.origin} → ${a.destination}`,
+            basisSentence(verdict.kind === "scheduled" ? verdict.restsOn : undefined).replace(
+              /\.$/,
+              ""
+            ),
+            summary.partYes?.rest,
+          ]
+            .filter(Boolean)
+            .join(". ")}`,
           verdict
         ),
         ...firstReadField(summary, cfg),
@@ -2148,6 +2167,7 @@ async function checkAnyFlight(
         confidence: summary.confidence,
         // Additive top-level `probability` for the extension claim ladder.
         ...(summary.probability !== null ? { probability: summary.probability } : {}),
+        ...lastSeenField(summary.unseen),
         ...communityWireFields(verdict.answer),
         ...airlineCountField(summary),
         reason: withLegNote(describeCarrierPrediction(cfg, verdict.answer, { date }), verdict),
@@ -2317,6 +2337,7 @@ const apiPredictFlight: Handler = ({ req, url, reader, getReader, tenant, site }
     return json({
       flight_number: normalized,
       ...(answer.kind === "penetration" ? { probability: answer.pen.pct } : {}),
+      ...lastSeenField(answer.kind === "penetration" ? answer.unseen : null),
       confidence: "type",
       message: describeCarrierPrediction(cfg, answer),
       page: page(),
@@ -2622,11 +2643,18 @@ const apiPlanRoute: Handler = (ctx) => {
     maxStops: planMaxStops(params.get("max_stops")),
   });
   if ("error" in answer) return jsonError(answer.status, answer.error);
+  // Additive: why the plan isn't for the date asked, where it leaves it out.
+  const note = unusedDateNote(params.get("date")?.trim() ?? "");
+  const dateNote = note ? { date_note: note } : {};
   // Additive, on a plan made: the planner page that answers the same search,
   // where one serves. An airport not on record plans nothing, and its answer
   // keeps its five keys.
   if (!answer.settled) return json(answer.body);
-  return json({ ...answer.body, page: apiPageField(ctx.site, answer.page ?? null) });
+  return json({
+    ...answer.body,
+    ...dateNote,
+    page: apiPageField(ctx.site, answer.page ?? null),
+  });
 };
 
 /**
@@ -5424,7 +5452,7 @@ function sightedDepartures(
     .getListedSightings(variants, now + 1, now + DEPARTURE_WINDOW_HOURS * 3600)
     .filter((r) => !taken.has(day(r)) && taken.add(day(r)))
     .flatMap((r) => {
-      const verdict = sightingVerdict(cfg, flightNumber, r, now);
+      const verdict = sightingVerdict(cfg, reader, flightNumber, r, now);
       const departure = verdict && settledDeparture(cfg, reader, verdict, r, now);
       return departure ? [{ ...departure, airline: r.airline }] : [];
     });
@@ -5489,6 +5517,9 @@ function buildFlightFacts(
       )
     : [];
   const unverified = reader.getUnverifiedTails();
+  const unfinished = reader.getUnfinishedTypes();
+  const likelyOnly = (type: string | null | undefined) =>
+    yesBasis(cfg, [type], unfinished)?.by === "list";
   // A listing we don't count: neither a yes nor "Not Starlink", but what the
   // plane's own page says. A plane being fitted is told so there; here it
   // reads "Not confirmed" until a reading of ours speaks against it.
@@ -5501,6 +5532,7 @@ function buildFlightFacts(
     ...slots.map((f) => {
       const starlink = f.equipped === 1;
       const probably = starlink && unverified.has(f.tail_number);
+      const likely = starlink && likelyOnly(f.aircraft_type);
       // A plane the roster lap polls is on no list of ours: its type's count
       // is all we hold of its Wi-Fi, never a no of our own.
       const lapped = !starlink && !!cfg.rosterPollLap && reader.isRosterLapTail(f.tail_number);
@@ -5522,10 +5554,13 @@ function buildFlightFacts(
         airline: f.airline,
         starlink,
         ...(probably ? { probably } : {}),
+        ...(likely ? { likely } : {}),
         wifiLabel: starlink
           ? probably
             ? "Probably Starlink"
-            : "Starlink"
+            : likely
+              ? "Likely Starlink"
+              : "Starlink"
           : lapped
             ? share !== null && share < 1
               ? typedWifiLabel(share)
@@ -5546,10 +5581,13 @@ function buildFlightFacts(
       airline: d.airline,
       starlink: d.hasStarlink,
       ...(d.hasStarlink && unverified.has(d.tail) ? { probably: true } : {}),
+      ...(d.hasStarlink && likelyOnly(d.aircraft) ? { likely: true } : {}),
       wifiLabel: d.hasStarlink
         ? unverified.has(d.tail)
           ? "Probably Starlink"
-          : "Starlink"
+          : likelyOnly(d.aircraft)
+            ? "Likely Starlink"
+            : "Starlink"
         : d.unconfirmed
           ? "Not confirmed"
           : upcomingWifiLabel(d.wifi),
@@ -5915,7 +5953,7 @@ function permalinkTypeRule(
         label: answer.sf.label,
         ...(aircraft ? { aircraft: aircraft.sentence } : {}),
         ...(aircraft?.count ? { count: quotedCount(aircraft.count) } : {}),
-        ...(pen.pct >= 1 && !aircraft ? withUnseen(unseenFlight(cfg, reader, flightNumber)) : {}),
+        ...withUnseen(answer.unseen ? { lastSeen: answer.unseen.lastSeen } : null),
         ...(isBandShare(answer)
           ? {
               fleetWide: chart
@@ -6490,6 +6528,7 @@ export function shownNoticeLegs(
     departure: number | null | undefined,
     probably = false
   ) => {
+    const likely = "restsOn" in verdict && verdict.restsOn?.by === "list";
     const at = dep ? toIata(dep) : "";
     if (!at || !tail || legs.has(at) || (origin && at !== origin)) return;
     legs.set(at, {
@@ -6499,6 +6538,7 @@ export function shownNoticeLegs(
       aircraft: aircraft ?? null,
       starlink: starlink ?? null,
       ...(starlink && probably ? { probably: true as const } : {}),
+      ...(starlink && likely ? { likely: true as const } : {}),
       ...(!starlink && open.has(tail) ? { unconfirmed: true as const } : {}),
       departure_time: departure ?? null,
     });
@@ -9598,6 +9638,14 @@ export function parseHubRoutePath(
   return { origin, destination };
 }
 
+/** The day a hub route address asks for, or "" where it names no real one. The
+ * board may leave it out (unusedDateNote); it stays in the box and the links,
+ * so the page that answers can say so. */
+function hubRouteDay(ctx: RequestContext): string {
+  const asked = ctx.url.searchParams.get("date")?.trim() ?? "";
+  return isRealIsoDate(asked) ? asked : "";
+}
+
 const hubRouteSearchMeta: PageMeta = {
   siteTitle: "Starlink on Every Flight Between Two Airports",
   siteDescription:
@@ -9615,14 +9663,14 @@ const hubRouteSearchMeta: PageMeta = {
  */
 function hubRouteSearch(ctx: RequestContext): Response | Promise<Response> {
   const q = ctx.url.searchParams;
+  const date = hubRouteDay(ctx);
   const values = {
     from: (q.get("from") ?? "").slice(0, AIRPORT_QUERY_MAX),
     to: (q.get("to") ?? "").slice(0, AIRPORT_QUERY_MAX),
-    date: (q.get("date") ?? "").trim(),
+    date,
   };
   if (!values.from.trim() && !values.to.trim())
     return redirect(`https://${ctx.site.canonicalHost}/`);
-  const date = values.date && routeBoardDateOk(values.date) ? values.date : "";
   const sides = (["from", "to"] as const).map((side) => ({
     side,
     typed: values[side].trim(),
@@ -9647,12 +9695,12 @@ function hubRouteSearch(ctx: RequestContext): Response | Promise<Response> {
         s.found.kind === "choose"
           ? s.found.matches.map((m) => ({
               ...m,
-              href: `/routes/?${new URLSearchParams({ ...values, date, [s.side]: m.code })}`,
+              href: `/routes/?${new URLSearchParams({ ...values, [s.side]: m.code })}`,
             }))
           : [],
     }));
   return renderSubPage(ctx, HubRouteBoardPage, "/routes/", hubRouteSearchMeta, {
-    values: { ...values, date },
+    values,
     choices,
     sameAirport: from && from === to ? from : undefined,
     noNonstop: from && to && from !== to ? noNonstopOn(ctx, from, to, date || null) : undefined,
@@ -9683,6 +9731,7 @@ function hubRouteMiss(
   pair: { origin: string; destination: string } | null,
   from = ""
 ): Promise<Response> {
+  const date = hubRouteDay(ctx);
   return renderSubPage(
     ctx,
     HubRouteBoardPage,
@@ -9690,10 +9739,10 @@ function hubRouteMiss(
     hubRouteSearchMeta,
     pair
       ? {
-          values: { from: pair.origin, to: pair.destination, date: "" },
-          noNonstop: noNonstopOn(ctx, pair.origin, pair.destination, null),
+          values: { from: pair.origin, to: pair.destination, date },
+          noNonstop: noNonstopOn(ctx, pair.origin, pair.destination, date || null),
         }
-      : { values: { from, to: "", date: "" }, unread: true },
+      : { values: { from, to: "", date }, unread: true },
     404
   );
 }
@@ -9724,8 +9773,8 @@ function hubTypedRoute(ctx: RequestContext): Promise<Response> | Response {
   if (text === null) return notFound(ctx.site);
   const pair = typedAirportPair(text);
   if (pair && hubRouteHasData(ctx.getReader, pair.origin, pair.destination)) {
-    const date = ctx.url.searchParams.get("date");
-    const day = date && routeBoardDateOk(date) ? `?${new URLSearchParams({ date })}` : "";
+    const date = hubRouteDay(ctx);
+    const day = date ? `?${new URLSearchParams({ date })}` : "";
     return redirect(
       `https://${ctx.site.canonicalHost}/routes/${pair.origin}-${pair.destination}${day}`,
       301
@@ -9750,9 +9799,8 @@ const hubRoutePage: Handler = (ctx) => {
   if (ctx.url.pathname !== canonicalPath) {
     return redirect(`https://${ctx.site.canonicalHost}${canonicalPath}${ctx.url.search}`, 301);
   }
-  const board = buildHubRouteBoard(ctx.getReader, origin, destination, {
-    date: ctx.url.searchParams.get("date"),
-  });
+  const asked = ctx.url.searchParams.get("date")?.trim() ?? "";
+  const board = buildHubRouteBoard(ctx.getReader, origin, destination, { date: asked });
   for (const a of board.airlines) {
     const cfg = AIRLINES[a.code];
     if (cfg) recordRouteFlightsView(cfg, "hub", a.board);
@@ -9779,7 +9827,8 @@ const hubRoutePage: Handler = (ctx) => {
     },
     {
       board,
-      values: { from: origin, to: destination, date: board.date ?? "" },
+      values: { from: origin, to: destination, date: hubRouteDay(ctx) },
+      dateNote: unusedDateNote(asked),
       reverseLinkable: hubRouteHasData(ctx.getReader, destination, origin),
     }
   );

@@ -139,7 +139,7 @@ describe("check_flight's yes", () => {
     expect(text).not.toMatch(CAN_CHANGE);
   });
 
-  test("another airline's yes is what it was", async () => {
+  test("another airline's yes takes no share", async () => {
     const date = leg(MAX9, 30, {
       fn: "AS100",
       tail: "N979AK",
@@ -147,7 +147,7 @@ describe("check_flight's yes", () => {
       airline: "AS",
     });
     const text = await ask(date, "AS100", SITES.alaska.canonicalHost);
-    expect(text).toStartWith("✈️ Yes! Flight AS100 on 2026-12-26");
+    expect(text).toStartWith("Likely yes — AS100 on 2026-12-26");
     expect(text).not.toContain("can still change");
     expect(text).not.toContain("check again on the day");
   });

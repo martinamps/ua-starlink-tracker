@@ -136,10 +136,7 @@ describe("a flight page's first words", () => {
       expect(said).not.toMatch(FLAT_YES);
     }
     const dated = await page(db, `/check-flight/${fn}/${DATE}`);
-    // The search description keeps the words it had.
-    expect(metaOf(dated)).toBe(
-      `${lead}. Check the number. If it's right, every aircraft that flies it has Starlink.`
-    );
+    expect(metaOf(dated)).toBe(`${lead}. ${rest}`);
     db.close();
   });
 
@@ -206,7 +203,7 @@ test("the page's re-check in the browser says the same", async () => {
   db.close();
 });
 
-test("the public answers are the type rule's own, whatever we have seen", async () => {
+test("the public answers say what we have seen, with the same key for a program to read", async () => {
   const db = fixture();
   const app = createApp(db);
   const as = (fn: string, s: string) => s.replaceAll(fn, "FN");
@@ -220,7 +217,25 @@ test("the public answers are the type rule's own, whatever we have seen", async 
       as(fn, tool.text).split("\n")[0],
     ];
   };
-  expect(await answers("AS2588")).toEqual(await answers(WEEKLY));
-  expect(await answers(STALE)).toEqual(await answers(DAILY));
+  for (const [fn, said, lastSeen] of [
+    ["AS2588", "We haven't seen FN fly. If it's on your booking,", null],
+    [STALE, `We haven't seen FN since ${monthDay(STALE_AT, now)}. It may no longer fly.`, STALE_AT],
+  ] as const) {
+    const [check, any, tool] = await answers(fn);
+    for (const body of [JSON.parse(check), JSON.parse(any)]) {
+      expect(body.hasStarlink).toBeNull();
+      expect(body.message ?? body.reason).toStartWith(said);
+      expect(body.last_seen).toBe(lastSeen && new Date(lastSeen * 1000).toISOString().slice(0, 10));
+    }
+    expect(tool).toContain(said);
+    expect(check + any + tool).not.toMatch(/100%|Yes: every/);
+  }
+  for (const fn of [DAILY, WEEKLY]) {
+    const [check, any, tool] = await answers(fn);
+    for (const said of [check, any, tool]) {
+      expect(said).toContain("Yes: every ");
+      expect(said).not.toContain("last_seen");
+    }
+  }
   db.close();
 });

@@ -26,6 +26,7 @@ import { monthDay, zonedDeparture } from "../components/ui/format";
 import { toIata } from "../utils/airport-code";
 import {
   type AnswerContext,
+  type AnswerTone,
   CHANGE_NOTE,
   type CheckFlightBody,
   type FlightAnswer,
@@ -121,11 +122,13 @@ function notConfirmed(body: CheckFlightBody, tail: string): { unconfirmed?: stri
   return note ? { unconfirmed: note } : {};
 }
 
+const YES_TONES: ReadonlySet<AnswerTone> = new Set(["yes", "probably", "likely_yes"]);
+
 /** The one plane on the one leg that a yes or no is about; null for an answer
  * over several, whose own headline tells them apart. */
 function onePlane(ask: NextFlightAsk, body: CheckFlightBody, answer: FlightAnswer): Found | null {
   const ahead: { ahead?: AheadNote } = answer.ahead ? { ahead: answer.ahead } : {};
-  if ((answer.tone === "yes" || answer.tone === "probably") && body.flights?.length === 1) {
+  if (YES_TONES.has(answer.tone) && body.flights?.length === 1) {
     const [f] = body.flights;
     const type = f.aircraft_type ?? null;
     const owner = type && ask.wholeTypes?.[normalizeAircraftType(type)];

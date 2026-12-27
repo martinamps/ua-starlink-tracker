@@ -554,7 +554,7 @@
     "json": {
       "hasStarlink": true,
       "airline": "Alaska Airlines",
-      "confidence": "verified",
+      "confidence": "likely",
       "flights": [
         {
           "tail_number": "N601AS",
@@ -760,8 +760,8 @@
     "json": {
       "hasStarlink": true,
       "airline": "Alaska Airlines",
-      "confidence": "verified",
-      "reason": "N601AS (Boeing 737-900) — SEA → LAX",
+      "confidence": "likely",
+      "reason": "N601AS (Boeing 737-900) — SEA → LAX. On our list of Starlink aircraft, not confirmed",
       "flights": [
         {
           "tail_number": "N601AS",
@@ -1068,6 +1068,71 @@
       "error": "Invalid flight number UA12345 — use 1-4 digits."
     }
   },
+  "airlinestarlinktracker.com /api/check-any-flight AS2100 2026-09-20": {
+    "status": 200,
+    "headers": {
+      "content-type": "application/json",
+      "cache-control": "no-store, max-age=0",
+      "access-control-allow-origin": "*",
+      "access-control-allow-methods": "GET, OPTIONS",
+      "access-control-allow-headers": "Content-Type",
+      "vary": "Host"
+    },
+    "json": {
+      "hasStarlink": true,
+      "airline": "Alaska Airlines",
+      "confidence": "type",
+      "reason": "N620QX (Embraer E175LR) — SEA → GEG. Every Alaska E175 has Starlink",
+      "flights": [
+        {
+          "tail_number": "N620QX",
+          "aircraft_type": "Embraer E175LR",
+          "departure_airport": "SEA",
+          "arrival_airport": "GEG",
+          "departure_time": 1789927200
+        }
+      ]
+    }
+  },
+  "airlinestarlinktracker.com /api/check-any-flight AS2100 2026-09-29": {
+    "status": 200,
+    "headers": {
+      "content-type": "application/json",
+      "cache-control": "no-store, max-age=0",
+      "access-control-allow-origin": "*",
+      "access-control-allow-methods": "GET, OPTIONS",
+      "access-control-allow-headers": "Content-Type",
+      "vary": "Host"
+    },
+    "json": {
+      "hasStarlink": null,
+      "airline": "Alaska Airlines",
+      "confidence": "type",
+      "probability": 1,
+      "reason": "Yes: every regional E175 aircraft (AS2000-2599 and AS3000-3499) has Starlink.",
+      "flights": []
+    }
+  },
+  "airlinestarlinktracker.com /api/check-any-flight AS2588 2026-09-29": {
+    "status": 200,
+    "headers": {
+      "content-type": "application/json",
+      "cache-control": "no-store, max-age=0",
+      "access-control-allow-origin": "*",
+      "access-control-allow-methods": "GET, OPTIONS",
+      "access-control-allow-headers": "Content-Type",
+      "vary": "Host"
+    },
+    "json": {
+      "hasStarlink": null,
+      "airline": "Alaska Airlines",
+      "confidence": "type",
+      "probability": 1,
+      "last_seen": null,
+      "reason": "We haven't seen AS2588 fly. If it's on your booking, the number is right, and every aircraft that flies it has Starlink. If it isn't, check the number.",
+      "flights": []
+    }
+  },
   "airlinestarlinktracker.com /api/check-any-flight UA1001 bad": {
     "status": 400,
     "headers": {
@@ -1367,7 +1432,7 @@
     },
     "json": {
       "hasStarlink": true,
-      "confidence": "verified",
+      "confidence": "likely",
       "flights": [
         {
           "tail_number": "N601AS",
@@ -1417,6 +1482,78 @@
       "hasStarlink": null,
       "confidence": "type",
       "message": "No per-flight prediction model exists for Alaska Airlines — Starlink status is determined by aircraft type, not flight-number history. Every regional E175 has Starlink. Mainline has started with the 737-8 MAX and 737-9 MAX; no 737-800, 737-900 or 787 is connected yet.",
+      "flights": []
+    }
+  },
+  "alaskastarlinktracker.com /api/check-flight AS2100 2026-09-20": {
+    "status": 200,
+    "headers": {
+      "content-type": "application/json",
+      "cache-control": "no-store, max-age=0",
+      "access-control-allow-origin": "*",
+      "access-control-allow-methods": "GET, OPTIONS",
+      "access-control-allow-headers": "Content-Type",
+      "vary": "Host"
+    },
+    "json": {
+      "hasStarlink": true,
+      "confidence": "type",
+      "flights": [
+        {
+          "tail_number": "N620QX",
+          "aircraft_type": "Embraer E175LR",
+          "flight_number": "AS2100",
+          "ua_flight_number": "AS2100",
+          "departure_airport": "SEA",
+          "arrival_airport": "GEG",
+          "departure_time": 1789927200,
+          "arrival_time": 1789938000,
+          "departure_time_formatted": "2026-09-20T18:00:00.000Z",
+          "arrival_time_formatted": "2026-09-20T21:00:00.000Z",
+          "operated_by": "United Airlines",
+          "fleet_type": "mainline"
+        }
+      ]
+    }
+  },
+  "alaskastarlinktracker.com /api/check-flight AS2100 2026-09-29": {
+    "status": 200,
+    "headers": {
+      "content-type": "application/json",
+      "cache-control": "no-store, max-age=0",
+      "access-control-allow-origin": "*",
+      "access-control-allow-methods": "GET, OPTIONS",
+      "access-control-allow-headers": "Content-Type",
+      "vary": "Host"
+    },
+    "json": {
+      "hasStarlink": null,
+      "confidence": "type",
+      "prediction": {
+        "probability": 1
+      },
+      "message": "Yes: every regional E175 aircraft (AS2000-2599 and AS3000-3499) has Starlink.",
+      "flights": []
+    }
+  },
+  "alaskastarlinktracker.com /api/check-flight AS2588 2026-09-29": {
+    "status": 200,
+    "headers": {
+      "content-type": "application/json",
+      "cache-control": "no-store, max-age=0",
+      "access-control-allow-origin": "*",
+      "access-control-allow-methods": "GET, OPTIONS",
+      "access-control-allow-headers": "Content-Type",
+      "vary": "Host"
+    },
+    "json": {
+      "hasStarlink": null,
+      "confidence": "type",
+      "prediction": {
+        "probability": 1
+      },
+      "last_seen": null,
+      "message": "We haven't seen AS2588 fly. If it's on your booking, the number is right, and every aircraft that flies it has Starlink. If it isn't, check the number.",
       "flights": []
     }
   },
@@ -2069,11 +2206,11 @@
       "DTEND:20260920T210000Z",
       "LAST-MODIFIED:20260919T080000Z",
       "SEQUENCE:0",
-      "SUMMARY:AS100 SEA→LAX · Starlink ✅ N601AS (Boeing 737-900)",
-      "DESCRIPTION:Aircraft: N601AS (Boeing 737-900) — Starlink verified.\\n\\nAir",
-      " craft usually assigned ~2 days out\\; Google Calendar refreshes every 8–2",
-      " 4h\\, Apple ~hourly.\\nhttps://alaskastarlinktracker.com/check-flight/AS100/",
-      " 2026-09-20?utm_source=cal",
+      "SUMMARY:AS100 SEA→LAX · Likely Starlink: N601AS (Boeing 737-900)",
+      "DESCRIPTION:Aircraft: N601AS (Boeing 737-900) — Starlink listed\\, not con",
+      " firmed.\\n\\nAircraft usually assigned ~2 days out\\; Google Calendar refresh",
+      " es every 8–24h\\, Apple ~hourly.\\nhttps://alaskastarlinktracker.com/check",
+      " -flight/AS100/2026-09-20?utm_source=cal",
       "URL:https://alaskastarlinktracker.com/check-flight/AS100/2026-09-20?utm_sou",
       " rce=cal",
       "TRANSP:TRANSPARENT",
@@ -2112,6 +2249,119 @@
       " askastarlinktracker.com/check-flight/AS200/2026-09-29?utm_source=cal",
       "URL:https://alaskastarlinktracker.com/check-flight/AS200/2026-09-29?utm_sou",
       " rce=cal",
+      "TRANSP:TRANSPARENT",
+      "END:VEVENT",
+      "END:VCALENDAR",
+      ""
+    ]
+  },
+  "alaskastarlinktracker.com watch AS2100 2026-09-20": {
+    "status": 200,
+    "headers": {
+      "content-type": "text/calendar; charset=utf-8",
+      "cache-control": "public, max-age=900",
+      "access-control-allow-origin": "*",
+      "vary": "Host"
+    },
+    "lines": [
+      "BEGIN:VCALENDAR",
+      "VERSION:2.0",
+      "PRODID:-//unitedstarlinktracker//watch//EN",
+      "CALSCALE:GREGORIAN",
+      "METHOD:PUBLISH",
+      "X-WR-CALNAME:Starlink Watch AS2100",
+      "REFRESH-INTERVAL;VALUE=DURATION:PT1H",
+      "X-PUBLISHED-TTL:PT1H",
+      "BEGIN:VEVENT",
+      "UID:AS2100-2026-09-20@alaskastarlinktracker.com",
+      "DTSTAMP:20260919T080000Z",
+      "DTSTART:20260920T180000Z",
+      "DTEND:20260920T210000Z",
+      "LAST-MODIFIED:20260919T080000Z",
+      "SEQUENCE:0",
+      "SUMMARY:AS2100 SEA→GEG · Starlink ✅ N620QX (Embraer E175LR)",
+      "DESCRIPTION:Aircraft: N620QX (Embraer E175LR) — Every Alaska E175 has Sta",
+      " rlink.\\n\\nAircraft usually assigned ~2 days out\\; Google Calendar refreshe",
+      " s every 8–24h\\, Apple ~hourly.\\nhttps://alaskastarlinktracker.com/check-",
+      " flight/AS2100/2026-09-20?utm_source=cal",
+      "URL:https://alaskastarlinktracker.com/check-flight/AS2100/2026-09-20?utm_so",
+      " urce=cal",
+      "TRANSP:TRANSPARENT",
+      "END:VEVENT",
+      "END:VCALENDAR",
+      ""
+    ]
+  },
+  "alaskastarlinktracker.com watch AS2100 2026-09-29": {
+    "status": 200,
+    "headers": {
+      "content-type": "text/calendar; charset=utf-8",
+      "cache-control": "public, max-age=900",
+      "access-control-allow-origin": "*",
+      "vary": "Host"
+    },
+    "lines": [
+      "BEGIN:VCALENDAR",
+      "VERSION:2.0",
+      "PRODID:-//unitedstarlinktracker//watch//EN",
+      "CALSCALE:GREGORIAN",
+      "METHOD:PUBLISH",
+      "X-WR-CALNAME:Starlink Watch AS2100",
+      "REFRESH-INTERVAL;VALUE=DURATION:PT1H",
+      "X-PUBLISHED-TTL:PT1H",
+      "BEGIN:VEVENT",
+      "UID:AS2100-2026-09-29@alaskastarlinktracker.com",
+      "DTSTAMP:20260919T080000Z",
+      "DTSTART;VALUE=DATE:20260929",
+      "DTEND;VALUE=DATE:20260930",
+      "LAST-MODIFIED:20260919T080000Z",
+      "SEQUENCE:0",
+      "SUMMARY:AS2100 · Starlink ✅ on every aircraft that flies it",
+      "DESCRIPTION:No aircraft assigned yet. Every aircraft that flies AS2100 has ",
+      " Starlink.\\n\\nAircraft usually assigned ~2 days out\\; Google Calendar refre",
+      " shes every 8–24h\\, Apple ~hourly.\\nhttps://alaskastarlinktracker.com/che",
+      " ck-flight/AS2100/2026-09-29?utm_source=cal",
+      "URL:https://alaskastarlinktracker.com/check-flight/AS2100/2026-09-29?utm_so",
+      " urce=cal",
+      "TRANSP:TRANSPARENT",
+      "END:VEVENT",
+      "END:VCALENDAR",
+      ""
+    ]
+  },
+  "alaskastarlinktracker.com watch AS2588 2026-09-29": {
+    "status": 200,
+    "headers": {
+      "content-type": "text/calendar; charset=utf-8",
+      "cache-control": "public, max-age=900",
+      "access-control-allow-origin": "*",
+      "vary": "Host"
+    },
+    "lines": [
+      "BEGIN:VCALENDAR",
+      "VERSION:2.0",
+      "PRODID:-//unitedstarlinktracker//watch//EN",
+      "CALSCALE:GREGORIAN",
+      "METHOD:PUBLISH",
+      "X-WR-CALNAME:Starlink Watch AS2588",
+      "REFRESH-INTERVAL;VALUE=DURATION:PT1H",
+      "X-PUBLISHED-TTL:PT1H",
+      "BEGIN:VEVENT",
+      "UID:AS2588-2026-09-29@alaskastarlinktracker.com",
+      "DTSTAMP:20260919T080000Z",
+      "DTSTART;VALUE=DATE:20260929",
+      "DTEND;VALUE=DATE:20260930",
+      "LAST-MODIFIED:20260919T080000Z",
+      "SEQUENCE:0",
+      "SUMMARY:AS2588 · not seen yet",
+      "DESCRIPTION:No aircraft assigned yet. We haven't seen AS2588 fly. If it's o",
+      " n your booking\\, the number is right\\, and every aircraft that flies it ha",
+      " s Starlink. If it isn't\\, check the number.\\n\\nAircraft usually assigned ~",
+      " 2 days out\\; Google Calendar refreshes every 8–24h\\, Apple ~hourly.\\nhtt",
+      " ps://alaskastarlinktracker.com/check-flight/AS2588/2026-09-29?utm_source=c",
+      " al",
+      "URL:https://alaskastarlinktracker.com/check-flight/AS2588/2026-09-29?utm_so",
+      " urce=cal",
       "TRANSP:TRANSPARENT",
       "END:VEVENT",
       "END:VCALENDAR",
@@ -2452,6 +2702,72 @@
       }
     }
   },
+  "alaskastarlinktracker.com mcp check_flight {\"flight_number\":\"AS2100\",\"date\":\"2026-09-20\"}": {
+    "status": 200,
+    "headers": {
+      "content-type": "application/json",
+      "access-control-allow-origin": "*",
+      "access-control-allow-methods": "GET, POST, OPTIONS",
+      "access-control-allow-headers": "Content-Type, Accept, Mcp-Session-Id, MCP-Protocol-Version",
+      "vary": "Host"
+    },
+    "json": {
+      "jsonrpc": "2.0",
+      "id": 1,
+      "result": {
+        "content": [
+          {
+            "type": "text",
+            "text": "✈️ Yes — AS2100 on 2026-09-20 is assigned to an E175, and every Alaska E175 has Starlink:\n\n- AS2100 (SEA→GEG) on Embraer E175LR tail N620QX, operated by United Airlines. Departs 2026-09-20T18:00:00.000Z, arrives 2026-09-20T21:00:00.000Z.\n\nStarlink WiFi is free for Atmos Rewards members on Starlink-equipped Alaska aircraft, thanks to T-Mobile.\n\nLive answer, updated if the aircraft is swapped: https://alaskastarlinktracker.com/check-flight/AS2100/2026-09-20?utm_source=mcp"
+          }
+        ]
+      }
+    }
+  },
+  "alaskastarlinktracker.com mcp check_flight {\"flight_number\":\"AS2100\",\"date\":\"2026-09-29\"}": {
+    "status": 200,
+    "headers": {
+      "content-type": "application/json",
+      "access-control-allow-origin": "*",
+      "access-control-allow-methods": "GET, POST, OPTIONS",
+      "access-control-allow-headers": "Content-Type, Accept, Mcp-Session-Id, MCP-Protocol-Version",
+      "vary": "Host"
+    },
+    "json": {
+      "jsonrpc": "2.0",
+      "id": 1,
+      "result": {
+        "content": [
+          {
+            "type": "text",
+            "text": "AS2100 on 2026-09-29: Yes: every regional E175 aircraft (AS2000-2599 and AS3000-3499) has Starlink. No aircraft is assigned yet.\n\nLive answer, updated if the aircraft is swapped: https://alaskastarlinktracker.com/check-flight/AS2100/2026-09-29?utm_source=mcp"
+          }
+        ]
+      }
+    }
+  },
+  "alaskastarlinktracker.com mcp check_flight {\"flight_number\":\"AS2588\",\"date\":\"2026-09-29\"}": {
+    "status": 200,
+    "headers": {
+      "content-type": "application/json",
+      "access-control-allow-origin": "*",
+      "access-control-allow-methods": "GET, POST, OPTIONS",
+      "access-control-allow-headers": "Content-Type, Accept, Mcp-Session-Id, MCP-Protocol-Version",
+      "vary": "Host"
+    },
+    "json": {
+      "jsonrpc": "2.0",
+      "id": 1,
+      "result": {
+        "content": [
+          {
+            "type": "text",
+            "text": "AS2588 on 2026-09-29: We haven't seen AS2588 fly. If it's on your booking, the number is right, and every aircraft that flies it has Starlink. If it isn't, check the number. No aircraft is assigned yet."
+          }
+        ]
+      }
+    }
+  },
   "airlinestarlinktracker.com mcp check_flight {\"flight_number\":\"UA1001\",\"date\":\"2026-09-20\"}": {
     "status": 200,
     "headers": {
@@ -2534,7 +2850,7 @@
         "content": [
           {
             "type": "text",
-            "text": "✈️ Yes! Flight AS100 on 2026-09-20 is scheduled on a verified Starlink aircraft:\n\n- AS100 (SEA→LAX) on Boeing 737-900 tail N601AS, operated by United Airlines. Departs 2026-09-20T18:00:00.000Z, arrives 2026-09-20T21:00:00.000Z.\n\nStarlink WiFi is free for Atmos Rewards members on Starlink-equipped Alaska aircraft, thanks to T-Mobile.\n\nLive answer, updated if the aircraft is swapped: https://alaskastarlinktracker.com/check-flight/AS100/2026-09-20?utm_source=mcp"
+            "text": "Likely yes — AS100 on 2026-09-20 is assigned to a tail on our list of Starlink aircraft (listed from a report, not confirmed: alaskaair.com shows which aircraft flies a flight, not its Wi-Fi):\n\n- AS100 (SEA→LAX) on Boeing 737-900 tail N601AS, operated by United Airlines. Departs 2026-09-20T18:00:00.000Z, arrives 2026-09-20T21:00:00.000Z.\n\nThe list can lag an install, and the aircraft can still be swapped before departure.\n\nStarlink WiFi is free for Atmos Rewards members on Starlink-equipped Alaska aircraft, thanks to T-Mobile.\n\nLive answer, updated if the aircraft is swapped: https://alaskastarlinktracker.com/check-flight/AS100/2026-09-20?utm_source=mcp"
           }
         ]
       }
