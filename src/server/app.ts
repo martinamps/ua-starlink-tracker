@@ -7192,7 +7192,10 @@ const checkFlightPage: Handler = async (ctx) => {
       // The card can still answer the date from stored data; its lines go with it.
       const ownDate = datedPageLines(ctx.site, undefined, dated);
       const rule = permalinkTypeRule(reader, cfg, fn);
-      const unknown = unknownFlightMeta(fn, cfg, !!rule?.partner);
+      // This page gives no figure. Where checks of ours price the number, its
+      // dated pages say the odds aren't a partner's, and this one who may fly it.
+      const partner = !!rule?.partner || (!!cfg.flightHistoryModel && isPartnerNumber(fn));
+      const unknown = unknownFlightMeta(fn, cfg, partner);
       const ruleUnseen = date ? null : (rule?.unseen ?? null);
       // Qatar's flights are read from its schedule, where neverSeen doesn't look.
       const askNumber =
@@ -7220,7 +7223,7 @@ const checkFlightPage: Handler = async (ctx) => {
           unknownFlight: fn,
           ...withUnseen(ruleUnseen),
           ...(askNumber ? { neverSeen: true } : {}),
-          ...(rule?.partner ? { partner: true } : {}),
+          ...(partner ? { partner: true } : {}),
           noticeKey: pageNoticeKey(ctx, dated),
           flightScore: unitedFlightScore(ctx, cfg, reader),
         }

@@ -425,6 +425,16 @@ describe("a partner's number that one of United's own planes flew", () => {
     expect(page).toContain(partnerOddsNote("UA6491") ?? "-");
   });
 
+  test("with checks and no route, its page gives no odds and says who may fly it", async () => {
+    checked("UA8276");
+    const { page, api } = await said("UA8276");
+    expect(JSON.parse(api).partner_note).toBe(partnerOddsNote("UA8276"));
+    expect(page.slice(0, page.indexOf("Flight number"))).toContain(partnerWifiUnknown("UA8276"));
+    for (const text of await descriptions("/check-flight/UA8276")) {
+      expect(text).toBe(partnerWifi("UA8276"));
+    }
+  });
+
   test("a partner's plane on it is no part of the odds", async () => {
     flown("UA8143", E175, 2);
     const alone = JSON.parse((await said("UA8143")).api).prediction;
