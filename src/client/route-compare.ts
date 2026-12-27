@@ -20,6 +20,8 @@ interface CompareResult {
   name: string;
   shortName?: string;
   reason?: string;
+  /** On no_data: the pair is on record and no Starlink plane was seen on it, as `reason` says. */
+  starlinkUnseen?: boolean;
   probability: number;
   accentText?: string;
   accentColor?: string;
@@ -54,9 +56,14 @@ function tip(cls: string, tipText: string, inner: string): string {
   return `<span class="${cls} tip" tabindex="0" data-tip="${tipText}">${inner}</span>`;
 }
 
-function renderResult(a: CompareResult, O: string, D: string): string {
+export function renderResult(a: CompareResult, O: string, D: string): string {
   const color = a.accentText || a.accentColor || "var(--color-accent)";
-  const rp = a.routePlannerBase ? `${a.routePlannerBase}/${O}/${D}` : null;
+  // The planner's search, not the pair's page: a pair held one way round has none the other.
+  const rp = a.routePlannerBase ? `${a.routePlannerBase}?origin=${O}&destination=${D}` : null;
+  if (a.starlinkUnseen) {
+    const search = rp ? pill(rp, "try a connection", color) : "";
+    return `<div class="mb-3"><div class="flex justify-between items-center font-mono text-xs"><span class="text-primary">${esc(a.name)}${search}</span><span class="text-muted">—</span></div><div class="font-mono text-xs text-muted">${esc(a.reason)}</div></div>`;
+  }
   if (a.kind === "no_data") {
     return `<div class="mb-3 opacity-60"><div class="flex justify-between items-center font-mono text-xs"><span class="text-muted">${esc(a.name)}${rp ? pill(rp, "check route planner", color) : ""}</span><span class="text-muted">—</span></div><div class="font-mono text-xs text-muted">No route data yet</div></div>`;
   }
@@ -115,7 +122,7 @@ export function wireRouteCompare(): void {
         footer?.classList.remove("hidden");
         // The hub has no planner of its own; United's is the one that exists.
         if (plannerLink)
-          plannerLink.href = `${plannerLink.href.replace(/\/route-planner.*$/, "/route-planner")}/${O}/${D}`;
+          plannerLink.href = `${plannerLink.href.replace(/\/route-planner.*$/, "/route-planner")}?origin=${O}&destination=${D}`;
       })
       .catch(() => {
         out.textContent = "Lookup failed.";

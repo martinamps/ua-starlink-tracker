@@ -15,7 +15,12 @@ import { plannerStoredNo } from "../src/api/check-flight-core";
 import { setAssignmentFetcher, setRouteFetcher } from "../src/api/flight-verdict";
 import { checkAnyHtml, checkAnyLead } from "../src/client/flight-search";
 import { logFlightAssignments } from "../src/database/assignment-log";
-import { REPORTED_MAX_AGE_DAYS, getUnconfirmedListing } from "../src/database/database";
+import {
+  REPORTED_MAX_AGE_DAYS,
+  getUnconfirmedListing,
+  reconcileConsensus,
+} from "../src/database/database";
+import { settleListings } from "../src/database/listing-rule";
 import { createReaderFactory } from "../src/database/reader";
 import { planRoute } from "../src/scripts/starlink-predictor";
 import { createApp } from "../src/server/app";
@@ -31,6 +36,7 @@ import {
   sectionOf,
   utc,
 } from "./helpers";
+import { expectLastingDescription } from "./lasting-description";
 
 const UA = SITES.united.canonicalHost;
 const HUB = SITES.airline.canonicalHost;
@@ -160,8 +166,16 @@ const CONTRADICTED = KINDS["read as another system after the listing"];
 const PLAIN = KINDS["never listed"];
 const STARLINK = "N509NC";
 
-function fly(db: Database, tail: string, flight: string, from: string, to: string, at: number) {
-  addFlight(db, tail, flight, from, at, { arrivalAirport: to, lastUpdated: NOW - 600 });
+function fly(
+  db: Database,
+  tail: string,
+  flight: string,
+  from: string,
+  to: string,
+  at: number,
+  seen = NOW - 600
+) {
+  addFlight(db, tail, flight, from, at, { arrivalAirport: to, lastUpdated: seen });
   logFlightAssignments(
     db,
     "UA",
@@ -175,7 +189,7 @@ function fly(db: Database, tail: string, flight: string, from: string, to: strin
         arrival_time: at + 3 * 3600,
       },
     ],
-    NOW - 600
+    seen
   );
 }
 
@@ -248,6 +262,8 @@ const visible = (page: string) =>
     .replace(/<[^>]+>/g, " ")
     .replace(/\s+/g, " ");
 const meta = (page: string) => page.match(/<meta name="description" content="([^"]*)"/)?.[1] ?? "";
+const shared = (page: string) =>
+  page.match(/<meta property="og:description" content="([^"]*)"/)?.[1] ?? "";
 const api = (flight: string) =>
   jsonOf(app, `/api/check-flight?flight_number=${flight}&date=${DATE}`, UA);
 const hub = (flight: string) =>
@@ -269,13 +285,16 @@ const FLAT_NO = /\bnot Starlink|\bno Starlink|n't have Starlink|does not have/i;
 test.each(kinds)("a plane %s: its own page", async (_name, k) => {
   const page = await html(`/fleet/${k.tail}`);
   expect(visible(page)).toContain(`Does ${k.tail} have Starlink? ${k.word} `);
+  // The very sentence its flights give.
+  if (k.word === "Not confirmed" && k.hold !== "new") expect(visible(page)).toContain(note(k));
   if (k.word !== "Not yet") expect(meta(page)).toStartWith(`${k.word}. `);
 });
 
 describe("a flight on a plane whose page says Not confirmed", () => {
   test.each(OPEN)("%s: the undated page", async (_name, k) => {
     const page = await html(`/check-flight/${k.flight}`);
-    expect(meta(page)).toStartWith("Not confirmed: ");
+    expect(shared(page)).toStartWith("Not confirmed: ");
+    expectLastingDescription(meta(page));
     const said = visible(page);
     expect(said).toContain("Not confirmed : as of");
     expect(said).toContain(`${note(k)} Don't count on Starlink on this flight.`);
@@ -354,20 +373,101 @@ describe("a flight on any other plane without Starlink", () => {
     expect(await hub(k.flight)).not.toHaveProperty("not_confirmed");
   });
 
-  test("the day a contradicted listing passes the window, page and flight turn together", async () => {
+  test("a check made past the window turns page and flight together, its end alone neither", async () => {
     const { tail, flight } = CONTRADICTED;
     const words = async () => [
       meta(await html(`/fleet/${tail}`)).split(".")[0],
-      meta(await html(`/check-flight/${flight}`)).split(":")[0],
+      shared(await html(`/check-flight/${flight}`)).split(":")[0],
       row(await html("/newly-equipped"), tail).match(/(No|Not confirmed) ?: our check read/)?.[1],
       "not_confirmed" in (await api(flight)) ? "Not confirmed" : "No",
     ];
     const found = (ago: number) =>
       db.query("UPDATE starlink_planes SET DateFound = ? WHERE TailNumber = ?").run(day(ago), tail);
-    found(REPORTED_MAX_AGE_DAYS);
-    expect(new Set(await words())).toEqual(new Set(["Not confirmed"]));
-    found(REPORTED_MAX_AGE_DAYS + 1);
+    // Its last check was yesterday, on day 30 of the listing found 31 days ago.
+    for (const ago of [REPORTED_MAX_AGE_DAYS, REPORTED_MAX_AGE_DAYS + 1]) {
+      found(ago);
+      expect(new Set(await words())).toEqual(new Set(["Not confirmed"]));
+    }
+    found(REPORTED_MAX_AGE_DAYS + 2);
     expect(new Set(await words())).toEqual(new Set(["No"]));
+  });
+});
+
+describe("with the clock moved forward and no check since", () => {
+  /** Weeks later: the hourly settle has run on, and the flight is planned again. */
+  const later = (days: number) => {
+    const now = NOW + days * DAY;
+    setSystemTime(new Date(now * 1000));
+    db.query("DELETE FROM upcoming_flights").run();
+    for (const k of Object.values(KINDS)) {
+      for (let d = 0; d <= 4; d++) {
+        fly(db, k.tail, k.flight, "SFO", "DEN", DEPARTS + (days - d) * DAY, now - 600);
+      }
+    }
+    settleListings(db, now);
+    reconcileConsensus(db, now);
+    app = createApp(db);
+    return { now, date: new Date((DEPARTS + days * DAY) * 1000).toISOString().slice(0, 10) };
+  };
+  const words = async (k: Kind, date: string) => {
+    const dated = await html(`/check-flight/${k.flight}/${date}`);
+    const { not_confirmed } = await jsonOf(
+      app,
+      `/api/check-flight?flight_number=${k.flight}&date=${date}`,
+      UA
+    );
+    return {
+      plane: meta(await html(`/fleet/${k.tail}`)).split(".")[0],
+      flight: shared(await html(`/check-flight/${k.flight}`)).split(":")[0],
+      day: readableText(meta(dated)).startsWith("Not confirmed — ") ? "Not confirmed" : "No",
+      api: not_confirmed ? "Not confirmed" : "No",
+      calendar: (await html(`/cal/${k.flight}/${date}.ics`)).includes("Starlink not confirmed")
+        ? "Not confirmed"
+        : "No",
+      assistant: (await tool("check_flight", { flight_number: k.flight, date })).includes(
+        "Not confirmed, so don't count on Starlink: "
+      )
+        ? "Not confirmed"
+        : "No",
+    };
+  };
+  const all = (word: Word) => ({
+    plane: word,
+    flight: word,
+    day: word,
+    api: word,
+    calendar: word,
+    assistant: word,
+  });
+
+  // Listings that a check of ours has contradicted. The two on their first days
+  // on the sheet have none since, and count as "Probably" once a day has passed.
+  const READ_SINCE = OPEN.filter(([, k]) => k.hold !== "new");
+  test.each(READ_SINCE)("%s: still Not confirmed, on every surface", async (_name, k) => {
+    for (const days of [9, 24, 45, 120]) {
+      const { date } = later(days);
+      expect({ days, ...(await words(k, date)) }).toEqual({ days, ...all("Not confirmed") });
+    }
+    // The first check that reads it the same, past the window, is what says No.
+    const { now, date } = later(125);
+    read(db, k.tail, (NOW - now) / DAY, k.settled);
+    app = createApp(db);
+    expect(await words(k, date)).toEqual(all("No"));
+  });
+
+  test("no other listed plane turns into a No either", async () => {
+    const before = OPEN.map(([, k]) => k);
+    for (const days of [9, 24, 45, 120]) {
+      const { date } = later(days);
+      for (const k of before) {
+        const said = await words(k, date);
+        expect({ days, tail: k.tail, plane: said.plane }).not.toEqual({
+          days,
+          tail: k.tail,
+          plane: "No",
+        });
+      }
+    }
   });
 });
 
@@ -423,7 +523,8 @@ describe("a number that flies several legs that day", () => {
     fly(db, STARLINK, "UA1601", "SFO", "DEN", DEPARTS);
     fly(db, CONTRADICTED.tail, "UA1601", "DEN", "ORD", DEPARTS + 5 * 3600);
     const { page, event, said, body, lead } = await legs("UA1601");
-    expect(page).toContain("not confirmed on DEN → ORD (N501NC)");
+    expect(page).toMatch(/SFO → DEN · [^%]*? Yes Denver → Chicago DEN → ORD · .*? Not confirmed /);
+    expect(page).toContain("N501NC Starlink Not confirmed");
     expect(page).toContain(note(CONTRADICTED));
     expect(event).toContain("DEN→ORD not confirmed");
     expect(event).toContain(note(CONTRADICTED));
@@ -439,7 +540,7 @@ describe("a number that flies several legs that day", () => {
     fly(db, CONTRADICTED.tail, "UA1602", "DEN", "ORD", DEPARTS + 5 * 3600);
     const { page, said, body, lead } = await legs("UA1602");
     expect(page).toMatch(
-      /No Starlink (so far )?on UA1602 SFO → DEN on Jan 11, not confirmed on DEN → ORD/
+      /SFO → DEN · .*? (No|Not so far can change) Denver → Chicago DEN → ORD · .*? Not confirmed /
     );
     expect(page).toContain(note(CONTRADICTED));
     expect(said).toStartWith("⚠️ Not confirmed on DEN → ORD, so don't count on Starlink: ");
@@ -480,9 +581,9 @@ describe("a number that flies several legs that day", () => {
       return out;
     };
     const listed = await answers();
-    // The same plane, read the same, once its listing has passed the window.
+    // The same plane, read the same, its last check now made past the window.
     db.query("UPDATE starlink_planes SET DateFound = ? WHERE TailNumber = ?").run(
-      day(REPORTED_MAX_AGE_DAYS + 1),
+      day(REPORTED_MAX_AGE_DAYS + 2),
       CONTRADICTED.tail
     );
     const settled = await answers();
@@ -495,6 +596,39 @@ describe("a number that flies several legs that day", () => {
       const added = Object.keys(body).filter((key) => !(key in settled[i]));
       expect(added).toEqual(["not_confirmed"]);
     });
+  });
+
+  test("legs that only the live lookup has: the assistants say it of its own leg", async () => {
+    const live = (from: string, to: string, tail_number: string, at: number) => ({
+      tail_number,
+      aircraft_model: "Boeing 737-900",
+      origin: from,
+      destination: to,
+      departure_time: at,
+      arrival_time: at + 3 * 3600,
+      number: null,
+      callsign: null,
+      cancelled: false,
+    });
+    const said = async (first: string, second: string, flight: string) => {
+      setAssignmentFetcher(async () => [
+        live("SFO", "DEN", first, DEPARTS),
+        live("DEN", "ORD", second, DEPARTS + 5 * 3600),
+      ]);
+      return (await tool("check_flight", { flight_number: flight, date: DATE })).split(
+        "<present_verbatim>"
+      )[0];
+    };
+    const past = KINDS["the same, past the list's window"].tail;
+    const beside = await said(CONTRADICTED.tail, past, "UA1611");
+    expect(beside).toStartWith("⚠️ Not confirmed on SFO → DEN, so don't count on Starlink: ");
+    expect(beside).toContain(`DEN → ORD is on ${past}, without Starlink.`);
+    expect(beside).not.toContain("NOT Starlink");
+    const unread = await said(CONTRADICTED.tail, "N599NC", "UA1612");
+    expect(unread).toContain(
+      "Not confirmed on SFO → DEN: tail N501NC (Boeing 737-900), so don't count on Starlink there."
+    );
+    expect(unread).not.toContain("NOT Starlink");
   });
 
   test("asked for its leg alone, the answer is that leg's", async () => {
@@ -579,6 +713,58 @@ describe("while our checks of united.com are stopped", () => {
     for (const page of await answers(KINDS["the same, past the list's window"].flight)) {
       expect(page.match(OLD_NO)).toHaveLength(1);
     }
+  });
+
+  // Whichever leg the answer leads with: a traveller on the other reads its no too.
+  test.each([
+    ["Starlink, then a plain no", STARLINK, PLAIN.tail, 1],
+    ["a plain no, then Starlink", PLAIN.tail, STARLINK, 1],
+    ["a plain no, then not confirmed", PLAIN.tail, CONTRADICTED.tail, 1],
+    ["not confirmed, then a plain no", CONTRADICTED.tail, PLAIN.tail, 1],
+    ["a plain no, then a plane never checked", PLAIN.tail, "N599NC", 1],
+    ["a plain no, then no plane known", PLAIN.tail, null, 1],
+    ["a plain no on both", PLAIN.tail, PLAIN.tail, 1],
+    ["Starlink, then not confirmed", STARLINK, CONTRADICTED.tail, 0],
+    ["Starlink on both", STARLINK, STARLINK, 0],
+  ])("a number with two flights, %s", async (_name, first, second, times) => {
+    // The usual flights of its other days, so that both legs are the number's.
+    for (let d = 1; d <= 6; d++) {
+      fly(db, STARLINK, "UA1650", "SFO", "DEN", DEPARTS - d * DAY);
+      fly(db, STARLINK, "UA1650", "DEN", "ORD", DEPARTS - d * DAY + 5 * 3600);
+    }
+    if (second === "N599NC") addFleet(db, second, "unknown");
+    fly(db, first, "UA1650", "SFO", "DEN", DEPARTS);
+    if (second) fly(db, second, "UA1650", "DEN", "ORD", DEPARTS + 5 * 3600);
+    const seen = (tail: string, origin: string, destination: string, at: number) => ({
+      tail_number: tail,
+      aircraft_model: "Boeing 737-900",
+      origin,
+      destination,
+      departure_time: at,
+      arrival_time: at + 3 * 3600,
+    });
+    setAssignmentFetcher(async () => [
+      seen(first, "SFO", "DEN", DEPARTS),
+      ...(second ? [seen(second, "DEN", "ORD", DEPARTS + 5 * 3600)] : []),
+    ]);
+    const [undated, dated, event, said, onHub, message] = await answers("UA1650");
+    const counted = { undated, dated, event, said, onHub, message: message ?? null };
+    const no = Object.fromEntries(
+      Object.entries(counted).map(([k, v]) => [
+        k,
+        v === null ? null : (v.match(OLD_NO)?.length ?? 0),
+      ])
+    );
+    expect(no).toEqual({
+      undated: times,
+      dated: times,
+      event: times,
+      said: times,
+      // It looks nothing up, and beside an unchecked plane has odds alone.
+      onHub: second === "N599NC" ? 0 : times,
+      // The public answer has a sentence of its own beside a no alone.
+      message: message === undefined ? null : times,
+    });
   });
 
   test("no check read Starlink: only of a plane it is true of", async () => {

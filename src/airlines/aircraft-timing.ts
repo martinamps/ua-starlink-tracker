@@ -50,6 +50,13 @@ export function undatedLine(t: AircraftTiming, airlineName: string): string {
   return `A firm answer comes ${when}, once the aircraft is assigned.`;
 }
 
+/** undatedLine after an answer that has just said what the odds rest on: what
+ * is left to do, and when it pays. */
+export function chooseDayLine(t: AircraftTiming, airlineName: string): string {
+  if (t.by !== "source") return undatedLine(t, airlineName);
+  return `Choose your day below: about ${t.days} days before departure, we can usually see which plane flies it.`;
+}
+
 /** A forecast card's closing sentence, when it names no aircraft yet. */
 export function checkAgainNote(t: AircraftTiming, airlineName: string, daysOut: number): string {
   if (daysOut > t.days) {
@@ -105,14 +112,32 @@ export function checkerDescriptions(
   };
 }
 
-/** The undated flight page's search description, after its usual answer:
- * pick a date, and when that date's answer reads its aircraft. Takes the
+/** A dated flight page's search description where the date has no answer of its
+ * own: pick a date, and when that date's answer reads its aircraft. Takes the
  * airline's short name: the description already opens with its full name, and
  * Qatar's line with "Qatar Airways" ran past the 158-character clamp. */
 export function flightDescriptionDateLine(t: AircraftTiming, shortName: string): string {
   // United's sentence predates this module and is kept word for word.
   if (t.by === "airline") return "Pick a date for a firm answer once aircraft assignments publish.";
   return `Pick a date for ${searchReach(t, shortName)}.`;
+}
+
+/** The undated flight page's invitation in its search description, longest
+ * first: the caller takes the first that fits. The longest says when the plane
+ * is known; none promises a firm answer, since a date further out gets odds. */
+export function dateInvites(t: AircraftTiming, shortName: string): string[] {
+  const when = `about ${t.days} days before departure`;
+  if (t.by === "schedule") {
+    const ask = "Enter your date to check your flight";
+    return [
+      `${ask}: ${shortName} publishes its aircraft type ${when}.`,
+      `${ask}.`,
+      "Enter your date.",
+    ];
+  }
+  const ask = "Enter your date to check your plane";
+  const known = t.by === "source" ? "which we see" : "assigned";
+  return [`${ask}, ${known} ${when}.`, `${ask}.`, "Enter your date."];
 }
 
 /** The route planner's closing words after its "Check your flight" link. */

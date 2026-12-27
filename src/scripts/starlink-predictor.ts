@@ -35,6 +35,7 @@ import {
   inferSubfleet,
   slotFlightKey,
 } from "../airlines/flight-number";
+import { isPartnerNumber, partnerWifiUnknown } from "../airlines/partner-numbers";
 import {
   AIRLINES,
   type AirlineConfig,
@@ -59,12 +60,15 @@ import {
   conversionsFor,
   onConversionRoute,
 } from "../airlines/type-conversions";
+import { hasNone } from "../airlines/united-checks";
+import { type UnseenFlight, unseenLead, unseenRule } from "../components/check-flight/unseen";
 import { SURE_FROM } from "../components/ui/format";
 import {
   approxShare,
   bandLabel,
   capitalize,
   lowerFirst,
+  noStarlinkPlaneSeen,
   zonedClock,
   zonedMinutes,
   zonedWeekday,
@@ -85,13 +89,16 @@ import {
   type StarlinkEdgeRow,
   type SubfleetPenetration,
   type TypeProgress,
+  type TypeRuleCount,
   bodyClassOf,
+  isUnfinishedType,
 } from "../database/database";
 import { newestPerDeparture } from "../database/newest-row";
 import { type ScopedReader, aggregatePenetration, createReaderFactory } from "../database/reader";
 import { type KeptFlightLeg, type RouteFlightLeg, outranks } from "../database/route-flights";
 import { rowEvidence } from "../database/sql/equipped";
 import {
+  DAY_SEC,
   DEPARTURE_WINDOW_SEC,
   ROUTE_RECENT_DAYS,
   ROUTE_RECENT_SEC,
@@ -114,6 +121,7 @@ import {
   unassignedNote,
   unassignedOdds,
 } from "../outlook/unassigned-odds";
+import { unseenFlight } from "../server/unseen-flight";
 import type { Flight } from "../types";
 import {
   airportCoords,
@@ -130,6 +138,7 @@ import {
   matchesLocalDate,
   zonedWallTimeSec,
 } from "../utils/airport-tz";
+import { seenNearDeparture } from "../utils/ics";
 import { plainTypeName } from "../utils/outside-text";
 import { memo, perOwner } from "../utils/ttl-cache";
 import {
@@ -1406,8 +1415,9 @@ export type SubfleetBreakdown = {
       synthetic: false;
       equipped: number;
       total: number;
-      /** Set when the counts are the airline's own chart, not our roster. */
-      chart?: { asOf: string };
+      /** Set when the counts are the airline's own chart, not our roster;
+       * `ourTotal` where our roster holds more of the type than it counts. */
+      chart?: { asOf: string; ourTotal?: true };
     }
 );
 
@@ -1434,6 +1444,12 @@ export interface RouteCompareResult {
    * routeOdds gives the share of the one seen. /api/compare-route leaves it out.
    */
   oneKindSeen?: true;
+  /**
+   * On a no_data pair with nonstops on record: none was seen this week, nor
+   * any of the airline's Starlink planes on it, as `reason` says. The share of
+   * a fleet none of whose Starlink planes flies the pair is no odds for it.
+   */
+  starlinkUnseen?: true;
 }
 
 const fmt = (n: number) => n.toLocaleString("en-US");
@@ -1448,11 +1464,12 @@ function brand(cfg: AirlineConfig) {
     accentColor: cfg.brand.accentColor,
     accentText: uiAccent(cfg.brand),
     canonicalHost: new URL(airlineHomeUrl(cfg.code)).host,
-    // Path-style URL the per-airline route planner reads; null when that
-    // tenant doesn't have a planner page (the chip hides).
-    routePlannerBase: site?.features.routePlannerPage
-      ? `https://${site.canonicalHost}/route-planner`
-      : null,
+    // The chips here offer a connection, so null (no chip) where the site has
+    // no planner, or one that plans none: Alaska's only lists a pair's nonstops.
+    routePlannerBase:
+      site?.features.routePlannerPage && cfg.flightHistoryModel
+        ? `https://${site.canonicalHost}/route-planner`
+        : null,
   };
 }
 
@@ -1478,8 +1495,9 @@ export type ResolvedPenetration =
       equipped: number;
       total: number;
       pct: number;
-      /** Set when the counts are the airline's own chart, not our roster. */
-      chart?: { asOf: string };
+      /** Set when the counts are the airline's own chart, not our roster;
+       * `ourTotal` where our roster holds more of the type than it counts. */
+      chart?: { asOf: string; ourTotal?: true };
     };
 
 export function subfleetPenetration(
@@ -1498,6 +1516,8 @@ export function subfleetPenetration(
 // by construction. Don't quote a number off it.
 const MIN_PENETRATION_TOTAL = 5;
 
+export type UnseenNumber = UnseenFlight & { flightNumber: string };
+
 /**
  * Per-flight answer for carriers without a flight-history model
  * (cfg.flightHistoryModel === false). Registry-driven only — the UA-trained
@@ -1506,9 +1526,19 @@ const MIN_PENETRATION_TOTAL = 5;
  * number; otherwise subfleet penetration; otherwise an honest no-model.
  */
 export type CarrierPrediction =
-  | { kind: "penetration"; sf: SubfleetDef; pen: ResolvedPenetration; aircraft?: AircraftBasis }
+  | {
+      kind: "penetration";
+      sf: SubfleetDef;
+      pen: ResolvedPenetration;
+      aircraft?: AircraftBasis;
+      /** Set where the block's planes all have Starlink and we have no recent
+       * record of the number: its lead is said in place of the yes. */
+      unseen?: UnseenNumber;
+    }
   | { kind: "type_split"; groups: { phase: WifiPhase; families: string[] }[] }
-  | { kind: "no_model"; reason: string; aircraft?: AircraftBasis }
+  // partner: the number is one partners fly (partner-numbers.ts), and none of
+  // the airline's own planes was seen on it. The reason is the whole answer.
+  | { kind: "no_model"; reason: string; aircraft?: AircraftBasis; partner?: true }
   // Community-source carriers (AF). Per programme type, never one blended
   // number: a flight number doesn't pin the type, and the types run from
   // "not started" to nearly done.
@@ -1572,6 +1602,11 @@ export interface AircraftBasis {
   aircraftType: string | null;
   /** The answer in prose, without the probability lead. */
   sentence: string;
+  /** The one fact of `sentence` that a traveller choosing a day can use, for
+   * the flight's undated page, which keeps the whole of it further down. With
+   * a probability it is what stands beside the figure; without one it is the
+   * whole answer. Absent where `sentence` is as short. No API sends it. */
+  brief?: string;
   /** The sentence past the aircraft it names: what the counts say of it.
    * Set where one type's count prices the aircraft. */
   counted?: string;
@@ -1706,6 +1741,7 @@ export function carrierPrediction(
         { name: cfg.name, iata: cfg.iata, statementRule: cfg.statementRule },
         {
           ...ctx.route,
+          flightNumber,
           aircraftType: ctx.aircraftType,
           date: ctx.date,
           today: new Date(ctx.nowMs ?? Date.now()).toISOString().slice(0, 10),
@@ -1729,7 +1765,8 @@ export function carrierPrediction(
   const groups = phaseSplit(cfg);
   if (groups) return { kind: "type_split", groups };
 
-  const sf = cfg.subfleets.find((s) => s.match(flightNumber));
+  const sf = numberBand(cfg, reader, flightNumber);
+  if (!sf && isPartnerNumber(flightNumber)) return partnerAnswer(flightNumber, ctx.scheduled);
   const fixed = sf?.penetrationOverride != null;
   // An aircraft we could not read may be any type. A fixed band's answer
   // presumes the band's own aircraft, so it is withdrawn; a blended band is
@@ -1809,7 +1846,100 @@ export function carrierPrediction(
             : null;
     if (byType) return byType;
   }
-  return sf ? blendOrNoModel(cfg, reader, sf, noModel) : noModel;
+  const blend = sf ? blendOrNoModel(cfg, reader, sf, noModel) : noModel;
+  // A block's yes answers for a number nobody flies as readily as for a daily one.
+  if (blend.kind !== "penetration" || blend.pen.pct < 1) return blend;
+  const unseen = unseenFlight(
+    cfg,
+    reader,
+    flightNumber,
+    Math.floor((ctx.nowMs ?? Date.now()) / 1000)
+  );
+  return unseen ? { ...blend, unseen: { ...unseen, flightNumber } } : blend;
+}
+
+/**
+ * The band a flight number answers by: its block's, or for a number in no band
+ * that partners fly or may (AS4618), the band of the airline's own aircraft
+ * our records show on it most. Those hold only aircraft of the airline's
+ * roster by type, so a look-up that found a partner's plane gives none. A
+ * band an operating partner flies is never credited from a sighting: its yes
+ * is for the partner's own block and routes.
+ */
+function numberBand(
+  cfg: AirlineConfig,
+  reader: ScopedReader,
+  flightNumber: string
+): SubfleetDef | undefined {
+  const block = cfg.subfleets.find((s) => s.match(flightNumber));
+  if (block || !isPartnerNumber(flightNumber)) return block;
+  const flown = new Map<SubfleetDef, number>();
+  for (const r of sightedOn(cfg, reader, flightNumber)) {
+    const sf = aircraftSubfleet(cfg, r.aircraft_type);
+    if (sf && !sf.flownBy) flown.set(sf, (flown.get(sf) ?? 0) + 1);
+  }
+  return [...flown].sort((a, b) => b[1] - a[1])[0]?.[0];
+}
+
+type PartnerAnswer = Extract<CarrierPrediction, { kind: "no_model" }> & { partner: true };
+
+/** What an ask names beyond the flight number. */
+interface PartnerAsk {
+  leg?: { origin?: string | null; destination?: string | null };
+  /** The aircraft a look-up found for the date, none of them the airline's. */
+  found?: readonly AircraftSighting[];
+  nowSec?: number;
+}
+
+/**
+ * The answer in place of an airline's own odds (flightHistoryModel) for a
+ * number partners fly, or may. Null for every other number, and where the odds
+ * rest on a flight of one of the airline's own planes: they are then its own
+ * planes' alone, and partnerOddsNote says so beside them. Without such a flight
+ * they would be the fleet's share, "for new mainline flight numbers", on a
+ * number that is neither. A look-up that found only others' planes for the day
+ * outweighs any history: that flight is a partner's.
+ */
+export function partnerInPlaceOfOdds(
+  reader: ScopedReader,
+  flightNumber: string,
+  { leg, found = [], nowSec }: PartnerAsk = {}
+): PartnerAnswer | null {
+  if (reader.scope === "ALL" || !isPartnerNumber(flightNumber)) return null;
+  if (!AIRLINES[reader.scope]?.flightHistoryModel) return null;
+  if (found.length === 0) {
+    const own = predictLegOrFlight(reader, flightNumber, leg?.origin, leg?.destination, nowSec);
+    if (own.n_observations > 0) return null;
+  }
+  return partnerAnswer(flightNumber, found);
+}
+
+/** For a partner's number: whose flight it is, after any aircraft a look-up
+ * found on the date, which is the partner's own. */
+function partnerAnswer(
+  flightNumber: string,
+  scheduled: readonly AircraftSighting[] = []
+): PartnerAnswer {
+  const unlisted = oncePerTail(scheduled.filter((a) => !a.equipped));
+  const reason = partnerWifiUnknown(flightNumber);
+  if (unlisted.length === 0) return { kind: "no_model", reason, partner: true };
+  const one = unlisted.length === 1 ? unlisted[0] : null;
+  const sentence = joinSentences(
+    `${flightNumber} is scheduled on ${unlisted.map((a) => a.tail).join(" and ")}, ${one ? "an aircraft" : "aircraft"} we don't hold as having Starlink`,
+    reason
+  );
+  return {
+    kind: "no_model",
+    reason: sentence,
+    partner: true,
+    aircraft: {
+      basis: "scheduled",
+      tail: one?.tail ?? null,
+      aircraftType: plainTypeName(one?.aircraftType),
+      sentence,
+      count: null,
+    },
+  };
 }
 
 function blendOrNoModel(
@@ -1818,6 +1948,8 @@ function blendOrNoModel(
   sf: SubfleetDef,
   noModel: CarrierPrediction
 ): CarrierPrediction {
+  const unfinished = unfinishedBandShare(reader, sf);
+  if (unfinished) return { kind: "penetration", sf, pen: unfinished };
   const pen =
     chartBandShare(cfg, reader, sf) ?? subfleetPenetration(reader.getSubfleetPenetration(), sf);
   if (pen && (pen.synthetic || pen.total >= MIN_PENETRATION_TOTAL)) {
@@ -1845,6 +1977,32 @@ function chartBandShare(
   const equipped = lines.reduce((n, c) => n + Math.round(chartTypeShare(c) * c.total), 0);
   const asOf = lines.map((c) => c.asOf).sort()[0];
   return { synthetic: false, equipped, total, pct: equipped / total, chart: { asOf } };
+}
+
+/**
+ * The share in place of a band's fixed yes, while the airline's own count has
+ * planes of its types still to do or our roster holds more than it counts
+ * connected (unfinishedRuleTypes). A plane of such a type is only "likely" once
+ * it is assigned, so before that no number of the band is a plain yes either.
+ */
+function unfinishedBandShare(reader: ScopedReader, sf: SubfleetDef): ResolvedPenetration | null {
+  if ((sf.penetrationOverride ?? 0) < 1 || !sf.families) return null;
+  const counts = reader
+    .getTypeRuleCounts()
+    .filter((c) => c.chart !== null && sf.families?.includes(c.family));
+  if (!counts.some(isUnfinishedType)) return null;
+  const sum = (of: (c: TypeRuleCount) => number) => counts.reduce((n, c) => n + of(c), 0);
+  const equipped = sum((c) => c.chart?.connected ?? 0);
+  const charted = sum((c) => c.chart?.total ?? 0);
+  const total = sum((c) => Math.max(c.chart?.total ?? 0, c.roster));
+  const asOf = counts.map((c) => c.chart?.asOf ?? "").sort()[0];
+  return {
+    synthetic: false,
+    equipped,
+    total,
+    pct: equipped / total,
+    chart: { asOf, ...(total > charted ? { ourTotal: true as const } : {}) },
+  };
 }
 
 /** The airline's chart lines for a blended band's types, where it has them. */
@@ -2042,6 +2200,10 @@ function sightedAircraft(
   );
 }
 
+/** The number's departures on all we hold: the log's week, the flown year. */
+const sightedOn = (cfg: AirlineConfig, reader: ScopedReader, flightNumber: string) =>
+  reader.getSightedAircraft(buildAirlineFlightNumberVariants(cfg, flightNumber), "");
+
 /** The aircraft had Starlink when the departure was logged; a row with no
  * flag read takes the tail's standing now. */
 const flewStarlink = (r: SightedAircraft) => (r.starlink === null ? r.equipped : r.starlink === 1);
@@ -2179,7 +2341,7 @@ export function sightedLegShare(
   onLeg: (departure: string, arrival: string | null) => boolean,
   nowMs = Date.now()
 ): { share: number; asOf: string } | null {
-  const sf = cfg.subfleets.find((s) => s.match(flightNumber));
+  const sf = numberBand(cfg, reader, flightNumber);
   if (!sf?.families || sf.penetrationOverride != null) return null;
   const window = sightedWindow(reader, nowMs);
   const est = sightedEstimate(
@@ -2333,6 +2495,16 @@ function chartCountClause(cfg: AirlineConfig, c: AirlineTypeCount): string {
   return `${cfg.shortName}'s own chart (${formatFactDate(c.asOf)}) counts ${share} as connected`;
 }
 
+/** chartCountClause for a reader who has just been told the type. */
+function briefCount(cfg: AirlineConfig, c: AirlineTypeCount): string {
+  if (c.leftOut) return `we know of none of ${cfg.shortName}'s with Starlink`;
+  if (c.connected >= c.total) {
+    return `${cfg.shortName} says all ${c.total} of them have Starlink, but we haven't confirmed each plane`;
+  }
+  const n = c.connected <= 0 ? "none of those" : `${c.connected} of its ${c.total}`;
+  return `${cfg.shortName} says ${n} had Starlink on ${formatFactDate(c.asOf)}`;
+}
+
 /** The tails we name beside the chart's line, or null when we name none.
  * The chart can trail our list, so "of them" is said only when it doesn't. */
 function namedClause(c: AirlineTypeCount, tail: string | null): string | null {
@@ -2402,7 +2574,17 @@ function aircraftAnswer(
       ...notes.map(capitalize),
       "Starlink depends on which aircraft flies yours"
     );
-    return { kind: "no_model", reason: sentence, aircraft: { ...base, sentence, count: null } };
+    const brief = scheduled
+      ? {}
+      : {
+          brief:
+            "We have seen it on more than one type of plane, so Starlink depends on which one flies yours.",
+        };
+    return {
+      kind: "no_model",
+      reason: sentence,
+      aircraft: { ...base, sentence, ...brief, count: null },
+    };
   }
 
   const family = families[0];
@@ -2423,6 +2605,7 @@ function aircraftAnswer(
   const count: QuotedCount | null = line
     ? { ...line, airline: cfg.shortName, aircraft: aircraftName(family) }
     : null;
+  const seenOn = `We have seen it on ${typed.length === 1 ? aLabel : plural(label(family))}`;
   if (home && count) {
     const chart = chartCountClause(cfg, count);
     // A stray type on a fixed band's number: for a type we name tails of, the
@@ -2438,7 +2621,11 @@ function aircraftAnswer(
         namedClause(count, null),
         "Starlink depends on which aircraft flies yours"
       );
-      return { kind: "no_model", reason: sentence, aircraft: { ...base, sentence, count } };
+      const brief = joinSentences(
+        seenOn,
+        `${capitalize(briefCount(cfg, count))}, so it depends on which one flies yours`
+      );
+      return { kind: "no_model", reason: sentence, aircraft: { ...base, sentence, brief, count } };
     }
     // A chart is the airline's count, never our yes for a flight: a line it
     // marks complete is quoted under its name and date, with no number a
@@ -2449,7 +2636,14 @@ function aircraftAnswer(
         chart,
         `That is ${cfg.shortName}'s count, not ours: we have not confirmed ${one ? `${one.tail} ourselves` : "these aircraft tail by tail"}`
       );
-      return { kind: "no_model", reason: sentence, aircraft: { ...base, sentence, count } };
+      const brief = scheduled
+        ? {}
+        : { brief: joinSentences(seenOn, capitalize(briefCount(cfg, count))) };
+      return {
+        kind: "no_model",
+        reason: sentence,
+        aircraft: { ...base, sentence, ...brief, count },
+      };
     }
     // An aircraft we don't name can only be among the connected aircraft the
     // chart counts beyond the ones we do.
@@ -2464,7 +2658,13 @@ function aircraftAnswer(
       kind: "penetration",
       sf: home,
       pen: { synthetic: false, equipped: count.connected, total: count.total, pct },
-      aircraft: { ...base, sentence, counted, count: airlineLine(count) },
+      aircraft: {
+        ...base,
+        sentence,
+        ...(scheduled ? {} : { brief: joinSentences(`${seenOn}, and ${briefCount(cfg, count)}`) }),
+        counted,
+        count: airlineLine(count),
+      },
     };
   }
   if (!fixed) return null;
@@ -2599,7 +2799,13 @@ function sightedAnswer(
         ? `That is ${cfg.shortName}'s count, not ours: we have not confirmed these aircraft tail by tail`
         : "We have not confirmed which aircraft flies yours"
     );
-    return { kind: "no_model", reason: sentence, aircraft: { ...base, sentence } };
+    const all = counts.map((c) => plural(c.aircraft)).join(" and ");
+    const brief = counts.every((c) => c.connected >= c.total)
+      ? {
+          brief: `${cfg.shortName} says all of its ${all} have Starlink, but we haven't confirmed each plane.`,
+        }
+      : {};
+    return { kind: "no_model", reason: sentence, aircraft: { ...base, sentence, ...brief } };
   }
   const sentence = joinSentences(
     capitalize(strays ? `${subject}, ${overruledClause(sf)}` : subject),
@@ -2630,7 +2836,15 @@ function sightedAnswer(
             total: unnamedCount(counts).total,
             pct: est.pct,
           };
-  return { kind: "penetration", sf, pen, aircraft: { ...base, sentence } };
+  const lately = `${est.window.days === 1 ? `On ${since}` : `In the last ${est.window.days} days`}${where}`;
+  const brief =
+    k > 0
+      ? `${lately}, ${k} of its departures had a plane with Starlink.`
+      : one?.named === 0
+        ? `We have seen it on ${plural(label(one.family))}, and ${briefCount(cfg, one)}.`
+        : // The rest of the odds are the connected planes that we don't name.
+          `${lately}, we haven't seen it on a plane with Starlink${est.pct > 0 ? ", but we don't know every plane that has it" : ""}.`;
+  return { kind: "penetration", sf, pen, aircraft: { ...base, sentence, brief } };
 }
 
 /** What we can say of one family on its own: its band's fixed answer, or the
@@ -2648,6 +2862,10 @@ function familyClause(cfg: AirlineConfig, reader: ScopedReader, family: string):
   const count = reader.getAirlineTypeCount(family);
   return count ? chartCountClause(cfg, count) : null;
 }
+
+/** The number is a partner's, so the reason is the whole answer (partnerAnswer). */
+export const isPartnerAnswer = (answer: CarrierPrediction): answer is PartnerAnswer =>
+  answer.kind === "no_model" && answer.partner === true;
 
 /** The answer names the aircraft scheduled on the asked date. */
 export function namesScheduledAircraft(answer: CarrierPrediction): boolean {
@@ -2828,6 +3046,13 @@ export function describeCarrierPrediction(
     );
   }
   const { sf, pen } = answer;
+  if (answer.unseen) {
+    const { flightNumber } = answer.unseen;
+    return joinSentences(
+      unseenLead(flightNumber, answer.unseen, unixNow()),
+      unseenRule(answer.unseen)
+    );
+  }
   // The fleet page's percent for the same counts: a share, rounded down.
   const lead = `${approxShare(pen.pct)} Starlink probability`;
   if (answer.aircraft) {
@@ -2839,14 +3064,18 @@ export function describeCarrierPrediction(
   // A band that settles the answer gets no airline-wide rollout note: a
   // Hawaiian A330 flight has nothing to do with Alaska's 737s.
   if (pen.synthetic) {
-    if (pen.pct >= 1) return joinSentences(`${lead}: every ${band} has Starlink`);
+    if (pen.pct >= 1) return joinSentences(`Yes: every ${band} has Starlink`);
     if (pen.pct <= 0) return joinSentences(`${lead}: ${band} don't have Starlink`);
     return joinSentences(`${lead}: ${band}`);
   }
   if (pen.chart) {
+    const chart = `${lead}: ${cfg.shortName}'s own chart (${formatFactDate(pen.chart.asOf)}) counts`;
     return joinSentences(
-      `${lead}: ${cfg.shortName}'s own chart (${formatFactDate(pen.chart.asOf)}) counts ${pen.equipped} of the ${pen.total} ${band} as connected`,
-      cfg.rollout.phaseNote
+      pen.chart.ourTotal
+        ? `${chart} ${pen.equipped} ${band} as connected, and we hold ${pen.total}`
+        : `${chart} ${pen.equipped} of the ${pen.total} ${band} as connected`,
+      // The note calls a fixed band done (unfinishedBandShare).
+      sf.penetrationOverride == null ? cfg.rollout.phaseNote : null
     );
   }
   return joinSentences(
@@ -3048,17 +3277,49 @@ function bandsFlying(
   };
   for (const fn of numbers) {
     const flown = new Map<SubfleetDef, number>();
-    for (const r of reader.getSightedAircraft(buildAirlineFlightNumberVariants(cfg, fn), "")) {
+    for (const r of sightedOn(cfg, reader, fn)) {
       const sf = onPair(r.departure_airport, r.arrival_airport)
         ? aircraftSubfleet(cfg, r.aircraft_type)
         : undefined;
       if (sf) flown.set(sf, (flown.get(sf) ?? 0) + 1);
     }
     const most = Math.max(0, ...flown.values());
-    if (most === 0) add(cfg.subfleets.find((s) => s.match(fn)));
+    if (most === 0) add(numberBand(cfg, reader, fn));
     for (const [sf, n] of flown) if (n === most) add(sf);
   }
   return seen;
+}
+
+/**
+ * A pair with a route page, and none of the airline's Starlink planes on it
+ * this week, either way round. Those are the planes we follow, so their
+ * absence over a week is news; a plane without Starlink shows only when
+ * someone looks its flight up, so an empty board alone says nothing of whether
+ * the route flies (Washington-Albany, seen by none, flew several times a day
+ * in October 2026). Either way round because a route flown one way is flown
+ * back, and many are held one way only. Not said of a pair held only from
+ * ferries, charters or diversions (leftOutOfRouteCensus): nobody can book
+ * Tampa-Milwaukee, and "may still fly it" would say otherwise. Asked only of an
+ * airline whose flights we log plane by plane (United), and not once the feed
+ * itself has been quiet for a day.
+ */
+export function starlinkUnseenOnPair(
+  reader: ScopedReader,
+  origin: string,
+  destination: string,
+  nowSec = unixNow()
+): boolean {
+  if (reader.scope === "ALL" || !AIRLINES[reader.scope]?.flightHistoryModel) return false;
+  if (nowSec - reader.getObservationAnchor() > DAY_SEC) return false;
+  if (!reader.routeHasData(origin, destination) && !reader.routeHasData(destination, origin)) {
+    return false;
+  }
+  if (reader.leftOutOfRouteCensus(origin, destination, nowSec)) return false;
+  const from = isoDateDaysAgo(ROUTE_RECENT_DAYS, nowSec);
+  return (
+    reader.getStarlinkPairDates(origin, destination, from, nowSec).length === 0 &&
+    !reader.starlinkDrawOnPair(origin, destination, nowSec - ROUTE_RECENT_SEC)
+  );
 }
 
 /** Said after a route answer whose pair has records, none of them this week. */
@@ -3177,7 +3438,16 @@ export function compareRouteForAirline(
   const dated = (reason: string) => (thisWeek ? reason : reason + UNSEEN_THIS_WEEK);
 
   let result: RouteCompareResult;
-  if (seen.size === 1) {
+  if (!thisWeek && starlinkUnseenOnPair(reader, o, d)) {
+    result = {
+      ...brand(cfg),
+      kind: "no_data",
+      probability: -1,
+      breakdown: [],
+      reason: noStarlinkPlaneSeen(cfg.shortName),
+      starlinkUnseen: true,
+    };
+  } else if (seen.size === 1) {
     const sf = penArr.find((p) => seen.has(p.key))!;
     // We can prove the high-pen subfleet flies the route, but NOT that the
     // low-pen one doesn't (it's invisible to us). When the seen subfleet is
@@ -3268,11 +3538,12 @@ export function compareRoute(
   }
 
   // Every-carrier-no_data ⇒ garbage route ⇒ empty (the panel's empty-state copy
-  // covers it). If ANY carrier has data, keep the no_data rows for symmetry.
-  if (out.every((r) => r.kind === "no_data")) return [];
+  // covers it). If ANY carrier has data, or no Starlink plane on a pair it has
+  // flown, keep the no_data rows for symmetry.
+  if (out.every((r) => r.kind === "no_data" && !r.starlinkUnseen)) return [];
 
   // Sort: by upper bound desc, no_data last.
-  const rank = (r: RouteCompareResult) => (r.kind === "no_data" ? 0 : 1);
+  const rank = (r: RouteCompareResult) => (r.kind !== "no_data" ? 2 : r.starlinkUnseen ? 1 : 0);
   return out.sort((a, b) => rank(b) - rank(a) || (b.hi ?? b.probability) - (a.hi ?? a.probability));
 }
 
@@ -3557,9 +3828,9 @@ function flightDigits(fn: string): number {
  * A listed tail an earlier lookup logged on the flight, newer than our last
  * read of that tail's schedule, answers the flight check as the schedule row
  * it stands in for (getListedSightings), so it confirms the leg here too.
- * Only on the flight check's terms: a number with any schedule row on the
- * date answers from the schedule, not the log, and of the sightings left the
- * newest per departure decides, across spellings, so a later swap off the
+ * Only on the flight check's terms: a leg the schedule holds a plane for on
+ * the date answers from the schedule, not the log, and of the sightings left
+ * the newest per departure decides, across spellings, so a later swap off the
  * tail (another aircraft logged, or a lookup that withdrew it) wins.
  */
 function confirmSightings(
@@ -3582,17 +3853,18 @@ function confirmSightings(
       last_updated: row.last_updated,
     }));
   if (keyed.length === 0) return;
-  const sighted = new Set(keyed.map((k) => k.slot));
+  const departureOf = (slot: string, airport: string) => `${slot}|${icaoToIata(airport)}`;
+  const sighted = new Set(keyed.map((k) => departureOf(k.slot, k.row.departure_airport)));
   const digits = new Set(keyed.map((k) => flightDigits(k.row.flight_number)));
   // A slot key with no digits matches no prefix, so it is the spelling itself.
   const spellings = new Set(keyed.map((k) => k.row.flight_number));
   const scheduled = new Set<string>();
   for (const r of scheduleRows) {
     if (!digits.has(flightDigits(r.flight_number)) && !spellings.has(r.flight_number)) continue;
-    const slot = slotOf(r.flight_number);
-    if (sighted.has(slot) && !scheduled.has(slot) && onDate(r)) scheduled.add(slot);
+    const key = departureOf(slotOf(r.flight_number), r.departure_airport);
+    if (sighted.has(key) && !scheduled.has(key) && onDate(r)) scheduled.add(key);
   }
-  const open = keyed.filter((k) => !scheduled.has(k.slot));
+  const open = keyed.filter((k) => !scheduled.has(departureOf(k.slot, k.row.departure_airport)));
   let logged: Map<string, LoggedDepartureRow[]> | undefined;
   const loggedOn = () => {
     if (!logged) {
@@ -3993,7 +4265,7 @@ function datedLeg(
       : without
         ? {
             usual_probability: without.usual,
-            odds_note: `The plane assigned to it now, ${without.tail}, ${without.unconfirmed ? "is not confirmed to have Starlink" : "has no Starlink"}, so the trip's Starlink hours leave this flight out. Planes can still be swapped.`,
+            odds_note: `The plane assigned to it now, ${without.tail}, ${without.unconfirmed ? "is not confirmed to have Starlink" : hasNone(UA_CFG.verifySite)}, so the trip's Starlink hours leave this flight out. Planes can still be swapped.`,
           }
         : {}),
   };
@@ -5335,7 +5607,12 @@ function loggedNonstopLegs(
   destination: string
 ): RouteFlightLeg[] {
   if (reader.scope === "ALL" || !AIRLINES[reader.scope]?.flightHistoryModel) return [];
-  return reader.getRouteFlightLegs(origin, destination, Math.floor(Date.now() / 1000));
+  // A partner's flight that a look-up logged has no odds to rank a trip by.
+  return reader
+    .getRouteFlightLegs(origin, destination, Math.floor(Date.now() / 1000))
+    .filter(
+      (l) => !partnerInPlaceOfOdds(reader, l.flight_number, { leg: { origin, destination } })
+    );
 }
 
 /** Local days each logged number flew the pair: two or more is a regular nonstop. */
@@ -5702,11 +5979,18 @@ export interface RouteBaseline {
   n_observations: number;
   duration_hours: number;
   /**
-   * "great_circle" = no United nonstop has ever been observed on the pair; the
+   * "great_circle" = no United nonstop has ever been observed this way; the
    * duration is a distance estimate. "sparse_history" = a nonstop has been
    * seen only occasionally and may not operate on a given date.
    */
   duration_source: DurationSource;
+  /**
+   * A nonstop is on record, this way or back, none was seen this way this
+   * week, and no Starlink plane of the airline either way (starlinkUnseenOnPair).
+   * `probability` is then the mainline fleet's share, no odds of this nonstop,
+   * and every surface gives noStarlinkPlaneSeen in its place.
+   */
+  starlink_unseen?: true;
   /** 0 on a plane known to have no Starlink, as for such a leg of a trip. */
   expected_starlink_hours: number;
   /** On a search for today: every nonstop on record was due to leave by now, so
@@ -5860,6 +6144,7 @@ export function routeBaseline(
   // nonstop the board calls regular is never an occasional one here.
   const source: DurationSource =
     best?.established && duration.source === "sparse_history" ? "schedule" : duration.source;
+  const starlinkUnseen = best === null && starlinkUnseenOnPair(reader, o, d);
   return {
     route: `${o}-${d}`,
     flight_number: flightNumber,
@@ -5870,6 +6155,7 @@ export function routeBaseline(
     duration_source: source,
     expected_starlink_hours:
       best?.onDay?.basis === "no_starlink" ? 0 : probability * duration.hours,
+    ...(starlinkUnseen ? { starlink_unseen: true as const } : {}),
     ...(best?.departed ? { departed: true } : {}),
     ...(day && best?.onDay ? { on_date: { date: day.date, ...best.onDay } } : {}),
   };
@@ -6084,7 +6370,10 @@ function legIndex(reader: ScopedReader): LegIndex {
 
 function buildLegIndex(reader: ScopedReader): LegIndex {
   const legs = new Map<string, RouteFlightLeg[]>();
+  const own = legFleet(reader).tails;
   for (const l of reader.getAllFlightLegs()) {
+    // A partner's plane under a number of ours: no flight for our odds to rest on.
+    if (!l.equipped && isPartnerNumber(l.flight_number) && !own.has(l.tail_number)) continue;
     const list = legs.get(l.flight_number);
     if (list) list.push(l);
     else legs.set(l.flight_number, [l]);
@@ -6645,6 +6934,7 @@ function legDrawsAndSightings(
         family: known?.family ?? normalizeAircraftType(l.aircraft_type),
         type: known?.type ?? l.aircraft_type ?? "",
         source: "log",
+        ...(seenNearDeparture({ ...l, withdrawn_at: null }) ? {} : { assigned: true as const }),
       };
     });
 
@@ -6653,6 +6943,7 @@ function legDrawsAndSightings(
     const near = draws.findIndex((x) => Math.abs(x.t - s.t) < LEG_DUPLICATE_SEC);
     const { exact, ...seen } = s;
     if (near === -1) draws.push(seen);
+    else if (draws[near].tail === s.tail) draws[near].assigned = undefined;
     // The plane seen flying beats the one logged for that same departure (the
     // log can keep a pre-swap tail), but only on an unambiguous match.
     else if (
@@ -6894,6 +7185,71 @@ function currentLegs(
 }
 
 /**
+ * currentLegs without the ones a page must not offer beside the number's
+ * others. The log keeps a leg for a week, so with no departure of it planned
+ * it also holds:
+ * - a leg the number has stopped flying (legStoppedAt), or that another one
+ *   took the place of: it was last flown before the other's first departure,
+ *   and the two don't connect;
+ * - a diversion or another one-off: logged on one day, with no history of its
+ *   own (establishedOnLeg), from or to an airport of a leg that has one. A leg
+ *   the log caught once that shares no end with another stays: it is how the
+ *   log holds the long-haul half of a number (UA143 DEN-NRT).
+ * In the order they left on the last day it holds them all: nothing else says
+ * which half of an out-and-back number (ORD-DEN-ORD) is flown first.
+ */
+export function legsFlownNow(
+  reader: ScopedReader,
+  flightNumber: string,
+  nowSec = Math.floor(Date.now() / 1000)
+): Leg[] {
+  const current = currentLegs(reader, flightNumber, nowSec);
+  if (current.length < 2) return current;
+  const rows = legIndex(reader).legs.get(flightNumber) ?? [];
+  const planned = new Set(
+    rows.filter((r) => r.departure_time > nowSec && !r.withdrawn).map((r) => pairOf(r))
+  );
+  const legs = current.map((leg) => {
+    const { origin, destination } = leg;
+    const flown = rows.filter(
+      (r) => r.departure_time <= nowSec && pairOf(r) === `${origin}-${destination}`
+    );
+    const times = [
+      ...flown.map((r) => r.departure_time),
+      ...(predictLegDraws(reader, flightNumber, origin, destination, nowSec) ?? []).map((d) => d.t),
+    ];
+    const days = new Map(flown.map((r) => [r.dep_date, r.departure_time]));
+    return {
+      leg,
+      days,
+      planned: planned.has(`${origin}-${destination}`),
+      first: Math.min(...times),
+      last: Math.max(...times),
+      regular: establishedOnLeg(reader, flightNumber, origin, destination, days.size, nowSec),
+    };
+  });
+  const connect = (a: Leg, b: Leg) => a.destination === b.origin || b.destination === a.origin;
+  const shareEnd = (a: Leg, b: Leg) => a.origin === b.origin || a.destination === b.destination;
+  const flying = legs.filter(
+    (l) =>
+      l.planned ||
+      (legStoppedAt(reader, flightNumber, l.leg.origin, l.leg.destination, nowSec) === null &&
+        !legs.some(
+          (o) =>
+            o !== l &&
+            o.regular &&
+            ((l.last < o.first && !connect(l.leg, o.leg)) || (!l.regular && shareEnd(l.leg, o.leg)))
+        ))
+  );
+  const lastDay = [...(flying[0]?.days.keys() ?? [])]
+    .filter((day) => flying.every((l) => l.days.has(day)))
+    .sort()
+    .pop();
+  if (lastDay) flying.sort((a, b) => (a.days.get(lastDay) ?? 0) - (b.days.get(lastDay) ?? 0));
+  return flying.map((l) => l.leg);
+}
+
+/**
  * The legs an ask is priced on. Both ends name their pair. No end, the legs
  * the number flies now (currentLegs). One end, those of them it starts or
  * ends: UA123 asked from LHR is its LHR-EWR leg, the same flight the bare
@@ -6941,7 +7297,8 @@ export function soleLeg(
  * together, the same weighting over the planes the number flies this week,
  * rather than from its checks, which reach back to routes it has left. Null,
  * so the number's own history answers as before, when there is no leg, or
- * the legs together hold too few departures to stand alone.
+ * the legs together hold too few departures to stand alone (a partner's
+ * number without checks is priced from them all the same).
  */
 function legsPrediction(
   reader: ScopedReader,
@@ -6966,7 +7323,11 @@ function legsPrediction(
         legPoolsFor(reader, flightNumber, nowSec)
       )
     : null;
-  const answer = pooled?.basis === "leg_history" ? pooled : null;
+  // A charter's number flies another route each time, and has no checks to
+  // fall back on: its few departures together are all its odds can rest on.
+  const alone =
+    isPartnerNumber(flightNumber) && predictFlight(reader, flightNumber).n_observations === 0;
+  const answer = pooled?.basis === "leg_history" || alone ? pooled : null;
   index.answers.set(key, answer);
   return answer;
 }

@@ -5,6 +5,7 @@
  * box, what it reads, and the reader's rules (src/server/check-trip.ts).
  */
 import { SITES, type SiteConfig, hubLookupAirlines, siteAirline } from "../airlines/registry";
+import { afterNo } from "../airlines/united-checks";
 import type { CheckTripConfig } from "../client/check-trip";
 import { CHECK_TRIP_PATH, tripReadRules } from "../server/check-trip";
 import { scriptSafeJson } from "./faq";
@@ -101,7 +102,8 @@ export default function CheckTripPage({ site, pageLinks, currentPath }: CheckTri
             <p id="trip-privacy" className="mt-2 text-xs text-secondary">
               Your text is read on this device and never sent: only the flight numbers, dates and
               airports found in it are looked up, and our stats count each check and how many
-              flights it found, never which.
+              flights it found, never which. Your browser keeps those flights with this tab, so they
+              show again on Back, or if you reopen the tab after closing it.
             </p>{" "}
             <button type="submit" className={`${buttonClass()} mt-3 min-h-11 max-sm:w-full`}>
               Check these flights
@@ -158,6 +160,7 @@ export default function CheckTripPage({ site, pageLinks, currentPath }: CheckTri
             {hub
               ? "is the one the flight check on our home page gives. Its link opens the flight's own page, with the whole answer: on the airline's site where it has one, else here."
               : "is the one the flight's own page gives now. Tap a flight for the whole answer, which checks again close to departure."}
+            {afterNo(cfg?.verifySite ?? "united.com")}
           </li>
           {short && (
             <li>

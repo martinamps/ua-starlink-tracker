@@ -6,7 +6,7 @@
  * list that names the tail. United's check reads the Wi-Fi, and Qatar's
  * answers come from its schedule by type and name no tail, so neither is here.
  */
-import { AIRCRAFT_FAMILY_KEYS, normalizeAircraftType } from "./aircraft-families";
+import { AIRCRAFT_FAMILY_KEYS, aircraftName, normalizeAircraftType } from "./aircraft-families";
 import { AIRLINES, type AirlineCode, type AirlineConfig, VERIFIER_SITE } from "./registry";
 
 export type StarlinkBasis =
@@ -53,4 +53,32 @@ export function wholeStarlinkTypes(
     }
   }
   return whole;
+}
+
+/** What stands behind a yes, over every plane it names. */
+export type YesBasis =
+  /** Each plane is of a type every one of which has Starlink: "every Alaska E175". */
+  | { by: "type"; every: string[] }
+  /** One of them at least counts because our list names it, and nothing confirms it. */
+  | { by: "list" };
+
+/**
+ * The basis of a yes that names planes of these types, which the yes says: a
+ * plain yes by type, "likely yes" from our list alone. Null where
+ * aircraftOnlySite is.
+ */
+export function yesBasis(
+  cfg: AirlineConfig,
+  aircraftTypes: readonly (string | null | undefined)[],
+  unfinished: readonly string[]
+): YesBasis | null {
+  const whole = wholeStarlinkTypes(cfg, unfinished);
+  if (!whole) return null;
+  const every = aircraftTypes.map((type) => {
+    const owner = type && whole[normalizeAircraftType(type)];
+    return owner ? `every ${owner} ${aircraftName(type)}` : null;
+  });
+  return every.length > 0 && every.every((e) => e !== null)
+    ? { by: "type", every: [...new Set(every)] }
+    : { by: "list" };
 }

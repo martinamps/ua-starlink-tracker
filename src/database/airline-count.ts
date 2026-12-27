@@ -28,6 +28,7 @@ import { getChartHistory, getFleetProgress } from "./database";
 import {
   type AirlineChartCount,
   type AirlineChartGaps,
+  type AirlineChartTypes,
   type ProgrammeHeadline,
   countRoster,
   programmeHeadline,
@@ -209,6 +210,25 @@ export function airlineChartGaps(
   return { asOf: chart.asOf, types, mainline: mainlineGap };
 }
 
+/** Every line of the stored chart beside our fleet list, partner types
+ * included; null without a chart that passes its bounds. */
+export function airlineChartTypes(
+  db: Database,
+  code: string,
+  today = utcDay()
+): AirlineChartTypes | null {
+  const { chart } = boundedChart(db, code, today);
+  if (!chart) return null;
+  const listed = countRoster(tenantProgrammeRoster(db, code), (t) => t.family);
+  return {
+    asOf: chart.asOf,
+    types: chart.types.map((t) => ({
+      ...t,
+      ours: listed.get(t.family) ?? { total: 0, equipped: 0 },
+    })),
+  };
+}
+
 /**
  * The stored chart and the named tails by family, for the rollout sentence
  * that names the types with nothing connected (rollout-evidence.ts). Under
@@ -247,6 +267,7 @@ export function programmeHeadlineWithChart(
     ...headline,
     airlineCount: airlineChartCount(db, code, headline, today),
     chartGaps: airlineChartGaps(db, code, today),
+    chartTypes: airlineChartTypes(db, code, today),
     chartRefused: boundedChart(db, code, today).problem !== null,
   };
 }

@@ -20,7 +20,7 @@ import { createReaderFactory } from "../src/database/reader";
 import { DAY_SEC } from "../src/database/sql/windows";
 import { predictFlight, predictLeg } from "../src/scripts/starlink-predictor";
 import { createApp } from "../src/server/app";
-import { addFleet, addFlight, addPlane, makeFreshDb, readableText, req } from "./helpers";
+import { addFleet, addFlight, addPlane, legRows, makeFreshDb, readableText, req } from "./helpers";
 
 const UA = SITES.united.canonicalHost;
 const NOW_MS = Date.now();
@@ -214,13 +214,15 @@ describe("an undated page asked about one leg", () => {
   });
 
   // An end the number flies no leg from or to narrows nothing: the opening
-  // reads as the bare page's, no leg named, the same figure.
+  // names no leg, over the figure for all of them.
   for (const query of ["?origin=LAX", "?destination=LAX"]) {
-    test(`an end on none of its legs (${query}) reads as the bare page`, async () => {
-      const whole = opening(await html("/check-flight/UA700"));
+    test(`an end on none of its legs (${query}) keeps the whole number's figure`, async () => {
       const lead = opening(await html(`/check-flight/UA700${query}`));
       expect(lead).toMatch(/^As of [A-Z][a-z]+ \d{1,2}, \d{4}, United Airlines flight UA700 has /);
-      expect(lead.match(ODDS)?.[1]).toBe(whole.match(ODDS)?.[1]);
+      // The bare page keeps it in its search description alone.
+      const bare = await html("/check-flight/UA700");
+      const described = bare.match(/<meta name="description" content="([^"]*)"/)?.[1] ?? "";
+      expect(lead.match(ODDS)?.[1]).toBe(described.match(ODDS)?.[1] ?? "none");
     });
   }
 
@@ -233,11 +235,13 @@ describe("an undated page asked about one leg", () => {
     expect(lead.match(ODDS)?.[1]).toBe(predictFlightFigure());
   });
 
-  test("the same number unscoped names no leg, and its figure differs from the leg's", async () => {
-    const whole = opening(await html("/check-flight/UA700"));
+  test("the same number unscoped names both legs, each with its own figure", async () => {
+    const whole = await html("/check-flight/UA700");
     const leg = opening(await html("/check-flight/UA700?origin=DEN&destination=ORD"));
-    expect(whole).toMatch(/^As of [A-Z][a-z]+ \d{1,2}, \d{4}, United Airlines flight UA700 has /);
-    expect(whole.match(ODDS)?.[1]).not.toBe(leg.match(ODDS)?.[1]);
+    expect(whole).toContain("UA700 covers two flights.");
+    expect(leg.match(ODDS)?.[1]).not.toBe(predictFlightFigure());
+    expect(legRows(whole)[1]).toEndWith(` ${leg.match(ODDS)?.[1]} chance`);
+    expect(whole).toMatch(/The chances weigh recent UA700 flights, as of [A-Z][a-z]+ \d{1,2}, /);
   });
 });
 

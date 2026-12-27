@@ -10,7 +10,6 @@
  * satisfies equippedSql.
  */
 
-import { unitedReadsClockSql } from "../../airlines/united-checks";
 import type { ListingHold } from "../listing-rule";
 import { FIT_LINE_GID, UNITED_STARLINK_READ_WHERE, equippedSql, tailEquippedSql } from "./equipped";
 import { sheetSaysStarlink } from "./fragments";
@@ -67,7 +66,9 @@ const UNITED_NONE_READ_WHERE = `tail_confirmed = 1 AND has_starlink = 0
  * sizes the end. It takes the bar SUSTAINED_OTHER (database.ts) already sets
  * for a named provider to overturn a Starlink history: a month with no
  * Starlink read and ten "None" reads since the last one. Past it, "None" is
- * evidence again. Counted, not spanned, so a burst of re-reads can't end it.
+ * evidence again. Counted, not spanned, so a burst of re-reads can't end it,
+ * and the month runs to our newest "None" read, not to today, so days without
+ * a check can't either.
  */
 const REGIONAL_FLAP_ENDS = { quietSec: TRAILING_WINDOW_SEC, minNoneObs: 10 };
 
@@ -82,18 +83,17 @@ const REGIONAL_FLAP_ENDS = { quietSec: TRAILING_WINDOW_SEC, minNoneObs: 10 };
  * DISCOUNT_UNITED_NONE_AFTER_STARLINK) and uncountedReason hides by it: "no
  * Wi-Fi" is lasting exactly when it is false.
  *
- * `ofTail` scopes the log's unqualified columns to the tail (and its airline);
- * `now` is a SQL expression in unix seconds. Both may be correlated. While our
- * checks are stopped the clock stands at the last one (unitedReadsClock).
+ * `ofTail` scopes the log's unqualified columns to the tail (and its airline),
+ * and may be correlated.
  */
-export function regionalFlapSql(ofTail: string, now: string): string {
+export function regionalFlapSql(ofTail: string): string {
   const lastStarlink = `(SELECT MAX(checked_at) FROM starlink_verification_log
       WHERE ${ofTail} AND ${UNITED_STARLINK_READ_WHERE})`;
-  return `(${lastStarlink} IS NOT NULL AND (
-      ${lastStarlink} > ${unitedReadsClockSql(now)} - ${REGIONAL_FLAP_ENDS.quietSec}
-      OR (SELECT COUNT(*) FROM starlink_verification_log
-          WHERE ${ofTail} AND ${UNITED_NONE_READ_WHERE} AND checked_at > ${lastStarlink})
-        < ${REGIONAL_FLAP_ENDS.minNoneObs}))`;
+  return `(${lastStarlink} IS NOT NULL AND NOT (
+      SELECT COUNT(*) >= ${REGIONAL_FLAP_ENDS.minNoneObs}
+        AND MAX(checked_at) - ${lastStarlink} >= ${REGIONAL_FLAP_ENDS.quietSec}
+      FROM starlink_verification_log
+      WHERE ${ofTail} AND ${UNITED_NONE_READ_WHERE} AND checked_at > ${lastStarlink}))`;
 }
 
 /** SQL: the starlink_planes row aliased `sp` is an independent listing of a tail no listing equips. */

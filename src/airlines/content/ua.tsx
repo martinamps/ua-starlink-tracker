@@ -177,7 +177,7 @@ export const content: AirlineContent = {
           <p>
             No, not yet. {pct(s.starlinkCount, s.totalCount)} of the {fmt(s.totalCount)} planes we
             count have it, so it depends on the plane assigned to your flight. United Express
-            flights (UA3000 to UA6999) are the likeliest to have it.
+            flights (UA3000 to UA6379) are the likeliest to have it.
           </p>{" "}
           <p className="mt-2">
             United's figures and ours can differ, and both can be true: we don't count the same

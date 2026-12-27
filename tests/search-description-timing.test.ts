@@ -1,19 +1,23 @@
 /**
- * A search result says when a flight's answer firms by the rule the flight
- * pages use (aircraft-timing.ts): United, whose check reads the Wi-Fi of the
- * aircraft it assigns, keeps its firm promise word for word; Alaska and
- * Hawaiian say when we see the aircraft and promise nothing firm; Qatar names
- * its schedule's days. The flight checker's description, each flight page's
+ * A search result says when a flight's answer knows its aircraft by the rule
+ * the flight pages use (aircraft-timing.ts): United assigns it; Alaska and
+ * Hawaiian say when we see it; Qatar names its schedule's days. None promises
+ * a firm answer. The flight checker's description, each flight page's
  * and the route planner's closing words are held to it, as are the WebPage
  * JSON-LD copies a search engine also reads.
  */
 import { beforeAll, describe, expect, test } from "bun:test";
-import { flightDescriptionDateLine, plannerCheckLine } from "../src/airlines/aircraft-timing";
+import {
+  dateInvites,
+  flightDescriptionDateLine,
+  plannerCheckLine,
+} from "../src/airlines/aircraft-timing";
 import { SITES, type SiteConfig, siteAirline, verifierReadsWifi } from "../src/airlines/registry";
 import { aircraftTiming, oddsBeforeAircraft } from "../src/api/check-flight-core";
 import { QATAR_PUBLISHED_DAYS_FORWARD } from "../src/api/qatar-status";
 import { clampMetaDescription, createApp } from "../src/server/app";
 import { bodyOf, openSnapshot, readableText } from "./helpers";
+import { expectLastingDescription } from "./lasting-description";
 
 let app: ReturnType<typeof createApp>;
 beforeAll(() => {
@@ -56,15 +60,13 @@ async function page(site: SiteConfig, path: string) {
   return text;
 }
 
-/** Undated flight pages whose description is the fallback, not an assigned
- * plane's answer (that one names its aircraft and says nothing of timing). */
-async function fallbackFlightDescriptions(site: SiteConfig) {
+/** The first undated flight pages a site lists. */
+async function flightDescriptions(site: SiteConfig) {
   const sitemap = await page(site, "/sitemap.xml");
   const numbers = [...sitemap.matchAll(/\/check-flight\/([A-Z0-9]+)</g)].map((m) => m[1]);
   const found: ReturnType<typeof descriptions>[] = [];
   for (const fn of numbers.slice(0, 12)) {
-    const d = descriptions(await page(site, `/check-flight/${fn}`));
-    if (d.jsonLd.startsWith("Does ")) found.push(d);
+    found.push(descriptions(await page(site, `/check-flight/${fn}`)));
   }
   return found;
 }
@@ -133,39 +135,30 @@ describe("the flight checker's description", () => {
 });
 
 describe("each flight page's description", () => {
-  test("United's keeps its firm line", async () => {
-    for (const site of unitedLike) {
-      const found = await fallbackFlightDescriptions(site);
+  for (const site of flightSites) {
+    test(`${site.key}: asks for a date, whole, and promises no firm answer`, async () => {
+      const cfg = siteAirline(site);
+      const invites = dateInvites(aircraftTiming(cfg), cfg.shortName);
+      const found = await flightDescriptions(site);
       expect(found.length).toBeGreaterThan(0);
       for (const d of found) {
-        expect(d.jsonLd).toEndWith(
-          " Pick a date for a firm answer once aircraft assignments publish."
-        );
+        expectLastingDescription(d.meta);
+        expect(d.jsonLd).toBe(d.meta);
+        expect(invites.some((invite) => d.meta.endsWith(` ${invite}`))).toBe(true);
+        expect(d.meta).not.toMatch(/\bfirm/);
+        if (!unitedLike.includes(site)) expect(firmClaim(d.meta)).toBeNull();
       }
-    }
-  });
+    });
 
-  for (const site of others) {
-    test(`${site.key}: says when a date's answer reads its aircraft`, async () => {
-      const found = await fallbackFlightDescriptions(site);
-      expect(found.length).toBeGreaterThan(0);
-      for (const d of found) {
-        expect(d.jsonLd).toContain(" Pick a date for an answer from the aircraft");
-        expectTrueTiming(site, d.jsonLd);
-        expect(firmClaim(d.meta)).toBeNull();
-      }
-      // With no answer sentence before it, the timing line reaches a
-      // searcher whole: the clamped meta is the full text.
-      const bare = found.filter((d) => d.jsonLd.includes("Wi-Fi? Pick a date"));
-      if (site.key === "qatar") expect(bare.length).toBeGreaterThan(0);
-      for (const d of bare) {
-        expect(d.meta).toBe(d.jsonLd);
-        expectTrueTiming(site, d.meta);
-      }
+    test(`${site.key}: the whole invitation says when the answer reads its aircraft`, () => {
+      const cfg = siteAirline(site);
+      const [whole] = dateInvites(aircraftTiming(cfg), cfg.shortName);
+      if (unitedLike.includes(site)) expect(whole).toContain("assigned about 2 days before");
+      else expectTrueTiming(site, whole);
     });
   }
 
-  test("the longest bare fallback fits the clamp on every such site", () => {
+  test("a dated page's longest bare fallback fits the clamp on every such site", () => {
     for (const site of others) {
       const cfg = siteAirline(site);
       const longest = `Does ${cfg.name} ${cfg.iata}9999 (AAA → BBB) have free Starlink Wi-Fi? ${flightDescriptionDateLine(aircraftTiming(cfg), cfg.shortName)}`;

@@ -160,6 +160,23 @@ export const firmAnswer = (a: NamedPlane) =>
  * with none connected is "not yet", never our own no. */
 const typeWord = (p: number) => (p <= 0 ? "Not yet" : `${capitalize(sharePhrase(p))} chance`);
 
+/** A no that rests on our own reading of the plane. */
+export const readNo = (a: NamedPlane): boolean => !a.hasStarlink && !a.byType && !a.unconfirmed;
+
+/**
+ * firmAnswer beside a day's name, where no sentence follows to explain it: a
+ * bare "Planned" or "Not so far" would leave the reader to guess at what. An
+ * answer hours ahead says that it is today's plan and no promise.
+ */
+export function dayWord(a: NamedPlane): string {
+  if (a.byType) return a.byType.probability <= 0 ? "No Starlink yet" : firmAnswer(a);
+  if (!a.ahead) return firmAnswer(a);
+  if (a.ahead.unsure) {
+    return a.hasStarlink ? "Starlink planned for now" : "No Starlink plane so far";
+  }
+  return `${firmAnswer(a)}, as planned now`;
+}
+
 /** What the opening says in unheldSentence's place once a look-up has named
  * the plane: the same departure, with the answer where "Not known yet" stood.
  * `on` is unheldOn's. A type's count is the API's own sentence, which names
@@ -183,9 +200,11 @@ export function firmLead(
   const on = zonedLongDate(a.departure, a.departureZone);
   const counted = a.byType ? ` ${a.byType.counted}` : "";
   if (unheld) {
-    // The opening has just named the leg and the year; only what differs is said again.
+    // The opening has just named the leg and the year; only what differs is
+    // said again, and the leg where a day shown has another.
+    const oneLeg = !flight.days?.some((d) => d.departures.length > 1);
     const leg =
-      unheld.origin === a.origin && unheld.destination === a.destination
+      oneLeg && unheld.origin === a.origin && unheld.destination === a.destination
         ? ""
         : ` from ${a.origin} to ${a.destination}`;
     const year = zonedLongDate(unheld.expected, unheld.zone).slice(-6);
@@ -203,11 +222,13 @@ export const SWAP_CAVEAT =
 const SWAP_NOTE = "Aircraft can be swapped before departure.";
 
 /**
- * The same answer for the search description of a page that opens with
- * firmLead: the answer word, the tail and the aircraft phrase are firmLead's
- * own, so the snippet and the page cannot disagree. A search engine keeps a
- * snippet for days, so it stays dated twice (when the assignment was seen, and
- * the departure's day) and is true however late it is read. Dates are short
+ * The same answer for the share text (og:description) of a page that opens
+ * with firmLead: the answer word, the tail and the aircraft phrase are
+ * firmLead's own, so the preview and the page cannot disagree. A preview is
+ * kept for days, so it stays dated twice (when the assignment was seen, and
+ * the departure's day) and is true however late it is read. The search
+ * description is kept for weeks, where one day's answer is true but of no more
+ * use: it gives the usual one (usual.ts, usualDescription). Dates are short
  * to fit `max`, and the swap note is added only when the whole of it fits.
  * Where the page opens on a departure we hold no answer for, so does this:
  * that leg and day first, then the assigned one under its own date.
@@ -291,7 +312,7 @@ const shortLeg = (flight: FlightFacts, u: UnheldDeparture) =>
   u.origin === null ? flight.flightNumber : `${flight.flightNumber} ${u.origin}–${u.destination}`;
 
 /**
- * The search description of a page that opens with a cancelled departure and
+ * The share text of a page that opens with a cancelled departure and
  * holds no assigned one after it. `usual`: the page's figure for other dates,
  * said when the whole of it fits.
  */

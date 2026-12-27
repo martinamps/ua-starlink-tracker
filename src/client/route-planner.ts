@@ -17,13 +17,16 @@ import {
   flightLabel,
   formatDuration,
   monthDay,
+  noStarlinkPlaneSeen,
   probLabel,
   probTier,
   seenOnDays,
   weekdayName,
 } from "../components/ui/format";
+import { isoDateDaysAgo, unixNow } from "../database/sql/windows";
 import type { PlanVia } from "../observability/view-words";
 import { orList, placeCodeAirports } from "../utils/airport-aliases";
+import { unusedDateNote } from "../utils/board-date";
 import { readRoutePair } from "../utils/typed-route";
 import type { AirportBox, attachAirportBox } from "./airport-picker";
 import { esc } from "./esc";
@@ -85,6 +88,8 @@ interface Itinerary {
 interface Baseline {
   duration_hours?: number;
   duration_source?: "great_circle" | "sparse_history" | string;
+  /** No Starlink plane seen on the nonstop this week: `probability` is no odds of it. */
+  starlink_unseen?: boolean;
   probability: number;
   /** 0 when `probability` is a fleet share; absent from an answer cached before the key. */
   n_observations?: number;
@@ -110,7 +115,13 @@ export interface PlanBody {
   message?: string;
   /** The API's refusal of the search itself (an airport it does not know). */
   error?: string;
+  /** Sent, null included, once both airports are on record and the trip was planned. */
+  page?: unknown;
 }
+
+/** Said above the whole answer, the nonstop list included (unusedDateNote, scheduleNote). */
+export const dateNoteHtml = (note: string | null | undefined): string =>
+  note ? `<p class="mb-6 text-sm text-secondary text-pretty">${esc(note)}</p>` : "";
 
 const TIER_COLOR = {
   likely: "var(--color-success)",
@@ -306,6 +317,9 @@ function renderItinerary(it: Itinerary, rank: number): string {
  * at 94% reads as strictly better than a 5.7h nonstop. */
 function baselineHtml(b: Baseline | null | undefined): string {
   if (!b || typeof b.duration_hours !== "number") return "";
+  if (b.starlink_unseen) {
+    return `<div class="text-xs text-muted mb-3 leading-relaxed">${esc(noStarlinkPlaneSeen("United"))} Nonstop flying time: ~${fmtHours(b.duration_hours)}.</div>`;
+  }
   if (b.duration_source === "great_circle") {
     return `<div class="text-xs text-muted mb-3 leading-relaxed">No United nonstop on this pair, so every option connects (~${fmtHours(b.duration_hours)} straight-line for reference).</div>`;
   }
@@ -339,12 +353,39 @@ function baselineDay(b: Baseline): string {
   return ` · ${esc(monthDay(d.date))}: ${plane}`;
 }
 
-/** A dated plan no leg of which is on that day's schedule yet rests on what each flight usually does. */
-function scheduleNote(itins: Itinerary[]): string {
+/** Rows of a day this close may lack a plane because the airline runs none
+ * with Starlink there, not because its schedule is still to come. */
+const SCHEDULE_DAYS = 2;
+
+/**
+ * Said above the whole answer while the searched day's schedule is still to
+ * come: its times and odds are what each flight usually has. Any leg on that
+ * day's schedule, or known to be missing from it, says that we hold it.
+ *
+ * The nonstops are listed first and can name that day's planes before the
+ * connections do, so with one of them the note says that the day is in part.
+ * An answer of nonstops alone has no legs to tell by, and Alaska's have no
+ * day: there the note waits for a day beyond any schedule.
+ */
+export function scheduleNote(
+  itins: Itinerary[],
+  board: Pick<RouteFlightBoard, "date" | "flights"> | null,
+  nowSec = unixNow()
+): string | null {
   const legs = itins.flatMap((it) => it.legs);
-  const date = legs.find((l) => l.date)?.date;
-  if (!date || legs.some((l) => l.seen_on_date !== undefined)) return "";
-  return `<div class="text-xs text-muted mb-3 leading-relaxed">We don't have the ${esc(monthDay(date))} schedule yet. Times and odds are what each flight usually has, so check that it flies that day before you book.</div>`;
+  if (legs.some((l) => l.seen_on_date !== undefined)) return null;
+  const rows = board?.date ? board.flights : [];
+  const planes = rows.some((r) => r.assignment || r.usual_probability !== undefined);
+  const legDay = legs.find((l) => l.date)?.date;
+  const beyond =
+    board?.date && rows.length > 0 && board.date > isoDateDaysAgo(-SCHEDULE_DAYS, nowSec);
+  const day = legDay ?? (beyond && !planes ? board.date : null);
+  if (!day) return null;
+  const schedule = `the ${monthDay(day)} schedule`;
+  const said = planes
+    ? `We have only part of ${schedule} so far. A flight listed with no plane has its usual time and odds`
+    : `We don't have ${schedule} yet. Times and odds are what each flight usually has`;
+  return `${said}, so check that it flies that day before you book.`;
 }
 
 /** The card a one-sentence answer is drawn in. */
@@ -380,7 +421,7 @@ export function renderResults(
     return;
   }
   const baseline = itins.some((i) => i.via.length === 0) ? "" : baselineHtml(data.baseline);
-  out.innerHTML = `${baseline}${scheduleNote(itins)}${itins.map((it, i) => renderItinerary(it, i + 1)).join("")}`;
+  out.innerHTML = `${baseline}${itins.map((it, i) => renderItinerary(it, i + 1)).join("")}`;
 }
 
 /** The status the server answers past its per-minute cap on API calls from one address. */
@@ -680,8 +721,13 @@ export function wireRoutePlanner(): void {
     const ctrl = new AbortController();
     inFlight = ctrl;
     const date = dateInput?.value ?? "";
-    const query = `origin=${encodeURIComponent(origin)}&destination=${encodeURIComponent(dest)}${date ? `&date=${encodeURIComponent(date)}` : ""}`;
-    history.replaceState(null, "", `/route-planner?${query}`);
+    // A date the planner leaves out stays in the box and the address, so the
+    // link starts to use it once its day is near enough.
+    const dateNote = unusedDateNote(date);
+    const pair = `origin=${encodeURIComponent(origin)}&destination=${encodeURIComponent(dest)}`;
+    const dated = date ? `${pair}&date=${encodeURIComponent(date)}` : pair;
+    const query = dateNote ? pair : dated;
+    history.replaceState(null, "", `/route-planner?${dated}`);
     if (board) board.innerHTML = "";
     out.innerHTML = '<div class="text-center text-sm text-muted py-8">Finding flights…</div>';
     const boardReq = fetch(`/api/route-flights?${query}&history=1`, { signal: ctrl.signal })
@@ -692,7 +738,12 @@ export function wireRoutePlanner(): void {
       .then(([b, plan]) => {
         if (ctrl.signal.aborted) return;
         const rows = b ? renderRouteFlights(b) : "";
-        if (board) board.innerHTML = rows;
+        const note =
+          plan === "refused"
+            ? null
+            : ((plan.page !== undefined ? dateNote : null) ??
+              scheduleNote(plan.itineraries ?? [], b));
+        if (board) board.innerHTML = dateNoteHtml(note) + rows;
         if (plan === "refused") renderRefused(out);
         else {
           renderResults(out, plan, rows !== "");
@@ -712,10 +763,11 @@ export function wireRoutePlanner(): void {
           // has come, or the one sentence that stands in its place. A refusal
           // and a failure speak for themselves, as alerts.
           if (status) {
-            status.textContent =
+            const said =
               rows || plan.itineraries?.length
                 ? `Flights from ${origin} to ${dest} are listed below the form.`
                 : out.textContent;
+            status.textContent = note ? `${note} ${said}` : said;
           }
         }
         if (backInForm) return;

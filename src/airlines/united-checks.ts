@@ -74,6 +74,12 @@ export function noMayBeOldNote(site: string): string {
   return last ? `Our${last.slice(3)}, so a newer Starlink install may not show.` : "";
 }
 
+/** "has no Starlink" inside a sentence, of a plane our checks read: with the day once they have stopped. */
+export function hasNone(site: string): string {
+  const day = checksEndedOn(site);
+  return `has no Starlink${day ? ` by our last check of ${site}, on ${day}` : ""}`;
+}
+
 /** The "yet" of a label that says what our checks haven't done: only while one can still come. */
 export function notYet(): string {
   return stop ? "" : " yet";
@@ -109,9 +115,4 @@ export function assertUnitedCheckAllowed(url: string): void {
 export function afterNo(site: string): string {
   const note = noMayBeOldNote(site);
   return note && ` ${note}`;
-}
-
-/** unitedReadsClock in SQL, for a query that takes its clock as an expression. */
-export function unitedReadsClockSql(now: string): string {
-  return stop ? `MIN(${now}, ${stop.lastAnsweredAt})` : now;
 }

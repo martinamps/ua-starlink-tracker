@@ -1,7 +1,7 @@
 import { aircraftName } from "../airlines/aircraft-families";
 import { marketingFlightNumber } from "../airlines/flight-number";
 import { AIRLINES, type SiteConfig, verifierReadsWifi } from "../airlines/registry";
-import { checksEndedOn, lastCheckClause } from "../airlines/united-checks";
+import { checksEndedOn, lastCheckClause, notYet } from "../airlines/united-checks";
 import { firstReadNote } from "../database/first-read";
 import { listingNote, listingReadNote } from "../database/listing-note";
 import {
@@ -379,7 +379,7 @@ export default function NewlyEquippedPage({
       {reported && (
         <section className={SECTION}>
           <div className={PANEL}>
-            <div className={EYEBROW}>Reported, not yet confirmed</div>
+            <div className={EYEBROW}>{`Reported, not${notYet()} confirmed`}</div>
             {reported.length === 0 ? (
               <p className="text-sm text-muted">
                 None right now. An aircraft that the community fleet sheet lists with Starlink shows

@@ -10,7 +10,7 @@ import type {
   RouteFlightBoard,
   RouteFlightRow,
 } from "../api/route-flights";
-import { flightLabel, fmt, probTier } from "./ui/format";
+import { flightLabel, fmt, noStarlinkPlaneSeen, probTier } from "./ui/format";
 import { PROB_TIER_TONE, type Tone } from "./ui/tone-classes";
 
 const WEEKDAY_NAME: Record<string, string> = {
@@ -35,12 +35,13 @@ const UNCONFIRMED = "Not confirmed";
 
 export function assignedWords(a: RouteFlightAssignment): string {
   if (a.probably) return "Probably Starlink (listed, not yet verified)";
+  if (a.likely) return "Likely Starlink (listed, not confirmed)";
   if (a.unconfirmed) return "Not confirmed to have Starlink";
   return NOT_STARLINK[a.starlink] ?? "Starlink";
 }
 
 export function assignedTone(a: RouteFlightAssignment | null | undefined): Tone {
-  if (a?.probably) return "info";
+  if (a?.probably || a?.likely) return "info";
   if (a?.unconfirmed) return "warn";
   return a && a.starlink in NOT_STARLINK ? "neutral" : "success";
 }
@@ -49,6 +50,7 @@ export function assignedTone(a: RouteFlightAssignment | null | undefined): Tone 
 export function oddsCell(row: RouteFlightRow): string {
   const a = row.assignment;
   if (a?.probably) return "Probably";
+  if (a?.likely) return "Likely";
   if (a?.unconfirmed) return UNCONFIRMED;
   if (a) return NOT_STARLINK[a.starlink] ?? "Starlink";
   return row.odds_label;
@@ -125,7 +127,8 @@ export function hasVerifiedRow(board: RouteFlightBoard): boolean {
 
 /** The board's empty state, or null when it has rows. */
 export function emptyBoardMessage(board: RouteFlightBoard): string | null {
-  return board.flights.length > 0 ? null : "No nonstop seen this week.";
+  if (board.flights.length > 0) return null;
+  return board.starlink_unseen ? noStarlinkPlaneSeen(board.airline) : "No nonstop seen this week.";
 }
 
 /** The board without the numbers that no longer fly the leg: what a sentence

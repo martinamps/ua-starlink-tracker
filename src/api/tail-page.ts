@@ -40,7 +40,7 @@ import { routePlannerPath } from "../utils/airport-renames";
 import { airportTimezone } from "../utils/airport-tz";
 import { article } from "../utils/grammar";
 import { stationPhrase } from "../utils/mod-stations";
-import { wifiPhrase } from "../utils/reported-reason";
+import { unconfirmedNote, wifiPhrase } from "../utils/reported-reason";
 import { utcToday } from "../utils/sheet-mod-note";
 import { sheetRowDated } from "../utils/sheet-stamp";
 import { siteShowsAircraftNotWifi } from "./check-flight-core";
@@ -61,8 +61,10 @@ export interface TailFlightRow {
   flight_number: string;
   /** /check-flight/{number}, when that page serves. */
   flightHref: string | null;
+  origin: string;
+  destination: string | null;
   route: string;
-  /** /route-planner/{origin}/{destination}, when the pair is a clean one. */
+  /** /route-planner/{origin}/{destination}, when that page serves. */
   routeHref: string | null;
   /** "Mon, Nov 23" and "8:15 AM CST", local to the departure airport. */
   day: string;
@@ -292,24 +294,39 @@ export function tailWord(r: TailRecord, site: string): { verdict: string; tone: 
   return { verdict, tone };
 }
 
-const contradictedSentence = (tail: string, site: string, wifi: string | null) =>
-  lastCheckClause(site)
-    ? `The community fleet sheet lists ${tail} with Starlink, but when we last checked, ${site} showed ${wifiPhrase(wifi)}.`
-    : `The community fleet sheet lists ${tail} with Starlink, but our own check of ${site} read ${wifiPhrase(wifi)}.`;
+/** What the sheet lists and what our check read, in the sentence its flights give too. */
+function contradictedSentence(r: TailRecord, site: string): string {
+  const listed = r.sheetListing;
+  return unconfirmedNote(
+    {
+      TailNumber: r.tail,
+      observed_wifi: listed?.observed_wifi ?? r.otherWifi,
+      settled_wifi: listed?.settled_wifi ?? null,
+      last_read_at: listed?.last_read_at ?? null,
+      last_read_wifi: listed?.last_read_wifi ?? null,
+    },
+    site
+  );
+}
+
+/** After a contradictedSentence, which already gives the day of our last check. */
+const someReadStarlink = ({ checks }: TailRecord, last: string | null) =>
+  `${fmt(checks.starlink)} of our ${fmt(checks.total)} checks read Starlink on this plane${last ? "" : "; this page changes when they settle on it"}.`;
 
 /**
  * For a listing whose reads "have not settled" while the rows below show a
  * "Settled reading": that row is the roster's verdict on the plane, and the
  * unsettled one is the listing's. Empty when the row is not shown.
  */
-function settledRowNote(r: TailRecord): string {
+function settledRowNote(r: TailRecord, site: string): string {
   const { fleet, listing } = r;
   if (!fleet?.verified_at || !fleet.verified_wifi) return "";
   const listedSec = listing?.found ? Date.parse(`${listing.found}T00:00:00Z`) / 1000 : Number.NaN;
   const reading = `The settled reading below, ${wifiPhrase(fleet.verified_wifi)},`;
+  const yet = lastCheckClause(site) ? "" : " yet";
   return fleet.verified_at < listedSec
     ? ` ${reading} was made before we saw the listing.`
-    : ` ${reading} is our verdict on the plane; no verdict of ours stands on the listing itself yet.`;
+    : ` ${reading} is our verdict on the plane; no verdict of ours stands on the listing itself${yet}.`;
 }
 
 /**
@@ -437,7 +454,7 @@ function caseAnswer(
         const before =
           unchecked && r.fleet?.verified_wifi
             ? ` Our last settled reading, ${wifiPhrase(r.fleet.verified_wifi)}, dates from before we saw the listing.`
-            : settledRowNote(r);
+            : settledRowNote(r, site);
         return {
           answer: unchecked
             ? `The community fleet sheet lists ${tail} with Starlink. We have not checked it on ${site} since we first saw the listing.`
@@ -447,21 +464,18 @@ function caseAnswer(
             : `${count} We have not confirmed that it has Starlink; this page changes when our own check reads it.${before}`,
         };
       }
-      const read =
-        r.checks.starlink === 0
-          ? "Our checks never read Starlink on this plane"
-          : `${fmt(r.checks.starlink)} of our ${fmt(r.checks.total)} checks read Starlink on this plane`;
       return {
-        answer: contradictedSentence(tail, site, r.otherWifi),
-        note: last
-          ? reason === "no_wifi"
-            ? `${count} ${read}, and ${last}.`
-            : `${count} An airline's site can take several days to show a new install, and ${last}, so that reading may be out of date.`
-          : reason === "no_wifi"
-            ? r.checks.starlink === 0
-              ? `${count} Our check has never read Starlink on this plane; this page changes when it does.`
-              : `${count} ${read}; this page changes when they settle on it.`
-            : `${count} An airline's site can take several days to show a new install; this page changes when our check agrees.`,
+        answer: contradictedSentence(r, site),
+        note:
+          reason === "no_wifi"
+            ? r.checks.starlink > 0
+              ? `${count} ${someReadStarlink(r, last)}`
+              : last
+                ? `${count} Our checks never read Starlink on this plane.`
+                : `${count} Our check has never read Starlink on this plane; this page changes when it does.`
+            : last
+              ? `${count} An airline's site can take several days to show a new install, so that reading may be out of date.`
+              : `${count} An airline's site can take several days to show a new install; this page changes when our check agrees.`,
       };
     }
     case "observed":
@@ -474,10 +488,13 @@ function caseAnswer(
       // names the listing. The answer stays "No" and the page out of search.
       if (r.sheetListing) {
         return {
-          answer: contradictedSentence(tail, site, r.sheetListing.observed_wifi ?? r.otherWifi),
-          note: last
-            ? `It is not in our count: our checks did not agree with the listing, and ${last}.`
-            : "It is not in our count: our check has not agreed with the listing. This page changes if it does.",
+          answer: contradictedSentence(r, site),
+          note:
+            r.checks.starlink > 0
+              ? `It is not in our count. ${someReadStarlink(r, last)}`
+              : last
+                ? "It is not in our count: our checks did not agree with the listing."
+                : "It is not in our count: our check has not agreed with the listing. This page changes if it does.",
         };
       }
       if (last) {
@@ -622,14 +639,19 @@ function planeFacts(r: TailRecord, cfg: AirlineConfig, typeHref: string | null):
   return facts;
 }
 
-function flightRow(f: TailFlight, opts: TailPageOptions): TailFlightRow {
+function flightRow(f: TailFlight, reader: ScopedReader, opts: TailPageOptions): TailFlightRow {
   const at = zonedDeparture(f.departure_time, airportTimezone(f.origin));
   const pair = tailFlightPair(f);
   return {
     flight_number: f.flight_number,
     flightHref: opts.flightLinks && f.linkable ? `/check-flight/${f.flight_number}` : null,
+    origin: f.origin,
+    destination: f.destination,
     route: f.destination ? `${f.origin} to ${f.destination}` : `from ${f.origin}`,
-    routeHref: opts.routeLinks && pair ? routePlannerPath(pair.origin, pair.destination) : null,
+    routeHref:
+      opts.routeLinks && pair && reader.routeHasData(pair.origin, pair.destination)
+        ? routePlannerPath(pair.origin, pair.destination)
+        : null,
     day: at.day,
     time: at.time,
     departure_time: f.departure_time,
@@ -838,9 +860,9 @@ export function buildTailPage(
     upcoming: upcoming
       .filter((f) => f.departure_time >= nowSec)
       .slice(0, TAIL_FLIGHT_ROWS)
-      .map((f) => flightRow(f, opts)),
+      .map((f) => flightRow(f, reader, opts)),
     upcomingTotal: upcoming.length,
-    recent: recent.slice(0, TAIL_FLIGHT_ROWS).map((f) => flightRow(f, opts)),
+    recent: recent.slice(0, TAIL_FLIGHT_ROWS).map((f) => flightRow(f, reader, opts)),
     recentTotal: recent.length,
     recentDays: TAIL_RECENT_DAYS,
     departures: {

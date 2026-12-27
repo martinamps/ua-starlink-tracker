@@ -21,11 +21,13 @@ import type { Database } from "bun:sqlite";
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
 import { noShare } from "../src/airlines/ahead-shares";
 import { AIRLINES, SITES } from "../src/airlines/registry";
+import { setUnitedChecksStop } from "../src/airlines/united-checks";
 import { plannerStoredNo, resolveFlightVerdict, storedNoOn } from "../src/api/check-flight-core";
 import { setAssignmentFetcher } from "../src/api/flight-verdict";
 import { buildRouteFlightBoard } from "../src/api/route-flights";
 import { renderResults } from "../src/client/route-planner";
 import { monthDay } from "../src/components/ui/format";
+import { longDate } from "../src/components/ui/format";
 import { departureLocalDate } from "../src/database/assignment-log";
 import { createReaderFactory } from "../src/database/reader";
 import { DAY_SEC, unixNow } from "../src/database/sql/windows";
@@ -251,6 +253,36 @@ describe("a dated plan weighs the nonstop by its odds that day", () => {
     expect(text).toContain("SFO");
     expect(text).not.toContain("Book the UA600 nonstop");
   });
+});
+
+test("once our checks have stopped, a nonstop's plane without Starlink is dated", async () => {
+  const lastAnsweredAt = now - DAY_SEC;
+  const dated = `has no Starlink by our last check of united.com, on ${longDate(lastAnsweredAt)}`;
+  setAssignmentFetcher(async () => []);
+  const db = seedLaxOrd("no_starlink");
+  const app = createApp(db);
+  const said = async (d: string) => {
+    const args = { origin: "LAX", destination: "ORD", date: d };
+    const { text } = await mcpTool(app, UA, "plan_starlink_itinerary", args);
+    const board = await jsonOf(app, `/api/route-flights?${new URLSearchParams(args)}`, UA);
+    return { text, note: board.note as string };
+  };
+  try {
+    setUnitedChecksStop({ lastAnsweredAt });
+    const stopped = await said(day(1));
+    expect(stopped.text).toContain(`on N201UA, which ${dated} — planes can be swapped`);
+    expect(stopped.note).toEndWith(
+      `Planes can be swapped before departure. Our last check of united.com was on ${longDate(lastAnsweredAt)}, so a newer Starlink install may not show.`
+    );
+    setUnitedChecksStop(null);
+    const running = await said(day(1));
+    expect(running.text).toContain("on N201UA, which has no Starlink — planes can be swapped");
+    expect(running.note).toEndWith("Planes can be swapped before departure.");
+  } finally {
+    setUnitedChecksStop(null);
+    setAssignmentFetcher(null);
+    db.close();
+  }
 });
 
 describe("a nonstop with nothing held for that day keeps its logged odds", () => {

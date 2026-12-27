@@ -16,6 +16,7 @@
 import type { Database } from "bun:sqlite";
 import { afterAll, beforeAll, beforeEach, describe, expect, setSystemTime, test } from "bun:test";
 import { SITES } from "../src/airlines/registry";
+import { setUnitedChecksStop } from "../src/airlines/united-checks";
 import { esc } from "../src/client/esc";
 import { renderResults } from "../src/client/route-planner";
 import { departureLocalDate } from "../src/database/assignment-log";
@@ -341,7 +342,7 @@ describe("a flight whose Starlink plane was taken off it", () => {
     expect(flights(search(TOMORROW).itineraries)).toEqual(["UA1000+UA1001"]);
   });
 
-  test("one another plane was found on keeps that day's time", () => {
+  test("one another plane was found on keeps that day's time", async () => {
     for (const f of [OMA_DEN, DEN_SEA]) flown(f);
     plan(DEN_SEA, 1);
     // The first leg flies on a plane without Starlink, 25 minutes late on its usual time.
@@ -349,6 +350,16 @@ describe("a flight whose Starlink plane was taken off it", () => {
     const [trip] = search(TOMORROW).itineraries;
     expect(trip.legs[0].seen_on_date).toBe(true);
     expect(trip.legs[0].typical_departure).toBe("10:25 AM");
+    // The tool says so of that leg, with the day of our last check once they have stopped.
+    const ask = { origin: "OMA", destination: "SEA", date: TOMORROW };
+    const said = async () =>
+      (await mcpTool(createApp(db), UA, "plan_starlink_itinerary", ask)).text;
+    expect(await said()).toContain("now, N900UA, has no Starlink, so the trip's");
+    setUnitedChecksStop({ lastAnsweredAt: Date.parse("2026-12-20T17:42:11Z") / 1000 });
+    expect(await said()).toContain(
+      "now, N900UA, has no Starlink by our last check of united.com, on December 20, 2026, so the trip's"
+    );
+    setUnitedChecksStop(null);
   });
 });
 

@@ -75,7 +75,10 @@ export const EARLIER_COUNTS: Readonly<Record<string, readonly EarlierCount[]>> =
     {
       count: 65,
       by: "report",
-      fact: { asOf: "2026-10-26", opens: "Emirates has introduced Starlink on 65 aircraft" },
+      fact: {
+        asOf: "2026-10-26",
+        opens: "In October 2026, Emirates had Starlink on 65 aircraft",
+      },
     },
     {
       count: 74,

@@ -246,7 +246,7 @@ export const UA_REPORTED_CASES: readonly ReportedCase[] = [
     evidence: { listed: UNREAD_LISTING, fleet: { starlink_status: "negative" } },
     until: "our checks read Starlink on it",
     stopped: UNTIL_CHECKED_AGAIN,
-    shown: `Its own page, its flights and the newly equipped page say "Not confirmed" for up to ${REPORTED_MAX_AGE_DAYS} days after we first saw the listing, and "No" from then on.`,
+    shown: `Its own page, its flights and the newly equipped page say "Not confirmed". They say "No" once a check made more than ${REPORTED_MAX_AGE_DAYS} days after we first saw the listing still doesn't read Starlink. Time alone never turns it into "No".`,
   },
   {
     when: "The spreadsheet's own note says the aircraft is still being fitted",
@@ -349,7 +349,7 @@ export const UA_VERIFIED_SENTENCE =
  * own numbers. Both held by the same test.
  */
 export const UA_RECONCILE_SENTENCE =
-  "Once an hour we reconcile the sources. A settled reading of ours wins: once our checks settle on another Wi-Fi system for an aircraft, or on none, it comes out of the total. A later listing in the spreadsheet can bring it back, as above. Apart from the ferry flights above, there is one exception, because united.com has at times named another system on aircraft it had listed with Starlink for weeks. An aircraft that has read Starlink at least three times, over three days or more, stays in while the spreadsheet lists it, even if later checks read another system or none. Without that listing it comes out after 30 days with no Starlink read and at least ten reads of another system.";
+  "Once an hour we reconcile the sources. A settled reading of ours wins: once our checks settle on another Wi-Fi system for an aircraft, or on none, it comes out of the total. A later listing in the spreadsheet can bring it back, as above. Apart from the ferry flights above, there is one exception, because united.com has at times named another system on aircraft it had listed with Starlink for weeks. An aircraft that has read Starlink at least three times, over three days or more, stays in while the spreadsheet lists it, even if later checks read another system or none. Without that listing it comes out after at least ten reads of another system, the newest of them 30 days or more after its last Starlink read.";
 
 /** United's three sentences above, once our checks of united.com have stopped. */
 function unitedChecksAfter(ended: string) {

@@ -1,5 +1,6 @@
 /**
- * A flight number's latest departures, each with the plane we last saw on it
+ * A flight number's latest departures, each with the plane that flew it, or
+ * the one it was assigned where we last saw that plane long before it left,
  * and whether that plane has Starlink now: what its odds rest on, set out so a
  * traveller can count it. The same per-leg departures the route board's
  * history card lists (predictLegDraws), merged across the number's legs.
@@ -32,6 +33,9 @@ export interface LatestFlight {
   starlink: boolean;
   /** It is counted on a listing our checks haven't verified: "Probably". */
   probably?: true;
+  /** We last saw it on the flight too long before departure to say it flew
+   * (seenNearDeparture, where the dated page says "was assigned" at most). */
+  assigned?: true;
   /** It is on the sheet's list and doesn't count, and its own page says "Not
    * confirmed": neither a yes nor a no, as among the next departures. */
   unconfirmed?: true;
@@ -73,6 +77,7 @@ export function latestFlights(
         tail: d.tail,
         type: d.type ? aircraftName(d.type) : null,
         starlink: d.equipped,
+        ...(d.assigned ? { assigned: true as const } : {}),
         ...(d.equipped && unverified.has(d.tail) ? { probably: true as const } : {}),
       });
     }

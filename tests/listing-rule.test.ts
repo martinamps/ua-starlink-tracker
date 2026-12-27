@@ -26,6 +26,7 @@ import {
   overDailyLimit,
 } from "../src/database/listing-rule";
 import { createReaderFactory } from "../src/database/reader";
+import { recordSourceSuccess } from "../src/database/source-health";
 import { equippedSql } from "../src/database/sql/equipped";
 import type { FleetStats } from "../src/types";
 import { addFleet, makeFreshDb, utc } from "./helpers";
@@ -179,6 +180,31 @@ describe.each([
       }
       db.close();
     }
+  });
+
+  test("keeps its count after our first Starlink read, however old that read grows", () => {
+    const db = start({ status: "negative", wifi: "Viasat" });
+    for (const d of [8, 6, 4]) read(db, X, T0 - d * DAY, "Viasat");
+    sheet(db, T0, [X]);
+    sheet(db, T0 + 2 * DAY, [X]);
+    expect(counts(db, X)).toBe(true);
+    read(db, X, T0 + 3 * DAY, "Starlink");
+    for (const d of [3, 7, 12, 20, 31, 60]) {
+      setSystemTime(new Date((T0 + d * DAY + HOUR) * 1000));
+      recordSourceSuccess(db, "sheet_scrape", "UA");
+      sheet(db, T0 + d * DAY + HOUR, [X]);
+      expect(counts(db, X), `day ${d}`).toBe(true);
+    }
+    // Nor does an import that has gone stale take it off.
+    setSystemTime(new Date((T0 + 62 * DAY) * 1000));
+    reconcileConsensus(db);
+    expect(counts(db, X)).toBe(true);
+    // A read of another system does.
+    read(db, X, T0 + 62 * DAY, "Viasat");
+    read(db, X, T0 + 62 * DAY + HOUR, "Viasat");
+    sheet(db, T0 + 62 * DAY + 2 * HOUR, [X]);
+    expect(counts(db, X)).toBe(false);
+    db.close();
   });
 
   test("waits while the progress workbook has it in the shop or awaiting verification", () => {

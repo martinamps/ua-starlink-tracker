@@ -1568,6 +1568,7 @@ describe("an aircraft the lookup named and we could not read is not the band's a
     // Finding 2b of the second look: the two predict surfaces answer from the
     // number alone and still said ~100% for an aircraft the lookup could not read.
     describe("the predict surfaces read the mark too", () => {
+      const FLAT_YES = /Yes: every Hawaiian-operated/;
       const predictPath = "/api/predict-flight?flight_number=AS812";
       const predictTool = (app: ReturnType<typeof createApp>, host: string, date?: string) =>
         mcpTool(app, host, "predict_flight_starlink", {
@@ -1584,7 +1585,7 @@ describe("an aircraft the lookup named and we could not read is not the band's a
           const flatYes = await jsonOf(app, predictPath, host);
           expect(flatYes.probability).toBe(1);
           const flatText = (await predictTool(app, host, DATE)).text;
-          expect(flatText).toMatch(/100%/);
+          expect(flatText).toMatch(FLAT_YES);
 
           await afterLookup(app, [tailUnread]);
           const rest = await jsonOf(app, predictPath, host);
@@ -1595,7 +1596,7 @@ describe("an aircraft the lookup named and we could not read is not the band's a
           for (const date of [DATE, undefined]) {
             const mcp = await predictTool(app, host, date);
             expect(mcp.text).toContain("could not read");
-            expect(mcp.text).not.toMatch(/100%/);
+            expect(mcp.text).not.toMatch(FLAT_YES);
             expect(mcp.isError).toBeFalsy();
           }
           // Another number, and the tool asked about another date, keep theirs.
@@ -1626,7 +1627,7 @@ describe("an aircraft the lookup named and we could not read is not the band's a
           [utcDay((now - 3 * DAY) * 1000), now - 3 * DAY]
         );
         expect(await jsonOf(app, predictPath, HUB_HOST)).toEqual(flatYes);
-        expect((await predictTool(app, HUB_HOST)).text).toMatch(/100%/);
+        expect((await predictTool(app, HUB_HOST)).text).toMatch(FLAT_YES);
         db.close();
       });
 
@@ -1637,7 +1638,7 @@ describe("an aircraft the lookup named and we could not read is not the band's a
         const flatYes = await jsonOf(app, predictPath, HUB_HOST);
         db.run("DROP TABLE unread_aircraft_log");
         expect(await jsonOf(app, predictPath, HUB_HOST)).toEqual(flatYes);
-        expect((await predictTool(app, HUB_HOST, DATE)).text).toMatch(/100%/);
+        expect((await predictTool(app, HUB_HOST, DATE)).text).toMatch(FLAT_YES);
         db.close();
       });
     });
@@ -1857,8 +1858,12 @@ describe("a date in a headline is never split across lines", () => {
     logged(db, "AS121", UNLISTED.b787, 1);
     logged(db, "AS121", tail("b787", 1), 2);
     const page = await bodyOf(app, "/check-flight/AS121", AS_HOST);
-    const lede = page.text.slice(page.text.indexOf("Not yet: "));
-    expect(lede.slice(0, 400)).toContain(`(${formatFactDate(CHART_DATE).replaceAll(" ", NBSP)})`);
+    const whole = formatFactDate(CHART_DATE).replaceAll(" ", NBSP);
+    const lede = page.text.slice(page.text.indexOf("AS121 usually flies planes without"));
+    expect(lede.slice(0, 400)).toContain(`had Starlink on ${whole}.`);
+    // The whole account behind it keeps the chart's date whole too.
+    const account = page.text.slice(page.text.indexOf("data-account"));
+    expect(account.slice(0, 700)).toContain(`(${whole})`);
     db.close();
   });
 });

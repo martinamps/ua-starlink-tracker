@@ -258,8 +258,9 @@ function seed(db: Database, planes: readonly Plane[], now: number, ended = ENDED
 }
 
 describe("no verdict changes because the readings grew old", () => {
-  // Each would settle another way once its oldest readings left a 30-day
-  // window that moved on: the first would lose its yes, the second gain one.
+  // The second would settle another way once its oldest readings left a 30-day
+  // window that moved on. The first, listed and read otherwise, is one that
+  // time alone never settles (contradictedSentence), stop or no stop.
   const PLANES: Plane[] = [
     {
       tail: "N20001",
@@ -295,9 +296,9 @@ describe("no verdict changes because the readings grew old", () => {
     for (const days of [1, 15, 28, 29, 31, 60, 400]) {
       expect(verdicts(db, ENDED + days * DAY)).toEqual(atTheStop);
     }
-    // Without the stop the same readings settle both the other way on day 15.
+    // Without the stop the same readings settle the second to a yes on day 15.
     setUnitedChecksStop(null);
-    expect(verdicts(db, ENDED + 15 * DAY)).toEqual([V, S]);
+    expect(verdicts(db, ENDED + 15 * DAY)).toEqual([null, S]);
     db.close();
   });
 
@@ -528,7 +529,7 @@ test("the page's own look-up of the next flight says that a no may be old, never
     hasStarlink: starlink,
     verified_wifi: V,
   });
-  const trust = (yes: boolean, noMayBeOld?: string) =>
+  const found = (yes: boolean, noMayBeOld?: string) =>
     nextFlightAnswer(
       { ...ask, noMayBeOld } as NextFlightAsk,
       (yes
@@ -541,9 +542,13 @@ test("the page's own look-up of the next flight says that a no may be old, never
           }
         : { hasStarlink: false, fallback: { segments: [seg(false)] } }) as never,
       LATER
-    )?.trust;
-  expect(trust(false, "It may be old.")).toBe(`${trust(false)} It may be old.`);
-  expect(trust(true, "It may be old.")).toBe(trust(true) as string);
+    );
+  expect(found(false, "It may be old.")).toEqual({
+    ...found(false),
+    old: "It may be old.",
+  } as never);
+  expect(found(true, "It may be old.")).toEqual(found(true) as never);
+  expect(found(false)?.old).toBeUndefined();
 });
 
 describe("what stands in for a check falls quiet", () => {
@@ -820,7 +825,7 @@ describe("no page, feed or tool answer says that we check united.com", () => {
     /\b(checked|verified) (one aircraft at a time |plane by plane )?(on|against) united\.com(?! (until|up to|by) )/i,
     /not (yet )?(verified|checked)( yet)? (on|against) united\.com(?! by )/i,
     /on united\.com yet/i,
-    /\bnot (checked|verified|settled) yet\b|\bnot yet checked\b|\b(verified( by us)?|Starlink read) yet\b/i,
+    /\bnot (checked|verified|settled|confirmed) yet\b|\bnot yet (checked|confirmed)\b|\b(verified( by us)?|Starlink read) yet\b/i,
     /\b(our|this tracker's) (own )?checks?\b[^.]*\b(still reads?|has not confirmed it yet|have not (settled|confirmed|read)( [a-z]+){0,3} yet|reads it|agrees|run all day)\b/i,
     /united\.com continuously|every few days|\bchecks a day\b/i,
     /when our (own )?check (reads|agrees)|until our check(?!s of united\.com ended)|after our check/i,
@@ -849,6 +854,9 @@ describe("no page, feed or tool answer says that we check united.com", () => {
       [HOSTS[0], `/check-flight/UA1009/${tomorrow}`, mayBeOld],
       [HOSTS[0], "/check-flight/UA1009", mayBeOld],
       [HOSTS[0], "/install-rate", mayBeOld],
+      [HOSTS[0], "/route-planner", mayBeOld],
+      [HOSTS[0], "/check-trip", mayBeOld],
+      [HOSTS[1], "/check-trip", mayBeOld],
       [HOSTS[0], `/cal/UA1009/${tomorrow}.ics`, mayBeOld],
       [HOSTS[1], `/api/check-any-flight?flight_number=UA1009&date=${tomorrow}`, mayBeOld],
       // The sheet's day counts a plane here, so no day of a check is needed.

@@ -352,6 +352,7 @@ export function TypeShareList({
   notYetLabel = "Not yet",
   linkNotYet = false,
   airlineCounts,
+  chart,
 }: {
   families: FleetFamily[];
   typeLinks: Map<string, FleetTypeLink>;
@@ -362,6 +363,10 @@ export function TypeShareList({
   linkNotYet?: boolean;
   /** /fleet's rows that give the airline's own count, as their type pages do. */
   airlineCounts?: ReadonlyMap<string, AirlineTypeCount>;
+  /** The airline's own chart: connected aircraft per type it has a line for.
+   * A type with a line at 0 is then "none yet" by its count, and one without
+   * a line is said to be left out; `notYetLabel` keeps the rest. */
+  chart?: { owner: string; connected: ReadonlyMap<string, number> } | null;
 }) {
   const shown = families.filter((f) => f.family !== "unknown" && !f.outsideProgramme);
   const n = (f: FleetFamily) => typeRowFigure(f, airlineCounts).n;
@@ -369,9 +374,47 @@ export function TypeShareList({
     .filter((f) => n(f) > 0)
     .sort((a, b) => n(b) / b.total - n(a) / a.total || b.total - a.total);
   if (lit.length === 0) return null;
-  const notYet = shown
-    .filter((f) => n(f) === 0)
-    .map((f) => ({ label: familyLabel(f.family, typeLinks), link: typeLinks.get(f.family) }));
+  const notYet = shown.filter((f) => n(f) === 0);
+  const charted = (f: FleetFamily) => chart?.connected.get(f.family);
+  const label = (f: FleetFamily) => familyLabel(f.family, typeLinks);
+  const names = (fs: FleetFamily[]) =>
+    linkNotYet
+      ? fs.map((f, i) => {
+          const link = typeLinks.get(f.family);
+          return (
+            <Fragment key={f.family}>
+              {i > 0 && ", "}
+              {link ? (
+                <a href={`/fleet/${link.slug}`} className={`${LINK} whitespace-nowrap`}>
+                  {label(f)}
+                </a>
+              ) : (
+                <span className="whitespace-nowrap">{label(f)}</span>
+              )}
+            </Fragment>
+          );
+        })
+      : fs.map(label).join(", ");
+  const none = notYet.filter((f) => charted(f) === 0);
+  const leftOut = chart ? notYet.filter((f) => charted(f) === undefined) : [];
+  const unnamed = notYet.filter((f) => !none.includes(f) && !leftOut.includes(f));
+  const lines = [
+    none.length > 0 && (
+      <>
+        None yet, by {chart?.owner}'s count: {names(none)}
+      </>
+    ),
+    unnamed.length > 0 && (
+      <>
+        {notYetLabel}: {names(unnamed)}
+      </>
+    ),
+    leftOut.length > 0 && (
+      <>
+        {chart?.owner}'s count leaves out the {names(leftOut)}
+      </>
+    ),
+  ].filter(Boolean);
   return (
     <div id="home-type-shares" className="mt-6 border-t border-subtle pt-4">
       <div className="flex flex-wrap items-baseline justify-between gap-x-3">
@@ -400,21 +443,14 @@ export function TypeShareList({
       </ul>{" "}
       {notYet.length > 0 && (
         <p className="mt-2 text-sm text-muted text-pretty">
-          {notYetLabel}:{" "}
-          {linkNotYet
-            ? notYet.map((t, i) => (
-                <Fragment key={t.label}>
-                  {i > 0 && ", "}
-                  {t.link ? (
-                    <a href={`/fleet/${t.link.slug}`} className={LINK}>
-                      {t.label}
-                    </a>
-                  ) : (
-                    t.label
-                  )}
-                </Fragment>
-              ))
-            : notYet.map((t) => t.label).join(", ")}
+          {lines.map((line, i) => (
+            // biome-ignore lint/suspicious/noArrayIndexKey: a fixed order, never reordered
+            <Fragment key={i}>
+              {i > 0 && ". "}
+              {line}
+            </Fragment>
+          ))}
+          {lines.length > 1 && "."}
         </p>
       )}
     </div>

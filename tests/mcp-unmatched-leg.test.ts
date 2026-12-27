@@ -171,7 +171,7 @@ describe("MCP check_flight on an unmatched leg", () => {
 
   test("a number we hold nothing for keeps the estimate", async () => {
     const text = await mcpText(UA, {
-      flight_number: "UA9876",
+      flight_number: "UA2876",
       date: NEXT,
       origin: "SFO",
       destination: "DEN",

@@ -471,8 +471,8 @@ describe("Alaska: a newer tail read under the operator's spelling outranks a sig
         HUB
       );
       const answer = JSON.parse(check.text) as { hasStarlink: boolean | null; confidence: string };
-      const verifiedYes = answer.hasStarlink === true && answer.confidence === "verified";
-      expect(verifiedYes).toBe(c.checkSays ?? c.confirmed);
+      const firmYes = answer.hasStarlink === true && answer.confidence === "type";
+      expect(firmYes).toBe(c.checkSays ?? c.confirmed);
     });
   }
 });

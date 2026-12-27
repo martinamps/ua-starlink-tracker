@@ -10,6 +10,7 @@
 import type { Database } from "bun:sqlite";
 import { afterAll, beforeAll, beforeEach, describe, expect, test } from "bun:test";
 import { SITES } from "../src/airlines/registry";
+import { setUnitedChecksStop } from "../src/airlines/united-checks";
 import { setAssignmentFetcher, setRouteFetcher } from "../src/api/flight-verdict";
 import { createApp } from "../src/server/app";
 import { addFleet, addFlight, addPlane, jsonOf, makeFreshDb, postMcp } from "./helpers";
@@ -151,6 +152,13 @@ describe("MCP check_flight on a leg the lookup put on an unchecked tail", () => 
       /\n\nThe other legs we hold for UA500 on .+ not an answer for ORD → CLE:\n- LAX → ORD, /
     );
     expect(text).not.toMatch(UNCHECKED_LINE);
+    // A leg on a plane without Starlink is a no: dated once our checks have stopped.
+    const old = /, not Starlink\n\nOur last check of united\.com was on .+ may not show\.$/;
+    expect(text).not.toMatch(old);
+    setUnitedChecksStop({ lastAnsweredAt: Date.now() / 1000 });
+    const args = { flight_number: "UA457", date: DATE, origin: "ORD", destination: "CLE" };
+    expect(await mcpText(UA, args)).toMatch(old);
+    setUnitedChecksStop(null);
     // One leg and nothing else held: no list at all.
     const alone = await mcpText(UA, { flight_number: "UA503", date: DATE, origin: "ORD" });
     expect(alone).not.toContain("The other legs we hold");

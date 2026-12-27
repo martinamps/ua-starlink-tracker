@@ -17,7 +17,14 @@ export const unseenLead = (fn: string, u: UnseenFlight, nowSec: number): string 
     ? `We haven't seen ${fn} fly`
     : `We haven't seen ${fn} since ${monthDay(u.lastSeen, nowSec)}`;
 
+/**
+ * After "We haven't seen UA954 yet." A flight that hasn't started, or that
+ * nobody has looked up, reads the same here as a typing slip, so a passenger
+ * whose booking has the number isn't told to doubt it.
+ */
+export const BOOKING_CHECK = "If it's on your booking, the number is right. If not, check it.";
+
 export const unseenRule = (u: UnseenFlight): string =>
   u.lastSeen === null
-    ? "Check the number. If it's right, every aircraft that flies it has Starlink."
+    ? "If it's on your booking, the number is right, and every aircraft that flies it has Starlink. If it isn't, check the number."
     : "It may no longer fly. If it does, every aircraft that flies it has Starlink.";

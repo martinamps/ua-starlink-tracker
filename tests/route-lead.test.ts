@@ -12,7 +12,6 @@ import {
   type RouteFlightBoard,
   type RouteFlightRow,
   buildRouteFlightBoard,
-  routeBoardDateOk,
 } from "../src/api/route-flights";
 import { bestOddsRow, upcomingStarlink } from "../src/components/route-flights-copy";
 import { zonedShortDate } from "../src/components/ui/format";
@@ -20,6 +19,7 @@ import { createReaderFactory } from "../src/database/reader";
 import { createApp, routeLead, routeMetaDescription } from "../src/server/app";
 import { routePairLabel } from "../src/utils/airport-places";
 import { airportTimezone } from "../src/utils/airport-tz";
+import { routeBoardDateOk } from "../src/utils/board-date";
 import { addFlight, addPlane, makeFreshDb, req } from "./helpers";
 
 const UA = SITES.united.canonicalHost;

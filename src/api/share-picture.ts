@@ -126,6 +126,7 @@ const ANSWER_FIGURE: Record<
 > = {
   yes: { figure: "Yes", tone: "success", caption: FLIGHT_QUESTION },
   probably: { figure: "Probably", tone: "info", caption: FLIGHT_QUESTION },
+  likely_yes: { figure: "Likely yes", tone: "info", caption: FLIGHT_QUESTION },
   // A yes for some legs prints those legs, never a bare yes.
   partial: { figure: null, tone: "warn", caption: "The leg we know has Starlink" },
   no: { figure: "No", tone: "neutral", caption: FLIGHT_QUESTION },
