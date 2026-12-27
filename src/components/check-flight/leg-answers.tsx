@@ -59,6 +59,8 @@ function upcomingWord(u: FlightUpcomingDeparture, nowSec: number): string | null
 /**
  * The legs to open the undated page with, or null where one opening is true of
  * them all: each with the same answer next, or none with one, and odds alike.
+ * Null too where the departure the page knows a plane for is on none of them,
+ * a leg not flown before: no row would hold its answer.
  */
 export function undatedLegs(
   flight: Pick<FlightFacts, "upcoming" | "nextAssigned" | "unheld" | "prediction">,
@@ -67,6 +69,7 @@ export function undatedLegs(
 ): UndatedLeg[] | null {
   if (!odds || odds.length < 2) return null;
   const { nextAssigned: a } = flight;
+  if (a && !odds.some((l) => same(a, l))) return null;
   const legs = odds.map((l): UndatedLeg => {
     const unheld = flight.unheld?.find((u) => {
       const leg = u.origin === null ? u.sameDayLeg : u;
@@ -191,6 +194,7 @@ function LegRow({
           <strong className="font-semibold">{odds}</strong>
         </p>
       )}
+      {!known && !odds && <p className="text-primary">Not known</p>}
     </li>
   );
 }

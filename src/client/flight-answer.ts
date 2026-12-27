@@ -1,4 +1,4 @@
-import { type AheadNote, noAhead, yesAhead } from "../airlines/ahead-shares";
+import { type AheadNote, NO_NOTE_FROM_HOURS, noAhead, yesAhead } from "../airlines/ahead-shares";
 /**
  * The /check-flight answer card, rendered from an /api/check-flight body.
  *
@@ -118,6 +118,8 @@ export interface CheckFlightBody {
   flights?: WireFlight[];
   /** Every leg of the date, on a yes or no that isn't for all of them. */
   legs?: WireDayLeg[];
+  /** What the airports asked for matched; "unscoped" where the answer isn't about them. */
+  leg?: { match?: string };
   fallback?: { segments?: WireSegment[] };
   /** The scheduled aircraft a type answer names. */
   assignment?: { tail_number?: string | null };
@@ -310,8 +312,11 @@ export interface AnswerContext {
    * than one now flying the route (src/api/odds-note.ts); absent elsewhere. */
   oddsNote?: OddsNote;
   /** The legs' own odds of a number asked with no airport, in place of a
-   * forecast's one figure where they are far apart (legsApart); absent elsewhere. */
+   * forecast's one figure where they are far apart (legsApart). Beside a yes or
+   * no, those its body leaves out: a leg at 0% or 100%. Absent elsewhere. */
   legOdds?: LegOdds[];
+  /** Aircraft types by tail, for the legs a body gives a no without one. */
+  planeTypes?: Record<string, string>;
   /** On the page of a number asked with no airport: its airports' cities. The
    * card then opens on each flight of the date with its own answer, where one
    * answer isn't true of all (leg-odds.ts). */
@@ -846,7 +851,7 @@ const wireOdds = (l: WireDayLeg | undefined): Pick<DayLeg, "odds"> =>
     : {};
 
 /** The date's legs as the answer itself lists them. */
-const answerLegs = (body: CheckFlightBody): DayLeg[] => {
+export const answerLegs = (body: CheckFlightBody): DayLeg[] => {
   const notes = notConfirmed(body);
   return (body.legs ?? []).map((l): DayLeg => {
     const unconfirmed = l.hasStarlink !== true && l.tail_number && notes.get(l.tail_number);
@@ -1330,7 +1335,7 @@ type Said = Pick<LegAnswer, "word" | "note">;
  * leg's own plane, since one may be often swapped and another hardly ever. */
 interface LegWords {
   yes: (leg: Pair) => Said;
-  no: (leg: Pair) => Said;
+  no: (leg: DayLeg) => Said;
 }
 
 /** A planned plane's answer in firmAnswer's words: "Planned" and "Not so far"
@@ -1340,8 +1345,38 @@ const yesSaid = (word: "Yes" | "Probably" | "Likely yes", planned: boolean): Sai
 const noSaid = (ahead?: AheadNote | null): Said =>
   ahead?.unsure ? { word: "Not so far", note: "can change" } : { word: "No" };
 
+/**
+ * A leg's no as its own page words it, by its own plane's `type`. The API's
+ * legs carry none, so one that only a re-check names has none here: hours
+ * ahead its no says that it can change, which is true on every type.
+ */
+function legNo(l: DayLeg, ctx: AnswerContext, type?: string | null): Said {
+  if (!ctx.aheadShares) return noSaid();
+  const aircraft_type = type ?? (l.tail ? ctx.planeTypes?.[l.tail] : undefined);
+  const { departure_time } = l;
+  const farAhead = (departure_time ?? 0) - ctx.nowSec >= NO_NOTE_FROM_HOURS * 3600;
+  if (!aircraft_type && farAhead) return { word: "No", note: "can change" };
+  return noSaid(noAhead([{ aircraft_type, departure_time }], ctx.nowSec));
+}
+
+/** Whether the date asked is over where the leg leaves. */
+function legOver(l: DayLeg, ctx: AnswerContext): boolean {
+  const zone = ctx.zoneFor(l.origin);
+  return l.over === true || (!!zone && ctx.date < zonedIsoDate(ctx.nowSec, zone));
+}
+
+/** The odds a leg's own page gives: the body's, else the page's (AnswerContext.legOdds). */
+function ownOdds(l: DayLeg, ctx: AnswerContext): DayLeg["odds"] | null {
+  if (l.odds) return l.odds;
+  const own = ctx.legOdds?.find((o) => samePair(o, l));
+  return own && own.probability !== null
+    ? { probability: own.probability, n_observations: own.n_observations }
+    : null;
+}
+
 /** A leg of the date as its row at the top of the card. */
 function legAnswer(l: DayLeg, ctx: AnswerContext, words: LegWords): LegAnswer {
+  const over = legOver(l, ctx);
   const said = (): Said => {
     if (l.cancelled) return { word: l.confirmed ? "Cancelled" : "May be cancelled" };
     if (l.starlink) return words.yes(l);
@@ -1349,9 +1384,10 @@ function legAnswer(l: DayLeg, ctx: AnswerContext, words: LegWords): LegAnswer {
     if (l.starlink === false) return words.no(l);
     if (l.tail) return { word: ctx.wholeTypes ? "Not on our list" : "Not checked" };
     if (l.left) return { word: "Has left" };
-    return l.odds && !l.over ? oddsWord(l.odds) : { word: "Not known" };
+    const odds = over ? null : ownOdds(l, ctx);
+    return odds ? oddsWord(odds) : { word: "Not known" };
   };
-  const unknown = l.over
+  const unknown = over
     ? "no plane on record"
     : l.dated
       ? "no plane yet"
@@ -1393,7 +1429,7 @@ function dayLegsTop(
   return {
     html: legAnswersHtml(ctx.flightNumber, ctx.date, day, rows, ctx.cities),
     unknown: inOrder
-      .filter((l) => !l.tail && !l.cancelled && !l.left && !l.over)
+      .filter((l) => !l.tail && !l.cancelled && !l.left && !legOver(l, ctx))
       .map(({ origin, destination }) => ({ origin, destination })),
   };
 }
@@ -1430,15 +1466,17 @@ function legOddsTop(
 /**
  * The row of a leg whose plane the page didn't know, from the answer its own
  * page would get (`body`, asked for that leg alone): null where that names no
- * plane and no odds.
+ * plane and no odds, or is not about that leg alone.
  */
 export function foundLeg(
   body: CheckFlightBody,
   leg: { origin: string; destination: string },
   ctx: AnswerContext
 ): LegAnswer | null {
+  if (body.leg?.match === "unscoped") return null;
   const own = { ...ctx, leg, dayLegs: undefined, legOdds: undefined, cities: undefined };
   const answer = answerCard(body, own);
+  if (answer.noLegs || answer.yesLegs) return null;
   const pair = { origin: leg.origin, destination: leg.destination };
   if (isOff(body)) {
     return { ...pair, word: body.cancelled ? "Cancelled" : "May be cancelled" };
@@ -1730,7 +1768,7 @@ function answerCard(body: CheckFlightBody, ctx: AnswerContext): FlightAnswer {
                 planned && !!yesAhead(own, ctx.nowSec)?.unsure
               );
             },
-            no: () => noSaid(),
+            no: (l) => legNo(l, ctx),
           }
         )
       : null;
@@ -1777,17 +1815,16 @@ function answerCard(body: CheckFlightBody, ctx: AnswerContext): FlightAnswer {
           : [];
       })
       .join(" ");
-    const noAheadOf = (of: typeof segments) =>
+    const ahead =
       firmNo && !open && ctx.aheadShares
         ? noAhead(
-            of.map((s) => ({
+            segments.map((s) => ({
               aircraft_type: s.aircraft_model,
               departure_time: s.departure_time,
             })),
             ctx.nowSec
           )
         : null;
-    const ahead = noAheadOf(segments);
     const left =
       segments.every((s) => hasLeft(ctx, s.origin, s.tail_number)) &&
       noneAhead(part?.others ?? [], ctx);
@@ -1823,13 +1860,7 @@ function answerCard(body: CheckFlightBody, ctx: AnswerContext): FlightAnswer {
         ? dayLegsTop(legs, ctx, {
             yes: () => yesSaid("Yes", false),
             no: (l) =>
-              noSaid(
-                noAheadOf(
-                  segments.filter(
-                    (s) => toIata(s.origin) === l.origin && toIata(s.destination) === l.destination
-                  )
-                )
-              ),
+              legNo(l, ctx, segments.find((s) => s.tail_number === l.tail)?.aircraft_model),
           })
         : null;
     const onLeg = segments.length === 1 && first.origin && first.destination;
@@ -1895,7 +1926,7 @@ function answerCard(body: CheckFlightBody, ctx: AnswerContext): FlightAnswer {
     const top = part
       ? dayLegsTop(answerLegs(body), ctx, {
           yes: () => yesSaid("Yes", false),
-          no: () => noSaid(ahead),
+          no: (l) => legNo(l, ctx, l.tail === leg?.tail ? leg?.aircraft : null),
         })
       : null;
     const html = card(

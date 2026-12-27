@@ -68,7 +68,7 @@ export const oddsWord = (o: {
   note: "chance",
 });
 
-/** A leg's row, found again by the page script (LEG_ROW) when its plane is looked up. */
+/** A leg's row, found again by its `data-leg` when the page script looks its plane up. */
 export function legRowHtml(
   flightNumber: string,
   date: string,

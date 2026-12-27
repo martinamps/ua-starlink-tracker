@@ -7095,6 +7095,8 @@ function currentLegs(
  *   own (establishedOnLeg), from or to an airport of a leg that has one. A leg
  *   the log caught once that shares no end with another stays: it is how the
  *   log holds the long-haul half of a number (UA143 DEN-NRT).
+ * In the order they left on the last day it holds them all: nothing else says
+ * which half of an out-and-back number (ORD-DEN-ORD) is flown first.
  */
 export function legsFlownNow(
   reader: ScopedReader,
@@ -7116,15 +7118,21 @@ export function legsFlownNow(
       ...flown.map((r) => r.departure_time),
       ...(predictLegDraws(reader, flightNumber, origin, destination, nowSec) ?? []).map((d) => d.t),
     ];
-    const days = new Set(flown.map((r) => r.dep_date)).size;
+    const days = new Map(flown.map((r) => [r.dep_date, r.departure_time]));
     return {
       leg,
+      days,
       planned: planned.has(`${origin}-${destination}`),
       first: Math.min(...times),
       last: Math.max(...times),
-      regular: establishedOnLeg(reader, flightNumber, origin, destination, days, nowSec),
+      regular: establishedOnLeg(reader, flightNumber, origin, destination, days.size, nowSec),
     };
   });
+  const lastDay = [...legs[0].days.keys()]
+    .filter((day) => legs.every((l) => l.days.has(day)))
+    .sort()
+    .pop();
+  if (lastDay) legs.sort((a, b) => (a.days.get(lastDay) ?? 0) - (b.days.get(lastDay) ?? 0));
   const connect = (a: Leg, b: Leg) => a.destination === b.origin || b.destination === a.origin;
   const shareEnd = (a: Leg, b: Leg) => a.origin === b.origin || a.destination === b.destination;
   return legs

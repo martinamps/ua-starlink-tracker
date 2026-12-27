@@ -282,6 +282,7 @@ import { clientScriptResponse } from "../client/bundle";
 import {
   type AssignedLeg,
   type DayLeg,
+  answerLegs,
   answerShown,
   datePassed,
   forecastNote,
@@ -5884,6 +5885,44 @@ async function pageLegOdds(
   }
 }
 
+/**
+ * What the rows of a yes or no that isn't for every leg need and its body, the
+ * API's own, leaves out: the type of a leg's plane, by which its no is worded,
+ * and the odds of a leg at 0% or 100%.
+ */
+async function legRowFacts(
+  reader: ScopedReader,
+  cfg: AirlineConfig,
+  dated: DatedAnswer | undefined
+): Promise<{ legOdds?: LegOdds[]; planeTypes?: Record<string, string> }> {
+  if (!dated || dated.leg || typeof dated.body.hasStarlink !== "boolean") return {};
+  const { flightNumber, date, body } = dated;
+  const legs = answerLegs(body).length > 0 ? answerLegs(body) : (dated.dayLegs ?? []);
+  const planeTypes: Record<string, string> = {};
+  const legOdds: LegOdds[] = [];
+  for (const l of legs) {
+    const { origin, destination, tail } = l;
+    if (tail) {
+      const type = reader.assignedTails.getFleetEntryByTail(tail)?.aircraft_type;
+      if (l.starlink === false && type) planeTypes[tail] = type;
+    } else if (!l.odds && !l.cancelled && !l.left && !l.over) {
+      const own = await ownPageOdds(
+        cfg,
+        reader,
+        date,
+        flightNumber,
+        { origin, destination },
+        unixNow()
+      );
+      if (own) legOdds.push({ origin, destination, ...own });
+    }
+  }
+  return {
+    ...(legOdds.length > 0 ? { legOdds } : {}),
+    ...(Object.keys(planeTypes).length > 0 ? { planeTypes } : {}),
+  };
+}
+
 const withOddsLeg = (leg: ReturnType<typeof oddsLeg>) => (leg ? { oddsLeg: leg } : {});
 
 /** A model-less carrier's flight-number band and its Starlink share (AS800–999
@@ -7303,6 +7342,7 @@ const checkFlightPage: Handler = async (ctx) => {
         : null
       : facts.prediction;
     const legOdds = await pageLegOdds(reader, cfg, fn, legParse.leg, one, date);
+    const rowFacts = flown ? {} : await legRowFacts(reader, cfg, dated);
     return renderSubPage(
       ctx,
       CheckFlightPage,
@@ -7336,6 +7376,7 @@ const checkFlightPage: Handler = async (ctx) => {
           oddsFromLatest: oddsFromLatestFlights(reader, cfg, fn, legParse.leg, unixNow()),
         },
         ...(legOdds.length > 0 ? { legOdds } : {}),
+        ...rowFacts,
         dated,
         flown,
         ...(flownReports.length > 0 ? { flownReports } : {}),
