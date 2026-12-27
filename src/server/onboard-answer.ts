@@ -19,6 +19,7 @@ import { canonicalFlightInput } from "../airlines/flight-input";
 import { buildAirlineFlightNumberVariants, ensureAirlinePrefix } from "../airlines/flight-number";
 import type { AirlineConfig, SiteConfig } from "../airlines/registry";
 import {
+  basisSentence,
   countNoteSentence,
   decideCarrier,
   isPlausibleFlightNumber,
@@ -327,9 +328,11 @@ function tellPlane(
     status =
       summary.confidence === "verified"
         ? `It has Starlink${since ? `, ${since}` : ""}.`
-        : saysProbably(cfg, summary.confidence)
-          ? "It probably has Starlink: it is listed, not yet verified."
-          : `Starlink: ${listedWording(cfg).status}${since ? ` (${since})` : ""}.`;
+        : summary.confidence === "type" && verdict.kind === "scheduled"
+          ? `It has Starlink. ${basisSentence(verdict.restsOn)}`
+          : saysProbably(cfg, summary.confidence)
+            ? "It probably has Starlink: it is listed, not yet verified."
+            : `Starlink: ${listedWording(cfg).status}${since ? ` (${since})` : ""}.`;
   } else {
     status = summary.unconfirmed
       ? unconfirmedWords(summary.unconfirmed.note)
@@ -345,7 +348,7 @@ function tellPlane(
     wifi: status,
     note:
       (countNoteSentence(verdict, cfg) || null) ??
-      (summary.hasStarlink && summary.confidence !== "verified"
+      (summary.hasStarlink && summary.confidence === "likely"
         ? listedWording(cfg).siteLimit
         : null),
     hasStarlink: summary.hasStarlink,

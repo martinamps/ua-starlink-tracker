@@ -19,6 +19,7 @@ import {
   siteForAirline,
 } from "../airlines/registry";
 import type { AirlineFactsEntry } from "../airlines/rollout-facts";
+import { yesBasis } from "../airlines/starlink-basis";
 import type { PopularFlight } from "../database/database";
 import type { PerAirlineStat, RecentInstall } from "../types";
 import { routePlannerPath } from "../utils/airport-renames";
@@ -482,6 +483,12 @@ export function AirlineProgressList({ stats }: { stats: PerAirlineStat[] }) {
 const newPlaneHref = (code: AirlineConfig["code"], tail: string) =>
   tailAnswerHref(SITES.airline, tail, code) ?? airlineHomeUrl(code, { q: tail });
 
+/** An install that our list alone counts, at an airline whose yes says so. */
+const listedOnly = (r: RecentInstall): boolean => {
+  const cfg = AIRLINES[r.airline];
+  return !!cfg && yesBasis(cfg, [r.Aircraft], [])?.by === "list";
+};
+
 export function RecentInstallsFeed({
   items,
   airlines,
@@ -534,6 +541,11 @@ export function RecentInstallsFeed({
                       {listedNotYetVerified(r) && (
                         <div className="px-2 pb-1 text-xs text-secondary">
                           {PROVIDER_LABEL.starlink_listed}
+                        </div>
+                      )}
+                      {listedOnly(r) && (
+                        <div className="px-2 pb-1 text-xs text-secondary">
+                          Listed, not confirmed
                         </div>
                       )}
                     </React.Fragment>

@@ -20,7 +20,6 @@ import {
   BOOKING_CHECK,
   type UnseenFlight,
   unseenLead,
-  unseenPreview,
   unseenRule,
 } from "../components/check-flight/unseen";
 import {
@@ -170,6 +169,8 @@ export const ANSWER_TONES = [
   "yes",
   // Listed with Starlink and not verified: never in a yes's words or colours.
   "probably",
+  // On our list alone, at an airline whose site shows no Wi-Fi: "Likely yes".
+  "likely_yes",
   "partial",
   "no",
   // Listed with Starlink, read otherwise by our checks: hasStarlink is false,
@@ -401,6 +402,7 @@ function wifiPhrase(v: string | null | undefined): string {
 const ANSWER_TONE: Record<AnswerTone, Tone> = {
   yes: "success",
   probably: "info",
+  likely_yes: "info",
   partial: "warn",
   likely: "success",
   maybe: "warn",
@@ -664,12 +666,18 @@ function yesStatus(flights: WireFlight[], verified: boolean, ctx: AnswerContext)
   const listed = ctx.listedStatus ?? LISTED_UNVERIFIED;
   const { wholeTypes } = ctx;
   if (!wholeTypes) return verified ? "verified" : listed;
-  const why = flights.map((f) => {
+  const whole = flights.map((f) => {
     const owner = f.aircraft_type && wholeTypes[normalizeAircraftType(f.aircraft_type)];
-    return owner ? `every ${owner} ${aircraftName(f.aircraft_type)} has it` : listed;
+    return owner ? `every ${owner} ${aircraftName(f.aircraft_type)}` : null;
   });
-  return why.length > 0 && why.every((w) => w === why[0]) ? why[0] : listed;
+  return whole.length > 0 && whole.every((w) => w !== null)
+    ? `${[...new Set(whole)].join(" and ")} has it`
+    : listed;
 }
+
+/** Our list alone names the plane, and no check of ours can settle it. */
+const listedOnly = (status: string, ctx: AnswerContext) =>
+  !!ctx.wholeTypes && status === ctx.listedStatus;
 
 type LastReadLeg = DayLeg & Required<Pick<DayLeg, "lastRead">>;
 const hasLastRead = (l: DayLeg): l is LastReadLeg => !!l.lastRead;
@@ -729,7 +737,7 @@ function partialHeadline(
       : `${flights.map((f, i) => (f.tail_number ? `${labels[i]} on ${f.tail_number}` : labels[i])).join(", ")} (${status})`;
   const has = planned
     ? `has ${PLANNED}`
-    : `${status === LISTED_UNVERIFIED ? "probably " : ""}${haveStarlink(flights, ctx)}`;
+    : `${status === LISTED_UNVERIFIED ? "probably " : listedOnly(status, ctx) ? "likely " : ""}${haveStarlink(flights, ctx)}`;
   return `${on} ${has} on ${yes}${otherLegsClauses(
     others.filter((l) => !mayFly(l)),
     ctx.nowSec,
@@ -1096,6 +1104,14 @@ const CALENDAR_LEAD_FIRM =
   "The event shows this answer and changes if we see a different aircraft on the flight.";
 const CALENDAR_LEAD_PENDING =
   "The event shows today's answer, then the aircraft and a yes or no once we see it assigned, usually about 2 days before departure. It changes again if the aircraft is swapped.";
+/** Alaska doesn't say which of its 737s and 787s have Starlink, so its plane's
+ * own answer can be that type's count, no yes or no. */
+const calendarLead = (ctx: AnswerContext, firm: boolean) =>
+  firm
+    ? CALENDAR_LEAD_FIRM
+    : ctx.airlineName === "Alaska Airlines"
+      ? CALENDAR_LEAD_PENDING.replace("a yes or no", "its answer")
+      : CALENDAR_LEAD_PENDING;
 const CALENDAR_LAG =
   "Your calendar app fetches changes on its own schedule, from about hourly to once a day, so this is not an instant alert.";
 
@@ -1131,7 +1147,7 @@ function watchRow(ctx: AnswerContext, firm: boolean): string {
   const google = `https://calendar.google.com/calendar/r?cid=${encodeURIComponent(webcal)}`;
   const heading = `${CALENDAR_OFFER_ID}-title`;
   const add = '<span class="sr-only">Add to </span>';
-  return ` <section id="${CALENDAR_OFFER_ID}" aria-labelledby="${heading}" class="mt-3 border-t border-subtle sm:mt-4 sm:pt-4"><details class="group/cal ${CALENDAR_FOLD}"><summary class="${CALENDAR_SUMMARY}">${CALENDAR_TITLE}${CHEVRON}</summary> <h3 id="${heading}" class="text-sm font-semibold text-primary max-sm:sr-only">${CALENDAR_TITLE}</h3> <p class="mt-1 text-sm text-secondary">${firm ? CALENDAR_LEAD_FIRM : CALENDAR_LEAD_PENDING}</p> <ul class="mt-3 flex flex-wrap gap-2"><li><a href="${esc(webcal)}" data-watch="webcal" class="${CALENDAR_BUTTON}">${add}Apple Calendar or Outlook</a></li> <li><a href="${esc(google)}" data-watch="google" target="_blank" rel="noopener noreferrer" class="${CALENDAR_BUTTON}">${add}Google Calendar</a></li></ul> <p class="mt-3 text-xs text-muted">${CALENDAR_LAG} Or <a href="${esc(path)}" data-watch="ics" download${leg ? ' rel="nofollow"' : ""} class="text-accent underline hover:no-underline">download the event as a file</a>, a one-time copy that will not update.</p>${noticeRow(ctx)}</details></section>`;
+  return ` <section id="${CALENDAR_OFFER_ID}" aria-labelledby="${heading}" class="mt-3 border-t border-subtle sm:mt-4 sm:pt-4"><details class="group/cal ${CALENDAR_FOLD}"><summary class="${CALENDAR_SUMMARY}">${CALENDAR_TITLE}${CHEVRON}</summary> <h3 id="${heading}" class="text-sm font-semibold text-primary max-sm:sr-only">${CALENDAR_TITLE}</h3> <p class="mt-1 text-sm text-secondary">${calendarLead(ctx, firm)}</p> <ul class="mt-3 flex flex-wrap gap-2"><li><a href="${esc(webcal)}" data-watch="webcal" class="${CALENDAR_BUTTON}">${add}Apple Calendar or Outlook</a></li> <li><a href="${esc(google)}" data-watch="google" target="_blank" rel="noopener noreferrer" class="${CALENDAR_BUTTON}">${add}Google Calendar</a></li></ul> <p class="mt-3 text-xs text-muted">${CALENDAR_LAG} Or <a href="${esc(path)}" data-watch="ics" download${leg ? ' rel="nofollow"' : ""} class="text-accent underline hover:no-underline">download the event as a file</a>, a one-time copy that will not update.</p>${noticeRow(ctx)}</details></section>`;
 }
 
 /** The notice control's wrapper, found by the page script. */
@@ -1491,13 +1507,20 @@ function answerCard(body: CheckFlightBody, ctx: AnswerContext): FlightAnswer {
     const ahead = ctx.aheadShares ? yesAhead(flights, ctx.nowSec) : null;
     const planned = ahead?.unsure === true;
     const probably = status === LISTED_UNVERIFIED;
+    const likely = listedOnly(status, ctx);
     const left = flights.every((f) => flightLeft(f, ctx)) && noneAhead(others, ctx);
     const why = (body.first_read ?? body.shop_exit ?? body.listing)?.note;
     const headline = partial
       ? partialHeadline(on, flights, others, status, ctx, planned)
-      : `${planned ? `${on} has ${PLANNED}` : `${probably ? "Probably" : "Yes"} — ${on} ${haveStarlink(flights, ctx)}`} (${[yesPlanes(flights, ctx), status].filter(Boolean).join(", ")})`;
+      : `${planned ? `${on} has ${PLANNED}` : `${probably ? "Probably" : likely ? "Likely yes" : "Yes"} — ${on} ${haveStarlink(flights, ctx)}`} (${[yesPlanes(flights, ctx), status].filter(Boolean).join(", ")})`;
     const legs = flights.map((f) => flightRows(f, ctx)).join("");
-    const tone: AnswerTone = partial ? "partial" : probably ? "probably" : "yes";
+    const tone: AnswerTone = partial
+      ? "partial"
+      : probably
+        ? "probably"
+        : likely
+          ? "likely_yes"
+          : "yes";
     const html = card(
       tone,
       headline,
@@ -1693,14 +1716,14 @@ function answerCard(body: CheckFlightBody, ctx: AnswerContext): FlightAnswer {
   const n = pred.n_observations ?? 0;
   const typeRule = typeRuleYes(body);
   // It knows the number's block, not whether the number flies. No calendar
-  // offer: its event gives the plain yes (src/utils/ics.ts).
+  // offer: its event would say this until a plane is assigned, if one ever is.
   if (typeRule && ctx.unseen) {
     const headline = unseenLead(fn, ctx.unseen, ctx.nowSec);
     return {
       tone: "unknown",
       headline,
       firm: false,
-      rest: unseenPreview(ctx.unseen),
+      rest: unseenRule(ctx.unseen),
       html: card(
         "unknown",
         headline,
