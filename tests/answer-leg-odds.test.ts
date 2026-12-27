@@ -1,10 +1,13 @@
 /**
- * An odds answer for a number that flies more than one leg lists each leg's
- * own figure (client/flight-answer.ts legOddsHtml, server/app.ts withLegOdds).
+ * An odds answer for a number that flies more than one leg gives each leg's own
+ * figure: the card opens on them where they are far apart (leg-odds.test.ts),
+ * and lists them under the number's one figure where they are not
+ * (client/flight-answer.ts legOddsHtml, server/app.ts pageLegOdds).
  *
  * Pinned: each leg reads the figure its own page prints and links that page;
- * a one-leg answer and a firm answer list nothing; the route line compares
- * the route's flights with the asked leg's own figure, not the number's.
+ * the two are never both drawn; a one-leg answer and a firm answer list
+ * nothing; the route line compares the route's flights with the asked leg's
+ * own figure, not the number's.
  */
 
 import type { Database } from "bun:sqlite";
@@ -13,31 +16,37 @@ import { SITES } from "../src/airlines/registry";
 import {
   type AnswerContext,
   type CheckFlightBody,
-  type DayLeg,
   type RouteNext,
   renderFlightAnswer,
   routeNextLine,
 } from "../src/client/flight-answer";
+import type { LegOdds } from "../src/client/leg-odds";
 import { departureLocalDate } from "../src/database/assignment-log";
 import { createReaderFactory } from "../src/database/reader";
 import { DAY_SEC, isoDateDaysAgo, unixNow } from "../src/database/sql/windows";
 import { predictLeg } from "../src/scripts/starlink-predictor";
 import { createApp } from "../src/server/app";
-import { chainedLegs } from "../src/utils/leg-order";
 import { addFleet, addFlight, addPlane, jsonIsland, makeFreshDb, req } from "./helpers";
 
 const UA = SITES.united.canonicalHost;
 const FAR = isoDateDaysAgo(-20);
 
-const leg = (origin: string, destination: string, odds?: DayLeg["odds"]): DayLeg => ({
+const leg = (origin: string, destination: string, probability: number | null): LegOdds => ({
   origin,
   destination,
-  departure_time: null,
-  tail: null,
-  starlink: null,
-  dated: false,
-  ...(odds ? { odds } : {}),
+  probability,
+  n_observations: probability === null ? 0 : 40,
 });
+
+/** The number's routes on record, without which a page gives no odds by leg. */
+function addRoutes(db: Database, fn: string, pairs: Array<[string, string]>) {
+  const add = db.query(
+    `INSERT INTO flight_routes (flight_number, origin, destination, duration_sec, first_seen_at, last_seen_at, seen_count)
+     VALUES (?, ?, ?, 10800, ?, ?, 20)`
+  );
+  const now = unixNow();
+  for (const [from, to] of pairs) add.run(fn, from, to, now - 30 * DAY_SEC, now - 3600);
+}
 
 const ctxWith = (over: Partial<AnswerContext> = {}): AnswerContext => ({
   flightNumber: "UA2610",
@@ -59,34 +68,51 @@ const ctxWith = (over: Partial<AnswerContext> = {}): AnswerContext => ({
 const odds: CheckFlightBody = {
   hasStarlink: null,
   confidence: "predicted",
-  prediction: { probability: 0.45, n_observations: 226 },
+  prediction: { probability: 0.62, n_observations: 226 },
 };
 
-const TWO_LEGS = [
-  leg("SFO", "LAX", { probability: 0.72, n_observations: 13 }),
-  leg("LAX", "DEN", { probability: 0.94, n_observations: 67 }),
-];
+const CITIES = { SFO: "San Francisco", LAX: "Los Angeles", DEN: "Denver" };
+const NEAR = [leg("SFO", "LAX", 0.55), leg("LAX", "DEN", 0.68)];
+const APART = [leg("SFO", "LAX", 0.45), leg("LAX", "DEN", 0.94)];
+const LIST = "data-leg-odds";
+const ROWS = "data-legs";
 
 describe("legOddsHtml", () => {
+  const html = (body: CheckFlightBody, legOdds?: LegOdds[]) =>
+    renderFlightAnswer(body, ctxWith({ cities: CITIES, ...(legOdds ? { legOdds } : {}) })).html;
+
   test("each leg's figure, linked to its own page", () => {
-    const html = renderFlightAnswer(odds, ctxWith({ dayLegs: TWO_LEGS })).html;
-    expect(html).toContain("Each leg can fly a different plane");
-    expect(html).toContain(`href="/check-flight/UA2610/${FAR}?origin=SFO&amp;destination=LAX"`);
-    expect(html).toContain("SFO → LAX</a>: about 72%");
-    expect(html).toContain("LAX → DEN</a>: about 94%");
+    const card = html(odds, NEAR);
+    expect(card).toContain("Each leg can fly a different plane");
+    expect(card).toContain(`href="/check-flight/UA2610/${FAR}?origin=SFO&amp;destination=LAX"`);
+    expect(card).toContain("SFO → LAX</a>: about 55%");
+    expect(card).toContain("LAX → DEN</a>: about 68%");
+    expect(card).not.toContain(ROWS);
   });
 
-  test("nothing for one leg, legs without a figure, or a firm answer", () => {
-    expect(renderFlightAnswer(odds, ctxWith()).html).not.toContain("data-leg-odds");
-    const one = [TWO_LEGS[0], leg("LAX", "DEN")];
-    expect(renderFlightAnswer(odds, ctxWith({ dayLegs: one })).html).not.toContain("data-leg-odds");
+  test("legs far apart open the card, and aren't listed again below", () => {
+    const card = html(odds, APART);
+    expect(card).toContain(ROWS);
+    expect(card).not.toContain(LIST);
+    expect(card.split("SFO → LAX").length).toBe(2);
+  });
+
+  test("legs that all print the headline's figure aren't listed under it", () => {
+    const alike = [leg("SFO", "LAX", 0.62), leg("LAX", "DEN", 0.621)];
+    expect(html(odds, alike)).not.toContain(LIST);
+    expect(html(odds, [alike[0], leg("LAX", "DEN", 0.63)])).toContain("about 63%");
+  });
+
+  test("nothing for one leg, legs without a figure, a cancelled one, or a firm answer", () => {
+    expect(html(odds)).not.toContain(LIST);
+    expect(html(odds, [NEAR[0], leg("LAX", "DEN", null)])).not.toContain(LIST);
+    const off = { ...odds, cancelled_legs: [{ origin: "SFO", destination: "LAX" }] };
+    expect(html(off as CheckFlightBody, NEAR)).not.toContain(LIST);
     const yes: CheckFlightBody = {
       hasStarlink: true,
       flights: [{ tail_number: "N111UA", departure_airport: "SFO", arrival_airport: "LAX" }],
     };
-    expect(renderFlightAnswer(yes, ctxWith({ dayLegs: TWO_LEGS })).html).not.toContain(
-      "data-leg-odds"
-    );
+    expect(html(yes, NEAR)).not.toContain(LIST);
   });
 
   test("the route line compares with the leg's own figure", () => {
@@ -99,35 +125,13 @@ describe("legOddsHtml", () => {
         { fn: "UA1912", p: 0.63 },
       ],
     };
-    const ctx = ctxWith({ dayLegs: TWO_LEGS, routeNext: [route] });
+    const ctx = ctxWith({ legOdds: APART, routeNext: [route] });
     expect(routeNextLine(ctx, { odds: 0.45 })).toContain(
       "See the LAX → DEN flight with better Starlink odds"
     );
     expect(routeNextLine(ctxWith({ routeNext: [route] }), { odds: 0.45 })).toContain(
       "See 2 LAX → DEN flights"
     );
-  });
-});
-
-describe("chainedLegs", () => {
-  const pairs = (legs: DayLeg[]) => chainedLegs(legs).map((l) => `${l.origin}-${l.destination}`);
-
-  test("a leg follows the one that lands where it leaves", () => {
-    expect(pairs([leg("DEN", "BOS"), leg("LAX", "DEN"), leg("SFO", "LAX")])).toEqual([
-      "SFO-LAX",
-      "LAX-DEN",
-      "DEN-BOS",
-    ]);
-  });
-
-  test("timed legs, round trips and legs that don't meet keep their order", () => {
-    const timed = [
-      { ...leg("ORD", "IAD"), departure_time: 1 },
-      { ...leg("SFO", "ORD"), departure_time: 2 },
-    ];
-    expect(pairs(timed)).toEqual(["ORD-IAD", "SFO-ORD"]);
-    expect(pairs([leg("ORD", "SFO"), leg("SFO", "ORD")])).toEqual(["ORD-SFO", "SFO-ORD"]);
-    expect(pairs([leg("SFO", "EWR"), leg("LAX", "DEN")])).toEqual(["SFO-EWR", "LAX-DEN"]);
   });
 });
 
@@ -172,6 +176,15 @@ describe("the page (synthetic)", () => {
       log("UA500", "N222UA", at(d, 14), ["SFO", "ORD"]);
       log("UA500", "N111UA", at(d, 19), ["ORD", "IAD"]);
     }
+    // UA501 flies both legs on the same type: near odds.
+    for (let d = -14; d <= -1; d++) {
+      log("UA501", d % 2 ? "N222UA" : "N111UA", at(d, 14), ["SFO", "ORD"]);
+      log("UA501", d % 3 ? "N222UA" : "N111UA", at(d, 19), ["ORD", "IAD"]);
+    }
+    addRoutes(db, "UA501", [
+      ["SFO", "ORD"],
+      ["ORD", "IAD"],
+    ]);
     addFlight(db, "N222UA", "UA500", "SFO", at(1, 14), { arrivalAirport: "ORD", lastUpdated: now });
     addFlight(db, "N111UA", "UA500", "ORD", at(1, 19), { arrivalAirport: "IAD", lastUpdated: now });
     app = createApp(db);
@@ -184,29 +197,35 @@ describe("the page (synthetic)", () => {
       )
     ).text();
 
-  test("a dated odds page lists both legs, each with its own page's figure", async () => {
-    const page = await html(`/check-flight/UA500/${FAR}`);
-    const card = page.slice(page.indexOf('id="flight-answer"'));
-    expect(card).toContain("data-leg-odds");
-    // In the order they fly: with no schedule for the date there are no times to go by.
-    expect(card.indexOf("SFO → ORD</a>")).toBeGreaterThan(0);
-    expect(card.indexOf("SFO → ORD</a>")).toBeLessThan(card.indexOf("ORD → IAD</a>"));
-    const legs = jsonIsland<{ dayLegs?: DayLeg[] }>(page, "check-flight-config").dayLegs ?? [];
-    const by = new Map(legs.map((l) => [`${l.origin}-${l.destination}`, l.odds?.probability]));
-    expect(by.get("SFO-ORD")).toBeLessThan(0.5);
-    expect(by.get("ORD-IAD")).toBeGreaterThan(0.5);
-    for (const l of legs) {
-      const own = await html(
-        `/check-flight/UA500/${FAR}?origin=${l.origin}&destination=${l.destination}`
-      );
-      const label = Math.round((l.odds?.probability ?? 0) * 100);
-      expect(own).toContain(`${label}% chance UA500`);
+  const legsOn = (page: string) =>
+    jsonIsland<{ legOdds?: LegOdds[] }>(page, "check-flight-config").legOdds ?? [];
+
+  test("both legs, in the order they fly, each with its own page's figure", async () => {
+    for (const [fn, drawn, other] of [
+      ["UA500", ROWS, LIST],
+      ["UA501", LIST, ROWS],
+    ]) {
+      const page = await html(`/check-flight/${fn}/${FAR}`);
+      const card = page.slice(page.indexOf('id="flight-answer"')).split("</section>")[0];
+      expect(card, fn).toContain(drawn);
+      expect(card, fn).not.toContain(other);
+      expect(card.indexOf("SFO → ORD"), fn).toBeGreaterThan(0);
+      expect(card.indexOf("SFO → ORD"), fn).toBeLessThan(card.indexOf("ORD → IAD"));
+      const legs = legsOn(page);
+      expect(legs, fn).toHaveLength(2);
+      for (const l of legs) {
+        const own = await html(
+          `/check-flight/${fn}/${FAR}?origin=${l.origin}&destination=${l.destination}`
+        );
+        expect(own).toContain(`${Math.round((l.probability ?? 0) * 100)}% chance ${fn}`);
+      }
     }
   });
 
   test("a leg's own page lists no legs", async () => {
-    const page = await html(`/check-flight/UA500/${FAR}?origin=ORD&destination=IAD`);
-    expect(page).not.toContain("data-leg-odds");
+    const page = await html(`/check-flight/UA501/${FAR}?origin=ORD&destination=IAD`);
+    expect(page).not.toContain(LIST);
+    expect(page).not.toContain(ROWS);
   });
 });
 
@@ -236,6 +255,10 @@ describe("the page, weeks ahead on a type still getting installs (synthetic)", (
       // Half of the installs in the last 30 days: the pace the page projects on.
       listed.run(isoDateDaysAgo(i < EQUIPPED ? 5 + (i % 20) : 90), tail);
     }
+    addRoutes(db, "UA600", [
+      ["SFO", "ORD"],
+      ["ORD", "IAD"],
+    ]);
     const row = db.query(
       `INSERT INTO flight_assignment_log
          (airline, flight_number, dep_date, departure_airport, arrival_airport, tail_number,
@@ -264,13 +287,12 @@ describe("the page, weeks ahead on a type still getting installs (synthetic)", (
 
   test("each leg reads its own page's figure for that date, installs by then included", async () => {
     const page = await html(`/check-flight/UA600/${FAR}`);
-    const legs = (
-      jsonIsland<{ dayLegs?: DayLeg[] }>(page, "check-flight-config").dayLegs ?? []
-    ).filter((l) => l.odds);
-    expect(legs.map((l) => `${l.origin}-${l.destination}`).sort()).toEqual(["ORD-IAD", "SFO-ORD"]);
+    const legs = jsonIsland<{ legOdds?: LegOdds[] }>(page, "check-flight-config").legOdds ?? [];
+    expect(page).toContain(LIST);
+    expect(legs.map((l) => `${l.origin}-${l.destination}`)).toEqual(["SFO-ORD", "ORD-IAD"]);
     const reader = createReaderFactory(db)("UA");
     for (const l of legs) {
-      const p = l.odds?.probability ?? 0;
+      const p = l.probability ?? 0;
       const today = predictLeg(reader, "UA600", l.origin, l.destination)?.probability ?? 1;
       expect(p).toBeGreaterThan(today + 0.02);
       const own = await html(

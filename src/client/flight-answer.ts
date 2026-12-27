@@ -223,8 +223,7 @@ export interface DayLeg {
   unconfirmed?: string;
   /** Its date is over where it leaves: no plane is still to come for it. */
   over?: true;
-  /** The odds its own page gives, and the flights behind them: beside a yes or
-   * no, for a leg with no plane known; on an odds answer, for every leg. */
+  /** Beside a yes or no, for a leg with no plane known: the odds its own page gives. */
   odds?: { probability: number; n_observations: number };
 }
 
@@ -316,8 +315,8 @@ export interface AnswerContext {
   /** Said under a forecast's basis where its odds rest mostly on other planes
    * than one now flying the route (src/api/odds-note.ts); absent elsewhere. */
   oddsNote?: OddsNote;
-  /** The legs' own odds of a number asked with no airport, in place of a
-   * forecast's one figure where they are far apart (legsApart); absent elsewhere. */
+  /** The legs' own odds of a number asked with no airport: in place of a
+   * forecast's one figure where they are far apart (legsApart), else under it. */
   legOdds?: LegOdds[];
   /** Beside a yes or no: the odds its body leaves out, of a leg at 0% or 100%. */
   legsAtEnds?: LegOdds[];
@@ -938,7 +937,7 @@ function lastReadHtml(r: NonNullable<DayLeg["lastRead"]>): string {
 }
 
 /** The leg's own page for the date. */
-const legHref = (l: DayLeg, ctx: AnswerContext) =>
+const legHref = (l: Pair, ctx: AnswerContext) =>
   `/check-flight/${encodeURIComponent(ctx.flightNumber)}/${encodeURIComponent(ctx.date)}?origin=${encodeURIComponent(l.origin)}&destination=${encodeURIComponent(l.destination)}`;
 
 /** "UA2213 also flies ORD → DCA on some days. If it does on Dec 26, the chance
@@ -1104,10 +1103,10 @@ export function routeLine(
   if (!/^[A-Z]{3}$/.test(route.origin) || !/^[A-Z]{3}$/.test(route.destination)) {
     return none("no_route");
   }
-  // An odds answer is beaten on its route by its own leg's figure, where it has one.
-  const onRoute = (l: Pair) => l.origin === route.origin && l.destination === route.destination;
-  const own =
-    ctx.legOdds?.find(onRoute)?.probability ?? ctx.dayLegs?.find(onRoute)?.odds?.probability;
+  // On its route a leg listed under the answer is held to its own odds.
+  const own = ctx.legOdds?.find(
+    (l) => l.origin === route.origin && l.destination === route.destination
+  )?.probability;
   const n =
     "no" in answer
       ? route.flights.length
@@ -1133,21 +1132,21 @@ const missOf = (line: { miss?: RouteLineMiss } | null) =>
   line?.miss ? { routeMiss: line.miss } : {};
 
 /**
- * Under an odds answer for a number that flies more than one leg, each leg's
- * own figure, linked to its page: the legs can fly different aircraft, so the
- * number's figure may fit none of them.
+ * Under a number's one figure (`shown`, as the headline prints it), where it is
+ * near enough to every leg's own to stand (legOddsTop draws them otherwise):
+ * each leg's figure, linked to its page. Nothing where they all print the same.
  */
-function legOddsHtml(ctx: AnswerContext): string {
-  const legs = (ctx.dayLegs ?? []).filter((l) => l.odds);
+function legOddsHtml(shown: string, body: CheckFlightBody, ctx: AnswerContext): string {
+  const legs = (ctx.legOdds ?? []).flatMap((l) =>
+    l.probability === null || cancelledLeg(l, body) ? [] : { ...l, probability: l.probability }
+  );
   if (legs.length < 2) return "";
-  const items = legs
-    .map((l) => {
-      const href = `/check-flight/${encodeURIComponent(ctx.flightNumber)}/${encodeURIComponent(ctx.date)}?origin=${encodeURIComponent(l.origin)}&destination=${encodeURIComponent(l.destination)}`;
-      const odds = l.odds as NonNullable<DayLeg["odds"]>;
-      return `<li><a href="${esc(href)}" rel="nofollow" class="text-accent hover:underline">${esc(pairLabel(l))}</a>: ${esc(flightPhrase(odds.probability, odds.n_observations))}</li>`;
-    })
-    .join(" ");
-  return ` <div data-leg-odds class="mt-3"><h3 class="text-sm font-semibold text-primary">Each leg can fly a different plane</h3> <ul class="mt-1 space-y-1 text-sm text-secondary">${items}</ul></div>`;
+  if (legs.every((l) => flightLabel(l.probability, l.n_observations) === shown)) return "";
+  const items = legs.map(
+    (l) =>
+      `<li><a href="${esc(legHref(l, ctx))}" rel="nofollow" class="text-accent hover:underline">${esc(pairLabel(l))}</a>: ${esc(flightPhrase(l.probability, l.n_observations))}</li>`
+  );
+  return ` <div data-leg-odds class="mt-3"><h3 class="text-sm font-semibold text-primary">Each leg can fly a different plane</h3> <ul class="mt-1 space-y-1 text-sm text-secondary">${items.join(" ")}</ul></div>`;
 }
 
 /** Anchor of the calendar offer, for links from the undated flight page. */
@@ -1461,6 +1460,11 @@ function dayLegsTop(
 const unknownLegs = (top: ReturnType<typeof dayLegsTop>) =>
   top?.unknown.length ? { unknownLegs: top.unknown } : {};
 
+const cancelledLeg = (l: Pair, body: CheckFlightBody) =>
+  body.cancelled_legs?.find((c) =>
+    samePair({ origin: toIata(c.origin), destination: toIata(c.destination) }, l)
+  );
+
 /** The same for a forecast: each leg's own odds, where they are far apart. */
 function legOddsTop(
   figure: number,
@@ -1469,15 +1473,11 @@ function legOddsTop(
 ): { html: string } | null {
   const legs = ctx.legOdds ?? [];
   if (!ctx.cities || legs.length < 2) return null;
-  const off = (l: Pair) =>
-    body.cancelled_legs?.find((c) =>
-      samePair({ origin: toIata(c.origin), destination: toIata(c.destination) }, l)
-    );
-  const flying = legs.filter((l) => !off(l));
+  const flying = legs.filter((l) => !cancelledLeg(l, body));
   if (!legsApart(figure, flying)) return null;
   const rows = legs.map((l): LegAnswer => {
     const pair = { origin: l.origin, destination: l.destination };
-    const cancelled = off(l);
+    const cancelled = cancelledLeg(l, body);
     if (cancelled) return { ...pair, word: cancelled.confirmed ? "Cancelled" : "May be cancelled" };
     const { probability, n_observations } = l;
     if (probability === null) return { ...pair, word: "Not known" };
@@ -2063,7 +2063,7 @@ function answerCard(body: CheckFlightBody, ctx: AnswerContext): FlightAnswer {
   // A type rule's headline is the whole answer; the API's sentence would repeat it.
   const detail = typeRule
     ? ""
-    : `${top ? "" : probabilityBar(pred.probability, tone, n)} <p class="mt-3 text-sm text-secondary">${basis ? `${esc(basis)} ` : ""}${esc(note)}</p>${top ? "" : legOddsHtml(ctx)}${partner}`;
+    : `${top ? "" : probabilityBar(pred.probability, tone, n)} <p class="mt-3 text-sm text-secondary">${basis ? `${esc(basis)} ` : ""}${esc(note)}</p>${byPlanes && !top ? legOddsHtml(flightLabel(pred.probability, n), body, ctx) : ""}${partner}`;
   const next = typeRule ? null : routeLine(ctx, { odds: pred.probability });
   const planes = byPlanes ? oddsNoteHtml(ctx.oddsNote, "mt-3 text-sm text-secondary") : "";
   // A yes for a type is said of any date; one nobody can book yet says so.
