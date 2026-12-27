@@ -5941,22 +5941,17 @@ function isUnitedNoneObservation(o: {
   );
 }
 
-function regionalFlapHolds(
-  db: Database,
-  tailNumber: string,
-  airline: AirlineFilter,
-  now: number
-): boolean {
+function regionalFlapHolds(db: Database, tailNumber: string, airline: AirlineFilter): boolean {
   const ofTail =
     airline === undefined
       ? "tail_number = _q.tail"
       : "tail_number = _q.tail AND airline IN (SELECT value FROM json_each(_q.airlines))";
   const row = db
     .query(
-      `SELECT ${regionalFlapSql(ofTail, "_q.now")} AS flap
-       FROM (SELECT ? AS tail, ? AS airlines, ? AS now) _q`
+      `SELECT ${regionalFlapSql(ofTail)} AS flap
+       FROM (SELECT ? AS tail, ? AS airlines) _q`
     )
-    .get(tailNumber, JSON.stringify(airline === undefined ? [] : airlineCodes(airline)), now) as {
+    .get(tailNumber, JSON.stringify(airline === undefined ? [] : airlineCodes(airline))) as {
     flap: number;
   };
   return row.flap === 1;
@@ -6089,8 +6084,9 @@ const ESTABLISHED_STARLINK = { minObs: 3, minSpanSec: 3 * DAY_SEC };
 
 /**
  * A disputed tail goes negative only on overwhelming, sustained evidence: no
- * Starlink read for a full trailing window, at least 10 named other-provider
- * reads since the last one, and no independent listing (community sheet,
+ * Starlink read for a full trailing window up to our newest read of another
+ * provider (never up to today: days without a check are no evidence), at least
+ * 10 named other-provider reads since the last one, and no independent listing (community sheet,
  * seed, FlyerTalk) still saying Starlink. Anything short of that stays
  * Starlink for a manual correction. A listing keeps a hold; it never makes
  * one: once our reads have settled the tail off Starlink (the roster reads
@@ -6110,6 +6106,8 @@ interface StarlinkHistory {
   lastStarlinkAt: number;
   /** Named other-provider reads after the last Starlink one (united "None" excluded). */
   otherSince: number;
+  /** The newest of those; null with none. */
+  lastOtherAt: number | null;
   independentListing: boolean;
   /** The roster holds the tail 'negative': our reads already settled it off Starlink. */
   settledOff: boolean;
@@ -6149,7 +6147,8 @@ function starlinkHistorySql(
       s AS (SELECT tail_number, COUNT(*) AS n, MIN(checked_at) AS first_at, MAX(checked_at) AS last_at
             FROM obs WHERE has_starlink = 1 GROUP BY tail_number)
       SELECT s.tail_number, s.n AS starlinkObs, s.first_at AS firstStarlinkAt,
-             s.last_at AS lastStarlinkAt, COUNT(o.tail_number) AS otherSince
+             s.last_at AS lastStarlinkAt, COUNT(o.tail_number) AS otherSince,
+             MAX(o.checked_at) AS lastOtherAt
       FROM s LEFT JOIN obs o ON o.tail_number = s.tail_number AND o.has_starlink = 0
         AND o.wifi_provider <> 'None' AND o.checked_at > s.last_at
       GROUP BY s.tail_number`,
@@ -6195,14 +6194,13 @@ function starlinkHistory(
  */
 function holdEstablishedStarlink(
   c: WifiConsensus,
-  history: () => StarlinkHistory | null,
-  now: number
+  history: () => StarlinkHistory | null
 ): WifiConsensus {
   if (c.rule !== "majority_other" && c.rule !== "ambiguous") return c;
   const h = history();
   if (!establishedStarlink(h)) return c;
   const sustained =
-    now - h.lastStarlinkAt >= SUSTAINED_OTHER.quietSec &&
+    (h.lastOtherAt ?? 0) - h.lastStarlinkAt >= SUSTAINED_OTHER.quietSec &&
     h.otherSince >= SUSTAINED_OTHER.minOtherObs &&
     (!h.independentListing || h.settledOff);
   if (sustained) {
@@ -6220,6 +6218,33 @@ function holdEstablishedStarlink(
     rule: "disputed_hold",
   };
 }
+
+/**
+ * A settle of `window`, the tail's reads since the trailing window opened,
+ * that days alone can't turn into "not Starlink". As a tail goes unread its
+ * older reads leave the window, and a lone Starlink read among them, once it
+ * is gone, leaves reads of another provider to win a share they didn't have.
+ * So a verdict of another provider has to hold over the window as it stood at
+ * our newest read too; otherwise that read's own answer stands.
+ * `readsBetween` gives the clean reads from the first time up to the second.
+ */
+function settledByRead(
+  window: ConsensusObservation[],
+  windowOpened: number,
+  windowDays: number,
+  readsBetween: (from: number, to: number) => ConsensusObservation[],
+  settle: (obs: ConsensusObservation[]) => WifiConsensus
+): WifiConsensus {
+  const settled = settle(window);
+  const newest = window[0]?.checked_at;
+  if (!namesOther(settled) || newest === undefined) return settled;
+  const aged = readsBetween(newest - windowDays * DAY_SEC, windowOpened);
+  if (!aged.some((o) => o.has_starlink === 1)) return settled;
+  const asRead = settle([...window, ...aged]);
+  return namesOther(asRead) ? settled : asRead;
+}
+
+const namesOther = (c: WifiConsensus) => c.verdict !== null && c.verdict !== "Starlink";
 
 /**
  * Compute wifi consensus from recent CLEAN_OBSERVATION_WHERE log entries.
@@ -6255,15 +6280,25 @@ export function computeWifiConsensus(
   const preService = preServiceReadSql(now);
   // Accepted sources derive from the registry (each enabled airline's
   // verifier backend), so AS/HA evidence weighs in — not just united rows.
-  const base = withAirline(
-    `tail_number = ? AND source IN (${placeholders(sources)})
+  const since = (from: number) =>
+    withAirline(
+      `tail_number = ? AND source IN (${placeholders(sources)})
     AND checked_at >= ?
     AND ${CLEAN_OBSERVATION_WHERE}
     AND NOT ${preService.sql}`,
-    opts.airline,
-    "",
-    [tailNumber, ...sources, cutoff, ...preService.params]
-  );
+      opts.airline,
+      "",
+      [tailNumber, ...sources, from, ...preService.params]
+    );
+  const base = since(cutoff);
+  const confirmedReads = (from: number, to: number | null) => {
+    const q = since(from);
+    return db
+      .query(`SELECT has_starlink, wifi_provider, source, checked_at FROM starlink_verification_log
+      WHERE ${q.sql} AND tail_confirmed = 1 ${to === null ? "" : "AND checked_at < ?"}
+      ORDER BY checked_at DESC`)
+      .all(...q.params, ...(to === null ? [] : [to])) as ConsensusObservation[];
+  };
 
   let history: StarlinkHistory | null | undefined;
   const historyOf = () => {
@@ -6271,23 +6306,23 @@ export function computeWifiConsensus(
     return history;
   };
   // Primary: only tail_confirmed=1 (post-fix clean data)
-  const confirmed = discountRegionalFlaps(
-    db
-      .query(`SELECT has_starlink, wifi_provider, source, checked_at FROM starlink_verification_log
-      WHERE ${base.sql} AND tail_confirmed = 1 ORDER BY checked_at DESC`)
-      .all(...base.params) as ConsensusObservation[],
-    () => regionalFlapHolds(db, tailNumber, opts.airline, now),
-    historyOf
-  );
-  if (confirmed === null) return NONE_ONLY_AFTER_STARLINK;
+  const confirmed = confirmedReads(cutoff, null);
   if (confirmed.length > 0) {
-    const settled = withFirstRead(
-      holdEstablishedStarlink(settleConsensus(confirmed, rule), historyOf, now),
-      confirmed,
-      rule,
-      now,
-      () => firstReadFacts(db, tailNumber, opts.airline, now)
-    );
+    const settled = settledByRead(confirmed, cutoff, rule.windowDays, confirmedReads, (reads) => {
+      const obs = discountRegionalFlaps(
+        reads,
+        () => regionalFlapHolds(db, tailNumber, opts.airline),
+        historyOf
+      );
+      if (obs === null) return NONE_ONLY_AFTER_STARLINK;
+      return withFirstRead(
+        holdEstablishedStarlink(settleConsensus(obs, rule), historyOf),
+        obs,
+        rule,
+        now,
+        () => firstReadFacts(db, tailNumber, opts.airline, now)
+      );
+    });
     if (settled.verdict === null || settled.verdict === "Starlink") return settled;
     if (outlistedNegatives(db, tailNumber).length > 0) {
       return { ...settled, verdict: null, reason: `read before the listing: ${settled.reason}` };
@@ -7108,20 +7143,20 @@ function reconcileAirlineConsensus(
   const rule = DEFAULT_CONSENSUS_RULE;
   const obsByTail = new Map<string, ConsensusObservation[]>();
   const preService = preServiceReadSql(now);
-  const rows = db
-    .query(
-      `SELECT tail_number, has_starlink, wifi_provider, source, checked_at
+  const reads = (where: string, params: SqlParam[]) =>
+    db
+      .query(
+        `SELECT tail_number, has_starlink, wifi_provider, source, checked_at
        FROM starlink_verification_log
        WHERE airline = ? AND tail_confirmed = 1 AND source IN (${placeholders(OBSERVED_WIFI_SOURCES)})
-         AND checked_at >= ? AND ${CLEAN_OBSERVATION_WHERE} AND NOT ${preService.sql}
+         AND ${CLEAN_OBSERVATION_WHERE} AND NOT ${preService.sql} AND ${where}
        ORDER BY tail_number, checked_at DESC`
-    )
-    .all(
-      airline,
-      ...OBSERVED_WIFI_SOURCES,
-      now - rule.windowDays * DAY_SEC,
-      ...preService.params
-    ) as Array<ConsensusObservation & { tail_number: string }>;
+      )
+      .all(airline, ...OBSERVED_WIFI_SOURCES, ...preService.params, ...params) as Array<
+      ConsensusObservation & { tail_number: string }
+    >;
+  const cutoff = now - rule.windowDays * DAY_SEC;
+  const rows = reads("checked_at >= ?", [cutoff]);
   for (const { tail_number, ...o } of rows) {
     const list = obsByTail.get(tail_number);
     if (list) list.push(o);
@@ -7166,23 +7201,33 @@ function reconcileAirlineConsensus(
   const heal = listed.flatMap(({ tail, current, current_at, sheet_row, sheet_gid, fleet }) => {
     const window = obsByTail.get(tail);
     if (!window) return [];
-    const obs = discountRegionalFlaps(
+    const settled = settledByRead(
       window,
-      () => regionalFlapHolds(db, tail, airline, now),
-      () => historyOf(tail)
+      cutoff,
+      rule.windowDays,
+      (from, to) =>
+        reads("tail_number = ? AND checked_at >= ? AND checked_at < ?", [tail, from, to]),
+      (seen) => {
+        const obs = discountRegionalFlaps(
+          seen,
+          () => regionalFlapHolds(db, tail, airline),
+          () => historyOf(tail)
+        );
+        if (obs === null) return NONE_ONLY_AFTER_STARLINK;
+        return withFirstRead(
+          holdEstablishedStarlink(settleConsensus(obs, rule), () => historyOf(tail)),
+          obs,
+          rule,
+          now,
+          () => ({
+            sheetRow: sheet_row === 1,
+            importCurrent: sheetRowCurrent(sheetCurrent, heldTabs, { sheet_gid, fleet }),
+            standing: stamped.has(tail),
+          })
+        );
+      }
     );
-    if (!obs?.length) return [];
-    const settled = withFirstRead(
-      holdEstablishedStarlink(settleConsensus(obs, rule), () => historyOf(tail), now),
-      obs,
-      rule,
-      now,
-      () => ({
-        sheetRow: sheet_row === 1,
-        importCurrent: sheetRowCurrent(sheetCurrent, heldTabs, { sheet_gid, fleet }),
-        standing: stamped.has(tail),
-      })
-    );
+    if (settled === NONE_ONLY_AFTER_STARLINK) return [];
     if (settled.rule === "disputed_hold") disputed++;
     const { verdict } = settled;
     // A retrofit being demoted this sweep must not be re-settled negative by it.
@@ -7586,7 +7631,8 @@ type ListedNotCountedRow = Omit<
  *
  * `scope` narrows it. "log" is what the dated install log shows: organically
  * dated rows inside REPORTED_MAX_AGE_DAYS. "tail" is what a tail's own page
- * calls reported: the log's rows, plus any listing still awaiting our check,
+ * calls reported: the log's rows, those past its window that no check has read
+ * on another system since it ended, and any listing still awaiting our check,
  * since nothing we read has contradicted it however old it is. Every row says
  * whether it is in it (`unconfirmed`). `tail` asks about one plane alone.
  */
@@ -7612,15 +7658,13 @@ export function getListedNotCounted(
       WHERE ${ofTail} AND ${sp}.listing_hold = 'other_reading'
         AND tail_confirmed = 1 AND has_starlink = 0 AND ${CLEAN_OBSERVATION_WHERE}
         AND checked_at >= ${sp}.listed_at ORDER BY checked_at DESC LIMIT 1)`;
-  // Bound as ?1, never written into the text: db.query() keeps every distinct
-  // text prepared (QUERY_CACHE_SIZE), and a clock in it mints one a second.
   const now = opts.now ?? unixNow();
   const q = withAirline(
     `SELECT airline, TailNumber, aircraft as Aircraft, OperatedBy, DateFound,
             verified_wifi AS listing_wifi, verified_at AS listing_at,
             ${settled("verified_wifi")} AS settled_wifi,
             ${settled("verified_at")} AS settled_at,
-            ${regionalFlapSql(ofTail, "?1")} AS regional_flap,
+            ${regionalFlapSql(ofTail)} AS regional_flap,
             (SELECT COUNT(*) FROM starlink_verification_log
              WHERE ${ofTail} AND tail_confirmed = 1 AND ${CLEAN_OBSERVATION_WHERE}
                AND checked_at >= COALESCE(
@@ -7650,7 +7694,7 @@ export function getListedNotCounted(
              WHERE uf.tail_number = ${sp}.TailNumber AND uf.airline = ${sp}.airline
             ) AS shop_exit_withdrawn_at
      FROM ${sp}
-     WHERE ${listedNotCountedSql(sp)}${opts.tail ? " AND TailNumber = ?2" : ""}`,
+     WHERE ${listedNotCountedSql(sp)}${opts.tail ? " AND TailNumber = ?" : ""}`,
     // Only a sheet-fed airline has a sheet to disagree with.
     airlineCodes(airline).filter((code) => AIRLINES[code]?.lastUpdatedOwner === "sheet-scrape"),
     "",
@@ -7659,10 +7703,9 @@ export function getListedNotCounted(
   // A tail listed twice speaks through the row that carries a verdict.
   const rows = db
     .query(`${q.sql} ORDER BY airline, TailNumber, verified_wifi IS NULL, id`)
-    .all(now, ...q.params) as ListedNotCountedRow[];
-  const cutoff = new Date((now - REPORTED_MAX_AGE_DAYS * DAY_SEC) * 1000)
-    .toISOString()
-    .slice(0, 10);
+    .all(...q.params) as ListedNotCountedRow[];
+  // Whether a listing found on `day` was still inside the log's window at `at`.
+  const inWindow = (day: string, at: number) => day >= isoDateDaysAgo(REPORTED_MAX_AGE_DAYS, at);
   // A tab load stamps its day on every row under an ordinary gid; only the
   // day's shape gives it away, as on the tail page (database/tails.ts).
   const massDays = new Map<string, Set<string>>();
@@ -7689,13 +7732,21 @@ export function getListedNotCounted(
       readSince: r.read_since,
     });
     if (!why) continue;
-    const inLog = r.dated === 1 && (r.DateFound ?? "").slice(0, 10) >= cutoff;
+    const foundOn = (r.DateFound ?? "").slice(0, 10);
+    const inLog = r.dated === 1 && inWindow(foundOn, now);
     if (opts.scope === "log" && !inLog) continue;
     const uncontradicted = why.reason !== "other_provider" && why.reason !== "no_wifi";
-    const unconfirmed = inLog || uncontradicted;
+    const settledAt = r.settled_wifi === null ? r.read_since_at : r.settled_at;
+    // The window's end alone is no news of the plane. Only a check made past it
+    // that still reads another system makes the page and its flights say "No".
+    const checkedAt = r.last_read_at ?? settledAt ?? r.listing_at;
+    const readPastWindow =
+      checkedAt !== null &&
+      r.last_read_wifi !== "Starlink" &&
+      !inWindow(foundOn, Math.min(checkedAt, now));
+    const unconfirmed = uncontradicted || (r.dated === 1 && !readPastWindow);
     if (opts.scope === "tail" && !unconfirmed) continue;
     const fromListing = why.observedWifi !== null && why.observedWifi === r.listing_wifi;
-    const settledAt = r.settled_wifi === null ? r.read_since_at : r.settled_at;
     out.push({
       airline: r.airline,
       TailNumber: r.TailNumber,
@@ -7733,9 +7784,9 @@ export function getListedNotCounted(
  * The sheet's listing of `tail`, where its own page answers "Not confirmed" for
  * it: a flight assigned such a plane gives that same answer and never a bare
  * "No". The page and its flights both read getListedNotCounted's "tail" scope,
- * so they change on one day. Null for a plane the sheet doesn't list, one we
- * count, one whose contradicted listing is past the log's window, whose page
- * says "No", and one a sure hangar note holds, whose page says "Not yet".
+ * so they change together. Null for a plane the sheet doesn't list, one we
+ * count, one a check made past the log's window still read on another system,
+ * whose page says "No", and one a sure hangar note holds, whose page says "Not yet".
  */
 export function getUnconfirmedListing(
   db: Database,

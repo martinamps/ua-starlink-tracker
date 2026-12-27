@@ -39,7 +39,7 @@ import { routePlannerPath } from "../utils/airport-renames";
 import { airportTimezone } from "../utils/airport-tz";
 import { article } from "../utils/grammar";
 import { stationPhrase } from "../utils/mod-stations";
-import { wifiPhrase } from "../utils/reported-reason";
+import { unconfirmedNote, wifiPhrase } from "../utils/reported-reason";
 import { utcToday } from "../utils/sheet-mod-note";
 import { sheetRowDated } from "../utils/sheet-stamp";
 import { siteShowsAircraftNotWifi } from "./check-flight-core";
@@ -278,8 +278,23 @@ export function tailWord(r: TailRecord): { verdict: string; tone: Tone } {
   return { verdict, tone };
 }
 
-const contradictedSentence = (tail: string, site: string, wifi: string | null) =>
-  `The community fleet sheet lists ${tail} with Starlink, but our own check of ${site} read ${wifiPhrase(wifi)}.`;
+/** What the sheet lists and what our check read, in the sentence its flights give too. */
+function contradictedSentence(r: TailRecord, site: string): string {
+  const listed = r.sheetListing;
+  return unconfirmedNote(
+    {
+      TailNumber: r.tail,
+      observed_wifi: listed?.observed_wifi ?? r.otherWifi,
+      settled_wifi: listed?.settled_wifi ?? null,
+      last_read_at: listed?.last_read_at ?? null,
+      last_read_wifi: listed?.last_read_wifi ?? null,
+    },
+    site
+  );
+}
+
+const someReadStarlink = ({ checks }: TailRecord) =>
+  `${fmt(checks.starlink)} of our ${fmt(checks.total)} checks read Starlink on this plane; this page changes when they settle on it.`;
 
 /**
  * For a listing whose reads "have not settled" while the rows below show a
@@ -422,12 +437,12 @@ function caseAnswer(
         };
       }
       return {
-        answer: contradictedSentence(tail, site, r.otherWifi),
+        answer: contradictedSentence(r, site),
         note:
           reason === "no_wifi"
             ? r.checks.starlink === 0
               ? `${count} Our check has never read Starlink on this plane; this page changes when it does.`
-              : `${count} ${fmt(r.checks.starlink)} of our ${fmt(r.checks.total)} checks read Starlink on this plane; this page changes when they settle on it.`
+              : `${count} ${someReadStarlink(r)}`
             : `${count} An airline's site can take several days to show a new install; this page changes when our check agrees.`,
       };
     }
@@ -441,8 +456,11 @@ function caseAnswer(
       // names the listing. The answer stays "No" and the page out of search.
       if (r.sheetListing) {
         return {
-          answer: contradictedSentence(tail, site, r.sheetListing.observed_wifi ?? r.otherWifi),
-          note: "It is not in our count: our check has not agreed with the listing. This page changes if it does.",
+          answer: contradictedSentence(r, site),
+          note:
+            r.checks.starlink === 0
+              ? "It is not in our count: our check has not agreed with the listing. This page changes if it does."
+              : `It is not in our count. ${someReadStarlink(r)}`,
         };
       }
       return { answer: `${tail} does not have Starlink.${readingSentence(r, site)}`, note: null };

@@ -211,7 +211,7 @@ export const UA_REPORTED_CASES: readonly ReportedCase[] = [
       "a check of the tracker's own, made after the listing, read another Wi-Fi system or none",
     evidence: { listed: UNREAD_LISTING, fleet: { starlink_status: "negative" } },
     until: "our checks read Starlink on it",
-    shown: `Its own page, its flights and the newly equipped page say "Not confirmed" for up to ${REPORTED_MAX_AGE_DAYS} days after we first saw the listing, and "No" from then on.`,
+    shown: `Its own page, its flights and the newly equipped page say "Not confirmed". They say "No" once a check made more than ${REPORTED_MAX_AGE_DAYS} days after we first saw the listing has read the same again. Time alone never turns it into "No".`,
   },
   {
     when: "The spreadsheet's own note says the aircraft is still being fitted",
