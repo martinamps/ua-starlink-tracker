@@ -20,6 +20,7 @@
  */
 
 import { longSourceDate } from "../components/ui/format";
+import { aircraftName } from "./aircraft-families";
 import { type MainlineEvidence, mainlineEvidence } from "./rollout-evidence";
 import type { AirlineFactsEntry, AirlineOwnTypeSum, RolloutFact } from "./rollout-facts";
 
@@ -36,6 +37,9 @@ const CHART_NAMES: Readonly<Record<string, { long: string; short: string }>> = {
   "B737-900": { long: "Boeing 737-900", short: "737-900" },
   B787: { long: "Boeing 787", short: "787" },
 };
+
+/** "E175", "A321neo": a charted type as our sentences name it. */
+export const chartTypeName = (family: string) => CHART_NAMES[family]?.short ?? aircraftName(family);
 
 const list = (words: readonly string[], joiner: "and" | "or") =>
   words.length > 1 ? `${words.slice(0, -1).join(", ")} ${joiner} ${words.at(-1)}` : words.join("");

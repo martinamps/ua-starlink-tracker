@@ -2,7 +2,7 @@ import type { ReactNode } from "react";
 import type { Stage } from "../../components/atoms";
 import type { AirlineTypeCount, FleetTypeLink } from "../../components/fleet/type-bars";
 import type { Link } from "../../components/layout";
-import type { AirlineChartCount, AirlineChartGaps } from "../../database/roster";
+import type { AirlineChartCount, AirlineChartGaps, AirlineChartTypes } from "../../database/roster";
 import type { Aircraft, FleetFamily, FleetStats, PerAirlineStat, RecentInstall } from "../../types";
 import type { TargetProjection } from "../../utils/install-rate";
 import type { AirlineCode, RosterAirlineCode, SiteConfig, Tenant } from "../registry";
@@ -45,6 +45,8 @@ export interface ContentStats {
   airlineCount?: AirlineChartCount | null;
   /** Types and mainline jets that chart counts beyond the named tails. */
   chartGaps?: AirlineChartGaps | null;
+  /** Every line of that chart beside our fleet list, whichever is ahead. */
+  chartTypes?: AirlineChartTypes | null;
   /** Each stated target as the install pace page reads it today: whether its
    * day is over, and our count on that day. Absent where no page handed it. */
   targets?: TargetProjection[];
@@ -111,13 +113,16 @@ export interface HeroProps {
 }
 
 export interface AirlineContent {
-  /** The page's first line under the H1: one dated sentence that answers the
-   * site's question by itself, so it can be quoted whole; llms.txt states the
-   * same sentence. Null where the figures or their date aren't there to state. */
+  /** The page's first line under the H1: a dated answer to the site's question
+   * that stands by itself, so it can be quoted whole; llms.txt states the
+   * same words. Null where the figures or their date aren't there to state. */
   opening?: (s: ContentStats, site: SiteConfig) => string | null;
+  /** The site's counts, dated, where the opening answers without them: the
+   * page gives them in its H1 and panel, and llms.txt after the opening. */
+  openingCounts?: (s: ContentStats, site: SiteConfig) => string | null;
   /** One short line under the opening, above a phone's flight form: what a
    * search reader asks next, each part linked to the page that answers it.
-   * Not part of the opening, which stays one sentence. */
+   * Not part of the opening, which is quoted by itself. */
   openingNote?: (s: ContentStats, site: SiteConfig) => ReactNode;
   /** Header dek under the H1: inline content, one or two sentences. */
   intro: (s: ContentStats) => ReactNode;
