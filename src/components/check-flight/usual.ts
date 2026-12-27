@@ -1,5 +1,5 @@
 import { type AircraftTiming, dateInvites } from "../../airlines/aircraft-timing";
-import { partnerWifi } from "../../airlines/partner-numbers";
+import { PARTNER_TOO, partnerOddsNote, partnerWifi } from "../../airlines/partner-numbers";
 import { unixNow } from "../../database/sql/windows";
 import type { AnswerKind } from "../../observability/view-words";
 import {
@@ -40,6 +40,10 @@ export interface UsualAnswer {
    * nothing yet. */
   basis: "flight_history" | "aircraft" | "band" | "checks" | "estimate" | "none";
 }
+
+/** The word on partners beside a figure of this number's own flights. */
+export const oddsPartnerNote = (flight: FlightFacts): string | null =>
+  flight.prediction?.n_observations ? partnerOddsNote(flight.flightNumber) : null;
 
 const QUESTION = "Does this flight have Starlink?";
 
@@ -211,18 +215,20 @@ export const typeSettled = (flight: FlightFacts) =>
 
 /** A sentence carried on after a colon. One that opens with the airline's name
  * (the CRJ450 route note: "United named this route…") keeps its capital. */
-const midLine = (sentence: string, names: readonly string[]) =>
+export const midLine = (sentence: string, names: readonly string[]) =>
   names.some((n) => sentence.startsWith(`${n} `)) ? sentence : lowerFirst(sentence);
 
 /** The flight has a number to quote for other dates, not just "no history yet". */
 const hasUsualFigure = (flight: FlightFacts) =>
   !!flight.prediction?.n_observations || !!flight.typeRule || flight.observedTotal > 0;
 
+const joined = (...sentences: Array<string | null>) => sentences.filter(Boolean).join(" ");
+
 /** "On other dates: about 12% Starlink odds…", beside an answer for one date;
  * null with nothing to say of the others. `names`: the airline's. */
 export const otherDatesLine = (flight: FlightFacts, names: readonly string[]): string | null =>
   !typeSettled(flight) && hasUsualFigure(flight)
-    ? `On other dates: ${midLine(usualSummary(flight), names)}`
+    ? joined(`On other dates: ${midLine(usualSummary(flight), names)}`, oddsPartnerNote(flight))
     : null;
 
 /** " from DEN to ORD", or nothing: the leg that priced the odds. */
@@ -264,7 +270,9 @@ export function usualDescription(
   const said = lastingAnswer(flight, nowSec);
   // A date brings a partner's flight no answer, so none is asked for.
   if (flight.typeRule?.partner) return said;
-  const whole = dateInvites(timing, shortName).map((invite) => `${said} ${invite}`);
+  // On a number partners fly too, that comes before how to use the site.
+  const more = oddsPartnerNote(flight) ? [PARTNER_TOO] : dateInvites(timing, shortName);
+  const whole = more.map((sentence) => `${said} ${sentence}`);
   return whole.find((d) => d.length <= max) ?? said;
 }
 

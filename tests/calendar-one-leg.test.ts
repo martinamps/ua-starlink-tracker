@@ -154,8 +154,9 @@ describe("the entry of the leg on the page", () => {
     expect(first).toMatchObject({ ...times(A), name: "Starlink Watch UA540 ORD→DEN" });
     expect(first.title).toContain("ORD→DEN · Starlink ✅ N1YES");
     expect(second).toMatchObject({ ...times(B), name: "Starlink Watch UA540 DEN→SFO" });
-    expect(second.title).toContain("DEN→SFO · No Starlink (N1NO");
+    expect(second.title).toContain("DEN→SFO · No Starlink so far (N1NO");
     expect(second.said).not.toContain("N1YES");
+    expect(second.said).toContain(`/check-flight/${FN}/${DATE}${DEN_SFO}`);
   });
 
   test("is the one all three of the page's buttons ask for", async () => {
@@ -382,7 +383,7 @@ describe("a leg whose plane or destination changed", () => {
     logFlightAssignments(db, "UA", "N1NO", [diverted], NOW + HOUR, NOW + HOUR, "poll");
     const live = await entry(DEN_SFO);
     expect(live).toMatchObject(times(diverted));
-    expect(live.title).toStartWith("Swapped: UA540 DEN→LAX · No Starlink (N1NO");
+    expect(live.title).toStartWith("Swapped: UA540 DEN→LAX · No Starlink so far (N1NO");
     expect(live.said).toContain("We hold no DEN → SFO leg");
     clock(utc("2026-12-27T08:30:00Z"));
     const flown = await entry(DEN_SFO);
@@ -412,7 +413,7 @@ describe("one airport left twice in a day, neither plane on our list", () => {
     expect(first).toMatchObject(times(OUT));
     expect(first.title).toContain("ORD→DEN · No Starlink (N1NO");
     expect(second).toMatchObject(times(AGAIN));
-    expect(second.title).toContain("ORD→IAH · No Starlink (N2NO");
+    expect(second.title).toContain("ORD→IAH · No Starlink so far (N2NO");
   });
 });
 

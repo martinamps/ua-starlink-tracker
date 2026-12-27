@@ -9,7 +9,7 @@ import { type AssignmentLogRow, flagReadAt } from "../database/assignment-log";
 import { hasLeft } from "../database/left-departures";
 import { DAY_SEC, unixNow } from "../database/sql/windows";
 import { toIata } from "../utils/airport-code";
-import { flownConfirmed } from "../utils/ics";
+import { flownConfirmed, seenNearDeparture } from "../utils/ics";
 
 /**
  * Two departure times this far apart from one airport on one local date are
@@ -25,19 +25,15 @@ const SEPARATE_DEPARTURE_SEC = 12 * 3600;
  */
 const STATUS_READ_WITHIN_SEC = DAY_SEC;
 
-/**
- * "Close to departure" in words. A tail with a departure inside six hours is
- * re-read every 1 to 1.5 hours (flownConfirmed's note), so one still on the
- * flight was seen inside two; a longer silence before departure is a missed
- * read or a plane that moved off, and the page then says "was assigned".
- */
-const CLOSE_TO_DEPARTURE_SEC = 2 * 3600;
-
-/** Was the row's flag read on the day of the departure it is told for. */
+/** Was the row's flag read on the day of the departure it is told for, and
+ * before the plane left: hours late, where a read showed it leave so. */
 export function readOnFlightDay(row: AssignmentLogRow, departure: number | null): boolean {
   if (departure === null) return false;
   const readAt = flagReadAt(row);
-  return readAt <= departure && readAt >= departure - STATUS_READ_WITHIN_SEC;
+  return (
+    readAt <= Math.max(departure, row.departed_at ?? 0) &&
+    readAt >= departure - STATUS_READ_WITHIN_SEC
+  );
 }
 
 /** One airport's rows for the date, cut where the departure times part. */
@@ -122,10 +118,7 @@ export function flownDepartureRecords(
         record,
         withdrawn,
         confirmed,
-        near:
-          confirmed &&
-          record.departure_time !== null &&
-          record.last_seen >= record.departure_time - CLOSE_TO_DEPARTURE_SEC,
+        near: seenNearDeparture(record),
         left: hasLeft(rows, now),
         flagAsOfFlight: readOnFlightDay(record, record.departure_time),
         repeated: cut.length > 1,

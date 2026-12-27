@@ -18,13 +18,14 @@ import {
   ensureAirlinePrefix,
 } from "../airlines/flight-number";
 import type { AirlineConfig, SiteConfig } from "../airlines/registry";
-import { yesBasis, yesSaysBasis } from "../airlines/starlink-basis";
+import { aircraftOnlySite, yesBasis } from "../airlines/starlink-basis";
 import {
   type CancelledLeg,
+  DATED_PAGE_READS,
   type FlightVerdict,
   type LegParse,
-  type ResolveDeps,
   type VerdictSummary,
+  aheadOf,
   ambiguousLeg,
   answersOtherLeg,
   basisSentence,
@@ -47,7 +48,8 @@ import {
   withoutCancelledLegs,
   yesLegs,
 } from "../api/check-flight-core";
-import { type FallbackSegment, leftOnListed, resolveTailVerdict } from "../api/flight-verdict";
+import { resolveTailVerdict } from "../api/flight-verdict";
+import { flownDepartureRecords, readOnFlightDay } from "../api/flown-record";
 import { uncoveredInOrder } from "../client/flight-answer";
 import { unseenLead, unseenRule } from "../components/check-flight/unseen";
 import { monthDay } from "../components/ui/format";
@@ -76,6 +78,7 @@ import {
   buildFlownWatchIcs,
   buildWatchIcs,
   entryKey,
+  flownConfirmed,
   flownFeedState,
   watchFeedEnabled,
   watchFeedState,
@@ -293,6 +296,9 @@ export function watchVerdictFrom(
         probability: s.probability,
         observations: s.observations,
         ...(said ? { said } : {}),
+        ...(verdict.kind === "prediction" && verdict.partnerNote
+          ? { partnerNote: verdict.partnerNote }
+          : {}),
       },
       leg,
     };
@@ -325,71 +331,6 @@ function saidOfNumber(
 }
 
 const NONE: WatchVerdict = { state: "none", message: null };
-
-/**
- * DB-only stand-in for the FR24 lookup: per leg, the plane seen on it last.
- * This only runs when neither upcoming_flights nor a sighting newer than the
- * plane's last schedule read (storedSightings) puts a Starlink plane on the
- * flight, so a listed plane seen last has moved off, unless the leg has left
- * with it (leftOnListed). Then no older sighting of another plane is the answer
- * either, and nor is a plane that a later lookup took off the flight. null (no
- * usable rows) falls through to the prediction, exactly like a date outside
- * FR24's window. Legs key on the IATA spelling, since one leg's rows can carry
- * KSFO and SFO.
- *
- * Nor does a plane off our list turn the flight into a yes, whatever its fleet
- * row still says: the flight's page gives the odds then (storedTailSightings),
- * for the whole number, so the calendar does too.
- */
-export function loggedTailLookup(
-  history: readonly AssignmentLogRow[]
-): NonNullable<ResolveDeps["lookupTail"]> {
-  return async (reader, _fn, _date, _start, _end, now) => {
-    const byLeg = new Map<string, AssignmentLogRow>();
-    for (const r of history) {
-      if (r.departure_time === null || r.arrival_time === null) continue;
-      const dep = toIata(r.departure_airport);
-      const cur = byLeg.get(dep);
-      if (
-        !cur ||
-        r.last_seen > cur.last_seen ||
-        (r.last_seen === cur.last_seen && r.first_seen > cur.first_seen)
-      ) {
-        byLeg.set(dep, r);
-      }
-    }
-    let offListYes = false;
-    const segments = [...byLeg.values()]
-      .filter((r) => !r.withdrawn_at)
-      .sort((a, b) => (a.departure_time ?? 0) - (b.departure_time ?? 0))
-      .flatMap((r): FallbackSegment[] => {
-        const listed = reader.assignedTails.getStarlinkPlaneByTail(r.tail_number) !== null;
-        const v = resolveTailVerdict(reader, r.tail_number, now, !listed);
-        if (listed && !leftOnListed(r, v.hasStarlink)) return [];
-        if (!listed && v.hasStarlink) offListYes = true;
-        return [
-          {
-            tail_number: r.tail_number,
-            aircraft_model: v.aircraft_model ?? null,
-            origin: r.departure_airport,
-            destination: r.arrival_airport ?? "",
-            departure_time: r.departure_time ?? 0,
-            arrival_time: r.arrival_time ?? 0,
-            hasStarlink: v.hasStarlink,
-            confidence: v.confidence,
-            verified_wifi: v.verified_wifi,
-            verified_at: v.verified_at,
-            operated_by: v.operated_by,
-            fleet_type: v.fleet_type,
-            first_read_at: v.first_read_at,
-            listed_since: v.listed_since,
-            shop_exit: v.shop_exit,
-          },
-        ];
-      });
-    return segments.length > 0 && !offListYes ? segments : null;
-  };
-}
 
 /**
  * Same-day Starlink departures on the firm-no leg, or null when the verdict
@@ -474,7 +415,7 @@ function withListedOnly(
   reader: ScopedReader,
   rows: AssignmentLogRow[]
 ): AssignmentLogRow[] {
-  if (!yesSaysBasis(cfg)) return rows;
+  if (!aircraftOnlySite(cfg)) return rows;
   const unfinished = reader.getUnfinishedTypes();
   const { getFleetEntryByTail, getStarlinkPlaneByTail } = reader.assignedTails;
   const typeOf = (tail: string) =>
@@ -483,6 +424,31 @@ function withListedOnly(
     r.starlink === 1 && yesBasis(cfg, [typeOf(r.tail_number)], unfinished)?.by === "list"
       ? { ...r, starlink_listed: true as const }
       : r
+  );
+}
+
+/**
+ * The day's logged rows as a final entry tells them, a partner's plane on the
+ * number among them. A status first read after the plane left is none for the
+ * flight, as on its page (readOnFlightDay).
+ */
+function flownDayLog(
+  cfg: AirlineConfig,
+  reader: ScopedReader,
+  fn: string,
+  date: string,
+  cancelled: readonly CancelledLeg[]
+): readonly AssignmentLogRow[] {
+  const rows = reader.getFlownAssignmentHistory(buildAirlineFlightNumberVariants(cfg, fn), date);
+  return withoutCancelledLegs(
+    withListedOnly(
+      cfg,
+      reader,
+      rows.map((r) =>
+        flownConfirmed(r) && !readOnFlightDay(r, r.departure_time) ? { ...r, starlink: null } : r
+      )
+    ),
+    cancelled
   );
 }
 
@@ -504,14 +470,7 @@ function flownFeed(
 ): Response {
   if (window.daysOut < -FLOWN_RETENTION_DAYS) return watchNotFound();
   const dayCancelled = cancelledLegsOn(cfg, ctx.reader, fn, date);
-  const dayLog = withoutCancelledLegs(
-    withListedOnly(
-      cfg,
-      ctx.reader,
-      ctx.reader.getFlownAssignmentHistory(buildAirlineFlightNumberVariants(cfg, fn), date)
-    ),
-    dayCancelled
-  );
+  const dayLog = flownDayLog(cfg, ctx.reader, fn, date, dayCancelled);
   const held = heldOf(asked, dayLog, dayCancelled);
   const { history, cancelled: cancelledLegs } = held;
   const cancellation = ctx.reader.getCancellationChanges(
@@ -615,6 +574,24 @@ export function allLeft(history: readonly DepartedRow[], now: number): boolean {
   return [...byAirport.values()].every((rows) => hasLeft(rows, now));
 }
 
+/**
+ * The plane last seen on each departure, asked for again where our reading of
+ * it is missing or stale (resolveTailVerdict): someone keeps this flight in a
+ * calendar. A listed plane is on the verifier's own round.
+ */
+function requeueNamedTails(
+  reader: ScopedReader,
+  rows: readonly AssignmentLogRow[],
+  now: number
+): void {
+  for (const { record } of flownDepartureRecords(rows, now)) {
+    if (record.withdrawn_at || reader.assignedTails.getStarlinkPlaneByTail(record.tail_number)) {
+      continue;
+    }
+    resolveTailVerdict(reader, record.tail_number, now);
+  }
+}
+
 export async function watchFeed(ctx: RequestContext): Promise<Response> {
   const cfg = tenantConfig(ctx.tenant);
   if (!cfg || !watchFeedEnabled(ctx.site)) return watchNotFound();
@@ -646,13 +623,18 @@ export async function watchFeed(ctx: RequestContext): Promise<Response> {
         }));
   const over =
     window.daysOut < -1 || (window.daysOut === -1 && allDeparted(legs, parsed.date, now));
-  if (over && allLeft(legs, now)) {
+  // A partner's plane on the number is in the final entry alone, and it too
+  // has to have left.
+  const flown = () =>
+    heldOf(asked, flownDayLog(cfg, ctx.reader, parsed.fn, parsed.date, dayCancelled), dayCancelled)
+      .history;
+  if (over && allLeft([...legs, ...flown()], now)) {
     return flownFeed(ctx, cfg, parsed.fn, parsed.date, asked, window, now);
   }
-  // The log stands in for the lookup with one plane per airport. Where the
-  // number leaves the leg's airport twice that day, that is the leg's own.
+  // The stored answer names one plane per airport. Where the number leaves the
+  // leg's airport twice that day, that is the leg's own.
   const { history: ownRows, met } = held;
-  const lookedUp = dayLog.filter(
+  const own = dayLog.filter(
     (r) => ownRows.includes(r) || normalizeAirportCode(r.departure_airport) !== met?.origin
   );
   const verdict = await resolveFlightVerdict(
@@ -660,19 +642,16 @@ export async function watchFeed(ctx: RequestContext): Promise<Response> {
     ctx.reader,
     parsed.fn,
     parsed.date,
+    // As the flight's page opens, so that the two never differ.
     withLeg(
-      {
-        now,
-        lookupTail: loggedTailLookup(lookedUp),
-        loggedLookup: true,
-        storedSightings: true,
-      },
+      { now, ...DATED_PAGE_READS, ...(own.length < dayLog.length ? { dayLog: own } : {}) },
       held.asked
     )
   );
   if (verdict.kind === "invalid_date" || verdict.kind === "invalid_flight_number") {
     return watchNotFound();
   }
+  if (verdict.kind !== "scheduled") requeueNamedTails(ctx.reader, own, now);
 
   // The answer is for the whole number: no leg asked for, or none it could tell.
   const whole = !verdict.leg || verdict.leg.match === "unscoped";
@@ -684,10 +663,19 @@ export async function watchFeed(ctx: RequestContext): Promise<Response> {
       : verdict;
   const history = whole ? dayLog : ownRows;
   const { verdict: seen, leg } = watchVerdictFrom(verdict, history);
+  const ahead =
+    verdict.kind === "scheduled" ||
+    verdict.kind === "scheduled_no" ||
+    verdict.kind === "fr24" ||
+    verdict.kind === "fr24_no"
+      ? aheadOf(cfg, verdict, now)
+      : null;
+  const unsure = ahead?.unsure ? ahead.note : undefined;
   const watch: WatchVerdict =
     seen.state === "yes"
       ? {
           ...seen,
+          ...(unsure ? { planned: unsure } : {}),
           listedStatus: listedWording(cfg).status,
           ...yesBasisWords(verdict),
           ...(saysProbably(cfg, seen.confidence)
@@ -707,7 +695,9 @@ export async function watchFeed(ctx: RequestContext): Promise<Response> {
               cfg.shortName
             ),
           }
-        : seen;
+        : seen.state === "no" && unsure && !seen.unconfirmed
+          ? { ...seen, soFar: unsure }
+          : seen;
   const alternatives = answersOtherLeg(answer.leg)
     ? []
     : (sameDayAlternativesFor(ctx.reader, verdict, parsed.date) ?? []);

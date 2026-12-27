@@ -351,6 +351,28 @@ describe("getListedNotCounted", () => {
     }
   });
 
+  test("past the window, a newest check that read Starlink keeps a listing not confirmed", () => {
+    const tail = "N76NEW";
+    list(tail, { verified: "Viasat", foundDaysAgo: REPORTED_MAX_AGE_DAYS + 15 });
+    addFleet(db, tail, "negative", { verifiedWifi: "Viasat", verifiedAt: now - 10 * DAY });
+    try {
+      for (const d of [20, 10]) read(tail, "Viasat", d);
+      const openPage = () => getListedNotCounted(db, "UA", { scope: "tail", tail }).length === 1;
+      expect(openPage()).toBe(false);
+      read(tail, "Starlink", 5);
+      expect(openPage()).toBe(true);
+      read(tail, "Viasat", 1);
+      expect(openPage()).toBe(false);
+    } finally {
+      for (const [table, column] of [
+        ["starlink_verification_log", "tail_number"],
+        ["starlink_planes", "TailNumber"],
+        ["united_fleet", "tail_number"],
+      ])
+        db.query(`DELETE FROM ${table} WHERE ${column} = ?`).run(tail);
+    }
+  });
+
   test("an airline without a sheet has nothing to report", () => {
     expect(getListedNotCounted(db, "AS")).toEqual([]);
     expect(getListedNotCounted(db, undefined).every((r) => r.airline === "UA")).toBe(true);

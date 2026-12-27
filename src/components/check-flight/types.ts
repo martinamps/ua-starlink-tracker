@@ -42,7 +42,7 @@ export interface FlightUpcomingDeparture {
   starlink: boolean;
   /** It passes on a listing our checks haven't verified. */
   probably?: boolean;
-  /** It passes on our list alone, at an airline whose yes says so (yesSaysBasis). */
+  /** It passes on our list alone, at an airline whose yes says so (yesBasis). */
   likely?: boolean;
   wifiLabel: string;
 }
@@ -196,6 +196,10 @@ export interface FlightFacts {
     /** Set when the aircraft we know on this number, not the band alone,
      * decided the answer: the answer in prose. */
     aircraft?: string;
+    /** The one fact of `aircraft` for a traveller choosing a day
+     * (AircraftBasis.brief): the undated page's text opens with it, and keeps
+     * `aircraft` in its history. */
+    brief?: string;
     /** The airline's own count behind `probability`, with the chart's date. */
     count?: { connected: number; total: number; asOf: string };
     /** Set when `aircraft` already says when to check again (the CRJ450
@@ -376,7 +380,7 @@ export interface PlaneSwap {
   change: SwapStarlinkChange;
   /** One of the two counts on a listing our checks haven't verified. */
   probably?: true;
-  /** `to` is on our list alone, at an airline whose yes says so (yesSaysBasis). */
+  /** `to` is on our list alone, at an airline whose yes says so (yesBasis). */
   likely?: true;
   /** The swapped leg's airports (IATA), set only when the flight flies more
    * than one leg that day, so the note can say which one changed. */

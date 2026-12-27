@@ -25,6 +25,7 @@ import { AIRPORT_TZ, airportTimezone, flightDateWindow } from "../utils/airport-
 import { article } from "../utils/grammar";
 import { watchFeedEnabled } from "../utils/ics";
 import { PopularFlightsLinks } from "./atoms";
+import { briefAnswer, briefOpening, briefOtherDates } from "./check-flight/brief";
 import { DayList } from "./check-flight/day-list";
 import {
   ExtensionLine,
@@ -52,7 +53,13 @@ import type {
   InvalidFlightQuery,
 } from "./check-flight/types";
 import { BOOKING_CHECK, type UnseenFlight, unseenLead, unseenRule } from "./check-flight/unseen";
-import { otherDatesLine, typeSettled, undatedOpening, usualAnswer } from "./check-flight/usual";
+import {
+  oddsPartnerNote,
+  otherDatesLine,
+  typeSettled,
+  undatedOpening,
+  usualAnswer,
+} from "./check-flight/usual";
 import { Faq, type FaqEntry, JsonLd, breadcrumbJsonLd, scriptSafeJson } from "./faq";
 import { FlightSearchForm } from "./flight-search-form";
 import { freeAccess } from "./is-starlink-free-page";
@@ -425,9 +432,10 @@ export default function CheckFlightPage({
         ? `We combine ${shortName}'s own status data, public fleet data and the aircraft seen on each flight.`
         : "We combine public fleet data, rollout updates and the aircraft seen on each flight.";
   // A date brings one of these an answer only if one of its own planes shows.
-  // A number our records already show on one is no partner's, and the page's
-  // answer says so.
-  const partnersFly = !!fn && (flight ? !!flight.typeRule?.partner : partner);
+  // Alaska's numbers that our records show on one are no partner's; United's
+  // charters share theirs, so the odds there say whose planes they are about.
+  const oddsPartners = flight ? oddsPartnerNote(flight) : null;
+  const partnersFly = !!fn && (flight ? !!flight.typeRule?.partner || !!oddsPartners : partner);
   const faq: FaqEntry[] = [
     {
       q: `How do I check if ${fn ?? `my ${shortName} flight`} has Starlink?`,
@@ -477,10 +485,12 @@ export default function CheckFlightPage({
   // in the assigned one's place: a later day's yes must not be the first word.
   // A cancelled one does so too where no plane is assigned.
   const unheld = !invalid && !answer ? (flight?.unheld?.[0] ?? null) : null;
+  const names = [cfg.shortName, cfg.name, airlineName];
   const otherDates =
     flight && (assigned || unheld)
-      ? otherDatesLine(flight, [cfg.shortName, cfg.name, airlineName])
+      ? (briefOtherDates(flight, names) ?? otherDatesLine(flight, names))
       : null;
+  const opening = flight && briefOpening(flight, timing, airlineName);
   const lead = !flight
     ? null
     : assigned
@@ -532,8 +542,10 @@ export default function CheckFlightPage({
           lead.slice(verdict.length)
         )}
       </span>
+    ) : opening ? (
+      wholeDates(opening)
     ) : flight ? (
-      `${wholeDates(undatedOpening(flight, pageNowSec))}${typeSettled(flight) || flight.typeRule?.saysWhen ? "" : ` ${undatedLine(timing, airlineName)}`}`
+      `${wholeDates(undatedOpening(flight, pageNowSec))}${typeSettled(flight) || flight.typeRule?.saysWhen ? "" : ` ${oddsPartners ?? undatedLine(timing, airlineName)}`}`
     ) : fn && unseen ? (
       `${unseenLead(fn, unseen, pageNowSec)}. ${unseenRule(unseen)}`
     ) : fn && partner ? (
@@ -861,6 +873,11 @@ export default function CheckFlightPage({
           latestShown={latestUnderOdds}
           latestOdds={latestOdds}
           day={ctx && !datePassed(ctx) ? ctx.date : null}
+          account={
+            !invalid && !answer && briefAnswer(flight)
+              ? wholeDates(flight.typeRule?.aircraft ?? "")
+              : null
+          }
         />
       )}
       {!flight && popular.length > 0 && (

@@ -166,9 +166,8 @@ function refreshAnswer(
   }
   const ctx: AnswerContext = {
     ...config,
-    // The answer fetched below is made now; the served one's sighting date
-    // goes, and so does its reason for low odds.
-    seenAt: undefined,
+    // The answer fetched below has its own sighting date, if any, and the
+    // served one's reason for low odds goes.
     lowOddsNote: undefined,
     zoneFor: zoneLookup(config.zones),
     nowSec: Math.floor(Date.now() / 1000),
@@ -182,7 +181,7 @@ function refreshAnswer(
       // No answer, or an estimate made without a lookup over a plane the page
       // already names: the server's answer stands, with its own seen time.
       if (!body || sentAnswerStands(config, body)) return;
-      const answer = renderFlightAnswer(body, ctx);
+      const answer = renderFlightAnswer(body, { ...ctx, seenAt: body.read_back?.seen_at });
       const wasOpen = calendarFold()?.open ?? false;
       target.innerHTML = answer.html;
       // As the server draws it: never beside an answer that can still change.

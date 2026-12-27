@@ -588,6 +588,20 @@ describe("a partner airline's flight", () => {
     expect(a).not.toHaveProperty("partner");
   });
 
+  test("its answer page on the hub opens no airport fields, as they bring it no answer", async () => {
+    setSystemTime(new Date(`${TODAY}T12:00:00Z`));
+    try {
+      const airports = async (fn: string) => {
+        const { text } = await bodyOf(app, `/check-flight/${fn}/${FLIGHT_DAY}`, HUB);
+        return elementAttrs(text, "hub-answer-check-route").class;
+      };
+      expect(await airports("EI105")).not.toContain("hidden");
+      expect(await airports("EI7113")).toContain("hidden");
+    } finally {
+      setSystemTime();
+    }
+  });
+
   test("the hub's answer, its page and the assistants' tools say one sentence", async () => {
     setSystemTime(new Date(`${TODAY}T12:00:00Z`));
     try {

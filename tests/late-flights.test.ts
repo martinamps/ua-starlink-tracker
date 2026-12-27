@@ -17,6 +17,7 @@ import { FlightRadar24API, resetFr24SlotClock } from "../src/api/flightradar24-a
 import { datePassed } from "../src/client/flight-answer";
 import { pruneAssignmentLog } from "../src/database/assignment-log";
 import { hasLeft } from "../src/database/left-departures";
+import { getTailRecentFlights } from "../src/database/tails";
 import { createApp } from "../src/server/app";
 import { addFleet, addPlane, bodyOf, makeFreshDb, readableText, utc } from "./helpers";
 
@@ -170,7 +171,8 @@ test("a plane that flew its flight stays on it, though its list turns to an old 
   await poll({ ...entry(), status: { text: "Canceled" } }, later);
   expect(await summary()).not.toContain("ancelled");
   clock(ARR + 3 * DAY);
-  expect(await summary()).toMatch(/^Flown: UA5591 IAH→ECP · Starlink ✅ N162SY/);
+  // Last seen on it three hours before it left, so the page says no more than this.
+  expect(await summary()).toBe("Flown: UA5591 IAH→ECP · was assigned a Starlink plane: N162SY");
 });
 
 test("moved to a plane whose list shows it gone, it isn't told as flown by the first", async () => {
@@ -202,6 +204,7 @@ test("back at the gate and gone again on another plane, it was flown by that one
   await pollOf(PLANE, first, later);
   clock(ARR + 3 * DAY);
   expect(await summary()).toMatch(/^Flown: UA5591 IAH→ECP · Starlink ✅ N746YX/);
+  expect(await page()).toContain("had a Starlink plane");
 });
 
 test("the last flight out and the next morning's of one number stay two", async () => {
@@ -279,4 +282,24 @@ test("a number that leaves several airports is past its date once it is over at 
   expect(datePassed({ ...at("2026-12-24T07:28:00Z"), ...zones })).toBe(false);
   expect(datePassed({ ...at("2026-12-24T08:00:00Z"), ...zones })).toBe(true);
   expect(datePassed({ ...at("2026-12-24T07:28:00Z"), originZone: "America/Chicago" })).toBe(true);
+});
+
+test("a leg whose plane the feed then lists on another flight over the same hours is not told as its own", async () => {
+  const flown = () =>
+    getTailRecentFlights(db, "UA", PLANE, ARR + 5 * HOUR).map((f) => f.flight_number);
+  const other = {
+    identification: { id: null, row: 2, number: { default: "UA5333" }, callsign: "SKW5333" },
+    airport: { ...entry().airport, destination: { code: { iata: "SBA", icao: "KSBA" } } },
+  };
+  await poll(entry());
+  clock(ARR + 600);
+  const out = DEP + 1260;
+  const time = {
+    scheduled: { departure: out, arrival: ARR + 3 * HOUR },
+    estimated: { departure: null, arrival: null },
+    real: { departure: out, arrival: null },
+  };
+  await poll({ ...other, time }, later);
+  clock(ARR + 5 * HOUR);
+  expect(flown()).not.toContain("UA5591");
 });

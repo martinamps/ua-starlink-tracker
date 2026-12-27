@@ -63,21 +63,16 @@ export type YesBasis =
   | { by: "list" };
 
 /**
- * Whether an airline's yes says what it rests on: a plain yes by type, "likely
- * yes" from our list alone. Alaska only, whose mainline is part fitted.
- * Hawaiian's planes with Starlink are whole types, and its answers are not
- * reworded yet: adding "HA" here gives them the same words.
+ * The basis of a yes that names planes of these types, which the yes says: a
+ * plain yes by type, "likely yes" from our list alone. Null where
+ * aircraftOnlySite is.
  */
-export const yesSaysBasis = (cfg: Pick<AirlineConfig, "code">): boolean => cfg.code === "AS";
-
-/** The basis of a yes that names planes of these types; null for an airline
- * whose yes doesn't say it (yesSaysBasis). */
 export function yesBasis(
   cfg: AirlineConfig,
   aircraftTypes: readonly (string | null | undefined)[],
   unfinished: readonly string[]
 ): YesBasis | null {
-  const whole = yesSaysBasis(cfg) ? wholeStarlinkTypes(cfg, unfinished) : null;
+  const whole = wholeStarlinkTypes(cfg, unfinished);
   if (!whole) return null;
   const every = aircraftTypes.map((type) => {
     const owner = type && whole[normalizeAircraftType(type)];
