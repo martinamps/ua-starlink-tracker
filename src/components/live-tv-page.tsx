@@ -208,7 +208,7 @@ export default function LiveTvPage({
               {byType.map((row) => (
                 <tr key={row.label}>
                   <Td className="text-secondary">{row.label}</Td>
-                  <Td numeric label="With Starlink" className="text-secondary">
+                  <Td numeric label="With Starlink" className="pr-3 text-secondary">
                     {fmt(row.starlink)}
                   </Td>
                   <Td numeric label="Live TV" className={TONE_TEXT[TIER_TONE[row.tier]]}>
