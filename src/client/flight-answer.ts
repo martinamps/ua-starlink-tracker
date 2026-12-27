@@ -971,6 +971,17 @@ function liveTvLines(flights: WireFlight[], ctx: AnswerContext): string {
     .join("");
 }
 
+/** Zones of the contiguous US, whose airports' ICAO codes are K plus the IATA
+ * code. HNL is PHNL and YVR is CYVR: a K there names no airport. */
+const K_ZONES =
+  /^America\/(New_York|Chicago|Denver|Los_Angeles|Phoenix|Detroit|Boise|Indiana\/|Kentucky\/|North_Dakota\/)/;
+/** The airports in those zones whose code is another: Kalispell, FCA, is KGPI.
+ * Every one we place, from OurAirports' airports.csv of 26 Dec 2026. */
+const NOT_K =
+  /^(AZA|BKG|BLD|BYW|CLD|DSI|DTR|ESD|FCA|FRD|HHH|MQT|NPT|OCE|SCE|TIJ|TKF|TSM|USA|UST|YAM|YUM|YXX)$/;
+
+/** The flight on FlightAware: that day's leg where both airports' codes there
+ * are known, else the number's own page, which lists its days. */
 function flightAwareLink(f: WireFlight, ctx: AnswerContext): string {
   if (!f.flight_number) return "";
   const dep = toIata(f.departure_airport);
@@ -978,8 +989,11 @@ function flightAwareLink(f: WireFlight, ctx: AnswerContext): string {
   const utcDate = f.departure_time
     ? new Date(f.departure_time * 1000).toISOString().slice(0, 10).replace(/-/g, "")
     : ctx.date.replace(/-/g, "");
-  const icao = (c: string) => (c.length === 3 ? `K${c}` : c);
-  const url = `https://www.flightaware.com/live/flight/${encodeURIComponent(f.flight_number)}/history/${utcDate}/${icao(dep)}/${icao(arr)}`;
+  const icao = (c: string) =>
+    K_ZONES.test(ctx.zoneFor(c) ?? "") && !NOT_K.test(c) ? `K${c}` : null;
+  const [from, to] = [icao(dep), icao(arr)];
+  const page = `https://www.flightaware.com/live/flight/${encodeURIComponent(f.flight_number)}`;
+  const url = from && to ? `${page}/history/${utcDate}/${from}/${to}` : page;
   return ` <p class="mt-3 text-sm"><a href="${esc(url)}" target="_blank" rel="nofollow noopener noreferrer" class="text-accent hover:underline">View on FlightAware</a></p>`;
 }
 

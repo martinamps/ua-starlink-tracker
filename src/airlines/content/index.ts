@@ -92,8 +92,9 @@ export interface HeroProps {
   recentInstalls?: RecentInstall[];
   /** Hub only: server-rendered inlinks to every sitemapped airline and compare page. */
   hubLinks?: HubHomeLinks;
-  /** Hub only: the flight form's number, as typed. */
+  /** Hub only: the flight form's number, as typed, and its day. */
   typedFlightNumber?: string;
+  typedDate?: string;
   /** Hub only: register-placed airports an airline we track flies, which
    * the flight form reads as airports (FlightSearchForm's flownAirports). */
   flownAirports?: readonly string[];

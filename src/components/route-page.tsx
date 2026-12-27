@@ -2,7 +2,7 @@ import { Fragment } from "react";
 import type { SiteConfig } from "../airlines/registry";
 import type { RouteFlightBoard } from "../api/route-flights";
 import { airportWithCode, routePairLabel } from "../utils/airport-places";
-import { routePlannerPath } from "../utils/airport-renames";
+import { onDay, routePlannerPath } from "../utils/airport-renames";
 import type { Link } from "./layout";
 import { ButtonLink, Chip, LINK, PageHeader, PageShell, Section } from "./layout";
 import {
@@ -253,13 +253,12 @@ function PhoneConnections({ board: listed, href }: { board: RouteFlightBoard; hr
         ? unknownOddsSentence(board)
         : allStoppedSentence(listed);
   if (!answer && !lagging) return null;
-  const dated = board.date ? `${href}&date=${board.date}` : href;
   return (
     <div id="phone-connections" className="mx-auto mb-6 w-full max-w-3xl text-center sm:hidden">
       <p className="text-sm text-secondary text-pretty">
         {`${answer ? `${answer} ` : ""}The planner ranks connections by how much of the trip is on Starlink.`}
       </p>{" "}
-      <ButtonLink href={dated} variant="secondary" className="mt-2 min-h-11 w-full">
+      <ButtonLink {...onDay(href, board.date)} variant="secondary" className="mt-2 min-h-11 w-full">
         Compare connections
       </ButtonLink>
     </div>
@@ -315,13 +314,13 @@ export default function RoutePage({
         <p className="text-sm text-secondary">
           {reverseLinkable && (
             <>
-              <a href={routePlannerPath(destination, origin)} className={LINK}>
+              <a {...onDay(routePlannerPath(destination, origin), board.date)} className={LINK}>
                 {destination} to {origin}
               </a>
               {" · "}
             </>
           )}
-          <a href={plannerHref} className={LINK}>
+          <a {...onDay(plannerHref, board.date)} className={LINK}>
             Connections
           </a>
           {airportLinks.map((airport) => (

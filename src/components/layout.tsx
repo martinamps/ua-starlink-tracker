@@ -35,6 +35,9 @@ export const HUB_CHECK_ANCHOR = "check";
 /** The hub home's route comparison form: where a planner address lands there. */
 export const HUB_COMPARE_ANCHOR = "hub-compare-route";
 
+/** The home page's list of aircraft, which ?filter= and ?q= narrow. */
+export const AIRCRAFT_LIST_ANCHOR = "aircraft-list";
+
 /** Inline prose link. */
 export const LINK = "text-accent hover:underline";
 
@@ -451,10 +454,12 @@ export const TOGGLE_CHIP =
 /** A small link tag: flight numbers, routes, airline pairs. */
 export function Chip({
   href,
+  rel,
   size = "md",
   children,
 }: {
   href: string;
+  rel?: "nofollow";
   size?: keyof typeof CHIP;
   children: React.ReactNode;
 }) {
@@ -462,7 +467,7 @@ export function Chip({
   // and keeps its label off the next one's in the page's plain text.
   return (
     <>
-      <a href={href} className={CHIP[size]}>
+      <a href={href} rel={rel} className={CHIP[size]}>
         {children}
       </a>{" "}
     </>
