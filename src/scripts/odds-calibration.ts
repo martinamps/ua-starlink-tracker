@@ -75,6 +75,12 @@
  * gain can be read against its spread from day to day (formatOwnLines):
  *   odds-calibration-own UA mainline 3d all path=number legs_at_ask=no arm=candidate weight=0.15 n=5300 shown=9.8% flown=8.4% gap=-1.4pt brier=0.0790 priced=5270
  *   odds-calibration-own-day UA mainline 3d day=2026-12-10 path=number legs_at_ask=no n=390 priced=388 flown=8.2% served=13.1% candidate=9.6% served_brier=0.0890 candidate_brier=0.0800 gain=-0.0090
+ * The widebody lines score the departures a widebody flew by how many of the
+ * number's last LAST_WIDEBODIES widebody departures before the ask flew
+ * Starlink: few widebodies have it and they keep to their routes, so a number
+ * that flew it lately can fly it more often than its price says
+ * (formatWidebodyLines):
+ *   odds-calibration-widebody UA 3d last7=3+ n=120 numbers=14 shown=15.0% dated=16.2% flown=27.0% gap=+12.0pt dated_gap=+10.8pt
  * Nothing here reaches a page.
  */
 
@@ -82,6 +88,7 @@ import { Database } from "bun:sqlite";
 import { inferSubfleet } from "../airlines/flight-number";
 import { AIRLINES } from "../airlines/registry";
 import { ASSIGNMENT_LOG_RETENTION_DAYS } from "../database/assignment-log";
+import { bodyClassOf } from "../database/database";
 import { listingTimes } from "../database/outlook";
 import { createReaderFactory } from "../database/reader";
 import { programmeRoster } from "../database/roster";
@@ -143,6 +150,8 @@ export const SHARED_POOL_WEIGHTS = [0.5, 0.6, 0.7] as const;
 export const NEAR_POOL_WEIGHTS = [0, 0.1, 0.2, 0.3, 0.4] as const;
 /** What a departure off the number path keeps in nearPoolArms: nothing. */
 const NO_NEAR_ARMS: readonly number[] = [];
+/** The widebody departures of a number the widebody lines look back over. */
+const LAST_WIDEBODIES = 7;
 
 type Subfleet = "mainline" | "express";
 
@@ -200,6 +209,9 @@ export interface ScoredDeparture {
    * before the ask or an arrival airport filled in, may have made the pair, so
    * the ask may not have held it. False on the other paths. */
   revisable: boolean;
+  /** Where a widebody flew it: of the number's last LAST_WIDEBODIES widebody
+   * departures before the ask, how many flew Starlink; null with fewer. */
+  lastWidebodies?: number | null;
 }
 
 /** What the band table reads of a departure. */
@@ -768,6 +780,42 @@ export function formatNearPoolLines(
 
 /** Number-path departures by whether the number had a leg in the log at the
  * ask (legsAtAsk): all of them, then each side. */
+const LAST_SEVEN: ReadonlyArray<readonly [string, (k: number | null) => boolean]> = [
+  ["any", () => true],
+  ["none", (k) => k === 0],
+  ["1-2", (k) => k !== null && k > 0 && k < 3],
+  ["3+", (k) => k !== null && k >= 3],
+  ["short", (k) => k === null],
+];
+
+/**
+ * Widebody departures per days ahead, by how many of the number's last seven
+ * widebody departures flew Starlink as of the ask: `shown` the odds as priced,
+ * `dated` the figure a dated answer serves. `short`: the number had flown
+ * fewer than seven. `numbers` is how many flight numbers a line rests on,
+ * since one number flies every day.
+ */
+export function formatWidebodyLines(
+  airline: string,
+  departures: readonly ScoredDeparture[]
+): string[] {
+  const lines: string[] = [];
+  for (const horizon of CALIBRATION_HORIZONS) {
+    for (const [group, holds] of LAST_SEVEN) {
+      const ds = departures.filter(
+        (d) => d.horizon === horizon && d.lastWidebodies !== undefined && holds(d.lastWidebodies)
+      );
+      if (ds.length === 0) continue;
+      const { n, shown, projected, flown } = cellOf(ds);
+      const numbers = new Set(ds.map((d) => d.flightNumber)).size;
+      lines.push(
+        `odds-calibration-widebody ${airline} ${horizon}d last7=${group} n=${n} numbers=${numbers} shown=${pct(shown)} dated=${pct(projected)} flown=${pct(flown)} gap=${pts(flown - shown)} dated_gap=${pts(flown - projected)}`
+      );
+    }
+  }
+  return lines;
+}
+
 const LEGS_AT_ASK: ReadonlyArray<readonly [string, (d: ScoredDeparture) => boolean]> = [
   ["all", () => true],
   ["yes", (d) => d.legsAtAsk],
@@ -1084,6 +1132,7 @@ export async function replayOdds(
     return since !== undefined && since !== null && since <= at;
   };
 
+  const isWidebody = (tail: string) => bodyClassOf(familyOf.get(tail) ?? "") === "widebody";
   const today = Math.floor(now / DAY_SEC) * DAY_SEC;
   const testFrom = today - testDays * DAY_SEC;
   const tests = reader
@@ -1142,6 +1191,19 @@ export async function replayOdds(
   const coverage = new Map<number, Coverage>(
     CALIBRATION_HORIZONS.map((horizon) => [horizon, { horizon, departures: 0, replayed: 0 }])
   );
+  const widebodyDraws = new Map<string, Array<{ at: number; starlink: boolean }>>();
+  const lastWidebodies = (fn: string, asOf: number): number | null => {
+    let flownBy = widebodyDraws.get(fn);
+    if (!flownBy) {
+      flownBy = reader
+        .getAdsbFlightDrawsFor(fn, 0)
+        .filter((d) => isWidebody(d.tail_number))
+        .map((d) => ({ at: d.first_seen, starlink: equippedBy(d.tail_number, d.first_seen) }));
+      widebodyDraws.set(fn, flownBy);
+    }
+    const last = flownBy.filter((d) => d.at < asOf).slice(-LAST_WIDEBODIES);
+    return last.length < LAST_WIDEBODIES ? null : last.filter((d) => d.starlink).length;
+  };
   const legsAtRun = new Map<string, boolean>();
   const rebuiltOn = new Map<number, Set<number>>(SHARED_HORIZONS.map((h) => [h, new Set()]));
   for (const [asOf, targets] of [...cutoffs].sort((a, b) => a[0] - b[0])) {
@@ -1252,6 +1314,9 @@ export async function replayOdds(
                 )
               : NO_NEAR_ARMS,
           revisable: revised,
+          ...(isWidebody(d.tail_number) && {
+            lastWidebodies: lastWidebodies(d.flight_number, asOf),
+          }),
         });
       }
     }
@@ -1310,6 +1375,7 @@ export async function runOddsCalibration(
     () => formatSharedLines(airline, departures, run.sharedDays ?? []),
     () => formatNearPoolLines(airline, departures),
     () => formatOwnLines(airline, departures),
+    () => formatWidebodyLines(airline, departures),
   ];
   for (const lines of blocks) {
     await sleep(0);
