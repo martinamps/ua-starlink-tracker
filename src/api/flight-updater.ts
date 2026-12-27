@@ -153,7 +153,8 @@ async function pollTailFlights(
           outcome = "empty";
         } else {
           debug(`Found ${flights.length} upcoming flights for ${tailNumber}`);
-          const held = updateFlights(db, tailNumber, flights);
+          const landed = read.filter((f) => f.landed);
+          const held = updateFlights(db, tailNumber, flights, landed);
           span.setTag("flights.held_overlapping", held);
           if (held > 0) {
             metrics.distribution(DISTRIBUTIONS.UPCOMING_OVERLAP_HELD, held, {

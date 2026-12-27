@@ -277,6 +277,12 @@ export const stubPredict = (n = 0) =>
  * value, which is what updateDatabase and addDiscoveredStarlinkPlane write
  * (the snapshot also carries 'Starlink' from non-sheet seed rows).
  */
+/** When a fixture's reading of another system was made, unless it says. A check
+ * as old as its listing leaves the plane "Not confirmed" (getListedNotCounted);
+ * a fixture that wants a plain no has one made since. */
+const lately = () => Math.floor(Date.now() / 1000) - 3600;
+const otherReadAt = (wifi: string | null) => (wifi && wifi !== "Starlink" ? lately() : null);
+
 export function addPlane(
   db: Database,
   tail: string,
@@ -285,9 +291,9 @@ export function addPlane(
 ): void {
   const { airline = "UA", aircraft = "Boeing 737-900" } = opts;
   db.query(
-    `INSERT INTO starlink_planes (aircraft, wifi, DateFound, TailNumber, OperatedBy, fleet, verified_wifi, airline)
-     VALUES (?, 'StrLnk', '2026-01-01', ?, 'United Airlines', 'mainline', ?, ?)`
-  ).run(aircraft, tail, verifiedWifi, airline);
+    `INSERT INTO starlink_planes (aircraft, wifi, DateFound, TailNumber, OperatedBy, fleet, verified_wifi, verified_at, airline)
+     VALUES (?, 'StrLnk', '2026-01-01', ?, 'United Airlines', 'mainline', ?, ?, ?)`
+  ).run(aircraft, tail, verifiedWifi, otherReadAt(verifiedWifi), airline);
 }
 
 export function addFleet(
@@ -305,7 +311,7 @@ export function addFleet(
     airline = "UA",
     aircraftType = "Boeing 737-900",
     verifiedWifi = null,
-    verifiedAt = 1,
+    verifiedAt = status === "negative" ? lately() : 1,
   } = opts;
   // Seen with the airline's newest planes, as one still in its fleet is: a plane
   // two weeks behind them has left the roster (roster.ts, LEFT_FLEET_AFTER_SEC).

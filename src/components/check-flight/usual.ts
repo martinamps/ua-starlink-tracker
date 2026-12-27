@@ -149,6 +149,15 @@ export function usualAnswer(flight: FlightFacts): UsualAnswer {
  * number in the band shares, not anything of this flight's own. */
 export const answersByBand = (flight: FlightFacts): boolean => usualAnswer(flight).basis === "band";
 
+/**
+ * A figure made from the aircraft on this number, in words. A chance, as the
+ * dated page words the same figure, not a share of the aircraft that fly it:
+ * days with no known aircraft are priced by the airline's chart, so a number
+ * seen with Starlink on half its known departures can read 22%.
+ */
+export const aircraftChance = (p: number, fn: string): string =>
+  `The chance of Starlink on ${fn} is ${sharePhrase(p)}`;
+
 /** The answer the aircraft on this number decided: the airline's own count
  * for its type as the figure, never a yes or no the count can't carry. */
 function aircraftAnswer(
@@ -179,7 +188,11 @@ function aircraftAnswer(
   return {
     sentence,
     figure: shareLabel(probability),
-    caption: "Of the aircraft that fly it have Starlink",
+    // A chance and no share of the aircraft that fly it (aircraftChance).
+    caption:
+      probability > 0 && probability < 1
+        ? "Chance of Starlink on this flight"
+        : "Of the aircraft that fly it have Starlink",
     tone: PROB_TIER_TONE[probTier(probability)],
     kind: probability >= 1 ? "yes" : probability <= 0 ? "no" : "likely",
     basis: "aircraft",
@@ -271,14 +284,11 @@ function lastingAnswer(flight: FlightFacts, nowSec: number): string {
     // The page's whole account of the aircraft runs past any description.
     if (rule.probability === null)
       return `Starlink on ${fn} depends on the aircraft that flies it.`;
-    // Never a bare 0%: it reads as a verdict on every date to come. A chance,
-    // as the dated page words the same figure, not a share of the aircraft that
-    // fly it: days with no known aircraft are priced by the airline's chart, so
-    // a number seen with Starlink on half its known departures can read 22%.
+    // Never a bare 0%: it reads as a verdict on every date to come.
     return inMonth(
       rule.probability <= 0
         ? `${fn} usually flies aircraft without Starlink`
-        : `The chance of Starlink on ${fn} is ${sharePhrase(rule.probability)}`
+        : aircraftChance(rule.probability, fn)
     );
   }
   if (usual.basis === "band" && rule) {
