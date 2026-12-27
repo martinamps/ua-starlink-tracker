@@ -373,6 +373,66 @@ describe("a write of Qatar's schedule read", () => {
     expect(kept(true)).toBe(false);
   });
 
+  test("a write through another handle ends both", () => {
+    const dir = mkdtempSync(join(tmpdir(), "until-write-"));
+    const file = join(dir, "t.sqlite");
+    db = new Database(file);
+    db.exec("CREATE TABLE t (x INTEGER)");
+    const other = new Database(file);
+    kept(true);
+    kept(false);
+    other.query("INSERT INTO t VALUES (1)").run();
+    expect([kept(true), kept(false)]).toEqual([false, false]);
+    other.close();
+    db.close();
+    rmSync(dir, { recursive: true });
+  });
+
+  test("a whole read changes Qatar's own tables and meta rows alone", async () => {
+    const site = makeFreshDb();
+    addPlane(site, "N501UA");
+    addFleet(site, "N777UA", "unknown");
+    const leg = { departure_airport: "ORD", arrival_airport: "GRR", flight_number: "UA5406" };
+    site
+      .query(
+        `INSERT INTO upcoming_flights (tail_number, flight_number, departure_airport, arrival_airport, departure_time, arrival_time, last_updated, airline)
+         VALUES ('N501UA', ?, ?, ?, ?, ?, ?, 'UA')`
+      )
+      .run(leg.flight_number, leg.departure_airport, leg.arrival_airport, 2e9, 2e9 + 3600, 1);
+    const others = () => {
+      const tables = site
+        .query(
+          "SELECT name FROM sqlite_master WHERE type = 'table' AND name NOT LIKE 'qatar_%' AND name <> 'sqlite_sequence'"
+        )
+        .all() as { name: string }[];
+      return tables.map(({ name }) => [
+        name,
+        site
+          .query(`SELECT * FROM "${name}"${name === "meta" ? " WHERE key NOT LIKE 'QR:%'" : ""}`)
+          .all(),
+      ]);
+    };
+    const before = others();
+    await ingestQatarSchedule(
+      site,
+      async (origin, destination) => [
+        {
+          flightNumber: "7",
+          equipmentCode: "77W",
+          departureAirport: origin,
+          arrivalAirport: destination,
+          flightStatus: "SCHEDULED",
+          scheduledDeparture: unixNow() + DAY_SEC,
+          scheduledArrival: unixNow() + DAY_SEC + 3600,
+        },
+      ],
+      undefined,
+      { delayMs: 0, now: Date.now() }
+    );
+    expect(others()).toEqual(before);
+    site.close();
+  });
+
   test("a whole read leaves United's answers kept, and ends Qatar's", async () => {
     const site = makeFreshDb();
     const readerOf = createReaderFactory(site);
