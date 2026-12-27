@@ -426,7 +426,13 @@ export default function CheckFlightPage({
         ? `We combine ${shortName}'s own status data, public fleet data and the aircraft seen on each flight.`
         : "We combine public fleet data, rollout updates and the aircraft seen on each flight.";
   // A date brings one of these an answer only if one of its own planes shows.
-  const partnersFly = !!fn && !cfg.flightHistoryModel && isPartnerNumber(fn);
+  // A number our records already show on one (typeRule isn't `partner`) is no
+  // partner's, and the page's answer says so.
+  const partnersFly =
+    !!fn &&
+    !cfg.flightHistoryModel &&
+    isPartnerNumber(fn) &&
+    (!flight?.typeRule || !!flight.typeRule.partner);
   const faq: FaqEntry[] = [
     {
       q: `How do I check if ${fn ?? `my ${shortName} flight`} has Starlink?`,

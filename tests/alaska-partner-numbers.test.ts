@@ -189,6 +189,43 @@ describe("a number of a partner's block that our records show", () => {
     expect(checkTool).toContain("~100% Starlink");
   });
 
+  test("the page of one on Alaska's own E175 doesn't ask whose flight it is", async () => {
+    flown("AS2650", E175);
+    for (const path of ["/check-flight/AS2650", `/check-flight/AS2650/${DATE}`]) {
+      const { text } = await bodyOf(app, path, AS_HOST);
+      expect(readableText(text)).not.toContain("partner airline");
+    }
+  });
+
+  test("on Hawaiian's A330 it gets no yes for other days", async () => {
+    const at = now - 2 * DAY;
+    addFleet(db, "N380HA", "confirmed", {
+      airline: "HA",
+      aircraftType: "Airbus A330-243",
+      verifiedWifi: "Starlink",
+    });
+    logFlightAssignments(
+      db,
+      "HA",
+      "N380HA",
+      [
+        {
+          flight_number: "AS3992",
+          departure_airport: "PPG",
+          arrival_airport: "HNL",
+          departure_time: at,
+          arrival_time: at + 6 * 3600,
+        },
+      ],
+      now,
+      now,
+      "poll"
+    );
+    const body = JSON.parse((await said("AS3992")).api);
+    expect(body).not.toHaveProperty("prediction");
+    expect(body.message).toBe(partnerWifiUnknown("AS3992"));
+  });
+
   test("on Alaska's own 737 it gets no regional yes", async () => {
     flown("AS5000", B737);
     const body = JSON.parse((await said("AS5000")).api);
