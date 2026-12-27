@@ -421,9 +421,9 @@ describe("pages and flight answers (synthetic, clock set to Dec 19, 2026)", () =
   });
 
   // A past day with no schedule row but a listed tail logged on the flight:
-  // the odds tool reads back only the planes of flights still to come, so it
-  // answers with its odds, and with no lookup.
-  test("MCP predict_flight_starlink on a past day with only a logged sighting keeps its odds and looks nothing up", async () => {
+  // the odds tool tells the flown record, as the flight's page does, and
+  // makes no lookup for it.
+  test("MCP predict_flight_starlink on a past day tells the flown record and looks nothing up", async () => {
     let lookups = 0;
     setAssignmentFetcher(async () => {
       lookups++;
@@ -435,7 +435,8 @@ describe("pages and flight answers (synthetic, clock set to Dec 19, 2026)", () =
         date: "2026-12-18",
       });
       expect(odds.text).not.toContain("already assigned");
-      expect(odds.text).toMatch(/\*\*UA5005\*\*: ~?\d+% Starlink probability/);
+      expect(odds.text).toContain("UA5005 on Dec 18: we know the plane, not its Wi-Fi");
+      expect(odds.text).not.toMatch(/\d%/);
       expect(lookups).toBe(0);
     } finally {
       setAssignmentFetcher(async () => []);

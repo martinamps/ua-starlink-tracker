@@ -271,7 +271,7 @@ export default function IsStarlinkFreePage({
               withScript={false}
             />
             <p className="text-muted">
-              {`Enter the ${short} number on your booking, also for a ${short} Express flight. Our aircraft records go back to ${longDate(flownSince)}. We follow aircraft, not the connection, so we can't tell you whether the service was down on a plane that has it.`}
+              {`Enter the ${short} number on your booking${site.scope === "UA" ? `, also for a ${short} Express flight` : ""}. Our aircraft records go back to ${longDate(flownSince)}. We follow aircraft, not the connection, so we can't tell you whether the service was down on a plane that has it.`}
             </p>
           </div>
         </Section>

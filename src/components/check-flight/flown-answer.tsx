@@ -37,11 +37,13 @@ export function flownVerdict(d: FlownDeparture): FlownVerdict {
   return d.starlink ? "assigned_yes" : "assigned_no";
 }
 
-/** The clause of one departure: a listed plane we never verified takes "probably". */
+/** The clause of one departure: a listed plane we never verified takes
+ * "probably", and one on our list alone "likely", as before it left. */
 function clause(d: FlownDeparture, form: "joined" | "apart"): string {
   const said = CLAUSE[flownVerdict(d)][form];
-  return d.probably
-    ? said.replace(/^( ?)(had|was assigned) a Starlink/, "$1probably $2 a Starlink")
+  const doubt = d.probably ? "probably" : d.likely ? "likely" : null;
+  return doubt
+    ? said.replace(/^( ?)(had|was assigned) a Starlink/, `$1${doubt} $2 a Starlink`)
     : said;
 }
 
@@ -73,11 +75,14 @@ const CLAUSE: Record<FlownVerdict, { joined: string; apart: string }> = {
 export function flownHeadline(flown: FlownAnswer, nowSec: number): string {
   const day = monthDay(flown.date, nowSec);
   const on = `${flown.flightNumber} on ${day}`;
+  if (flown.every) return `Every aircraft that flies ${flown.flightNumber} has Starlink`;
   if (flown.state === "unknown_number") return `We have never seen ${flown.flightNumber}`;
   if (flown.state === "before_records") {
     return `${on} is before our aircraft records begin`;
   }
-  if (flown.state === "none") return `No aircraft on record for ${on}`;
+  if (flown.state === "none") {
+    return `No aircraft on record for ${flown.leg ? `${flown.flightNumber} ${flown.leg.asked} on ${day}` : on}`;
+  }
   const [only] = flown.departures;
   if (flown.departures.length > 1 || !only) {
     return `${on}: ${fmt(flown.departures.length)} departures on record`;
@@ -116,12 +121,82 @@ export function unheldLine(flown: FlownAnswer): string | null {
   return `${flown.flightNumber} may also have flown ${legNames(legs)} that day. We hold no aircraft for ${legs.length === 1 ? "that leg" : "those legs"}.`;
 }
 
+/** Beside a leg we hold nothing of: the day's other legs are other flights. */
+function otherLegsLine(flown: FlownAnswer): string | null {
+  const legs = flown.leg?.others ?? [];
+  if (legs.length === 0) return null;
+  const names = legs.map((l) =>
+    l.destination ? `${l.origin} → ${l.destination}` : `from ${l.origin}`
+  );
+  return `We do hold an aircraft for ${flown.flightNumber} ${names.join(" and ")} that day, but that is another flight under the same number.`;
+}
+
+/** Why a yes for any plane names none. */
+function everyLine(flown: FlownAnswer, nowSec: number): string | null {
+  return flown.every
+    ? `We can't confirm which one flew it on ${monthDay(flown.date, nowSec)}.`
+    : null;
+}
+
+const typed = (d: FlownDeparture) => (d.aircraft ? ` (${aircraftName(d.aircraft)})` : "");
+
+function listedAs(d: FlownDeparture): string {
+  if (!d.starlink) return "not a Starlink plane by our records that day";
+  if (d.probably) return "listed with Starlink, not verified by our checks";
+  return d.likely
+    ? "on our list of Starlink planes, not confirmed"
+    : "a verified Starlink aircraft";
+}
+
+/**
+ * The page's answer as one paragraph, for the answers that are text: the
+ * flight APIs and the assistants' tool. Only a plane that flew it is named:
+ * one last seen hours before, or on a flight not known to have left, is not.
+ */
+export function flownText(flown: FlownAnswer, nowSec: number): string {
+  const several = flown.departures.length > 1;
+  const legs = flown.departures.flatMap((d) => {
+    const verdict = flownVerdict(d);
+    const plane =
+      verdict === "yes" || verdict === "no"
+        ? `Last aircraft we saw assigned: ${d.tail}${typed(d)}, ${listedAs(d)}.`
+        : null;
+    if (!several) return plane ?? [];
+    const route = d.destination ? `${d.origin} → ${d.destination}` : `From ${d.origin}`;
+    return `${route}: ${clause(d, "apart")}.${plane ? ` ${plane}` : ""}`;
+  });
+  return [
+    `${flownHeadline(flown, nowSec)}.`,
+    everyLine(flown, nowSec),
+    ...legs,
+    otherLegsLine(flown),
+    cancelledLine(flown),
+    unheldLine(flown),
+  ]
+    .filter(Boolean)
+    .join(" ");
+}
+
+/** The answer as one word: a departure's verdict, "mixed" where the day's
+ * departures differ, else why no record tells it. */
+export type FlownOutcome =
+  | FlownVerdict
+  | Exclude<FlownAnswer["state"], "record">
+  | "every_plane"
+  | "mixed";
+
+export function flownOutcome(flown: FlownAnswer): FlownOutcome {
+  if (flown.every) return "every_plane";
+  if (flown.state !== "record") return flown.state;
+  const [first, ...rest] = new Set(flown.departures.map(flownVerdict));
+  return rest.length > 0 ? "mixed" : first;
+}
+
 /** The one aircraft a single-departure record names, for a description. */
 export function flownPlaneLine(flown: FlownAnswer): string | null {
   const [only] = flown.departures;
   if (flown.state !== "record" || flown.departures.length !== 1 || !only) return null;
-  const type = only.aircraft ? ` (${aircraftName(only.aircraft)})` : "";
-  return `Last aircraft we saw assigned: ${only.tail}${type}.`;
+  return `Last aircraft we saw assigned: ${only.tail}${typed(only)}.`;
 }
 
 /** "5 hours 30 minutes": whole minutes, rounded up, so a gap just over a cut
@@ -185,7 +260,7 @@ function statusText(d: FlownDeparture, flightDate: string): string {
     return `${counted}, on the community fleet sheet's listing and our flight data showing it leave the installation line. That count was taken back${on ? ` on ${longDate(on)}` : ""}, so we can't say whether this flight had Starlink.`;
   }
   const key = flagKey(d);
-  const unverified = d.probably ? ", not verified" : "";
+  const unverified = d.probably ? ", not verified" : d.likely ? ", not confirmed" : "";
   const listed = d.listedSince
     ? ` We found this aircraft on a Starlink list on ${longDate(d.listedSince) ?? d.listedSince}${d.listedSince > flightDate ? ", after the flight" : ""}.`
     : "";
@@ -277,8 +352,12 @@ function DeparturePanel({
             {d.starlink === true && d.starlinkAsOfFlight && d.confirmed && (
               <>
                 {" "}
-                <Pill tone={d.probably ? "info" : "success"}>
-                  {d.probably ? "Probably Starlink" : "Starlink plane"}
+                <Pill tone={d.probably || d.likely ? "info" : "success"}>
+                  {d.probably
+                    ? "Probably Starlink"
+                    : d.likely
+                      ? "Likely Starlink"
+                      : "Starlink plane"}
                 </Pill>
               </>
             )}
@@ -293,7 +372,16 @@ function DeparturePanel({
   );
 }
 
-function NoRecord({ flown, heading }: { flown: FlownAnswer; heading: string }) {
+function NoRecord({
+  flown,
+  heading,
+  nowSec,
+}: {
+  flown: FlownAnswer;
+  heading: string;
+  nowSec: number;
+}) {
+  const others = otherLegsLine(flown);
   const day = longDate(flown.date) ?? flown.date;
   const since = flown.recordsSince ? longDate(flown.recordsSince) : undefined;
   return (
@@ -311,16 +399,25 @@ function NoRecord({ flown, heading }: { flown: FlownAnswer; heading: string }) {
             : `We hold no aircraft records yet, so we can't look up a flight on ${day}.`}
         </p>
       )}
-      {flown.state === "none" && (
+      {flown.state === "none" && flown.every && (
+        <p className="mt-2 text-sm text-secondary text-pretty">{everyLine(flown, nowSec)}</p>
+      )}
+      {flown.state === "none" && !flown.every && (
         <>
           <p className="mt-2 text-sm text-secondary text-pretty">
-            {`We can't name the plane that flew it. We log a flight's aircraft when a plane on our Starlink list is scheduled on it, or when someone checks the flight here before it leaves. Neither happened for ${flown.flightNumber} on ${day}.`}
-          </p>{" "}
-          <p className="mt-2 text-sm text-secondary text-pretty">
-            A Starlink plane we follow would normally have left a record, so the likelier reading is
-            that a plane without Starlink flew it. That is a deduction from what is missing, not
-            something we saw.
+            {`We can't name the plane that flew it. We log a flight's aircraft when a plane on our Starlink list is scheduled on it, or when someone checks the flight here before it leaves. Neither happened for ${flown.flightNumber}${flown.leg ? ` ${flown.leg.asked}` : ""} on ${day}.`}
           </p>
+          {others && <p className="mt-2 text-sm text-secondary text-pretty">{others}</p>}
+          {flown.likelierWithout && (
+            <>
+              {" "}
+              <p className="mt-2 text-sm text-secondary text-pretty">
+                A Starlink plane we follow would normally have left a record, so the likelier
+                reading is that a plane without Starlink flew it. That is a deduction from what is
+                missing, not something we saw.
+              </p>
+            </>
+          )}
         </>
       )}
     </Panel>
@@ -329,7 +426,9 @@ function NoRecord({ flown, heading }: { flown: FlownAnswer; heading: string }) {
 
 export function FlownAnswerPanel({ flown, nowSec }: { flown: FlownAnswer; nowSec: number }) {
   const headline = flownHeadline(flown, nowSec);
-  if (flown.state !== "record") return <NoRecord flown={flown} heading={headline} />;
+  if (flown.state !== "record") {
+    return <NoRecord flown={flown} heading={headline} nowSec={nowSec} />;
+  }
   const several = flown.departures.length > 1;
   const unheld = unheldLine(flown);
   const cancelled = cancelledLine(flown);

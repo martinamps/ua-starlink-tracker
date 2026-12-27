@@ -117,6 +117,8 @@ export interface CheckAnyBody {
   /** Whose planes the odds are about, on a number partners may fly too. */
   partner_note?: string;
   flights?: unknown;
+  /** The date is over: what our records say of the flight, in its page's words. */
+  flown?: { answer: string; note: string };
   /** What the count of the plane rests on, where the sheet's listing alone. */
   listing?: { note: string };
   /** Every leg of the date, on a yes or no that isn't for all of them. */
@@ -258,6 +260,19 @@ function hubYesAhead(d: CheckAnyBody): AheadNote | null {
   return yesAhead(d.flights, Math.floor(Date.now() / 1000));
 }
 
+/** A date that is over without a yes or no: no odds, which are for a flight to come. */
+const FLOWN_LABEL: Record<string, string> = {
+  none: "No aircraft on record",
+  before_records: "Before our records",
+  unknown_number: "Never seen",
+  unconfirmed: "Plane not confirmed",
+  assigned_yes: "Was assigned a Starlink plane",
+  assigned_no: "Was assigned a plane without Starlink",
+  unknown: "Starlink not recorded",
+  undated: "Starlink not recorded",
+  mixed: "Depends on the leg",
+};
+
 function verdictLabel(d: CheckAnyBody): AnswerLead {
   const p = typeof d.probability === "number" ? d.probability : null;
   if (typeof d.hasStarlink === "boolean") {
@@ -286,12 +301,12 @@ function verdictLabel(d: CheckAnyBody): AnswerLead {
     const likely =
       (d.airline === "Alaska Airlines" || d.airline === "Hawaiian Airlines") &&
       d.confidence === "likely";
-    const yes = probably
-      ? "Probably Starlink"
-      : likely
-        ? "Likely Starlink"
-        : hubYesAhead(d)?.unsure
-          ? "Starlink planned"
+    const yes = hubYesAhead(d)?.unsure
+      ? "Starlink planned"
+      : probably
+        ? "Probably Starlink"
+        : likely
+          ? "Likely Starlink"
           : "Starlink";
     return d.hasStarlink
       ? on.length > 0
@@ -302,6 +317,8 @@ function verdictLabel(d: CheckAnyBody): AnswerLead {
           cls: "text-muted",
         };
   }
+  const flown = d.flown && FLOWN_LABEL[d.flown.answer];
+  if (flown) return { label: flown, cls: "text-muted" };
   if (d.last_seen !== undefined) return { label: "Not sure yet", cls: "text-muted" };
   // Every plane that can fly the number has it, whichever one is assigned.
   if (p !== null && p >= 1 && d.confidence === "type" && !d.airline_count) {

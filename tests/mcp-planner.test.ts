@@ -449,7 +449,7 @@ describe("MCP text edge cases (snapshot)", () => {
         arguments: { flight_number: "UA5685", date: "2020-01-01" },
       })
     );
-    expect(text).toContain("in the past");
+    expect(text).toContain("before our aircraft records begin");
     expect(text).not.toContain("not yet published");
   });
 

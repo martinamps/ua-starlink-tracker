@@ -29,6 +29,7 @@ import {
 } from "../src/airlines/partner-numbers";
 import { AIRLINES } from "../src/airlines/registry";
 import { setAssignmentFetcher, setRouteFetcher } from "../src/api/flight-verdict";
+import { Fr24UnavailableError } from "../src/api/flightradar24-api";
 import { buildRouteFlightBoard } from "../src/api/route-flights";
 import { type CheckAnyBody, checkAnyHtml } from "../src/client/flight-search";
 import { answersNothingOwn } from "../src/components/check-flight/evidence";
@@ -220,11 +221,11 @@ describe("a number none of our records show", () => {
       }
     }
     expect(await descriptions("/check-flight/UA8839")).toContain(partnerWifi("UA8839"));
-    // Alaska's page of a day that is over gives the flight's usual answer.
+    // A day that is over is answered from our records, on Alaska's site too.
     flown("AS3600", null);
     const over = `/check-flight/AS3600/${utcDay((now - 9 * DAY) * 1000)}`;
     for (const text of await descriptions(over, "alaskastarlinktracker.com")) {
-      expect(text).toEndWith(partnerWifi("AS3600"));
+      expect(text).toContain("before our aircraft records begin");
     }
   });
 
@@ -375,6 +376,26 @@ describe("a partner's number that one of United's own planes flew", () => {
     });
     expect(page).toContain("2 of the last 2 UA8100 departures we saw");
     expect(page).not.toMatch(/No history|new mainline/);
+  });
+
+  test("one of United's own that flew two routes once each is not", async () => {
+    flown("UA5301", E175);
+    flown("UA5301", E175, 5, { departure_airport: "ORD", arrival_airport: "PDX" });
+    expect(JSON.parse((await said("UA5301")).api).prediction.n_observations).toBe(0);
+  });
+
+  test("the assistants' table gives no figure for a leg a partner flies", async () => {
+    for (const day of [2, 3, 4]) flown("UA8144", B737, day);
+    flown("UA8144", null, 1, { departure_airport: "YYZ", arrival_airport: "ATH" });
+    const { text } = await mcpTool(app, UA_HOST, "check_flight", {
+      flight_number: "UA8144",
+      date: LATER,
+    });
+    const row = (segment: string) =>
+      text.split("\n").find((l) => l.includes(segment) && l.includes("your flight")) ?? "";
+    expect(row("DEN→GEG")).toMatch(/\d%/);
+    expect(row("YYZ→ATH")).toContain("not known");
+    expect(row("YYZ→ATH")).not.toMatch(/\d%/);
   });
 
   test("its own departure names its route, where the number's is a partner's", async () => {
@@ -532,6 +553,46 @@ describe("a plane that a look-up finds for the day", () => {
     const body = await ask("UA8840");
     expect(body).toHaveProperty("prediction");
     expect(JSON.stringify(body)).not.toContain("partner airline");
+  });
+
+  test("one of United's own whose Wi-Fi we haven't read gets the page's odds on the hub", async () => {
+    const at = utc(`${SOON}T20:00:00Z`);
+    const row = {
+      flight_number: "UA8145",
+      departure_airport: "DEN",
+      arrival_airport: "GEG",
+      departure_time: at,
+      arrival_time: at + 7200,
+    };
+    addFleet(db, "N37599", "unknown", { aircraftType: "Boeing 737 MAX 9" });
+    logFlightAssignments(db, "UA", "N37599", [row], now, now, "lookup");
+    const query = `flight_number=UA8145&date=${SOON}`;
+    const hub = await jsonOf(app, `/api/check-any-flight?${query}`, HUB_HOST);
+    const own = await jsonOf(app, `/api/check-flight?${query}`, UA_HOST);
+    expect(own.prediction.probability).toBeGreaterThan(0);
+    expect(hub.probability).toBe(own.prediction.probability);
+    expect(hub.reason).not.toContain("partner");
+  });
+
+  test("a busy look-up promises no estimate where there is none", async () => {
+    setAssignmentFetcher(async () => {
+      throw new Fr24UnavailableError("shed: budget");
+    });
+    const { text } = await mcpTool(app, UA_HOST, "check_flight", {
+      flight_number: "UA6533",
+      date: SOON,
+    });
+    const api = await jsonOf(app, `/api/check-flight?flight_number=UA6533&date=${SOON}`, UA_HOST);
+    for (const words of [text, api.message]) {
+      expect(words).toContain("Live assignment lookup is busy. ");
+      expect(words).not.toContain("our estimate");
+    }
+    const priced = await jsonOf(
+      app,
+      `/api/check-flight?flight_number=UA5212&date=${SOON}`,
+      UA_HOST
+    );
+    expect(priced.message).toContain("busy; showing our estimate.");
   });
 
   test("a partner's outweighs a charter that United flew before", async () => {

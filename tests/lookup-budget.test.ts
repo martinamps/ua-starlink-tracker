@@ -220,7 +220,8 @@ describe("one caller's batch and the next person's lookup", () => {
     expect(overBudget).toEqual(queueShed);
     expect(overBudget?.status).toBe(200);
     expect(overBudget?.retryAfter).toBeNull();
-    expect(overBudget?.body).toContain("Live assignment lookup is busy; showing our estimate.");
+    // A partner's number: there is no estimate to show.
+    expect(overBudget?.body).toContain("Live assignment lookup is busy. UA8300 to UA9999");
     db.close();
   });
 

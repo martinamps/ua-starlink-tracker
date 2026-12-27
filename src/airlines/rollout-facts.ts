@@ -935,7 +935,7 @@ export const AIRLINE_FACTS: AirlineFactsEntry[] = [
     // It opens the page, so it is short. The plan keeps its month and the past
     // tense: a summary has no goal to hang a note on.
     summary:
-      "Emirates had Starlink on 84 Boeing 777s and A380s on December 1, 2026. On July 2 it was 33 Boeing 777s and three A380s. In November 2025 it planned all 232 jets by mid-2027. Free in every cabin, no login.",
+      "Emirates had Starlink on 84 Boeing 777s and A380s on December 1, 2026. On July 2 it was 33 Boeing 777s and three A380s. In November 2025 it planned all 232 of them by mid-2027. Free in every cabin, no login.",
     facts: [
       {
         fact: "Emirates began Starlink installs on its Boeing 777s in November 2025, and said then that it would equip its entire in-service fleet of 232 777s and A380s by mid-2027, at roughly 14 aircraft per month, with installation on the A380 fleet commencing in February 2026. Access is free in all cabins with no payment or Skywards login required.",

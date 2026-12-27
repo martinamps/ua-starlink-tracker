@@ -158,7 +158,7 @@ export default function CheckTripPage({ site, pageLinks, currentPath }: CheckTri
             <span className="font-semibold text-primary">Each answer</span>{" "}
             {hub
               ? "is the one the flight check on our home page gives. Its link opens the flight's own page, with the whole answer: on the airline's site where it has one, else here."
-              : "is the one the flight's own page gives now. Tap a flight for the whole answer, which checks again close to departure."}
+              : "is from what we have on record now. Tap a flight for its own page: from about two days before departure it also looks the plane up live, so it can say yes or no where this list gives a chance."}
           </li>
           {short && (
             <li>

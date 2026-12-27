@@ -231,24 +231,21 @@ describe("the lookup on United's /is-starlink-free", () => {
   });
 });
 
-describe("hosts that don't answer past flights", () => {
-  test("Alaska's past-date page is the one it was", async () => {
+describe("the other sites", () => {
+  test("Alaska's past-date page answers from the records too", async () => {
     const res = await app.dispatch(req(`/check-flight/AS100/${cases.date}`, AS));
-    const html = await res.text();
-    expect(html).not.toContain('id="flown-answer"');
-    expect(html).not.toContain('id="not-working"');
+    expect(await res.text()).toContain('id="flown-answer"');
   });
 
-  test("the hub's /is-starlink-free and llms.txt carry none of it", async () => {
-    for (const host of [HUB, AS]) {
-      const llms = await (await app.dispatch(req("/llms.txt", host))).text();
-      expect(llms).not.toContain("wasn't working");
-    }
+  test("the hub's /is-starlink-free and llms.txt carry none of it, Alaska's do", async () => {
+    const llms = async (host: string) => (await app.dispatch(req("/llms.txt", host))).text();
+    expect(await llms(HUB)).not.toContain("wasn't working");
     const hub = await (await app.dispatch(req("/is-starlink-free", HUB))).text();
     expect(hub).not.toContain('id="not-working"');
-    const ua = await (await app.dispatch(req("/llms.txt", UA))).text();
-    expect(ua).toMatch(/"Starlink wasn't working on my flight"/);
-    expect(ua).toMatch(/cannot say whether the service was down/);
+    for (const host of [UA, AS]) {
+      expect(await llms(host)).toMatch(/"Starlink wasn't working on my flight"/);
+      expect(await llms(host)).toMatch(/cannot say whether the service was down/);
+    }
   });
 });
 

@@ -10,3 +10,5 @@ export const FR24_OUTAGE_NOTE =
   "We couldn't confirm the aircraft assignment right now — try again shortly.";
 /** A request-path shed never reached FR24: nothing is down, we just didn't ask. */
 export const FR24_SHED_NOTE = "Live assignment lookup is busy; showing our estimate.";
+/** The same where the answer holds no estimate: a partner's number, say. */
+export const FR24_SHED_BARE_NOTE = "Live assignment lookup is busy.";

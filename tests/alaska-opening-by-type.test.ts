@@ -243,6 +243,10 @@ describe("Alaska's opening, by aircraft type", () => {
       expect(h.all).not.toMatch(/\bevery regional E175\b/i);
       expect(h.all).toMatch(/Every Hawaiian A321neo and A330 has it/);
     }
+    // The answers further down count the same jets.
+    expect(pending.all).toContain("No. 93 of 94 regional E175s have it");
+    expect(pending.all).toContain("All 93 regional E175s on our list");
+    expect((await home(await build(CHART))).all).toContain("No. All regional E175s have it");
   });
 
   test("a tail we name counts too, where the chart is behind it", async () => {

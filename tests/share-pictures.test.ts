@@ -309,6 +309,22 @@ describe("a picture never says more than its page", () => {
     }
   });
 
+  test("odds on a number partners share say whose planes they are about", () => {
+    const prediction = { probability: 0.41, n_observations: 30 };
+    for (const [fn, says] of [
+      ["UA8143", true],
+      ["UA100", false],
+    ] as const) {
+      const f = facts({ flightNumber: fn, prediction: { ...prediction, confidence: "high" } });
+      const d = dated({ hasStarlink: null, confidence: "predicted", prediction });
+      for (const day of [undefined, { ...d, flightNumber: fn }]) {
+        const { answer } = flightSharePicture(SITE, f, day);
+        expect(answer.figure).toBe("41%");
+        expect(answer.caption?.endsWith("on United's own planes only")).toBe(says);
+      }
+    }
+  });
+
   test("an undated forecast is odds too, in the page's own sentence", () => {
     const f = facts({ prediction: { probability: 0.62, n_observations: 40, confidence: "high" } });
     const { path, answer } = flightSharePicture(SITE, f, undefined);

@@ -12,12 +12,13 @@
  * and its og:image stays the site's card.
  */
 
+import { ownPlanes, partnerOddsNote } from "../airlines/partner-numbers";
 import type { SiteConfig } from "../airlines/registry";
 import { type FlightAnswer, datePassed, renderFlightAnswer } from "../client/flight-answer";
 import { type HangarReplayData, replayDate, spanDays } from "../client/hangar-replay";
 import { answerContext } from "../components/check-flight-page";
 import type { DatedAnswer, FlightFacts } from "../components/check-flight/types";
-import { usualAnswer } from "../components/check-flight/usual";
+import { oddsPartnerNote, usualAnswer } from "../components/check-flight/usual";
 import { type ReplayYear, importClause } from "../components/fleet/replay";
 import { type PassedTarget, stoodAtDeadline } from "../components/target-words";
 import { flightLabel, fmt, monthDay, shortDate } from "../components/ui/format";
@@ -120,6 +121,10 @@ const FLIGHT_QUESTION = "Does this flight have Starlink?";
 
 const ODDS_CAPTION = "Chance of Starlink, no aircraft assignment yet";
 
+/** Odds on a number partners share are of the airline's own planes alone. */
+const oddsCaption = (fn: string) =>
+  partnerOddsNote(fn) ? `Chance of Starlink on ${ownPlanes(fn)} only` : null;
+
 const ANSWER_FIGURE: Record<
   FlightAnswer["tone"],
   { figure: string | null; tone: Tone; caption: string }
@@ -187,7 +192,8 @@ function datedFlightShareAnswer(
         : `The ${legs.length > 1 ? "legs" : "leg"} we know ${legs.length > 1 ? "have" : "has"} no Starlink`
       : legs.length > 1
         ? "Legs we know have Starlink"
-        : shape.caption,
+        : ((shape.caption === ODDS_CAPTION ? oddsCaption(dated.flightNumber) : null) ??
+          shape.caption),
     sentence: answer.headline,
   };
 }
@@ -200,7 +206,10 @@ function flightShareAnswer(flight: FlightFacts): ShareAnswer {
     context: route ? `${route.departure_airport} to ${route.arrival_airport}` : null,
     figure: usual.figure,
     tone: usual.tone,
-    caption: usual.caption,
+    caption:
+      (oddsPartnerNote(flight) && usual.basis === "flight_history"
+        ? oddsCaption(flight.flightNumber)
+        : null) ?? usual.caption,
     sentence: usual.sentence,
   };
 }

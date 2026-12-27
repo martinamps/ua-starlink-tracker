@@ -248,6 +248,27 @@ describe("the page opens with two short sentences and what to do", () => {
   });
 });
 
+test("with a date whose plane we hold, the odds tool answers for that plane", async () => {
+  const held = await fleetDb();
+  logged(held, "AS999", tail("b739", 5), 9);
+  for (const [d, i] of [
+    [1, 0],
+    [2, 5],
+  ]) {
+    logged(held, "AS432", tail("max8", i), d);
+  }
+  logged(held, "AS432", tail("max8", 5), -1);
+  const on = createApp(held);
+  const ask = async (tool: string, date?: string) =>
+    (await mcpTool(on, HOST, tool, { flight_number: "AS432", ...(date ? { date } : {}) })).text;
+  const date = utcDay(midday(-1) * 1000);
+  const checked = await ask("check_flight", date);
+  expect(checked).toContain(tail("max8", 5));
+  expect(await ask("predict_flight_starlink", date)).toContain(checked);
+  expect(await ask("predict_flight_starlink")).not.toContain(tail("max8", 5));
+  held.close();
+});
+
 describe("nothing the long account said is lost", () => {
   test("the page keeps it whole, once, folded in the flight's history", async () => {
     for (const fn of ["AS432", "AS434", "AS436", "AS438", "AS1140", "AS1142"]) {
