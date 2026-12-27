@@ -9,6 +9,7 @@
  */
 
 import type { SiteConfig } from "../airlines/registry";
+import { legQuery } from "../client/answer-path";
 import {
   type DayLeg,
   UNCONFIRMED_ADVICE,
@@ -90,6 +91,22 @@ interface CancellationChanges {
   changedAt: number;
 }
 
+/**
+ * What the entry of one leg adds to that of the whole number. Absent, the
+ * event is the one every address without a leg has always answered.
+ */
+export interface EntryLeg {
+  /** The leg as the address names it, in IATA codes. It alone tells this entry
+   * from the number's others that day, so it never follows what we find. */
+  asked: { origin?: string; destination?: string };
+  /** The leg the entry is about, for its title; null where it is the whole
+   * number's, or an end isn't known. */
+  route: { origin: string; destination: string } | null;
+  /** The log of the number's whole day. A leg's own rows can come and go as we
+   * learn of the day's others, and a version number must never fall. */
+  dayLog: readonly AssignmentLogRow[];
+}
+
 export interface WatchIcsInput {
   canonicalHost: string;
   fn: string;
@@ -103,8 +120,11 @@ export interface WatchIcsInput {
     covered: readonly { origin: string; destination: string; tail: string }[];
     others: DayLeg[];
   };
-  /** The number's legs that are listed as cancelled, beside the one the event is about. */
-  cancelledNote?: string;
+  /** The leg the address asked for. */
+  leg?: EntryLeg;
+  /** What the flight's page says of the leg asked for, and of the number's legs
+   * that are listed as cancelled beside the one the event is about. */
+  legNote?: string;
   /** How often our word on its cancellation changed, and when last. */
   cancellation?: CancellationChanges;
   dep: string | null;
@@ -126,9 +146,32 @@ export function describeNonStarlinkWifi(wifi: string | null | undefined): string
   return isNoWifi(wifi) ? "no WiFi" : `${wifi?.trim()} WiFi`;
 }
 
-export function watchPermalink(canonicalHost: string, fn: string, date: string): string {
-  return `https://${canonicalHost}/check-flight/${fn}/${date}?utm_source=cal`;
+/** `path` on this site, for the leg the entry is of, marked as opened from a calendar. */
+function calendarLink(canonicalHost: string, path: string, leg: EntryLeg | undefined): string {
+  const query = [legQuery(leg?.asked), "utm_source=cal"].filter(Boolean).join("&");
+  return `https://${canonicalHost}${path}?${query}`;
 }
+
+export function watchPermalink(
+  canonicalHost: string,
+  fn: string,
+  date: string,
+  leg?: EntryLeg
+): string {
+  return calendarLink(canonicalHost, `/check-flight/${fn}/${date}`, leg);
+}
+
+/** Flight, date and, for the entry of one leg, that leg: what tells one event
+ * from another, and names its file. */
+export function entryKey(fn: string, date: string, asked?: EntryLeg["asked"]): string {
+  const leg = asked ? `-${asked.origin ?? ""}-${asked.destination ?? ""}` : "";
+  return `${fn}-${date}${leg}`;
+}
+
+/** The number as a title opens with it: with its leg on the entry of one, or
+ * two legs of a day would read alike until their planes are known. */
+const titled = (fn: string, leg: EntryLeg | undefined) =>
+  leg?.route ? `${fn} ${leg.route.origin}→${leg.route.destination}` : fn;
 
 /**
  * The log rows of the leg departing `dep`; all of them with none. Compared as
@@ -150,6 +193,13 @@ function legTails(history: readonly AssignmentLogRow[], dep: string | null): str
   for (const r of rows) if (!tails.includes(r.tail_number)) tails.push(r.tail_number);
   return tails;
 }
+
+/** Tails seen on each leg of the day, counted leg by leg. */
+const dayTailCount = (history: readonly AssignmentLogRow[]) =>
+  [...new Set(history.map((h) => toIata(h.departure_airport)))].reduce(
+    (n, dep) => n + legTails(history, dep).length,
+    0
+  );
 
 function currentTail(verdict: WatchVerdict): string | null {
   return verdict.state === "yes" || verdict.state === "no" ? verdict.tail : null;
@@ -185,14 +235,15 @@ function aircraftSuffix(parts: (string | null)[]): string {
 
 export function watchSummary(input: WatchIcsInput): string {
   const { fn, verdict, dep, arr, history } = input;
+  const flight = titled(fn, input.leg);
   let body: string;
   switch (verdict.state) {
     case "prediction":
       body = verdict.said
-        ? `${fn} · ${verdict.said.title}`
+        ? `${flight} · ${verdict.said.title}`
         : verdict.probability === null
-          ? `${fn} · Starlink status pending`
-          : `${fn} · ${flightLabel(verdict.probability, verdict.observations)} chance of Starlink`;
+          ? `${flight} · Starlink status pending`
+          : `${flight} · ${flightLabel(verdict.probability, verdict.observations)} chance of Starlink`;
       break;
     case "yes": {
       const route = dep && arr ? ` ${toIata(dep)}→${toIata(arr)}` : "";
@@ -209,7 +260,7 @@ export function watchSummary(input: WatchIcsInput): string {
     }
     case "no": {
       const wifi = isNoWifi(verdict.wifi) ? "no WiFi" : (verdict.wifi?.trim() ?? null);
-      body = `${fn} · ${verdict.unconfirmed ? "Starlink not confirmed" : "No Starlink"}${verdict.part ? ` on ${verdict.part.leg.replace(" → ", "→")}` : ""}${aircraftSuffix(
+      body = `${flight} · ${verdict.unconfirmed ? "Starlink not confirmed" : "No Starlink"}${verdict.part ? ` on ${verdict.part.leg.replace(" → ", "→")}` : ""}${aircraftSuffix(
         [verdict.tail, verdict.unconfirmed ? null : wifi]
       )}`;
       break;
@@ -218,7 +269,7 @@ export function watchSummary(input: WatchIcsInput): string {
       body = cancelledSummary(fn, dep, arr, verdict.confirmed);
       break;
     case "none":
-      body = `${fn} · Starlink ${verdict.partner ? "unknown" : "status pending"}`;
+      body = `${flight} · Starlink ${verdict.partner ? "unknown" : "status pending"}`;
       break;
   }
   return isSwap(history, verdict, dep) ? `Swapped: ${body}` : body;
@@ -280,7 +331,7 @@ function formatLocalTime(unixSec: number, airport: string | null): string {
 
 /** What a yes for some legs doesn't cover, said before the flight and after it. */
 function notWholeFlight(partial: PartialYes, now: number, subject = "the yes"): string {
-  // The line after this one (cancelledNote) is about the cancelled legs.
+  // The line after this one (legNote) is about the cancelled legs.
   const standing = partial.others.filter((l) => !l.cancelled);
   const others = otherLegsClauses(standing, now, undefined, (l) =>
     formatLocal(l.lastRead.at, l.origin)
@@ -296,8 +347,10 @@ export function watchDescription(input: WatchIcsInput): string[] {
       verdict.confirmed
         ? "If it is put back on, this event shows its aircraft again."
         : "If we see another aircraft on it, this event shows it.",
+      // A cancelled answer without a leg names every cancelled leg already.
+      ...(input.leg && input.legNote ? [input.legNote] : []),
       "",
-      watchPermalink(input.canonicalHost, fn, input.date),
+      watchPermalink(input.canonicalHost, fn, input.date, input.leg),
     ];
   }
   const lines: string[] = [];
@@ -349,7 +402,7 @@ export function watchDescription(input: WatchIcsInput): string[] {
       lines.push(verdict.message ?? pending);
       break;
   }
-  if (input.cancelledNote) lines.push(input.cancelledNote);
+  if (input.legNote) lines.push(input.legNote);
 
   if (onLeg.length > 0) {
     lines.push("", "Assignment history:");
@@ -372,7 +425,7 @@ export function watchDescription(input: WatchIcsInput): string[] {
   lines.push(
     "",
     partner ? REFRESH_NOTE : WATCH_REFRESH_NOTE,
-    watchPermalink(input.canonicalHost, input.fn, input.date)
+    watchPermalink(input.canonicalHost, input.fn, input.date, input.leg)
   );
   return lines;
 }
@@ -425,6 +478,7 @@ interface CalendarParts {
   canonicalHost: string;
   fn: string;
   date: string;
+  leg?: EntryLeg;
   /** RFC 5545 DURATION a client should wait between polls. */
   refresh: string;
   now: number;
@@ -452,11 +506,11 @@ function renderCalendar(c: CalendarParts): string {
     "PRODID:-//unitedstarlinktracker//watch//EN",
     "CALSCALE:GREGORIAN",
     "METHOD:PUBLISH",
-    `X-WR-CALNAME:${escapeIcsText(`Starlink Watch ${c.fn}`)}`,
+    `X-WR-CALNAME:${escapeIcsText(`Starlink Watch ${titled(c.fn, c.leg)}`)}`,
     `REFRESH-INTERVAL;VALUE=DURATION:${c.refresh}`,
     `X-PUBLISHED-TTL:${c.refresh}`,
     "BEGIN:VEVENT",
-    `UID:${c.fn}-${c.date}@${c.canonicalHost}`,
+    `UID:${entryKey(c.fn, c.date, c.leg?.asked)}@${c.canonicalHost}`,
     `DTSTAMP:${icsUtc(c.now)}`,
     ...timing,
     `LAST-MODIFIED:${icsUtc(c.lastModified)}`,
@@ -472,21 +526,25 @@ function renderCalendar(c: CalendarParts): string {
 }
 
 export function buildWatchIcs(input: WatchIcsInput): string {
-  const { canonicalHost, fn, date, history, depUnix, arrUnix, now } = input;
+  const { canonicalHost, fn, date, leg, depUnix, arrUnix, now } = input;
+  const history = leg?.dayLog ?? input.history;
   return renderCalendar({
     canonicalHost,
     fn,
     date,
+    leg,
     refresh: "PT1H",
     now,
     depUnix,
     arrUnix,
     lastModified:
       Math.max(input.cancellation?.changedAt ?? 0, ...history.map((h) => h.first_seen)) || now,
-    sequence: legTails(history, input.dep).length + cancellationSequence(input.cancellation),
+    sequence:
+      (leg ? dayTailCount(history) : legTails(history, input.dep).length) +
+      cancellationSequence(input.cancellation),
     summary: watchSummary(input),
     description: watchDescription(input),
-    url: watchPermalink(canonicalHost, fn, date),
+    url: watchPermalink(canonicalHost, fn, date, leg),
   });
 }
 
@@ -510,6 +568,10 @@ export interface FlownWatchInput {
   };
   /** How often our word on its cancellation changed, and when last. */
   cancellation?: CancellationChanges;
+  /** The leg the address asked for; `history` then holds its rows alone. */
+  leg?: EntryLeg;
+  /** Said where the entry isn't for just the leg asked for. */
+  legNote?: string;
   now: number;
 }
 
@@ -612,22 +674,27 @@ function flownMark(records: readonly AssignmentLogRow[]): string {
       : "Starlink ✅";
 }
 
-export function flownSummary(fn: string, record: AssignmentLogRow | null): string {
-  if (!record) return `Date passed: ${fn} · no aircraft record`;
+export function flownSummary(
+  fn: string,
+  record: AssignmentLogRow | null,
+  /** The number with its leg, on the entry of one. */
+  flight = fn
+): string {
+  if (!record) return `Date passed: ${flight} · no aircraft record`;
   const { tail_number: tail, departure_airport: dep, arrival_airport: arr } = record;
   if (!flownConfirmed(record)) {
-    return `Date passed: ${fn} · aircraft not confirmed (last seen assigned: ${tail})`;
+    return `Date passed: ${flight} · aircraft not confirmed (last seen assigned: ${tail})`;
   }
   if (record.starlink === 1) {
     const route = arr ? ` ${toIata(dep)}→${toIata(arr)}` : "";
     return `Flown: ${fn}${route} · ${flownMark([record])} ${tail}`;
   }
   if (record.starlink_taken_back) {
-    return `Flown: ${fn} · ${tail}, counted as Starlink then, count since taken back`;
+    return `Flown: ${flight} · ${tail}, counted as Starlink then, count since taken back`;
   }
   return record.starlink === 0
-    ? `Flown: ${fn} · No Starlink (${tail})`
-    : `Flown: ${fn} · ${tail}, Starlink not recorded`;
+    ? `Flown: ${flight} · No Starlink (${tail})`
+    : `Flown: ${flight} · ${tail}, Starlink not recorded`;
 }
 
 /**
@@ -704,6 +771,7 @@ export function flownDescription(input: FlownWatchInput): string[] {
   const { fn, history, canonicalHost, now, cancelled } = input;
   const legs = flownLegs(history);
   const lines: string[] = [cancelled ? cancelled.message : "This flight's date has passed."];
+  if (input.legNote) lines.push(input.legNote);
   if (!cancelled && legs.length === 0) {
     lines.push(
       "We hold no record of the aircraft that flew it, so we can't say whether it had Starlink."
@@ -737,14 +805,14 @@ export function flownDescription(input: FlownWatchInput): string[] {
   lines.push(
     "",
     "This calendar is final and no longer changes; the subscription can be removed.",
-    flownPermalink(canonicalHost, fn)
+    flownPermalink(canonicalHost, fn, input.leg)
   );
   return lines;
 }
 
 /** The dated check page only says the date has passed; the undated one stays useful. */
-function flownPermalink(canonicalHost: string, fn: string): string {
-  return `https://${canonicalHost}/check-flight/${fn}?utm_source=cal`;
+function flownPermalink(canonicalHost: string, fn: string, leg: EntryLeg | undefined): string {
+  return calendarLink(canonicalHost, `/check-flight/${fn}`, leg);
 }
 
 /**
@@ -752,16 +820,15 @@ function flownPermalink(canonicalHost: string, fn: string): string {
  * calendar app updates the event it holds instead of adding a second one.
  */
 export function buildFlownWatchIcs(input: FlownWatchInput): string {
-  const { canonicalHost, fn, date, history, now, cancelled } = input;
-  const legs = flownLegs(history);
+  const { canonicalHost, fn, date, leg, now, cancelled } = input;
+  const legs = flownLegs(input.history);
   const [record = null] = legs;
-  // Counted leg by leg, so a calendar that holds an entry written from the
-  // first leg alone takes the one that names them all.
-  const legTailCount = legs.reduce((n, r) => n + legTails(history, r.departure_airport).length, 0);
+  const history = leg?.dayLog ?? input.history;
   return renderCalendar({
     canonicalHost,
     fn,
     date,
+    leg,
     refresh: FLOWN_REFRESH,
     now,
     depUnix: cancelled?.depUnix ?? record?.departure_time ?? null,
@@ -779,15 +846,17 @@ export function buildFlownWatchIcs(input: FlownWatchInput): string {
     ),
     sequence:
       FLOWN_SEQUENCE_BASE +
-      legTailCount +
+      // Counted leg by leg, so a calendar that holds an entry written from the
+      // first leg alone takes the one that names them all.
+      dayTailCount(history) +
       cancellationSequence(input.cancellation) +
       (legs.some((r) => r.starlink_taken_back) ? TAKEN_BACK_SEQUENCE : 0),
     summary: cancelled
       ? cancelledSummary(fn, cancelled.dep, cancelled.arr, cancelled.confirmed)
       : legs.length > 1
         ? flownLegsSummary(fn, legs)
-        : flownSummary(fn, record),
+        : flownSummary(fn, record, titled(fn, leg)),
     description: flownDescription(input),
-    url: flownPermalink(canonicalHost, fn),
+    url: flownPermalink(canonicalHost, fn, leg),
   });
 }
