@@ -341,7 +341,8 @@ export function checkPageLink(
 ): string {
   const page = checkPageHref(d, pages, raw, date);
   if (!page) return "";
-  return `<a href="${esc(page.href)}"${sisterLinkAttr(page.href)} class="mt-1 block py-2 text-accent hover:underline">See ${esc(page.fn)} on ${esc(page.site)} →</a>`;
+  const back = `/?${new URLSearchParams({ flight_number: page.fn, date })}`;
+  return `<a href="${esc(page.href)}"${sisterLinkAttr(page.href)} data-hand-off="${esc(back)}" class="mt-1 block py-2 text-accent hover:underline">See ${esc(page.fn)} on ${esc(page.site)} →</a>`;
 }
 
 const FLIGHT_ZERO = /^(?:[A-Z0-9]{2}|[A-Z]{3,})0+$/;
@@ -587,6 +588,13 @@ function wireCheckAny(form: HTMLFormElement, hand: AirportReader, onChecked?: On
       history.replaceState(null, "", to);
     }
   };
+  // The hub's address of a flight another site of ours answers moves on to
+  // that site, so Back from there would only go forward again. The bar takes
+  // the form's own address first, holding the number and the day.
+  out.addEventListener("click", (e) => {
+    const link = (e.target as Element | null)?.closest?.("a[data-hand-off]");
+    if (link instanceof HTMLElement) showAddress(link.dataset.handOff ?? null);
+  });
   let pages: CheckPages = {};
   try {
     pages = JSON.parse(form.dataset.checkPages ?? "{}");

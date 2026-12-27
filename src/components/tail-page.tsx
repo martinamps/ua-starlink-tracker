@@ -1,9 +1,11 @@
 import { Fragment } from "react";
 import type { SiteConfig } from "../airlines/registry";
 import type { TailFact, TailFlightRow, TailPageModel } from "../api/tail-page";
+import { flightDay } from "./flight-day";
 import type { Link } from "./layout";
 import {
   Chip,
+  ClientScriptTag,
   Eyebrow,
   LINK,
   PageHeader,
@@ -70,7 +72,11 @@ function Flights({ rows }: { rows: TailFlightRow[] }) {
             </Td>
             <Td className="pr-3">
               {f.flightHref ? (
-                <a href={f.flightHref} className={FLIGHT_LINK}>
+                <a
+                  href={f.flightHref}
+                  {...flightDay(f.origin, f.destination, f.departure_time)}
+                  className={FLIGHT_LINK}
+                >
                   {f.flight_number}
                 </a>
               ) : (
@@ -223,6 +229,9 @@ export default function TailPage({ site, model, wayOn, pageLinks, currentPath }:
           </li>
         </ul>
       </section>
+      {[...m.upcoming, ...m.recent].some((f) => f.flightHref) && (
+        <ClientScriptTag name="flight-day" />
+      )}
     </PageShell>
   );
 }

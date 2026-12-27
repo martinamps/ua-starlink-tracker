@@ -844,6 +844,7 @@ export default function CheckFlightPage({
           scheduledOnDate={scheduledOnDate}
           latestShown={latestUnderOdds}
           latestOdds={latestOdds}
+          day={ctx && !datePassed(ctx) ? ctx.date : null}
         />
       )}
       {!flight && popular.length > 0 && (
@@ -856,9 +857,16 @@ export default function CheckFlightPage({
         <ul className="space-y-2 text-sm leading-relaxed text-secondary">
           <li>
             Know your tail number? Search it on the{" "}
-            <a href="/" className={LINK}>
-              homepage
-            </a>
+            {site.features.fleetPage ? (
+              // Its Find box takes any plane we track; the homepage's lists some.
+              <a href="/fleet" className={LINK}>
+                fleet page
+              </a>
+            ) : (
+              <a href="/" className={LINK}>
+                homepage
+              </a>
+            )}
             .
           </li>{" "}
           {site.features.chromeExtension && (

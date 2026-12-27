@@ -2,6 +2,7 @@
  * checked before, the since-your-last-visit line, and the count of a visit's first steps (watchHomeSteps).
  * The onboard banner brings its own script (onboard.ts). */
 import { wireAircraftList } from "../aircraft-list";
+import { wireFlightDays } from "../flight-day";
 import { wireFlightSearchForms } from "../flight-search";
 import { onReady } from "../ready";
 import { wireRecentChecks } from "../recent-checks";
@@ -13,6 +14,7 @@ onReady(() => {
   wireSinceVisit();
   wireFlightSearchForms();
   wireAircraftList();
+  wireFlightDays();
   wireRecentChecks();
   watchHomeSteps(
     document.getElementById("home-flight-search") as HTMLFormElement | null,

@@ -45,6 +45,9 @@ interface ChartTimelinePageProps {
   facts: HubTimelineRow[];
   /** Who else the chart counts, as the chart's share covers them too. */
   partnerLabels: string[];
+  /** The types with a page here (/fleet/{slug}): a type the chart lists before
+   * the airline flies it (the 787) has none. */
+  typePages: string[];
   pageLinks?: Link[];
   currentPath?: string;
 }
@@ -101,6 +104,7 @@ export default function ChartTimelinePage({
   named,
   facts,
   partnerLabels,
+  typePages,
   pageLinks,
   currentPath,
 }: ChartTimelinePageProps) {
@@ -114,7 +118,7 @@ export default function ChartTimelinePage({
   const TypeLabel = ({ family }: { family: string }) => {
     const def = typeName.get(family);
     if (!def) return <>{family}</>;
-    return site.features.aircraftPages ? (
+    return typePages.includes(def.slug) ? (
       <a href={`/fleet/${def.slug}`} className={LINK}>
         {def.short}
       </a>

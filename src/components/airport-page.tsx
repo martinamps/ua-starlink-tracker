@@ -11,8 +11,10 @@ import {
 } from "../api/airport-board";
 import { airportCity, airportPlaceName } from "../utils/airport-places";
 import { routePlannerPath } from "../utils/airport-renames";
+import { flightDay } from "./flight-day";
 import type { Link } from "./layout";
 import {
+  ClientScriptTag,
   DataTable,
   LINK,
   PageHeader,
@@ -42,6 +44,19 @@ interface AirportPageProps {
 // bold white text read as a label (journey walk, 27 Nov).
 const FLIGHT_LINK = "font-mono text-accent hover:underline";
 const ROW_LINK = "whitespace-nowrap text-accent hover:underline";
+
+/** The departure's flight page, on its own day when pressed. */
+function FlightLink({ airport, d }: { airport: string; d: AirportBoardDeparture }) {
+  return (
+    <a
+      href={`/check-flight/${d.flight_number}`}
+      {...flightDay(airport, d.destination, d.departure_time)}
+      className={FLIGHT_LINK}
+    >
+      {d.flight_number}
+    </a>
+  );
+}
 
 /** The plane, linked to its own page where the site has tail pages. */
 function Plane({ d, tailPages }: { d: AirportBoardDeparture; tailPages: boolean }) {
@@ -176,9 +191,7 @@ function NextDepartures({ board, tailPages }: { board: AirportBoard; tailPages: 
                 <div className="whitespace-nowrap text-xs text-muted">{d.day}</div>
               </Td>
               <Td className="pr-3">
-                <a href={`/check-flight/${d.flight_number}`} className={FLIGHT_LINK}>
-                  {d.flight_number}
-                </a>{" "}
+                <FlightLink airport={airport} d={d} />{" "}
                 <a href={routePlannerPath(airport, d.destination)} className={ROW_LINK}>
                   to {d.destination}
                 </a>
@@ -253,9 +266,7 @@ function DestinationRow({
                   <span className="whitespace-nowrap">{d.day},</span>{" "}
                   <span className="whitespace-nowrap">{d.time}</span>
                 </span>
-                <a href={`/check-flight/${d.flight_number}`} className={FLIGHT_LINK}>
-                  {d.flight_number}
-                </a>
+                <FlightLink airport={airport} d={d} />
                 {d.aircraft && <span className="text-muted">{d.aircraft}</span>}
                 <Plane d={d} tailPages={tailPages} />
               </li>
@@ -330,6 +341,7 @@ export default function AirportPage({
           </a>
         </p>
       </section>
+      {departures.length > 0 && <ClientScriptTag name="flight-day" />}
     </PageShell>
   );
 }

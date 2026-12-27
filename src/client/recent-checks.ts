@@ -32,6 +32,7 @@
 import { canonicalFlightInput } from "../airlines/flight-input";
 import { EYEBROW_TEXT, PANEL_PAD, SURFACE } from "../components/ui/box-classes";
 import { labelPhrase, monthDay, wholeDates } from "../components/ui/format";
+import { answerPath } from "./answer-path";
 import { esc } from "./esc";
 import { ANSWER_TONES, type AnswerTone, answerHeadlineClass } from "./flight-answer";
 import {
@@ -478,17 +479,6 @@ const idLine = (c: RecentCheck, nowSec: number) =>
   [c.f, monthDay(c.d, nowSec), ...(c.o && c.a ? [`${c.o} → ${c.a}`] : []), ...(c.t ? [c.t] : [])]
     .map(esc)
     .join(" · ");
-
-/** The flight's own page on this site, with its date and leg. */
-export function answerPath(c: Pick<RecentCheck, "f" | "d" | "o" | "a">): string {
-  const leg = new URLSearchParams();
-  if (c.o) leg.set("origin", c.o);
-  if (c.a) leg.set("destination", c.a);
-  const query = leg.toString();
-  // Joined at run time so the bundle holds no address template a crawler can
-  // lift and request (see tailPagePath in flight-answer.ts).
-  return `${["", "check-flight", encodeURIComponent(c.f), encodeURIComponent(c.d)].join("/")}${query ? `?${query}` : ""}`;
-}
 
 /** What a hub row asked besides the number, as its answer page's address
  * carries it (HUB_ANSWER_QUERY). */

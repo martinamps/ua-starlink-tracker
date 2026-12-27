@@ -65,6 +65,7 @@ import {
 import { StatedCountsSection } from "./charts/count-lines";
 import { FlightSearchForm } from "./flight-search-form";
 import {
+  AIRCRAFT_LIST_ANCHOR,
   ButtonLink,
   Chip,
   ClientScriptTag,
@@ -789,7 +790,9 @@ function TrackerCta({ overview }: { overview: AirlineOverview }) {
   // No live dedicated site and not on the hub homepage either (publicInHub
   // false) → nothing honest to funnel to yet.
   if (!trackerHost && !cfg.publicInHub) return null;
-  const href = trackerHost ? `https://${trackerHost}/` : airlineHomeUrl(cfg.code);
+  const href = trackerHost
+    ? `https://${trackerHost}/`
+    : `${airlineHomeUrl(cfg.code)}#${AIRCRAFT_LIST_ANCHOR}`;
   const label = trackerHost
     ? `${cfg.shortName} Starlink Tracker →`
     : `${cfg.shortName} flights on the homepage →`;

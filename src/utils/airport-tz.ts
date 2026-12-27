@@ -784,6 +784,15 @@ export function matchesLocalDate(
   return departureTimeSec >= fallbackStart && departureTimeSec < fallbackEnd;
 }
 
+/** The one date matchesLocalDate takes for a departure: the one its flight's
+ * dated page answers it under. */
+export function departureDay(airport: string, departureTimeSec: number): string {
+  return (
+    airportLocalDate(airport, departureTimeSec) ??
+    new Date(departureTimeSec * 1000).toISOString().slice(0, 10)
+  );
+}
+
 /**
  * Longest ground stop between two legs of one through flight. The island
  * hoppers stop 50 to 60 minutes; the same number flying out of that airport

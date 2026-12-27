@@ -23,6 +23,7 @@ const ENTRIES = [
   "home",
   // Only on a homepage with the route search, so the others' markup is untouched.
   "home-route-search",
+  "flight-day",
   "route-planner",
   // Not a page's own script: the planner fetches it when a box is first touched.
   "airport-picker",

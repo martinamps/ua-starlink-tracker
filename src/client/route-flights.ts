@@ -61,9 +61,10 @@ export function renderRouteFlights(
   if (board.flights.length === 0) return "";
   const lazy = historySrc !== undefined;
   const frame = lazy ? ` data-history-src="${esc(historySrc)}"` : "";
-  const pagePath = `/route-planner/${encodeURIComponent(board.origin)}/${encodeURIComponent(board.destination)}`;
+  const pagePath = `/route-planner/${encodeURIComponent(board.origin)}/${encodeURIComponent(board.destination)}${board.date ? `?date=${board.date}` : ""}`;
+  const rel = board.date ? ' rel="nofollow"' : "";
   const head = `<h2 class="font-display text-xl text-primary">Nonstop flights</h2><p class="mt-1 text-sm text-secondary text-pretty">${esc(boardDek(board))}</p>${oddsNoteHtml(board.odds_note, "mt-2 text-sm text-secondary text-pretty")}`;
-  const table = `<div class="${TABLE_FRAME_EARLY}"${frame}><table class="${TABLE}"><thead><tr><th scope="col" class="${TH}">Flight</th><th scope="col" class="${TH} hidden sm:table-cell">Aircraft</th><th scope="col" class="${TH} text-right">Odds</th></tr></thead><tbody>${board.flights.map((r) => row(r, board, lazy)).join("")}</tbody></table></div><p class="mt-3 text-xs"><a href="${pagePath}" class="text-accent hover:underline">Route page →</a></p>`;
+  const table = `<div class="${TABLE_FRAME_EARLY}"${frame}><table class="${TABLE}"><thead><tr><th scope="col" class="${TH}">Flight</th><th scope="col" class="${TH} hidden sm:table-cell">Aircraft</th><th scope="col" class="${TH} text-right">Odds</th></tr></thead><tbody>${board.flights.map((r) => row(r, board, lazy)).join("")}</tbody></table></div><p class="mt-3 text-xs"><a href="${pagePath}"${rel} class="text-accent hover:underline">Route page →</a></p>`;
   const legend = hasVerifiedRow(board) ? ` ${esc(VERIFIED_LEGEND)}` : "";
   const action = footerAction ? ` ${footerAction}` : "";
   return `${head}<div class="bg-surface border border-subtle rounded-lg p-4 mt-4 mb-8">${table}<p class="mt-4 text-xs text-muted">${esc(board.note)}${legend}${action}</p></div>`;
