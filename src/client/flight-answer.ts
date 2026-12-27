@@ -139,6 +139,8 @@ export interface CheckFlightBody {
   /** The live lookup lists the number on these days, before and after the
    * date asked, and not on it. */
   not_listed?: { previous: string; next: string };
+  /** The live lookup did not answer: these are the planes an earlier one saw, and when. */
+  read_back?: { seen_at: number };
 }
 
 type MaybeCancelled = { confirmed?: boolean };

@@ -6914,10 +6914,13 @@ export function typeRuleCounts(db: Database, airline: string, today = utcDay()):
 export function unfinishedRuleTypes(db: Database, airlines: readonly string[]): string[] {
   return airlines.flatMap((a) =>
     typeRuleCounts(db, a)
-      .filter((c) => c.over || (c.chart !== null && c.chart.connected < c.chart.total))
+      .filter(isUnfinishedType)
       .map((c) => c.family)
   );
 }
+
+export const isUnfinishedType = (c: TypeRuleCount): boolean =>
+  c.over || (c.chart !== null && c.chart.connected < c.chart.total);
 
 export function reconcileTypeDeterministicFleets(db: Database): number {
   let total = 0;

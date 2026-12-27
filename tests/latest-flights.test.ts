@@ -148,11 +148,11 @@ beforeAll(() => {
     lastUpdated: now - 600,
   });
   // UA670 SFO-ORD: UA600's days, but yesterday's Starlink plane was last seen
-  // on it 45 hours before it left, and the day before's a second past six.
+  // on it 45 hours before it left, and the day before's a second past two.
   // UA680: every one of its days was assigned long before.
   // UA690: one day, assigned long before.
   for (let d = -10; d <= -1; d++) {
-    const seenBefore = d === -1 ? 45 * 3600 : d === -2 ? 6 * 3600 + 1 : 6 * 3600;
+    const seenBefore = d === -1 ? 45 * 3600 : d === -2 ? 2 * 3600 + 1 : 2 * 3600;
     log("UA670", d >= -3 ? "N111UA" : "N222UA", at(d, 10), ["SFO", "ORD"], seenBefore);
     log("UA680", "N222UA", at(d, 9), ["SFO", "ORD"], 45 * 3600);
   }
@@ -237,7 +237,7 @@ describe("a plane last seen on the flight long before it left", () => {
       now
     );
 
-  test("is one the flight was assigned; six hours before still flew it", () => {
+  test("is one the flight was assigned; two hours before still flew it", () => {
     expect(rows("UA670").map((r) => r.assigned ?? false)).toEqual([
       true,
       true,
@@ -253,8 +253,9 @@ describe("a plane last seen on the flight long before it left", () => {
       `1 of the last ${LATEST_FLIGHTS_SHOWN} UA670 departures we saw was on a plane that has Starlink now; for 2 we can't confirm which plane flew.`
     );
     // The day before yesterday's: yesterday isn't over in San Francisco until 08:00Z.
-    const dated = await page(`/check-flight/UA670/${departureLocalDate("SFO", at(-2, 10))}`);
-    expect(dated).toContain("We can't confirm which plane flew");
+    const day = departureLocalDate("SFO", at(-2, 10));
+    expect(await page(`/check-flight/UA670/${day}`)).toContain("was assigned ");
+    expect(await page(`/check-flight/UA680/${day}`)).toContain("We can't confirm which plane flew");
     // A yes in green is for a plane that flew it.
     expect(list.match(/text-success/g)).toHaveLength(1);
   });

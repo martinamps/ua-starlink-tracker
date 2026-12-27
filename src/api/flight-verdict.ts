@@ -8,6 +8,7 @@
  */
 
 import { OBSERVED_WIFI_SOURCES } from "../airlines/registry";
+import type { AssignmentLogRow } from "../database/assignment-log";
 import type { ScopedReader } from "../database/reader";
 import { type ShopExitFacts, shopExitFactsOf } from "../database/shop-exit";
 import { inLookupWindow, unixNow } from "../database/sql/windows";
@@ -717,12 +718,11 @@ export function storedTailSightings(
   startOfDay: number,
   endOfDay: number,
   scheduled: ReadonlySet<string>,
-  nowSec = unixNow()
+  nowSec = unixNow(),
+  dayLog: () => readonly AssignmentLogRow[] = () => reader.getAssignmentHistory(variants, date)
 ): FallbackSegment[] | null {
   if (!inLookupWindow(startOfDay, endOfDay, nowSec)) return null;
-  const history = reader.getAssignmentHistory(variants, date) as Array<
-    ReturnType<ScopedReader["getAssignmentHistory"]>[number] & { withdrawn_at?: number | null }
-  >;
+  const history = dayLog();
   if (history.length === 0 || reader.hasUnreadAircraft(variants, date)) return null;
 
   const newest = new Map<string, (typeof history)[number]>();
@@ -794,7 +794,7 @@ export function storedTailSightings(
  * Only where we knew then what we say now: a plane fitted since turns no flight
  * it flew into a yes.
  */
-export const leftOnListed = (
+const leftOnListed = (
   r: { departed_at?: number | null; starlink: number | null },
   hasStarlink: boolean | null
 ): boolean => Boolean(r.departed_at) && r.starlink !== null && (r.starlink === 1) === hasStarlink;

@@ -34,7 +34,7 @@ export interface LatestFlight {
   /** It is counted on a listing our checks haven't verified: "Probably". */
   probably?: true;
   /** We last saw it on the flight too long before departure to say it flew
-   * (flownConfirmed, where the dated page "can't confirm which plane flew"). */
+   * (seenNearDeparture, where the dated page says "was assigned" at most). */
   assigned?: true;
   /** It is on the sheet's list and doesn't count, and its own page says "Not
    * confirmed": neither a yes nor a no, as among the next departures. */

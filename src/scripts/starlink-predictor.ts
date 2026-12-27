@@ -88,7 +88,9 @@ import {
   type StarlinkEdgeRow,
   type SubfleetPenetration,
   type TypeProgress,
+  type TypeRuleCount,
   bodyClassOf,
+  isUnfinishedType,
 } from "../database/database";
 import { newestPerDeparture } from "../database/newest-row";
 import { type ScopedReader, aggregatePenetration, createReaderFactory } from "../database/reader";
@@ -135,7 +137,7 @@ import {
   matchesLocalDate,
   zonedWallTimeSec,
 } from "../utils/airport-tz";
-import { flownConfirmed } from "../utils/ics";
+import { seenNearDeparture } from "../utils/ics";
 import { plainTypeName } from "../utils/outside-text";
 import { memo, perOwner } from "../utils/ttl-cache";
 import {
@@ -1412,8 +1414,9 @@ export type SubfleetBreakdown = {
       synthetic: false;
       equipped: number;
       total: number;
-      /** Set when the counts are the airline's own chart, not our roster. */
-      chart?: { asOf: string };
+      /** Set when the counts are the airline's own chart, not our roster;
+       * `ourTotal` where our roster holds more of the type than it counts. */
+      chart?: { asOf: string; ourTotal?: true };
     }
 );
 
@@ -1491,8 +1494,9 @@ export type ResolvedPenetration =
       equipped: number;
       total: number;
       pct: number;
-      /** Set when the counts are the airline's own chart, not our roster. */
-      chart?: { asOf: string };
+      /** Set when the counts are the airline's own chart, not our roster;
+       * `ourTotal` where our roster holds more of the type than it counts. */
+      chart?: { asOf: string; ourTotal?: true };
     };
 
 export function subfleetPenetration(
@@ -1936,6 +1940,8 @@ function blendOrNoModel(
   sf: SubfleetDef,
   noModel: CarrierPrediction
 ): CarrierPrediction {
+  const unfinished = unfinishedBandShare(reader, sf);
+  if (unfinished) return { kind: "penetration", sf, pen: unfinished };
   const pen =
     chartBandShare(cfg, reader, sf) ?? subfleetPenetration(reader.getSubfleetPenetration(), sf);
   if (pen && (pen.synthetic || pen.total >= MIN_PENETRATION_TOTAL)) {
@@ -1963,6 +1969,32 @@ function chartBandShare(
   const equipped = lines.reduce((n, c) => n + Math.round(chartTypeShare(c) * c.total), 0);
   const asOf = lines.map((c) => c.asOf).sort()[0];
   return { synthetic: false, equipped, total, pct: equipped / total, chart: { asOf } };
+}
+
+/**
+ * The share in place of a band's fixed yes, while the airline's own count has
+ * planes of its types still to do or our roster holds more than it counts
+ * connected (unfinishedRuleTypes). A plane of such a type is only "likely" once
+ * it is assigned, so before that no number of the band is a plain yes either.
+ */
+function unfinishedBandShare(reader: ScopedReader, sf: SubfleetDef): ResolvedPenetration | null {
+  if ((sf.penetrationOverride ?? 0) < 1 || !sf.families) return null;
+  const counts = reader
+    .getTypeRuleCounts()
+    .filter((c) => c.chart !== null && sf.families?.includes(c.family));
+  if (!counts.some(isUnfinishedType)) return null;
+  const sum = (of: (c: TypeRuleCount) => number) => counts.reduce((n, c) => n + of(c), 0);
+  const equipped = sum((c) => c.chart?.connected ?? 0);
+  const charted = sum((c) => c.chart?.total ?? 0);
+  const total = sum((c) => Math.max(c.chart?.total ?? 0, c.roster));
+  const asOf = counts.map((c) => c.chart?.asOf ?? "").sort()[0];
+  return {
+    synthetic: false,
+    equipped,
+    total,
+    pct: equipped / total,
+    chart: { asOf, ...(total > charted ? { ourTotal: true as const } : {}) },
+  };
 }
 
 /** The airline's chart lines for a blended band's types, where it has them. */
@@ -2977,9 +3009,13 @@ export function describeCarrierPrediction(
     return joinSentences(`${lead}: ${band}`);
   }
   if (pen.chart) {
+    const chart = `${lead}: ${cfg.shortName}'s own chart (${formatFactDate(pen.chart.asOf)}) counts`;
     return joinSentences(
-      `${lead}: ${cfg.shortName}'s own chart (${formatFactDate(pen.chart.asOf)}) counts ${pen.equipped} of the ${pen.total} ${band} as connected`,
-      cfg.rollout.phaseNote
+      pen.chart.ourTotal
+        ? `${chart} ${pen.equipped} ${band} as connected, and we hold ${pen.total}`
+        : `${chart} ${pen.equipped} of the ${pen.total} ${band} as connected`,
+      // The note calls a fixed band done (unfinishedBandShare).
+      sf.penetrationOverride == null ? cfg.rollout.phaseNote : null
     );
   }
   return joinSentences(
@@ -6834,7 +6870,7 @@ function legDrawsAndSightings(
         family: known?.family ?? normalizeAircraftType(l.aircraft_type),
         type: known?.type ?? l.aircraft_type ?? "",
         source: "log",
-        ...(flownConfirmed({ ...l, withdrawn_at: null }) ? {} : { assigned: true as const }),
+        ...(seenNearDeparture({ ...l, withdrawn_at: null }) ? {} : { assigned: true as const }),
       };
     });
 

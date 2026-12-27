@@ -279,9 +279,11 @@ function verdictLabel(d: CheckAnyBody): AnswerLead {
     // A plane the community sheet lists and our checks never verified. Only
     // United's answers tell the two apart: elsewhere "likely" is a type's rule.
     const probably = d.airline === "United Airlines" && d.confidence === "likely";
-    // Alaska's plane is on our list alone: its types with Starlink on every
-    // plane answer "type". Hawaiian's still answer "likely" by their type.
-    const likely = d.airline === "Alaska Airlines" && d.confidence === "likely";
+    // Alaska's or Hawaiian's plane is on our list alone: their types with
+    // Starlink on every plane answer "type".
+    const likely =
+      (d.airline === "Alaska Airlines" || d.airline === "Hawaiian Airlines") &&
+      d.confidence === "likely";
     const yes = probably
       ? "Probably Starlink"
       : likely

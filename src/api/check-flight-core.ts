@@ -10,6 +10,7 @@
  * airport's local date; unmapped airports keep the strict UTC window.
  */
 
+import { AHEAD_SHARES, type AheadNote, noAhead, yesAhead } from "../airlines/ahead-shares";
 import { type AircraftTiming, SOURCE_ASSIGNMENT_DAYS } from "../airlines/aircraft-timing";
 import {
   CANONICAL_FLIGHT_PERMALINK,
@@ -347,6 +348,21 @@ export function wifiLabel(provider: string | null | undefined): string {
   return /^none$/i.test(w) ? "no" : w;
 }
 
+/** An earlier lookup's planes, given because the live lookup asked for now was
+ * refused by our own limits (`shed`) or failed: when they were seen. */
+export interface InsteadOfLookup {
+  seenAt: number;
+  shed: boolean;
+}
+
+/** Its additive wire key, absent on an answer the lookup itself gave. */
+export function readBackField(verdict: { insteadOfLookup?: InsteadOfLookup }): {
+  read_back?: { seen_at: number; lookup: "busy" | "failed" };
+} {
+  const r = verdict.insteadOfLookup;
+  return r ? { read_back: { seen_at: r.seenAt, lookup: r.shed ? "busy" : "failed" } } : {};
+}
+
 export type FlightVerdict =
   | { kind: "invalid_date" }
   | { kind: "invalid_flight_number"; normalized: string }
@@ -390,6 +406,7 @@ export type AnsweredVerdict =
       restsOn?: YesBasis;
       /** Set on a yes that leaves out a leg of the date (legsOfPart). */
       day?: DayLeg[];
+      insteadOfLookup?: InsteadOfLookup;
       /** The planes it names that their own pages call not confirmed (withUnconfirmed). */
       unconfirmed?: UnconfirmedPlane[];
     }
@@ -400,6 +417,7 @@ export type AnsweredVerdict =
       flights: ScheduledNoRow[];
       /** Swap detection degraded — the firm no stands, but FR24 couldn't be consulted. */
       fr24Error: boolean;
+      fr24Shed?: boolean;
       /** Legs the live lookup put on a tail we hold no status for: the no is
        * for `flights` alone, not for these. Never serialized. */
       unchecked?: FallbackSegment[];
@@ -419,6 +437,7 @@ export type AnsweredVerdict =
       storedAsOf?: number;
       /** Set on a yes that leaves out a leg of the date (legsOfPart). */
       day?: DayLeg[];
+      insteadOfLookup?: InsteadOfLookup;
       /** The planes it names that their own pages call not confirmed (withUnconfirmed). */
       unconfirmed?: UnconfirmedPlane[];
     }
@@ -432,6 +451,7 @@ export type AnsweredVerdict =
       storedAsOf?: number;
       /** Set on a no that leaves out a leg of the date (legsOfPart). */
       day?: DayLeg[];
+      insteadOfLookup?: InsteadOfLookup;
       /** The planes it names that their own pages call not confirmed (withUnconfirmed). */
       unconfirmed?: UnconfirmedPlane[];
     }
@@ -1221,14 +1241,15 @@ export interface ResolveDeps {
    * non-Starlink plane; a date that is over still answers from the flown
    * record. The hub's answers set it. */
   storedNo?: boolean;
-  /** With lookupTail unset: in place of the live lookup, read back the no the
-   * last one logged, as storedNo does, and nothing else of the hub's: no
-   * logged sighting or flown record stands in for the schedule. The answer an
-   * airline's site would give if its lookup found what the last one logged,
-   * for an ask that makes no lookup of its own. A community carrier, which
-   * never reads the log, answers from its schedule. Beside a lookupTail that
-   * itself reads the log (the calendar feed's), it says no live lookup is made. */
+  /** With lookupTail unset: in place of the live lookup, read back what the
+   * last one logged, a listed plane's yes and the no, as the hub's answers do
+   * (storedNo). The answer an airline's site would give if its lookup found
+   * what the last one logged, for an ask that makes no lookup of its own. A
+   * community carrier, which never reads the log, answers from its schedule. */
   loggedLookup?: boolean;
+  /** The date's logged rows, where the asker reads only some of them: a
+   * calendar entry's leg on a day its number leaves that airport twice. */
+  dayLog?: readonly AssignmentLogRow[];
   predict?: typeof predictFlight;
   /** The traveller's own leg. Absent = every leg of the number (the unscoped answer). */
   leg?: LegQuery;
@@ -1248,6 +1269,49 @@ export interface ResolveDeps {
  */
 export const DATED_PAGE_READS = { lookupTail: null, storedSightings: true } satisfies ResolveDeps;
 
+const lookedUpLegs = (segments: readonly FallbackSegment[]) =>
+  segments.map((s) => ({ aircraft_type: s.aircraft_model, departure_time: s.departure_time }));
+
+/** How far to trust a yes or a no given hours ahead: said for the airline measured. */
+export function aheadOf(
+  cfg: AirlineConfig,
+  verdict: Extract<
+    FlightVerdict,
+    { kind: "scheduled" } | { kind: "scheduled_no" } | { kind: "fr24" } | { kind: "fr24_no" }
+  >,
+  nowSec: number
+): AheadNote | null {
+  if (cfg.code !== AHEAD_SHARES.airline) return null;
+  switch (verdict.kind) {
+    case "scheduled":
+      return yesAhead(scheduledFlights(verdict), nowSec);
+    case "fr24":
+      return yesAhead(lookedUpLegs(verdict.starlink), nowSec);
+    case "scheduled_no":
+      return noAhead(verdict.flights, nowSec);
+    case "fr24_no":
+      return noAhead(lookedUpLegs(verdict.segments.filter((s) => s.hasStarlink === false)), nowSec);
+  }
+}
+
+/**
+ * When the planes an answer names were last seen by a lookup, for an answer
+ * read from the lookup log; null for any other. A schedule row that the log
+ * stands in for carries id 0 and the time of the sighting (listedLogRowSql).
+ */
+export function readBackSeenAt(verdict: FlightVerdict): number | null {
+  if (verdict.kind === "fr24" || verdict.kind === "fr24_no") return verdict.storedAsOf ?? null;
+  if (verdict.kind !== "scheduled") return null;
+  const flights = scheduledFlights(verdict);
+  return flights.some((f) => f.id !== 0) ? null : Math.min(...flights.map((f) => f.last_updated));
+}
+
+/**
+ * A live lookup that was refused or failed says nothing of the flight, so the
+ * answer is then the one the flight's page opens with (DATED_PAGE_READS),
+ * where that names a plane an earlier lookup saw. Without this the extension
+ * and an assistant were given odds beside a page that named the plane.
+ */
 export async function resolveFlightVerdict(
   cfg: AirlineConfig,
   reader: ScopedReader,
@@ -1266,10 +1330,25 @@ export async function resolveFlightVerdict(
       now
     )
   );
+  const lookupFailed =
+    asked.lookupTail !== null && !asked.loggedLookup && "fr24Error" in verdict && verdict.fr24Error;
+  if (lookupFailed) {
+    const opened = await resolveFlightVerdict(cfg, reader, flightNumber, date, {
+      ...asked,
+      now,
+      ...DATED_PAGE_READS,
+    });
+    const seenAt = readBackSeenAt(opened);
+    if (seenAt !== null) {
+      const shed = "fr24Shed" in verdict && !!verdict.fr24Shed;
+      return { ...opened, insteadOfLookup: { seenAt, shed } } as FlightVerdict;
+    }
+  }
   // The schedule holds another leg of the number and the live lookup had
   // nothing on this one. The whole number's answer lists the plane an earlier
   // lookup stored for it (assignmentRowsOn), so the leg's own answer does too.
   if (
+    !lookupFailed &&
     asked.lookupTail !== null &&
     "leg" in verdict &&
     verdict.leg?.match === "unmatched" &&
@@ -1315,7 +1394,7 @@ async function verdictUnlessCancelled(
   let gap: DayGap | undefined;
   const lookup = asked.lookupTail ?? lookupFlightTailVerdict;
   const deps: ResolveDeps =
-    asked.lookupTail === null || (!asked.lookupTail && asked.loggedLookup)
+    asked.lookupTail === null || asked.loggedLookup
       ? asked
       : {
           ...asked,
@@ -1463,6 +1542,27 @@ export function withoutCancelledLegs<T extends { departure_airport: string }>(
 }
 
 /**
+ * What the log holds of a number's day, to read back where no lookup is made.
+ * A plane taken off a leg because the leg was cancelled says nothing of the
+ * number's other legs; one taken off for any other reason leaves its leg open.
+ */
+function loggedDay(
+  cfg: AirlineConfig,
+  reader: ScopedReader,
+  normalized: string,
+  date: string,
+  dayLog?: readonly AssignmentLogRow[]
+): readonly AssignmentLogRow[] {
+  const rows =
+    dayLog ?? reader.getAssignmentHistory(buildAirlineFlightNumberVariants(cfg, normalized), date);
+  if (!rows.some((r) => r.withdrawn_at)) return rows;
+  const flying = new Set(
+    withoutCancelledLegs(rows, cancelledLegsOn(cfg, reader, normalized, date))
+  );
+  return rows.filter((r) => !r.withdrawn_at || flying.has(r));
+}
+
+/**
  * What a cancelled answer says, on every surface: which legs, and whom to ask.
  * "UA3519 EWR → IND on 2026-12-24 is listed as cancelled. Check with United."
  * One that only may be says why. Past once the date is over where each leg
@@ -1556,9 +1656,7 @@ async function usualVerdict(
   // Community carriers hold their unequipped tails in the schedule already.
   let deps = asked;
   const readsLog =
-    asked.lookupTail === null
-      ? asked.storedSightings || asked.storedNo
-      : asked.lookupTail === undefined && asked.loggedLookup;
+    asked.lookupTail === null ? asked.storedSightings || asked.storedNo : asked.loggedLookup;
   if (readsLog && !cfg.communitySource) {
     const scheduled = new Set(
       rows.map((r) => storedSightingKey(r.departure_airport, r.tail_number))
@@ -1567,7 +1665,9 @@ async function usualVerdict(
     deps = {
       ...asked,
       lookupTail: async (scope, _fn, day, start, end, at) => {
-        const seen = storedTailSightings(scope, variants, day, start, end, scheduled, at);
+        const seen = storedTailSightings(scope, variants, day, start, end, scheduled, at, () =>
+          loggedDay(cfg, scope, normalized, day, asked.dayLog)
+        );
         // The page words a leg on a tail we hold no status for itself; an
         // answer without that wording reads the log only where every leg is a no.
         if (asked.storedSightings || seen?.every((s) => s.hasStarlink === false)) return seen;
@@ -1996,7 +2096,7 @@ function assignmentRowsOn(
   normalized: string,
   date: string,
   window: FlightDateWindow,
-  deps: Pick<ResolveDeps, "lookupTail" | "storedSightings">,
+  deps: Pick<ResolveDeps, "lookupTail" | "storedSightings" | "loggedLookup" | "dayLog">,
   now: number
 ): {
   rows: FlightAssignmentRow[];
@@ -2024,7 +2124,12 @@ function assignmentRowsOn(
   // An answer made with no live lookup (the hub, a page's first paint) reads
   // what an earlier lookup stored: a listed tail it named after our last read
   // of that tail's schedule is on the flight as far as we know.
-  const readsBack = deps.lookupTail === null || deps.storedSightings;
+  // An ask for odds (loggedLookup) isn't told of a plane as on its way once the
+  // date is over everywhere.
+  const readsBack =
+    deps.lookupTail === null ||
+    deps.storedSightings ||
+    (deps.loggedLookup && window.queryEnd > now);
   const sightings = () => reader.getListedSightings(variants, window.queryStart, fetchEnd);
   const onDateWith = (sighted: readonly FlightAssignmentRow[]) =>
     legsOnFlightDate<DatedLeg>(
@@ -2066,10 +2171,12 @@ function assignmentRowsOn(
   // Beside a schedule that still holds another leg, a leg due out by now has
   // most likely left, or waits for a plane our look-up came too early to name.
   // Only one made since names it, and not once a read showed the leg gone.
+  const logOf = (day: string) =>
+    (day === date && deps.dayLog) || reader.getAssignmentHistory(variants, day);
   const gone = (r: FlightAssignmentRow) =>
-    reader
-      .getAssignmentHistory(variants, departureLocalDate(r.departure_airport, r.departure_time))
-      .some((h) => h.departed_at && toIata(h.departure_airport) === toIata(r.departure_airport));
+    logOf(departureLocalDate(r.departure_airport, r.departure_time)).some(
+      (h) => h.departed_at && toIata(h.departure_airport) === toIata(r.departure_airport)
+    );
   const toFly = (r: FlightAssignmentRow) =>
     scheduled.length === 0 ||
     r.departure_time > now ||
@@ -2131,7 +2238,7 @@ function assignmentRowsOn(
   };
   const nothingHeld = scheduled.length === 0 && readsBack;
   const left =
-    nothingHeld && !deps.storedSightings
+    nothingHeld && !deps.storedSightings && !deps.loggedLookup
       ? flown().sort((a, b) => a.departure_time - b.departure_time)
       : [];
   const rows = [...scheduled, ...seen, ...left];
@@ -2213,7 +2320,8 @@ export function storedNoOn(
     window.start,
     window.end,
     new Set(),
-    now
+    now,
+    () => loggedDay(cfg, reader, normalized, date)
   );
   const storedAsOf = storedSightingAsOf(seen);
   const segments = seen?.filter((s) => s.hasStarlink !== true) ?? [];
@@ -2226,8 +2334,8 @@ export function storedNoOn(
  * The planes a dated flight check names on the number that day with no lookup
  * made, each with whether it has Starlink, for the route planner
  * (PlanOptions.storedNo). The schedule's rows answer first, a listed tail
- * read as verified without Starlink (rowOutcome) as a no; with none, the
- * stored no of storedNoOn. A plane whose Wi-Fi was never verified is never a
+ * read as verified without Starlink (rowOutcome) as a no; for a leg with none,
+ * the no an earlier lookup stored. A plane whose Wi-Fi was never verified is never a
  * no here, so a dated plan calls a plane "no Starlink" only where this check
  * does.
  */
@@ -2248,18 +2356,36 @@ export function plannerStoredNo(cfg: AirlineConfig, reader: ScopedReader): Store
   return (flightNumber, date, nowSec) => {
     const day = storedDayRows(cfg, reader, flightNumber, date, nowSec, held);
     if (!day) return null;
-    if (day.rows.length > 0) {
-      return day.rows.map((r) => ({
+    if (day.rows.length === 0) {
+      const no = storedNoOn(cfg, reader, flightNumber, date, nowSec);
+      return no?.segments.map((s) => ({ ...s, aircraft_type: s.aircraft_model })) ?? null;
+    }
+    // Beside a leg the schedule holds, the date's other legs answer from the
+    // log, as the check scoped to one of them does.
+    const heldFrom = new Set(day.rows.map((r) => toIata(r.departure_airport)));
+    const seen = storedTailSightings(
+      reader,
+      buildAirlineFlightNumberVariants(cfg, day.normalized),
+      date,
+      day.window.start,
+      day.window.end,
+      new Set(day.rows.map((r) => storedSightingKey(r.departure_airport, r.tail_number))),
+      nowSec,
+      () => loggedDay(cfg, reader, day.normalized, date)
+    );
+    return [
+      ...day.rows.map((r) => ({
         tail_number: r.tail_number,
         aircraft_type: r.aircraft_type,
         departure_time: r.departure_time,
         origin: r.departure_airport,
         destination: r.arrival_airport,
         hasStarlink: rowOutcome(r) === "yes",
-      }));
-    }
-    const no = storedNoOn(cfg, reader, flightNumber, date, nowSec);
-    return no?.segments.map((s) => ({ ...s, aircraft_type: s.aircraft_model })) ?? null;
+      })),
+      ...(seen ?? [])
+        .filter((s) => !heldFrom.has(toIata(s.origin)))
+        .map((s) => ({ ...s, aircraft_type: s.aircraft_model })),
+    ];
   };
 }
 
@@ -2803,6 +2929,7 @@ async function verdictFromRows(
         normalized,
         flights: legsInFlyingOrder(nonStarlink),
         fr24Error,
+        ...(fr24Shed ? { fr24Shed } : {}),
         ...(unchecked.length > 0 ? { unchecked } : {}),
       },
       segments: raw,
