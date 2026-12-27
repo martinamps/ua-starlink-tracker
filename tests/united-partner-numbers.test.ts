@@ -247,7 +247,8 @@ describe("a partner's number that our records show", () => {
   test("on a partner's own plane it is a partner's, the charters' numbers too", async () => {
     for (const fn of ["UA8839", "UA8211"]) {
       flown(fn, PARTNER_PLANE);
-      const { api, page, predictTool } = await said(fn);
+      const { api, page, dated, predictTool } = await said(fn);
+      for (const text of [page, dated]) expect(text).not.toMatch(/No Starlink|departures? we saw/);
       expect(JSON.parse(api)).not.toHaveProperty("prediction");
       expect(page).toContain(partnerWifiUnknown(fn));
       expect(predictTool).toContain(partnerWifiUnknown(fn));

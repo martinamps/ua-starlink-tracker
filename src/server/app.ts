@@ -7211,13 +7211,17 @@ const checkFlightPage: Handler = async (ctx) => {
           typeOutlook: facts.aircraftTypes[0]
             ? typeOutlookRef(ctx, reader, cfg, normalizeAircraftType(facts.aircraftTypes[0]))
             : null,
-          latestFlights: latestFlights(
-            reader,
-            cfg,
-            fn,
-            facts.routes.filter((r) => onLeg(r, legParse.leg)),
-            unixNow()
-          ),
+          // The list calls each plane "Starlink" or "No Starlink", and we
+          // can't say either of a partner's.
+          latestFlights: facts.typeRule?.partner
+            ? []
+            : latestFlights(
+                reader,
+                cfg,
+                fn,
+                facts.routes.filter((r) => onLeg(r, legParse.leg)),
+                unixNow()
+              ),
           oddsFromLatest: oddsFromLatestFlights(reader, cfg, fn, legParse.leg, unixNow()),
         },
         dated,
