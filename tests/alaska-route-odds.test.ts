@@ -328,7 +328,8 @@ describe("Alaska flight answers match the route board's odds", () => {
     );
     expect(res.status).toBe(200);
     const html = await res.text();
-    expect(html).toContain("About 40% of the aircraft that fly it have Starlink.");
+    expect(html).toContain("The chance of Starlink on AS100 is about 40%.");
+    expect(html).not.toMatch(/of the aircraft that fly it/i);
     const text = readableText(html);
     expect(text).toContain(
       `The 737 MAX 9 is on all 3 departures since ${formatFactDate(day(-3))} whose aircraft type we know.`

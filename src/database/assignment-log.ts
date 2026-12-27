@@ -54,7 +54,7 @@ import {
 } from "./sql/equipped";
 import { airlineIn, firstReadStampSql, placeholders, scheduleReadRow } from "./sql/fragments";
 import { listedSinceSql } from "./sql/listed-not-counted";
-import { DAY_SEC } from "./sql/windows";
+import { DAY_SEC, SAME_DEPARTURE_SEC } from "./sql/windows";
 
 export const ASSIGNMENT_LOG_DDL = `
   CREATE TABLE IF NOT EXISTS flight_assignment_log (
@@ -414,18 +414,23 @@ const LONGEST_LEG_SEC = 20 * 3600;
 
 /**
  * A read of the tail's schedule that puts it somewhere else than on a leg the
- * log holds, before that leg was due to land: the plane was taken off it, and
- * the row is stamped as a lookup's withdrawal is. When the flight goes to a
- * plane we don't follow no newer row replaces this one, so once the departure
- * time passed the old plane was told as having flown it (UA793, 22 Dec 2026:
- * N37532 was read on other flights 22 minutes after the departure time).
+ * log holds: the plane was taken off it, and the row is stamped as a lookup's
+ * withdrawal is. When the flight goes to a plane we don't follow no newer row
+ * replaces this one, so once the departure time passed the old plane was told
+ * as having flown it (UA793, 22 Dec 2026: N37532 was read on other flights 22
+ * minutes after the departure time).
  *
  * A leg merely missing from the read is left alone, since the source also
- * gives short answers. `listed` is all the read returned; `standing` the legs
- * stored from it. A leg goes only where the plane can't have flown both: it
+ * gives short answers. `listed` is every leg the read has ahead; `standing`
+ * the legs stored from it. A leg goes only where the plane can't have flown both: it
  * overlaps a standing leg, or, with the missing legs put back in the day, the
  * standing leg next to it leaves from, or lands at, another airport.
- * A leg due to have landed is never judged: a read drops those as flown.
+ *
+ * A leg due to have landed is judged only by a read that also names the legs
+ * the plane flew (`landed`), which may be this one. It goes only where it
+ * overlaps a leg of that read and the two don't run on from each other, which
+ * would make the overlap a delay: UA5771 and UA5333 left Denver 21 minutes
+ * apart, and N632SY's page listed both.
  * Seen on the leg again, the tail's stamp clears. Returns the flights changed.
  */
 export function withdrawReplacedLegs(
@@ -433,7 +438,8 @@ export function withdrawReplacedLegs(
   tail: string,
   listed: readonly ScheduledLeg[],
   standing: readonly ScheduledLeg[],
-  now: number
+  now: number,
+  landed?: readonly ScheduledLeg[]
 ): AssignmentWrite[] {
   const departure = (l: ScheduledLeg) => `${icaoToIata(l.departure_airport)}|${l.departure_time}`;
   const read = new Set(listed.map(departure));
@@ -443,10 +449,10 @@ export function withdrawReplacedLegs(
         `SELECT rowid AS id, flight_number, dep_date, departure_airport, arrival_airport,
                 departure_time, arrival_time
          FROM flight_assignment_log
-         WHERE tail_number = ? AND departure_time > ? AND arrival_time > ?
+         WHERE tail_number = ? AND departure_time > ? AND arrival_time > departure_time
            AND arrival_airport IS NOT NULL AND last_seen < ? AND withdrawn_at IS NULL`
       )
-      .all(tail, now - LONGEST_LEG_SEC, now, now) as Array<
+      .all(tail, now - LONGEST_LEG_SEC, now) as Array<
       ScheduledLeg & AssignmentWrite & { id: number }
     >
   ).filter((l) => !read.has(departure(l)));
@@ -456,7 +462,26 @@ export function withdrawReplacedLegs(
     a.departure_time < b.arrival_time && b.departure_time < a.arrival_time;
   const connects = (from: ScheduledLeg | undefined, to: ScheduledLeg | undefined) =>
     !from || !to || icaoToIata(from.arrival_airport) === icaoToIata(to.departure_airport);
-  let kept = missing.filter((l) => !standing.some((s) => overlaps(l, s)));
+  const isOver = (l: ScheduledLeg) => l.arrival_time <= now;
+  const runsOn = (a: ScheduledLeg, b: ScheduledLeg) =>
+    a.departure_time <= b.departure_time ? connects(a, b) : connects(b, a);
+  // By route, since a retimed flight has another departure time.
+  const flown = (l: ScheduledLeg) =>
+    landed?.some(
+      (f) =>
+        icaoToIata(f.departure_airport) === icaoToIata(l.departure_airport) &&
+        icaoToIata(f.arrival_airport) === icaoToIata(l.arrival_airport) &&
+        Math.abs(f.departure_time - l.departure_time) < SAME_DEPARTURE_SEC
+    );
+  const replacedAfter = missing.filter(
+    (l) =>
+      isOver(l) &&
+      landed &&
+      !flown(l) &&
+      [...standing, ...landed].some((s) => overlaps(l, s) && !runsOn(l, s))
+  );
+  const ahead = missing.filter((l) => !isOver(l));
+  let kept = ahead.filter((l) => !standing.some((s) => overlaps(l, s)));
   // One leg gone can leave the one before it with nowhere to land.
   for (let before = -1; before !== kept.length; ) {
     before = kept.length;
@@ -467,7 +492,7 @@ export function withdrawReplacedLegs(
       return connects(next(i - 1), l) && connects(l, next(i + 1));
     });
   }
-  const replaced = missing.filter((l) => !kept.includes(l));
+  const replaced = [...replacedAfter, ...ahead.filter((l) => !kept.includes(l))];
   const stamp = db.query("UPDATE flight_assignment_log SET withdrawn_at = ? WHERE rowid = ?");
   for (const l of replaced) stamp.run(now, l.id);
   return replaced;
