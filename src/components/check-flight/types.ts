@@ -176,6 +176,9 @@ export interface FlightFacts {
     /** Set when `aircraft` already says when to check again (the CRJ450
      * route note), so the page adds no timing line of its own. */
     saysWhen?: true;
+    /** Set when partners fly the number, or may, so `aircraft` is all there is
+     * to say of it, for any date (partner-numbers.ts). */
+    partner?: true;
     /** Set when `probability` is the band's own share, the same for every
      * number in the band: `per` names the airline whose chart counted it, on
      * `asOf`, or is null where the share is the tails we list. */

@@ -62,7 +62,8 @@ export type WatchVerdict =
   /** Every leg of the flight that day is listed as cancelled, or without
    * `confirmed` may be; `message` says so. */
   | { state: "cancelled"; confirmed: boolean; message: string }
-  | { state: "none"; message: string | null };
+  /** `partner`: a partner's flight, whose Wi-Fi no later look will tell. */
+  | { state: "none"; message: string | null; partner?: true };
 
 /** Bounded tag for watch.feed_fetch. */
 export type WatchFeedState =
@@ -204,7 +205,7 @@ export function watchSummary(input: WatchIcsInput): string {
       body = cancelledSummary(fn, dep, arr, verdict.confirmed);
       break;
     case "none":
-      body = `${fn} · Starlink status pending`;
+      body = `${fn} · Starlink ${verdict.partner ? "unknown" : "status pending"}`;
       break;
   }
   return isSwap(history, verdict, dep) ? `Swapped: ${body}` : body;

@@ -23,6 +23,7 @@ import {
   slotFlightKey,
   slotFlightPrefixes,
 } from "../airlines/flight-number";
+import { isPartnerNumber } from "../airlines/partner-numbers";
 import { trackingMethod } from "../airlines/published-count";
 import {
   AIRLINES,
@@ -4683,7 +4684,10 @@ export function historyCorroborated(
 }
 
 function isRegionalNumber(cfg: AirlineConfig, flightNumber: string): boolean {
-  return REGIONAL_SUBFLEETS.has(inferSubfleet(cfg, flightNumber));
+  const band = inferSubfleet(cfg, flightNumber);
+  // A number of a partner's block in no band (Alaska's AS4618) is a short
+  // domestic codeshare as often: one sighting vouches for it no more.
+  return REGIONAL_SUBFLEETS.has(band) || (band === "unknown" && isPartnerNumber(flightNumber));
 }
 
 /** Everything a /route-planner/{origin}/{destination} page renders. */

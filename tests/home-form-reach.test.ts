@@ -44,8 +44,9 @@ const isoDaysOut = (days: number) =>
   new Date(Date.now() + days * 86_400_000).toISOString().slice(0, 10);
 // Numbers a traveller books in each common band (mainline low and high,
 // regional), none of them in the snapshot's history, asked weeks and months
-// out: before any aircraft is known.
-const UNSEEN_NUMBERS = ["307", "1876", "5876"];
+// out: before any aircraft is known. Alaska's regional numbers end at 3499:
+// its 5876 is a partner's flight, which gets no odds (partner-numbers.ts).
+const unseenNumbers = (iata: string) => ["307", "1876", iata === "AS" ? "2588" : "5876"];
 const DAYS_OUT = [30, 180];
 
 const airlineSites = Object.values(SITES).filter((s) => s.features.checkFlightPage);
@@ -96,7 +97,7 @@ describe("the home form's line on what it answers", () => {
       const site = SITES[key];
       const cfg = siteAirline(site);
       const withoutOdds: string[] = [];
-      for (const n of UNSEEN_NUMBERS) {
+      for (const n of unseenNumbers(cfg.iata)) {
         for (const days of DAYS_OUT) {
           const date = isoDaysOut(days);
           const j = await jsonOf(

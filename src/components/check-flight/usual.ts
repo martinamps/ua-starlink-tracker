@@ -1,4 +1,5 @@
 import { type AircraftTiming, dateInvites } from "../../airlines/aircraft-timing";
+import { partnerWifi } from "../../airlines/partner-numbers";
 import { unixNow } from "../../database/sql/windows";
 import type { AnswerKind } from "../../observability/view-words";
 import {
@@ -248,6 +249,8 @@ export function usualDescription(
   max: number
 ): string {
   const said = lastingAnswer(flight, nowSec);
+  // A date brings a partner's flight no answer, so none is asked for.
+  if (flight.typeRule?.partner) return said;
   const whole = dateInvites(timing, shortName).map((invite) => `${said} ${invite}`);
   return whole.find((d) => d.length <= max) ?? said;
 }
@@ -264,6 +267,7 @@ function lastingAnswer(flight: FlightFacts, nowSec: number): string {
     );
   }
   if (usual.basis === "aircraft" && rule) {
+    if (rule.partner) return partnerWifi(fn);
     // The page's whole account of the aircraft runs past any description.
     if (rule.probability === null)
       return `Starlink on ${fn} depends on the aircraft that flies it.`;

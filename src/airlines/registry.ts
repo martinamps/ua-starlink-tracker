@@ -7,6 +7,7 @@ import type { VerificationSource } from "../database/database";
 import type { RolloutStatus, StarlinkStatus } from "../types";
 import { airportCountry } from "../utils/airport-geo";
 import { isFreighterFamily, normalizeAircraftType } from "./aircraft-families";
+import { partnerBlock } from "./partner-numbers";
 import { alaska787Label, alaskaPhaseNote } from "./rollout-evidence";
 import { type StatedTypeMatch, sasA320neo, virginAtlanticA350 } from "./stated-type";
 
@@ -739,19 +740,20 @@ const AIRLINE_DEFS = {
       },
       {
         key: "horizon",
-        // Horizon- and SkyWest-operated E175s both fly AS2000-8999 — don't credit
-        // one operator in user-facing copy.
+        // Horizon flies the AS2000s and SkyWest the AS3000s: don't credit one
+        // operator in user-facing copy.
         label: "Regional E175",
-        flightNumberHint: "AS2000-8999",
+        flightNumberHint: "AS2000-2599 and AS3000-3499",
         // Phase complete (rollout.phaseNote): every E175 has Starlink. The
         // override keeps predictions right even before the type reconcile
         // settles a fresh roster's statuses.
         penetrationOverride: 1,
         families: ["E175"],
         // AS9xxx are charters/positioning on mixed 737/HA metal, not E175s.
+        // The blocks partners fly are in partner-numbers.ts, with its sources.
         match: (fn) => {
           const n = flightNum(fn);
-          return n >= 2000 && n <= 8999;
+          return n >= 2000 && n <= 8999 && !partnerBlock("AS", n);
         },
       },
     ],
