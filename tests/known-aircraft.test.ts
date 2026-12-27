@@ -1858,8 +1858,12 @@ describe("a date in a headline is never split across lines", () => {
     logged(db, "AS121", UNLISTED.b787, 1);
     logged(db, "AS121", tail("b787", 1), 2);
     const page = await bodyOf(app, "/check-flight/AS121", AS_HOST);
-    const lede = page.text.slice(page.text.indexOf("Not yet: "));
-    expect(lede.slice(0, 400)).toContain(`(${formatFactDate(CHART_DATE).replaceAll(" ", NBSP)})`);
+    const whole = formatFactDate(CHART_DATE).replaceAll(" ", NBSP);
+    const lede = page.text.slice(page.text.indexOf("AS121 usually flies planes without"));
+    expect(lede.slice(0, 400)).toContain(`had Starlink on ${whole}.`);
+    // The whole account behind it keeps the chart's date whole too.
+    const account = page.text.slice(page.text.indexOf("data-account"));
+    expect(account.slice(0, 700)).toContain(`(${whole})`);
     db.close();
   });
 });

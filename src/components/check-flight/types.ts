@@ -173,6 +173,10 @@ export interface FlightFacts {
     /** Set when the aircraft we know on this number, not the band alone,
      * decided the answer: the answer in prose. */
     aircraft?: string;
+    /** The one fact of `aircraft` for a traveller choosing a day
+     * (AircraftBasis.brief): the undated page's text opens with it, and keeps
+     * `aircraft` in its history. */
+    brief?: string;
     /** The airline's own count behind `probability`, with the chart's date. */
     count?: { connected: number; total: number; asOf: string };
     /** Set when `aircraft` already says when to check again (the CRJ450

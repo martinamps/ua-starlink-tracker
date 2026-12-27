@@ -25,6 +25,7 @@ import { AIRPORT_TZ, airportTimezone, flightDateWindow } from "../utils/airport-
 import { article } from "../utils/grammar";
 import { watchFeedEnabled } from "../utils/ics";
 import { PopularFlightsLinks } from "./atoms";
+import { briefAnswer, briefOpening, briefOtherDates } from "./check-flight/brief";
 import {
   ExtensionLine,
   HIDDEN_WHERE_EXTENSION_LINE,
@@ -482,10 +483,12 @@ export default function CheckFlightPage({
   // in the assigned one's place: a later day's yes must not be the first word.
   // A cancelled one does so too where no plane is assigned.
   const unheld = !invalid && !answer ? (flight?.unheld?.[0] ?? null) : null;
+  const names = [cfg.shortName, cfg.name, airlineName];
   const otherDates =
     flight && (assigned || unheld)
-      ? otherDatesLine(flight, [cfg.shortName, cfg.name, airlineName])
+      ? (briefOtherDates(flight, names) ?? otherDatesLine(flight, names))
       : null;
+  const opening = flight && briefOpening(flight, timing, airlineName);
   const lead = !flight
     ? null
     : assigned
@@ -542,6 +545,8 @@ export default function CheckFlightPage({
           lead.slice(verdict.length)
         )}
       </span>
+    ) : opening ? (
+      wholeDates(opening)
     ) : flight ? (
       `${wholeDates(undatedOpening(flight, pageNowSec))}${typeSettled(flight) || flight.typeRule?.saysWhen ? "" : ` ${oddsPartners ?? undatedLine(timing, airlineName)}`}`
     ) : fn && unseen ? (
@@ -863,6 +868,11 @@ export default function CheckFlightPage({
           latestShown={latestUnderOdds}
           latestOdds={latestOdds}
           day={ctx && !datePassed(ctx) ? ctx.date : null}
+          account={
+            !invalid && !answer && briefAnswer(flight)
+              ? wholeDates(flight.typeRule?.aircraft ?? "")
+              : null
+          }
         />
       )}
       {!flight && popular.length > 0 && (
