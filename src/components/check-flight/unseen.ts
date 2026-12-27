@@ -1,4 +1,3 @@
-import { ownPlanes, partnerFlightClause, partnerWifiUnknown } from "../../airlines/partner-numbers";
 import { monthDay } from "../ui/format";
 
 /** A flight number whose type rule says yes, but that our own rows give no
@@ -36,13 +35,3 @@ export const unseenPreview = (u: UnseenFlight): string =>
   u.lastSeen === null
     ? "Check the number. If it's right, every aircraft that flies it has Starlink."
     : "It may no longer fly. If it does, every aircraft that flies it has Starlink.";
-
-/** Said of an unseen number in a block partners fly (partner-numbers.ts), whose
- * ticket may well be right: nothing here knows the partner's plane. United's
- * odds are its mainline's, so they are printed with whose they are. */
-export const partnerNumberNote = (fn: string): string =>
-  `We haven't seen ${fn} yet. ${
-    fn.startsWith("UA")
-      ? `${partnerFlightClause(fn)}, and our estimate is only for ${ownPlanes(fn)}.`
-      : partnerWifiUnknown(fn)
-  }`;

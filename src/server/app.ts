@@ -72,6 +72,7 @@ import {
 } from "../airlines/flight-number";
 import { freeTermsFlying, freeTermsLatest } from "../airlines/free-terms";
 import { brandAnchor } from "../airlines/group-brands";
+import { isPartnerNumber, partnerWifi } from "../airlines/partner-numbers";
 import {
   BY_TYPE_METHOD,
   byTypeBadgeValue,
@@ -508,6 +509,7 @@ import {
   isPartnerAnswer,
   joinSentences,
   oddsConversion,
+  partnerInPlaceOfOdds,
   planRoute,
   predictLeg,
   predictLegOrFlight,
@@ -2317,15 +2319,18 @@ const apiPredictFlight: Handler = ({ req, url, reader, getReader, tenant, site }
     });
   }
   const asked = ensureAirlinePrefix(cfg, flightNumber);
-  // A route the airline named for a type it is rebuilding with Starlink: the
-  // body a model-less carrier gets, no figure, the reason as its message.
-  const rebuilt = oddsConversion(carrier.reader, asked, null, null, null);
-  if (rebuilt) {
+  // A partner's number, or a route the airline named for a type it is
+  // rebuilding with Starlink: the body a model-less carrier gets, no figure,
+  // the reason as its message.
+  const partner = partnerInPlaceOfOdds(carrier.reader, asked);
+  const rebuilt = partner ? null : oddsConversion(carrier.reader, asked, null, null, null);
+  const noOdds = partner?.reason ?? (rebuilt && conversionOddsNote(rebuilt, cfg.shortName));
+  if (noOdds) {
     recordFlightLookup("api_predict", "no_data", "none", cfg.code);
     return json({
       flight_number: asked,
       confidence: "type",
-      message: conversionOddsNote(rebuilt, cfg.shortName),
+      message: noOdds,
       page: page(),
     });
   }
@@ -5744,6 +5749,7 @@ function permalinkPrediction(
   if (!cfg.flightHistoryModel) return null;
   if (permalinkConversion(reader, cfg, flightNumber, leg)) return null;
   try {
+    if (partnerInPlaceOfOdds(reader, flightNumber)) return null;
     const p = predictLegOrFlight(reader, flightNumber, leg?.origin, leg?.destination);
     return {
       probability: p.probability,
@@ -5807,6 +5813,15 @@ function permalinkStarlinkFlown(
   }
 }
 
+/** Whose flight it is holds for any date, so the page adds no line on when. */
+const partnerRule = (reason: string): NonNullable<FlightFacts["typeRule"]> => ({
+  probability: null,
+  label: "",
+  aircraft: reason,
+  saysWhen: true,
+  partner: true,
+});
+
 function permalinkTypeRule(
   reader: ScopedReader,
   cfg: AirlineConfig,
@@ -5814,6 +5829,8 @@ function permalinkTypeRule(
   leg?: LegQuery
 ): FlightFacts["typeRule"] {
   if (cfg.flightHistoryModel) {
+    const partner = partnerInPlaceOfOdds(reader, flightNumber);
+    if (partner) return partnerRule(partner.reason);
     const conv = permalinkConversion(reader, cfg, flightNumber, leg);
     return conv
       ? {
@@ -5847,16 +5864,7 @@ function permalinkTypeRule(
           : {}),
       };
     }
-    // Whose flight it is holds for any date, so the page adds no line on when.
-    if (isPartnerAnswer(answer)) {
-      return {
-        probability: null,
-        label: "",
-        aircraft: answer.reason,
-        saysWhen: true,
-        partner: true,
-      };
-    }
+    if (isPartnerAnswer(answer)) return partnerRule(answer.reason);
     return answer.kind === "no_model" && answer.aircraft
       ? {
           probability: null,
@@ -5909,6 +5917,7 @@ function flightMetaAnswer(
   if (rebuilt) {
     return ` ${cfg.shortName} named its route for the new ${rebuilt.short}, a ${rebuilt.fromShort} rebuilt with Starlink, so we give no odds yet.`;
   }
+  if (facts.typeRule?.partner) return ` ${partnerWifi(flightNumber)}`;
   // The model's figure first, so meta, page and APIs quote one number; the
   // raw check tally is checks, not departures.
   const modelled = facts.prediction;
@@ -6041,6 +6050,10 @@ function flightPageMeta(
   const route = facts.routes[0] ?? null;
   const routeLabel = route ? ` (${route.departure_airport} → ${route.arrival_airport})` : "";
   const answer = flightMetaAnswer(reader, cfg, flightNumber, facts, leg);
+  // A date brings a partner's flight no answer, so none is asked for.
+  const dateLine = facts.typeRule?.partner
+    ? ""
+    : ` ${flightDescriptionDateLine(aircraftTiming(cfg), cfg.shortName)}`;
   // A search engine shows its copy of the undated page for weeks, so the
   // search description gives the flight's usual answer, not one day's. A URL
   // that asks a date we hold no answer for is not the page a search engine keeps.
@@ -6097,7 +6110,7 @@ function flightPageMeta(
       ownDate?.description ??
       usual ??
       firm ??
-      `Does ${cfg.name} ${flightNumber}${routeLabel} have free Starlink Wi-Fi?${answer} ${flightDescriptionDateLine(aircraftTiming(cfg), cfg.shortName)}`,
+      `Does ${cfg.name} ${flightNumber}${routeLabel} have free Starlink Wi-Fi?${answer}${dateLine}`,
     keywords: `${flightNumber} starlink, does ${flightNumber} have wifi, ${flightNumber} wifi, ${cfg.name} ${flightNumber} starlink`,
     ogTitle: title,
     ogDescription:
@@ -6155,13 +6168,18 @@ function invalidFlightMeta(
  * crawler can enumerate lands here, so canonicalizing them onto /check-flight
  * pointed thousands of noindex responses at the conversion page. Self-canonical
  * instead, with a title that names the flight rather than reusing the hub's. */
-function unknownFlightMeta(flightNumber: string, cfg: AirlineConfig): PageMeta {
+function unknownFlightMeta(flightNumber: string, cfg: AirlineConfig, partner: boolean): PageMeta {
   return {
     siteTitle: `${flightNumber}: No Starlink History Yet`,
-    siteDescription: `We haven't seen ${cfg.name} ${flightNumber} yet. Enter a date to check it for free Starlink Wi-Fi.`,
+    // A date brings a partner's flight no answer, so none is asked for.
+    siteDescription: partner
+      ? partnerWifi(flightNumber)
+      : `We haven't seen ${cfg.name} ${flightNumber} yet. Enter a date to check it for free Starlink Wi-Fi.`,
     keywords: `${flightNumber} starlink, does ${flightNumber} have wifi`,
     ogTitle: `${flightNumber}: No Starlink History Yet`,
-    ogDescription: `Check ${cfg.name} ${flightNumber} for Starlink Wi-Fi.`,
+    ogDescription: partner
+      ? partnerWifi(flightNumber)
+      : `Check ${cfg.name} ${flightNumber} for Starlink Wi-Fi.`,
     robotsMeta: "noindex, follow",
   };
 }
@@ -6873,6 +6891,8 @@ function hubAskFor(
 ): HubAnswerAsk | undefined {
   const by = body.airline_statement?.by;
   if (!body.airline_statement || by === "fleet") return undefined;
+  // Airports bring a partner's number no answer.
+  if (isPartnerNumber(flightNumber)) return undefined;
   const code = carrierCode(flightNumber);
   if (!code) return undefined;
   const values: HubAnswerAsk["values"] = {};
@@ -7119,8 +7139,9 @@ const checkFlightPage: Handler = async (ctx) => {
       countShareShown(ctx, dated);
       // The card can still answer the date from stored data; its lines go with it.
       const ownDate = datedPageLines(ctx.site, undefined, dated);
-      const unknown = unknownFlightMeta(fn, cfg);
-      const ruleUnseen = date ? null : (permalinkTypeRule(reader, cfg, fn)?.unseen ?? null);
+      const rule = permalinkTypeRule(reader, cfg, fn);
+      const unknown = unknownFlightMeta(fn, cfg, !!rule?.partner);
+      const ruleUnseen = date ? null : (rule?.unseen ?? null);
       // Qatar's flights are read from its schedule, where neverSeen doesn't look.
       const askNumber =
         !date && !ruleUnseen && aircraftTiming(cfg).by !== "schedule" && neverSeen(cfg, reader, fn);
@@ -7147,6 +7168,7 @@ const checkFlightPage: Handler = async (ctx) => {
           unknownFlight: fn,
           ...withUnseen(ruleUnseen),
           ...(askNumber ? { neverSeen: true } : {}),
+          ...(rule?.partner ? { partner: true } : {}),
           noticeKey: pageNoticeKey(ctx, dated),
           flightScore: unitedFlightScore(ctx, cfg, reader),
         }
@@ -7193,13 +7215,17 @@ const checkFlightPage: Handler = async (ctx) => {
           typeOutlook: facts.aircraftTypes[0]
             ? typeOutlookRef(ctx, reader, cfg, normalizeAircraftType(facts.aircraftTypes[0]))
             : null,
-          latestFlights: latestFlights(
-            reader,
-            cfg,
-            fn,
-            facts.routes.filter((r) => onLeg(r, legParse.leg)),
-            unixNow()
-          ),
+          // The list calls each plane "Starlink" or "No Starlink", and we
+          // can't say either of a partner's.
+          latestFlights: facts.typeRule?.partner
+            ? []
+            : latestFlights(
+                reader,
+                cfg,
+                fn,
+                facts.routes.filter((r) => onLeg(r, legParse.leg)),
+                unixNow()
+              ),
           oddsFromLatest: oddsFromLatestFlights(reader, cfg, fn, legParse.leg, unixNow()),
         },
         dated,

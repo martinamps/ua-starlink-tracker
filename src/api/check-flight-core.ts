@@ -96,6 +96,7 @@ import {
   oddsFamilies,
   oddsOnDate,
   oddsWithoutPlane,
+  partnerInPlaceOfOdds,
   type predictFlight,
   predictLeg,
   predictLegOrFlight,
@@ -2774,6 +2775,30 @@ async function verdictFromRows(
             (raw === null &&
               reader.hasUnreadAircraft(buildAirlineFlightNumberVariants(cfg, normalized), date)),
         }),
+        fr24Error,
+        ...(fr24Shed ? { fr24Shed } : {}),
+      },
+      segments: raw,
+      ...scopedTo,
+    };
+  }
+
+  // A plane of our own that the lookup found is no partner's.
+  const ownLive = live.some((s) => reader.assignedTails.getFleetEntryByTail(s.tail_number));
+  const partner = ownLive
+    ? null
+    : partnerInPlaceOfOdds(
+        reader,
+        normalized,
+        live.map((s) => ({ tail: s.tail_number, aircraftType: s.aircraft_model, equipped: false }))
+      );
+  if (partner) {
+    return {
+      verdict: {
+        kind: "no_model",
+        window,
+        normalized,
+        answer: partner,
         fr24Error,
         ...(fr24Shed ? { fr24Shed } : {}),
       },

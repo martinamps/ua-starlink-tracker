@@ -1,6 +1,6 @@
 import { AHEAD_SHARES, aheadOn } from "../airlines/ahead-shares";
 import { answerFromLine, undatedLine } from "../airlines/aircraft-timing";
-import { isPartnerNumber, ownPlanes, partnerWifiUnknown } from "../airlines/partner-numbers";
+import { ownPlanes, partnerWifiUnknown } from "../airlines/partner-numbers";
 import { AIRLINES, type SiteConfig, siteAirline } from "../airlines/registry";
 import { wholeStarlinkTypes } from "../airlines/starlink-basis";
 import { aircraftTiming, listedWording } from "../api/check-flight-core";
@@ -50,13 +50,7 @@ import type {
   FlownAnswer,
   InvalidFlightQuery,
 } from "./check-flight/types";
-import {
-  BOOKING_CHECK,
-  type UnseenFlight,
-  partnerNumberNote,
-  unseenLead,
-  unseenRule,
-} from "./check-flight/unseen";
+import { BOOKING_CHECK, type UnseenFlight, unseenLead, unseenRule } from "./check-flight/unseen";
 import { otherDatesLine, typeSettled, undatedOpening, usualAnswer } from "./check-flight/usual";
 import { Faq, type FaqEntry, JsonLd, breadcrumbJsonLd, scriptSafeJson } from "./faq";
 import { FlightSearchForm } from "./flight-search-form";
@@ -101,6 +95,9 @@ interface CheckFlightPageProps {
   unseen?: UnseenFlight;
   /** Beside `unknownFlight`, where no such rule answers: we never saw it fly. */
   neverSeen?: boolean;
+  /** Beside `unknownFlight`: a partner flies the number, or may, and we never
+   * saw one of the airline's own planes on it. */
+  partner?: boolean;
   invalid?: InvalidFlightQuery;
   /** Address-bar text that was no flight of this site, exactly as typed, kept
    * in the form so the traveller corrects it rather than types it again. */
@@ -348,6 +345,7 @@ export default function CheckFlightPage({
   unknownFlight,
   unseen,
   neverSeen = false,
+  partner = false,
   invalid,
   typed,
   dated,
@@ -426,7 +424,9 @@ export default function CheckFlightPage({
         ? `We combine ${shortName}'s own status data, public fleet data and the aircraft seen on each flight.`
         : "We combine public fleet data, rollout updates and the aircraft seen on each flight.";
   // A date brings one of these an answer only if one of its own planes shows.
-  const partnersFly = !!fn && !cfg.flightHistoryModel && isPartnerNumber(fn);
+  // A number our records already show on one is no partner's, and the page's
+  // answer says so.
+  const partnersFly = !!fn && (flight ? !!flight.typeRule?.partner : partner);
   const faq: FaqEntry[] = [
     {
       q: `How do I check if ${fn ?? `my ${shortName} flight`} has Starlink?`,
@@ -539,8 +539,8 @@ export default function CheckFlightPage({
       `${wholeDates(undatedOpening(flight, pageNowSec))}${typeSettled(flight) || flight.typeRule?.saysWhen ? "" : ` ${undatedLine(timing, airlineName)}`}`
     ) : fn && unseen ? (
       `${unseenLead(fn, unseen, pageNowSec)}. ${unseenRule(unseen)}`
-    ) : fn && neverSeen && isPartnerNumber(fn) ? (
-      partnerNumberNote(fn)
+    ) : fn && partner ? (
+      `${neverSeen ? `We haven't seen ${fn} yet. ` : ""}${partnerWifiUnknown(fn)}`
     ) : fn && neverSeen ? (
       `We haven't seen ${fn} yet. ${BOOKING_CHECK} Then pick your travel date.`
     ) : fn ? (

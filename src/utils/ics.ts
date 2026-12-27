@@ -126,8 +126,8 @@ export interface WatchIcsInput {
   now: number;
 }
 
-export const WATCH_REFRESH_NOTE =
-  "Aircraft usually assigned ~2 days out; Google Calendar refreshes every 8–24h, Apple ~hourly.";
+const REFRESH_NOTE = "Google Calendar refreshes every 8–24h, Apple ~hourly.";
+export const WATCH_REFRESH_NOTE = `Aircraft usually assigned ~2 days out; ${REFRESH_NOTE}`;
 
 /** 'None' is the verifier's spelling of "no WiFi installed", never a provider name. */
 function isNoWifi(wifi: string | null | undefined): boolean {
@@ -399,9 +399,11 @@ export function watchDescription(input: WatchIcsInput): string[] {
     }
   }
 
+  // The aircraft assigned to a partner's flight tells us nothing.
+  const partner = input.verdict.state === "none" && input.verdict.partner;
   lines.push(
     "",
-    WATCH_REFRESH_NOTE,
+    partner ? REFRESH_NOTE : WATCH_REFRESH_NOTE,
     watchPermalink(input.canonicalHost, input.fn, input.date, input.leg)
   );
   return lines;

@@ -35,7 +35,7 @@ const ASKS: Record<string, string>[] = [
 
 let app: ReturnType<typeof createApp>;
 let reads = 0;
-let nextNumber = 7301;
+let nextNumber = 2701;
 
 beforeAll(() => {
   setSystemTime(new Date(NOW));

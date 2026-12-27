@@ -35,7 +35,7 @@ import {
   inferSubfleet,
   slotFlightKey,
 } from "../airlines/flight-number";
-import { isPartnerNumber, partnerWifiUnknown } from "../airlines/partner-numbers";
+import { inCharterBlock, isPartnerNumber, partnerWifiUnknown } from "../airlines/partner-numbers";
 import {
   AIRLINES,
   type AirlineConfig,
@@ -1719,6 +1719,7 @@ export function carrierPrediction(
         { name: cfg.name, iata: cfg.iata, statementRule: cfg.statementRule },
         {
           ...ctx.route,
+          flightNumber,
           aircraftType: ctx.aircraftType,
           date: ctx.date,
           today: new Date(ctx.nowMs ?? Date.now()).toISOString().slice(0, 10),
@@ -1849,12 +1850,43 @@ function numberBand(
   return [...flown].sort((a, b) => b[1] - a[1])[0]?.[0];
 }
 
+type PartnerAnswer = Extract<CarrierPrediction, { kind: "no_model" }> & { partner: true };
+
+/**
+ * The answer in place of an airline's own odds (flightHistoryModel) for a
+ * number partners fly, or may: its history and its fleet's share are about
+ * its own planes. Null for every other number, and once our records show one
+ * of its own planes on it: a check or a sweep that priced it, or a logged
+ * departure on a plane of its fleet. Among the numbers its charters share
+ * with partners, any record of the flight will do that names no other plane.
+ */
+export function partnerInPlaceOfOdds(
+  reader: ScopedReader,
+  flightNumber: string,
+  scheduled: readonly AircraftSighting[] = []
+): PartnerAnswer | null {
+  if (reader.scope === "ALL" || !isPartnerNumber(flightNumber)) return null;
+  const cfg = AIRLINES[reader.scope];
+  if (!cfg?.flightHistoryModel) return null;
+  if (predictFlight(reader, flightNumber).n_observations > 0) return null;
+  const flown = sightedOn(cfg, reader, flightNumber);
+  if (flown.some((r) => r.aircraft_type !== null || r.equipped)) return null;
+  if (
+    inCharterBlock(flightNumber) &&
+    flown.length === 0 &&
+    reader.lastFlightNumberRecord(buildAirlineFlightNumberVariants(cfg, flightNumber)) !== null
+  ) {
+    return null;
+  }
+  return partnerAnswer(flightNumber, scheduled);
+}
+
 /** For a partner's number: whose flight it is, after any aircraft a look-up
  * found on the date, which is the partner's own. */
 function partnerAnswer(
   flightNumber: string,
   scheduled: readonly AircraftSighting[] = []
-): CarrierPrediction {
+): PartnerAnswer {
   const unlisted = oncePerTail(scheduled.filter((a) => !a.equipped));
   const reason = partnerWifiUnknown(flightNumber);
   if (unlisted.length === 0) return { kind: "no_model", reason, partner: true };
@@ -2719,9 +2751,7 @@ function familyClause(cfg: AirlineConfig, reader: ScopedReader, family: string):
 }
 
 /** The number is a partner's, so the reason is the whole answer (partnerAnswer). */
-export const isPartnerAnswer = (
-  answer: CarrierPrediction
-): answer is Extract<CarrierPrediction, { kind: "no_model" }> & { partner: true } =>
+export const isPartnerAnswer = (answer: CarrierPrediction): answer is PartnerAnswer =>
   answer.kind === "no_model" && answer.partner === true;
 
 /** The answer names the aircraft scheduled on the asked date. */
@@ -5453,7 +5483,10 @@ function loggedNonstopLegs(
   destination: string
 ): RouteFlightLeg[] {
   if (reader.scope === "ALL" || !AIRLINES[reader.scope]?.flightHistoryModel) return [];
-  return reader.getRouteFlightLegs(origin, destination, Math.floor(Date.now() / 1000));
+  // A partner's flight that a look-up logged has no odds to rank a trip by.
+  return reader
+    .getRouteFlightLegs(origin, destination, Math.floor(Date.now() / 1000))
+    .filter((l) => !partnerInPlaceOfOdds(reader, l.flight_number));
 }
 
 /** Local days each logged number flew the pair: two or more is a regular nonstop. */
@@ -5531,6 +5564,7 @@ function loggedSchedule(reader: ScopedReader): LoggedSchedule {
   type PairSoFar = { blocks: number[]; departures: LoggedPair["departures"] };
   const acc = new Map<string, PairSoFar>();
   for (const l of perDay.values()) {
+    if (partnerInPlaceOfOdds(reader, l.flight_number)) continue;
     const pair = pairOf(l);
     const a: PairSoFar = acc.get(pair) ?? { blocks: [], departures: new Map() };
     const byDate = a.departures.get(l.flight_number) ?? new Map<string, LoggedDeparture>();

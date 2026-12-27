@@ -4,7 +4,7 @@
 // flight answer a row links to prices the number by the same rule.
 
 import type { Database } from "bun:sqlite";
-import { afterAll, beforeAll, describe, expect, test } from "bun:test";
+import { afterAll, beforeAll, describe, expect, setSystemTime, test } from "bun:test";
 import { AIRLINES, SITES } from "../src/airlines/registry";
 import { formatFactDate } from "../src/airlines/rollout-facts";
 import { resolveFlightVerdict, verdictSummary } from "../src/api/check-flight-core";
@@ -22,7 +22,10 @@ import { jsonOf, makeSyntheticDb, mcpTool, readableText, req } from "./helpers";
 
 const AS_HOST = SITES.alaska.canonicalHost;
 const HUB = SITES.airline.canonicalHost;
-const day = (offset: number) => utcDay(Date.now() + offset * 86400_000);
+// Held from here to the end: the rows are seeded on this day, and a file that
+// ran across midnight UTC asked for them on the next one.
+const now = unixNow();
+const day = (offset: number) => utcDay((now + offset * DAY_SEC) * 1000);
 const MONTH_NAMES = "Jan. Feb. March April May June July Aug. Sept. Oct. Nov. Dec.".split(" ");
 const newsroom = (iso: string) =>
   `${MONTH_NAMES[Number(iso.slice(5, 7)) - 1]} ${Number(iso.slice(8))}, ${iso.slice(0, 4)}`;
@@ -41,7 +44,6 @@ const chartHtml = () =>
 <table aria-label="Starlink tracker"><thead><tr><th>Aircraft type</th><th>Connected</th><th>Pending update</th></tr></thead>
 <tbody>${CHART.map((r) => `<tr>${r.map((c) => `<td>${c}</td>`).join("")}</tr>`).join("")}</tbody></table>`;
 
-const now = unixNow();
 const dayStart = Math.floor(now / DAY_SEC) * DAY_SEC;
 const at = (offsetDays: number, hourZ = 17) => dayStart + offsetDays * DAY_SEC + hourZ * 3600;
 
@@ -137,6 +139,7 @@ function seed(d: Database): void {
 }
 
 beforeAll(async () => {
+  setSystemTime(new Date(now * 1000));
   db = makeSyntheticDb();
   seed(db);
   await runAlaskaTrackerSync(db, async () => chartHtml());
@@ -147,6 +150,7 @@ beforeAll(async () => {
 afterAll(() => {
   db.close();
   noChart.close();
+  setSystemTime();
 });
 
 const board = (d: Database) =>

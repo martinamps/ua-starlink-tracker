@@ -140,6 +140,7 @@ import {
   oddsLeg,
   oddsOnDate,
   oddsWithoutPlane,
+  partnerInPlaceOfOdds,
   planRoute,
   predictLegOrFlight,
   predictRoute,
@@ -613,7 +614,7 @@ function buildTools(scope: Scope) {
       name: "predict_flight_starlink",
       description: `Use when the user asks "will my flight have Starlink?" for a date too far out for a confirmed assignment, or with no date at all. Returns the probability that ${withArticle(carrierAdj)} flight number gets a Starlink plane, from historical observations. Reliability varies: high-confidence (5+ obs) is the most reliable tier but is not a guarantee; low-confidence (0-1 obs) is just the fleet prior.${
         scope === "UA" || scope === "ALL"
-          ? " UA1-2999 (mainline) has materially lower coverage than UA3000-6999 (express) — call get_fleet_stats for the current split rather than assuming a rate."
+          ? " UA1-2999 (mainline) has materially lower coverage than UA3000-6379 (express) — call get_fleet_stats for the current split rather than assuming a rate."
           : ""
       }`,
       inputSchema: {
@@ -2655,19 +2656,21 @@ function formatCarrierPrediction(
   const text =
     answer.kind === "penetration"
       ? `**${normalized}**: ${joinSentences(describeCarrierPrediction(cfg, answer), "For a firm answer, use check_flight with a date to see the scheduled aircraft")}`
-      : answer.kind === "statement"
-        ? // This tool takes no airports, and only a route places the flight.
-          cfg.statementRule?.by === "type"
-          ? `${cfg.name} is answered by aircraft type, from its own dated statement: call check_flight with this flight number, its date, and aircraft_type, the type the traveller's booking shows.`
-          : cfg.statementRule?.by === "fleet"
-            ? `${cfg.name} is answered from dated statements about its fleet: call check_flight with this flight number and its date.`
-            : `${cfg.name} is answered by route, from its own dated statement: call check_flight with this flight number, its date, and the origin and destination airports.`
-        : isPartnerAnswer(answer)
-          ? `**${normalized}**: ${answer.reason}`
-          : joinSentences(
-              describeCarrierPrediction(cfg, answer),
-              "Use check_flight with a date to see the scheduled aircraft"
-            );
+      : answer.kind === "statement" && answer.answer.partner
+        ? `**${normalized}**: ${answer.answer.sentence}`
+        : answer.kind === "statement"
+          ? // This tool takes no airports, and only a route places the flight.
+            cfg.statementRule?.by === "type"
+            ? `${cfg.name} is answered by aircraft type, from its own dated statement: call check_flight with this flight number, its date, and aircraft_type, the type the traveller's booking shows.`
+            : cfg.statementRule?.by === "fleet"
+              ? `${cfg.name} is answered from dated statements about its fleet: call check_flight with this flight number and its date.`
+              : `${cfg.name} is answered by route, from its own dated statement: call check_flight with this flight number, its date, and the origin and destination airports.`
+          : isPartnerAnswer(answer)
+            ? `**${normalized}**: ${answer.reason}`
+            : joinSentences(
+                describeCarrierPrediction(cfg, answer),
+                "Use check_flight with a date to see the scheduled aircraft"
+              );
   return textResult(text);
 }
 
@@ -2932,16 +2935,17 @@ async function toolPredictFlightStarlink(
   // A date two or more days out counts the installs expected by then, as
   // check_flight's answer for that date does.
   const daysOut = givenDate ? flightDateWindow(givenDate)?.daysOut : undefined;
-  // A route the airline named for a type it is rebuilding with Starlink: no
-  // figure, and why, as check_flight answers it.
-  const rebuilt = oddsConversion(reader, forPredict, null, null, givenDate || null);
-  if (rebuilt) {
+  // A partner's number, or a route the airline named for a type it is
+  // rebuilding with Starlink: no figure, and why, as check_flight answers it.
+  const partner = partnerInPlaceOfOdds(reader, forPredict);
+  const rebuilt = partner
+    ? null
+    : oddsConversion(reader, forPredict, null, null, givenDate || null);
+  const noOdds = partner?.reason ?? (rebuilt && conversionOddsNote(rebuilt, cfg.shortName));
+  if (noOdds) {
     recordFlightLookup("mcp", "no_data", "none", reader.scope);
     noteAnswer("unknown");
-    return withLivePageNoted(
-      textResult(`**${forPredict}**: ${conversionOddsNote(rebuilt, cfg.shortName)}`),
-      livePage
-    );
+    return withLivePageNoted(textResult(`**${forPredict}**: ${noOdds}`), livePage);
   }
   const undated = predictLegOrFlight(reader, forPredict);
   const expected =
@@ -4196,7 +4200,7 @@ function handleInitialize(
     ].filter((l) => l !== null);
     fleetParagraph =
       scope === "UA"
-        ? `Fleet reality:\n• Express/regional (UA3000-6999): ${expressPct} Starlink\n• Mainline (UA1-2999, 737/787/etc): ${mainlinePct} Starlink\n\n`
+        ? `Fleet reality:\n• Express/regional (UA3000-6379): ${expressPct} Starlink\n• Mainline (UA1-2999, 737/787/etc): ${mainlinePct} Starlink\n\n`
         : lines.length > 0
           ? `Fleet reality (${carrier}):\n${lines.join("\n")}\n\n`
           : "";

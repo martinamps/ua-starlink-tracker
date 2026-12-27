@@ -19,7 +19,6 @@ import type { OddsNote } from "../api/odds-note";
 import {
   BOOKING_CHECK,
   type UnseenFlight,
-  partnerNumberNote,
   unseenLead,
   unseenPreview,
   unseenRule,
@@ -1097,8 +1096,6 @@ const CALENDAR_LEAD_FIRM =
   "The event shows this answer and changes if we see a different aircraft on the flight.";
 const CALENDAR_LEAD_PENDING =
   "The event shows today's answer, then the aircraft and a yes or no once we see it assigned, usually about 2 days before departure. It changes again if the aircraft is swapped.";
-const CALENDAR_LEAD_PARTNER =
-  "The event shows today's answer. It names an aircraft only if we see one of United's own planes on the flight.";
 const CALENDAR_LAG =
   "Your calendar app fetches changes on its own schedule, from about hourly to once a day, so this is not an instant alert.";
 
@@ -1126,7 +1123,7 @@ const CHEVRON =
  * On a page for one leg the address names it, so that the entry is for the
  * flight on the page and not for the number's first one that day.
  */
-function watchRow(ctx: AnswerContext, firm: boolean, partner = false): string {
+function watchRow(ctx: AnswerContext, firm: boolean): string {
   if (!calendarOffered(ctx)) return "";
   const leg = legQuery(ctx.leg);
   const path = `/cal/${encodeURIComponent(ctx.flightNumber)}/${encodeURIComponent(ctx.date)}.ics${leg ? `?${leg}` : ""}`;
@@ -1134,7 +1131,7 @@ function watchRow(ctx: AnswerContext, firm: boolean, partner = false): string {
   const google = `https://calendar.google.com/calendar/r?cid=${encodeURIComponent(webcal)}`;
   const heading = `${CALENDAR_OFFER_ID}-title`;
   const add = '<span class="sr-only">Add to </span>';
-  return ` <section id="${CALENDAR_OFFER_ID}" aria-labelledby="${heading}" class="mt-3 border-t border-subtle sm:mt-4 sm:pt-4"><details class="group/cal ${CALENDAR_FOLD}"><summary class="${CALENDAR_SUMMARY}">${CALENDAR_TITLE}${CHEVRON}</summary> <h3 id="${heading}" class="text-sm font-semibold text-primary max-sm:sr-only">${CALENDAR_TITLE}</h3> <p class="mt-1 text-sm text-secondary">${partner ? CALENDAR_LEAD_PARTNER : firm ? CALENDAR_LEAD_FIRM : CALENDAR_LEAD_PENDING}</p> <ul class="mt-3 flex flex-wrap gap-2"><li><a href="${esc(webcal)}" data-watch="webcal" class="${CALENDAR_BUTTON}">${add}Apple Calendar or Outlook</a></li> <li><a href="${esc(google)}" data-watch="google" target="_blank" rel="noopener noreferrer" class="${CALENDAR_BUTTON}">${add}Google Calendar</a></li></ul> <p class="mt-3 text-xs text-muted">${CALENDAR_LAG} Or <a href="${esc(path)}" data-watch="ics" download${leg ? ' rel="nofollow"' : ""} class="text-accent underline hover:no-underline">download the event as a file</a>, a one-time copy that will not update.</p>${noticeRow(ctx)}</details></section>`;
+  return ` <section id="${CALENDAR_OFFER_ID}" aria-labelledby="${heading}" class="mt-3 border-t border-subtle sm:mt-4 sm:pt-4"><details class="group/cal ${CALENDAR_FOLD}"><summary class="${CALENDAR_SUMMARY}">${CALENDAR_TITLE}${CHEVRON}</summary> <h3 id="${heading}" class="text-sm font-semibold text-primary max-sm:sr-only">${CALENDAR_TITLE}</h3> <p class="mt-1 text-sm text-secondary">${firm ? CALENDAR_LEAD_FIRM : CALENDAR_LEAD_PENDING}</p> <ul class="mt-3 flex flex-wrap gap-2"><li><a href="${esc(webcal)}" data-watch="webcal" class="${CALENDAR_BUTTON}">${add}Apple Calendar or Outlook</a></li> <li><a href="${esc(google)}" data-watch="google" target="_blank" rel="noopener noreferrer" class="${CALENDAR_BUTTON}">${add}Google Calendar</a></li></ul> <p class="mt-3 text-xs text-muted">${CALENDAR_LAG} Or <a href="${esc(path)}" data-watch="ics" download${leg ? ' rel="nofollow"' : ""} class="text-accent underline hover:no-underline">download the event as a file</a>, a one-time copy that will not update.</p>${noticeRow(ctx)}</details></section>`;
 }
 
 /** The notice control's wrapper, found by the page script. */
@@ -1308,14 +1305,9 @@ export function forecastNote(body: CheckFlightBody, ctx: AnswerContext): string 
 }
 
 /** forecastNote as the card prints it. A date not on sale yet has its own
- * words there, and a partner's flight never gets a firm answer from us; the
- * meta description keeps the sentence for every date and number. */
-const cardNote = (body: CheckFlightBody, ctx: AnswerContext, partner = false): string =>
-  notOnSale(ctx)
-    ? NOT_ON_SALE_NOTE
-    : partner
-      ? (degradedNote(body.message) ?? "")
-      : forecastNote(body, ctx);
+ * words there; the meta description keeps the sentence for every date. */
+const cardNote = (body: CheckFlightBody, ctx: AnswerContext): string =>
+  notOnSale(ctx) ? NOT_ON_SALE_NOTE : forecastNote(body, ctx);
 
 /**
  * An answer that rests on the airline's own count at either end of it: none
@@ -1723,20 +1715,16 @@ function answerCard(body: CheckFlightBody, ctx: AnswerContext): FlightAnswer {
   // The headline already gives the number, so the API's "~N% Starlink probability:" lead goes.
   const newNumber = body.confidence === "predicted" && n === 0 && !body.assignment?.tail_number;
   const unseen = newNumber && ctx.unseen?.lastSeen === null;
-  // One a plane of ours has flown under is no partner's.
-  const partner = unseen && !ctx.lowOddsNote && isPartnerNumber(fn);
   const basis = ctx.lowOddsNote
     ? ""
     : body.confidence === "predicted"
       ? n > 0
         ? `Based on the aircraft on ${fmt(n)} recent ${fn} flights.`
-        : partner
-          ? partnerNumberNote(fn)
-          : unseen
-            ? `We haven't seen ${fn} yet. ${BOOKING_CHECK} The odds are our estimate for flights like it.`
-            : `We haven't seen ${fn} yet, so this is our estimate for flights like it.`
+        : unseen
+          ? `We haven't seen ${fn} yet. ${BOOKING_CHECK} The odds are our estimate for flights like it.`
+          : `We haven't seen ${fn} yet, so this is our estimate for flights like it.`
       : capitalize((body.message ?? "").replace(SHARE_LEAD, ""));
-  const note = cardNote(body, ctx, partner);
+  const note = cardNote(body, ctx);
   // A type rule's headline is the whole answer; the API's sentence would repeat it.
   const detail = typeRule
     ? ""
@@ -1755,7 +1743,7 @@ function answerCard(body: CheckFlightBody, ctx: AnswerContext): FlightAnswer {
   const html = card(
     tone,
     headline,
-    `${detail}${today}${planes}${next?.html ?? ""}${watchRow(ctx, false, partner)}`
+    `${detail}${today}${planes}${next?.html ?? ""}${watchRow(ctx, false)}`
   );
   return typeRule
     ? { tone, headline, html, firm: false }
