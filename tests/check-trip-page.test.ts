@@ -6,7 +6,12 @@
 import { beforeAll, describe, expect, test } from "bun:test";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
-import { TRIP_MAX_LEGS, type TripLeg, type TripRead } from "../src/airlines/booking-text";
+import {
+  TRIP_MAX_LEGS,
+  type TripLeg,
+  type TripRead,
+  readBookingText,
+} from "../src/airlines/booking-text";
 import { SITES } from "../src/airlines/registry";
 import {
   type CheckTripConfig,
@@ -14,9 +19,11 @@ import {
   tripDay,
   tripResultHtml,
 } from "../src/client/check-trip";
+import { keptTrip, tripFrom } from "../src/client/kept-trip";
 import { checkTripConfig } from "../src/components/check-trip-page";
 import { createApp } from "../src/server/app";
 import { tripReadRules } from "../src/server/check-trip";
+import { airportReaderFrom } from "../src/utils/typed-route";
 import { bodyOf, elementAttrs, jsonIsland, openSnapshot, readableText } from "./helpers";
 
 let app: ReturnType<typeof createApp>;
@@ -76,9 +83,22 @@ describe("the page", () => {
     }
   });
 
-  test("the page's script reads and writes no storage, address or cookie", () => {
-    const src = readFileSync(join(import.meta.dir, "../src/client/check-trip.ts"), "utf8");
-    expect(src).not.toMatch(/localStorage|sessionStorage|history\.|location\.|document\.cookie/);
+  test.each(hosts)("%s says what the browser keeps with the tab", async (_k, host) => {
+    const { text } = await bodyOf(app, "/check-trip", host);
+    const line = text.match(/<p id="trip-privacy"[^>]*>([\s\S]*?)<\/p>/)?.[1] ?? "";
+    expect(readableText(line)).toContain(
+      "Your browser keeps those flights with this tab, so they show again on Back, or if you reopen the tab after closing it."
+    );
+  });
+
+  test("the page's script uses no storage, address or cookie; its history entry takes the flights alone", () => {
+    const src = ["check-trip", "kept-trip"]
+      .map((f) => readFileSync(join(import.meta.dir, `../src/client/${f}.ts`), "utf8"))
+      .join("\n");
+    expect(src).not.toMatch(/localStorage|sessionStorage|indexedDB|location\.|document\.cookie/);
+    // One write, with no address beside it: what keptTrip made of the read, or nothing.
+    expect(src.match(/history\.\w+\([^\n]*/g)).toEqual(['history.replaceState(state, "");']);
+    expect(src.match(/\bkeep\([^\n]*/g)).toEqual(["keep(keptTrip(read));", "keep(null);"]);
   });
 });
 
@@ -214,5 +234,90 @@ describe("the rows the script draws", () => {
   test("what the text says is escaped, never markup", () => {
     const html = legRowHtml(leg("UA1234", "2026-12-23", "<b>", "x&y"), 0, ua, TODAY);
     expect(html).not.toContain("<b>");
+  });
+});
+
+describe("what a visit keeps of a check", () => {
+  const TODAY = "2026-12-16";
+  const ua = tripReadRules(SITES.united);
+  const hub = tripReadRules(SITES.airline);
+  const airport = airportReaderFrom("SFO EWR SEA DOH JFK");
+  /** A made-up booking, with all that must not be kept. */
+  const BOOKING = [
+    "Confirmation: QX7PLM   Ticket 0162345678901",
+    "Traveler: Jordan Example, jordan@example.com, MileagePlus XY123456, seat 14C",
+    "UA 1234 Wed, Dec 23, 2026 San Francisco (SFO) to Newark (EWR) $412.30",
+    "UA 77 (no day given)",
+    "AS 1100 Mon, Dec 28, 2026 Seattle (SEA) to San Francisco (SFO)",
+  ].join("\n");
+  const readOn = (rules: typeof ua, text = BOOKING) => readBookingText(text, rules, TODAY, airport);
+
+  test("the flights' numbers, dates and airports, and nothing else of the text", () => {
+    const kept = keptTrip(readOn(ua, BOOKING.replace("UA 77 (no day given)\n", "")));
+    expect(kept).toEqual({
+      trip: [
+        { flight: "UA1234", dates: ["2026-12-23"], airports: ["SFO", "EWR"] },
+        { flight: "AS1100", dates: ["2026-12-28"], airports: ["SEA", "SFO"] },
+      ],
+    });
+    // Nor how many flights a long text had past the ones checked.
+    const over = { ...readOn(ua), over: 3 };
+    expect(JSON.stringify(keptTrip(over))).toBe(JSON.stringify(keptTrip(readOn(ua))));
+  });
+
+  test("it comes back as it was read, on an airline site and on the hub", () => {
+    const texts = [BOOKING, "QR 701 05/01/2027 DOH-JFK", "UA1234"];
+    for (const rules of [ua, hub]) {
+      for (const text of texts) {
+        const read = readOn(rules, text);
+        const back = tripFrom(JSON.parse(JSON.stringify(keptTrip(read))), rules);
+        expect(back, text).toEqual(read);
+      }
+    }
+    // The case that reads two ways is really among them.
+    expect(readOn(hub, texts[1]).legs[0].dates).toHaveLength(2);
+  });
+
+  test("a check that found no flight keeps nothing", () => {
+    expect(keptTrip(readOn(ua, "Thanks for booking, Jordan."))).toBeNull();
+  });
+
+  test("an entry that holds no trip, or a misshapen one, draws nothing", () => {
+    const flight = { flight: "UA1234", dates: ["2026-12-23"] };
+    for (const state of [
+      null,
+      undefined,
+      {},
+      "trip",
+      { trip: "UA1234" },
+      { trip: [] },
+      { trip: [null, 5, "UA1234", {}] },
+      { trip: [{ ...flight, flight: "<b>UA1</b>" }] },
+      { trip: [{ ...flight, flight: "ZZ1234" }] },
+      { trip: [{ ...flight, dates: ["2026-02-30"] }] },
+      { trip: [{ ...flight, dates: "2026-12-23" }] },
+      { trip: [{ ...flight, dates: Array(3).fill("2026-12-23") }] },
+    ]) {
+      expect(tripFrom(state, ua), JSON.stringify(state)).toBeNull();
+    }
+    // Airports go only as a pair, so one bad code leaves the flight without.
+    const one = tripFrom({ trip: [{ ...flight, airports: ["SFO", "<i>"] }] }, ua);
+    expect(one?.legs).toEqual([{ flight: "UA1234", carrier: "UA", date: "2026-12-23" }]);
+    const many = tripFrom({ trip: Array(40).fill(flight) }, ua);
+    expect(many?.legs).toHaveLength(TRIP_MAX_LEGS);
+  });
+
+  test("drawn again, the trip says where it is from, and that a full list may be cut", () => {
+    const config = checkTripConfig(SITES.united);
+    const leg = { flight: "UA1234", carrier: "UA", date: "2026-12-23" };
+    const line = (n: number) =>
+      readableText(
+        tripResultHtml({ legs: Array(n).fill(leg), elsewhere: [], over: 0 }, config, TODAY, true)
+      ).replace(/<[^>]+>/g, "");
+    expect(line(1)).toStartWith("From the text you checked: 1 United flight.");
+    expect(line(2)).toStartWith("From the text you checked: 2 United flights.");
+    expect(line(TRIP_MAX_LEGS)).toStartWith(
+      `From the text you checked: ${TRIP_MAX_LEGS} United flights, the most that one check takes.`
+    );
   });
 });

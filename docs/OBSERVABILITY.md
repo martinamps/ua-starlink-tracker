@@ -1014,7 +1014,8 @@ and `/api/plan-route` do.
   asks nothing, so never answers, and a paste of other airlines' flights
   alone has no row). An empty box sends nothing, and a page loaded
   and left unchecked sends nothing: its loads are `starlink.http.request`'s
-  `route:/check-trip`. So `shown` over those loads (by `client_class:browser`,
+  `route:/check-trip`. Nor does a trip that Back or a reload draws again: its
+  rows are looked up anew, and nobody pressed Check. So `shown` over those loads (by `client_class:browser`,
   `visit_source:own` first) is how many visits check something, `read` over
   `shown` how often a paste is read, and `answered` over `read` how often a
   read check reaches an answer. The beacon carries the word alone: no

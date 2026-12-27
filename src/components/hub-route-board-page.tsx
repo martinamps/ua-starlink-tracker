@@ -186,6 +186,7 @@ export default function HubRouteBoardPage({
   site,
   board,
   values,
+  dateNote = null,
   choices = [],
   sameAirport,
   noNonstop,
@@ -198,6 +199,8 @@ export default function HubRouteBoardPage({
   /** Absent on the bare search, or when a typed airport needs choosing. */
   board?: HubRouteBoard;
   values: RouteSearchValues;
+  /** Why the board leaves out the date it was asked for (unusedDateNote). */
+  dateNote?: string | null;
   choices?: AirportChoice[];
   /** Both boxes settled to this one airport. */
   sameAirport?: string;
@@ -274,6 +277,11 @@ export default function HubRouteBoardPage({
               : undefined
           }
         >
+          {dateNote && (
+            <>
+              <p className="mb-4 text-sm text-secondary text-pretty">{dateNote}</p>{" "}
+            </>
+          )}
           {board.rows.length === 0 ? (
             <p className="text-sm text-secondary">
               {emptyBoardMessage((unseen[0] ?? board.airlines[0]).board)}
