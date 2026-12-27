@@ -81,7 +81,7 @@ browserDescribe(import.meta.path, NO_CHROMIUM, "the rollout charts on a phone", 
     const css = readFileSync(join(import.meta.dir, "..", "static", "tailwind.css"), "utf8");
     // The page's own gutters and the panel's padding, together, on each side.
     await page.setContent(
-      `<!doctype html><style>${css}</style><body style="margin:0"><main style="max-width:45.4rem;margin:0 auto;padding:1rem 2.3rem"></main></body>`
+      `<!doctype html><style>${css}</style><body style="margin:0"><main style="max-width:50rem;margin:0 auto;padding:1rem 2.3rem"></main></body>`
     );
   }, 30_000);
   afterAll(() => closeBrowser(browser));
@@ -119,6 +119,25 @@ browserDescribe(import.meta.path, NO_CHROMIUM, "the rollout charts on a phone", 
         return ["803", "880"].filter((n) => plot.includes(n));
       });
       expect(inPlot).toEqual(["803", "880"]);
+    }
+  });
+
+  test("Alaska's four stand beside their markers on a wide screen, in the list on a phone", async () => {
+    const names = ["147", "171", "201", "379"];
+    // In December the markers still stand too near the axis for their names.
+    for (const day of CLOCK_DAYS.filter((d) => d >= "2027")) {
+      const html = chartOf(alaskaStats(day));
+      for (const [width, beside] of [
+        [390, []],
+        [1280, names],
+      ] as const) {
+        await look(html, width, 100);
+        const inPlot = await page.evaluate((names) => {
+          const plot = (document.querySelector("figure > div") as HTMLElement).innerText;
+          return names.filter((n) => plot.includes(n));
+        }, names);
+        expect({ day, width, inPlot }).toEqual({ day, width, inPlot: [...beside] });
+      }
     }
   });
 

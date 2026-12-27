@@ -311,6 +311,8 @@ const MARKER_HALF = 0.45;
 const LABEL_LIFT = 0.5;
 /** Lifted further than this, a label sits nearer another marker than its own. */
 const MAX_LIFT = 1.7;
+/** A milestone's tick on the axis (h-2.5), with air. */
+const MILESTONE_TICK = 0.75;
 /** Between a label's end and the middle of its marker (right-2). */
 const LABEL_END = 0.5;
 /** A character of text-xs, a little over what the site's font draws. */
@@ -347,11 +349,20 @@ export function plotLabels({ series, chartNow, targets }: ChartModel): PlotLabel
   ];
 }
 
+/** A label with its place: the percent of the plot's height under it. */
+export interface PlacedLabel extends PlotLabel {
+  bottomPct: number;
+  /** Written under its marker, where our own line may come by. */
+  under?: true;
+}
+
 /**
- * Where each label sits, as the percent of the plot's height under it. A
- * label ends beside its marker and starts just above it; where another label
- * or a marker to its left is in the way, it steps up until it is clear. Lower
- * counts are placed first, so the labels keep the order of their counts.
+ * Where each label sits. A label ends beside its marker and starts just above
+ * it; where another label or a marker to its left is in the way, it steps up
+ * until it is clear. Lower counts are placed first, so the labels keep the
+ * order of their counts. Where that takes one too far from its marker, our own
+ * count is written under its dot, if it is the lowest, and leaves the room
+ * above to the others.
  *
  * Worked out on the plot at its lowest: the percentages spread on a taller
  * one, so labels that are clear there are clear on both. `headroom` is what
@@ -361,41 +372,79 @@ export function plotLabels({ series, chartNow, targets }: ChartModel): PlotLabel
 export function placePlotLabels(
   labels: readonly PlotLabel[],
   yPct: ChartModel["yPct"]
-): { placed: Array<PlotLabel & { bottomPct: number }>; headroom: number; strays: boolean } {
+): { placed: PlacedLabel[]; headroom: number; strays: boolean } {
   const height = (l: PlotLabel) => ((100 - yPct(l.value)) / 100) * PLOT_LOW;
-  const bottoms = new Map<PlotLabel, number>();
-  for (const l of [...labels].sort((a, b) => a.value - b.value || a.ms - b.ms)) {
-    const taken = [
-      ...[...bottoms.values()].map((b) => [b - LABEL_AIR, b + LABEL_LINE + LABEL_AIR]),
-      ...labels
-        .filter((o) => o !== l && o.ms <= l.ms)
-        .map((o) => [height(o) - MARKER_HALF, height(o) + MARKER_HALF]),
-    ].sort((a, b) => a[0] - b[0]);
-    let bottom = height(l) + LABEL_LIFT;
-    for (const [from, to] of taken) {
-      if (bottom < to && from < bottom + LABEL_LINE) bottom = to;
+  const order = [...labels].sort((a, b) => a.value - b.value || a.ms - b.ms);
+  const place = (under: PlotLabel | null) => {
+    const bottoms = new Map<PlotLabel, number>();
+    for (const l of order) {
+      if (l === under) {
+        bottoms.set(l, height(l) - LABEL_LIFT - LABEL_LINE);
+        continue;
+      }
+      const taken = [
+        ...[...bottoms.values()].map((b) => [b - LABEL_AIR, b + LABEL_LINE + LABEL_AIR]),
+        ...labels
+          .filter((o) => o !== l && o.ms <= l.ms)
+          .map((o) => [height(o) - MARKER_HALF, height(o) + MARKER_HALF]),
+      ].sort((a, b) => a[0] - b[0]);
+      let bottom = height(l) + LABEL_LIFT;
+      for (const [from, to] of taken) {
+        if (bottom < to && from < bottom + LABEL_LINE) bottom = to;
+      }
+      bottoms.set(l, bottom);
     }
-    bottoms.set(l, bottom);
-  }
-  const bottomOf = (l: PlotLabel) => bottoms.get(l) ?? 0;
-  const share = (l: PlotLabel) => bottomOf(l) / PLOT_LOW;
-  const highest = Math.max(0, ...labels.map(share));
-  return {
-    placed: labels.map((l) => ({ ...l, bottomPct: share(l) * 100 })),
-    headroom: Math.max(
-      0,
-      ...[PLOT_LOW, PLOT_HIGH].map((plot) => (highest - 1) * plot + LABEL_LINE)
-    ),
-    strays: labels.some((l) => bottomOf(l) - height(l) > MAX_LIFT),
+    const bottomOf = (l: PlotLabel) => bottoms.get(l) ?? 0;
+    const highest = Math.max(0, ...labels.map(bottomOf)) / PLOT_LOW;
+    return {
+      placed: labels.map(
+        (l): PlacedLabel => ({
+          ...l,
+          bottomPct: (bottomOf(l) / PLOT_LOW) * 100,
+          ...(l === under && { under: true }),
+        })
+      ),
+      headroom: Math.max(
+        0,
+        ...[PLOT_LOW, PLOT_HIGH].map((plot) => (highest - 1) * plot + LABEL_LINE)
+      ),
+      strays: labels.some((l) => bottomOf(l) - height(l) > MAX_LIFT),
+    };
   };
+  const above = place(null);
+  const [lowest] = order;
+  if (!above.strays || lowest.kind !== "now") return above;
+  const room = height(lowest) - LABEL_LIFT - LABEL_LINE >= MILESTONE_TICK;
+  const under = room ? place(lowest) : above;
+  return under.strays ? above : under;
+}
+
+/** The last day on which our line still ran below the top of a label written
+ * under its end, or the chart's first day. */
+function lineClearsFrom(
+  label: PlacedLabel,
+  { series, yPct }: Pick<ChartModel, "series" | "yPct">
+): number {
+  const top = label.bottomPct + ((LABEL_LINE + LABEL_AIR) / PLOT_LOW) * 100;
+  const points = series.actual.flat();
+  const next = points.findIndex(([, v]) => 100 - yPct(v) >= top);
+  if (next <= 0) return points[0][0];
+  const [[fromMs, from], [toMs, to]] = [points[next - 1], points[next]];
+  const [low, high] = [100 - yPct(from), 100 - yPct(to)];
+  return fromMs + ((top - low) / (high - low)) * (toMs - fromMs);
 }
 
 /** The least chart width, in rem, at which every label fits between the axis
- * and its own marker. */
-export function labelsNeed(labels: readonly PlotLabel[], xPct: ChartModel["xPct"]): number {
+ * and its own marker, and one under its marker is clear of the line too. */
+export function labelsNeed(
+  labels: readonly (PlotLabel | PlacedLabel)[],
+  model: Pick<ChartModel, "series" | "xPct" | "yPct">
+): number {
+  const { xPct } = model;
   const need = labels.map((l) => {
     const chars = fmt(l.value).length + 1 + l.words.length;
-    return (chars * LABEL_CHAR + LABEL_END) / (xPct(l.ms) / 100);
+    const from = "under" in l && l.under ? xPct(lineClearsFrom(l, model)) : 0;
+    return (chars * LABEL_CHAR + LABEL_END) / ((xPct(l.ms) - from) / 100);
   });
   return Math.max(0, ...need) + PLOT_MARGINS;
 }
