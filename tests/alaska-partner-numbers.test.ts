@@ -173,9 +173,13 @@ test.each(["AS2000", "AS2304", "AS2599", "AS3000", "AS3499"])(
     const { page, dated, calendar, ...rest } = await said(fn);
     expect(page).toContain(`Yes: ${fn}`);
     expect(dated).toContain(`Yes — every aircraft that flies ${fn} has Starlink`);
-    expect(calendar).toContain("100% chance of Starlink");
+    expect(calendar).toContain("Starlink ✅ on every aircraft that flies it");
     for (const [surface, text] of Object.entries(rest)) {
-      expect([surface, text]).toEqual([surface, expect.stringContaining("~100% Starlink")]);
+      expect([surface, text]).toEqual([
+        surface,
+        expect.stringMatching(/Yes: every regional E175 aircraft \([^)]*\) has Starlink/),
+      ]);
+      expect([surface, text]).toEqual([surface, expect.not.stringContaining("%")]);
     }
   }
 );
@@ -186,7 +190,7 @@ describe("a number of a partner's block that our records show", () => {
     const { api, dated, checkTool } = await said(fn);
     expect(JSON.parse(api)).toMatchObject({ prediction: { probability: 1 } });
     expect(dated).toContain(`Yes — every aircraft that flies ${fn} has Starlink`);
-    expect(checkTool).toContain("~100% Starlink");
+    expect(checkTool).toContain("Yes: every regional E175 aircraft");
   });
 
   test("the page of one on Alaska's own E175 doesn't ask whose flight it is", async () => {

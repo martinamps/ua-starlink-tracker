@@ -14,7 +14,7 @@ const CHANGE_PILL: Record<"gained" | "lost", { tone: Tone; label: string }> = {
 function sameLine(swap: PlaneSwap): string | null {
   if (swap.change !== "same") return null;
   return swap.toStarlink
-    ? `Both ${swap.from} and ${swap.to} ${swap.probably ? "probably " : ""}have Starlink.`
+    ? `Both ${swap.from} and ${swap.to} ${swap.probably ? "probably " : swap.likely ? "likely " : ""}have Starlink.`
     : `Neither ${swap.from} nor ${swap.to} has Starlink.`;
 }
 
@@ -47,8 +47,8 @@ export function PlaneSwapNote({ swap, id = "plane-swap" }: { swap: PlaneSwap; id
       <p className="flex flex-wrap items-center gap-x-2 gap-y-1 text-secondary">
         <span className="font-semibold text-primary">Plane changed</span>
         {pill &&
-          (swap.probably ? (
-            <Pill tone="info">{`${pill.label}, probably`}</Pill>
+          (swap.probably || swap.likely ? (
+            <Pill tone="info">{`${pill.label}, ${swap.probably ? "probably" : "likely"}`}</Pill>
           ) : (
             <Pill tone={pill.tone}>{pill.label}</Pill>
           ))}

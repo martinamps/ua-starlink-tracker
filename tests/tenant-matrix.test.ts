@@ -623,7 +623,12 @@ describe("MCP tools are scope-correct on non-UA tenants", () => {
     | { flight: string; branch: "split"; groups: string[] }
     | { flight: string; branch: "number"; probability: number; mentions: string }
   > = {
-    alaska: { flight: "850", branch: "number", probability: 1, mentions: "Hawaiian-operated" },
+    alaska: {
+      flight: "850",
+      branch: "number",
+      probability: 1,
+      mentions: "every aircraft that flies it",
+    },
     hawaiian: { flight: "1", branch: "split", groups: ["A330", "717"] },
     qatar: { flight: "1", branch: "split", groups: ["777", "787"] },
   };
@@ -711,8 +716,8 @@ describe("MCP tools are scope-correct on non-UA tenants", () => {
         } else {
           expect(d.probability).toBe(pin.probability);
           expect(d.message).toContain(pin.mentions);
-          expect(t).toContain(`~${(pin.probability * 100).toFixed(0)}% Starlink probability`);
           expect(t).toContain(pin.mentions);
+          expect(t).not.toMatch(/~\d+% Starlink probability/);
         }
       });
 

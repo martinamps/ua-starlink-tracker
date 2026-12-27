@@ -81,16 +81,16 @@ describe("who Starlink is free for, in the assistant tools", () => {
     expect(heldLine("AS")).toContain("Atmos Rewards members");
   });
 
-  for (const [code, host, flight] of [
-    ["UA", SITES.united.canonicalHost, "UA1720"],
-    ["AS", SITES.alaska.canonicalHost, "AS598"],
+  for (const [code, host, flight, yes] of [
+    ["UA", SITES.united.canonicalHost, "UA1720", "✈️ Yes! Flight "],
+    ["AS", SITES.alaska.canonicalHost, "AS598", "Likely yes — "],
   ] as const) {
     test(`${code}: a check_flight yes says the held terms, not a plain "free"`, async () => {
       const { text } = await mcpTool(app, host, "check_flight", {
         flight_number: flight,
         date: DATE,
       });
-      expect(text).toStartWith("✈️ Yes! Flight ");
+      expect(text).toStartWith(yes);
       expect(text).toContain(heldLine(code));
       expect(text).not.toMatch(PLAIN_FREE);
     });

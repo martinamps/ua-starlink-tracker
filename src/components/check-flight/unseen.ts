@@ -27,11 +27,4 @@ export const BOOKING_CHECK = "If it's on your booking, the number is right. If n
 export const unseenRule = (u: UnseenFlight): string =>
   u.lastSeen === null
     ? "If it's on your booking, the number is right, and every aircraft that flies it has Starlink. If it isn't, check the number."
-    : unseenPreview(u);
-
-/** The same in a dated page's search description, whose words are changed
- * apart from the page's. */
-export const unseenPreview = (u: UnseenFlight): string =>
-  u.lastSeen === null
-    ? "Check the number. If it's right, every aircraft that flies it has Starlink."
     : "It may no longer fly. If it does, every aircraft that flies it has Starlink.";

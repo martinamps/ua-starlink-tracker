@@ -273,7 +273,7 @@ function HeldRow({ site, u }: { site: SiteConfig; u: FlightUpcomingDeparture }) 
           </div>
         </div>{" "}
         <span
-          className={`shrink-0 whitespace-nowrap ${u.probably ? "text-secondary" : u.starlink ? "text-success" : "text-muted"}`}
+          className={`shrink-0 whitespace-nowrap ${u.probably || u.likely ? "text-secondary" : u.starlink ? "text-success" : "text-muted"}`}
         >
           {u.wifiLabel}
         </span>

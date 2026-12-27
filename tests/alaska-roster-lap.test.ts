@@ -489,11 +489,11 @@ describe.each(CLOCKS)("an unlisted plane's flight, at %s", (iso) => {
     expect(p.verdict).toBe("no");
   });
 
-  test("a listed MAX 8 flying the slot keeps its own yes", async () => {
+  test("a listed MAX 8 flying the slot keeps its own likely yes", async () => {
     const { d, now } = await alaska(iso);
     polled(d, "N800AS", [["AS730", now + 4 * HOUR]]);
     const p = await page(d, "/check-flight/AS730");
-    expect(p.opening).toStartWith("Yes: as of ");
+    expect(p.opening).toStartWith("Likely yes: as of ");
     expect(p.opening).toContain(
       "is assigned N800AS, a 737 MAX 8 on our list of Starlink aircraft."
     );
