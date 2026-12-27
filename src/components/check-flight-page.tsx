@@ -14,6 +14,7 @@ import {
   datePassed,
   renderFlightAnswer,
 } from "../client/flight-answer";
+import { type LegOdds, legOddsHtml } from "../client/leg-odds";
 import type { NextFlightAsk } from "../client/next-flight";
 import { type AnswerKind, answerKind } from "../client/view-count";
 import type { PopularFlight } from "../database/database";
@@ -103,6 +104,9 @@ interface CheckFlightPageProps {
    * in the form so the traveller corrects it rather than types it again. */
   typed?: string;
   dated?: DatedAnswer;
+  /** Asked with no airport: the odds of the number's legs, where they are far
+   * apart, for the page's odds with or without a date. */
+  legOdds?: LegOdds[];
   /** The date has passed and this host answers past flights: what our stored
    * rows say flew it, shown in place of the answer card. */
   flown?: FlownAnswer;
@@ -349,6 +353,7 @@ export default function CheckFlightPage({
   invalid,
   typed,
   dated,
+  legOdds,
   flown,
   popular = [],
   pageLinks,
@@ -384,7 +389,11 @@ export default function CheckFlightPage({
       </Section>
     ) : null;
   const ctx = dated
-    ? { ...answerContext(site, dated, flight), ...(noticeKey ? { noticeKey } : {}) }
+    ? {
+        ...answerContext(site, dated, flight),
+        ...(legOdds ? { legOdds } : {}),
+        ...(noticeKey ? { noticeKey } : {}),
+      }
     : null;
   const answer: FlightAnswer | null = dated && ctx ? renderFlightAnswer(dated.body, ctx) : null;
   // A prediction near departure may firm up from the API's live schedule
@@ -593,6 +602,20 @@ export default function CheckFlightPage({
         className="mx-auto mt-2 max-w-2xl text-sm text-secondary text-pretty"
       />
     ) : null;
+  const undatedLegs =
+    !invalid && !answer && !flown && fn && legOdds ? (
+      <div
+        // biome-ignore lint/security/noDangerouslySetInnerHtml: legOddsHtml escapes every value
+        dangerouslySetInnerHTML={{ __html: legOddsHtml(fn, null, legOdds, !!otherDates) }}
+      />
+    ) : null;
+  const underUndated =
+    undatedLegs || undatedNote ? (
+      <>
+        {undatedLegs && <div className="mx-auto max-w-md">{undatedLegs}</div>}
+        {undatedNote}
+      </>
+    ) : null;
 
   // The sooner departure worth a look-up: one listed as cancelled has its answer,
   // one that only may be is settled by the look-up alone.
@@ -641,6 +664,8 @@ export default function CheckFlightPage({
       )}
     </>
   );
+
+  const latestLegOdds = latestOdds ? undatedLegs : null;
 
   const scheduledOnDate = answer?.firm === true;
   // The undated page prints odds where its usual answer is the prediction: in
@@ -708,7 +733,7 @@ export default function CheckFlightPage({
                 </>
               )}
             </p>
-            {otherDates && !oddsWithLatest && undatedNote}
+            {otherDates && !oddsWithLatest && underUndated}
             {score && " "}
             {score && (
               <FlightScoreLine
@@ -723,10 +748,10 @@ export default function CheckFlightPage({
               {lookUpLine}
               {lookedUp && <span id="next-flight-trust" />}
             </p>
-            {undatedNote}
+            {underUndated}
           </>
         ) : (
-          undatedNote
+          underUndated
         )}
       </PageHeader>
 
@@ -784,6 +809,7 @@ export default function CheckFlightPage({
           flights={flight.latestFlights}
           belowOdds
           odds={latestOdds}
+          legOdds={latestLegOdds}
           earlierWeighed={earlierWeighed}
           nowSec={pageNowSec}
           className="max-sm:hidden"
@@ -841,6 +867,7 @@ export default function CheckFlightPage({
           flights={flight.latestFlights}
           belowOdds
           odds={latestOdds}
+          legOdds={latestLegOdds}
           earlierWeighed={earlierWeighed}
           nowSec={pageNowSec}
           id="latest-flights-phone"
@@ -855,6 +882,7 @@ export default function CheckFlightPage({
           scheduledOnDate={scheduledOnDate}
           latestShown={latestUnderOdds}
           latestOdds={latestOdds}
+          latestLegOdds={latestLegOdds}
           day={ctx && !datePassed(ctx) ? ctx.date : null}
         />
       )}

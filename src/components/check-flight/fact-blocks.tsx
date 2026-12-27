@@ -28,6 +28,7 @@ export function FlightFactBlocks({
   scheduledOnDate,
   latestShown = false,
   latestOdds,
+  latestLegOdds,
   day = null,
 }: {
   site: SiteConfig;
@@ -37,6 +38,8 @@ export function FlightFactBlocks({
   latestShown?: boolean;
   /** The odds for other dates, where the opening left them to that list. */
   latestOdds?: ReactNode;
+  /** Each leg's own, under them. */
+  latestLegOdds?: ReactNode;
   /** The day the page answers for, unless it's over: links to the route and to
    * its other flights keep it. */
   day?: string | null;
@@ -161,6 +164,7 @@ export function FlightFactBlocks({
           flights={flight.latestFlights}
           belowOdds={false}
           odds={latestOdds}
+          legOdds={latestLegOdds}
           nowSec={Math.floor(Date.now() / 1000)}
         />
       )}

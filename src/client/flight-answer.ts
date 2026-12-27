@@ -44,6 +44,7 @@ import { toIata } from "../utils/airport-code";
 import { inFlyingOrder } from "../utils/leg-order";
 import { legQuery } from "./answer-path";
 import { esc } from "./esc";
+import { type LegOdds, legOddsHtml, legsApart } from "./leg-odds";
 import { meterHtml } from "./meter";
 import { oddsNoteHtml } from "./odds-note";
 import { shareControlHtml } from "./share";
@@ -299,6 +300,9 @@ export interface AnswerContext {
   /** Said under a forecast's basis where its odds rest mostly on other planes
    * than one now flying the route (src/api/odds-note.ts); absent elsewhere. */
   oddsNote?: OddsNote;
+  /** The legs' own odds of a number asked with no airport, listed under a
+   * forecast they are far from (legsApart); absent elsewhere. */
+  legOdds?: LegOdds[];
   /** In place of a forecast's basis where its odds are lower than usual, no
    * Starlink plane being down to fly it: the usual odds, and why. */
   lowOddsNote?: string;
@@ -1021,7 +1025,7 @@ type RouteLineFor =
 /**
  * One line under a no or odds answer: the other flights on its route likely
  * to have Starlink, on that route's page. A no counts every one; odds count
- * those that beat its own figure. No line where none does, so it never
+ * those that beat its own figure, or its leg's where the answer lists them. No line where none does, so it never
  * leads to a page that has nothing better to show: `miss` then says which
  * rule left it out, for the answer's view count alone.
  */
@@ -1057,8 +1061,14 @@ export function routeLine(
   if (!/^[A-Z]{3}$/.test(route.origin) || !/^[A-Z]{3}$/.test(route.destination)) {
     return none("no_route");
   }
+  // On its route a leg listed under the answer is held to its own odds.
+  const own = ctx.legOdds?.find(
+    (l) => l.origin === route.origin && l.destination === route.destination
+  )?.probability;
   const n =
-    "no" in answer ? route.flights.length : route.flights.filter((f) => f.p > answer.odds).length;
+    "no" in answer
+      ? route.flights.length
+      : route.flights.filter((f) => f.p > (own ?? answer.odds)).length;
   if (n === 0) return none("no" in answer ? "none_likely" : "not_better");
   const path = `/route-planner/${route.origin}/${route.destination}${route.date ? `?date=${encodeURIComponent(route.date)}` : ""}`;
   const flights = `${n === 1 ? "the" : fmt(n)} ${route.origin} → ${route.destination} flight${n === 1 ? "" : "s"}`;
@@ -1731,9 +1741,15 @@ function answerCard(body: CheckFlightBody, ctx: AnswerContext): FlightAnswer {
     : `${probabilityBar(pred.probability, tone, n)} <p class="mt-3 text-sm text-secondary">${basis ? `${esc(basis)} ` : ""}${esc(note)}</p>`;
   const next = typeRule ? null : routeLine(ctx, { odds: pred.probability });
   // Beside odds alone: a type's share, or a named plane, answers another way.
+  const legs = (ctx.legOdds ?? []).filter(
+    (l) =>
+      !body.cancelled_legs?.some(
+        (c) => toIata(c.origin) === l.origin && toIata(c.destination) === l.destination
+      )
+  );
   const planes =
     body.confidence === "predicted" && !body.assignment?.tail_number
-      ? oddsNoteHtml(ctx.oddsNote, "mt-3 text-sm text-secondary")
+      ? `${legsApart(pred.probability, legs) ? legOddsHtml(fn, ctx.date, legs) : ""}${oddsNoteHtml(ctx.oddsNote, "mt-3 text-sm text-secondary")}`
       : "";
   // A yes for a type is said of any date; one nobody can book yet says so.
   const today =

@@ -16,7 +16,8 @@ import {
 import { wireFlightNotice } from "../flight-notice";
 import { wireFlightSearchForms } from "../flight-search";
 import { wireFlownReports } from "../flown-report";
-import { fetchRecheck, sentAnswerStands } from "../live-recheck";
+import { afterLookup } from "../leg-odds";
+import { fetchRecheck, lookupDidNotAnswer, sentAnswerStands } from "../live-recheck";
 import { type NextFlightAsk, nextFlightAnswer, nextFlightUrl, stillNext } from "../next-flight";
 import { onReady } from "../ready";
 import { type Shown, browserStore, rememberCheck } from "../recent-checks";
@@ -178,6 +179,7 @@ function refreshAnswer(
   if (config.leg?.destination) query.set("destination", config.leg.destination);
   fetchRecheck(`/api/check-flight?${query}`)
     .then((body) => {
+      if (ctx.legOdds && body && !lookupDidNotAnswer(body)) ctx.legOdds = afterLookup(ctx.legOdds);
       // No answer, or an estimate made without a lookup over a plane the page
       // already names: the server's answer stands, with its own seen time.
       if (!body || sentAnswerStands(config, body)) return;

@@ -1848,11 +1848,27 @@ async function legOdds(
   deps: ResolveDeps,
   now: number
 ): Promise<DayLeg["odds"] | null> {
+  const own = await ownPageOdds(cfg, reader, date, normalized, leg, now, deps.predict);
+  if (!own || own.probability <= 0 || own.probability >= 1) return null;
+  return { probability: own.probability, n_observations: own.n_observations };
+}
+
+/** legOdds, with the leg's usual odds (`usual`) where the page's are lowered
+ * because no Starlink plane is down to fly it that date. */
+export async function ownPageOdds(
+  cfg: AirlineConfig,
+  reader: ScopedReader,
+  date: string,
+  normalized: string,
+  leg: { origin: string; destination: string },
+  now: number,
+  predict?: ResolveDeps["predict"]
+): Promise<{ probability: number; n_observations: number; usual?: number } | null> {
   if (dateOver(leg.origin, date, now)) return null;
   const own = await resolveFlightVerdict(cfg, reader, normalized, date, {
     lookupTail: null,
     storedSightings: true,
-    predict: deps.predict,
+    predict,
     leg: { origin: leg.origin, destination: leg.destination },
     now,
     oddsOnly: true,
@@ -1860,8 +1876,12 @@ async function legOdds(
   if (own.kind !== "prediction" && own.kind !== "no_model") return null;
   if (own.leg?.match === "unscoped") return null;
   const { probability, observations, airlineCount } = verdictSummary(own);
-  if (airlineCount || probability === null || probability <= 0 || probability >= 1) return null;
-  return { probability, n_observations: observations ?? 0 };
+  if (airlineCount || probability === null) return null;
+  return {
+    probability,
+    n_observations: observations ?? 0,
+    ...(own.kind === "prediction" && own.unassigned ? { usual: own.unassigned.usual } : {}),
+  };
 }
 
 /**

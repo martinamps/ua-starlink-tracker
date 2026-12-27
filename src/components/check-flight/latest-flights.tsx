@@ -73,6 +73,7 @@ export function LatestFlights({
   flights,
   belowOdds,
   odds,
+  legOdds,
   earlierWeighed = false,
   nowSec,
   id = "latest-flights",
@@ -85,6 +86,8 @@ export function LatestFlights({
   belowOdds: boolean;
   /** The odds themselves, on a page whose opening left them to this list. */
   odds?: ReactNode;
+  /** Each leg's own, under `odds`. */
+  legOdds?: ReactNode;
   /** The odds also weigh departures older than the listed ones. */
   earlierWeighed?: boolean;
   nowSec: number;
@@ -104,6 +107,7 @@ export function LatestFlights({
           belowOdds && <span data-odds-note=""> {oddsWeighNote(earlierWeighed)}</span>
         )}
       </p>
+      {legOdds && <div className="mb-3 max-w-md">{legOdds}</div>}
       <ul className="divide-y divide-subtle text-sm">
         {flights.map((f) => {
           const href = f.starlink ? tailHref(site, f.tail) : null;

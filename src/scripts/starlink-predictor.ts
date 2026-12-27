@@ -7057,6 +7057,65 @@ function currentLegs(
 }
 
 /**
+ * currentLegs without the ones a page must not offer beside the number's
+ * others. The log keeps a leg for a week, so with no departure of it planned
+ * it also holds:
+ * - a leg the number has stopped flying (legStoppedAt), or that another one
+ *   took the place of: it was last flown before the other's first departure,
+ *   and the two don't connect;
+ * - a diversion or another one-off: logged on one day, with no history of its
+ *   own (establishedOnLeg), from or to an airport of a leg that has one. A leg
+ *   the log caught once that shares no end with another stays: it is how the
+ *   log holds the long-haul half of a number (UA143 DEN-NRT).
+ */
+export function legsFlownNow(
+  reader: ScopedReader,
+  flightNumber: string,
+  nowSec = Math.floor(Date.now() / 1000)
+): Leg[] {
+  const current = currentLegs(reader, flightNumber, nowSec);
+  if (current.length < 2) return current;
+  const rows = legIndex(reader).legs.get(flightNumber) ?? [];
+  const planned = new Set(
+    rows.filter((r) => r.departure_time > nowSec && !r.withdrawn).map((r) => pairOf(r))
+  );
+  const legs = current.map((leg) => {
+    const { origin, destination } = leg;
+    const flown = rows.filter(
+      (r) => r.departure_time <= nowSec && pairOf(r) === `${origin}-${destination}`
+    );
+    const times = [
+      ...flown.map((r) => r.departure_time),
+      ...(predictLegDraws(reader, flightNumber, origin, destination, nowSec) ?? []).map((d) => d.t),
+    ];
+    const days = new Set(flown.map((r) => r.dep_date)).size;
+    return {
+      leg,
+      planned: planned.has(`${origin}-${destination}`),
+      first: Math.min(...times),
+      last: Math.max(...times),
+      regular: establishedOnLeg(reader, flightNumber, origin, destination, days, nowSec),
+    };
+  });
+  const connect = (a: Leg, b: Leg) => a.destination === b.origin || b.destination === a.origin;
+  const shareEnd = (a: Leg, b: Leg) => a.origin === b.origin || a.destination === b.destination;
+  return legs
+    .filter(
+      (l) =>
+        l.planned ||
+        (legStoppedAt(reader, flightNumber, l.leg.origin, l.leg.destination, nowSec) === null &&
+          !legs.some(
+            (o) =>
+              o !== l &&
+              o.regular &&
+              ((l.last < o.first && !connect(l.leg, o.leg)) ||
+                (!l.regular && shareEnd(l.leg, o.leg)))
+          ))
+    )
+    .map((l) => l.leg);
+}
+
+/**
  * The legs an ask is priced on. Both ends name their pair. No end, the legs
  * the number flies now (currentLegs). One end, those of them it starts or
  * ends: UA123 asked from LHR is its LHR-EWR leg, the same flight the bare
