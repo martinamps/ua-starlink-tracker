@@ -122,6 +122,8 @@ browserDescribe(import.meta.path, NO_CHROMIUM, "Back to a checked booking", () =
       verifiedAt: now - DAY,
     });
     addFlight(db, "N37529", "UA1932", "DEN", SOON_DEP, { arrivalAirport: "ORD" });
+    // Both on file: opening a flight that isn't sends the server to its vendor.
+    addFlight(db, "N37529", "UA1933", "ORD", SOON_DEP + 4 * 3600, { arrivalAirport: "DEN" });
     const app = createApp(db);
     for (const site of SITE_KEYS) {
       const server = Bun.serve({
