@@ -505,6 +505,7 @@ import {
   compareRoute,
   describeCarrierPrediction,
   emptyPlanMessage,
+  flownPairs,
   isBandShare,
   isPartnerAnswer,
   joinSentences,
@@ -629,6 +630,7 @@ import {
   type ListedType,
   resolveFleetQuery,
 } from "./fleet-search";
+import { flightDays } from "./flight-days";
 import { NOTICE_PREFIX, countNotice, createNoticeHandler } from "./flight-notice";
 import { flownAnswerFor, unheldLegs } from "./flown-answer";
 import {
@@ -5432,9 +5434,9 @@ interface FlightFactsOptions {
    * and goes with who last asked, which is not a change to date a page by. */
   storedSightings?: boolean;
   /** Work out the departures expected before the assigned one that we have
-   * no answer for: the undated page's opening. Off elsewhere: the answer
-   * key leaves a departure's date out on purpose, and a dated page answers
-   * for its own date. */
+   * no answer for, and the two days its top lines are for: the undated page's
+   * opening. Off elsewhere: the answer key leaves a departure's date out on
+   * purpose, and a dated page answers for its own date. */
   unheldDepartures?: boolean;
 }
 
@@ -5586,6 +5588,60 @@ function buildFlightFacts(
   const unheld = opts.unheldDepartures
     ? unheldBeforeLead(cfg, reader, flightNumber, variants, nextAssigned, leg, now, passed)
     : [];
+  const days = opts.unheldDepartures
+    ? flightDays({
+        now,
+        lead: nextAssigned,
+        unheld,
+        // One leg a day needs no second reading: a day without it is unknown.
+        otherLegs:
+          !leg && nextAssigned && flownPairs(reader, flightNumber, now).length > 1
+            ? unheldBeforeLead(
+                cfg,
+                reader,
+                flightNumber,
+                variants,
+                nextAssigned,
+                leg,
+                now,
+                passed,
+                now + DEPARTURE_WINDOW_HOURS * 3600
+              )
+            : [],
+        held: [
+          ...slots
+            .filter((s) => onLeg(s, leg))
+            .flatMap((s) =>
+              s.arrival_airport
+                ? [
+                    {
+                      origin: toIata(s.departure_airport),
+                      destination: toIata(s.arrival_airport),
+                      departure: s.departure_time,
+                      answer: () => assignedDeparture(cfg, reader, flightNumber, s, now),
+                    },
+                  ]
+                : []
+            ),
+          ...stored
+            .filter((d) =>
+              onLeg({ departure_airport: d.origin, arrival_airport: d.destination }, leg)
+            )
+            .map((d) => ({
+              origin: d.origin,
+              destination: d.destination,
+              departure: d.departure,
+              answer: () => d,
+            })),
+        ],
+        cancelledOn: (date) =>
+          cfg.code === "QR"
+            ? []
+            : cancelledLegsOn(cfg, reader, flightNumber, date).filter((c) =>
+                onLeg({ departure_airport: c.origin, arrival_airport: c.destination }, leg)
+              ),
+      })
+    : [];
   if (!leg && nextAssigned) {
     const opened = legOf({
       departure_airport: nextAssigned.origin,
@@ -5630,6 +5686,7 @@ function buildFlightFacts(
     upcoming,
     nextAssigned,
     ...(unheld.length > 0 ? { unheld } : {}),
+    ...(days.length > 0 ? { days } : {}),
     ...(unheld.length > 0 && aircraftSite ? { unfinishedTypes: reader.getUnfinishedTypes() } : {}),
     ...withOddsNote(flightOddsNote(cfg, reader, flightNumber, leg, null, "page")),
     siblings,

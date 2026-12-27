@@ -16,6 +16,7 @@ import type { AheadNote } from "../airlines/ahead-shares";
 import { aircraftName, normalizeAircraftType } from "../airlines/aircraft-families";
 import {
   type NamedPlane,
+  dayWord,
   foundOpening,
   unheldAnswer,
   unheldOn,
@@ -47,6 +48,10 @@ export interface NextFlightAsk
 export interface NextFlightAnswer {
   /** The opening's first words, set apart as "Not known yet for ..." was. */
   verdict: string;
+  /** The same beside the day's name, in the lines above (dayWord). */
+  word: string;
+  /** The leg found, where the page was sent without one: "SFO to NRT". */
+  leg?: string;
   /** The rest of their sentence, from its punctuation on. */
   why: string;
   kind: AnswerKind;
@@ -207,6 +212,7 @@ export function nextFlightAnswer(
     if (off.length > 1) {
       return {
         verdict: answer.headline,
+        word: off.every((l) => l.confirmed) ? "Listed as cancelled" : "May be cancelled",
         why: `. Check with ${ask.airlineName}.`,
         kind,
         row: { state: "Cancelled: see that date" },
@@ -219,6 +225,7 @@ export function nextFlightAnswer(
     const verdict = unheldAnswer(ask, leg);
     return {
       verdict,
+      word: confirmed ? "Listed as cancelled" : "May be cancelled",
       why: unheldSentence(ask, leg).slice(verdict.length),
       kind,
       row: { state: confirmed ? "Listed as cancelled" : "May be cancelled" },
@@ -229,6 +236,7 @@ export function nextFlightAnswer(
     const day = unheldOn(flightNumber, { ...next, origin: null, destination: null });
     return {
       verdict: `We find no ${day}`,
+      word: `May not fly: next listed ${monthDay(body.not_listed.next, nowSec)}`,
       why: `: the schedule we read has it next on ${monthDay(body.not_listed.next, nowSec)}, so it may not fly that day. Check with ${ask.airlineName}.`,
       kind,
       row: { state: "Not on the schedule we read" },
@@ -240,6 +248,7 @@ export function nextFlightAnswer(
     if (!found) {
       return {
         verdict: answer.headline,
+        word: "See below for each route",
         why: ".",
         kind,
         trust: answer.ahead?.brief ?? CHANGE_NOTE,
@@ -263,6 +272,8 @@ export function nextFlightAnswer(
             : plane.wifi;
     return {
       ...opening,
+      word: dayWord(plane),
+      ...(leg ? { leg: `${leg.origin} to ${leg.destination}` } : {}),
       kind,
       trust: plane.ahead?.brief ?? CHANGE_NOTE,
       row: {
@@ -280,6 +291,7 @@ export function nextFlightAnswer(
   if (answer.tone === "yes") {
     return {
       verdict: answer.headline,
+      word: "Yes",
       why: ".",
       kind,
       row: { state: "Every aircraft on it has Starlink" },
@@ -291,15 +303,17 @@ export function nextFlightAnswer(
   const said = body.message ?? "";
   if (body.assignment?.tail_number && p !== undefined && p < 1 && SHARE_LEAD.test(said)) {
     const { tail_number: tail } = body.assignment;
+    const plane = {
+      hasStarlink: false,
+      verified: false,
+      tail,
+      aircraft: null,
+      wifi: null,
+      byType: { probability: p, counted: said.replace(SHARE_LEAD, "") },
+    };
     return {
-      ...foundOpening(unheldOn(flightNumber, next), {
-        hasStarlink: false,
-        verified: false,
-        tail,
-        aircraft: null,
-        wifi: null,
-        byType: { probability: p, counted: said.replace(SHARE_LEAD, "") },
-      }),
+      ...foundOpening(unheldOn(flightNumber, next), plane),
+      word: dayWord(plane),
       // As the undated page's own verdict counts one: none connected is a no.
       kind: p <= 0 ? "no" : "likely",
       trust: CHANGE_NOTE,

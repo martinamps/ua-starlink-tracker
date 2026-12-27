@@ -25,6 +25,7 @@ import { AIRPORT_TZ, airportTimezone, flightDateWindow } from "../utils/airport-
 import { article } from "../utils/grammar";
 import { watchFeedEnabled } from "../utils/ics";
 import { PopularFlightsLinks } from "./atoms";
+import { DayList } from "./check-flight/day-list";
 import {
   ExtensionLine,
   HIDDEN_WHERE_EXTENSION_LINE,
@@ -469,8 +470,9 @@ export default function CheckFlightPage({
   // An assigned next departure with a settled aircraft opens the page; the
   // odds then describe the other dates instead of standing in for an answer.
   const assigned = !invalid && !answer ? (flight?.nextAssigned ?? null) : null;
-  // The verdict reads as one, in the answer card's colors, and not as the grey
-  // of a description: the word first, then the sentence that keeps it true.
+  // The day lines above carry the verdict and its color; this is the sentence
+  // that keeps the first of them true, in the grey of a description. A second
+  // green yes, for today, was what a reader who flies tomorrow took away.
   // A departure expected sooner on a plane we have no answer for opens the page
   // in the assigned one's place: a later day's yes must not be the first word.
   // A cancelled one does so too where no plane is assigned.
@@ -510,22 +512,17 @@ export default function CheckFlightPage({
     flight && unheld && !unheld.cancelled?.confirmed
       ? { next: unheld, sentence: unheldSentence(flight, unheld) }
       : null;
+  // The day before the answer: most readers come from a search engine, with no
+  // date asked, and would take the next departure's answer as their own.
+  const days = lead ? (flight?.days ?? []) : [];
   const dek =
     invalid || answer ? undefined : lead ? (
       <span
         {...(lookedUp ? { id: "next-flight", "aria-live": "polite", "aria-atomic": true } : {})}
-        className="text-primary"
+        className="text-sm"
         data-verdict={assignedKind ?? undefined}
       >
-        <strong
-          className={
-            assignedKind === "yes" && assigned?.verified
-              ? "font-semibold text-success"
-              : "font-semibold"
-          }
-        >
-          {verdict}
-        </strong>
+        <strong className="font-normal">{verdict}</strong>
         {lookedUp ? (
           <>
             <span id="next-flight-why">{lookedUp.sentence.slice(verdict.length)}</span>
@@ -684,7 +681,15 @@ export default function CheckFlightPage({
 
   return (
     <PageShell site={site} currentPath={currentPath} pageLinks={pageLinks}>
-      <PageHeader title={title} dek={dek}>
+      <PageHeader
+        title={title}
+        figure={
+          flight && days.length > 0 ? (
+            <DayList flight={flight} days={days} lookedUp={!!lookedUp} />
+          ) : undefined
+        }
+        dek={dek}
+      >
         {/* One child or none: PageHeader wraps any truthy children in a
             spaced block, so a list of empty slots would print an empty one. */}
         {assigned ? (
@@ -700,7 +705,7 @@ export default function CheckFlightPage({
                   <a href={calendarHref} rel="nofollow" className={LINK}>
                     {unheld
                       ? `Add the ${assigned.origin} to ${assigned.destination} departure on ${zonedDeparture(assigned.departure, assigned.departureZone).date} to your calendar`
-                      : "Add this departure to your calendar"}
+                      : `Add the ${zonedDeparture(assigned.departure, assigned.departureZone).date} departure to your calendar`}
                   </a>
                   {unheld
                     ? "."

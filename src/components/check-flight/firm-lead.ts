@@ -160,6 +160,20 @@ export const firmAnswer = (a: NamedPlane) =>
  * with none connected is "not yet", never our own no. */
 const typeWord = (p: number) => (p <= 0 ? "Not yet" : `${capitalize(sharePhrase(p))} chance`);
 
+/**
+ * firmAnswer beside a day's name, where no sentence follows to explain it: a
+ * bare "Planned" or "Not so far" would leave the reader to guess at what. An
+ * answer hours ahead says that it is today's plan and no promise.
+ */
+export function dayWord(a: NamedPlane): string {
+  if (a.byType) return a.byType.probability <= 0 ? "No Starlink yet" : firmAnswer(a);
+  if (!a.ahead) return firmAnswer(a);
+  if (a.ahead.unsure) {
+    return a.hasStarlink ? "Starlink planned for now" : "No Starlink plane so far";
+  }
+  return `${firmAnswer(a)}, as planned now`;
+}
+
 /** What the opening says in unheldSentence's place once a look-up has named
  * the plane: the same departure, with the answer where "Not known yet" stood.
  * `on` is unheldOn's. A type's count is the API's own sentence, which names
@@ -183,9 +197,11 @@ export function firmLead(
   const on = zonedLongDate(a.departure, a.departureZone);
   const counted = a.byType ? ` ${a.byType.counted}` : "";
   if (unheld) {
-    // The opening has just named the leg and the year; only what differs is said again.
+    // The opening has just named the leg and the year; only what differs is
+    // said again, and the leg where a day shown has another.
+    const oneLeg = !flight.days?.some((d) => d.departures.length > 1);
     const leg =
-      unheld.origin === a.origin && unheld.destination === a.destination
+      oneLeg && unheld.origin === a.origin && unheld.destination === a.destination
         ? ""
         : ` from ${a.origin} to ${a.destination}`;
     const year = zonedLongDate(unheld.expected, unheld.zone).slice(-6);
