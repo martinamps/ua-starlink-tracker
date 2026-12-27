@@ -4,7 +4,7 @@ import { aircraftTiming } from "../api/check-flight-core";
 import type { RouteFlightBoard } from "../api/route-flights";
 import { clientScriptSrc } from "../client/bundle";
 import { renderRouteFlights } from "../client/route-flights";
-import { type PlanBody, dateNoteHtml, renderResults } from "../client/route-planner";
+import { type PlanBody, dateNoteHtml, renderResults, scheduleNote } from "../client/route-planner";
 import { routePlannerPath } from "../utils/airport-renames";
 import { AirportField, busyAirports } from "./airport-field";
 import { ClientScriptTag } from "./layout";
@@ -66,7 +66,8 @@ function drawnAnswer(search: PlannerSearch | undefined): {
   const board = b ? renderRouteFlights(b, "", historySrc) : "";
   const out = { innerHTML: "" };
   renderResults(out, search.plan, board !== "");
-  return { note: dateNoteHtml(search.dateNote), board, results: out.innerHTML };
+  const note = search.dateNote ?? scheduleNote(search.plan.itineraries ?? [], b);
+  return { note: dateNoteHtml(note), board, results: out.innerHTML };
 }
 
 export default function RoutePlannerPage({
