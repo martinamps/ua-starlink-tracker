@@ -36,8 +36,6 @@ interface CheckFlightConfig extends Omit<AnswerContext, "zoneFor" | "nowSec"> {
   refresh: boolean;
   /** Zone → concatenated 3-letter IATA codes. */
   zones: Record<string, string>;
-  /** The leg the page answers; absent asks for every leg, as the page did. */
-  leg?: { origin?: string; destination?: string };
   /** What the served answer said, for the homepage's "Your flights"; absent
    * for an answer not worth coming back to (an error, a date already over). */
   seen?: Shown;

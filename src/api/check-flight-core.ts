@@ -3100,6 +3100,9 @@ export interface LegResolution {
   unscopedOutcome: LegOutcome;
 }
 
+/** The leg asked for, and the one the answer is about. */
+type LegAnswered = Pick<LegResolution, "origin" | "destination" | "answered">;
+
 /**
  * Canonical IATA for a leg endpoint, or null. 4-letter K/P codes are the
  * US/Alaska/Hawaii/Pacific ICAO forms (KSFO, PANC, PHNL, PGUM) and are only
@@ -3211,7 +3214,7 @@ export function selectLeg<T>(
   return { items: [], match: null };
 }
 
-function ambiguousLeg(leg: LegQuery): UnscopedLeg {
+export function ambiguousLeg(leg: LegQuery): UnscopedLeg {
   return {
     reason: "ambiguous_leg",
     origin: leg.origin ?? null,
@@ -3409,7 +3412,7 @@ const pairLabel = (origin: string | null | undefined, destination: string | null
   destination ? `${origin ?? "?"} → ${destination}` : `from ${origin ?? "?"}`;
 
 /** "SFO → DEN" for the leg the answer is actually about, which may not be the one asked for. */
-export function legLabel(leg: LegResolution): string {
+export function legLabel(leg: LegAnswered): string {
   return pairLabel(
     leg.answered?.origin ?? leg.origin,
     leg.answered?.destination ?? leg.destination
@@ -3417,7 +3420,7 @@ export function legLabel(leg: LegResolution): string {
 }
 
 // "SFO → DEN leg", or "leg from SFO" when only the origin was sent.
-const requestedLeg = (leg: LegResolution) =>
+const requestedLeg = (leg: LegAnswered) =>
   leg.destination
     ? `${pairLabel(leg.origin, leg.destination)} leg`
     : `leg from ${leg.origin ?? "?"}`;
@@ -3427,7 +3430,7 @@ const requestedLeg = (leg: LegResolution) =>
  * fallback from our rows or from FR24. Its copy names the answered leg, and
  * it offers no same-day alternatives, which would be for that hop alone.
  */
-export function answersOtherLeg(leg: LegResolution | undefined): boolean {
+export function answersOtherLeg(leg: LegAnswered | undefined): boolean {
   return !!leg?.answered && !!leg.destination && leg.answered.destination !== leg.destination;
 }
 
@@ -3511,7 +3514,7 @@ function askedLegNote(verdict: AnsweredVerdict & { leg?: LegResolution }): strin
 }
 
 /** The sentence for an answer about another leg than the one asked for, or "". */
-export function otherLegNote(normalized: string, l: LegResolution): string {
+export function otherLegNote(normalized: string, l: LegAnswered): string {
   return answersOtherLeg(l)
     ? `We hold no ${requestedLeg(l)} for ${normalized}; this answer is for its ${legLabel(l)} leg only.`
     : "";
