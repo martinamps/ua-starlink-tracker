@@ -140,7 +140,7 @@ function seed(): Database {
   addPlane(db, "N3004", "Starlink");
   addFlight(db, "N3004", "UA1004", "ORD", at(D1, "20:00"), { arrivalAirport: "DEN" });
   // FR24 no: a settled-negative roster tail.
-  addFleet(db, "N3005", "negative", { verifiedWifi: "Thales" });
+  addFleet(db, "N3005", "negative", { verifiedWifi: "Thales", verifiedAt: 1 });
   // Informed prediction.
   observations(db, "UA1009", [
     ["N3101", 1],

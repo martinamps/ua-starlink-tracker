@@ -1035,16 +1035,24 @@ function partNoText(
   subject: string,
   date: string,
   unchecked: NamedLeg[],
-  checked: { leg: NamedLeg; plane: string }[],
+  checked: { leg: NamedLeg; plane: string; unconfirmed: boolean }[],
   /** The date's legs, where the lookup's own are not all of them (PartAnswer). */
   day: DayLeg[] | undefined,
   ahead: AheadNote | null,
   notes: string
 ): string {
   const label = legLabeller([...unchecked, ...checked.map((c) => c.leg)]);
-  const nos = checked.map((c) => `${label(c.leg)}: ${c.plane}`).join("; ");
+  const named = (open: boolean) =>
+    checked.filter((c) => c.unconfirmed === open).map((c) => `${label(c.leg)}: ${c.plane}`);
+  const [nos, open] = [named(false), named(true)];
+  const said = [
+    ...(nos.length ? [`No Starlink on ${nos.join("; ")} — NOT Starlink.`] : []),
+    ...(open.length
+      ? [`Not confirmed on ${open.join("; ")}, so don't count on Starlink there.`]
+      : []),
+  ].join(" ");
   const unplaced = restOfDaySentences((day ?? []).filter((l) => !l.tail));
-  return `${uncheckedLead(subject, date, tailsForLegs(unchecked, label))}, so this is not a no for the whole flight. No Starlink on ${nos} — NOT Starlink.${notes ? ` ${notes}` : ""}${unplaced ? ` ${unplaced}` : ""} ${ahead?.note ?? "Aircraft swaps can happen."}`;
+  return `${uncheckedLead(subject, date, tailsForLegs(unchecked, label))}, so this is not a no for the whole flight. ${said}${notes ? ` ${notes}` : ""}${unplaced ? ` ${unplaced}` : ""} ${ahead?.note ?? "Aircraft swaps can happen."}`;
 }
 
 /**
@@ -1902,7 +1910,8 @@ export async function renderCheckFlightVerdict(
                         destination: a.destination,
                         departure_time: a.departure,
                       },
-                      plane: `tail ${a.tail} (${typeCell(a.aircraft)}), verified as ${wifi} WiFi`,
+                      plane: `tail ${a.tail} (${typeCell(a.aircraft)})${unconfirmed ? "" : `, verified as ${wifi} WiFi`}`,
+                      unconfirmed: unconfirmed !== null,
                     },
                   ],
                   verdict.day,
@@ -1965,8 +1974,10 @@ export async function renderCheckFlightVerdict(
     case "fr24_no": {
       const no = verdict.segments.filter((s) => s.hasStarlink === false);
       const unchecked = verdict.segments.filter((s) => s.hasStarlink === null);
-      const { partNo } = verdictSummary(verdict);
-      const open = no.every((s) => verdict.unconfirmed?.some((p) => p.tail === s.tail_number));
+      const { partNo, unconfirmed } = verdictSummary(verdict);
+      const isOpen = (s: FallbackSegment) =>
+        verdict.unconfirmed?.some((p) => p.tail === s.tail_number) ?? false;
+      const open = no.every(isOpen);
       const ahead = open ? null : noAheadOf(cfg, verdict);
       const notes = unconfirmedNotes(verdict);
       const altBlock = answersOtherLeg(verdict.leg)
@@ -1998,7 +2009,8 @@ export async function renderCheckFlightVerdict(
                   unchecked,
                   no.map((s) => ({
                     leg: s,
-                    plane: `tail ${s.tail_number} (${typeCell(s.aircraft_model)}, ${wifiLabel(s.verified_wifi)} WiFi)`,
+                    plane: `tail ${s.tail_number} (${typeCell(s.aircraft_model)}${isOpen(s) ? "" : `, ${wifiLabel(s.verified_wifi)} WiFi`})`,
+                    unconfirmed: isOpen(s),
                   })),
                   verdict.day,
                   ahead,
@@ -2009,11 +2021,11 @@ export async function renderCheckFlightVerdict(
                     normalized,
                     date,
                     partNo,
-                    `tail ${no[0].tail_number} (${typeCell(no[0].aircraft_model)}${open ? "" : `, ${wifiLabel(no[0].verified_wifi)} WiFi`})`,
+                    `tail ${no[0].tail_number} (${typeCell(no[0].aircraft_model)}${unconfirmed ? "" : `, ${wifiLabel(no[0].verified_wifi)} WiFi`})`,
                     "",
-                    ahead,
+                    unconfirmed ? null : ahead,
                     notes,
-                    open
+                    unconfirmed !== null
                   )
                 : `${
                     open
