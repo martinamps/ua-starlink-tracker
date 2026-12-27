@@ -60,6 +60,8 @@ export interface TailFlightRow {
   flight_number: string;
   /** /check-flight/{number}, when that page serves. */
   flightHref: string | null;
+  origin: string;
+  destination: string | null;
   route: string;
   /** /route-planner/{origin}/{destination}, when that page serves. */
   routeHref: string | null;
@@ -605,6 +607,8 @@ function flightRow(f: TailFlight, reader: ScopedReader, opts: TailPageOptions): 
   return {
     flight_number: f.flight_number,
     flightHref: opts.flightLinks && f.linkable ? `/check-flight/${f.flight_number}` : null,
+    origin: f.origin,
+    destination: f.destination,
     route: f.destination ? `${f.origin} to ${f.destination}` : `from ${f.origin}`,
     routeHref:
       opts.routeLinks && pair && reader.routeHasData(pair.origin, pair.destination)

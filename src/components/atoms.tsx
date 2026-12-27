@@ -16,6 +16,7 @@ import {
   SITES,
   airlineHomeUrl,
   airlineSlug,
+  siteForAirline,
 } from "../airlines/registry";
 import type { AirlineFactsEntry } from "../airlines/rollout-facts";
 import type { PopularFlight } from "../database/database";
@@ -395,9 +396,13 @@ export function AirlineProgressList({ stats }: { stats: PerAirlineStat[] }) {
               <div className="flex flex-wrap items-center justify-end gap-x-3 gap-y-1">
                 <span className="flex flex-1 flex-wrap items-baseline gap-x-2">
                   <a
-                    // The home lists no aircraft of a hubContentOnly airline, so
-                    // stat.href's ?filter= would land on an empty list there.
-                    href={cfg.hubContentOnly ? `/airlines/${airlineSlug(cfg)}` : stat.href || "#"}
+                    // An airline with no site of its own is answered on its page
+                    // here: stat.href's ?filter= opens the home again, at the top.
+                    href={
+                      siteForAirline(cfg.code, true)
+                        ? stat.href || "#"
+                        : `/airlines/${airlineSlug(cfg)}`
+                    }
                     className="font-display text-base text-primary hover:text-accent transition-colors"
                   >
                     {cfg.name}
