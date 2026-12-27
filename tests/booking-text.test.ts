@@ -647,6 +647,46 @@ GEG-DEN 26E`;
     expect(read(text).legs).toEqual([leg("UA1234", "2026-12-28", route)]);
   });
 
+  test.each([["Change seats"], ["Seats:"], ["Seats"], ["Bags\nSeats"]])(
+    "a button or an empty line about seats between two flights leaves the next one's heading: %j",
+    (line) => {
+      const text = `GEG to DEN\nMon, Dec 28\nUA1234\n${line}\nDEN to MTJ\nMon, Dec 28\nUA1235\n${line}\n`;
+      expect(read(text).legs).toEqual(LEGS.slice(0, 2));
+    }
+  );
+
+  test("a seat list ends at the next flight, whose own heading stands", () => {
+    const text = `UA1234 Dec 28 GEG-DEN
+Seats: GEG-DEN 26B
+UA1235 Dec 28
+DEN-MTJ`;
+    expect(read(text).legs).toEqual(LEGS.slice(0, 2));
+  });
+
+  test.each([
+    ["Fare Rules: MTJ-GEG"],
+    ["Baggage: DEN-MTJ 1PC"],
+    ["Checked bags\nDEN-MTJ 1st bag $40\nGEG-DEN 1st bag $40"],
+    ["Economy Plus Seats DEN-MTJ $40.00\nGEG-DEN $41.00"],
+    ["Seats: DEN-MTJ: 19A\nGEG-DEN: 26B"],
+    ["Seats:\nGEG-DEN\nDEN-MTJ"],
+  ])("what a receipt says of the whole trip is no flight's route: %j", (list) => {
+    const text = `GEG-DEN\nUA1234 Dec 28\n\nDEN-MTJ\nUA1235 Dec 28\n\nTRAVELER/ONE\n${list}\nTotal: 100.00 USD`;
+    expect(read(text).legs).toEqual(LEGS.slice(0, 2));
+  });
+
+  test.each([[" · 1 checked bag"], ["\nChecked bags"], ["\nFare rules"]])(
+    "each flight's own bags or fare rules stand above its route: %j",
+    (line) => {
+      const text = `UA1234 Mon, Dec 28${line}\nGEG-DEN\nUA1235 Mon, Dec 28${line}\nDEN-MTJ`;
+      expect(read(text).legs).toEqual(LEGS.slice(0, 2));
+    }
+  );
+
+  test("one flight's fare rules name its own airports", () => {
+    expect(read("UA1234 Dec 28\nFare Rules: GEG-DEN").legs).toEqual(LEGS.slice(0, 1));
+  });
+
   test("a list of the trip's flights with their seats is the flights' own lines", () => {
     const text = `Seat assignments
 UA1234 Dec 28 GEG-DEN 26B

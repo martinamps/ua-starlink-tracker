@@ -20,7 +20,13 @@ import { wireFlightSearchForms } from "../flight-search";
 import { wireFlownReports } from "../flown-report";
 import { afterLookup, legRowHtml } from "../leg-odds";
 import { fetchRecheck, lookupDidNotAnswer, sentAnswerStands } from "../live-recheck";
-import { type NextFlightAsk, nextFlightAnswer, nextFlightUrl, stillNext } from "../next-flight";
+import {
+  type NextFlightAsk,
+  chanceWord,
+  nextFlightAnswer,
+  nextFlightUrl,
+  stillNext,
+} from "../next-flight";
 import { onReady } from "../ready";
 import { type Shown, browserStore, rememberCheck } from "../recent-checks";
 import { wireShareControls } from "../share";
@@ -286,14 +292,20 @@ function lookUpNext(ask: NextFlightAsk, view: ReturnType<typeof arrivedUndatedVi
   const caveatFits = holdHeight(note?.parentElement);
   const rowFits = holdHeight(state?.parentElement);
   holdHeight(word?.closest("li"));
-  const unknown = word?.textContent ?? "";
+  let unknown = word?.textContent ?? "";
   if (note) note.textContent = "or wait: we're looking now.";
   if (word && !ask.next.cancelled) word.textContent = "Looking it up…";
   let settled = false;
   fetchRecheck(nextFlightUrl(ask))
     .then((body) => {
-      const found = body && nextFlightAnswer(ask, body, Math.floor(Date.now() / 1000));
-      if (!found) return;
+      const nowSec = Math.floor(Date.now() / 1000);
+      const found = body && nextFlightAnswer(ask, body, nowSec);
+      if (!found) {
+        // No plane yet: the chance that the day's own page gives after the same
+        // look-up. "May be cancelled" stands, as it does in the sentence below.
+        if (body && !ask.next.cancelled) unknown = chanceWord(ask, body, nowSec) ?? unknown;
+        return;
+      }
       settled = true;
       opening.dataset.verdict = found.kind;
       // A leg's row has its flight and day in front of the word.
@@ -301,7 +313,7 @@ function lookUpNext(ask: NextFlightAsk, view: ReturnType<typeof arrivedUndatedVi
       verdict.textContent = inRow ? found.word : found.verdict;
       if (word) word.textContent = found.word;
       const leg = el("-leg");
-      if (leg && found.leg) leg.textContent = found.leg;
+      if (leg && found.leg && leg.dataset.codes !== found.leg) leg.textContent = found.leg;
       why.textContent = inRow ? "" : found.why;
       // Under the boxes of several flights, a share is one plane's: the caveat for all.
       const caveat =

@@ -521,7 +521,7 @@ browserDescribe(import.meta.path, NO_CHROMIUM, "the undated page's own look-up",
         try {
           await looking(t.page);
           const meanwhile = await read(t.page);
-          expect(sent.word).toBe("Not known yet");
+          expect(sent.word).toMatch(/^About \d+% chance$/);
           expect(meanwhile.word).toBe("Looking it up…");
           expect({ ...meanwhile, note: sent.note, word: sent.word }).toEqual(sent);
           go();
@@ -625,6 +625,28 @@ browserDescribe(import.meta.path, NO_CHROMIUM, "the undated page's own look-up",
         }
       });
     }
+
+    flow("a look-up that names no plane leaves it at that, with no chance beside it", async () => {
+      const go = hold();
+      setAssignmentFetcher(async () => on(null));
+      const fn = flight();
+      const leg = { origin: "DEN", destination: "EWR", departure_time: NEXT } as const;
+      const off = { ...leg, arrival_time: NEXT + 3 * 3600, cancelled: true } as const;
+      noteLookupCancellations(db, ["UA"], fn, [off], now - 600);
+      db.query("UPDATE cancelled_departures SET confirmed_at = 0").run();
+      const t = await open(fn);
+      try {
+        await looking(t.page);
+        go();
+        await settle(t.page);
+        const r = await read(t.page);
+        expect(r.word).toBe("May be cancelled");
+        expect(r.opening).toContain(" may be cancelled. ");
+        expect(r.note).not.toBe(LOOKING);
+      } finally {
+        await t.close();
+      }
+    });
   });
 
   describe("who asks", () => {

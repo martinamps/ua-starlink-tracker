@@ -1,7 +1,7 @@
 import { AHEAD_SHARES, aheadOn } from "../airlines/ahead-shares";
 import { answerFromLine, undatedLine } from "../airlines/aircraft-timing";
 import { ownPlanes, partnerWifiUnknown } from "../airlines/partner-numbers";
-import { AIRLINES, type SiteConfig, siteAirline } from "../airlines/registry";
+import { AIRLINES, type AirlineConfig, type SiteConfig, siteAirline } from "../airlines/registry";
 import { wholeStarlinkTypes } from "../airlines/starlink-basis";
 import { aircraftTiming, listedWording } from "../api/check-flight-core";
 import { answerPath, legQuery } from "../client/answer-path";
@@ -36,6 +36,7 @@ import {
 } from "./check-flight/extension-line";
 import { FlightFactBlocks } from "./check-flight/fact-blocks";
 import {
+  NONE_YET,
   SWAP_CAVEAT,
   firmAnswer,
   firmLead,
@@ -54,6 +55,7 @@ import type {
   FlightFacts,
   FlownAnswer,
   InvalidFlightQuery,
+  UnheldDeparture,
 } from "./check-flight/types";
 import { BOOKING_CHECK, type UnseenFlight, unseenLead, unseenRule } from "./check-flight/unseen";
 import {
@@ -160,6 +162,27 @@ export function zonesForPage(airports: Array<string | null | undefined>): Record
     zones[zone] = (zones[zone] ?? "") + code;
   }
   return zones;
+}
+
+/** What a look-up of an undated page's departure is worded with, by the page's
+ * script and by the server's read of that day's stored answer (day-said.ts). */
+export function nextFlightAsk(
+  cfg: AirlineConfig,
+  flightNumber: string,
+  next: UnheldDeparture,
+  unfinishedTypes: string[],
+  nowSec: number
+): NextFlightAsk {
+  const wholeTypes = wholeStarlinkTypes(cfg, unfinishedTypes);
+  return {
+    flightNumber,
+    airlineName: cfg.name,
+    daysOut: flightDateWindow(next.date, nowSec)?.daysOut ?? 0,
+    next,
+    listedStatus: listedWording(cfg).status,
+    ...(wholeTypes ? { wholeTypes } : {}),
+    ...(cfg.code === AHEAD_SHARES.airline ? { aheadShares: true as const } : {}),
+  };
 }
 
 export function answerContext(
@@ -536,27 +559,40 @@ export default function CheckFlightPage({
   // in the assigned one's place: a later day's yes must not be the first word.
   // A cancelled one does so too where no plane is assigned.
   const unheld = !invalid && !answer ? (flight?.unheld?.[0] ?? null) : null;
+  // That day's own page may have settled it from more of our rows.
+  const ownPage = unheld && fn ? flight?.daySaid?.[unheldDateHref(fn, unheld)] : undefined;
+  const settled = ownPage?.found;
+  const noneYet = ownPage?.word === NONE_YET;
+  const nextSentence =
+    !flight || !unheld
+      ? ""
+      : settled
+        ? `${settled.verdict}${settled.why}`
+        : unheldSentence(flight, unheld, noneYet);
   const names = [cfg.shortName, cfg.name, airlineName];
   const otherDates =
     flight && (assigned || unheld)
       ? (briefOtherDates(flight, names) ?? otherDatesLine(flight, names))
       : null;
-  const opening = flight && briefOpening(flight, timing, airlineName);
+  const opening = flight && briefOpening(flight, timing, airlineName, names);
   const lead = !flight
     ? null
     : assigned
-      ? firmLead(flight, assigned, unheld)
+      ? firmLead(flight, assigned, unheld, nextSentence)
       : unheld
-        ? [unheldSentence(flight, unheld), otherDates, undatedLine(timing, airlineName)]
-            .filter(Boolean)
-            .join(" ")
+        ? [nextSentence, otherDates, undatedLine(timing, airlineName)].filter(Boolean).join(" ")
         : null;
   const verdict =
-    flight && unheld ? unheldAnswer(flight, unheld) : assigned ? firmAnswer(assigned) : "";
+    settled?.verdict ??
+    (flight && unheld
+      ? unheldAnswer(flight, unheld, noneYet)
+      : assigned
+        ? firmAnswer(assigned)
+        : "");
   // The kind the lead reads as: a type's count is a no only where it counts
   // none of the type connected, as the usual answer reads the same count.
   const assignedKind: AnswerKind | null = unheld
-    ? "unknown"
+    ? (settled?.kind ?? "unknown")
     : !assigned
       ? null
       : assigned.byType
@@ -570,8 +606,8 @@ export default function CheckFlightPage({
   // cancelled (a look-up alone settles it), the page looks its plane up
   // itself once it is on a screen (src/client/next-flight.ts).
   const lookedUp =
-    flight && unheld && !unheld.cancelled?.confirmed
-      ? { next: unheld, sentence: unheldSentence(flight, unheld) }
+    flight && unheld && !unheld.cancelled?.confirmed && !settled
+      ? { next: unheld, sentence: nextSentence }
       : null;
   // A number that covers several flights opens on each of them, where one
   // opening isn't true of all.
@@ -591,6 +627,7 @@ export default function CheckFlightPage({
           flightNumber={flight.flightNumber}
           legs={legs}
           days={flight.days ?? []}
+          daySaid={flight.daySaid}
           cities={citiesOf(legs)}
           lookedUp={lookedUp?.next}
         />
@@ -600,7 +637,7 @@ export default function CheckFlightPage({
             className="mx-auto mt-3 max-w-2xl text-sm text-secondary text-pretty"
           >
             <strong className="font-semibold">{verdict}</strong>
-            <span id="next-flight-why">{unheldSentence(flight, unheld).slice(verdict.length)}</span>
+            <span id="next-flight-why">{nextSentence.slice(verdict.length)}</span>
           </p>
         ) : null}
         {!assigned && (
@@ -693,7 +730,11 @@ export default function CheckFlightPage({
 
   // The sooner departure worth a look-up: one listed as cancelled has its answer,
   // one that only may be is settled by the look-up alone.
-  const lookUp = flight?.unheld?.find((u) => !u.cancelled?.confirmed) ?? null;
+  const lookUp =
+    flight?.unheld?.find(
+      (u) =>
+        !u.cancelled?.confirmed && !flight.daySaid?.[unheldDateHref(flight.flightNumber, u)]?.found
+    ) ?? null;
   // Under several flights, the check says which one's day it is.
   const lookUpOn = legs && lookUp ? (lookUp.origin === null ? lookUp.sameDayLeg : lookUp) : null;
   const lookUpLine = lookUp && fn && (
@@ -717,19 +758,10 @@ export default function CheckFlightPage({
             : assigned.ahead.brief
         );
   const askDaysOut = lookedUp ? flightDateWindow(lookedUp.next.date, nowSec)?.daysOut : undefined;
-  const wholeTypes = lookedUp ? wholeStarlinkTypes(cfg, flight?.unfinishedTypes ?? []) : null;
   // On the terms a dated page asks again on (refresh, above).
   const ask: NextFlightAsk | null =
     lookedUp && fn && askDaysOut !== undefined && askDaysOut <= 2
-      ? {
-          flightNumber: fn,
-          airlineName,
-          daysOut: askDaysOut,
-          next: lookedUp.next,
-          listedStatus: listedWording(cfg).status,
-          ...(wholeTypes ? { wholeTypes } : {}),
-          ...(cfg.code === AHEAD_SHARES.airline ? { aheadShares: true as const } : {}),
-        }
+      ? nextFlightAsk(cfg, fn, lookedUp.next, flight?.unfinishedTypes ?? [], nowSec)
       : null;
   const latestOdds = oddsWithLatest && otherDates && (
     <>
@@ -968,7 +1000,7 @@ export default function CheckFlightPage({
           latestOdds={latestOdds}
           day={ctx && !datePassed(ctx) ? ctx.date : null}
           account={
-            !invalid && !answer && briefAnswer(flight)
+            !invalid && !answer && briefAnswer(flight, names)
               ? wholeDates(flight.typeRule?.aircraft ?? "")
               : null
           }

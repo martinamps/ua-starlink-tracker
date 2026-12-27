@@ -119,10 +119,12 @@ function expectVerdictOpening(p: Awaited<ReturnType<typeof page>>, word: "Yes" |
   expect(p.html).not.toContain('id="check-unheld-date"');
 }
 
+const CHANCE = /^(About )?(&[lg]t;)?\d+% chance$/;
+
 /** The opening is a departure we hold nothing for, and no verdict word leads any line. */
 function expectUnheldOpening(
   p: Awaited<ReturnType<typeof page>>,
-  want: { day: string; date: string; from: string; to: string; fn?: string }
+  want: { day: string; date: string; from: string; to: string; fn?: string; word?: RegExp }
 ) {
   const fn = want.fn ?? FN;
   expect(p.status).toBe(200);
@@ -143,9 +145,12 @@ function expectUnheldOpening(
   // The answer colour belongs to a verdict; this opening is none.
   expect(p.header).not.toContain("text-success");
   expect(p.dayLines[0]).toContain(`data-day="${want.date}"`);
-  expect(p.dayLines[0]).toContain(
-    '<strong id="next-flight-word" class="block font-semibold text-primary">Not known yet</strong>'
-  );
+  // The day's line gives the chance that the day's own page does.
+  expect(
+    p.dayLines[0].match(
+      /<strong id="next-flight-word" class="block font-semibold text-primary">([^<]*)<\/strong>/
+    )?.[1]
+  ).toMatch(want.word ?? CHANCE);
   // The page looks that same leg and day up itself (tests/next-flight.test.ts).
   expect(jsonIsland(p.html, "check-flight-undated")).toMatchObject({
     kind: "unknown",
@@ -353,6 +358,8 @@ describe("undated flight page: a departure before the one we hold", () => {
       date: "2026-12-04",
       from: "DEN",
       to: "EWR",
+      // Friday is over, and its page gives no odds.
+      word: /^Not known yet$/,
     });
     expect(rowText(rows(p)[0])).toContain(", about 11:30 PM MST ");
     // Saturday's own is held, so one row and no more.
@@ -735,10 +742,10 @@ describe("undated flight page: what the log knows of a leg", () => {
     expect(rowText(rows(p)[0])).toContain(" · Fri, Dec 4, 10:30 AM CST No aircraft on record yet ");
   });
 
-  test("a date the schedule answers part of: the other leg's logged plane is not called unknown", async () => {
+  test("a date the schedule answers part of: the other leg's logged plane opens the page, as it does that day's", async () => {
     // Today's later leg is on a Starlink plane we follow, so the date's
-    // logged no for the earlier leg is not read back as the lead. The page
-    // must not say it has no aircraft for that leg: the date's page names it.
+    // logged no for the earlier leg is not read back as the lead. The date's
+    // own page says it, and this page repeats that one.
     const d = at(NOW);
     starlinkTail(d, "N601UX");
     held(d, "N601UX", "DEN", "EWR", sec("2026-12-05T03:00:00Z"), NOW);
@@ -747,9 +754,11 @@ describe("undated flight page: what the log knows of a leg", () => {
     const p = await page(d);
     expect(p.status).toBe(200);
     expect(p.opening).toStartWith(
-      "Not answered here for UA5763 from ORD to DEN on Friday, December 4, 2026: that day's page says what we know of its aircraft."
+      "No for UA5763 from ORD to DEN on Friday, December 4, 2026: it is assigned N17719, a 737-700 with Viasat Wi-Fi, not Starlink. On Friday, December 4, UA5763 from DEN to EWR is assigned N601UX"
     );
-    expect(p.opening).not.toContain("we have no");
+    expect(p.header).toContain('data-verdict="no"');
+    // Nothing is left to look up for it.
+    expect(jsonIsland(p.html, "check-flight-undated")).toEqual({ kind: "no" });
     const dated = await page(d, `/check-flight/${FN}/2026-12-04`);
     expect(dated.html).toContain("N17719");
   });
@@ -1107,7 +1116,7 @@ describe("undated flight page: what stays as it was", () => {
     expect(p.html).not.toContain("data-unheld-departure");
   });
 
-  test("Alaska's site follows the same rule", async () => {
+  test("on Alaska's site, a day not held of a number that only E175s fly is a yes", async () => {
     const d = at(NOW);
     addPlane(d, "N623QX", "Starlink", { airline: "AS", aircraft: "Embraer ERJ-175LR" });
     addFleet(d, "N623QX", "confirmed", {
@@ -1130,10 +1139,8 @@ describe("undated flight page: what stays as it was", () => {
       .replace(/<[^>]+>/g, "")
       .replace(/&#x27;/g, "'");
     expect(res.status).toBe(200);
-    expect(opening).toStartWith(
-      "Not known yet for AS2305 from SEA to PDX on Friday, December 4, 2026: "
-    );
-    expect(opening).toContain(". On Saturday, December 5, AS2305 is assigned N623QX");
+    expect(opening).toStartWith("Yes — every aircraft that flies AS2305 has Starlink. On ");
+    expect(opening).toContain(" On Saturday, December 5, AS2305 is assigned N623QX");
     expect(html).toContain('href="/check-flight/AS2305/2026-12-04?origin=SEA&amp;destination=PDX"');
   });
 });
@@ -1333,13 +1340,13 @@ describe("undated flight page: a number moved to another route", () => {
     held(d, "N601UX", "PHX", "DEN", sec("2026-12-06T16:00:00Z"), now);
     const p = await page(d);
     // Friday's PHX to DEN left on a plane we held. Friday's DEN to SJC has
-    // its row, not known; the list below names Friday alone, since the days
+    // its row, with no plane; the list below names Friday alone, since the days
     // since say nothing of that leg, and its check asks about it.
     const [phx, den] = legRows(p.header);
     expect(phx).toMatch(
-      /PHX → DEN Saturday Dec 5 : Not known yet Check Dec 5 Sunday Dec 6 : Yes, as planned now Other dates : /
+      /PHX → DEN Saturday Dec 5 : [^:]*% chance Check Dec 5 Sunday Dec 6 : Yes, as planned now Other dates : /
     );
-    expect(den).toMatch(/DEN → SJC Friday Dec 4 : Not known yet Other dates : /);
+    expect(den).toMatch(/DEN → SJC Friday Dec 4 : [^:]*% chance Other dates : /);
     expect(p.header).toContain(
       '<a id="check-unheld-date" href="/check-flight/UA5763/2026-12-04?origin=DEN&amp;destination=SJC" rel="nofollow"'
     );
@@ -1368,10 +1375,10 @@ describe("undated flight page: a number moved to another route", () => {
     // Each leg has its row: the first, with no plane, before the held one's yes.
     const [yeg, den] = legRows(p.header);
     expect(yeg).toMatch(
-      /YEG → DEN Saturday Dec 5 : Not known yet (Sunday Dec 6 : Not known yet Check Dec 6 )?Other dates : /
+      /YEG → DEN Saturday Dec 5 : [^:]*% chance (Sunday Dec 6 : [^:]*% chance Check Dec 6 )?Other dates : /
     );
     expect(den).toMatch(
-      /DEN → IND Saturday Dec 5 : Yes(, as planned now)? Sunday Dec 6 : Not known yet Check Dec 6 Other dates : /
+      /DEN → IND Saturday Dec 5 : Yes(, as planned now)? Sunday Dec 6 : [^:]*% chance Check Dec 6 Other dates : /
     );
     expect(p.header).toContain(
       '<a id="check-unheld-date" href="/check-flight/UA5763/2026-12-05?origin=YEG&amp;destination=DEN" rel="nofollow"'
