@@ -93,11 +93,21 @@ export function LatestFlights({
   className?: string;
 }) {
   if (flights.length === 0) return null;
-  const legs = new Set(flights.map((f) => `${f.origin}-${f.destination}`));
+  const legs = new Set(flights.map((f) => `${f.origin} → ${f.destination}`));
   return (
     <Section title={`Latest ${fn} flights`} id={id} className={className}>
       <p className="mb-3 text-sm text-secondary text-pretty">
-        {latestFlightsCount(fn, flights)}
+        {/* One count over several flights reads as each traveller's own. */}
+        {legs.size > 1
+          ? [...legs]
+              .map((leg) =>
+                latestFlightsCount(
+                  `${fn} ${leg}`,
+                  flights.filter((f) => `${f.origin} → ${f.destination}` === leg)
+                )
+              )
+              .join(" ")
+          : latestFlightsCount(fn, flights)}
         {odds ? (
           <span data-odds-note=""> {odds}</span>
         ) : (

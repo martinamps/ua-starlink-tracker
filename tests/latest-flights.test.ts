@@ -427,6 +427,15 @@ describe("on the flight page", () => {
     expect(listAt).toBeLessThan(html.indexOf("Check another date or flight"));
   });
 
+  test("a list of several flights counts each apart, never all in one share", async () => {
+    const list = sectionOf(await page("/check-flight/UA700"), "Latest UA700 flights");
+    expect(list).toContain("SFO → ORD");
+    const counts =
+      list.match(/(?:\d of the last \d|The last) UA700[^.]*Starlink now[^.]*\./g) ?? [];
+    expect(counts.length).toBeGreaterThan(1);
+    for (const count of counts) expect(count).toMatch(/UA700 [A-Z]{3} → [A-Z]{3} departures? we/);
+  });
+
   test("a leg-scoped page lists that leg alone", async () => {
     const html = await page("/check-flight/UA700?origin=ORD&destination=IAD");
     const list = sectionOf(html, "Latest UA700 flights");

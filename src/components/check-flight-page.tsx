@@ -665,7 +665,7 @@ export default function CheckFlightPage({
     invalid || answer || flown || !flight ? null : (assignedKind ?? usualAnswer(flight).kind);
   // Under an opening that already names two days, the odds for the others wait
   // for the list of flights they are weighed from, where the page has one.
-  const oddsWithLatest = !!unheld && !!assigned && !!flight?.latestFlights?.length;
+  const oddsWithLatest = !legs && !!unheld && !!assigned && !!flight?.latestFlights?.length;
 
   // Beside the undated odds, in the dek or as "On other dates"; a dated
   // forecast's card draws its own.

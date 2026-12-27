@@ -324,7 +324,9 @@ describe("a number whose legs have odds far apart (synthetic)", () => {
     expect(dated).not.toMatch(/also flies|<h2[^>]*>UA2209 on/);
     expect(dated).toContain('"lookUpLegs":[{"origin":"SFO","destination":"EWR"}]');
 
-    const bare = rowsOf(await get("/check-flight/UA2209"));
+    const undated = await get("/check-flight/UA2209");
+    expect(undated).not.toMatch(/On other dates|Starlink odds, weighted to recent[^"]*<\//);
+    const bare = rowsOf(undated);
     expect(bare.map((r) => r.leg)).toEqual(["ORD → SFO", "SFO → EWR"]);
     expect(bare[0].text).toMatch(/\w{3}, \w{3} \d+: yes Other days: about \d+%$/);
     expect(bare[1].text).toMatch(/SFO → EWR (.*not known yet Other days|Chance): about \d+%$/);
