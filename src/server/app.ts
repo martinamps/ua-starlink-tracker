@@ -336,7 +336,7 @@ import {
 import { sightingsShort } from "../components/check-flight/sightings";
 import type { FlownAnswer } from "../components/check-flight/types";
 import { type UnseenFlight, unseenLead } from "../components/check-flight/unseen";
-import { otherDatesLine, usualDescription } from "../components/check-flight/usual";
+import { aircraftChance, otherDatesLine, usualDescription } from "../components/check-flight/usual";
 import CheckTripPage from "../components/check-trip-page";
 import ChromePage, {
   CHROME_OG_IMAGE_ALT,
@@ -5941,6 +5941,9 @@ function flightMetaAnswer(
         route: leg,
       });
       if (answer.kind === "penetration" && answer.pen.pct > 0) {
+        if (!isBandShare(answer) && answer.pen.pct < 1) {
+          return ` ${aircraftChance(answer.pen.pct, flightNumber)}.`;
+        }
         const per = !answer.pen.synthetic && answer.pen.chart ? `, per ${cfg.shortName}` : "";
         return ` ${capitalize(sharePhrase(answer.pen.pct))} of the aircraft that fly it have Starlink${per}.`;
       }
