@@ -201,7 +201,7 @@ describe("synthetic SFO→EWR", () => {
   beforeAll(() => {
     sdb = makeSyntheticDb();
     // A type whose no is firm: on others it can still change (mcp-ahead-shares.test.ts).
-    addPlane(sdb, "N1002", null, { aircraft: "Embraer E170" });
+    addPlane(sdb, "N1002", "None", { aircraft: "Embraer E170" });
     addFleet(sdb, "N1002", "negative", { aircraftType: "Embraer E170", verifiedWifi: "None" });
     leg("N1002", "UA5222", "SFO", "EWR", `${DATE}T16:00:00Z`, 5.5);
 

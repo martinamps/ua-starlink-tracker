@@ -85,7 +85,7 @@ depends on the airline:
   80% bar, because its figure is only the weakest leg's. So does a flight
   number read from the card's text when its itinerary data can't be read,
   because that can be one leg of a connection, and so does United Express
-  (UA3000-6999), which flew Starlink only 52-63% of the time when given about
+  (UA3000-6379), which flew Starlink only 52-63% of the time when given about
   70%.
 - **Alaska** — no per-flight history, but the subfleet a flight number belongs
   to has one equipped share, so predicted badges show at any date for the

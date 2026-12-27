@@ -349,10 +349,18 @@ describe("Alaska's home head once a tail is named after the chart", () => {
       expect(h.title.length).toBeLessThanOrEqual(60);
     });
 
-    test(`${label}: the opening line leads with the H1's count, then gives ours`, async () => {
+    // The opening says which planes; the H1 above it and the panel below give
+    // the counts, and llms.txt states both on a line of their own.
+    test(`${label}: the opening line gives no second count, and llms.txt leads with the H1's, then ours`, async () => {
       const { ours, theirs } = counts();
-      const { text: html } = await bodyOf(createApp(laterDb()), "/", AS_HOST);
-      const line = strip(html.match(/<\/h1>\s*<p[^>]*>([\s\S]*?)<\/p>/)?.[1] ?? "");
+      const app = createApp(laterDb());
+      const { text: html } = await bodyOf(app, "/", AS_HOST);
+      const opening = strip(html.match(/<\/h1>\s*<p[^>]*>([\s\S]*?)<\/p>/)?.[1] ?? "");
+      expect(opening).toMatch(/^As of .+, every regional E175.* has Starlink, by Alaska's count\./);
+      expect(ratios(opening.replace(/ of the /g, " of "))).toEqual([]);
+      const llms = (await bodyOf(app, "/llms.txt", AS_HOST)).text;
+      expect(llms).toContain(`- [Homepage](https://${AS_HOST}/): ${opening}\n`);
+      const line = llms.match(/^- \[Homepage counts\]\([^)]*\): (.*)$/m)?.[1] ?? "";
       expect(line).toMatch(/^As of /);
       expect(line).toContain(`Alaska's own count is ${theirs}`);
       // "we count 48 of the 61": the opening's own wording of a ratio.

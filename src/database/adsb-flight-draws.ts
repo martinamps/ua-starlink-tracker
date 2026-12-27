@@ -24,6 +24,7 @@
  */
 
 import type { Database } from "bun:sqlite";
+import { tailEquippedSql } from "./sql/equipped";
 import { DAY_SEC } from "./sql/windows";
 
 export interface AdsbFlightDraw {
@@ -340,6 +341,26 @@ export function getAdsbFlightDrawsOnPair(
        ORDER BY first_seen`
     )
     .all(origin, destination, sinceTs) as PlacedAdsbFlightDraw[];
+}
+
+/** Did the sweep see one of United's Starlink planes on the ground at both ends
+ * of a pair since `sinceTs`, either way round? A plane put on a flight after we
+ * last read its schedule is in no log. */
+export function starlinkDrawOnPair(
+  db: Database,
+  origin: string,
+  destination: string,
+  sinceTs: number
+): boolean {
+  if (!hasDrawsTable(db)) return false;
+  const arm = `SELECT 1 FROM adsb_flight_draws ad
+     WHERE ad.origin = ? AND ad.destination = ? AND ad.first_seen >= ?
+       AND ${tailEquippedSql("ad.tail_number", "'UA'")}`;
+  return (
+    db
+      .query(`${arm} UNION ALL ${arm} LIMIT 1`)
+      .get(origin, destination, sinceTs, destination, origin, sinceTs) !== null
+  );
 }
 
 export function pruneAdsbFlightDraws(db: Database, now: number): void {

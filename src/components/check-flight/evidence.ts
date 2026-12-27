@@ -12,7 +12,7 @@ import type { FlightFacts } from "./types";
  * - settled: a band whose every aircraft has Starlink, or none does (AS800-999
  *   on Hawaiian's Airbus jets), which answers for the number;
  * - band: the band's share, the same figure for every number in it;
- * - none: nothing at all.
+ * - none: nothing at all, or only that a partner flies the number.
  */
 export type FlightEvidence = "own" | "settled" | "band" | "none";
 
@@ -20,7 +20,7 @@ export function flightEvidence(flight: FlightFacts): FlightEvidence {
   if (flight.prediction?.n_observations) return "own";
   if (flight.observedTotal > 0 || flight.nextAssigned) return "own";
   const rule = flight.typeRule;
-  if (!rule) return "none";
+  if (!rule || rule.partner) return "none";
   if (rule.aircraft || !rule.fleetWide) return "own";
   const p = rule.probability;
   return p !== null && (p >= 1 || p <= 0) ? "settled" : "band";

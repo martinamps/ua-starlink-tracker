@@ -392,9 +392,9 @@ describe("a number that doesn't fly on the day asked", () => {
     expect((await check(TODAY)).hasStarlink).toBe(true);
   });
 
-  test("a partner's flight sold under our number keeps its odds", async () => {
-    expect(await check(TOMORROW, "", "UA6999")).toHaveProperty("not_listed");
-    expect(await check(TOMORROW, "", "UA7000")).not.toHaveProperty("not_listed");
+  test("a partner's flight sold under our number is never said not to fly", async () => {
+    expect(await check(TOMORROW, "", "UA6379")).toHaveProperty("not_listed");
+    expect(await check(TOMORROW, "", "UA6380")).not.toHaveProperty("not_listed");
   });
 
   test("a leg asked for gets the same answer", async () => {

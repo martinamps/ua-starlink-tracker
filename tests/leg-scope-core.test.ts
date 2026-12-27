@@ -305,7 +305,7 @@ describe("leg-scoped verdicts (synthetic DB)", () => {
   test("FR24 across a connection answers unscoped, from one fetch", async () => {
     const { counter, lookup } = countingLookup([seg("SFO", "DEN", false), seg("DEN", "SAN", true)]);
     const v = await ua(
-      "UA7777",
+      "UA2777",
       { origin: "SFO", destination: "SAN" },
       { predict: stubPredict(0), lookupTail: lookup }
     );
@@ -317,7 +317,7 @@ describe("leg-scoped verdicts (synthetic DB)", () => {
 
   test("ambiguous FR24 segments never answer under a scoped label", async () => {
     const v = await ua(
-      "UA7777",
+      "UA2777",
       { destination: "DEN" },
       {
         predict: stubPredict(0),
@@ -326,18 +326,18 @@ describe("leg-scoped verdicts (synthetic DB)", () => {
     );
     expect(legOf(v)?.match).toBe("unscoped");
     expect(legOf(v)?.reason).toBe("ambiguous_leg");
-    expect(legSubject(v as { normalized: string })).toBe("UA7777");
+    expect(legSubject(v as { normalized: string })).toBe("UA2777");
   });
 
   test("an FR24 origin fallback is labelled with the segment it answered", async () => {
     const v = await ua(
-      "UA7777",
+      "UA2777",
       { origin: "SFO", destination: "SAN" },
       { predict: stubPredict(0), lookupTail: lookupReturning([seg("SFO", "DEN", true)]) }
     );
     if (v.kind !== "fr24") throw new Error(v.kind);
     expect(v.leg?.match).toBe("no_data");
-    expect(legSubject(v)).toBe("UA7777 SFO → DEN");
+    expect(legSubject(v)).toBe("UA2777 SFO → DEN");
     expect(answersOtherLeg(v.leg)).toBe(true);
   });
 
@@ -355,7 +355,7 @@ describe("leg-scoped verdicts (synthetic DB)", () => {
   });
 
   test("a number we hold no rows for reports no_data", async () => {
-    const v = await ua("UA7777", { origin: "SFO", destination: "DEN" });
+    const v = await ua("UA2777", { origin: "SFO", destination: "DEN" });
     expect(v.kind).toBe("prediction");
     expect(legOf(v)?.match).toBe("no_data");
     expect(legOf(v)?.otherLegs).toEqual([]);
@@ -447,7 +447,7 @@ describe("leg-scoped verdicts (synthetic DB)", () => {
       predict: stubPredict(0),
       lookupTail: lookupReturning([seg("LHR", "EWR", null)]),
     };
-    const v = await ua("UA7777", { origin: "SFO", destination: "DEN" }, deps);
+    const v = await ua("UA2777", { origin: "SFO", destination: "DEN" }, deps);
     if (v.kind !== "prediction") throw new Error(v.kind);
     expect(v.leg?.match).toBe("no_data");
     expect(legField(v).leg?.otherLegs).toEqual([]);
@@ -469,11 +469,11 @@ describe("leg-scoped verdicts (synthetic DB)", () => {
   test("an unfound leg of a through flight drops to low; alternative routings keep their grade", async () => {
     const now = Math.floor(Date.now() / 1000);
     for (const [fn, o, d] of [
-      ["UA7788", "SFO", "DEN"],
-      ["UA7788", "DEN", "SAN"],
-      ["UA7788", "LAX", "ORD"],
-      ["UA7789", "SFO", "EWR"],
-      ["UA7789", "SFO", "IAD"],
+      ["UA2788", "SFO", "DEN"],
+      ["UA2788", "DEN", "SAN"],
+      ["UA2788", "LAX", "ORD"],
+      ["UA2789", "SFO", "EWR"],
+      ["UA2789", "SFO", "IAD"],
     ]) {
       db.run(
         `INSERT INTO flight_routes
@@ -490,8 +490,8 @@ describe("leg-scoped verdicts (synthetic DB)", () => {
       n_observations: 100,
     })) as unknown as typeof predictFlight;
     const deps = { lookupTail: null, predict: high };
-    const unscoped = await ua("UA7788", undefined, deps);
-    const scoped = await ua("UA7788", { origin: "DEN", destination: "SAN" }, deps);
+    const unscoped = await ua("UA2788", undefined, deps);
+    const scoped = await ua("UA2788", { origin: "DEN", destination: "SAN" }, deps);
     if (unscoped.kind !== "prediction" || scoped.kind !== "prediction") throw new Error();
     expect(unscoped.pred.confidence).toBe("high");
     expect(scoped.pred.confidence).toBe("low");
@@ -500,19 +500,19 @@ describe("leg-scoped verdicts (synthetic DB)", () => {
       const v = await ua(fn, leg, deps);
       return v.kind === "prediction" ? v.pred.confidence : v.kind;
     };
-    expect(await grade("UA7788", { origin: "PHX", destination: "SEA" })).toBe("low");
+    expect(await grade("UA2788", { origin: "PHX", destination: "SEA" })).toBe("low");
     // A route that chains with nothing, on a through-flight number, keeps its grade.
-    expect(await grade("UA7788", { origin: "LAX", destination: "ORD" })).toBe("high");
-    expect(await grade("UA7789", { origin: "SFO", destination: "IAD" })).toBe("high");
-    expect(await grade("UA7789", { origin: "PHX", destination: "SEA" })).toBe("high");
-    expect(await grade("UA7799", { origin: "DEN", destination: "SAN" })).toBe("high");
+    expect(await grade("UA2788", { origin: "LAX", destination: "ORD" })).toBe("high");
+    expect(await grade("UA2789", { origin: "SFO", destination: "IAD" })).toBe("high");
+    expect(await grade("UA2789", { origin: "PHX", destination: "SEA" })).toBe("high");
+    expect(await grade("UA2799", { origin: "DEN", destination: "SAN" })).toBe("high");
 
     // ADS-B: a through flight that keeps its aircraft keeps its grade; one that
-    // changes tails on ≥20% of trips drops. UA7788 above has no draws at all.
+    // changes tails on ≥20% of trips drops. UA2788 above has no draws at all.
     ensureAdsbFlightDrawsTable(db);
     for (const [fn, changedTrips] of [
-      ["UA7790", 0],
-      ["UA7791", 2],
+      ["UA2790", 0],
+      ["UA2791", 2],
     ] as const) {
       for (const [o, d] of [
         ["SFO", "DEN"],
@@ -538,8 +538,8 @@ describe("leg-scoped verdicts (synthetic DB)", () => {
         );
       }
     }
-    expect(await grade("UA7790", { origin: "DEN", destination: "SAN" })).toBe("high");
-    expect(await grade("UA7791", { origin: "DEN", destination: "SAN" })).toBe("low");
+    expect(await grade("UA2790", { origin: "DEN", destination: "SAN" })).toBe("high");
+    expect(await grade("UA2791", { origin: "DEN", destination: "SAN" })).toBe("low");
   });
 
   test("tailChangeRate groups draws into trips by short turns", () => {
@@ -559,11 +559,11 @@ describe("leg-scoped verdicts (synthetic DB)", () => {
       (async () => {
         throw new Fr24UnavailableError(message);
       }) as unknown as typeof lookupFlightTailVerdict;
-    const shed = await ua("UA7777", undefined, {
+    const shed = await ua("UA2777", undefined, {
       predict: stubPredict(3),
       lookupTail: failing("shed: bucket"),
     });
-    const outage = await ua("UA7777", undefined, {
+    const outage = await ua("UA2777", undefined, {
       predict: stubPredict(3),
       lookupTail: failing("FR24 assignments error: 503"),
     });

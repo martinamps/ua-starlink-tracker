@@ -74,12 +74,12 @@ const check = (_host: string, fn: string, extra = "", path = "/api/check-flight"
   `${path}?flight_number=${fn}&date=${D}${extra}`;
 
 const SURFACES: Array<{ host: string; path: string; fns: string[] }> = [
-  { host: UA, path: "/api/check-flight", fns: ["UA540", "UA2333", "UA7777"] },
-  { host: HUB, path: "/api/check-flight", fns: ["UA540", "UA2333", "UA7777", "AS123"] },
+  { host: UA, path: "/api/check-flight", fns: ["UA540", "UA2333", "UA2777", "UA7777"] },
+  { host: HUB, path: "/api/check-flight", fns: ["UA540", "UA2333", "UA2777", "UA7777", "AS123"] },
   {
     host: HUB,
     path: "/api/check-any-flight",
-    fns: ["UA540", "UA2333", "UA7777", "AS100", "AS123"],
+    fns: ["UA540", "UA2333", "UA2777", "UA7777", "AS100", "AS123"],
   },
   { host: AS, path: "/api/check-flight", fns: ["AS123"] },
 ];

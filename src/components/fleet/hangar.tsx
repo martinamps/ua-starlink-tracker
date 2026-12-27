@@ -56,7 +56,9 @@ function markNote(m: TailMarks, tail: string): string {
   const fitting = fittingNow(m, tail);
   if (fitting) return ` · ${fittingPhrase(fitting)}`;
   const reported = m.reported.get(tail);
-  if (reported) return ` · sheet lists Starlink, not counted: ${reportedClause(reported)}`;
+  // "Not confirmed" only for as long as the plane's own page answers so.
+  if (reported)
+    return `${reported.unconfirmed ? " · not confirmed" : ""} · sheet lists Starlink, not counted: ${reportedClause(reported)}`;
   const row = m.pipeline.get(tail);
   if (row) return ` · ${pipelinePhrase(row.state, row.mod_location)}`;
   const doubted = m.fitting.get(tail);

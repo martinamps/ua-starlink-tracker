@@ -276,7 +276,7 @@ describe("a flight of an airline this site does not check", () => {
       const { res, body } = await page(`/check-flight/${seg}`, UA);
       expectDeadEnd(res, body, seg);
       const notice = noticeOf(body);
-      expect(notice, seg).toContain(`href="https://${HUB}/"`);
+      expect(notice, seg).toMatch(new RegExp(`href="https://${HUB}/check-flight/[A-Z]{2}\\d+"`));
       expect(notice, seg).not.toMatch(/Qatar|Hawaiian|qatarstarlink|hawaiianstarlink/);
     }
     // An airline in the registry that is not published gets the generic answer.

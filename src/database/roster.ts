@@ -162,6 +162,25 @@ export interface AirlineChartGaps {
   mainline: { connected: number; named: number } | null;
 }
 
+/**
+ * The airline's chart, type by type, beside this site's fleet list. Unlike
+ * the two above it is there whenever a chart passes its bounds, whichever
+ * count is ahead, so a sentence on a whole type can be held to both.
+ */
+export interface AirlineChartTypes {
+  /** The chart's own "last updated" date, YYYY-MM-DD. */
+  asOf: string;
+  types: Array<{
+    family: string;
+    /** The chart's grouping: express, mainline_nb, mainline_wb, partner. */
+    segment: string;
+    connected: number;
+    total: number;
+    /** Aircraft of the type on our fleet list, and those counted with Starlink. */
+    ours: RosterCount;
+  }>;
+}
+
 export interface ProgrammeHeadline extends RosterCount {
   noun: string;
   /** One row per partner slice, for the hero's segment list. */
@@ -171,6 +190,8 @@ export interface ProgrammeHeadline extends RosterCount {
   airlineCount?: AirlineChartCount | null;
   /** Set alongside airlineCount; null or absent when no type runs ahead. */
   chartGaps?: AirlineChartGaps | null;
+  /** Set alongside airlineCount; null or absent without a chart that passes. */
+  chartTypes?: AirlineChartTypes | null;
   /** Set alongside airlineCount: a chart is stored and fails its bounds
    * today, so no figure of it shows and nothing may be said in its place. */
   chartRefused?: boolean;

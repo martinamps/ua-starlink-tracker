@@ -932,8 +932,10 @@ export const AIRLINE_FACTS: AirlineFactsEntry[] = [
     iata: "EK",
     status: "installing",
     statusLabel: "Installing",
+    // It opens the page, so it is short. The plan keeps its month and the past
+    // tense: a summary has no goal to hang a note on.
     summary:
-      "Emirates had Starlink on 84 Boeing 777s and A380s as at December 1, 2026, by its own count, which gave no split between the two types. The newest split we hold is 33 Boeing 777s and three A380s, reported on July 2, 2026. Installs began in November 2025, when Emirates said it would equip all 232 of its 777s and A380s by mid-2027. Free in every cabin, no login.",
+      "Emirates had Starlink on 84 Boeing 777s and A380s on December 1, 2026. On July 2 it was 33 Boeing 777s and three A380s. In November 2025 it planned all 232 jets by mid-2027. Free in every cabin, no login.",
     facts: [
       {
         fact: "Emirates began Starlink installs on its Boeing 777s in November 2025, and said then that it would equip its entire in-service fleet of 232 777s and A380s by mid-2027, at roughly 14 aircraft per month, with installation on the A380 fleet commencing in February 2026. Access is free in all cabins with no payment or Skywards login required.",
@@ -1011,11 +1013,11 @@ export const AIRLINE_FACTS: AirlineFactsEntry[] = [
         superseded: true,
         replacedBy: {
           asOf: "2026-10-26",
-          opens: "Emirates has introduced Starlink on 65 aircraft",
+          opens: "In October 2026, Emirates had Starlink on 65 aircraft",
         },
       },
       {
-        fact: "Emirates has introduced Starlink on 65 aircraft and plans to add the service to between 10 and 12 aircraft a month, Deputy President and Chief Commercial Officer Adnan Kazim told CNBC Arabia.",
+        fact: "In October 2026, Emirates had Starlink on 65 aircraft, Deputy President and Chief Commercial Officer Adnan Kazim told CNBC Arabia. The plan then was to add it to between 10 and 12 aircraft a month.",
         asOf: "2026-10-26",
         source: {
           label: "Gulf News",

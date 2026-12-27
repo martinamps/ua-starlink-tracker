@@ -16,6 +16,7 @@ import { setAssignmentFetcher } from "../src/api/flight-verdict";
 import { Fr24UnavailableError } from "../src/api/flightradar24-api";
 import { qatarEquipmentToWifi } from "../src/api/qatar-status";
 import { addDaysISO } from "../src/api/qatar-verdict";
+import { logResolvedAssignments } from "../src/database/assignment-log";
 import { upsertQatarEquipmentHistory, upsertQatarSchedule } from "../src/database/database";
 import { createApp } from "../src/server/app";
 import { airportLocalDate } from "../src/utils/airport-tz";
@@ -61,6 +62,7 @@ const FR24: Record<string, Leg[] | "down"> = {
   UA1006: [leg("N3005", "IAH", "ORD", at(D1, "14:00"))],
   UA1007: [leg("N3999", "IAH", "SFO", at(D1, "14:00"))],
   UA1008: "down",
+  UA1011: "down",
 };
 
 function observations(db: Database, fn: string, tails: [string, 0 | 1][]): void {
@@ -140,7 +142,15 @@ function seed(): Database {
   addPlane(db, "N3004", "Starlink");
   addFlight(db, "N3004", "UA1004", "ORD", at(D1, "20:00"), { arrivalAirport: "DEN" });
   // FR24 no: a settled-negative roster tail.
-  addFleet(db, "N3005", "negative", { verifiedWifi: "Thales" });
+  addFleet(db, "N3005", "negative", { verifiedWifi: "Thales", verifiedAt: 1 });
+  // A yes that an hour-old lookup stored, for a flight whose lookup now fails.
+  logResolvedAssignments(
+    db,
+    ["UA"],
+    "UA1011",
+    [leg("N3001", "IAH", "DEN", at(D1, "22:00"))],
+    NOW - 3600
+  );
   // Informed prediction.
   observations(db, "UA1009", [
     ["N3101", 1],
@@ -156,6 +166,19 @@ function seed(): Database {
     arrivalAirport: "LAX",
     airline: "AS",
   });
+  // AS: a yes by the type, today's and further ahead, and a regional number
+  // nobody has seen.
+  addPlane(db, "N620QX", "Starlink", { airline: "AS", aircraft: "Embraer E175LR" });
+  addFleet(db, "N620QX", "confirmed", {
+    airline: "AS",
+    aircraftType: "Embraer E175LR",
+    verifiedWifi: "Starlink",
+  });
+  addFlight(db, "N620QX", "AS2100", "SEA", at(D1, "18:00"), {
+    arrivalAirport: "GEG",
+    airline: "AS",
+  });
+  route(db, "AS2100", "SEA", "GEG");
   // QR: published yes / no / rolling / cancelled, history beyond the window, and no data.
   // A roster for the two types with held-back aircraft, so their odds are pinned.
   for (let i = 0; i < 48; i++) addFleet(db, `A7-B${i}`, "confirmed", QR_777);
@@ -186,6 +209,13 @@ const api = (host: string, path: string, fn: string, date: string, extra = ""): 
   path: `${path}?flight_number=${fn}&date=${date}${extra}`,
 });
 
+/** Alaska's regional numbers: assigned, not yet assigned, and never seen. */
+const AS_REGIONAL: [string, string][] = [
+  ["AS2100", D1],
+  ["AS2100", FAR],
+  ["AS2588", FAR],
+];
+
 const UA_FLIGHTS: [string, string][] = [
   ["UA1001", D1], // scheduled verified
   ["UA1002", D1], // scheduled likely
@@ -194,6 +224,7 @@ const UA_FLIGHTS: [string, string][] = [
   ["UA1006", D1], // fr24 no
   ["UA1007", D1], // fr24 unknown tail → prediction
   ["UA1008", D1], // fr24 outage → degraded prediction
+  ["UA1011", D1], // fr24 outage → the last lookup's plane (read_back)
   ["UA1009", FAR], // informed prediction
   ["UA1010", FAR], // cold prediction
   ["UA1010", PAST], // past date
@@ -242,6 +273,7 @@ const CASES: Case[] = [
       ["HA100", FAR],
       ["DL100", D1],
       ["UA12345", D1],
+      ...AS_REGIONAL,
     ] as [string, string][]
   ).map(([fn, d]) => api(HUB, "/api/check-any-flight", fn, d)),
   api(HUB, "/api/check-any-flight", "UA1001", "bad"),
@@ -258,13 +290,9 @@ const CASES: Case[] = [
   api(HUB, "/api/check-any-flight", "SK903", EI_DAY),
   api(HUB, "/api/check-any-flight", "SK903", EI_DAY, "&aircraft_type=Airbus%20A320neo"),
   api(HUB, "/api/check-any-flight", "SK903", EI_DAY, "&aircraft_type=Airbus%20A320"),
-  ...(
-    [
-      ["AS100", D1],
-      ["AS200", D1],
-      ["AS200", FAR],
-    ] as [string, string][]
-  ).map(([fn, d]) => api(AS, "/api/check-flight", fn, d)),
+  ...([["AS100", D1], ["AS200", D1], ["AS200", FAR], ...AS_REGIONAL] as [string, string][]).map(
+    ([fn, d]) => api(AS, "/api/check-flight", fn, d)
+  ),
   ...(
     [
       ["QR1", D1],
@@ -282,6 +310,13 @@ const CASES: Case[] = [
   ),
   { name: `${AS} watch AS100 ${D1}`, host: AS, path: `/cal/AS100/${D1}.ics` },
   { name: `${AS} watch AS200 ${FAR}`, host: AS, path: `/cal/AS200/${FAR}.ics` },
+  ...AS_REGIONAL.map(
+    ([fn, d]): Case => ({
+      name: `${AS} watch ${fn} ${d}`,
+      host: AS,
+      path: `/cal/${fn}/${d}.ics`,
+    })
+  ),
 ];
 
 const MCP_CASES: { host: string; args: Record<string, string> }[] = [
@@ -291,6 +326,7 @@ const MCP_CASES: { host: string; args: Record<string, string> }[] = [
   { host: UA, args: { flight_number: "DL100", date: D1 } },
   { host: UA, args: { flight_number: "UA1001", date: "nope" } },
   { host: UA, args: { flight_number: "UA1001" } },
+  ...AS_REGIONAL.map(([fn, d]) => ({ host: AS, args: { flight_number: fn, date: d } })),
   ...(
     [
       ["UA1001", D1],
@@ -481,6 +517,7 @@ describe("public flight-lookup contracts", () => {
       '"confidence":"verified"',
       '"confidence":"likely"',
       '"method":"fr24_tail_lookup"',
+      '"read_back"',
       '"confidence":"predicted"',
       '"sameDayAlternatives"',
       '"basis":"history"',

@@ -176,7 +176,7 @@ function NoNonstopNote({ origin, destination, planners }: NoNonstop) {
           ))}
         </>
       ) : (
-        "None of our route planners has departures on record from both airports."
+        "No route planner of ours that looks for connections has departures on record from both airports."
       )}
     </p>
   );
@@ -186,6 +186,7 @@ export default function HubRouteBoardPage({
   site,
   board,
   values,
+  dateNote = null,
   choices = [],
   sameAirport,
   noNonstop,
@@ -198,6 +199,8 @@ export default function HubRouteBoardPage({
   /** Absent on the bare search, or when a typed airport needs choosing. */
   board?: HubRouteBoard;
   values: RouteSearchValues;
+  /** Why the board leaves out the date it was asked for (unusedDateNote). */
+  dateNote?: string | null;
   choices?: AirportChoice[];
   /** Both boxes settled to this one airport. */
   sameAirport?: string;
@@ -215,7 +218,8 @@ export default function HubRouteBoardPage({
     ? `Which ${routePairLabel(board.origin, board.destination).replaceAll(" (", " (")} flights have Starlink?`
     : "Starlink on every flight between two airports";
   const withFlights = board?.airlines.filter((a) => a.board.flights.length > 0) ?? [];
-  const without = board?.airlines.filter((a) => a.notSeen) ?? [];
+  const unseen = board?.airlines.filter((a) => a.board.starlink_unseen) ?? [];
+  const without = board?.airlines.filter((a) => a.notSeen && !a.board.starlink_unseen) ?? [];
   const verified = board?.rows.some((r) => r.row.assignment?.starlink === "verified");
   return (
     <PageShell site={site} currentPath={currentPath} pageLinks={pageLinks}>
@@ -273,9 +277,14 @@ export default function HubRouteBoardPage({
               : undefined
           }
         >
+          {dateNote && (
+            <>
+              <p className="mb-4 text-sm text-secondary text-pretty">{dateNote}</p>{" "}
+            </>
+          )}
           {board.rows.length === 0 ? (
             <p className="text-sm text-secondary">
-              {board.airlines[0] ? emptyBoardMessage(board.airlines[0].board) : null}
+              {emptyBoardMessage((unseen[0] ?? board.airlines[0]).board)}
             </p>
           ) : (
             <DataTable>
@@ -308,16 +317,18 @@ export default function HubRouteBoardPage({
             {withFlights.map((a) => (
               <p key={a.code}>
                 {a.shortName}: {sourceOf(a.board.note)}
-                {a.routePage && (
+                {a.connections && (
                   <>
                     {" "}
-                    <a href={a.routePage} className={LINK}>
+                    <a href={a.connections} className={LINK}>
                       {a.shortName} connections →
                     </a>
                   </>
                 )}
               </p>
             ))}
+            {withFlights.length > 0 &&
+              unseen.map((a) => <p key={a.code}>{emptyBoardMessage(a.board)}</p>)}
             {without.length > 0 && withFlights.length > 0 && (
               <p>
                 No {without.map((a) => a.shortName).join(" or ")} nonstop seen on this route this

@@ -16,6 +16,9 @@ export interface LegDraw {
   family: string;
   type: string;
   source: "log" | "adsb";
+  /** Last seen on the flight too long before it left to say this plane flew it
+   * (seenNearDeparture), and not seen flying it. The odds weigh it all the same. */
+  assigned?: true;
 }
 
 export interface LegWeighting {

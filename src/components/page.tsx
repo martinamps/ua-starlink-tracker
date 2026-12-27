@@ -80,6 +80,7 @@ interface PageProps {
   hubLinks?: HubHomeLinks;
   /** Hub only: the flight form's number, as typed (hubFormNumber). */
   typedFlightNumber?: string;
+  typedDate?: string;
   flownAirports?: HeroProps["flownAirports"];
   /** The tenant's programme headline (with partner fleets); replaces the
    * starlink/total pair in every count the page states. */
@@ -121,6 +122,7 @@ export function buildContentStats(input: {
     noun: programme?.noun,
     airlineCount: programme?.airlineCount,
     chartGaps: programme?.chartGaps,
+    chartTypes: programme?.chartTypes,
     chartRefused: programme?.chartRefused,
     partners: programme?.partners.map((p) => ({
       label: p.label,
@@ -275,6 +277,7 @@ export default function Page({
   popularRoutes = [],
   hubLinks,
   typedFlightNumber,
+  typedDate,
   flownAirports,
   programme,
   fleetTypes,
@@ -381,6 +384,7 @@ export default function Page({
         recentInstalls={recentInstalls}
         hubLinks={hubLinks}
         typedFlightNumber={typedFlightNumber}
+        typedDate={typedDate}
         flownAirports={flownAirports}
         fleetTypes={fleetTypes}
         statSentence={site.scope !== "ALL" ? <StatSentence site={site} stats={stats} /> : null}

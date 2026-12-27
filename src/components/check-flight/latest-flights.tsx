@@ -1,10 +1,11 @@
 /**
  * A flight number's latest departures, one row each: the day, the leg where
- * the number flies more than one, the plane we last saw on it and whether
- * that plane has Starlink now. Beneath a forecast it is the forecast's
+ * the number flies more than one, the plane that flew it, or that it "was
+ * assigned", and whether that plane has Starlink now. Beneath a forecast it is the forecast's
  * evidence, counted in a sentence; elsewhere it sits with the number's history.
  */
 import React, { type ReactNode } from "react";
+import { isPartnerNumber } from "../../airlines/partner-numbers";
 import type { SiteConfig } from "../../airlines/registry";
 import type { LatestFlight } from "../../api/latest-flights";
 import { isoDateDaysAgo } from "../../database/sql/windows";
@@ -15,12 +16,19 @@ import { fmt, monthDay, weekdayName } from "../ui/format";
 
 /** "3 of the last 8 UA1492 departures we saw were on a plane that has Starlink now."
  * A plane whose listing doesn't count yet is counted beside them, never as one
- * without Starlink. */
+ * without Starlink. So is a departure we can't name the plane of, as its own
+ * dated page says: the plane it was assigned counts on neither side. */
 export function latestFlightsCount(fn: string, flights: readonly LatestFlight[]): string {
   const n = flights.length;
-  const k = flights.filter((f) => f.starlink).length;
-  const guessed = flights.filter((f) => f.starlink && f.probably).length;
-  const waits = flights.filter((f) => f.unconfirmed).length;
+  const flew = flights.filter((f) => !f.assigned);
+  const unsure = n - flew.length;
+  if (unsure === n) {
+    const last = n === 1 ? "last" : `last ${fmt(n)}`;
+    return `We can't confirm which plane flew the ${last} ${fn} ${n === 1 ? "departure" : "departures"} we saw.`;
+  }
+  const k = flew.filter((f) => f.starlink).length;
+  const guessed = flew.filter((f) => f.starlink && f.probably).length;
+  const waits = flew.filter((f) => f.unconfirmed).length;
   if (n === 1) {
     if (waits === 1) {
       return `The last ${fn} departure we saw was on a plane whose Starlink isn't confirmed yet.`;
@@ -29,8 +37,10 @@ export function latestFlightsCount(fn: string, flights: readonly LatestFlight[])
     return `The last ${fn} departure we saw was on a plane that ${has} Starlink now.`;
   }
   const count = `${fmt(k)} of the last ${fmt(n)} ${fn} departures we saw ${k === 1 ? "was" : "were"} on a plane that`;
-  const beside =
-    waits > 0 ? `; ${fmt(waits)} ${waits === 1 ? "was" : "were"} on one not confirmed yet` : "";
+  const beside = [
+    waits > 0 ? `; ${fmt(waits)} ${waits === 1 ? "was" : "were"} on one not confirmed yet` : "",
+    unsure > 0 ? `; for ${fmt(unsure)} we can't confirm which plane flew` : "",
+  ].join("");
   if (guessed === 0) return `${count} has Starlink now${beside}.`;
   if (guessed === k) return `${count} probably has Starlink now${beside}.`;
   return `${count} has Starlink now, or probably has it (${fmt(guessed)})${beside}.`;
@@ -84,11 +94,21 @@ export function LatestFlights({
   className?: string;
 }) {
   if (flights.length === 0) return null;
-  const legs = new Set(flights.map((f) => `${f.origin}-${f.destination}`));
+  const legOf = (f: LatestFlight) => `${f.origin} → ${f.destination}`;
+  const legs = new Set(flights.map(legOf));
+  // One count over the number's flights reads as each traveller's own. A leg
+  // seen once, as a diversion or a charter's, is no flight of the number.
+  const byLeg = [...legs].map((leg) => ({ leg, on: flights.filter((f) => legOf(f) === leg) }));
+  const apart = legs.size > 1 && byLeg.every(({ on }) => on.length > 1);
+  // Shared with partners, the number's route is often theirs, so each departure
+  // of the airline's own names where it went.
+  const namesLeg = isPartnerNumber(fn) || legs.size > 1;
   return (
     <Section title={`Latest ${fn} flights`} id={id} className={className}>
       <p className="mb-3 text-sm text-secondary text-pretty">
-        {latestFlightsCount(fn, flights)}
+        {apart
+          ? byLeg.map(({ leg, on }) => latestFlightsCount(`${fn} ${leg}`, on)).join(" ")
+          : latestFlightsCount(fn, flights)}
         {odds ? (
           <span data-odds-note=""> {odds}</span>
         ) : (
@@ -104,11 +124,12 @@ export function LatestFlights({
                 <div className="min-w-0 flex-1 basis-40">
                   <div className="text-primary">
                     {`${weekdayName(f.date).slice(0, 3)}, ${monthDay(f.date, nowSec)}`}
-                    {legs.size > 1 ? (
+                    {namesLeg ? (
                       <span className="text-secondary">{` · ${f.origin} → ${f.destination}`}</span>
                     ) : null}
                   </div>{" "}
                   <div className="text-muted">
+                    {f.assigned ? "was assigned " : ""}
                     {href ? (
                       <a href={href} className={`font-mono ${LINK}`}>
                         {f.tail}
@@ -120,7 +141,7 @@ export function LatestFlights({
                   </div>
                 </div>{" "}
                 <span
-                  className={`shrink-0 whitespace-nowrap ${f.probably ? "text-secondary" : f.starlink ? "text-success" : "text-muted"}`}
+                  className={`shrink-0 whitespace-nowrap ${f.probably || (f.assigned && f.starlink) ? "text-secondary" : f.starlink ? "text-success" : "text-muted"}`}
                 >
                   {f.probably
                     ? "Probably Starlink"

@@ -256,19 +256,25 @@ describe("the home's mainline sentence follows the chart as the rollout goes on"
   const FEW_ANSWER =
     "No. All regional E175s have it, but we can name only 12 of 200 mainline aircraft with it, so most 737 flights don't yet.";
   const DATED = "as of [A-Z][a-z]{2} \\d{1,2}, \\d{4}";
+  // With a chart to date it by, the line under the H1 says it, and the header's
+  // second sentence doesn't say it again.
+  const FEW_OPENING =
+    /As of [A-Z][a-z]+ \d{1,2}, \d{4}, every regional E175 has Starlink, by Alaska's count\. Most 737s don't yet\./;
 
   test("at today's share, a chart a few jets ahead leaves both sentences as they were", async () => {
     const db = await rollout([12, 4, 0]);
     expect(airlineChartGaps(db, "AS")?.mainline).toEqual({ connected: 16, named: NAMED });
     const home = await homeOf(db);
-    expect(home).toContain(FEW_INTRO);
+    expect(home).toMatch(FEW_OPENING);
+    expect(home).not.toContain(FEW_INTRO);
     expect(home).toContain(FEW_ANSWER);
     expect(home).not.toContain("by Alaska's own count");
   });
 
   test("with no chart ahead of the named tails, the sentences are the same", async () => {
     const home = await homeOf(await rollout([12, 0, 0]));
-    expect(home).toContain(FEW_INTRO);
+    expect(home).toMatch(FEW_OPENING);
+    expect(home).not.toContain(FEW_INTRO);
     expect(home).toContain(FEW_ANSWER);
   });
 

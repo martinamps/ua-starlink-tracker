@@ -323,7 +323,7 @@ describe("badging policy", () => {
     expect(extLib.shouldBadge(oneFlight(answer(0.7, "high", 0)))).toBe(false);
 
     // United Express keeps the 80% bar, by the site's own number rule.
-    for (const n of [1, 999, 2999, 3000, 5212, 6999]) {
+    for (const n of [1, 999, 2999, 3000, 5212, 6379]) {
       const express = inferSubfleet(AIRLINES.UA, `UA${n}`) === "express";
       expect(extLib.shouldBadge(oneFlight(answer(0.79), `UA${n}`))).toBe(!express);
       expect(extLib.shouldBadge(oneFlight(answer(0.8), `UA${n}`))).toBe(true);

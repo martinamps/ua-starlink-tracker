@@ -104,8 +104,20 @@ export interface ReportedInstall extends RecentInstall {
   observed_wifi: string | null;
   /** Unix seconds of that reading's last write; null without one, and on rows that predate the column. */
   observed_at: number | null;
+  /** Unix seconds of our newest clean read of the tail; null without one. */
+  last_read_at: number | null;
   /** Clean reads of ours since the day the listing was first seen. */
   checks_since_listed: number;
+  /** What that newest read showed. */
+  last_read_wifi: string | null;
+  /** Our checks' settled word that the plane has another system, whether or not
+   * that is why the listing isn't counted; null without one. */
+  settled_wifi: string | null;
+  /** How many of our checks read Starlink on it, as its own page counts them. */
+  starlink_reads: number;
+  /** Its own page says "Not confirmed", and so do its flights
+   * (getUnconfirmedListing); false where they say "No". */
+  unconfirmed: boolean;
   /** Unix seconds when a first-read count of this tail was taken back; null if none was. */
   first_read_taken_back_at?: number | null;
   /** Why it was: our later read named another provider, the sheet dropped the

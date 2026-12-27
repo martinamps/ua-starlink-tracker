@@ -38,21 +38,31 @@ function FlightCell({ row, board }: { row: RouteFlightRow; board: RouteFlightBoa
   );
 }
 
+/** A date the board was asked for and leaves out, and why (unusedDateNote). */
+export interface UnusedDate {
+  /** YYYY-MM-DD for the date box, or "" where what was sent is no date. */
+  day: string;
+  note: string;
+}
+
 /** The nonstop board: every flight on the pair, in boardOrder. */
 export function RouteFlightsSection({
   board,
   path,
   plannerHref,
+  unusedDate,
   footerAction,
 }: {
   board: RouteFlightBoard;
   /** The page's own path, which the date form GETs. */
   path: string;
   plannerHref: string;
+  unusedDate?: UnusedDate | null;
   /** Rendered after the note: the slot for a per-route action (e.g. alerts). */
   footerAction?: React.ReactNode;
 }) {
   const empty = emptyBoardMessage(board);
+  const shownDate = board.date ?? (unusedDate?.day || undefined);
   const historySrc = `/api/route-flights?${new URLSearchParams({
     origin: board.origin,
     destination: board.destination,
@@ -74,7 +84,7 @@ export function RouteFlightsSection({
               id="board-date"
               type="date"
               name="date"
-              defaultValue={board.date ?? undefined}
+              defaultValue={shownDate}
               className={`${FIELD_CLASS} mt-1 sm:w-auto`}
             />
           </label>{" "}
@@ -82,13 +92,18 @@ export function RouteFlightsSection({
           <button type="submit" className={`${buttonClass("secondary", "sm")} max-sm:min-h-11`}>
             Filter
           </button>{" "}
-          {board.date && (
+          {shownDate && (
             <a href={path} className={`text-xs ${LINK}`}>
               Clear
             </a>
           )}
         </form>
       )}{" "}
+      {unusedDate && (
+        <>
+          <p className="mb-4 text-sm text-secondary text-pretty">{unusedDate.note}</p>{" "}
+        </>
+      )}
       {board.odds_note && (
         <OddsNoteLine
           note={board.odds_note}

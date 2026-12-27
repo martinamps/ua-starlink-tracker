@@ -6,7 +6,7 @@ import React, { type ReactNode } from "react";
 import { aircraftName } from "../../airlines/aircraft-families";
 import type { SiteConfig } from "../../airlines/registry";
 import { airportWithCode, routePlaceNames } from "../../utils/airport-places";
-import { routePlannerPath } from "../../utils/airport-renames";
+import { onDay, routePlannerPath } from "../../utils/airport-renames";
 import { airportTimezone } from "../../utils/airport-tz";
 import { Chip, LINK, Section, StatInline } from "../layout";
 import { countSentence, followSentence } from "../outlook-copy";
@@ -28,6 +28,8 @@ export function FlightFactBlocks({
   scheduledOnDate,
   latestShown = false,
   latestOdds,
+  day = null,
+  account = null,
 }: {
   site: SiteConfig;
   flight: FlightFacts;
@@ -36,6 +38,12 @@ export function FlightFactBlocks({
   latestShown?: boolean;
   /** The odds for other dates, where the opening left them to that list. */
   latestOdds?: ReactNode;
+  /** The day the page answers for, unless it's over: links to the route and to
+   * its other flights keep it. */
+  day?: string | null;
+  /** The whole account of the aircraft behind the odds, where the opening gave
+   * the short one (brief.ts). */
+  account?: ReactNode;
 }) {
   const fn = flight.flightNumber;
   const flown = flight.starlinkFlown ?? null;
@@ -43,7 +51,8 @@ export function FlightFactBlocks({
     flight.observedTotal > 0 ||
     flight.aircraftTypes.length > 0 ||
     flight.lastStarlink !== null ||
-    flown !== null;
+    flown !== null ||
+    !!account;
   const pred = flight.prediction;
   const modelled = !!pred && pred.n_observations > 0;
   const checked = flight.observedTotal > 0;
@@ -145,6 +154,14 @@ export function FlightFactBlocks({
                 {countSentence(outlook.outlook, `${outlook.airline} ${outlook.short}s`)}{" "}
                 {followSentence(outlook.outlook, outlook.airline, outlook.now)}
               </p>
+            )}{" "}
+            {account && (
+              <details data-account="">
+                <summary className="cursor-pointer py-1">
+                  How we worked out the answer above
+                </summary>
+                <p className="mt-1">{account}</p>
+              </details>
             )}
           </div>
         </Section>
@@ -190,7 +207,7 @@ export function FlightFactBlocks({
                     </div>{" "}
                     {r.linkable ? (
                       <a
-                        href={routePlannerPath(r.departure_airport, r.arrival_airport)}
+                        {...onDay(routePlannerPath(r.departure_airport, r.arrival_airport), day)}
                         className="shrink-0 whitespace-nowrap text-accent hover:underline"
                       >
                         Plan this route
@@ -222,7 +239,11 @@ export function FlightFactBlocks({
         >
           <div className="flex flex-wrap gap-2">
             {flight.siblings.map((s) => (
-              <Chip key={s} href={`/check-flight/${s}`}>
+              <Chip
+                key={s}
+                href={`/check-flight/${s}${day ? `/${day}` : ""}`}
+                rel={day ? "nofollow" : undefined}
+              >
                 {s}
               </Chip>
             ))}
@@ -265,7 +286,7 @@ function HeldRow({ site, u }: { site: SiteConfig; u: FlightUpcomingDeparture }) 
           </div>
         </div>{" "}
         <span
-          className={`shrink-0 whitespace-nowrap ${u.probably ? "text-secondary" : u.starlink ? "text-success" : "text-muted"}`}
+          className={`shrink-0 whitespace-nowrap ${u.probably || u.likely ? "text-secondary" : u.starlink ? "text-success" : "text-muted"}`}
         >
           {u.wifiLabel}
         </span>

@@ -191,7 +191,7 @@ const MAX_AGE_DAYS = 60;
 const NOTE_FROM_HOURS = 12;
 
 /** From this many hours ahead a no says that it can still change. */
-const NO_NOTE_FROM_HOURS = 12;
+export const NO_NOTE_FROM_HOURS = 12;
 
 /** From this share of noes that turned, a no isn't worded as final. */
 const TURNS_FROM = 1 / 3;

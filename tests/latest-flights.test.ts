@@ -21,6 +21,7 @@ import { oddsWeighAll, oddsWeighNote } from "../src/components/check-flight/late
 import { departureLocalDate } from "../src/database/assignment-log";
 import { createReaderFactory } from "../src/database/reader";
 import { DAY_SEC, isoDateDaysAgo } from "../src/database/sql/windows";
+import { predictLegDraws } from "../src/scripts/starlink-predictor";
 import { createApp } from "../src/server/app";
 import {
   addFleet,
@@ -45,7 +46,13 @@ const at = (offsetDays: number, hourZ = 14) => dayStart + offsetDays * DAY_SEC +
 let db: Database;
 let app: ReturnType<typeof createApp>;
 
-function log(fn: string, tail: string, dep: number, pair: [string, string] = ["SFO", "ORD"]) {
+function log(
+  fn: string,
+  tail: string,
+  dep: number,
+  pair: [string, string] = ["SFO", "ORD"],
+  seenBefore = 3600
+) {
   db.query(
     `INSERT INTO flight_assignment_log
        (airline, flight_number, dep_date, departure_airport, arrival_airport, tail_number,
@@ -59,8 +66,8 @@ function log(fn: string, tail: string, dep: number, pair: [string, string] = ["S
     tail,
     dep,
     dep + 4 * 3600,
-    dep - DAY_SEC,
-    dep - 3600
+    dep - 3 * DAY_SEC,
+    dep - seenBefore
   );
 }
 
@@ -140,6 +147,17 @@ beforeAll(() => {
     arrivalAirport: "ORD",
     lastUpdated: now - 600,
   });
+  // UA670 SFO-ORD: UA600's days, but yesterday's Starlink plane was last seen
+  // on it 45 hours before it left, and the day before's a second past two.
+  // UA680: every one of its days was assigned long before.
+  // UA690: one day, assigned long before.
+  for (let d = -10; d <= -1; d++) {
+    const seenBefore = d === -1 ? 45 * 3600 : d === -2 ? 2 * 3600 + 1 : 2 * 3600;
+    log("UA670", d >= -3 ? "N111UA" : "N222UA", at(d, 10), ["SFO", "ORD"], seenBefore);
+    log("UA680", "N222UA", at(d, 9), ["SFO", "ORD"], 45 * 3600);
+  }
+  log("UA690", "N111UA", at(-1, 8), ["SFO", "ORD"], 45 * 3600);
+  for (const fn of ["UA670", "UA680", "UA690"]) addRoute(fn, "SFO", "ORD");
   addRoute("UA660", "SFO", "ORD");
   addRoute("UA600", "SFO", "ORD");
   addRoute("UA910", "SFO", "ORD");
@@ -206,6 +224,77 @@ describe("latestFlights", () => {
       now
     );
     expect(rows).toEqual([]);
+  });
+});
+
+describe("a plane last seen on the flight long before it left", () => {
+  const rows = (fn: string) =>
+    latestFlights(
+      createReaderFactory(db)("UA"),
+      AIRLINES.UA,
+      fn,
+      [{ departure_airport: "SFO", arrival_airport: "ORD" }],
+      now
+    );
+
+  test("is one the flight was assigned; two hours before still flew it", () => {
+    expect(rows("UA670").map((r) => r.assigned ?? false)).toEqual([
+      true,
+      true,
+      ...Array(LATEST_FLIGHTS_SHOWN - 2).fill(false),
+    ]);
+    expect(rows("UA600").some((r) => "assigned" in r)).toBe(false);
+  });
+
+  test("its row says so in the dated page's words, and it counts on neither side", async () => {
+    const list = sectionOf(await page("/check-flight/UA670"), "Latest UA670 flights");
+    expect(list.match(/was assigned /g)).toHaveLength(2);
+    expect(list).toContain(
+      `1 of the last ${LATEST_FLIGHTS_SHOWN} UA670 departures we saw was on a plane that has Starlink now; for 2 we can't confirm which plane flew.`
+    );
+    // The day before yesterday's: yesterday isn't over in San Francisco until 08:00Z.
+    const day = departureLocalDate("SFO", at(-2, 10));
+    expect(await page(`/check-flight/UA670/${day}`)).toContain("was assigned ");
+    expect(await page(`/check-flight/UA680/${day}`)).toContain("We can't confirm which plane flew");
+    // A yes in green is for a plane that flew it.
+    expect(list.match(/text-success/g)).toHaveLength(1);
+  });
+
+  test("a list of nothing else counts nothing", async () => {
+    const all = sectionOf(await page("/check-flight/UA680"), "Latest UA680 flights");
+    expect(all).toContain(
+      `We can't confirm which plane flew the last ${LATEST_FLIGHTS_SHOWN} UA680 departures we saw.`
+    );
+    const one = await page("/check-flight/UA690");
+    expect(one).toContain("We can't confirm which plane flew the last UA690 departure we saw.");
+  });
+
+  test("the odds weigh it as before", () => {
+    const reader = createReaderFactory(db)("UA");
+    const odds = (fn: string) => {
+      const draws = predictLegDraws(reader, fn, "SFO", "ORD", now);
+      return draws?.map((d) => [d.tail, d.equipped]);
+    };
+    expect(odds("UA670")).toEqual(odds("UA600"));
+  });
+
+  test("seen in the air on it, it flew it", () => {
+    const own = makeFreshDb();
+    const shared = db;
+    db = own;
+    try {
+      addPlane(db, "N111UA", "Starlink", { aircraft: "Airbus A321-271NX" });
+      addFleet(db, "N111UA", "confirmed", { verifiedWifi: "Starlink", verifiedAt: now - DAY_SEC });
+      for (const d of [-2, -1]) log("UA670", "N111UA", at(d, 10), ["SFO", "ORD"], 45 * 3600);
+      db.query(
+        `INSERT INTO adsb_flight_draws (flight_number, tail_number, first_seen, last_seen)
+         VALUES ('UA670', 'N111UA', ?, ?)`
+      ).run(at(-1, 10) + 600, at(-1, 10) + 3.5 * 3600);
+      expect(rows("UA670").map((r) => r.assigned ?? false)).toEqual([false, true]);
+    } finally {
+      db = shared;
+      own.close();
+    }
   });
 });
 
@@ -337,6 +426,15 @@ describe("on the flight page", () => {
     expect(answerAt).toBeGreaterThan(-1);
     expect(listAt).toBeGreaterThan(answerAt);
     expect(listAt).toBeLessThan(html.indexOf("Check another date or flight"));
+  });
+
+  test("a list of several flights counts each apart, never all in one share", async () => {
+    const list = sectionOf(await page("/check-flight/UA700"), "Latest UA700 flights");
+    expect(list).toContain("SFO → ORD");
+    const counts =
+      list.match(/(?:\d of the last \d|The last) UA700[^.]*Starlink now[^.]*\./g) ?? [];
+    expect(counts.length).toBeGreaterThan(1);
+    for (const count of counts) expect(count).toMatch(/UA700 [A-Z]{3} → [A-Z]{3} departures? we/);
   });
 
   test("a leg-scoped page lists that leg alone", async () => {

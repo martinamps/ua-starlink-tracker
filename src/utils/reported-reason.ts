@@ -4,11 +4,15 @@
  * Starlink: each says what the sheet lists and what our check has or hasn't read.
  */
 
+import { longDate } from "../components/ui/format";
 import { firstReadTakenBackNote } from "../database/first-read";
 import { shopExitTakenBackNote } from "../database/shop-exit";
 import type { ReportedInstall } from "../types";
 
-type Reported = Pick<ReportedInstall, "reason" | "observed_wifi" | "checks_since_listed">;
+type Reported = Pick<
+  ReportedInstall,
+  "reason" | "observed_wifi" | "checks_since_listed" | "starlink_reads"
+>;
 
 /** verified_wifi 'None' means no Wi-Fi installed; it is never a provider name. */
 export function wifiPhrase(raw: string | null): string {
@@ -33,7 +37,9 @@ export function reportedClause(r: Reported, who: "our" | "this tracker's" = "our
     case "other_provider":
       return `${check} read ${r.observed_wifi}`;
     case "no_wifi":
-      return `${check} read no Wi-Fi, and has never read Starlink on it`;
+      return r.starlink_reads === 0
+        ? `${check} read no Wi-Fi, and has never read Starlink on it`
+        : `${check} read no Wi-Fi, though ${r.starlink_reads === 1 ? "one" : r.starlink_reads} of ${who === "our" ? "our" : "its"} earlier checks read Starlink on it`;
     case "fit_pending":
       return "the sheet's own note says the install is under way or still to come";
     default:
@@ -41,6 +47,35 @@ export function reportedClause(r: Reported, who: "our" | "this tracker's" = "our
         ? `${we} not checked it since first seeing the listing`
         : `${who} reads since the listing have not settled on a reading`;
   }
+}
+
+/** One reading by whatever spelling a table holds it in. */
+const sameReading = (a: string, b: string) => wifiPhrase(a.trim()) === wifiPhrase(b.trim());
+
+/**
+ * Why a flight on a plane its own page calls "Not confirmed" is no yes: what
+ * the sheet lists, and what our check of `site` read last, with its day. One
+ * sentence for the flight's pages, its calendar event and the tools, on the
+ * two facts the plane's page gives. Dated only where the newest check read
+ * that system: a settled reading outlives a stray later one.
+ */
+export function unconfirmedNote(
+  r: Pick<
+    ReportedInstall,
+    "TailNumber" | "observed_wifi" | "settled_wifi" | "last_read_at" | "last_read_wifi"
+  >,
+  site = "united.com"
+): string {
+  const listed = `The community fleet sheet lists ${r.TailNumber} with Starlink, but`;
+  const wifi = r.observed_wifi ?? r.settled_wifi ?? r.last_read_wifi;
+  if (!wifi || /^starlink$/i.test(wifi)) return `${listed} our own checks have not confirmed it.`;
+  const day =
+    r.last_read_at && r.last_read_wifi && sameReading(r.last_read_wifi, wifi)
+      ? longDate(r.last_read_at)
+      : null;
+  return day
+    ? `${listed} our last ${site} check of it, on ${day}, read ${wifiPhrase(wifi)}.`
+    : `${listed} our own check of ${site} read ${wifiPhrase(wifi)}.`;
 }
 
 /**

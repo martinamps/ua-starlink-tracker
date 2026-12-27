@@ -167,6 +167,41 @@ export function jsonIsland<T = Record<string, unknown>>(html: string, id: string
   return JSON.parse(body) as T;
 }
 
+/**
+ * A dated answer's own sentence: the card's heading. Where the card opens on
+ * each flight of the number instead, the one the page keeps for its preview
+ * and for the homepage's "Your flights".
+ */
+export function cardHeadline(html: string): string {
+  const card = html.split('id="flight-answer"')[1] ?? html;
+  const heading = card.match(/<h2 class="font-display[^>]*>(.*?)<\/h2>/s)?.[1] ?? "";
+  const said = card.match(/<div data-legs/)
+    ? jsonIsland<{ seen: { headline: string } }>(html, "check-flight-config").seen.headline
+    : heading
+        .replace(/<[^>]+>/g, "")
+        .replace(/&quot;/g, '"')
+        .replace(/&#x27;|&#39;/g, "'")
+        .replace(/&lt;/g, "<")
+        .replace(/&gt;/g, ">")
+        .replace(/&amp;/g, "&");
+  return said.replace(/\u00a0/g, " ");
+}
+
+/** The rows a card or the undated page opens with where its number covers
+ * several flights: "Denver → Fort Lauderdale DEN → FLL · no plane yet About 2% chance". */
+export const legRows = (html: string): string[] =>
+  [...(html.match(/<div data-legs[\s\S]*?<\/ul>/)?.[0] ?? "").matchAll(/<li [\s\S]*?<\/li>/g)].map(
+    ([li]) =>
+      li
+        .replace(/<[^>]+>/g, " ")
+        .replace(/&lt;/g, "<")
+        .replace(/&gt;/g, ">")
+        .replace(/&#x27;|&#39;/g, "'")
+        .replace(/&amp;/g, "&")
+        .replace(/\s+/g, " ")
+        .trim()
+  );
+
 export const utc = (iso: string) => Math.floor(Date.parse(iso) / 1000);
 
 // ── dispatch helpers (shared by isolation + tenant-matrix) ──────────────────
@@ -277,6 +312,12 @@ export const stubPredict = (n = 0) =>
  * value, which is what updateDatabase and addDiscoveredStarlinkPlane write
  * (the snapshot also carries 'Starlink' from non-sheet seed rows).
  */
+/** When a fixture's reading of another system was made, unless it says. A check
+ * as old as its listing leaves the plane "Not confirmed" (getListedNotCounted);
+ * a fixture that wants a plain no has one made since. */
+const lately = () => Math.floor(Date.now() / 1000) - 3600;
+const otherReadAt = (wifi: string | null) => (wifi && wifi !== "Starlink" ? lately() : null);
+
 export function addPlane(
   db: Database,
   tail: string,
@@ -285,9 +326,9 @@ export function addPlane(
 ): void {
   const { airline = "UA", aircraft = "Boeing 737-900" } = opts;
   db.query(
-    `INSERT INTO starlink_planes (aircraft, wifi, DateFound, TailNumber, OperatedBy, fleet, verified_wifi, airline)
-     VALUES (?, 'StrLnk', '2026-01-01', ?, 'United Airlines', 'mainline', ?, ?)`
-  ).run(aircraft, tail, verifiedWifi, airline);
+    `INSERT INTO starlink_planes (aircraft, wifi, DateFound, TailNumber, OperatedBy, fleet, verified_wifi, verified_at, airline)
+     VALUES (?, 'StrLnk', '2026-01-01', ?, 'United Airlines', 'mainline', ?, ?, ?)`
+  ).run(aircraft, tail, verifiedWifi, otherReadAt(verifiedWifi), airline);
 }
 
 export function addFleet(
@@ -305,7 +346,7 @@ export function addFleet(
     airline = "UA",
     aircraftType = "Boeing 737-900",
     verifiedWifi = null,
-    verifiedAt = 1,
+    verifiedAt = status === "negative" ? lately() : 1,
   } = opts;
   // Seen with the airline's newest planes, as one still in its fleet is: a plane
   // two weeks behind them has left the roster (roster.ts, LEFT_FLEET_AFTER_SEC).

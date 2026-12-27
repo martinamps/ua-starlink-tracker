@@ -39,7 +39,7 @@ import { routePlannerPath } from "../utils/airport-renames";
 import { airportTimezone } from "../utils/airport-tz";
 import { article } from "../utils/grammar";
 import { stationPhrase } from "../utils/mod-stations";
-import { wifiPhrase } from "../utils/reported-reason";
+import { unconfirmedNote, wifiPhrase } from "../utils/reported-reason";
 import { utcToday } from "../utils/sheet-mod-note";
 import { sheetRowDated } from "../utils/sheet-stamp";
 import { siteShowsAircraftNotWifi } from "./check-flight-core";
@@ -60,8 +60,10 @@ export interface TailFlightRow {
   flight_number: string;
   /** /check-flight/{number}, when that page serves. */
   flightHref: string | null;
+  origin: string;
+  destination: string | null;
   route: string;
-  /** /route-planner/{origin}/{destination}, when the pair is a clean one. */
+  /** /route-planner/{origin}/{destination}, when that page serves. */
   routeHref: string | null;
   /** "Mon, Nov 23" and "8:15 AM CST", local to the departure airport. */
   day: string;
@@ -270,8 +272,31 @@ function fittingAnswer(r: TailRecord) {
   return r.fitting && !r.fitting.unsure && r.kind !== "observed" ? r.fitting : null;
 }
 
-const contradictedSentence = (tail: string, site: string, wifi: string | null) =>
-  `The community fleet sheet lists ${tail} with Starlink, but our own check of ${site} read ${wifiPhrase(wifi)}.`;
+/** The page's answer in its few words: the hangar note's, then the pipeline's,
+ * then its kind's. Any other page that lists the plane prints these. */
+export function tailWord(r: TailRecord): { verdict: string; tone: Tone } {
+  if (fittingAnswer(r)) return { verdict: "Not yet", tone: "neutral" };
+  const { verdict, tone } = pipelineAnswer(r) ?? verdictFor(r);
+  return { verdict, tone };
+}
+
+/** What the sheet lists and what our check read, in the sentence its flights give too. */
+function contradictedSentence(r: TailRecord, site: string): string {
+  const listed = r.sheetListing;
+  return unconfirmedNote(
+    {
+      TailNumber: r.tail,
+      observed_wifi: listed?.observed_wifi ?? r.otherWifi,
+      settled_wifi: listed?.settled_wifi ?? null,
+      last_read_at: listed?.last_read_at ?? null,
+      last_read_wifi: listed?.last_read_wifi ?? null,
+    },
+    site
+  );
+}
+
+const someReadStarlink = ({ checks }: TailRecord) =>
+  `${fmt(checks.starlink)} of our ${fmt(checks.total)} checks read Starlink on this plane; this page changes when they settle on it.`;
 
 /**
  * For a listing whose reads "have not settled" while the rows below show a
@@ -414,10 +439,12 @@ function caseAnswer(
         };
       }
       return {
-        answer: contradictedSentence(tail, site, r.otherWifi),
+        answer: contradictedSentence(r, site),
         note:
           reason === "no_wifi"
-            ? `${count} Our check has never read Starlink on this plane; this page changes when it does.`
+            ? r.checks.starlink === 0
+              ? `${count} Our check has never read Starlink on this plane; this page changes when it does.`
+              : `${count} ${someReadStarlink(r)}`
             : `${count} An airline's site can take several days to show a new install; this page changes when our check agrees.`,
       };
     }
@@ -431,8 +458,11 @@ function caseAnswer(
       // names the listing. The answer stays "No" and the page out of search.
       if (r.sheetListing) {
         return {
-          answer: contradictedSentence(tail, site, r.sheetListing.observed_wifi ?? r.otherWifi),
-          note: "It is not in our count: our check has not agreed with the listing. This page changes if it does.",
+          answer: contradictedSentence(r, site),
+          note:
+            r.checks.starlink === 0
+              ? "It is not in our count: our check has not agreed with the listing. This page changes if it does."
+              : `It is not in our count. ${someReadStarlink(r)}`,
         };
       }
       return { answer: `${tail} does not have Starlink.${readingSentence(r, site)}`, note: null };
@@ -571,14 +601,19 @@ function planeFacts(r: TailRecord, cfg: AirlineConfig, typeHref: string | null):
   return facts;
 }
 
-function flightRow(f: TailFlight, opts: TailPageOptions): TailFlightRow {
+function flightRow(f: TailFlight, reader: ScopedReader, opts: TailPageOptions): TailFlightRow {
   const at = zonedDeparture(f.departure_time, airportTimezone(f.origin));
   const pair = tailFlightPair(f);
   return {
     flight_number: f.flight_number,
     flightHref: opts.flightLinks && f.linkable ? `/check-flight/${f.flight_number}` : null,
+    origin: f.origin,
+    destination: f.destination,
     route: f.destination ? `${f.origin} to ${f.destination}` : `from ${f.origin}`,
-    routeHref: opts.routeLinks && pair ? routePlannerPath(pair.origin, pair.destination) : null,
+    routeHref:
+      opts.routeLinks && pair && reader.routeHasData(pair.origin, pair.destination)
+        ? routePlannerPath(pair.origin, pair.destination)
+        : null,
     day: at.day,
     time: at.time,
     departure_time: f.departure_time,
@@ -768,9 +803,7 @@ export function buildTailPage(
     airline: cfg.shortName,
     kind: r.kind,
     indexable: r.indexable,
-    ...verdictFor(r),
-    ...(inPipeline ? { verdict: inPipeline.verdict, tone: inPipeline.tone } : {}),
-    ...(fitting ? { verdict: "Not yet", tone: "neutral" as const } : {}),
+    ...tailWord(r),
     ...(siteOnly && !inPipeline && !fitting
       ? { ...siteOnlyVerdict(r, siteOnly), ...siteOnlyAnswer(r, siteOnly, nowSec) }
       : answerFor(r, site, nowSec)),
@@ -789,9 +822,9 @@ export function buildTailPage(
     upcoming: upcoming
       .filter((f) => f.departure_time >= nowSec)
       .slice(0, TAIL_FLIGHT_ROWS)
-      .map((f) => flightRow(f, opts)),
+      .map((f) => flightRow(f, reader, opts)),
     upcomingTotal: upcoming.length,
-    recent: recent.slice(0, TAIL_FLIGHT_ROWS).map((f) => flightRow(f, opts)),
+    recent: recent.slice(0, TAIL_FLIGHT_ROWS).map((f) => flightRow(f, reader, opts)),
     recentTotal: recent.length,
     recentDays: TAIL_RECENT_DAYS,
     departures: {

@@ -254,8 +254,12 @@ describe("the planner page", () => {
     // plan doesn't know of the day (some 800 bytes) or of a nonstop that has
     // left (some 90 bytes) alone, and the hours left out for a plane without
     // Starlink (some 110 bytes), and the words for a plane that is only listed
-    // (some 170 bytes); the names table would add some 17 KB.
-    expect(ownCode.length).toBeLessThan(27_600);
+    // (some 170 bytes) or that our checks don't confirm (some 60 bytes), and
+    // what is said of a nonstop no Starlink plane flew this week (some 300
+    // bytes), and the rule and the words for a date the planner leaves out
+    // (some 900 bytes), and for a day whose schedule is not in, or in part
+    // (some 260 bytes); the names table would add some 17 KB.
+    expect(ownCode.length).toBeLessThan(29_300);
   });
 
   test("the airports the airline flies lead the list: codes only, from the page's own routes", () => {

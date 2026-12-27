@@ -330,6 +330,18 @@ describe("/fleet/{tail}", () => {
     expect(tailMetaDescription(m)).toStartWith("Yes. N1VER has Starlink.");
   });
 
+  test("a route is linked only where its page serves", async () => {
+    // Flown to a paint shop under a number no passenger books: no route page.
+    addFlown("N2LIST", "UA9W", "DEN", "MZJ", 1);
+    addFlown("N2LIST", "UA212", "DEN", "SFO", 2);
+    const body = await page("/fleet/N2LIST");
+    expect(body).toContain("DEN to MZJ");
+    const links = [...body.matchAll(/href="(\/route-planner\/[^"]+)"/g)].map((m) => m[1]);
+    expect(links).toEqual(["/route-planner/DEN/SFO"]);
+    expect((await get(links[0])).status).toBe(200);
+    expect((await get("/route-planner/DEN/MZJ")).status).toBe(404);
+  });
+
   test("a reported tail says the sheet lists it and our check does not agree", async () => {
     const body = await page("/fleet/N3REP");
     expect(body).toContain(

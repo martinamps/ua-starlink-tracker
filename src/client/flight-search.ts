@@ -12,6 +12,7 @@ import {
   isFlightOf,
   stripFlightNumberZeros,
 } from "../airlines/flight-input";
+import { isPartnerNumber } from "../airlines/partner-numbers";
 import { sisterLinkAttr } from "../airlines/sister-links";
 import { longDate, probLabel, shareLabel, shortDate, wholeDates } from "../components/ui/format";
 import {
@@ -25,7 +26,12 @@ import {
 } from "../utils/typed-route";
 import { dayChipFor, localDay, wireDayChips } from "./day-chips";
 import { esc } from "./esc";
-import type { WireDayLeg } from "./flight-answer";
+import {
+  type CheckFlightBody,
+  UNCONFIRMED_ADVICE,
+  type WireDayLeg,
+  notConfirmed,
+} from "./flight-answer";
 import { shareControlHtml } from "./share";
 
 type Plausible = (
@@ -105,6 +111,13 @@ const STATEMENT_LABELS: Record<string, [string, string]> = {
   outside_dates: ["No answer for this date", "text-muted"],
 };
 
+/** Of a flight that is a partner airline's by its number or route: no other
+ * route or type would bring an answer. */
+const PARTNER_LABEL: [string, string] = ["Partner airline's flight", "text-muted"];
+
+const statementLabel = (s: CheckAnyBody["airline_statement"]): [string, string] | undefined =>
+  s?.partner ? PARTNER_LABEL : s && STATEMENT_LABELS[s.answer];
+
 export interface CheckAnyBody {
   error?: string;
   airline_info?: AirlineInfo;
@@ -115,22 +128,33 @@ export interface CheckAnyBody {
     /** "aircraft_type" when the statement is about one type, "fleet" when
      * it is about the whole fleet; absent for a statement about routes. */
     by?: string;
+    /** The flight is a partner airline's, which the statement doesn't cover. */
+    partner?: boolean;
     /** The newer aircraft a whole-fleet statement leaves out, and the source
      * of what the airline said of it. */
     exception?: { source: { label: string; url: string } };
   };
   hasStarlink?: boolean | null;
   probability?: number;
+  /** Beside a type's share, for a number we have no recent record of: the day
+   * we last saw it, null for never. */
+  last_seen?: string | null;
   confidence?: string;
+  /** The airline's own dated count, where that decided the answer. */
+  airline_count?: unknown;
   basis?: unknown;
   airline?: string;
   reason?: string;
   message?: string;
+  /** Whose planes the odds are about, on a number partners may fly too. */
+  partner_note?: string;
   flights?: unknown;
   /** What the count of the plane rests on, where the sheet's listing alone. */
   listing?: { note: string };
   /** Every leg of the date, on a yes or no that isn't for all of them. */
   legs?: WireDayLeg[];
+  /** The planes it names that the sheet lists and our checks don't confirm. */
+  not_confirmed?: CheckFlightBody["not_confirmed"];
 }
 
 /**
@@ -197,6 +221,17 @@ export function plainWords(sentence: string): string {
   return PLAIN_WORDS.reduce((text, [rule, to]) => text.replace(rule, to), sentence);
 }
 
+/** The API's sentence with the words for a plane that is listed and not
+ * confirmed in place of its bare no, as the airline's own pages say it. */
+function unconfirmedWords(d: CheckAnyBody, sentence: string): string {
+  let text = sentence;
+  for (const [tail, note] of notConfirmed(d)) {
+    const no = new RegExp(`${tail} \\(.*?\\) — verified .*? WiFi, not Starlink\\.`);
+    text = text.replace(no, () => `${note} ${UNCONFIRMED_ADVICE}`);
+  }
+  return text;
+}
+
 const andList = (names: string[]) =>
   names.length <= 1
     ? names.join("")
@@ -217,12 +252,12 @@ export function checkAnyHtml(d: CheckAnyBody, community: boolean, tracked: strin
   if (d.error) {
     return `<span class="text-warn">${esc(plainError(d, tracked))}</span>${d.airline_info ? airlineInfoHtml(d.airline_info) : ""}`;
   }
-  const sentence = esc(plainWords(d.reason || d.message || ""));
+  const sentence = esc(plainWords(unconfirmedWords(d, d.reason || d.message || "")));
   if (community) {
     const { label, cls } = verdictLabel(d);
     return `${d.hasStarlink === true ? `<span class="${cls}">${esc(label)} (listed, not confirmed)</span> · ` : ""}${sentence}`;
   }
-  const stated = d.airline_statement ? STATEMENT_LABELS[d.airline_statement.answer] : undefined;
+  const stated = statementLabel(d.airline_statement);
   if (d.airline_statement && stated) {
     const reason = d.reason ?? "";
     const lead = SAID_BY_LABEL.find((l) => reason.startsWith(l)) ?? "";
@@ -233,7 +268,7 @@ export function checkAnyHtml(d: CheckAnyBody, community: boolean, tracked: strin
   }
   const { label, cls } = verdictLabel(d);
   const ahead = hubYesAhead(d);
-  return `<span class="${cls}">${esc(label)}</span> · ${esc(d.airline || "")} · ${sentence}${ahead ? `${sentence.endsWith(".") ? "" : "."} ${wholeDates(esc(ahead.brief))}` : ""}`;
+  return `<span class="${cls}">${esc(label)}</span> · ${esc(d.airline || "")} · ${sentence}${ahead ? `${sentence.endsWith(".") ? "" : "."} ${wholeDates(esc(ahead.brief))}` : ""}${d.partner_note ? ` ${esc(d.partner_note)}` : ""}`;
 }
 
 /** The colours a check-any label takes; "Your flights" keeps one by name. */
@@ -261,25 +296,48 @@ function verdictLabel(d: CheckAnyBody): AnswerLead {
     // An answer for some of the date's legs names them: the label stands alone
     // in "Your flights", where a traveller on another leg reads it too. A yes
     // for some takes the colour the flight page gives it, not a yes's green.
-    const on = (d.legs ?? [])
-      .filter((l) => l.hasStarlink === d.hasStarlink)
+    const notes = notConfirmed(d);
+    const isOpen = (l: WireDayLeg) => !!l.tail_number && notes.has(l.tail_number);
+    const alike = (d.legs ?? []).filter((l) => l.hasStarlink === d.hasStarlink);
+    // Not confirmed, where none of the legs it says no for is a plain no.
+    const unconfirmed = !d.hasStarlink && notes.size > 0 && alike.every(isOpen);
+    const on = alike
+      .filter((l) => unconfirmed || !isOpen(l))
       .map((l) => `${l.origin} → ${l.destination}`);
+    if (unconfirmed) {
+      return {
+        label: `Not confirmed${on.length > 0 ? ` on ${on.join(" or ")}` : ""}`,
+        cls: "text-warn",
+      };
+    }
     // A plane the community sheet lists and our checks never verified. Only
     // United's answers tell the two apart: elsewhere "likely" is a type's rule.
     const probably = d.airline === "United Airlines" && d.confidence === "likely";
+    // Alaska's or Hawaiian's plane is on our list alone: their types with
+    // Starlink on every plane answer "type".
+    const likely =
+      (d.airline === "Alaska Airlines" || d.airline === "Hawaiian Airlines") &&
+      d.confidence === "likely";
     const yes = probably
       ? "Probably Starlink"
-      : hubYesAhead(d)?.unsure
-        ? "Starlink planned"
-        : "Starlink";
+      : likely
+        ? "Likely Starlink"
+        : hubYesAhead(d)?.unsure
+          ? "Starlink planned"
+          : "Starlink";
     return d.hasStarlink
       ? on.length > 0
         ? { label: `${yes} on ${on.join(" and ")}`, cls: "text-warn" }
-        : { label: yes, cls: probably ? "text-accent" : "text-success" }
+        : { label: yes, cls: probably || likely ? "text-accent" : "text-success" }
       : {
           label: on.length > 0 ? `No Starlink on ${on.join(" or ")}` : "No Starlink",
           cls: "text-muted",
         };
+  }
+  if (d.last_seen !== undefined) return { label: "Not sure yet", cls: "text-muted" };
+  // Every plane that can fly the number has it, whichever one is assigned.
+  if (p !== null && p >= 1 && d.confidence === "type" && !d.airline_count) {
+    return { label: "Starlink", cls: "text-success" };
   }
   if (p !== null && d.basis && p === 0) return { label: "Unlikely", cls: "text-muted" };
   if (p !== null) {
@@ -302,7 +360,7 @@ function verdictLabel(d: CheckAnyBody): AnswerLead {
  */
 export function checkAnyLead(d: CheckAnyBody, community: boolean): AnswerLead | null {
   if (d.error || community) return null;
-  const stated = d.airline_statement ? STATEMENT_LABELS[d.airline_statement.answer] : undefined;
+  const stated = statementLabel(d.airline_statement);
   if (d.airline_statement && stated) {
     return { label: stated[0], cls: stated[1] === "text-accent" ? "text-accent" : "text-muted" };
   }
@@ -334,7 +392,8 @@ export function checkPageLink(
 ): string {
   const page = checkPageHref(d, pages, raw, date);
   if (!page) return "";
-  return `<a href="${esc(page.href)}"${sisterLinkAttr(page.href)} class="mt-1 block py-2 text-accent hover:underline">See ${esc(page.fn)} on ${esc(page.site)} →</a>`;
+  const back = `/?${new URLSearchParams({ flight_number: page.fn, date })}`;
+  return `<a href="${esc(page.href)}"${sisterLinkAttr(page.href)} data-hand-off="${esc(back)}" class="mt-1 block py-2 text-accent hover:underline">See ${esc(page.fn)} on ${esc(page.site)} →</a>`;
 }
 
 const FLIGHT_ZERO = /^(?:[A-Z0-9]{2}|[A-Z]{3,})0+$/;
@@ -586,6 +645,13 @@ function wireCheckAny(form: HTMLFormElement, hand: AirportReader, onChecked?: On
       history.replaceState(null, "", to);
     }
   };
+  // The hub's address of a flight another site of ours answers moves on to
+  // that site, so Back from there would only go forward again. The bar takes
+  // the form's own address first, holding the number and the day.
+  out.addEventListener("click", (e) => {
+    const link = (e.target as Element | null)?.closest?.("a[data-hand-off]");
+    if (link instanceof HTMLElement) showAddress(link.dataset.handOff ?? null);
+  });
   let pages: CheckPages = {};
   try {
     pages = JSON.parse(form.dataset.checkPages ?? "{}");
@@ -715,7 +781,9 @@ function wireCheckAny(form: HTMLFormElement, hand: AirportReader, onChecked?: On
         const by = d.airline_statement?.by;
         // SAS909 typed opens SK's box, as SK909 does.
         const code = d.airline_statement ? carrierCode(designatorFlight(typed, callsigns)) : null;
-        route.show(by === undefined ? code : null);
+        // Airports bring a partner's number no answer.
+        const partners = isPartnerNumber(designatorFlight(typed, callsigns));
+        route.show(by === undefined && !partners ? code : null);
         type.show(by === "aircraft_type" ? code : null);
         if (typeInput && by === "aircraft_type" && code) {
           typeInput.placeholder = typeExamples[code] ?? servedTypeExample;

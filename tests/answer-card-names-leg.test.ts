@@ -215,8 +215,7 @@ describe("a partial yes's other leg, which the card names with its plane", () =>
   test("the other leg's swap gets a note naming that leg", async () => {
     const { text } = await bodyOf(createApp(partialYes()), page, UA_HOST);
     const c = card(text);
-    expect(c).toContain("The other leg that day");
-    expect(c).toContain("N33333");
+    expect(c).toMatch(/Denver → Newark Route DEN → EWR Aircraft N33333/);
     const shown = notes(text);
     expect(shown).toHaveLength(1);
     expect(shown[0]).toMatch(

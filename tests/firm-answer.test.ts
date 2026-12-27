@@ -13,6 +13,7 @@ import type { AssignedDeparture, FlightFacts } from "../src/components/check-fli
 import { clampMetaDescription, createApp } from "../src/server/app";
 import { airportLocalDate } from "../src/utils/airport-tz";
 import { addFleet, addFlight, addPlane, makeSyntheticDb, req } from "./helpers";
+import { expectLastingDescription } from "./lasting-description";
 
 const UA_HOST = "unitedstarlinktracker.com";
 const NOW = Math.floor(Date.now() / 1000);
@@ -27,8 +28,10 @@ function verifiedTail(db: Db, tail: string) {
   addFleet(db, tail, "confirmed", { aircraftType: "ERJ-175", verifiedWifi: "Starlink" });
 }
 
+/** Read as another system months after the sheet listed it, long enough ago
+ * that its own page answers No. */
 function settledNoTail(db: Db, tail: string, wifi: string) {
-  addPlane(db, tail, null, { aircraft: "ERJ-175" });
+  addPlane(db, tail, wifi, { aircraft: "ERJ-175" });
   addFleet(db, tail, "negative", { aircraftType: "ERJ-175", verifiedWifi: wifi });
 }
 
@@ -81,7 +84,8 @@ describe("flight page opening", () => {
     const { html, rest } = await page(db);
     const href = `/check-flight/${FN}/${airportLocalDate("DEN", T)}#flight-calendar`;
     expect(html).toContain(`href="${href}"`);
-    expect(rest.join(" ")).toContain("Add this departure to your calendar");
+    // By its date: the lines above name another day too.
+    expect(rest.join(" ")).toMatch(/Add the [A-Z][a-z]{2} \d{1,2} departure to your calendar/);
     const target = await (await app.dispatch(req(href.split("#")[0], UA_HOST))).text();
     expect(target).toContain('id="flight-calendar"');
     db.close();
@@ -199,11 +203,10 @@ describe("flight page opening", () => {
   });
 });
 
-// The search description is what a searcher reads before the page. Where the
-// page opens with a firm answer it says that answer, in the opening's own
-// words for the answer, the tail and the aircraft; where the page opens with
-// odds it keeps them.
-describe("flight page search description", () => {
+// Where the page opens with a firm answer, a shared link says that answer, in
+// the opening's own words for the answer, the tail and the aircraft. The search
+// description, which a search engine shows for weeks, never does.
+describe("flight page share text and search description", () => {
   /** "is assigned N601UX, an E175 with Starlink Wi-Fi." */
   const assignedClause = (sentence: string) => sentence.match(/is assigned .*?\.(?= |$)/)?.[0];
   const answerWord = (sentence: string) => sentence.match(/^(Yes|No|Likely yes|Probably): /)?.[1];
@@ -215,44 +218,42 @@ describe("flight page search description", () => {
   ];
 
   test.each(cases)(
-    "a firm %s opening is the description's answer too",
+    "a firm %s opening is the share text's answer too, and never the search description's",
     async (_name, seed, tail) => {
       const db = makeSyntheticDb();
       seed(db);
       addFlight(db, tail, FN, "DEN", T, { arrivalAirport: "EWR", lastUpdated: SEEN });
       const { opening, description, ogDescription } = await page(db);
       expect(answerWord(opening)).toBeDefined();
-      for (const said of [description, ogDescription]) {
-        expect(answerWord(said)).toBe(answerWord(opening) as string);
-        // The page dates the listing in a sentence of its own; the description has
-        // room to say only that it is one.
-        const unverified = " listed with Starlink Wi-Fi that we have not verified yet";
-        expect(said.includes(unverified)).toBe(answerWord(opening) === "Probably");
-        expect(assignedClause(said)?.replace(unverified, "")).toBe(
-          assignedClause(opening) as string
-        );
-        expect(said).toContain(` ${FN} DEN–EWR on `);
-        expect(said).toMatch(/: as of [A-Z][a-z]{2} \d{1,2}, \d{2}:\d{2} UTC, /);
-        expect(said).toContain(localYear("DEN", T));
-        expect(said).not.toMatch(/odds|%/);
-        expect(said).not.toContain("…");
-      }
+      const said = ogDescription;
+      expect(answerWord(said)).toBe(answerWord(opening) as string);
+      // The page dates the listing in a sentence of its own; the share text has
+      // room to say only that it is one.
+      const unverified = " listed with Starlink Wi-Fi that we have not verified yet";
+      expect(said.includes(unverified)).toBe(answerWord(opening) === "Probably");
+      expect(assignedClause(said)?.replace(unverified, "")).toBe(assignedClause(opening) as string);
+      expect(said).toContain(` ${FN} DEN–EWR on `);
+      expect(said).toMatch(/: as of [A-Z][a-z]{2} \d{1,2}, \d{2}:\d{2} UTC, /);
+      expect(said).toContain(localYear("DEN", T));
+      expect(said).not.toMatch(/odds|%/);
+      expect(said).not.toContain("…");
+      expectLastingDescription(description);
       db.close();
     }
   );
 
-  test("with nothing assigned the description keeps the odds the page opens with", async () => {
+  test("with nothing assigned the page opens with odds, and no text names a plane", async () => {
     const db = makeSyntheticDb();
     verifiedTail(db, "N601UX");
     addFlight(db, "N601UX", FN, "DEN", NOW + 96 * 3600, { arrivalAirport: "EWR" });
-    const { opening, description } = await page(db);
+    const { opening, description, ogDescription } = await page(db);
     expect(opening).not.toMatch(/^(Yes|No|Likely yes|Probably): as of/);
-    expect(description).toStartWith(`Does United Airlines ${FN}`);
-    expect(description).not.toContain("is assigned");
+    expect(ogDescription).not.toContain("is assigned");
+    expectLastingDescription(description);
     db.close();
   });
 
-  test("a firm description stays inside the length odds descriptions are cut to, and adds no keyword", async () => {
+  test("an assigned plane changes no title, keyword or search description", async () => {
     const firmDb = makeSyntheticDb();
     verifiedTail(firmDb, "N601UX");
     addFlight(firmDb, "N601UX", FN, "DEN", T, { arrivalAirport: "EWR", lastUpdated: SEEN });
@@ -263,8 +264,7 @@ describe("flight page search description", () => {
     addFlight(oddsDb, "N601UX", FN, "DEN", NOW + 96 * 3600, { arrivalAirport: "EWR" });
     const odds = await page(oddsDb);
     oddsDb.close();
-    // An odds description with a figure in it runs past 158 and is cut there.
-    expect(firm.description.length).toBeLessThanOrEqual(158);
+    expect(firm.description).toBe(odds.description);
     expect(firm.keywords).toBe(odds.keywords);
     expect(firm.html.match(/<title>[^<]*<\/title>/)?.[0]).toBe(
       odds.html.match(/<title>[^<]*<\/title>/)?.[0] as string
