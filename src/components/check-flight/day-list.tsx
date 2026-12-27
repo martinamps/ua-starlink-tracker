@@ -60,6 +60,10 @@ export function DayList({
   const namesLeg = legFirst || flight.routes.length > 1;
   const other = otherDatesWord(flight);
   const asked = lookedUp ? flight.unheld?.[0] : undefined;
+  // Where every plane that flies the number is alike, a day with no plane held
+  // has the answer that its own page gives. A plane looked up and logged for
+  // the day is that page's to answer from.
+  const settled = typeSettled(flight) ? usualAnswer(flight).figure : null;
   return (
     // Kept out of a search engine's snippet: the sentences below are the text
     // it may quote, and a kept copy of a day's yes or no is soon untrue.
@@ -83,12 +87,18 @@ export function DayList({
               </span>
               <span className="sr-only">: </span>
               <span className="min-w-0 flex-1">
-                {day.departures.length === 0 && (
-                  <Unknown href={`/check-flight/${fn}/${day.date}`} date={day.date} />
-                )}
+                {day.departures.length === 0 &&
+                  (settled ? (
+                    <strong className="block font-semibold text-primary">{settled}</strong>
+                  ) : (
+                    <Unknown href={`/check-flight/${fn}/${day.date}`} date={day.date} />
+                  ))}
                 {day.departures.map((d) => {
                   const first = !!asked && d.unheld === asked;
                   const several = day.departures.length > 1;
+                  const unknown =
+                    !first && !d.answer && !d.cancelled && !d.unheld?.cancelled && !d.unheld?.named;
+                  const word = unknown && settled ? settled : wordOf(d);
                   const places =
                     d.origin && d.destination && routePlaceNames(d.origin, d.destination);
                   const leg = namesLeg && (places || first) && (
@@ -105,14 +115,14 @@ export function DayList({
                   return (
                     <span key={`${d.origin}${d.at}`} className="block [&+&]:mt-2">
                       {legFirst && leg}{" "}
-                      {!first && !d.answer && !d.cancelled && !d.unheld?.cancelled ? (
+                      {!first && word === "Not known yet" ? (
                         <Unknown href={link} date={day.date} short={several} />
                       ) : (
                         <strong
                           id={first ? "next-flight-word" : undefined}
                           className="block font-semibold text-primary"
                         >
-                          {wordOf(d)}
+                          {word}
                         </strong>
                       )}{" "}
                       {!legFirst && leg}

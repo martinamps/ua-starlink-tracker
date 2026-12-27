@@ -402,6 +402,41 @@ describe("the lines on the page", () => {
     expect(p.lines[1]).toMatch(/^Saturday Dec 5: (Listed as|May be) cancelled/);
   });
 
+  test("where every plane that flies the number has Starlink, a day not held says yes, as its page does", async () => {
+    const d = seeded();
+    addPlane(d, "N623QX", "Starlink", { aircraft: "ERJ-175", airline: "AS" });
+    addFleet(d, "N623QX", "confirmed", {
+      aircraftType: "ERJ-175",
+      verifiedWifi: "Starlink",
+      airline: "AS",
+    });
+    addFlight(d, "N623QX", "AS2003", "SEA", TODAY, {
+      arrivalAirport: "GEG",
+      lastUpdated: NOW - 1800,
+      airline: "AS",
+    });
+    const host = "alaskastarlinktracker.com";
+    const p = await page(d, "/check-flight/AS2003", host);
+    expect(p.lines[0]).toMatch(/^Friday Dec 4: Yes/);
+    expect(p.lines[1]).toBe("Saturday Dec 5: Yes");
+    expect(p.lines[2]).toMatch(/^Other dates: Yes/);
+    expect((await page(d, "/check-flight/AS2003/2026-12-05", host)).html).toMatch(
+      /<h2[^>]*>Yes[^<]*every aircraft that flies AS2003 has Starlink/
+    );
+  });
+
+  test("the last flight of a day is named, also past the five departures the page lists", async () => {
+    const d = seeded();
+    for (const day of [0, 1]) {
+      hold(d, "N601UX", TODAY + day * DAY);
+      hold(d, "N601UX", TODAY + day * DAY + 5 * HOUR, "EWR", "BOS");
+      hold(d, "N601UX", TODAY + day * DAY + 8 * HOUR, "BOS", "ORD");
+    }
+    const p = await page(d);
+    expect(p.lines[0]).toMatch(/Denver to Newark.*Newark to Boston.*Boston to Chicago/);
+    expect(p.lines[1]).toMatch(/Denver to Newark.*Newark to Boston.*Boston to Chicago/);
+  });
+
   test("a dated page has no such lines, and neither has a page that opens on odds", async () => {
     const d = seeded();
     hold(d, "N601UX", TODAY);

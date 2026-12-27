@@ -5500,15 +5500,15 @@ function buildFlightFacts(
   // One row per physical departure, newest assignment first, then the same
   // equipped test the date lookup answers with: a swap onto a non-Starlink
   // tail replaces the stale Starlink row instead of listing both.
-  const slots = reader
+  const allSlots = reader
     .getDepartureSlots({
       from: now,
       to: now + DEPARTURE_WINDOW_HOURS * 3600,
       partners: true,
       flightNumbers: variants,
     })
-    .filter((f) => AIRPORT_CODE_RE.test(f.departure_airport))
-    .slice(0, 5);
+    .filter((f) => AIRPORT_CODE_RE.test(f.departure_airport));
+  const slots = allSlots.slice(0, 5);
   const stored = opts.storedSightings
     ? storedDepartures(cfg, reader, flightNumber, slots, now).filter(
         (d) => d.departure <= now + DEPARTURE_WINDOW_HOURS * 3600
@@ -5646,8 +5646,9 @@ function buildFlightFacts(
                 now + DEPARTURE_WINDOW_HOURS * 3600
               )
             : [],
+        // Past the five the list below shows: a day's last leg can be the sixth.
         held: [
-          ...slots
+          ...allSlots
             .filter((s) => onLeg(s, leg))
             .flatMap((s) =>
               s.arrival_airport
