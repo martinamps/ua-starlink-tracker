@@ -568,6 +568,55 @@ function tailDates(text: string, flights: FlightHit[], dates: DateHit[]): Map<Da
   return tails;
 }
 
+/** "SFO → EWR", "SFO-EWR", "SFO to EWR", after whatever stands before it. */
+const PAIR =
+  /(^|[^A-Za-z0-9])([A-Z]{3})\s*(?:→|⟶|➔|➝|⇒|=>|-+>?|–|—|>|\/|\s(?:to|TO|To)\s)\s*([A-Z]{3})(?![A-Za-z0-9])/g;
+
+const SEAT = String.raw`\d{1,3}[A-L](?![A-Za-z0-9])`;
+/** Text that ends in the label a list of seats opens with: "Seats: ", or
+ * "Seats: 24C (" where each seat comes before its flight. "Seat 24C SFO-EWR"
+ * is one flight's own seat, then its route, and an empty "Seat:" at a line's
+ * end is one flight's too. */
+const SEATS_LABEL = new RegExp(
+  String.raw`(?:\b[Ss]eat(?:[ \t]+[Aa]ssignment)?[ \t]*:?[ \t]*|\b(?:[Ss]eats|SEATS|[Ss]eat[ \t]+[Aa]ssignments)[ \t]*:?\s*(?:${SEAT}[ \t]*\(?)?)$`
+);
+/** A pair with its seat, or the dashes that stand for none, on either side of it. */
+const SEAT_AFTER = new RegExp(String.raw`^\)?[ \t]*(?:-{2,}|${SEAT})`);
+const SEAT_BEFORE = new RegExp(String.raw`(?:^|[^A-Za-z0-9])${SEAT}[ \t]*\(?$`);
+
+/**
+ * The text with the airports of its seat lists blanked. United's receipt ends
+ * with one entry per flight of the whole trip, some beside another label:
+ *
+ *   eTicket number: …      Seats: YVR-SFO 24C
+ *   Frequent Flyer: …             SFO-YVR -----
+ *
+ * They follow the last flight, whose route the first of them would become. A
+ * list runs from its label to the next flight; a pair in it with no seat is an
+ * entry only straight after another. "Seats" can also head a table's last
+ * column: the pair under it, with a flight on its line, is that flight's route.
+ */
+function blankSeatLists(text: string, flights: FlightHit[]): string {
+  let out = text;
+  let last: { end: number } | null = null;
+  for (const m of text.matchAll(PAIR)) {
+    const start = after(m, m[1]);
+    const end = (m.index ?? 0) + m[0].length;
+    if (last && flights.some((f) => f.start >= (last?.end ?? 0) && f.start < start)) last = null;
+    const lead = text.slice(Math.max(last?.end ?? 0, start - 40), start);
+    const seat = text.slice(end, end + 12).match(SEAT_AFTER)?.[0];
+    const rowOf = flights.find((f) => f.start >= end);
+    const inRow = !seat && rowOf && !text.slice(end, rowOf.start).includes("\n");
+    const entry = last
+      ? seat || /^[\s,;/|·]*$/.test(lead) || SEAT_BEFORE.test(lead) || SEATS_LABEL.test(lead)
+      : !inRow && SEATS_LABEL.test(lead);
+    if (!entry) continue;
+    out = `${out.slice(0, start)}${text.slice(start, end).replace(/\S/g, " ")}${out.slice(end)}`;
+    last = { end: end + (seat?.length ?? 0) };
+  }
+  return out;
+}
+
 function findAirports(text: string, starts: number[], airport: AirportReader): AirportHit[] {
   const hits: AirportHit[] = [];
   const known = (code: string) => (NOT_AIRPORTS.has(code) ? null : airport(code));
@@ -580,10 +629,7 @@ function findAirports(text: string, starts: number[], airport: AirportReader): A
     const [from, to] = [known(o), known(d)];
     if (from && to && from !== to) add(start, [from, to]);
   };
-  // "SFO → EWR", "SFO-EWR", "SFO to EWR": a pair, in its order.
-  const pair =
-    /(^|[^A-Za-z0-9])([A-Z]{3})\s*(?:→|⟶|➔|➝|⇒|=>|-+>?|–|—|>|\/|\s(?:to|TO|To)\s)\s*([A-Z]{3})(?![A-Za-z0-9])/g;
-  for (const m of text.matchAll(pair)) pairAt(after(m, m[1]), m[2], m[3]);
+  for (const m of text.matchAll(PAIR)) pairAt(after(m, m[1]), m[2], m[3]);
   // An itinerary's run-together pair, after the date or the flight it is
   // for: "UA 1234 Y 23DEC SFOEWR HK1".
   const gds =
@@ -722,7 +768,7 @@ export function readBookingText(
   const onFlights = found.dates.filter((d) => !flights.some((f) => overlaps(f, d)));
   const tails = tailDates(text, flights, onFlights);
   const dates = onFlights.filter((d) => !tails.has(d));
-  const airports = findAirports(text, starts, airport).filter(
+  const airports = findAirports(blankSeatLists(text, flights), starts, airport).filter(
     (a) => !flights.some((f) => overlaps(f, a)) && !dates.some((d) => overlaps(d, a))
   );
   // A date on another flight's line still says which side the text writes
