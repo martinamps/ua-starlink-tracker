@@ -224,7 +224,7 @@ describe("United's methodology: whose word wins", () => {
       "read Starlink at least three times, over three days or more, stays in while the spreadsheet lists it"
     );
     expect(UA_RECONCILE_SENTENCE).toContain(
-      "comes out after 30 days with no Starlink read and at least ten reads of another system"
+      "comes out after at least ten reads of another system, the newest of them 30 days or more after its last Starlink read"
     );
   });
 

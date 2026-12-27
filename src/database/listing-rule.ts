@@ -206,7 +206,7 @@ export function settleListings(
       let countFrom: number | null = null;
       if (!r.read_decides) {
         const service = serviceOf(r, now);
-        const since = readsSince(db, r.tail, Math.max(r.listed_at, service?.begun ?? 0), now);
+        const since = readsSince(db, r.tail, Math.max(r.listed_at, service?.begun ?? 0));
         hold = listingHold(
           {
             listedAt: r.listed_at,
@@ -254,8 +254,7 @@ function serviceOf(r: ListingRow, now: number): { begins: number; begun: number 
 function readsSince(
   db: Database,
   tail: string,
-  from: number,
-  now: number
+  from: number
 ): Pick<ListingFacts, "starlinkSince" | "starlinkNewest" | "otherSince"> {
   const read = (where: string) =>
     db
@@ -284,8 +283,8 @@ function readsSince(
   const none = read(`${UNITED_OTHER_READ_WHERE} AND TRIM(wifi_provider) = 'None'`);
   if (!none) return { ...starlink, otherSince: false };
   const flap = db
-    .query(`SELECT ${regionalFlapSql("tail_number = ?1 AND airline = 'UA'", "?2")} AS holds`)
-    .get(tail, now) as { holds: number };
+    .query(`SELECT ${regionalFlapSql("tail_number = ?1 AND airline = 'UA'")} AS holds`)
+    .get(tail) as { holds: number };
   return { ...starlink, otherSince: flap.holds !== 1 };
 }
 
