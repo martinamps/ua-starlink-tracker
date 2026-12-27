@@ -494,8 +494,9 @@ describe("a plane that a look-up finds for the day", () => {
       {
         tail_number: tail,
         aircraft_model: model,
-        departure_time: now + DAY,
-        arrival_time: now + DAY + 8 * 3600,
+        // Noon UTC, so it leaves Frankfurt on the day asked at any hour of the run.
+        departure_time: utc(`${SOON}T12:00:00Z`),
+        arrival_time: utc(`${SOON}T20:00:00Z`),
         origin: "FRA",
         destination: "IAD",
       },
