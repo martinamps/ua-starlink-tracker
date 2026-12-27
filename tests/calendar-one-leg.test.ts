@@ -156,6 +156,7 @@ describe("the entry of the leg on the page", () => {
     expect(second).toMatchObject({ ...times(B), name: "Starlink Watch UA540 DEN→SFO" });
     expect(second.title).toContain("DEN→SFO · No Starlink (N1NO");
     expect(second.said).not.toContain("N1YES");
+    expect(second.said).toContain(`/check-flight/${FN}/${DATE}${DEN_SFO}`);
   });
 
   test("is the one all three of the page's buttons ask for", async () => {
