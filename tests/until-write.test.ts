@@ -9,13 +9,14 @@ import { afterEach, beforeEach, describe, expect, setSystemTime, test } from "bu
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { AIRLINES } from "../src/airlines/registry";
+import { AIRLINES, enabledAirlines } from "../src/airlines/registry";
 import { plannerStoredNo } from "../src/api/check-flight-core";
 import { logFlightAssignments } from "../src/database/assignment-log";
 import { getObservationAnchor } from "../src/database/database";
 import { createReaderFactory } from "../src/database/reader";
 import { DAY_SEC, unixNow } from "../src/database/sql/windows";
-import { untilWrite } from "../src/database/until-write";
+import { untilWrite, writeQatar } from "../src/database/until-write";
+import { ingestQatarSchedule } from "../src/scripts/qatar-schedule-ingester";
 import { planRoute } from "../src/scripts/starlink-predictor";
 import { flightDateWindow } from "../src/utils/airport-tz";
 import { addFleet, addPlane, makeFreshDb, snapshotInMemory, utc } from "./helpers";
@@ -227,6 +228,217 @@ test("a search answers the same after others as it does alone", () => {
   expect(asks.map(ask)).toEqual(alone);
   expect(new Set(alone).size).toBeGreaterThan(asks.length / 2);
   db.close();
+});
+
+describe("what every flight page of a site repeats", () => {
+  const listed = "N501UA";
+  let db: Database;
+  let reader: ReturnType<ReturnType<typeof createReaderFactory>>;
+  const readsViasat = (now: number, daysListed: number) => {
+    db.query(
+      `INSERT INTO starlink_verification_log (tail_number, source, checked_at, has_starlink, wifi_provider, tail_confirmed, airline)
+       VALUES (?, 'united', ?, 0, 'Viasat', 1, 'UA')`
+    ).run(listed, now - 60);
+    db.query(
+      "UPDATE starlink_planes SET verified_wifi = 'Viasat', verified_at = ?, DateFound = ? WHERE TailNumber = ?"
+    ).run(now - 60, isoDay(now - daysListed * DAY_SEC), listed);
+  };
+  const lists = () => ({
+    unverified: [...reader.getUnverifiedTails()],
+    count: reader.countStarlinkPlanes(),
+    stats: reader.getFleetStats(),
+    waiting: reader.getUnconfirmedListing(listed)?.last_read_wifi ?? null,
+    recordsSince: reader.getOldestAssignmentDate(),
+  });
+  const queries = (run: () => unknown) => {
+    const real = db.query.bind(db);
+    let n = 0;
+    db.query = ((sql: string) => {
+      if (/FROM (starlink_planes|flight_assignment_log|flown_assignments)/.test(sql)) n++;
+      return real(sql);
+    }) as typeof db.query;
+    try {
+      run();
+    } finally {
+      db.query = real;
+    }
+    return n;
+  };
+
+  beforeEach(() => {
+    db = makeFreshDb();
+    reader = createReaderFactory(db)("UA");
+    addPlane(db, listed);
+    addPlane(db, "N502UA", "Starlink");
+  });
+  afterEach(() => db.close());
+
+  test("is read once until the next write", () => {
+    const first = lists();
+    expect(queries(() => expect(lists()).toEqual(first))).toBe(0);
+    addFleet(db, "N777UA", "unknown");
+    expect(queries(lists)).toBeGreaterThan(0);
+  });
+
+  test("a listing that waits is told for the day and the airline asked about", () => {
+    const now = unixNow();
+    readsViasat(now, 33);
+    expect(reader.getUnconfirmedListing(listed, now - 10 * DAY_SEC)).not.toBeNull();
+    expect(reader.getUnconfirmedListing(listed, now)).toBeNull();
+    expect(
+      createReaderFactory(db)("AS").getUnconfirmedListing(listed, now - 10 * DAY_SEC)
+    ).toBeNull();
+  });
+
+  test("a plane read, listed or flown is in the very next page", () => {
+    expect(lists()).toMatchObject({
+      unverified: [listed],
+      count: 2,
+      stats: { mainline: { starlink: 2, unverified: 1 } },
+      waiting: null,
+      recordsSince: null,
+    });
+
+    const now = unixNow();
+    readsViasat(now, 3);
+    expect(lists()).toMatchObject({
+      unverified: [],
+      count: 1,
+      stats: { mainline: { starlink: 1, unverified: 0 } },
+      waiting: "Viasat",
+    });
+
+    db.query("DELETE FROM starlink_planes WHERE TailNumber = ?").run(listed);
+    expect(lists()).toMatchObject({ count: 1, waiting: null });
+
+    const leg = { departure_airport: "ORD", arrival_airport: "GRR", flight_number: "UA5406" };
+    const times = { departure_time: now + 3600, arrival_time: now + 7200 };
+    logFlightAssignments(db, "UA", "N502UA", [{ ...leg, ...times }], now);
+    expect(lists().recordsSince).not.toBeNull();
+  });
+});
+
+describe("a write of Qatar's schedule read", () => {
+  let db: Database;
+  let reads: number;
+  const kept = (pastQatar: boolean) => {
+    const before = reads;
+    untilWrite(db, "k", () => reads++, pastQatar);
+    return reads === before;
+  };
+  const insert = () => db.query("INSERT INTO t VALUES (1)").run();
+  beforeEach(() => {
+    db = new Database(":memory:");
+    db.exec("CREATE TABLE t (x INTEGER)");
+    reads = 0;
+    kept(true);
+    kept(false);
+  });
+
+  test("ends the reads that go through Qatar's rows, and no others", () => {
+    writeQatar(db, insert);
+    expect([kept(true), kept(false)]).toEqual([true, false]);
+    expect([kept(true), kept(false)]).toEqual([true, true]);
+  });
+
+  test("any other write ends both, before it and after it", () => {
+    insert();
+    writeQatar(db, insert);
+    expect([kept(true), kept(false)]).toEqual([false, false]);
+    writeQatar(db, insert);
+    insert();
+    expect([kept(true), kept(false)]).toEqual([false, false]);
+    expect([kept(true), kept(false)]).toEqual([true, true]);
+  });
+
+  test("counts once inside another", () => {
+    writeQatar(db, () => {
+      insert();
+      writeQatar(db, insert);
+      insert();
+    });
+    expect(kept(true)).toBe(true);
+    insert();
+    expect(kept(true)).toBe(false);
+  });
+
+  test("hides no later write when it is undone", () => {
+    const undone = db.transaction(() => {
+      insert();
+      throw new Error("undone");
+    });
+    expect(() => writeQatar(db, () => undone())).toThrow("undone");
+    expect(kept(true)).toBe(true);
+    insert();
+    expect(kept(true)).toBe(false);
+  });
+
+  test("a whole read leaves United's answers kept, and ends Qatar's", async () => {
+    const site = makeFreshDb();
+    const readerOf = createReaderFactory(site);
+    const begun = { UA: 0, QR: 0 };
+    let calls = 0;
+    await ingestQatarSchedule(
+      site,
+      async (origin, destination) => {
+        calls++;
+        for (const scope of ["UA", "QR"] as const)
+          readerOf(scope).untilWrite("k", () => begun[scope]++);
+        const at = unixNow() + DAY_SEC;
+        return [
+          {
+            flightNumber: `${calls}`,
+            equipmentCode: "77W",
+            departureAirport: origin,
+            arrivalAirport: destination,
+            flightStatus: "SCHEDULED",
+            scheduledDeparture: at,
+            scheduledArrival: at + 3600,
+          },
+        ];
+      },
+      undefined,
+      { delayMs: 0, now: Date.now() }
+    );
+    expect(calls).toBeGreaterThan(100);
+    expect(begun).toEqual({ UA: 1, QR: calls });
+    site.close();
+  });
+
+  test("concerns nothing that is kept for the other airlines or the hub", () => {
+    const site = snapshotInMemory();
+    const asked: string[] = [];
+    for (const name of ["query", "prepare"] as const) {
+      const real = site[name].bind(site);
+      site[name] = ((sql: string) => {
+        asked.push(sql);
+        return real(sql);
+      }) as typeof site.query;
+    }
+    const others = enabledAirlines().filter((a) => a.code !== "QR");
+    for (const scope of [...others.map((a) => a.code), "ALL" as const]) {
+      const code = scope === "ALL" ? "UA" : scope;
+      const reader = createReaderFactory(site)(scope);
+      expect(reader.airlines).not.toContain("QR");
+      getObservationAnchor(site, code);
+      reader.getUnverifiedTails();
+      reader.countStarlinkPlanes();
+      reader.getFleetStats();
+      reader.getUnconfirmedListing("N1");
+      reader.getOldestAssignmentDate();
+      const trip = site
+        .query("SELECT origin AS a, destination AS b FROM flight_routes WHERE flight_number LIKE ?")
+        .get(`${code}%`) as { a: string; b: string } | null;
+      if (trip)
+        planRoute(reader, trip.a, trip.b, {
+          targetDateUnix: unixNow() + DAY_SEC,
+          storedNo: plannerStoredNo(AIRLINES[code], reader),
+        });
+    }
+    expect(asked.length).toBeGreaterThan(50);
+    expect(asked.filter((sql) => /qatar_/.test(sql))).toEqual([]);
+    site.close();
+  });
 });
 
 test("one airline's reads are never another's", () => {

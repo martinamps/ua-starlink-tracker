@@ -828,6 +828,8 @@ function buildReader(db: Database, scope: Scope): ScopedReader {
   const listingMemo = memo<ReadonlyMap<string, number | null>>(OUTLOOK_MEMO);
   const routeOutlookCache = lruCache<RouteOutlookResult | null>(ROUTE_OUTLOOK_CACHE);
   const programmePartners = scope !== "ALL" && Boolean(AIRLINES[scope]?.programmePartners);
+  const kept = <T>(key: string, read: () => T): T =>
+    untilWrite(db, `${scope}|${key}`, read, !airlines.includes("QR"));
   const rolloutOutlook = (): AirlineOutlook | null =>
     scope === "ALL" || !hasBacktestedOutlook(scope)
       ? null
@@ -837,14 +839,15 @@ function buildReader(db: Database, scope: Scope): ScopedReader {
     airlines,
     getStarlinkPlanes: () => getStarlinkPlanes(db, airlines),
     getListedTierTails: () => getListedTierTails(db, airlines),
-    getUnverifiedTails: () => {
-      const read = airlines.filter((code) => {
-        const cfg = AIRLINES[code];
-        return !!cfg && verifierReadsWifi(cfg);
-      });
-      return new Set(read.length > 0 ? getListedTierTails(db, read) : []);
-    },
-    countStarlinkPlanes: () => countStarlinkPlanes(db, airlines),
+    getUnverifiedTails: () =>
+      kept("unverifiedTails", () => {
+        const read = airlines.filter((code) => {
+          const cfg = AIRLINES[code];
+          return !!cfg && verifierReadsWifi(cfg);
+        });
+        return new Set(read.length > 0 ? getListedTierTails(db, read) : []);
+      }),
+    countStarlinkPlanes: () => kept("starlinkCount", () => countStarlinkPlanes(db, airlines)),
     getAirlineByTail: () => getAirlineByTail(db, airlines),
     getRecentInstalls: (limit, perAirlineCap) =>
       getRecentInstalls(db, airlines, limit, perAirlineCap),
@@ -865,7 +868,8 @@ function buildReader(db: Database, scope: Scope): ScopedReader {
     // FleetStats shape is subfleet-specific (express/mainline); there is no
     // hub aggregate — null forces callers to handle the hub case explicitly
     // instead of receiving one airline's stats as the hub's.
-    getFleetStats: () => (scope === "ALL" ? null : getFleetStats(db, scope)),
+    getFleetStats: () =>
+      scope === "ALL" ? null : kept("fleetStats", () => getFleetStats(db, scope)),
     getFleetRoster: () => (scope === "ALL" ? [] : getFleetRoster(db, scope)),
     getTotalCount: () =>
       scope === "ALL"
@@ -981,7 +985,7 @@ function buildReader(db: Database, scope: Scope): ScopedReader {
     getVerificationSummary: () => getVerificationSummary(db, airlines),
     getWifiMismatches: () => getWifiMismatches(db, airlines),
 
-    untilWrite: (key, read) => untilWrite(db, `${scope}|${key}`, read),
+    untilWrite: kept,
     getVerificationObservations: () => getVerificationObservations(db, airlines),
     getAdsbFlightDraws: (since) => (scope === "UA" ? getAdsbFlightDraws(db, since) : []),
     getAdsbFlightDrawsFor: (fn, since) =>
@@ -1078,7 +1082,8 @@ function buildReader(db: Database, scope: Scope): ScopedReader {
     getTailStarlinkFlag: (tail, airline) => tailStarlinkFlag(db, tail, airline),
     getFlownAssignmentHistory: (v, d) =>
       getFlownAssignmentHistory(db, withOperatingPartners(airlines), v, d),
-    getOldestAssignmentDate: () => getOldestAssignmentDate(db, airlines),
+    getOldestAssignmentDate: () =>
+      kept("oldestAssignment", () => getOldestAssignmentDate(db, airlines)),
     getListedSince: (tail) => getListedSince(db, withOperatingPartners(airlines), tail),
     getHeldLegDays: (v, from, to) =>
       getHeldLegDays(db, withOperatingPartners(airlines), v, from, to),
