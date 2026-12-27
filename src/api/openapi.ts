@@ -250,7 +250,14 @@ const SCHEMAS: Record<string, Schema> = {
       ),
       last_seen: LAST_SEEN(),
       message: str("The answer in one or two sentences."),
-      method: str("`fr24_tail_lookup` when the aircraft came from a live lookup."),
+      method: str(
+        "`fr24_tail_lookup` when the aircraft came from a live lookup, or, with `read_back`, from an earlier one."
+      ),
+      read_back: obj(
+        { seen_at: int(UNIX), lookup: str("`busy` or `failed`") },
+        ["seen_at", "lookup"],
+        "Set when the live lookup was refused by our own limits (`busy`) or failed, and the answer is from the last one that worked: when that one saw the aircraft on the flight. Absent otherwise."
+      ),
       first_read: obj(
         {},
         [],

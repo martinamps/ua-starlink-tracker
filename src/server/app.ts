@@ -214,6 +214,7 @@ import {
   parseLegQuery,
   partField,
   plannerStoredNo,
+  readBackField,
   recordFlightLookup,
   recordLegScope,
   recordPrediction,
@@ -1810,6 +1811,7 @@ function checkFlightBody(
         ...cancelledFields(verdict),
         ...partField(summary),
         ...notConfirmedField(verdict),
+        ...readBackField(verdict),
         flights: scheduledFlights(verdict).map((flight) =>
           checkFlightWireFlight({
             tail_number: flight.tail_number,
@@ -1856,6 +1858,7 @@ function checkFlightBody(
         ...cancelledFields(verdict),
         ...partField(summary),
         ...notConfirmedField(verdict),
+        ...readBackField(verdict),
         flights: verdict.starlink.map((s) =>
           checkFlightWireFlight({
             tail_number: s.tail_number,
@@ -1882,6 +1885,7 @@ function checkFlightBody(
         ...cancelledFields(verdict),
         ...partField(summary),
         ...notConfirmedField(verdict),
+        ...readBackField(verdict),
         flights: [],
         fallback: { segments: verdict.segments },
         ...sameDayAlternatives(reader, verdict, date),

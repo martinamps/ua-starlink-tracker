@@ -341,7 +341,7 @@ describe("the same flight moved to a plane we do follow", () => {
   test("is told on the new plane, read on it last", () => {
     const db = freshDb();
     read(db, "22 12:30", [INTO, UA793, ONWARD]);
-    read(db, "22 12:40", [UA793, ONWARD], OTHER);
+    read(db, "22 16:30", [UA793, ONWARD], OTHER);
     read(db, "22 17:10", [TO_HOUSTON, LATER]);
     const { label, ...rest } = said(db);
     expect(label).toEndWith(`flew on ${OTHER}`);

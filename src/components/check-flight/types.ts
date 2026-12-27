@@ -42,7 +42,7 @@ export interface FlightUpcomingDeparture {
   starlink: boolean;
   /** It passes on a listing our checks haven't verified. */
   probably?: boolean;
-  /** It passes on our list alone, at an airline whose yes says so (yesSaysBasis). */
+  /** It passes on our list alone, at an airline whose yes says so (yesBasis). */
   likely?: boolean;
   wifiLabel: string;
 }
@@ -350,7 +350,7 @@ export interface PlaneSwap {
   change: SwapStarlinkChange;
   /** One of the two counts on a listing our checks haven't verified. */
   probably?: true;
-  /** `to` is on our list alone, at an airline whose yes says so (yesSaysBasis). */
+  /** `to` is on our list alone, at an airline whose yes says so (yesBasis). */
   likely?: true;
   /** The swapped leg's airports (IATA), set only when the flight flies more
    * than one leg that day, so the note can say which one changed. */

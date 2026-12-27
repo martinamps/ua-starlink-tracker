@@ -74,7 +74,7 @@ import {
 import { airportCity } from "../utils/airport-places";
 import { airportTimezone, flightDateWindow, isHandPlacedAirportPair } from "../utils/airport-tz";
 import { routeBoardDateOk } from "../utils/board-date";
-import { flownConfirmed } from "../utils/ics";
+import { seenNearDeparture } from "../utils/ics";
 import { normalizeAirportCode, verdictSummary } from "./check-flight-core";
 import { resolveTailVerdict } from "./flight-verdict";
 import { type OddsNote, routeOddsNote } from "./odds-note";
@@ -104,7 +104,7 @@ export interface RouteFlightAssignment {
   /** With "listed", where our checks can verify a plane and haven't this one. */
   probably?: true;
   /** With "listed", where our list alone counts the plane and no check can
-   * confirm it: the flight page's "Likely yes" (yesSaysBasis). */
+   * confirm it: the flight page's "Likely yes" (yesBasis). */
   likely?: true;
   /** Without a Starlink answer: the community sheet lists the plane with it,
    * and our checks don't confirm it. The board then says "Not confirmed", as
@@ -114,7 +114,7 @@ export interface RouteFlightAssignment {
   past: boolean;
   /** "Thu Oct 9 · N37525", or "Sat Oct 3 · flew on N37525", or "was assigned
    * N37525" where our last sighting is too long before departure to say it
-   * flew (flownConfirmed, the dated page's own test). */
+   * flew (seenNearDeparture, the dated page's own test). */
   label: string;
 }
 
@@ -137,7 +137,7 @@ export interface RouteFlightHistory {
     /** Counted on a listing our checks haven't verified. */
     probably?: true;
     /** Last seen on it too long before departure to say it flew, as an
-     * assignment's label tells it (flownConfirmed). */
+     * assignment's label tells it (seenNearDeparture). */
     assigned?: true;
   }>;
   /** The trend's two sides: the last two weeks, and the eight the bars show. */
@@ -287,7 +287,7 @@ function assignmentOf(
     ...(unconfirmed ? { unconfirmed: true as const } : {}),
     past,
     label: past
-      ? `${day} · ${flownConfirmed(leg) ? "flew on" : "was assigned"} ${leg.tail_number}`
+      ? `${day} · ${seenNearDeparture(leg) ? "flew on" : "was assigned"} ${leg.tail_number}`
       : `${day} · ${leg.tail_number}`,
   };
 }

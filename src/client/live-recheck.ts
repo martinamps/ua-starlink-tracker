@@ -3,10 +3,11 @@
  * is open, and deciding whether what came back may replace the answer sent.
  *
  * The page as sent may already name the plane, read back from the lookup log
- * with the time it was seen. The API never reads that log: when its own live
- * lookup is shed or fails it answers with odds. Odds drawn over a plane we
- * still hold would take back an answer for no reason, so only a lookup that
- * ran may replace a read-back answer. Odds the page lowered, no Starlink plane
+ * with the time it was seen. When the API's own live lookup is shed or fails it
+ * answers from that log too (read_back), or with odds where the log no longer
+ * names a plane. Odds drawn over a plane we still hold would take back an
+ * answer for no reason, so only a lookup that ran, or a later sighting than
+ * the page's own, may replace a read-back answer. Odds the page lowered, no Starlink plane
  * being down to fly the flight, stand the same way, with the reason beside
  * them, until a lookup has run: one that finds no plane named yet gives the
  * usual odds back. A plane we saw the flight leave on stands against any
@@ -79,6 +80,7 @@ export function sentAnswerStands(
   sent: { seenAt?: number; lowOddsNote?: string; leftOn?: string[] },
   body: CheckFlightBody
 ): boolean {
+  if (body.read_back) return sent.seenAt !== undefined && body.read_back.seen_at <= sent.seenAt;
   if (sent.seenAt !== undefined && sent.leftOn?.length && body.hasStarlink === null) {
     return !isOff(body);
   }

@@ -170,7 +170,8 @@ test("a plane that flew its flight stays on it, though its list turns to an old 
   await poll({ ...entry(), status: { text: "Canceled" } }, later);
   expect(await summary()).not.toContain("ancelled");
   clock(ARR + 3 * DAY);
-  expect(await summary()).toMatch(/^Flown: UA5591 IAH→ECP · Starlink ✅ N162SY/);
+  // Last seen on it three hours before it left, so the page says no more than this.
+  expect(await summary()).toBe("Flown: UA5591 IAH→ECP · was assigned a Starlink plane: N162SY");
 });
 
 test("moved to a plane whose list shows it gone, it isn't told as flown by the first", async () => {
@@ -202,6 +203,7 @@ test("back at the gate and gone again on another plane, it was flown by that one
   await pollOf(PLANE, first, later);
   clock(ARR + 3 * DAY);
   expect(await summary()).toMatch(/^Flown: UA5591 IAH→ECP · Starlink ✅ N746YX/);
+  expect(await page()).toContain("had a Starlink plane");
 });
 
 test("the last flight out and the next morning's of one number stay two", async () => {
