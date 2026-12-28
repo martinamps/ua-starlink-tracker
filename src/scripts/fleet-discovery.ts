@@ -617,7 +617,7 @@ export async function verifyPlane(
               );
             }
           }
-        })();
+        }).immediate();
 
         const wifiProviderTag = normalizeWifiProvider(result.wifiProvider);
         const checkTags = {
