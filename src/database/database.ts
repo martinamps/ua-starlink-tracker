@@ -9113,7 +9113,6 @@ export function updateFleetVerificationResult(
  * Marks spreadsheet planes as confirmed Starlink
  */
 export function syncSpreadsheetToFleet(db: Database, airline: string): number {
-  const now = unixNow();
   let synced = 0;
 
   const listStmt = db.query(`
@@ -9160,8 +9159,11 @@ export function syncSpreadsheetToFleet(db: Database, airline: string): number {
   }> = [];
 
   const sync = db.transaction(() => {
-    // Read under the write lock: a plane that the previous deploy's process
-    // settles while this one waits is copied as it stands now.
+    // Read under the write lock, and the clock with it: a plane that the
+    // previous deploy's process settles while this one waits is copied as it
+    // stands now, and its reading isn't taken for one of the future, which
+    // leaveFindToDiscovery would pass over and the find go unannounced.
+    const now = unixNow();
     const spreadsheetPlanes = listStmt.all(airline) as Array<{
       TailNumber: string;
       aircraft: string;

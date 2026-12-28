@@ -261,3 +261,30 @@ test("the sheet's sync to the fleet keeps the answer that another process stored
      UPDATE united_fleet SET verified_wifi = 'Starlink', starlink_status = 'confirmed'
      WHERE tail_number = '${TAIL}';`
   ));
+
+/** A clean reading of `TAIL` as SQL, `at` being SQL for its second. */
+const starlinkReading = (at: string) => `
+  INSERT INTO starlink_verification_log
+    (tail_number, source, checked_at, has_starlink, wifi_provider, tail_confirmed, airline)
+  VALUES ('${TAIL}', 'united', ${at}, 1, 'Starlink', 1, 'UA');`;
+
+test("the sheet's sync leaves a find that another process read meanwhile to discovery", () =>
+  besideAnotherWriter(
+    (db) => {
+      addPlane(db, TAIL, "Viasat");
+      addFleet(db, TAIL, "negative", { verifiedWifi: "Viasat" });
+      db.exec(starlinkReading(String(nowSec() - 2 * 86400)));
+    },
+    async (db, hold) => {
+      await hold();
+      syncSpreadsheetToFleet(db, "UA");
+      // Written confirmed here, the find would never be announced.
+      expect(getFleetEntryByTail(db, TAIL)?.starlink_status).toBe("negative");
+      // Discovery's turn is moved up to now, and tells of it.
+      const [next] = getNextPlanesToVerify(db, 1, "UA");
+      expect(next?.tail_number).toBe(TAIL);
+    },
+    // The reading that settles it, stored as the other process's second of writing ends.
+    `${starlinkReading("CAST(strftime('%s', 'now') AS INTEGER) + 1")}
+     UPDATE starlink_planes SET verified_wifi = 'Starlink' WHERE TailNumber = '${TAIL}';`
+  ));
