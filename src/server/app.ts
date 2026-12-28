@@ -622,6 +622,7 @@ import {
 
 import { type NoticeDecider, type NoticeLeg, noticeStore } from "../database/flight-notice";
 import { denominatorIsPublishable, shareCardFile, shareCardPath } from "../utils/share-cards";
+import { createCallerTurns } from "./caller-turns";
 import { CHECK_TRIP_PATH, TRIP_CHECK_PATH } from "./check-trip";
 import {
   type SocketPeer,
@@ -629,6 +630,7 @@ import {
   cameThroughCloudflare,
   capBucket,
   capKeyKind,
+  capNetwork,
   clientIp,
   isLocalCaller,
   unforgeableIp,
@@ -11855,6 +11857,7 @@ export function createApp(
   const ipHits = new Map<string, number[]>();
   let lastSweep = 0;
   const rateLimitLog = createLogThrottle(RATE_LIMIT_LOG_INTERVAL_MS);
+  const turns = createCallerTurns();
 
   const apiPassengerProbe: Handler = async (ctx) => {
     const { req, ip, onStarlinkIp } = ctx;
@@ -12214,6 +12217,19 @@ export function createApp(
       const response = corsPreflight(url.pathname);
       countRequest(req, url, m, tenant, response.status, server);
       return response;
+    }
+
+    const turn = local ? undefined : turns(capNetwork(callerIp));
+    if (turn) {
+      await turn;
+      // The caller hung up while in line, so there is nobody to read this
+      // answer. What a caller posts is still taken in; the MCP tools only read.
+      // 499 is nginx's word for it, and only the count below ever sees it.
+      const readsOnly = req.method === "GET" || req.method === "HEAD" || url.pathname === "/mcp";
+      if (readsOnly && req.signal.aborted) {
+        countRequest(req, url, m, tenant, 499, server);
+        return empty(499, SECURITY_HEADERS.api);
+      }
     }
 
     // By callerIp, like the limiter: through Cloudflare that is `ip` itself.
