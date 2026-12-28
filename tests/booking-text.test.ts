@@ -340,8 +340,19 @@ UA 302  SFO → DEN  9:05 PM – 12:31 AM (Thu, Dec 24)`;
       read("UA 200 GUM 7:35 AM Fri, Jan 1 → HNL 6:40 PM Thu, Dec 31\nUA 1 HNL-SFO 10:30 PM").legs
     ).toEqual([
       leg("UA200", "2027-01-01", "GUM-HNL"),
-      // And a flight after it with no date of its own leaves the day it landed.
-      leg("UA1", "2026-12-31", "HNL-SFO"),
+      // One after it with no date of its own leaves that evening or the next day.
+      { ...leg("UA1", null, "HNL-SFO"), dates: ["2026-12-31", "2027-01-01"] },
+    ]);
+  });
+
+  test("a day later above or below a flight is not the day it leaves", () => {
+    const flight = "UA 532 ATL-IAH 7:00 AM - 8:20 AM Mon, Dec 28";
+    const first = leg("UA532", "2026-12-28", "ATL-IAH");
+    expect(read(`${flight}\nHotel check-in Tue, Dec 29`).legs).toEqual([first]);
+    expect(read(`Hotel check-out Tue, Dec 29\n${flight}`).legs).toEqual([first]);
+    expect(read(`${flight}\n\nTue, Dec 29\nUA 1871 IAH-SFO 9:00 AM - 11:05 AM`).legs).toEqual([
+      first,
+      leg("UA1871", "2026-12-29", "IAH-SFO"),
     ]);
   });
 

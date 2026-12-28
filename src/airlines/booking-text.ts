@@ -870,12 +870,18 @@ export function readBookingText(
       const t = tails.get(tail) as Tail;
       const left = leaves?.date ?? null;
       const days = left ? dayNumber(last) - dayNumber(left) : null;
-      if (left && (days === -1 || days === 1 || days === 2)) {
-        // Its own date, or the one heading it, is the day it leaves; the one
-        // after its times is the day it lands. East across the date line that
-        // is the day before: Guam on Jan 1, Honolulu on Dec 31.
+      // East across the date line it lands the day before: Guam on Jan 1,
+      // Honolulu on Dec 31. Only a date between the flight's number and its
+      // landing date says so; one above or below may be a hotel's, or the
+      // next flight's.
+      const eastward = days === -1 && own && own.start >= f.end && own.start < tail.start;
+      if (left && (days === 1 || days === 2 || eastward)) {
+        // Its own date, or the one heading it, is the day it leaves; the
+        // later one after its times is the day it lands.
         when = { date: left };
-        landed = { date: last };
+        // After a day gone back, the next flight may leave on either date:
+        // with none of its own, it is checked on both.
+        landed = eastward ? { date: null, dates: [last, left] } : { date: last };
       } else if (t.arrival) {
         when = leaves ?? { date: null };
         landed = { date: last };
