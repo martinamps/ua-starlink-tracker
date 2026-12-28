@@ -203,6 +203,79 @@ describe("plane swap on the dated answer page (synthetic)", () => {
     expect(note).not.toContain("(SFO)");
   });
 
+  /** Whether the note stands over the answer or under it. */
+  async function placed(db: ReturnType<typeof makeSyntheticDb>, path = page) {
+    const { text } = await bodyOf(createApp(db), path, UA_HOST);
+    expect(text).toContain('id="plane-swap"');
+    return text.indexOf('id="plane-swap"') < text.indexOf('id="flight-answer"') ? "over" : "under";
+  }
+
+  test("over the answer only where Starlink was gained or lost; else the answer comes first", async () => {
+    expect(await placed(swapped(["N11111", "Starlink"], ["N22222", "Thales"]))).toBe("over");
+    expect(await placed(swapped(["N11111", "Thales"], ["N22222", "Starlink"]))).toBe("over");
+    expect(await placed(swapped(["N11111", "Starlink"], ["N22222", "Starlink"]))).toBe("under");
+    expect(await placed(swapped(["N11111", "Thales"], ["N22222", "Viasat"]))).toBe("under");
+  });
+
+  test("a swap on one of the day's flights stands under the answers, and over the one on its own page", async () => {
+    const legs = [
+      { ...leg("UA123", at("19:00")), arrival_airport: "DEN", arrival_time: at("21:00") },
+      { ...leg("UA123", at("22:00")), departure_airport: "DEN", arrival_time: at("23:30") },
+    ];
+    const db = makeSyntheticDb();
+    addPlane(db, "N11111", "Starlink");
+    addPlane(db, "N22222", "Thales");
+    updateFlights(db, "N11111", legs);
+    db.query("UPDATE flight_assignment_log SET first_seen = first_seen - 3600").run();
+    updateFlights(db, "N22222", legs);
+    updateFlights(db, "N11111", []);
+    expect(await placed(db)).toBe("under");
+    expect(await placed(db, `${page}?origin=SFO&destination=DEN`)).toBe("over");
+  });
+
+  test("beside a flight with no plane yet, the note names its own and stands under the answers", async () => {
+    const own = { ...leg("UA123", at("19:00")), arrival_airport: "DEN", arrival_time: at("21:00") };
+    for (const [first, second, pill] of [
+      ["Starlink", "Thales", "Starlink lost"],
+      ["Thales", "Starlink", "Starlink gained"],
+    ] as const) {
+      const db = makeSyntheticDb();
+      addPlane(db, "N11111", first);
+      addPlane(db, "N22222", second);
+      addPlane(db, "N33333", "Starlink");
+      const now = Math.floor(Date.now() / 1000);
+      for (const [from, to, hour] of [
+        ["SFO", "DEN", "19:00"],
+        ["DEN", "EWR", "22:00"],
+      ] as const) {
+        db.query(
+          `INSERT INTO flight_routes (flight_number, origin, destination, duration_sec, first_seen_at, last_seen_at, seen_count)
+           VALUES ('UA123', ?, ?, 7200, ?, ?, 20)`
+        ).run(from, to, now - 30 * 86400, now - 3600);
+        for (let d = 2; d <= 9; d++) {
+          const flew = at(hour) - d * 86400;
+          db.query(
+            `INSERT INTO flight_assignment_log
+               (airline, flight_number, dep_date, departure_airport, arrival_airport, tail_number,
+                starlink, departure_time, arrival_time, first_seen, last_seen)
+             VALUES ('UA', 'UA123', ?, ?, ?, 'N33333', NULL, ?, ?, ?, ?)`
+          ).run(departureLocalDate(from, flew), from, to, flew, flew + 7200, flew, flew);
+        }
+      }
+      updateFlights(db, "N11111", [own]);
+      db.query("UPDATE flight_assignment_log SET first_seen = first_seen - 3600").run();
+      updateFlights(db, "N22222", [own]);
+      updateFlights(db, "N11111", []);
+      const { text } = await bodyOf(createApp(db), page, UA_HOST);
+      expect(text).toContain("covers two flights");
+      const note = text.slice(text.indexOf('id="plane-swap"'));
+      expect(note).toContain(pill);
+      expect(note).toContain("The San Francisco (SFO) to Denver (DEN) leg had N11111 first.");
+      expect(await placed(db)).toBe("under");
+      expect(await placed(db, `${page}?origin=SFO&destination=DEN`)).toBe("over");
+    }
+  });
+
   test("the API bodies carry no swap key", async () => {
     const db = swapped(["N11111", "Starlink"], ["N22222", "Thales"]);
     const app = createApp(db);

@@ -6607,7 +6607,13 @@ async function datedShown(
         reader,
         verdict,
         history,
-        (body.flights ?? []).map((f) => f.departure_airport)
+        // Every flight the card names, those with no plane yet included: the
+        // note then says which one changed, and stays out from over the others.
+        [
+          ...(body.flights ?? []).map((f) => f.departure_airport),
+          ...dayLegs.map((l) => l.origin),
+          ...(("day" in verdict && verdict.day) || []).map((l) => l.origin),
+        ]
       ),
       ...(legSwaps.length > 0 ? { legSwaps } : {}),
       ...(assigned ? { assignedLeg: assigned } : {}),

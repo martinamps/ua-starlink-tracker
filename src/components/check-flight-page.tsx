@@ -469,6 +469,18 @@ export default function CheckFlightPage({
   const refresh =
     !!ctx && !!answer && (!answer.firm || !!dated?.seenAt) && !datePassed(ctx) && ctx.daysOut <= 2;
 
+  // Starlink gained or lost on the flight asked about is what a traveller who
+  // checked before needs first. A swap that changed no answer, or was on one of
+  // several flights, goes under the card: over it, two of these notes put the
+  // answer below the middle of a phone's screen.
+  const swaps = answer?.firm
+    ? [...(dated?.swap ? [dated.swap] : []), ...(dated?.legSwaps ?? [])]
+    : [];
+  const swapAbove = swaps.find(
+    (s) => (!s.leg || !!dated?.leg) && (s.change === "gained" || s.change === "lost")
+  );
+  const swapsBelow = swaps.filter((s) => s !== swapAbove);
+
   // Beside a yes or no for another of the date's flights: those whose planes we
   // don't know, which the browser looks up as their own pages would.
   const lookUpLegs =
@@ -890,22 +902,25 @@ export default function CheckFlightPage({
 
       {answer && !flown && (
         <Section bare>
-          {/* Above the card: a changed plane is what a traveller who checked before needs first. */}
-          {answer.firm && dated?.swap && <PlaneSwapNote swap={dated.swap} />}
-          {answer.firm &&
-            dated?.legSwaps?.map((swap) => (
-              <PlaneSwapNote
-                key={swap.leg?.dep ?? swap.to}
-                id={`plane-swap-${(swap.leg?.dep ?? swap.to).toLowerCase()}`}
-                swap={swap}
-              />
-            ))}
+          {swapAbove && <PlaneSwapNote swap={swapAbove} />}
           <div
             id="flight-answer"
             aria-live="polite"
             // biome-ignore lint/security/noDangerouslySetInnerHtml: renderFlightAnswer escapes every value
             dangerouslySetInnerHTML={{ __html: answer.html }}
           />
+          {swapsBelow.map((swap) => (
+            <PlaneSwapNote
+              key={swap.leg?.dep ?? swap.to}
+              id={
+                swap === dated?.swap
+                  ? undefined
+                  : `plane-swap-${(swap.leg?.dep ?? swap.to).toLowerCase()}`
+              }
+              swap={swap}
+              below
+            />
+          ))}
           {firmAnswerShown && score && (
             <>
               {" "}

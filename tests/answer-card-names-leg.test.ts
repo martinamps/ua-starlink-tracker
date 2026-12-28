@@ -29,11 +29,10 @@ function card(html: string): string {
 }
 
 function notes(html: string): string[] {
-  const end = html.indexOf('id="flight-answer"');
   return html
-    .slice(0, end)
     .split('id="plane-swap')
     .slice(1)
+    .map((s) => s.split("</div>")[0])
     .map((s) => s.replace(/<[^>]+>/g, " ").replace(/\s+/g, " "));
 }
 
