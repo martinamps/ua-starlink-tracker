@@ -52,6 +52,7 @@ import { CALL_POLICY } from "../airlines/call-policy";
 import { chartLedEntry } from "../airlines/chart-fact";
 import { type ChartTimeline, chartTimeline, typedChartCounts } from "../airlines/chart-timeline";
 import { type HeroProps, type HubHomeLinks, allFaqEntries, getContent } from "../airlines/content";
+import { permalinkSegment } from "../airlines/flight-input";
 import {
   CANONICAL_FLIGHT_PERMALINK,
   buildAirlineFlightNumberVariants,
@@ -5234,7 +5235,7 @@ export function noJsPermalink(pinned: AirlineConfig | null, params: URLSearchPar
     if (v) leg.set(key, v);
   }
   const query = leg.size ? `?${leg}` : "";
-  return `/check-flight/${encodeURIComponent(fn)}${isRealIsoDate(date) ? `/${date}` : ""}${query}`;
+  return `/check-flight/${permalinkSegment(fn)}${isRealIsoDate(date) ? `/${date}` : ""}${query}`;
 }
 
 /** Cap what an invalid segment can echo back into the page. React escapes it;
@@ -11703,6 +11704,10 @@ function finalizeResponse(res: Response, varyHost: boolean, url: URL | null): Re
   });
 }
 
+/** The longest path answered. No address of ours comes near it; a query may be
+ * longer. */
+export const MAX_PATH_CHARS = 2048;
+
 /** 301 for parked domains (HOST_REDIRECTS, any method) and non-canonical
  * aliases of registered sites, path + query preserved.
  *
@@ -11725,6 +11730,7 @@ function hostRedirect(req: Request, url: URL): Response | null {
       : Response.redirect(target.href, 301);
   }
   if (req.method !== "GET" && req.method !== "HEAD") return null;
+  if (url.pathname.length > MAX_PATH_CHARS) return null; // dispatchTenant refuses it
   const site = Object.values(SITES).find((s) => s.hosts.includes(host));
   if (site && host !== site.canonicalHost) {
     return Response.redirect(
@@ -12110,6 +12116,11 @@ export function createApp(
       return text("Misdirected Request", "text/plain", { status: 421 });
     }
     const tenant = site.scope === "ALL" ? "ALL" : AIRLINES[site.scope];
+
+    if (url.pathname.length > MAX_PATH_CHARS) {
+      countRequest(req, url, null, tenant, 414, server);
+      return text("URI Too Long", "text/plain", { status: 414, cache: CACHE.noStore });
+    }
 
     // A shorthand for /chrome, kept out of the route table (and so out of the
     // `route` tag budget) like the www alias redirects.

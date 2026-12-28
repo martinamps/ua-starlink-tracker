@@ -15,6 +15,16 @@ export function canonicalFlightInput(s: string): string {
   return s.trim().toUpperCase().replace(FLIGHT_INPUT_SEPARATORS, "");
 }
 
+/** The most of an entry a permalink carries: more than any flight, tail or place
+ * it can name, and the page that answers any other quotes only its start. */
+const PERMALINK_ENTRY_MAX = 120;
+
+/** What was typed, as the segment of a permalink. Cut between whole
+ * characters: half of one can't be encoded. */
+export function permalinkSegment(entry: string): string {
+  return encodeURIComponent([...entry].slice(0, PERMALINK_ENTRY_MAX).join(""));
+}
+
 /** Strip zero-padding so each flight has exactly one spelling (HA0011 → HA11).
  * Permalinks 301 to this form and the sitemap advertises it. */
 export function stripFlightNumberZeros(flightNumber: string): string {
