@@ -316,7 +316,7 @@ export interface ScopedReader {
    * wanted `.length` (the install/badge gates, on every HTML render). */
   countStarlinkPlanes(): number;
   getAirlineByTail(): Record<string, string>;
-  getRecentInstalls(limit?: number, perAirlineCap?: number): RecentInstall[];
+  getRecentInstalls(limit?: number, perAirlineCap?: number, settlesFrom?: number): RecentInstall[];
   /** getRecentInstalls' rows counted per airline and found day (install-days.ts). */
   getInstallDayCounts(): InstallDayCount[];
   /** The install log's rows dated fromDay..toDay (YYYY-MM-DD, inclusive), oldest first. */
@@ -857,8 +857,8 @@ function buildReader(db: Database, scope: Scope): ScopedReader {
       }),
     countStarlinkPlanes: () => kept("starlinkCount", () => countStarlinkPlanes(db, airlines)),
     getAirlineByTail: () => getAirlineByTail(db, airlines),
-    getRecentInstalls: (limit, perAirlineCap) =>
-      getRecentInstalls(db, airlines, limit, perAirlineCap),
+    getRecentInstalls: (limit, perAirlineCap, settlesFrom) =>
+      getRecentInstalls(db, airlines, limit, perAirlineCap, settlesFrom),
     getInstallDayCounts: () => getInstallDayCounts(db, airlines),
     getInstallsBetween: (fromDay, toDay) => getInstallsBetween(db, airlines, fromDay, toDay),
     getReportedInstalls: (limit) => getReportedInstalls(db, airlines, limit),
