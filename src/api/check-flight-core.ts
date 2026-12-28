@@ -49,7 +49,11 @@ import {
   unansweredLegs,
 } from "../client/flight-answer";
 import type { UnseenFlight } from "../components/check-flight/unseen";
-import { type AssignmentLogRow, departureLocalDate } from "../database/assignment-log";
+import {
+  type AssignmentLogRow,
+  type HeldFlightNumbers,
+  departureLocalDate,
+} from "../database/assignment-log";
 import type {
   DepartureSlot,
   FlightAssignmentRow,
@@ -2281,10 +2285,20 @@ function assignmentRowsOn(
   return { rows, wholeRows, unequipped, journey };
 }
 
+interface StoredDay {
+  /** The reader its rows were read with, for what the log adds. */
+  reader: ScopedReader;
+  window: FlightDateWindow;
+  normalized: string;
+  rows: FlightAssignmentRow[];
+}
+
 /**
  * The schedule rows a date's answer opens with when no lookup is made, or null
  * for a carrier answered by rule or community list, a date out of range, or a
  * number that can't be one: what storedNoOn and plannerStoredNo both read.
+ * `readerFor` gives the reader for a number's day, or null where the day holds
+ * no row of it.
  */
 function storedDayRows(
   cfg: AirlineConfig,
@@ -2292,29 +2306,30 @@ function storedDayRows(
   flightNumber: string,
   date: string,
   now: number,
-  held?: (date: string, window: FlightDateWindow) => ReadonlySet<string>
-): { window: FlightDateWindow; normalized: string; rows: FlightAssignmentRow[] } | null {
+  readerFor?: (
+    date: string,
+    window: FlightDateWindow,
+    variants: readonly string[]
+  ) => ScopedReader | null
+): StoredDay | null {
   if (cfg.code === "QR" || cfg.statementRule || cfg.communitySource) return null;
   const window = flightDateWindow(date, now);
   if (!window) return null;
   const normalized = ensureAirlinePrefix(cfg, flightNumber);
   if (!isPlausibleFlightNumber(cfg, normalized)) return null;
-  if (held) {
-    // With no row under any spelling, the reads below find nothing, and the
-    // answer is the null that storedNoOn gives an empty history.
-    const numbers = held(date, window);
-    if (!buildAirlineFlightNumberVariants(cfg, normalized).some((v) => numbers.has(v))) return null;
-  }
+  const variants = buildAirlineFlightNumberVariants(cfg, normalized);
+  const from = readerFor ? readerFor(date, window, variants) : reader;
+  if (!from) return null;
   const { rows } = assignmentRowsOn(
     cfg,
-    reader,
+    from,
     normalized,
     date,
     window,
     { lookupTail: null, storedSightings: true },
     now
   );
-  return { window, normalized, rows };
+  return { reader: from, window, normalized, rows };
 }
 
 /**
@@ -2336,8 +2351,19 @@ export function storedNoOn(
   now: number = unixNow()
 ): Extract<FlightVerdict, { kind: "fr24_no" }> | null {
   const day = storedDayRows(cfg, reader, flightNumber, date, now);
-  if (!day || day.rows.length > 0) return null;
-  const { window, normalized } = day;
+  const no = day && storedNoOfDay(cfg, date, day, now);
+  return no && withUnconfirmed(cfg, reader, no, now);
+}
+
+/** storedNoOn's no for a day whose schedule rows are read, before the planes that
+ * their own pages call not confirmed are looked up. */
+function storedNoOfDay(
+  cfg: AirlineConfig,
+  date: string,
+  { reader, window, normalized, rows }: StoredDay,
+  now: number
+) {
+  if (rows.length > 0) return null;
   const seen = storedTailSightings(
     reader,
     buildAirlineFlightNumberVariants(cfg, normalized),
@@ -2351,8 +2377,44 @@ export function storedNoOn(
   const storedAsOf = storedSightingAsOf(seen);
   const segments = seen?.filter((s) => s.hasStarlink !== true) ?? [];
   if (!storedAsOf || !segments.some((s) => s.hasStarlink === false)) return null;
-  const no = { kind: "fr24_no" as const, window, normalized, segments, storedAsOf };
-  return withUnconfirmed(cfg, reader, no, now);
+  return { kind: "fr24_no" as const, window, normalized, segments, storedAsOf };
+}
+
+const holds = (numbers: ReadonlySet<string>, variants: readonly string[]) =>
+  variants.some((v) => numbers.has(v));
+
+/**
+ * `reader` for the flights of one date: no read is made of rows that `held`
+ * shows to be none, or of other days alone.
+ */
+function readerOfDay(
+  reader: ScopedReader,
+  date: string,
+  window: FlightDateWindow,
+  held: HeldFlightNumbers
+): ScopedReader {
+  const end = window.queryEnd + THROUGH_SPAN_SEC;
+  const inWindow =
+    <T>(
+      numbers: ReadonlySet<string>,
+      read: (variants: string[], from: number, to: number) => T[]
+    ): typeof read =>
+    (variants, from, to) =>
+      from >= window.queryStart &&
+      to <= end &&
+      !(holds(held.onDate, variants) && holds(numbers, variants))
+        ? []
+        : read(variants, from, to);
+  return {
+    ...reader,
+    getFlightAssignments: inWindow(held.scheduled, reader.getFlightAssignments),
+    getUnequippedAssignments: inWindow(held.scheduled, reader.getUnequippedAssignments),
+    getListedSightings: inWindow(held.sighted, reader.getListedSightings),
+    getAssignmentHistory: (variants, day) =>
+      day === date && !holds(held.logged, variants)
+        ? []
+        : reader.getAssignmentHistory(variants, day),
+  };
 }
 
 /**
@@ -2369,7 +2431,8 @@ export function plannerStoredNo(cfg: AirlineConfig, reader: ScopedReader): Store
   // day: one read of the day's numbers spares each of those its own reads. Plans
   // for the same day weigh many of the same legs, so they share the answers.
   interface PlannedDay {
-    held?: ReadonlySet<string>;
+    held?: HeldFlightNumbers;
+    reader?: ScopedReader;
     answers: Map<string, ReturnType<StoredNoOn>>;
   }
   const days = new Map<string, PlannedDay>();
@@ -2381,35 +2444,42 @@ export function plannerStoredNo(cfg: AirlineConfig, reader: ScopedReader): Store
     }
     return day;
   };
-  const held = (date: string, window: FlightDateWindow) => {
+  // Null where no spelling holds a row of the date: the answer is the null that
+  // an empty day gives.
+  const readerFor = (date: string, window: FlightDateWindow, variants: readonly string[]) => {
     const day = plannedDay(date);
     day.held ??= reader.getHeldFlightNumbers(
       date,
       window.queryStart,
       window.queryEnd + THROUGH_SPAN_SEC
     );
-    return day.held;
+    if (!holds(day.held.onDate, variants) && !holds(day.held.logged, variants)) return null;
+    day.reader ??= readerOfDay(reader, date, window, day.held);
+    return day.reader;
   };
   const read: StoredNoOn = (flightNumber, date, nowSec) => {
-    const day = storedDayRows(cfg, reader, flightNumber, date, nowSec, held);
+    const day = storedDayRows(cfg, reader, flightNumber, date, nowSec, readerFor);
     if (!day) return null;
     if (day.rows.length === 0) {
-      const no = storedNoOn(cfg, reader, flightNumber, date, nowSec);
+      const no = storedNoOfDay(cfg, date, day, nowSec);
       return no?.segments.map((s) => ({ ...s, aircraft_type: s.aircraft_model })) ?? null;
     }
     // Beside a leg the schedule holds, the date's other legs answer from the
-    // log, as the check scoped to one of them does.
+    // log, as the check scoped to one of them does. Most numbers have no other.
     const heldFrom = new Set(day.rows.map((r) => toIata(r.departure_airport)));
-    const seen = storedTailSightings(
-      reader,
-      buildAirlineFlightNumberVariants(cfg, day.normalized),
-      date,
-      day.window.start,
-      day.window.end,
-      new Set(day.rows.map((r) => storedSightingKey(r.departure_airport, r.tail_number))),
-      nowSec,
-      () => loggedDay(cfg, reader, day.normalized, date)
-    );
+    const logged = loggedDay(cfg, day.reader, day.normalized, date);
+    const seen = logged.every((r) => heldFrom.has(toIata(r.departure_airport)))
+      ? null
+      : storedTailSightings(
+          day.reader,
+          buildAirlineFlightNumberVariants(cfg, day.normalized),
+          date,
+          day.window.start,
+          day.window.end,
+          new Set(day.rows.map((r) => storedSightingKey(r.departure_airport, r.tail_number))),
+          nowSec,
+          () => logged
+        );
     return [
       ...day.rows.map((r) => ({
         tail_number: r.tail_number,
