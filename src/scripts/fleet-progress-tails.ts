@@ -503,14 +503,19 @@ export async function runFleetProgressTailsSync(
             const detail = parse.heldOut.map((h) => `${h.tail}@${h.station}?`).join(" ");
             warn(`fleet-progress-tails: ${sheet.segment} shared-color tails held out: ${detail}`);
           }
-          replaceFleetProgressTails(db, "UA", sheet.segment, parse.rows);
+          // One unit: the events come from the states that this read replaces, so
+          // if they are not stored, the old states have to stand for the next read.
+          const emitted = db
+            .transaction(() => {
+              replaceFleetProgressTails(db, "UA", sheet.segment, parse.rows);
+              return insertPipelineEvents(
+                db,
+                "UA",
+                diffPipelineEvents(oldRows, parse.rows, sheet.segment)
+              );
+            })
+            .immediate();
           written += parse.rows.length;
-
-          const emitted = insertPipelineEvents(
-            db,
-            "UA",
-            diffPipelineEvents(oldRows, parse.rows, sheet.segment)
-          );
           if (emitted > 0) {
             info(`fleet-progress-tails: ${sheet.segment} recorded ${emitted} pipeline events`);
           }
