@@ -258,9 +258,10 @@ describe("the planner page", () => {
     // what is said of a nonstop no Starlink plane flew this week (some 300
     // bytes), and the rule and the words for a date the planner leaves out
     // (some 900 bytes), and for a day whose schedule is not in, or in part
-    // (some 260 bytes), and giving up on a connection that hangs (some 450
-    // bytes); the names table would add some 17 KB.
-    expect(ownCode.length).toBeLessThan(29_750);
+    // (some 260 bytes), and giving up on a connection that hangs, with
+    // either half of the answer lost, and an address that waits for the
+    // visitor counter (some 1,300 bytes); the names table would add some 17 KB.
+    expect(ownCode.length).toBeLessThan(30_600);
   });
 
   test("the airports the airline flies lead the list: codes only, from the page's own routes", () => {

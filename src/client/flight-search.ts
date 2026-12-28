@@ -31,6 +31,7 @@ import {
   type WireDayLeg,
   notConfirmed,
 } from "./flight-answer";
+import { setAddress } from "./set-address";
 import { shareControlHtml } from "./share";
 import { inTime } from "./timed-fetch";
 
@@ -603,10 +604,7 @@ function wireCheckAny(form: HTMLFormElement, hand: AirportReader, onChecked?: On
   // so it never keeps naming an earlier answer.
   const showAddress = (path: string | null) => {
     if (!addressed || community) return;
-    const to = path ?? "/";
-    if (`${window.location.pathname}${window.location.search}` !== to) {
-      history.replaceState(null, "", to);
-    }
+    setAddress(path ?? "/");
   };
   // The hub's address of a flight another site of ours answers moves on to
   // that site, so Back from there would only go forward again. The bar takes

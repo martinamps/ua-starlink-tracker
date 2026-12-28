@@ -3,6 +3,7 @@
  * subfleet filters over the rendered rows, mirrored into ?q= and ?filter=,
  * and "+N" pill expansion.
  */
+import { setAddress } from "./set-address";
 
 export const FILTER_BUTTON =
   "js-filter-btn font-mono text-xs px-3 py-2 rounded border transition-all";
@@ -72,7 +73,7 @@ function wireSearch(): void {
     else url.searchParams.delete("q");
     if (filter !== "all") url.searchParams.set("filter", filter);
     else url.searchParams.delete("filter");
-    window.history.replaceState({}, "", url);
+    setAddress(url.href);
   };
 
   if (input) {

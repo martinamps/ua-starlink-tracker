@@ -5,7 +5,8 @@
  * let the visitor try again with what they typed still there.
  *
  * No address is opened. Every request the pages make is answered here by
- * createApp(db).dispatch, a request for any other host is refused, and the
+ * createApp(db).dispatch, the visitor counter's script by a stand-in that
+ * keeps the address it finds, a request for any other host is refused, and the
  * browser itself resolves no name. The browser's clock is moved by the tests.
  */
 
@@ -38,6 +39,8 @@ interface Line {
   held: RegExp | null;
   /** Each request held, as what sends it on after all. */
   waiting: Array<() => Promise<void>>;
+  /** A plan to answer with in place of the app's own. */
+  plan?: object;
 }
 
 async function open(host: string, path: string, held: RegExp, width = 1280) {
@@ -54,7 +57,14 @@ async function open(host: string, path: string, held: RegExp, width = 1280) {
     const url = new URL(req.url());
     const own = url.host === UA || url.host === HUB;
     const answer = async () => {
+      if (url.host === COUNTER.host) {
+        const body = "window.counted = location.href; window.plausible = () => {};";
+        return route.fulfill({ contentType: "text/javascript", body });
+      }
       if (!own) return route.abort();
+      if (line.plan && url.pathname === "/api/plan-route") {
+        return route.fulfill({ json: line.plan });
+      }
       const res = await app.dispatch(
         new Request(`http://x${url.pathname}${url.search}`, {
           headers: { ...req.headers(), "sec-fetch-site": "same-origin", host: url.host },
@@ -173,22 +183,35 @@ browserDescribe(import.meta.path, NO_CHROMIUM, "a connection that hangs", () => 
     [UA, /^\/static\/recent\/UA/],
     [HUB, /^\/static\/trip\/check/],
   ] as const) {
-    test(`a booking on ${host} fails in every row at once, keeps the text and frees the button`, async () => {
+    test(`a booking on ${host} asks past one slow flight, and gives up after two`, async () => {
       const { page, line } = await open(host, "/check-trip", asks);
       await ready(page);
       await page.fill("#trip-text", TRIP.join("\n"));
       await page.click('#trip-check [type="submit"]');
+      const settled = () =>
+        page.waitForFunction(
+          () => !document.getElementById("trip-result")?.hasAttribute("aria-busy")
+        );
       await giveUp(page, line);
-      await page.waitForFunction(
-        () => !document.getElementById("trip-result")?.hasAttribute("aria-busy")
-      );
+      await held(line, 2);
+      await page.clock.fastForward(ANSWER_TIMEOUT_MS);
+      await settled();
       const text = await said(page, "trip-result");
       expect(text.match(/Couldn't get the answer here/g)).toHaveLength(TRIP.length);
       expect(text).not.toContain("Checking…");
       // The rest were not held one by one.
-      expect(line.waiting).toHaveLength(1);
+      expect(line.waiting).toHaveLength(2);
       expect(await page.inputValue("#trip-text")).toBe(TRIP.join("\n"));
       expect(await page.isEnabled('#trip-check [type="submit"]')).toBe(true);
+
+      // One flight alone is slow: the others are asked for, and answered.
+      await page.click('#trip-check [type="submit"]');
+      await held(line, 3);
+      line.held = null;
+      await page.clock.fastForward(ANSWER_TIMEOUT_MS);
+      await settled();
+      const again = await said(page, "trip-result");
+      expect(again.match(/Couldn't get the answer here/g)).toHaveLength(1);
     }, 30_000);
   }
 
@@ -201,6 +224,146 @@ browserDescribe(import.meta.path, NO_CHROMIUM, "a connection that hangs", () => 
     await giveUp(page, line);
     await page.waitForSelector('#route-results [role="alert"]');
     expect(await said(page, "route-results")).toMatch(/Check your connection and try again/);
+  }, 30_000);
+
+  // Jacksonville to Chicago: the next nonstop has Starlink, and no connection
+  // is worth offering, so the plan alone says that no flight has it.
+  const nonstopAlone = async (held: RegExp, plan?: object) => {
+    const tail = db
+      .query<{ t: string }, []>(
+        "SELECT TailNumber t FROM starlink_planes WHERE airline = 'UA' AND verified_wifi = 'Starlink' LIMIT 1"
+      )
+      .get()?.t as string;
+    addFlight(db, tail, "UA1500", "JAX", now + DAY, {
+      arrivalAirport: "ORD",
+      lastUpdated: now - 1800,
+    });
+    const { page, line } = await open(UA, "/route-planner", held);
+    line.plan = plan;
+    await ready(page);
+    await page.fill("#origin", "JAX");
+    await page.fill("#destination", "ORD");
+    await page.click('#route-form [type="submit"]');
+    await giveUp(page, line);
+    await page.waitForFunction(
+      () => !/Finding flights/.test(document.getElementById("route-results")?.textContent ?? "")
+    );
+    return { page, line };
+  };
+  const NONE = "No flights with Starlink odds of 30% or more connect these airports";
+
+  test("the planner never takes a lost list of nonstops for a route with no Starlink", async () => {
+    const plan = { itineraries: [], baseline: null, message: NONE, page: null };
+    const { page, line } = await nonstopAlone(/^\/api\/route-flights/, plan);
+    expect(await said(page, "route-results")).toMatch(/Couldn't get the flights/);
+    expect(await page.locator('#route-results [role="alert"]').count()).toBe(1);
+    expect(await page.textContent("body")).not.toContain(NONE);
+    line.held = null;
+    await page.click('#route-form [type="submit"]');
+    await page.waitForFunction(() =>
+      /UA1500/.test(document.getElementById("route-flights")?.textContent ?? "")
+    );
+  }, 30_000);
+
+  test("the planner says that nonstops are missing above the connections it has", async () => {
+    const leg = { probability: 0.9, confidence: "high", n_observations: 9, duration_hours: 2 };
+    const trip = {
+      legs: [
+        { ...leg, route: "JAX-IAH", flight_number: "UA1501" },
+        { ...leg, route: "IAH-ORD", flight_number: "UA1502" },
+      ],
+      via: ["IAH"],
+      coverage: "full",
+      joint_probability: 0.81,
+      at_least_one_probability: 0.99,
+    };
+    const plan = { itineraries: [trip], baseline: null, page: null };
+    const { page } = await nonstopAlone(/^\/api\/route-flights/, plan);
+    expect(await said(page, "route-results")).toMatch(/UA1501/);
+    const missing = /couldn't get the list of nonstops.*may be missing/;
+    expect(await said(page, "route-flights")).toMatch(missing);
+    expect(await said(page, "airport-status")).toMatch(missing);
+  }, 30_000);
+
+  test("the planner lists the nonstops it has when the connections are lost", async () => {
+    const { page } = await nonstopAlone(/^\/api\/plan-route/);
+    expect(await said(page, "route-flights")).toMatch(/UA1500/);
+    expect(await said(page, "route-results")).toMatch(/Couldn't get the connections/);
+    expect(await page.locator('#route-results [role="alert"]').count()).toBe(1);
+  }, 30_000);
+
+  test("a code that is no airport's is still said to be, though it has no list of nonstops", async () => {
+    const { page } = await open(UA, "/route-planner?origin=XQZ&destination=ORD", /^$/);
+    await page.waitForFunction(() =>
+      /No airport on record/.test(document.getElementById("route-results")?.textContent ?? "")
+    );
+  }, 30_000);
+
+  const counted = (page: Page) =>
+    page
+      .waitForFunction(() => (window as unknown as { counted?: string }).counted)
+      .then((address) => address.jsonValue());
+
+  test("a planner link by city name is counted where the visitor arrived, then takes the codes", async () => {
+    const path = "/route-planner?origin=Denver&destination=IAH&utm_source=friend";
+    const { page, line } = await open(UA, path, new RegExp(COUNTER.host));
+    await held(line, 1);
+    await page.waitForFunction(
+      () => !/Finding|^$/.test(document.getElementById("route-results")?.textContent ?? "")
+    );
+    await line.waiting[0]();
+    expect(await counted(page)).toBe(`http://${UA}${path}`);
+    await page.waitForFunction(() => window.location.search === "?origin=DEN&destination=IAH");
+  }, 30_000);
+
+  test("a flight checked before the counter came is counted on the page it was checked on", async () => {
+    const { page, line } = await open(HUB, "/?utm_source=friend", new RegExp(COUNTER.host));
+    await held(line, 1);
+    await ready(page);
+    const check = async (fn: string) => {
+      await page.fill("#hub-check-flight-number", fn);
+      await page.fill("#hub-check-flight-date", isoDay(now + 5 * DAY));
+      await page.keyboard.press("Enter");
+      await page.waitForFunction(
+        (fn) =>
+          (document.getElementById("hub-check-flight-result")?.textContent ?? "").includes(fn),
+        fn
+      );
+    };
+    await check("UA1932");
+    expect(new URL(page.url()).search).toBe("?utm_source=friend");
+    await line.waiting[0]();
+    expect(await counted(page)).toBe(`http://${HUB}/?utm_source=friend`);
+    await page.waitForURL(/\/UA1932/, { waitUntil: "commit" });
+  }, 30_000);
+
+  test("the address waits no longer than ten seconds, or a link pressed, for a counter that hangs", async () => {
+    const { page, line } = await open(UA, "/route-planner", new RegExp(COUNTER.host));
+    await held(line, 1);
+    await ready(page);
+    const search = async (from: string) => {
+      await page.fill("#origin", from);
+      await page.fill("#destination", "IAH");
+      await page.click('#route-form [type="submit"]');
+      await page.waitForFunction(
+        () => !/Finding/.test(document.getElementById("route-results")?.textContent ?? "")
+      );
+      await page.waitForTimeout(50);
+    };
+    await search("DEN");
+    expect(new URL(page.url()).search).toBe("");
+    await page.evaluate(() => {
+      const link = document.createElement("a");
+      link.href = "/fleet";
+      link.addEventListener("click", (e) => e.preventDefault());
+      document.body.append(link);
+      link.click();
+    });
+    expect(new URL(page.url()).search).toBe("?origin=DEN&destination=IAH");
+    await search("SFO");
+    expect(new URL(page.url()).search).toBe("?origin=DEN&destination=IAH");
+    await page.clock.fastForward(10_000);
+    await page.waitForFunction(() => window.location.search === "?origin=SFO&destination=IAH");
   }, 30_000);
 
   test("the planner's list of cities gives up, and loads on the next try", async () => {

@@ -273,9 +273,10 @@ export function wireCheckTrip(airport: AirportReader): void {
 
 /** Each dated leg's answer, one request at a time, into its row; a leg whose
  * date reads two ways gets one for each day. `answered` runs for each row
- * drawn with an answer, not a failure. Once a look-up has timed out the
- * connection is gone, so the rows after it fail at once: six in a row would
- * hold the visitor, and the button, for two minutes. */
+ * drawn with an answer, not a failure. One flight that times out may only be
+ * slow, so the next is still asked for; two in a row and the connection is
+ * gone, so the rows after them fail at once: six would hold the visitor, and
+ * the button, for two minutes. */
 async function answerAll(
   legs: TripLeg[],
   config: CheckTripConfig,
@@ -284,7 +285,8 @@ async function answerAll(
   answered: () => void
 ): Promise<void> {
   out.setAttribute("aria-busy", "true");
-  let lost = false;
+  // The flights timed out since the last answer, a day read two ways being one.
+  const timedOut = new Set<number>();
   try {
     for (const [i, leg] of legs.entries()) {
       if (!current()) return;
@@ -297,12 +299,15 @@ async function answerAll(
         if (!current()) return;
         const slot = out.querySelector(`[data-trip-row="${i}"] ${at}`);
         if (!slot) continue;
-        const row: DrawnRow = await answerHtml({ ...leg, date }, config, lost).catch(() => ({
-          html: esc(config.hub ? FAILED : FAILED_OPEN),
-          answer: false,
-          timedOut: false,
-        }));
-        lost ||= row.timedOut;
+        const row: DrawnRow = await answerHtml({ ...leg, date }, config, timedOut.size > 1).catch(
+          () => ({
+            html: esc(config.hub ? FAILED : FAILED_OPEN),
+            answer: false,
+            timedOut: false,
+          })
+        );
+        if (row.timedOut) timedOut.add(i);
+        else if (row.answer) timedOut.clear();
         if (!current()) continue;
         slot.innerHTML = row.html;
         if (row.answer) answered();

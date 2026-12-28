@@ -164,6 +164,11 @@ describe("a plan call the server refused", () => {
     ).text();
     const calls = source.match(/\(`\/api\/plan-route[^\n]*/g) ?? [];
     expect(calls.length).toBe(1);
-    expect(calls[0]).toMatch(/, readPlan\);$/);
+    expect(calls[0]).toMatch(/, readPlan\)\.catch\(lost\);$/);
+  });
+
+  test("a server that fails gives no plan, and so no word about the route", async () => {
+    const failed = Response.json({ error: "internal" }, { status: 500 });
+    await expect(planner.readPlan(failed)).rejects.toThrow();
   });
 });
