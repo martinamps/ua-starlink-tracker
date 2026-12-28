@@ -2014,7 +2014,7 @@ export function updateDatabase(
     }
 
     if (airline === "UA") operatorOverrides = applyExpressOperatorsFromFlights(db);
-  })();
+  }).immediate();
 
   // The only trace of a take-back: the row is simply gone from the next read.
   if (takenBack.length > 0) {
@@ -3295,7 +3295,7 @@ export function updateFlights(
           : null;
       cacheFlightRoute(db, normalized, flight.departure_airport, flight.arrival_airport, dur, now);
     }
-  })();
+  }).immediate();
   return held;
 }
 
@@ -9236,7 +9236,7 @@ export function syncSpreadsheetToFleet(db: Database, airline: string): number {
       }
     }
   });
-  sync();
+  sync.immediate();
 
   for (const t of transitions) emitFleetStatusChange(t.prev, t.next);
 
