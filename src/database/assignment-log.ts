@@ -1026,15 +1026,16 @@ export function getHeldFlightNumbers(
 ): Set<string> {
   // A row's local date is within two days of its departure's UTC date, so the
   // dep_date index bounds the scan by departure time too.
+  // Doubles are left to the set: SQLite would sort the rows to drop them.
   const rows = db
     .query(
       `SELECT flight_number FROM upcoming_flights
        WHERE departure_time >= ?1 AND departure_time < ?2
-       UNION
+       UNION ALL
        SELECT flight_number FROM flight_assignment_log
-       WHERE dep_date = ?3
-          OR (dep_date >= ?4 AND dep_date <= ?5
-              AND departure_time >= ?1 AND departure_time < ?2)`
+       WHERE dep_date >= MIN(?3, ?4) AND dep_date <= MAX(?3, ?5)
+         AND (dep_date = ?3 OR (dep_date >= ?4 AND dep_date <= ?5
+              AND departure_time >= ?1 AND departure_time < ?2))`
     )
     .all(start, end, depDate, utcDate(start - 2 * DAY_SEC), utcDate(end + 2 * DAY_SEC)) as {
     flight_number: string;
@@ -1068,16 +1069,44 @@ export function getListedSightings(
   return listedSightings(db, airlines, variants, start, end);
 }
 
+/** Where and when a logged flight leaves. */
+export type LoggedLeaving = Pick<
+  FlightAssignmentRow,
+  "flight_number" | "departure_airport" | "departure_time"
+>;
+
 /** The same sightings for every flight number departing in [start, end), for
- * the planner's confirmed tier, which reads a whole day at once. */
+ * the planner's confirmed tier, which reads a whole day at once. With `wanted`,
+ * only of the departures it lets through: it is asked first, so the rest cost
+ * no look at their rivals and their planes. */
 export function getListedSightingsBetween(
   db: Database,
   airlines: readonly string[],
   start: number,
-  end: number
+  end: number,
+  wanted?: (r: LoggedLeaving) => boolean
 ): FlightAssignmentRow[] {
-  return listedSightings(db, airlines, null, start, end);
+  if (!wanted) return listedSightings(db, airlines, null, start, end);
+  const a = airlineIn(airlines, "l.airline");
+  const listed = airlineIn(airlines, "sp.airline");
+  const logged = db
+    .query(
+      `SELECT l.rowid AS id, l.flight_number, l.departure_airport, l.departure_time
+       FROM flight_assignment_log l
+       INNER JOIN starlink_planes sp ON sp.TailNumber = l.tail_number AND ${listed.sql}
+       WHERE ${a.sql} AND ${SIGHTING_SQL}`
+    )
+    .all(...listed.params, ...a.params, start, end) as (LoggedLeaving & { id: number })[];
+  const ids = logged.filter(wanted).map((r) => r.id);
+  return ids.length > 0 ? listedSightings(db, airlines, null, start, end, ids) : [];
 }
+
+/** SQL: the log row `l` holds a whole leg leaving in [?, ?), seen since the
+ * schedule of its listed tail `sp` was last read, and not taken back. */
+const SIGHTING_SQL = `l.departure_time >= ? AND l.departure_time < ? AND l.arrival_time IS NOT NULL
+         AND l.arrival_airport IS NOT NULL
+         AND l.last_seen > COALESCE(sp.last_flight_check, 0)
+         AND l.withdrawn_at IS NULL`;
 
 /** A log row joined to its tail's listing, shaped as the schedule row it stands
  * in for. `join` CROSS JOIN keeps the log as the outer table (SQLite's fixed
@@ -1128,10 +1157,13 @@ function listedSightings(
   airlines: readonly string[],
   variants: readonly string[] | null,
   start: number,
-  end: number
+  end: number,
+  /** The log rows to read, by rowid; all of them without. */
+  ids?: readonly number[]
 ): FlightAssignmentRow[] {
   const a = airlineIn(airlines, "l.airline");
   const listed = airlineIn(airlines, "sp.airline");
+  const among = ids ? "AND l.rowid IN (SELECT value FROM json_each(?))" : "";
   const flights = variants ? `AND l.flight_number IN (${placeholders(variants)})` : "";
   // Without variants (the planner's whole day) a rival must share the
   // spelling; the planner then checks each sighting it would confirm against
@@ -1144,12 +1176,9 @@ function listedSightings(
     : "o.flight_number = l.flight_number";
   const rows = db
     .query(
-      `${listedLogRowSql(listed.sql, "", variants ? "CROSS JOIN" : "INNER JOIN")}
-       WHERE ${a.sql} ${flights}
-         AND l.departure_time >= ? AND l.departure_time < ? AND l.arrival_time IS NOT NULL
-         AND l.arrival_airport IS NOT NULL
-         AND l.last_seen > COALESCE(sp.last_flight_check, 0)
-         AND l.withdrawn_at IS NULL
+      `${listedLogRowSql(listed.sql, "", variants || ids ? "CROSS JOIN" : "INNER JOIN")}
+       WHERE ${a.sql} ${flights} ${among}
+         AND ${SIGHTING_SQL}
          AND NOT EXISTS (
            SELECT 1 FROM flight_assignment_log n
            WHERE n.airline = l.airline AND ${rivalFlight}
@@ -1171,6 +1200,7 @@ function listedSightings(
       ...listed.params,
       ...a.params,
       ...(variants ?? []),
+      ...(ids ? [JSON.stringify(ids)] : []),
       start,
       end,
       ...(variants ?? []),

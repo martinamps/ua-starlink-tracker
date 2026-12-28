@@ -85,6 +85,7 @@ import {
   type GuideMark,
   type VerificationObservation as Observation,
   type RouteEntryRow,
+  type RouteGraphEdge,
   type StarlinkEdgeRow,
   type SubfleetPenetration,
   type TypeProgress,
@@ -138,6 +139,7 @@ import {
   matchesLocalDate,
   zonedWallTimeSec,
 } from "../utils/airport-tz";
+import { type Found, bestStates } from "../utils/best-states";
 import { seenNearDeparture } from "../utils/ics";
 import { plainTypeName } from "../utils/outside-text";
 import { memo, perOwner } from "../utils/ttl-cache";
@@ -3703,13 +3705,28 @@ interface EdgeOption {
   onDay: ReadonlyMap<string, LoggedDeparture> | undefined;
 }
 
+/** One pair's flights with somewhere to go to: the airport, and its options, best odds first. */
+type Onward = [airport: string, options: readonly EdgeOption[]];
+
 /**
  * Every flight number on each pair, best odds first. A connection has to pick
  * the flight that leaves after the previous one lands, not the best number on
  * the pair; keeping one edge per pair is what showed itineraries whose second
  * flight had left before the first one landed.
+ *
+ * A pair is priced when it is first asked for, since a trip weighs only the
+ * pairs on its way: of some 2,000, a domestic trip asks for a few hundred.
  */
-type RouteGraph = Map<string, Map<string, EdgeOption[]>>;
+interface RouteGraph {
+  /** The pair's options, or undefined when none clears the odds floor. */
+  options(from: string, to: string): readonly EdgeOption[] | undefined;
+  /** The airports `wanted` lets through with flights from `from`, in the order
+   * the schedule names their first option. */
+  onwardFrom(from: string, wanted: (to: string) => boolean): Onward[];
+  /** The same for flights to `to`: each airport they leave from, in the order
+   * the schedule names its first option to anywhere. */
+  inboundTo(to: string, wanted: (from: string) => boolean): Onward[];
+}
 
 /** The verified Starlink plane down to fly a leg. */
 interface ConfirmedPlane {
@@ -3774,34 +3791,59 @@ function starlinkPlanesOn(reader: ScopedReader, date: string): DayPlanes {
   // Match rows on the departure airport's LOCAL date over the widened bounds,
   // same as check-flight core — a strict UTC day window drops verified evening
   // departures (SFO 6pm = 01:00Z next day) and seeds the wrong day's tail.
-  const rows = reader.getStarlinkEdgeRows(window.queryStart, window.queryEnd);
+  const rows = scheduledRows(reader).filter(
+    (r) => r.departure_time >= window.queryStart && r.departure_time < window.queryEnd
+  );
+  const onDate = rows.filter((r) =>
+    r.localDate === null ? onLocalDate(date, window, r.row) : r.localDate === date
+  );
   // Only a verified row on the date can confirm, so only its departure time's
-  // rows are keyed for the newest-row rule; the rest are never read.
-  const confirmable = new Set<StarlinkEdgeRow>();
+  // rows are weighed by the newest-row rule.
+  const confirmable = new Set<ScheduledRow>();
   const times = new Set<number>();
-  for (const r of rows) {
-    if (!onLocalDate(date, window, r)) continue;
-    const slot = slotFlightKey(r.flight_number, reader.scope) ?? r.flight_number;
-    planned.add(edgeKey(slot, r.departure_airport, r.arrival_airport));
-    if (rowEvidence(r) !== "verified") continue;
+  for (const r of onDate) {
+    planned.add(r.edge);
+    if (rowEvidence(r.row) !== "verified") continue;
     confirmable.add(r);
     times.add(r.departure_time);
   }
-  const keyed = rows
-    .filter((r) => times.has(r.departure_time))
-    .map((row) => ({
-      row,
-      slot: slotFlightKey(row.flight_number, reader.scope) ?? row.flight_number,
-      departure_time: row.departure_time,
-      last_updated: row.last_updated,
-    }));
-  for (const { row, slot } of newestPerDeparture(keyed, (k) => `${k.slot}|${k.departure_time}`)) {
-    if (!confirmable.has(row)) continue;
-    out.set(edgeKey(slot, row.departure_airport, row.arrival_airport), confirmedPlane(row));
+  const rivals = rows.filter((r) => times.has(r.departure_time));
+  for (const r of newestPerDeparture(rivals, (k) => `${k.slot}|${k.departure_time}`)) {
+    if (confirmable.has(r)) out.set(r.edge, confirmedPlane(r.row));
   }
-  confirmSightings(reader, date, window, rows, out);
+  confirmSightings(reader, date, window, onDate, out);
   return { verified: out, planned };
 }
+
+/** A schedule row on a listed plane, with what the planner keys it by. */
+interface ScheduledRow {
+  row: StarlinkEdgeRow;
+  slot: string;
+  /** Its edgeKey. */
+  edge: string;
+  /** The day it leaves at its airport; null for an airport without a zone. */
+  localDate: string | null;
+  departure_time: number;
+  last_updated: number;
+}
+
+/** The whole schedule on listed planes, some days of it, keyed once until a
+ * write for every date that is asked for: a trip reads two. */
+const scheduledRows = (reader: ScopedReader): readonly ScheduledRow[] =>
+  reader.untilWrite("scheduledRows", () =>
+    reader.getStarlinkEdgeRows().map((row) => {
+      const slot = slotFlightKey(row.flight_number, reader.scope) ?? row.flight_number;
+      const zone = airportTimezone(row.departure_airport);
+      return {
+        row,
+        slot,
+        edge: edgeKey(slot, row.departure_airport, row.arrival_airport),
+        localDate: zone ? departureClock(row.departure_time, zone).date : null,
+        departure_time: row.departure_time,
+        last_updated: row.last_updated,
+      };
+    })
+  );
 
 const confirmedPlane = (
   row: Pick<StarlinkEdgeRow, "fleet" | "aircraft_type" | "departure_time">
@@ -3811,8 +3853,7 @@ const confirmedPlane = (
   departs: row.departure_time,
 });
 
-/** The flight's digits as a number (SKW05406 → 5406), or -1 with none. A slot
- * key keeps them, so a row whose number differs can't share the slot. */
+/** The flight's digits as a number (SKW05406 → 5406), or -1 with none. */
 function flightDigits(fn: string): number {
   let n = 0;
   let scale = 1;
@@ -3839,34 +3880,27 @@ function confirmSightings(
   reader: ScopedReader,
   date: string,
   window: NonNullable<ReturnType<typeof flightDateWindow>>,
-  scheduleRows: readonly StarlinkEdgeRow[],
+  /** The schedule's rows on the date. */
+  scheduledOn: readonly ScheduledRow[],
   out: Map<string, ConfirmedPlane>
 ): void {
-  const onDate = (r: { departure_airport: string; departure_time: number }) =>
-    onLocalDate(date, window, r);
   const slotOf = (fn: string) => slotFlightKey(fn, reader.scope) ?? fn;
-  const keyed = reader
-    .getListedSightingsBetween(window.queryStart, window.queryEnd)
-    .filter(onDate)
+  const departureOf = (slot: string, airport: string) => `${slot}|${icaoToIata(airport)}`;
+  const scheduled = new Set(scheduledOn.map((r) => departureOf(r.slot, r.row.departure_airport)));
+  const open = reader
+    .getListedSightingsBetween(
+      window.queryStart,
+      window.queryEnd,
+      (r) =>
+        onLocalDate(date, window, r) &&
+        !scheduled.has(departureOf(slotOf(r.flight_number), r.departure_airport))
+    )
     .map((row) => ({
       row,
       slot: slotOf(row.flight_number),
       departure_time: row.departure_time,
       last_updated: row.last_updated,
     }));
-  if (keyed.length === 0) return;
-  const departureOf = (slot: string, airport: string) => `${slot}|${icaoToIata(airport)}`;
-  const sighted = new Set(keyed.map((k) => departureOf(k.slot, k.row.departure_airport)));
-  const digits = new Set(keyed.map((k) => flightDigits(k.row.flight_number)));
-  // A slot key with no digits matches no prefix, so it is the spelling itself.
-  const spellings = new Set(keyed.map((k) => k.row.flight_number));
-  const scheduled = new Set<string>();
-  for (const r of scheduleRows) {
-    if (!digits.has(flightDigits(r.flight_number)) && !spellings.has(r.flight_number)) continue;
-    const key = departureOf(slotOf(r.flight_number), r.departure_airport);
-    if (sighted.has(key) && !scheduled.has(key) && onDate(r)) scheduled.add(key);
-  }
-  const open = keyed.filter((k) => !scheduled.has(departureOf(k.slot, k.row.departure_airport)));
   let logged: Map<string, LoggedDepartureRow[]> | undefined;
   const loggedOn = () => {
     if (!logged) {
@@ -4123,20 +4157,16 @@ function buildRouteGraph(
   // connection), so a flight confirmed on either day is worth keeping.
   const seedDays = searchedDate ? [searchedDate, nextIsoDate(searchedDate)] : [];
 
-  const graph: RouteGraph = new Map();
-  for (const r of rows) {
+  const optionOf = (r: RouteGraphEdge): EdgeOption | null => {
     const dep = r.departure_airport;
     const arr = r.arrival_airport;
-    // A row whose origin equals its destination is bad upstream data; letting
-    // it into the graph is what let the planner emit self-loop legs.
-    if (!dep || !arr || dep === arr) continue;
     const key = slotEdgeKey(reader, r.flight_number, dep, arr);
     const flight = uaPrefix(r.flight_number);
     const hist = predictLegOrFlight(reader, flight, dep, arr);
     const onDays = seedDays.map((d) => onDate(hist, flight, dep, arr, d).probability);
     const confirmedSomeDay = seedDays.some((d) => planesOn(d).verified.has(key));
     const best = onDays.length > 0 ? Math.max(...onDays) : hist.probability;
-    if (best < minLegProb && !confirmedSomeDay) continue;
+    if (best < minLegProb && !confirmedSomeDay) return null;
 
     const zone = airportTimezone(dep);
     const clock = zone && r.departure_time ? departureClock(r.departure_time, zone) : null;
@@ -4145,7 +4175,7 @@ function buildRouteGraph(
     const weekdays = new Set<string>();
     for (const day of seen ?? []) weekdays.add(weekdayOf(day));
     if (scheduledDay) weekdays.add(weekdayOf(scheduledDay));
-    const option: EdgeOption = {
+    return {
       slot: key,
       flight,
       hist,
@@ -4160,18 +4190,80 @@ function buildRouteGraph(
       newest: r.departure_time,
       onDay: departures.get(`${dep}-${arr}`)?.departures.get(slotFlightOf(key)),
     };
-    if (!graph.has(dep)) graph.set(dep, new Map());
-    const edges = graph.get(dep)!;
-    const list = edges.get(arr);
-    if (list) list.push(option);
-    else edges.set(arr, [option]);
+  };
+
+  /** A pair's rows by their place in the schedule's read, priced on the first ask. */
+  interface Pair {
+    rows: { place: number; row: RouteGraphEdge }[];
+    priced?: { options: EdgeOption[]; first: number };
   }
-  for (const edges of graph.values()) {
-    for (const list of edges.values()) {
-      list.sort((a, b) => b.odds - a.odds);
+  const pairs = new Map<string, Map<string, Pair>>();
+  rows.forEach((row, place) => {
+    const { departure_airport: dep, arrival_airport: arr } = row;
+    // A row whose origin equals its destination is bad upstream data; letting
+    // it into the graph is what let the planner emit self-loop legs.
+    if (!dep || !arr || dep === arr) return;
+    let onward = pairs.get(dep);
+    if (!onward) {
+      onward = new Map();
+      pairs.set(dep, onward);
     }
-  }
-  return graph;
+    const pair = onward.get(arr);
+    if (pair) pair.rows.push({ place, row });
+    else onward.set(arr, { rows: [{ place, row }] });
+  });
+  const priced = (pair: Pair) => {
+    if (!pair.priced) {
+      const options: EdgeOption[] = [];
+      let first = Number.POSITIVE_INFINITY;
+      for (const { place, row } of pair.rows) {
+        const option = optionOf(row);
+        if (!option) continue;
+        options.push(option);
+        first = Math.min(first, place);
+      }
+      options.sort((a, b) => b.odds - a.odds);
+      pair.priced = { options, first };
+    }
+    return pair.priced;
+  };
+  /** The place of an airport's first option to anywhere. */
+  const firstFrom = (from: string): number => {
+    let first = Number.POSITIVE_INFINITY;
+    for (const pair of pairs.get(from)?.values() ?? []) {
+      if (pair.rows[0].place > first) break;
+      first = Math.min(first, priced(pair).first);
+    }
+    return first;
+  };
+  const inOrder = (found: { place: number; onward: Onward }[]) =>
+    found.sort((a, b) => a.place - b.place).map((f) => f.onward);
+  return {
+    options(from, to) {
+      const pair = pairs.get(from)?.get(to);
+      const options = pair && priced(pair).options;
+      return options?.length ? options : undefined;
+    },
+    onwardFrom(from, wanted) {
+      const found: { place: number; onward: Onward }[] = [];
+      for (const [to, pair] of pairs.get(from) ?? []) {
+        if (!wanted(to)) continue;
+        const { options, first } = priced(pair);
+        if (options.length > 0) found.push({ place: first, onward: [to, options] });
+      }
+      return inOrder(found);
+    },
+    inboundTo(to, wanted) {
+      const found: { place: number; onward: Onward }[] = [];
+      for (const [from, onward] of pairs) {
+        const pair = onward.get(to);
+        if (!pair || !wanted(from)) continue;
+        const { options } = priced(pair);
+        if (options.length > 0) found.push({ place: firstFrom(from), onward: [from, options] });
+      }
+      return inOrder(found);
+    },
+  };
 }
 
 /**
@@ -4531,6 +4623,19 @@ export function planRoute(
   return unsure;
 }
 
+interface SearchState {
+  airport: string;
+  legs: ItineraryLeg[];
+  joint: number;
+  flown: number | null;
+  /** Usual landing of the last leg (unix); null when unknown or before the first leg. */
+  landed: number | null;
+  departed: number | null;
+  waits: Array<number | null>;
+  /** Every leg so far has a usual time and connects. */
+  timed: boolean;
+}
+
 function searchRoute(
   reader: ScopedReader,
   origin: string,
@@ -4623,19 +4728,22 @@ function searchRoute(
     return d;
   };
   const projections: DateProjections = new Map();
-  let datedMemo = new Map<string, Prediction>();
-  const datedOdds: DatedOdds = (hist, flight, from, to, date) => {
-    const daysOut = daysOutOf(date);
-    const days = daysToProject(daysOut);
-    if (days === 0) return hist;
-    const key = `${flight}|${from}|${to}|${days}`;
-    let pred = datedMemo.get(key);
-    if (!pred) {
-      pred = legOddsOnDate(reader, hist, flight, from, to, daysOut, nowSec, projections);
-      datedMemo.set(key, pred);
-    }
-    return pred;
-  };
+  type DatedMemo = Map<string, Prediction>;
+  /** Odds on a date, kept in `into`; those that `priced` holds are taken from it. */
+  const datedOddsIn =
+    (into: DatedMemo, priced?: ReadonlyMap<string, Prediction>): DatedOdds =>
+    (hist, flight, from, to, date) => {
+      const daysOut = daysOutOf(date);
+      const days = daysToProject(daysOut);
+      if (days === 0) return hist;
+      const key = `${flight}|${from}|${to}|${days}`;
+      let pred = priced?.get(key) ?? into.get(key);
+      if (!pred) {
+        pred = legOddsOnDate(reader, hist, flight, from, to, daysOut, nowSec, projections);
+        into.set(key, pred);
+      }
+      return pred;
+    };
   const storedNoMemo = new Map<string, readonly StoredNoLeg[] | null>();
   const unconfirmedMemo = new Map<string, boolean>();
   const unconfirmed = (tail: string): boolean => {
@@ -4713,16 +4821,16 @@ function searchRoute(
     };
   };
   // The same for every trip on the date, and most of a search's time. The odds
-  // it priced come with it, to be copied: the ones a search adds are its own.
-  const day = reader.untilWrite(
+  // it prices are read by every search; the ones a search adds are its own.
+  const { graph, priced } = reader.untilWrite(
     `routeGraph:${searchedDate}:${searchedDate && daysOutOf(searchedDate)}:${minLegProb}`,
-    () => ({
-      graph: buildRouteGraph(reader, minLegProb, planesOn, searchedDate, datedOdds),
-      priced: new Map(datedMemo),
-    })
+    () => {
+      const priced: DatedMemo = new Map();
+      const onDate = datedOddsIn(priced);
+      return { graph: buildRouteGraph(reader, minLegProb, planesOn, searchedDate, onDate), priced };
+    }
   );
-  const { graph } = day;
-  datedMemo = new Map(day.priced);
+  const datedOdds = datedOddsIn(new Map(), priced);
   // Usual times are clock times; an undated search lays them on today.
   const clockDate = searchedDate ?? new Date().toISOString().slice(0, 10);
   const itineraries: Itinerary[] = [];
@@ -4742,6 +4850,9 @@ function searchRoute(
   };
   const build = (legs: ItineraryLeg[], coverage: "full" | "partial", without?: number) =>
     computeItinerary(legs.map(withDuration), coverage, without);
+  // Before the baseline, which calls odds "projected" when they aren't the very
+  // ones it brought (legOnDay): a nonstop on the schedule has the graph's.
+  graph.options(orig, dest);
   const baseline = routeBaseline(
     reader,
     orig,
@@ -4809,9 +4920,8 @@ function searchRoute(
     const zone = airportTimezone(option.departure);
     const usual = option.minutes;
     if (!zone || usual === null) return null;
-    const ownOn = (date: string) => (searchedDate ? option.onDay?.get(date) : undefined);
     const departOn = (date: string) =>
-      ownOn(date)?.departure_time ?? wallTimeSec(date, usual, zone);
+      ownOn(option, date)?.departure_time ?? wallTimeSec(date, usual, zone);
     let depart: number;
     if (after === null) {
       depart = departOn(clockDate);
@@ -4822,8 +4932,24 @@ function searchRoute(
       if (depart < ready) depart = departOn(dayAfter(day));
       if (depart - after.landed > MAX_CONNECTION_HOURS * 3600) return null;
     }
-    const date = zoneDate(depart, zone);
-    const own = ownOn(date);
+    // Every state that reaches the airport asks, and gets one of a few departures.
+    let slots = slotMemo.get(option);
+    if (!slots) {
+      slots = new Map();
+      slotMemo.set(option, slots);
+    }
+    let slot = slots.get(depart);
+    if (!slot) {
+      slot = slotAt(option, depart, zoneDate(depart, zone));
+      slots.set(depart, slot);
+    }
+    return slot;
+  };
+  const slotMemo = new Map<TimedOption, Map<number, LegSlot>>();
+  const ownOn = (option: TimedOption, date: string) =>
+    searchedDate ? option.onDay?.get(date) : undefined;
+  const slotAt = (option: TimedOption, depart: number, date: string): LegSlot => {
+    const own = ownOn(option, date);
     const block = own?.arrival_time ? own.arrival_time - own.departure_time : 0;
     const ownHours = block >= MIN_BLOCK_SEC && block <= MAX_BLOCK_SEC ? block / 3600 : undefined;
     const hours = ownHours ?? option.duration_hours ?? pairHours(option.departure, option.arrival);
@@ -4883,6 +5009,10 @@ function searchRoute(
     );
   };
 
+  /** runsOn, for a dated search and a flight with days on record. */
+  const runsInSearch = (option: TimedOption, slot: LegSlot): boolean | undefined =>
+    searchedDate && option.days > 0 ? runsOn(option, slot.date) : undefined;
+
   const timedLeg = (leg: ItineraryLeg, option: TimedOption, slot: LegSlot | null): ItineraryLeg => {
     if (!slot) return leg;
     const [from, to] = leg.route.split("-");
@@ -4893,7 +5023,7 @@ function searchRoute(
         : option.newest !== null && option.newest > nowSec
           ? "next"
           : "last_seen";
-    const runs = searchedDate && option.days > 0 ? runsOn(option, slot.date) : undefined;
+    const runs = runsInSearch(option, slot);
     return {
       ...leg,
       ...(slot.hours !== undefined ? { duration_hours: slot.hours } : {}),
@@ -4909,6 +5039,22 @@ function searchRoute(
     };
   };
 
+  const legMemo = new Map<EdgeOption, Map<string | null, ItineraryLeg | null>>();
+  /** The option as a leg on `date` (datedLeg), worked out once. */
+  const legOn = (option: EdgeOption, date: string | null): ItineraryLeg | null => {
+    let days = legMemo.get(option);
+    if (!days) {
+      days = new Map();
+      legMemo.set(option, days);
+    }
+    let leg = days.get(date);
+    if (leg === undefined) {
+      leg = datedLeg(option, date, dayOdds, minLegProb);
+      days.set(date, leg);
+    }
+    return leg;
+  };
+
   /**
    * The legs a state can take to `next`. From the origin, every flight number
    * (the trip can start at any hour). After a timed leg, the best odds among
@@ -4917,58 +5063,56 @@ function searchRoute(
    * After an untimed leg, the best odds as before, unchecked.
    */
   type Step = { leg: ItineraryLeg; slot: LegSlot | null };
-  const stepsTo = (options: EdgeOption[], state: SearchState, minutes: number): Step[] => {
-    const first = state.legs.length === 0;
-    if (first || state.landed !== null) {
+  const stepsTo = (options: readonly EdgeOption[], state: SearchState, minutes: number): Step[] => {
+    const untimed = function* () {
+      for (const o of options) {
+        if (o.minutes !== null && airportTimezone(o.departure)) continue;
+        const leg = legOn(o, searchedDate);
+        if (leg) yield { leg, slot: null };
+      }
+    };
+    if (state.legs.length === 0) {
       const timed: Step[] = [];
-      const after = state.landed === null ? null : { landed: state.landed, minutes };
       for (const option of options) {
-        const slot = schedule(option, after);
+        const slot = schedule(option, null);
         if (!slot || leaveOut(option, slot)) continue;
-        const leg = datedLeg(option, searchedDate ? slot.date : null, dayOdds, minLegProb);
+        const leg = legOn(option, searchedDate ? slot.date : null);
         if (leg) timed.push({ leg: timedLeg(leg, option, slot), slot });
       }
-      if (!first && timed.length > 0) {
-        // A flight seen on the day, then one seen on its weekday, beats better
-        // odds on one that may not run; then the wait counts as rankScore's.
-        const worth = (s: Step) =>
-          s.leg.probability - (HOUR_PENALTY * (s.slot!.depart - state.landed!)) / 3600;
-        timed.sort(
-          (a, b) =>
-            unseen(a.leg) - unseen(b.leg) ||
-            offWeekday(a.leg.runs_on_date) - offWeekday(b.leg.runs_on_date) ||
-            worth(b) - worth(a) ||
-            a.slot!.depart - b.slot!.depart
-        );
-        return [timed[0]];
+      return [...timed, ...untimed()];
+    }
+    if (state.landed === null) {
+      for (const option of options) {
+        const leg = legOn(option, searchedDate);
+        if (leg) return [{ leg, slot: null }];
       }
-      const untimed = options
-        .filter((o) => o.minutes === null || !airportTimezone(o.departure))
-        .map((o) => datedLeg(o, searchedDate, dayOdds, minLegProb))
-        .filter((l): l is ItineraryLeg => l !== null);
-      if (first) return [...timed, ...untimed.map((leg) => ({ leg, slot: null }))];
-      return untimed.length > 0 ? [{ leg: untimed[0], slot: null }] : [];
+      return [];
     }
+    // A flight seen on the day, then one seen on its weekday, beats better
+    // odds on one that may not run; then the wait counts as rankScore's.
+    const after = { landed: state.landed, minutes };
+    let best: { rank: number[]; leg: ItineraryLeg; option: EdgeOption; slot: LegSlot } | null =
+      null;
     for (const option of options) {
-      const leg = datedLeg(option, searchedDate, dayOdds, minLegProb);
-      if (leg) return [{ leg, slot: null }];
+      const slot = schedule(option, after);
+      if (!slot || leaveOut(option, slot)) continue;
+      const leg = legOn(option, searchedDate ? slot.date : null);
+      if (!leg) continue;
+      const wait = slot.depart - state.landed;
+      const rank = [
+        slot.seen === false ? 1 : 0,
+        offWeekday(runsInSearch(option, slot)),
+        -(leg.probability - (HOUR_PENALTY * wait) / 3600),
+        slot.depart,
+      ];
+      if (!best || ranksBefore(rank, best.rank)) best = { rank, leg, option, slot };
     }
+    if (best) return [{ leg: timedLeg(best.leg, best.option, best.slot), slot: best.slot }];
+    for (const step of untimed()) return [step];
     return [];
   };
 
   // --- BFS up to maxStops+1 legs ---
-  type SearchState = {
-    airport: string;
-    legs: ItineraryLeg[];
-    joint: number;
-    flown: number | null;
-    /** Usual landing of the last leg (unix); null when unknown or before the first leg. */
-    landed: number | null;
-    departed: number | null;
-    waits: Array<number | null>;
-    /** Every leg so far has a usual time and connects. */
-    timed: boolean;
-  };
   let frontier: SearchState[] = [
     {
       airport: orig,
@@ -5012,34 +5156,111 @@ function searchRoute(
     );
   };
 
+  const milesToGo = new Map<string, number | null>();
+  const toDest = (at: string): number | null => {
+    let miles = milesToGo.get(at);
+    if (miles === undefined) {
+      miles = airportDistanceMiles(at, dest);
+      milesToGo.set(at, miles);
+    }
+    return miles;
+  };
+  // Where a flight from an airport can take the trip on. No state gets there on
+  // fewer miles than the straight line, so what that rules out no state can use
+  // (the slack is for rounding: each state's own miles decide below).
+  const onwardMemo = new Map<string, { to: string; miles: number | null; options: Onward[1] }[]>();
+  /** `last`: only flights to the destination, for a trip with no stop left. */
+  const onwardOf = (from: string, last: boolean) => {
+    const key = `${from}|${last}`;
+    let held = onwardMemo.get(key);
+    if (!held) {
+      const straight = pathMiles(0, orig, from);
+      const miles = new Map<string, number | null>();
+      const wanted = (to: string): boolean => {
+        if (to === orig || (to !== dest && (last || !hubAllowed(to)))) return false;
+        const leg = airportDistanceMiles(from, to);
+        miles.set(to, leg);
+        const left = toDest(to);
+        if (bound === null || straight === null || leg === null || left === null) return true;
+        return straight + leg + left <= bound + 1;
+      };
+      held = graph
+        .onwardFrom(from, wanted)
+        .map(([to, options]) => ({ to, miles: miles.get(to) ?? null, options }));
+      onwardMemo.set(key, held);
+    }
+    return held;
+  };
+
+  const oddsAtMost = (option: EdgeOption, date: string | null): number => {
+    if (date === null) return option.hist.probability;
+    if (date !== searchedDate && date !== dayAfter(searchedDate as string)) return 1;
+    const { hist, flight, departure, arrival } = option;
+    const pred = datedOdds(hist, flight, departure, arrival, date);
+    const plane = planesOn(date).verified.get(option.slot);
+    return plane
+      ? Math.max(pred.probability, confirmedOdds(reader.scope, pred, plane, nowSec).probability)
+      : pred.probability;
+  };
+  const bestOddsMemo = new Map<readonly EdgeOption[], Map<string, number>>();
+  /** No leg on one of `options`, after a landing at `landed`, has better odds:
+   * whatever is known of a flight's plane that day only lowers them, but for a
+   * Starlink plane down to fly it. */
+  const bestOdds = (
+    options: readonly EdgeOption[],
+    landed: number | null,
+    minutes: number
+  ): number => {
+    const zone = airportTimezone(options[0].departure);
+    const days =
+      landed === null || !zone || searchedDate === null
+        ? [searchedDate]
+        : [
+            zoneDate(landed + minutes * 60, zone),
+            zoneDate(landed + MAX_CONNECTION_HOURS * 3600, zone),
+          ];
+    let held = bestOddsMemo.get(options);
+    if (!held) {
+      held = new Map();
+      bestOddsMemo.set(options, held);
+    }
+    const key = days.join("|");
+    let best = held.get(key);
+    if (best === undefined) {
+      const known = options.flatMap((o) =>
+        [...new Set(o.minutes === null ? [searchedDate] : days)].map((day) => oddsAtMost(o, day))
+      );
+      best = Math.max(...known);
+      held.set(key, best);
+    }
+    return best;
+  };
+
   for (let depth = 0; depth <= maxStops; depth++) {
-    const nextFrontier: SearchState[] = [];
+    // States in the order they were found. One that can't finish the trip is
+    // here only for the place it takes under FRONTIER_LIMIT (bestStates).
+    const found: Found<SearchState>[] = [];
+    // A search for today notes any flight that would have started the trip and
+    // has left, so it goes through all of them.
+    const prune = depth > 0 || searchedDate !== today;
+    const last = prune && depth === maxStops;
     for (const state of frontier) {
-      const edges = graph.get(state.airport);
-      if (!edges) continue;
+      const first = state.legs.length === 0;
       const from = state.legs.at(-1)?.route.split("-")[0] ?? null;
       const minutes = connectionMinutes(from, state.airport);
 
-      for (const [nextAirport, options] of edges.entries()) {
-        if (nextAirport === orig) continue;
-        if (state.legs.some((l) => l.route.split("-")[1] === nextAirport)) continue;
-        if (nextAirport !== dest && !hubAllowed(nextAirport)) continue;
-
-        const flown = pathMiles(state.flown, state.airport, nextAirport);
-        if (exceedsBound(flown, nextAirport)) continue;
-
+      const flyTo = (nextAirport: string, options: Onward[1], flown: number | null) => {
         const steps = stepsTo(options, state, minutes);
         if (
           steps.length === 0 &&
           state.landed !== null &&
-          (nextAirport === dest || (depth < maxStops && graph.get(nextAirport)?.has(dest)))
+          (nextAirport === dest || (depth < maxStops && graph.options(nextAirport, dest)))
         ) {
           missedHubs.add(state.airport);
           missedCustoms ||= minutes === CUSTOMS_CONNECTION_MINUTES;
         }
-        for (const { leg, slot } of steps) {
-          const first = state.legs.length === 0;
-          const next: SearchState = {
+        return steps.map(
+          ({ leg, slot }): SearchState => ({
             airport: nextAirport,
             legs: [...state.legs, leg],
             joint: state.joint * leg.probability,
@@ -5055,30 +5276,52 @@ function searchRoute(
                     : null,
                 ],
             timed: state.timed && slot !== null && slot.arrive !== null,
-          };
+          })
+        );
+      };
 
-          if (nextAirport === dest) {
-            const pathKey = next.legs.map((l) => l.route).join("|");
-            const it: Itinerary = {
-              ...build(next.legs, "full"),
-              schedule: next.timed ? "same_day" : "unknown",
-              connection_minutes: next.waits,
-              elapsed_hours:
-                next.timed && next.departed !== null && next.landed !== null
-                  ? (next.landed - next.departed) / 3600
-                  : null,
-            };
-            const held = variantsByPath.get(pathKey);
-            if (held) held.push(it);
-            else variantsByPath.set(pathKey, [it]);
-          } else if (depth < maxStops) {
-            nextFrontier.push(next);
+      for (const { to: nextAirport, miles, options } of onwardOf(state.airport, last)) {
+        if (state.legs.some((l) => l.route.split("-")[1] === nextAirport)) continue;
+        const flown = state.flown === null || miles === null ? null : state.flown + miles;
+        const left = toDest(nextAirport);
+        if (bound !== null && flown !== null && left !== null && flown + left > bound) continue;
+
+        if (nextAirport !== dest) {
+          if (depth === maxStops) {
+            flyTo(nextAirport, options, flown);
+            continue;
           }
+          const fly = () => flyTo(nextAirport, options, flown);
+          const deadEnd = depth === maxStops - 1 && !graph.options(nextAirport, dest);
+          found.push(
+            prune && deadEnd
+              ? {
+                  states: fly,
+                  atMost: first ? options.length : 1,
+                  joint: () => state.joint * (first ? 1 : bestOdds(options, state.landed, minutes)),
+                }
+              : fly()
+          );
+          continue;
+        }
+        for (const next of flyTo(dest, options, flown)) {
+          const pathKey = next.legs.map((l) => l.route).join("|");
+          const it: Itinerary = {
+            ...build(next.legs, "full"),
+            schedule: next.timed ? "same_day" : "unknown",
+            connection_minutes: next.waits,
+            elapsed_hours:
+              next.timed && next.departed !== null && next.landed !== null
+                ? (next.landed - next.departed) / 3600
+                : null,
+          };
+          const held = variantsByPath.get(pathKey);
+          if (held) held.push(it);
+          else variantsByPath.set(pathKey, [it]);
         }
       }
     }
-    nextFrontier.sort((a, b) => b.joint - a.joint);
-    frontier = nextFrontier.slice(0, FRONTIER_LIMIT);
+    frontier = bestStates(found, FRONTIER_LIMIT);
   }
   const connections = [...variantsByPath.values()].flat().filter((it) => it.via.length > 0);
   if (!hasNonstop || (!firmNonstop && !connections.some(withinBudget))) {
@@ -5171,19 +5414,16 @@ function searchRoute(
     const partialVia = (
       hub: string,
       direction: "in" | "out",
-      options: EdgeOption[] | undefined
+      options: readonly EdgeOption[]
     ): PartialCandidate | null => {
       const others = direction === "in" ? loggedFlights(orig, hub) : loggedFlights(hub, dest);
       let alone: PartialCandidate | null = null;
       // A pair whose flights have left today is no "any flight" to look for.
       const minutes = connectionMinutes(orig, hub);
       const othersLeft = direction === "in" && others.some((o) => leftToday(o));
-      for (const option of options ?? []) {
+      for (const option of options) {
         const start = schedule(option, null);
-        const lone =
-          start && leaveOut(option, start)
-            ? null
-            : datedLeg(option, searchedDate, dayOdds, minLegProb);
+        const lone = start && leaveOut(option, start) ? null : legOn(option, searchedDate);
         if (lone) {
           alone ??= { starlinkLeg: timedLeg(lone, option, start), hub, direction, known: null };
         }
@@ -5219,28 +5459,28 @@ function searchRoute(
             hours: second.arrive === null ? null : (second.arrive - first.depart) / 3600,
           };
           if (!surer(known, best?.known ?? null)) continue;
-          const leg = datedLeg(option, searchedDate ? slot.date : null, dayOdds, minLegProb);
+          const leg = legOn(option, searchedDate ? slot.date : null);
           if (leg) best = { known, starlinkLeg: timedLeg(leg, option, slot) };
         }
         if (best) return { ...best, hub, direction };
       }
       return othersLeft ? null : alone;
     };
+    const connected = new Set(fulls.filter((it) => it.via.length === 1).map((it) => it.via[0]));
+    const canConnect = (hub: string) => hubOnPath(hub) && hubAllowed(hub) && !connected.has(hub);
     // Direction "in": another flight orig→hub, then Starlink hub→dest
-    for (const [hub, edges] of graph.entries()) {
-      // hub === dest as well as hub === orig: without the former the planner
-      // emitted a MIA-MIA self-loop leg ("fly ORD->MIA, then fly MIA->MIA").
-      if (!edges.has(dest) || hub === orig || hub === dest) continue;
-      if (!hubOnPath(hub) || !isServed(orig, hub) || !hubAllowed(hub)) continue;
-      if (fulls.some((it) => it.via.length === 1 && it.via[0] === hub)) continue;
-      const candidate = partialVia(hub, "in", edges.get(dest));
+    for (const [hub, options] of graph.inboundTo(
+      dest,
+      (hub) => hub !== orig && isServed(orig, hub) && canConnect(hub)
+    )) {
+      const candidate = partialVia(hub, "in", options);
       if (candidate) candidates.push(candidate);
     }
     // Direction "out": Starlink orig→hub, then another flight hub→dest
-    for (const [hub, options] of graph.get(orig)?.entries() ?? []) {
-      if (hub === dest) continue;
-      if (!hubOnPath(hub) || !isServed(hub, dest) || !hubAllowed(hub)) continue;
-      if (fulls.some((it) => it.via.length === 1 && it.via[0] === hub)) continue;
+    for (const [hub, options] of graph.onwardFrom(
+      orig,
+      (hub) => hub !== dest && isServed(hub, dest) && canConnect(hub)
+    )) {
       const candidate = partialVia(hub, "out", options);
       if (candidate) candidates.push(candidate);
     }
@@ -5488,6 +5728,11 @@ export function emptyPlanMessage(why: EmptyPlanReason, destination: string): str
 /** 0 for a leg seen flying on the weekday it would fly, 1 where our records
  * can't tell, 2 for one that would have been seen. */
 const offWeekday = (runs: boolean | undefined): number => (runs === undefined ? 1 : runs ? 0 : 2);
+/** Is `a` lower than `b` at the first place they differ? */
+const ranksBefore = (a: readonly number[], b: readonly number[]): boolean => {
+  const i = a.findIndex((n, at) => n !== b[at]);
+  return i >= 0 && a[i] < b[i];
+};
 /** 1 when the leg's day is in and the flight isn't on it. */
 const unseen = (leg: ItineraryLeg): number => (leg.seen_on_date === false ? 1 : 0);
 const unseenLegs = (it: Itinerary): number => it.legs.reduce((n, l) => n + unseen(l), 0);
