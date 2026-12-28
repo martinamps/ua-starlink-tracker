@@ -7869,7 +7869,8 @@ function routeDescription(
  * assistant quotes when it fetches the page, and the line a reader takes in
  * before the table. The description's facts, dated by the origin's own day.
  * With no Starlink plane assigned it names the best odds among flights with
- * no plane we see, a figure priced by aircraft type included. It never says
+ * no plane we see, a figure priced by aircraft type included, for the days
+ * after that window: within it the day's own pages may give lower odds. It never says
  * a flight has "no plane yet": the updater follows only the planes we list
  * as Starlink (and, on Alaska, its mainline roster once a day), so a flight
  * showing no plane mostly has one we don't follow. Where a row's odds rest on
@@ -7911,7 +7912,7 @@ export function routeLead(
   const best = bestOddsRow(board);
   if (!best) return none;
   const byType = best.enough_history ? "" : " by aircraft type";
-  return `${none} Best odds: ${best.flight_number} at ${best.odds_label}${byType}.`;
+  return `${none} Best odds after that: ${best.flight_number} at ${best.odds_label}${byType}.`;
 }
 
 /**

@@ -203,6 +203,36 @@ describe("plane swap on the dated answer page (synthetic)", () => {
     expect(note).not.toContain("(SFO)");
   });
 
+  /** Whether the note stands over the answer or under it. */
+  async function placed(db: ReturnType<typeof makeSyntheticDb>, path = page) {
+    const { text } = await bodyOf(createApp(db), path, UA_HOST);
+    expect(text).toContain('id="plane-swap"');
+    return text.indexOf('id="plane-swap"') < text.indexOf('id="flight-answer"') ? "over" : "under";
+  }
+
+  test("over the answer only where Starlink was gained or lost; else the answer comes first", async () => {
+    expect(await placed(swapped(["N11111", "Starlink"], ["N22222", "Thales"]))).toBe("over");
+    expect(await placed(swapped(["N11111", "Thales"], ["N22222", "Starlink"]))).toBe("over");
+    expect(await placed(swapped(["N11111", "Starlink"], ["N22222", "Starlink"]))).toBe("under");
+    expect(await placed(swapped(["N11111", "Thales"], ["N22222", "Viasat"]))).toBe("under");
+  });
+
+  test("a swap on one of the day's flights stands under the answers, and over the one on its own page", async () => {
+    const legs = [
+      { ...leg("UA123", at("19:00")), arrival_airport: "DEN", arrival_time: at("21:00") },
+      { ...leg("UA123", at("22:00")), departure_airport: "DEN", arrival_time: at("23:30") },
+    ];
+    const db = makeSyntheticDb();
+    addPlane(db, "N11111", "Starlink");
+    addPlane(db, "N22222", "Thales");
+    updateFlights(db, "N11111", legs);
+    db.query("UPDATE flight_assignment_log SET first_seen = first_seen - 3600").run();
+    updateFlights(db, "N22222", legs);
+    updateFlights(db, "N11111", []);
+    expect(await placed(db)).toBe("under");
+    expect(await placed(db, `${page}?origin=SFO&destination=DEN`)).toBe("over");
+  });
+
   test("the API bodies carry no swap key", async () => {
     const db = swapped(["N11111", "Starlink"], ["N22222", "Thales"]);
     const app = createApp(db);

@@ -109,13 +109,13 @@ describe("routeLead", () => {
       row("UA3", { probability: 0.004, odds_label: "<1%" }),
     ]);
     expect(routeLead(AIRLINES.UA, b, now)).toBe(
-      `${asOf}, none of the 3 United nonstops from ${pair} seen in the past week has a Starlink plane assigned in the next 48 hours. Best odds: UA2 at 31%.`
+      `${asOf}, none of the 3 United nonstops from ${pair} seen in the past week has a Starlink plane assigned in the next 48 hours. Best odds after that: UA2 at 31%.`
     );
   });
 
   test("one nonstop reads as the only one, either way", () => {
     expect(routeLead(AIRLINES.UA, board([row("UA9", { odds_label: "12%" })]), now)).toBe(
-      `${asOf}, the only United nonstop from ${pair} seen in the past week has no Starlink plane assigned in the next 48 hours. Best odds: UA9 at 12%.`
+      `${asOf}, the only United nonstop from ${pair} seen in the past week has no Starlink plane assigned in the next 48 hours. Best odds after that: UA9 at 12%.`
     );
     const one = routeLead(
       AIRLINES.UA,
@@ -162,14 +162,14 @@ describe("routeLead", () => {
       row("AS2", { ...chart, assignment: assigned("none", now + 2 * HOUR) }),
     ]);
     expect(routeLead(AIRLINES.AS, mixed, now)).toBe(
-      `${asOf}, none of the 2 Alaska nonstops from ${pair} seen in the past week has a known Starlink plane assigned in the next 48 hours. Best odds: AS1 at ~40%.`
+      `${asOf}, none of the 2 Alaska nonstops from ${pair} seen in the past week has a known Starlink plane assigned in the next 48 hours. Best odds after that: AS1 at ~40%.`
     );
     const one = board([row("AS2", { ...chart, assignment: assigned("none", now + 2 * HOUR) })]);
     expect(routeLead(AIRLINES.AS, one, now)).toBe(
       `${asOf}, the only Alaska nonstop from ${pair} seen in the past week has no known Starlink plane assigned in the next 48 hours.`
     );
     expect(routeLead(AIRLINES.AS, board([row("AS1", chart)]), now)).toBe(
-      `${asOf}, the only Alaska nonstop from ${pair} seen in the past week has no known Starlink plane assigned in the next 48 hours. Best odds: AS1 at ~40%.`
+      `${asOf}, the only Alaska nonstop from ${pair} seen in the past week has no known Starlink plane assigned in the next 48 hours. Best odds after that: AS1 at ~40%.`
     );
   });
 
@@ -201,7 +201,7 @@ describe("routeLead", () => {
     ]);
     expect(bestOddsRow(b)?.flight_number).toBe("UA5444");
     expect(routeLead(AIRLINES.UA, b, now)).toBe(
-      `${asOf}, none of the 2 United nonstops from ${pair} seen in the past week has a Starlink plane assigned in the next 48 hours. Best odds: UA5444 at ~>99% by aircraft type.`
+      `${asOf}, none of the 2 United nonstops from ${pair} seen in the past week has a Starlink plane assigned in the next 48 hours. Best odds after that: UA5444 at ~>99% by aircraft type.`
     );
     const lone = board([
       row("UA5444", {
@@ -212,7 +212,7 @@ describe("routeLead", () => {
       }),
     ]);
     expect(routeLead(AIRLINES.UA, lone, now)).toBe(
-      `${asOf}, the only United nonstop from ${pair} seen in the past week has no Starlink plane assigned in the next 48 hours. Best odds: UA5444 at ~>99% by aircraft type.`
+      `${asOf}, the only United nonstop from ${pair} seen in the past week has no Starlink plane assigned in the next 48 hours. Best odds after that: UA5444 at ~>99% by aircraft type.`
     );
   });
 
@@ -256,7 +256,7 @@ describe("routeLead", () => {
     const at = `As of ${zonedShortDate(now, airportTimezone("SFO") ?? "UTC")}`;
     const lead = routeLead(AIRLINES.UA, sfoEwr, now);
     expect(lead).toBe(
-      `${at}, none of the 2 United nonstops from ${routePairLabel("SFO", "EWR")} seen in the past week has a Starlink plane assigned in the next 48 hours. Best odds: UA1909 at 1%.`
+      `${at}, none of the 2 United nonstops from ${routePairLabel("SFO", "EWR")} seen in the past week has a Starlink plane assigned in the next 48 hours. Best odds after that: UA1909 at 1%.`
     );
     const desc = routeMetaDescription(AIRLINES.UA, sfoEwr, ["UA1205", "UA1909"], 400);
     expect(desc).toContain("None has a Starlink plane assigned in the next 48 hours.");
