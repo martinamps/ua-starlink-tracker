@@ -61,6 +61,7 @@ import {
 import {
   type AssignmentLogRow,
   type DepartureReading,
+  type HeldFlightNumbers,
   type HeldLegDay,
   type LoggedAircraft,
   type LoggedDepartureRow,
@@ -611,9 +612,9 @@ export interface ScopedReader {
   /** Every tail logged on any of the flights on the date, newest first, over
    * getLoggedAircraft's airlines. */
   getLoggedDepartures(depDate: string): LoggedDepartureRow[];
-  /** Every number, any airline's, with a row a dated check with no lookup reads
-   * (assignment-log's getHeldFlightNumbers). */
-  getHeldFlightNumbers(depDate: string, start: number, end: number): Set<string>;
+  /** The numbers, any airline's, for which a dated check with no lookup finds
+   * rows (assignment-log's getHeldFlightNumbers). */
+  getHeldFlightNumbers(depDate: string, start: number, end: number): HeldFlightNumbers;
   /** Listed tails seen on the flight since their schedule was last read, as
    * schedule rows; spans operatingPartners like getFlightAssignments. */
   getListedSightings(

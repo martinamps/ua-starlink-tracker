@@ -13,6 +13,7 @@ import type { Database } from "bun:sqlite";
 import { afterAll, beforeAll, describe, expect, setSystemTime, test } from "bun:test";
 import { AIRLINES } from "../src/airlines/registry";
 import { plannerStoredNo } from "../src/api/check-flight-core";
+import { departureLocalDate } from "../src/database/assignment-log";
 import { createReaderFactory } from "../src/database/reader";
 import { DAY_SEC } from "../src/database/sql/windows";
 import { planRoute } from "../src/scripts/starlink-predictor";
@@ -218,4 +219,140 @@ test("sightings asked for some departures are those of the whole read", () => {
   expect(reader.getListedSightingsBetween(start, end, () => true)).toEqual(all);
   expect(reader.getListedSightingsBetween(start, end, () => false)).toEqual([]);
   db.close();
+});
+
+describe("the planes that a dated plan reads", () => {
+  let db: Database;
+  const now = Math.floor(Date.parse("2026-12-28T11:00:00Z") / 1000);
+  const dates = ["2026-12-27", "2026-12-28", "2026-12-29", "2026-12-30", "2026-12-31"];
+  const listed = Array.from({ length: 12 }, (_, i) => `N${701 + i}UA`);
+  const unlisted = Array.from({ length: 12 }, (_, i) => `N${801 + i}UA`);
+  const schedule = (tail: string, flight: string, from: string, to: string, departs: number) =>
+    addFlight(db, tail, flight, from, departs, { arrivalAirport: to, lastUpdated: now - 3600 });
+  const log = (
+    tail: string,
+    flight: string,
+    from: string,
+    to: string,
+    departs: number,
+    seen: number,
+    withdrawn: number | null = null
+  ) =>
+    db
+      .query(
+        `INSERT OR IGNORE INTO flight_assignment_log
+           (airline, flight_number, dep_date, departure_airport, arrival_airport, tail_number,
+            starlink, departure_time, arrival_time, first_seen, last_seen, withdrawn_at)
+         VALUES ('UA', ?, ?, ?, ?, ?, 0, ?, ?, ?, ?, ?)`
+      )
+      .run(
+        flight,
+        departureLocalDate(from, departs),
+        from,
+        to,
+        tail,
+        departs,
+        departs + 7200,
+        seen,
+        seen,
+        withdrawn
+      );
+
+  beforeAll(() => {
+    setSystemTime(new Date(now * 1000));
+    db = makeFreshDb();
+    for (const [i, t] of listed.entries()) {
+      addPlane(db, t, i % 4 === 0 ? "Viasat" : i % 4 === 1 ? null : "Starlink");
+      addFleet(db, t, i % 4 === 0 ? "negative" : "confirmed");
+      db.query("UPDATE starlink_planes SET last_flight_check = ? WHERE TailNumber = ?").run(
+        now - 3600,
+        t
+      );
+    }
+    for (const [i, t] of unlisted.entries()) {
+      addFleet(db, t, i % 3 === 0 ? null : "negative", { verifiedWifi: i % 3 ? "Viasat" : null });
+    }
+  });
+  afterAll(() => {
+    setSystemTime();
+    db.close();
+  });
+
+  test("are those of reads made for every flight", () => {
+    const next = numbers(11);
+    const pick = <T>(of: readonly T[]) => of[Math.floor(next() * of.length)];
+    // Zones on both sides of the date line, one airport with no zone known.
+    const airports = ["ORD", "DEN", "HNL", "GUM", "SYD", "LHR", "QQQ"];
+    const spellings = ["UA", "UAL", "SKW"];
+    for (let i = 0; i < 900; i++) {
+      const flight = `${pick(spellings)}${100 + Math.floor(next() * 160)}`;
+      const [from, via, to] = [pick(airports), pick(airports), pick(airports)];
+      const departs = now + Math.floor((next() * 132 - 40) * 4) * 900;
+      const kind = next();
+      if (kind < 0.35) schedule(pick(listed), flight, from, via, departs);
+      else if (kind < 0.6) {
+        // A through flight, which joins two dates where it passes midnight. Each
+        // leg may be held in its own spelling, by the schedule or by the log.
+        const tail = pick(listed);
+        const later = pick(spellings) + flight.slice(-3);
+        if (next() < 0.5) schedule(tail, flight, from, via, departs);
+        else log(tail, flight, from, via, departs, now - 600);
+        if (next() < 0.5) schedule(tail, later, via, to, departs + 4 * 3600);
+        else log(tail, later, via, to, departs + 4 * 3600, now - 600);
+      } else {
+        const tail = pick(kind < 0.75 ? listed : unlisted);
+        const seen = now - Math.floor(next() * 30) * 600;
+        log(tail, flight, from, via, departs, seen, next() < 0.1 ? now - 300 : null);
+      }
+    }
+    const reader = createReaderFactory(db)("UA");
+    const every = { has: () => true } as unknown as ReadonlySet<string>;
+    const asksAll = {
+      ...reader,
+      // Its own kept answers, or the second reader would be given the first's.
+      untilWrite: <T>(_: string, read: () => T) => read(),
+      getHeldFlightNumbers: () => ({
+        scheduled: every,
+        sighted: every,
+        onDate: every,
+        logged: every,
+      }),
+    };
+    const spared = plannerStoredNo(AIRLINES.UA, reader);
+    const whole = plannerStoredNo(AIRLINES.UA, asksAll);
+    const answers = { planes: 0, none: 0 };
+    for (const date of dates) {
+      for (let n = 100; n < 262; n++) {
+        const answer = whole(`UA${n}`, date, now);
+        expect(spared(`UA${n}`, date, now)).toEqual(answer);
+        answers[answer ? "planes" : "none"]++;
+      }
+    }
+    expect(answers.planes).toBeGreaterThan(50);
+    expect(answers.none).toBeGreaterThan(50);
+  });
+
+  test("are not looked for where a flight has rows for other days alone", () => {
+    const reader = createReaderFactory(db)("UA");
+    const noon = Date.parse("2026-12-29T18:00:00Z") / 1000;
+    for (let n = 900; n < 950; n++) {
+      schedule(listed[2], `UA${n}`, "ORD", "DEN", noon - DAY_SEC);
+      schedule(listed[3], `UA${n}`, "ORD", "DEN", noon + DAY_SEC);
+    }
+    schedule(listed[4], "UA950", "ORD", "DEN", noon);
+    const storedNo = plannerStoredNo(AIRLINES.UA, reader);
+    expect(storedNo("UA950", "2026-12-29", now)).toHaveLength(1);
+    const real = db.query.bind(db);
+    let reads = 0;
+    db.query = ((sql: string) => {
+      reads++;
+      return real(sql);
+    }) as typeof db.query;
+    try {
+      for (let n = 900; n < 950; n++) expect(storedNo(`UA${n}`, "2026-12-29", now)).toBeNull();
+    } finally {
+      db.query = real;
+    }
+    expect(reads).toBe(0);
+  });
 });

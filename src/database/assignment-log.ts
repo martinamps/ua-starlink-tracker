@@ -34,7 +34,7 @@ import {
 } from "../airlines/flight-number";
 import { AIRLINES, type AirlineConfig } from "../airlines/registry";
 import type { Flight } from "../types";
-import { airportLocalDate, icaoToIata } from "../utils/airport-tz";
+import { airportLocalDate, icaoToIata, matchesLocalDate } from "../utils/airport-tz";
 import { isRegistration } from "../utils/outside-text";
 import type { FlightAssignmentRow } from "./database";
 import { type AssignmentWrite, noteAssignmentWrites } from "./flight-notice";
@@ -1010,37 +1010,65 @@ export function getLoggedDepartures(
   return rows.filter(printable);
 }
 
+/** Flight numbers, any airline's and as stored, by the rows we hold of them for a date. */
+export interface HeldFlightNumbers {
+  /** With a schedule row in the day's window. */
+  scheduled: ReadonlySet<string>;
+  /** With a sighting in the window that may stand in for a schedule row
+   * (getListedSightings). */
+  sighted: ReadonlySet<string>;
+  /** With one of either that departs on the date itself. Legs of other days
+   * join a date only as the later legs of one that does (legsOnFlightDate). */
+  onDate: ReadonlySet<string>;
+  /** Logged for the date (getAssignmentHistory). */
+  logged: ReadonlySet<string>;
+}
+
 /**
- * Every flight number, for any airline and spelling, with a schedule row or a
- * log row departing in [start, end), or a log row for local date `depDate`:
- * the rows a dated flight check with no lookup reads (assignmentRowsOn's
- * schedule and sightings, storedTailSightings' history), so a number none of
- * whose spellings is here reads no plane that day. A planner asking about some
- * thousands of numbers reads this once rather than each number's rows.
+ * The numbers whose rows a dated flight check with no lookup reads: those
+ * departing in [start, end) and those logged for local date `depDate`. A
+ * planner asking about some thousands of numbers reads this once rather than
+ * each number's rows.
  */
 export function getHeldFlightNumbers(
   db: Database,
   depDate: string,
   start: number,
   end: number
-): Set<string> {
-  // A row's local date is within two days of its departure's UTC date, so the
-  // dep_date index bounds the scan by departure time too.
-  // Doubles are left to the set: SQLite would sort the rows to drop them.
-  const rows = db
+): HeldFlightNumbers {
+  const scheduled = db
     .query(
-      `SELECT flight_number FROM upcoming_flights
-       WHERE departure_time >= ?1 AND departure_time < ?2
-       UNION ALL
-       SELECT flight_number FROM flight_assignment_log
-       WHERE dep_date >= MIN(?3, ?4) AND dep_date <= MAX(?3, ?5)
-         AND (dep_date = ?3 OR (dep_date >= ?4 AND dep_date <= ?5
-              AND departure_time >= ?1 AND departure_time < ?2))`
+      `SELECT flight_number, departure_airport, departure_time FROM upcoming_flights
+       WHERE departure_time >= ? AND departure_time < ?`
     )
-    .all(start, end, depDate, utcDate(start - 2 * DAY_SEC), utcDate(end + 2 * DAY_SEC)) as {
-    flight_number: string;
-  }[];
-  return new Set(rows.map((r) => r.flight_number));
+    .all(start, end) as LoggedLeaving[];
+  // CROSS JOIN keeps the listed tails outermost, a look each in the log's tail index.
+  const sighted = db
+    .query(
+      `SELECT l.flight_number, l.departure_airport, l.departure_time
+       FROM starlink_planes sp
+       CROSS JOIN flight_assignment_log l ON l.tail_number = sp.TailNumber
+       WHERE ${SIGHTING_SQL}`
+    )
+    .all(start, end) as LoggedLeaving[];
+  const logged = db
+    .query("SELECT flight_number FROM flight_assignment_log WHERE dep_date = ?")
+    .all(depDate) as { flight_number: string }[];
+  const day = Date.parse(`${depDate}T00:00:00Z`) / 1000;
+  const onDate = new Set<string>();
+  for (const r of [...scheduled, ...sighted]) {
+    if (onDate.has(r.flight_number)) continue;
+    if (matchesLocalDate(depDate, r.departure_airport, r.departure_time, day, day + DAY_SEC)) {
+      onDate.add(r.flight_number);
+    }
+  }
+  const numbers = (rows: { flight_number: string }[]) => new Set(rows.map((r) => r.flight_number));
+  return {
+    scheduled: numbers(scheduled),
+    sighted: numbers(sighted),
+    onDate,
+    logged: numbers(logged),
+  };
 }
 
 /**
