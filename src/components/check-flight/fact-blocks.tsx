@@ -14,12 +14,18 @@ import { tailHref, tailOrRowHref } from "../tail-link";
 import { fmt, formatDuration, shortDate, zonedDeparture } from "../ui/format";
 import { unheldDateHref } from "./firm-lead";
 import { LatestFlights } from "./latest-flights";
+import { pageRoute } from "./page-leg";
 import { sightingsHistory } from "./sightings";
-import type { FlightFacts, FlightUpcomingDeparture, UnheldDeparture } from "./types";
+import type {
+  FlightFacts,
+  FlightRouteFact,
+  FlightUpcomingDeparture,
+  UnheldDeparture,
+} from "./types";
 
-function lastSeenLabel(sec: number | null): string | null {
+function lastSeenLabel({ last_seen_at: sec, last_seen_on }: FlightRouteFact): string | null {
   if (!sec || sec * 1000 > Date.now()) return null;
-  return `last seen ${shortDate(sec)}`;
+  return `last seen ${shortDate(last_seen_on ?? sec)}`;
 }
 
 export function FlightFactBlocks({
@@ -63,6 +69,8 @@ export function FlightFactBlocks({
       ? ` ${flight.aircraftSite ? "The sightings" : "The checks"} count every route of ${fn} together.`
       : "";
   const sightings = sightingsHistory(flight);
+  const routes = flight.routesFlown ?? flight.routes;
+  const siblingsOn = pageRoute(flight);
   const outlook = flight.typeOutlook ?? null;
   // A departure we have no answer for takes its place in the list, so the
   // list never reads as if the number's next flight were the first one held.
@@ -186,16 +194,16 @@ export function FlightFactBlocks({
         />
       )}
 
-      {flight.routes.length > 0 && (
+      {routes.length > 0 && (
         <Section title={`Routes ${fn} flies`}>
-          {flight.notObservedSince && !scheduledOnDate ? (
+          {flight.notObservedSince && !scheduledOnDate && routes === flight.routes ? (
             <p className="mb-3 text-sm text-muted">
               Last seen {shortDate(flight.notObservedSince)}.
             </p>
           ) : null}{" "}
           <ul className="divide-y divide-subtle text-sm">
-            {flight.routes.map((r) => {
-              const lastSeen = lastSeenLabel(r.last_seen_at);
+            {routes.map((r) => {
+              const lastSeen = lastSeenLabel(r);
               const places = routePlaceNames(r.departure_airport, r.arrival_airport);
               return (
                 <React.Fragment key={`${r.departure_airport}-${r.arrival_airport}`}>
@@ -208,10 +216,12 @@ export function FlightFactBlocks({
                         ) : null}
                       </div>{" "}
                       {places && <div className="text-secondary">{places}</div>}{" "}
-                      <div className="text-muted">
-                        Seen {fmt(r.times)} time{r.times === 1 ? "" : "s"}
-                        {lastSeen ? ` · ${lastSeen}` : ""}
-                      </div>
+                      {r.times > 0 && (
+                        <div className="text-muted">
+                          Seen {fmt(r.times)} time{r.times === 1 ? "" : "s"}
+                          {lastSeen ? ` · ${lastSeen}` : ""}
+                        </div>
+                      )}
                     </div>{" "}
                     {r.linkable ? (
                       <a
@@ -241,10 +251,8 @@ export function FlightFactBlocks({
         </Section>
       )}
 
-      {flight.siblings.length > 0 && flight.routes[0] && (
-        <Section
-          title={`Other ${flight.routes[0].departure_airport} → ${flight.routes[0].arrival_airport} flights`}
-        >
+      {flight.siblings.length > 0 && siblingsOn && (
+        <Section title={`Other ${siblingsOn.origin} → ${siblingsOn.destination} flights`}>
           <div className="flex flex-wrap gap-2">
             {flight.siblings.map((s) => (
               <Chip

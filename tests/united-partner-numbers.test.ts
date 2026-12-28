@@ -373,8 +373,9 @@ describe("a partner's number that one of United's own planes flew", () => {
       prediction: { n_observations: 2 },
       partner_note: partnerOddsNote("UA8100"),
     });
-    for (const leg of ["ORD → PDX", "DEN → GEG"])
-      expect(page).toContain(`The last UA8100 ${leg} departure we saw`);
+    expect(page).toMatch(
+      /The last departures we saw of UA8100 (ORD → PDX and DEN → GEG|DEN → GEG and ORD → PDX) were on planes/
+    );
     expect(page).not.toMatch(/No history|new mainline/);
   });
 

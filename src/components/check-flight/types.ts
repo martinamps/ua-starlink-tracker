@@ -21,6 +21,9 @@ export interface FlightRouteFact {
   dur_sec: number | null;
   /** Newest evidence for this leg (unix seconds); null when the row carries none. */
   last_seen_at: number | null;
+  /** The same as YYYY-MM-DD at the departure airport, the day the latest flights
+   * give a departure. Only on a row `routesFlown` adds; the others say the UTC day. */
+  last_seen_on?: string | null;
   /** Whether /route-planner/{dep}/{arr} serves; false renders the pair unlinked. */
   linkable: boolean;
 }
@@ -241,6 +244,9 @@ export interface FlightFacts {
   /** Newest check that found Starlink on this number: a check time, not a departure. */
   lastStarlink: { tail: string; checked_at: number } | null;
   routes: FlightRouteFact[];
+  /** Set on a page opened for one leg alone: that leg as the page may name it,
+   * null where the number isn't seen to fly it (askedLegFlown). */
+  askedLeg?: { origin?: string; destination?: string } | null;
   upcoming: FlightUpcomingDeparture[];
   /** The soonest departure whose aircraft's status is settled: the first
    * slot's, or a logged lookup's where that departs sooner. */
@@ -275,6 +281,9 @@ export interface FlightFacts {
   covers?: CoveredFlight[];
   /** Those of them the page was asked about: all, but for ?origin=&destination=. */
   coversAsked?: CoveredFlight[];
+  /** `routes`, the first few of the route cache, with the flights of `covers`
+   * they lack: what the page lists. */
+  routesFlown?: FlightRouteFact[];
   /** The odds are priced from one leg's departures, those latestFlights lists. */
   oddsFromLatest?: boolean;
   /** The leg the undated page was asked about (?origin=&destination=), set

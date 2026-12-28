@@ -11,7 +11,10 @@ import { SITES } from "../src/airlines/registry";
 import { setAssignmentFetcher } from "../src/api/flight-verdict";
 import type { LatestFlight } from "../src/api/latest-flights";
 import { checkAnyLead } from "../src/client/flight-search";
-import { latestFlightsCount } from "../src/components/check-flight/latest-flights";
+import {
+  latestFlightsCount,
+  latestFlightsCounts,
+} from "../src/components/check-flight/latest-flights";
 import { logFlightAssignments } from "../src/database/assignment-log";
 import { createApp } from "../src/server/app";
 import {
@@ -305,5 +308,52 @@ test("the sentence over the past flights, by how many planes wait", () => {
   );
   expect(said(flight({}), flight({ starlink: true }))).toBe(
     "1 of the last 2 UA1 departures we saw was on a plane that has Starlink now."
+  );
+});
+
+test("legs with one departure each, of which the same is to be said, share a sentence", () => {
+  const on = (leg: string, ...flown: Partial<LatestFlight>[]) => ({
+    leg,
+    on: flown.map((o) => {
+      const [origin, destination] = leg.split(" → ");
+      return {
+        date: "2027-01-09",
+        origin,
+        destination,
+        tail: LISTED,
+        type: null,
+        starlink: false,
+        ...o,
+      };
+    }),
+  });
+  const said = (...legs: ReturnType<typeof on>[]) => latestFlightsCounts("UA1", legs);
+  const unsure = { assigned: true };
+
+  expect(
+    said(
+      on("HNL → MAJ", unsure),
+      on("MAJ → KWA", unsure),
+      on("KWA → KSA", unsure, unsure),
+      on("KSA → PNI", unsure)
+    )
+  ).toBe(
+    "We can't confirm which planes flew the last departures we saw of UA1 HNL → MAJ, MAJ → KWA and KSA → PNI. We can't confirm which plane flew the last 2 UA1 KWA → KSA departures we saw."
+  );
+  expect(said(on("SFO → NRT", {}), on("NRT → KHH", { starlink: true }), on("KHH → NRT", {}))).toBe(
+    "The last departures we saw of UA1 SFO → NRT and KHH → NRT were on planes that don't have Starlink now. The last UA1 NRT → KHH departure we saw was on a plane that has Starlink now."
+  );
+  for (const [flown, end] of [
+    [{ starlink: true }, "that have Starlink now."],
+    [{ starlink: true, probably: true }, "that probably have Starlink now."],
+    [{ unconfirmed: true }, "whose Starlink isn't confirmed yet."],
+  ] as const) {
+    expect(said(on("SFO → NRT", flown), on("NRT → KHH", flown))).toBe(
+      `The last departures we saw of UA1 SFO → NRT and NRT → KHH were on planes ${end}`
+    );
+  }
+  // A count with a number in it stays its own flight's.
+  expect(said(on("SFO → NRT", {}, {}), on("NRT → KHH", {}, {}))).toBe(
+    "0 of the last 2 UA1 SFO → NRT departures we saw were on a plane that has Starlink now. 0 of the last 2 UA1 NRT → KHH departures we saw were on a plane that has Starlink now."
   );
 });

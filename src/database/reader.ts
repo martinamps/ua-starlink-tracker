@@ -523,7 +523,8 @@ export interface ScopedReader {
   /** The operating partner's own reader, for what only its planes can answer. */
   partnerReader(code: AirlineCode): ScopedReader;
   getFlightHistorySummary(variants: string[]): FlightHistorySummary;
-  getFlightRoutePairs(variants: string[]): FlightRoutePair[];
+  /** The best-evidenced few, unless `max` says how many. */
+  getFlightRoutePairs(variants: string[], max?: number): FlightRoutePair[];
   /** Newest observation for the airline (unix sec), the reference point for
    * staleness copy; 0 on the hub or with no data. */
   getObservationAnchor(): number;
@@ -1028,7 +1029,7 @@ function buildReader(db: Database, scope: Scope): ScopedReader {
       getStarlinkPairDates(db, soleAirline(), o, d, from, now),
     partnerReader: (code) => buildReader(db, code),
     getFlightHistorySummary: (v) => getFlightHistorySummary(db, v, airlines),
-    getFlightRoutePairs: (v) => getFlightRoutePairs(db, v, airlines),
+    getFlightRoutePairs: (v, max) => getFlightRoutePairs(db, v, airlines, undefined, max),
     getObservationAnchor: () => (scope === "ALL" ? 0 : getObservationAnchor(db, scope)),
 
     airportHasData: (a) => airportHasData(db, a, soleAirline()),
