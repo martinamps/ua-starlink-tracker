@@ -2247,17 +2247,28 @@ export const AIRLINE_FACTS: AirlineFactsEntry[] = [
     shortName: "Gulf Air",
     iata: "GF",
     status: "installing",
-    statusLabel: "Six aircraft reported",
-    // The six is TradeArabia's report, not a page of Gulf Air's own: its press
-    // page turns automated clients away. So the count is worded as a report
-    // everywhere it shows, and carries no officialFleetCount.
+    statusLabel: "Nine aircraft",
+    // The newest count is Gulf Air's own, from its post on X of December 3,
+    // 2026. The six before it was TradeArabia's report, because Gulf Air's
+    // press page turns automated clients away.
     // The headline once ended "— Six Aircraft Reported in September 2026":
     // four lines on a phone, straight above the figure that says the same
     // with its date and source. The page's <title> was already cut there.
     headline: "Does Gulf Air Have Starlink? Rolling Out",
     summary:
-      "Six Starlink aircraft as of September 3, 2026, as reported by TradeArabia after five more Airbus A320neo family aircraft were fitted; the first entered service on May 12, 2026, free in all cabins. In an interview reported in July 2026 its chief executive expected 16 aircraft before the end of 2026, with the Boeing 787 fleet to follow pending certification in 2027. We hold no later count. Gulf Air plans Starlink across its entire fleet of roughly 45 aircraft.",
+      "Gulf Air posted on December 3, 2026 that it was introducing its 9th Starlink-equipped aircraft; TradeArabia had reported six on September 3, 2026. The first entered service on May 12, 2026, free in all cabins. In an interview reported in July 2026 its chief executive expected 16 aircraft before the end of 2026, with the Boeing 787 fleet to follow pending certification in 2027. Gulf Air plans Starlink across its entire fleet of roughly 45 aircraft.",
     facts: [
+      {
+        // Gulf Air's own post on X, in English and Arabic: "Introducing our
+        // 9th Starlink-equipped aircraft". Posted December 3, 2026, 19:57 UTC.
+        fact: "Gulf Air posted on December 3, 2026 that it was introducing its 9th Starlink-equipped aircraft.",
+        asOf: "2026-12-03",
+        statedCount: { count: 9, counts: "aircraft", by: "airline" },
+        source: {
+          label: "@GulfAir on X",
+          url: "https://x.com/GulfAir/status/2128579288333246758",
+        },
+      },
       {
         fact: "Gulf Air plans to introduce free Starlink Wi-Fi across its entire fleet, gate to gate and regardless of cabin or ticket type. The first Airbus A320-family aircraft was then expected to get the service as of mid-2026, and it was not then known how long fitting the entire fleet would take; the airline has roughly 45 aircraft, including Airbus A320-family and Boeing 787 planes.",
         asOf: "2026-01-28",
@@ -2291,7 +2302,7 @@ export const AIRLINE_FACTS: AirlineFactsEntry[] = [
           {
             by: "2026-12-31",
             since:
-              "TradeArabia reported six Starlink-equipped aircraft on September 3, 2026, and we hold no later count.",
+              "Gulf Air posted on December 3, 2026 that it was introducing its 9th Starlink-equipped aircraft.",
           },
           { by: "2027-12-31" },
         ],
