@@ -5416,7 +5416,8 @@ function storedDepartures(
   reader: ScopedReader,
   flightNumber: string,
   slots: readonly DepartureSlot[],
-  now: number
+  now: number,
+  leg?: LegQuery
 ): StoredDeparture[] {
   if (cfg.code === "QR" || cfg.statementRule || cfg.communitySource) return [];
   const logVariants = buildAirlineFlightNumberVariants(cfg, flightNumber);
@@ -5433,7 +5434,7 @@ function storedDepartures(
     .slice(0, STORED_DATES_MAX);
   const out = sightedDepartures(cfg, reader, flightNumber, slots, now);
   for (const date of dates) {
-    const verdict = storedNoOn(cfg, reader, flightNumber, date, now);
+    const verdict = storedNoOn(cfg, reader, flightNumber, date, now, leg);
     if (!verdict?.storedAsOf) continue;
     for (const s of verdict.segments) {
       if (s.hasStarlink !== false || s.departure_time <= now) continue;
@@ -5561,7 +5562,7 @@ function buildFlightFacts(
     .filter((f) => AIRPORT_CODE_RE.test(f.departure_airport));
   const slots = allSlots.slice(0, 5);
   const stored = opts.storedSightings
-    ? storedDepartures(cfg, reader, flightNumber, slots, now).filter(
+    ? storedDepartures(cfg, reader, flightNumber, slots, now, leg).filter(
         (d) => d.departure <= now + DEPARTURE_WINDOW_HOURS * 3600
       )
     : [];
