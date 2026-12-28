@@ -21,6 +21,9 @@ export interface FlightRouteFact {
   dur_sec: number | null;
   /** Newest evidence for this leg (unix seconds); null when the row carries none. */
   last_seen_at: number | null;
+  /** The same as YYYY-MM-DD at the departure airport, the day the latest flights
+   * give a departure. Only on a row `routesFlown` adds; the others say the UTC day. */
+  last_seen_on?: string | null;
   /** Whether /route-planner/{dep}/{arr} serves; false renders the pair unlinked. */
   linkable: boolean;
 }
@@ -278,7 +281,8 @@ export interface FlightFacts {
   covers?: CoveredFlight[];
   /** Those of them the page was asked about: all, but for ?origin=&destination=. */
   coversAsked?: CoveredFlight[];
-  /** `routes`, with the flights of `covers` it lacks: what the page lists. */
+  /** `routes`, the first few of the route cache, with the flights of `covers`
+   * they lack: what the page lists. */
   routesFlown?: FlightRouteFact[];
   /** The odds are priced from one leg's departures, those latestFlights lists. */
   oddsFromLatest?: boolean;

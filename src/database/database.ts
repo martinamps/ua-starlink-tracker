@@ -4839,7 +4839,8 @@ export function getFlightRoutePairs(
   db: Database,
   variants: string[],
   airline?: AirlineFilter,
-  now = unixNow()
+  now = unixNow(),
+  max = MAX_ROUTE_PAIRS
 ): FlightRoutePair[] {
   const ph = placeholders(variants);
   const scoped = corroboratedRouteFilter(variants, airline);
@@ -4893,7 +4894,7 @@ export function getFlightRoutePairs(
 
   return rows
     .sort((a, b) => b.scheduled - a.scheduled || score(b) - score(a) || b.times - a.times)
-    .slice(0, MAX_ROUTE_PAIRS);
+    .slice(0, max);
 }
 
 export interface FlightHistorySummary {

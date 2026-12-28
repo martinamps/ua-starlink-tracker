@@ -7541,7 +7541,15 @@ const checkFlightPage: Handler = async (ctx) => {
               ),
           covers,
           coversAsked: asked,
-          routesFlown: routesFlown(reader, fn, covers, facts.routes, legParse.leg, now),
+          routesFlown: routesFlown(
+            reader,
+            fn,
+            covers,
+            facts.routes,
+            reader.getFlightRoutePairs(variants, Number.POSITIVE_INFINITY),
+            legParse.leg,
+            now
+          ),
           oddsFromLatest: oddsFromLatestFlights(reader, cfg, fn, legParse.leg, unixNow()),
         },
         ...(legOdds.length > 0 ? { legOdds } : {}),

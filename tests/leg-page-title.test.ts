@@ -16,6 +16,7 @@ import { SITES } from "../src/airlines/registry";
 import { setAssignmentFetcher } from "../src/api/flight-verdict";
 import { flightSharePicture } from "../src/api/share-picture";
 import type { FlightFacts } from "../src/components/check-flight/types";
+import { monthDay, shortDate } from "../src/components/ui/format";
 import { ensureAdsbFlightDrawsTable } from "../src/database/adsb-flight-draws";
 import { departureLocalDate } from "../src/database/assignment-log";
 import { updateFlights } from "../src/database/database";
@@ -36,6 +37,15 @@ type Pair = [from: string, to: string];
 
 let db: Database;
 let app: ReturnType<typeof createApp>;
+
+const ISLANDS: Pair[] = [
+  ["TKK", "GUM"],
+  ["PNI", "TKK"],
+  ["KSA", "PNI"],
+  ["MAJ", "KWA"],
+  ["KWA", "KSA"],
+  ["HNL", "MAJ"],
+];
 
 const departed = (hourZ: number, ago: number) => today - ago * DAY_SEC + hourZ * 3600;
 
@@ -64,11 +74,11 @@ function fly(fn: string, [from, to]: Pair, hourZ: number, ago: number[], tail = 
 }
 
 /** On the route cache; last seen `daysAgo`. */
-function route(fn: string, [from, to]: Pair, daysAgo = 0) {
+function route(fn: string, [from, to]: Pair, daysAgo = 0, times = 20) {
   db.query(
     `INSERT INTO flight_routes (flight_number, origin, destination, duration_sec, first_seen_at, last_seen_at, seen_count)
-     VALUES (?, ?, ?, 18000, ?, ?, 20)`
-  ).run(fn, from, to, now - 90 * DAY_SEC, now - 3600 - daysAgo * DAY_SEC);
+     VALUES (?, ?, ?, 18000, ?, ?, ?)`
+  ).run(fn, from, to, now - 90 * DAY_SEC, now - 3600 - daysAgo * DAY_SEC, times);
 }
 
 /** Seen by radio alone, on the ground at both airports. */
@@ -157,6 +167,20 @@ beforeAll(() => {
   fly("UA727", ["NRT", "KHH"], 1, range(1, 6), ON);
   route("UA727", ["NRT", "KHH"]);
 
+  // UA729: UA154's case, six flights in a row, all cached; the page reads four.
+  // Its last leaves in the evening and lands the next day by either clock.
+  ISLANDS.forEach((leg, i) => {
+    fly("UA729", leg, i === 5 ? 5 : 15 + i, range(1, 6), i % 2 ? ON : OFF);
+    route("UA729", leg, 1, 60 - i);
+  });
+  db.query(
+    "UPDATE flight_routes SET last_seen_at = ? WHERE flight_number = 'UA729' AND origin = 'HNL'"
+  ).run(departed(11, 1));
+  // UA730: the evening flight out of San Francisco, dated a day on by UTC.
+  fly("UA730", ["SFO", "NRT"], 4, range(1, 6));
+  fly("UA730", ["NRT", "KHH"], 18, range(1, 6), ON);
+  route("UA730", ["NRT", "KHH"]);
+
   addPlane(db, "N620QX", "Starlink", { airline: "AS", aircraft: "E175" });
   addFleet(db, "N620QX", "confirmed", { airline: "AS", aircraftType: "E175" });
   fly("AS2730", ["SEA", "BOI"], 14, range(1, 6), "N620QX", "AS");
@@ -201,6 +225,12 @@ const listed = (html: string, fn: string) =>
     leg: `${from} → ${to}`,
     seen: rest.match(/Seen \d+ times?/)?.[0] ?? null,
   }));
+
+/** The row of one route in that list, as read. */
+const rowOf = (html: string, fn: string, [from, to]: Pair) =>
+  sectionOf(readableText(html), `Routes ${fn} flies`)
+    .split("<li")
+    .find((li) => li.includes(`${from} → ${to}`)) ?? "";
 
 const SFO_NRT = "?origin=SFO&destination=NRT";
 
@@ -308,6 +338,36 @@ describe("the list of routes holds every flight the number covers now", () => {
     for (const path of ["UA720", `UA720/${FAR}`, "UA720?origin=NRT&destination=KHH"])
       expect(listed((await named(path)).html, "UA720"), path).toEqual([second, first]);
     expect(listed((await named(`UA720${SFO_NRT}`)).html, "UA720")).toEqual([first, second]);
+  });
+
+  test("one past the four the page reads keeps the count and duration it is stored with", async () => {
+    const all = ISLANDS.map(([from, to], i) => ({
+      leg: `${from} → ${to}`,
+      seen: `Seen ${60 - i} times`,
+    }));
+    const { html } = await named("UA729");
+    const rows = listed(html, "UA729");
+    expect(rows.slice(0, 4)).toEqual(all.slice(0, 4));
+    expect(rows.slice(4).sort((a, b) => b.leg.localeCompare(a.leg))).toEqual(all.slice(4));
+    for (const leg of ISLANDS) expect(rowOf(html, "UA729", leg), leg.join()).toContain("· 5h");
+    const asked = await named("UA729?origin=HNL&destination=MAJ");
+    expect(listed(asked.html, "UA729")[0]).toEqual(all[5]);
+  });
+
+  test("one it adds was last seen on the day its newest departure is listed under", async () => {
+    // Never cached, and cached with the hour that flight landed.
+    for (const [fn, leg, hourZ] of [
+      ["UA730", ["SFO", "NRT"], 4],
+      ["UA729", ["HNL", "MAJ"], 5],
+    ] as [string, Pair, number][]) {
+      const { html } = await named(`${fn}?origin=${leg[0]}&destination=${leg[1]}`);
+      const newest = departed(hourZ, 1);
+      const day = departureLocalDate(leg[0], newest);
+      expect(day, fn).not.toBe(new Date(newest * 1000).toISOString().slice(0, 10));
+      const latest = readableText(sectionOf(html, `Latest ${fn} flights`));
+      expect(latest.match(/<li.*?\w{3}, (\w{3} \d+)/s)?.[1], fn).toBe(monthDay(day));
+      expect(rowOf(html, fn, leg), fn).toContain(`last seen ${shortDate(day)}`);
+    }
   });
 
   test("a flight we hold no departure of is listed without a count", async () => {

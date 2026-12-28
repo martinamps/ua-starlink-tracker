@@ -16,11 +16,16 @@ import { unheldDateHref } from "./firm-lead";
 import { LatestFlights } from "./latest-flights";
 import { pageRoute } from "./page-leg";
 import { sightingsHistory } from "./sightings";
-import type { FlightFacts, FlightUpcomingDeparture, UnheldDeparture } from "./types";
+import type {
+  FlightFacts,
+  FlightRouteFact,
+  FlightUpcomingDeparture,
+  UnheldDeparture,
+} from "./types";
 
-function lastSeenLabel(sec: number | null): string | null {
+function lastSeenLabel({ last_seen_at: sec, last_seen_on }: FlightRouteFact): string | null {
   if (!sec || sec * 1000 > Date.now()) return null;
-  return `last seen ${shortDate(sec)}`;
+  return `last seen ${shortDate(last_seen_on ?? sec)}`;
 }
 
 export function FlightFactBlocks({
@@ -198,7 +203,7 @@ export function FlightFactBlocks({
           ) : null}{" "}
           <ul className="divide-y divide-subtle text-sm">
             {routes.map((r) => {
-              const lastSeen = lastSeenLabel(r.last_seen_at);
+              const lastSeen = lastSeenLabel(r);
               const places = routePlaceNames(r.departure_airport, r.arrival_airport);
               return (
                 <React.Fragment key={`${r.departure_airport}-${r.arrival_airport}`}>

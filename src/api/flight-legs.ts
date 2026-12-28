@@ -6,10 +6,12 @@
  */
 
 import type { FlightRouteFact } from "../components/check-flight/types";
+import type { FlightRoutePair } from "../database/database";
 import type { ScopedReader } from "../database/reader";
 import { DAY_SEC } from "../database/sql/windows";
 import { legStoppedAt, predictLegDraws } from "../scripts/starlink-predictor";
 import { toIata } from "../utils/airport-code";
+import { airportLocalDate } from "../utils/airport-tz";
 import type { LegQuery } from "./check-flight-core";
 import { type CoveredFlight, flightsCovered, samePair } from "./latest-flights";
 
@@ -90,32 +92,43 @@ export function askedLegFlown(
 }
 
 /**
- * The routes a number flies, for the page's list of them: its cached ones,
- * then the flights it covers now that the cache lacks; on a page opened for
- * one leg that leg leads. A flight the cache lacks is counted by the
- * departures we hold, of which there are none where every plane logged for it
- * was taken off. The very `routes` where the cache lacks nothing.
+ * The routes a number flies, for the page's list of them: `routes`, then the
+ * flights it covers now that those lack; on a page opened for one leg that leg
+ * leads. `routes` holds the first few of the route cache alone, so a flight
+ * can be missing from it and still have its count there: `stored` is the whole
+ * cache. One the cache never held is counted by the departures we hold, of
+ * which there are none where every plane logged for it was taken off. The very
+ * `routes` where they lack nothing.
  */
 export function routesFlown(
   reader: ScopedReader,
   flightNumber: string,
   covers: readonly CoveredFlight[],
   routes: FlightRouteFact[],
+  stored: readonly FlightRoutePair[],
   asked: LegQuery | undefined,
   nowSec: number
 ): FlightRouteFact[] {
-  const cached = routes.map(pairOf);
-  const lacking = covers.filter((c) => !cached.some((r) => samePair(r, c)));
+  const shown = routes.map(pairOf);
+  const lacking = covers.filter((c) => !shown.some((r) => samePair(r, c)));
   if (lacking.length === 0) return routes;
-  const row = ({ origin, destination }: CoveredFlight): FlightRouteFact => {
+  const row = (leg: CoveredFlight): FlightRouteFact => {
+    const { origin, destination } = leg;
+    const held = stored.find((r) => samePair(pairOf(r), leg));
     const draws = predictLegDraws(reader, flightNumber, origin, destination, nowSec) ?? [];
     const flown = draws.filter((d) => d.t <= nowSec);
+    const departed = flown.at(-1)?.t ?? 0;
+    // The cache is stamped when a schedule is read and when the plane lands:
+    // within a day of the newest departure that is the same flight, and has its date.
+    const stamped = held?.last_seen_at ?? 0;
+    const lastSeen = stamped > departed + DAY_SEC && stamped <= nowSec ? stamped : departed;
     return {
       departure_airport: origin,
       arrival_airport: destination,
-      times: flown.length,
-      dur_sec: null,
-      last_seen_at: flown.at(-1)?.t ?? null,
+      times: held?.times ?? flown.length,
+      dur_sec: held?.dur_sec ?? null,
+      last_seen_at: lastSeen || null,
+      last_seen_on: airportLocalDate(origin, lastSeen),
       linkable: reader.routeHasData(origin, destination),
     };
   };
