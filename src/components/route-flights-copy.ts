@@ -187,5 +187,7 @@ export function boardDek(board: RouteFlightBoard): string {
   const n = board.flights.length;
   const head = `${fmt(n)} ${board.airline} nonstop${n === 1 ? "" : "s"} seen on this route in the past week${boardOrder(n)}. ${board.utc_times ? "Times in UTC" : `Times local to ${originPlace(board)}`}.`;
   const day = board.weekday ? WEEKDAY_NAME[board.weekday] : null;
-  return day ? `${head} Flights not seen on a ${day} are listed last.` : head;
+  return day && board.flights.some((f) => f.operates_on_date === false)
+    ? `${head} Flights not seen on a ${day} are listed last.`
+    : head;
 }

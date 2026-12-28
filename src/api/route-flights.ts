@@ -62,6 +62,7 @@ import {
   legAsPrediction,
   legOddsOnDate,
   legStoppedAt,
+  legWeekdays,
   oddsConversion,
   oddsWithoutPlane,
   partnerInPlaceOfOdds,
@@ -161,8 +162,8 @@ export interface RouteFlightRow {
   /** Set when the number has stopped flying this leg (legStoppedAt): the
    * origin-local date it last did. Listed after everything else. */
   not_seen_since: string | null;
-  /** With a date: seen on that weekday (true), only on others (false,
-   * listed last), unknown or no longer flown (null). */
+  /** With a date: seen on that weekday (true), never on it while our records
+   * would show it (false, listed last), unknown or no longer flown (null). */
   operates_on_date: boolean | null;
   probability: number | null;
   /** Departures behind the odds, counted plainly. */
@@ -732,10 +733,18 @@ export function buildRouteFlightBoard(
           : newest.departure_time > nowSec
             ? `next ${clock}`
             : `last seen ${clock}`;
-    const weekdays = [...new Set(days.map((d) => zonedWeekday(d.departure_time, zone)))];
+    const past = legWeekdays(reader, fn, origin, destination, nowSec);
+    const weekdays = [
+      ...new Set([
+        ...days.map((d) => zonedWeekday(d.departure_time, zone)),
+        ...[...past].flatMap(([day, seen]) => (seen ? [day] : [])),
+      ]),
+    ];
     // Last week's weekdays promise nothing of a number that no longer flies.
     const operates =
-      weekday === null || days.length === 0 || notSeenSince ? null : weekdays.includes(weekday);
+      weekday === null || days.length === 0 || notSeenSince
+        ? null
+        : weekdays.includes(weekday) || (past.get(weekday) ?? null);
 
     const shown = date
       ? days.find((d) => d.dep_date === date && !d.withdrawn)
