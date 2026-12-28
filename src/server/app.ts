@@ -249,7 +249,7 @@ import {
   hubRouteBoardIndexable,
   hubRouteHasData,
 } from "../api/hub-route-board";
-import { latestFlights, oddsFromLatestFlights } from "../api/latest-flights";
+import { flightsCovered, latestFlights, oddsFromLatestFlights } from "../api/latest-flights";
 import { type LookupAsker, asLookupAsker, lookupShareKey } from "../api/lookup-budget";
 import {
   AI_CATALOG_PATH,
@@ -7462,6 +7462,10 @@ const checkFlightPage: Handler = async (ctx) => {
     const legOdds = await pageLegOdds(reader, cfg, fn, legParse.leg, one, date);
     const rowFacts = flown ? {} : await legRowFacts(reader, cfg, dated);
     const now = unixNow();
+    const covers = flightsCovered(reader, fn, facts.routes, now);
+    const asked = covers.filter((c) =>
+      onLeg({ departure_airport: c.origin, arrival_airport: c.destination }, legParse.leg)
+    );
     const said = await daySaid(
       facts.days ? openLines(facts, legOdds, now) : [],
       (next) => nextFlightAsk(cfg, fn, next, facts.unfinishedTypes ?? [], now),
@@ -7497,8 +7501,11 @@ const checkFlightPage: Handler = async (ctx) => {
                 cfg,
                 fn,
                 facts.routes.filter((r) => onLeg(r, legParse.leg)),
-                unixNow()
+                now,
+                asked
               ),
+          covers,
+          coversAsked: asked,
           oddsFromLatest: oddsFromLatestFlights(reader, cfg, fn, legParse.leg, unixNow()),
         },
         ...(legOdds.length > 0 ? { legOdds } : {}),

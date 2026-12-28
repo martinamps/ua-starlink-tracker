@@ -57,6 +57,11 @@ export function FlightFactBlocks({
   const modelled = !!pred && pred.n_observations > 0;
   const checked = flight.observedTotal > 0;
   const last = flight.lastStarlink;
+  // Our checks name the number and not the flight.
+  const together =
+    checked && (flight.covers?.length ?? 0) > 1
+      ? ` ${flight.aircraftSite ? "The sightings" : "The checks"} count every route of ${fn} together.`
+      : "";
   const sightings = sightingsHistory(flight);
   const outlook = flight.typeOutlook ?? null;
   // A departure we have no answer for takes its place in the list, so the
@@ -92,7 +97,7 @@ export function FlightFactBlocks({
       {hasHistory && (
         <Section title={`${fn} Starlink history`}>
           <div className="space-y-2 text-sm leading-relaxed text-secondary">
-            {sightings && <p>{sightings}</p>}
+            {sightings && <p>{sightings + together}</p>}
             {!sightings && (modelled || checked) && (
               <p>
                 {modelled && (
@@ -113,7 +118,7 @@ export function FlightFactBlocks({
                         {shortDate(last.checked_at)})
                       </>
                     ) : null}
-                    .
+                    .{together}
                   </>
                 )}
               </p>
@@ -173,6 +178,8 @@ export function FlightFactBlocks({
           site={site}
           fn={fn}
           flights={flight.latestFlights}
+          covers={flight.covers}
+          asked={flight.coversAsked}
           belowOdds={false}
           odds={latestOdds}
           nowSec={Math.floor(Date.now() / 1000)}

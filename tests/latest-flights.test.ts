@@ -441,7 +441,7 @@ describe("on the flight page", () => {
     const html = await page("/check-flight/UA700?origin=ORD&destination=IAD");
     const list = sectionOf(html, "Latest UA700 flights");
     expect(list).toContain(
-      `${LATEST_FLIGHTS_SHOWN} of the last ${LATEST_FLIGHTS_SHOWN} UA700 departures`
+      `${LATEST_FLIGHTS_SHOWN} of the last ${LATEST_FLIGHTS_SHOWN} UA700 ORD → IAD departures`
     );
     expect(list).not.toContain("SFO → ORD");
   });

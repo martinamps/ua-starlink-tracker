@@ -1,6 +1,6 @@
 import type { AheadNote } from "../../airlines/ahead-shares";
 import type { StarlinkBasis } from "../../airlines/starlink-basis";
-import type { LatestFlight } from "../../api/latest-flights";
+import type { CoveredFlight, LatestFlight } from "../../api/latest-flights";
 import type { OddsNote } from "../../api/odds-note";
 import type {
   AssignedLeg,
@@ -271,6 +271,10 @@ export interface FlightFacts {
   /** The number's latest departures, newest first, with the plane last seen
    * on each: the departures its odds rest on. Page only, history model only. */
   latestFlights?: LatestFlight[];
+  /** The flights the number covers now, whichever one was asked about. */
+  covers?: CoveredFlight[];
+  /** Those of them the page was asked about: all, but for ?origin=&destination=. */
+  coversAsked?: CoveredFlight[];
   /** The odds are priced from one leg's departures, those latestFlights lists. */
   oddsFromLatest?: boolean;
   /** The leg the undated page was asked about (?origin=&destination=), set

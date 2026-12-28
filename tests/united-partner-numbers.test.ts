@@ -373,7 +373,8 @@ describe("a partner's number that one of United's own planes flew", () => {
       prediction: { n_observations: 2 },
       partner_note: partnerOddsNote("UA8100"),
     });
-    expect(page).toContain("2 of the last 2 UA8100 departures we saw");
+    for (const leg of ["ORD → PDX", "DEN → GEG"])
+      expect(page).toContain(`The last UA8100 ${leg} departure we saw`);
     expect(page).not.toMatch(/No history|new mainline/);
   });
 
@@ -384,8 +385,8 @@ describe("a partner's number that one of United's own planes flew", () => {
     db.query("UPDATE flight_routes SET seen_count = 1 WHERE origin = 'DEN'").run();
     const { page } = await said("UA8101");
     const list = page.slice(page.indexOf("Latest UA8101 flights"), page.indexOf("Routes UA8101"));
-    expect(list).toContain("The last UA8101 departure we saw");
-    expect(list).toContain("DEN → GEG");
+    expect(list).toContain("The last UA8101 DEN → GEG departure we saw");
+    expect(list).toContain("This list has no YYZ → ATH departures.");
     expect(page).not.toContain(PARTNER_PLANE);
   });
 
