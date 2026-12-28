@@ -477,6 +477,10 @@ export type AnsweredVerdict =
       pred: Prediction;
       /** Set where `pred` is lower than the flight's usual odds, and why. */
       unassigned?: Unassigned;
+      /** A plane is named for it that we can't place: its Wi-Fi is not known to
+       * us, or its registration didn't read. That is no flight without a
+       * plane, so the odds are never lowered. Never serialized. */
+      planeNamed?: true;
       /** Whose planes the odds are about, on a number partners may fly too. */
       partnerNote?: string;
       fr24Error: boolean;
@@ -1371,11 +1375,11 @@ export async function resolveFlightVerdict(
     if (stored.kind === "scheduled" && stored.leg?.match === "exact") return stored;
   }
   // For every caller at once, a prediction is lowered where no Starlink plane
-  // is down to fly it that date. Not after a live lookup that ran and
-  // found no plane either: that leaves the usual odds the better guess.
-  if (verdict.kind !== "prediction" || asked.predict) return verdict;
-  const lookupRan = asked.lookupTail !== null && !asked.loggedLookup && !verdict.fr24Error;
-  if (lookupRan) return verdict;
+  // is down to fly it that date, whether a live lookup ran, failed or was not
+  // made: one that names no plane has found no Starlink plane either. Of eleven
+  // such flights whose plane we know (22-26 Dec 2026) three had Starlink; the
+  // lowered odds expected two, the usual ones five.
+  if (verdict.kind !== "prediction" || asked.predict || verdict.planeNamed) return verdict;
   const ask = verdict.leg?.match === "unscoped" ? undefined : asked.leg;
   const legs = askedLegs(reader, verdict.normalized, ask?.origin, ask?.destination, now);
   return {
@@ -3130,6 +3134,7 @@ async function verdictFromRows(
       pred: fr24Error ? { ...pred, confidence: "low" } : pred,
       fr24Error,
       ...(fr24Shed ? { fr24Shed } : {}),
+      ...(live.length > 0 || unreadAircraft(raw) > 0 ? { planeNamed: true } : {}),
     },
     segments: raw,
     ...scopedTo,

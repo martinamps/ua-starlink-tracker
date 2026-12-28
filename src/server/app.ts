@@ -412,7 +412,7 @@ import { type AssetArchive, FINGERPRINTED_ASSET, assetArchive } from "./asset-ar
 
 import { startedYears, yearStart, yearStartTails } from "../airlines/year-starts";
 import { type HangarReplayData, REPLAY_PATH, replayDate, spanDays } from "../client/hangar-replay";
-import { type LegOdds, afterLookup, legsApart } from "../client/leg-odds";
+import { type LegOdds, legsApart, usualLegOdds } from "../client/leg-odds";
 import { fittingPhrase } from "../components/fleet/pipeline";
 import { countSplit, homeHeadline } from "../components/home/headline";
 import type { HomeInAirData } from "../components/home/in-air";
@@ -5979,7 +5979,7 @@ async function pageLegOdds(
     }
     return !date ||
       legsApart(one.probability, priced) ||
-      legsApart(one.usual ?? one.probability, afterLookup(priced))
+      legsApart(one.usual ?? one.probability, usualLegOdds(priced))
       ? inTravelOrder(priced)
       : [];
   } catch (err) {

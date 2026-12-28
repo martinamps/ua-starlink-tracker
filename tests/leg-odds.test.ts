@@ -20,7 +20,7 @@ import {
   renderFlightAnswer,
   routeNextLine,
 } from "../src/client/flight-answer";
-import { type LegOdds, afterLookup } from "../src/client/leg-odds";
+import { type LegOdds, usualLegOdds } from "../src/client/leg-odds";
 import { LegAnswers, undatedLegs } from "../src/components/check-flight/leg-answers";
 import { departureLocalDate } from "../src/database/assignment-log";
 import { createReaderFactory } from "../src/database/reader";
@@ -509,7 +509,7 @@ describe("tomorrow, with the planes' schedules read (synthetic)", () => {
     // A leg no Starlink plane ever flew is on it as well.
     expect(rows.map((r) => r.odds)).toContain("0%");
     for (const { from, to, odds } of rows) expect(odds, from).toBe(await own(from, to));
-    // The page hands its re-check the usual figure, for after a live lookup.
+    // The page hands its re-check the usual figure, for a plane we can't place.
     const lowered = sent(html).legOdds?.filter((l) => l.usual !== undefined) ?? [];
     expect(lowered.length).toBeGreaterThan(0);
     for (const l of lowered) {
@@ -524,7 +524,7 @@ describe("tomorrow, with the planes' schedules read (synthetic)", () => {
     }
   });
 
-  test("legs that lowered odds bring close are left to the re-check to list", async () => {
+  test("legs that lowered odds bring close go unlisted, and to the re-check", async () => {
     const html = await page(`/check-flight/UA1004/${DATE}`);
     expect(listed(html)).toEqual([]);
     const { legOdds = [] } = sent(html);
@@ -624,9 +624,9 @@ describe("a forecast's card", () => {
       context({ legOdds })
     ).html;
 
-  test("a live lookup that found no plane brings back the odds a leg's page then gives", () => {
-    expect(afterLookup(legs).map((l) => l.probability)).toEqual([0.06, 0.5]);
-    expect(rowsIn(card(0.3, {}, afterLookup(legs)))[0].text).toEndWith("About 6% chance");
+  test("a live lookup that names a plane we can't place brings a leg's usual odds back", () => {
+    expect(usualLegOdds(legs).map((l) => l.probability)).toEqual([0.06, 0.5]);
+    expect(rowsIn(card(0.3, {}, usualLegOdds(legs)))[0].text).toEndWith("About 6% chance");
   });
 
   test("opens on them where they, or one and its own figure, are far apart", () => {
