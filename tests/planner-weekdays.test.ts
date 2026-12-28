@@ -221,6 +221,82 @@ describe("a flight that truly doesn't fly on Tuesdays", () => {
   });
 });
 
+describe("a flight that stopped flying on a weekday", () => {
+  /** UA635's dates, Dulles to Cleveland, as its live page had them on 28 Dec
+   * 2026, on an Express number, since every plane here is an Express jet. */
+  function noSundaySinceNovember(fn: string, tail = OTHER, hour = 16, pair = ["OMA", "DEN"]) {
+    for (const date of ["2026-11-26", "2026-11-27", "2026-11-29", "2026-11-30", "2026-12-19"])
+      seen(fn, at(date, hour), tail, pair);
+    seen(fn, at("2026-12-26", hour), STARLINK[0], pair);
+    log(fn, at("2026-12-26", hour), STARLINK[0], pair);
+  }
+
+  test("isn't said to fly on it, nor to miss it where the sweep saw little", () => {
+    sweep();
+    noSundaySinceNovember("UA6115");
+    const week = weekdays("UA6115");
+    for (const day of ["Sun", "Mon", "Fri"]) expect(week.get(day), day).toBeUndefined();
+    expect(week.get("Sat")).toBe(true);
+  });
+
+  test("doesn't go before a daily flight", () => {
+    const on = ["DEN", "SEA"];
+    sweep();
+    offTheLogOnTuesdays("UA6100");
+    noSundaySinceNovember("UA6115", STARLINK[1], 19, on);
+    for (const date of days(40)) {
+      seen("UA6302", at(date, 20), STARLINK[1], on);
+      if (at(date) > NOW - 7 * DAY) log("UA6302", at(date, 20), STARLINK[1], on);
+    }
+    due("UA6115", 19, on);
+    due("UA6302", 20, on);
+    const [it] = planRoute(reader(), "OMA", "SEA", {
+      targetDateUnix: at("2027-01-03", 12),
+    }).itineraries;
+    expect(it.legs.map((l) => l.flight_number)).toEqual(["UA6100", "UA6302"]);
+  });
+
+  test("is said to miss it where the sweep sees it well", () => {
+    sweep();
+    const weekend = (d: string) => d === "Sat" || d === "Sun";
+    for (const date of days(40, (d, date) => date <= "2026-12-04" || weekend(d)))
+      seen("UA6116", at(date));
+    for (const date of ["2026-12-26", "2026-12-27"]) log("UA6116", at(date));
+    expect(weekdays("UA6116").get("Tue")).toBe(false);
+    expect(weekdays("UA6116").get("Sun")).toBe(true);
+  });
+
+  test("still flies on it after two misses", () => {
+    sweep();
+    for (const date of days(40, (d, date) => date <= "2026-12-11" || d === "Sat"))
+      seen("UA6116", at(date));
+    log("UA6116", at("2026-12-26"));
+    expect(weekdays("UA6116").get("Tue")).toBe(true);
+  });
+
+  test("a flight that rested at Christmas and New Year needs two more misses", () => {
+    const fridayIfLastFlown = (last: string, nowDate: string) => {
+      const now = at(nowDate, 3);
+      db.run("DELETE FROM adsb_flight_draws");
+      log("UA6120", now - DAY + 13 * HOUR);
+      for (let t = now - 45 * DAY; t < now; t += HOUR) seen("UA1000", t, OTHER, null);
+      for (let t = now - 40 * DAY + 13 * HOUR; t < now; t += DAY) {
+        const d = new Date(t * 1000);
+        if (d.getUTCDay() !== 5 || d.toISOString().slice(0, 10) <= last) seen("UA6120", t);
+      }
+      setSystemTime(new Date(now * 1000));
+      return legWeekdays(reader(), "UA6120", "OMA", "DEN", now).get("Fri");
+    };
+    try {
+      // Missed on 25 December and 1 and 8 January, then on the 15th too.
+      expect(fridayIfLastFlown("2026-12-18", "2027-01-11")).toBe(true);
+      expect(fridayIfLastFlown("2026-12-18", "2027-01-18")).toBe(false);
+    } finally {
+      setSystemTime(new Date(NOW * 1000));
+    }
+  });
+});
+
 describe("what our records can and can't say", () => {
   test("a flight the sweep sees well, on any planes, is missing where it was missed", () => {
     sweep();

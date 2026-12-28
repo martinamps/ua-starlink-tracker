@@ -4984,8 +4984,9 @@ function searchRoute(
   // Every timing of a path (one per first-leg flight), until the budget is
   // known: the best odds can sit on a timing whose layover runs over it.
   const variantsByPath = new Map<string, Itinerary[]>();
-  // Hubs a timed leg reached whose flights on to the destination all leave
-  // too early or too late: the reason when no connection is left.
+  // Hubs a timed leg reached whose flights on to the destination, or to an
+  // airport one flight short of it, all leave too early or too late: the
+  // reason when no connection is left.
   const missedHubs = new Set<string>();
   let missedCustoms = false;
   // A connection that is known to work beats better odds on one that may not;
@@ -5028,7 +5029,11 @@ function searchRoute(
         if (exceedsBound(flown, nextAirport)) continue;
 
         const steps = stepsTo(options, state, minutes);
-        if (steps.length === 0 && nextAirport === dest && state.landed !== null) {
+        if (
+          steps.length === 0 &&
+          state.landed !== null &&
+          (nextAirport === dest || (depth < maxStops && graph.get(nextAirport)?.has(dest)))
+        ) {
           missedHubs.add(state.airport);
           missedCustoms ||= minutes === CUSTOMS_CONNECTION_MINUTES;
         }
@@ -6267,6 +6272,8 @@ const SWEEP_SPAN_HOURS = 6;
 /** How far back a leg's weekdays are read (legWeekdays), and the misses that make one missing. */
 const WEEKDAY_WINDOW_DAYS = 42;
 const WEEKDAY_MIN_MISSED = 3;
+const inNewYearWeek = (date: string): boolean =>
+  date.slice(5) >= "12-28" || date.slice(5) <= "01-03";
 /** The sweep sees a leg well at this share of its departures: three misses in a
  * row are then a 1 in 125 chance. */
 const WEEKDAY_SEEN_SHARE = 0.8;
@@ -7167,9 +7174,11 @@ const NO_WEEKDAYS: ReadonlyMap<string, boolean> = new Map();
  * 22nd. The ADS-B sweep covers every plane, but not every place. So a missing
  * weekday counts only where the sweep sees nearly every departure on the days
  * the leg does fly, or where nearly every plane that flies it is one the log
- * follows; and only after three misses since the leg was first seen, because
- * Christmas and New Year empty the same weekday twice. A sighting that may be
- * the leg at another hour leaves the weekday open.
+ * follows; and only after three misses since the leg was last seen on it, or
+ * first seen at all. So many misses also end a yes: UA635 flew IAD-CLE most
+ * days in November, and only on Saturdays in December. New Year's week adds no
+ * miss, because it empties the weekdays that Christmas week did. A sighting
+ * that may be the leg at another hour leaves the weekday open.
  */
 export function legWeekdays(
   reader: ScopedReader,
@@ -7213,36 +7222,40 @@ function computeLegWeekdays(
       .filter((day) => day < WEEKDAY_WINDOW_DAYS)
   );
   if (seen.size === 0) return out;
-  const week = Array.from({ length: 7 }, () => ({ seen: 0, due: 0 }));
+  const today = Date.parse(`${localDateISO(newest, zone)}T12:00:00Z`) / 1000;
+  // `last` and `missed`: days ago it was last seen on the weekday, and misses since.
+  const week = Array.from({ length: 7 }, () => ({
+    seen: 0,
+    due: 0,
+    last: WEEKDAY_WINDOW_DAYS,
+    missed: 0,
+  }));
   for (let day = Math.max(...seen); day >= 0; day--) {
     const t = newest - day * 86400;
-    if (seen.has(day)) week[day % 7].seen++;
-    else if (t + STOPPED_SETTLE_SEC > nowSec || !sweepUp(index, t)) continue;
-    week[day % 7].due++;
+    const d = week[day % 7];
+    if (seen.has(day)) {
+      d.seen++;
+      d.last = day;
+      d.missed = 0;
+    } else if (t + STOPPED_SETTLE_SEC > nowSec || !sweepUp(index, t)) continue;
+    else if (!inNewYearWeek(isoDateDaysAgo(day, today))) d.missed++;
+    d.due++;
   }
-  const flown = week.filter((d) => d.seen >= 2);
+  const flown = week.filter((d) => d.seen >= 2 && d.missed < WEEKDAY_MIN_MISSED);
   const sum = (of: "seen" | "due") => flown.reduce((n, d) => n + d[of], 0);
   const telling =
     (flown.length > 0 && sum("seen") >= WEEKDAY_SEEN_SHARE * sum("due")) ||
     (predictLeg(reader, flightNumber, origin, destination, nowSec)?.probability ?? 0) >=
       WEEKDAY_LOGGED_SHARE;
-  const today = Date.parse(`${localDateISO(newest, zone)}T12:00:00Z`) / 1000;
   for (const [day, d] of week.entries()) {
     const name = weekdayOf(isoDateDaysAgo(day, today));
-    if (d.seen > 0) out.set(name, true);
-    else if (
-      !out.has(name) &&
-      telling &&
-      d.due >= WEEKDAY_MIN_MISSED &&
-      !maybeRetimed(
-        index,
-        flightNumber,
-        target,
-        (t) =>
-          t > newest - WEEKDAY_WINDOW_DAYS * 86400 && weekdayOf(localDateISO(t, zone)) === name,
-        nowSec
-      )
-    )
+    if (d.missed < WEEKDAY_MIN_MISSED) {
+      if (d.seen > 0) out.set(name, true);
+      continue;
+    }
+    const since = newest - d.last * 86400 + LEG_DUPLICATE_SEC;
+    const elsewhen = (t: number) => t > since && weekdayOf(localDateISO(t, zone)) === name;
+    if (!out.has(name) && telling && !maybeRetimed(index, flightNumber, target, elsewhen, nowSec))
       out.set(name, false);
   }
   return out;

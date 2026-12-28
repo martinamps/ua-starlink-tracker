@@ -165,6 +165,21 @@ describe("a connection that is now too short", () => {
   });
 });
 
+test("an empty plan knows it too when the first of two changes is the one missed", () => {
+  flown("UA947", "AMS-IAD", 0, 8);
+  flown("UA1786", "IAD-ORD", 8 * 60 + 75, 2);
+  flown("UA1787", "ORD-OMA", 8 * 60 + 75 + 4 * 60, 1.5);
+  const none = {
+    ...createReaderFactory(db)("UA"),
+    getServedRoutePairs: () => new Set<string>(),
+  } as ReturnType<ReturnType<typeof createReaderFactory>>;
+  expect(planRoute(none, "AMS", "OMA", {}).empty).toEqual({
+    kind: "no_same_day",
+    hubs: ["IAD"],
+    customs: true,
+  });
+});
+
 test("where a flight's passengers clear US customs", () => {
   const cleared = (route: string) => clearsUsCustoms(...(route.split("-") as [string, string]));
   for (const route of ["LHR-EWR", "NRT-GUM", "GUM-HNL", "CUN-IAH", "SXM-EWR"])
