@@ -392,7 +392,11 @@ describe("what the hub serves", () => {
         HUB
       );
       expect(status).toBe(404);
-      expect(Object.keys(JSON.parse(text))).toEqual(["error", "airline_info"]);
+      expect(Object.keys(JSON.parse(text))).toEqual(
+        path === "/api/check-flight"
+          ? ["error", "airline_info", "check_any_flight"]
+          : ["error", "airline_info"]
+      );
     }
   });
 

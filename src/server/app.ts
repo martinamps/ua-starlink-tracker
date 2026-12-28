@@ -1667,15 +1667,28 @@ function notTrackedResponse(
   status: 200 | 404,
   error: string,
   pinnedCfg: AirlineConfig | null,
-  flightNumber: string
+  flightNumber: string,
+  /** The hub's /api/check-flight refuses the airlines only /api/check-any-flight
+   * answers (Qatar, Aer Lingus, Virgin Atlantic, SAS, ZIPAIR). Those refusals
+   * name that endpoint, as an added key so `error` stays as it was. */
+  pointToAnyFlight = false
 ): Response {
   const info = pinnedCfg ? null : untrackedAirlineInfo(flightNumber);
   const note = pinnedCfg ? retiredCodeNote(flightNumber) : null;
+  const lookupOnly =
+    pointToAnyFlight &&
+    !pinnedCfg &&
+    decideCarrier(null, flightNumber, { pool: "lookup" }).outcome === "resolved";
   return json(
     {
       error,
       ...(info ? { airline_info: info } : {}),
       ...(note ? { flight_number_note: note } : {}),
+      ...(lookupOnly
+        ? {
+            check_any_flight: `/api/check-any-flight?flight_number=${encodeURIComponent(flightNumber.trim())}`,
+          }
+        : {}),
     },
     { status }
   );
@@ -1729,7 +1742,8 @@ function resolveCarrier(
       notTrackedStatus,
       notTrackedMessage(decision.pinnedCfg, decision.tracked, flightNumber),
       decision.pinnedCfg,
-      flightNumber
+      flightNumber,
+      route === "check_flight"
     );
   }
   return { cfg: decision.cfg, reader: carrierReader(decision, reader, getReader) };
