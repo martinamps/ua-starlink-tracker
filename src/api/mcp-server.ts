@@ -4081,9 +4081,15 @@ function toolSearchStarlinkFlights(
   const now = unixNow();
   // One entry per physical departure: a tail swap leaves the old row behind,
   // so the slot is claimed first and only then tested for Starlink.
+  // The airport pairs of a city code, and calls until the next write, share
+  // one read; a flight that has left since then is dropped after it.
   const allFuture = reader
-    .getDepartureSlots({ from: now + 1, to: now + SEARCH_HORIZON_SEC, partners: true })
-    .filter((f) => f.equipped === 1);
+    .untilWrite("searchSlots", () =>
+      reader
+        .getDepartureSlots({ from: now + 1, to: now + SEARCH_HORIZON_SEC, partners: true })
+        .filter((f) => f.equipped === 1)
+    )
+    .filter((f) => f.departure_time > now);
 
   // Data horizon from every equipped departure, before the route filter: an
   // empty route result stamped with now() would imply no forward data at all.

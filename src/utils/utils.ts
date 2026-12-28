@@ -318,13 +318,19 @@ export function normalizeSheetWifi(
   return fleet === "express" ? "StrLnk" : "Starlink";
 }
 
+/** Longer than any misspelling of "Starlink" or label beside it. */
+const MAX_WIFI_TYPO = 40;
+
 /** An unrecognised cell that is probably a new misspelling, or a new "SL ..."
  * label beside the two we read, and worth a look. */
 export function looksLikeStarlinkTypo(raw: string | null | undefined): boolean {
   const v = (raw ?? "").replace(/[\s\u00a0]+/g, "").toLowerCase();
   if (v.startsWith("sl")) return parseSheetFitLabel(v) === null;
   return (
-    v.length >= 4 && normalizeSheetWifi(v, "mainline") === null && /^st.*l.*k|lnk$|link$/.test(v)
+    v.length >= 4 &&
+    v.length <= MAX_WIFI_TYPO &&
+    normalizeSheetWifi(v, "mainline") === null &&
+    /^st.*l.*k|lnk$|link$/.test(v)
   );
 }
 
@@ -335,7 +341,7 @@ export const MAX_LOGGED_ODD_CELLS = 500;
 
 /** A value for a log line: one line, cut short, with everything outside
  * printable ASCII written as an escape, so nothing in it hides or reorders. */
-function loggableCell(value: string): string {
+export function loggableCell(value: string): string {
   const chars = Array.from(value);
   const cut = chars.length > 40 ? `${chars.slice(0, 40).join("")}...` : value;
   return JSON.stringify(cut).replace(
@@ -518,7 +524,7 @@ export async function fetchAllSheets(
         }
         if (looksLikeStarlinkTypo(row.WiFi) && !warnedWifi.has(row.WiFi)) {
           warnedWifi.add(row.WiFi);
-          warn(`Unrecognised sheet WiFi value ${JSON.stringify(row.WiFi)} (gid ${sheet.gid})`);
+          warn(`Unrecognised sheet WiFi value ${loggableCell(row.WiFi)} (gid ${sheet.gid})`);
         }
         return false;
       });
@@ -527,10 +533,15 @@ export async function fetchAllSheets(
         aircraft.sheet_gid = String(sheet.gid);
         aircraft.sheet_type = sheetType;
         aircraft.fleet = sheet.fleet;
-        if (sheet.fleet === "mainline") {
-          aircraft.tab_aircraft = mainlineTabAircraft(sheet.gid, aircraft[headers[0]]);
-          aircraft.sheet_subfleet = mainlineSubfleetCode(aircraft[headers[0]]);
-        }
+        // A row carries every column the sheet has, under the sheet's own
+        // headers. These three keys are ours, so they are set on every row.
+        const mainline = sheet.fleet === "mainline";
+        aircraft.tab_aircraft = mainline
+          ? mainlineTabAircraft(sheet.gid, aircraft[headers[0]])
+          : "";
+        aircraft.sheet_subfleet = mainline ? mainlineSubfleetCode(aircraft[headers[0]]) : "";
+        // updateDatabase keeps the stored date, else writes today's.
+        aircraft.DateFound = "";
 
         // Use the "Reg #" column for tail number if available
         if (aircraft["Reg #"]) {
@@ -585,8 +596,6 @@ export async function fetchAllSheets(
           });
           aircraft.OperatedBy = "";
         }
-
-        // Don't overwrite DateFound - let database preserve existing dates
 
         tabStarlink.push(aircraft);
       }
