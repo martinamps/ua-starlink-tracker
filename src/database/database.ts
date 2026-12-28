@@ -3746,31 +3746,46 @@ export interface StarlinkEdgeRow {
 /** Every schedule row on a listed tail, the rows getFlightAssignments reads,
  * so a caller can keep each departure's newest row (newestPerDeparture) before
  * asking rowEvidence whether it is verified: an older row on a verified tail
- * is a swap.
- * Bounds are the WIDENED window (flightDateWindow queryStart/queryEnd) —
- * callers must filter rows by the departure airport's local date. */
-export function getStarlinkEdgeRows(
-  db: Database,
-  queryStart: number,
-  queryEnd: number,
-  airline?: AirlineFilter
-): StarlinkEdgeRow[] {
+ * is a swap. In a fixed order, since the first row wins a tie.
+ * A plane's evidence takes a dozen look-ups and it flies some ten rows, so the
+ * planes are read once each and put beside their rows here. */
+export function getStarlinkEdgeRows(db: Database, airline?: AirlineFilter): StarlinkEdgeRow[] {
+  const planes = new Map<string, Omit<PlaneEvidence, "tail">[]>();
+  for (const { tail, ...plane } of db
+    .query(
+      `SELECT sp.TailNumber AS tail, sp.fleet, sp.Aircraft AS aircraft_type, sp.verified_wifi,
+         CASE WHEN _neg.tail_number IS NOT NULL THEN 1 ELSE 0 END AS settled_negative,
+         CASE WHEN ${shopExitOnlySql("sp")} THEN 1 ELSE 0 END AS shop_exit
+       FROM starlink_planes sp
+       ${settledNegativeJoin("_neg", "sp.TailNumber", "sp.airline")}
+       WHERE ${notModHeldSql("sp", "_neg")}
+       ORDER BY sp.id`
+    )
+    .all() as PlaneEvidence[]) {
+    const held = planes.get(tail);
+    if (held) held.push(plane);
+    else planes.set(tail, [plane]);
+  }
   const q = withAirline(
-    `SELECT uf.flight_number, uf.departure_airport, uf.arrival_airport, uf.departure_time,
-       uf.last_updated, sp.fleet, sp.Aircraft AS aircraft_type, sp.verified_wifi,
-       CASE WHEN _neg.tail_number IS NOT NULL THEN 1 ELSE 0 END AS settled_negative,
-       CASE WHEN ${shopExitOnlySql("sp")} THEN 1 ELSE 0 END AS shop_exit
-     FROM upcoming_flights uf
-     JOIN starlink_planes sp ON uf.tail_number = sp.TailNumber
-     ${settledNegativeJoin("_neg", "sp.TailNumber", "sp.airline")}
-     WHERE uf.departure_time >= ? AND uf.departure_time < ?
-       AND ${notModHeldSql("sp", "_neg")}`,
-    airline,
-    "uf",
-    [queryStart, queryEnd]
+    `SELECT tail_number, flight_number, departure_airport, arrival_airport, departure_time,
+       last_updated
+     FROM upcoming_flights WHERE departure_time IS NOT NULL`,
+    airline
   );
-  return db.query(q.sql).all(...q.params) as StarlinkEdgeRow[];
+  const rows = db.query(`${q.sql} ORDER BY airline, flight_number, id`).all(...q.params) as (Omit<
+    StarlinkEdgeRow,
+    keyof PlaneEvidence
+  > & { tail_number: string })[];
+  return rows.flatMap(({ tail_number, ...row }) =>
+    (planes.get(tail_number) ?? []).map((plane) => ({ ...row, ...plane }))
+  );
 }
+
+/** A listed plane and the evidence columns its schedule rows carry. */
+type PlaneEvidence = { tail: string } & Pick<
+  StarlinkEdgeRow,
+  "fleet" | "aircraft_type" | "verified_wifi" | "settled_negative" | "shop_exit"
+>;
 
 export interface SubfleetPenetration {
   equipped: number;
@@ -4455,16 +4470,18 @@ export function getObservationAnchor(db: Database, airline: string, now?: number
 function readObservationAnchor(db: Database, airline: string, now: number): number {
   const cfg = AIRLINES[airline];
   if (!cfg) return 0;
+  // Most routes are the airline's own, so the table in its own order is four
+  // times as fast to go through as each of them looked up by its number.
   const row = db
     .query(
       `SELECT MAX(
-         COALESCE((SELECT MAX(last_seen_at) FROM flight_routes
-                   WHERE flight_number GLOB ? AND last_seen_at <= ?), 0),
+         COALESCE((SELECT MAX(last_seen_at) FROM flight_routes NOT INDEXED
+                   WHERE last_seen_at <= ? AND flight_number GLOB ?), 0),
          COALESCE((SELECT MAX(last_updated) FROM upcoming_flights
                    WHERE airline = ? AND last_updated <= ?), 0)
        ) AS anchor`
     )
-    .get(prefixGlob(cfg.iata), now, airline, now) as { anchor: number | null } | null;
+    .get(now, prefixGlob(cfg.iata), airline, now) as { anchor: number | null } | null;
   return row?.anchor ?? 0;
 }
 

@@ -65,6 +65,7 @@ import {
   type LoggedAircraft,
   type LoggedDepartureRow,
   type LoggedDepartureTime,
+  type LoggedLeaving,
   type ResolvedLeg,
   type ReturnedDeparture,
   type SameDayAlternative,
@@ -464,7 +465,7 @@ export interface ScopedReader {
   getRouteGraphSightings(): RouteGraphSighting[];
   /** Every ORIG-DEST the carrier flies; null when no route census exists for the scope. */
   getServedRoutePairs(): ReadonlySet<string> | null;
-  getStarlinkEdgeRows(queryStart: number, queryEnd: number): StarlinkEdgeRow[];
+  getStarlinkEdgeRows(): StarlinkEdgeRow[];
   airlineServesAirports(prefixes: readonly string[], ...airports: string[]): boolean;
   /** Every airport airlineServesAirports would say yes to. One airline's reader only. */
   airlineServedAirports(prefixes: readonly string[]): string[];
@@ -628,8 +629,13 @@ export interface ScopedReader {
     depDate: string
   ): Array<FlightAssignmentRow & { logAirline: string }>;
   /** Those sightings for every flight departing in [start, end), on this
-   * scope's own airlines (the rows getStarlinkEdgeRows reads, no partners). */
-  getListedSightingsBetween(start: number, end: number): FlightAssignmentRow[];
+   * scope's own airlines (the rows getStarlinkEdgeRows reads, no partners),
+   * or only for those that `wanted` lets through. */
+  getListedSightingsBetween(
+    start: number,
+    end: number,
+    wanted?: (r: LoggedLeaving) => boolean
+  ): FlightAssignmentRow[];
   /** The airline's own dated count for one aircraft family; null on the hub
    * and wherever the stored chart has no usable line for it. */
   getAirlineTypeCount(family: string): AirlineTypeCount | null;
@@ -995,7 +1001,7 @@ function buildReader(db: Database, scope: Scope): ScopedReader {
     getRouteGraphEdges: () => getRouteGraphEdges(db, airlines),
     getRouteGraphSightings: () => getRouteGraphSightings(db, airlines),
     getServedRoutePairs: () => getServedRoutePairs(db, airlines),
-    getStarlinkEdgeRows: (s, e) => getStarlinkEdgeRows(db, s, e, airlines),
+    getStarlinkEdgeRows: () => getStarlinkEdgeRows(db, airlines),
     airlineServesAirports: (px, ...aps) => airlineServesAirports(db, soleAirline(), px, ...aps),
     airlineServedAirports: (px) => airlineServedAirports(db, soleAirline(), px),
     getSubfleetPenetration: () => getSubfleetPenetration(db, soleAirline()),
@@ -1072,7 +1078,7 @@ function buildReader(db: Database, scope: Scope): ScopedReader {
     getListedSightings: (v, s, e) =>
       getListedSightings(db, withOperatingPartners(airlines), v, s, e),
     getFlaggedLogRows: (v, d) => getFlaggedLogRows(db, withOperatingPartners(airlines), v, d),
-    getListedSightingsBetween: (s, e) => getListedSightingsBetween(db, airlines, s, e),
+    getListedSightingsBetween: (s, e, w) => getListedSightingsBetween(db, airlines, s, e, w),
     getUnfinishedTypes: () => (scope === "ALL" ? [] : unfinishedRuleTypes(db, flown)),
     getTypeRuleCounts: () => (scope === "ALL" ? [] : flown.flatMap((a) => typeRuleCounts(db, a))),
     getAirlineTypeCount: (family) => (scope === "ALL" ? null : airlineTypeCount(db, scope, family)),
