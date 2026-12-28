@@ -334,6 +334,17 @@ UA 302  SFO → DEN  9:05 PM – 12:31 AM (Thu, Dec 24)`;
     expect(read(text).legs).toEqual([leg("UA302", "2026-12-23", "SFO-DEN")]);
   });
 
+  test("east across the date line, it lands the day before", () => {
+    // Guam to Honolulu: out on the morning of Jan 1, in on the evening of Dec 31.
+    expect(
+      read("UA 200 GUM 7:35 AM Fri, Jan 1 → HNL 6:40 PM Thu, Dec 31\nUA 1 HNL-SFO 10:30 PM").legs
+    ).toEqual([
+      leg("UA200", "2027-01-01", "GUM-HNL"),
+      // And a flight after it with no date of its own leaves the day it landed.
+      leg("UA1", "2026-12-31", "HNL-SFO"),
+    ]);
+  });
+
   test("an itinerary line with its arrival date after both times", () => {
     expect(read(" 1  UA 1871 Y 23DEC SFOEWR HK1  2350  0758  24DEC").legs).toEqual([
       leg("UA1871", "2026-12-23", "SFO-EWR"),

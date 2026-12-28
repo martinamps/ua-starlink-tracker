@@ -72,15 +72,17 @@ const plural = (n: number, one: string, many: string) => `${n} ${n === 1 ? one :
 /**
  * A row's date: "Dec 23" where that bare month and day would read back as
  * this very date (settleYear, with no weekday) and it is in the visitor's
- * year; otherwise "Jan 5, 2026". So a date a weekday put a year back ("Mon,
- * Jan 5" in Dec 2026, which bare would read as the Jan 5 ahead) or one in
- * another year carries its year. `today` is the visitor's own calendar day,
- * which the dates were settled by, never UTC's, which on a US New Year's Eve
- * evening is already next year.
+ * year and within half a year (monthDay); otherwise "Jan 5, 2026". So a date
+ * a weekday put a year back ("Mon, Jan 5" in Dec 2026, which bare would read
+ * as the Jan 5 ahead), one in another year, or the "Dec 5" pasted in January
+ * that is read as eleven months ahead, carries its year. `today` is the
+ * visitor's own calendar day, which the dates were settled by, never UTC's,
+ * which on a US New Year's Eve evening is already next year.
  */
 export function tripDay(date: string, today: string): string {
   const bare = settleYear(Number(date.slice(5, 7)), Number(date.slice(8, 10)), null, today);
-  return bare === date && date.slice(0, 4) === today.slice(0, 4) ? monthDay(date) : shortDate(date);
+  const noon = Date.parse(`${today}T12:00:00Z`) / 1000;
+  return bare === date ? monthDay(date, noon) : shortDate(date);
 }
 
 /** "Jan 5 or May 1": the two days a leg's date could be, in the reader's order. */

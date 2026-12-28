@@ -23,7 +23,7 @@ import {
   readTailShape,
   withFlownAirports,
 } from "../utils/typed-route";
-import { localDay, wireDayChips } from "./day-chips";
+import { localDay, wireDayChips, wireTypedYear } from "./day-chips";
 import { esc } from "./esc";
 import {
   type CheckFlightBody,
@@ -788,6 +788,7 @@ export function wireFlightSearchForms(
     if (!number) continue;
     if (date && !date.value && form.dataset.prefillDate !== undefined) date.value = localDay();
     if (date) wireDayChips(form, date);
+    if (date) wireTypedYear(form, date);
     const mode = form.dataset.flightSearch;
     if (mode === "check-any") {
       wireCheckAny(form, airport, onChecked);
