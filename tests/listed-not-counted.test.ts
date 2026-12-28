@@ -606,6 +606,23 @@ describe("/fleet/{tail}", () => {
     expect(body).toContain("Our check has never read Starlink on this plane");
   });
 
+  // A reading of ours can stop coming while an airline's site turns our checks
+  // away, so no page says it changes when one arrives and names no other way.
+  test("no listed plane's page waits on our own check alone", async () => {
+    const said: Record<string, string> = {
+      N17AWT: "We have not confirmed that it has Starlink. Our last settled reading",
+      N71NON: "Our check has never read Starlink on this plane.",
+      N74END: "checks read Starlink on this plane.",
+      N3OTH: "can take several days to show a new install, so that reading may be out of date.",
+    };
+    for (const [tail, words] of Object.entries(said)) {
+      const body = await page(tail);
+      expect(body, tail).toContain("It is not in our count.");
+      expect(body, tail).toContain(words);
+      expect(body, tail).not.toMatch(/this page changes when/i);
+    }
+  });
+
   test("an unchecked listing past the log's window is still reported on its own page", async () => {
     expect(await page("N5OLDA")).toContain("The community fleet sheet lists N5OLDA with Starlink.");
   });

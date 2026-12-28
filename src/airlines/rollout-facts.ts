@@ -1794,7 +1794,14 @@ export const AIRLINE_FACTS: AirlineFactsEntry[] = [
         // said they complete by then, inverting it.
         fact: "As reported on June 2, 2026, Virgin Atlantic's Boeing 787 Starlink project was not expected to start until the second half of 2026, with A330neo installs then expected to commence at some point in 2027, after the 787 project. The airline said it planned to deliver 100% Starlink connectivity across its fleet in 2027.",
         asOf: "2026-06-02",
-        goals: [{ by: "2026-12-31" }, { by: "2027-12-31" }],
+        goals: [
+          {
+            by: "2026-12-31",
+            since:
+              "That was the plan as of June 2, 2026; it doesn't say whether those installs have started.",
+          },
+          { by: "2027-12-31" },
+        ],
         source: {
           label: "One Mile at a Time",
           url: "https://onemileatatime.com/news/virgin-atlantic-free-starlink-wi-fi/",
@@ -1999,7 +2006,7 @@ export const AIRLINE_FACTS: AirlineFactsEntry[] = [
     headline:
       "Does Southwest Have Starlink? Rolling Out — Southwest Announced Fleet-Wide Completion Expected in Fall 2027",
     summary:
-      "47 aircraft had Starlink on October 15, 2026, when Southwest expected more than 200 by the end of 2026 and every aircraft, including the older 737-700s, by fall 2027. We hold no later count. Free for Rapid Rewards members via T-Mobile.",
+      "47 aircraft had Starlink on October 15, 2026, when Southwest expected more than 200 by the end of 2026 and every aircraft, including the older 737-700s, by fall 2027. Free for Rapid Rewards members via T-Mobile.",
     facts: [
       {
         // The type is not in this source — Upgraded Points names the tail and
@@ -2049,11 +2056,13 @@ export const AIRLINE_FACTS: AirlineFactsEntry[] = [
         goals: [
           {
             by: "2026-10-31",
-            since: "We hold no later count from Southwest.",
+            since:
+              "The end-of-October and end-of-December figures are what Southwest expected then, not counts of fitted aircraft.",
           },
           {
             by: "2026-12-31",
-            since: "We hold no later count from Southwest.",
+            since:
+              "The end-of-October and end-of-December figures are what Southwest expected then, not counts of fitted aircraft.",
           },
           { by: "2027-12-20" },
         ],
@@ -2106,7 +2115,7 @@ export const AIRLINE_FACTS: AirlineFactsEntry[] = [
     // Asiana only: Jin Air, Air Busan and Air Seoul have their own entry
     // (jin-air), dated by Korean Air's December 5, 2025 release.
     summary:
-      "Korean Air began free Starlink on September 15, 2026 with three Airbus A350-900s and one Boeing 777-300ER, and said on October 26, 2026 that 15 aircraft were fitted and that its goal was to finish fitting most aircraft, Asiana's included, by the first half of 2027. A press report read November 17, 2026 put Korean Air and Asiana together at 42 aircraft, about 20% of their combined fleet of 208. Asiana's page lists 14 A350s and 7 A330s with it.",
+      "Korean Air began free Starlink on September 15, 2026 with three Airbus A350-900s and one Boeing 777-300ER, and said on October 26, 2026 that 15 aircraft were fitted and that its goal was to finish fitting most aircraft, Asiana's included, by the first half of 2027. A press report read November 17, 2026 put Korean Air and Asiana together at 42 aircraft, about 20% of their combined fleet of 208. Asiana's page, read November 17, 2026, listed 14 A350s and 7 A330s with it.",
     // Korean Air's own words only: nothing held says how Asiana's portal works.
     flyerCheck: {
       text: "On a Korean Air aircraft with Starlink, you join the cabin network (wifi.koreanair.com) and the Korean Air Wi-Fi portal lets you on once you enter the name and seat number on your boarding pass and watch an advert. A Korean Air aircraft not yet converted keeps the airline's older paid Wi-Fi for the time being.",
