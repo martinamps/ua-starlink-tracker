@@ -9,6 +9,7 @@ import {
   canonicalFlightFor,
   canonicalFlightInput,
   designatorFlight,
+  permalinkSegment,
   stripFlightNumberZeros,
 } from "../airlines/flight-input";
 import { isPartnerNumber } from "../airlines/partner-numbers";
@@ -48,7 +49,7 @@ export function permalinkFor(rules: FlightInputRules, raw: string, date: string)
     (pair
       ? `${pair.origin}-${pair.destination}`
       : (nDigitFlightSegment(raw) ?? canonicalFlightInput(raw)));
-  return `/check-flight/${encodeURIComponent(fn)}${date ? `/${encodeURIComponent(date)}` : ""}`;
+  return `/check-flight/${permalinkSegment(fn)}${date ? `/${encodeURIComponent(date)}` : ""}`;
 }
 
 /** The dated fact /api/check-any-flight adds for an airline it doesn't answer
