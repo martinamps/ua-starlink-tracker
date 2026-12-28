@@ -9116,20 +9116,11 @@ export function syncSpreadsheetToFleet(db: Database, airline: string): number {
   const now = unixNow();
   let synced = 0;
 
-  const spreadsheetPlanes = db
-    .query(`
+  const listStmt = db.query(`
     SELECT TailNumber, aircraft, OperatedBy, fleet, verified_wifi
     FROM starlink_planes
     WHERE airline = ?
-  `)
-    .all(airline) as Array<{
-    TailNumber: string;
-    aircraft: string;
-    OperatedBy: string;
-    fleet: string;
-    verified_wifi: string | null;
-  }>;
-
+  `);
   const existsStmt = db.query(
     "SELECT id, starlink_status, fleet, airline FROM united_fleet WHERE tail_number = ?"
   );
@@ -9169,6 +9160,15 @@ export function syncSpreadsheetToFleet(db: Database, airline: string): number {
   }> = [];
 
   const sync = db.transaction(() => {
+    // Read under the write lock: a plane that the previous deploy's process
+    // settles while this one waits is copied as it stands now.
+    const spreadsheetPlanes = listStmt.all(airline) as Array<{
+      TailNumber: string;
+      aircraft: string;
+      OperatedBy: string;
+      fleet: string;
+      verified_wifi: string | null;
+    }>;
     for (const plane of spreadsheetPlanes) {
       // NULL verified_wifi means unverified — must map to 'unknown', not
       // 'negative'. The UPDATE CASE guard bootstraps unknown→this value, so

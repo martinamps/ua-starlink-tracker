@@ -10,6 +10,7 @@ import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import {
+  countStarlinkPlanes,
   getFleetEntryByTail,
   getNextPlanesToVerify,
   migrate,
@@ -33,7 +34,7 @@ const HOLDER = `
   const db = new Database(process.env.HELD_DB);
   for await (const _ of console) break; // hold() below
   db.exec("BEGIN IMMEDIATE");
-  db.exec("INSERT OR REPLACE INTO meta (key, value) VALUES ('test:holder', 'done')");
+  db.exec("INSERT OR REPLACE INTO meta (key, value) VALUES ('test:holder', 'done');" + process.env.HELD_SQL);
   console.log("held");
   await Bun.sleep(1000);
   db.exec("COMMIT");
@@ -61,14 +62,15 @@ async function onFile(
   }
 }
 
-/** The same, but from `hold` on another process is in the middle of a write. */
+/** The same, but from `hold` on another process is in the middle of a write (of `sql`, if given). */
 const besideAnotherWriter = (
   seed: (db: Database) => void,
-  run: (db: Database, hold: Hold) => unknown
+  run: (db: Database, hold: Hold) => unknown,
+  sql = ""
 ): Promise<void> =>
   onFile(seed, async (db, path) => {
     const holder = Bun.spawn([process.execPath, "-e", HOLDER], {
-      env: { ...process.env, HELD_DB: path },
+      env: { ...process.env, HELD_DB: path, HELD_SQL: sql },
       stdin: "pipe",
       stdout: "pipe",
       stderr: "inherit",
@@ -237,4 +239,25 @@ test("no other write lands between the day's counts and the row that holds them"
       expect(landed).toEqual([false]);
       expect(stored).toBe(true);
     }
+  ));
+
+test("the sheet's sync to the fleet keeps the answer that another process stored meanwhile", () =>
+  besideAnotherWriter(
+    (db) => {
+      addPlane(db, TAIL, "Viasat");
+      addFleet(db, TAIL, "negative", { verifiedWifi: "Viasat" });
+    },
+    async (db, hold) => {
+      expect(countStarlinkPlanes(db, "UA")).toBe(0);
+      await hold();
+      syncSpreadsheetToFleet(db, "UA");
+      expect(getFleetEntryByTail(db, TAIL)).toMatchObject({
+        starlink_status: "confirmed",
+        verified_wifi: "Starlink",
+      });
+      expect(countStarlinkPlanes(db, "UA")).toBe(1);
+    },
+    `UPDATE starlink_planes SET verified_wifi = 'Starlink' WHERE TailNumber = '${TAIL}';
+     UPDATE united_fleet SET verified_wifi = 'Starlink', starlink_status = 'confirmed'
+     WHERE tail_number = '${TAIL}';`
   ));

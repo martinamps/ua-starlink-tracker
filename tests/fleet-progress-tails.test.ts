@@ -2,12 +2,17 @@
 // classification, the count-validation gate that keeps community color drift
 // out of the DB, and the segment-scoped storage path.
 
+import { Database } from "bun:sqlite";
 import { describe, expect, test } from "bun:test";
+import { mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import {
   computeFleetMovements,
   getFleetProgressTails,
   getPipelineEvents,
   insertPipelineEvents,
+  openDatabase,
   replaceFleetProgressTails,
 } from "../src/database/database";
 import {
@@ -16,7 +21,7 @@ import {
   parseProgressTailGrid,
   runFleetProgressTailsSync,
 } from "../src/scripts/fleet-progress-tails";
-import { makeSyntheticDb } from "./helpers";
+import { makeSyntheticDb, openFileDb } from "./helpers";
 
 const BLUE = "60,120,216"; // complete
 const OFF_BLUE = "61,133,198"; // hand-picked "same" blue
@@ -351,6 +356,22 @@ describe("pipeline_events storage + movements feed", () => {
 });
 
 describe("runFleetProgressTailsSync", () => {
+  // Only the NB tab has data; a tail must not exist in two segments.
+  const oneTab = (grid: GridCell[][]) => async (_doc: string, gid: number) =>
+    gid === 96918390 ? grid : [[c("")]];
+
+  // N37282 (unpainted) turns pink: it entered a mod line since yesterday.
+  const changed = MAINLINE_GRID.map((row) =>
+    row.map((cell) => (cell.v === "N37282" ? { ...cell, bg: PINK } : cell))
+  );
+  // Keep the summary honest: 738 column now has 2 in mod (3 total in Totals).
+  changed[4] = [c("In Mod", PINK), c("1"), c("2"), c("3"), c("42.9%")];
+
+  const stateOf = (db: Database, tail: string) =>
+    getFleetProgressTails(db, "UA").find((r) => r.tail === tail)?.state;
+  const announced = (db: Database) =>
+    getPipelineEvents(db, "UA").map((e) => `${e.tail}:${e.event}`);
+
   test("writes validated rows from every sheet with an injected fetcher", async () => {
     const db = makeSyntheticDb();
     // Each tab needs its own tails — one airframe is never in two segments.
@@ -375,23 +396,63 @@ describe("runFleetProgressTailsSync", () => {
 
   test("second sync records transition events; the first (bootstrap) records none", async () => {
     const db = makeSyntheticDb();
-    // Only the NB tab has data; a tail must not exist in two segments.
-    const oneTab = (grid: GridCell[][]) => async (_doc: string, gid: number) =>
-      gid === 96918390 ? grid : [[c("")]];
     await runFleetProgressTailsSync(db, oneTab(MAINLINE_GRID), "test-key");
     expect(getPipelineEvents(db, "UA")).toEqual([]);
 
-    // N37282 (unpainted) turns pink: it entered a mod line since yesterday.
-    const changed = MAINLINE_GRID.map((row) =>
-      row.map((cell) => (cell.v === "N37282" ? { ...cell, bg: PINK } : cell))
-    );
-    // Keep the summary honest: 738 column now has 2 in mod (3 total in Totals).
-    changed[4] = [c("In Mod", PINK), c("1"), c("2"), c("3"), c("42.9%")];
     await runFleetProgressTailsSync(db, oneTab(changed), "test-key");
     const events = getPipelineEvents(db, "UA");
     expect(events.some((e) => e.tail === "N37282" && e.event === "entered_mod")).toBe(true);
     // Unchanged tails re-announced nothing.
     expect(events.every((e) => e.tail === "N37282")).toBe(true);
+  });
+
+  test("no other write lands between a tail's new state and the event that tells of it", async () => {
+    const dir = mkdtempSync(join(tmpdir(), "pipeline-events-"));
+    const path = join(dir, "plane-data.sqlite");
+    openFileDb(path).close();
+    const db = openDatabase(path);
+    // Doesn't wait: its write lands at once or is refused.
+    const other = new Database(path);
+    try {
+      await runFleetProgressTailsSync(db, oneTab(MAINLINE_GRID), "test-key");
+
+      const landed: boolean[] = [];
+      const query = db.query.bind(db);
+      db.query = ((sql: string) => {
+        if (sql.includes("INSERT INTO pipeline_events")) {
+          try {
+            other.exec("INSERT INTO meta (key, value) VALUES ('test:between', 'done')");
+            landed.push(true);
+          } catch {
+            landed.push(false);
+          }
+        }
+        return query(sql);
+      }) as typeof db.query;
+      await runFleetProgressTailsSync(db, oneTab(changed), "test-key");
+
+      expect(stateOf(db, "N37282")).toBe("in_mod");
+      expect(announced(db)).toEqual(["N37282:entered_mod"]);
+      expect(landed).toEqual([false]);
+    } finally {
+      other.close();
+      db.close();
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  test("an event that could not be stored is told by the next read", async () => {
+    const db = makeSyntheticDb();
+    await runFleetProgressTailsSync(db, oneTab(MAINLINE_GRID), "test-key");
+    db.exec(`CREATE TRIGGER refuse_events BEFORE INSERT ON pipeline_events
+             BEGIN SELECT RAISE(ABORT, 'refused'); END`);
+    await runFleetProgressTailsSync(db, oneTab(changed), "test-key");
+    expect(announced(db)).toEqual([]);
+
+    db.exec("DROP TRIGGER refuse_events");
+    await runFleetProgressTailsSync(db, oneTab(changed), "test-key");
+    expect(stateOf(db, "N37282")).toBe("in_mod");
+    expect(announced(db)).toEqual(["N37282:entered_mod"]);
   });
 
   test("skips without an API key and reports error when every fetch fails", async () => {
