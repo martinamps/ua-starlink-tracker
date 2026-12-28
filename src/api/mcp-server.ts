@@ -118,7 +118,7 @@ import {
   normalizeMcpProbe,
 } from "../observability/metrics";
 import { daysToProject } from "../outlook/odds-ahead";
-import { unassignedNote } from "../outlook/unassigned-odds";
+import { type Unassigned, unassignedNote } from "../outlook/unassigned-odds";
 import {
   ENFORCE_ITINERARY_TIME_BUDGET,
   type LegDayOdds,
@@ -1126,6 +1126,10 @@ function allUncheckedText(
   );
 }
 
+/** Why an estimate is lower than the flight's usual one, after its figure; "" where it isn't. */
+const loweredNote = (cfg: AirlineConfig, { unassigned }: { unassigned?: Unassigned }): string =>
+  unassigned ? ` ${unassignedNote(unassigned, cfg.shortName)}` : "";
+
 // One wording for an aircraft the lookup named and no check of ours has read.
 const UNCHECKED = "which we haven't checked";
 const uncheckedLead = (subject: string, date: string, tailsForLegs: string) =>
@@ -1598,7 +1602,7 @@ async function unmatchedLegText(
     : `${fn}'s history`;
   const estimate =
     pred.n_observations > 0
-      ? `For your ${asked} departing on ${date} we hold nothing to answer from; ${source} puts it at ${flightPct(pred.probability, pred.n_observations)} Starlink probability (${pred.n_observations} historical obs).${verdict.partnerNote ? ` ${verdict.partnerNote}` : ""}`
+      ? `For your ${asked} departing on ${date} we hold nothing to answer from; ${source} puts it at ${flightPct(pred.probability, pred.n_observations)} Starlink probability (${pred.n_observations} historical obs).${loweredNote(cfg, verdict)}${verdict.partnerNote ? ` ${verdict.partnerNote}` : ""}`
       : `For your ${asked} departing on ${date} we hold nothing to answer from and no flight history, so we can't say whether it has Starlink.`;
   return [
     `**${fn} on ${date}**: leg unmatched. We hold no ${asked} for ${fn} departing on ${date}.`,
@@ -2097,10 +2101,15 @@ export async function renderCheckFlightVerdict(
       // A lookup that finds the number's route has seen it, and the table shows it.
       let routeFound = false;
       if (pred.probability < 0.2 && !isPast) {
-        const routes = await lookupFlightRoutes(cfg, reader, normalized, mid, {
-          liveAssignments: opts.liveLookup !== false,
-          lookedUp: lookupAnswerBehind(opts.lookedUp),
-        });
+        // Low only for want of a Starlink plane, after a lookup of its own: its
+        // legs are known, and a route lookup would be a second outside read.
+        const legsKnown = !!opts.lookedUp && (verdict.unassigned?.usual ?? 0) >= 0.2;
+        const routes: RouteEntry[] = legsKnown
+          ? askedLegs(reader, normalized, from, to)
+          : await lookupFlightRoutes(cfg, reader, normalized, mid, {
+              liveAssignments: opts.liveLookup !== false,
+              lookedUp: lookupAnswerBehind(opts.lookedUp),
+            });
         // A figure one leg priced is that leg's: on a through flight's other
         // legs the person's row would print it for a leg it doesn't describe.
         const priced = verdict.leg?.pricedLeg;
@@ -2125,7 +2134,7 @@ export async function renderCheckFlightVerdict(
       const unseenNote =
         neverSeen && !routeFound ? ` ${neverSeenNote(cfg, normalized, askedLeg)}` : "";
       const probLine = withLegNote(
-        `**${normalized} on ${date}**: ${flightPct(pred.probability, pred.n_observations)} Starlink probability ${pred.n_observations > 0 ? `(${pred.n_observations} historical obs)` : "(no flight history)"}.${verdict.unassigned ? ` ${unassignedNote(verdict.unassigned, cfg.shortName)}` : ""}${verdict.partnerNote ? ` ${verdict.partnerNote}` : ""}${unseenNote}${assignmentNote ? ` ${assignmentNote}` : ""}`,
+        `**${normalized} on ${date}**: ${flightPct(pred.probability, pred.n_observations)} Starlink probability ${pred.n_observations > 0 ? `(${pred.n_observations} historical obs)` : "(no flight history)"}.${loweredNote(cfg, verdict)}${verdict.partnerNote ? ` ${verdict.partnerNote}` : ""}${unseenNote}${assignmentNote ? ` ${assignmentNote}` : ""}`,
         verdict
       );
 

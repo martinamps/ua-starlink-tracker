@@ -6073,9 +6073,7 @@ interface Leg {
  * `pred` for a flight on `date`, lowered where no Starlink plane is down to fly
  * it (src/outlook/unassigned-odds.ts). The one place that decides it: the
  * dated flight page, the route boards, the planner and the assistants' tools
- * all read it here, and only for an answer no live lookup stands behind. A
- * lookup that ran and found no plane at all is news of its own, that the
- * airline hasn't assigned one yet, and the usual odds stand.
+ * all read it here, before a live lookup and after one that names no plane.
  *
  * `legs` are the ones the odds are for (askedLegs). A number that flies several
  * is priced on them together, so it is lowered only when none of them has a

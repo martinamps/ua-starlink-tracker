@@ -7,11 +7,11 @@
  * answers from that log too (read_back), or with odds where the log no longer
  * names a plane. Odds drawn over a plane we still hold would take back an
  * answer for no reason, so only a lookup that ran, or a later sighting than
- * the page's own, may replace a read-back answer. Odds the page lowered, no Starlink plane
- * being down to fly the flight, stand the same way, with the reason beside
- * them, until a lookup has run: one that finds no plane named yet gives the
- * usual odds back. A plane we saw the flight leave on stands against any
- * answer that names none.
+ * the page's own, may replace a read-back answer. Odds the page lowered, no
+ * Starlink plane being down to fly the flight, stand the same way until a
+ * lookup has run; the answer of one that names no plane is as low, and brings
+ * the reason in its message (unassignedNoteIn). A plane we saw the flight
+ * leave on stands against any answer that names none.
  */
 import { FR24_OUTAGE_NOTE, FR24_SHED_NOTE } from "../api/lookup-notes";
 import { type CheckFlightBody, isOff } from "./flight-answer";

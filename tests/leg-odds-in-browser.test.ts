@@ -1,7 +1,8 @@
 /**
  * The legs of a number after the browser's own look-up. Beside odds, a leg that
  * no Starlink plane is down to fly was sent with lowered ones; a look-up that
- * ran and found no plane brings its usual ones back, as on the leg's own page.
+ * names no plane leaves them, as on the leg's own page. One that names a plane
+ * we can't place brings the usual ones back, with the number's own.
  * Beside one leg's known plane, the other leg is looked up and answered in its
  * row, dated page or not. One that didn't run changes nothing. Nothing leaves
  * this machine.
@@ -137,13 +138,14 @@ browserDescribe(import.meta.path, NO_CHROMIUM, "each leg's odds after the live l
 
   /** The list once the page's own look-up has answered `body`. The page as sent
    * has the first leg lowered to 4%, from its usual 20%. */
-  function listAfter(body: CheckFlightBody): Promise<string[]> {
+  function listAfter(body: CheckFlightBody, lowOddsNote?: string): Promise<string[]> {
     const sent = html.replace(
       /(id="check-flight-config"[^>]*>)([\s\S]*?)(<\/script>)/,
       (_, open, json, close) => {
         const config = JSON.parse(json);
         const [first, ...rest] = config.legOdds;
         config.legOdds = [{ ...first, probability: 0.04, usual: 0.2 }, ...rest];
+        if (lowOddsNote) config.lowOddsNote = lowOddsNote;
         return `${open}${JSON.stringify(config)}${close}`;
       }
     );
@@ -160,9 +162,14 @@ browserDescribe(import.meta.path, NO_CHROMIUM, "each leg's odds after the live l
   const about = (rows: string[]) =>
     rows.map((r) => r.match(/[A-Z]{3} → [A-Z]{3}|\d+%/g)?.join(" "));
 
-  test("one that ran gives a leg its usual odds back", async () => {
+  test("one that names no plane leaves a leg's lowered odds", async () => {
     const rows = about(await listAfter(ODDS));
     expect(rows).toHaveLength(2);
+    expect(rows[0]).toBe("SFO → NRT 4%");
+  }, 20_000);
+
+  test("odds sent low and answered usual bring the legs' usual ones back", async () => {
+    const rows = about(await listAfter(ODDS, "That's lower than its usual 30%."));
     expect(rows[0]).toBe("SFO → NRT 20%");
   }, 20_000);
 
