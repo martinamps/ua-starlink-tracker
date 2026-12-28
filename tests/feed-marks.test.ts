@@ -344,6 +344,33 @@ describe("/feed.xml: what a reader sees as our checks settle", () => {
     db.close();
   });
 
+  test("a confirmed tail unread for longer than the window keeps its tier and its date when it reads Starlink again", async () => {
+    const db = fresh();
+    for (let i = 0; i < 2; i++) read(db, TAIL, "Starlink");
+    const settledAt = atom(clock);
+    clock += 40 * DAY;
+    // One read is too few to settle on, and the second settles again.
+    for (const verdict of [null, "Starlink"]) {
+      expect(read(db, TAIL, "Starlink")?.verdict).toBe(verdict);
+      expect(tierOf(db, TAIL)).toBe("verified");
+      const [entry] = await entryOf(db);
+      expectKind(entry, UA_HOST, false);
+      expect(entry.updated).toBe(settledAt);
+    }
+    db.close();
+  });
+
+  test("a confirmed tail unread for longer than the window is still corrected when it reads another provider", async () => {
+    const db = fresh();
+    for (let i = 0; i < 2; i++) read(db, TAIL, "Starlink");
+    clock += 40 * DAY;
+    read(db, TAIL, "Viasat");
+    expect(tierOf(db, TAIL)).toBe("listed");
+    read(db, TAIL, "Viasat");
+    expect(countStarlinkPlanes(db, "UA")).toBe(0);
+    db.close();
+  });
+
   test("a listing settled before the stamp was kept keeps its found day", async () => {
     const db = fresh();
     for (let i = 0; i < 2; i++) read(db, TAIL, "Starlink");
