@@ -243,7 +243,18 @@ browserDescribe(import.meta.path, NO_CHROMIUM, "a connection that hangs", () => 
     await ready(page);
     await page.fill("#origin", "JAX");
     await page.fill("#destination", "ORD");
+    await page.evaluate(() => {
+      const json = Response.prototype.json;
+      Response.prototype.json = async function () {
+        const body = await json.call(this);
+        document.body.dataset.read = "";
+        return body;
+      };
+    });
     await page.click('#route-form [type="submit"]');
+    // The clock moves only once the page has read the other half: before that,
+    // both would be lost.
+    await page.waitForSelector("body[data-read]");
     await giveUp(page, line);
     await page.waitForFunction(
       () => !/Finding flights/.test(document.getElementById("route-results")?.textContent ?? "")
