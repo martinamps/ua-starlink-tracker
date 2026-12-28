@@ -288,16 +288,22 @@ export const shortDate = (input: DateInput) =>
 export const weekdayDate = (input: DateInput) =>
   utc(input, { weekday: "long", month: "short", day: "numeric" });
 
-/** "Sep 21"; with `nowSec`, the year is added when it isn't the current one. */
+/**
+ * "Sep 21"; with `nowSec`, the year is added when it isn't the current one, or
+ * when the day is over half a year off: read on New Year's Eve, a bare "Jan 2"
+ * is the one two days on, not the one 363 days back.
+ */
 export function monthDay(input: DateInput, nowSec?: number): string {
   const d = toDate(input);
   if (!d) return String(input);
-  const otherYear =
-    nowSec !== undefined && d.getUTCFullYear() !== new Date(nowSec * 1000).getUTCFullYear();
+  const sec = +d / 1000;
+  const now = nowSec ?? sec;
+  const namesYear =
+    d.getUTCFullYear() !== toDate(now)?.getUTCFullYear() || Math.abs(sec - now) > HALF_YEAR_SEC;
   return formatter("UTC", {
     month: "short",
     day: "numeric",
-    ...(otherYear ? { year: "numeric" } : {}),
+    year: namesYear ? "numeric" : undefined,
   }).format(d);
 }
 
