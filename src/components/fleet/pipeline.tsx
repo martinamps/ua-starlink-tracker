@@ -41,7 +41,7 @@ export function stationKey(codes: Array<string | null>): string {
 
 /** Progress-sheet column code ("39M", "77W") as the aircraft name the rest of the page uses. */
 export function sheetTypeName(code: string): string {
-  return TYPE_DISPLAY[code] ?? aircraftName(code);
+  return Object.hasOwn(TYPE_DISPLAY, code) ? TYPE_DISPLAY[code] : aircraftName(code);
 }
 
 const PIPELINE_LABEL: Record<FleetProgressTailRow["state"], string> = {

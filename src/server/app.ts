@@ -52,6 +52,7 @@ import { CALL_POLICY } from "../airlines/call-policy";
 import { chartLedEntry } from "../airlines/chart-fact";
 import { type ChartTimeline, chartTimeline, typedChartCounts } from "../airlines/chart-timeline";
 import { type HeroProps, type HubHomeLinks, allFaqEntries, getContent } from "../airlines/content";
+import { permalinkSegment } from "../airlines/flight-input";
 import {
   CANONICAL_FLIGHT_PERMALINK,
   buildAirlineFlightNumberVariants,
@@ -622,6 +623,7 @@ import {
 
 import { type NoticeDecider, type NoticeLeg, noticeStore } from "../database/flight-notice";
 import { denominatorIsPublishable, shareCardFile, shareCardPath } from "../utils/share-cards";
+import { createCallerTurns } from "./caller-turns";
 import { CHECK_TRIP_PATH, TRIP_CHECK_PATH } from "./check-trip";
 import {
   type SocketPeer,
@@ -629,6 +631,7 @@ import {
   cameThroughCloudflare,
   capBucket,
   capKeyKind,
+  capNetwork,
   clientIp,
   isLocalCaller,
   unforgeableIp,
@@ -1087,10 +1090,13 @@ function countRequest(
   }
 }
 
+/** async, not defer: deferred scripts run in the order of the page, so a
+ * counter that hung (another host's, on a poor connection) kept every script
+ * of ours after it from running, and the pages without their buttons. */
 function analyticsSnippet(site: SiteConfig): string {
   const analytics = site.analytics;
   if (!analytics) return "";
-  return `<script defer data-domain="${analytics.dataDomain}" src="${analytics.scriptSrc}"></script>`;
+  return `<script async data-domain="${analytics.dataDomain}" src="${analytics.scriptSrc}"></script>`;
 }
 
 // llms.txt's brand-description resolver. Its vocabulary is deliberately just
@@ -4951,7 +4957,7 @@ function buildBaseTemplateVars(
 
   const fleetStats = precomputed ? precomputed.fleetStats : reader.getFleetStats();
   const totalCount = precomputed ? precomputed.totalCount : reader.getTotalCount();
-  const starlinkCount = precomputed ? precomputed.starlinkCount : reader.getStarlinkPlanes().length;
+  const starlinkCount = precomputed ? precomputed.starlinkCount : reader.countStarlinkPlanes();
   // The data's own freshness — the same value the sitemap gives these URLs.
   // Never the request clock: that made every page claim it changed this second.
   const contentIso = stampedIso(reader.getCountedAt());
@@ -5208,7 +5214,8 @@ function parseCheckFlightPath(pathname: string): CheckFlightPath {
  * Where the search form's no-JS submit lands: the permalink its script would
  * have built, in one hop. A pinned host completes bare digits with its own
  * code; anything that still isn't a permalink goes to the router, which
- * explains itself. Origin and destination ride along as query.
+ * explains itself. The airports, and the aircraft type the hub's form asks
+ * for, ride along as query.
  */
 export function noJsPermalink(pinned: AirlineConfig | null, params: URLSearchParams): string {
   const raw = params.get("flight_number") ?? "";
@@ -5225,12 +5232,12 @@ export function noJsPermalink(pinned: AirlineConfig | null, params: URLSearchPar
         stripFlightNumberZeros(icaoCallsignToIata(canonicalFlightInput(raw)))));
   const date = params.get("date") ?? "";
   const leg = new URLSearchParams();
-  for (const key of ["origin", "destination"]) {
+  for (const key of HUB_ANSWER_QUERY) {
     const v = params.get(key)?.trim();
     if (v) leg.set(key, v);
   }
   const query = leg.size ? `?${leg}` : "";
-  return `/check-flight/${encodeURIComponent(fn)}${isRealIsoDate(date) ? `/${date}` : ""}${query}`;
+  return `/check-flight/${permalinkSegment(fn)}${isRealIsoDate(date) ? `/${date}` : ""}${query}`;
 }
 
 /** Cap what an invalid segment can echo back into the page. React escapes it;
@@ -7015,9 +7022,16 @@ function addressBarSearch(ctx: RequestContext): Response | Promise<Response> {
 }
 
 /** The exact /check-flight route: an address-bar search on every host, else
- * the page, where this host has one. */
+ * the page, where this host has one. The hub has none: there it is only where
+ * the form goes when its script hasn't run, on to the answer's own address
+ * (hubFlightAnswerPage), or to a typed route's page. */
 const checkFlightEntry: Handler = (ctx) => {
   if (ctx.url.searchParams.has("q")) return addressBarSearch(ctx);
+  const typed = ctx.url.searchParams.get("flight_number")?.trim();
+  if (typed && isHubSite(ctx)) {
+    const place = typedFlight(typed) ? null : typedPlace(ctx, typed, null);
+    return redirect(place?.kind === "go" ? place.href : noJsPermalink(null, ctx.url.searchParams));
+  }
   return ctx.site.features.checkFlightPage ? checkFlightPage(ctx) : notFound(ctx.site);
 };
 
@@ -11692,6 +11706,10 @@ function finalizeResponse(res: Response, varyHost: boolean, url: URL | null): Re
   });
 }
 
+/** The longest path answered. No address of ours comes near it; a query may be
+ * longer. */
+export const MAX_PATH_CHARS = 2048;
+
 /** 301 for parked domains (HOST_REDIRECTS, any method) and non-canonical
  * aliases of registered sites, path + query preserved.
  *
@@ -11714,6 +11732,7 @@ function hostRedirect(req: Request, url: URL): Response | null {
       : Response.redirect(target.href, 301);
   }
   if (req.method !== "GET" && req.method !== "HEAD") return null;
+  if (url.pathname.length > MAX_PATH_CHARS) return null; // dispatchTenant refuses it
   const site = Object.values(SITES).find((s) => s.hosts.includes(host));
   if (site && host !== site.canonicalHost) {
     return Response.redirect(
@@ -11844,6 +11863,7 @@ export function createApp(
   const ipHits = new Map<string, number[]>();
   let lastSweep = 0;
   const rateLimitLog = createLogThrottle(RATE_LIMIT_LOG_INTERVAL_MS);
+  const turns = createCallerTurns();
 
   const apiPassengerProbe: Handler = async (ctx) => {
     const { req, ip, onStarlinkIp } = ctx;
@@ -12100,6 +12120,11 @@ export function createApp(
     }
     const tenant = site.scope === "ALL" ? "ALL" : AIRLINES[site.scope];
 
+    if (url.pathname.length > MAX_PATH_CHARS) {
+      countRequest(req, url, null, tenant, 414, server);
+      return text("URI Too Long", "text/plain", { status: 414, cache: CACHE.noStore });
+    }
+
     // A shorthand for /chrome, kept out of the route table (and so out of the
     // `route` tag budget) like the www alias redirects.
     if (EXTENSION_ALIAS.test(url.pathname) && (req.method === "GET" || req.method === "HEAD")) {
@@ -12203,6 +12228,19 @@ export function createApp(
       const response = corsPreflight(url.pathname);
       countRequest(req, url, m, tenant, response.status, server);
       return response;
+    }
+
+    const turn = local ? undefined : turns(capNetwork(callerIp));
+    if (turn) {
+      await turn;
+      // The caller hung up while in line, so there is nobody to read this
+      // answer. What a caller posts is still taken in; the MCP tools only read.
+      // 499 is nginx's word for it, and only the count below ever sees it.
+      const readsOnly = req.method === "GET" || req.method === "HEAD" || url.pathname === "/mcp";
+      if (readsOnly && req.signal.aborted) {
+        countRequest(req, url, m, tenant, 499, server);
+        return empty(499, SECURITY_HEADERS.api);
+      }
     }
 
     // By callerIp, like the limiter: through Cloudflare that is `ip` itself.

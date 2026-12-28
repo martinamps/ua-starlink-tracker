@@ -118,8 +118,13 @@ function checkFlight(
   );
 }
 
-/** Lets every dispatched request run up to its first real wait. */
-const settle = () => Bun.sleep(20);
+/** Lets every dispatched request run up to its first real wait. One caller's
+ * requests start one per turn of the event loop (caller-turns.ts), so turns are
+ * counted and not only time. */
+const settle = async () => {
+  for (let i = 0; i < 40; i++) await new Promise<void>((resolve) => setImmediate(resolve));
+  await Bun.sleep(20);
+};
 
 describe("one caller's batch and the next person's lookup", () => {
   test("a batch from one address leaves a queue place, and the next caller gets it", async () => {

@@ -3683,7 +3683,8 @@ export interface RouteGraphSighting {
  * Each local day a flight was logged on a pair (flight_assignment_log: a week
  * back, about two days ahead). The planner's times come from upcoming_flights,
  * which holds one or two departures; these days say whether a time is a usual
- * one and which weekdays the flight runs.
+ * one and name weekdays the flight runs. One missing here says nothing
+ * (legWeekdays).
  */
 export function getRouteGraphSightings(
   db: Database,
@@ -4465,8 +4466,11 @@ export const PERMALINK_STALE_NOTE_DAYS = 30;
 export function getObservationAnchor(db: Database, airline: string, now?: number): number {
   return requestMemo(db, `observationAnchor:${airline}:${now ?? ""}`, () =>
     now === undefined
-      ? untilWrite(db, `observationAnchor:${airline}`, () =>
-          readObservationAnchor(db, airline, unixNow())
+      ? untilWrite(
+          db,
+          `observationAnchor:${airline}`,
+          () => readObservationAnchor(db, airline, unixNow()),
+          true
         )
       : readObservationAnchor(db, airline, now)
   );
@@ -7840,9 +7844,17 @@ export function getUnconfirmedListing(
   tail: string,
   now = unixNow()
 ): ReportedInstall | null {
-  const [row] = getListedNotCounted(db, airline, { scope: "tail", tail, now });
+  // Pages ask about every plane they name, so the short list is read once for all.
+  const today = utcToday(now * 1000);
+  const listed = untilWrite(
+    db,
+    `unconfirmed:${airlineCodes(airline)}:${today}`,
+    () => getListedNotCounted(db, airline, { scope: "tail", now }),
+    true
+  );
+  const row = listed.find((r) => r.TailNumber === tail);
   if (!row) return null;
-  const note = getSheetModNote(db, row.airline, tail, utcToday(now * 1000));
+  const note = getSheetModNote(db, row.airline, tail, today);
   return note && !note.unsure ? null : row;
 }
 

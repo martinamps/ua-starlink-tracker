@@ -9,6 +9,7 @@ import {
   canonicalFlightFor,
   canonicalFlightInput,
   designatorFlight,
+  permalinkSegment,
   stripFlightNumberZeros,
 } from "../airlines/flight-input";
 import { isPartnerNumber } from "../airlines/partner-numbers";
@@ -23,7 +24,7 @@ import {
   readTailShape,
   withFlownAirports,
 } from "../utils/typed-route";
-import { localDay, wireDayChips } from "./day-chips";
+import { localDay, wireDayChips, wireTypedYear } from "./day-chips";
 import { esc } from "./esc";
 import {
   type CheckFlightBody,
@@ -31,7 +32,9 @@ import {
   type WireDayLeg,
   notConfirmed,
 } from "./flight-answer";
+import { setAddress } from "./set-address";
 import { shareControlHtml } from "./share";
+import { inTime } from "./timed-fetch";
 
 export function permalinkFor(rules: FlightInputRules, raw: string, date: string): string {
   // A route typed with its codes apart ("ord to lax", "KORD KLAX") keeps them
@@ -46,7 +49,7 @@ export function permalinkFor(rules: FlightInputRules, raw: string, date: string)
     (pair
       ? `${pair.origin}-${pair.destination}`
       : (nDigitFlightSegment(raw) ?? canonicalFlightInput(raw)));
-  return `/check-flight/${encodeURIComponent(fn)}${date ? `/${encodeURIComponent(date)}` : ""}`;
+  return `/check-flight/${permalinkSegment(fn)}${date ? `/${encodeURIComponent(date)}` : ""}`;
 }
 
 /** The dated fact /api/check-any-flight adds for an airline it doesn't answer
@@ -602,10 +605,7 @@ function wireCheckAny(form: HTMLFormElement, hand: AirportReader, onChecked?: On
   // so it never keeps naming an earlier answer.
   const showAddress = (path: string | null) => {
     if (!addressed || community) return;
-    const to = path ?? "/";
-    if (`${window.location.pathname}${window.location.search}` !== to) {
-      history.replaceState(null, "", to);
-    }
+    setAddress(path ?? "/");
   };
   // The hub's address of a flight another site of ours answers moves on to
   // that site, so Back from there would only go forward again. The bar takes
@@ -728,8 +728,10 @@ function wireCheckAny(form: HTMLFormElement, hand: AirportReader, onChecked?: On
     out.textContent = "Checking…";
     out.setAttribute("aria-busy", "true");
     if (button) button.disabled = true;
-    fetch(`/api/check-any-flight?${params}`)
-      .then(async (r) => [(await r.json()) as CheckAnyBody, r.status] as const)
+    inTime(async (signal) => {
+      const r = await fetch(`/api/check-any-flight?${params}`, { signal });
+      return [(await r.json()) as CheckAnyBody, r.status] as const;
+    })
       .then(([d, status]) => {
         if (search !== searches) return;
         // A route rule's key carries no `by`; a whole-fleet rule asks for
@@ -788,6 +790,7 @@ export function wireFlightSearchForms(
     if (!number) continue;
     if (date && !date.value && form.dataset.prefillDate !== undefined) date.value = localDay();
     if (date) wireDayChips(form, date);
+    if (date) wireTypedYear(form, date);
     const mode = form.dataset.flightSearch;
     if (mode === "check-any") {
       wireCheckAny(form, airport, onChecked);

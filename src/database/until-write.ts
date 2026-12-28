@@ -15,6 +15,26 @@ interface Kept {
   since: number;
 }
 const keptBy = new WeakMap<Database, Kept>();
+/** The same for the reads that go through nothing Qatar's read writes. */
+const keptPastQatarBy = new WeakMap<Database, Kept>();
+const qatarChanges = new WeakMap<Database, number>();
+
+const totalChanges = (db: Database) =>
+  (db.query("SELECT total_changes() AS n").get() as { n: number }).n;
+
+/**
+ * Runs a write of Qatar's schedule read. It must touch Qatar's own tables and
+ * meta rows alone, since it ends no answer kept with `pastQatar`.
+ */
+export function writeQatar<T>(db: Database, write: () => T): T {
+  // What all other writes had changed by now; one of these inside another counts once.
+  const others = totalChanges(db) - (qatarChanges.get(db) ?? 0);
+  try {
+    return write();
+  } finally {
+    qatarChanges.set(db, totalChanges(db) - others);
+  }
+}
 
 /**
  * `read()` once per key until any row of the database changes: a write through
@@ -25,17 +45,21 @@ const keptBy = new WeakMap<Database, Kept>();
  *
  * Callers share the value and must not change it. Inside a transaction nothing
  * is kept, since a rollback takes rows back without moving either count.
+ *
+ * `pastQatar` is for a read that goes through none of Qatar's tables or meta
+ * rows: it stays kept while writeQatar stores them.
  */
-export function untilWrite<T>(db: Database, key: string, read: () => T): T {
+export function untilWrite<T>(db: Database, key: string, read: () => T, pastQatar = false): T {
   if (db.inTransaction) return read();
-  const { n } = db.query("SELECT total_changes() AS n").get() as { n: number };
+  const store = pastQatar ? keptPastQatarBy : keptBy;
+  const n = totalChanges(db) - (pastQatar ? (qatarChanges.get(db) ?? 0) : 0);
   const { data_version } = db.query("PRAGMA data_version").get() as { data_version: number };
   const stand = `${n}|${data_version}`;
   const now = unixNow();
-  let kept = keptBy.get(db);
+  let kept = store.get(db);
   if (!kept || kept.stand !== stand || Math.abs(now - kept.since) >= KEPT_SEC) {
     kept = { answers: new Map(), stand, since: now };
-    keptBy.set(db, kept);
+    store.set(db, kept);
   }
   if (kept.answers.has(key)) return kept.answers.get(key) as T;
   const value = read();
