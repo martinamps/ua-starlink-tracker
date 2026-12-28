@@ -90,7 +90,7 @@ export function DayList({
           <Fragment key={day.date}>
             <li className={ROW}>
               <DayName date={day.date} zone={day.zone} />
-              <span className="min-w-0 flex-1">
+              <span className={SAID}>
                 {day.departures.length === 0 &&
                   (() => {
                     const href = dayHref(fn, day);
@@ -135,7 +135,7 @@ export function DayList({
         ))}
         <li className={ROW}>
           <OtherDates />
-          <span className="min-w-0 flex-1">
+          <span className={SAID}>
             {other && <strong className="block font-semibold text-primary">{other}</strong>}{" "}
             <a href="#check-flight-form" className={`${LINK} text-sm`}>
               Choose your day
@@ -173,7 +173,10 @@ export function OtherDates() {
   );
 }
 
-const ROW = "flex items-baseline gap-3 px-4 py-2.5";
+const ROW = "flex flex-wrap items-baseline gap-x-3 px-4 py-2.5";
+// Under the day where the line has no room beside it (a phone at twice the
+// text size, where "Yes" broke after its second letter).
+const SAID = "min-w-0 grow basis-32";
 const DAY = "w-24 shrink-0";
 
 /** A line with no plane: what its day's page says, and a link to that page,

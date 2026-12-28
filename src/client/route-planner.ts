@@ -32,6 +32,8 @@ import type { AirportBox, attachAirportBox } from "./airport-picker";
 import { esc } from "./esc";
 import { HINT_ERROR, HINT_PLAIN } from "./hint-classes";
 import { renderRouteFlights } from "./route-flights";
+import { setAddress } from "./set-address";
+import { ANSWER_TIMEOUT_MS, inTime } from "./timed-fetch";
 import {
   arrivedFresh,
   arrivedPlanView,
@@ -430,16 +432,22 @@ export function renderResults(
 /** The status the server answers past its per-minute cap on API calls from one address. */
 const REFUSED_STATUS = 429;
 
+/** Fails on a refusal and on the server's own failure: neither is a word about the route. */
+function answered<R extends Pick<Response, "status">>(r: R): R {
+  if (r.status === REFUSED_STATUS || r.status >= 500) throw new Error(`HTTP ${r.status}`);
+  return r;
+}
+
 /**
- * The plan call's answer. A call the server refused carries no plan, and read
- * as one it drew "No same-day connection…": a sentence about the route, where
- * nothing had been looked up.
+ * The plan call's answer. A call the server refused, or failed, carries no
+ * plan, and read as one it drew "No same-day connection…": a sentence about
+ * the route, where nothing had been looked up.
  */
 export async function readPlan(
   r: Pick<Response, "status" | "json">
 ): Promise<PlanBody | "refused"> {
   if (r.status === REFUSED_STATUS) return "refused";
-  return (await r.json()) as PlanBody;
+  return (await answered(r).json()) as PlanBody;
 }
 
 /**
@@ -504,11 +512,17 @@ export function wireAirportNames(
   const sentAsTyped = new Map<HTMLInputElement, string>();
   if (searched) for (const box of boxes) sentAsTyped.set(box, box.value);
   let loading: Promise<void> | null = null;
+  let tries = 0;
   const load = () => {
     loading ??= new Promise<void>((done) => {
       const script = document.createElement("script");
-      script.src = src;
+      // An address of its own for each new try: at the same one the browser
+      // waits on the request that hangs.
+      script.src = tries ? `${src}?${tries}` : src;
+      tries++;
+      const late = setTimeout(() => script.onerror?.(""), ANSWER_TIMEOUT_MS);
       script.onload = () => {
+        clearTimeout(late);
         const attach = (window as unknown as { attachAirportBox?: typeof attachAirportBox })
           .attachAirportBox;
         for (const box of boxes) {
@@ -523,9 +537,12 @@ export function wireAirportNames(
         }
         done();
       };
-      // Offline, or blocked: the boxes still take codes, and the next name
-      // sent asks for the list again rather than failing until a reload.
+      // Offline, blocked, or on a connection that hangs: the boxes still take
+      // codes, and the next name sent asks for the list again rather than
+      // failing until a reload.
       script.onerror = () => {
+        clearTimeout(late);
+        script.onload = null;
         script.remove();
         loading = null;
         done();
@@ -661,6 +678,9 @@ function bringAnswerIntoView(
   target.scrollIntoView({ block: "start", behavior: smooth && !calm ? "smooth" : "auto" });
 }
 
+const NONSTOPS_LOST =
+  "We couldn't get the list of nonstops, so one with Starlink may be missing here. Search again to get it.";
+
 export function wireRoutePlanner(): void {
   const form = document.getElementById("route-form") as HTMLFormElement | null;
   const out = document.getElementById("route-results");
@@ -730,24 +750,48 @@ export function wireRoutePlanner(): void {
     const pair = `origin=${encodeURIComponent(origin)}&destination=${encodeURIComponent(dest)}`;
     const dated = date ? `${pair}&date=${encodeURIComponent(date)}` : pair;
     const query = dateNote ? pair : dated;
-    history.replaceState(null, "", `/route-planner?${dated}`);
+    setAddress(`/route-planner?${dated}`);
     if (board) board.innerHTML = "";
     out.innerHTML = '<div class="text-center text-sm text-muted py-8">Finding flights…</div>';
-    const boardReq = fetch(`/api/route-flights?${query}&history=1`, { signal: ctrl.signal })
-      .then((r) => (r.ok ? (r.json() as Promise<RouteFlightBoard>) : null))
-      .catch(() => null);
-    const planReq = fetch(`/api/plan-route?${query}`, { signal: ctrl.signal }).then(readPlan);
+    const get = <T>(url: string, read: (r: Response) => Promise<T>) =>
+      inTime(async (signal) => read(await fetch(url, { signal })), { until: ctrl.signal });
+    const failed = (what: string) => {
+      out.innerHTML = `<div class="text-sm text-danger text-center" role="alert">Couldn't get the ${what}. Check your connection and try again.</div>`;
+    };
+    // Either can be lost alone, and what is lost was never answered. A null
+    // board is an answer: these airports have none, and the plan says why.
+    const lost = () => "lost" as const;
+    const boardReq = get(`/api/route-flights?${query}&history=1`, async (r) =>
+      answered(r).ok ? ((await r.json()) as RouteFlightBoard) : null
+    ).catch(lost);
+    const planReq = get(`/api/plan-route?${query}`, readPlan).catch(lost);
     Promise.all([boardReq, planReq])
-      .then(([b, plan]) => {
+      .then(([nonstops, plan]) => {
         if (ctrl.signal.aborted) return;
+        const b = nonstops === "lost" ? null : nonstops;
         const rows = b ? renderRouteFlights(b) : "";
+        // A plan that lists nothing speaks for the route only beside its
+        // nonstops: "No flights with Starlink…" was said of a pair whose next
+        // nonstop has it. One with no `page` speaks of the airports alone.
+        const unanswered =
+          plan === "lost" ||
+          (nonstops === "lost" &&
+            plan !== "refused" &&
+            plan.page !== undefined &&
+            !plan.itineraries?.length);
         const note =
-          plan === "refused"
+          plan === "refused" || unanswered
             ? null
-            : ((plan.page !== undefined ? dateNote : null) ??
-              scheduleNote(plan.itineraries ?? [], b));
+            : [
+                nonstops === "lost" && plan.itineraries?.length ? NONSTOPS_LOST : null,
+                (plan.page !== undefined ? dateNote : null) ??
+                  scheduleNote(plan.itineraries ?? [], b),
+              ]
+                .filter(Boolean)
+                .join(" ");
         if (board) board.innerHTML = dateNoteHtml(note) + rows;
         if (plan === "refused") renderRefused(out);
+        else if (unanswered) failed(rows ? "connections" : "flights");
         else {
           renderResults(out, plan, rows !== "");
           // An answer to the search, whatever it lists; a refusal and a
@@ -779,8 +823,7 @@ export function wireRoutePlanner(): void {
       })
       .catch(() => {
         if (ctrl.signal.aborted) return;
-        out.innerHTML =
-          '<div class="text-sm text-danger text-center" role="alert">Something went wrong. Please try again.</div>';
+        failed("flights");
       });
   };
   form.addEventListener("submit", (e) => {

@@ -6,6 +6,7 @@ import { fmt, pct, probPct, shareLabel } from "../components/ui/format";
 import { pillStyle } from "../components/ui/tone-classes";
 import { esc } from "./esc";
 import { meterHtml } from "./meter";
+import { inTime } from "./timed-fetch";
 
 interface Breakdown {
   label?: string;
@@ -98,14 +99,21 @@ export function wireRouteCompare(): void {
   const plannerLink = document.getElementById("hub-compare-rp") as HTMLAnchorElement | null;
   const field = (name: string) => form.elements.namedItem(name) as HTMLInputElement;
 
+  // A comparison that ends after a later one was asked for is dropped.
+  let latest = 0;
   const compare = (origin: string, dest: string) => {
+    const mine = ++latest;
     out.classList.remove("hidden");
     out.textContent = "Comparing…";
-    fetch(
-      `/api/compare-route?origin=${encodeURIComponent(origin)}&destination=${encodeURIComponent(dest)}`
-    )
-      .then((r) => r.json() as Promise<CompareBody>)
+    inTime(async (signal) => {
+      const r = await fetch(
+        `/api/compare-route?origin=${encodeURIComponent(origin)}&destination=${encodeURIComponent(dest)}`,
+        { signal }
+      );
+      return (await r.json()) as CompareBody;
+    })
       .then((d) => {
+        if (mine !== latest) return;
         if (d.error) {
           out.innerHTML = `<span class="text-warn font-mono text-xs">${esc(d.error)}</span>`;
           return;
@@ -125,7 +133,10 @@ export function wireRouteCompare(): void {
           plannerLink.href = `${plannerLink.href.replace(/\/route-planner.*$/, "/route-planner")}?origin=${O}&destination=${D}`;
       })
       .catch(() => {
-        out.textContent = "Lookup failed.";
+        if (mine === latest) {
+          out.textContent =
+            "Couldn't compare this route. Check your connection and press Compare again.";
+        }
       });
   };
 
