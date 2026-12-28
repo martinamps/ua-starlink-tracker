@@ -153,8 +153,8 @@ export function routesFlown(
       times: timesSeen(held?.times ?? 0, flown),
       dur_sec: held?.dur_sec ?? null,
       last_seen_at: lastSeen || null,
-      // The hour a schedule was read has the UTC day, as on the other rows:
-      // in Majuro it is already tomorrow for half of ours.
+      // The hour a schedule was read is no departure: the list gives it a day,
+      // as on the other rows.
       last_seen_on: lastSeen === departed ? airportLocalDate(origin, departed) : null,
       linkable: reader.routeHasData(origin, destination),
     };

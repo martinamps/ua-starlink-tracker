@@ -23,7 +23,8 @@ export interface FlightRouteFact {
   /** Newest evidence for this leg (unix seconds); null when the row carries none. */
   last_seen_at: number | null;
   /** The same as YYYY-MM-DD at the departure airport, the day the latest flights
-   * give a departure. Only on a row `routesFlown` adds; the others say the UTC day. */
+   * give a departure. Only on a row `routesFlown` dates by a departure;
+   * the list works out the others' (lastSeenDay). */
   last_seen_on?: string | null;
   /** Whether /route-planner/{dep}/{arr} serves; false renders the pair unlinked. */
   linkable: boolean;
