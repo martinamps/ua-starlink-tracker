@@ -54,7 +54,7 @@ const ROUTE_CURRENT_SEC = 7 * DAY_SEC;
 
 type Route = { departure_airport: string; arrival_airport: string };
 
-const samePair = (a: CoveredFlight, b: CoveredFlight) =>
+export const samePair = (a: CoveredFlight, b: CoveredFlight) =>
   a.origin === b.origin && a.destination === b.destination;
 
 /**
@@ -78,7 +78,8 @@ export function flightsCovered(
     // Seen once, it may be a diversion; a time ahead of now is a corrupt row.
     if (r.times < 2 || seen > nowSec || seen < nowSec - ROUTE_CURRENT_SEC) continue;
     if (covered.some((c) => samePair(c, leg))) continue;
-    // Held, and still not among the legs flown now: the number has left it.
+    // Held, and still not among the legs flown now: the number has left it, or
+    // it is a one-off, or a flight of one weekday beside the everyday one.
     if (predictLegDraws(reader, flightNumber, leg.origin, leg.destination, nowSec)) continue;
     covered.push(leg);
   }

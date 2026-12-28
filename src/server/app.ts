@@ -242,6 +242,7 @@ import {
   withLeg,
   withLegNote,
 } from "../api/check-flight-core";
+import { askedLegFlown, routesFlown } from "../api/flight-legs";
 import {
   buildHubRouteBoard,
   hubPlannerSearches,
@@ -352,6 +353,7 @@ import {
   flownVerdict,
 } from "../components/check-flight/flown-answer";
 import { openLines } from "../components/check-flight/open-lines";
+import { legLabel, pageLeg, pageLegPair, pageRoute } from "../components/check-flight/page-leg";
 import { sightingsShort } from "../components/check-flight/sightings";
 import type { FlightDay, FlownAnswer } from "../components/check-flight/types";
 import { type UnseenFlight, unseenLead } from "../components/check-flight/unseen";
@@ -5752,11 +5754,28 @@ function buildFlightFacts(
     };
     routes.sort((a, b) => rank(a) - rank(b));
   }
-  const primary = routes[0] ?? null;
+  const askedLeg = leg
+    ? askedLegFlown(
+        reader,
+        flightNumber,
+        leg,
+        routes,
+        [
+          ...allSlots.flatMap((s) =>
+            s.arrival_airport
+              ? [{ origin: toIata(s.departure_airport), destination: toIata(s.arrival_airport) }]
+              : []
+          ),
+          ...stored,
+        ],
+        now
+      )
+    : undefined;
+  const primary = pageRoute({ routes, askedLeg });
   const aircraftSite = aircraftOnlySite(cfg);
   const siblings = primary
     ? reader
-        .getRouteFlightNumbers(primary.departure_airport, primary.arrival_airport)
+        .getRouteFlightNumbers(primary.origin, primary.destination)
         .flightNumbers.map((f) => f.flight_number)
         .filter((f) => f !== flightNumber)
         .slice(0, 8)
@@ -5776,6 +5795,7 @@ function buildFlightFacts(
       ? { tail: history.last_starlink.tail_number, checked_at: history.last_starlink.checked_at }
       : null,
     routes,
+    ...(askedLeg !== undefined ? { askedLeg } : {}),
     upcoming,
     nextAssigned,
     ...(unheld.length > 0 ? { unheld } : {}),
@@ -6247,7 +6267,7 @@ export function datedPageLines(
   // an escape here would show its entities to the reader. Cut to length
   // here, before that escape, so the cut never splits an entity.
   return {
-    title: `${answer.left ? "Did" : "Does"} ${dated.flightNumber}${datedLegLabel(facts, dated.leg)} on ${day} Have Starlink Wi-Fi?`,
+    title: `${answer.left ? "Did" : "Does"} ${dated.flightNumber}${datedLegLabel(facts, dated)} on ${day} Have Starlink Wi-Fi?`,
     description:
       answer.firm && dated.seenAt && !answer.left
         ? readBackDescription(seenNote(dated.seenAt), `${answer.headline}.`, plane)
@@ -6272,14 +6292,20 @@ export function readBackDescription(
   return `${seen} ${answer} ${SWAP_CAVEAT}`;
 }
 
-/** The asked leg as a title names it: the flight's own route row when it flies
- * that leg (buildFlightFacts puts it first), else the parsed airports. */
-function datedLegLabel(facts: FlightFacts | undefined, leg: LegQuery | undefined): string {
+/** The asked leg as a dated title names it: as the undated page does, and as
+ * asked where that page can't tell but the date's own answer is for the leg,
+ * or where nobody looked, as for a number we know nothing of. */
+function datedLegLabel(facts: FlightFacts | undefined, dated: DatedAnswer): string {
+  const { leg, body } = dated;
   if (!leg) return "";
-  const route = facts?.routes[0];
-  if (route && onLeg(route, leg)) return ` (${route.departure_airport} → ${route.arrival_airport})`;
-  if (leg.origin && leg.destination) return ` (${leg.origin} → ${leg.destination})`;
-  return leg.origin ? ` (from ${leg.origin})` : leg.destination ? ` (to ${leg.destination})` : "";
+  if (facts?.askedLeg === undefined) return legLabel(leg);
+  const answered =
+    body.leg?.match === "exact" ||
+    (body.leg?.match === "origin" && !leg.destination) ||
+    body.cancelled_legs?.some((c) =>
+      onLeg({ departure_airport: c.origin, arrival_airport: c.destination }, leg)
+    );
+  return legLabel(facts.askedLeg ?? (answered ? leg : null));
 }
 
 function flightPageMeta(
@@ -6292,8 +6318,8 @@ function flightPageMeta(
   dated?: DatedAnswer,
   leg?: LegQuery
 ): PageMeta {
-  const route = facts.routes[0] ?? null;
-  const routeLabel = route ? ` (${route.departure_airport} → ${route.arrival_airport})` : "";
+  const routeLabel = legLabel(pageLeg(facts));
+  const named = pageLegPair(facts);
   const answer = flightMetaAnswer(reader, cfg, flightNumber, facts, leg);
   // A date brings a partner's flight no answer, so none is asked for.
   const dateLine = facts.typeRule?.partner
@@ -6330,7 +6356,16 @@ function flightPageMeta(
   const dateLegs = datedAnswerLegs(dated);
   const dateRoutes =
     dateLegs.length > 1 ? facts.routes.filter((r) => dateLegs.some((l) => onLeg(r, l))) : [];
-  const pageJsonLd = (dateRoutes.length > 1 ? dateRoutes : route ? [route] : [])
+  const pageJsonLd = (
+    dateRoutes.length > 1
+      ? dateRoutes.map((r) => ({
+          origin: r.departure_airport,
+          destination: r.arrival_airport,
+        }))
+      : named
+        ? [named]
+        : []
+  )
     .map((r) =>
       jsonLdBlock({
         "@context": "https://schema.org",
@@ -6338,8 +6373,8 @@ function flightPageMeta(
         name: `${cfg.name} ${flightNumber}`,
         flightNumber: flightNumber.replace(cfg.iata, ""),
         provider: { "@type": "Airline", name: cfg.name, iataCode: cfg.iata },
-        departureAirport: { "@type": "Airport", iataCode: r.departure_airport },
-        arrivalAirport: { "@type": "Airport", iataCode: r.arrival_airport },
+        departureAirport: { "@type": "Airport", iataCode: r.origin },
+        arrivalAirport: { "@type": "Airport", iataCode: r.destination },
         url: `https://${ctx.site.canonicalHost}/check-flight/${flightNumber}`,
       })
     )
@@ -6527,9 +6562,9 @@ function withRouteNext(
     : dated.assignedLeg
       ? pair(dated.assignedLeg.origin, dated.assignedLeg.destination)
       : null;
-  const first = facts?.routes[0];
+  const first = facts && pageRoute(facts);
   const lead = first
-    ? pair(first.departure_airport, first.arrival_airport)
+    ? pair(first.origin, first.destination)
     : pair(dated.leg?.origin, dated.leg?.destination);
   try {
     const { next, dropped } = routeNextFor(cfg, reader, dated.flightNumber, dated.date, {
@@ -7506,6 +7541,7 @@ const checkFlightPage: Handler = async (ctx) => {
               ),
           covers,
           coversAsked: asked,
+          routesFlown: routesFlown(reader, fn, covers, facts.routes, legParse.leg, now),
           oddsFromLatest: oddsFromLatestFlights(reader, cfg, fn, legParse.leg, unixNow()),
         },
         ...(legOdds.length > 0 ? { legOdds } : {}),

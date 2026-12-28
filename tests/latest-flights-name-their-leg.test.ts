@@ -2,7 +2,7 @@
  * Which flight a count of past departures is of, on a number that covers more
  * than one. UA837's page read "7 of the last 8 UA837 departures": all eight
  * were Tokyo to Kaohsiung on a 737, and a traveller from San Francisco, on a
- * 777 without Starlink, took them as theirs. The route cache held only the
+ * 777 without Starlink, could take them as theirs. The route cache held only the
  * second flight, and the log both.
  *
  * Made-up numbers on a fresh database: no outside request is made.

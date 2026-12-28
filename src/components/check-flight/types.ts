@@ -241,6 +241,9 @@ export interface FlightFacts {
   /** Newest check that found Starlink on this number: a check time, not a departure. */
   lastStarlink: { tail: string; checked_at: number } | null;
   routes: FlightRouteFact[];
+  /** Set on a page opened for one leg alone: that leg as the page may name it,
+   * null where the number isn't seen to fly it (askedLegFlown). */
+  askedLeg?: { origin?: string; destination?: string } | null;
   upcoming: FlightUpcomingDeparture[];
   /** The soonest departure whose aircraft's status is settled: the first
    * slot's, or a logged lookup's where that departs sooner. */
@@ -275,6 +278,8 @@ export interface FlightFacts {
   covers?: CoveredFlight[];
   /** Those of them the page was asked about: all, but for ?origin=&destination=. */
   coversAsked?: CoveredFlight[];
+  /** `routes`, with the flights of `covers` it lacks: what the page lists. */
+  routesFlown?: FlightRouteFact[];
   /** The odds are priced from one leg's departures, those latestFlights lists. */
   oddsFromLatest?: boolean;
   /** The leg the undated page was asked about (?origin=&destination=), set
