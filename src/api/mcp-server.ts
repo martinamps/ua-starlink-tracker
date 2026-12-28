@@ -911,6 +911,8 @@ function suggestTool(unknown: string): string | null {
   // Exact substring match first — catches "predict_flight" → "predict_flight_starlink".
   const sub = TOOL_NAMES.find((t) => t.includes(lower) || lower.includes(t));
   if (sub) return sub;
+  // Past this length the distance is over the bar below for every tool.
+  if (lower.length > 96) return null;
   let best: string | null = null;
   let bestDist = Number.POSITIVE_INFINITY;
   for (const t of TOOL_NAMES) {
@@ -959,7 +961,8 @@ function resolveFlightToolCarrier(
     // The hub matches marketing codes only (OO/SKW fly for several airlines),
     // so an operating-carrier code gets pointed at the number on the ticket.
     const operator = decision.pinnedCfg ? null : detectAirline(flightNumber, decision.tracked);
-    const digits = flightNumber.match(/\d+$/)?.[0];
+    // The trailing number, read in one pass: a match starts only where its digits do.
+    const digits = flightNumber.match(/(?<!\d)\d+$/)?.[0];
     const text = decision.pinnedCfg
       ? `This server covers ${decision.pinnedCfg.name} flights (${decision.pinnedCfg.iata} + flight number, e.g. ${decision.pinnedCfg.iata}123). For other carriers, use that airline's tracker or airlinestarlinktracker.com.`
       : operator && digits
@@ -3568,7 +3571,7 @@ function toolPredictRouteStarlink(
   args: { origin?: unknown; destination?: unknown; limit?: unknown }
 ): ToolResult {
   const limit =
-    typeof args.limit === "number" && args.limit > 0 ? Math.min(args.limit, 50) : ROUTE_ROWS;
+    typeof args.limit === "number" && args.limit >= 1 ? Math.min(args.limit, 50) : ROUTE_ROWS;
   const airports = airportArgs("predict_route_starlink", args, "either");
   if ("content" in airports) return airports;
   const { origin, destination } = airports;
@@ -4750,6 +4753,9 @@ export async function handleMcpRequest(
     return jsonRpc(rpcError(null, -32700, "Parse error: invalid JSON"), 400);
   }
 
+  if (msg === null) {
+    return jsonRpc(rpcError(null, -32600, "Invalid Request: not JSON-RPC 2.0"), 400);
+  }
   if (msg.jsonrpc !== "2.0" || typeof msg.method !== "string") {
     return jsonRpc(rpcError(msg.id ?? null, -32600, "Invalid Request: not JSON-RPC 2.0"), 400);
   }
