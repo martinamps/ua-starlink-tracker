@@ -105,6 +105,9 @@ const SCHEMAS: Record<string, Schema> = {
         "Hub only, beside an untracked airline's error: what is known of that airline's Starlink plans, dated and sourced. Never a verdict for the flight."
       ),
       flight_number_note: str("Which number is sold today, for a retired flight-number code."),
+      check_any_flight: str(
+        "Hub only, on /api/check-flight: the same question at /api/check-any-flight, for an airline only that endpoint answers."
+      ),
     },
     ["error"]
   ),
