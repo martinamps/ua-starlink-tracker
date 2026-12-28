@@ -2346,17 +2346,53 @@ function storedDayRows(
  * the log, and storedTailSightings keeps its all-or-nothing rule. Beside a leg
  * that left with Starlink, where the dated page leads with that yes, it holds
  * the date's other legs: both readers ask leg by leg.
+ *
+ * `leg` is the one a page was opened for. Its no is read too on a day when the
+ * schedule holds only the number's other legs, as the route page lists it and
+ * the dated page answers it. A page for the whole number opens on those.
  */
 export function storedNoOn(
   cfg: AirlineConfig,
   reader: ScopedReader,
   flightNumber: string,
   date: string,
-  now: number = unixNow()
+  now: number = unixNow(),
+  leg?: LegQuery
 ): Extract<FlightVerdict, { kind: "fr24_no" }> | null {
   const day = storedDayRows(cfg, reader, flightNumber, date, now);
-  const no = day && storedNoOfDay(cfg, date, day, now);
+  if (!day || (day.rows.length > 0 && !leg)) return null;
+  const no = storedNoOfDay(cfg, date, day, now, day.rows.length > 0 ? legFilter(leg) : undefined);
   return no && withUnconfirmed(cfg, reader, no, now);
+}
+
+/**
+ * What earlier lookups logged on a day's legs, and when: all of them where the
+ * schedule holds none, else those that leave from an airport it has no row of.
+ */
+function storedOffSchedule(
+  cfg: AirlineConfig,
+  date: string,
+  { reader, window, normalized, rows }: StoredDay,
+  now: number
+): { segments: FallbackSegment[]; asOf: number } | null {
+  const heldFrom = new Set(rows.map((r) => toIata(r.departure_airport)));
+  const read = () => loggedDay(cfg, reader, normalized, date);
+  const beside = rows.length > 0 ? read() : null;
+  // Most numbers have no other leg.
+  if (beside?.every((r) => heldFrom.has(toIata(r.departure_airport)))) return null;
+  const seen = storedTailSightings(
+    reader,
+    buildAirlineFlightNumberVariants(cfg, normalized),
+    date,
+    window.start,
+    window.end,
+    new Set(rows.map((r) => storedSightingKey(r.departure_airport, r.tail_number))),
+    now,
+    () => beside ?? read()
+  );
+  const asOf = storedSightingAsOf(seen);
+  if (!seen || !asOf) return null;
+  return { segments: seen.filter((s) => !heldFrom.has(toIata(s.origin))), asOf };
 }
 
 /** storedNoOn's no for a day whose schedule rows are read, before the planes that
@@ -2364,24 +2400,16 @@ export function storedNoOn(
 function storedNoOfDay(
   cfg: AirlineConfig,
   date: string,
-  { reader, window, normalized, rows }: StoredDay,
-  now: number
+  day: StoredDay,
+  now: number,
+  onLeg: ReturnType<typeof legFilter> = () => true
 ) {
-  if (rows.length > 0) return null;
-  const seen = storedTailSightings(
-    reader,
-    buildAirlineFlightNumberVariants(cfg, normalized),
-    date,
-    window.start,
-    window.end,
-    new Set(),
-    now,
-    () => loggedDay(cfg, reader, normalized, date)
-  );
-  const storedAsOf = storedSightingAsOf(seen);
-  const segments = seen?.filter((s) => s.hasStarlink !== true) ?? [];
-  if (!storedAsOf || !segments.some((s) => s.hasStarlink === false)) return null;
-  return { kind: "fr24_no" as const, window, normalized, segments, storedAsOf };
+  const { window, normalized } = day;
+  const seen = storedOffSchedule(cfg, date, day, now);
+  const segments =
+    seen?.segments.filter((s) => s.hasStarlink !== true && onLeg(s.origin, s.destination)) ?? [];
+  if (!seen || !segments.some((s) => s.hasStarlink === false)) return null;
+  return { kind: "fr24_no" as const, window, normalized, segments, storedAsOf: seen.asOf };
 }
 
 const holds = (numbers: ReadonlySet<string>, variants: readonly string[]) =>
@@ -2470,20 +2498,7 @@ export function plannerStoredNo(cfg: AirlineConfig, reader: ScopedReader): Store
     }
     // Beside a leg the schedule holds, the date's other legs answer from the
     // log, as the check scoped to one of them does. Most numbers have no other.
-    const heldFrom = new Set(day.rows.map((r) => toIata(r.departure_airport)));
-    const logged = loggedDay(cfg, day.reader, day.normalized, date);
-    const seen = logged.every((r) => heldFrom.has(toIata(r.departure_airport)))
-      ? null
-      : storedTailSightings(
-          day.reader,
-          buildAirlineFlightNumberVariants(cfg, day.normalized),
-          date,
-          day.window.start,
-          day.window.end,
-          new Set(day.rows.map((r) => storedSightingKey(r.departure_airport, r.tail_number))),
-          nowSec,
-          () => logged
-        );
+    const seen = storedOffSchedule(cfg, date, day, nowSec);
     return [
       ...day.rows.map((r) => ({
         tail_number: r.tail_number,
@@ -2493,9 +2508,7 @@ export function plannerStoredNo(cfg: AirlineConfig, reader: ScopedReader): Store
         destination: r.arrival_airport,
         hasStarlink: rowOutcome(r) === "yes",
       })),
-      ...(seen ?? [])
-        .filter((s) => !heldFrom.has(toIata(s.origin)))
-        .map((s) => ({ ...s, aircraft_type: s.aircraft_model })),
+      ...(seen?.segments ?? []).map((s) => ({ ...s, aircraft_type: s.aircraft_model })),
     ];
   };
   return (flightNumber, date, nowSec) => {
