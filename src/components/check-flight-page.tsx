@@ -925,6 +925,8 @@ export default function CheckFlightPage({
           site={site}
           fn={fn}
           flights={flight.latestFlights}
+          covers={flight.covers}
+          asked={flight.coversAsked}
           belowOdds
           odds={latestOdds}
           earlierWeighed={earlierWeighed}
@@ -982,6 +984,8 @@ export default function CheckFlightPage({
           site={site}
           fn={fn}
           flights={flight.latestFlights}
+          covers={flight.covers}
+          asked={flight.coversAsked}
           belowOdds
           odds={latestOdds}
           earlierWeighed={earlierWeighed}

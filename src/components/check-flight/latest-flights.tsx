@@ -7,7 +7,7 @@
 import React, { type ReactNode } from "react";
 import { isPartnerNumber } from "../../airlines/partner-numbers";
 import type { SiteConfig } from "../../airlines/registry";
-import type { LatestFlight } from "../../api/latest-flights";
+import type { CoveredFlight, LatestFlight } from "../../api/latest-flights";
 import { isoDateDaysAgo } from "../../database/sql/windows";
 import { LEG_WEIGHTING } from "../../scripts/leg-estimate";
 import { LINK, Section } from "../layout";
@@ -72,6 +72,8 @@ export function LatestFlights({
   site,
   fn,
   flights,
+  covers = [],
+  asked = covers,
   belowOdds,
   odds,
   earlierWeighed = false,
@@ -82,6 +84,10 @@ export function LatestFlights({
   site: SiteConfig;
   fn: string;
   flights: readonly LatestFlight[];
+  /** The flights the number covers now, the listed one or more. */
+  covers?: readonly CoveredFlight[];
+  /** Those of them the page was asked about. */
+  asked?: readonly CoveredFlight[];
   /** Placed under a forecast: say how the two relate. */
   belowOdds: boolean;
   /** The odds themselves, on a page whose opening left them to this list. */
@@ -94,21 +100,31 @@ export function LatestFlights({
   className?: string;
 }) {
   if (flights.length === 0) return null;
-  const legOf = (f: LatestFlight) => `${f.origin} → ${f.destination}`;
-  const legs = new Set(flights.map(legOf));
+  const legOf = (f: CoveredFlight | LatestFlight) => `${f.origin} → ${f.destination}`;
+  const listed = new Set(flights.map(legOf));
+  // As the page's opening names them, in flying order; then any it has left.
+  const legs = new Set([...covers.map(legOf).filter((l) => listed.has(l)), ...listed]);
   // One count over the number's flights reads as each traveller's own. A leg
   // seen once, as a diversion or a charter's, is no flight of the number.
   const byLeg = [...legs].map((leg) => ({ leg, on: flights.filter((f) => legOf(f) === leg) }));
-  const apart = legs.size > 1 && byLeg.every(({ on }) => on.length > 1);
+  // So does a count of one flight, unsaid, on a number that covers another.
+  const several = covers.length > 1 || covers.some((c) => !listed.has(legOf(c)));
+  const missing = asked.map(legOf).filter((l) => !listed.has(l));
+  const regular = byLeg.filter(
+    ({ leg, on }) => on.length > 1 || covers.some((c) => legOf(c) === leg)
+  );
+  const apart = several || (legs.size > 1 && regular.length === byLeg.length);
+  const counted = regular.length > 0 ? regular : byLeg;
   // Shared with partners, the number's route is often theirs, so each departure
   // of the airline's own names where it went.
-  const namesLeg = isPartnerNumber(fn) || legs.size > 1;
+  const namesLeg = isPartnerNumber(fn) || several || legs.size > 1;
   return (
     <Section title={`Latest ${fn} flights`} id={id} className={className}>
       <p className="mb-3 text-sm text-secondary text-pretty">
         {apart
-          ? byLeg.map(({ leg, on }) => latestFlightsCount(`${fn} ${leg}`, on)).join(" ")
+          ? counted.map(({ leg, on }) => latestFlightsCount(`${fn} ${leg}`, on)).join(" ")
           : latestFlightsCount(fn, flights)}
+        {missing.length > 0 && ` This list has no ${missing.join(" or ")} departures.`}
         {odds ? (
           <span data-odds-note=""> {odds}</span>
         ) : (

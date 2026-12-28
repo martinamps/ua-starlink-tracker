@@ -10,8 +10,10 @@
 
 import { aircraftName } from "../airlines/aircraft-families";
 import type { AirlineConfig } from "../airlines/registry";
+import { inTravelOrder } from "../client/flight-answer";
 import type { ScopedReader } from "../database/reader";
-import { predictLeg, predictLegDraws, soleLeg } from "../scripts/starlink-predictor";
+import { DAY_SEC } from "../database/sql/windows";
+import { legsFlownNow, predictLeg, predictLegDraws, soleLeg } from "../scripts/starlink-predictor";
 import { toIata } from "../utils/airport-code";
 import { airportLocalDate } from "../utils/airport-tz";
 import { resolveTailVerdict } from "./flight-verdict";
@@ -41,6 +43,48 @@ export interface LatestFlight {
   unconfirmed?: true;
 }
 
+/** One flight ("leg") of a number that may cover several. */
+export interface CoveredFlight {
+  origin: string;
+  destination: string;
+}
+
+/** The log keeps a leg about a week: a route seen since then is as current. */
+const ROUTE_CURRENT_SEC = 7 * DAY_SEC;
+
+type Route = { departure_airport: string; arrival_airport: string };
+
+const samePair = (a: CoveredFlight, b: CoveredFlight) =>
+  a.origin === b.origin && a.destination === b.destination;
+
+/**
+ * The flights a number covers now, in flying order: the legs its page opens
+ * on (legsFlownNow), then a route seen this week that the log never held. A
+ * count of the number's past flights has to say which of them it is of.
+ */
+export function flightsCovered(
+  reader: ScopedReader,
+  flightNumber: string,
+  routes: ReadonlyArray<Route & { times: number; last_seen_at: number | null }>,
+  nowSec: number
+): CoveredFlight[] {
+  const covered: CoveredFlight[] = legsFlownNow(reader, flightNumber, nowSec).map((l) => ({
+    origin: toIata(l.origin),
+    destination: toIata(l.destination),
+  }));
+  for (const r of routes) {
+    const leg = { origin: toIata(r.departure_airport), destination: toIata(r.arrival_airport) };
+    const seen = r.last_seen_at ?? 0;
+    // Seen once, it may be a diversion; a time ahead of now is a corrupt row.
+    if (r.times < 2 || seen > nowSec || seen < nowSec - ROUTE_CURRENT_SEC) continue;
+    if (covered.some((c) => samePair(c, leg))) continue;
+    // Held, and still not among the legs flown now: the number has left it.
+    if (predictLegDraws(reader, flightNumber, leg.origin, leg.destination, nowSec)) continue;
+    covered.push(leg);
+  }
+  return inTravelOrder(covered);
+}
+
 /** The plane's own page says "Not confirmed", or it is being fitted and no
  * reading of ours speaks against it. */
 const listingWaits = (reader: ScopedReader, tail: string, nowSec: number) =>
@@ -52,8 +96,11 @@ export function latestFlights(
   reader: ScopedReader,
   cfg: AirlineConfig,
   flightNumber: string,
-  legs: ReadonlyArray<{ departure_airport: string; arrival_airport: string }>,
-  nowSec: number
+  legs: ReadonlyArray<Route>,
+  nowSec: number,
+  /** Those of the number's flights now that were asked about. The route cache
+   * behind `legs` can lack one: it held UA837's NRT-KHH and not its SFO-NRT. */
+  covered: readonly CoveredFlight[] = []
 ): LatestFlight[] {
   // Only an airline whose odds come from the number's own departures: for the
   // rest, a list of planes would sit beside a figure it didn't make.
@@ -61,9 +108,14 @@ export function latestFlights(
   const seen = new Set<string>();
   const unverified = reader.getUnverifiedTails();
   const rows: Array<LatestFlight & { t: number }> = [];
-  for (const leg of legs.slice(0, LEGS_READ)) {
-    const origin = toIata(leg.departure_airport);
-    const destination = toIata(leg.arrival_airport);
+  const pairs = [
+    ...legs.slice(0, LEGS_READ).map((l) => ({
+      origin: toIata(l.departure_airport),
+      destination: toIata(l.arrival_airport),
+    })),
+    ...covered,
+  ];
+  for (const { origin, destination } of pairs) {
     const pair = `${origin}-${destination}`;
     if (seen.has(pair)) continue;
     seen.add(pair);
@@ -82,9 +134,13 @@ export function latestFlights(
       });
     }
   }
-  return rows
-    .sort((a, b) => b.t - a.t)
+  rows.sort((a, b) => b.t - a.t);
+  // Each flight's newest departure first of all: eight of one flown twice a
+  // day would leave no row for another flown on some days.
+  const newest = new Set(covered.map((c) => rows.find((r) => samePair(r, c))));
+  return [...rows.filter((r) => newest.has(r)), ...rows.filter((r) => !newest.has(r))]
     .slice(0, LATEST_FLIGHTS_SHOWN)
+    .sort((a, b) => b.t - a.t)
     .map(({ t: _, ...row }) =>
       !row.starlink && listingWaits(reader, row.tail, nowSec) ? { ...row, unconfirmed: true } : row
     );

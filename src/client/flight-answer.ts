@@ -2023,21 +2023,21 @@ function answerCard(body: CheckFlightBody, ctx: AnswerContext): FlightAnswer {
     ? `Yes — every aircraft that flies ${fn} has Starlink`
     : `${capitalize(flightPhrase(pred.probability, n))} chance ${on} has Starlink`;
   // The headline already gives the number, so the API's "~N% Starlink probability:" lead goes.
-  const newNumber = body.confidence === "predicted" && n === 0 && !body.assignment?.tail_number;
+  // Beside odds alone: a type's share, or a named plane, answers another way.
+  const byPlanes = body.confidence === "predicted" && !body.assignment?.tail_number;
+  const top = byPlanes ? legOddsTop(pred.probability, body, ctx) : null;
+  const newNumber = byPlanes && n === 0;
   const unseen = newNumber && ctx.unseen?.lastSeen === null;
   const basis = ctx.lowOddsNote
     ? ""
     : body.confidence === "predicted"
       ? n > 0
-        ? `Based on the aircraft on ${fmt(n)} recent ${fn} flights.`
+        ? `Based on the aircraft on ${fmt(n)} recent ${fn} flights${top ? ", every route together" : ""}.`
         : unseen
           ? `We haven't seen ${fn} yet. ${BOOKING_CHECK} The odds are our estimate for flights like it.`
           : `We haven't seen ${fn} yet, so this is our estimate for flights like it.`
       : capitalize((body.message ?? "").replace(SHARE_LEAD, ""));
   const note = cardNote(body, ctx);
-  // Beside odds alone: a type's share, or a named plane, answers another way.
-  const byPlanes = body.confidence === "predicted" && !body.assignment?.tail_number;
-  const top = byPlanes ? legOddsTop(pred.probability, body, ctx) : null;
   const partner = body.partner_note
     ? `<p class="mt-3 text-sm text-secondary">${esc(body.partner_note)}</p>`
     : "";
