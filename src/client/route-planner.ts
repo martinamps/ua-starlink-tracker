@@ -46,6 +46,8 @@ interface Leg {
   /** Usual local times at each end ("8:15 AM"), when on record. */
   typical_departure?: string;
   typical_arrival?: string;
+  /** Days from the local date it leaves on to the one it lands on, when not the same. */
+  arrival_day_offset?: number;
   /** Origin-local date the leg flies, on a dated search. */
   date?: string;
   /** "usual" once seen on 3 days; else the times are one or two sightings. */
@@ -183,6 +185,13 @@ function renderLeg(leg: Leg): string {
 
 const TIMING_ROW = "text-xs text-muted pl-3 ml-1";
 
+/** The day a leg lands on, by arrival_day_offset; nothing is said of its own. */
+const LANDS_ON: Partial<Record<number, string>> = {
+  [-1]: " the day before",
+  1: " the next day",
+  2: " two days later",
+};
+
 /**
  * The leg's times, dated when it flies on another day than the trip starts.
  * "Usually" only for a time seen on several days, as the route board says it,
@@ -192,8 +201,11 @@ const TIMING_ROW = "text-xs text-muted pl-3 ml-1";
  */
 function legTimes(leg: Leg, tripDate: string | undefined): string {
   if (!leg.typical_departure) return "";
-  const day = leg.date && leg.date !== tripDate ? ` · ${esc(monthDay(leg.date))}` : "";
-  const lands = leg.typical_arrival ? `, lands ${esc(leg.typical_arrival)}` : "";
+  const day = leg.date && leg.date !== tripDate ? esc(monthDay(leg.date)) : "";
+  const landsOn = LANDS_ON[leg.arrival_day_offset ?? 0] ?? "";
+  const lands = leg.typical_arrival ? `, lands ${esc(leg.typical_arrival)}${landsOn}` : "";
+  // Beside the day it lands on, its own day stands with the hour it leaves.
+  const [leavesOn, dated] = !day ? ["", ""] : landsOn ? [` on ${day}`, ""] : ["", ` · ${day}`];
   const own = leg.seen_on_date === true;
   const thin = !own && leg.time_basis !== undefined && leg.time_basis !== "usual";
   const seen = thin ? ` · ${seenOnDays(leg.days_seen)}` : "";
@@ -206,7 +218,7 @@ function legTimes(leg: Leg, tripDate: string | undefined): string {
       ? `No Starlink plane is assigned to it on ${esc(monthDay(leg.date))} so far. It may fly on another plane, or not at all.`
       : "";
   const unassigned = said ? `<div class="${TIMING_ROW}">${said}</div>` : "";
-  return `<div class="${TIMING_ROW}">${own || thin ? "L" : "Usually l"}eaves ${esc(leg.typical_departure)}${lands}${day}${seen}${off}</div>${unassigned}`;
+  return `<div class="${TIMING_ROW}">${own || thin ? "L" : "Usually l"}eaves ${esc(leg.typical_departure)}${leavesOn}${lands}${dated}${seen}${off}</div>${unassigned}`;
 }
 
 /**

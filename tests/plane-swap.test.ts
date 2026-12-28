@@ -80,6 +80,22 @@ describe("plane swap on the dated answer page (synthetic)", () => {
     expect(text).not.toContain("Starlink lost");
   });
 
+  test("both with Starlink, one on the list alone: only that one probably has it", async () => {
+    const [N1, N2]: [string, string | null][] = [
+      ["N11111", "Starlink"],
+      ["N33333", "Starlink"],
+    ];
+    const listed = (tail: string): [string, string | null] => [tail, null];
+    for (const [first, second, said] of [
+      [listed("N11111"), N2, "N33333 has Starlink, and N11111 probably does."],
+      [N1, listed("N33333"), "N11111 has Starlink, and N33333 probably does."],
+      [listed("N11111"), listed("N33333"), "Both N11111 and N33333 probably have Starlink."],
+    ] as const) {
+      const { text } = await bodyOf(createApp(swapped(first, second)), page, UA_HOST);
+      expect(text.slice(text.indexOf('id="plane-swap"'))).toContain(said);
+    }
+  });
+
   /** Three planes in turn, each logged an hour after the one before. */
   function swappedTwice(...planes: Array<[string, string | null]>) {
     const db = makeSyntheticDb();
@@ -231,6 +247,28 @@ describe("plane swap on the dated answer page (synthetic)", () => {
     updateFlights(db, "N11111", []);
     expect(await placed(db)).toBe("under");
     expect(await placed(db, `${page}?origin=SFO&destination=DEN`)).toBe("over");
+  });
+
+  test("opened for a journey over two flights, the notes take an id each", async () => {
+    const first = {
+      ...leg("UA123", at("19:00")),
+      arrival_airport: "DEN",
+      arrival_time: at("21:00"),
+    };
+    const second = { ...leg("UA123", at("22:00")), departure_airport: "DEN" };
+    const db = makeSyntheticDb();
+    for (const t of ["N11111", "N22222", "N33333"]) addPlane(db, t, "Starlink");
+    addPlane(db, "N44444", "Thales");
+    updateFlights(db, "N11111", [first]);
+    updateFlights(db, "N44444", [second]);
+    db.query("UPDATE flight_assignment_log SET first_seen = first_seen - 3600").run();
+    updateFlights(db, "N22222", [first]);
+    updateFlights(db, "N33333", [second]);
+    updateFlights(db, "N11111", []);
+    updateFlights(db, "N44444", []);
+    const { text } = await bodyOf(createApp(db), `${page}?origin=SFO&destination=EWR`, UA_HOST);
+    const ids = [...text.matchAll(/id="(plane-swap[^"]*)"/g)].map((m) => m[1]);
+    expect(ids).toEqual(["plane-swap-den", "plane-swap"]);
   });
 
   test("beside a flight with no plane yet, the note names its own and stands under the answers", async () => {

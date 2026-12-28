@@ -366,6 +366,68 @@ describe("times", () => {
   });
 });
 
+describe("the day a leg lands on", () => {
+  const drawn = (its: Itinerary[]) => {
+    const out = { innerHTML: "" };
+    renderResults(out, { itineraries: its } as Parameters<typeof renderResults>[1], false);
+    return out.innerHTML;
+  };
+
+  test("a night flight says that it lands the next day, a day flight says nothing", () => {
+    // 9:30 PM in Denver to 5:45 AM in Newark, and on from there at 8 AM.
+    const night: Flight = { fn: "UA1010", pair: ["DEN", "EWR"], hour: 28.5, hours: 6.25 };
+    const on: Flight = { fn: "UA1011", pair: ["EWR", "BTV"], hour: 13, hours: 1.25 };
+    for (const f of [night, on]) {
+      flown(f);
+      plan(f, 2);
+    }
+    for (const date of [FRIDAY, null]) {
+      const [trip] = search(date, "DEN", "BTV").itineraries;
+      expect(flights([trip])).toEqual(["UA1010+UA1011"]);
+      expect(trip.legs.map((l) => l.arrival_day_offset)).toEqual([1, undefined]);
+      expect(drawn([trip])).toContain("leaves 9:30 PM, lands 5:45 AM the next day<");
+      expect(drawn([trip])).toContain(`leaves 8:00 AM, lands 9:15 AM${date ? " · Jan 9" : ""}<`);
+    }
+  });
+
+  test("over the date line the clock alone would mislead: the dates decide", () => {
+    // 5 PM in Tokyo to 9:30 AM in San Francisco, the same day; 12:30 AM to noon the day before.
+    // 11 PM in San Francisco to 7 AM in Singapore, two days on.
+    const far: Flight[] = [
+      { fn: "UA1012", pair: ["NRT", "SFO"], hour: 8, hours: 9.5 },
+      { fn: "UA1013", pair: ["NRT", "HNL"], hour: 15.5, hours: 6.5 },
+      { fn: "UA1014", pair: ["SFO", "SIN"], hour: 7, hours: 16 },
+    ];
+    for (const f of far) {
+      flown(f);
+      plan(f, 2);
+    }
+    const leg = (from: string, to: string) => search(FRIDAY, from, to).itineraries[0].legs[0];
+    expect(leg("NRT", "SFO").arrival_day_offset).toBeUndefined();
+    expect(leg("NRT", "HNL").arrival_day_offset).toBe(-1);
+    expect(leg("SFO", "SIN").arrival_day_offset).toBe(2);
+    expect(drawn(search(FRIDAY, "NRT", "HNL").itineraries)).toContain("12:00 PM the day before<");
+    expect(drawn(search(FRIDAY, "SFO", "SIN").itineraries)).toContain("7:00 AM two days later<");
+  });
+
+  test("a later leg's own day stands beside the hour it leaves", () => {
+    const leg = { route: "A-B", probability: 0.9, confidence: "high", n_observations: 9 };
+    const legs = [
+      { ...leg, flight_number: "UA1", typical_departure: "8:00 PM", date: "2027-01-02" },
+      {
+        ...leg,
+        flight_number: "UA2",
+        typical_departure: "10:00 PM",
+        typical_arrival: "6:00 AM",
+        arrival_day_offset: 1,
+        date: "2027-01-03",
+      },
+    ];
+    const trip = { legs, via: ["B"], coverage: "full" } as unknown as Itinerary;
+    expect(drawn([trip])).toContain("leaves 10:00 PM on Jan 3, lands 6:00 AM the next day<");
+  });
+});
+
 describe("a leg without Starlink odds", () => {
   // Flown every day on a plane without Starlink, so under the odds floor.
   const plain = (f: Flight): Flight => ({ ...f, tail: "N900UA" });

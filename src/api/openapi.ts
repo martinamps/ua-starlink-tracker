@@ -415,6 +415,9 @@ const SCHEMAS: Record<string, Schema> = {
       confirmed: bool("From an aircraft already assigned, not from history."),
       typical_departure: str("Usual local departure, such as `8:15 AM`."),
       typical_arrival: str(),
+      arrival_day_offset: int(
+        "Days from the local date the leg leaves on to the one it lands on, such as 1 for a night flight. Absent when they are the same date."
+      ),
       date: str("Local date the leg flies on, given a searched date."),
       seen_on_date: bool(
         "True: an aircraft is down to fly it on `date`, and the times are that day's. False: the Starlink aircraft's schedule is in for the hours it leaves in and none is down to fly it: it may fly on another aircraft or not at all. Absent undated and while those hours aren't in."

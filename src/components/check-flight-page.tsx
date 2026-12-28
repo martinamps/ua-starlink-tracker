@@ -55,6 +55,7 @@ import type {
   FlightFacts,
   FlownAnswer,
   InvalidFlightQuery,
+  PlaneSwap,
   UnheldDeparture,
 } from "./check-flight/types";
 import { BOOKING_CHECK, type UnseenFlight, unseenLead, unseenRule } from "./check-flight/unseen";
@@ -480,6 +481,8 @@ export default function CheckFlightPage({
     (s) => (!s.leg || !!dated?.leg) && (s.change === "gained" || s.change === "lost")
   );
   const swapsBelow = swaps.filter((s) => s !== swapAbove);
+  const swapId = (s: PlaneSwap) =>
+    s === dated?.swap ? undefined : `plane-swap-${(s.leg?.dep ?? s.to).toLowerCase()}`;
 
   // Beside a yes or no for another of the date's flights: those whose planes we
   // don't know, which the browser looks up as their own pages would.
@@ -902,7 +905,7 @@ export default function CheckFlightPage({
 
       {answer && !flown && (
         <Section bare>
-          {swapAbove && <PlaneSwapNote swap={swapAbove} />}
+          {swapAbove && <PlaneSwapNote id={swapId(swapAbove)} swap={swapAbove} />}
           <div
             id="flight-answer"
             aria-live="polite"
@@ -910,16 +913,7 @@ export default function CheckFlightPage({
             dangerouslySetInnerHTML={{ __html: answer.html }}
           />
           {swapsBelow.map((swap) => (
-            <PlaneSwapNote
-              key={swap.leg?.dep ?? swap.to}
-              id={
-                swap === dated?.swap
-                  ? undefined
-                  : `plane-swap-${(swap.leg?.dep ?? swap.to).toLowerCase()}`
-              }
-              swap={swap}
-              below
-            />
+            <PlaneSwapNote key={swap.leg?.dep ?? swap.to} id={swapId(swap)} swap={swap} below />
           ))}
           {firmAnswerShown && score && (
             <>
