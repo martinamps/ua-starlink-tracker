@@ -17,6 +17,7 @@ import type { UnseenFlight } from "./unseen";
 export interface FlightRouteFact {
   departure_airport: string;
   arrival_airport: string;
+  /** 0 where the count is unknown or behind: the row then says no number. */
   times: number;
   dur_sec: number | null;
   /** Newest evidence for this leg (unix seconds); null when the row carries none. */
@@ -406,8 +407,8 @@ export interface PlaneSwap {
   toStarlink: boolean;
   fromStarlink: boolean | null;
   change: SwapStarlinkChange;
-  /** One of the two counts on a listing our checks haven't verified. */
-  probably?: true;
+  /** Which of the two count on a listing our checks haven't verified. */
+  probably?: "from" | "to" | "both";
   /** `to` is on our list alone, at an airline whose yes says so (yesBasis). */
   likely?: true;
   /** The swapped leg's airports (IATA), set only when the flight flies more

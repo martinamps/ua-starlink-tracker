@@ -445,15 +445,16 @@ describe("every surface gives the one figure and the one reason", () => {
     expect(text).toContain(note);
   });
 
-  test("a plane named that we can't place gives the usual odds, as it did", async () => {
-    // Its Wi-Fi unknown to us, or its registration unreadable.
-    for (const tail of ["N555UA", "=cmd()"]) {
+  // Its Wi-Fi unknown to us, or its registration unreadable. A test each: the
+  // log keeps the first, and would answer for the second.
+  for (const tail of ["N555UA", "=cmd()"]) {
+    test(`a plane named that we can't place (${tail}) gives the usual odds, as it did`, async () => {
       setAssignmentFetcher(answering(leg(tail)));
       const said = await api();
       expect(said.prediction.probability).toBeCloseTo(usual().probability, 6);
       expect(said.message).not.toContain("lower than its usual");
-    }
-  });
+    });
+  }
 
   test("a plane named, with Starlink or without, answers yes or no", async () => {
     setAssignmentFetcher(answering(leg("N900UA")));

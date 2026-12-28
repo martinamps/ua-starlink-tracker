@@ -23,9 +23,9 @@ import type {
   UnheldDeparture,
 } from "./types";
 
-function lastSeenLabel({ last_seen_at: sec, last_seen_on }: FlightRouteFact): string | null {
+function lastSeenDay({ last_seen_at: sec, last_seen_on }: FlightRouteFact): string | null {
   if (!sec || sec * 1000 > Date.now()) return null;
-  return `last seen ${shortDate(last_seen_on ?? sec)}`;
+  return shortDate(last_seen_on ?? sec);
 }
 
 export function FlightFactBlocks({
@@ -203,7 +203,7 @@ export function FlightFactBlocks({
           ) : null}{" "}
           <ul className="divide-y divide-subtle text-sm">
             {routes.map((r) => {
-              const lastSeen = lastSeenLabel(r);
+              const lastSeen = lastSeenDay(r);
               const places = routePlaceNames(r.departure_airport, r.arrival_airport);
               return (
                 <React.Fragment key={`${r.departure_airport}-${r.arrival_airport}`}>
@@ -216,12 +216,14 @@ export function FlightFactBlocks({
                         ) : null}
                       </div>{" "}
                       {places && <div className="text-secondary">{places}</div>}{" "}
-                      {r.times > 0 && (
+                      {r.times ? (
                         <div className="text-muted">
                           Seen {fmt(r.times)} time{r.times === 1 ? "" : "s"}
-                          {lastSeen ? ` · ${lastSeen}` : ""}
+                          {lastSeen ? ` · last seen ${lastSeen}` : ""}
                         </div>
-                      )}
+                      ) : lastSeen ? (
+                        <div className="text-muted">Last seen {lastSeen}</div>
+                      ) : null}
                     </div>{" "}
                     {r.linkable ? (
                       <a

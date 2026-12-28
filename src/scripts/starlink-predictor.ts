@@ -3616,6 +3616,9 @@ export type ItineraryLeg = BasePrediction & {
   typical_departure?: string;
   /** Usual local arrival at the leg's destination, from the departure plus duration. */
   typical_arrival?: string;
+  /** Days from the local date it leaves on to the one it lands on: 1 for a
+   * night flight, -1 over the date line. Absent when they are the same date. */
+  arrival_day_offset?: number;
   /** Origin-local date the leg flies on, given a searched date: a later leg can be the next day. */
   date?: string;
   /**
@@ -5024,6 +5027,8 @@ function searchRoute(
           ? "next"
           : "last_seen";
     const runs = runsInSearch(option, slot);
+    const landsOn = slot.arrive !== null && toZone ? zoneDate(slot.arrive, toZone) : slot.date;
+    const daysOn = (Date.parse(landsOn) - Date.parse(slot.date)) / 86_400_000;
     return {
       ...leg,
       ...(slot.hours !== undefined ? { duration_hours: slot.hours } : {}),
@@ -5031,6 +5036,7 @@ function searchRoute(
       ...(slot.arrive !== null && toZone
         ? { typical_arrival: zoneClock(slot.arrive, toZone) }
         : {}),
+      ...(daysOn !== 0 ? { arrival_day_offset: daysOn } : {}),
       ...(searchedDate ? { date: slot.date } : {}),
       time_basis: basis,
       days_seen: option.days,

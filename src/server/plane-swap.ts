@@ -84,6 +84,9 @@ function swapOn(
   const flag = reader.getTailStarlinkFlag(first.tail_number, first.airline);
   const fromStarlink = settled(first.tail_number, flag === null ? null : flag === 1);
   const unverified = reader.getUnverifiedTails();
+  const fromProbably = !!fromStarlink && unverified.has(first.tail_number);
+  const toProbably = !!toStarlink && unverified.has(tail);
+  const probably = fromProbably ? (toProbably ? "both" : "from") : toProbably ? "to" : null;
   return {
     from: first.tail_number,
     between,
@@ -91,9 +94,7 @@ function swapOn(
     seenAt: current.first_seen,
     zone: airportTimezone(toIata(current.departure_airport)) ?? null,
     toStarlink: toStarlink === true,
-    ...((fromStarlink && unverified.has(first.tail_number)) || (toStarlink && unverified.has(tail))
-      ? { probably: true as const }
-      : {}),
+    ...(probably ? { probably } : {}),
     fromStarlink,
     change: toStarlink === null ? "unknown" : changeOf(fromStarlink, toStarlink),
     leg: severalLegs ? legOf(current) : null,

@@ -47,6 +47,14 @@ const ISLANDS: Pair[] = [
   ["HNL", "MAJ"],
 ];
 
+const BEHIND = [
+  { fn: "UA734", cached: 1, read: 3, held: [1, 2, 3, 4, 5, 6], seen: null },
+  { fn: "UA735", cached: 2, read: 0, held: [1, 2, 3, 4, 5, 6], seen: null },
+  { fn: "UA736", cached: 6, read: 0, held: [1, 2, 3, 4, 5, 6], seen: "Seen 6 times" },
+  { fn: "UA737", cached: 7, read: 3, held: [1, 2, 3, 4, 5, 6], seen: "Seen 7 times" },
+  { fn: "UA738", cached: 8, read: 0, held: [5, 6], seen: "Seen 8 times" },
+];
+
 const departed = (hourZ: number, ago: number) => today - ago * DAY_SEC + hourZ * 3600;
 
 /** Departed at `hourZ` on each of the days `ago`, on `tail`. */
@@ -180,6 +188,30 @@ beforeAll(() => {
   fly("UA730", ["SFO", "NRT"], 4, range(1, 6));
   fly("UA730", ["NRT", "KHH"], 18, range(1, 6), ON);
   route("UA730", ["NRT", "KHH"]);
+
+  // UA732: the same six, flown days ago, and read on a schedule at 13:00 UTC
+  // yesterday, when Majuro already had today.
+  ISLANDS.forEach((leg, i) => {
+    fly("UA732", leg, 15 + i, range(4, 6), ON);
+    route("UA732", leg, 1, 60 - i);
+  });
+  db.query("UPDATE flight_routes SET last_seen_at = ? WHERE flight_number = 'UA732'").run(
+    departed(13, 1)
+  );
+
+  // UA733: UA820's case, cached once in the summer on a Starlink plane and
+  // flown on others since, but for the one flight that the cache has too.
+  fly("UA733", ["LAX", "HKG"], 5, range(1, 5));
+  route("UA733", ["LAX", "HKG"], 140, 1);
+  route("UA733", ["HKG", "LAX"], 140, 1);
+  // UA548's case, one state after the other: `cached` schedule reads, the last
+  // `read` days ago, beside the departures held of the days `held`.
+  for (const { fn, cached, read, held } of BEHIND) {
+    fly(fn, ["FLL", "EWR"], 14, range(1, 6), ON);
+    route(fn, ["FLL", "EWR"]);
+    fly(fn, ["EWR", "SFO"], 19, held);
+    route(fn, ["EWR", "SFO"], read, cached);
+  }
 
   addPlane(db, "N620QX", "Starlink", { airline: "AS", aircraft: "E175" });
   addFleet(db, "N620QX", "confirmed", { airline: "AS", aircraftType: "E175" });
@@ -333,7 +365,7 @@ test("a page opened for no flight is named by the number's first cached route", 
 
 describe("the list of routes holds every flight the number covers now", () => {
   test("the one the cache lacks follows the cached one, and leads its own page", async () => {
-    const first = { leg: "SFO → NRT", seen: "Seen 6 times" };
+    const first = { leg: "SFO → NRT", seen: null };
     const second = { leg: "NRT → KHH", seen: "Seen 20 times" };
     for (const path of ["UA720", `UA720/${FAR}`, "UA720?origin=NRT&destination=KHH"])
       expect(listed((await named(path)).html, "UA720"), path).toEqual([second, first]);
@@ -366,7 +398,36 @@ describe("the list of routes holds every flight the number covers now", () => {
       expect(day, fn).not.toBe(new Date(newest * 1000).toISOString().slice(0, 10));
       const latest = readableText(sectionOf(html, `Latest ${fn} flights`));
       expect(latest.match(/<li.*?\w{3}, (\w{3} \d+)/s)?.[1], fn).toBe(monthDay(day));
-      expect(rowOf(html, fn, leg), fn).toContain(`last seen ${shortDate(day)}`);
+      expect(rowOf(html, fn, leg), fn).toMatch(new RegExp(`last seen ${shortDate(day)}`, "i"));
+    }
+  });
+
+  test("one it adds whose schedule was read since has the day of its neighbours", async () => {
+    const { html } = await named("UA732");
+    const day = shortDate(departed(13, 1));
+    for (const leg of ISLANDS)
+      expect(rowOf(html, "UA732", leg), leg.join()).toContain(`last seen ${day}`);
+  });
+
+  test("a flight the cache has lost sight of has the day of the newest departure, and no count", async () => {
+    const { html } = await named("UA733");
+    const day = departureLocalDate("LAX", departed(5, 1));
+    expect(rowOf(html, "UA733", ["LAX", "HKG"])).toContain(`Last seen ${shortDate(day)}`);
+    expect(rowOf(html, "UA733", ["LAX", "HKG"])).not.toContain("Seen 1 time");
+    // Not flown since: as it is stored.
+    expect(rowOf(html, "UA733", ["HKG", "LAX"])).toContain("Seen 1 time ");
+  });
+
+  test("a count is the stored one, or none while it is below the departures we hold", async () => {
+    for (const { fn, seen } of BEHIND) {
+      const { html } = await named(fn);
+      expect(listed(html, fn), fn).toEqual([
+        { leg: "FLL → EWR", seen: "Seen 20 times" },
+        { leg: "EWR → SFO", seen },
+      ]);
+      expect(rowOf(html, fn, ["EWR", "SFO"]), fn).toMatch(
+        seen ? `${seen} · last seen ` : "Last seen "
+      );
     }
   });
 
