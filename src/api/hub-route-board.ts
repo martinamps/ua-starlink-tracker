@@ -12,11 +12,13 @@
 import { type AirlineConfig, publicAirlines, siteForAirline } from "../airlines/registry";
 import { rankGroup } from "../components/route-flights-copy";
 import type { ScopedReader } from "../database/reader";
+import { unixNow } from "../database/sql/windows";
 import { isHandPlacedAirportPair } from "../utils/airport-tz";
 import {
   type RouteFlightBoard,
   type RouteFlightRow,
   buildRouteFlightBoard,
+  planeDoubt,
   rankOdds,
 } from "./route-flights";
 
@@ -170,16 +172,19 @@ export function buildHubRouteBoard(
       });
     }
   }
+  const nowSec = opts.nowSec ?? unixNow();
+  const first = airlines[0]?.board;
+  const doubt = (r: HubRouteRow) => (first?.date ? planeDoubt(r.airline, r.row, nowSec) : 0);
   // The airlines' own order, across airlines: regulars first, the assigned
   // plane's answer or the best odds next, then the earlier departure.
   rows.sort(
     (a, b) =>
       rankGroup(a.row) - rankGroup(b.row) ||
       rankOdds(b.row) - rankOdds(a.row) ||
+      doubt(a) - doubt(b) ||
       clockMinutes(a.row.typical_departure) - clockMinutes(b.row.typical_departure) ||
       a.row.flight_number.localeCompare(b.row.flight_number)
   );
-  const first = airlines[0]?.board;
   return {
     origin,
     destination,
