@@ -520,7 +520,7 @@ describe("board behavior (synthetic)", () => {
     expect(r.probability).toBeGreaterThan(0.7);
     expect(r.trend).toBe("up");
     expect(r.n_effective).toBeLessThan(r.n_observations ?? 0);
-    expect(r.summary).toMatch(/from \d+ flights, weighted to recent\./);
+    expect(r.summary).toMatch(/from \d+ recent flights\./);
     const last = r.history?.weeks.at(-1);
     expect(last?.flights).toBeGreaterThanOrEqual(6);
     expect(last?.starlink).toBe(last?.flights ?? -1);

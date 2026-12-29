@@ -98,13 +98,14 @@ export function oddsCardBody(row: RouteFlightRow, h: RouteFlightHistory): string
   return `<div class="font-mono text-xs uppercase tracking-wider text-muted">On Starlink planes, by week</div>${weeksChart(h)}${recentList(h)}<p class="mt-3 border-t border-subtle pt-2 text-xs text-secondary text-pretty">${esc(methodLine(row, h))}</p>`;
 }
 
-/** The basis line, after the odds when an assigned plane's answer is the big text. */
+/** The basis line. Under an assigned plane's answer it gives the flight's odds
+ * on every other day, and says so: a bare "66%" under "Starlink" read as the
+ * chance of that plane. */
 function detailHtml(row: RouteFlightRow): string {
   const basis = esc(oddsBasis(row));
-  if (row.assignment && row.probability !== null) {
-    return `${esc(row.odds_label)}${trendHtml(row)} · ${basis}`;
-  }
-  return basis;
+  if (!row.assignment || row.probability === null) return basis;
+  const own = row.basis === "flight_history" && !row.fleet_share && !row.flown_share;
+  return `other\u00a0days\u00a0${esc(row.odds_label)}${own ? "" : ` · ${basis}`}`;
 }
 
 /** The odds cell's inner markup; with a history, a button that opens its card.

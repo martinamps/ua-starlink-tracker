@@ -148,7 +148,7 @@ function boardDek(board: HubRouteBoard, airlinesWithFlights: string[]): string {
   const times = board.utc_times
     ? "Times in UTC"
     : `Times local to ${airportCityWithCode(board.origin)}`;
-  return `${fmt(n)} ${who} nonstop${n === 1 ? "" : "s"} seen on this route in the past week${boardOrder(n)}. ${times}.`;
+  return `${fmt(n)} ${who} nonstop${n === 1 ? "" : "s"} seen on this route in the past week${boardOrder(board.rows.map((r) => r.row))}. ${times}.`;
 }
 
 export interface NoNonstop {
