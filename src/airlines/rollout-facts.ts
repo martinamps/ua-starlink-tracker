@@ -820,7 +820,7 @@ export const AIRLINE_FACTS: AirlineFactsEntry[] = [
     statusLabel: "Complete (Airbus fleet)",
     chartClause: "Alaska's tracker, December 1, 2026",
     summary:
-      "Every A330 and A321neo has Starlink (Alaska's tracker, December 1, 2026). The 717 interisland jets have no Wi-Fi; 737-800s with it are planned from 2028. It was the first major U.S. carrier to debut Starlink, and its September 2024 release called it the first major airline to offer Starlink at no cost.",
+      "Every A330 and A321neo has Starlink (Alaska's tracker, December 1, 2026). The 717 interisland jets have no Wi-Fi. Alaska said on July 21, 2026 that 737-800s with Starlink would replace them. It was the first major U.S. carrier to debut Starlink, and its September 2024 release called it the first major airline to offer Starlink at no cost.",
     facts: [
       {
         fact: "Hawaiian completed Starlink installation across its 24 A330s, having become the first major U.S. carrier to debut Starlink in February 2024 on its A321neos. Per the same release, it was also the first major airline to offer travelers Starlink at no cost.",

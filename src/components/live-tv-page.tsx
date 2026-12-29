@@ -124,7 +124,7 @@ export function liveTvFaq(nowMs: number = Date.now()): Array<{ q: string; a: str
     },
     {
       q: "How do I know if my flight has live TV?",
-      a: "Check your flight number and date. If the assigned aircraft is a mainline jet with Starlink, the answer says whether its type likely or only possibly has live TV on the seatback. United announced it for domestic flights, and a small number of 737-900s with Starlink have screens that no longer work, Live and Let's Fly reported on November 5, 2026. Aircraft are assigned about two days before departure.",
+      a: "Check your flight number and date. For a mainline jet with Starlink, the answer says likely or possible, by aircraft type. United announced it for domestic flights, and a small number of 737-900s with Starlink have screens that no longer work, Live and Let's Fly reported on November 5, 2026. Aircraft are assigned about two days before departure.",
     },
     {
       q: "Is the Starlink Wi-Fi free?",

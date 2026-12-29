@@ -47,7 +47,7 @@ describe("United's live TV", () => {
 
   test("no answer calls a mainline jet with Starlink enough", () => {
     const how = liveTvFaq(DEC_29).find((f) => f.q.startsWith("How do I know"));
-    expect(how?.a).toContain("only possibly");
+    expect(how?.a).toContain("likely or possible, by aircraft type");
     expect(how?.a).toContain("domestic flights");
     expect(how?.a).toContain("Live and Let's Fly reported on November 5, 2026");
     for (const tier of ["likely", "possible"] as const)
