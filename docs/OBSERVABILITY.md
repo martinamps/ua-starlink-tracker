@@ -1417,6 +1417,12 @@ Background job spans:
 
 HTTP spans:
 - `web.request` - Every incoming HTTP request (`http.request` is dd-trace's outbound fetch span)
+  - `http.url` names the kind of page asked for, never the query. A flight, plane, airport,
+    airline or day keeps its name; other text reads `(text)`, and under `/check-flight/`
+    `(not a flight number)`. On an address no page answered (3xx, 4xx, 5xx), only plain
+    lowercase words stay beside those (`src/server/unanswered-path.ts`). From a Starlink
+    address a part with a digit reads `(number)`, dates aside. `http.route`,
+    `resource.name` and the metrics go by the route, not by this path
 
 ### No visitor addresses
 
