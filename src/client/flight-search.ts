@@ -1,4 +1,4 @@
-import { type AheadNote, yesAhead } from "../airlines/ahead-shares";
+import { type AheadNote, oldReadNote, yesAhead } from "../airlines/ahead-shares";
 /**
  * Browser behavior for every FlightSearchForm (see its header for the modes).
  * Permalink forms normalize the typed number with the router's own rules and
@@ -120,6 +120,8 @@ export interface CheckAnyBody {
   /** Whose planes the odds are about, on a number partners may fly too. */
   partner_note?: string;
   flights?: unknown;
+  /** As CheckFlightBody's. */
+  schedule_read_at?: number;
   /** What the count of the plane rests on, where the sheet's listing alone. */
   listing?: { note: string };
   /** Every leg of the date, on a yes or no that isn't for all of them. */
@@ -253,12 +255,13 @@ export interface AnswerLead {
   odds?: string;
 }
 
-/** How far to trust a yes given hours ahead, for the airline measured. */
+/** How far to trust a yes given hours ahead, for the airline measured, or from
+ * a schedule read long ago, for any. */
 function hubYesAhead(d: CheckAnyBody): AheadNote | null {
-  if (d.hasStarlink !== true || d.airline !== "United Airlines" || !Array.isArray(d.flights)) {
-    return null;
-  }
-  return yesAhead(d.flights, Math.floor(Date.now() / 1000));
+  if (d.hasStarlink !== true || !Array.isArray(d.flights)) return null;
+  const flights = d.flights.map((f) => ({ ...f, last_updated: d.schedule_read_at }));
+  const told = d.airline === "United Airlines" ? yesAhead : oldReadNote;
+  return told(flights, Math.floor(Date.now() / 1000));
 }
 
 function verdictLabel(d: CheckAnyBody): AnswerLead {

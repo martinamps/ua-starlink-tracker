@@ -25,7 +25,7 @@
  */
 
 import { Database } from "bun:sqlite";
-import { AHEAD_SHARES, noShare, yesShare } from "../airlines/ahead-shares";
+import { AHEAD_SHARES, hoursAhead, noShare, yesShare } from "../airlines/ahead-shares";
 import { aircraftName, normalizeAircraftType } from "../airlines/aircraft-families";
 import { type SubfleetOnRoute, subfleetOnRoutes } from "../airlines/announced-subfleets";
 import {
@@ -3736,6 +3736,8 @@ interface ConfirmedPlane {
   fleet: "express" | "mainline";
   aircraft: string | null;
   departs: number;
+  /** When its row was read. */
+  readAt: number;
 }
 
 /** A plane known to have no Starlink, and the usual odds of the leg it is down to fly. */
@@ -3849,11 +3851,12 @@ const scheduledRows = (reader: ScopedReader): readonly ScheduledRow[] =>
   );
 
 const confirmedPlane = (
-  row: Pick<StarlinkEdgeRow, "fleet" | "aircraft_type" | "departure_time">
+  row: Pick<StarlinkEdgeRow, "fleet" | "aircraft_type" | "departure_time" | "last_updated">
 ): ConfirmedPlane => ({
   fleet: row.fleet === "mainline" ? "mainline" : "express",
   aircraft: row.aircraft_type,
   departs: row.departure_time,
+  readAt: row.last_updated,
 });
 
 /** The flight's digits as a number (SKW05406 → 5406), or -1 with none. */
@@ -4297,12 +4300,16 @@ type DayOdds = (
 function confirmedOdds<P extends BasePrediction>(
   scope: ScopedReader["scope"],
   pred: P,
-  { fleet, aircraft, departs }: ConfirmedPlane,
+  { fleet, aircraft, departs, readAt }: ConfirmedPlane,
   nowSec: number
 ): P | BasePrediction {
   const lasts =
     scope === AHEAD_SHARES.airline
-      ? yesShare(aircraft, (departs - nowSec) / 3600, fleet)
+      ? yesShare(
+          aircraft,
+          hoursAhead({ departure_time: departs, last_updated: readAt }, nowSec),
+          fleet
+        )
       : CONFIRMED_PROB[fleet];
   return pred.probability < lasts || (scope === AHEAD_SHARES.airline && lasts < SURE_FROM)
     ? {

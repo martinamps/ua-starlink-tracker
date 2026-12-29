@@ -49,6 +49,8 @@ export type WatchVerdict =
       /** Too many such answers break for this one to be told as a fact: why
        * (ahead-shares.ts). The title then says "planned", as the page does. */
       planned?: string;
+      /** A schedule read long ago (ahead-shares.ts), said where `planned` doesn't. */
+      oldRead?: string;
       tail: string;
       aircraft: string | null;
       confidence: "verified" | "type" | "likely";
@@ -66,6 +68,8 @@ export type WatchVerdict =
       state: "no";
       /** As a yes's `planned`: the title then says "so far". */
       soFar?: string;
+      /** As a yes's, beside `soFar`. */
+      oldRead?: string;
       tail: string | null;
       aircraft: string | null;
       wifi: string | null;
@@ -418,6 +422,7 @@ export function watchDescription(input: WatchIcsInput): string[] {
       );
       if (verdict.probably?.why) lines.push(verdict.probably.why);
       if (verdict.planned) lines.push(verdict.planned);
+      if (verdict.oldRead) lines.push(verdict.oldRead);
       if (input.partial && input.partial.others.length > 0) {
         lines.push(
           notWholeFlight(
@@ -435,6 +440,7 @@ export function watchDescription(input: WatchIcsInput): string[] {
       );
       if (verdict.unconfirmed) lines.push(`${verdict.unconfirmed} ${UNCONFIRMED_ADVICE}`);
       if (verdict.soFar) lines.push(verdict.soFar);
+      if (verdict.oldRead) lines.push(verdict.oldRead);
       if (verdict.part) {
         const { leg, rest } = verdict.part;
         lines.push(`That is the ${leg} leg only.${rest ? ` ${rest}` : ""}`);

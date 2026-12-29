@@ -6,7 +6,7 @@
  * departure and of the number's one figure, which a traveller on another leg
  * would take as theirs.
  */
-import { AHEAD_SHARES, noAhead, yesAhead } from "../../airlines/ahead-shares";
+import { AHEAD_SHARES, noAhead, oldReadNote, yesAhead } from "../../airlines/ahead-shares";
 import { normalizeAirportCode } from "../../api/check-flight-core";
 import { answerPath } from "../../client/answer-path";
 import {
@@ -63,7 +63,7 @@ function upcomingWord(u: FlightUpcomingDeparture, nowSec: number): string | null
   if (!u.starlink && !unconfirmed && u.airline && !u.aircraft_type) return null;
   // A stored no names no airline: it is the number's own.
   const measured = (u.airline ?? AHEAD_SHARES.airline) === AHEAD_SHARES.airline;
-  const ahead = measured ? (u.starlink ? yesAhead : noAhead)([u], nowSec) : null;
+  const ahead = (!measured ? oldReadNote : u.starlink ? yesAhead : noAhead)([u], nowSec);
   return dayWord({
     hasStarlink: u.starlink,
     verified: !u.probably,

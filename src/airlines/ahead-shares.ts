@@ -23,7 +23,7 @@
  *
  * Bundled for the browser: keep the imports light.
  */
-import { SURE_FROM, monthDay, probLabel, shortDate } from "../components/ui/format";
+import { SURE_FROM, monthDay, probLabel, shortDate, utcDayTime } from "../components/ui/format";
 import { article } from "../utils/grammar";
 import { normalizeAircraftType } from "./aircraft-families";
 
@@ -193,6 +193,10 @@ const NOTE_FROM_HOURS = 12;
 /** From this many hours ahead a no says that it can still change. */
 export const NO_NOTE_FROM_HOURS = 12;
 
+/** Far past a read's usual age. An answer resting on an older one is as sure as
+ * it was when we read it, not as one given now. */
+const OLD_READ_HOURS = 12;
+
 /** From this share of noes that turned, a no isn't worded as final. */
 const TURNS_FROM = 1 / 3;
 
@@ -241,21 +245,60 @@ export interface AheadNote {
   brief: string;
   /** Too many such answers broke for this one to be worded as a fact. */
   unsure: boolean;
+  /** When we read the plane, where that is OLD_READ_HOURS ago: both notes say it. */
+  oldRead?: number;
 }
 
 interface NamedLeg {
   aircraft_type?: string | null;
   departure_time?: number | null;
+  /** When we last read the plane down to fly it; absent where that isn't known. */
+  last_updated?: number | null;
+}
+
+/** When a leg still to come was read, if too long ago to answer as of now. */
+function oldReadOf({ departure_time, last_updated }: NamedLeg, nowSec: number): number | undefined {
+  if (!last_updated || !departure_time || departure_time <= nowSec) return undefined;
+  return nowSec - last_updated >= OLD_READ_HOURS * HOUR ? last_updated : undefined;
+}
+
+/** The oldest such read among an answer's legs. */
+export function oldestRead(legs: readonly NamedLeg[], nowSec: number): number | undefined {
+  const reads = legs.flatMap((l) => oldReadOf(l, nowSec) ?? []);
+  return reads.length > 0 ? Math.min(...reads) : undefined;
+}
+
+/** Hours from when we knew a leg's plane to its departure: now, or an old read. */
+export const hoursAhead = (leg: NamedLeg, nowSec: number): number =>
+  leg.departure_time ? (leg.departure_time - (oldReadOf(leg, nowSec) ?? nowSec)) / HOUR : 0;
+
+const readClause = (oldRead: number) => `our last look at the schedule was ${utcDayTime(oldRead)}`;
+
+const BEFORE_LEAVING = "before you leave for the airport";
+const THAT_DAY = "on the day you fly";
+
+/** When to check again, by the hours left. */
+const againBy = (legs: readonly NamedLeg[], nowSec: number) =>
+  legs.some((l) => (l.departure_time ?? 0) - nowSec < 24 * HOUR) ? BEFORE_LEAVING : THAT_DAY;
+
+/** What an answer resting on an old read says where no share goes with it, for
+ * any airline; null where no read is old. */
+export function oldReadNote(legs: readonly NamedLeg[], nowSec: number): AheadNote | null {
+  const oldRead = oldestRead(legs, nowSec);
+  if (oldRead === undefined) return null;
+  const said = `${CHANGES}: ${readClause(oldRead)}. Check again ${againBy(legs, nowSec)}.`;
+  return { note: said, brief: said, unsure: false, oldRead };
 }
 
 /**
  * How far to trust a yes for the legs it names, or null when none leaves
- * NOTE_FROM_HOURS or more from now. Over several legs the least certain one
- * speaks for the answer. Only for AHEAD_SHARES.airline's flights.
+ * NOTE_FROM_HOURS or more from now, or from an old read of its plane. Over
+ * several legs the least certain one speaks for the answer. Only for
+ * AHEAD_SHARES.airline's flights.
  */
 export function yesAhead(legs: readonly NamedLeg[], nowSec: number): AheadNote | null {
   const ahead = legs.flatMap((l) => {
-    const hours = l.departure_time ? (l.departure_time - nowSec) / HOUR : 0;
+    const hours = hoursAhead(l, nowSec);
     return hours >= NOTE_FROM_HOURS
       ? [{ hours, band: bandOf(hours), row: rowOf(l.aircraft_type) }]
       : [];
@@ -269,14 +312,17 @@ export function yesAhead(legs: readonly NamedLeg[], nowSec: number): AheadNote |
     const cell = row?.yes[band];
     return cell && hours <= MEASURED_TO_HOURS ? [{ name: row.name, band, share: ratio(cell) }] : [];
   });
+  const old = oldReadNote(legs, nowSec);
   if (scored.length === 0 || !quotable(AHEAD_SHARES.yes, nowSec))
-    return { note: SWAP_CAVEAT_ON_DAY, brief: SWAP_CAVEAT_ON_DAY, unsure };
+    return { note: SWAP_CAVEAT_ON_DAY, brief: SWAP_CAVEAT_ON_DAY, ...old, unsure };
   const least = scored.reduce((a, b) => (b.share < a.share ? b : a));
   const share = probLabel(least.share).replace(">", "over ");
-  const again = least.band >= 2 ? "on the day you fly" : "before you leave for the airport";
+  const again = old ? againBy(legs, nowSec) : least.band >= 2 ? THAT_DAY : BEFORE_LEAVING;
+  const read = old?.oldRead ? readClause(old.oldRead) : null;
   return {
-    note: `${CHANGES}. When we named ${article(least.name)} ${least.name} with Starlink ${BANDS[least.band].words}, ${share} of those flights left with Starlink (${datesOf(AHEAD_SHARES.yes)}). Check again ${again}.`,
-    brief: `${CHANGES}: of ${least.name.replace(" or ", " and ")} flights planned with Starlink ${BANDS[least.band].short}, ${share} left with it. Check again ${again}.`,
+    ...old,
+    note: `${CHANGES}${read ? `: ${read}` : ""}. When we named ${article(least.name)} ${least.name} with Starlink ${BANDS[least.band].words}, ${share} of those flights left with Starlink (${datesOf(AHEAD_SHARES.yes)}). Check again ${again}.`,
+    brief: `${CHANGES}: ${read ? `${read}, and ` : ""}of ${least.name.replace(" or ", " and ")} flights planned with Starlink ${BANDS[least.band].short}, ${share} left with it. Check again ${again}.`,
     unsure,
   };
 }
@@ -284,30 +330,34 @@ export function yesAhead(legs: readonly NamedLeg[], nowSec: number): AheadNote |
 /**
  * How far to trust a no for the legs it names, or null when none leaves
  * NO_NOTE_FROM_HOURS or more from now on a type whose noes turn, or may: over
- * several legs the likeliest to turn speaks for the answer. Only for
- * AHEAD_SHARES.airline's flights.
+ * several legs the likeliest to turn speaks for the answer. One resting on an
+ * old read is dated on every type. Only for AHEAD_SHARES.airline's flights.
  */
 export function noAhead(legs: readonly NamedLeg[], nowSec: number): AheadNote | null {
   const ahead = legs.flatMap((l) => {
-    const hours = l.departure_time ? (l.departure_time - nowSec) / HOUR : 0;
+    const hours = hoursAhead(l, nowSec);
     const row = rowOf(l.aircraft_type);
     if (hours < NO_NOTE_FROM_HOURS || !row || (row.no[2] !== null && !row.noWords)) return [];
     const band = bandOf(hours);
     return [{ row, band, share: row.no[Math.min(band, 2)] ?? 0 }];
   });
-  if (ahead.length === 0) return null;
+  const old = oldReadNote(legs, nowSec);
+  if (ahead.length === 0) return old;
   const { row, band, share } = ahead.reduce((a, b) => (b.share > a.share ? b : a));
   const turn = band < 3 && quotable(AHEAD_SHARES.no, nowSec) ? row.noWords?.[band - 1] : undefined;
   const said = turn
     ? ` We estimate that ${turn}${turn.endsWith("half") ? " of the" : ""} flights assigned ${article(row.name)} ${row.name} without Starlink ${band === 1 ? BANDS[1].words : "a day or two ahead"} leave with Starlink after all (${datesOf(AHEAD_SHARES.no)}).`
     : "";
   const briefly = turn
-    ? `: of ${row.name} flights planned without Starlink ${BANDS[band].short}, we estimate that ${turn} leave with it after all`
+    ? `of ${row.name} flights planned without Starlink ${BANDS[band].short}, we estimate that ${turn} leave with it after all`
     : "";
-  const again = band === 1 ? "before you leave for the airport" : "on the day you fly";
+  const again = old ? againBy(legs, nowSec) : band === 1 ? BEFORE_LEAVING : THAT_DAY;
+  const read = old?.oldRead ? readClause(old.oldRead) : "";
+  const why = [read, briefly].filter(Boolean).join(", and ");
   return {
-    note: `${CHANGES}.${said} Check again ${again}.`,
-    brief: `${CHANGES}${briefly}. Check again ${again}.`,
+    ...old,
+    note: `${CHANGES}${read ? `: ${read}` : ""}.${said} Check again ${again}.`,
+    brief: `${CHANGES}${why ? `: ${why}` : ""}. Check again ${again}.`,
     unsure: share >= TURNS_FROM,
   };
 }
