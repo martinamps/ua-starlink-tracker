@@ -186,10 +186,14 @@ describe("the rule", () => {
     expect(scheduleNote([], board(day(3), { ...bare, usual_probability: 0.9 }), now)).toBeNull();
   });
 
-  test("nothing listed, and nothing dated, has no note", () => {
+  test("a list for no day says so; nothing listed has no note", () => {
     expect(scheduleNote([], null, now)).toBeNull();
     expect(scheduleNote([], board(day(9)), now)).toBeNull();
-    expect(scheduleNote(trip({}), board(null, bare), now)).toBeNull();
+    expect(scheduleNote(trip({}), board(null), now)).toBeNull();
+    expect(scheduleNote(trip({}), null, now)).toBeNull();
+    for (const trips of [[], trip({})]) {
+      expect(scheduleNote(trips, board(null, bare), now)).toStartWith("No date chosen, ");
+    }
   });
 });
 
