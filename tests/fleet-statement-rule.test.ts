@@ -394,7 +394,9 @@ describe("ZIPAIR's tail pattern beside JetSMART's flight code, JA", () => {
   test.each(SITES_BY_HOST)("%s: a JA1234 flight page is not read as a tail", async (host) => {
     for (const path of ["/check-flight/JA1234", `/check-flight/JA1234/${day}`]) {
       const { status, text } = await bodyOf(app, path, host);
-      expect(status).toBe(404);
+      // The hub holds JetSMART's own dated plan, and answers with it.
+      expect(status).toBe(host === HUB ? 200 : 404);
+      if (host === HUB) expect(readableText(text)).toContain("We don't check JetSMART flights");
       expect(readableText(text)).not.toMatch(TAIL_WORDS);
     }
   });

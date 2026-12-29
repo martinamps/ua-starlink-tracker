@@ -29,7 +29,7 @@ export const READ_FACT_ENTERED: Record<string, Record<string, string>> = {
     af6e5c32fd11096f: "2026-11-30",
   },
   airbaltic: {
-    adb78c2305a1bfd0: "2026-08-29",
+    "8b6d7f18abb6a179": "2026-08-29",
   },
   "korean-air": {
     "0e8a60f1c71355f7": "2026-11-17",
