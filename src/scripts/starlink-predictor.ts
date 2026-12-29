@@ -6518,6 +6518,14 @@ const WEEK_SEC = 7 * 86400;
 const STOPPED_MIN_MISSED = 4;
 /** A departure counts as missed half a day late, once a delayed one has flown. */
 const STOPPED_SETTLE_SEC = 12 * 3600;
+/** A number last seen on one of these days, local to the origin, is likelier
+ * on a Christmas break than gone. In the US on-time records of six winters
+ * (2019, and 2021 to 2025) 433 United numbers last flew a leg on one and then
+ * missed four departures: 241 were back within two weeks. After any other day
+ * 1 in 37 was. */
+const CHRISTMAS_BREAK_FROM = "12-21";
+const CHRISTMAS_BREAK_TO = "12-25";
+const CHRISTMAS_BREAK_SEC = 2 * WEEK_SEC;
 /** The sweep was working at an hour if it saw at least this share of the
  * departures it saw a week before; a holiday's thinner schedule still passes. */
 const SWEEP_UP_SHARE = 0.5;
@@ -7384,6 +7392,11 @@ function maybeRetimed(
  * leg the sweep can't see (out of Manila) is never called gone for a run of
  * planes the log doesn't follow. An hour when the sweep was down counts for
  * nothing. The caller has checked that no departure is scheduled.
+ *
+ * A last departure after two days off that the number flew a week earlier may
+ * be the first of one cut to a day a week: UA2362 ORD-CHS flew daily to Wed 16
+ * Dec 2026, then on Sat 19 and Sat 26, and read as gone in between. It is gone
+ * once it has missed that weekday too.
  */
 export function legStoppedAt(
   reader: ScopedReader,
@@ -7411,6 +7424,15 @@ export function legStoppedAt(
       sweepUp(index, d.t + WEEK_SEC)
   );
   if (missed.length < STOPPED_MIN_MISSED) return null;
+  const lastDay = departureLocalDate(origin, last).slice(5);
+  const inBreak = lastDay >= CHRISTMAS_BREAK_FROM && lastDay <= CHRISTMAS_BREAK_TO;
+  if (inBreak && nowSec < last + CHRISTMAS_BREAK_SEC) return null;
+  const flewBeforeLast = (weeks: number) => {
+    const end = last - weeks * WEEK_SEC - LEG_DUPLICATE_SEC;
+    return draws.some((d) => d.t < end && d.t > end - 2 * DAY_SEC);
+  };
+  const thinned = !flewBeforeLast(0) && flewBeforeLast(1);
+  if (thinned && !missed.some((d) => d.t > last - LEG_DUPLICATE_SEC)) return null;
   const since = last + LEG_DUPLICATE_SEC;
   return maybeRetimed(index, flightNumber, target, (t) => t > since, nowSec) ? null : last;
 }

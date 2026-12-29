@@ -11,7 +11,7 @@
  */
 
 import type { Database } from "bun:sqlite";
-import { beforeAll, describe, expect, test } from "bun:test";
+import { afterAll, beforeAll, describe, expect, setSystemTime, test } from "bun:test";
 import { AIRLINES, SITES } from "../src/airlines/registry";
 import { buildHubRouteBoard } from "../src/api/hub-route-board";
 import { type RouteFlightBoard, buildRouteFlightBoard } from "../src/api/route-flights";
@@ -21,14 +21,18 @@ import { bestOddsRow } from "../src/components/route-flights-copy";
 import { monthDay, probTier } from "../src/components/ui/format";
 import { departureLocalDate } from "../src/database/assignment-log";
 import { createReaderFactory } from "../src/database/reader";
-import { DAY_SEC, unixNow } from "../src/database/sql/windows";
+import { DAY_SEC } from "../src/database/sql/windows";
+import { legStoppedAt } from "../src/scripts/starlink-predictor";
 import { createApp, routeLead } from "../src/server/app";
 import { addFleet, addFlight, addPlane, jsonOf, makeFreshDb, req } from "./helpers";
 
 const UA = SITES.united.canonicalHost;
 const STARLINK = ["N401YX", "N402YX", "N403YX", "N407YX", "N408YX", "N409YX", "N410YX", "N411YX"];
 const OTHER = ["N404YX", "N405YX", "N406YX"];
-const now = unixNow();
+// The day it was seen, not today's date: in Christmas week no mark is given.
+const now = Date.parse("2026-12-22T18:00:00Z") / 1000;
+beforeAll(() => setSystemTime(new Date(now * 1000)));
+afterAll(() => setSystemTime());
 /** `n` days before now, `h` hours later: every flight here has flown by then. */
 const ago = (n: number, h = 0) => now - n * DAY_SEC + Math.round(h * 3600);
 const day = (t: number, origin = "ORD") => departureLocalDate(origin, t);
@@ -264,6 +268,46 @@ describe("a flight that may still go is not marked", () => {
           markedNow((n) => (n + phase) % 7 < run),
           `${run} days a week, phase ${phase}`
         ).toBeNull();
+  });
+
+  /** The last day of a UA3498 that flew on the days `flew` says, if it has
+   * stopped `at` days after today. Asked of the rule itself: a board drops a
+   * leg about a week after its last flight, marked or not. */
+  const stoppedOn = (flew: (daysAgo: number) => boolean, at: number) => {
+    const db = freshDb(ago(-30));
+    const { log, seen } = flights(db);
+    for (let n = 20; n >= -at; n--) {
+      if (!flew(n)) continue;
+      seen("UA3498", ago(n, -2), { origin: "ORD", destination: "GRR" });
+      log("UA3498", ago(n, -2));
+    }
+    const last = legStoppedAt(createReaderFactory(db)("UA"), "UA3498", "ORD", "GRR", ago(-at));
+    return last === null ? null : day(last);
+  };
+
+  test("one cut from daily to one day a week, as UA2362 was", () => {
+    // Daily to Wed 16 Dec, then on Sat 19 and Sat 26 at the same hour.
+    const flew = (n: number) => n >= 6 || n === 3 || n === -4;
+    for (let at = -3; at <= 11; at++) expect(stoppedOn(flew, at), `${at}`).toBeNull();
+    // Had it not flown on the 26th either, it would have stopped.
+    const once = (n: number) => n >= 6 || n === 3;
+    expect(stoppedOn(once, 4)).toBeNull();
+    expect(stoppedOn(once, 4.6)).toBe("2026-12-19");
+    // One that goes Monday to Friday always has two days off before a Monday.
+    const weekdays = (n: number) => n >= 8 && (n - 8) % 7 !== 1 && (n - 8) % 7 !== 2;
+    expect(stoppedOn(weekdays, -3)).toBe("2026-12-14");
+  });
+
+  test("one that pauses over Christmas, last seen from the 21st to the 25th", () => {
+    for (const last of [21, 22, 23, 24, 25]) {
+      const flew = (n: number) => 22 - n <= last;
+      for (let at = 4; at <= 11; at++)
+        expect(stoppedOn(flew, at), `Dec ${last}, asked ${at} days on`).toBeNull();
+    }
+    // Two weeks away, or a last day either side of those, and it has stopped.
+    expect(stoppedOn((n) => 22 - n <= 23, 15.1)).toBe("2026-12-23");
+    expect(stoppedOn((n) => 22 - n <= 20, 4)).toBe("2026-12-20");
+    expect(stoppedOn((n) => 22 - n <= 26, 9)).toBe("2026-12-26");
   });
 
   test("one the log lost but ADS-B saw yesterday", () => {
