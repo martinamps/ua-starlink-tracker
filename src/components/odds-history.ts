@@ -12,6 +12,7 @@
 import type { RouteFlightHistory, RouteFlightRow } from "../api/route-flights";
 import { esc } from "../client/esc";
 import { oddsBasis, oddsCell, oddsTone } from "./route-flights-copy";
+import { EYEBROW_TEXT } from "./ui/box-classes";
 import { monthDay } from "./ui/format";
 import { TONE_TEXT } from "./ui/tone-classes";
 
@@ -69,7 +70,7 @@ function recentList(h: RouteFlightHistory): string {
         `<li class="oh-row"><span class="text-muted">${esc(monthDay(f.date))}</span><span class="font-mono">${esc(f.tail)}</span><span class="truncate">${f.assigned ? "was assigned" : esc(f.type ?? "—")}</span>${f.probably ? '<span class="text-secondary">probably<span class="sr-only"> has Starlink, not yet verified</span></span>' : f.starlink ? '<span class="text-success">✓<span class="sr-only"> plane now has Starlink</span></span>' : '<span class="text-muted">·<span class="sr-only"> plane without Starlink</span></span>'}</li>`
     )
     .join("");
-  return `<div class="mt-3 font-mono text-xs uppercase tracking-wider text-muted">Latest flights</div><ul class="mt-1.5 space-y-1 text-xs text-secondary tabular-nums">${rows}</ul>`;
+  return `<div class="mt-3 ${EYEBROW_TEXT}">Latest flights</div><ul class="mt-1.5 space-y-1 text-xs text-secondary tabular-nums">${rows}</ul>`;
 }
 
 /** How the number is made, in a line, and what the arrow compares when there is one. */
@@ -95,7 +96,7 @@ export function oddsCardShell(id: string, body: string): string {
 }
 
 export function oddsCardBody(row: RouteFlightRow, h: RouteFlightHistory): string {
-  return `<div class="font-mono text-xs uppercase tracking-wider text-muted">On Starlink planes, by week</div>${weeksChart(h)}${recentList(h)}<p class="mt-3 border-t border-subtle pt-2 text-xs text-secondary text-pretty">${esc(methodLine(row, h))}</p>`;
+  return `<div class="${EYEBROW_TEXT}">On Starlink planes, by week</div>${weeksChart(h)}${recentList(h)}<p class="mt-3 border-t border-subtle pt-2 text-xs text-secondary text-pretty">${esc(methodLine(row, h))}</p>`;
 }
 
 /** The basis line. Under an assigned plane's answer it gives the flight's odds

@@ -234,6 +234,19 @@ describe("the one place that lowers them", () => {
     expect(onDay(FLIGHT, TOMORROW, readAgain()).unassigned?.why).toBe("removed");
   });
 
+  test("past its listed time the odds stay low until the day is over: it may be hours late", () => {
+    busy([...WEEK, 2]);
+    takenOff();
+    readAgain();
+    const due = at(1, FLIGHT.hour);
+    const before = onDay(FLIGHT, TOMORROW, due - 60);
+    expect(before.unassigned?.why).toBe("removed");
+    for (const late of [60, 3 * HOUR]) {
+      expect(onDay(FLIGHT, TOMORROW, due + late)).toEqual(before);
+    }
+    expect(onDay(FLIGHT, TOMORROW, due + DAY).unassigned).toBeUndefined();
+  });
+
   test("still logged on it, with only the schedule row missing: that may be a short read", () => {
     busy(WEEK);
     log(FLIGHT, 1, "N111UA");
@@ -358,6 +371,21 @@ describe("every surface gives the one figure and the one reason", () => {
     const description = /<meta name="description" content="([^"]*)"/.exec(html)?.[1] ?? "";
     expect(description).toContain(label);
     expect(description).not.toContain(`${usualLabel()} chance`);
+  });
+
+  test("the dated page once the flight is due out, with no word of it leaving", async () => {
+    const due = at(1, FLIGHT.hour);
+    const card = async (now: number) => {
+      setSystemTime(new Date(now * 1000));
+      return readableText(cardOf(await page(DATED)));
+    };
+    const chance = /About \d+% chance/;
+    const before = await card(due - 60);
+    expect(before).toContain("lower than its usual");
+    const after = await card(due + 2 * HOUR);
+    expect(after.match(chance)).toEqual(before.match(chance));
+    expect(after).toContain("lower than its usual");
+    expect(after).not.toContain("Check again closer to departure");
   });
 
   test("the leg's own page", async () => {

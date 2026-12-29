@@ -93,6 +93,18 @@ describe("how the route boards say their order", () => {
     expect(two).toContain(", flights with a Starlink plane first, then by odds. Times local to");
     expect(boardDek(board([row("UA1")]))).toContain("in the past week. Times local to");
   });
+
+  test("the surest first is said of several Starlink planes on a chosen day alone", () => {
+    const planes = [assigned("UA1", "verified"), assigned("UA2", "verified"), row("UA3")];
+    const on = { date: "2026-12-15", weekday: 2 };
+    const surest = ", the surest Starlink planes first, then by odds. Times local to";
+    expect(boardDek(board(planes, on))).toContain(surest);
+    // With no day chosen each plane is for its own day, and the list isn't in that order.
+    expect(boardDek(board(planes))).toContain(", flights with a Starlink plane first,");
+    expect(boardDek(board(planes.slice(1), on))).toContain(
+      ", flights with a Starlink plane first,"
+    );
+  });
 });
 
 describe("over a list with no Starlink plane, the order names none", () => {

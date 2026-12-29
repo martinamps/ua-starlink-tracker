@@ -10,18 +10,8 @@ import type {
   RouteFlightBoard,
   RouteFlightRow,
 } from "../api/route-flights";
-import { flightLabel, fmt, noStarlinkPlaneSeen, probTier } from "./ui/format";
+import { flightLabel, fmt, noStarlinkPlaneSeen, probTier, weekdayName } from "./ui/format";
 import { PROB_TIER_TONE, type Tone } from "./ui/tone-classes";
-
-const WEEKDAY_NAME: Record<string, string> = {
-  Mon: "Monday",
-  Tue: "Tuesday",
-  Wed: "Wednesday",
-  Thu: "Thursday",
-  Fri: "Friday",
-  Sat: "Saturday",
-  Sun: "Sunday",
-};
 
 /** The assigned plane's answer in words, where it isn't Starlink. */
 const NOT_STARLINK: Partial<Record<AssignedStarlink, string>> = {
@@ -43,6 +33,14 @@ export function assignedTone(a: RouteFlightAssignment | null | undefined): Tone 
   if (a?.probably || a?.likely) return "info";
   if (a?.unconfirmed) return "warn";
   return a && a.starlink in NOT_STARLINK ? "neutral" : "success";
+}
+
+/** A row's group, listed first to last: regulars, flights not seen on the
+ * asked weekday, one-offs, numbers that no longer fly the leg. */
+export function rankGroup(r: RouteFlightRow): number {
+  if (r.not_seen_since) return 3;
+  if (!r.established) return 2;
+  return r.operates_on_date === false ? 1 : 0;
 }
 
 /** The big cell: the assigned plane's answer, else the forecast. */
@@ -111,6 +109,16 @@ export function assignmentPill(row: RouteFlightRow): string | null {
   const a = row.assignment;
   if (!a) return null;
   return a.starlink === "verified" ? `${a.label} ${VERIFIED_MARK}` : a.label;
+}
+
+/** "Tue Dec 29 only: Starlink", on a list for no one day: what the next
+ * plane has, after the one day it is for. */
+export function nextPlane(row: RouteFlightRow): string | null {
+  const a = row.assignment;
+  if (!a) return null;
+  const cell = oddsCell(row);
+  const has = cell.includes("Starlink") ? cell : `Starlink ${cell.toLowerCase()}`;
+  return `${a.label.split(" · ")[0]} only: ${has}`;
 }
 
 /** The row's aircraft: the assigned plane's own type when it is known, else
@@ -186,19 +194,23 @@ export const onStarlinkPlane = ({ assignment: a }: RouteFlightRow): boolean =>
 
 /** How a board's rows are ordered (rankOdds). Starlink planes are named only
  * where a row has one: over a list of odds alone, "flights with a Starlink
- * plane first" had readers take the top flight for one of them. */
-export const boardOrder = (rows: readonly RouteFlightRow[]): string =>
-  rows.length === 1
-    ? ""
-    : rows.some(onStarlinkPlane)
-      ? ", flights with a Starlink plane first, then by odds"
-      : ", best odds first";
+ * plane first" had readers take the top flight for one of them. On a chosen
+ * day the surest of several stand first (planeDoubt), so their times jump. */
+export function boardOrder(rows: readonly RouteFlightRow[], date: string | null): string {
+  const planes = rows.filter(onStarlinkPlane).length;
+  if (rows.length === 1) return "";
+  if (!planes) return ", best odds first";
+  return `, ${date && planes > 1 ? "the surest Starlink planes" : "flights with a Starlink plane"} first, then by odds`;
+}
 
-export function boardDek(board: RouteFlightBoard): string {
+/** The line under a list's heading. `place`: whose clock its times are on. */
+export function boardLine(board: RouteFlightBoard, place: string): string {
   const n = board.flights.length;
-  const head = `${fmt(n)} ${board.airline} nonstop${n === 1 ? "" : "s"} seen on this route in the past week${boardOrder(board.flights)}. ${board.utc_times ? "Times in UTC" : `Times local to ${originPlace(board)}`}.`;
-  const day = board.weekday ? WEEKDAY_NAME[board.weekday] : null;
-  return day && board.flights.some((f) => f.operates_on_date === false)
-    ? `${head} Flights not seen on a ${day} are listed last.`
+  const head = `${fmt(n)} ${board.airline} nonstop${n === 1 ? "" : "s"} seen on this route in the past week${boardOrder(board.flights, board.date)}. ${board.utc_times ? "Times in UTC" : `Times local to ${place}`}.`;
+  return board.date && board.flights.some((f) => f.operates_on_date === false)
+    ? `${head} Flights not seen on a ${weekdayName(board.date)} are listed last.`
     : head;
 }
+
+/** The route page's: its rows give the leaving times alone. */
+export const boardDek = (board: RouteFlightBoard): string => boardLine(board, originPlace(board));

@@ -10,6 +10,7 @@
  * board's one-line note says so once, not every row.
  */
 
+import { AHEAD_SHARES, yesAhead } from "../airlines/ahead-shares";
 import { aircraftName, normalizeAircraftType } from "../airlines/aircraft-families";
 import { buildAirlineFlightNumberVariants, slotFlightKey } from "../airlines/flight-number";
 import { type AirlineConfig, verifierReadsWifi } from "../airlines/registry";
@@ -25,6 +26,8 @@ import {
   assignedWords,
   fleetLabel,
   flownLabel,
+  onStarlinkPlane,
+  rankGroup,
   recentFlights,
 } from "../components/route-flights-copy";
 import {
@@ -53,6 +56,8 @@ import {
 import {
   type CarrierPrediction,
   type LegDayOdds,
+  MAX_BLOCK_SEC,
+  MIN_BLOCK_SEC,
   type Prediction,
   USUAL_TIME_DAYS,
   carrierPrediction,
@@ -151,16 +156,21 @@ export interface RouteFlightRow {
   /** Local clock time at the origin, no zone name: "8:15 AM". */
   typical_departure: string | null;
   /** "usually 8:15 AM", "next 2:30 PM" or "last seen 2:30 PM"; for a number
-   * that no longer flies the leg, "not seen since Dec 16" in place of a clock. */
+   * that no longer flies the leg, "not seen since Dec 16" in place of a clock,
+   * or "last seen Dec 23" where it may only be pausing. */
   departure_label: string | null;
+  /** When that departure lands, on the destination's clock: "lands 8:40 PM",
+   * "lands 6:10 AM the next day". Absent where its landing isn't on record. */
+  arrival_label?: string;
   /** Weekdays it was seen departing on this leg ("Mon"…"Sun"). */
   weekdays: string[];
   /** Days it was logged on this leg. */
   departures_logged: number;
   /** Logged on this leg on two or more days; one-offs are listed last. */
   established: boolean;
-  /** Set when the number has stopped flying this leg (legStoppedAt): the
-   * origin-local date it last did. Listed after everything else. */
+  /** Set when the number has stopped flying this leg, for good or for a pause
+   * (legStoppedAt): the origin-local date it last did. Listed after everything
+   * else. */
   not_seen_since: string | null;
   /** With a date: seen on that weekday (true), never on it while our records
    * would show it (false, listed last), unknown or no longer flown (null). */
@@ -326,6 +336,22 @@ function mayHaveStarlink(
   if (!cfg.officialTracker) return false;
   const line = reader.getAirlineTypeCount(normalizeAircraftType(leg.aircraft_type));
   return line !== null && line.connected > line.named;
+}
+
+const LANDS_ON: Partial<Record<number, string>> = {
+  [-1]: " the day before",
+  0: "",
+  1: " the next day",
+  2: " two days later",
+};
+
+/** RouteFlightRow's arrival_label for one departure. */
+function landing(leg: RouteFlightLeg, zone: string | undefined): string | undefined {
+  const block = leg.arrival_time === null ? 0 : leg.arrival_time - leg.departure_time;
+  if (!zone || !leg.arrival_time || block < MIN_BLOCK_SEC || block > MAX_BLOCK_SEC) return;
+  const landsOn = Date.parse(zonedIsoDate(leg.arrival_time, zone));
+  const on = LANDS_ON[(landsOn - Date.parse(leg.dep_date)) / 86_400_000];
+  return on === undefined ? undefined : `lands ${zonedClock(leg.arrival_time, zone)}${on}`;
 }
 
 interface Odds {
@@ -635,12 +661,23 @@ export function rankOdds(r: RouteFlightRow): number {
   return r.probability ?? -1;
 }
 
-/** Listed first to last: regulars, flights not seen on the asked weekday,
- * one-offs, numbers that no longer fly the leg. */
-export function rankGroup(r: RouteFlightRow): number {
-  if (r.not_seen_since) return 3;
-  if (!r.established) return 2;
-  return r.operates_on_date === false ? 1 : 0;
+/**
+ * Among a chosen day's Starlink planes the surest come first: one whose row
+ * says a plain "Starlink" (0), one of a type swapped too often this far ahead
+ * for the flight's own page to say a plain yes (1, yesAhead's `unsure`), one
+ * that is only "Probably" or "Likely" (2). By the row's word, as an Alaska E175
+ * is a plain yes by its type and no Alaska plane is "verified" on its site.
+ * A flight with no plane yet but odds of 100% ranks level with them on
+ * rankOdds, and follows (3): boardOrder says planes first, then odds. Within
+ * a step they stay in order of time. Ranked by the exact share, the first
+ * flight changed on 36% of the next day's lists of 29 Dec 2026, by one point
+ * at the median, and the times jumped about for nothing a reader sees.
+ */
+export function planeDoubt(airline: string, r: RouteFlightRow, nowSec: number): number {
+  const a = r.assignment;
+  if (!a || !onStarlinkPlane(r)) return 3;
+  if (a.probably || a.likely) return 2;
+  return airline === AHEAD_SHARES.airline && yesAhead([a], nowSec)?.unsure ? 1 : 0;
 }
 
 function summaryOf(r: Omit<RouteFlightRow, "summary">): string {
@@ -659,7 +696,8 @@ function summaryOf(r: Omit<RouteFlightRow, "summary">): string {
             : r.flown_share
               ? `${said} from ${flownLabel(r.flown_share)}.`
               : `${said} by aircraft type.`;
-  if (r.not_seen_since) return `${odds} Not seen since ${monthDay(r.not_seen_since)}.`;
+  if (r.not_seen_since && r.departure_label)
+    return `${odds} ${r.departure_label.replace(/^./, (c) => c.toUpperCase())}.`;
   const a = r.assignment;
   if (!a) return odds;
   return `${odds} ${a.label} · ${assignedWords(a)}.`;
@@ -696,6 +734,7 @@ export function buildRouteFlightBoard(
   const nowSec = opts.nowSec ?? unixNow();
   const date = opts.date && routeBoardDateOk(opts.date, nowSec) ? opts.date : null;
   const zone = airportTimezone(origin);
+  const landingZone = airportTimezone(destination);
   const originCity = airportCity(origin);
   const weekday = date ? zonedWeekday(Date.parse(`${date}T12:00:00Z`) / 1000, "UTC") : null;
 
@@ -719,20 +758,21 @@ export function buildRouteFlightBoard(
     const upcoming = days.find((d) => d.departure_time > nowSec);
     const newest = upcoming ?? days.at(-1);
     const clock = newest ? zonedClock(newest.departure_time, zone) : null;
-    const stoppedAt =
+    const stopped =
       cfg.flightHistoryModel && !upcoming
         ? legStoppedAt(reader, fn, origin, destination, nowSec)
         : null;
-    const notSeenSince = stoppedAt === null ? null : localDate(stoppedAt);
+    const notSeenSince = stopped && localDate(stopped.last);
     const departureLabel = !newest
       ? null
       : notSeenSince
-        ? `not seen since ${monthDay(notSeenSince)}`
+        ? `${stopped?.mayReturn ? "last seen" : "not seen since"} ${monthDay(notSeenSince)}`
         : days.length >= USUAL_TIME_DAYS
           ? `usually ${clock}`
           : newest.departure_time > nowSec
             ? `next ${clock}`
             : `last seen ${clock}`;
+    const lands = newest && zone && !notSeenSince ? landing(newest, landingZone) : undefined;
     const past = legWeekdays(reader, fn, origin, destination, nowSec);
     const weekdays = [
       ...new Set([
@@ -769,6 +809,7 @@ export function buildRouteFlightBoard(
       flight_number: fn,
       typical_departure: clock,
       departure_label: departureLabel,
+      ...(lands ? { arrival_label: lands } : {}),
       weekdays,
       departures_logged: days.length,
       // Two logged days, or a leg history of its own, as route answers read
@@ -805,16 +846,22 @@ export function buildRouteFlightBoard(
     });
   }
 
+  // With no day chosen each row's next plane is for its own day: no order for them.
+  const doubt = (r: RouteFlightRow) => (date ? planeDoubt(cfg.code, r, nowSec) : 0);
   rows.sort(
     (a, b) =>
       rankGroup(a) - rankGroup(b) ||
       rankOdds(b) - rankOdds(a) ||
+      doubt(a) - doubt(b) ||
       a.minutes - b.minutes ||
       a.flight_number.localeCompare(b.flight_number)
   );
 
-  // A row with a plane assigned answers from that plane, not from the odds.
-  const byOdds = rows.filter((r) => r.probability !== null && !r.not_seen_since && !r.assignment);
+  // On a chosen day, a row with a plane assigned answers from that plane, not
+  // from the odds. With no day chosen its odds stand for every other date.
+  const byOdds = rows.filter(
+    (r) => r.probability !== null && !r.not_seen_since && !(date && r.assignment)
+  );
   const oddsNote = routeOddsNote(
     cfg,
     reader,
