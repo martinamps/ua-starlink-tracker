@@ -442,17 +442,19 @@ const LONGEST_LEG_SEC = 20 * 3600;
 export function withdrawReplacedLegs(
   db: Database,
   tail: string,
-  listed: readonly ScheduledLeg[],
+  listed: readonly NumberedLeg[],
   standing: readonly ScheduledLeg[],
   now: number,
   landed?: readonly NumberedLeg[]
 ): AssignmentWrite[] {
   const departure = (l: ScheduledLeg) => `${icaoToIata(l.departure_airport)}|${l.departure_time}`;
-  const read = new Set(listed.map(departure));
-  // A landed leg too: one that came down elsewhere may name another arrival.
-  // By its number as well, since two flights often leave an airport at the same
-  // minute, and a plane moved from one to the other flew only the second.
+  // Two flights often leave an airport at the same minute, and a plane moved
+  // from one to the other flies only the second, so the minute alone is not the
+  // leg. Its number is, wherever it came down, and so is its arrival, since one
+  // leg can be read under two numbers.
   const named = (l: NumberedLeg) => `${departure(l)}|${slotFlightKey(l.flight_number)}`;
+  const bound = (l: ScheduledLeg) => `${departure(l)}|${icaoToIata(l.arrival_airport)}`;
+  const read = new Set(listed.flatMap((l) => [named(l), bound(l)]));
   const flew = new Set(landed?.map(named));
   const missing = (
     db
@@ -466,7 +468,7 @@ export function withdrawReplacedLegs(
       .all(tail, now - LONGEST_LEG_SEC, now) as Array<
       ScheduledLeg & AssignmentWrite & { id: number }
     >
-  ).filter((l) => !read.has(departure(l)) && !flew.has(named(l)));
+  ).filter((l) => !read.has(named(l)) && !read.has(bound(l)) && !flew.has(named(l)));
   if (missing.length === 0) return [];
   const isStanding = new Set(standing);
   const overlaps = (a: ScheduledLeg, b: ScheduledLeg) =>
