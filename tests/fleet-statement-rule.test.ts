@@ -284,7 +284,11 @@ describe("what the hub serves", () => {
     for (const path of ["/api/check-flight", "/api/predict-flight"]) {
       const { status, text } = await bodyOf(app, `${path}?flight_number=ZG24&date=${today}`, HUB);
       expect(status).toBe(404);
-      expect(Object.keys(JSON.parse(text))).toEqual(["error", "airline_info"]);
+      expect(Object.keys(JSON.parse(text))).toEqual(
+        path === "/api/check-flight"
+          ? ["error", "airline_info", "check_any_flight"]
+          : ["error", "airline_info"]
+      );
     }
   });
 

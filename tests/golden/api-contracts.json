@@ -656,7 +656,8 @@
       "vary": "Host"
     },
     "json": {
-      "error": "Airline not tracked. Tracked: UA, HA, AS"
+      "error": "Airline not tracked. Tracked: UA, HA, AS",
+      "check_any_flight": "/api/check-any-flight?flight_number=QR1&date=2026-09-20"
     }
   },
   "airlinestarlinktracker.com /api/check-any-flight UA1001 2026-09-20": {
