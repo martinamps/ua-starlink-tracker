@@ -242,6 +242,8 @@ export interface SourceState {
   quietSince: number | null;
   /** The notice for this episode reached Slack, so an all-clear is owed. */
   alarmSent: boolean;
+  /** The last quiet spell that ended: its last good read before, and the first after (ms). */
+  lastQuiet: { from: number; to: number } | null;
 }
 
 const metaKey = (id: SourceId, scope: string) => `${scope}:source_health.${id}`;
@@ -265,6 +267,7 @@ function parseSourceState(value: string): SourceState | null {
       failuresSinceSuccess: parsed.failuresSinceSuccess ?? 0,
       quietSince: parsed.quietSince ?? null,
       alarmSent: parsed.alarmSent ?? false,
+      lastQuiet: parsed.lastQuiet ?? null,
     };
   } catch {
     return null;
@@ -288,6 +291,7 @@ function updateSourceState(
     failuresSinceSuccess: 0,
     quietSince: null,
     alarmSent: false,
+    lastQuiet: null,
   };
   change(state);
   db.query("INSERT OR REPLACE INTO meta (key, value) VALUES (?, ?)").run(
@@ -314,6 +318,13 @@ export function recordSourceSuccess(
 ): void {
   guarded(`success report for ${id}`, () => {
     updateSourceState(db, id, scope, now, (s) => {
+      const from = s.lastSuccessAt;
+      const quietMs = SOURCES[id].quietAfterHours * HOUR_MS;
+      if (from !== null && now - from > quietMs) {
+        // A stray answer or two inside a quiet spell doesn't split it.
+        const last = s.lastQuiet;
+        s.lastQuiet = { from: last && from - last.to < quietMs ? last.from : from, to: now };
+      }
       s.lastSuccessAt = now;
       s.failuresSinceSuccess = 0;
     });

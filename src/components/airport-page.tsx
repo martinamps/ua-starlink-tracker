@@ -7,6 +7,7 @@ import {
   type AirportBoardDestination,
   airportDek,
   airportUnnamedNote,
+  flownSpan,
   perDayLabel,
 } from "../api/airport-board";
 import { airportCity, airportPlaceName } from "../utils/airport-places";
@@ -100,6 +101,8 @@ function Stats({ board }: { board: AirportBoard }) {
   const { history, airport, today, tomorrow } = board;
   if (history.starlink === 0 && board.departures.length === 0 && !today?.departures) return null;
   const flown = history.starlink > 0;
+  // An old schedule leaves only what flew: a day it no longer covers has no count.
+  if (board.old && !flown) return null;
   return (
     <Panel as="section" aria-label={`Starlink at ${airport}`} className={SECTION}>
       <div className={today && flown ? "grid gap-5 sm:grid-cols-3" : "grid gap-5 sm:grid-cols-2"}>
@@ -124,7 +127,7 @@ function Stats({ board }: { board: AirportBoard }) {
             {weekdayDate(tomorrow.date)}
           </Stat>
         )}
-        {!today && (
+        {!today && !board.old && (
           <Stat value={fmt(board.departures.length)}>
             Starlink {departuresWord(board.departures.length)} assigned in the next{" "}
             {board.windowHours} hours
@@ -132,7 +135,8 @@ function Stats({ board }: { board: AirportBoard }) {
         )}
         {flown && (
           <Stat value={perDayLabel(history.starlink / history.days)} unit="a day">
-            flown by Starlink planes: {fmt(history.starlink)} in the last {history.days} days
+            flown by Starlink planes: {fmt(history.starlink)}
+            {history.until ? ` ${flownSpan(history)}` : <> in the last {history.days} days</>}
           </Stat>
         )}
       </div>
@@ -217,21 +221,23 @@ function DestinationRow({
   airport,
   row,
   max,
-  days,
+  board,
   tailPages,
 }: {
   airport: string;
   row: AirportBoardDestination;
   max: number;
-  days: number;
+  board: AirportBoard;
   tailPages: boolean;
 }) {
   const n = row.departures.length;
+  // None left of an old schedule is not none leaving.
+  const counted = n > 0 || !board.old;
   const label = `${airport} to ${row.destination}`;
   const facts = [
     airportPlaceName(row.destination),
     n > 0 ? `next ${row.departures[0].day}, ${row.departures[0].time}` : null,
-    row.recent > 0 ? `${fmt(row.recent)} flown in the last ${days} days` : null,
+    row.recent > 0 ? `${fmt(row.recent)} flown ${flownSpan(board.history)}` : null,
   ].filter(Boolean);
   return (
     <li className="border-b border-subtle py-2.5 last:border-b-0">
@@ -243,14 +249,18 @@ function DestinationRow({
         ) : (
           <span className="w-28 font-mono text-primary">{label}</span>
         )}
-        <Meter
-          share={max > 0 ? n / max : 0}
-          label={`${label}: ${fmt(n)} Starlink departures`}
-          className="min-w-8 flex-1"
-        />
-        <span className="w-8 shrink-0 text-right font-semibold text-primary tabular-nums">
-          {fmt(n)}
-        </span>
+        {counted && (
+          <>
+            <Meter
+              share={max > 0 ? n / max : 0}
+              label={`${label}: ${fmt(n)} Starlink departures`}
+              className="min-w-8 flex-1"
+            />
+            <span className="w-8 shrink-0 text-right font-semibold text-primary tabular-nums">
+              {fmt(n)}
+            </span>
+          </>
+        )}
       </div>
       {facts.length > 0 && <p className="mt-0.5 text-xs text-muted">{facts.join(" · ")}</p>}
       {n > 0 && (
@@ -310,7 +320,7 @@ export default function AirportPage({
         <Section
           id="destinations"
           title={`Starlink flights from ${airport}, by destination`}
-          dek={`Departures in the next ${board.windowHours} hours on a plane that has Starlink. Each route's page has the odds for every flight on it.`}
+          dek={`${board.old && departures.length === 0 ? `Flown by Starlink planes ${flownSpan(history)}` : `Departures in the next ${board.windowHours} hours on a plane that has Starlink`}. Each route's page has the odds for every flight on it.`}
         >
           <ul>
             {destinations.map((row) => (
@@ -319,13 +329,14 @@ export default function AirportPage({
                 airport={airport}
                 row={row}
                 max={max}
-                days={history.days}
+                board={board}
                 tailPages={site.features.tailPages}
               />
             ))}
           </ul>
           <p className="mt-4 text-xs text-muted text-pretty">
-            Counts only planes assigned so far, and planes can be swapped before departure.
+            {(departures.length > 0 || !board.old) &&
+              "Counts only planes assigned so far, and planes can be swapped before departure."}
             {anyVerified && ` ${VERIFIED_LEGEND}`}
             {anyProbable && " Probably: the plane is listed with Starlink, not yet verified."}
             {anyLikely && " Likely: the plane is listed with Starlink, not confirmed."}

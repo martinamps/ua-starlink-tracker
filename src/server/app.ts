@@ -9732,6 +9732,7 @@ function routeNetwork(reader: ScopedReader): RouteNetwork {
 
 const routesPage: Handler = (ctx) => {
   const schedule = ctx.reader.getRouteStarlinkSchedule();
+  const oldRead = ctx.reader.getOldScheduleRead();
   // ItemList over the live-window route rows; URLs only where the route pages
   // actually serve (routePlannerPage can lag routesPage on a new tenant).
   const routesJsonLd = jsonLdBlock({
@@ -9755,13 +9756,21 @@ const routesPage: Handler = (ctx) => {
     ctx,
     RoutesPage,
     "/routes",
-    { ...subPageMeta(ctx, "routes"), pageJsonLd: routesJsonLd },
+    // An old schedule that has run out lists no routes, which is not "0 routes".
+    {
+      ...subPageMeta(ctx, "routes"),
+      ...(oldRead && schedule.rows.length === 0 ? {} : { pageJsonLd: routesJsonLd }),
+    },
     {
       schedule,
+      oldRead,
       airports: ctx.reader.getAirportDepartures(),
-      ranking: ctx.site.features.airportPages
-        ? buildAirportRanking(siteAirline(ctx.site), ctx.reader)
-        : undefined,
+      // By each airport's own today and tomorrow, which an old schedule no
+      // longer covers: the busiest airports of what is left take its place.
+      ranking:
+        ctx.site.features.airportPages && !oldRead
+          ? buildAirportRanking(siteAirline(ctx.site), ctx.reader)
+          : undefined,
       popularFlights,
       stamp: pageStamp(ctx.reader),
       airportHref: indexedAirportHref(ctx),

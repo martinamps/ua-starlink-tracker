@@ -3352,14 +3352,25 @@ const BLANK_SOURCE_MIN_TAILS = 20;
  * it, before second reads come. The reads are stored, so a restart loses none.
  */
 export function scheduleSourceBlank(db: Database, tailNumber: string): boolean {
+  return mostReadsFailed(
+    db,
+    "SELECT airline FROM starlink_planes WHERE TailNumber = ?",
+    tailNumber
+  );
+}
+
+/** The same of a whole airline. */
+export const airlineScheduleBlank = (db: Database, airline: string): boolean =>
+  mostReadsFailed(db, "SELECT ?", airline);
+
+function mostReadsFailed(db: Database, airlineSql: string, param: string): boolean {
   const { tails, failed } = db
     .query(
       `SELECT COUNT(*) AS tails, COALESCE(SUM(last_check_successful = 0), 0) AS failed
        FROM starlink_planes
-       WHERE last_flight_check > 0
-         AND airline IN (SELECT airline FROM starlink_planes WHERE TailNumber = ?)`
+       WHERE last_flight_check > 0 AND airline IN (${airlineSql})`
     )
-    .get(tailNumber) as { tails: number; failed: number };
+    .get(param) as { tails: number; failed: number };
   return tails >= BLANK_SOURCE_MIN_TAILS && failed / tails >= BLANK_SOURCE_SHARE;
 }
 

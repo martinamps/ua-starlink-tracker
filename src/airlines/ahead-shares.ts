@@ -268,11 +268,25 @@ export function oldestRead(legs: readonly NamedLeg[], nowSec: number): number | 
   return reads.length > 0 ? Math.min(...reads) : undefined;
 }
 
+/** The same rule for a list of flights still to come, or for having none to
+ * list: when its schedule was read, if too long ago to speak of now. */
+export const oldScheduleRead = (readAt: number | null, nowSec: number): number | undefined =>
+  oldestRead([{ departure_time: nowSec + 1, last_updated: readAt }], nowSec);
+
 /** Hours from when we knew a leg's plane to its departure: now, or an old read. */
 export const hoursAhead = (leg: NamedLeg, nowSec: number): number =>
   leg.departure_time ? (leg.departure_time - (oldReadOf(leg, nowSec) ?? nowSec)) / HOUR : 0;
 
 const readClause = (oldRead: number) => `our last look at the schedule was ${utcDayTime(oldRead)}`;
+
+/** For a page with flights to count but no schedule younger than `oldRead` to
+ * count them in: what it says in place of a "none". */
+export const noScheduleNote = (flights: string, oldRead: number): string =>
+  `We have no fresh schedule for ${flights}: ${readClause(oldRead)}.`;
+
+/** A count from an old read, dated in one short sentence. */
+export const datedCount = (sentence: string, oldRead: number): string =>
+  `${sentence.replace(/\.$/, "")}; ${readClause(oldRead)}.`;
 
 const BEFORE_LEAVING = "before you leave for the airport";
 const THAT_DAY = "on the day you fly";
@@ -289,6 +303,13 @@ export function oldReadNote(legs: readonly NamedLeg[], nowSec: number): AheadNot
   const said = `${CHANGES}: ${readClause(oldRead)}. Check again ${againBy(legs, nowSec)}.`;
   return { note: said, brief: said, unsure: false, oldRead };
 }
+
+/** The same note for a list of flights, by when the first of them leaves. */
+export const oldListNote = (firstLeaves: number, oldRead: number, nowSec: number): string =>
+  oldReadNote(
+    [{ departure_time: Math.max(firstLeaves, nowSec + 1), last_updated: oldRead }],
+    nowSec
+  )?.brief ?? "";
 
 /**
  * How far to trust a yes for the legs it names, or null when none leaves
