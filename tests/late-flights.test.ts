@@ -335,6 +335,14 @@ describe("a plane whose own list shows that it flew the flight", () => {
     addFleet(db, OTHER, "confirmed", { aircraftType: "Embraer E175LL", verifiedWifi: "Starlink" });
   });
 
+  function withoutStarlink() {
+    db.run("UPDATE starlink_planes SET verified_wifi = 'Viasat' WHERE TailNumber = ?", [OTHER]);
+    db.run(
+      "UPDATE united_fleet SET starlink_status = 'negative', verified_wifi = 'Viasat' WHERE tail_number = ?",
+      [OTHER]
+    );
+  }
+
   /** Both flight APIs and the assistants' tool, where no lookup is made. */
   async function assistantsName(tail: string) {
     const q = `flight_number=UA5591&date=${DATE}`;
@@ -398,12 +406,62 @@ describe("a plane whose own list shows that it flew the flight", () => {
     await allSayItFlew(PLANE);
   });
 
-  test("fitted after it flew, it had none", async () => {
-    db.run("UPDATE starlink_planes SET verified_wifi = 'Viasat' WHERE TailNumber = ?", [OTHER]);
-    db.run(
-      "UPDATE united_fleet SET starlink_status = 'negative', verified_wifi = 'Viasat' WHERE tail_number = ?",
-      [OTHER]
+  test("listed under a second number too, only its own gets the plane", async () => {
+    const echo = {
+      ...flew,
+      identification: { id: null, row: 4, number: { default: "UA162" }, callsign: "SKW162" },
+    };
+    clock(DEP - 9 * HOUR);
+    await poll(entry());
+    clock(ARR + HOUR);
+    await poll(echo, flew, later);
+    await allSayItFlew(PLANE);
+    const echoed = await bodyOf(createApp(db), `/check-flight/UA162/${DATE}`, UA);
+    expect(readableText(echoed.text)).not.toContain("had a Starlink plane");
+  });
+
+  test("come late from a flight it was due to be on still, it flew both", async () => {
+    const before = {
+      ...entry(),
+      identification: { id: null, row: 5, number: { default: "UA5777" }, callsign: "SKW5777" },
+      airport: {
+        origin: { code: { iata: "MSN", icao: "KMSN" } },
+        destination: { code: { iata: "IAH", icao: "KIAH" } },
+      },
+      time: {
+        scheduled: { departure: DEP - 2 * HOUR, arrival: DEP + HOUR },
+        estimated: { departure: null, arrival: null },
+        real: { departure: DEP - 2 * HOUR, arrival: DEP + HOUR / 2 },
+      },
+    };
+    clock(DEP - 9 * HOUR);
+    await poll(before);
+    clock(DEP + 4 * HOUR);
+    await poll(entry({ left: DEP + HOUR, landed: DEP + 3 * HOUR }), before, later);
+    clock(NEXT_DAY);
+    expect(await page()).toContain("had a Starlink plane");
+    expect(await summary()).toContain(`Starlink ✅ ${PLANE}`);
+    const other = `/check-flight/UA5777/${DATE}`;
+    expect(readableText((await bodyOf(createApp(db), other, UA)).text)).toContain(
+      "had a Starlink plane"
     );
+  });
+
+  test("flown by a plane without, after a Starlink plane left and turned back", async () => {
+    withoutStarlink();
+    await poll(entry());
+    await pollOf(OTHER, other);
+    clock(DEP + 4 * HOUR);
+    await pollOf(OTHER, entry({ left: DEP + 2 * HOUR, landed: DEP + 3.5 * HOUR }), other);
+    clock(DEP + 5 * HOUR);
+    await poll(entry({ left: DEP + 60 }), later);
+    clock(NEXT_DAY);
+    expect(await page()).toContain("did not have a Starlink plane");
+    expect(await summary()).toBe("Flown: UA5591 · No Starlink (N746YX)");
+  });
+
+  test("fitted after it flew, it had none", async () => {
+    withoutStarlink();
     clock(DEP - 2 * HOUR);
     await pollOf(OTHER, other);
     db.run("UPDATE starlink_planes SET verified_wifi = 'Starlink' WHERE TailNumber = ?", [OTHER]);

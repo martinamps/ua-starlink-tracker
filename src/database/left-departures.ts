@@ -20,6 +20,7 @@ import {
   markFlying,
   takeOff,
 } from "./cancelled-departures";
+import { collapseTailDepartures } from "./database";
 import { noteAssignmentWrites } from "./flight-notice";
 import { DAY_SEC, SAME_DEPARTURE_SEC, unixNow } from "./sql/windows";
 
@@ -55,6 +56,10 @@ interface FlagReading {
  * log takes the new list, which reads the flag again. With no such read a plane
  * new to the departure stays off it: a flag read now may be of an antenna
  * fitted since.
+ *
+ * A departure listed under two numbers is one, as in the schedule. Legs whose
+ * planned hours overlap both stay: a plane put on a flight that waited for it
+ * flew both (1 in 40 legs of United and its partners in Oct 2026, BTS).
  */
 export function logFlownDepartures(
   db: Database,
@@ -63,7 +68,7 @@ export function logFlownDepartures(
   legs: readonly ReadLeg[],
   now = unixNow()
 ): void {
-  const left = leftBy(legs, now);
+  const left = collapseTailDepartures(airline, leftBy(legs, now));
   if (left.length === 0) return;
   // Best effort: the list still has to be stored.
   try {
