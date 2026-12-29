@@ -112,4 +112,20 @@ describe("flights with a Starlink plane on the chosen day", () => {
     });
     expect(hub.rows.map((r) => r.row.flight_number)).toEqual(want);
   });
+
+  test("the line above a dated list says so, on both sites, and an undated one's doesn't", async () => {
+    const app = createApp(db);
+    const united = SITES.united.canonicalHost;
+    for (const [site, path] of [
+      [united, "/route-planner?origin=SFO&destination=SEA&date="],
+      [united, "/route-planner/SFO/SEA?date="],
+      [SITES.airline.canonicalHost, "/routes/SFO-SEA?date="],
+    ]) {
+      const said = "past week, the surest Starlink planes first, then by odds.";
+      expect((await bodyOf(app, path + TOMORROW, site)).text, path).toContain(said);
+      const undated = (await bodyOf(app, path.replace(/.date=/, ""), site)).text;
+      expect(undated, path).toContain("seen on this route in the past week, ");
+      expect(undated, path).not.toContain("surest");
+    }
+  });
 });
