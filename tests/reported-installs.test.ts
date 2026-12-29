@@ -446,6 +446,8 @@ describe("/newly-equipped", () => {
       const [plain, d] = [start(), start()];
       read(plain, 2, []);
       read(d, 2, ["N40001"]);
+      // An ordinary week: on a list gone quiet, a new listing redates the count.
+      for (const x of [plain, d]) seed(x, "N10001", { verified: "Starlink", found: daysAgo(3) });
       const [without, page] = [await pageOf(plain), await pageOf(d)];
       const head = (html: string) => html.slice(0, html.indexOf("</head>"));
       const data = (html: string) =>

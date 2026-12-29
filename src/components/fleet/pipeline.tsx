@@ -247,7 +247,8 @@ export function MovementsPanel({
   anchorBase?: string;
   /** Folded behind its heading on a phone (/fleet's pipeline). */
   foldNarrow?: boolean;
-  /** The list's newest day once it has gone quiet (getListQuietSince). */
+  /** The last day the list or the count grew, once it has gone quiet
+   * (getListQuietSince). */
   quietSince?: string | null;
 }) {
   const body =
@@ -546,7 +547,8 @@ export function InstallPipelineSection({
   shopExits?: ShopExitRow[];
   /** Planes seen leaving a fit line that no list names (FleetPageData.likelyExits). */
   likelyExits?: LikelyShopExitRow[];
-  /** The list's newest day once it has gone quiet (getListQuietSince). */
+  /** The last day the list or the count grew, once it has gone quiet
+   * (getListQuietSince). */
   quietSince?: string | null;
 }) {
   const totals = progress.filter((r) => r.type_code === "Totals");

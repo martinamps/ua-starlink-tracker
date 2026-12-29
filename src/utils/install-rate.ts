@@ -125,8 +125,8 @@ export interface InstallRateStats {
   /** The clock these stats were computed against; the current month in
    * `months` is partial as of this instant. */
   asOfMs: number;
-  /** The list's newest day (YYYY-MM-DD) once no aircraft has joined it for a
-   * while; null while they keep joining. */
+  /** The last day the list or the count grew (YYYY-MM-DD), once no aircraft
+   * has joined for a while; null while they keep joining. */
   quietSince: string | null;
   /** Average installs/month over the last complete months (up to PACE_WINDOW);
    * null when fewer than MIN_COMPLETE_MONTHS complete months exist. */
@@ -455,7 +455,8 @@ export function computeInstallRate(opts: {
     asOf: string;
     pace: ChartPace | null;
   } | null;
-  /** The list's newest day once it has gone quiet (getListQuietSince). */
+  /** The last day the list or the count grew, once it has gone quiet
+   * (getListQuietSince). */
   quietSince?: string | null;
   nowMs: number;
 }): InstallRateStats {

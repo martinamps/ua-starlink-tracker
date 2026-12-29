@@ -29,7 +29,8 @@ export interface TypeOutlookRef {
   outlook: TypeOutlook;
   /** The clock the outlook was computed at (unix seconds). */
   now: number;
-  /** The list's newest day once it has gone quiet (getListQuietSince). */
+  /** The last day the list or the count grew, once it has gone quiet
+   * (getListQuietSince). */
   quietSince?: string | null;
 }
 

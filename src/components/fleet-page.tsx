@@ -180,7 +180,8 @@ interface FleetPageProps {
   airlineCounts?: ReadonlyMap<string, AirlineTypeCount>;
   /** /install-rate when this host serves it. */
   installRateHref?: string | null;
-  /** The list's newest day once it has gone quiet (getListQuietSince). */
+  /** The last day the list or the count grew, once it has gone quiet
+   * (getListQuietSince). */
   listQuietSince?: string | null;
   /** The hangar's replay of the rollout; null where the site has none. */
   hangarReplay?: HangarReplayData | null;

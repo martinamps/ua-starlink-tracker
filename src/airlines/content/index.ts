@@ -31,8 +31,8 @@ export interface ContentStats {
   installs30d?: number;
   /** Installs per calendar week, oldest first (homepage sparkline). */
   weeklyInstalls?: number[];
-  /** The list's newest day once no plane has joined it for a while
-   * (getListQuietSince); null or absent while they keep joining. */
+  /** The last day the list or the count grew, once no plane has joined for a
+   * while (getListQuietSince); null or absent while they keep joining. */
   listQuietSince?: string | null;
   /** The data's own "as of" date, e.g. "September 20, 2026"; never the request clock. */
   asOf?: string;

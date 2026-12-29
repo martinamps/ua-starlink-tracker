@@ -14,7 +14,8 @@ export function InstallPaceSection({
    * airline's stated targets. The link promises no more than that page gives,
    * and that page states no finish date of ours. */
   projectionHref?: string | null;
-  /** The list's newest day once it has gone quiet (getListQuietSince). */
+  /** The last day the list or the count grew, once it has gone quiet
+   * (getListQuietSince). */
   quietSince?: string | null;
 }) {
   if (!pace || pace.weeks.length === 0) return null;
