@@ -20,8 +20,8 @@
  */
 export const READ_FACT_ENTERED: Record<string, Record<string, string>> = {
   westjet: {
+    c31792a94ba85ddf: "2026-12-29",
     f03ad4bc98f07130: "2026-11-27",
-    "5c5e6ee91b6982ad": "2026-11-25",
     a30dee323b31224e: "2026-11-25",
   },
   "virgin-australia": {
@@ -70,5 +70,8 @@ export const READ_FACT_ENTERED: Record<string, Record<string, string>> = {
   },
   "air-new-zealand": {
     "78c077464df26450": "2026-12-20",
+  },
+  "royal-air-maroc": {
+    a792ef079c493549: "2026-12-29",
   },
 };
