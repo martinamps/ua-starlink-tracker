@@ -74,17 +74,17 @@ describe("homepages open with their dated answer", () => {
     });
   }
 
-  test("United's sentence states the H1's count and the share", async () => {
+  test("United's sentence states the H1's count, its total and the share", async () => {
     const { text } = await bodyOf(app, "/", UNITED);
     const h1 = plainText(text.match(/<h1[^>]*>([\s\S]*?)<\/h1>/)?.[1] ?? "").replace(
       /<[^>]+>/g,
       ""
     );
-    const [, n, total] = h1.match(/([\d,]+) of ([\d,]+) planes have Starlink/) ?? [];
+    const [, n] = h1.match(/ · ([\d,]+) Planes/) ?? [];
     expect(n).toBeDefined();
     expect(opening(text)).toMatch(
       new RegExp(
-        `^As of .+, ${n} of the ${total} United aircraft in the Starlink rollout \\(<?\\d+%\\) have Starlink Wi-Fi\\.$`
+        `^As of .+, ${n} of the [\\d,]+ United aircraft in the Starlink rollout \\(<?\\d+%\\) have Starlink Wi-Fi\\.$`
       )
     );
   });

@@ -53,6 +53,22 @@ export function homeHeadline(
 }
 
 /**
+ * What United's homepage title offers, in place of homeHeadline()'s ratio: the
+ * <title>, the H1 and WebPage.name are these same words, for the reason given
+ * there. The count is the whole one the page leads with, probable planes
+ * included, as countSplit() says under it; the ratio is in the sentence below.
+ * Left out when no plane is counted: "0 Planes" would be a missing count, not
+ * an answer. Null for every other airline.
+ */
+export function homeOffer(cfg: AirlineConfig, n: number): { name: string; line: string } | null {
+  if (cfg.code !== "UA") return null;
+  return {
+    name: `${cfg.shortName} Starlink Tracker`,
+    line: `Any Flight, Any Date${n > 0 ? ` · ${fmt(n)} Planes` : ""}`,
+  };
+}
+
+/**
  * What the count is made of, where our own checks could verify every plane in
  * it: "798 confirmed on united.com, 5 probable". Null for an airline whose site
  * shows no Wi-Fi, and where every plane counted is verified.
