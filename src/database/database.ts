@@ -1,4 +1,4 @@
-import { Database } from "bun:sqlite";
+import { constants, Database } from "bun:sqlite";
 import { FAMILY_SQL, isFreighterFamily } from "../airlines/aircraft-families";
 import {
   SHEET_CODE_TO_FAMILY,
@@ -285,6 +285,29 @@ export function openDatabase(path = DB_PATH): Database {
 }
 
 /**
+ * Keeps the database's -wal and -shm files when the last handle closes. SQLite
+ * otherwise deletes them at a clean stop, and the next open makes them again,
+ * which takes free disk. A kept -shm file holds the 32 KB that an open needs:
+ * SQLite empties it and writes it again at once. For the server's own handle,
+ * right after the open. Whoever puts another database file in place takes both
+ * side files away with the old one.
+ */
+export function keepSideFiles(db: Database): void {
+  db.fileControl(constants.SQLITE_FCNTL_PERSIST_WAL, 1);
+}
+
+/**
+ * Large sorts stay in memory. SQLite writes them to a temporary file by
+ * default, so that an answer that only reads, like a trip plan
+ * (getRouteGraphSightings), takes free disk too. For the server's own handle,
+ * after migrate(): building an index sorts a whole table, and that one belongs
+ * in a file.
+ */
+export function keepSortsInMemory(db: Database): void {
+  db.exec("PRAGMA temp_store = MEMORY");
+}
+
+/**
  * Bring the schema up to date, then refresh planner statistics. Once per
  * process: server boot, or a script's main.
  *
@@ -295,7 +318,12 @@ export function openDatabase(path = DB_PATH): Database {
  */
 export function migrate(db: Database): void {
   setupTables(db);
-  refreshPlannerStats(db);
+  // Older statistics still serve; a start must not fail for want of new ones.
+  try {
+    refreshPlannerStats(db);
+  } catch (err) {
+    logError("Planner statistics not refreshed", err);
+  }
 }
 
 /**
@@ -2206,11 +2234,17 @@ export function refreshFleetMeta(db: Database, airline: string): void {
  * and /fleet reads the roster live; without this the cached headline would
  * disagree with it until Google Sheets next answers. Limited to sheet-owned
  * airlines because for the rest refreshFleetMeta also stamps lastUpdated, and
- * a restart is not fresh data.
+ * a restart is not fresh data. A start that can't write them goes on
+ * with the stored totals, all of them.
  */
 export function refreshSheetOwnedFleetMeta(db: Database): void {
   for (const a of enabledAirlines()) {
-    if (lastUpdatedOwner(a.code) === "sheet-scrape") refreshFleetMeta(db, a.code);
+    if (lastUpdatedOwner(a.code) !== "sheet-scrape") continue;
+    try {
+      db.transaction(() => refreshFleetMeta(db, a.code)).immediate();
+    } catch (err) {
+      logError(`Fleet totals not refreshed at start for ${a.code}`, err);
+    }
   }
 }
 
