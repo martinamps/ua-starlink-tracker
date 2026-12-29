@@ -287,6 +287,9 @@ function LikelySection({ site, likely }: { site: SiteConfig; likely: LikelyShopE
   );
 }
 
+/** Listings under a day old (database/listing-rule.ts): the newest find there is, so it leads the page. */
+export const FRESH_TITLE = "New on the community sheet";
+
 export default function NewlyEquippedPage({
   site,
   installs,
@@ -306,12 +309,40 @@ export default function NewlyEquippedPage({
   const grouped = airlines
     .map((a) => ({ cfg: a, rows: installs.filter((i) => i.airline === a.code) }))
     .filter((g) => g.rows.length > 0);
+  // One cap for both lists: reportedWords (server/app.ts) covers these rows alone.
+  const shown = reported?.slice(0, REPORTED_PANEL_ROWS) ?? [];
+  const fresh = shown.filter((r) => r.reason === "new_listing");
+  const held = shown.filter((r) => r.reason !== "new_listing");
+  const more = (reported?.length ?? 0) - shown.length;
+  const reportedRow = (r: ReportedInstall) => (
+    <ReportedRow
+      site={site}
+      key={r.TailNumber}
+      row={r}
+      answer={reportedWords[r.TailNumber]}
+      airlineName={airlines.find((a) => a.code === r.airline)?.name ?? r.airline}
+    />
+  );
 
   return (
     <PageShell site={site} currentPath={currentPath} pageLinks={pageLinks}>
       <PageHeader title="Newly equipped aircraft" dek={dek}>
         <MonthAccountLinks months={accountMonths} />
       </PageHeader>
+
+      {fresh.length > 0 && (
+        <section className={SECTION}>
+          <div className={PANEL}>
+            <div className={EYEBROW}>{FRESH_TITLE}</div>
+            <p className="text-sm text-muted mb-3">
+              The community fleet sheet lists {fresh.length === 1 ? "this" : "these"} aircraft with
+              Starlink. {fresh.length === 1 ? "It is" : "They are"} not in our count yet: a listing
+              counts once it has stood for a full day, unless something speaks against it.
+            </p>
+            {fresh.map(reportedRow)}
+          </div>
+        </section>
+      )}
 
       <section className={SECTION}>
         <div className={PANEL}>
@@ -374,33 +405,23 @@ export default function NewlyEquippedPage({
         <section className={SECTION}>
           <div className={PANEL}>
             <div className={EYEBROW}>Reported, not yet confirmed</div>
-            {reported.length === 0 ? (
+            {held.length + more === 0 ? (
               <p className="text-sm text-muted">
                 None right now. An aircraft that the community fleet sheet lists with Starlink shows
-                here while it isn't in our count: on its first day on the sheet, or while something
-                speaks against the listing.
+                here while something speaks against the listing, and so keeps it out of our count.
               </p>
             ) : (
               <>
                 <p className="text-sm text-muted mb-3">
                   The community fleet sheet lists these aircraft with Starlink. They are not in our
-                  count: they are new on the sheet, or something speaks against the listing, like
-                  our own check of the airline's site. Each row says what. An airline's site can
-                  take several days to show a new install. A plane moves to the list above once
-                  nothing holds it back.
+                  count: something speaks against the listing, like our own check of the airline's
+                  site. Each row says what. An airline's site can take several days to show a new
+                  install. A plane moves to the list above once nothing holds it back.
                 </p>
-                {reported.slice(0, REPORTED_PANEL_ROWS).map((r) => (
-                  <ReportedRow
-                    site={site}
-                    key={r.TailNumber}
-                    row={r}
-                    answer={reportedWords[r.TailNumber]}
-                    airlineName={airlines.find((a) => a.code === r.airline)?.name ?? r.airline}
-                  />
-                ))}
-                {reported.length > REPORTED_PANEL_ROWS && (
+                {held.map(reportedRow)}
+                {more > 0 && (
                   <p className="text-sm text-secondary mt-3">
-                    And {fmt(reported.length - REPORTED_PANEL_ROWS)} more, all in{" "}
+                    And {fmt(more)} more, all in{" "}
                     <a href="/api/mismatches" className="text-accent hover:underline">
                       the full list
                     </a>

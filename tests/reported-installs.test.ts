@@ -8,13 +8,15 @@
 import type { Database } from "bun:sqlite";
 import { afterAll, beforeAll, describe, expect, setSystemTime, test } from "bun:test";
 import { SITES } from "../src/airlines/registry";
-import { REPORTED_PANEL_ROWS } from "../src/components/newly-equipped-page";
+import { FRESH_TITLE, REPORTED_PANEL_ROWS } from "../src/components/newly-equipped-page";
 import {
   REPORTED_MAX_AGE_DAYS,
   getRecentInstalls,
   getReportedInstalls,
   getWifiMismatches,
   logVerification,
+  reconcileConsensus,
+  updateDatabase,
 } from "../src/database/database";
 import { createApp } from "../src/server/app";
 import { bodyOf, jsonOf, makeSyntheticDb, utc } from "./helpers";
@@ -228,6 +230,140 @@ describe("/newly-equipped", () => {
     expect(reportedHtml).toContain("None right now.");
     expect(reportedHtml).not.toContain("not in our count");
     clean.close();
+  });
+
+  describe("a listing less than a day old", () => {
+    const listed = (holds: Record<string, string | null>) => {
+      const fresh = makeSyntheticDb();
+      seed(fresh, "N10001", { verified: "Starlink", found: daysAgo(4) });
+      seed(fresh, "N20001", { verified: "Viasat", found: daysAgo(2) });
+      for (const [tail, hold] of Object.entries(holds)) {
+        seed(fresh, tail, { verified: null, found: daysAgo(0) });
+        fresh
+          .query("UPDATE starlink_planes SET listing_hold = ?, listed_at = ? WHERE TailNumber = ?")
+          .run(hold, Math.floor(NOW_MS / 1000) - 3600, tail);
+      }
+      return fresh;
+    };
+    const pageOf = async (fresh: Database, host = UA) =>
+      (await bodyOf(createApp(fresh), "/newly-equipped", host)).text.replaceAll("<!-- -->", "");
+    const tailsIn = (html: string) => [...html.matchAll(/id="(N[0-9A-Z]+)"/g)].map((m) => m[1]);
+
+    test("leads the page, and is in neither list below", async () => {
+      const fresh = listed({ N40001: "new" });
+      const text = await pageOf(fresh);
+      const top = text.slice(0, text.indexOf("Latest installs"));
+      expect(top).toContain(FRESH_TITLE);
+      expect(tailsIn(top)).toEqual(["N40001"]);
+      expect(top).toContain("Not confirmed: the sheet has listed it for less than a day.");
+      expect(top).toContain("It is not in our count yet");
+      expect(top).not.toMatch(/has Starlink/);
+      expect(tailsIn(text)).toEqual(["N40001", "N10001", "N20001"]);
+      fresh.close();
+    });
+
+    test("one that something speaks against waits in the panel below", async () => {
+      const fresh = listed({ N40001: "workbook", N40002: "many_at_once" });
+      const text = await pageOf(fresh);
+      expect(text).not.toContain(FRESH_TITLE);
+      const panel = text.slice(text.indexOf("Reported, not yet confirmed"));
+      expect(new Set(tailsIn(panel))).toEqual(new Set(["N40001", "N40002", "N20001"]));
+      fresh.close();
+    });
+
+    test("once nothing holds it, it moves to the log and the section goes", async () => {
+      const fresh = listed({ N40001: null });
+      const text = await pageOf(fresh);
+      expect(text).not.toContain(FRESH_TITLE);
+      const log = text.slice(0, text.indexOf("Reported, not yet confirmed"));
+      expect(tailsIn(log)).toEqual(["N40001", "N10001"]);
+      fresh.close();
+    });
+
+    test("the sheet takes back leaves no trace on the page", async () => {
+      const fresh = makeSyntheticDb();
+      const steady = Array.from({ length: 60 }, (_, i) => `N${20000 + i}`);
+      const read = (hoursAgo: number, tails: string[]) => {
+        const at = NOW_MS - hoursAgo * 3_600_000;
+        setSystemTime(new Date(at));
+        const refused = updateDatabase(
+          fresh,
+          100,
+          tails.map((TailNumber) => ({
+            TailNumber,
+            Aircraft: "Boeing 737-900",
+            WiFi: "StrLnk",
+            sheet_gid: "100",
+            sheet_type: "739",
+            fleet: "mainline",
+          })) as Parameters<typeof updateDatabase>[2],
+          { express: { total: 0 }, mainline: { total: 100 } } as Parameters<
+            typeof updateDatabase
+          >[3],
+          "UA"
+        );
+        expect(refused).toBeNull();
+        reconcileConsensus(fresh, Math.floor(at / 1000));
+        setSystemTime(new Date(NOW_MS));
+      };
+      read(72, steady);
+      const before = await pageOf(fresh);
+      read(2, [...steady, "N40001"]);
+      const listed = await pageOf(fresh);
+      expect(tailsIn(listed.slice(0, listed.indexOf("Latest installs")))).toEqual(["N40001"]);
+      read(1, steady);
+      const after = await pageOf(fresh);
+      expect(after).not.toContain(FRESH_TITLE);
+      expect(after).not.toContain("N40001");
+      expect(tailsIn(after)).toEqual(tailsIn(before));
+      fresh.close();
+    });
+
+    test("changes neither what search reads of the page nor the feed", async () => {
+      const without = listed({});
+      const fresh = listed({ N40001: "new" });
+      const [plain, page] = [await pageOf(without), await pageOf(fresh)];
+      const head = (html: string) => html.slice(0, html.indexOf("</head>"));
+      const data = (html: string) =>
+        html.match(/<script type="application\/ld\+json".*?<\/script>/gs);
+      expect(head(page)).toBe(head(plain));
+      expect(data(page)).not.toBeNull();
+      expect(data(page)).toEqual(data(plain));
+      const feed = await bodyOf(createApp(fresh), "/feed.xml", UA);
+      expect(feed.text).toBe((await bodyOf(createApp(without), "/feed.xml", UA)).text);
+      without.close();
+      fresh.close();
+    });
+
+    test("alone, it leaves the panel below saying there is none", async () => {
+      const fresh = listed({ N40001: "new" });
+      fresh.query("DELETE FROM starlink_planes WHERE TailNumber = 'N20001'").run();
+      const text = await pageOf(fresh);
+      expect(text.slice(text.indexOf("Reported, not yet confirmed"))).toContain("None right now.");
+      fresh.close();
+    });
+
+    test("both lists share the one cap, and the rest are counted", async () => {
+      const fresh = listed({ N40001: "new" });
+      for (let i = 0; i < REPORTED_PANEL_ROWS; i++) {
+        seed(fresh, `N${50000 + i}`, { verified: "Viasat", found: daysAgo(2) });
+      }
+      const text = await pageOf(fresh);
+      const [top, rest] = text.split("Latest installs");
+      const panel = rest.slice(rest.indexOf("Reported, not yet confirmed"));
+      expect(tailsIn(top)).toEqual(["N40001"]);
+      expect(tailsIn(panel).length).toBe(REPORTED_PANEL_ROWS - 1);
+      expect(panel).toContain("And 2 more");
+      fresh.close();
+    });
+
+    test("is not on the all-airlines log", async () => {
+      const fresh = listed({ N40001: "new" });
+      const text = await pageOf(fresh, HUB);
+      expect(text).not.toContain(FRESH_TITLE);
+      expect(text).not.toContain("N40001");
+      fresh.close();
+    });
   });
 
   test("the hub log stays confirmed-only", async () => {
