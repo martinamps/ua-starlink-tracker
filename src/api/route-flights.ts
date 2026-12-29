@@ -660,9 +660,11 @@ export function rankOdds(r: RouteFlightRow): number {
 }
 
 /**
- * Among a chosen day's Starlink planes the surest come first: a confirmed one
- * (0), one of a type swapped too often this far ahead for the flight's own page
- * to say a plain yes (1, yesAhead's `unsure`), one that is only listed (2).
+ * Among a chosen day's Starlink planes the surest come first: one whose row
+ * says a plain "Starlink" (0), one of a type swapped too often this far ahead
+ * for the flight's own page to say a plain yes (1, yesAhead's `unsure`), one
+ * that is only "Probably" or "Likely" (2). By the row's word, as an Alaska E175
+ * is a plain yes by its type and no Alaska plane is "verified" on its site.
  * A flight with no plane yet but odds of 100% ranks level with them on
  * rankOdds, and follows (3): boardOrder says planes first, then odds. Within
  * a step they stay in order of time. Ranked by the exact share, the first
@@ -672,7 +674,7 @@ export function rankOdds(r: RouteFlightRow): number {
 export function planeDoubt(airline: string, r: RouteFlightRow, nowSec: number): number {
   const a = r.assignment;
   if (!a || !onStarlinkPlane(r)) return 3;
-  if (a.starlink !== "verified") return 2;
+  if (a.probably || a.likely) return 2;
   return airline === AHEAD_SHARES.airline && yesAhead([a], nowSec)?.unsure ? 1 : 0;
 }
 

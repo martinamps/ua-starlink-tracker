@@ -11,7 +11,12 @@ import type { Database } from "bun:sqlite";
 import { afterAll, beforeAll, describe, expect, setSystemTime, test } from "bun:test";
 import { AIRLINES, SITES } from "../src/airlines/registry";
 import { buildHubRouteBoard } from "../src/api/hub-route-board";
-import { type RouteFlightBoard, buildRouteFlightBoard } from "../src/api/route-flights";
+import {
+  type RouteFlightBoard,
+  type RouteFlightRow,
+  buildRouteFlightBoard,
+} from "../src/api/route-flights";
+import { oddsCell } from "../src/components/route-flights-copy";
 import { departureLocalDate } from "../src/database/assignment-log";
 import { createReaderFactory } from "../src/database/reader";
 import { DAY_SEC } from "../src/database/sql/windows";
@@ -87,6 +92,43 @@ describe("flights with a Starlink plane on the chosen day", () => {
       1,
     ]);
     expect(flights[0].flight_number).toBe("UA602");
+  });
+
+  test("on Alaska's list a plain Starlink stands above one that is only likely", () => {
+    const own = makeFreshDb();
+    // An hour before the E175, whose whole type has Starlink.
+    for (const [fn, tail, type, hour] of [
+      ["AS295", "N295AK", "Boeing 737-900ER", 21],
+      ["AS2016", "N655QX", "Embraer E175LR", 22],
+    ] as const) {
+      addPlane(own, tail, "Starlink", { aircraft: type, airline: "AS" });
+      addFleet(own, tail, "confirmed", {
+        aircraftType: type,
+        verifiedWifi: "Starlink",
+        airline: "AS",
+      });
+      for (const n of [-3, -2, 1]) {
+        const at = utc("2026-12-29T00:00:00Z") + hour * 3600 + n * DAY_SEC;
+        const seen = Math.min(NOW, at);
+        own
+          .query(
+            `INSERT INTO flight_assignment_log
+               (airline, flight_number, dep_date, departure_airport, arrival_airport, tail_number,
+                starlink, departure_time, arrival_time, first_seen, last_seen)
+             VALUES ('AS', ?, ?, 'SEA', 'BOI', ?, 1, ?, ?, ?, ?)`
+          )
+          .run(fn, departureLocalDate("SEA", at), tail, at, at + 5400, seen - DAY_SEC, seen);
+      }
+    }
+    const on = { date: TOMORROW, nowSec: NOW };
+    const reader = createReaderFactory(own);
+    const want = ["AS2016 Starlink", "AS295 Likely"];
+    const said = (r: RouteFlightRow) => `${r.flight_number} ${oddsCell(r)}`;
+    const board = buildRouteFlightBoard(AIRLINES.AS, reader("AS"), "SEA", "BOI", on);
+    expect(board.flights.map(said)).toEqual(want);
+    const hub = buildHubRouteBoard(reader, "SEA", "BOI", on);
+    expect(hub.rows.map((r) => said(r.row))).toEqual(want);
+    own.close();
   });
 
   test("on the day itself the MAX 8 is as good as there: only the listed plane waits", () => {
