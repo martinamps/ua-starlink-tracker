@@ -21,6 +21,7 @@ import {
   expirePassengerDedupeKeys,
   getStarlinkPrefixes,
   isFlightAirborne,
+  isWriteRefused,
   passengerReportSeenRecently,
   passengerReportsSince,
   recordPassengerReport,
@@ -148,8 +149,8 @@ function clampString(v: unknown, max: number, re?: RegExp): string | null {
  * table: one row per network and source in the dedupe window, whatever the
  * report claims; MAX_REPORTS_PER_DAY from every network together; and the
  * sweep's row limit (server.ts). "counted" is a report that was only counted,
- * "full" one the day had no room for, "failed" one the database could not
- * take, which must not cost the passenger the answer that follows.
+ * "full" one the day had no room for, "failed" one the database had no room or
+ * no lock for, which must not cost the passenger the answer that follows.
  */
 export function handlePassengerProbe(
   db: Database,
@@ -213,6 +214,7 @@ export function handlePassengerProbe(
     });
     return "stored";
   } catch (err) {
+    if (!isWriteRefused(err)) throw err;
     logError("passenger report not stored", err);
     return "failed";
   }
