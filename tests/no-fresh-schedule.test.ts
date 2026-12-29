@@ -133,7 +133,10 @@ describe("a schedule read 24 hours ago", () => {
   test("the live routes page dates its count, and ranks no airport by the day", async () => {
     seed();
     at(24);
-    const text = await page("/routes");
+    const html = await read("/routes");
+    const text = words(html);
+    expect(html).not.toContain('"@type":"ItemList"');
+    expect(html).not.toContain("<title>Map: 2 routes");
     expect(text).toContain(
       `At least 2 United Starlink departures in the next 48 hours. This can still change: ${DATED}.`
     );
@@ -182,6 +185,13 @@ describe("a schedule read 72 hours ago", () => {
     expect(await inSitemap(AS)).toEqual(["EWR", "PIA"]);
   });
 
+  test("one plane read by another job doesn't make the schedule fresh", () => {
+    seed();
+    at(72);
+    addFlight(db, "N1STAR", "UA500", "EWR", now + HOUR, { lastUpdated: now });
+    expect(getOldScheduleRead(db, ["UA"], now)).toBe(READ);
+  });
+
   test("the link picture carries no bare count", () => {
     seed();
     expect(airportShareAnswer(board("EWR"))).not.toBeNull();
@@ -224,7 +234,9 @@ describe("when the source answers again", () => {
     seed();
     for (let i = 0; i < 25; i++) addPlane(db, `N${100 + i}RD`, "Starlink");
     at(hours);
-    db.query("UPDATE starlink_planes SET last_flight_check = ?").run(now - HOUR);
+    db.query("UPDATE starlink_planes SET last_flight_check = ?, last_check_successful = 1").run(
+      now - HOUR
+    );
     recordSourceSuccess(db, "flight_schedule", "ALL", now * 1000);
     reread("N1STAR");
     addFlight(db, "N1STAR", "UA500", "EWR", now + 6 * HOUR, {
@@ -280,24 +292,77 @@ describe("when the source answers again", () => {
     expect(await inSitemap()).not.toContain("PIA");
   });
 
-  test("a stray answer doesn't split the silence", () => {
+  test("the days without a read are no days without a flight", async () => {
+    backAfter(8 * 24);
+    reread("%");
+    addFlight(db, "N9NONE", "UA301", "PIA", now + HOUR, { lastUpdated: now });
+    const text = await page("/routes/PIA");
+    expect(text).toContain(`No Starlink plane is assigned to a United departure from ${PIA}`);
+    expect(text).not.toContain("none flew");
+    expect(text).not.toContain("a day");
+  });
+
+  test("the footnote has the lead's time, not the first new read's", async () => {
+    backAfter(72);
+    const text = await page("/routes/EWR");
+    expect(text).toContain("Schedule last refreshed Dec 25, 2026, 14:02 UTC");
+    expect(text).not.toContain("Dec 28, 2026");
+  });
+
+  test("a second outage within the week drops no small airport either", async () => {
+    backAfter(72);
+    reread("%");
+    answers(2 * 24);
+    const second = now;
+    for (const hours of [13, 72]) {
+      now = second + hours * HOUR;
+      setSystemTime(new Date(now * 1000));
+      pruneAssignmentLog(db, now);
+      expect(await inSitemap(), `${hours} h`).toEqual(["EWR", "PIA"]);
+    }
+    recordSourceSuccess(db, "flight_schedule", "ALL", now * 1000);
+    addFlight(db, "N1STAR", "UA502", "EWR", now + HOUR, { lastUpdated: now });
+    reread("%");
+    expect(getOldScheduleRead(db, ["UA"], now)).toBeUndefined();
+    expect(await inSitemap()).toEqual(["EWR", "PIA"]);
+  });
+
+  test("only a silence of 12 hours counts, and a stray answer doesn't split it", () => {
     const say = (hours: number) =>
       recordSourceSuccess(db, "flight_schedule", "ALL", (READ + hours * HOUR) * 1000);
-    const quiet = () => {
-      const q = readSourceState(db, "flight_schedule", "ALL")?.lastQuiet;
-      return q && [q.from, q.to].map((ms) => (ms / 1000 - READ) / HOUR);
-    };
+    const spells = () =>
+      readSourceState(db, "flight_schedule", "ALL")?.quietSpells.map((q) =>
+        [q.from, q.to].map((ms) => (ms / 1000 - READ) / HOUR)
+      );
     say(0);
-    say(1);
-    expect(quiet()).toBeNull();
-    say(41);
-    say(42);
-    expect(quiet()).toEqual([1, 41]);
-    say(80);
-    expect(quiet()).toEqual([1, 80]);
-    for (let h = 81; h < 90; h++) say(h);
-    say(100);
-    expect(quiet()).toEqual([89, 100]);
+    say(8);
+    expect(spells()).toEqual([]);
+    say(48);
+    say(51);
+    // A hiccup soon after leaves the long one as it was.
+    say(55);
+    expect(spells()).toEqual([[8, 48]]);
+    say(90);
+    expect(spells()).toEqual([[8, 90]]);
+    for (let h = 91; h <= 110; h++) say(h);
+    say(130);
+    expect(spells()).toEqual([
+      [8, 90],
+      [110, 130],
+    ]);
+  });
+
+  test("an outage of a few hours dates nothing once it is over", () => {
+    seed();
+    for (let i = 0; i < 25; i++) addPlane(db, `N${100 + i}RD`, "Starlink");
+    db.query("UPDATE starlink_planes SET last_flight_check = ?, last_check_successful = 1").run(
+      READ
+    );
+    at(8);
+    recordSourceSuccess(db, "flight_schedule", "ALL", now * 1000);
+    addFlight(db, "N1STAR", "UA500", "EWR", now + 9 * HOUR, { lastUpdated: now });
+    now += 5 * HOUR;
+    expect(getOldScheduleRead(db, ["UA"], now)).toBeUndefined();
   });
 });
 
@@ -307,7 +372,7 @@ describe("a source that answers with nothing", () => {
     for (let i = 0; i < 25; i++) addPlane(db, `N${100 + i}RD`, "Starlink");
     at(24);
     recordSourceSuccess(db, "flight_schedule", "ALL", now * 1000);
-    db.query("UPDATE meta SET value = json_remove(value, '$.lastQuiet') WHERE key = ?").run(
+    db.query("UPDATE meta SET value = json_remove(value, '$.quietSpells') WHERE key = ?").run(
       "ALL:source_health.flight_schedule"
     );
     db.query("UPDATE starlink_planes SET last_flight_check = ?, last_check_successful = 0").run(
@@ -318,6 +383,14 @@ describe("a source that answers with nothing", () => {
       "UPDATE starlink_planes SET last_check_successful = 1 WHERE TailNumber = 'N2STAR'"
     ).run();
     addFlight(db, "N2STAR", "UA201", "PIA", now + HOUR, { lastUpdated: now });
+    expect(await page("/routes/EWR")).toContain(DATED);
+    // Days on, with none of the failed planes' flights left, the log still says.
+    at(5 * 24);
+    recordSourceSuccess(db, "flight_schedule", "ALL", now * 1000);
+    db.query("UPDATE meta SET value = json_remove(value, '$.quietSpells') WHERE key = ?").run(
+      "ALL:source_health.flight_schedule"
+    );
+    addFlight(db, "N2STAR", "UA202", "PIA", now + HOUR, { lastUpdated: now });
     expect(await page("/routes/EWR")).toContain(DATED);
   });
 });

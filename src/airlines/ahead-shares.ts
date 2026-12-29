@@ -195,7 +195,7 @@ export const NO_NOTE_FROM_HOURS = 12;
 
 /** Far past a read's usual age. An answer resting on an older one is as sure as
  * it was when we read it, not as one given now. */
-const OLD_READ_HOURS = 12;
+export const OLD_READ_HOURS = 12;
 
 /** From this share of noes that turned, a no isn't worded as final. */
 const TURNS_FROM = 1 / 3;

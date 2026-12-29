@@ -9756,10 +9756,10 @@ const routesPage: Handler = (ctx) => {
     ctx,
     RoutesPage,
     "/routes",
-    // An old schedule that has run out lists no routes, which is not "0 routes".
+    // The list carries no date, so an old schedule gives none.
     {
       ...subPageMeta(ctx, "routes"),
-      ...(oldRead && schedule.rows.length === 0 ? {} : { pageJsonLd: routesJsonLd }),
+      ...(oldRead ? {} : { pageJsonLd: routesJsonLd }),
     },
     {
       schedule,
@@ -9772,7 +9772,7 @@ const routesPage: Handler = (ctx) => {
           ? buildAirportRanking(siteAirline(ctx.site), ctx.reader)
           : undefined,
       popularFlights,
-      stamp: pageStamp(ctx.reader),
+      stamp: pageStamp(ctx.reader, oldRead),
       airportHref: indexedAirportHref(ctx),
       network: routeNetwork(ctx.reader),
       basemapHref: ROUTES_BASEMAP_HREF,
@@ -9874,7 +9874,7 @@ const airportPage: Handler = (ctx) => {
     AirportPage,
     canonicalPath,
     airportPageMeta(ctx, cfg, board),
-    { board, stamp: pageStamp(ctx.reader) },
+    { board, stamp: pageStamp(ctx.reader, board.old?.read) },
     200,
     board.today?.date
   );

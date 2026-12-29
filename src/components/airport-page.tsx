@@ -7,6 +7,7 @@ import {
   type AirportBoardDestination,
   airportDek,
   airportUnnamedNote,
+  flownCount,
   flownSpan,
   perDayLabel,
 } from "../api/airport-board";
@@ -100,7 +101,8 @@ const departuresWord = (n: number) => (n === 1 ? "departure" : "departures");
 function Stats({ board }: { board: AirportBoard }) {
   const { history, airport, today, tomorrow } = board;
   if (history.starlink === 0 && board.departures.length === 0 && !today?.departures) return null;
-  const flown = history.starlink > 0;
+  // A daily rate over days our schedule was silent would be too low.
+  const flown = history.starlink > 0 && !history.gap;
   // An old schedule leaves only what flew: a day it no longer covers has no count.
   if (board.old && !flown) return null;
   return (
@@ -237,7 +239,9 @@ function DestinationRow({
   const facts = [
     airportPlaceName(row.destination),
     n > 0 ? `next ${row.departures[0].day}, ${row.departures[0].time}` : null,
-    row.recent > 0 ? `${fmt(row.recent)} flown ${flownSpan(board.history)}` : null,
+    row.recent > 0
+      ? `${flownCount(row.recent, board.history)} flown ${flownSpan(board.history)}`
+      : null,
   ].filter(Boolean);
   return (
     <li className="border-b border-subtle py-2.5 last:border-b-0">

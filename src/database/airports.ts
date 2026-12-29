@@ -13,7 +13,7 @@ import { canonicalPermalinkFor, slotFlightKey } from "../airlines/flight-number"
 import { AIRLINES } from "../airlines/registry";
 import { airportLocalDate } from "../utils/airport-tz";
 import { getDepartureSlots, getObservationAnchor, slotScope } from "./database";
-import { getOldScheduleRead, scheduleSilenceSince } from "./schedule-age";
+import { getOldScheduleRead, scheduleSilences } from "./schedule-age";
 import { tailEquippedSql } from "./sql/equipped";
 import {
   ROUTE_AIRPORT_RE,
@@ -372,13 +372,23 @@ export function airportHasData(db: Database, airport: string, airline: string): 
   return Boolean(cached) || leftBeforeSilence(db, airport, airline);
 }
 
+/** The last read before each silence that a history span ending at `anchor`
+ * reaches, back from one to the one before it for as long as a span holds one. */
+function readsBeforeSilences(db: Database, anchor: number): number[] {
+  const reads: number[] = [];
+  for (const { from, to } of scheduleSilences(db)) {
+    if (to <= (reads.at(-1) ?? anchor) - AIRPORT_HISTORY_DAYS * DAY_SEC) break;
+    reads.push(from);
+  }
+  return reads;
+}
+
 /** While our schedule is silent, and until its gap has passed, an airport that
  * runs out of stored flights is one we read before it: its page stays. */
 function leftBeforeSilence(db: Database, airport: string, airline: string): boolean {
   const nowSec = unixNow();
-  const span = AIRPORT_HISTORY_DAYS * DAY_SEC;
-  const read =
-    getOldScheduleRead(db, [airline], nowSec) ?? scheduleSilenceSince(db, nowSec - span)?.from;
+  const oldRead = getOldScheduleRead(db, [airline], nowSec);
+  const read = readsBeforeSilences(db, oldRead ?? nowSec).at(-1) ?? oldRead;
   if (read === undefined) return false;
   const scope = slotScope(airline, true);
   return ["flight_assignment_log", "flown_assignments"].some((table) =>
@@ -387,7 +397,7 @@ function leftBeforeSilence(db: Database, airport: string, airline: string): bool
         `SELECT 1 FROM ${table} uf
          WHERE uf.departure_airport = ? AND uf.departure_time > ? AND ${scope.sql} LIMIT 1`
       )
-      .get(airport, read - span, ...scope.params)
+      .get(airport, read - AIRPORT_HISTORY_DAYS * DAY_SEC, ...scope.params)
   );
 }
 
@@ -404,8 +414,8 @@ export interface AirportHistory {
   from: number;
   to: number;
   airports: Map<string, AirportHistoryEntry>;
-  /** While that span holds days our schedule was silent, each airport's
-   * departures over as long a span up to the silence: the index rule takes the
+  /** While that span holds days our schedule was silent, each airport's most
+   * departures over as long a span up to a silence: the index rule takes the
    * better of the two, so a gap of ours drops no page from search. */
   beforeSilence?: Map<string, number>;
 }
@@ -448,15 +458,25 @@ export function getAirportHistory(
       (a, b) => b.starlink - a.starlink || a.destination.localeCompare(b.destination)
     );
   }
-  const silence = oldRead === undefined ? scheduleSilenceSince(db, from) : null;
-  if (!silence) {
-    return { days: AIRPORT_HISTORY_DAYS, from, to: anchor, airports };
+  let beforeSilence: Map<string, number> | undefined;
+  for (const read of readsBeforeSilences(db, anchor)) {
+    const start = read - AIRPORT_HISTORY_DAYS * DAY_SEC;
+    const flown = new Map<string, number>();
+    for (const d of getStarlinkDeparturesFlown(db, airline, start + 1, read + 1, {
+      pastLog: true,
+    })) {
+      flown.set(d.origin, (flown.get(d.origin) ?? 0) + 1);
+    }
+    beforeSilence ??= new Map();
+    for (const [origin, n] of flown) {
+      beforeSilence.set(origin, Math.max(n, beforeSilence.get(origin) ?? 0));
+    }
   }
-  const beforeSilence = new Map<string, number>();
-  const start = silence.from - AIRPORT_HISTORY_DAYS * DAY_SEC;
-  const flown = getStarlinkDeparturesFlown(db, airline, start + 1, silence.from + 1, {
-    pastLog: true,
-  });
-  for (const d of flown) beforeSilence.set(d.origin, (beforeSilence.get(d.origin) ?? 0) + 1);
-  return { days: AIRPORT_HISTORY_DAYS, from, to: anchor, airports, beforeSilence };
+  return {
+    days: AIRPORT_HISTORY_DAYS,
+    from,
+    to: anchor,
+    airports,
+    ...(beforeSilence ? { beforeSilence } : {}),
+  };
 }

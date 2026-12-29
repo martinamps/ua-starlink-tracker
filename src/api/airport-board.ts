@@ -84,7 +84,13 @@ export interface AirportBoard {
   destinations: AirportBoardDestination[];
   /** Departures Starlink planes flew from here over the last `days` days, or
    * over the `days` up to `until` ("Dec 25") where the schedule is old. */
-  history: { days: number; starlink: number; until?: string };
+  history: {
+    days: number;
+    starlink: number;
+    until?: string;
+    /** Our schedule was silent on some of those days: more may have flown. */
+    gap?: true;
+  };
   /** Where the schedule was last read too long ago to count flights as of now:
    * when, and the note its flights take. What is listed is what is left of it. */
   old?: { read: number; note: string };
@@ -200,6 +206,7 @@ export function buildAirportBoard(
       days: history.days,
       starlink: flown?.starlink ?? 0,
       ...(oldRead ? { until: monthDay(new Date(history.to * 1000).toISOString()) } : {}),
+      ...(history.beforeSilence ? { gap: true as const } : {}),
     },
     ...(oldRead
       ? {
@@ -306,6 +313,10 @@ const plural = (n: number, one: string, many = `${one}s`) => (n === 1 ? one : ma
 /** A daily rate: whole above ten, one decimal below, so 0.5 a day is not "1". */
 export const perDayLabel = (n: number) => fmt(n, n >= 10 ? 0 : 1);
 
+/** The flown count, a floor where our schedule was silent on some of its days. */
+export const flownCount = (n: number, { gap }: AirportBoard["history"]): string =>
+  gap ? `at least ${fmt(n)}` : fmt(n);
+
 /** The span of the flown count, as a sentence ends on it. */
 export const flownSpan = ({ days, until }: AirportBoard["history"]): string =>
   until ? `in the ${days} days to ${until}` : `in the last ${days} days`;
@@ -322,7 +333,7 @@ export function airportDek(board: AirportBoard, room: { destinations?: boolean }
   if (board.departures.length > 0) return `${windowSentence(board, room)} ${old.note}`;
   const unknown = noScheduleNote(`${airline} flights from ${place}`, old.read);
   return history.starlink > 0
-    ? `${unknown} Starlink planes flew ${fmt(history.starlink)} from here ${flownSpan(history)}.`
+    ? `${unknown} Starlink planes flew ${flownCount(history.starlink, history)} from here ${flownSpan(history)}.`
     : unknown;
 }
 
@@ -347,8 +358,9 @@ function windowSentence(board: AirportBoard, { destinations = true } = {}): stri
   const plane = unnamed ? "known Starlink plane" : "Starlink plane";
   const none = `No ${plane} is assigned to ${article(airline)} ${airline} departure from ${place} in ${window}`;
   if (history.starlink > 0) {
-    return `${none}. Starlink planes flew ${fmt(history.starlink)} from here in the last ${history.days} days.`;
+    return `${none}. Starlink planes flew ${flownCount(history.starlink, history)} from here in the last ${history.days} days.`;
   }
+  if (history.gap) return `${none}.`;
   return `${none}, and none${unnamed ? " we know of" : ""} flew from here in the last ${history.days} days.`;
 }
 

@@ -182,7 +182,7 @@ export function RoutesMap({
   }));
   const shownOff = net.offMap.slice(0, OFF_MAP_SHOWN);
   const offFlights = net.totalDepartures - net.drawnDepartures;
-  const summary = `${fmt(net.arcs.length)} routes between ${fmt(net.airports.length)} airports with ${airlineLabel}Starlink departures in the ${windowLabel}`;
+  const summary = `${runningOut ? "At least " : ""}${fmt(net.arcs.length)} routes between ${fmt(net.airports.length)} airports with ${airlineLabel}Starlink departures in the ${windowLabel}`;
 
   return (
     <section className="relative mx-auto mb-8 w-full max-w-6xl">

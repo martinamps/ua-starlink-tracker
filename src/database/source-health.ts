@@ -16,6 +16,7 @@
  */
 
 import type { Database } from "bun:sqlite";
+import { OLD_READ_HOURS } from "../airlines/ahead-shares";
 import { AIRLINES, enabledAirlines } from "../airlines/registry";
 import { COUNTERS, GAUGES, metrics, normalizeScopeTag } from "../observability/metrics";
 import { type JobHandle, startJob } from "../utils/job-runner";
@@ -242,9 +243,13 @@ export interface SourceState {
   quietSince: number | null;
   /** The notice for this episode reached Slack, so an all-clear is owed. */
   alarmSent: boolean;
-  /** The last quiet spell that ended: its last good read before, and the first after (ms). */
-  lastQuiet: { from: number; to: number } | null;
+  /** The latest long quiet spells that ended, oldest first: each one's last
+   * good read before it, and the first after (ms). */
+  quietSpells: { from: number; to: number }[];
 }
+
+/** Enough to cover the week the airport pages look back over. */
+const QUIET_SPELLS_KEPT = 5;
 
 const metaKey = (id: SourceId, scope: string) => `${scope}:source_health.${id}`;
 
@@ -267,7 +272,7 @@ function parseSourceState(value: string): SourceState | null {
       failuresSinceSuccess: parsed.failuresSinceSuccess ?? 0,
       quietSince: parsed.quietSince ?? null,
       alarmSent: parsed.alarmSent ?? false,
-      lastQuiet: parsed.lastQuiet ?? null,
+      quietSpells: parsed.quietSpells ?? [],
     };
   } catch {
     return null;
@@ -291,7 +296,7 @@ function updateSourceState(
     failuresSinceSuccess: 0,
     quietSince: null,
     alarmSent: false,
-    lastQuiet: null,
+    quietSpells: [],
   };
   change(state);
   db.query("INSERT OR REPLACE INTO meta (key, value) VALUES (?, ?)").run(
@@ -319,11 +324,12 @@ export function recordSourceSuccess(
   guarded(`success report for ${id}`, () => {
     updateSourceState(db, id, scope, now, (s) => {
       const from = s.lastSuccessAt;
-      const quietMs = SOURCES[id].quietAfterHours * HOUR_MS;
-      if (from !== null && now - from > quietMs) {
-        // A stray answer or two inside a quiet spell doesn't split it.
-        const last = s.lastQuiet;
-        s.lastQuiet = { from: last && from - last.to < quietMs ? last.from : from, to: now };
+      const longMs = Math.max(OLD_READ_HOURS, SOURCES[id].quietAfterHours) * HOUR_MS;
+      if (from !== null && now - from >= longMs) {
+        const last = s.quietSpells.at(-1);
+        // A few stray answers inside a quiet spell don't split it.
+        if (last && from - last.to < longMs) last.to = now;
+        else s.quietSpells = [...s.quietSpells, { from, to: now }].slice(-QUIET_SPELLS_KEPT);
       }
       s.lastSuccessAt = now;
       s.failuresSinceSuccess = 0;
