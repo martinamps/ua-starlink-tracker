@@ -10,8 +10,10 @@
 
 import type { Database } from "bun:sqlite";
 import { afterAll, beforeAll, describe, expect, setSystemTime, test } from "bun:test";
-import { SITES } from "../src/airlines/registry";
+import { AIRLINES, SITES } from "../src/airlines/registry";
+import { storedNoOn } from "../src/api/check-flight-core";
 import { setAssignmentFetcher } from "../src/api/flight-verdict";
+import { buildRouteFlightBoard } from "../src/api/route-flights";
 import type { FlightFacts } from "../src/components/check-flight/types";
 import { undatedOpening, usualAnswer } from "../src/components/check-flight/usual";
 import { flightShare, longDate } from "../src/components/ui/format";
@@ -20,7 +22,7 @@ import { createReaderFactory } from "../src/database/reader";
 import { DAY_SEC } from "../src/database/sql/windows";
 import { predictFlight, predictLeg } from "../src/scripts/starlink-predictor";
 import { createApp } from "../src/server/app";
-import { addFleet, addFlight, addPlane, makeFreshDb, readableText, req } from "./helpers";
+import { addFleet, addFlight, addPlane, legRows, makeFreshDb, readableText, req } from "./helpers";
 
 const UA = SITES.united.canonicalHost;
 const NOW_MS = Date.now();
@@ -51,6 +53,30 @@ function log(fn: string, tail: string, dep: number, [from, to] = ["SFO", "ORD"])
     dep - 3600
   );
 }
+
+/**
+ * What look-ups named for tomorrow's SFO-DEN flight, each number's own: the
+ * plane, the hours since, and whether a later look-up took it off. N222UA and
+ * N444UA have no Starlink, N333UA has.
+ */
+const EARLIER_LOOKUPS: Record<string, [tail: string, hoursAgo: number, withdrawn?: true][]> = {
+  UA720: [["N222UA", 2]],
+  // Close to a day old, and past one.
+  UA721: [["N222UA", 23.5]],
+  UA726: [["N222UA", 24.5]],
+  // Swapped since: the schedule holds N333UA (seeded below).
+  UA722: [["N222UA", 2]],
+  // Swapped since, as a newer look-up says.
+  UA723: [
+    ["N222UA", 5],
+    ["N333UA", 1],
+  ],
+  UA724: [
+    ["N222UA", 5],
+    ["N444UA", 1],
+  ],
+  UA725: [["N222UA", 2, true]],
+};
 
 function addRoute(fn: string, [from, to] = ["SFO", "ORD"]) {
   db.query(
@@ -96,6 +122,13 @@ beforeAll(() => {
     aircraftType: "Airbus A321-271NX",
   });
   addFleet(db, "N222UA", "negative", { aircraftType: "Boeing 757-224" });
+  addFleet(db, "N444UA", "negative", { aircraftType: "Boeing 757-224" });
+  addPlane(db, "N333UA", "Starlink", { aircraft: "Airbus A321-271NX" });
+  addFleet(db, "N333UA", "confirmed", {
+    verifiedWifi: "Starlink",
+    verifiedAt: now - DAY_SEC,
+    aircraftType: "Airbus A321-271NX",
+  });
   // UA600: ten flown days, no departure assigned ahead, so its odds open the page.
   for (let d = -10; d <= -1; d++) log("UA600", d >= -3 ? "N111UA" : "N222UA", at(d, 12));
   // UA650: the same days, and tomorrow's departure assigned, which leads.
@@ -129,6 +162,30 @@ beforeAll(() => {
   // it is priced from the share of the leg's types, still that leg's figure.
   for (let d = -10; d <= -1; d++) log("UA710", "N111UA", at(d, 14), ["SFO", "DEN"]);
   for (const d of [-2, -1]) log("UA710", "N222UA", at(d, 20), ["DEN", "ORD"]);
+  for (const [fn, seen] of Object.entries(EARLIER_LOOKUPS)) {
+    for (let d = -10; d <= -1; d++) {
+      log(fn, d >= -6 ? "N111UA" : "N222UA", at(d, 13), ["SFO", "DEN"]);
+      log(fn, "N111UA", at(d, 19), ["DEN", "ORD"]);
+    }
+    for (const [tail, hoursAgo, withdrawn] of seen) {
+      log(fn, tail, at(1, 16), ["SFO", "DEN"]);
+      db.query(
+        `UPDATE flight_assignment_log SET first_seen = ?1, last_seen = ?1, withdrawn_at = ?2
+          WHERE flight_number = ?3 AND tail_number = ?4 AND departure_time = ?5`
+      ).run(now - hoursAgo * 3600, withdrawn ? now - 600 : null, fn, tail, at(1, 16));
+    }
+    // The schedule holds the number's other flight that day, on a Starlink plane.
+    addFlight(db, "N111UA", fn, "DEN", at(1, 20), {
+      arrivalAirport: "ORD",
+      lastUpdated: now - 600,
+    });
+    addRoute(fn, ["SFO", "DEN"]);
+    addRoute(fn, ["DEN", "ORD"]);
+  }
+  addFlight(db, "N333UA", "UA722", "SFO", at(1, 16), {
+    arrivalAirport: "DEN",
+    lastUpdated: now - 600,
+  });
   addRoute("UA600");
   addRoute("UA650");
   addRoute("UA700", ["SFO", "DEN"]);
@@ -214,13 +271,15 @@ describe("an undated page asked about one leg", () => {
   });
 
   // An end the number flies no leg from or to narrows nothing: the opening
-  // reads as the bare page's, no leg named, the same figure.
+  // names no leg, over the figure for all of them.
   for (const query of ["?origin=LAX", "?destination=LAX"]) {
-    test(`an end on none of its legs (${query}) reads as the bare page`, async () => {
-      const whole = opening(await html("/check-flight/UA700"));
+    test(`an end on none of its legs (${query}) keeps the whole number's figure`, async () => {
       const lead = opening(await html(`/check-flight/UA700${query}`));
       expect(lead).toMatch(/^As of [A-Z][a-z]+ \d{1,2}, \d{4}, United Airlines flight UA700 has /);
-      expect(lead.match(ODDS)?.[1]).toBe(whole.match(ODDS)?.[1]);
+      // The bare page keeps it in its search description alone.
+      const bare = await html("/check-flight/UA700");
+      const described = bare.match(/<meta name="description" content="([^"]*)"/)?.[1] ?? "";
+      expect(lead.match(ODDS)?.[1]).toBe(described.match(ODDS)?.[1] ?? "none");
     });
   }
 
@@ -233,11 +292,13 @@ describe("an undated page asked about one leg", () => {
     expect(lead.match(ODDS)?.[1]).toBe(predictFlightFigure());
   });
 
-  test("the same number unscoped names no leg, and its figure differs from the leg's", async () => {
-    const whole = opening(await html("/check-flight/UA700"));
+  test("the same number unscoped names both legs, each with its own figure", async () => {
+    const whole = await html("/check-flight/UA700");
     const leg = opening(await html("/check-flight/UA700?origin=DEN&destination=ORD"));
-    expect(whole).toMatch(/^As of [A-Z][a-z]+ \d{1,2}, \d{4}, United Airlines flight UA700 has /);
-    expect(whole.match(ODDS)?.[1]).not.toBe(leg.match(ODDS)?.[1]);
+    expect(whole).toContain("UA700 covers two flights.");
+    expect(leg.match(ODDS)?.[1]).not.toBe(predictFlightFigure());
+    expect(legRows(whole)[1]).toEndWith(` ${leg.match(ODDS)?.[1]} chance`);
+    expect(whole).toMatch(/The chances weigh recent UA700 flights, as of [A-Z][a-z]+ \d{1,2}, /);
   });
 });
 
@@ -248,6 +309,63 @@ describe("an undated page that opens on an assigned departure", () => {
     expect(lead).toMatch(/^Yes: as of /);
     expect(lead).not.toContain("Starlink odds");
     expect(page).toMatch(/On other dates: (about \d{1,3}%|over 99%|under 1%) Starlink odds/);
+  });
+});
+
+describe("a page opened for one flight of a number whose other one is on a Starlink plane", () => {
+  const day = departureLocalDate("SFO", at(1, 16));
+  const lead = async (fn: string) =>
+    opening(await html(`/check-flight/${fn}?origin=SFO&destination=DEN`));
+
+  test("opens with the plane an earlier look-up named, as the route page and the dated page do", async () => {
+    const board = buildRouteFlightBoard(AIRLINES.UA, createReaderFactory(db)("UA"), "SFO", "DEN");
+    const row = board.flights.find((f) => f.flight_number === "UA720");
+    expect(row?.assignment).toMatchObject({ date: day, tail_number: "N222UA", starlink: "none" });
+    expect(await lead("UA720")).toContain("is assigned N222UA, ");
+    expect(await lead("UA720")).not.toContain("Starlink odds");
+    const dated = await html(`/check-flight/UA720/${day}?origin=SFO&destination=DEN`);
+    expect(dated).toContain("N222UA");
+    expect(dated).toContain("doesn't have Starlink");
+  });
+
+  test("a look-up close to a day old still names the plane, with the hour it was seen", async () => {
+    const seen = new Date((now - 23.5 * 3600) * 1000);
+    const day = seen.toLocaleDateString("en-US", { dateStyle: "medium", timeZone: "UTC" });
+    const said = await lead("UA721");
+    expect(said).toContain("is assigned N222UA, ");
+    expect(said).toContain(`as of ${day}, ${seen.toISOString().slice(11, 16)} UTC`);
+  });
+
+  test("a look-up more than a day old names no plane", async () => {
+    expect(await lead("UA726")).not.toContain("N222UA");
+    expect(await lead("UA726")).toContain("Starlink odds");
+  });
+
+  test("a plane swapped since gives way to the schedule's", async () => {
+    expect(await lead("UA722")).toContain("is assigned N333UA, ");
+    expect(await lead("UA722")).not.toContain("N222UA");
+  });
+
+  test("a plane swapped since gives way to a newer look-up's, with Starlink or without", async () => {
+    expect(await lead("UA723")).toContain("is assigned N333UA, ");
+    expect(await lead("UA724")).toContain("is assigned N444UA, ");
+    for (const fn of ["UA723", "UA724"]) expect(await lead(fn), fn).not.toContain("N222UA");
+  });
+
+  test("a plane that a later look-up took off the flight is not named", async () => {
+    expect(await lead("UA725")).not.toContain("N222UA");
+  });
+
+  test("only the page for that flight reads it: the whole number opens on the schedule's", async () => {
+    const no = (leg?: { origin: string; destination: string }) =>
+      storedNoOn(AIRLINES.UA, createReaderFactory(db)("UA"), "UA720", day, now, leg);
+    expect(no({ origin: "SFO", destination: "DEN" })?.segments.map((s) => s.tail_number)).toEqual([
+      "N222UA",
+    ]);
+    expect(no({ origin: "DEN", destination: "ORD" })).toBeNull();
+    expect(no()).toBeNull();
+    const other = opening(await html("/check-flight/UA720?origin=DEN&destination=ORD"));
+    expect(other).toContain("is assigned N111UA, ");
   });
 });
 

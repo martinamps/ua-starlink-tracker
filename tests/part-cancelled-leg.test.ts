@@ -27,6 +27,7 @@ import {
   bodyOf,
   jsonIsland,
   jsonOf,
+  legRows,
   makeFreshDb,
   mcpTool,
   readableText,
@@ -70,7 +71,7 @@ beforeEach(() => {
     addPlane(db, tail, "Starlink", { aircraft: "Boeing 737-900" });
     addFleet(db, tail, "confirmed", { verifiedWifi: "Starlink", verifiedAt: NOW - DAY });
   }
-  addPlane(db, NO);
+  addPlane(db, NO, "Panasonic");
   addFleet(db, NO, "negative", { verifiedWifi: "Viasat", verifiedAt: NOW - DAY });
 });
 afterEach(() => {
@@ -205,8 +206,13 @@ describe.each(BY)("the second leg cancelled, by the word of $by", ({ by, key, sa
       nowSec: NOW,
       zoneFor: () => undefined,
     };
-    const card = readableText(renderFlightAnswer(api as CheckFlightBody, ctx).html);
-    expect(card.match(/MCO → SFO|cancelled/g)).toEqual(["MCO → SFO", "cancelled"]);
+    const { html: drawn } = renderFlightAnswer(api as CheckFlightBody, ctx);
+    expect(legRows(drawn)[1]).toMatch(
+      key === "cancelled" ? /MCO → SFO.* Cancelled$/ : /MCO → SFO.* May be cancelled$/
+    );
+    // Below them, the plane's own details and the doubt: not a second line for it.
+    const below = readableText(drawn.split("</ul>")[1]);
+    expect(below).not.toMatch(/also flies|MCO → SFO.*MCO → SFO/s);
   });
 });
 
@@ -214,15 +220,15 @@ test("beside a cancelled leg, one with no plane yet keeps its sentence and its o
   flownTogether([0, 1, 2]);
   await cancel(1, "one plane");
   flies(0, NO);
-  const { api, text } = await everySurface();
+  const { api, html, text } = await everySurface();
   expect(api.legs.map((l: { origin: string }) => l.origin)).toEqual(["LAX", "MCO", "SFO"]);
   expect(api.legs[1]).not.toHaveProperty("probability");
   expect(api.legs[2]).toMatchObject({ scheduled: false, hasStarlink: null });
   expect(text.api).toContain(`This number may also fly ${PAIR(2)} that day`);
   expect(text.api).toContain(`Its ${PAIR(1)} leg may be cancelled.`);
   expect(text.api).not.toContain(`may also fly ${PAIR(1)}`);
-  expect(text.page).toMatch(
-    /UA1621 also flies SFO → SEA on some days\. If it does on Dec\s24, the chance of Starlink is /
-  );
-  expect(text.page).not.toContain("also flies MCO");
+  const rows = legRows(html);
+  expect(rows).toHaveLength(3);
+  expect(rows[1]).toMatch(/MCO → SFO.* May be cancelled$/);
+  expect(rows[2]).toMatch(/SFO → SEA · no schedule or plane yet About \d+% chance$/);
 });

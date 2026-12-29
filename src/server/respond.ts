@@ -75,8 +75,8 @@ export function html(
   return new Response(body, { status, headers });
 }
 
-/** A bodiless answer: 202 Accepted, 204 preflight. */
-export function empty(status: 202 | 204, headers: Record<string, string>): Response {
+/** A bodiless answer: 202 Accepted, 204 preflight, 499 a caller who has hung up. */
+export function empty(status: 202 | 204 | 499, headers: Record<string, string>): Response {
   return new Response(null, { status, headers });
 }
 

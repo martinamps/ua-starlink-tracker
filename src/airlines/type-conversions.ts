@@ -33,6 +33,10 @@ export interface TypeConversion {
   announced: string;
   /** First passenger flight, the airline's own date (YYYY-MM-DD, local). */
   firstFlight: string;
+  /** Who reported that the first flight flew. */
+  flown: { by: string; on: string; url: string };
+  /** How many of the old type are to be rebuilt, as reported. */
+  planned: string;
   /** The first flight's airports, in words. */
   firstRouteWords: string;
   /** The routes the airline named for the new type, in words. */
@@ -55,6 +59,16 @@ const UA_CRJ450: TypeConversion = {
   fromShort: "CRJ200",
   announced: "2026-12-16",
   firstFlight: "2026-12-18",
+  // "According to United Airlines, passenger service began December 18, 2026,
+  // between Chicago O'Hare … and South Bend"; "SkyWest expects to convert
+  // about 50 CRJ200s into CRJ450s by 2028, per a third-quarter regulatory
+  // filing."
+  flown: {
+    by: "TravelHost",
+    on: "2026-12-23",
+    url: "https://travel.yahoo.com/flights/articles/united-launches-41-seat-chicago-013300677.html",
+  },
+  planned: "SkyWest, which flies them, expects to convert about 50 by 2028",
   firstRouteWords: "Chicago O'Hare (ORD) to South Bend (SBN)",
   routesWords:
     "from Chicago to South Bend (SBN) and Fort Wayne (FWA), with more routes to be announced in 2027",
@@ -211,6 +225,10 @@ export function announcedType(
   };
 }
 
+/** "TravelHost reported on Dec 23, 2026": who says so, after the claim. */
+export const reportedWords = (conv: TypeConversion): string =>
+  `${conv.flown.by} reported on ${formatFactDate(conv.flown.on)}`;
+
 const tailsWord = (n: number) => (n === 1 ? "one" : `${n}`);
 
 /** The page's lead: the airline's word, then what we have verified. */
@@ -240,8 +258,8 @@ export function announcedFaq(m: AnnouncedType): Array<{ q: string; a: string }> 
       a: `${answer.headline} ${answer.sentence}`,
     },
     {
-      q: `When does the ${conv.short} start flying?`,
-      a: `${release} puts its first flight on ${formatFactDate(conv.firstFlight)}, ${conv.firstRouteWords}, and says it will first fly ${conv.routesWords}.`,
+      q: `When did the ${conv.short} start flying?`,
+      a: `Its first flight was on ${formatFactDate(conv.firstFlight)}, ${conv.firstRouteWords}, ${reportedWords(conv)}. ${release} says it will first fly ${conv.routesWords}.`,
     },
     {
       q: `Is the ${conv.short} a ${conv.fromShort}?`,

@@ -1,24 +1,31 @@
 /**
  * A United mainline flight that no Starlink plane is down to fly, at hours
  * whose schedule we hold, gets lower odds and the reason, in the same words
- * and with the same figure, on every surface that has made no live lookup.
+ * and with the same figure, on every surface, before a live lookup and after
+ * one that names no plane for it.
  *
  * On 22 reads of 13-23 Dec 2026 such flights flew with Starlink 8% of the time
  * inside 18 hours and 21% inside 40, while the pages showed 40% and 42%. The
  * other half of the rule is where nothing may change: a schedule not read as
- * far as the flight, Express, a lookup that ran, a plane found.
+ * far as the flight, Express, a plane found.
  */
 
 import type { Database } from "bun:sqlite";
 import { afterAll, beforeAll, beforeEach, describe, expect, setSystemTime, test } from "bun:test";
 import { SITES } from "../src/airlines/registry";
-import { setAssignmentFetcher } from "../src/api/flight-verdict";
+import { setAssignmentFetcher, setRouteFetcher } from "../src/api/flight-verdict";
 import { Fr24UnavailableError } from "../src/api/flightradar24-api";
 import { esc } from "../src/client/esc";
 import { renderResults } from "../src/client/route-planner";
 import { departureLocalDate } from "../src/database/assignment-log";
 import { createReaderFactory } from "../src/database/reader";
-import { type UnassignedWhy, unassignedNote, unassignedOdds } from "../src/outlook/unassigned-odds";
+import {
+  type UnassignedWhy,
+  unassignedAnswer,
+  unassignedNote,
+  unassignedNoteIn,
+  unassignedOdds,
+} from "../src/outlook/unassigned-odds";
 import { askedLegs, oddsWithoutPlane, predictLeg } from "../src/scripts/starlink-predictor";
 import { createApp } from "../src/server/app";
 import { addFleet, addPlane, jsonOf, makeFreshDb, mcpTool, readableText, req } from "./helpers";
@@ -66,6 +73,18 @@ describe("the figure", () => {
       "That's lower than its usual 45%: we know most of the flights United's Starlink planes are due to make around then, and this isn't one of them. Planes can still be swapped."
     );
     expect(note("removed")).toContain("has been taken off it");
+  });
+
+  test("the note is found again in an answer that carries it, and in no other", () => {
+    for (const why of ["never", "removed"] as const) {
+      const u = { why, usual: 0.45, tracked: 20 };
+      const said = `${unassignedAnswer(0.1, "UA1003", u, "United")} We have no ORD → SFO leg.`;
+      expect(unassignedNoteIn(said)).toBe(unassignedNote(u, "United"));
+    }
+    expect(unassignedNoteIn("About 45% of UA1003 flights. Planes can still be swapped.")).toBe(
+      undefined
+    );
+    expect(unassignedNoteIn(undefined)).toBeUndefined();
   });
 });
 
@@ -215,6 +234,19 @@ describe("the one place that lowers them", () => {
     expect(onDay(FLIGHT, TOMORROW, readAgain()).unassigned?.why).toBe("removed");
   });
 
+  test("past its listed time the odds stay low until the day is over: it may be hours late", () => {
+    busy([...WEEK, 2]);
+    takenOff();
+    readAgain();
+    const due = at(1, FLIGHT.hour);
+    const before = onDay(FLIGHT, TOMORROW, due - 60);
+    expect(before.unassigned?.why).toBe("removed");
+    for (const late of [60, 3 * HOUR]) {
+      expect(onDay(FLIGHT, TOMORROW, due + late)).toEqual(before);
+    }
+    expect(onDay(FLIGHT, TOMORROW, due + DAY).unassigned).toBeUndefined();
+  });
+
   test("still logged on it, with only the schedule row missing: that may be a short read", () => {
     busy(WEEK);
     log(FLIGHT, 1, "N111UA");
@@ -341,6 +373,21 @@ describe("every surface gives the one figure and the one reason", () => {
     expect(description).not.toContain(`${usualLabel()} chance`);
   });
 
+  test("the dated page once the flight is due out, with no word of it leaving", async () => {
+    const due = at(1, FLIGHT.hour);
+    const card = async (now: number) => {
+      setSystemTime(new Date(now * 1000));
+      return readableText(cardOf(await page(DATED)));
+    };
+    const chance = /About \d+% chance/;
+    const before = await card(due - 60);
+    expect(before).toContain("lower than its usual");
+    const after = await card(due + 2 * HOUR);
+    expect(after.match(chance)).toEqual(before.match(chance));
+    expect(after).toContain("lower than its usual");
+    expect(after).not.toContain("Check again closer to departure");
+  });
+
   test("the leg's own page", async () => {
     const card = readableText(cardOf(await page(`${DATED}?origin=SLC&destination=SEA`)));
     expect(card).toContain(`${label} chance`);
@@ -364,22 +411,109 @@ describe("every surface gives the one figure and the one reason", () => {
     expect(JSON.stringify(any)).toContain(note);
   });
 
-  test("/api/check-flight: usual odds after a lookup that found no plane, lower after a refused one", async () => {
-    const ask = () =>
-      jsonOf(app, `/api/check-flight?flight_number=${FLIGHT.fn}&date=${TOMORROW}`, UA);
-    setAssignmentFetcher(async () => []);
-    const ran = await ask();
-    expect(ran.prediction.probability).toBeCloseTo(usual().probability, 6);
-    expect(ran.message).not.toContain("lower than");
+  type Lookup = Parameters<typeof setAssignmentFetcher>[0];
+  /** What a live lookup may answer for the flight: its own leg on `tail`, or no such leg. */
+  const leg = (tail: string | null, pair = FLIGHT.pair) => ({
+    tail_number: tail,
+    aircraft_model: tail && "Boeing 737-900",
+    origin: pair[0],
+    destination: pair[1],
+    departure_time: at(1, FLIGHT.hour),
+    arrival_time: at(1, FLIGHT.hour) + 2 * HOUR,
+  });
+  const answering = (...legs: ReturnType<typeof leg>[]) => (async () => legs) as unknown as Lookup;
+  const refused = (async () => {
+    throw new Fr24UnavailableError("shed: budget");
+  }) as Lookup;
+  const api = (query = "") =>
+    jsonOf(app, `/api/check-flight?flight_number=${FLIGHT.fn}&date=${TOMORROW}${query}`, UA);
+  const tool = (args: Record<string, string> = {}) =>
+    mcpTool(app, UA, "check_flight", { flight_number: FLIGHT.fn, date: TOMORROW, ...args });
+  const LEG = { origin: "SLC", destination: "SEA" };
+  const noPlane: Array<[string, Lookup]> = [
+    ["lists nothing", answering()],
+    ["lists the flight without a plane", answering(leg(null))],
+    ["was refused", refused],
+  ];
 
-    app = createApp(db);
-    setAssignmentFetcher(async () => {
-      throw new Fr24UnavailableError("shed: budget");
+  for (const [what, lookup] of noPlane) {
+    test(`/api/check-flight and check_flight: the same after a lookup that ${what}`, async () => {
+      setAssignmentFetcher(lookup);
+      for (const [query, args] of [
+        ["", {}],
+        ["&origin=SLC&destination=SEA", LEG],
+      ] as const) {
+        const said = await api(query);
+        expect(said.hasStarlink).toBeNull();
+        expect(Math.round(said.prediction.probability * 100)).toBe(Number.parseInt(label, 10));
+        expect(said.message).toContain(note);
+        expect(Object.keys(said).filter((k) => k !== "leg")).toEqual([
+          "hasStarlink",
+          "confidence",
+          "prediction",
+          "message",
+          "flights",
+        ]);
+        const { text } = await tool(args);
+        expect(text).toContain(`${label} Starlink probability`);
+        expect(text).toContain(note);
+      }
     });
-    const refused = await ask();
-    expect(Math.round(refused.prediction.probability * 100)).toBe(Number.parseInt(label, 10));
-    expect(refused.message).toContain(note);
-    expect(Object.keys(refused).sort()).toEqual(Object.keys(ran).sort());
+  }
+
+  test("a lookup that names a plane for another leg alone leaves this one's low", async () => {
+    setAssignmentFetcher(answering(leg("N900UA", ["SEA", "ORD"])));
+    const said = await api("&origin=SLC&destination=SEA");
+    expect(Math.round(said.prediction.probability * 100)).toBe(Number.parseInt(label, 10));
+    expect(said.message).toContain(note);
+    // The assistants' words for a leg we hold nothing on give the reason too.
+    const { text } = await tool(LEG);
+    expect(text).toContain("leg unmatched");
+    expect(text).toContain(`${label} Starlink probability`);
+    expect(text).toContain(note);
+  });
+
+  // Its Wi-Fi unknown to us, or its registration unreadable. A test each: the
+  // log keeps the first, and would answer for the second.
+  for (const tail of ["N555UA", "=cmd()"]) {
+    test(`a plane named that we can't place (${tail}) gives the usual odds, as it did`, async () => {
+      setAssignmentFetcher(answering(leg(tail)));
+      const said = await api();
+      expect(said.prediction.probability).toBeCloseTo(usual().probability, 6);
+      expect(said.message).not.toContain("lower than its usual");
+    });
+  }
+
+  test("a plane named, with Starlink or without, answers yes or no", async () => {
+    setAssignmentFetcher(answering(leg("N900UA")));
+    expect((await api()).hasStarlink).toBe(false);
+    setAssignmentFetcher(answering(leg("N333UA")));
+    expect((await api()).hasStarlink).toBe(true);
+  });
+
+  test("odds brought under the line for better flights ask nobody for the route", async () => {
+    // Six of ten flights without Starlink: usual odds over 20%, lowered ones under.
+    db.query(
+      "UPDATE flight_assignment_log SET tail_number = 'N900UA', starlink = 0 WHERE flight_number = ? AND dep_date > '2026-12-16' AND departure_time < ?"
+    ).run(FLIGHT.fn, NOW);
+    db.query("DELETE FROM flight_routes").run();
+    app = createApp(db);
+    let asked = 0;
+    setAssignmentFetcher(answering());
+    setRouteFetcher(async () => {
+      asked++;
+      return [];
+    });
+    try {
+      const { pred, unassigned } = onDay();
+      expect(pred.probability).toBeLessThan(0.2);
+      expect(unassigned?.usual).toBeGreaterThan(0.2);
+      const { text } = await tool();
+      expect(text).toContain("lower than its usual");
+      expect(asked).toBe(0);
+    } finally {
+      setRouteFetcher(null);
+    }
   });
 
   // The page's real script over a stand-in document, asking our real API.
@@ -425,17 +559,17 @@ describe("every surface gives the one figure and the one reason", () => {
     return readableText(card.innerHTML);
   };
 
-  test("the open page's re-check: a refused lookup leaves the lower odds and their reason", async () => {
-    setAssignmentFetcher(async () => {
-      throw new Fr24UnavailableError("shed: budget");
+  for (const [what, lookup] of noPlane) {
+    test(`the open page reads the same after a lookup that ${what}`, async () => {
+      setAssignmentFetcher(lookup);
+      const text = await recheck();
+      expect(text).toContain(`${label} chance`);
+      expect(text).toContain(note);
     });
-    const text = await recheck();
-    expect(text).toContain(`${label} chance`);
-    expect(text).toContain(note);
-  });
+  }
 
-  test("and one that ran and found no plane gives the usual odds back, without it", async () => {
-    setAssignmentFetcher(async () => []);
+  test("and one that names a plane we can't place gives the usual odds back, without it", async () => {
+    setAssignmentFetcher(answering(leg("N555UA")));
     const text = await recheck();
     expect(text).toContain(`${usualLabel()} chance`);
     expect(text).not.toContain("lower than its usual");

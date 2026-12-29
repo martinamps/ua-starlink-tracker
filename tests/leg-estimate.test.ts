@@ -145,6 +145,17 @@ describe("legHistory", () => {
     expect(h.window).toEqual({ flights: 56, starlink: 14 });
   });
 
+  test("a plane last seen on it long before it left was assigned it, and counts as before", () => {
+    const last = draws.length - 1;
+    const some = draws.map((d, i) => (i === last ? { ...d, assigned: true as const } : d));
+    const told = legHistory(some, "America/Los_Angeles", NOW);
+    expect(told.recent.map((f) => f.assigned ?? false)).toEqual([true, ...Array(5).fill(false)]);
+    expect({ ...told, recent: [] }).toEqual({ ...h, recent: [] });
+    const row = { flight_number: "UA2278", probability: 0.75, n_observations: 56, history: told };
+    const html = oddsCellHtml(row as unknown as Parameters<typeof oddsCellHtml>[0]);
+    expect(html.match(/N14511<\/span><span class="truncate">was assigned</g)).toHaveLength(1);
+  });
+
   test("the odds cell wires its card through aria-describedby", () => {
     const row = {
       flight_number: "UA2278",
@@ -162,7 +173,7 @@ describe("legHistory", () => {
     expect(html).toContain('aria-describedby="odds-history-UA2278"');
     expect(html).toContain('id="odds-history-UA2278" role="tooltip" hidden');
     expect(html.match(/<rect class="oh-(track|none)"/g)?.length).toBe(8);
-    expect(html).toContain("56 flights, weighted to recent");
+    expect(html).toContain("56\u00a0recent\u00a0flights");
     expect(html).toContain("over 8 weeks");
     expect(html).toContain("↑");
     expect(html).toContain("Weighted toward recent flights.");

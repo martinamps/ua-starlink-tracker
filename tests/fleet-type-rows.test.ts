@@ -114,7 +114,7 @@ describe("a type row gives its page's count", () => {
     expect(row).toBeDefined();
     expect(page).toContain(row as string);
     expect(fleet).toMatch(
-      /737 MAX 9: \d+ of 30 with Starlink \(\d+%\)\. Alaska's own count, Oct 26, 2026/
+      /737 MAX 9: \d+ of 30 with Starlink \(\d+%\)\. Alaska's own count, Dec 1, 2026/
     );
     db.close();
   });

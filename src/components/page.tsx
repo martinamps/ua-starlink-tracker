@@ -36,7 +36,7 @@ import { HeaderStatStrip, PopularFlightsLinks, PopularRoutesLinks, ShareCardLink
 import { Faq, homeFaqItems, homeFaqSections } from "./faq";
 import { FlightSearchForm } from "./flight-search-form";
 import { AircraftList } from "./home/aircraft-list";
-import { countSplit, homeHeadline } from "./home/headline";
+import { countSplit, homeHeadline, homeOffer } from "./home/headline";
 import { HomeInAir, type HomeInAirData } from "./home/in-air";
 import { AirportBars } from "./home/rollout";
 import { HomeRouteSearch } from "./home/route-search";
@@ -80,6 +80,7 @@ interface PageProps {
   hubLinks?: HubHomeLinks;
   /** Hub only: the flight form's number, as typed (hubFormNumber). */
   typedFlightNumber?: string;
+  typedDate?: string;
   flownAirports?: HeroProps["flownAirports"];
   /** The tenant's programme headline (with partner fleets); replaces the
    * starlink/total pair in every count the page states. */
@@ -121,6 +122,7 @@ export function buildContentStats(input: {
     noun: programme?.noun,
     airlineCount: programme?.airlineCount,
     chartGaps: programme?.chartGaps,
+    chartTypes: programme?.chartTypes,
     chartRefused: programme?.chartRefused,
     partners: programme?.partners.map((p) => ({
       label: p.label,
@@ -232,15 +234,18 @@ function HomeTitle({ site, stats }: { site: SiteConfig; stats: ContentStats }) {
   const cfg = site.scope === "ALL" ? undefined : AIRLINES[site.scope];
   const headline =
     cfg && homeHeadline(cfg, stats.starlinkCount, stats.totalCount, stats.airlineCount);
-  if (!headline) return <>{site.brand.heading ?? site.brand.title}</>;
+  const counted = headline && {
+    name: headline.name,
+    line: `${headline.count} planes have Starlink${headline.owner ? `, per ${headline.owner}` : ""}`,
+  };
+  const head = (cfg && homeOffer(cfg, stats.starlinkCount)) ?? counted;
+  if (!head) return <>{site.brand.heading ?? site.brand.title}</>;
   return (
     <>
-      {headline.name}
+      {head.name}
       <span className="sr-only">: </span>
-      <span className="mt-1 block text-xl text-secondary sm:text-2xl">
-        {`${headline.count} planes have Starlink${headline.owner ? `, per ${headline.owner}` : ""}`}
-      </span>
-      {stats.split && !headline.owner && (
+      <span className="mt-1 block text-xl text-secondary sm:text-2xl">{head.line}</span>
+      {stats.split && !headline?.owner && (
         <>
           <span className="sr-only">: </span>
           <span className="mt-1 block text-sm font-normal text-muted">{stats.split}</span>
@@ -275,6 +280,7 @@ export default function Page({
   popularRoutes = [],
   hubLinks,
   typedFlightNumber,
+  typedDate,
   flownAirports,
   programme,
   fleetTypes,
@@ -381,6 +387,7 @@ export default function Page({
         recentInstalls={recentInstalls}
         hubLinks={hubLinks}
         typedFlightNumber={typedFlightNumber}
+        typedDate={typedDate}
         flownAirports={flownAirports}
         fleetTypes={fleetTypes}
         statSentence={site.scope !== "ALL" ? <StatSentence site={site} stats={stats} /> : null}

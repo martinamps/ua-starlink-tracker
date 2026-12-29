@@ -16,6 +16,7 @@ import type { SiteConfig } from "../airlines/registry";
 import { type FlightAnswer, datePassed, renderFlightAnswer } from "../client/flight-answer";
 import { type HangarReplayData, replayDate, spanDays } from "../client/hangar-replay";
 import { answerContext } from "../components/check-flight-page";
+import { pageLegPair } from "../components/check-flight/page-leg";
 import type { DatedAnswer, FlightFacts } from "../components/check-flight/types";
 import { usualAnswer } from "../components/check-flight/usual";
 import { type ReplayYear, importClause } from "../components/fleet/replay";
@@ -126,9 +127,11 @@ const ANSWER_FIGURE: Record<
 > = {
   yes: { figure: "Yes", tone: "success", caption: FLIGHT_QUESTION },
   probably: { figure: "Probably", tone: "info", caption: FLIGHT_QUESTION },
+  likely_yes: { figure: "Likely yes", tone: "info", caption: FLIGHT_QUESTION },
   // A yes for some legs prints those legs, never a bare yes.
   partial: { figure: null, tone: "warn", caption: "The leg we know has Starlink" },
   no: { figure: "No", tone: "neutral", caption: FLIGHT_QUESTION },
+  unconfirmed: { figure: "Not confirmed", tone: "warn", caption: FLIGHT_QUESTION },
   // A forecast prints its odds, never a yes.
   likely: { figure: null, tone: PROB_TIER_TONE.likely, caption: ODDS_CAPTION },
   maybe: { figure: null, tone: PROB_TIER_TONE.maybe, caption: ODDS_CAPTION },
@@ -180,7 +183,9 @@ function datedFlightShareAnswer(
     figure,
     tone: shape.tone,
     caption: answer.noLegs
-      ? `The ${legs.length > 1 ? "legs" : "leg"} we know ${legs.length > 1 ? "have" : "has"} no Starlink`
+      ? answer.tone === "unconfirmed"
+        ? `Starlink isn't confirmed on the ${legs.length > 1 ? "legs" : "leg"} we know`
+        : `The ${legs.length > 1 ? "legs" : "leg"} we know ${legs.length > 1 ? "have" : "has"} no Starlink`
       : legs.length > 1
         ? "Legs we know have Starlink"
         : shape.caption,
@@ -190,10 +195,10 @@ function datedFlightShareAnswer(
 
 function flightShareAnswer(flight: FlightFacts): ShareAnswer {
   const usual = usualAnswer(flight);
-  const route = flight.routes[0];
+  const route = pageLegPair(flight);
   return {
     subject: flight.flightNumber,
-    context: route ? `${route.departure_airport} to ${route.arrival_airport}` : null,
+    context: route ? `${route.origin} to ${route.destination}` : null,
     figure: usual.figure,
     tone: usual.tone,
     caption: usual.caption,

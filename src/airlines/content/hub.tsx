@@ -64,6 +64,41 @@ function namesAt(stage: Stage): string[] {
   });
 }
 
+/** "Planes done: JSX and Hawaiian's Airbus fleet. Mostly done: …": one line
+ * over every airline's stage, so it moves with them. "Planes", since without
+ * it "mostly done" read as either planes or flights. An airline that
+ * finished only a dated set of aircraft, with more due ("first 8 787s"), or
+ * that has Starlink only on a partner's, fits no part of it and is left to the
+ * list below. */
+export function stageLine(entries: readonly AirlineFactsEntry[] = AIRLINE_FACTS): string {
+  const at = (stage: Stage) => entries.filter((e) => factsStage(e).stage === stage);
+  const short = (e: AirlineFactsEntry) => e.shortName;
+  const done = at("Complete");
+  const whole = done.filter(
+    (e) => !completeScope(e.trackedCode) && !factsCompleteScope(e.statusLabel)
+  );
+  const scoped = done.flatMap((e) => {
+    const scope = completeScope(e.trackedCode);
+    return scope ? [`${e.shortName}'s ${scope}`] : [];
+  });
+  const lead = (names: string[], keep: number, more: string) =>
+    names.length > keep + 1
+      ? `${names.slice(0, keep).join(", ")} and ${names.length - keep} ${more}`
+      : list(names);
+  const finished = [...whole.map(short), ...scoped];
+  const mostly = at("Mostly done").map(short);
+  const installing = at("Installing").map(short);
+  const other = at("Not Starlink").map(short);
+  return [
+    finished.length > 0 && `Planes done: ${list(finished)}.`,
+    mostly.length > 0 && `Mostly done: ${list(mostly)}.`,
+    installing.length > 0 && `Installing: ${lead(installing, 3, "more")}.`,
+    other.length > 0 && `${lead(other, 1, "others")} chose other Wi-Fi.`,
+  ]
+    .filter(Boolean)
+    .join(" ");
+}
+
 function list(names: string[]): string {
   if (names.length <= 1) return names.join("");
   return `${names.slice(0, -1).join(", ")} and ${names[names.length - 1]}`;
@@ -177,7 +212,7 @@ function RouteComparePanel() {
           aria-label="From airport code"
           placeholder="From (SFO)"
           maxLength={3}
-          className="flex-1 min-w-0 font-mono text-sm px-3 py-2 bg-surface-elevated border border-neutral rounded text-primary placeholder-muted focus:outline-none focus:border-accent uppercase"
+          className="flex-1 min-w-0 font-mono text-base sm:text-sm px-3 py-2 bg-surface-elevated border border-neutral rounded text-primary placeholder-muted focus:outline-none focus:border-accent uppercase"
           required
         />
         <input
@@ -186,7 +221,7 @@ function RouteComparePanel() {
           aria-label="To airport code"
           placeholder="To (HNL)"
           maxLength={3}
-          className="flex-1 min-w-0 font-mono text-sm px-3 py-2 bg-surface-elevated border border-neutral rounded text-primary placeholder-muted focus:outline-none focus:border-accent uppercase"
+          className="flex-1 min-w-0 font-mono text-base sm:text-sm px-3 py-2 bg-surface-elevated border border-neutral rounded text-primary placeholder-muted focus:outline-none focus:border-accent uppercase"
           required
         />
         <button type="submit" className={buttonClass()}>
@@ -207,12 +242,12 @@ function RouteComparePanel() {
           </Fragment>
         ))}
       </div>{" "}
-      <div id="hub-compare-result" className="mt-3 hidden" />{" "}
+      <div id="hub-compare-result" aria-live="polite" className="mt-3 hidden" />{" "}
       <div
         id="hub-compare-footer"
         className="mt-3 text-xs font-mono text-muted leading-relaxed hidden"
       >
-        An airline appears once one of its Starlink planes has flown this route.{" "}
+        An airline gets odds only where we have lately seen its planes on this route.{" "}
         {/* Static href must be a real page: /route-planner 404s on the hub, and
             crawlers see this SSR value — client JS only rewrites it to the
             per-route URL after a comparison runs. */}
@@ -234,6 +269,7 @@ const HubHero = ({
   recentInstalls = [],
   hubLinks,
   typedFlightNumber,
+  typedDate,
   flownAirports,
 }: HeroProps) => {
   return (
@@ -254,6 +290,7 @@ const HubHero = ({
           id="hub-check-flight"
           mode="check-any"
           flightNumber={typedFlightNumber}
+          date={typedDate}
           flownAirports={flownAirports}
           prefillDate
           hideLabels
@@ -304,12 +341,9 @@ export const content: AirlineContent = {
       : null;
   },
 
-  intro: () => (
-    <>
-      {AIRLINE_FACTS.length} airlines, each with a dated source.{" "}
-      {countingMethodSentences(publicAirlines())}
-    </>
-  ),
+  // The airlines most people ask about, by stage: without it the first screen
+  // said nothing of Delta or Air France.
+  intro: () => stageLine(),
 
   Hero: HubHero,
 

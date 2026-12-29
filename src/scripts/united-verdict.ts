@@ -381,7 +381,7 @@ function settleConsensus(
     log.info(`${tail}${tag}: consensus ambiguous, verified_wifi cleared (${consensus.reason})`);
   } else if (clearOnAmbiguous) {
     (log.debug ?? log.info)(
-      `${tail}${tag}: consensus unsettled with no Starlink read, verified_wifi stays ${listing?.verified_wifi} (${consensus.reason})`
+      `${tail}${tag}: consensus unsettled on reads that can't clear it, verified_wifi stays ${listing?.verified_wifi} (${consensus.reason})`
     );
   }
   return consensus;
@@ -398,10 +398,15 @@ function settleConsensus(
  * whatever its Starlink history. The hourly reconcile writes nothing on an
  * unsettled consensus; this
  * keeps a check's settle from doing more on the same reads. A Starlink
- * verdict still clears, which leaves the tail counted, unverified.
+ * verdict clears too, which leaves the tail counted, unverified, but not on
+ * reads that all agree with it: once a tail has gone unread for longer than
+ * the window, its next Starlink read stands alone there, too few to settle
+ * on, and clearing on it called a confirmed plane unconfirmed until the
+ * second one, which then dated it as a new find.
  */
 function unsettledMayClear(listingWifi: string | null, consensus: WifiConsensus): boolean {
-  if (listingWifi === null || listingWifi === "Starlink") return true;
+  if (listingWifi === null) return true;
+  if (listingWifi === "Starlink") return consensus.starlinkPct < 1;
   return consensus.starlinkPct > 0;
 }
 

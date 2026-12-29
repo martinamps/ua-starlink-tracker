@@ -112,7 +112,7 @@ describe("MCP answers end with their live page", () => {
 
   test("a flight with no page, an error and an untracked carrier get no line", async () => {
     const unknown = await mcpTool(app, UA, "check_flight", {
-      flight_number: "UA9876",
+      flight_number: "UA2876",
       date: today(),
     });
     expect(unknown.text).not.toContain("utm_source=mcp");

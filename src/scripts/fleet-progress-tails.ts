@@ -23,6 +23,7 @@ import { COUNTERS, GAUGES, metrics, normalizeAirlineTag, withSpan } from "../obs
 import type { FleetProgressTailRow, FleetProgressTailState, PipelineEventRow } from "../types";
 import { type JobHandle, startJob } from "../utils/job-runner";
 import { info, error as logError, warn } from "../utils/logger";
+import { workbookStation } from "../utils/mod-stations";
 import { SHEET_FETCH_TIMEOUT_MS } from "../utils/utils";
 import { PROGRESS_SHEETS, type ProgressSegment, cleanTypeCode } from "./fleet-progress";
 
@@ -55,6 +56,9 @@ const COMPLETE_DISTANCE = 40;
 type InternalState = FleetProgressTailState | "complete";
 
 export type ProgressTailParsedRow = Omit<FleetProgressTailRow, "airline" | "fetched_at">;
+
+/** What the last read stored of a tail, as getFleetProgressTails gives it. */
+export type StoredTailRow = Pick<FleetProgressTailRow, "tail" | "state" | "mod_location">;
 
 export interface TailGridParse {
   /** Rows for states that passed the count gate (never includes complete). */
@@ -132,6 +136,40 @@ function withinTolerance(parsed: number, expected: number | null): boolean {
   return Math.abs(parsed - expected) <= Math.max(2, Math.ceil(expected * 0.25));
 }
 
+// How much worse the In Mod total may fit with the planes that stayed than
+// without them before it sends them back: colors and total drift by a tail or
+// two with no plane having moved.
+const COUNT_DRIFT = 2;
+
+/**
+ * Which tails at a "Future locations??" station are in the shop. The heading
+ * alone doesn't say: on 29 Dec 2026 nine planes stood under it, and the tab
+ * counted all nine as In Mod. So its own In Mod total decides, by the reading
+ * that comes closest. A tail that the last read had in the shop there gets the
+ * benefit of COUNT_DRIFT: its cell still says the same, and a total one off
+ * must not send it back to "queued", then tell its return as an arrival.
+ */
+function inShopAtFutureStations(
+  future: ProgressTailParsedRow[],
+  stored: StoredTailRow[],
+  count: { open: number; heldOut: number; expected: number | null }
+): ProgressTailParsedRow[] {
+  const { open, heldOut, expected } = count;
+  if (expected === null) return [];
+  // Any held-out tail may be one of the planes that the total counts.
+  const gap = (atFuture: number) => {
+    const missing = expected - open - atFuture;
+    return missing < 0 ? -missing : Math.max(0, missing - heldOut);
+  };
+  const inShop = new Map(
+    stored.filter((r) => r.state === "in_mod").map((r) => [r.tail, r.mod_location])
+  );
+  // Stored rows are read with their station already through workbookStation.
+  const stayed = future.filter((c) => inShop.get(c.tail) === workbookStation(c.mod_location));
+  const kept = gap(stayed.length) <= gap(0) + COUNT_DRIFT ? stayed : [];
+  return gap(future.length) < gap(kept.length) ? future : kept;
+}
+
 // The WB legend gives Verification needed and SAL (G1) the same green. A tail in
 // such a color takes the one reading its type column has room for, and none when
 // both or neither fit: on 2026-11-13 the 77W column was 1 In Mod, 0 Verification,
@@ -145,8 +183,13 @@ function settleSharedColor(
   return null;
 }
 
-/** Decode one tab's grid into validated per-tail pipeline rows. */
-export function parseProgressTailGrid(grid: GridCell[][], segment: ProgressSegment): TailGridParse {
+/** Decode one tab's grid into validated per-tail pipeline rows. `stored` is the
+ * tab's last read, for the tails at a future station (inShopAtFutureStations). */
+export function parseProgressTailGrid(
+  grid: GridCell[][],
+  segment: ProgressSegment,
+  stored: StoredTailRow[] = []
+): TailGridParse {
   const empty: TailGridParse = {
     rows: [],
     rejected: [],
@@ -302,17 +345,19 @@ export function parseProgressTailGrid(grid: GridCell[][], segment: ProgressSegme
   const rejected: TailGridParse["rejected"] = [];
   const accepted = new Set<FleetProgressTailState>();
   const inModParsed = tally.get("in_mod") ?? 0;
-  const scheduledParsed = tally.get("scheduled") ?? 0;
   const inModExpected = expected.get("in_mod") ?? null;
-  if (withinTolerance(inModParsed, inModExpected)) {
+  const future = candidates.filter((c) => c.state === "scheduled");
+  const inShop = inShopAtFutureStations(future, stored, {
+    open: inModParsed,
+    heldOut: heldOut.length,
+    expected: inModExpected,
+  });
+  if (
+    [0, inShop.length, future.length].some((n) => withinTolerance(inModParsed + n, inModExpected))
+  ) {
+    for (const c of inShop) c.state = "in_mod";
     accepted.add("in_mod");
     accepted.add("scheduled");
-  } else if (scheduledParsed > 0 && withinTolerance(inModParsed + scheduledParsed, inModExpected)) {
-    // The rollup counts tails already at a "Future locations??" station as In
-    // Mod: on 2026-09-20 the 738 and 739 columns reconcile only that way
-    // (MIA+ILN+RFD = 3, INT+INT+MLB = 3), so those stations have opened.
-    for (const c of candidates) if (c.state === "scheduled") c.state = "in_mod";
-    accepted.add("in_mod");
   } else {
     rejected.push({ state: "in_mod", parsed: inModParsed, expected: inModExpected });
   }
@@ -473,13 +518,11 @@ export async function runFleetProgressTailsSync(
 
       for (const sheet of PROGRESS_SHEETS) {
         try {
-          const parse = parseProgressTailGrid(
-            await fetchGrid(sheet.docId, sheet.gid, apiKey),
-            sheet.segment
-          );
+          const grid = await fetchGrid(sheet.docId, sheet.gid, apiKey);
           const oldRows = getFleetProgressTails(db, "UA").filter(
             (r) => r.segment === sheet.segment
           );
+          const parse = parseProgressTailGrid(grid, sheet.segment, oldRows);
           const refused = refusedGridReason(parse, oldRows);
           if (refused) {
             failed++;
@@ -503,14 +546,19 @@ export async function runFleetProgressTailsSync(
             const detail = parse.heldOut.map((h) => `${h.tail}@${h.station}?`).join(" ");
             warn(`fleet-progress-tails: ${sheet.segment} shared-color tails held out: ${detail}`);
           }
-          replaceFleetProgressTails(db, "UA", sheet.segment, parse.rows);
+          // One unit: the events come from the states that this read replaces, so
+          // if they are not stored, the old states have to stand for the next read.
+          const emitted = db
+            .transaction(() => {
+              replaceFleetProgressTails(db, "UA", sheet.segment, parse.rows);
+              return insertPipelineEvents(
+                db,
+                "UA",
+                diffPipelineEvents(oldRows, parse.rows, sheet.segment)
+              );
+            })
+            .immediate();
           written += parse.rows.length;
-
-          const emitted = insertPipelineEvents(
-            db,
-            "UA",
-            diffPipelineEvents(oldRows, parse.rows, sheet.segment)
-          );
           if (emitted > 0) {
             info(`fleet-progress-tails: ${sheet.segment} recorded ${emitted} pipeline events`);
           }

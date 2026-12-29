@@ -25,7 +25,7 @@ import {
 } from "../src/client/flight-answer";
 import { logFlightAssignments } from "../src/database/assignment-log";
 import { createApp } from "../src/server/app";
-import { addFleet, makeFreshDb, readableText, req, withDay } from "./helpers";
+import { addFleet, cardHeadline, makeFreshDb, readableText, req, withDay } from "./helpers";
 
 const UA = SITES.united.canonicalHost;
 const HOUR = 3600;
@@ -315,9 +315,7 @@ describe("through the app: the page as sent and what its script draws", () => {
     return {
       html,
       description: decode(html.match(/<meta name="description" content="([^"]*)"/)?.[1] ?? ""),
-      firstLine: readableText(
-        html.match(/<div id="flight-answer"[^>]*>.*?<h2[^>]*>(.*?)<\/h2>/s)?.[1] ?? ""
-      ),
+      firstLine: cardHeadline(html),
       config: config ? JSON.parse(config[1]) : null,
     };
   }

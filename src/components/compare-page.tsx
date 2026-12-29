@@ -17,7 +17,15 @@ import { FactsList, PhaseTable, type TypePhase } from "./airlines-page";
 import { StagePill, trackedStage } from "./atoms";
 import { TypeShareTable } from "./community-airline-page";
 import type { Link } from "./layout";
-import { ButtonLink, Eyebrow, PageHeader, PageShell, Panel, StatValue } from "./layout";
+import {
+  ButtonLink,
+  Eyebrow,
+  HUB_COMPARE_ANCHOR,
+  PageHeader,
+  PageShell,
+  Panel,
+  StatValue,
+} from "./layout";
 import { fmt, pct, shareLabel } from "./ui/format";
 import { Meter } from "./ui/meter";
 
@@ -205,7 +213,7 @@ export default function ComparePage({
           <Eyebrow className="mb-2">By route</Eyebrow>
           <p className="text-sm text-muted leading-relaxed">
             Compare airlines on a nonstop route with the{" "}
-            <a href="/" className="text-accent hover:underline">
+            <a href={`/#${HUB_COMPARE_ANCHOR}`} className="text-accent hover:underline">
               homepage route comparer
             </a>
             .

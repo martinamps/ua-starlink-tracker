@@ -18,7 +18,7 @@ import type {
   RecentInstall,
   ReportedInstall,
 } from "../types";
-import { reportedClause, takenBackSentences } from "../utils/reported-reason";
+import { panelClause, takenBackSentences } from "../utils/reported-reason";
 import { PROVIDER_LABEL } from "./fleet/providers";
 import type { Link } from "./layout";
 import { ClientScriptTag, EYEBROW, PANEL, PageHeader, PageShell, SECTION } from "./layout";
@@ -33,12 +33,22 @@ import {
 import { tailHref } from "./tail-link";
 import { fmt, monthDay, shortDate } from "./ui/format";
 
+export interface ReportedWord {
+  word: string;
+  /** Said in place of the row's own reason. */
+  why?: string;
+}
+
 interface NewlyEquippedPageProps {
   site: SiteConfig;
   installs: RecentInstall[];
   /** Sheet listings our own check has not confirmed. Rendered apart from
    * `installs` and never counted; empty on every tenant without a sheet. */
   reported?: ReportedInstall[];
+  /** By tail, the word that plane's own page answers with (tailWord), and the
+   * hangar note that leads it there: the panel's rows open with them, so a row
+   * and its page never part. */
+  reportedWords?: Record<string, ReportedWord>;
   /** United planes seen leaving a fit line that no list names yet: likely,
    * never counted, and apart from both lists (getLikelyShopExits). */
   likely?: LikelyShopExitRow[];
@@ -198,8 +208,9 @@ export const REPORTED_PANEL_ROWS = 20;
 function ReportedRow({
   site,
   row,
+  answer = { word: "Not confirmed" },
   airlineName,
-}: { site: SiteConfig; row: ReportedInstall; airlineName: string }) {
+}: { site: SiteConfig; row: ReportedInstall; answer?: ReportedWord; airlineName: string }) {
   const operator = operatorLabel(row.OperatedBy, airlineName);
   return (
     <div
@@ -219,9 +230,11 @@ function ReportedRow({
         ) : null}
       </div>
       <div className="text-xs text-muted mt-1">
-        Not confirmed: {reportedClause(row)}
-        {row.observed_at ? `, last checked ${monthDay(row.observed_at)}` : ""}.
-        {takenBackSentences(row, AIRLINES[row.airline]?.verifySite)}
+        {answer.word}: {answer.why ?? panelClause(row, Date.now() / 1000)}
+        {row.observed_wifi && row.last_read_at && !answer.why
+          ? `, last checked ${monthDay(row.last_read_at)}`
+          : ""}
+        .{takenBackSentences(row, AIRLINES[row.airline]?.verifySite)}
       </div>
     </div>
   );
@@ -274,10 +287,14 @@ function LikelySection({ site, likely }: { site: SiteConfig; likely: LikelyShopE
   );
 }
 
+/** Planes on their first day on the sheet (listingsOnFirstDay): the newest find there is, so they lead the page. */
+export const FRESH_TITLE = "New on the community sheet";
+
 export default function NewlyEquippedPage({
   site,
   installs,
   reported,
+  reportedWords = {},
   likely,
   airlines,
   firstFlights,
@@ -286,18 +303,48 @@ export default function NewlyEquippedPage({
   currentPath,
 }: NewlyEquippedPageProps) {
   const scopeCode = site.scope !== "ALL" ? site.scope : null;
-  const dek = scopeCode
-    ? `The latest ${AIRLINES[scopeCode].shortName} aircraft on our Starlink list, newest first.`
-    : "The latest aircraft on our Starlink lists across tracked airlines, newest first.";
   const grouped = airlines
     .map((a) => ({ cfg: a, rows: installs.filter((i) => i.airline === a.code) }))
     .filter((g) => g.rows.length > 0);
+  // One cap for both lists: reportedWords (server/app.ts) covers these rows alone.
+  const shown = reported?.slice(0, REPORTED_PANEL_ROWS) ?? [];
+  const fresh = shown.filter((r) => r.first_day);
+  const held = shown.filter((r) => !r.first_day);
+  const more = (reported?.length ?? 0) - shown.length;
+  const reportedRow = (r: ReportedInstall) => (
+    <ReportedRow
+      site={site}
+      key={r.TailNumber}
+      row={r}
+      answer={reportedWords[r.TailNumber]}
+      airlineName={airlines.find((a) => a.code === r.airline)?.name ?? r.airline}
+    />
+  );
+  const dek = !scopeCode
+    ? "The latest aircraft on our Starlink lists across tracked airlines, newest first."
+    : fresh.length > 0
+      ? `${AIRLINES[scopeCode].shortName} aircraft new on the community sheet, then the latest on our Starlink list.`
+      : `The latest ${AIRLINES[scopeCode].shortName} aircraft on our Starlink list, newest first.`;
 
   return (
     <PageShell site={site} currentPath={currentPath} pageLinks={pageLinks}>
       <PageHeader title="Newly equipped aircraft" dek={dek}>
         <MonthAccountLinks months={accountMonths} />
       </PageHeader>
+
+      {fresh.length > 0 && (
+        <section className={SECTION}>
+          <div className={PANEL}>
+            <div className={EYEBROW}>{FRESH_TITLE}</div>
+            <p className="text-sm text-muted mb-3">
+              The community fleet sheet lists {fresh.length === 1 ? "this" : "these"} aircraft with
+              Starlink. {fresh.length === 1 ? "It is" : "They are"} not in our count yet: a listing
+              counts once it has stood for a full day and nothing speaks against it.
+            </p>
+            {fresh.map(reportedRow)}
+          </div>
+        </section>
+      )}
 
       <section className={SECTION}>
         <div className={PANEL}>
@@ -360,32 +407,22 @@ export default function NewlyEquippedPage({
         <section className={SECTION}>
           <div className={PANEL}>
             <div className={EYEBROW}>Reported, not yet confirmed</div>
-            {reported.length === 0 ? (
+            {held.length + more === 0 ? (
               <p className="text-sm text-muted">
                 None right now. An aircraft that the community fleet sheet lists with Starlink shows
-                here while it isn't in our count: on its first day on the sheet, or while something
-                speaks against the listing.
+                here if it isn't in our count after its first day on the sheet.
               </p>
             ) : (
               <>
                 <p className="text-sm text-muted mb-3">
                   The community fleet sheet lists these aircraft with Starlink. They are not in our
-                  count: they are new on the sheet, or something speaks against the listing, like
-                  our own check of the airline's site. Each row says what. An airline's site can
-                  take several days to show a new install. A plane moves to the list above once
-                  nothing holds it back.
+                  count, and each row says why. An airline's site can take several days to show a
+                  new install. A plane moves to the list above once nothing holds it back.
                 </p>
-                {reported.slice(0, REPORTED_PANEL_ROWS).map((r) => (
-                  <ReportedRow
-                    site={site}
-                    key={r.TailNumber}
-                    row={r}
-                    airlineName={airlines.find((a) => a.code === r.airline)?.name ?? r.airline}
-                  />
-                ))}
-                {reported.length > REPORTED_PANEL_ROWS && (
+                {held.map(reportedRow)}
+                {more > 0 && (
                   <p className="text-sm text-secondary mt-3">
-                    And {fmt(reported.length - REPORTED_PANEL_ROWS)} more, all in{" "}
+                    And {fmt(more)} more, all in{" "}
                     <a href="/api/mismatches" className="text-accent hover:underline">
                       the full list
                     </a>

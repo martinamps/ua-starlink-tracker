@@ -1,13 +1,13 @@
 // The hub's flight form, on its home page and on the airline pages that carry
-// it: what it shows a traveller it asks for an aircraft type, and what it says
-// to a browser that runs no scripts.
+// it: what it shows a traveller it asks for an aircraft type, and where it
+// leads in a browser that runs none of its script.
 
 import type { Database } from "bun:sqlite";
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
 import { hubLookupAirlines, siteForAirline } from "../src/airlines/registry";
 import { AIRLINE_FACTS } from "../src/airlines/rollout-facts";
 import { createApp } from "../src/server/app";
-import { bodyOf, elementAttrs, openSnapshot, readableText } from "./helpers";
+import { bodyOf, elementAttrs, openSnapshot, readableText, req } from "./helpers";
 
 const HUB = "airlinestarlinktracker.com";
 
@@ -26,8 +26,8 @@ const page = async (path: string, host = HUB) => {
 };
 
 // The form asked SAS's traveller for an aircraft type with "Airbus A350-1000"
-// as its example, a type SAS's answer never mentions; and with scripts off it
-// reloaded the page and said nothing.
+// as its example, a type SAS's answer never mentions; and with its script off
+// or not yet arrived it reloaded the page and said nothing.
 describe("the hub's flight form", () => {
   const typeRuled = hubLookupAirlines().flatMap((a) =>
     a.statementRule?.by === "type" ? [{ cfg: a, rule: a.statementRule }] : []
@@ -70,22 +70,34 @@ describe("the hub's flight form", () => {
     }
   });
 
-  test("says, with scripts off, that it needs them, right under the form", async () => {
+  test("answers with no script too: the form's own address leads to the answer's page", async () => {
+    const day = new Date(Date.now() + 3 * 86_400_000).toISOString().slice(0, 10);
+    const sent = async (q: Record<string, string>) => {
+      const r = await app.dispatch(req(`/check-flight?${new URLSearchParams(q)}`, HUB));
+      expect(r.status, JSON.stringify(q)).toBe(302);
+      return r.headers.get("location") ?? "";
+    };
     for (const path of await formPaths()) {
-      const html = await page(path);
-      const after = html.slice(html.indexOf("</form>", html.indexOf(`id="${formId(path)}"`)));
-      const note = after.match(/^<\/form>\s*(?:<!-- -->)?\s*<noscript>([\s\S]*?)<\/noscript>/)?.[1];
-      expect(note, path).toBeDefined();
-      expect(note, path).toContain('data-flight-search-noscript=""');
-      expect(readableText(note ?? ""), path).toMatch(/needs JavaScript.*shows no answer/);
+      const form = elementAttrs(await page(path), formId(path));
+      expect([form.action, form.method], path).toEqual(["/check-flight", "GET"]);
     }
-    // An airline's own site's form is a plain GET that answers without scripts.
-    for (const host of ["unitedstarlinktracker.com", "alaskastarlinktracker.com"]) {
-      for (const path of ["/", "/check-flight"]) {
-        const r = await bodyOf(app, path, host);
-        if (r.status === 200)
-          expect(r.text, host + path).not.toContain("data-flight-search-noscript");
-      }
+    for (const typed of ["qr 9999", "SK909", "EI105"]) {
+      const to = await sent({ flight_number: typed, date: day });
+      expect(to).toBe(`/check-flight/${typed.replace(" ", "").toUpperCase()}/${day}`);
+      const said = readableText(
+        (await page(to)).match(/data-served-answer=""[^>]*>([\s\S]*?)<p |$/)?.[1] ?? ""
+      );
+      expect(said.length, typed).toBeGreaterThan(20);
+      expect(said, typed).not.toContain("JavaScript");
     }
+    // What the airline asked for comes along, and two airports go to their page.
+    expect(await sent({ flight_number: "SK909", date: day, aircraft_type: "A320neo" })).toBe(
+      `/check-flight/SK909/${day}?aircraft_type=A320neo`
+    );
+    expect(await sent({ flight_number: "sfo to hnl", date: day })).toMatch(/\/routes\/SFO-HNL$/);
+    // Words with no flight in them are told so, on a page of their own.
+    const none = await bodyOf(app, await sent({ flight_number: "hello", date: day }), HUB);
+    expect(none.status).toBe(404);
+    expect(readableText(none.text)).toMatch(/holds no flight number/);
   });
 });

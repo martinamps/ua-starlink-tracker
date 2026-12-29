@@ -7,7 +7,14 @@
 
 import { beforeAll, describe, expect, test } from "bun:test";
 import { SITES } from "../src/airlines/registry";
-import { type CheckAnyBody, checkAnyHtml, plainWords } from "../src/client/flight-search";
+import { hubRouteAirlines } from "../src/api/hub-route-board";
+import {
+  type CheckAnyBody,
+  HUB_ROUTE_NAMES,
+  checkAnyAnswerHtml,
+  checkAnyHtml,
+  plainWords,
+} from "../src/client/flight-search";
 import { HUB_CHECK_ANCHOR, primaryNavLinks } from "../src/components/layout";
 import { createApp } from "../src/server/app";
 import { bodyOf, elementAttrs, jsonOf, openSnapshot } from "./helpers";
@@ -68,6 +75,20 @@ describe("hub answers read in plain words; the API keeps its own", () => {
     expect(page).not.toContain("Tracked:");
     expect(page).toContain(`We don't check ${d.airline_info?.airline} flights.`);
     expect(page).toContain(`We check flights on ${tracked[0]}`);
+  });
+
+  test("a refused number may be a partner's: the rule, and the airlines a route lists", async () => {
+    expect(HUB_ROUTE_NAMES).toEqual(hubRouteAirlines().map((a) => a.shortName));
+    const print = { community: false, tracked, notes: {}, pages: {}, example: "UA1736" };
+    const answer = async (fn: string) => words(checkAnyAnswerHtml(await ask(fn), print, fn, LATER));
+    for (const fn of ["AC3900", "VA8326"]) {
+      expect(await answer(fn), fn).toContain(
+        "If your booking says “operated by” United, Hawaiian or Alaska, type that flight's two airport codes instead, like IAH-FRA."
+      );
+    }
+    for (const fn of ["UA123", "QR9999", "MAX", "nonsense"]) {
+      expect(await answer(fn), fn).not.toContain("operated by”");
+    }
   });
 
   test("an airline code nobody has", async () => {

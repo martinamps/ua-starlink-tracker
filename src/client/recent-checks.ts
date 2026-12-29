@@ -32,6 +32,7 @@
 import { canonicalFlightInput } from "../airlines/flight-input";
 import { EYEBROW_TEXT, PANEL_PAD, SURFACE } from "../components/ui/box-classes";
 import { labelPhrase, monthDay, wholeDates } from "../components/ui/format";
+import { answerPath } from "./answer-path";
 import { esc } from "./esc";
 import { ANSWER_TONES, type AnswerTone, answerHeadlineClass } from "./flight-answer";
 import {
@@ -43,6 +44,7 @@ import {
   checkPageHref,
   hubAnswerPath,
 } from "./flight-search";
+import { inTime } from "./timed-fetch";
 import { countRowView, rowKind } from "./view-count";
 
 export const RECENT_KEY = "recent_checks_v1";
@@ -322,6 +324,7 @@ export function checkedWhen(
 const WAS: Record<string, string> = {
   yes: "the answer was a yes",
   probably: 'the answer was "probably"',
+  likely_yes: 'the answer was "likely yes"',
   partial: "the answer was a yes for some of its legs",
   no: "the answer was a no",
   unknown: "we weren't sure yet",
@@ -331,6 +334,7 @@ const WAS: Record<string, string> = {
 const WAS_FORECAST: Record<string, string> = {
   yes: "the answer was a yes",
   probably: 'the answer was "probably"',
+  likely_yes: 'the answer was "likely yes"',
   likely: "the forecast was likely",
   maybe: "the forecast was a maybe",
   unlikely: "the forecast was unlikely",
@@ -478,17 +482,6 @@ const idLine = (c: RecentCheck, nowSec: number) =>
   [c.f, monthDay(c.d, nowSec), ...(c.o && c.a ? [`${c.o} → ${c.a}`] : []), ...(c.t ? [c.t] : [])]
     .map(esc)
     .join(" · ");
-
-/** The flight's own page on this site, with its date and leg. */
-export function answerPath(c: Pick<RecentCheck, "f" | "d" | "o" | "a">): string {
-  const leg = new URLSearchParams();
-  if (c.o) leg.set("origin", c.o);
-  if (c.a) leg.set("destination", c.a);
-  const query = leg.toString();
-  // Joined at run time so the bundle holds no address template a crawler can
-  // lift and request (see tailPagePath in flight-answer.ts).
-  return `${["", "check-flight", encodeURIComponent(c.f), encodeURIComponent(c.d)].join("/")}${query ? `?${query}` : ""}`;
-}
 
 /** What a hub row asked besides the number, as its answer page's address
  * carries it (HUB_ANSWER_QUERY). */
@@ -653,10 +646,12 @@ export async function askAirlineSite(
   if (c.a) leg.set("destination", c.a);
   const query = leg.toString();
   const path = [...ANSWER_PATH, encodeURIComponent(c.f), encodeURIComponent(c.d)].join("/");
-  const res = await fetch(`${path}${query ? `?${query}` : ""}`);
-  if (!res.ok) return null;
-  const body: unknown = await res.json();
-  return isRowAnswer(body) ? body : null;
+  return inTime(async (signal) => {
+    const res = await fetch(`${path}${query ? `?${query}` : ""}`, { signal });
+    if (!res.ok) return null;
+    const body: unknown = await res.json();
+    return isRowAnswer(body) ? body : null;
+  });
 }
 
 /** The hub's answer for one flight, as its flight box asks; null for a
@@ -670,8 +665,10 @@ export async function askHub(
   if (c.o) params.set("origin", c.o);
   if (c.a) params.set("destination", c.a);
   if (c.t) params.set("aircraft_type", c.t);
-  const res = await fetch(`${path}?${params}`);
-  const body = (await res.json()) as CheckAnyBody;
+  const body = await inTime(async (signal) => {
+    const res = await fetch(`${path}?${params}`, { signal });
+    return (await res.json()) as CheckAnyBody;
+  });
   return body && typeof body === "object" && !body.error ? body : null;
 }
 

@@ -89,13 +89,12 @@ const whichPlanes = (s: ContentStats): ReactNode => {
   );
 };
 
-const UAHero = ({ site, stats, fleetTypes }: HeroProps) => {
+const UAHero = ({ stats, fleetTypes }: HeroProps) => {
   const types = fleetTypes?.();
   return (
     <RolloutPanel
       stats={stats}
       noun="United aircraft in the rollout"
-      countInTitle={homeHeadline(siteAirline(site), stats.starlinkCount, stats.totalCount) !== null}
       segments={[
         { label: "United Express", n: express(stats).starlink, total: express(stats).total },
         { label: "Mainline", n: mainline(stats).starlink, total: mainline(stats).total },
@@ -125,7 +124,8 @@ export const content: AirlineContent = {
     ...(s.asOf ? [<span key="updated">Updated {s.asOf}</span>] : []),
   ],
 
-  // The H1's count and share, dated, in the hero's own words for what it counts.
+  // The H1's count with its total and share, dated, in the hero's own words for
+  // what it counts.
   opening: (s, site) => {
     const headline = homeHeadline(siteAirline(site), s.starlinkCount, s.totalCount);
     if (!headline || !s.asOf) return null;
@@ -171,7 +171,7 @@ export const content: AirlineContent = {
           <p>
             No, not yet. {pct(s.starlinkCount, s.totalCount)} of the {fmt(s.totalCount)} planes we
             count have it, so it depends on the plane assigned to your flight. United Express
-            flights (UA3000 to UA6999) are the likeliest to have it.
+            flights (UA3000 to UA6379) are the likeliest to have it.
           </p>{" "}
           <p className="mt-2">
             United's figures and ours can differ, and both can be true: we don't count the same
@@ -270,8 +270,8 @@ export const content: AirlineContent = {
                   widebodies have it.
                 </>
               )}{" "}
-              Widebody installs began with UA14, Newark to London on a Boeing 777-200, on June 22,
-              2026. In{" "}
+              The first widebody customer flight with it was UA14, Newark to London on a Boeing
+              777-200, on June 22, 2026. In{" "}
               <a
                 href={UA_WIDEBODY_RELEASE}
                 target="_blank"
@@ -329,12 +329,7 @@ export const content: AirlineContent = {
       items: [
         {
           q: "Is United Starlink Wi-Fi free?",
-          a: () => (
-            <p>
-              Yes. It's free for MileagePlus members, and MileagePlus is free to join. There are no
-              tiers or data caps.
-            </p>
-          ),
+          a: () => <p>Yes. It's free for MileagePlus members, and MileagePlus is free to join.</p>,
         },
         {
           q: "How fast is Starlink Wi-Fi on United?",

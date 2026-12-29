@@ -4,6 +4,7 @@ import {
   UNCONFIRMED_SCHEDULE_HOLD_SEC,
   dropUnconfirmedSchedule,
   getAllStarlinkPlanes,
+  getMovedTailDue,
   getNextCommunityFleetTailNeedingFlights,
   getNextFleetTailNeedingFlights,
   getRosterLapTailDue,
@@ -152,7 +153,8 @@ async function pollTailFlights(
           outcome = "empty";
         } else {
           debug(`Found ${flights.length} upcoming flights for ${tailNumber}`);
-          const held = updateFlights(db, tailNumber, flights);
+          const landed = read.filter((f) => f.landed);
+          const held = updateFlights(db, tailNumber, flights, landed);
           span.setTag("flights.held_overlapping", held);
           if (held > 0) {
             metrics.distribution(DISTRIBUTIONS.UPCOMING_OVERLAP_HELD, held, {
@@ -384,7 +386,30 @@ export async function checkNewPlanes(db: Database): Promise<number> {
  * the running loop makes per tick. */
 export const FLIGHT_UPDATER_INTERVAL_MS = 22.5 * 1000;
 
-export type QueueTier = "starlink" | "slow_lap" | "roster_lap" | "fleet" | "community";
+export type QueueTier = "starlink" | "moved" | "slow_lap" | "roster_lap" | "fleet" | "community";
+
+/**
+ * At most one main-queue read in this many goes to a moved plane.
+ *
+ * A look-up is a visitor's to make, and a crawler's, so the share must hold
+ * whatever they ask for. One in five stretches everyone else's round by a
+ * quarter at worst, about two hours on the eight or so it takes, and only if
+ * finds keep coming for that whole round: otherwise their number sets the
+ * cost, not the share. At one in ten, some moved planes waited up to 40
+ * minutes (27 Dec 2026).
+ */
+export const MOVED_TAIL_ONE_IN = 5;
+
+/** Main-queue reads since the last moved plane's; none yet reads as enough. In
+ * memory: a restart lets one through early, and the finds are in the table. */
+const readsSinceMoved = new WeakMap<Database, number>();
+
+function movedTailInTurn(db: Database): string | null {
+  const since = readsSinceMoved.get(db) ?? MOVED_TAIL_ONE_IN - 1;
+  const moved = since >= MOVED_TAIL_ONE_IN - 1 ? getMovedTailDue(db) : null;
+  readsSinceMoved.set(db, moved ? 0 : since + 1);
+  return moved;
+}
 
 /**
  * The one tail this tick polls, or none.
@@ -399,7 +424,11 @@ export type QueueTier = "starlink" | "slow_lap" | "roster_lap" | "fleet" | "comm
  *    a tail due, so a tier that waits for it to run dry never runs.
  * 3. Otherwise the main queue, stalest first, so no airline starves behind
  *    the UA/AS DateFound-ordered block. The two laps take only their own
- *    tail counts a lap; every other tick is its.
+ *    tail counts a lap; every other tick is its. A plane that a look-up has
+ *    since found elsewhere (getMovedTailDue) goes ahead of the stalest, for
+ *    one read in MOVED_TAIL_ONE_IN. It only takes the place of a read that is
+ *    due, and the queue always has one due (see 4), so it changes whose turn
+ *    it is and not how many there are.
  * 4. The roster fallbacks, only when the main queue has nothing due. That is
  *    never while a lap outlasts needsFlightCheck's longest wait.
  */
@@ -411,7 +440,9 @@ export function pickNextTail(db: Database): { tail: string | null; tier: QueueTi
   if (roster) return { tail: roster, tier: "roster_lap" };
 
   for (const tail of getStarlinkTailsByCheckAge(db)) {
-    if (needsFlightCheck(db, tail)) return { tail, tier: "starlink" };
+    if (!needsFlightCheck(db, tail)) continue;
+    const moved = movedTailInTurn(db);
+    return moved ? { tail: moved, tier: "moved" } : { tail, tier: "starlink" };
   }
 
   const recent = recentlyAttemptedFleetTails();

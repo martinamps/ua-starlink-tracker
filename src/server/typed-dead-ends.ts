@@ -65,17 +65,18 @@ export function checkPageFor(flight: TypedFlight, date: string | null): string |
 }
 
 /** Where another airline's flight is answered, seen from a single-airline
- * site: its own live tracker by name, else the hub's check without naming it
+ * site: its own live tracker by name, else the hub's answer without naming it
  * (a tenant never names an airline whose site is not public). */
 export function flightElsewhere(flight: TypedFlight, date: string | null): FlightElsewhere {
   const page = checkPageFor(flight, date);
+  const hub = `https://${SITES.airline.canonicalHost}/check-flight/${flight.flightNumber}`;
   return page
     ? {
         kind: "sister",
         href: page,
         label: `Check ${flight.flightNumber} on the ${flight.cfg.shortName} Starlink Tracker`,
       }
-    : { kind: "hub", href: `https://${SITES.airline.canonicalHost}/`, label: "all-airlines site" };
+    : { kind: "hub", href: date ? `${hub}/${date}` : hub, label: "all-airlines site" };
 }
 
 /** The airlines we track, for a flight of one we don't. */
@@ -94,9 +95,12 @@ export function typedTail(raw: string): string | null {
   return looksLikeValidTailNumber(tail) ? tail : null;
 }
 
-/** A word and a short number: some airline's flight, by callsign or by name. */
+/** A code, callsign or name and a short number: some airline's flight. */
 export function looksLikeAFlight(raw: string): boolean {
-  return /^[A-Z]{3,}\d{1,4}$/.test(canonicalFlightInput(raw));
+  const fn = canonicalFlightInput(raw);
+  return (
+    /^[A-Z]{3,}\d{1,4}$/.test(fn) || CANONICAL_FLIGHT_PERMALINK.test(stripFlightNumberZeros(fn))
+  );
 }
 
 /** Digits alone where a flight goes, completed with the site's own code the

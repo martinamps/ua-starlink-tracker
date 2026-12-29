@@ -79,6 +79,7 @@ import {
   recordSilentRun,
 } from "../database/reader-hold";
 import { recordSourceFailure, recordSourceSuccess } from "../database/source-health";
+import { writeQatar } from "../database/until-write";
 import { COUNTERS, metrics, normalizeAirlineTag, withSpan } from "../observability";
 import { airportLocalDate } from "../utils/airport-tz";
 import {
@@ -375,16 +376,15 @@ function changeOwnRead(
   owner: string,
   change: (p: ReadProgress) => ReadProgress | null
 ): boolean {
-  return db
-    .transaction(() => {
-      const p = readProgress(db);
-      if (!p || p.owner !== owner || p.done) return false;
-      const changed = change(p);
-      if (!changed) return false;
-      writeProgress(db, changed);
-      return true;
-    })
-    .immediate();
+  const take = db.transaction(() => {
+    const p = readProgress(db);
+    if (!p || p.owner !== owner || p.done) return false;
+    const changed = change(p);
+    if (!changed) return false;
+    writeProgress(db, changed);
+    return true;
+  });
+  return writeQatar(db, () => take.immediate());
 }
 
 function cutVerdict(p: ReadProgress | null, nowMs: number): ResumeVerdict {
@@ -806,7 +806,7 @@ export async function ingestQatarSchedule(
         recordQatarFetchCoverage(db, origin, destination, date, writeSec);
         changeOwnRead(db, runId, (p) => ({ ...p, ok: p.ok + 1 }));
       });
-      tx();
+      writeQatar(db, () => tx());
       if (delayMs > 0) await sleep(delayMs);
     }
   }

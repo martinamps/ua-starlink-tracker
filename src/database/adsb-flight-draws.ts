@@ -24,6 +24,7 @@
  */
 
 import type { Database } from "bun:sqlite";
+import { tailEquippedSql } from "./sql/equipped";
 import { DAY_SEC } from "./sql/windows";
 
 export interface AdsbFlightDraw {
@@ -342,6 +343,26 @@ export function getAdsbFlightDrawsOnPair(
     .all(origin, destination, sinceTs) as PlacedAdsbFlightDraw[];
 }
 
+/** Did the sweep see one of United's Starlink planes on the ground at both ends
+ * of a pair since `sinceTs`, either way round? A plane put on a flight after we
+ * last read its schedule is in no log. */
+export function starlinkDrawOnPair(
+  db: Database,
+  origin: string,
+  destination: string,
+  sinceTs: number
+): boolean {
+  if (!hasDrawsTable(db)) return false;
+  const arm = `SELECT 1 FROM adsb_flight_draws ad
+     WHERE ad.origin = ? AND ad.destination = ? AND ad.first_seen >= ?
+       AND ${tailEquippedSql("ad.tail_number", "'UA'")}`;
+  return (
+    db
+      .query(`${arm} UNION ALL ${arm} LIMIT 1`)
+      .get(origin, destination, sinceTs, destination, origin, sinceTs) !== null
+  );
+}
+
 export function pruneAdsbFlightDraws(db: Database, now: number): void {
   db.query("DELETE FROM adsb_flight_draws WHERE last_seen < ?").run(
     now - ADSB_FLIGHT_DRAW_RETENTION_DAYS * DAY_SEC
@@ -375,7 +396,7 @@ export function getAdsbFlightDrawsFor(
   if (!hasDrawsTable(db)) return [];
   return db
     .query(
-      `SELECT flight_number, tail_number, first_seen, last_seen
+      `SELECT flight_number, tail_number, first_seen, last_seen, origin, destination, landed_at
        FROM adsb_flight_draws WHERE flight_number = ? AND first_seen >= ?
        ORDER BY first_seen`
     )

@@ -3,13 +3,12 @@
  * plane reads "Yes", and so does a card whose every leg does; the time line
  * under the headline once printed the ranking's own share (95%, the swap
  * allowance) beside that Yes, which reads as a second answer. It now reads
- * from the legs as shown: no percent when every leg says Yes, and a Yes leg
- * counts all its hours on a mixed card. Ranking is untouched.
+ * from the legs as shown, with no percent of its own, and a Yes leg counts all
+ * its hours on a mixed card. Ranking is untouched.
  */
 
 import { describe, expect, test } from "bun:test";
 import { renderResults } from "../src/client/route-planner";
-import { probLabel } from "../src/components/ui/format";
 
 type LegIn = { route: string; fn: string; p: number; h: number; confirmed?: boolean };
 
@@ -74,20 +73,20 @@ describe("planner card: one answer per flight", () => {
       { route: "DEN-ORD", fn: "UA1234", p: 0.5, h: 2.0 },
     ]);
     // 2.0h × 1 + 2.0h × 0.5 of 4.0h: the legs as shown, not the ranking's 0.95.
-    expect(timeLine(html)).toBe("~3.0h of ~4.0h flying expected on Starlink (75%)");
+    expect(timeLine(html)).toBe("~3.0h of ~4.0h flying expected on Starlink");
     // Headline is the joint of the legs as shown (1 × 50%); the legs print Yes and 50%.
-    expect(percents(html)).toEqual(["50%", "75%", "50%"]);
+    expect(percents(html)).toEqual(["50%", "50%"]);
     expect(html).toContain('">Yes</span>');
   });
 
-  test("a card with no confirmed leg keeps the figure it is ranked by", () => {
+  test("a card with no confirmed leg keeps the hours it is ranked by", () => {
     const legs = [
       { route: "SFO-DEN", fn: "UA488", p: 0.8, h: 2.5 },
       { route: "DEN-ORD", fn: "UA1234", p: 0.6, h: 2.4 },
     ];
     const it = itinerary(legs);
     expect(timeLine(card(legs))).toBe(
-      `~${it.expected_starlink_hours.toFixed(1)}h of ~4.9h flying expected on Starlink (${probLabel(it.expected_starlink_hours / it.total_flight_hours)})`
+      `~${it.expected_starlink_hours.toFixed(1)}h of ~4.9h flying expected on Starlink`
     );
   });
 

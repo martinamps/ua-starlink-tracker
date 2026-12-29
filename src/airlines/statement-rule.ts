@@ -6,6 +6,7 @@
  * verdict.
  */
 
+import { isPartnerNumber, partnerWifiUnknown } from "./partner-numbers";
 import type { AirlineConfig, StatementRule, TypeStatementRule } from "./registry";
 import { formatFactDate } from "./rollout-facts";
 import { statedTypeEcho } from "./stated-type";
@@ -16,7 +17,8 @@ import { statedTypeEcho } from "./stated-type";
  *    every flight in its dates.
  *  - needs_route: no schedule is held, so the flight number alone can't be
  *    placed on a route; the caller is asked for both airports.
- *  - not_covered: the route is one the statement doesn't speak for.
+ *  - not_covered: the route is one the statement doesn't speak for, or the
+ *    flight is a partner airline's by its number or its route (`partner`).
  *  - needs_type: it depends on the aircraft. The statement is about one
  *    aircraft type and none was stated: the caller is asked for the type their
  *    booking shows. Or it is about a whole fleet that a newer aircraft has
@@ -44,10 +46,14 @@ export interface StatementAnswer {
   /** The aircraft type the caller stated, as it may be printed back; null
    * for a route rule and when none was stated. */
   statedType: string | null;
+  /** A partner airline flies the number, or the route for this airline. */
+  partner?: true;
   sentence: string;
 }
 
 export interface StatementAsk {
+  /** The ticket number ("EI7113"): its block can be a partner airline's. */
+  flightNumber?: string;
   origin?: string | null;
   destination?: string | null;
   /** The aircraft type the caller's booking shows, for a type rule. */
@@ -70,10 +76,13 @@ function typeOutcome(rule: TypeStatementRule, stated: string | null): StatementO
 function outcomeOf(
   rule: StatementRule,
   ask: StatementAsk,
-  stated: string | null
+  stated: string | null,
+  partner: boolean
 ): StatementOutcome {
   if (ask.today > rule.validThrough) return "outside_dates";
   if (ask.date && (ask.date < rule.asOf || ask.date > rule.validThrough)) return "outside_dates";
+  // Neither airports nor a type would bring such a flight an answer.
+  if (partner) return "not_covered";
   if (rule.by === "type") return typeOutcome(rule, stated);
   // Every flight under the airline's own number: nothing is asked for.
   if (rule.by === "fleet") {
@@ -90,9 +99,16 @@ export function statementAnswer(
   const rule = cfg.statementRule;
   const statedType =
     rule.by === "type" && ask.aircraftType ? statedTypeEcho(ask.aircraftType) || null : null;
-  const outcome = outcomeOf(rule, ask, statedType);
   const route =
     ask.origin && ask.destination ? { origin: ask.origin, destination: ask.destination } : null;
+  const partnerNumber =
+    ask.flightNumber && isPartnerNumber(ask.flightNumber) ? ask.flightNumber : null;
+  const flownBy =
+    rule.by === "route" && route ? (rule.flownBy?.(route.origin, route.destination) ?? null) : null;
+  const routeCaution =
+    rule.by === "route" && route ? rule.cautionFor?.(route.origin, route.destination) : null;
+  const partnerFlies = partnerNumber !== null || flownBy !== null;
+  const outcome = outcomeOf(rule, ask, statedType, partnerFlies);
   const when = formatFactDate(rule.asOf);
   const reported = rule.by === "fleet" ? rule.saidBy : undefined;
   const except = rule.by === "fleet" ? rule.except : undefined;
@@ -111,10 +127,16 @@ export function statementAnswer(
       case "likely":
         return rule.by === "type"
           ? `Likely yes. That holds only if ${rule.typeName} that ${cfg.name} itself flies is on the flight. ${said}. ${rule.caution ? `${rule.caution}. ` : ""}We go by the aircraft type you gave and nothing else: we hold no ${cfg.name} schedule, so we can't check which aircraft flies it. An aircraft ${partner} is not covered, whatever its type, and an aircraft change can alter the answer.`
-          : `Likely yes. ${said}. That holds for flights ${cfg.name} itself operates, not for a flight ${partner}, and a last-minute aircraft change can alter it.${reported ? ` We hold that statement as ${reported.reportedBy} reported it, not from ${cfg.name}'s own pages.` : ""}`;
+          : `Likely yes. ${said}. That holds for flights ${cfg.name} itself operates, not for a flight ${partner}, and a last-minute aircraft change can alter it.${routeCaution ? ` ${routeCaution}.` : ""}${reported ? ` We hold that statement as ${reported.reportedBy} reported it, not from ${cfg.name}'s own pages.` : ""}`;
       case "needs_route":
         return `${said}. ${beyond}. We hold no ${cfg.name} schedule, so a flight number alone can't be placed on a route: give the origin and destination airports to get an answer for this flight.`;
       case "not_covered":
+        if (partnerFlies) {
+          const whose = partnerNumber
+            ? `No yes or no for ${partnerNumber}. ${partnerWifiUnknown(partnerNumber)}`
+            : `No yes or no for ${route?.origin} → ${route?.destination}. ${flownBy} flies it for ${cfg.name}, and we can't tell which Wi-Fi a partner's plane has.`;
+          return `${whose} ${said}. That is about ${cfg.name}'s own planes.`;
+        }
         return `No yes or no for ${route?.origin} → ${route?.destination}. ${said}. ${beyond}. We apply its words only to ${rule.by === "route" ? rule.coversLabel : ""}: that limit is our choice, not the airline's.`;
       case "needs_type":
         if (except) {
@@ -134,7 +156,14 @@ export function statementAnswer(
           : `No yes or no for this date. ${said}. We apply that to flights from ${when} through ${through}, ${rule.validThroughReason}.`;
     }
   })();
-  return { outcome, rule, route, statedType, sentence };
+  return {
+    outcome,
+    rule,
+    route,
+    statedType,
+    ...(partnerFlies && outcome === "not_covered" ? { partner: true as const } : {}),
+    sentence,
+  };
 }
 
 /** The additive wire key. `answer` and `aircraft_type` are the only parts
@@ -145,6 +174,7 @@ export function statementWireField(a: StatementAnswer): Record<string, unknown> 
   return {
     airline_statement: {
       answer: a.outcome,
+      ...(a.partner ? { partner: true } : {}),
       quote: a.rule.quote,
       as_of: a.rule.asOf,
       source: { label: a.rule.source.label, url: a.rule.source.url },

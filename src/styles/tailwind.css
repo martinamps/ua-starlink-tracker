@@ -62,6 +62,15 @@
    output a function of what renders. */
 @source not "../../tests";
 
+/* WebKit draws a search field its own way. In its Linux port, up to 2.44 at
+   least, that left out the field's own background: /fleet's light text sat on
+   white. Drawn from our styles alone, it is the same field in every engine. */
+@layer base {
+  input[type="search"] {
+    appearance: none;
+  }
+}
+
 /* Homepage flight pills: thousands per render, so one short class instead of a
    dozen repeated utilities. The custom colors are spelled as their variables
    because they are index.html rules, not Tailwind utilities @apply can reach,
@@ -1198,5 +1207,34 @@
     .rank-place {
       max-width: min(10rem, 100% - 0.5rem);
     }
+  }
+}
+
+/* A browser without color-mix() (Safari before 16.2, so every iPhone that ends
+   at iOS 15) gets the whole colour where a tint of it is written. Under text of
+   that same colour nothing was left to read: Check, Find flights and the picked
+   day were plain blue blocks. There each tint that text sits on becomes the
+   raised surface, and its border or ring still carries the colour. "Listed"
+   takes the accent's dark shade, so that it never passes for "confirmed", and
+   stands first, since the pipeline's squares (.pipe-*) win over it above.
+   tests/tints-without-color-mix.test.ts keeps the list whole. */
+@supports not (color: color-mix(in lab, red, red)) {
+  .wifi-starlink-listed,
+  .bar-verif {
+    background: var(--color-accent-dim);
+  }
+  .bg-accent\/20,
+  .hover\:bg-accent\/10:hover,
+  .hover\:bg-accent\/30:hover,
+  .aria-pressed\:bg-accent\/20[aria-pressed="true"],
+  .bg-success\/10,
+  .bg-warn\/5,
+  .pipe-mod,
+  .pipe-verif,
+  .pipe-chip-mod,
+  .pipe-chip-verif,
+  .tail-sl:target,
+  .tail-dim:target {
+    background: var(--color-surface-elevated);
   }
 }

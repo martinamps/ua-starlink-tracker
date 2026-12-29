@@ -30,10 +30,11 @@ import {
   detectAirline,
   ensureAirlinePrefix,
   normalizeAirlineFlightNumber,
+  slotFlightKey,
 } from "../airlines/flight-number";
 import { AIRLINES, type AirlineConfig } from "../airlines/registry";
 import type { Flight } from "../types";
-import { airportLocalDate, icaoToIata } from "../utils/airport-tz";
+import { airportLocalDate, icaoToIata, matchesLocalDate } from "../utils/airport-tz";
 import { isRegistration } from "../utils/outside-text";
 import type { FlightAssignmentRow } from "./database";
 import { type AssignmentWrite, noteAssignmentWrites } from "./flight-notice";
@@ -54,7 +55,7 @@ import {
 } from "./sql/equipped";
 import { airlineIn, firstReadStampSql, placeholders, scheduleReadRow } from "./sql/fragments";
 import { listedSinceSql } from "./sql/listed-not-counted";
-import { DAY_SEC } from "./sql/windows";
+import { DAY_SEC, SAME_DEPARTURE_SEC } from "./sql/windows";
 
 export const ASSIGNMENT_LOG_DDL = `
   CREATE TABLE IF NOT EXISTS flight_assignment_log (
@@ -182,6 +183,9 @@ export interface AssignmentLogRow {
   /** `starlink` is 1 for a plane no reading of ours has settled on Starlink to
    * this day: it was listed, and a reader is told "probably". */
   starlink_unverified?: true;
+  /** `starlink` is 1 for a plane our list alone counts, at an airline whose yes
+   * says so (withListedOnly): a reader is told "likely". */
+  starlink_listed?: true;
   /** The day that count ended, at the fit line's own calendar (YYYY-MM-DD). */
   starlink_taken_back_on?: string;
 }
@@ -409,23 +413,30 @@ type ScheduledLeg = Pick<
   "departure_airport" | "arrival_airport" | "departure_time" | "arrival_time"
 >;
 
+type NumberedLeg = ScheduledLeg & Pick<Flight, "flight_number">;
+
 /** No scheduled leg is longer: how far back one still in the air can have left. */
 const LONGEST_LEG_SEC = 20 * 3600;
 
 /**
  * A read of the tail's schedule that puts it somewhere else than on a leg the
- * log holds, before that leg was due to land: the plane was taken off it, and
- * the row is stamped as a lookup's withdrawal is. When the flight goes to a
- * plane we don't follow no newer row replaces this one, so once the departure
- * time passed the old plane was told as having flown it (UA793, 22 Dec 2026:
- * N37532 was read on other flights 22 minutes after the departure time).
+ * log holds: the plane was taken off it, and the row is stamped as a lookup's
+ * withdrawal is. When the flight goes to a plane we don't follow no newer row
+ * replaces this one, so once the departure time passed the old plane was told
+ * as having flown it (UA793, 22 Dec 2026: N37532 was read on other flights 22
+ * minutes after the departure time).
  *
  * A leg merely missing from the read is left alone, since the source also
- * gives short answers. `listed` is all the read returned; `standing` the legs
- * stored from it. A leg goes only where the plane can't have flown both: it
+ * gives short answers. `listed` is every leg the read has ahead; `standing`
+ * the legs stored from it. A leg goes only where the plane can't have flown both: it
  * overlaps a standing leg, or, with the missing legs put back in the day, the
  * standing leg next to it leaves from, or lands at, another airport.
- * A leg due to have landed is never judged: a read drops those as flown.
+ *
+ * A leg due to have landed is judged only by a read that also names the legs
+ * the plane flew (`landed`), which may be this one. It goes only where it
+ * overlaps a leg of that read and the two don't run on from each other, which
+ * would make the overlap a delay: UA5771 and UA5333 left Denver 21 minutes
+ * apart, and N632SY's page listed both.
  * Seen on the leg again, the tail's stamp clears. Returns the flights changed.
  */
 export function withdrawReplacedLegs(
@@ -433,30 +444,55 @@ export function withdrawReplacedLegs(
   tail: string,
   listed: readonly ScheduledLeg[],
   standing: readonly ScheduledLeg[],
-  now: number
+  now: number,
+  landed?: readonly NumberedLeg[]
 ): AssignmentWrite[] {
   const departure = (l: ScheduledLeg) => `${icaoToIata(l.departure_airport)}|${l.departure_time}`;
   const read = new Set(listed.map(departure));
+  // A landed leg too: one that came down elsewhere may name another arrival.
+  // By its number as well, since two flights often leave an airport at the same
+  // minute, and a plane moved from one to the other flew only the second.
+  const named = (l: NumberedLeg) => `${departure(l)}|${slotFlightKey(l.flight_number)}`;
+  const flew = new Set(landed?.map(named));
   const missing = (
     db
       .query(
         `SELECT rowid AS id, flight_number, dep_date, departure_airport, arrival_airport,
                 departure_time, arrival_time
          FROM flight_assignment_log
-         WHERE tail_number = ? AND departure_time > ? AND arrival_time > ?
+         WHERE tail_number = ? AND departure_time > ? AND arrival_time > departure_time
            AND arrival_airport IS NOT NULL AND last_seen < ? AND withdrawn_at IS NULL`
       )
-      .all(tail, now - LONGEST_LEG_SEC, now, now) as Array<
+      .all(tail, now - LONGEST_LEG_SEC, now) as Array<
       ScheduledLeg & AssignmentWrite & { id: number }
     >
-  ).filter((l) => !read.has(departure(l)));
+  ).filter((l) => !read.has(departure(l)) && !flew.has(named(l)));
   if (missing.length === 0) return [];
   const isStanding = new Set(standing);
   const overlaps = (a: ScheduledLeg, b: ScheduledLeg) =>
     a.departure_time < b.arrival_time && b.departure_time < a.arrival_time;
   const connects = (from: ScheduledLeg | undefined, to: ScheduledLeg | undefined) =>
     !from || !to || icaoToIata(from.arrival_airport) === icaoToIata(to.departure_airport);
-  let kept = missing.filter((l) => !standing.some((s) => overlaps(l, s)));
+  const isOver = (l: ScheduledLeg) => l.arrival_time <= now;
+  const runsOn = (a: ScheduledLeg, b: ScheduledLeg) =>
+    a.departure_time <= b.departure_time ? connects(a, b) : connects(b, a);
+  // By route, since a retimed flight has another departure time.
+  const flown = (l: ScheduledLeg) =>
+    landed?.some(
+      (f) =>
+        icaoToIata(f.departure_airport) === icaoToIata(l.departure_airport) &&
+        icaoToIata(f.arrival_airport) === icaoToIata(l.arrival_airport) &&
+        Math.abs(f.departure_time - l.departure_time) < SAME_DEPARTURE_SEC
+    );
+  const replacedAfter = missing.filter(
+    (l) =>
+      isOver(l) &&
+      landed &&
+      !flown(l) &&
+      [...standing, ...landed].some((s) => overlaps(l, s) && !runsOn(l, s))
+  );
+  const ahead = missing.filter((l) => !isOver(l));
+  let kept = ahead.filter((l) => !standing.some((s) => overlaps(l, s)));
   // One leg gone can leave the one before it with nowhere to land.
   for (let before = -1; before !== kept.length; ) {
     before = kept.length;
@@ -467,7 +503,7 @@ export function withdrawReplacedLegs(
       return connects(next(i - 1), l) && connects(l, next(i + 1));
     });
   }
-  const replaced = missing.filter((l) => !kept.includes(l));
+  const replaced = [...replacedAfter, ...ahead.filter((l) => !kept.includes(l))];
   const stamp = db.query("UPDATE flight_assignment_log SET withdrawn_at = ? WHERE rowid = ?");
   for (const l of replaced) stamp.run(now, l.id);
   return replaced;
@@ -487,7 +523,9 @@ export interface ReturnedDeparture {
  * lookup no longer vouches for it. The row is stamped, not deleted, since the
  * Watch feed's swap history reads it; getListedSightings skips a stamped row,
  * and seeing the tail on the departure again clears the stamp. A departure the
- * lookup did not return at all withdraws nothing: absence is not a swap.
+ * lookup did not return at all withdraws nothing: absence is not a swap. One
+ * retimed past midnight is returned, under its next date: there too, another
+ * tail on it takes this one off.
  * `now` is when the lookup was fetched, so a cached one replayed later
  * withdraws no sighting made after it.
  */
@@ -521,29 +559,50 @@ export function withdrawUnreturnedSightings(
       : tailsAt(unplaced, r.departure_time);
     if (r.tail_number) tails.add(r.tail_number);
   }
+  type Logged = {
+    id: number;
+    departure_airport: string;
+    dep_date: string;
+    departure_time: number | null;
+    tail_number: string;
+    departed_at: number | null;
+  };
+  const wentPastMidnight = (row: Logged): boolean => {
+    const { departure_time: was, departed_at } = row;
+    const origin = icaoToIata(row.departure_airport);
+    if (was === null || departed_at || placed.has(departureKey(origin, row.dep_date))) return false;
+    const later = returned.filter(
+      (r) =>
+        icaoToIata(r.origin) === origin &&
+        r.departure_time > was &&
+        r.departure_time - was < SAME_DEPARTURE_SEC
+    );
+    return (
+      later.length > 0 && later.every((r) => r.tail_number && r.tail_number !== row.tail_number)
+    );
+  };
   const a = airlineIn(airlines);
   try {
     const rows = db
       .query(
-        `SELECT rowid AS id, departure_airport, dep_date, departure_time, tail_number
+        `SELECT rowid AS id, departure_airport, dep_date, departure_time, tail_number, departed_at
          FROM flight_assignment_log
          WHERE ${a.sql} AND flight_number IN (${placeholders(variants)})
            AND last_seen <= ? AND withdrawn_at IS NULL`
       )
-      .all(...a.params, ...variants, now) as Array<{
-      id: number;
-      departure_airport: string;
-      dep_date: string;
-      departure_time: number | null;
-      tail_number: string;
-    }>;
+      .all(...a.params, ...variants, now) as Logged[];
     const stamp = db.query("UPDATE flight_assignment_log SET withdrawn_at = ? WHERE rowid = ?");
     for (const row of rows) {
       const returnedAt = [
         placed.get(departureKey(row.departure_airport, row.dep_date)),
         row.departure_time === null ? undefined : unplaced.get(row.departure_time),
       ];
-      if (returnedAt.some((tails) => tails && !tails.has(row.tail_number))) stamp.run(now, row.id);
+      if (
+        returnedAt.some((tails) => tails && !tails.has(row.tail_number)) ||
+        wentPastMidnight(row)
+      ) {
+        stamp.run(now, row.id);
+      }
     }
   } catch {}
 }
@@ -951,36 +1010,65 @@ export function getLoggedDepartures(
   return rows.filter(printable);
 }
 
+/** Flight numbers, any airline's and as stored, by the rows we hold of them for a date. */
+export interface HeldFlightNumbers {
+  /** With a schedule row in the day's window. */
+  scheduled: ReadonlySet<string>;
+  /** With a sighting in the window that may stand in for a schedule row
+   * (getListedSightings). */
+  sighted: ReadonlySet<string>;
+  /** With one of either that departs on the date itself. Legs of other days
+   * join a date only as the later legs of one that does (legsOnFlightDate). */
+  onDate: ReadonlySet<string>;
+  /** Logged for the date (getAssignmentHistory). */
+  logged: ReadonlySet<string>;
+}
+
 /**
- * Every flight number, for any airline and spelling, with a schedule row or a
- * log row departing in [start, end), or a log row for local date `depDate`:
- * the rows a dated flight check with no lookup reads (assignmentRowsOn's
- * schedule and sightings, storedTailSightings' history), so a number none of
- * whose spellings is here reads no plane that day. A planner asking about some
- * thousands of numbers reads this once rather than each number's rows.
+ * The numbers whose rows a dated flight check with no lookup reads: those
+ * departing in [start, end) and those logged for local date `depDate`. A
+ * planner asking about some thousands of numbers reads this once rather than
+ * each number's rows.
  */
 export function getHeldFlightNumbers(
   db: Database,
   depDate: string,
   start: number,
   end: number
-): Set<string> {
-  // A row's local date is within two days of its departure's UTC date, so the
-  // dep_date index bounds the scan by departure time too.
-  const rows = db
+): HeldFlightNumbers {
+  const scheduled = db
     .query(
-      `SELECT flight_number FROM upcoming_flights
-       WHERE departure_time >= ?1 AND departure_time < ?2
-       UNION
-       SELECT flight_number FROM flight_assignment_log
-       WHERE dep_date = ?3
-          OR (dep_date >= ?4 AND dep_date <= ?5
-              AND departure_time >= ?1 AND departure_time < ?2)`
+      `SELECT flight_number, departure_airport, departure_time FROM upcoming_flights
+       WHERE departure_time >= ? AND departure_time < ?`
     )
-    .all(start, end, depDate, utcDate(start - 2 * DAY_SEC), utcDate(end + 2 * DAY_SEC)) as {
-    flight_number: string;
-  }[];
-  return new Set(rows.map((r) => r.flight_number));
+    .all(start, end) as LoggedLeaving[];
+  // CROSS JOIN keeps the listed tails outermost, a look each in the log's tail index.
+  const sighted = db
+    .query(
+      `SELECT l.flight_number, l.departure_airport, l.departure_time
+       FROM starlink_planes sp
+       CROSS JOIN flight_assignment_log l ON l.tail_number = sp.TailNumber
+       WHERE ${SIGHTING_SQL}`
+    )
+    .all(start, end) as LoggedLeaving[];
+  const logged = db
+    .query("SELECT flight_number FROM flight_assignment_log WHERE dep_date = ?")
+    .all(depDate) as { flight_number: string }[];
+  const day = Date.parse(`${depDate}T00:00:00Z`) / 1000;
+  const onDate = new Set<string>();
+  for (const r of [...scheduled, ...sighted]) {
+    if (onDate.has(r.flight_number)) continue;
+    if (matchesLocalDate(depDate, r.departure_airport, r.departure_time, day, day + DAY_SEC)) {
+      onDate.add(r.flight_number);
+    }
+  }
+  const numbers = (rows: { flight_number: string }[]) => new Set(rows.map((r) => r.flight_number));
+  return {
+    scheduled: numbers(scheduled),
+    sighted: numbers(sighted),
+    onDate,
+    logged: numbers(logged),
+  };
 }
 
 /**
@@ -994,6 +1082,9 @@ export function getHeldFlightNumbers(
  * The departure is the flight's, not one spelling's: a lookup logs the number
  * asked (AS3448), while a tail read logs FR24's callsign, which stays SKW3448
  * for SkyWest-for-Alaska, so a newer tail under any of `variants` outranks it.
+ * Nor does a tail count that was seen since on another flight it can't fly as
+ * well, being in the air at the same time or too far off to be back: a lookup
+ * that moves a plane reads neither the plane's schedule nor the flight it left.
  */
 export function getListedSightings(
   db: Database,
@@ -1006,16 +1097,44 @@ export function getListedSightings(
   return listedSightings(db, airlines, variants, start, end);
 }
 
+/** Where and when a logged flight leaves. */
+export type LoggedLeaving = Pick<
+  FlightAssignmentRow,
+  "flight_number" | "departure_airport" | "departure_time"
+>;
+
 /** The same sightings for every flight number departing in [start, end), for
- * the planner's confirmed tier, which reads a whole day at once. */
+ * the planner's confirmed tier, which reads a whole day at once. With `wanted`,
+ * only of the departures it lets through: it is asked first, so the rest cost
+ * no look at their rivals and their planes. */
 export function getListedSightingsBetween(
   db: Database,
   airlines: readonly string[],
   start: number,
-  end: number
+  end: number,
+  wanted?: (r: LoggedLeaving) => boolean
 ): FlightAssignmentRow[] {
-  return listedSightings(db, airlines, null, start, end);
+  if (!wanted) return listedSightings(db, airlines, null, start, end);
+  const a = airlineIn(airlines, "l.airline");
+  const listed = airlineIn(airlines, "sp.airline");
+  const logged = db
+    .query(
+      `SELECT l.rowid AS id, l.flight_number, l.departure_airport, l.departure_time
+       FROM flight_assignment_log l
+       INNER JOIN starlink_planes sp ON sp.TailNumber = l.tail_number AND ${listed.sql}
+       WHERE ${a.sql} AND ${SIGHTING_SQL}`
+    )
+    .all(...listed.params, ...a.params, start, end) as (LoggedLeaving & { id: number })[];
+  const ids = logged.filter(wanted).map((r) => r.id);
+  return ids.length > 0 ? listedSightings(db, airlines, null, start, end, ids) : [];
 }
+
+/** SQL: the log row `l` holds a whole leg leaving in [?, ?), seen since the
+ * schedule of its listed tail `sp` was last read, and not taken back. */
+const SIGHTING_SQL = `l.departure_time >= ? AND l.departure_time < ? AND l.arrival_time IS NOT NULL
+         AND l.arrival_airport IS NOT NULL
+         AND l.last_seen > COALESCE(sp.last_flight_check, 0)
+         AND l.withdrawn_at IS NULL`;
 
 /** A log row joined to its tail's listing, shaped as the schedule row it stands
  * in for. `join` CROSS JOIN keeps the log as the outer table (SQLite's fixed
@@ -1039,15 +1158,40 @@ function listedLogRowSql(
        ${settledNegativeJoin("_neg", "sp.TailNumber", "sp.airline")}`;
 }
 
+/** A plane needs at least this long between landing at one airport and leaving
+ * another: two turns and the shortest hop between them. */
+const ELSEWHERE_WITHIN_SEC = 2 * 3600;
+
+/**
+ * SQL: one plane can't fly both the leg aliased `a` and the leg aliased `b`:
+ * they overlap, or one leaves less than ELSEWHERE_WITHIN_SEC after the other
+ * lands somewhere else. The aliases are rows of the log or of the schedule.
+ */
+export function cantFlyBothSql(a: string, b: string): string {
+  // A row can hold no arrival, or 0 for one the feed didn't give.
+  const arrival = (row: string) =>
+    `MAX(COALESCE(${row}.arrival_time, 0), ${row}.departure_time + 1)`;
+  return `(${a}.departure_time > ${b}.departure_time - ${LONGEST_LEG_SEC + ELSEWHERE_WITHIN_SEC}
+             AND ${a}.departure_time < ${arrival(b)}
+               + CASE WHEN ${a}.departure_airport = ${b}.arrival_airport
+                   THEN 0 ELSE ${ELSEWHERE_WITHIN_SEC} END
+             AND ${arrival(a)}
+               + CASE WHEN ${a}.arrival_airport = ${b}.departure_airport
+                   THEN 0 ELSE ${ELSEWHERE_WITHIN_SEC} END > ${b}.departure_time)`;
+}
+
 function listedSightings(
   db: Database,
   airlines: readonly string[],
   variants: readonly string[] | null,
   start: number,
-  end: number
+  end: number,
+  /** The log rows to read, by rowid; all of them without. */
+  ids?: readonly number[]
 ): FlightAssignmentRow[] {
   const a = airlineIn(airlines, "l.airline");
   const listed = airlineIn(airlines, "sp.airline");
+  const among = ids ? "AND l.rowid IN (SELECT value FROM json_each(?))" : "";
   const flights = variants ? `AND l.flight_number IN (${placeholders(variants)})` : "";
   // Without variants (the planner's whole day) a rival must share the
   // spelling; the planner then checks each sighting it would confirm against
@@ -1055,14 +1199,14 @@ function listedSightings(
   const rivalFlight = variants
     ? `n.flight_number IN (${placeholders(variants)})`
     : "n.flight_number = l.flight_number";
+  const sameFlight = variants
+    ? `o.flight_number IN (${placeholders(variants)})`
+    : "o.flight_number = l.flight_number";
   const rows = db
     .query(
-      `${listedLogRowSql(listed.sql, "", variants ? "CROSS JOIN" : "INNER JOIN")}
-       WHERE ${a.sql} ${flights}
-         AND l.departure_time >= ? AND l.departure_time < ? AND l.arrival_time IS NOT NULL
-         AND l.arrival_airport IS NOT NULL
-         AND l.last_seen > COALESCE(sp.last_flight_check, 0)
-         AND l.withdrawn_at IS NULL
+      `${listedLogRowSql(listed.sql, "", variants || ids ? "CROSS JOIN" : "INNER JOIN")}
+       WHERE ${a.sql} ${flights} ${among}
+         AND ${SIGHTING_SQL}
          AND NOT EXISTS (
            SELECT 1 FROM flight_assignment_log n
            WHERE n.airline = l.airline AND ${rivalFlight}
@@ -1070,6 +1214,13 @@ function listedSightings(
              AND n.tail_number <> l.tail_number
              AND (n.last_seen > l.last_seen
                OR (n.last_seen = l.last_seen AND n.first_seen > l.first_seen)))
+         AND NOT EXISTS (
+           SELECT 1 FROM flight_assignment_log o
+           WHERE o.tail_number = l.tail_number AND o.last_seen > l.last_seen
+             AND NOT (${sameFlight})
+             AND NOT (o.departure_airport = l.departure_airport
+               AND o.departure_time = l.departure_time)
+             AND ${cantFlyBothSql("o", "l")})
          AND NOT ${heldBackListingSql("sp", "_neg")}
        ORDER BY ${newestLogRowFirst("l")}`
     )
@@ -1077,8 +1228,10 @@ function listedSightings(
       ...listed.params,
       ...a.params,
       ...(variants ?? []),
+      ...(ids ? [JSON.stringify(ids)] : []),
       start,
       end,
+      ...(variants ?? []),
       ...(variants ?? [])
     ) as FlightAssignmentRow[];
   return rows.filter(printable);

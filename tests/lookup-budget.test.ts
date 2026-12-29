@@ -118,8 +118,13 @@ function checkFlight(
   );
 }
 
-/** Lets every dispatched request run up to its first real wait. */
-const settle = () => Bun.sleep(20);
+/** Lets every dispatched request run up to its first real wait. One caller's
+ * requests start one per turn of the event loop (caller-turns.ts), so turns are
+ * counted and not only time. */
+const settle = async () => {
+  for (let i = 0; i < 40; i++) await new Promise<void>((resolve) => setImmediate(resolve));
+  await Bun.sleep(20);
+};
 
 describe("one caller's batch and the next person's lookup", () => {
   test("a batch from one address leaves a queue place, and the next caller gets it", async () => {
@@ -230,7 +235,7 @@ describe("one caller's batch and the next person's lookup", () => {
     const fr24 = queuedFetcher();
     // check_flight also names the route; a stored one keeps that off FR24.
     const now = Math.floor(Date.now() / 1000);
-    for (const fn of ["UA9500", "UA9501", "UA9502", "UA9510"]) {
+    for (const fn of ["UA2500", "UA2501", "UA2502", "UA2510"]) {
       db.query(
         `INSERT INTO flight_routes (flight_number, origin, destination, duration_sec, first_seen_at, last_seen_at, seen_count)
          VALUES (?, 'SFO', 'EWR', 18000, ?, ?, 3)`
@@ -248,15 +253,15 @@ describe("one caller's batch and the next person's lookup", () => {
     let last: Response | undefined;
     let held: Promise<Response>[] = [];
     const seen = await sheds(async () => {
-      held = Array.from({ length: FAN_OUT_ALLOWANCE.atOnce }, (_, i) => call(`UA${9500 + i}`));
+      held = Array.from({ length: FAN_OUT_ALLOWANCE.atOnce }, (_, i) => call(`UA${2500 + i}`));
       await settle();
-      last = await call("UA9510");
+      last = await call("UA2510");
     });
     const asked = [...fr24.asked];
     fr24.release();
     await Promise.all(held);
 
-    expect(asked).toEqual(["UA9500", "UA9501", "UA9502"]);
+    expect(asked).toEqual(["UA2500", "UA2501", "UA2502"]);
     // Twice: check_flight asks once for the verdict and once more for the
     // route's legs, and each ask past the share is counted.
     expect(seen.map((t) => [t.reason, t.caller])).toEqual([

@@ -7,6 +7,7 @@ import type { VerificationSource } from "../database/database";
 import type { RolloutStatus, StarlinkStatus } from "../types";
 import { airportCountry } from "../utils/airport-geo";
 import { isFreighterFamily, normalizeAircraftType } from "./aircraft-families";
+import { partnerBlock } from "./partner-numbers";
 import { alaska787Label, alaskaPhaseNote } from "./rollout-evidence";
 import { type StatedTypeMatch, sasA320neo, virginAtlanticA350 } from "./stated-type";
 
@@ -221,6 +222,12 @@ export interface RouteStatementRule extends StatementRuleBase {
   covers: (origin: string, destination: string) => boolean;
   /** Names `covers`, completing "we apply that only to …". */
   coversLabel: string;
+  /** The partner that flies the pair under the airline's numbers, where the
+   * airline flies none of its own there: the statement speaks for its planes. */
+  flownBy?: (origin: string, destination: string) => string | null;
+  /** Our own caution about aircraft that may fly the pair, as a sentence: a
+   * covered route's yes ends with it. */
+  cautionFor?: (origin: string, destination: string) => string | null;
 }
 
 /**
@@ -532,10 +539,11 @@ const AIRLINE_DEFS = {
       {
         key: "express",
         label: "United Express",
-        flightNumberHint: "UA3000-6999",
+        // Partners' numbers start at UA6380 (partner-numbers.ts).
+        flightNumberHint: "UA3000-6379",
         match: (fn) => {
           const n = flightNum(fn);
-          return n >= 3000 && n <= 6999;
+          return n >= 3000 && n <= 6379;
         },
       },
       {
@@ -544,7 +552,7 @@ const AIRLINE_DEFS = {
         flightNumberHint: "UA1-2999",
         match: (fn) => {
           const n = flightNum(fn);
-          return Number.isFinite(n) && !(n >= 3000 && n <= 6999);
+          return Number.isFinite(n) && !(n >= 3000 && n <= 6379);
         },
       },
     ],
@@ -739,19 +747,20 @@ const AIRLINE_DEFS = {
       },
       {
         key: "horizon",
-        // Horizon- and SkyWest-operated E175s both fly AS2000-8999 — don't credit
-        // one operator in user-facing copy.
+        // Horizon flies the AS2000s and SkyWest the AS3000s: don't credit one
+        // operator in user-facing copy.
         label: "Regional E175",
-        flightNumberHint: "AS2000-8999",
+        flightNumberHint: "AS2000-2599 and AS3000-3499",
         // Phase complete (rollout.phaseNote): every E175 has Starlink. The
         // override keeps predictions right even before the type reconcile
         // settles a fresh roster's statuses.
         penetrationOverride: 1,
         families: ["E175"],
         // AS9xxx are charters/positioning on mixed 737/HA metal, not E175s.
+        // The blocks partners fly are in partner-numbers.ts, with its sources.
         match: (fn) => {
           const n = flightNum(fn);
-          return n >= 2000 && n <= 8999;
+          return n >= 2000 && n <= 8999 && !partnerBlock("AS", n);
         },
       },
     ],
@@ -1031,6 +1040,23 @@ const AIRLINE_DEFS = {
         return (a === "IE" && farSide(b)) || (b === "IE" && farSide(a));
       },
       coversLabel: "flights between Ireland and North America",
+      // Aer Lingus sells American's Dublin to Dallas and Charlotte (EI7113,
+      // EI7115) and, by the published schedules of December 26, 2026, flies
+      // neither itself.
+      flownBy: (o, d) => {
+        const far = airportCountry(o) === "IE" ? d : airportCountry(d) === "IE" ? o : null;
+        return far === "DFW" || far === "CLT" ? "American Airlines" : null;
+      },
+      // Its two A330-200s. A report of October 24, 2026 had them as the last
+      // of its A330s still to get Starlink, and nothing held since says that
+      // they did: unknown, not a no. These are the three routes that
+      // AeroLOPA's page for the type listed with data of December 21, 2026.
+      // The schedule calls those flights A330-300s, so the words can't send a
+      // reader to the type on their booking.
+      cautionFor: (o, d) =>
+        [o, d].some((code) => ["SFO", "LAX", "ORD"].includes(code))
+          ? "We haven't confirmed Starlink on two of Aer Lingus's Airbus A330s, EI-DAA and EI-DUO, which may fly this route"
+          : null,
       // The last day of the winter 2026-27 schedule season, the one the
       // statement was made in. The summer schedule (from March 28, 2027) can
       // bring routes and leased aircraft the statement never saw. Read again

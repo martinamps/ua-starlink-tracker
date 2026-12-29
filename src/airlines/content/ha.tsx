@@ -82,7 +82,8 @@ export const content: AirlineContent = {
           a: () => (
             <p>
               No. Interisland routes such as Honolulu to Maui, Kona and Kauai are flown on Boeing
-              717s, which have no Wi-Fi. Hawaiian has announced no plan to add it.
+              717s, which have no Wi-Fi. Alaska said on Jul 21, 2026 that Hawaiian-branded Boeing
+              737-800s with Starlink will replace them, a change it aims to begin in 2028.
             </p>
           ),
         },
@@ -90,8 +91,8 @@ export const content: AirlineContent = {
           q: "What about Hawaiian's 787 Dreamliners?",
           a: () => (
             <p>
-              The 787-9s are moving to Alaska Airlines after the merger and are due to get Starlink
-              under Alaska's rollout.
+              The 787-9s now fly for Alaska Airlines and are due to get Starlink under Alaska's
+              rollout.
             </p>
           ),
         },
@@ -128,9 +129,9 @@ export const content: AirlineContent = {
                 {quote && (
                   <>
                     {" "}
-                    On {quote.said}, Alaska said it planned to have "{quote.words}" (
+                    On {quote.said}, Alaska said of Starlink: "{quote.words}" (
                     <a href={quote.source.url} className={LINK}>
-                      its Starlink announcement
+                      its first-quarter results
                     </a>
                     ).
                   </>

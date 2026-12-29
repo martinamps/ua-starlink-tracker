@@ -311,6 +311,7 @@ describe("hub-only endpoints", () => {
       AS2100: [
         ["airline", "confidence", "flights", "hasStarlink", "reason"],
         ["airline", "confidence", "flights", "hasStarlink", "probability", "reason"],
+        ["airline", "confidence", "flights", "hasStarlink", "last_seen", "probability", "reason"],
         ["airline", "confidence", "flights", "hasStarlink", "reason", "sameDayAlternatives"],
       ],
       UA544: [

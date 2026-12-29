@@ -1068,7 +1068,7 @@ describe("resolveFlightVerdict under FR24 failure", () => {
     const reader = createReaderFactory(db)("UA");
     const now = utc("2027-06-09T12:00:00Z");
 
-    const verdict = await resolveFlightVerdict(AIRLINES.UA, reader, "9999", "2027-06-09", {
+    const verdict = await resolveFlightVerdict(AIRLINES.UA, reader, "2999", "2027-06-09", {
       now,
       lookupTail: failingLookup,
       predict: stubPredict(0),
@@ -1085,7 +1085,7 @@ describe("resolveFlightVerdict under FR24 failure", () => {
     const reader = createReaderFactory(db)("UA");
     const now = utc("2027-06-09T12:00:00Z");
 
-    const verdict = await resolveFlightVerdict(AIRLINES.UA, reader, "9999", "2027-06-09", {
+    const verdict = await resolveFlightVerdict(AIRLINES.UA, reader, "2999", "2027-06-09", {
       now,
       lookupTail: () => Promise.resolve([]),
       predict: stubPredict(0),
@@ -1102,7 +1102,7 @@ describe("resolveFlightVerdict under FR24 failure", () => {
     const reader = createReaderFactory(db)("UA");
     const now = utc("2027-06-09T12:00:00Z");
 
-    const verdict = await resolveFlightVerdict(AIRLINES.UA, reader, "9999", "2027-06-09", {
+    const verdict = await resolveFlightVerdict(AIRLINES.UA, reader, "2999", "2027-06-09", {
       now,
       lookupTail: failingLookup,
       predict: stubPredict(12),
@@ -1119,7 +1119,7 @@ describe("resolveFlightVerdict under FR24 failure", () => {
     const now = utc("2027-06-09T12:00:00Z");
 
     await expect(
-      resolveFlightVerdict(AIRLINES.UA, reader, "9999", "2027-06-09", {
+      resolveFlightVerdict(AIRLINES.UA, reader, "2999", "2027-06-09", {
         now,
         lookupTail: () => Promise.reject(new Error("db broke")),
         predict: stubPredict(0),

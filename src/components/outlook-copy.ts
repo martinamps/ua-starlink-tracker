@@ -15,7 +15,6 @@ import {
   type RouteMonth,
   type RouteOutlook,
 } from "../outlook/route";
-import { deadlineWords } from "./target-words";
 import { fmt, monthYear, shortDate } from "./ui/format";
 
 /** One type's outlook as a page needs it: its display name and its page. */
@@ -139,10 +138,9 @@ export function targetSentence(o: TypeOutlook, airline: string): string | null {
   const t = bindingTarget(o);
   if (!t || t.requiredPerMonth === null) return null;
   const perMonth = fmt(Math.round(t.requiredPerMonth));
-  // The airline's own words, dated, and the deadline the arithmetic counts to
-  // said as our reading of them, never as the airline's.
+  // The airline's own words, dated.
   if (t.statedWords) {
-    return `On ${shortDate(t.statedOn)}, ${airline} said it planned to have "${t.statedWords}"; counted to ${deadlineWords(t.deadline)}, that needs about ${perMonth} a month from here.`;
+    return `On ${shortDate(t.statedOn)}, ${airline} said "${t.statedWords}"; that needs about ${perMonth} a month from here.`;
   }
   return `${airline}'s target is ${t.says} (stated ${shortDate(t.statedOn)}); from here that needs about ${perMonth} a month.`;
 }

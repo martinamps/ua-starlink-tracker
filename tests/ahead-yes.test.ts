@@ -15,6 +15,7 @@ import { storePrecisionScore } from "../src/database/precision-store";
 import { createApp } from "../src/server/app";
 import { airportLocalDate } from "../src/utils/airport-tz";
 import { addFleet, addFlight, addPlane, makeFreshDb, readableText, req, utc } from "./helpers";
+import { expectLastingDescription } from "./lasting-description";
 
 const UA = SITES.united.canonicalHost;
 const HOUR = 3600;
@@ -81,6 +82,8 @@ async function page(path: string, host = UA) {
 const dated = (departs: number, from = "EWR") =>
   page(`/check-flight/${FN}/${airportLocalDate(from, departs)}`);
 const meta = (html: string) => html.match(/<meta name="description" content="([^"]*)"/)?.[1] ?? "";
+const shared = (html: string) =>
+  html.match(/<meta property="og:description" content="([^"]*)"/)?.[1] ?? "";
 
 const share = (name: string, band: number) => {
   const cell = AHEAD_SHARES.types.find((t) => t.name === name)?.yes[band];
@@ -251,7 +254,7 @@ describe("the dated page", () => {
     const departs = NOW + 30 * HOUR;
     addFlight(db, "N979AK", "AS100", "SEA", departs, { arrivalAirport: "LAX", airline: "AS" });
     const { text } = await page(`/check-flight/AS100/${airportLocalDate("SEA", departs)}`, as);
-    expect(text).toContain("Yes — AS100 on Dec 26 has Starlink");
+    expect(text).toContain("Likely yes — AS100 on Dec 26 has Starlink");
     expect(text).toContain("Aircraft can be swapped before departure.");
     expect(text).not.toContain("left with it");
   });
@@ -267,7 +270,8 @@ describe("the undated page", () => {
     expect(html).toMatch(/<strong[^>]*>Planned<\/strong>: as of /);
     expect(text).toContain(`${share("737 MAX 9", 2)} left with it.`);
     expect(text).not.toContain("Checked against United's site");
-    expect(meta(html)).toMatch(/^Planned: as of /);
+    expect(shared(html)).toMatch(/^Planned: as of /);
+    expectLastingDescription(meta(html));
   });
 
   test("keeps the yes of a type that lasts, and the page close to departure", async () => {
@@ -280,6 +284,8 @@ describe("the undated page", () => {
     expect(far.text).not.toContain("Checked against United's site");
     clock(NOW + 20 * HOUR);
     score(NOW + 20 * HOUR);
+    // Read again since: one left at the first read is an old read's answer.
+    db.query("UPDATE upcoming_flights SET last_updated = ?").run(NOW + 19 * HOUR);
     const near = await page(`/check-flight/${FN}`);
     expect(near.text).toContain("check your date again on the day you fly");
     expect(near.text).toContain("Checked against United's site");

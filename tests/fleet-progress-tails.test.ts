@@ -2,21 +2,27 @@
 // classification, the count-validation gate that keeps community color drift
 // out of the DB, and the segment-scoped storage path.
 
+import { Database } from "bun:sqlite";
 import { describe, expect, test } from "bun:test";
+import { mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import {
   computeFleetMovements,
   getFleetProgressTails,
   getPipelineEvents,
   insertPipelineEvents,
+  openDatabase,
   replaceFleetProgressTails,
 } from "../src/database/database";
 import {
   type GridCell,
+  type StoredTailRow,
   diffPipelineEvents,
   parseProgressTailGrid,
   runFleetProgressTailsSync,
 } from "../src/scripts/fleet-progress-tails";
-import { makeSyntheticDb } from "./helpers";
+import { makeSyntheticDb, openFileDb } from "./helpers";
 
 const BLUE = "60,120,216"; // complete
 const OFF_BLUE = "61,133,198"; // hand-picked "same" blue
@@ -252,6 +258,77 @@ describe("parseProgressTailGrid", () => {
   });
 });
 
+// The mainline tab of late Dec 2026 in small: `open` planes at MLB, and planes
+// at stations that the legend still lists under "Future locations??". `inMod`
+// is the total the volunteers typed.
+const INT = "194,123,160"; // another future mod line
+const openTails = (n: number) => Array.from({ length: n }, (_, i) => `N${37200 + i}`);
+const futureTails = (n: number) => Array.from({ length: n }, (_, i) => `N${73200 + i}`);
+const stationTab = (inMod: number, open: string[], future: string[], line = ILN): GridCell[][] => [
+  [c("Type"), c("738"), c("Totals")],
+  [c("In Mod", PINK), c(String(inMod)), c(String(inMod))],
+  [c("Verification needed", GREEN), c("0"), c("0")],
+  [c("Mod locations")],
+  [c("MLB (DG3)", MLB)],
+  [c("Future locations??")],
+  [c("ILN (G3)", ILN)],
+  [c("INT (M4)", INT)],
+  ...open.map((tail) => [c(""), c(tail, MLB)]),
+  // Both lines: ILN is stored without its name, INT with it.
+  ...future.map((tail, i) => [c(""), c(tail, i % 2 ? INT : line)]),
+];
+
+describe("planes at a station the legend still calls future", () => {
+  const statesOf = (grid: GridCell[][], stored: StoredTailRow[] = []) => {
+    const parse = parseProgressTailGrid(grid, "mainline_nb", stored);
+    expect(parse.rejected).toEqual([]);
+    return new Map(parse.rows.map((r) => [r.tail, r.state]));
+  };
+  const queued = (states: Map<string, string>) =>
+    [...states].filter(([, state]) => state === "scheduled").map(([tail]) => tail);
+  const stored = (tail: string, mod_location: string | null): StoredTailRow => ({
+    tail,
+    state: "in_mod",
+    mod_location,
+  });
+
+  test("8 of 31 and 9 of 32 read alike when the total counts them", () => {
+    for (const n of [8, 9]) {
+      const states = statesOf(stationTab(23 + n, openTails(23), futureTails(n)));
+      expect(states.size).toBe(23 + n);
+      expect(queued(states)).toEqual([]);
+    }
+  });
+
+  test("a total that leaves them out keeps them queued, or sends them back", () => {
+    const grid = stationTab(23, openTails(23), futureTails(4));
+    expect(queued(statesOf(grid))).toEqual(futureTails(4));
+    const before = futureTails(4).map((tail, i) => stored(tail, i % 2 ? "INT" : null));
+    expect(queued(statesOf(grid, before))).toEqual(futureTails(4));
+  });
+
+  test("a total one off moves no plane that was in the shop there", () => {
+    const [tail] = futureTails(1);
+    const grid = stationTab(23, openTails(23), [tail]);
+    expect(queued(statesOf(grid, [stored(tail, null)]))).toEqual([]);
+    // Not in the shop before, or at another station: the total decides.
+    expect(queued(statesOf(grid))).toEqual([tail]);
+    expect(queued(statesOf(grid, [stored(tail, "MLB")]))).toEqual([tail]);
+    expect(queued(statesOf(grid, [{ ...stored(tail, null), state: "scheduled" }]))).toEqual([tail]);
+  });
+
+  test("the total sends back three planes that stayed, not two", () => {
+    for (const [n, back] of [
+      [2, 0],
+      [3, 3],
+    ]) {
+      const grid = stationTab(23, openTails(23), futureTails(n));
+      const before = futureTails(n).map((tail, i) => stored(tail, i % 2 ? "INT" : null));
+      expect(queued(statesOf(grid, before))).toHaveLength(back);
+    }
+  });
+});
+
 describe("fleet_progress_tails storage", () => {
   test("replace is segment-scoped and reads are airline-scoped", () => {
     const db = makeSyntheticDb();
@@ -351,6 +428,22 @@ describe("pipeline_events storage + movements feed", () => {
 });
 
 describe("runFleetProgressTailsSync", () => {
+  // Only the NB tab has data; a tail must not exist in two segments.
+  const oneTab = (grid: GridCell[][]) => async (_doc: string, gid: number) =>
+    gid === 96918390 ? grid : [[c("")]];
+
+  // N37282 (unpainted) turns pink: it entered a mod line since yesterday.
+  const changed = MAINLINE_GRID.map((row) =>
+    row.map((cell) => (cell.v === "N37282" ? { ...cell, bg: PINK } : cell))
+  );
+  // Keep the summary honest: 738 column now has 2 in mod (3 total in Totals).
+  changed[4] = [c("In Mod", PINK), c("1"), c("2"), c("3"), c("42.9%")];
+
+  const stateOf = (db: Database, tail: string) =>
+    getFleetProgressTails(db, "UA").find((r) => r.tail === tail)?.state;
+  const announced = (db: Database) =>
+    getPipelineEvents(db, "UA").map((e) => `${e.tail}:${e.event}`);
+
   test("writes validated rows from every sheet with an injected fetcher", async () => {
     const db = makeSyntheticDb();
     // Each tab needs its own tails — one airframe is never in two segments.
@@ -375,23 +468,107 @@ describe("runFleetProgressTailsSync", () => {
 
   test("second sync records transition events; the first (bootstrap) records none", async () => {
     const db = makeSyntheticDb();
-    // Only the NB tab has data; a tail must not exist in two segments.
-    const oneTab = (grid: GridCell[][]) => async (_doc: string, gid: number) =>
-      gid === 96918390 ? grid : [[c("")]];
     await runFleetProgressTailsSync(db, oneTab(MAINLINE_GRID), "test-key");
     expect(getPipelineEvents(db, "UA")).toEqual([]);
 
-    // N37282 (unpainted) turns pink: it entered a mod line since yesterday.
-    const changed = MAINLINE_GRID.map((row) =>
-      row.map((cell) => (cell.v === "N37282" ? { ...cell, bg: PINK } : cell))
-    );
-    // Keep the summary honest: 738 column now has 2 in mod (3 total in Totals).
-    changed[4] = [c("In Mod", PINK), c("1"), c("2"), c("3"), c("42.9%")];
     await runFleetProgressTailsSync(db, oneTab(changed), "test-key");
     const events = getPipelineEvents(db, "UA");
     expect(events.some((e) => e.tail === "N37282" && e.event === "entered_mod")).toBe(true);
     // Unchanged tails re-announced nothing.
     expect(events.every((e) => e.tail === "N37282")).toBe(true);
+  });
+
+  test("no other write lands between a tail's new state and the event that tells of it", async () => {
+    const dir = mkdtempSync(join(tmpdir(), "pipeline-events-"));
+    const path = join(dir, "plane-data.sqlite");
+    openFileDb(path).close();
+    const db = openDatabase(path);
+    // Doesn't wait: its write lands at once or is refused.
+    const other = new Database(path);
+    try {
+      await runFleetProgressTailsSync(db, oneTab(MAINLINE_GRID), "test-key");
+
+      const landed: boolean[] = [];
+      const query = db.query.bind(db);
+      db.query = ((sql: string) => {
+        if (sql.includes("INSERT INTO pipeline_events")) {
+          try {
+            other.exec("INSERT INTO meta (key, value) VALUES ('test:between', 'done')");
+            landed.push(true);
+          } catch {
+            landed.push(false);
+          }
+        }
+        return query(sql);
+      }) as typeof db.query;
+      await runFleetProgressTailsSync(db, oneTab(changed), "test-key");
+
+      expect(stateOf(db, "N37282")).toBe("in_mod");
+      expect(announced(db)).toEqual(["N37282:entered_mod"]);
+      expect(landed).toEqual([false]);
+    } finally {
+      other.close();
+      db.close();
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  test("an event that could not be stored is told by the next read", async () => {
+    const db = makeSyntheticDb();
+    await runFleetProgressTailsSync(db, oneTab(MAINLINE_GRID), "test-key");
+    db.exec(`CREATE TRIGGER refuse_events BEFORE INSERT ON pipeline_events
+             BEGIN SELECT RAISE(ABORT, 'refused'); END`);
+    await runFleetProgressTailsSync(db, oneTab(changed), "test-key");
+    expect(announced(db)).toEqual([]);
+
+    db.exec("DROP TRIGGER refuse_events");
+    await runFleetProgressTailsSync(db, oneTab(changed), "test-key");
+    expect(stateOf(db, "N37282")).toBe("in_mod");
+    expect(announced(db)).toEqual(["N37282:entered_mod"]);
+  });
+
+  // 27 to 29 Dec 2026: eight planes fell to "queued" for a day, and four of
+  // them were told as new arrivals the day after.
+  test("planes in the shop stay there from read to read, and only a new one is told", async () => {
+    const db = makeSyntheticDb();
+    const read = (grid: GridCell[][]) => runFleetProgressTailsSync(db, oneTab(grid), "test-key");
+    const nine = futureTails(9);
+    const eight = nine.slice(0, 8);
+
+    await read(stationTab(32, openTails(24), eight));
+    await read(stationTab(31, openTails(23), eight));
+    expect(eight.map((tail) => stateOf(db, tail))).toEqual(eight.map(() => "in_mod"));
+    await read(stationTab(32, openTails(23), nine));
+    expect(nine.map((tail) => stateOf(db, tail))).toEqual(nine.map(() => "in_mod"));
+    expect(announced(db)).toEqual([`${nine[8]}:entered_mod`]);
+  });
+
+  test("the last read's planes stay through a total that is short, whatever their station", async () => {
+    const db = makeSyntheticDb();
+    const read = (inMod: number) =>
+      runFleetProgressTailsSync(
+        db,
+        oneTab(stationTab(inMod, openTails(23), futureTails(2))),
+        "test-key"
+      );
+    for (const inMod of [25, 23, 25]) {
+      await read(inMod);
+      expect(futureTails(2).map((tail) => stateOf(db, tail))).toEqual(["in_mod", "in_mod"]);
+    }
+    expect(announced(db)).toEqual([]);
+  });
+
+  test("a plane that left the shop and is back months later is told again", async () => {
+    const db = makeSyntheticDb();
+    const read = (grid: GridCell[][]) => runFleetProgressTailsSync(db, oneTab(grid), "test-key");
+    const [tail] = futureTails(1);
+    await read(stationTab(23, openTails(23), []));
+    await read(stationTab(24, openTails(23), [tail]));
+    await read(stationTab(23, openTails(23), []));
+    expect(stateOf(db, tail)).toBeUndefined();
+    db.query("UPDATE pipeline_events SET observed_at = observed_at - 60 * 86400").run();
+    await read(stationTab(24, openTails(23), [tail]));
+    expect(announced(db)).toEqual([`${tail}:entered_mod`, `${tail}:entered_mod`]);
   });
 
   test("skips without an API key and reports error when every fetch fails", async () => {
