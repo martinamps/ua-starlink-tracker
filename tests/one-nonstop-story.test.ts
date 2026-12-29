@@ -2,11 +2,9 @@
  * The planner lists a pair's nonstops, then the plan. The plan's own nonstop
  * was often another flight than the one the list led with: from Newark to Las
  * Vegas the list said UA2175 at 58% and the first card "#1 Nonstop" UA1102 at
- * 53%, and every reader who saw both doubted the page. So on a search with a
- * date the list alone speaks for the nonstops, and the cards are the trips with
- * a stop. Where the list is missing, the plan's nonstop is all there is, and
- * stays. It stays without a date too: the list then leads with the planes of
- * the next days, and only the card names the best usual odds.
+ * 53%, and every reader who saw both doubted the page. So where the list
+ * is shown it alone speaks for the nonstops, and the cards are the trips with a
+ * stop. Where it is missing, the plan's nonstop is all there is, and stays.
  */
 import { describe, expect, test } from "bun:test";
 import { createElement } from "react";
@@ -187,13 +185,13 @@ describe("the list and the plan tell one story about the nonstops", () => {
     expect(cardsOf(cards)[0]).toContain("UA1102");
   });
 
-  test("without a date the card stays, first, and the trips keep the nonstop's odds", async () => {
-    const board = () => Response.json({ ...BOARD, date: null, weekday: null });
-    const { cards } = await searched(board(), UNDATED);
-    expect(cardsOf(cards)).toHaveLength(2);
-    expect(cardsOf(cards)[0]).toContain("UA1102");
-    const trips = { ...UNDATED, itineraries: UNDATED.itineraries?.slice(1) };
-    expect(words(draw(trips, true))).toStartWith("Nonstop: ~58% Starlink · ~5.8h flying");
+  test("without a date too: the list then leads with the best usual odds", async () => {
+    const flights = [row("UA1102", 0.53), row("UA2175", 0.58)];
+    const board = Response.json({ ...BOARD, date: null, weekday: null, flights });
+    const { list, cards } = await searched(board, UNDATED);
+    expect(list.indexOf("UA2175")).toBeLessThan(list.indexOf("UA1102"));
+    expectOneStory(cards);
+    expect(words(cards)).toStartWith("Nonstop: ~5.8h flying");
   });
 
   test("a plan of the nonstop alone draws nothing under the list, nor calls it missing", () => {

@@ -5974,8 +5974,8 @@ interface LoggedSchedule {
 const READS_IN_STEP = 50;
 
 // No scheduled passenger leg is shorter or longer than this (database.ts holds the same bounds).
-const MIN_BLOCK_SEC = 15 * 60;
-const MAX_BLOCK_SEC = 20 * 3600;
+export const MIN_BLOCK_SEC = 15 * 60;
+export const MAX_BLOCK_SEC = 20 * 3600;
 
 const NO_SCHEDULE: LoggedSchedule = { pairs: new Map(), starlinkDepartures: [], readAt: 0 };
 

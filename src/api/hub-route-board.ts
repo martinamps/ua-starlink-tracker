@@ -10,13 +10,13 @@
  */
 
 import { type AirlineConfig, publicAirlines, siteForAirline } from "../airlines/registry";
+import { rankGroup } from "../components/route-flights-copy";
 import type { ScopedReader } from "../database/reader";
 import { isHandPlacedAirportPair } from "../utils/airport-tz";
 import {
   type RouteFlightBoard,
   type RouteFlightRow,
   buildRouteFlightBoard,
-  rankGroup,
   rankOdds,
 } from "./route-flights";
 

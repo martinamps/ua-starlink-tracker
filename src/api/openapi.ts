@@ -502,6 +502,9 @@ const SCHEMAS: Record<string, Schema> = {
       flight_number: str(),
       typical_departure: orNull(str("Local clock time at the origin, such as `8:15 AM`.")),
       departure_label: orNull(str()),
+      arrival_label: str(
+        "When it lands, on the destination's clock, such as `lands 8:40 PM` or `lands 6:10 AM the next day`. Absent when not on record."
+      ),
       weekdays: arr(str()),
       departures_logged: int(),
       established: bool(),

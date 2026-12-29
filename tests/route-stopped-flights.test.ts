@@ -139,6 +139,8 @@ describe("a number that no longer flies the route", () => {
     expect(b.flights.map((f) => f.flight_number)).toEqual(["UA5838", "UA5250", "UA777", "UA3498"]);
     expect(r.not_seen_since).toBe(day(ago(5, -2)));
     expect(r.departure_label).toBe(`not seen since ${since}`);
+    expect(r.arrival_label).toBeUndefined();
+    expect(rowOf(b, "UA5838").arrival_label).toStartWith("lands ");
     expect(r.summary).toEndWith(` Not seen since ${since}.`);
     for (const f of b.flights.slice(0, -1)) expect(f.not_seen_since, f.flight_number).toBeNull();
   });

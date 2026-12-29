@@ -77,35 +77,43 @@ const plan = (...itineraries: Trip[]): PlanBody => ({ itineraries, page: null })
 const words = (html: string) => html.replace(/<[^>]+>/g, "");
 
 const NONSTOPS = [row("UA1700", 0.26), row("UA1855", 0.24), row("UA2127", null)];
+const under = (flights: RouteFlightRow[], date: string | null = null) => ({ date, flights });
 
 describe("the nonstop list points down to a trip with better odds", () => {
   test("in one line that is a link to the trips", () => {
-    const line = stopLine(plan(trip([0.75, 0.75])), NONSTOPS);
+    const line = stopLine(plan(trip([0.75, 0.75])), under(NONSTOPS));
     expect(words(line)).toBe("With a stop: 56% that both flights have it ↓");
     expect(line).toContain('href="#route-results"');
   });
 
   test("counts the flights of a longer trip, and says yes where every plane is known", () => {
-    expect(words(stopLine(plan(trip([0.9, 0.9, 0.9])), NONSTOPS))).toBe(
+    expect(words(stopLine(plan(trip([0.9, 0.9, 0.9])), under(NONSTOPS)))).toBe(
       "With a stop: 73% that all 3 flights have it ↓"
     );
-    expect(words(stopLine(plan(trip([1, 1])), NONSTOPS))).toBe(
+    expect(words(stopLine(plan(trip([1, 1])), under(NONSTOPS)))).toBe(
       "With a stop: yes, both flights have it ↓"
     );
   });
 
-  test("not where a nonstop does as well, or has a Starlink plane", () => {
+  test("not where a nonstop does as well", () => {
     const via = plan(trip([0.75, 0.75]));
-    expect(stopLine(via, [...NONSTOPS, row("UA9", 0.57)])).toBe("");
-    expect(stopLine(via, [row("UA9", 0.2, { assignment: plane("verified") })])).toBe("");
-    expect(stopLine(via, [row("UA9", 0.2, { assignment: plane("none") })])).not.toBe("");
+    expect(stopLine(via, under([...NONSTOPS, row("UA9", 0.57)]))).toBe("");
+  });
+
+  test("not where a nonstop has a Starlink plane on the day; without a day it has none", () => {
+    const via = plan(trip([0.75, 0.75]));
+    const starlink = [row("UA9", 0.2, { assignment: plane("verified") })];
+    expect(stopLine(via, under(starlink, "2026-12-30"))).toBe("");
+    const other = [row("UA9", 0.2, { assignment: plane("none") })];
+    expect(stopLine(via, under(other, "2026-12-30"))).not.toBe("");
+    expect(stopLine(via, under(starlink))).not.toBe("");
   });
 
   test("not for a nonstop, for Starlink on some of the flights only, or without a plan", () => {
-    expect(stopLine(plan(trip([0.75])), NONSTOPS)).toBe("");
-    expect(stopLine(plan(trip([0.99, 0.2], { coverage: "partial" })), NONSTOPS)).toBe("");
+    expect(stopLine(plan(trip([0.75])), under(NONSTOPS))).toBe("");
+    expect(stopLine(plan(trip([0.99, 0.2], { coverage: "partial" })), under(NONSTOPS))).toBe("");
     for (const none of [plan(), {}, "lost", "refused"] as const) {
-      expect(stopLine(none, NONSTOPS)).toBe("");
+      expect(stopLine(none, under(NONSTOPS))).toBe("");
     }
   });
 

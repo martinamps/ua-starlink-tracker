@@ -321,26 +321,25 @@ function renderItinerary(it: Itinerary): string {
 }
 
 /** The nonstop every connection is traded against: without it a 9h two-stop
- * at 94% reads as strictly better than a 5.7h nonstop. Under a list of that
- * day's nonstops it gives the hours alone: each has its odds and its plane there, and
+ * at 94% reads as strictly better than a 5.7h nonstop. Under a list of the
+ * nonstops it gives the hours alone: each has its odds and its plane there, and
  * one flight's "~90%" beside five that say "Starlink" reads as a doubt. */
 function baselineHtml(b: Baseline | null | undefined, listed: boolean): string {
   if (!b || typeof b.duration_hours !== "number") return "";
-  if (b.starlink_unseen) {
-    return `<div class="text-xs text-muted mb-3 leading-relaxed">${esc(noStarlinkPlaneSeen("United"))} Nonstop flying time: ~${fmtHours(b.duration_hours)}.</div>`;
-  }
-  if (b.duration_source === "great_circle") {
-    return `<div class="text-xs text-muted mb-3 leading-relaxed">No United nonstop on this pair, so every option connects (~${fmtHours(b.duration_hours)} straight-line for reference).</div>`;
-  }
+  const hours = `~${fmtHours(b.duration_hours)}`;
   const seen =
     b.duration_source === "sparse_history"
       ? "only occasionally"
       : b.established === false
         ? "once this week"
         : "";
-  const said = b.departed
-    ? "Today's nonstops that we know of were due to leave already."
-    : `Nonstop${seen && ` seen ${seen} (may not run on your date)`}: ${listed ? "" : `~${flightLabel(b.probability, b.n_observations ?? 1)} Starlink · `}~${fmtHours(b.duration_hours)} flying${listed ? "" : baselineDay(b)}`;
+  const said = b.starlink_unseen
+    ? `${esc(noStarlinkPlaneSeen("United"))} Nonstop flying time: ${hours}.`
+    : b.duration_source === "great_circle"
+      ? `No United nonstop on this pair, so every option connects (${hours} straight-line for reference).`
+      : b.departed
+        ? "Today's nonstops that we know of were due to leave already."
+        : `Nonstop${seen && ` seen ${seen} (may not run on your date)`}: ${listed ? "" : `~${flightLabel(b.probability, b.n_observations ?? 1)} Starlink · `}${hours} flying${listed ? "" : baselineDay(b)}`;
   return `<div class="text-xs text-muted mb-3 leading-relaxed">${said}</div>`;
 }
 
@@ -356,6 +355,11 @@ function baselineDay(b: Baseline): string {
         : `on ${esc(d.tail ?? "a plane")}, ${d.unconfirmed ? "not confirmed to have Starlink" : "no Starlink so far"}`;
   return ` · ${esc(monthDay(d.date))}: ${plane}`;
 }
+
+/** Said where the schedule's line stands: four of four readers of a plan with
+ * no date took the list for their own day until a second look. */
+const NO_DATE =
+  "No date chosen, so these are each flight's usual odds. Add your date above for that day's odds.";
 
 /** Rows of a day this close may lack a plane because the airline runs none
  * with Starlink there, not because its schedule is still to come. */
@@ -377,6 +381,7 @@ export function scheduleNote(
   board: Pick<RouteFlightBoard, "date" | "flights"> | null,
   nowSec = unixNow()
 ): string | null {
+  if (board?.date === null) return board.flights.length ? NO_DATE : null;
   const legs = itins.flatMap((it) => it.legs);
   if (legs.some((l) => l.seen_on_date !== undefined)) return null;
   const rows = board?.date ? board.flights : [];
@@ -401,11 +406,17 @@ export function scheduleNote(
  * nonstop worth taking first, so elsewhere the list is of poor ones, and on a
  * phone it fills the screen: readers took its best and saw no connection.
  */
-export function stopLine(plan: PlanBody | "lost" | "refused", nonstops: RouteFlightRow[]): string {
+export function stopLine(
+  plan: PlanBody | "lost" | "refused",
+  board: Pick<RouteFlightBoard, "date" | "flights">
+): string {
   const [first] = (typeof plan === "object" && plan.itineraries) || [];
   if (!first?.via.length || first.coverage !== "full") return "";
   const p = shownJoint(first.legs);
-  if (nonstops.some((r) => onStarlinkPlane(r) || (r.probability ?? 0) >= p)) return "";
+  // A plane of the next days is no answer to a search for no day.
+  const beaten = (r: RouteFlightRow) =>
+    (board.date && onStarlinkPlane(r)) || (r.probability ?? 0) >= p;
+  if (board.flights.some(beaten)) return "";
   const n = first.legs.length;
   return `<p class="mt-2 text-sm"><a href="#route-results" class="text-accent hover:underline">With a stop: ${p === 1 ? "yes," : `${probLabel(p)} that`} ${n === 2 ? "both" : `all ${n}`} flights have it ↓</a></p>`;
 }
@@ -417,24 +428,21 @@ const NOTE_CARD = '<div class="bg-surface border border-subtle rounded-lg p-6 te
 
 /**
  * Itineraries in the API's order, its one nonstop first. When the nonstop board
- * above has rows for the day searched, it speaks for the nonstops: that one is
- * no card. The two were often different flights (UA1102 as "#1" at 53%, under a
- * list led by UA2175 at 58%), since the plan's is picked from flights with a
- * Starlink plane in the coming schedule, by how sure that plane is. Readers who
- * saw both doubted the page. With no date the card stays: the board then leads
- * with the next days' planes, and the plan's nonstop has the best usual odds,
- * by up to 27 points. The cards carry no numbers: a "#1" on a trip with a stop
- * reads as the page's pick over the list.
+ * above has rows, it speaks for the nonstops: that one is no card, and an empty
+ * plan says nothing more. The two were often different flights (UA1102 as "#1"
+ * at 53%, under a list led by UA2175 at 58%), since the plan's is picked from
+ * flights with a Starlink plane in the coming schedule, by how sure that plane
+ * is. Readers who saw both doubted the page. That holds without a date too: the
+ * board is then listed by the usual odds the plan's pick goes by. The cards
+ * carry no numbers either: a "#1" on a trip with a stop reads as the page's
+ * pick over the list.
  */
 export function renderResults(
   out: Pick<HTMLElement, "innerHTML">,
   data: PlanBody,
   boardHasRows: boolean
 ): void {
-  const all = data.itineraries ?? [];
-  // Every leg has a date on a dated search, and none on another.
-  const listed = boardHasRows && !!all[0]?.legs[0].date;
-  const itins = all.filter((it) => it.via.length || !listed);
+  const itins = (data.itineraries ?? []).filter((it) => it.via.length || !boardHasRows);
   if (itins.length === 0) {
     if (boardHasRows) {
       // The board answers the nonstop; say why no connection is offered beside it.
@@ -443,9 +451,7 @@ export function renderResults(
     }
     // A sparse nonstop's budget yields to the fastest connection, so an empty
     // result there also means no connection has Starlink legs.
-    const soft =
-      data.baseline?.duration_source === "great_circle" ||
-      data.baseline?.duration_source === "sparse_history";
+    const soft = /great_circle|sparse_history/.test(data.baseline?.duration_source ?? "");
     const message =
       data.message ||
       (soft
@@ -454,7 +460,7 @@ export function renderResults(
     out.innerHTML = `${NOTE_CARD}>${sentence(message)}${baselineHtml(data.baseline, false)}</div>`;
     return;
   }
-  const baseline = itins[0].via.length ? baselineHtml(data.baseline, listed) : "";
+  const baseline = itins[0].via.length ? baselineHtml(data.baseline, boardHasRows) : "";
   out.innerHTML = `${baseline}${itins.map(renderItinerary).join("")}`;
 }
 
@@ -798,7 +804,7 @@ export function wireRoutePlanner(): void {
       .then(([nonstops, plan]) => {
         if (ctrl.signal.aborted) return;
         const b = nonstops === "lost" ? null : nonstops;
-        const rows = b ? renderRouteFlights(b, stopLine(plan, b.flights)) : "";
+        const rows = b ? renderRouteFlights(b, stopLine(plan, b)) : "";
         // A plan that lists nothing speaks for the route only beside its
         // nonstops: "No flights with Starlink…" was said of a pair whose next
         // nonstop has it. One with no `page` speaks of the airports alone.
