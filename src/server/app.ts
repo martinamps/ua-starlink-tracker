@@ -699,6 +699,7 @@ import {
   typedShip,
   typedTail,
 } from "./typed-dead-ends";
+import { unansweredPath } from "./unanswered-path";
 import { unheldBeforeLead } from "./unheld-departures";
 import { neverSeen, unseenFlight } from "./unseen-flight";
 import { VIEW_TAP_PATH, viewTap } from "./view-count";
@@ -5257,6 +5258,50 @@ export function noJsPermalink(pinned: AirlineConfig | null, params: URLSearchPar
   const query = leg.size ? `?${leg}` : "";
   return `/check-flight/${permalinkSegment(fn)}${isRealIsoDate(date) ? `/${date}` : ""}${query}`;
 }
+
+/** An email address, words with spaces, or an escape nobody can read: no
+ * address of ours holds one. */
+function holdsWords(part: string): boolean {
+  try {
+    return /[@\s]/.test(decodeURIComponent(part));
+  } catch {
+    return true;
+  }
+}
+
+/** Whether a part of a path is text and no address: words, or whatever stands
+ * after a flight number where only a date does. */
+function isTextPart(parts: readonly string[], i: number): boolean {
+  const part = parts[i];
+  if (holdsWords(part)) return true;
+  return parts[1] === "check-flight" && i > 2 && part !== "" && !DATE_PART.test(part);
+}
+
+/** The path our own traces and logs keep of a request: what follows
+ * /check-flight/ and is no flight number can be anything somebody typed. */
+const keptPath = (pathname: string): string => {
+  const flightPage = pathname.startsWith("/check-flight/");
+  if (flightPage && parseCheckFlightPath(pathname).kind === "invalid") {
+    return "/check-flight/(not a flight number)";
+  }
+  // What was just read as a flight is one, space and all ("ua 544").
+  return pathname
+    .split("/")
+    .map((part, i, parts) => (!(flightPage && i === 2) && isTextPart(parts, i) ? "(text)" : part))
+    .join("/");
+};
+
+const DATE_PART = /^\d{4}-\d{2}-\d{2}(\.ics)?$/;
+
+/** keptPath for a visitor on a Starlink address. Its span says so, and beside a
+ * flight number or a tail that would say which flight somebody on board asked
+ * about. Every part with a digit goes, so no new page can bring one back; a
+ * date stays, for the reads that count same-day answers. */
+const keptPathOnStarlink = (pathname: string): string =>
+  keptPath(pathname)
+    .split("/")
+    .map((part) => (/\d/.test(part) && !DATE_PART.test(part) ? "(number)" : part))
+    .join("/");
 
 /** Cap what an invalid segment can echo back into the page. React escapes it;
  * this only keeps a pasted essay from wrecking the layout. */
@@ -12176,7 +12221,7 @@ export function createApp(
 
       return finalizeResponse(await dispatchTenant(req, url, server), true, url);
     } catch (err) {
-      logError(`Unhandled error dispatching ${req.method} ${url.pathname}`, err);
+      logError(`Unhandled error dispatching ${req.method} ${keptPath(url.pathname)}`, err);
       // API-shaped headers (incl. CORS) on every path: /api/* consumers need
       // ACAO to even see the failure; on pages the JSON body is still honest.
       return finalizeResponse(
@@ -12381,7 +12426,10 @@ export function createApp(
         // URLs are 404ing" is unanswerable — the span only carried the matched
         // prefix, and an unmatched path carried "/*". Pathname only: query
         // strings can hold caller-supplied values and this tag is high-volume.
-        span.setTag("http.url", url.pathname);
+        span.setTag(
+          "http.url",
+          onStarlinkIp ? keptPathOnStarlink(url.pathname) : keptPath(url.pathname)
+        );
 
         // A throw leaves as dispatch()'s finalized 500, so that is the status
         // counted. Counting only after a successful await made every handler
@@ -12418,6 +12466,11 @@ export function createApp(
           span.setTag("http.status_code", 500);
           throw err;
         } finally {
+          // No page answered there, so the path can be any text at all.
+          if (status >= 300 && status !== 304) {
+            const kept = onStarlinkIp ? keptPathOnStarlink(url.pathname) : keptPath(url.pathname);
+            span.setTag("http.url", unansweredPath(kept));
+          }
           // Emitted for unmatched paths too. Gating this on `m` hid every 404 on
           // a path that matched no route — measured at ~82% of all 404s, i.e. a
           // 5.4x undercount — from every metric-backed dashboard and monitor.
