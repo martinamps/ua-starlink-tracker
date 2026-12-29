@@ -172,9 +172,7 @@ function leadWords(entry: Standing, airline: string, standingSummary?: string): 
     return standingSummary ? `${opens}: ${standingSummary.replace(/\.$/, "")}` : opens;
   }
   const noReport = `we hold no report of an aircraft flying with it${entry.trialAside ? ` ${entry.trialAside}` : ""}`;
-  return entry.saysUnderway
-    ? `${airline} says its Starlink rollout is underway, and ${noReport}`
-    : `Not yet: Starlink is announced for ${airline}, and ${noReport}`;
+  return `Not yet: Starlink is announced for ${airline}, and ${noReport}`;
 }
 
 /**
@@ -192,7 +190,7 @@ function standingSummaryOf(entry: AirlineFactsEntry, brand: GroupBrand | undefin
 
 /** What the lead and caveat are worded from: the entry's own, or a group
  * brand's where it has a standing of its own. */
-type Standing = Pick<AirlineFactsEntry, "status" | "negative" | "saysUnderway" | "trialAside"> & {
+type Standing = Pick<AirlineFactsEntry, "status" | "negative" | "trialAside"> & {
   statusLabel?: string;
 };
 
@@ -212,7 +210,7 @@ function caveatFor(entry: Standing, brand?: GroupBrand): string {
   if (entry.status === "not_starlink") {
     return entry.negative === "chose" ? CHOICE_NOTE : SILENCE_NOTE;
   }
-  if (entry.status !== "announced" || entry.saysUnderway) return SCOPE_NOTE;
+  if (entry.status !== "announced") return SCOPE_NOTE;
   return brand?.namedByGroup ? GROUP_PLAN_NOTE : PLAN_NOTE;
 }
 

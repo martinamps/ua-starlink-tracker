@@ -315,9 +315,10 @@ const DEFS: readonly FreeTermsDef[] = [
     access: "unstated",
     freeFor: "passengers on Vietjet flights",
     need: null,
-    starts: "No start date given yet",
+    starts: "Launch in early 2027",
     facts: [
       "https://www.vietjetair.com/en/pages/news-1697697232035/vietjet-signs-agreement-with-starlink-to-bring-high-speed-internet-to-flights-across-its-global-network-1790214783295",
+      "https://dtinews.dantri.com.vn/vietnam-today/vietnamese-airlines-cite-hurdles-to-satellite-internet-on-flights-20261014200104987.htm",
     ],
   },
   {
