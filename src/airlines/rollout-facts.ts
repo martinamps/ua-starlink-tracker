@@ -439,15 +439,27 @@ export const AIRLINE_FACTS: AirlineFactsEntry[] = [
         // The same release's live-TV figures, kept apart from its aircraft
         // count: a later count replaces that one, and nothing has replaced these.
         // Worded from the release's highlights (220 mainline, the same count the
-        // /live-tv FAQ gives), not its body's rounder "more than 200 airplanes".
+        // /live-tv page gives), not its body's rounder "more than 200 airplanes".
+        // Its "up to 700 flights a day" is left out: the October 9 release
+        // below gives about 900.
         topic: "Live TV",
-        fact: "United says live TV streaming on seatback screens is on board more than 220 mainline aircraft for customers in every class of service, up to 700 flights a day, with plans to reach 700 mainline planes in early 2027.",
+        fact: "United says live TV streaming on seatback screens is on board more than 220 mainline aircraft for customers in every class of service, with plans to reach 700 mainline planes in early 2027.",
         asOf: "2026-09-17",
         // The release's "early next year", typed with its year.
         goals: [{ by: "2027-04-30" }],
         source: {
           label: "United press release (PR Newswire)",
           url: "https://www.prnewswire.com/news-releases/united-teams-up-with-dish-to-broadcast-professional-and-college-football-games-live-on-starlink-enabled-seatback-screens-302882330.html",
+          by: "airline",
+        },
+      },
+      {
+        topic: "Live TV",
+        fact: "United says it has added TBS to its live TV streaming from DISH, which is now available on about 900 flights a day.",
+        asOf: "2026-10-09",
+        source: {
+          label: "United press release (PR Newswire)",
+          url: "https://www.prnewswire.com/news-releases/united-and-dish-add-playoff-baseball-to-the-live-streaming-lineup-on-airplanes-with-starlink-equipped-seatback-screens-302903749.html",
           by: "airline",
         },
       },
@@ -522,9 +534,39 @@ export const AIRLINE_FACTS: AirlineFactsEntry[] = [
         },
       },
       {
+        // The CRJ450 release's sentence on the whole fleet, kept apart from
+        // the new type's own. "Planes", not flights: the November release's
+        // half is of daily flights.
+        fact: "United says more than half of its planes have Starlink, and that it expects to complete installations by the end of 2027.",
+        asOf: "2026-12-16",
+        goals: [
+          {
+            by: "2027-12-31",
+            since: "We hold no statement from United that its whole fleet has Starlink.",
+          },
+        ],
+        source: {
+          label: "United press release (PR Newswire)",
+          url: "https://www.prnewswire.com/news-releases/uniteds-most-premium-regional-jet-takes-flight-this-month-302969689.html",
+          by: "airline",
+        },
+      },
+      {
+        // The first flight is the report's, which cites United and FlightAware;
+        // the routes are the Dec 16 release's (type-conversions.ts).
+        fact: "United's new CRJ450, a redesigned CRJ200 with Starlink Wi-Fi free for MileagePlus members, first carried passengers on Dec 18, 2026, from Chicago O'Hare to South Bend, TravelHost reported.",
+        asOf: "2026-12-23",
+        source: {
+          label: "TravelHost (Yahoo Travel)",
+          url: "https://travel.yahoo.com/flights/articles/united-launches-41-seat-chicago-013300677.html",
+          by: "report",
+        },
+        aircraftPages: ["crj-200", "crj-450"],
+      },
+      {
         // The CRJ450 release (type-conversions.ts holds its routes and day).
         // It gives no count of aircraft, so neither does this.
-        fact: "United said its new CRJ450, a redesigned CRJ200 with Starlink Wi-Fi free for MileagePlus members, would make its first flight from Chicago O'Hare to South Bend on Dec 18, 2026, and first fly from Chicago to South Bend and Fort Wayne, with more routes to be announced in 2027.",
+        fact: "United said its new CRJ450, a redesigned CRJ200 with Starlink Wi-Fi free for MileagePlus members, would first fly from Chicago to South Bend and Fort Wayne, with more routes to be announced in 2027.",
         asOf: "2026-12-16",
         goals: [{ by: "2027-12-31" }],
         source: {
@@ -572,9 +614,9 @@ export const AIRLINE_FACTS: AirlineFactsEntry[] = [
     trackedCode: "AS",
     status: "installing",
     statusLabel: "Installing (regional done)",
-    summary: `More than 40% of the Alaska Air Group fleet had Starlink as of the September 29, 2026 investor day, including every Alaska regional aircraft and Hawaiian's long-haul fleet. On Alaska's October 26, 2026 tracker, 12 737-8 MAX and 4 737-9 MAX were connected and no 737-800, 737-900 or 787 yet. On ${longDate(ALASKA_FLEET_TARGET.statedOn)}, Alaska said it planned to have "${ALASKA_FLEET_TARGET.words}". Free for Atmos Rewards members via T-Mobile.`,
+    summary: `More than 40% of the Alaska Air Group fleet had Starlink as of the September 29, 2026 investor day, including every Alaska regional aircraft and Hawaiian's long-haul fleet. On Alaska's December 1, 2026 tracker, 12 737-8 MAX and 24 737-9 MAX were connected and no 737-800, 737-900 or 787 yet. On ${longDate(ALASKA_FLEET_TARGET.statedOn)}, Alaska said of Starlink: "${ALASKA_FLEET_TARGET.words}". Free for Atmos Rewards members via T-Mobile.`,
     chartClause:
-      "On Alaska's October 26, 2026 tracker, 12 737-8 MAX and 4 737-9 MAX were connected and no 737-800, 737-900 or 787 yet",
+      "On Alaska's December 1, 2026 tracker, 12 737-8 MAX and 24 737-9 MAX were connected and no 737-800, 737-900 or 787 yet",
     ownFigure: {
       words: "more than 40% of the Alaska Air Group fleet",
       source:
@@ -601,7 +643,7 @@ export const AIRLINE_FACTS: AirlineFactsEntry[] = [
         goals: [
           {
             by: "2026-12-20",
-            since: "Alaska's tracker of October 26, 2026 listed no Boeing 787 as connected.",
+            since: "Alaska's tracker of December 1, 2026 listed no Boeing 787 as connected.",
           },
         ],
         source: {
@@ -637,14 +679,26 @@ export const AIRLINE_FACTS: AirlineFactsEntry[] = [
         },
       },
       {
-        // Alaska's own finish date, in its own words (alaska-fleet-target.ts):
-        // "by 2027", which says no more than the year, so the goal reads it
-        // to the year's end.
-        fact: `Alaska said it would bring Starlink to its entire fleet, with ${ALASKA_FLEET_TARGET.words}.`,
+        fact: "Alaska said it would bring Starlink to its entire fleet, with all aircraft – regional, narrowbody and widebody – connected by 2027.",
+        asOf: "2025-08-20",
+        superseded: true,
+        replacedBy: {
+          asOf: ALASKA_FLEET_TARGET.statedOn,
+          opens: "Alaska said of Starlink on its fleet",
+        },
+        source: {
+          label: "Alaska Airlines newsroom — Starlink selection announcement",
+          url: "https://news.alaskaair.com/guest-experience/alaska-airlines-to-launch-new-era-of-inflight-connectivity/",
+          by: "airline",
+        },
+      },
+      {
+        // Alaska's own finish date, in its own words (alaska-fleet-target.ts).
+        fact: `Alaska said of Starlink on its fleet: "${ALASKA_FLEET_TARGET.words}".`,
         asOf: ALASKA_FLEET_TARGET.statedOn,
         goals: [{ by: ALASKA_FLEET_TARGET.deadline }],
         source: {
-          label: "Alaska Airlines newsroom — Starlink selection announcement",
+          label: ALASKA_FLEET_TARGET.title,
           url: ALASKA_FLEET_TARGET.url,
           by: "airline",
         },
@@ -663,11 +717,11 @@ export const AIRLINE_FACTS: AirlineFactsEntry[] = [
           {
             by: "2026-04-30",
             since:
-              "Alaska's tracker of October 26, 2026 listed 12 Boeing 737-8 MAX and 4 Boeing 737-9 MAX as connected.",
+              "Alaska's tracker of December 1, 2026 listed 12 Boeing 737-8 MAX and 24 Boeing 737-9 MAX as connected.",
           },
           {
             by: "2026-12-31",
-            since: "Alaska's tracker of October 26, 2026 listed no Boeing 787 as connected.",
+            since: "Alaska's tracker of December 1, 2026 listed no Boeing 787 as connected.",
           },
         ],
         source: {
@@ -721,6 +775,32 @@ export const AIRLINE_FACTS: AirlineFactsEntry[] = [
           "787": 0,
         },
         officialAll: ["e175"],
+        superseded: true,
+        replacedBy: {
+          asOf: "2026-12-01",
+          opens: "Alaska's Starlink installation tracker shows 171",
+        },
+      },
+      {
+        // The December 1 chart, as the daily tracker job stored it and the
+        // hub's Alaska page already words it (chart-fact.ts). The chart's
+        // percentage is not stored, so the sum of its rows stands in.
+        fact: "Alaska's Starlink installation tracker shows 171 of 379 aircraft equipped when its rows are added up: all 93 Embraer 175s, all 18 Airbus A321-200neo and all 24 Airbus A330 aircraft, plus 12 Boeing 737-8 MAX (8 pending) and 24 Boeing 737-9 MAX (56 pending). No Boeing 737-800, 737-900 or Boeing 787 was connected yet.",
+        asOf: "2026-12-01",
+        source: {
+          label: "Alaska Airlines newsroom — Starlink tracker",
+          url: "https://news.alaskaair.com/alaska-airlines-wifi-connectivity/",
+        },
+        aircraftPages: ["e175", "737-max-8", "737-max-9", "737-800", "737-900", "787"],
+        officialCounts: {
+          e175: 93,
+          "737-max-8": 12,
+          "737-max-9": 24,
+          "737-800": 0,
+          "737-900": 0,
+          "787": 0,
+        },
+        officialAll: ["e175"],
       },
     ],
   },
@@ -735,7 +815,7 @@ export const AIRLINE_FACTS: AirlineFactsEntry[] = [
     statusLabel: "Complete (Airbus fleet)",
     chartClause: "Alaska's tracker, December 1, 2026",
     summary:
-      "Every A330 and A321neo has Starlink (Alaska's tracker, December 1, 2026). Hawaiian does not plan to offer connectivity on its 717 interisland jets. It was the first major U.S. carrier to debut Starlink, and its September 2024 release called it the first major airline to offer Starlink at no cost.",
+      "Every A330 and A321neo has Starlink (Alaska's tracker, December 1, 2026). The 717 interisland jets have no Wi-Fi. Alaska said on July 21, 2026 that 737-800s with Starlink would replace them. It was the first major U.S. carrier to debut Starlink, and its September 2024 release called it the first major airline to offer Starlink at no cost.",
     facts: [
       {
         fact: "Hawaiian completed Starlink installation across its 24 A330s, having become the first major U.S. carrier to debut Starlink in February 2024 on its A321neos. Per the same release, it was also the first major airline to offer travelers Starlink at no cost.",
@@ -796,13 +876,23 @@ export const AIRLINE_FACTS: AirlineFactsEntry[] = [
           {
             by: "2026-12-20",
             since:
-              "Alaska's tracker of October 26, 2026 listed all 24 Airbus A330 aircraft as connected. For the Boeing 787s, see Alaska Airlines.",
+              "Alaska's tracker of December 1, 2026 listed all 24 Airbus A330 aircraft as connected. For the Boeing 787s, see Alaska Airlines.",
           },
         ],
         source: {
           label: "AirlineGeeks",
           url: "https://airlinegeeks.com/2026/06/25/alaska-hawaiian-expand-starlink-wifi-to-around-150-aircraft/",
           by: "report",
+        },
+      },
+      {
+        fact: "Alaska said Hawaiian-branded Boeing 737-800s with free Starlink Wi-Fi will replace Hawaiian's Boeing 717s on neighbor island flights, and that its goal is to begin the change in 2028.",
+        asOf: "2026-07-21",
+        goals: [{ by: "2028-12-31" }],
+        source: {
+          label: "Alaska Airlines press release (PR Newswire)",
+          url: "https://www.prnewswire.com/news-releases/alaska-airlines-inc-selects-737-800s-to-strengthen-hawaiian-airlines-neighbor-island-service-enhancing-the-guest-experience-and-increasing-capacity-302831270.html",
+          by: "airline",
         },
       },
       {
@@ -4469,6 +4559,16 @@ const UA_TIMELINE_SOURCES = {
     url: "https://www.prnewswire.com/news-releases/more-than-half-of-uniteds-daily-flights-now-have-starlink-in-time-for-thanksgiving-travel-302937787.html",
     published: "2026-11-12",
   },
+  halfOfPlanes: {
+    label: "United",
+    url: "https://www.prnewswire.com/news-releases/uniteds-most-premium-regional-jet-takes-flight-this-month-302969689.html",
+    published: "2026-12-16",
+  },
+  firstCrj450Flight: {
+    label: "TravelHost (Yahoo Travel)",
+    url: "https://travel.yahoo.com/flights/articles/united-launches-41-seat-chicago-013300677.html",
+    published: "2026-12-23",
+  },
   q2y2026: {
     label: "United Q2 2026 results",
     url: "https://www.prnewswire.com/news-releases/united-posts-q2-results-above-wall-street-expectations-and-raises-full-year-2026-adjusted-eps-guidance-despite-a-nearly-6-billion-increase-in-anticipated-fuel-costs-302826793.html",
@@ -4558,6 +4658,18 @@ export const ROLLOUT_TIMELINES: Partial<Record<KnownAirlineCode, RolloutTimeline
         title: "More than half of daily flights",
         fact: "United said Starlink was available on more than half of its daily flights.",
         source: UA_TIMELINE_SOURCES.dailyFlights,
+      },
+      {
+        date: "2026-12-16",
+        title: "More than half of its planes",
+        fact: "United said more than half of its planes had Starlink.",
+        source: UA_TIMELINE_SOURCES.halfOfPlanes,
+      },
+      {
+        date: "2026-12-18",
+        title: "First CRJ450 flight",
+        fact: "United's CRJ450, a CRJ200 rebuilt with Starlink, first carried passengers, from Chicago O'Hare to South Bend.",
+        source: UA_TIMELINE_SOURCES.firstCrj450Flight,
       },
     ],
     targets: [

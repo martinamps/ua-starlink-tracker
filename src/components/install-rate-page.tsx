@@ -107,12 +107,10 @@ export function targetStatus(
   shortName: string
 ): string {
   const { over } = p;
-  // Where the airline's own words are stored, the day is our reading of
+  // Where the airline's own words name only a year, the day is our reading of
   // them (byDay), and the words follow on the row.
   const day = formatFactDate(p.target.deadline);
-  const due = p.target.statedWords
-    ? `${over ? "Was due" : "Due"} ${byDay(p.target, day)}`
-    : `${over ? "Was due" : "Due"} ${day}`;
+  const due = `${over ? "Was due" : "Due"} ${byDay(p.target, day).replace(`by ${day}`, day)}`;
   // equipped is a live row count and total a separately scraped meta value;
   // mid-reconcile they can disagree, and nothing is projected from that.
   if (p.rosterDisagrees) return `${due} · no projection (fleet counts out of sync)`;
@@ -388,9 +386,8 @@ function wholeFleetTarget(stats: InstallRateStats): TargetProjection | null {
 
 /** Airlines whose sentence below was read against the target's own source.
  * The sentence joins a deadline, a programme name and "free" from three places
- * in the registry, so it is only as true as that reading: Alaska's target page
- * says "by 2027" and names no programme, and a later blog report says
- * "early 2027". An airline joins this list with a sentence its sources carry. */
+ * in the registry, so it is only as true as that reading: Alaska's target
+ * names no programme. An airline joins this list with a sentence its sources carry. */
 const WHEN_ANSWER_AIRLINES: ReadonlySet<string> = new Set(["UA"]);
 
 /** The traveller's question and its answer in one sentence: the airline's own

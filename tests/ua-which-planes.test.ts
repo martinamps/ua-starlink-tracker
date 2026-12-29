@@ -60,11 +60,13 @@ describe("which United planes have Starlink", () => {
 describe("international answer states today's widebody count", () => {
   test("with /fleet's widebody rows", () => {
     expect(answer(INTL, stats(356, 402, { widebody: { starlink: 11, total: 247 } }))).toStartWith(
-      "On some. Today 11 of 247 United widebodies have it. Widebody installs began with UA14"
+      "On some. Today 11 of 247 United widebodies have it. The first widebody customer flight with it was UA14"
     );
   });
 
   test("without them, the answer stands as before", () => {
-    expect(answer(INTL, stats(356, 402))).toStartWith("On some. Widebody installs began with UA14");
+    expect(answer(INTL, stats(356, 402))).toStartWith(
+      "On some. The first widebody customer flight with it was UA14"
+    );
   });
 });

@@ -408,6 +408,7 @@ export default function FleetPage({
           pipeline it sat 14 screens down an iPhone SE; here about 3. */}
       <HangarFloor
         families={data.families}
+        airline={scopeCode}
         marks={marks}
         typeLinks={typeLinkByFamily}
         labels={labels}

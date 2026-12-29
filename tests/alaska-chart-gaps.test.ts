@@ -44,7 +44,7 @@ const CHART: Array<[string, string, string]> = [
 ];
 
 const chartHtml = () =>
-  `<p>This chart was last updated on ${newsroom(day(-30))}, and is refreshed monthly.</p>
+  `<p>This chart was last updated on ${newsroom(day(-20))}, and is refreshed monthly.</p>
 <table aria-label="Starlink tracker"><thead><tr><th>Aircraft type</th><th>Connected</th><th>Pending update</th></tr></thead>
 <tbody>${CHART.map((r) => `<tr>${r.map((c) => `<td>${c}</td>`).join("")}</tr>`).join("")}</tbody></table>`;
 
@@ -104,7 +104,7 @@ describe("the chart's gap, type by type", () => {
     const db = await seeded();
     const gaps = airlineChartGaps(db, "AS");
     if (!gaps) throw new Error("gaps missing");
-    expect(gaps.asOf).toBe(day(-30));
+    expect(gaps.asOf).toBe(day(-20));
     expect(gaps.types.map((t) => t.family)).toEqual(["B737-MAX9"]);
     const [max9] = gaps.types;
     expect(max9.connected).toBeGreaterThan(max9.named);
@@ -239,7 +239,7 @@ describe("the home's mainline sentence follows the chart as the rollout goes on"
         String(n - connected[i]),
       ]),
     ];
-    const html = `<p>This chart was last updated on ${newsroom(day(-30))}, and is refreshed monthly.</p>
+    const html = `<p>This chart was last updated on ${newsroom(day(-20))}, and is refreshed monthly.</p>
 <table aria-label="Starlink tracker"><thead><tr><th>Aircraft type</th><th>Connected</th><th>Pending update</th></tr></thead>
 <tbody>${rows.map((r) => `<tr>${r.map((c) => `<td>${c}</td>`).join("")}</tr>`).join("")}</tbody></table>`;
     await runAlaskaTrackerSync(db, async () => html);
@@ -379,7 +379,7 @@ describe("the home's mainline sentence follows the chart as the rollout goes on"
   test("with no mainline jet on the fleet list the page names no share of them", async () => {
     const db = makeSyntheticDb();
     seedRoster(db, "Embraer E175LR", 3, "6", "horizon");
-    const html = `<p>This chart was last updated on ${newsroom(day(-30))}, and is refreshed monthly.</p>
+    const html = `<p>This chart was last updated on ${newsroom(day(-20))}, and is refreshed monthly.</p>
 <table aria-label="Starlink tracker"><thead><tr><th>Aircraft type</th><th>Connected</th><th>Pending update</th></tr></thead>
 <tbody><tr><td>Embraer 175</td><td>3</td><td>Update complete</td></tr></tbody></table>`;
     await runAlaskaTrackerSync(db, async () => html);
@@ -421,7 +421,7 @@ describe("the rollout note's 'none connected yet' follows the stored chart", () 
         return k === null ? [] : [[chartName, k ? String(k) : "-", String(n - k)]];
       }),
     ];
-    const html = `<p>This chart was last updated on ${newsroom(day(-30))}, and is refreshed monthly.</p>
+    const html = `<p>This chart was last updated on ${newsroom(day(-20))}, and is refreshed monthly.</p>
 <table aria-label="Starlink tracker"><thead><tr><th>Aircraft type</th><th>Connected</th><th>Pending update</th></tr></thead>
 <tbody>${rows.map((r) => `<tr>${r.map((c) => `<td>${c}</td>`).join("")}</tr>`).join("")}</tbody></table>`;
     await runAlaskaTrackerSync(db, async () => html);
