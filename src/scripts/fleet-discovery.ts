@@ -796,9 +796,9 @@ export async function runDiscoveryBatch(
     return false;
   };
 
-  // A due find is announced ahead of the queue, the budget and the checking
-  // browser: it costs no check. It takes the tick, as a deferral does, so no
-  // check comes sooner.
+  // A find a reading already made is announced ahead of the queue, the budget
+  // and the checking browser: it costs no check. It takes the tick, as a
+  // deferral does, so no check comes sooner.
   for (const plane of dueSameLookFinds(db)) {
     if (!startReadingTail(plane.tail_number)) continue;
     try {
