@@ -204,7 +204,7 @@ browserDescribe(import.meta.path, NO_CHROMIUM, "search boxes read what is typed"
               !!out && !out.hasAttribute("aria-busy") && !/Checking/.test(out.textContent ?? "")
             );
           });
-          expect(await result(), typed).not.toContain("airport code");
+          expect(await result(), typed).not.toContain("looks like an airport code");
           expect(await result(), typed).not.toContain("comparing airlines");
         }
         expect(hops.filter((h) => h.from.includes("/fleet"))).toEqual([]);

@@ -219,9 +219,23 @@ function plainError(d: CheckAnyBody, tracked: string[]): string {
     : `That isn't a flight of an airline we check. ${ours}`;
 }
 
-export function checkAnyHtml(d: CheckAnyBody, community: boolean, tracked: string[] = []): string {
+/** The airlines whose nonstops the hub lists for two airports. */
+export const HUB_ROUTE_NAMES = ["United", "Hawaiian", "Alaska"];
+
+/** For a seat sold under a partner's number (AC3900 is a United plane): which
+ * partner numbers those are is published nowhere, but the booking says it. */
+const partnerTicketHtml = () =>
+  `<span class="mt-2 block text-primary">If your booking says “operated by” ${HUB_ROUTE_NAMES.slice(0, -1).join(", ")} or ${HUB_ROUTE_NAMES.at(-1)}, type the two airport codes instead, like IAH-FRA.</span>`;
+
+export function checkAnyHtml(
+  d: CheckAnyBody,
+  community: boolean,
+  tracked: string[] = [],
+  flightShaped = false
+): string {
   if (d.error) {
-    return `<span class="text-warn">${esc(plainError(d, tracked))}</span>${d.airline_info ? airlineInfoHtml(d.airline_info) : ""}`;
+    const said = plainError(d, tracked);
+    return `<span class="text-warn">${esc(said)}</span>${flightShaped && said !== d.error ? partnerTicketHtml() : ""}${d.airline_info ? airlineInfoHtml(d.airline_info) : ""}`;
   }
   const sentence = esc(plainWords(unconfirmedWords(d, d.reason || d.message || "")));
   if (community) {
@@ -449,9 +463,10 @@ export function checkAnyAnswerHtml(
   date: string,
   ownAddress?: string | null
 ): string {
+  const malformed = shapeHint(typed, print.example);
   return (
-    checkAnyHtml(d, print.community, print.tracked) +
-    (d.error ? shapeHint(typed, print.example) : numberNoteHtml(print.notes, typed)) +
+    checkAnyHtml(d, print.community, print.tracked, malformed === "") +
+    (d.error ? malformed : numberNoteHtml(print.notes, typed)) +
     checkPageLink(d, print.pages, typed, date) +
     (print.community ? "" : checkPageShare(d, print.pages, typed, date, ownAddress))
   );
