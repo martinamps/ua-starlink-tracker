@@ -6120,7 +6120,7 @@ export function oddsWithoutPlane<P extends BasePrediction>(
  * Whether a leg has no Starlink plane down for it on `date`, why, and the time
  * from our last read to its departure. Null wherever the schedule can't tell:
  * a departure whose hours we haven't read (heldAround), a flight with no time
- * on record for the leg, one that has left, one another plane was found on, and
+ * on record for the leg, a day that is over, one another plane was found on, and
  * one still on the log with a Starlink plane, whose missing schedule row may be
  * a short read.
  */
@@ -6136,7 +6136,11 @@ function legWithoutPlane(
   const own = loggedPair(reader, origin, destination)?.departures.get(slot)?.get(date);
   if (own && !(own.equipped && own.withdrawn)) return null;
   const departs = departureOn(reader, flightNumber, origin, destination, date);
-  if (departs === null || departs <= nowSec || !heldAround(reader, departs)) return null;
+  if (departs === null || !heldAround(reader, departs)) return null;
+  // Listed times only: on a stormy day one flight in four leaves over an hour
+  // late, and its odds must not climb back at the minute it was due out. A day
+  // gone by is the flown record's to tell.
+  if (date < zoneDate(nowSec, airportTimezone(origin) ?? "UTC")) return null;
   const isPlanned = planned
     ? planned.has(edgeKey(slot, origin, destination))
     : starlinkPlanePlanned(reader, flightNumber, origin, destination, date);
