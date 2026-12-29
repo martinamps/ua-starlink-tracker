@@ -55,7 +55,7 @@ import {
 } from "./sql/equipped";
 import { airlineIn, firstReadStampSql, placeholders, scheduleReadRow } from "./sql/fragments";
 import { listedSinceSql } from "./sql/listed-not-counted";
-import { DAY_SEC, SAME_DEPARTURE_SEC } from "./sql/windows";
+import { DAY_SEC, LEAVES_AGAIN_SEC, SAME_DEPARTURE_SEC } from "./sql/windows";
 
 export const ASSIGNMENT_LOG_DDL = `
   CREATE TABLE IF NOT EXISTS flight_assignment_log (
@@ -1079,6 +1079,8 @@ export function getHeldFlightNumbers(
  * the schedule hasn't had the chance to hold it. Only the newest tail logged
  * on a departure counts, so a later sighting of another aircraft outranks it,
  * and so does a later lookup that returned the departure without this tail.
+ * One leaving the same airport for elsewhere hours before or after
+ * (LEAVES_AGAIN_SEC) is on a departure of its own.
  * The departure is the flight's, not one spelling's: a lookup logs the number
  * asked (AS3448), while a tail read logs FR24's callsign, which stays SKW3448
  * for SkyWest-for-Alaska, so a newer tail under any of `variants` outranks it.
@@ -1212,6 +1214,9 @@ function listedSightings(
            WHERE n.airline = l.airline AND ${rivalFlight}
              AND n.dep_date = l.dep_date AND n.departure_airport = l.departure_airport
              AND n.tail_number <> l.tail_number
+             AND NOT (n.arrival_airport IS NOT NULL AND n.departure_time IS NOT NULL
+               AND n.arrival_airport <> l.arrival_airport
+               AND ABS(n.departure_time - l.departure_time) >= ${LEAVES_AGAIN_SEC})
              AND (n.last_seen > l.last_seen
                OR (n.last_seen = l.last_seen AND n.first_seen > l.first_seen)))
          AND NOT EXISTS (

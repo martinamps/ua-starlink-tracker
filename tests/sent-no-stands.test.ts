@@ -378,6 +378,8 @@ describe("the re-check's own rules", () => {
     expect(lookupDidNotAnswer(estimate(`${FR24_OUTAGE_NOTE} About 2% of flights.`))).toBe(true);
     // A leg's prefix comes before the note.
     expect(lookupDidNotAnswer(estimate(`LAX to ORD: ${FR24_SHED_NOTE}`))).toBe(true);
+    // Where there is no estimate to show, the note doesn't promise one.
+    expect(lookupDidNotAnswer(estimate("Live assignment lookup is busy. A partner's."))).toBe(true);
     expect(lookupDidNotAnswer(estimate("Aircraft assignment not yet published."))).toBe(false);
     expect(lookupDidNotAnswer({ hasStarlink: false, flights: [] })).toBe(false);
   });

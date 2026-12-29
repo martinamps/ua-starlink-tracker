@@ -157,9 +157,10 @@ describe("the buttons on a dated page", () => {
     expect(block(await page(`/check-flight/AS120/${justLanded}`, AS))).toBe("");
   });
 
-  test("Alaska's go after the assignment log's week, with the answer card's legs", async () => {
-    // The card names no plane once the log has moved on, so there is no leg to ask about.
-    expect(block(await page(`/check-flight/AS122/${pruned}`, AS))).toBe("");
+  test("Alaska's stay as long as our record names the plane, as United's do", async () => {
+    expect(keys(await page(`/check-flight/AS122/${pruned}`, AS))).toEqual([
+      `AS122 ${pruned} SEA - -`,
+    ]);
   });
 
   test("an undated page and a flight with no logged plane carry no block", async () => {

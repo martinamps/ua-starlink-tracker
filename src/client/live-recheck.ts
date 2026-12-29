@@ -13,7 +13,7 @@
  * the reason in its message (unassignedNoteIn). A plane we saw the flight
  * leave on stands against any answer that names none.
  */
-import { FR24_OUTAGE_NOTE, FR24_SHED_NOTE } from "../api/lookup-notes";
+import { FR24_OUTAGE_NOTE, FR24_SHED_BARE_NOTE, FR24_SHED_NOTE } from "../api/lookup-notes";
 import { type CheckFlightBody, isOff } from "./flight-answer";
 import { ANSWER_TIMEOUT_MS, inTime } from "./timed-fetch";
 
@@ -49,7 +49,7 @@ export async function fetchRecheck(
 /** The API's estimate says its live lookup was shed or failed. */
 export function lookupDidNotAnswer(body: CheckFlightBody): boolean {
   const message = body.message ?? "";
-  return message.includes(FR24_SHED_NOTE) || message.includes(FR24_OUTAGE_NOTE);
+  return [FR24_SHED_NOTE, FR24_SHED_BARE_NOTE, FR24_OUTAGE_NOTE].some((n) => message.includes(n));
 }
 
 /**

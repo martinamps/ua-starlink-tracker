@@ -5,10 +5,13 @@
  * none of them names a plane another would not.
  */
 
+import { datePassed } from "../client/flight-answer";
 import { type AssignmentLogRow, flagReadAt } from "../database/assignment-log";
 import { hasLeft } from "../database/left-departures";
 import { DAY_SEC, unixNow } from "../database/sql/windows";
+import type { ScopedReader } from "../server/context";
 import { toIata } from "../utils/airport-code";
+import { airportTimezone } from "../utils/airport-tz";
 import { flownConfirmed, seenNearDeparture } from "../utils/ics";
 
 /**
@@ -72,6 +75,28 @@ function lastSeen(rows: AssignmentLogRow[]): AssignmentLogRow {
       ? r
       : best
   );
+}
+
+/**
+ * Has the date ended everywhere the flight may have left from: at the asked
+ * leg's airport, else at each airport on the number's known routes, else at
+ * those its rows of the date name? From then on every surface tells the flight
+ * from the flown record; before it, none does.
+ */
+export function flightDateOver(
+  reader: Pick<ScopedReader, "getFlightRoutePairs">,
+  lookupVariants: string[],
+  { date, daysOut, now }: { date: string; daysOut: number; now: number },
+  leg: { origin?: string } | undefined,
+  history: () => readonly Pick<AssignmentLogRow, "departure_airport">[]
+): boolean {
+  if (daysOut > 0) return false;
+  const routes = leg?.origin
+    ? [leg.origin]
+    : reader.getFlightRoutePairs(lookupVariants).map((r) => r.departure_airport);
+  const from = routes.length > 0 ? routes : history().map((r) => r.departure_airport);
+  const zones = [...new Set(from)].flatMap((airport) => airportTimezone(airport) ?? []);
+  return datePassed({ date, daysOut, nowSec: now, originZone: zones[0], otherZones: zones });
 }
 
 export interface FlownDepartureRecord {

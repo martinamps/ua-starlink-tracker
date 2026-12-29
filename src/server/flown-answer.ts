@@ -16,13 +16,31 @@
  */
 
 import {
-  type CancelledLeg,
+  buildAirlineFlightNumberVariants,
+  buildFlightLookupVariants,
+} from "../airlines/flight-number";
+import { type AirlineConfig, siteForAirline } from "../airlines/registry";
+import { aircraftOnlySite } from "../airlines/starlink-basis";
+import {
   type CompanionLeg,
+  type FlightVerdict,
+  type LegParse,
+  cancelledLegsOn,
+  everyPlaneHasIt,
   legPairKey,
+  legsHeldTogether,
+  verdictSummary,
   withoutCancelledLegs,
+  yesLegs,
 } from "../api/check-flight-core";
-import { flownDepartureRecords, readOnFlightDay } from "../api/flown-record";
+import { flightDateOver, flownDepartureRecords, readOnFlightDay } from "../api/flown-record";
 import { type DayLeg, inTravelOrder, unansweredLegs } from "../client/flight-answer";
+import {
+  type FlownOutcome,
+  flownOutcome,
+  flownText,
+  flownVerdict,
+} from "../components/check-flight/flown-answer";
 import type {
   FlownAnswer,
   FlownDeparture,
@@ -34,6 +52,7 @@ import { type AssignmentLogRow, flagReadAt } from "../database/assignment-log";
 import { toIata } from "../utils/airport-code";
 import { airportTimezone } from "../utils/airport-tz";
 import type { RequestContext, ScopedReader } from "./context";
+import { heldOf, withListedOnly } from "./watch";
 
 const flag = (starlink: number | null): boolean | null =>
   starlink === null ? null : starlink === 1;
@@ -118,6 +137,7 @@ export function flownDepartures(
             ? { starlinkTakenBack: { on: record.starlink_taken_back_on ?? null } }
             : {}),
           ...(record.starlink_unverified ? { probably: true as const } : {}),
+          ...(record.starlink_listed ? { likely: true as const } : {}),
           lastSeen: record.last_seen,
           confirmed,
           near,
@@ -138,31 +158,46 @@ export function flownDepartures(
 }
 
 /**
- * The past-date answer for one flight number and local date. `variants` are
- * the number's stored spellings (a regional flight is logged under its
- * marketing and its operating number), `lookupVariants` the wider set the
- * known-number gate reads.
+ * What our stored rows say of a flight whose date is over, or null while it
+ * isn't (flightDateOver) and for an airline whose answers don't come from
+ * planes. The dated page, both flight APIs and the assistants' tool tell a
+ * past flight from this, and the calendar from the same rows and gate, so
+ * none gives odds beside another that names the plane.
  */
-export function flownAnswerFor(
-  ctx: Pick<RequestContext, "site">,
+export function flownOn(
+  site: RequestContext["site"] | null,
+  cfg: AirlineConfig,
   reader: ScopedReader,
-  flightNumber: string,
+  verdict: Extract<FlightVerdict, { window: unknown }>,
   date: string,
-  variants: readonly string[],
-  lookupVariants: readonly string[],
-  /** The leg the page was asked about; rows off it are left out when any are on it. */
-  leg?: { origin?: string; destination?: string },
-  /** The date's legs that were listed as cancelled: nothing flew them. */
-  cancelled: readonly CancelledLeg[] = []
-): FlownAnswer {
-  const all = withoutCancelledLegs(reader.getFlownAssignmentHistory(variants, date), cancelled);
-  const onLeg = all.filter(
-    (r) =>
-      (!leg?.origin || toIata(r.departure_airport) === leg.origin) &&
-      (!leg?.destination ||
-        (r.arrival_airport !== null && toIata(r.arrival_airport) === leg.destination))
+  asked: LegParse,
+  now: number
+): FlownAnswer | null {
+  // Told only where the airline's own page tells it.
+  const own = siteForAirline(cfg.code, true);
+  if (!own?.features.flownAnswer || verdict.kind === "cancelled") return null;
+  const { normalized: flightNumber, window } = verdict;
+  if (window.daysOut > 0) return null;
+  const variants = buildAirlineFlightNumberVariants(cfg, flightNumber);
+  const lookupVariants = buildFlightLookupVariants(cfg, flightNumber);
+  const cancelled = cancelledLegsOn(cfg, reader, flightNumber, date);
+  const rows = withListedOnly(
+    cfg,
+    reader,
+    withoutCancelledLegs(reader.getFlownAssignmentHistory(variants, date), cancelled)
   );
-  const history = onLeg.length > 0 ? onLeg : all;
+  if (
+    !flightDateOver(
+      reader,
+      lookupVariants,
+      { date, daysOut: window.daysOut, now },
+      asked.leg,
+      () => rows
+    )
+  ) {
+    return null;
+  }
+  const { asked: met, history } = heldOf(asked, rows, []);
   const recordsSince = reader.getOldestAssignmentDate();
   const base = {
     flightNumber,
@@ -170,7 +205,7 @@ export function flownAnswerFor(
     recordsSince,
     departures: [],
     repeated: [],
-    ...(cancelled.length > 0 && !leg
+    ...(cancelled.length > 0 && !met.leg
       ? {
           cancelled: cancelled.map(({ origin, destination, confirmed }) => ({
             origin,
@@ -180,30 +215,117 @@ export function flownAnswerFor(
         }
       : {}),
   };
+  const every =
+    verdict.kind === "no_model" && everyPlaneHasIt(verdictSummary(verdict))
+      ? { every: true as const }
+      : {};
   if (history.length === 0) {
-    if (!recordsSince || date < recordsSince) return { ...base, state: "before_records" };
+    if (!recordsSince || date < recordsSince) {
+      return { ...base, state: "before_records", ...every };
+    }
+    const known = rows.length > 0 || reader.isKnownFlightNumber(lookupVariants);
     return {
       ...base,
-      state: reader.isKnownFlightNumber(lookupVariants) ? "none" : "unknown_number",
+      state: known ? "none" : "unknown_number",
+      // Some of the planes Alaska counts are on no list of ours by tail.
+      ...(aircraftOnlySite(cfg) ? {} : { likelierWithout: true as const }),
+      ...(met.leg && rows.length > 0
+        ? {
+            leg: {
+              asked: legName(met.leg),
+              others: flownDepartures(rows, () => ({ aircraft: null, href: null })).departures.map(
+                ({ origin, destination }) => ({ origin, destination })
+              ),
+            },
+          }
+        : {}),
+      ...every,
     };
   }
   const tails = reader.assignedTails;
+  const flown = flownDepartures(
+    history,
+    (tail) => ({
+      aircraft:
+        tails.getFleetEntryByTail(tail)?.aircraft_type ??
+        tails.getStarlinkPlaneByTail(tail)?.Aircraft ??
+        null,
+      href: site && reader.resolveTail(tail) === tail ? tailHref(site, tail) : null,
+    }),
+    (tail) => reader.getListedSince(tail)
+  );
+  const unheld = met.leg
+    ? []
+    : unheldLegs(flown.departures, legsHeldTogether(cfg, reader, flightNumber, date)).filter(
+        (u) => !cancelled.some((c) => c.origin === u.origin)
+      );
+  const open = flown.departures.every((d) => UNSETTLED.has(flownVerdict(d)));
   return {
     ...base,
     state: "record",
-    ...flownDepartures(
-      history,
-      (tail) => ({
-        aircraft:
-          tails.getFleetEntryByTail(tail)?.aircraft_type ??
-          tails.getStarlinkPlaneByTail(tail)?.Aircraft ??
-          null,
-        href: reader.resolveTail(tail) === tail ? tailHref(ctx.site, tail) : null,
-      }),
-      (tail) => reader.getListedSince(tail)
-    ),
+    ...flown,
+    ...(unheld.length > 0 ? { unheld } : {}),
+    ...(open ? every : {}),
   };
 }
+
+/** A past flight as the flight APIs and the assistants' tool tell it. */
+export interface FlownTold {
+  answer: FlownOutcome;
+  note: string;
+}
+
+/**
+ * flownOn in the page's words, for an answer that is text. Its yes needs one
+ * thing more than the page's, as assignmentRowsOn has it: a plane that our own
+ * read saw leave the flight before departure is not told as having flown it.
+ * Null too where the schedule still names the plane and our record holds none:
+ * the answer then rests on that plane.
+ */
+export function flownTold(
+  cfg: AirlineConfig,
+  reader: ScopedReader,
+  verdict: Extract<FlightVerdict, { window: unknown }>,
+  date: string,
+  asked: LegParse,
+  now: number
+): FlownTold | null {
+  const flown = flownOn(null, cfg, reader, verdict, date, asked, now);
+  if (!flown) return null;
+  if (flown.state !== "record" && !flown.every && verdictSummary(verdict).hasStarlink !== null) {
+    return null;
+  }
+  const yes = new Set(
+    verdict.kind === "scheduled" || verdict.kind === "fr24"
+      ? yesLegs(verdict).map((l) => l.tail_number)
+      : []
+  );
+  const told: FlownAnswer = {
+    ...flown,
+    departures: flown.departures.map((d) =>
+      flownVerdict(d) === "yes" && !yes.has(d.tail) ? { ...d, confirmed: false } : d
+    ),
+  };
+  return { answer: flownOutcome(told), note: flownText(told, now) };
+}
+
+const UNSETTLED: ReadonlySet<FlownOutcome> = new Set([
+  "unconfirmed",
+  "undated",
+  "unknown",
+] as const);
+
+/** Our record names the flight's plane but tells neither a yes nor a no of it:
+ * whatever the plane has today, `hasStarlink` is then null, as the page has it. */
+export const flownLeftOpen = (flown: FlownTold | null): boolean =>
+  flown !== null && UNSETTLED.has(flown.answer);
+
+const legName = ({ origin, destination }: NonNullable<LegParse["leg"]>): string =>
+  origin && destination
+    ? `${origin} → ${destination}`
+    : origin
+      ? `from ${origin}`
+      : `to ${destination}`;
 
 /**
  * The legs the dated page names beside a past date's departures that we hold
@@ -212,7 +334,7 @@ export function flownAnswerFor(
  * them a one-leg record reads as the whole day, and a traveller on the other
  * leg reads a yes about someone else's plane.
  */
-export function unheldLegs(
+function unheldLegs(
   departures: readonly FlownDeparture[],
   companions: readonly CompanionLeg[]
 ): { origin: string; destination: string }[] {

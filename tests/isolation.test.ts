@@ -333,7 +333,10 @@ describe("hub-only endpoints", () => {
         `/api/check-any-flight?flight_number=${fn}&date=2026-03-22`,
         HUB
       );
-      const keys = Object.keys(JSON.parse(text)).sort();
+      // The date is over: `flown` may ride along, whatever the kind.
+      const keys = Object.keys(JSON.parse(text))
+        .filter((k) => k !== "flown")
+        .sort();
       expect(
         allowed.map((k) => k.join(",")),
         fn

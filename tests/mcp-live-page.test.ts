@@ -15,7 +15,8 @@ import { mcpTool, openSnapshot, req } from "./helpers";
 
 const UA = "unitedstarlinktracker.com";
 const HUB = "airlinestarlinktracker.com";
-const LINE = /\n\n(Live (?:answer|route page|route planner)[^:\n]*): (https:\/\/\S+)$/;
+const LINE =
+  /\n\n(Live (?:answer|route page|route planner)[^:\n]*|The flight's page): (https:\/\/\S+)$/;
 
 let app: ReturnType<typeof createApp>;
 let flight: string;
@@ -108,6 +109,8 @@ describe("MCP answers end with their live page", () => {
       date: "2020-01-01",
     });
     expect(linkOf(text)?.pathname).toBe(`/check-flight/${flight}`);
+    // Its plane can no longer be swapped.
+    expect(text).toContain("The flight's page: ");
   });
 
   test("a flight with no page, an error and an untracked carrier get no line", async () => {
