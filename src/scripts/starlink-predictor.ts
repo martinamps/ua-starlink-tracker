@@ -31,8 +31,8 @@ import { type SubfleetOnRoute, subfleetOnRoutes } from "../airlines/announced-su
 import {
   buildAirlineFlightNumberVariants,
   canonicalPermalinkFor,
-  ensureAirlinePrefix,
   inferSubfleet,
+  rowFlightNumber,
   slotFlightKey,
 } from "../airlines/flight-number";
 import { isPartnerNumber, partnerWifiUnknown } from "../airlines/partner-numbers";
@@ -165,7 +165,7 @@ import {
 // observations — its fleet split and priors are UA-bound by design.
 const UA_CFG = AIRLINES.UA;
 const uaSubfleet = (fn: string) => inferSubfleet(UA_CFG, fn) as "express" | "mainline" | "unknown";
-const uaPrefix = (fn: string) => ensureAirlinePrefix(UA_CFG, fn);
+const uaPrefix = (fn: string) => rowFlightNumber(UA_CFG, fn);
 
 /** A family's swap pool: the share of its body class's recent departures
  * flown on Starlink (withSwapPool). Undefined leaves the family out. */
@@ -3414,7 +3414,7 @@ export function compareRouteForAirline(
   }
   // flight_routes has no airline column, so the prefix glob would attribute
   // shared-regional rows (OO/SKW for SkyWest, ENY/PDT etc.) to UA. flight_routes
-  // is written via ensureAirlinePrefix → marketing IATA, so iata+icao is enough.
+  // is written via rowFlightNumber → marketing IATA, so iata+icao is enough.
   const prefixes = [cfg.iata, cfg.icao];
 
   // ---- 1. Type-deterministic carriers (HA today) ----

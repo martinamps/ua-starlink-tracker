@@ -16,10 +16,10 @@ import {
   CACHEABLE_FLIGHT_NUMBER,
   CANONICAL_FLIGHT_PERMALINK,
   canonicalPermalinkFor,
-  ensureAirlinePrefix,
   inferSubfleet,
   marketingFlightNumber,
   permalinkFlightNumber,
+  rowFlightNumber,
   slotFlightKey,
   slotFlightPrefixes,
 } from "../airlines/flight-number";
@@ -233,7 +233,7 @@ import {
   regionalFlapSql,
   uncountedReason,
 } from "./sql/listed-not-counted";
-import { heldOnFutureTabSql } from "./sql/sightings";
+import { OWN_NUMBERS, heldOnFutureTabSql } from "./sql/sightings";
 import {
   DAY_SEC,
   DEPARTURE_WINDOW_HOURS,
@@ -3361,7 +3361,7 @@ export function updateFlights(
     for (const flight of flights) {
       if (!flight.flight_number || !flight.departure_airport || !flight.arrival_airport) continue;
       const normalized = cfg
-        ? ensureAirlinePrefix(cfg, flight.flight_number)
+        ? rowFlightNumber(cfg, flight.flight_number)
         : flight.flight_number.trim().toUpperCase();
       const dur =
         flight.arrival_time > flight.departure_time &&
@@ -10421,7 +10421,16 @@ function slotFlightSql(col: string, airlineCol: string): string {
   const cases = slotFlightPrefixes().map(({ prefix, marketing, fallback }) => {
     const rest = `substr(${col}, ${prefix.length + 1})`;
     const iata = marketing ? `'${marketing}'` : `COALESCE(${rowIata}, '${fallback}')`;
-    return `WHEN ${col} GLOB '${prefix}[0-9]*' AND ${rest} NOT GLOB '*[^0-9]*'
+    // soldForOperator's rule.
+    const sold = marketing
+      ? ""
+      : Object.entries(OWN_NUMBERS)
+          .map(
+            ([own, { expressFirst, last }]) => `
+          AND (${iata} IS NOT '${own}' OR CAST(${rest} AS INTEGER) BETWEEN ${expressFirst} AND ${last})`
+          )
+          .join("");
+    return `WHEN ${col} GLOB '${prefix}[0-9]*' AND ${rest} NOT GLOB '*[^0-9]*'${sold}
           THEN ${iata} || CAST(${rest} AS INTEGER)`;
   });
   return `CASE ${cases.join("\n        ")} ELSE ${col} END`;

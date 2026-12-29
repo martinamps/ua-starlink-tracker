@@ -1,4 +1,4 @@
-import { normalizeAirlineFlightNumber } from "../airlines/flight-number";
+import { marketedRowFlightNumber } from "../airlines/flight-number";
 import { AIRLINES, analyticsOrigins } from "../airlines/registry";
 import { airportTimezone, icaoToIata, localDateISO } from "./airport-tz";
 import { BUILD_HEADERS } from "./running-build";
@@ -53,7 +53,7 @@ function isWithinUnitedLookupWindow(
 
 /** Bare flight digits for united.com URLs. Strip the carrier prefix first: G74460 → 4460, not 74460 (404s). */
 export function extractFlightNumber(flightNumber: string): string {
-  return normalizeAirlineFlightNumber(AIRLINES.UA, flightNumber).replace(/^UA/, "");
+  return marketedRowFlightNumber(AIRLINES.UA, flightNumber).replace(/^UA/, "");
 }
 
 type LookupFlight = {
