@@ -10,6 +10,7 @@
  * board's one-line note says so once, not every row.
  */
 
+import { AHEAD_SHARES, yesAhead } from "../airlines/ahead-shares";
 import { aircraftName, normalizeAircraftType } from "../airlines/aircraft-families";
 import { buildAirlineFlightNumberVariants, slotFlightKey } from "../airlines/flight-number";
 import { type AirlineConfig, verifierReadsWifi } from "../airlines/registry";
@@ -25,6 +26,7 @@ import {
   assignedWords,
   fleetLabel,
   flownLabel,
+  onStarlinkPlane,
   rankGroup,
   recentFlights,
 } from "../components/route-flights-copy";
@@ -657,6 +659,23 @@ export function rankOdds(r: RouteFlightRow): number {
   return r.probability ?? -1;
 }
 
+/**
+ * Among a chosen day's Starlink planes the surest come first: a confirmed one
+ * (0), one of a type swapped too often this far ahead for the flight's own page
+ * to say a plain yes (1, yesAhead's `unsure`), one that is only listed (2).
+ * A flight with no plane yet but odds of 100% ranks level with them on
+ * rankOdds, and follows (3): boardOrder says planes first, then odds. Within
+ * a step they stay in order of time. Ranked by the exact share, the first
+ * flight changed on 36% of the next day's lists of 29 Dec 2026, by one point
+ * at the median, and the times jumped about for nothing a reader sees.
+ */
+export function planeDoubt(airline: string, r: RouteFlightRow, nowSec: number): number {
+  const a = r.assignment;
+  if (!a || !onStarlinkPlane(r)) return 3;
+  if (a.starlink !== "verified") return 2;
+  return airline === AHEAD_SHARES.airline && yesAhead([a], nowSec)?.unsure ? 1 : 0;
+}
+
 function summaryOf(r: Omit<RouteFlightRow, "summary">): string {
   // A chart that counts none of the type connected labels the row "None":
   // "None Starlink odds" read as a slip, so it says "No Starlink".
@@ -822,16 +841,22 @@ export function buildRouteFlightBoard(
     });
   }
 
+  // With no day chosen each row's next plane is for its own day: no order for them.
+  const doubt = (r: RouteFlightRow) => (date ? planeDoubt(cfg.code, r, nowSec) : 0);
   rows.sort(
     (a, b) =>
       rankGroup(a) - rankGroup(b) ||
       rankOdds(b) - rankOdds(a) ||
+      doubt(a) - doubt(b) ||
       a.minutes - b.minutes ||
       a.flight_number.localeCompare(b.flight_number)
   );
 
-  // A row with a plane assigned answers from that plane, not from the odds.
-  const byOdds = rows.filter((r) => r.probability !== null && !r.not_seen_since && !r.assignment);
+  // On a chosen day, a row with a plane assigned answers from that plane, not
+  // from the odds. With no day chosen its odds stand for every other date.
+  const byOdds = rows.filter(
+    (r) => r.probability !== null && !r.not_seen_since && !(date && r.assignment)
+  );
   const oddsNote = routeOddsNote(
     cfg,
     reader,
