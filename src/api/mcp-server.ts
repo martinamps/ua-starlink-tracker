@@ -20,7 +20,7 @@
  *     from registry type rules / subfleet penetration — never UA priors.
  */
 
-import type { AheadNote } from "../airlines/ahead-shares";
+import { type AheadNote, datedCount, noScheduleNote } from "../airlines/ahead-shares";
 import { aircraftName } from "../airlines/aircraft-families";
 import { chartLedTypeSum } from "../airlines/chart-fact";
 import {
@@ -4132,6 +4132,9 @@ function toolSearchStarlinkFlights(
   const shown = flights.slice(0, limit);
 
   noteAnswer(total === 0 ? "empty" : "firm");
+  // From an old schedule a count is a floor and an empty list says nothing:
+  // the airport and route pages say when it was read, and so does this.
+  const oldRead = reader.getOldScheduleRead(now);
   if (total === 0) {
     const when = dated ? `on ${dated.date}` : "in the next ~2 days";
     const routeDesc = origin && destination ? `${origin}→${destination}` : origin || destination;
@@ -4151,6 +4154,11 @@ function toolSearchStarlinkFlights(
     if (unfilled) {
       return textResult(
         `No scheduled Starlink flights found yet for ${routeDesc} ${when}.\n\nNote: planes are assigned to flights only about two days ahead, so the list for ${dated.date} is incomplete or not published yet. For that day, use predict_route_starlink or plan_starlink_itinerary for probability-based planning instead — absence from this tool does NOT mean no Starlink.`
+      );
+    }
+    if (oldRead) {
+      return textResult(
+        `${noScheduleNote(`${routeDesc} flights`, oldRead)} So this tool can't say whether any Starlink flights are scheduled ${when}. Use predict_route_starlink or plan_starlink_itinerary for the odds instead.`
       );
     }
     return textResult(
@@ -4190,7 +4198,7 @@ function toolSearchStarlinkFlights(
     ? `Planes are assigned to flights only about two days ahead, so the list for ${dated.date} is still incomplete. For that day's odds, use predict_route_starlink or plan_starlink_itinerary.`
     : `Schedule data extends through ~${dataHorizon}. For dates beyond that, use predict_route_starlink or plan_starlink_itinerary.`;
   return textResult(
-    `Found ${total} scheduled Starlink flight${total === 1 ? "" : "s"} for ${routeDesc}${unfilled ? " so far" : ""} (showing ${shown.length}):\n\n${lines.join("\n")}${cut}\n\nScheduled = the currently assigned aircraft is Starlink-equipped (verified or listed); an aircraft swap can still change it. ${reach}`
+    `Found ${total} scheduled Starlink flight${total === 1 ? "" : "s"} for ${routeDesc}${unfilled ? " so far" : ""} (showing ${shown.length}):\n\n${lines.join("\n")}${cut}\n\nScheduled = the currently assigned aircraft is Starlink-equipped (verified or listed); an aircraft swap can still change it. ${oldRead ? `${datedCount("This list may be incomplete", oldRead)} ` : ""}${reach}`
   );
 }
 

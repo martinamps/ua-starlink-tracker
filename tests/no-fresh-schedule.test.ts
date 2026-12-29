@@ -24,6 +24,7 @@ import {
   addIndexingHistory,
   addPlane,
   makeFreshDb,
+  mcpTool,
   readableText,
   req,
   utc,
@@ -475,5 +476,61 @@ describe("a fresh schedule", () => {
     expect(getOldScheduleRead(db, ["UA"], now)).toBeUndefined();
     at(24);
     expect(getOldScheduleRead(db, ["UA"], now)).toBe(READ);
+  });
+});
+
+describe("a route's page and the assistants' flight search beside its airport's page", () => {
+  const search = async (origin: string, destination: string) =>
+    (await mcpTool(createApp(db), UA, "search_starlink_flights", { origin, destination })).text;
+  const description = (html: string) =>
+    html.match(/<meta name="description" content="([^"]*)"/)?.[1] ?? "";
+
+  test("date what an old schedule still holds, as a floor", async () => {
+    seed();
+    at(24);
+    const html = await read("/route-planner/EWR/DEN");
+    expect(words(html)).toContain(
+      "at least 1 of the 2 United nonstops from Newark (EWR) to Denver (DEN) seen in the past week has a Starlink plane assigned in the next 48 hours."
+    );
+    expect(words(html)).toContain(`This can still change: ${DATED}. Check again`);
+    expect(description(html)).not.toMatch(/assigned in the next/);
+    const found = await search("EWR", "DEN");
+    expect(found).toContain("Found 1 scheduled Starlink flight");
+    expect(found).toContain(DATED);
+  });
+
+  test("date the plane of a route's only nonstop", async () => {
+    seed();
+    const to = { arrivalAirport: "DEN", lastUpdated: READ };
+    addFlight(db, "N2STAR", "UA400", "PIA", READ + 30 * HOUR, to);
+    at(24);
+    expect(await page("/route-planner/PIA/DEN")).toMatch(
+      new RegExp(
+        `the only United nonstop from .{0,60} has a Starlink plane assigned in the next 48 hours: UA400 on [^.]+\\. This can still change: ${DATED}\\. Check again`
+      )
+    );
+  });
+
+  test("say that there is no fresh schedule where nothing of it is left", async () => {
+    seed();
+    at(24);
+    const html = await read("/route-planner/PIA/ORD");
+    expect(words(html)).toContain(`We have no fresh schedule for United flights from ${PIA}`);
+    expect(words(html)).toContain(DATED);
+    for (const said of [words(html), description(html), await search("PIA", "ORD")])
+      expect(said).not.toMatch(/no(?:ne)? .{0,90}assigned in the next|No scheduled Starlink/i);
+    expect(await search("PIA", "ORD")).toContain(DATED);
+  });
+
+  test("on a fresh schedule are told as ever", async () => {
+    seed();
+    at(2);
+    const html = await read("/route-planner/PIA/ORD");
+    expect(words(html)).toContain(
+      "has a Starlink plane assigned in the next 48 hours. The next is UA200 on"
+    );
+    expect(description(html)).toContain("assigned in the next 48 hours");
+    expect(words(html) + (await search("PIA", "ORD"))).not.toMatch(/last look|no fresh schedule/);
+    expect(await search("PIA", "DEN")).toContain("No scheduled Starlink flights found");
   });
 });
