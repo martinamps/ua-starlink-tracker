@@ -244,7 +244,7 @@ import {
   getStarlinkPairDates,
 } from "./route-flights";
 import { getRouteFlightLastSeen } from "./route-history";
-import { getOldScheduleRead } from "./schedule-age";
+import { getOldScheduleRead, todayHasGap } from "./schedule-age";
 import { capToQuietSources, readSourceState } from "./source-health";
 import { unixNow } from "./sql/windows";
 import type { StoredChart } from "./stored-chart";
@@ -545,6 +545,8 @@ export interface ScopedReader {
   /** When this scope's schedule was last read, where that is too long ago to
    * list or count flights as of now; undefined with a fresh one. */
   getOldScheduleRead(nowSec?: number): number | undefined;
+  /** Whether a count of today's flights would lack some our schedule never held. */
+  todayHasGap(nowSec?: number): boolean;
 
   // /fleet/{tail}
   /** A typed tail (any case, with or without the N) as the airline stores it; null when it has none. */
@@ -1042,6 +1044,7 @@ function buildReader(db: Database, scope: Scope): ScopedReader {
       getStarlinkDeparturesLeft(db, soleAirline(), now, a),
     getAirportHistory: () => airportHistoryMemo("", () => getAirportHistory(db, soleAirline())),
     getOldScheduleRead: (now = unixNow()) => getOldScheduleRead(db, airlines, now),
+    todayHasGap: (now = unixNow()) => todayHasGap(db, now),
     getAirportDayCounts: () => airportDayMemo("", () => getAirportDayCounts(db, soleAirline())),
 
     resolveTail: (segment) => resolveTail(db, soleAirline(), segment),

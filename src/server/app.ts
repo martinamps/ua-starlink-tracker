@@ -9765,10 +9765,11 @@ const routesPage: Handler = (ctx) => {
       schedule,
       oldRead,
       airports: ctx.reader.getAirportDepartures(),
-      // By each airport's own today and tomorrow, which an old schedule no
-      // longer covers: the busiest airports of what is left take its place.
+      // By each airport's own today and tomorrow, which an old schedule, or one
+      // back from a silence that day, doesn't cover: the busiest airports of
+      // the window take its place.
       ranking:
-        ctx.site.features.airportPages && !oldRead
+        ctx.site.features.airportPages && !oldRead && !ctx.reader.todayHasGap()
           ? buildAirportRanking(siteAirline(ctx.site), ctx.reader)
           : undefined,
       popularFlights,

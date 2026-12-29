@@ -12,7 +12,7 @@ import { airportMetaDescription, buildAirportBoard } from "../src/api/airport-bo
 import { airportShareAnswer } from "../src/api/share-picture";
 import { utcDayTime } from "../src/components/ui/format";
 import { getAirportHistory } from "../src/database/airports";
-import { pruneAssignmentLog } from "../src/database/assignment-log";
+import { logResolvedAssignments, pruneAssignmentLog } from "../src/database/assignment-log";
 import { createReaderFactory } from "../src/database/reader";
 import { getOldScheduleRead } from "../src/database/schedule-age";
 import { readSourceState, recordSourceSuccess } from "../src/database/source-health";
@@ -201,7 +201,7 @@ describe("a schedule read 72 hours ago", () => {
 });
 
 describe("search, while the schedule is silent", () => {
-  test("small airports stay open to it and in the sitemap, however long it lasts", async () => {
+  test("small airports stay open to it and in the sitemap for as long as ten days", async () => {
     seed();
     expect(await inSitemap()).toEqual(["EWR", "PIA"]);
     // From four days on, the flown legs have left the log for the year's record.
@@ -270,6 +270,38 @@ describe("when the source answers again", () => {
     expect(text).toContain(`1 United departure from ${EWR} in the next 48 hours is on a Starlink`);
     expect(text).not.toContain("At least");
     expect(text).not.toContain("our last look");
+  });
+
+  test("a plane whose read failed since is still unread, unless a good one came first", () => {
+    backAfter(72);
+    reread("%");
+    expect(getOldScheduleRead(db, ["UA"], now)).toBeUndefined();
+    db.query(
+      "UPDATE starlink_planes SET last_check_successful = 0 WHERE TailNumber LIKE 'N10_RD'"
+    ).run();
+    expect(getOldScheduleRead(db, ["UA"], now)).toBe(READ);
+    for (let i = 0; i < 10; i++) {
+      addFlight(db, `N${100 + i}RD`, `UA60${i}`, "DEN", now + DAY, { lastUpdated: now });
+    }
+    expect(getOldScheduleRead(db, ["UA"], now)).toBeUndefined();
+  });
+
+  test("the day of the return gets no count of its own, and no ranking", async () => {
+    backAfter(72);
+    reread("%");
+    expect(board("EWR")).toMatchObject({ today: null, tomorrow: null });
+    expect(await page("/routes/EWR")).toContain("Starlink departure assigned in the next 48 hours");
+    expect(await page("/routes")).not.toMatch(/departures today/i);
+    answers(34);
+    addFlight(db, "N1STAR", "UA503", "EWR", now + HOUR, { lastUpdated: now });
+    expect(board("EWR").today).not.toBeNull();
+  });
+
+  test("flown counts are a floor while their days hold the gap, and whole before it", async () => {
+    backAfter(72);
+    expect(await page("/routes/PIA")).toContain("flew 12 from here in the 6 days to Dec 25");
+    reread("%");
+    expect(await page("/routes/PIA")).toMatch(/flew at least \d+ from here in the last 6 days/);
   });
 
   test("a plane the updater has dropped holds no page back past a day", () => {
@@ -391,6 +423,22 @@ describe("a source that answers with nothing", () => {
       "ALL:source_health.flight_schedule"
     );
     addFlight(db, "N2STAR", "UA202", "PIA", now + HOUR, { lastUpdated: now });
+    // One flight looked up for a visitor is no read of its plane's schedule.
+    logResolvedAssignments(
+      db,
+      ["UA"],
+      "UA900",
+      [
+        {
+          tail_number: "N1STAR",
+          origin: "EWR",
+          destination: "ORD",
+          departure_time: now + HOUR,
+          arrival_time: now + 3 * HOUR,
+        },
+      ],
+      now
+    );
     expect(await page("/routes/EWR")).toContain(DATED);
   });
 });

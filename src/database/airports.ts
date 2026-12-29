@@ -377,6 +377,8 @@ export function airportHasData(db: Database, airport: string, airline: string): 
 function readsBeforeSilences(db: Database, anchor: number): number[] {
   const reads: number[] = [];
   for (const { from, to } of scheduleSilences(db)) {
+    // Pages still go by the read before it: it is after their span, not in it.
+    if (from >= anchor) continue;
     if (to <= (reads.at(-1) ?? anchor) - AIRPORT_HISTORY_DAYS * DAY_SEC) break;
     reads.push(from);
   }

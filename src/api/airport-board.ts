@@ -98,8 +98,9 @@ export interface AirportBoard {
    * The airport's local today (YYYY-MM-DD): Starlink departures that already
    * left, those in `departures` still to leave on it, their sum, and where the
    * sum puts the airport among those ranked on /routes (null under the
-   * ranking's minimum). Null for an airport with no mapped timezone, and with
-   * an old schedule, which no longer covers the day.
+   * ranking's minimum). Null for an airport with no mapped timezone, and where
+   * our schedule doesn't cover the whole day: an old one, or one back from a
+   * silence that day.
    */
   today: {
     date: string;
@@ -191,8 +192,9 @@ export function buildAirportBoard(
         a.destination.localeCompare(b.destination)
     );
 
-  const todayDate = oldRead ? null : airportLocalDate(airport, nowSec);
-  const tomorrowDate = oldRead ? null : nextLocalDay(airport, nowSec);
+  const partDay = oldRead !== undefined || reader.todayHasGap(nowSec);
+  const todayDate = partDay ? null : airportLocalDate(airport, nowSec);
+  const tomorrowDate = partDay ? null : nextLocalDay(airport, nowSec);
 
   return {
     airport,
