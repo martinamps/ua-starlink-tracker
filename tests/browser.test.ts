@@ -197,7 +197,7 @@ describe("waiting for a promise beside a browser", () => {
     expect(drivers).toContain("tests/since-visit-in-browser.test.ts");
     expect(
       spinning,
-      "write expect(await promise), or expect(await promise.catch((e) => e))"
+      "write expect(await promise), or expect(await rejection(promise)) from ./browser"
     ).toEqual([]);
   });
 });

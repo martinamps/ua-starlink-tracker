@@ -50,7 +50,7 @@ import {
   readHostFacts,
   useHostFacts,
 } from "../src/utils/checking-browser";
-import { type WhyNot, browserDescribe, describe, test } from "./browser";
+import { type WhyNot, browserDescribe, describe, rejection, test } from "./browser";
 import { closeBrowser, makeFreshDb } from "./helpers";
 
 chromium.use(StealthPlugin());
@@ -525,7 +525,7 @@ describe("a refused plan starts nothing, says so, and is worked out again later"
       },
     };
     const launched = launchCheckingBrowser(launcher);
-    const refused = await launched.catch((e) => e);
+    const refused = await rejection(launched);
     expect(refused).toBeInstanceOf(CheckingBrowserRefused);
     expect(refused).toMatchObject({ reason: "preflight_failed" });
     expect(asked).toEqual([]);
@@ -547,7 +547,7 @@ describe("a refused plan starts nothing, says so, and is worked out again later"
         "DEN",
         "http://127.0.0.1:9"
       );
-      expect(await check.catch((e) => e)).toBeInstanceOf(CheckingBrowserRefused);
+      expect(await rejection(check)).toBeInstanceOf(CheckingBrowserRefused);
     } finally {
       spy.mockRestore();
     }
@@ -589,7 +589,7 @@ describe("a refused plan starts nothing, says so, and is worked out again later"
     await errorLines(() => checkingBrowserPlan(t0 + REFUSED_RECHECK_MS));
     expect(checkingBrowserPlan(t0 + REFUSED_RECHECK_MS)).toEqual(REFUSED);
     expect(
-      await launchCheckingBrowser({ launch: async () => ({}) as Browser }).catch((e) => e)
+      await rejection(launchCheckingBrowser({ launch: async () => ({}) as Browser }))
     ).toBeInstanceOf(CheckingBrowserRefused);
     expect(() => asBrowserUser(["true"])).toThrow(CheckingBrowserRefused);
 
@@ -1126,7 +1126,7 @@ browserDescribe(
         launched = launchCheckingBrowser(chromium, checkerOptions());
         await launched.catch(() => {});
       });
-      expect(await launched!.catch((e) => e)).toMatchObject({
+      expect(await rejection(launched!)).toMatchObject({
         name: "CheckingBrowserRefused",
         reason: "not_taken",
       });
@@ -1149,7 +1149,7 @@ browserDescribe(
           return {} as Browser;
         },
       };
-      expect(await launchCheckingBrowser(counting).catch((e) => e)).toMatchObject({
+      expect(await rejection(launchCheckingBrowser(counting))).toMatchObject({
         reason: "not_taken",
       });
       expect(asked).toEqual([]);
@@ -1181,7 +1181,7 @@ browserDescribe(
           );
           await check.catch(() => {});
         });
-        expect(await check!.catch((e) => e)).toMatchObject({
+        expect(await rejection(check!)).toMatchObject({
           name: "CheckingBrowserRefused",
           reason: "not_taken",
         });
