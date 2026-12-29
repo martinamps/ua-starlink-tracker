@@ -306,6 +306,18 @@ describe("a flight of an airline this site does not check", () => {
     }
   });
 
+  // The notice sends the traveller back to the box: without the day they asked
+  // about, the route it finds would answer for today.
+  test("the form under the notice keeps the day that was asked about", async () => {
+    const day = new Date(Date.now() + 17 * 86_400_000).toISOString().slice(0, 10);
+    for (const host of [UA, AS]) {
+      const dated = await page(`/check-flight/LH7600/${day}`, host);
+      expect(dated.body, host).toMatch(new RegExp(`name="date"[^>]*value="${day}"`));
+      const undated = await page("/check-flight/LH7600", host);
+      expect(undated.body, host).not.toMatch(/name="date"[^>]*value="\d/);
+    }
+  });
+
   test("the address bar calls another airline's number a flight number", async () => {
     for (const { host, cfg } of SITES_WITH_FLIGHT_PAGES) {
       for (const typed of ["LH7600", "lh 7600", "LH07600", "B6123"]) {

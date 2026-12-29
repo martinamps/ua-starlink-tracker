@@ -266,6 +266,11 @@ browserDescribe(import.meta.path, NO_CHROMIUM, "search boxes read what is typed"
           () => !/Comparing/.test(document.getElementById("hub-compare-result")?.textContent ?? "")
         );
         expect(await page.textContent("#hub-compare-result")).toContain("Alaska");
+        // The day in the flight box goes along to the route's list, once.
+        const list = page.locator('#hub-compare-result a[href^="/routes/SEA-CDV"]');
+        const day = await page.inputValue('#hub-check-flight input[name="date"]');
+        expect(day).toMatch(/^\d{4}-\d\d-\d\d$/);
+        expect(await list.getAttribute("href")).toBe(`/routes/SEA-CDV?date=${day}`);
       } finally {
         await context.close();
       }

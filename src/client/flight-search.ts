@@ -225,7 +225,7 @@ export const HUB_ROUTE_NAMES = ["United", "Hawaiian", "Alaska"];
 /** For a seat sold under a partner's number (AC3900 is a United plane): which
  * partner numbers those are is published nowhere, but the booking says it. */
 const partnerTicketHtml = () =>
-  `<span class="mt-2 block text-primary">If your booking says “operated by” ${HUB_ROUTE_NAMES.slice(0, -1).join(", ")} or ${HUB_ROUTE_NAMES.at(-1)}, type the two airport codes instead, like IAH-FRA.</span>`;
+  `<span class="mt-2 block text-primary">If your booking says “operated by” ${HUB_ROUTE_NAMES.slice(0, -1).join(", ")} or ${HUB_ROUTE_NAMES.at(-1)}, type that flight's two airport codes instead, like IAH-FRA.</span>`;
 
 export function checkAnyHtml(
   d: CheckAnyBody,
@@ -514,13 +514,15 @@ export type NotAFlight =
   | { kind: "go"; href: string }
   | { kind: "say"; html: string };
 
-const fleetSearch = (q: string) => `/fleet?${new URLSearchParams({ q })}`;
+const fleetSearch = (q: string, date = "") =>
+  `/fleet?${new URLSearchParams({ q, ...(date ? { date } : {}) })}`;
 
 export function readNotAFlight(
   raw: string,
   hasComparer: boolean,
   airport: AirportReader,
-  example = "UA1736"
+  example = "UA1736",
+  date = ""
 ): NotAFlight | null {
   const pair = readRoutePair(raw, false);
   if (pair) {
@@ -529,7 +531,7 @@ export function readNotAFlight(
     if (!origin || !destination || origin === destination) return null;
     return hasComparer
       ? { kind: "compare", origin, destination }
-      : { kind: "go", href: fleetSearch(`${origin}-${destination}`) };
+      : { kind: "go", href: fleetSearch(`${origin}-${destination}`, date) };
   }
   const tail = readTailShape(raw);
   if (tail) return { kind: "go", href: fleetSearch(tail) };
@@ -712,7 +714,9 @@ function wireCheckAny(form: HTMLFormElement, hand: AirportReader, onChecked?: On
     out.classList.remove("hidden");
     const comparer = document.getElementById("hub-compare-route") as HTMLFormElement | null;
     const other = readOtherNumber(typed, params.get("date") ?? "", others);
-    const elsewhere = other ?? readNotAFlight(typed, !!comparer, airport, example || undefined);
+    const elsewhere =
+      other ??
+      readNotAFlight(typed, !!comparer, airport, example || undefined, params.get("date") ?? "");
     if (elsewhere?.kind === "go") {
       out.textContent = "Looking it up…";
       window.location.assign(elsewhere.href);
@@ -736,6 +740,7 @@ function wireCheckAny(form: HTMLFormElement, hand: AirportReader, onChecked?: On
         const field = comparer.elements.namedItem(name);
         if (field instanceof HTMLInputElement) field.value = code;
       }
+      comparer.dataset.day = params.get("date") ?? "";
       comparer.requestSubmit();
       comparer.scrollIntoView({ block: "start" });
       return;

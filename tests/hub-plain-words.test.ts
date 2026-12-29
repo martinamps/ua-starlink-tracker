@@ -83,7 +83,7 @@ describe("hub answers read in plain words; the API keeps its own", () => {
     const answer = async (fn: string) => words(checkAnyAnswerHtml(await ask(fn), print, fn, LATER));
     for (const fn of ["AC3900", "VA8326"]) {
       expect(await answer(fn), fn).toContain(
-        "If your booking says “operated by” United, Hawaiian or Alaska, type the two airport codes instead, like IAH-FRA."
+        "If your booking says “operated by” United, Hawaiian or Alaska, type that flight's two airport codes instead, like IAH-FRA."
       );
     }
     for (const fn of ["UA123", "QR9999", "MAX", "nonsense"]) {
