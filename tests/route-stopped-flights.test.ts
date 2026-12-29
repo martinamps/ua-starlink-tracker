@@ -7,28 +7,34 @@
  * A flight page counted them too: "See 11 ORD → GRR flights likely to have
  * Starlink", four of them gone. Pinned on a seeded database: a number that
  * missed four departures the ADS-B sweep saw it make the week before goes
- * last with its date, and a flight that may still go is never marked.
+ * last with its date, a flight that may only be pausing goes last as "last seen
+ * Dec 23", and one that still goes is never marked.
  */
 
 import type { Database } from "bun:sqlite";
-import { beforeAll, describe, expect, test } from "bun:test";
+import { afterAll, beforeAll, describe, expect, setSystemTime, test } from "bun:test";
 import { AIRLINES, SITES } from "../src/airlines/registry";
+import { askedLegFlown } from "../src/api/flight-legs";
 import { buildHubRouteBoard } from "../src/api/hub-route-board";
 import { type RouteFlightBoard, buildRouteFlightBoard } from "../src/api/route-flights";
 import { routeNextFor } from "../src/api/route-next";
 import { renderRouteFlights } from "../src/client/route-flights";
-import { bestOddsRow } from "../src/components/route-flights-copy";
+import { bestOddsRow, oddsTone } from "../src/components/route-flights-copy";
 import { monthDay, probTier } from "../src/components/ui/format";
 import { departureLocalDate } from "../src/database/assignment-log";
 import { createReaderFactory } from "../src/database/reader";
-import { DAY_SEC, unixNow } from "../src/database/sql/windows";
+import { DAY_SEC } from "../src/database/sql/windows";
+import { legStoppedAt, legsFlownNow } from "../src/scripts/starlink-predictor";
 import { createApp, routeLead } from "../src/server/app";
 import { addFleet, addFlight, addPlane, jsonOf, makeFreshDb, req } from "./helpers";
 
 const UA = SITES.united.canonicalHost;
 const STARLINK = ["N401YX", "N402YX", "N403YX", "N407YX", "N408YX", "N409YX", "N410YX", "N411YX"];
 const OTHER = ["N404YX", "N405YX", "N406YX"];
-const now = unixNow();
+// The day it was seen, not today's date: a flight last seen in Christmas week reads otherwise.
+const now = Date.parse("2026-12-22T18:00:00Z") / 1000;
+beforeAll(() => setSystemTime(new Date(now * 1000)));
+afterAll(() => setSystemTime());
 /** `n` days before now, `h` hours later: every flight here has flown by then. */
 const ago = (n: number, h = 0) => now - n * DAY_SEC + Math.round(h * 3600);
 const day = (t: number, origin = "ORD") => departureLocalDate(origin, t);
@@ -139,6 +145,8 @@ describe("a number that no longer flies the route", () => {
     expect(b.flights.map((f) => f.flight_number)).toEqual(["UA5838", "UA5250", "UA777", "UA3498"]);
     expect(r.not_seen_since).toBe(day(ago(5, -2)));
     expect(r.departure_label).toBe(`not seen since ${since}`);
+    expect(r.arrival_label).toBeUndefined();
+    expect(rowOf(b, "UA5838").arrival_label).toStartWith("lands ");
     expect(r.summary).toEndWith(` Not seen since ${since}.`);
     for (const f of b.flights.slice(0, -1)) expect(f.not_seen_since, f.flight_number).toBeNull();
   });
@@ -346,5 +354,144 @@ describe("a flight that may still go is not marked", () => {
       }
       expect(marked(db, "UA3498"), JSON.stringify(ends)).not.toBeNull();
     }
+  });
+});
+
+/** The label of a UA3498 that flew on the days `flew` says, `at` days after
+ * now, and null once the board has dropped it. The log keeps a week, as the
+ * real one does. */
+const labelOf = (flew: (daysAgo: number) => boolean, at: number) => {
+  const db = freshDb(ago(-at));
+  const { log, seen } = flights(db);
+  for (let n = 20; n >= -at; n--) {
+    if (!flew(n)) continue;
+    seen("UA3498", ago(n, -2), { origin: "ORD", destination: "GRR" });
+    if (n + at <= 7) log("UA3498", ago(n, -2));
+  }
+  const row = boardOf(db, ago(-at)).flights.find((f) => f.flight_number === "UA3498");
+  db.close();
+  return row?.departure_label ?? null;
+};
+
+describe("a flight that may only be pausing", () => {
+  test("cut from daily to one day a week, as UA2362 was, it gives its last day", () => {
+    // Daily to Wed 16 Dec, then on Sat 19 and Sat 26 at the same hour.
+    const flew = (n: number) => n >= 6 || n === 3 || n === -4;
+    for (const at of [2, 3]) expect(labelOf(flew, at), `${at}`).toBe("last seen Dec 19");
+    // Once it flies again it isn't missing, all through its next week.
+    for (let at = 4; at <= 10; at++) expect(labelOf(flew, at), `${at}`).toBe("last seen 10:00 AM");
+  });
+
+  test("a last day after a usual gap, or after one day off, is no pause", () => {
+    // One that goes Monday to Friday always has two days off before a Monday.
+    const weekdays = (n: number) => n >= 8 && (n - 8) % 7 !== 1 && (n - 8) % 7 !== 2;
+    expect(labelOf(weekdays, -3)).toBe("not seen since Dec 14");
+    expect(labelOf((n) => n >= 5 || n === 3, 3)).toBe("not seen since Dec 19");
+  });
+
+  test("last seen from the 21st to the 25th of December, it gives its last day", () => {
+    for (const last of [20, 21, 22, 23, 24, 25, 26]) {
+      const said = last === 20 || last === 26 ? "not seen since" : "last seen";
+      const at = last - 22 + 5;
+      expect(labelOf((n) => 22 - n <= last, at)).toBe(`${said} Dec ${last}`);
+    }
+  });
+
+  test("the day is the origin's: ten to midnight on the 25th, ten past on the 26th", () => {
+    for (const [last, mayReturn] of [
+      ["2026-12-26T04:50:00Z", true],
+      ["2026-12-26T05:10:00Z", false],
+    ] as const) {
+      const t = Date.parse(last) / 1000;
+      const db = freshDb(t + 6 * DAY_SEC);
+      const { log, seen } = flights(db);
+      for (let n = 14; n >= 0; n--) {
+        seen("UA3498", t - n * DAY_SEC, { origin: "EWR", destination: "GRR" });
+        if (n <= 1) log("UA3498", t - n * DAY_SEC, ["EWR", "GRR"]);
+      }
+      const reader = createReaderFactory(db)("UA");
+      expect(legStoppedAt(reader, "UA3498", "EWR", "GRR", t + 6 * DAY_SEC), last).toEqual({
+        last: t,
+        mayReturn,
+      });
+      db.close();
+    }
+  });
+
+  describe("on the pages", () => {
+    // UA3498 pauses after 25 Dec, UA5838 stopped on the 26th, and UA5250 goes
+    // on, with planes without Starlink. Asked on 31 Dec.
+    const later = ago(-9);
+    let db: Database;
+    let app: ReturnType<typeof createApp>;
+    beforeAll(() => {
+      setSystemTime(new Date(later * 1000));
+      db = freshDb(later);
+      const { log, seen } = flights(db);
+      const fly = (fn: string, last: number, h: number, tails: string[]) => {
+        for (let n = 20; n >= last; n--) {
+          const tail = tails[(n + 9) % 3];
+          seen(fn, ago(n, h), { origin: "ORD", destination: "GRR" }, tail);
+          if (n <= -2) log(fn, ago(n, h), ["ORD", "GRR"], tail);
+        }
+      };
+      fly("UA3498", -3, -2, STARLINK);
+      fly("UA5838", -4, -4, STARLINK);
+      fly("UA5250", -9, -3, OTHER);
+      // Both also fly another route, all the while.
+      for (const fn of ["UA3498", "UA5838"])
+        for (let n = 20; n >= -9; n--) {
+          seen(fn, ago(n, -9), { origin: "EWR", destination: "RIC" }, OTHER[0]);
+          if (n <= -2) log(fn, ago(n, -9), ["EWR", "RIC"], OTHER[0]);
+        }
+      app = createApp(db);
+    });
+    afterAll(() => {
+      db.close();
+      setSystemTime(new Date(now * 1000));
+    });
+
+    test("it stays last and grey, and no sentence offers it", () => {
+      for (const date of [undefined, "2026-12-31", "2027-01-01", "2027-01-02"]) {
+        const b = boardOf(db, later, "ORD", "GRR", date);
+        expect(b.flights[0].flight_number, date).toBe("UA5250");
+        const r = rowOf(b, "UA3498");
+        expect(r.not_seen_since).toBe("2026-12-25");
+        expect(r.operates_on_date).toBeNull();
+        expect(r.arrival_label).toBeUndefined();
+        expect(oddsTone(r)).toBe("neutral");
+        expect(bestOddsRow(b)?.flight_number).not.toBe("UA3498");
+      }
+      const reader = createReaderFactory(db)("UA");
+      const lead = { origin: "ORD", destination: "GRR" };
+      const { next } = routeNextFor(AIRLINES.UA, reader, "UA5250", day(later), { lead }, later);
+      expect(next.flatMap((n) => n.flights)).toEqual([]);
+    });
+
+    test("the list, the hub's and the API date it, beside one that has gone", async () => {
+      const page = await app.dispatch(
+        req("/route-planner/ORD/GRR", UA, { headers: { Accept: "text/html" } })
+      );
+      const html = words(await page.text());
+      const hub = buildHubRouteBoard(createReaderFactory(db), "ORD", "GRR", { nowSec: later });
+      const hubLabels = hub.rows.map(({ row }) => `${row.flight_number} · ${row.departure_label}`);
+      for (const said of ["UA3498 · last seen Dec 25", "UA5838 · not seen since Dec 26"]) {
+        expect(html).toContain(said);
+        expect(hubLabels).toContain(said);
+      }
+      const api = await jsonOf(app, "/api/route-flights?origin=ORD&destination=GRR", UA);
+      expect(rowOf(api, "UA3498").summary).toEndWith(" Last seen Dec 25.");
+      expect(rowOf(api, "UA5838").summary).toEndWith(" Not seen since Dec 26.");
+    });
+
+    test("its own page keeps the route, which one that has gone loses", () => {
+      const reader = createReaderFactory(db)("UA");
+      const asked = { origin: "ORD", destination: "GRR" };
+      const other = { origin: "EWR", destination: "RIC" };
+      expect(legsFlownNow(reader, "UA3498", later)).toEqual([other, asked]);
+      expect(legsFlownNow(reader, "UA5838", later)).toEqual([other]);
+      expect(askedLegFlown(reader, "UA3498", asked, [], [], later)).toEqual(asked);
+      expect(askedLegFlown(reader, "UA5838", asked, [], [], later)).toBeNull();
+    });
   });
 });

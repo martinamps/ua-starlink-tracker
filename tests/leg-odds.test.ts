@@ -24,7 +24,7 @@ import { type LegOdds, usualLegOdds } from "../src/client/leg-odds";
 import { LegAnswers, undatedLegs } from "../src/components/check-flight/leg-answers";
 import { departureLocalDate } from "../src/database/assignment-log";
 import { createReaderFactory } from "../src/database/reader";
-import { DAY_SEC, unixNow } from "../src/database/sql/windows";
+import { DAY_SEC } from "../src/database/sql/windows";
 import { legsFlownNow, predictLeg, predictLegOrFlight } from "../src/scripts/starlink-predictor";
 import { createApp } from "../src/server/app";
 import { addFleet, addPlane, makeFreshDb, mcpTool, req } from "./helpers";
@@ -52,7 +52,8 @@ const rowsIn = (html: string) =>
   });
 
 describe("a number whose legs have odds far apart (synthetic)", () => {
-  const now = unixNow();
+  // Not the real day: a leg last flown in Christmas week keeps its place on the page.
+  const now = Date.parse("2026-12-15T12:00:00Z") / 1000;
   const today = Math.floor(now / DAY_SEC) * DAY_SEC;
   const inDays = (n: number) => new Date((today + n * DAY_SEC) * 1000).toISOString().slice(0, 10);
   let db: Database;
@@ -93,6 +94,7 @@ describe("a number whose legs have odds far apart (synthetic)", () => {
   };
 
   beforeAll(() => {
+    setSystemTime(new Date(now * 1000));
     setAssignmentFetcher(async () => []);
     setRouteFetcher(async () => []);
     db = makeFreshDb();
@@ -172,6 +174,7 @@ describe("a number whose legs have odds far apart (synthetic)", () => {
     app = createApp(db);
   });
   afterAll(() => {
+    setSystemTime();
     setAssignmentFetcher(null);
     setRouteFetcher(null);
     db.close();

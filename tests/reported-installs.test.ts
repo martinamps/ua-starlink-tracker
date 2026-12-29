@@ -6,18 +6,23 @@
  */
 
 import type { Database } from "bun:sqlite";
-import { afterAll, beforeAll, describe, expect, setSystemTime, test } from "bun:test";
+import { afterAll, afterEach, beforeAll, describe, expect, setSystemTime, test } from "bun:test";
 import { SITES } from "../src/airlines/registry";
-import { REPORTED_PANEL_ROWS } from "../src/components/newly-equipped-page";
+import { FRESH_TITLE, REPORTED_PANEL_ROWS } from "../src/components/newly-equipped-page";
+import { zonedDeparture } from "../src/components/ui/format";
 import {
   REPORTED_MAX_AGE_DAYS,
   getRecentInstalls,
   getReportedInstalls,
   getWifiMismatches,
   logVerification,
+  reconcileConsensus,
+  replaceFleetProgressTails,
+  updateDatabase,
 } from "../src/database/database";
+import { SHEET_DAILY_LIMIT } from "../src/database/listing-rule";
 import { createApp } from "../src/server/app";
-import { bodyOf, jsonOf, makeSyntheticDb, utc } from "./helpers";
+import { addFleet, bodyOf, jsonOf, makeSyntheticDb, utc } from "./helpers";
 
 const UA = SITES.united.canonicalHost;
 const HUB = SITES.airline.canonicalHost;
@@ -228,6 +233,243 @@ describe("/newly-equipped", () => {
     expect(reportedHtml).toContain("None right now.");
     expect(reportedHtml).not.toContain("not in our count");
     clean.close();
+  });
+
+  describe("a plane on its first day on the sheet", () => {
+    const HOUR = 3600;
+    const NOW = Math.floor(NOW_MS / 1000);
+    const STEADY = Array.from({ length: 60 }, (_, i) => `N${20000 + i}`);
+    afterEach(() => {
+      setSystemTime(new Date(NOW_MS));
+    });
+
+    /** The sheet's hourly read, so many hours ago, and the reconcile after it. */
+    const read = (d: Database, hoursAgo: number, tails: string[]) => {
+      const at = NOW - hoursAgo * HOUR;
+      setSystemTime(new Date(at * 1000));
+      const refused = updateDatabase(
+        d,
+        100,
+        [...STEADY, ...tails].map((TailNumber) => ({
+          TailNumber,
+          Aircraft: "Boeing 737-900",
+          WiFi: "StrLnk",
+          sheet_gid: "100",
+          sheet_type: "739",
+          fleet: "mainline",
+        })) as Parameters<typeof updateDatabase>[2],
+        { express: { total: 0 }, mainline: { total: 100 } } as Parameters<typeof updateDatabase>[3],
+        "UA"
+      );
+      expect(refused).toBeNull();
+      reconcileConsensus(d, at);
+      setSystemTime(new Date(NOW_MS));
+    };
+    /** Our copy of the progress workbook, so many hours ago, with these planes in the shop. */
+    const workbook = (d: Database, hoursAgo: number, inShop: string[]) => {
+      setSystemTime(new Date((NOW - hoursAgo * HOUR) * 1000));
+      replaceFleetProgressTails(
+        d,
+        "UA",
+        "mainline",
+        inShop.map((tail) => ({
+          segment: "mainline",
+          type_code: "739",
+          tail,
+          state: "in_mod",
+          mod_location: null,
+          sheet_updated: null,
+        }))
+      );
+      setSystemTime(new Date(NOW_MS));
+    };
+    /** A sheet read for a month, with planes that our checks know of. */
+    const start = () => {
+      const d = makeSyntheticDb();
+      read(d, 30 * 24, []);
+      for (const t of ["N40001", "N40002", "N40003"]) {
+        addFleet(d, t, "unknown", { verifiedAt: null });
+      }
+      return d;
+    };
+    const pageOf = async (d: Database, host = UA) =>
+      (await bodyOf(createApp(d), "/newly-equipped", host)).text.replaceAll("<!-- -->", "");
+    const tailsIn = (html: string) =>
+      [...html.matchAll(/id="(N[0-9A-Z]+)"/g)].map((m) => m[1]).filter((t) => t.startsWith("N4"));
+    const partsOf = (html: string) => {
+      const [log, panel] = ["Latest installs", "Reported, not yet confirmed"].map((t) =>
+        html.indexOf(t)
+      );
+      return { top: html.slice(0, log), log: html.slice(log, panel), panel: html.slice(panel) };
+    };
+    const placesOf = async (d: Database) => {
+      const { top, log, panel } = partsOf(await pageOf(d));
+      expect(top.includes(FRESH_TITLE)).toBe(tailsIn(top).length > 0);
+      return { top: tailsIn(top), log: tailsIn(log), panel: tailsIn(panel) };
+    };
+
+    test("leads the page, and is in neither list below", async () => {
+      const d = start();
+      read(d, 2, ["N40001"]);
+      const { top, log, panel } = partsOf(await pageOf(d));
+      expect(top).toContain("Not confirmed: the sheet has listed it for less than a day.");
+      expect(top).toContain("It is not in our count yet");
+      expect(top).not.toMatch(/has Starlink/);
+      expect([tailsIn(top), tailsIn(log), tailsIn(panel)]).toEqual([["N40001"], [], []]);
+      expect(panel).toContain("None right now.");
+      d.close();
+    });
+
+    test("leads it too while our older copy of the workbook has it in the shop, and says so", async () => {
+      const d = start();
+      workbook(d, 20, ["N40001", "N40002"]);
+      read(d, 5, ["N40001"]);
+      read(d, 3, ["N40001", "N40002"]);
+      read(d, 1, ["N40001", "N40002", "N40003"]);
+      expect(await placesOf(d)).toEqual({
+        top: ["N40003", "N40002", "N40001"],
+        log: [],
+        panel: [],
+      });
+      const { date, time } = zonedDeparture(NOW - 20 * HOUR, null);
+      const { top } = partsOf(await pageOf(d));
+      const said = `Not confirmed: our last copy of the community progress sheet, from ${date}, ${time}, still had it in the shop or awaiting verification.`;
+      expect(top.split(said).length - 1).toBe(2);
+      // The next copy has them no longer. The hold itself waits for the sheet's next read.
+      workbook(d, 0.5, []);
+      const between = partsOf(await pageOf(d)).top;
+      expect(between).not.toContain("our last copy");
+      expect(between).toContain(
+        "an earlier copy of the community progress sheet had it in the shop"
+      );
+      read(d, 0.25, ["N40001", "N40002", "N40003"]);
+      expect(partsOf(await pageOf(d)).top.split("for less than a day").length - 1).toBe(3);
+      d.close();
+    });
+
+    test("a day after its listing it is counted, or waits below with what holds it", async () => {
+      const d = start();
+      workbook(d, 30, ["N40002"]);
+      read(d, 24.5, ["N40001", "N40002"]);
+      // Its day is over, and the sheet's next read is still to come.
+      expect(await placesOf(d)).toEqual({ top: [], log: [], panel: ["N40001", "N40002"] });
+      const { panel } = partsOf(await pageOf(d));
+      expect(panel).toContain("listed it for a full day, and it counts once our next read");
+      expect(panel).not.toContain("less than a day");
+      read(d, 0, ["N40001", "N40002"]);
+      expect(await placesOf(d)).toEqual({ top: [], log: ["N40001"], panel: ["N40002"] });
+      d.close();
+    });
+
+    test("one read on another system since stands there with that reading", async () => {
+      const d = start();
+      read(d, 3, ["N40001"]);
+      logVerification(d, {
+        tail_number: "N40001",
+        source: "united",
+        checked_at: NOW - 2 * HOUR,
+        has_starlink: false,
+        wifi_provider: "Viasat",
+        aircraft_type: "Boeing 737-900",
+        flight_number: "UA99",
+        error: null,
+        tail_confirmed: 1,
+        airline: "UA",
+      });
+      read(d, 1, ["N40001"]);
+      expect((await placesOf(d)).top).toEqual(["N40001"]);
+      expect(partsOf(await pageOf(d)).top).toContain("Not confirmed: our check read Viasat");
+      d.close();
+    });
+
+    test("one that the sheet listed long ago and lists again waits below", async () => {
+      for (const [from, dropped] of [
+        // Our stamp keeps a listing's start for a week over a drop, and the drop for good.
+        [6 * 24, 6 * 24 - 15],
+        [20 * 24, 3],
+        [20 * 24, 19 * 24],
+      ]) {
+        const d = start();
+        read(d, from, ["N40001"]);
+        read(d, dropped, []);
+        read(d, 2, ["N40001"]);
+        expect(await placesOf(d), `${from} h ago`).toEqual({ top: [], log: [], panel: ["N40001"] });
+        d.close();
+      }
+    });
+
+    test("one dropped and listed again within its first day still leads", async () => {
+      const d = start();
+      read(d, 9, ["N40001"]);
+      read(d, 8, []);
+      expect(await placesOf(d)).toEqual({ top: [], log: [], panel: [] });
+      read(d, 2, ["N40001"]);
+      expect((await placesOf(d)).top).toEqual(["N40001"]);
+      d.close();
+    });
+
+    test("one that the sheet takes back leaves no trace on the page", async () => {
+      const d = start();
+      const ids = (html: string) => [...html.matchAll(/id="(N[0-9A-Z]+)"/g)].map((m) => m[1]);
+      const before = ids(await pageOf(d));
+      read(d, 2, ["N40001"]);
+      read(d, 1, []);
+      const after = await pageOf(d);
+      expect(after).not.toContain("N40001");
+      expect(ids(after)).toEqual(before);
+      d.close();
+    });
+
+    test("a slip that lists a whole tab doesn't lead the page", async () => {
+      const d = start();
+      const tab = Array.from({ length: SHEET_DAILY_LIMIT + 1 }, (_, i) => `N${41000 + i}`);
+      workbook(d, 20, tab.slice(0, 3));
+      read(d, 2, tab);
+      expect(await placesOf(d)).toEqual({ top: [], log: [], panel: tab });
+      d.close();
+    });
+
+    test("both lists share the one cap, and the rest are counted", async () => {
+      const d = start();
+      for (let i = 0; i < REPORTED_PANEL_ROWS + 1; i++) {
+        seed(d, `N${42000 + i}`, { verified: "Viasat", found: daysAgo(0) });
+      }
+      read(d, 2, ["N49999", ...Array.from({ length: 21 }, (_, i) => `N${42000 + i}`)]);
+      const { top, panel } = partsOf(await pageOf(d));
+      expect(tailsIn(top)).toEqual(["N49999"]);
+      expect(tailsIn(panel).length).toBe(REPORTED_PANEL_ROWS - 1);
+      expect(panel).toContain("And 2 more");
+      d.close();
+    });
+
+    test("changes neither what search reads of the page nor the API's order", async () => {
+      const [plain, d] = [start(), start()];
+      read(plain, 2, []);
+      read(d, 2, ["N40001"]);
+      const [without, page] = [await pageOf(plain), await pageOf(d)];
+      const head = (html: string) => html.slice(0, html.indexOf("</head>"));
+      const data = (html: string) =>
+        html.match(/<script type="application\/ld\+json".*?<\/script>/gs);
+      expect(head(page)).toBe(head(without));
+      expect(data(page)).not.toBeNull();
+      expect(data(page)).toEqual(data(without));
+      const row = (await jsonOf(createApp(d), "/api/mismatches", UA)).listed_not_counted;
+      expect(row).toMatchObject([{ tail_number: "N40001", reason: "new_listing" }]);
+      for (const key of ["listed_at", "first_day", "workbook_read_at"]) {
+        expect(JSON.stringify(row)).not.toContain(key);
+      }
+      d.close();
+      plain.close();
+    });
+
+    test("is not on the all-airlines log", async () => {
+      const d = start();
+      read(d, 2, ["N40001"]);
+      const text = await pageOf(d, HUB);
+      expect(text).not.toContain(FRESH_TITLE);
+      expect(text).not.toContain("N40001");
+      d.close();
+    });
   });
 
   test("the hub log stays confirmed-only", async () => {

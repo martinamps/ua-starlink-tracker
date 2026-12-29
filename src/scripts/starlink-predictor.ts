@@ -5974,8 +5974,8 @@ interface LoggedSchedule {
 const READS_IN_STEP = 50;
 
 // No scheduled passenger leg is shorter or longer than this (database.ts holds the same bounds).
-const MIN_BLOCK_SEC = 15 * 60;
-const MAX_BLOCK_SEC = 20 * 3600;
+export const MIN_BLOCK_SEC = 15 * 60;
+export const MAX_BLOCK_SEC = 20 * 3600;
 
 const NO_SCHEDULE: LoggedSchedule = { pairs: new Map(), starlinkDepartures: [], readAt: 0 };
 
@@ -6120,7 +6120,7 @@ export function oddsWithoutPlane<P extends BasePrediction>(
  * Whether a leg has no Starlink plane down for it on `date`, why, and the time
  * from our last read to its departure. Null wherever the schedule can't tell:
  * a departure whose hours we haven't read (heldAround), a flight with no time
- * on record for the leg, one that has left, one another plane was found on, and
+ * on record for the leg, a day that is over, one another plane was found on, and
  * one still on the log with a Starlink plane, whose missing schedule row may be
  * a short read.
  */
@@ -6136,7 +6136,11 @@ function legWithoutPlane(
   const own = loggedPair(reader, origin, destination)?.departures.get(slot)?.get(date);
   if (own && !(own.equipped && own.withdrawn)) return null;
   const departs = departureOn(reader, flightNumber, origin, destination, date);
-  if (departs === null || departs <= nowSec || !heldAround(reader, departs)) return null;
+  if (departs === null || !heldAround(reader, departs)) return null;
+  // Listed times only: on a stormy day one flight in four leaves over an hour
+  // late, and its odds must not climb back at the minute it was due out. A day
+  // gone by is the flown record's to tell.
+  if (date < zoneDate(nowSec, airportTimezone(origin) ?? "UTC")) return null;
   const isPlanned = planned
     ? planned.has(edgeKey(slot, origin, destination))
     : starlinkPlanePlanned(reader, flightNumber, origin, destination, date);
@@ -6514,6 +6518,13 @@ const WEEK_SEC = 7 * 86400;
 const STOPPED_MIN_MISSED = 4;
 /** A departure counts as missed half a day late, once a delayed one has flown. */
 const STOPPED_SETTLE_SEC = 12 * 3600;
+/** A number last seen on one of these days, local to the origin, is likelier
+ * on a Christmas break than gone. In the US on-time records of six winters
+ * (2019, and 2021 to 2025) 433 United numbers last flew a leg on one and then
+ * missed four departures: 241 were back within two weeks. After any other day
+ * 1 in 37 was. */
+const CHRISTMAS_BREAK_FROM = "12-21";
+const CHRISTMAS_BREAK_TO = "12-25";
 /** The sweep was working at an hour if it saw at least this share of the
  * departures it saw a week before; a holiday's thinner schedule still passes. */
 const SWEEP_UP_SHARE = 0.5;
@@ -7367,9 +7378,9 @@ function maybeRetimed(
 }
 
 /**
- * When a number that no longer flies a leg last flew it, or null while it may
- * still fly. The log keeps a leg for a week after its last departure, so for
- * days after a change of timetable a board lists numbers that have gone.
+ * When a number that no longer flies a leg last flew it, or null while it goes
+ * on. The log keeps a leg for a week after its last departure, so for days
+ * after a change of timetable a board lists numbers that have gone.
  *
  * A number is gone once it has missed four departures that the ADS-B sweep
  * saw it make in the week to its last one, each at the same hour a week later.
@@ -7380,6 +7391,13 @@ function maybeRetimed(
  * leg the sweep can't see (out of Manila) is never called gone for a run of
  * planes the log doesn't follow. An hour when the sweep was down counts for
  * nothing. The caller has checked that no departure is scheduled.
+ *
+ * `mayReturn`: it may only be pausing, so a board says when it was last seen,
+ * not that it has gone, and the number's own page keeps the leg. That is a last
+ * departure in Christmas week, or one after two days off that the number flew a
+ * week earlier. The latter may be the first of a flight cut to a day a week:
+ * UA2362 ORD-CHS flew daily to Wed 16 Dec 2026, then on Sat 19 and Sat 26, and
+ * read as gone in between.
  */
 export function legStoppedAt(
   reader: ScopedReader,
@@ -7387,7 +7405,7 @@ export function legStoppedAt(
   origin: string,
   destination: string,
   nowSec = Math.floor(Date.now() / 1000)
-): number | null {
+): { last: number; mayReturn: boolean } | null {
   const draws = predictLegDraws(reader, flightNumber, origin, destination, nowSec);
   if (!draws) return null;
   const index = legIndex(reader);
@@ -7407,8 +7425,16 @@ export function legStoppedAt(
       sweepUp(index, d.t + WEEK_SEC)
   );
   if (missed.length < STOPPED_MIN_MISSED) return null;
+  const lastDay = departureLocalDate(origin, last).slice(5);
+  const inBreak = lastDay >= CHRISTMAS_BREAK_FROM && lastDay <= CHRISTMAS_BREAK_TO;
+  const flewBeforeLast = (weeks: number) => {
+    const end = last - weeks * WEEK_SEC - LEG_DUPLICATE_SEC;
+    return draws.some((d) => d.t < end && d.t > end - 2 * DAY_SEC);
+  };
+  const thinned = !flewBeforeLast(0) && flewBeforeLast(1);
   const since = last + LEG_DUPLICATE_SEC;
-  return maybeRetimed(index, flightNumber, target, (t) => t > since, nowSec) ? null : last;
+  if (maybeRetimed(index, flightNumber, target, (t) => t > since, nowSec)) return null;
+  return { last, mayReturn: inBreak || thinned };
 }
 
 const NO_WEEKDAYS: ReadonlyMap<string, boolean> = new Map();
@@ -7616,9 +7642,9 @@ function currentLegs(
  * currentLegs without the ones a page must not offer beside the number's
  * others. The log keeps a leg for a week, so with no departure of it planned
  * it also holds:
- * - a leg the number has stopped flying (legStoppedAt), or that another one
- *   took the place of: it was last flown before the other's first departure,
- *   and the two don't connect;
+ * - a leg the number has stopped flying for good (legStoppedAt), or that
+ *   another one took the place of: it was last flown before the other's first
+ *   departure, and the two don't connect;
  * - a diversion or another one-off: logged on one day, with no history of its
  *   own (establishedOnLeg), from or to an airport of a leg that has one. A leg
  *   the log caught once that shares no end with another stays: it is how the
@@ -7661,7 +7687,8 @@ export function legsFlownNow(
   const flying = legs.filter(
     (l) =>
       l.planned ||
-      (legStoppedAt(reader, flightNumber, l.leg.origin, l.leg.destination, nowSec) === null &&
+      (legStoppedAt(reader, flightNumber, l.leg.origin, l.leg.destination, nowSec)?.mayReturn !==
+        false &&
         !legs.some(
           (o) =>
             o !== l &&
