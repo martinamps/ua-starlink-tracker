@@ -287,7 +287,7 @@ function starlinkTime(it: Itinerary): string {
   return `~${fmtHours(expected)} of ${flying} expected on Starlink`;
 }
 
-function renderItinerary(it: Itinerary, rank: number): string {
+function renderItinerary(it: Itinerary): string {
   const { legs, via = [] } = it;
   const hours = starlinkTime(it);
   const full = it.coverage === "full";
@@ -317,12 +317,14 @@ function renderItinerary(it: Itinerary, rank: number): string {
     ? '<span class="text-xs text-accent">Nonstop</span>'
     : `<span class="text-xs text-muted">via <span class="font-mono">${via.map(esc).join("→")}</span> · ${via.length} stop${via.length > 1 ? "s" : ""}${time}</span>`;
   const airports = `<span>${origin}</span>${via.map((v) => `<span class="text-center flex-1">${esc(v)}</span>`).join("")}${direct ? '<span class="flex-1"></span>' : ""}<span>${dest}</span>`;
-  return `<div class="itin-card bg-surface border border-subtle rounded-lg p-4 mb-3 hover:border-accent/50 transition-colors"><div class="flex items-center justify-between mb-3"><div class="flex items-center gap-3"><span class="text-xs text-muted tabular-nums">#${rank}</span>${badge}</div><div class="font-display text-right" style="color:${headerColor}">${headerPct} <span class="text-xs text-muted font-normal">${headerLabel}</span></div></div>${hours && `<div class="text-xs text-muted mb-3">${hours}</div>`}<div class="mb-3"><div class="flex items-center gap-2 text-xs font-mono text-muted mb-1">${airports}</div>${flightPath(legs)}</div><div class="space-y-1">${legRows(it)}</div></div>`;
+  return `<div class="itin-card bg-surface border border-subtle rounded-lg p-4 mb-3 hover:border-accent/50 transition-colors"><div class="flex items-center justify-between mb-3">${badge}<div class="font-display text-right" style="color:${headerColor}">${headerPct} <span class="text-xs text-muted font-normal">${headerLabel}</span></div></div>${hours && `<div class="text-xs text-muted mb-3">${hours}</div>`}<div class="mb-3"><div class="flex items-center gap-2 text-xs font-mono text-muted mb-1">${airports}</div>${flightPath(legs)}</div><div class="space-y-1">${legRows(it)}</div></div>`;
 }
 
 /** The nonstop every connection is traded against: without it a 9h two-stop
- * at 94% reads as strictly better than a 5.7h nonstop. */
-function baselineHtml(b: Baseline | null | undefined): string {
+ * at 94% reads as strictly better than a 5.7h nonstop. Under a list of the
+ * nonstops it gives the hours alone: each has its odds and its plane there, and
+ * one flight's "~90%" beside five that say "Starlink" reads as a doubt. */
+function baselineHtml(b: Baseline | null | undefined, listed: boolean): string {
   if (!b || typeof b.duration_hours !== "number") return "";
   if (b.starlink_unseen) {
     return `<div class="text-xs text-muted mb-3 leading-relaxed">${esc(noStarlinkPlaneSeen("United"))} Nonstop flying time: ~${fmtHours(b.duration_hours)}.</div>`;
@@ -338,7 +340,7 @@ function baselineHtml(b: Baseline | null | undefined): string {
         : "";
   const said = b.departed
     ? "Today's nonstops that we know of were due to leave already."
-    : `Nonstop${seen && ` seen ${seen} (may not run on your date)`}: ~${flightLabel(b.probability, b.n_observations ?? 1)} Starlink · ~${fmtHours(b.duration_hours)} flying${baselineDay(b)}`;
+    : `Nonstop${seen && ` seen ${seen} (may not run on your date)`}: ${listed ? "" : `~${flightLabel(b.probability, b.n_observations ?? 1)} Starlink · `}~${fmtHours(b.duration_hours)} flying${listed ? "" : baselineDay(b)}`;
   return `<div class="text-xs text-muted mb-3 leading-relaxed">${said}</div>`;
 }
 
@@ -408,23 +410,30 @@ export function stopLine(plan: PlanBody | "lost" | "refused", nonstops: RouteFli
   return `<p class="mt-2 text-sm"><a href="#route-results" class="text-accent hover:underline">With a stop: ${p === 1 ? "yes," : `${probLabel(p)} that`} ${n === 2 ? "both" : `all ${n}`} flights have it ↓</a></p>`;
 }
 
+const sentence = (text: string): string => `<p class="text-sm text-muted">${esc(text)}</p>`;
+
 /** The card a one-sentence answer is drawn in. */
 const NOTE_CARD = '<div class="bg-surface border border-subtle rounded-lg p-6 text-center"';
 
 /**
- * Itineraries ranked as the API ranks them. When the nonstop board above has
- * rows, an empty plan says nothing more: the board already answers.
+ * Itineraries in the API's order, its one nonstop first. When the nonstop board
+ * above has rows, it speaks for the nonstops: that one is no card, and an empty
+ * plan says nothing more. The two were often different flights (UA1102 as "#1"
+ * at 53%, under a list led by UA2175 at 58%), since the plan's is picked from
+ * flights with a Starlink plane in the coming schedule, by how sure that plane
+ * is. Readers who saw both doubted the page. The cards carry no numbers either:
+ * a "#1" on a trip with a stop reads as the page's pick over the list.
  */
 export function renderResults(
   out: Pick<HTMLElement, "innerHTML">,
   data: PlanBody,
   boardHasRows: boolean
 ): void {
-  const itins = data.itineraries ?? [];
+  const itins = (data.itineraries ?? []).filter((it) => it.via.length || !boardHasRows);
   if (itins.length === 0) {
     if (boardHasRows) {
       // The board answers the nonstop; say why no connection is offered beside it.
-      out.innerHTML = data.message ? `<p class="text-sm text-muted">${esc(data.message)}</p>` : "";
+      out.innerHTML = data.message ? sentence(data.message) : "";
       return;
     }
     // A sparse nonstop's budget yields to the fastest connection, so an empty
@@ -437,11 +446,11 @@ export function renderResults(
       (soft
         ? "No connection between these airports has Starlink on its legs."
         : "No same-day connection adds meaningful Starlink time without a long detour.");
-    out.innerHTML = `${NOTE_CARD}><p class="text-sm text-muted">${esc(message)}</p>${baselineHtml(data.baseline)}</div>`;
+    out.innerHTML = `${NOTE_CARD}>${sentence(message)}${baselineHtml(data.baseline, false)}</div>`;
     return;
   }
-  const baseline = itins.some((i) => i.via.length === 0) ? "" : baselineHtml(data.baseline);
-  out.innerHTML = `${baseline}${itins.map((it, i) => renderItinerary(it, i + 1)).join("")}`;
+  const baseline = itins[0].via.length ? baselineHtml(data.baseline, boardHasRows) : "";
+  out.innerHTML = `${baseline}${itins.map(renderItinerary).join("")}`;
 }
 
 /** The status the server answers past its per-minute cap on API calls from one address. */

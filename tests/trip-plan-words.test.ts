@@ -235,7 +235,7 @@ describe("the odds under a plane's own answer are those of other days", () => {
 describe("no line gives one flight part of its hours on Starlink", () => {
   const draw = (body: PlanBody) => {
     const out = { innerHTML: "" };
-    renderResults(out, body, true);
+    renderResults(out, body, false);
     return words(out.innerHTML.replaceAll("</div>", "\n"));
   };
 

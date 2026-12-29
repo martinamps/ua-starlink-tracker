@@ -29,7 +29,7 @@ const AS = SITES.alaska.canonicalHost;
 const HUB = SITES.airline.canonicalHost;
 
 type Pair = { origin: string; destination: string };
-type Plan = { itineraries: unknown[]; message?: string };
+type Plan = { itineraries: { via: string[] }[]; message?: string };
 
 /** The inner markup of the element carrying `id`, up to the next marker. */
 function between(html: string, id: string, next: string): string {
@@ -82,15 +82,14 @@ describe("a search named in the planner's address", () => {
   }
 
   test("the plan is drawn in the page, card for card with /api/plan-route", async () => {
-    const { pair, body } = await pairWhere<Plan>(
-      "/api/plan-route",
-      UA,
-      uaPairs,
-      (b) => (b.itineraries?.length ?? 0) > 0
+    const { pair, body } = await pairWhere<Plan>("/api/plan-route", UA, uaPairs, (b) =>
+      (b.itineraries ?? []).some((it) => it.via.length > 0)
     );
     const html = await page(`/route-planner?${query(pair)}`);
     const cards = resultsOf(html).match(/class="itin-card /g) ?? [];
-    expect(cards.length).toBe(body.itineraries.length);
+    // The list above speaks for the nonstops, where there is one.
+    const listed = boardOf(html).includes('<tr class="align-top">');
+    expect(cards.length).toBe(body.itineraries.filter((it) => it.via.length > 0 || !listed).length);
     expect(elementAttrs(html, "route-form")["data-drawn"]).toBe("");
     expect(elementAttrs(html, "origin").value).toBe(pair.origin);
     expect(elementAttrs(html, "destination").value).toBe(pair.destination);
