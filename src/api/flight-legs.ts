@@ -77,7 +77,9 @@ export function askedLegFlown(
       drawsOf(leg)?.at(-1)?.t ??
       Math.max(0, ...seen.filter((s) => samePair(s, leg)).map((s) => s.at));
     if (last === 0) return false;
-    if (legStoppedAt(reader, flightNumber, leg.origin, leg.destination, nowSec) !== null)
+    if (
+      legStoppedAt(reader, flightNumber, leg.origin, leg.destination, nowSec)?.mayReturn === false
+    )
       return false;
     // A flight that began after this one's last departure, and doesn't carry
     // on from it or into it, took its place.

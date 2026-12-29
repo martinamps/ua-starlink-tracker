@@ -154,7 +154,8 @@ export interface RouteFlightRow {
   /** Local clock time at the origin, no zone name: "8:15 AM". */
   typical_departure: string | null;
   /** "usually 8:15 AM", "next 2:30 PM" or "last seen 2:30 PM"; for a number
-   * that no longer flies the leg, "not seen since Dec 16" in place of a clock. */
+   * that no longer flies the leg, "not seen since Dec 16" in place of a clock,
+   * or "last seen Dec 23" where it may only be pausing. */
   departure_label: string | null;
   /** When that departure lands, on the destination's clock: "lands 8:40 PM",
    * "lands 6:10 AM the next day". Absent where its landing isn't on record. */
@@ -165,8 +166,9 @@ export interface RouteFlightRow {
   departures_logged: number;
   /** Logged on this leg on two or more days; one-offs are listed last. */
   established: boolean;
-  /** Set when the number has stopped flying this leg (legStoppedAt): the
-   * origin-local date it last did. Listed after everything else. */
+  /** Set when the number has stopped flying this leg, for good or for a pause
+   * (legStoppedAt): the origin-local date it last did. Listed after everything
+   * else. */
   not_seen_since: string | null;
   /** With a date: seen on that weekday (true), never on it while our records
    * would show it (false, listed last), unknown or no longer flown (null). */
@@ -673,7 +675,8 @@ function summaryOf(r: Omit<RouteFlightRow, "summary">): string {
             : r.flown_share
               ? `${said} from ${flownLabel(r.flown_share)}.`
               : `${said} by aircraft type.`;
-  if (r.not_seen_since) return `${odds} Not seen since ${monthDay(r.not_seen_since)}.`;
+  if (r.not_seen_since && r.departure_label)
+    return `${odds} ${r.departure_label.replace(/^./, (c) => c.toUpperCase())}.`;
   const a = r.assignment;
   if (!a) return odds;
   return `${odds} ${a.label} · ${assignedWords(a)}.`;
@@ -734,15 +737,15 @@ export function buildRouteFlightBoard(
     const upcoming = days.find((d) => d.departure_time > nowSec);
     const newest = upcoming ?? days.at(-1);
     const clock = newest ? zonedClock(newest.departure_time, zone) : null;
-    const stoppedAt =
+    const stopped =
       cfg.flightHistoryModel && !upcoming
         ? legStoppedAt(reader, fn, origin, destination, nowSec)
         : null;
-    const notSeenSince = stoppedAt === null ? null : localDate(stoppedAt);
+    const notSeenSince = stopped && localDate(stopped.last);
     const departureLabel = !newest
       ? null
       : notSeenSince
-        ? `not seen since ${monthDay(notSeenSince)}`
+        ? `${stopped?.mayReturn ? "last seen" : "not seen since"} ${monthDay(notSeenSince)}`
         : days.length >= USUAL_TIME_DAYS
           ? `usually ${clock}`
           : newest.departure_time > nowSec

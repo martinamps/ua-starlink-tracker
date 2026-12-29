@@ -509,7 +509,9 @@ const SCHEMAS: Record<string, Schema> = {
       departures_logged: int(),
       established: bool(),
       not_seen_since: orNull(
-        str("The local date the number last flew this leg, when it no longer does; else null.")
+        str(
+          "The local date the number last flew this leg, when it no longer does or may only be pausing; else null."
+        )
       ),
       operates_on_date: orNull(bool()),
       probability: orNull(num("0 to 1")),
