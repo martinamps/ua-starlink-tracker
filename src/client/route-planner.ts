@@ -16,6 +16,7 @@ import {
 import {
   flightLabel,
   formatDuration,
+  lastFlownNonstop,
   monthDay,
   noStarlinkPlaneSeen,
   probLabel,
@@ -92,6 +93,8 @@ interface Itinerary {
 interface Baseline {
   duration_hours?: number;
   duration_source?: "great_circle" | "sparse_history" | string;
+  /** On a great_circle pair: the newest month United is known to have flown it nonstop. */
+  last_flown_month?: string;
   /** No Starlink plane seen on the nonstop this week: `probability` is no odds of it. */
   starlink_unseen?: boolean;
   probability: number;
@@ -335,6 +338,9 @@ function baselineHtml(b: Baseline | null | undefined): string {
     return `<div class="text-xs text-muted mb-3 leading-relaxed">${esc(noStarlinkPlaneSeen("United"))} Nonstop flying time: ~${fmtHours(b.duration_hours)}.</div>`;
   }
   if (b.duration_source === "great_circle") {
+    if (b.last_flown_month) {
+      return `<div class="text-xs text-muted mb-3 leading-relaxed">${esc(lastFlownNonstop("United", b.last_flown_month))} Straight-line flying time: ~${fmtHours(b.duration_hours)}.</div>`;
+    }
     return `<div class="text-xs text-muted mb-3 leading-relaxed">No United nonstop on this pair, so every option connects (~${fmtHours(b.duration_hours)} straight-line for reference).</div>`;
   }
   if (b.departed) {

@@ -164,6 +164,7 @@ import {
   getHubStats,
   getInstallDayCounts,
   getInstallsBetween,
+  getLastCensusMonth,
   getLastUpdated,
   getLikelyShopExits,
   getListedNotCounted,
@@ -510,8 +511,11 @@ export interface ScopedReader {
    * flown_assignments' year included, with when the log first held it (the
    * odds replay's log as of a past ask). */
   getKeptFlightLegs(fromDate: string): KeptFlightLeg[];
-  /** Marketed numbers the log's week and the flown record's year hold on a pair, one way round, on two days or more. */
+  /** Marketed numbers the log's week and the flown record's year hold on a pair, one way round, under the route cache's history rule. */
   getFlownRouteNumbers(origin: string, destination: string): string[];
+  /** The newest month the government's on-time file has the pair flown nonstop,
+   * either way round. UA only: the table has no airline column. */
+  getLastCensusMonth(origin: string, destination: string, nowSec: number): string | null;
   /** Local dates from `fromDate` on when the airline's own Starlink planes flew
    * a pair or are due to, either way round, whatever number they flew under. */
   getStarlinkPairDates(
@@ -1025,6 +1029,7 @@ function buildReader(db: Database, scope: Scope): ScopedReader {
     getAllFlightLegs: () => getAllFlightLegs(db, soleAirline()),
     getKeptFlightLegs: (from) => getKeptFlightLegs(db, soleAirline(), from),
     getFlownRouteNumbers: (o, d) => getFlownRouteNumbers(db, soleAirline(), o, d),
+    getLastCensusMonth: (o, d, now) => (scope === "UA" ? getLastCensusMonth(db, o, d, now) : null),
     getStarlinkPairDates: (o, d, from, now) =>
       getStarlinkPairDates(db, soleAirline(), o, d, from, now),
     partnerReader: (code) => buildReader(db, code),

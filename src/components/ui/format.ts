@@ -358,6 +358,12 @@ export const longSourceDate = (asOf: string) =>
     ? utc(`${asOf}-01`, { month: "long", year: "numeric" })
     : (longDate(asOf) ?? asOf);
 
+/** All we can say of a nonstop that only the government's monthly file holds
+ * (`month` is YYYY-MM): the comparison, the planner and the assistant tools
+ * give this one answer, so none says there is no nonstop where another names one. */
+export const lastFlownNonstop = (airline: string, month: string) =>
+  `${airline} flew this nonstop in ${utc(`${month}-01`, { month: "long", year: "numeric" })}. We don't know which planes it used, so we can't give its Starlink odds. Check with ${airline} whether it still flies.`;
+
 /** All the week says of a nonstop we have on record and saw no plane on: the
  * route page, the planner, the comparison and the assistant tools give this
  * one answer, so none says it isn't flown or gives it the whole fleet's share. */

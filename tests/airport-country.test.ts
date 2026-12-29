@@ -49,6 +49,7 @@ const NOT_IN_REGISTER: Record<string, string> = {
   FAB: "GB",
   FMN: "US",
   GGE: "US",
+  HEZ: "US",
   IAB: "US",
   INT: "US",
   KIV: "MD",

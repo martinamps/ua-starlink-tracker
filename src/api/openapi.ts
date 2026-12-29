@@ -475,6 +475,9 @@ const SCHEMAS: Record<string, Schema> = {
             probability: num(),
             n_observations: int(),
             duration_hours: num(),
+            last_flown_month: str(
+              "Only where we hold no nonstop this way round, and never beside `starlink_unseen`: the newest month the airline is known to have flown the pair nonstop, as YYYY-MM."
+            ),
             starlink_unseen: bool(
               "Only true: a nonstop is on record, and in the past week we saw none of the airline's Starlink aircraft on the pair, either way. `probability` and `expected_starlink_hours` are then the mainline fleet's share, not odds of this nonstop. Aircraft without Starlink may still fly it."
             ),
@@ -608,6 +611,9 @@ const SCHEMAS: Record<string, Schema> = {
             hi: num(),
             breakdown: arr(obj({})),
             reason: str(),
+            flownMonth: str(
+              "Only with `no_data`: the newest month the airline is known to have flown the pair nonstop, as YYYY-MM."
+            ),
             starlinkUnseen: bool(
               "Only true, with `no_data`: the pair has nonstops on record, and none of the airline's Starlink aircraft was seen on it in the past week. `reason` says so."
             ),

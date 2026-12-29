@@ -21,6 +21,8 @@ interface CompareResult {
   name: string;
   shortName?: string;
   reason?: string;
+  /** On no_data: the airline flew the pair in this month, as `reason` says. */
+  flownMonth?: string;
   /** On no_data: the pair is on record and no Starlink plane was seen on it, as `reason` says. */
   starlinkUnseen?: boolean;
   probability: number;
@@ -59,14 +61,19 @@ function tip(cls: string, tipText: string, inner: string): string {
 
 export function renderResult(a: CompareResult, O: string, D: string): string {
   const color = a.accentText || a.accentColor || "var(--color-accent)";
-  // The planner's search, not the pair's page: a pair held one way round has none the other.
+  // The planner's search, not the pair's page: the page plans no connection,
+  // and a pair held one way round has none the other.
   const rp = a.routePlannerBase ? `${a.routePlannerBase}?origin=${O}&destination=${D}` : null;
   if (a.starlinkUnseen) {
     const search = rp ? pill(rp, "try a connection", color) : "";
     return `<div class="mb-3"><div class="flex justify-between items-center font-mono text-xs"><span class="text-primary">${esc(a.name)}${search}</span><span class="text-muted">—</span></div><div class="font-mono text-xs text-muted">${esc(a.reason)}</div></div>`;
   }
   if (a.kind === "no_data") {
-    return `<div class="mb-3 opacity-60"><div class="flex justify-between items-center font-mono text-xs"><span class="text-muted">${esc(a.name)}${rp ? pill(rp, "check route planner", color) : ""}</span><span class="text-muted">—</span></div><div class="font-mono text-xs text-muted">No route data yet</div></div>`;
+    // A month it was flown is an answer, so it isn't dimmed like a gap.
+    const [box, name, line] = a.flownMonth
+      ? ["mb-3", "text-primary", esc(a.reason)]
+      : ["mb-3 opacity-60", "text-muted", "No route data yet"];
+    return `<div class="${box}"><div class="flex justify-between items-center font-mono text-xs"><span class="${name}">${esc(a.name)}${rp ? pill(rp, "check route planner", color) : ""}</span><span class="text-muted">—</span></div><div class="font-mono text-xs text-muted">${line}</div></div>`;
   }
   if (a.kind === "observed_mixed") {
     const head = `<div class="flex justify-between items-center font-mono text-xs"><span class="text-primary">${esc(a.name)}</span></div><div class="font-mono text-xs text-muted">${esc(a.reason)}</div>`;
