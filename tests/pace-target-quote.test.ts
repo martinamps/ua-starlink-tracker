@@ -67,18 +67,18 @@ describe("pace sentence and the airline's own words", () => {
     }
   });
 
-  test("Alaska's sentence quotes Alaska, dated, and calls the deadline our reading", () => {
+  test("Alaska's sentence quotes Alaska, dated, once", () => {
     const words = quoted("AS") as string;
-    expect(words).toContain("by 2027");
+    expect(words).toContain("by the end of 2027");
     const target = rolloutTargets("AS").find((t) => t.fractionOfTracked === 1);
     for (const family of FAMILIES) {
       const published = publishedTargets("AS", family);
       expect(published.some((t) => t.says?.includes("end of 2027"))).toBe(false);
       const said = targetSentence(outlookAt(CLOCKS[1], family, published), "Alaska");
       expect(said).toBe(
-        `On ${shortDate(target?.statedOn as string)}, Alaska said it planned to have "${words}"; counted to the end of 2027, that needs about ${said?.match(/about (\d+) a month/)?.[1]} a month from here.`
+        `On ${shortDate(target?.statedOn as string)}, Alaska said "${words}"; that needs about ${said?.match(/about (\d+) a month/)?.[1]} a month from here.`
       );
-      expect(said).toContain("Aug 20, 2025");
+      expect(said).toContain("Apr 20, 2026");
       expect(said).not.toContain("Alaska's target is");
     }
   });

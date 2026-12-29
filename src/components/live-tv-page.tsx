@@ -108,7 +108,7 @@ export function liveTvTypeRows(planes: Aircraft[]): LiveTvTypeRow[] {
  * markup can never describe answers the page does not show. */
 export function liveTvFaq(nowMs: number = Date.now()): Array<{ q: string; a: string }> {
   const said =
-    "DISH and United said on September 17, 2026 that DISH would stream nine live channels (ABC, CBS, FOX, NBC, ESPN, ESPN2, FS1, NFL Network and TNF on Prime Video) to seatback screens on Starlink aircraft, starting on more than 220 mainline aircraft, on domestic flights through Super Bowl LXI in February 2027.";
+    "DISH and United said on September 17, 2026 that DISH would stream live TV to seatback screens on Starlink aircraft on domestic flights through Super Bowl LXI in February 2027. United's release of October 9, 2026 listed ABC, CBS, NBC, FOX, FS1, ESPN, ESPN2, NFL Network, TNF on Prime Video and, newly added, TBS.";
   return [
     {
       q: "Can I watch live football on my United flight?",
@@ -124,7 +124,7 @@ export function liveTvFaq(nowMs: number = Date.now()): Array<{ q: string; a: str
     },
     {
       q: "How do I know if my flight has live TV?",
-      a: "Check your flight number and date. If the assigned aircraft has Starlink and is a mainline jet, live TV on the seatback is likely. Aircraft are assigned about two days before departure.",
+      a: "Check your flight number and date. If the assigned aircraft is a mainline jet with Starlink, the answer says whether its type likely or only possibly has live TV on the seatback. United announced it for domestic flights, and a small number of 737-900s with Starlink have screens that no longer work, Live and Let's Fly reported on November 5, 2026. Aircraft are assigned about two days before departure.",
     },
     {
       q: "Is the Starlink Wi-Fi free?",
@@ -151,7 +151,7 @@ export default function LiveTvPage({
     <PageShell site={site} currentPath={currentPath} pageLinks={pageLinks}>
       <PageHeader
         title={`Which ${cfg.shortName} planes have live TV?`}
-        dek={`You need a ${cfg.shortName} mainline jet with Starlink and a seatback screen. United Express jets have Starlink but no seatback screens, so stream on your own device.`}
+        dek={`You need a ${cfg.shortName} mainline jet with Starlink and a seatback screen, on a domestic flight. United Express jets have Starlink but no seatback screens, so stream on your own device.`}
       />
 
       <Section title="What's on">
@@ -193,7 +193,7 @@ export default function LiveTvPage({
             </>
           )}
           . <StatInline n={likely} /> are types with seatback screens. <StatInline n={possible} />{" "}
-          are types where some cabins have no screen.
+          are types where some cabins have no working screen.
         </p>
         {byType.length > 0 && (
           <DataTable className="mt-4">

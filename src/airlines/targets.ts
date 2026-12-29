@@ -77,11 +77,11 @@ const UA_Q1_2026 = {
   url: "https://www.sec.gov/Archives/edgar/data/100517/000010051726000089/ual_erx03312026xex991.htm",
 };
 
-const AS_LAUNCH = {
-  title: "Alaska Airlines newsroom: Starlink selection announcement",
+const AS_Q1_2026 = {
+  title: ALASKA_FLEET_TARGET.title,
   url: ALASKA_FLEET_TARGET.url,
 };
-// The half-by-end-2026 split is NOT in the Starlink announcement above, nor in
+// The half-by-end-2026 split is NOT in the Q1 release above, nor in
 // the Q4 2025 earnings press release — it lives in Air Group's quarterly
 // supplemental decks, which restate it each quarter against a current count.
 const AS_Q2_2026_SUPPLEMENTAL = {
@@ -141,7 +141,7 @@ const ROLLOUT_TARGETS: Record<KnownAirlineCode, RolloutTargetDef[]> = {
       fractionOfTracked: 1,
       statedOn: ALASKA_FLEET_TARGET.statedOn,
       statedWords: ALASKA_FLEET_TARGET.words,
-      source: AS_LAUNCH,
+      source: AS_Q1_2026,
     },
   ],
   // Qatar Airways has stated a 787 completion target, but its only public

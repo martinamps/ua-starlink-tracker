@@ -101,7 +101,7 @@ const ACCESS: Record<string, FreeAccess> = {
           sources: [ALASKA_ATMOS_RELEASE],
         },
         {
-          text: "Hawaiian's aircraft flying to and from North America, and on its international routes, have Starlink. Its neighbor island flights have no Wi-Fi on board.",
+          text: "Hawaiian's aircraft flying to and from North America, and on its international routes, have Starlink. Its neighbor island flights on Boeing 717s have no Wi-Fi on board.",
           sources: [ALASKA_ATMOS_RELEASE],
         },
         {

@@ -270,8 +270,8 @@ export const content: AirlineContent = {
                   widebodies have it.
                 </>
               )}{" "}
-              Widebody installs began with UA14, Newark to London on a Boeing 777-200, on June 22,
-              2026. In{" "}
+              The first widebody customer flight with it was UA14, Newark to London on a Boeing
+              777-200, on June 22, 2026. In{" "}
               <a
                 href={UA_WIDEBODY_RELEASE}
                 target="_blank"
@@ -329,12 +329,7 @@ export const content: AirlineContent = {
       items: [
         {
           q: "Is United Starlink Wi-Fi free?",
-          a: () => (
-            <p>
-              Yes. It's free for MileagePlus members, and MileagePlus is free to join. There are no
-              tiers or data caps.
-            </p>
-          ),
+          a: () => <p>Yes. It's free for MileagePlus members, and MileagePlus is free to join.</p>,
         },
         {
           q: "How fast is Starlink Wi-Fi on United?",
