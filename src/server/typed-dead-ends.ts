@@ -95,9 +95,12 @@ export function typedTail(raw: string): string | null {
   return looksLikeValidTailNumber(tail) ? tail : null;
 }
 
-/** A word and a short number: some airline's flight, by callsign or by name. */
+/** A code, callsign or name and a short number: some airline's flight. */
 export function looksLikeAFlight(raw: string): boolean {
-  return /^[A-Z]{3,}\d{1,4}$/.test(canonicalFlightInput(raw));
+  const fn = canonicalFlightInput(raw);
+  return (
+    /^[A-Z]{3,}\d{1,4}$/.test(fn) || CANONICAL_FLIGHT_PERMALINK.test(stripFlightNumberZeros(fn))
+  );
 }
 
 /** Digits alone where a flight goes, completed with the site's own code the

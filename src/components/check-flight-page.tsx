@@ -116,6 +116,9 @@ interface CheckFlightPageProps {
   /** Address-bar text that was no flight of this site, exactly as typed, kept
    * in the form so the traveller corrects it rather than types it again. */
   typed?: string;
+  /** The day asked about beside `invalid`, kept in the form: the notice asks
+   * for another entry, and its answer should be for that day, not today. */
+  askedDate?: string;
   dated?: DatedAnswer;
   /** Asked with no airport: the odds of each of the number's legs (pageLegOdds). */
   legOdds?: LegOdds[];
@@ -245,15 +248,22 @@ function datedAnswerUrl(site: SiteConfig, dated: DatedAnswer): string {
   return `https://${site.canonicalHost}${path}${leg ? `?${leg}` : ""}`;
 }
 
+/** Two airports to type on a site whose airline flies seats sold under other
+ * airlines' numbers (LH7600 is a United plane). Those blocks are neither
+ * published nor all one airline's, so the notice never claims to know one. */
+const PARTNER_TICKET_ROUTE: Partial<Record<string, string>> = { UA: "IAH-FRA", AS: "SEA-ANC" };
+
 function InvalidQueryNotice({
   invalid,
   example,
+  partnerRoute,
   shortName,
   showRoutePlanner,
   showFleet,
 }: {
   invalid: InvalidFlightQuery;
   example: string;
+  partnerRoute: string | undefined;
   shortName: string;
   showRoutePlanner: boolean;
   showFleet: boolean;
@@ -290,6 +300,15 @@ function InvalidQueryNotice({
               ?
             </p>
           )}{" "}
+          {partnerRoute &&
+            !invalid.operatedAs &&
+            !invalid.didYouMean &&
+            elsewhere?.kind !== "sister" && (
+              <p className="mt-2 text-primary">
+                {`If your booking says “operated by ${shortName}”, the same flight has ${article(shortName)} ${shortName} number too. To find it, type its two airport codes in the box, like `}
+                <span className="whitespace-nowrap font-mono">{partnerRoute}</span>.
+              </p>
+            )}{" "}
           {elsewhere && (
             // A deliberate cross-site mention, marked like the footer's.
             <p data-cross-site-links className="mt-2 text-secondary">
@@ -412,6 +431,7 @@ export default function CheckFlightPage({
   partner = false,
   invalid,
   typed,
+  askedDate,
   dated,
   legOdds,
   rowFacts,
@@ -952,6 +972,7 @@ export default function CheckFlightPage({
             <InvalidQueryNotice
               invalid={invalid}
               example={flightExample}
+              partnerRoute={PARTNER_TICKET_ROUTE[cfg.code]}
               shortName={shortName}
               showRoutePlanner={site.features.routePlannerPage}
               showFleet={site.features.fleetPage}
@@ -961,7 +982,7 @@ export default function CheckFlightPage({
             site={site}
             id="check-flight-form"
             flightNumber={fn ?? typed}
-            date={dated?.date}
+            date={dated?.date ?? askedDate}
             prefillDate
             withScript={false}
           />

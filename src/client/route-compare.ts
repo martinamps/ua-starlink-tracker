@@ -101,7 +101,7 @@ export function wireRouteCompare(): void {
 
   // A comparison that ends after a later one was asked for is dropped.
   let latest = 0;
-  const compare = (origin: string, dest: string) => {
+  const compare = (origin: string, dest: string, day = "") => {
     const mine = ++latest;
     out.classList.remove("hidden");
     out.textContent = "Comparing…";
@@ -121,8 +121,9 @@ export function wireRouteCompare(): void {
         const O = esc((d.origin || "").toUpperCase());
         const D = esc((d.destination || "").toUpperCase());
         const results = d.results || [];
+        const list = d.flights_page + (day ? `?${new URLSearchParams({ date: day })}` : "");
         const board = d.flights_page
-          ? `<p class="mt-1 font-mono text-xs"><a href="${esc(d.flights_page)}" class="text-accent hover:underline">See each ${O} → ${D} flight →</a></p>`
+          ? `<p class="mt-1 font-mono text-xs"><a href="${esc(list)}" class="text-accent hover:underline">See each ${O} → ${D} flight →</a></p>`
           : "";
         out.innerHTML =
           results.map((r) => renderResult(r, O, D)).join("") + board ||
@@ -142,7 +143,10 @@ export function wireRouteCompare(): void {
 
   form.addEventListener("submit", (e) => {
     e.preventDefault();
-    compare(field("origin").value, field("destination").value);
+    // The day a route typed in the flight box came with (wireCheckAny), once.
+    const day = form.dataset.day;
+    delete form.dataset.day;
+    compare(field("origin").value, field("destination").value, day);
   });
   for (const btn of Array.from(document.querySelectorAll<HTMLElement>("[data-preset-origin]"))) {
     btn.addEventListener("click", () => {

@@ -7437,7 +7437,11 @@ const checkFlightPage: Handler = async (ctx) => {
       CheckFlightPage,
       ctx.url.pathname,
       invalidFlightMeta(ctx, invalid),
-      { invalid, noindex: true },
+      {
+        invalid,
+        askedDate: parsed.kind === "bare" ? undefined : (parsed.date ?? undefined),
+        noindex: true,
+      },
       404
     );
   const pinned = tenantConfig(ctx.tenant);
@@ -8273,8 +8277,10 @@ function typedPlace(ctx: RequestContext, raw: string, date: string | null): Type
         ? { kind: "none", place: "route", codes: [origin, destination] }
         : null;
     if (isHubSite(ctx)) {
+      // The board takes a typed day, as an airline site's route page does.
+      const day = date ? `?${new URLSearchParams({ date })}` : "";
       return hubRouteHasData(ctx.getReader, origin, destination)
-        ? { kind: "go", href: `${here}/routes/${origin}-${destination}`, permanent: true }
+        ? { kind: "go", href: `${here}/routes/${origin}-${destination}${day}`, permanent: true }
         : unflown;
     }
     if (!ctx.site.features.routePlannerPage) return unflown;
@@ -8796,10 +8802,11 @@ function hubTypeOnlyTail(ctx: RequestContext, typed: string): string | null {
   return null;
 }
 
-/** A route or an airport, as every box reads one; an airport the hub has no
- * board for goes to the board on each airline site that has one. */
+/** A route or an airport, as every box reads one, with the day the flight box
+ * sends along; an airport the hub has no board for goes to the board on each
+ * airline site that has one. */
 function hubPlace(ctx: RequestContext, typed: string): FleetPlace | null {
-  const place = typedPlace(ctx, typed, null);
+  const place = typedPlace(ctx, typed, hubRouteDay(ctx) || null);
   if (place?.kind !== "none" || place.place !== "airport") return place;
   const [airport] = place.codes;
   if (currentAirportCode(airport) !== airport) return place;
