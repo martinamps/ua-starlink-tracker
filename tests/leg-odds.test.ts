@@ -52,7 +52,7 @@ const rowsIn = (html: string) =>
   });
 
 describe("a number whose legs have odds far apart (synthetic)", () => {
-  // Not the real day: a leg last flown in Christmas week counts as flying two weeks on.
+  // Not the real day: a leg last flown in Christmas week keeps its place on the page.
   const now = Date.parse("2026-12-15T12:00:00Z") / 1000;
   const today = Math.floor(now / DAY_SEC) * DAY_SEC;
   const inDays = (n: number) => new Date((today + n * DAY_SEC) * 1000).toISOString().slice(0, 10);
