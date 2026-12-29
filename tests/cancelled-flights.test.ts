@@ -557,6 +557,34 @@ describe("moved past midnight, then cancelled, before its plane is read again", 
   });
 });
 
+describe("cancelled, listed again after midnight, then moved on", () => {
+  // 11:30 PM on the 24th is off. The flight is listed anew for 12:30 AM on the
+  // 25th, and the plane's list has it so when a lookup finds it moved again.
+  const OFF = utc("2026-12-25T04:30:00Z");
+  const AGAIN = OFF + HOUR;
+
+  for (const hours of [8, 10]) {
+    test(`${hours} hours after the cancelled time, it keeps its plane until the next reading`, async () => {
+      updateFlights(db, PLANE, [leg({ departure_time: AGAIN })]);
+      clock(NOW + HOUR);
+      const moved = OFF + hours * HOUR;
+      answers([
+        looked({ departure_time: OFF, cancelled: true }),
+        looked({ departure_time: moved }),
+      ]);
+      await check("UA3519", DATE);
+      expect(stored()).toEqual([{ tail_number: PLANE }]);
+      expect((await check("UA3519", NEXT)).hasStarlink).toBe(true);
+      expect(await page("UA3519", NEXT)).toContain("Yes — UA3519 on Dec 25 has Starlink (N773YX");
+      expect(await ask("search_starlink_flights", { origin: "EWR" })).toContain("UA3519");
+
+      updateFlights(db, PLANE, [leg({ departure_time: moved })]);
+      expect((await check("UA3519", NEXT)).hasStarlink).toBe(true);
+      expect((await check("UA3519", DATE)).hasStarlink).not.toBe(true);
+    });
+  }
+});
+
 describe("one leg cancelled of a number with several", () => {
   const second = () =>
     leg({
