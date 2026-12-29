@@ -64,7 +64,10 @@ function row(fn: string, over: Partial<RouteFlightRow> = {}): RouteFlightRow {
   };
 }
 
-const board = (flights: RouteFlightRow[]): RouteFlightBoard => ({
+const board = (
+  flights: RouteFlightRow[],
+  over: Partial<RouteFlightBoard> = {}
+): RouteFlightBoard => ({
   origin: "ORD",
   destination: "SBN",
   airline: "United",
@@ -74,6 +77,7 @@ const board = (flights: RouteFlightRow[]): RouteFlightBoard => ({
   min_observations: 5,
   flights,
   note: "",
+  ...over,
 });
 
 /** The row's phone-only type label and its Aircraft cell, as a board draws them. */
@@ -119,7 +123,7 @@ describe("the route page and the planner bundle draw the assigned plane's type",
       plannerHref: "/route-planner/ORD/SBN",
     })
   );
-  const planner = renderRouteFlights(board(rows));
+  const planner = renderRouteFlights(board(rows, { date: "2026-12-18", weekday: "Fri" }));
 
   for (const [name, html] of [
     ["route page", server],
@@ -131,6 +135,11 @@ describe("the route page and the planner bundle draw the assigned plane's type",
       expect(labels(html, "UA5999")).toEqual({ phone: null, column: "—" });
     });
   }
+
+  test("a planner list for no one day keeps the usual types", () => {
+    const usual = { phone: "CRJ550", column: "CRJ550, CRJ200" };
+    expect(labels(renderRouteFlights(board(rows)), "UA5496")).toEqual(usual);
+  });
 });
 
 describe("a CRJ450 on a flight that usually flies a CRJ550", () => {

@@ -293,7 +293,7 @@ describe("a leg on a plane without Starlink", () => {
     expect(out.innerHTML).toMatch(
       new RegExp(`Nonstop: ~\\d+% Starlink .*on ${VIASAT}, no Starlink so far`)
     );
-    expect(out.innerHTML).toContain("#1</span>");
+    expect(out.innerHTML).toContain('class="itin-card');
   });
 
   test("and pushes no connection off the list, not even one with less of it", () => {

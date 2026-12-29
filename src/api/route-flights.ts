@@ -25,6 +25,7 @@ import {
   assignedWords,
   fleetLabel,
   flownLabel,
+  rankGroup,
   recentFlights,
 } from "../components/route-flights-copy";
 import {
@@ -53,6 +54,8 @@ import {
 import {
   type CarrierPrediction,
   type LegDayOdds,
+  MAX_BLOCK_SEC,
+  MIN_BLOCK_SEC,
   type Prediction,
   USUAL_TIME_DAYS,
   carrierPrediction,
@@ -153,6 +156,9 @@ export interface RouteFlightRow {
   /** "usually 8:15 AM", "next 2:30 PM" or "last seen 2:30 PM"; for a number
    * that no longer flies the leg, "not seen since Dec 16" in place of a clock. */
   departure_label: string | null;
+  /** When that departure lands, on the destination's clock: "lands 8:40 PM",
+   * "lands 6:10 AM the next day". Absent where its landing isn't on record. */
+  arrival_label?: string;
   /** Weekdays it was seen departing on this leg ("Mon"…"Sun"). */
   weekdays: string[];
   /** Days it was logged on this leg. */
@@ -326,6 +332,22 @@ function mayHaveStarlink(
   if (!cfg.officialTracker) return false;
   const line = reader.getAirlineTypeCount(normalizeAircraftType(leg.aircraft_type));
   return line !== null && line.connected > line.named;
+}
+
+const LANDS_ON: Partial<Record<number, string>> = {
+  [-1]: " the day before",
+  0: "",
+  1: " the next day",
+  2: " two days later",
+};
+
+/** RouteFlightRow's arrival_label for one departure. */
+function landing(leg: RouteFlightLeg, zone: string | undefined): string | undefined {
+  const block = leg.arrival_time === null ? 0 : leg.arrival_time - leg.departure_time;
+  if (!zone || !leg.arrival_time || block < MIN_BLOCK_SEC || block > MAX_BLOCK_SEC) return;
+  const landsOn = Date.parse(zonedIsoDate(leg.arrival_time, zone));
+  const on = LANDS_ON[(landsOn - Date.parse(leg.dep_date)) / 86_400_000];
+  return on === undefined ? undefined : `lands ${zonedClock(leg.arrival_time, zone)}${on}`;
 }
 
 interface Odds {
@@ -635,14 +657,6 @@ export function rankOdds(r: RouteFlightRow): number {
   return r.probability ?? -1;
 }
 
-/** Listed first to last: regulars, flights not seen on the asked weekday,
- * one-offs, numbers that no longer fly the leg. */
-export function rankGroup(r: RouteFlightRow): number {
-  if (r.not_seen_since) return 3;
-  if (!r.established) return 2;
-  return r.operates_on_date === false ? 1 : 0;
-}
-
 function summaryOf(r: Omit<RouteFlightRow, "summary">): string {
   // A chart that counts none of the type connected labels the row "None":
   // "None Starlink odds" read as a slip, so it says "No Starlink".
@@ -696,6 +710,7 @@ export function buildRouteFlightBoard(
   const nowSec = opts.nowSec ?? unixNow();
   const date = opts.date && routeBoardDateOk(opts.date, nowSec) ? opts.date : null;
   const zone = airportTimezone(origin);
+  const landingZone = airportTimezone(destination);
   const originCity = airportCity(origin);
   const weekday = date ? zonedWeekday(Date.parse(`${date}T12:00:00Z`) / 1000, "UTC") : null;
 
@@ -733,6 +748,7 @@ export function buildRouteFlightBoard(
           : newest.departure_time > nowSec
             ? `next ${clock}`
             : `last seen ${clock}`;
+    const lands = newest && zone && !notSeenSince ? landing(newest, landingZone) : undefined;
     const past = legWeekdays(reader, fn, origin, destination, nowSec);
     const weekdays = [
       ...new Set([
@@ -769,6 +785,7 @@ export function buildRouteFlightBoard(
       flight_number: fn,
       typical_departure: clock,
       departure_label: departureLabel,
+      ...(lands ? { arrival_label: lands } : {}),
       weekdays,
       departures_logged: days.length,
       // Two logged days, or a leg history of its own, as route answers read
