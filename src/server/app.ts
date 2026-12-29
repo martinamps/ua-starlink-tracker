@@ -169,7 +169,7 @@ import { storedMainlineEvidence } from "../database/airline-count";
 import { nextLocalDay } from "../database/airports";
 import { utcDay } from "../database/chart-bounds";
 
-import { AHEAD_SHARES, noAhead, yesAhead } from "../airlines/ahead-shares";
+import { AHEAD_SHARES, noAhead, oldReadNote, yesAhead } from "../airlines/ahead-shares";
 import {
   RETIRED_CODE_NOTES,
   retiredCodeNote,
@@ -229,6 +229,7 @@ import {
   recordStatementFlightAsk,
   recordUntrackedLookup,
   resolveFlightVerdict,
+  scheduleReadField,
   scheduledFlights,
   shopExitField,
   sightingVerdict,
@@ -1844,6 +1845,7 @@ function checkFlightBody(
         ...partField(summary),
         ...notConfirmedField(verdict),
         ...readBackField(verdict),
+        ...scheduleReadField(verdict, unixNow()),
         flights: scheduledFlights(verdict).map((flight) =>
           checkFlightWireFlight({
             tail_number: flight.tail_number,
@@ -1872,6 +1874,7 @@ function checkFlightBody(
         ...cancelledFields(verdict),
         ...partField(summary),
         ...notConfirmedField(verdict),
+        ...scheduleReadField(verdict, unixNow()),
         flights: [],
         ...sameDayAlternatives(reader, verdict, date),
       };
@@ -2164,6 +2167,7 @@ async function checkAnyFlight(
         ...cancelledFields(verdict),
         ...partField(summary),
         ...notConfirmedField(verdict),
+        ...scheduleReadField(verdict, unixNow()),
         flights: scheduledFlights(verdict).map((m) => ({
           tail_number: m.tail_number,
           aircraft_type: m.aircraft_type,
@@ -2190,6 +2194,7 @@ async function checkAnyFlight(
         ...cancelledFields(verdict),
         ...partField(summary),
         ...notConfirmedField(verdict),
+        ...scheduleReadField(verdict, unixNow()),
         flights: [],
         ...sameDayAlternatives(carrier.reader, verdict, date),
       });
@@ -5260,16 +5265,20 @@ const echoQuery = (raw: string | null): string | null =>
 
 const AIRPORT_CODE_RE = /^[A-Z0-9]{3,4}$/;
 
-/** How far to trust an answer given hours ahead, for the airline measured. */
+/** How far to trust an answer given hours ahead, for the airline measured, or
+ * from a schedule read long ago (`readAt`), for any. */
 function aheadField(
   cfg: AirlineConfig,
   hasStarlink: boolean,
   { aircraft, departure }: Pick<AssignedDeparture, "aircraft" | "departure">,
-  now: number
+  now: number,
+  readAt?: number
 ): Pick<AssignedDeparture, "ahead"> {
-  if (cfg.code !== AHEAD_SHARES.airline) return {};
-  const told = hasStarlink ? yesAhead : noAhead;
-  const ahead = told([{ aircraft_type: aircraft, departure_time: departure }], now);
+  const told = cfg.code !== AHEAD_SHARES.airline ? oldReadNote : hasStarlink ? yesAhead : noAhead;
+  const ahead = told(
+    [{ aircraft_type: aircraft, departure_time: departure, last_updated: readAt }],
+    now
+  );
   return ahead ? { ahead } : {};
 }
 
@@ -5316,7 +5325,7 @@ function settledDeparture(
   return {
     ...(unconfirmed
       ? { unconfirmed: unconfirmed.note }
-      : aheadField(cfg, hasStarlink, assignment, now)),
+      : aheadField(cfg, hasStarlink, assignment, now, row.last_updated)),
     hasStarlink,
     verified: confidence !== "likely",
     ...(basis ? { basis } : {}),
@@ -5629,6 +5638,7 @@ function buildFlightFacts(
             : listingWaits(f)
               ? "Not confirmed"
               : upcomingWifiLabel(contradictingWifi(f)),
+        last_updated: f.last_updated,
       };
     }),
     ...stored.map((d) => ({

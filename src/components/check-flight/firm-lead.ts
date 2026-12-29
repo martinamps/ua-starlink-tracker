@@ -201,7 +201,7 @@ export function dayWord(a: NamedPlane): string {
   if (a.ahead.unsure) {
     return a.hasStarlink ? "Starlink planned for now" : "No Starlink plane so far";
   }
-  return `${firmAnswer(a)}, as planned now`;
+  return `${firmAnswer(a)}, as ${a.ahead.oldRead ? `of ${monthDay(a.ahead.oldRead)}` : "planned now"}`;
 }
 
 /** What the opening says in unheldSentence's place once a look-up has named

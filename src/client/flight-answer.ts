@@ -1,4 +1,10 @@
-import { type AheadNote, NO_NOTE_FROM_HOURS, noAhead, yesAhead } from "../airlines/ahead-shares";
+import {
+  type AheadNote,
+  NO_NOTE_FROM_HOURS,
+  noAhead,
+  oldReadNote,
+  yesAhead,
+} from "../airlines/ahead-shares";
 /**
  * The /check-flight answer card, rendered from an /api/check-flight body.
  *
@@ -154,6 +160,9 @@ export interface CheckFlightBody {
   not_listed?: { previous: string; next: string };
   /** The live lookup did not answer: these are the planes an earlier one saw, and when. */
   read_back?: { seen_at: number };
+  /** When we read the schedule this answer rests on, sent only where that is
+   * too long ago for an answer as of now. */
+  schedule_read_at?: number;
 }
 
 type MaybeCancelled = { confirmed?: boolean };
@@ -1227,7 +1236,9 @@ const aheadLine = (ahead: AheadNote | null) =>
 function swapNote(ctx: AnswerContext, ahead: AheadNote | null, left: boolean): string {
   const said = left
     ? [LEFT_NOTE]
-    : [ctx.seenAt ? seenNote(ctx.seenAt) : "", ahead ? "" : CHANGE_NOTE].filter(Boolean);
+    : [ctx.seenAt && !ahead?.oldRead ? seenNote(ctx.seenAt) : "", ahead ? "" : CHANGE_NOTE].filter(
+        Boolean
+      );
   const note =
     said.length > 0 ? ` <p class="mt-3 text-sm text-muted">${esc(said.join(" "))}</p>` : "";
   return `${note}${watchRow(ctx, true)}`;
@@ -1735,7 +1746,8 @@ function answerCard(body: CheckFlightBody, ctx: AnswerContext): FlightAnswer {
       return sent ? { ...l, lastRead: sent.lastRead, over: sent.over } : l;
     });
     const partial = others.length > 0;
-    const ahead = ctx.aheadShares ? yesAhead(flights, ctx.nowSec) : null;
+    const read = flights.map((f) => ({ ...f, last_updated: body.schedule_read_at }));
+    const ahead = (ctx.aheadShares ? yesAhead : oldReadNote)(read, ctx.nowSec);
     const planned = ahead?.unsure === true;
     const probably = status === LISTED_UNVERIFIED;
     const likely = listedOnly(status, ctx);
@@ -1759,7 +1771,7 @@ function answerCard(body: CheckFlightBody, ctx: AnswerContext): FlightAnswer {
           ctx,
           {
             yes: (l) => {
-              const own = flights.filter((f) => {
+              const own = read.filter((f) => {
                 const pair = flightPair(f);
                 return !!pair && samePair(pair, l);
               });
@@ -1921,8 +1933,17 @@ function answerCard(body: CheckFlightBody, ctx: AnswerContext): FlightAnswer {
           : null;
     const open = part ? part.noLegs.length === 0 : !!note;
     const ahead =
-      leg && !open && ctx.aheadShares
-        ? noAhead([{ aircraft_type: leg.aircraft, departure_time: leg.departure_time }], ctx.nowSec)
+      leg && !open
+        ? (ctx.aheadShares ? noAhead : oldReadNote)(
+            [
+              {
+                aircraft_type: leg.aircraft,
+                departure_time: leg.departure_time,
+                last_updated: body.schedule_read_at,
+              },
+            ],
+            ctx.nowSec
+          )
         : null;
     const left = !!leg && hasLeft(ctx, leg.origin, leg.tail) && noneAhead(part?.others ?? [], ctx);
     const headline = noHeadline(ctx, part, ahead, open, left);

@@ -671,11 +671,13 @@ export async function watchFeed(ctx: RequestContext): Promise<Response> {
       ? aheadOf(cfg, verdict, now)
       : null;
   const unsure = ahead?.unsure ? ahead.note : undefined;
+  const oldRead = !unsure && ahead?.oldRead ? { oldRead: ahead.note } : {};
   const watch: WatchVerdict =
     seen.state === "yes"
       ? {
           ...seen,
           ...(unsure ? { planned: unsure } : {}),
+          ...oldRead,
           listedStatus: listedWording(cfg).status,
           ...yesBasisWords(verdict),
           ...(saysProbably(cfg, seen.confidence)
@@ -695,8 +697,8 @@ export async function watchFeed(ctx: RequestContext): Promise<Response> {
               cfg.shortName
             ),
           }
-        : seen.state === "no" && unsure && !seen.unconfirmed
-          ? { ...seen, soFar: unsure }
+        : seen.state === "no" && !seen.unconfirmed
+          ? { ...seen, ...(unsure ? { soFar: unsure } : {}), ...oldRead }
           : seen;
   const alternatives = answersOtherLeg(answer.leg)
     ? []

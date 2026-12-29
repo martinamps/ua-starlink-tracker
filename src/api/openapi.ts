@@ -69,6 +69,11 @@ const UNIX = "Unix time, seconds";
 const PART_LEGS =
   "Set beside a `hasStarlink` of `true` or `false` that is not the answer for every leg the number flies, or may fly, that day: every leg we know of, in the order they fly. The answer is for the legs marked the same. Also set where every leg is `false` and `not_confirmed` names the aircraft of only some. Absent on an answer for the whole flight.";
 
+const SCHEDULE_READ_AT = (): Schema =>
+  int(
+    "Unix seconds: when we last read the schedule behind a `hasStarlink` of `true` or `false`, set only where that is half a day ago or more. The aircraft may have been swapped since. Absent otherwise."
+  );
+
 const NOT_CONFIRMED = (): Schema =>
   arr(
     obj(
@@ -310,6 +315,7 @@ const SCHEMAS: Record<string, Schema> = {
       leg: ref("Leg"),
       legs: arr(ref("DayLeg"), PART_LEGS),
       not_confirmed: NOT_CONFIRMED(),
+      schedule_read_at: SCHEDULE_READ_AT(),
       flights: arr(
         ref("CheckFlightFlight"),
         "Starlink-equipped aircraft assigned to the flight; empty when there is none, or none yet."
@@ -379,6 +385,7 @@ const SCHEMAS: Record<string, Schema> = {
       leg: ref("Leg"),
       legs: arr(ref("DayLeg"), PART_LEGS),
       not_confirmed: NOT_CONFIRMED(),
+      schedule_read_at: SCHEDULE_READ_AT(),
       flights: arr(ref("AnyFlightLeg")),
       flight_number_note: str("Which number is sold today, for a retired flight-number code."),
     },

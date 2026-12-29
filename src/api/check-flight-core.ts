@@ -10,7 +10,14 @@
  * airport's local date; unmapped airports keep the strict UTC window.
  */
 
-import { AHEAD_SHARES, type AheadNote, noAhead, yesAhead } from "../airlines/ahead-shares";
+import {
+  AHEAD_SHARES,
+  type AheadNote,
+  noAhead,
+  oldReadNote,
+  oldestRead,
+  yesAhead,
+} from "../airlines/ahead-shares";
 import { type AircraftTiming, SOURCE_ASSIGNMENT_DAYS } from "../airlines/aircraft-timing";
 import {
   CANONICAL_FLIGHT_PERMALINK,
@@ -1285,7 +1292,26 @@ export const DATED_PAGE_READS = { lookupTail: null, storedSightings: true } sati
 const lookedUpLegs = (segments: readonly FallbackSegment[]) =>
   segments.map((s) => ({ aircraft_type: s.aircraft_model, departure_time: s.departure_time }));
 
-/** How far to trust a yes or a no given hours ahead: said for the airline measured. */
+/** The schedule rows an answer rests on; none for a lookup's. */
+const scheduleRows = (verdict: FlightVerdict) =>
+  verdict.kind === "scheduled"
+    ? scheduledFlights(verdict)
+    : verdict.kind === "scheduled_no"
+      ? verdict.flights
+      : [];
+
+/** Additive wire key, unix seconds: when we read the schedule an answer rests
+ * on, present only where that is too long ago for an answer as of now. */
+export function scheduleReadField(
+  verdict: FlightVerdict,
+  nowSec: number
+): { schedule_read_at?: number } {
+  const at = oldestRead(scheduleRows(verdict), nowSec);
+  return at ? { schedule_read_at: at } : {};
+}
+
+/** How far to trust a yes or a no given hours ahead, by the shares of the
+ * airline measured; for any airline, that the schedule was read long ago. */
 export function aheadOf(
   cfg: AirlineConfig,
   verdict: Extract<
@@ -1294,7 +1320,7 @@ export function aheadOf(
   >,
   nowSec: number
 ): AheadNote | null {
-  if (cfg.code !== AHEAD_SHARES.airline) return null;
+  if (cfg.code !== AHEAD_SHARES.airline) return oldReadNote(scheduleRows(verdict), nowSec);
   switch (verdict.kind) {
     case "scheduled":
       return yesAhead(scheduledFlights(verdict), nowSec);
