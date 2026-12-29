@@ -653,7 +653,7 @@ function summaryOf(r: Omit<RouteFlightRow, "summary">): string {
       : r.odds_note
         ? `${said} that day. ${r.odds_note}`
         : r.basis === "flight_history"
-          ? `${said} from ${recentFlights(r)}.`
+          ? `${said} from ${recentFlights(r).replaceAll("\u00a0", " ")}.`
           : r.fleet_share
             ? `${said} across the ${fleetLabel(r.fleet_share)}.`
             : r.flown_share
@@ -825,12 +825,13 @@ export function buildRouteFlightBoard(
     nowSec
   );
   const bases = new Set(rows.map((r) => r.basis));
+  const recent = "recent flights, the latest counting most";
   const source =
     bases.size === 2
-      ? "recent flights and aircraft type"
+      ? `${recent}, and aircraft type`
       : bases.has("aircraft_type")
         ? "aircraft type"
-        : "recent flights";
+        : recent;
   return {
     origin,
     destination,

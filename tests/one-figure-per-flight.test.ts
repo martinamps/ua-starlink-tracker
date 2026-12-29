@@ -335,7 +335,7 @@ describe("one figure per flight (synthetic)", () => {
     expect(line).toContain("— Yes, assigned to a verified Starlink aircraft");
   });
 
-  test("the planner's card shows the figure it ranks by", async () => {
+  test("the planner's card shows the hours it ranks by, and one percent for the trip", async () => {
     const plan = await json("/api/plan-route?origin=SFO&destination=ORD");
     expect(plan.itineraries.length).toBeGreaterThan(0);
     const box = { innerHTML: "" };
@@ -343,8 +343,9 @@ describe("one figure per flight (synthetic)", () => {
     const cards = box.innerHTML.split('<div class="itin-card').slice(1);
     plan.itineraries.forEach((it: any, i: number) => {
       if (it.total_flight_hours === null || it.expected_starlink_hours === null) return;
+      const hours = `~${it.total_flight_hours.toFixed(1)}h flying`;
       expect(cards[i]).toContain(
-        `flying expected on Starlink (${probLabel(it.expected_starlink_hours / it.total_flight_hours)})`
+        it.legs.length === 1 ? `>${hours}</div>` : `h of ${hours} expected on Starlink</div>`
       );
     });
   });

@@ -64,15 +64,17 @@ export function oddsTone(row: RouteFlightRow): Tone {
     : "neutral";
 }
 
-/** "53 flights, weighted to recent": the plain count, and that it isn't an
- * even average. A row with nothing weighed says "too few flights" rather than
- * "0 flights, weighted to recent". Not "no flights logged": a departure can be
- * logged on the route and still leave nothing to weigh (DEN-COS UA6038 read
- * "last seen 7:11 PM" with one departure logged). */
+/** "53 recent flights", kept on one line: the plain count. That the latest
+ * count most is said in the board's note and the history card; as "weighted
+ * to recent" beside the count, no first-time reader followed it. A row with
+ * nothing weighed says "too few flights" rather than "0 recent flights". Not
+ * "no flights logged": a departure can be logged on the route and still leave
+ * nothing to weigh (DEN-COS UA6038 read "last seen 7:11 PM" with one departure
+ * logged). */
 export function recentFlights(r: Pick<RouteFlightRow, "n_observations">): string {
   const n = r.n_observations ?? 0;
   if (n === 0) return "too few flights on this route yet";
-  return `${fmt(n)} flight${n === 1 ? "" : "s"}, weighted to recent`;
+  return `${fmt(n)}\u00a0recent\u00a0flight${n === 1 ? "" : "s"}`;
 }
 
 /** "mainline 737/787 fleet, per Alaska": a band's share, and whose count it is. */
@@ -178,14 +180,23 @@ export function bestOddsRow(board: RouteFlightBoard): RouteFlightRow | null {
 export const originPlace = (board: Pick<RouteFlightBoard, "origin" | "origin_city">): string =>
   board.origin_city ? `${board.origin_city} (${board.origin})` : board.origin;
 
-/** How a board's rows are ordered (rankOdds): an assigned Starlink plane stands
- * before any odds, so the figures alone needn't fall from row to row. */
-export const boardOrder = (rows: number): string =>
-  rows === 1 ? "" : ", flights with a Starlink plane first, then by odds";
+/** The row's next plane is known to have Starlink: it stands above any odds (rankOdds). */
+export const onStarlinkPlane = ({ assignment: a }: RouteFlightRow): boolean =>
+  !!a && !a.past && !(a.starlink in NOT_STARLINK);
+
+/** How a board's rows are ordered (rankOdds). Starlink planes are named only
+ * where a row has one: over a list of odds alone, "flights with a Starlink
+ * plane first" had readers take the top flight for one of them. */
+export const boardOrder = (rows: readonly RouteFlightRow[]): string =>
+  rows.length === 1
+    ? ""
+    : rows.some(onStarlinkPlane)
+      ? ", flights with a Starlink plane first, then by odds"
+      : ", best odds first";
 
 export function boardDek(board: RouteFlightBoard): string {
   const n = board.flights.length;
-  const head = `${fmt(n)} ${board.airline} nonstop${n === 1 ? "" : "s"} seen on this route in the past week${boardOrder(n)}. ${board.utc_times ? "Times in UTC" : `Times local to ${originPlace(board)}`}.`;
+  const head = `${fmt(n)} ${board.airline} nonstop${n === 1 ? "" : "s"} seen on this route in the past week${boardOrder(board.flights)}. ${board.utc_times ? "Times in UTC" : `Times local to ${originPlace(board)}`}.`;
   const day = board.weekday ? WEEKDAY_NAME[board.weekday] : null;
   return day && board.flights.some((f) => f.operates_on_date === false)
     ? `${head} Flights not seen on a ${day} are listed last.`

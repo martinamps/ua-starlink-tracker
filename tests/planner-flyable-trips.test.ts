@@ -554,7 +554,7 @@ describe("a nonstop that has left", () => {
     const out = { innerHTML: "" };
     renderResults(out, body, false);
     expect(out.innerHTML).toContain("nonstops that we know of were due to leave already");
-    expect(out.innerHTML).not.toContain("Nonstop baseline");
+    expect(out.innerHTML).not.toMatch(/Nonstop(:| seen)/);
     const ask = { origin: "OMA", destination: "SEA", date: TODAY };
     const { text } = await mcpTool(app, UA, "plan_starlink_itinerary", ask);
     expect(text).toContain("were due to leave already");
