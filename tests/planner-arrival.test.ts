@@ -82,17 +82,34 @@ describe("a search named in the planner's address", () => {
   }
 
   test("the plan is drawn in the page, card for card with /api/plan-route", async () => {
-    const { pair, body } = await pairWhere<Plan>("/api/plan-route", UA, uaPairs, (b) =>
-      (b.itineraries ?? []).some((it) => it.via.length > 0)
+    const { pair, body } = await pairWhere<Plan>(
+      "/api/plan-route",
+      UA,
+      uaPairs,
+      (b) => (b.itineraries?.length ?? 0) > 0
     );
     const html = await page(`/route-planner?${query(pair)}`);
     const cards = resultsOf(html).match(/class="itin-card /g) ?? [];
-    // The list above speaks for the nonstops, where there is one.
-    const listed = boardOf(html).includes('<tr class="align-top">');
-    expect(cards.length).toBe(body.itineraries.filter((it) => it.via.length > 0 || !listed).length);
+    expect(cards.length).toBe(body.itineraries.length);
     expect(elementAttrs(html, "route-form")["data-drawn"]).toBe("");
     expect(elementAttrs(html, "origin").value).toBe(pair.origin);
     expect(elementAttrs(html, "destination").value).toBe(pair.destination);
+  });
+
+  test("with a date, a nonstop is a row of the board above and no card", async () => {
+    const day = new Date(Date.now() + 3 * 86_400_000).toISOString().slice(0, 10);
+    const dated = (p: Pair) => query(p, `date=${day}`);
+    let seen = 0;
+    for (const pair of uaPairs) {
+      const body = (await jsonOf(app, `/api/plan-route?${dated(pair)}`, UA)) as Plan;
+      if (!body.itineraries.some((it) => it.via.length === 0)) continue;
+      const html = await page(`/route-planner?${dated(pair)}`);
+      if (!boardOf(html).includes('<tr class="align-top">')) continue;
+      const cards = resultsOf(html).match(/class="itin-card /g) ?? [];
+      expect(cards.length).toBe(body.itineraries.filter((it) => it.via.length > 0).length);
+      if (++seen === 3) break;
+    }
+    expect(seen).toBeGreaterThan(0);
   });
 
   test("the nonstop board is drawn row for row with /api/route-flights, cards left to fetch", async () => {

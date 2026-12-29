@@ -321,8 +321,8 @@ function renderItinerary(it: Itinerary): string {
 }
 
 /** The nonstop every connection is traded against: without it a 9h two-stop
- * at 94% reads as strictly better than a 5.7h nonstop. Under a list of the
- * nonstops it gives the hours alone: each has its odds and its plane there, and
+ * at 94% reads as strictly better than a 5.7h nonstop. Under a list of that
+ * day's nonstops it gives the hours alone: each has its odds and its plane there, and
  * one flight's "~90%" beside five that say "Starlink" reads as a doubt. */
 function baselineHtml(b: Baseline | null | undefined, listed: boolean): string {
   if (!b || typeof b.duration_hours !== "number") return "";
@@ -417,19 +417,24 @@ const NOTE_CARD = '<div class="bg-surface border border-subtle rounded-lg p-6 te
 
 /**
  * Itineraries in the API's order, its one nonstop first. When the nonstop board
- * above has rows, it speaks for the nonstops: that one is no card, and an empty
- * plan says nothing more. The two were often different flights (UA1102 as "#1"
- * at 53%, under a list led by UA2175 at 58%), since the plan's is picked from
- * flights with a Starlink plane in the coming schedule, by how sure that plane
- * is. Readers who saw both doubted the page. The cards carry no numbers either:
- * a "#1" on a trip with a stop reads as the page's pick over the list.
+ * above has rows for the day searched, it speaks for the nonstops: that one is
+ * no card. The two were often different flights (UA1102 as "#1" at 53%, under a
+ * list led by UA2175 at 58%), since the plan's is picked from flights with a
+ * Starlink plane in the coming schedule, by how sure that plane is. Readers who
+ * saw both doubted the page. With no date the card stays: the board then leads
+ * with the next days' planes, and the plan's nonstop has the best usual odds,
+ * by up to 27 points. The cards carry no numbers: a "#1" on a trip with a stop
+ * reads as the page's pick over the list.
  */
 export function renderResults(
   out: Pick<HTMLElement, "innerHTML">,
   data: PlanBody,
   boardHasRows: boolean
 ): void {
-  const itins = (data.itineraries ?? []).filter((it) => it.via.length || !boardHasRows);
+  const all = data.itineraries ?? [];
+  // Every leg has a date on a dated search, and none on another.
+  const listed = boardHasRows && !!all[0]?.legs[0].date;
+  const itins = all.filter((it) => it.via.length || !listed);
   if (itins.length === 0) {
     if (boardHasRows) {
       // The board answers the nonstop; say why no connection is offered beside it.
@@ -449,7 +454,7 @@ export function renderResults(
     out.innerHTML = `${NOTE_CARD}>${sentence(message)}${baselineHtml(data.baseline, false)}</div>`;
     return;
   }
-  const baseline = itins[0].via.length ? baselineHtml(data.baseline, boardHasRows) : "";
+  const baseline = itins[0].via.length ? baselineHtml(data.baseline, listed) : "";
   out.innerHTML = `${baseline}${itins.map(renderItinerary).join("")}`;
 }
 
