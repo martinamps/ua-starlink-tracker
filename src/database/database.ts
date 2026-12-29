@@ -151,6 +151,7 @@ import {
   type MissingRow,
   holdDrops,
   listingSpeaksAloneSql,
+  listingsOnFirstDay,
   noteListingsCountedAtStart,
   settleListings,
 } from "./listing-rule";
@@ -7875,6 +7876,41 @@ export function getUnconfirmedListing(
   if (!row) return null;
   const note = getSheetModNote(db, row.airline, tail, today);
   return note && !note.unsure ? null : row;
+}
+
+/**
+ * The /newly-equipped page's rows of getListedNotCounted: the planes on their
+ * first day on the sheet first, newest listing first, then the rest by the day
+ * found. The page draws the two apart.
+ */
+export function getReportedPanel(
+  db: Database,
+  airline: AirlineFilter,
+  now = unixNow()
+): ReportedInstall[] {
+  const firstDay = listingsOnFirstDay(db, now);
+  const listedAt = db.query(
+    "SELECT MAX(listed_at) AS at FROM starlink_planes WHERE airline = ? AND TailNumber = ?"
+  );
+  const workbookReadAt = db.query(
+    `SELECT fetched_at AS at FROM fleet_progress_tails
+     WHERE airline = ? AND tail = ? AND state IN ('in_mod', 'verification_needed')`
+  );
+  type At = { at: number | null } | null;
+  return getListedNotCounted(db, airline, { approxDates: true, now })
+    .map((r) => ({
+      ...r,
+      listed_at: (listedAt.get(r.airline, r.TailNumber) as At)?.at ?? null,
+      first_day: r.airline === "UA" && firstDay.has(r.TailNumber),
+      ...(r.reason === "workbook_mark" && {
+        workbook_read_at: (workbookReadAt.get(r.airline, r.TailNumber) as At)?.at ?? null,
+      }),
+    }))
+    .sort(
+      (a, b) =>
+        Number(b.first_day) - Number(a.first_day) ||
+        (a.first_day ? (b.listed_at ?? 0) - (a.listed_at ?? 0) : 0)
+    );
 }
 
 /** The install log's second list: getListedNotCounted, narrowed to the log. */

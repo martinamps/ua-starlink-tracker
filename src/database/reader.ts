@@ -183,6 +183,7 @@ import {
   getRankedStarlinkRoutePairs,
   getRecentInstalls,
   getReportedInstalls,
+  getReportedPanel,
   getRouteDepartures,
   getRouteFlightNumbers,
   getRouteFlights,
@@ -328,7 +329,7 @@ export interface ScopedReader {
   /** The sheet's listing of `tail` where the plane's own page says "Not
    * confirmed", as a flight assigned it then does; else null. */
   getUnconfirmedListing(tail: string, now?: number): ReportedInstall | null;
-  /** getListedNotCounted with found_approx set on each row, for the page panel. */
+  /** getListedNotCounted for /newly-equipped: the planes on their first day first. */
   getReportedPanel(): ReportedInstall[];
   /** United planes seen leaving a fit line that no list names yet; never counted. */
   getLikelyShopExits(): LikelyShopExitRow[];
@@ -864,7 +865,7 @@ function buildReader(db: Database, scope: Scope): ScopedReader {
     getReportedInstalls: (limit) => getReportedInstalls(db, airlines, limit),
     getListedNotCounted: () => getListedNotCounted(db, airlines),
     getUnconfirmedListing: (tail, now) => getUnconfirmedListing(db, flown, tail, now),
-    getReportedPanel: () => getListedNotCounted(db, airlines, { approxDates: true }),
+    getReportedPanel: () => getReportedPanel(db, airlines),
     getLikelyShopExits: () => (airlines.length === 1 ? getLikelyShopExits(db, airlines[0]) : []),
     getFirstFlights: (tails) => getFirstFlights(db, tails, airlines),
     getDailyInstalls: () => getDailyInstalls(db, airlines),
