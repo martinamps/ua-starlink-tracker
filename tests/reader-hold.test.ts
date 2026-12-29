@@ -16,6 +16,7 @@ import {
   citationUserAgent,
 } from "../scripts/citations/agent";
 import { namedFetcher } from "../scripts/citations/named-fetch";
+import { officialCountFor } from "../src/airlines/aircraft-pages";
 import { AIRLINES } from "../src/airlines/registry";
 import { fetchAlaskaFlightStatus } from "../src/api/alaska-status";
 import { resolveFlightVerdict, verdictSummary } from "../src/api/check-flight-core";
@@ -69,6 +70,7 @@ import {
   makeSyntheticDb,
   mcpTool,
   openFileDb,
+  storedChartDay,
   utc,
 } from "./helpers";
 
@@ -1298,12 +1300,19 @@ describe("answers after an Alaska reader has stopped", () => {
 describe("the date beside a count while a site refuses us", () => {
   const ALASKA = "alaskastarlinktracker.com";
   const LONGER = 50;
-  const chart = `<p>This chart was last updated on Nov. 10, 2026.</p>
+  // Alaska's own figure is the newer of the chart we read and the one typed in
+  // rollout-facts.ts, so this chart takes the day after any newer typed one.
+  const typedDays = ["737-800", "e175"].map((slug) => officialCountFor("AS", slug)?.asOf);
+  const { day: chartDay } = storedChartDay(typedDays, T0);
+  const lastGoodRead = Date.parse(`${chartDay}T08:00:00Z`) + DAY;
+  const written = (ms: number) =>
+    new Date(ms).toLocaleDateString("en-US", { dateStyle: "medium", timeZone: "UTC" });
+  const chart = `<p>This chart was last updated on ${written(Date.parse(chartDay))}.</p>
 <table aria-label="Starlink tracker"><thead><tr><th>Aircraft type</th><th>Connected</th><th>Pending update</th></tr></thead>
 <tbody><tr><td>Embraer 175</td><td>40</td><td>Update complete</td></tr>
 <tr><td>Boeing 737-800</td><td>9</td><td>11</td></tr></tbody></table>`;
 
-  /** Read daily up to T0; then one site is refused and the rest are read on. */
+  /** Read daily up to lastGoodRead; then one site is refused and the rest are read on. */
   async function daysAfter(refusedSite: "alaska_site" | "alaska_tracker") {
     const db = makeSyntheticDb();
     for (let i = 0; i < 60; i++) {
@@ -1316,7 +1325,7 @@ describe("the date beside a count while a site refuses us", () => {
     }
     const newsroom = standIn(() => htmlPage(chart));
     for (let d = -1; d <= LONGER; d++) {
-      setNow(T0 + d * DAY);
+      setNow(lastGoodRead + d * DAY);
       if (d === 1 && refusedSite === "alaska_tracker") newsroom.answer = refused["a 403"];
       if (d === 1 && refusedSite === "alaska_site") {
         recordRefusal(db, "alaska_site", new SiteRefusedError("forbidden", "HTTP 403"));
@@ -1341,15 +1350,15 @@ describe("the date beside a count while a site refuses us", () => {
   test("a newsroom that refuses us leaves the date beside Alaska's own figure standing", async () => {
     // The E175s count by their type, from the fleet list, which is read on.
     expect(await daysAfter("alaska_tracker")).toEqual({
-      ownFigure: " As of Nov 16, 2026.",
-      ourCount: " As of Jan 5, 2027.",
+      ownFigure: ` As of ${written(lastGoodRead)}.`,
+      ourCount: ` As of ${written(lastGoodRead + LONGER * DAY)}.`,
     });
   });
 
   test("the flight status site decides neither count, and its refusal holds neither date", async () => {
     expect(await daysAfter("alaska_site")).toEqual({
-      ownFigure: " As of Jan 5, 2027.",
-      ourCount: " As of Jan 5, 2027.",
+      ownFigure: ` As of ${written(lastGoodRead + LONGER * DAY)}.`,
+      ourCount: ` As of ${written(lastGoodRead + LONGER * DAY)}.`,
     });
   });
 });
