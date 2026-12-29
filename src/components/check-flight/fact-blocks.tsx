@@ -5,13 +5,14 @@
 import React, { type ReactNode } from "react";
 import { aircraftName } from "../../airlines/aircraft-families";
 import type { SiteConfig } from "../../airlines/registry";
+import { toIata } from "../../utils/airport-code";
 import { airportWithCode, routePlaceNames } from "../../utils/airport-places";
 import { onDay, routePlannerPath } from "../../utils/airport-renames";
-import { airportTimezone } from "../../utils/airport-tz";
+import { airportTimezone, departureDay } from "../../utils/airport-tz";
 import { Chip, LINK, Section, StatInline } from "../layout";
 import { countSentence, followSentence } from "../outlook-copy";
 import { tailHref, tailOrRowHref } from "../tail-link";
-import { fmt, formatDuration, shortDate, zonedDeparture } from "../ui/format";
+import { fmt, formatDuration, shortDate, zonedDeparture, zonedIsoDate } from "../ui/format";
 import { unheldDateHref } from "./firm-lead";
 import { LatestFlights } from "./latest-flights";
 import { pageRoute } from "./page-leg";
@@ -23,9 +24,19 @@ import type {
   UnheldDeparture,
 } from "./types";
 
-function lastSeenDay({ last_seen_at: sec, last_seen_on }: FlightRouteFact): string | null {
+/**
+ * The day of a row's newest evidence, YYYY-MM-DD. A departure has its own
+ * (`last_seen_on`). The hour a schedule was read has the UTC day or the departure
+ * airport's, whichever is earlier: on an evening in the United States UTC is
+ * already at tomorrow, and from noon UTC so is Majuro.
+ */
+function lastSeenDay(r: FlightRouteFact): string | null {
+  const sec = r.last_seen_at;
   if (!sec || sec * 1000 > Date.now()) return null;
-  return shortDate(last_seen_on ?? sec);
+  if (r.last_seen_on) return r.last_seen_on;
+  const utcDay = zonedIsoDate(sec, "UTC");
+  const airportDay = departureDay(toIata(r.departure_airport), sec);
+  return airportDay < utcDay ? airportDay : utcDay;
 }
 
 export function FlightFactBlocks({
@@ -70,6 +81,15 @@ export function FlightFactBlocks({
       : "";
   const sightings = sightingsHistory(flight);
   const routes = flight.routesFlown ?? flight.routes;
+  const seenOn = routes.map(lastSeenDay);
+  // The newest of the rows' own days, so the line can't be a day off them.
+  const quietSince =
+    flight.notObservedSince && !scheduledOnDate && routes === flight.routes
+      ? seenOn
+          .filter((d) => d !== null)
+          .sort()
+          .at(-1)
+      : null;
   const siblingsOn = pageRoute(flight);
   const outlook = flight.typeOutlook ?? null;
   // A departure we have no answer for takes its place in the list, so the
@@ -196,14 +216,13 @@ export function FlightFactBlocks({
 
       {routes.length > 0 && (
         <Section title={`Routes ${fn} flies`}>
-          {flight.notObservedSince && !scheduledOnDate && routes === flight.routes ? (
-            <p className="mb-3 text-sm text-muted">
-              Last seen {shortDate(flight.notObservedSince)}.
-            </p>
+          {quietSince ? (
+            <p className="mb-3 text-sm text-muted">Last seen {shortDate(quietSince)}.</p>
           ) : null}{" "}
           <ul className="divide-y divide-subtle text-sm">
-            {routes.map((r) => {
-              const lastSeen = lastSeenDay(r);
+            {routes.map((r, i) => {
+              const seenDay = seenOn[i];
+              const lastSeen = seenDay && shortDate(seenDay);
               const places = routePlaceNames(r.departure_airport, r.arrival_airport);
               return (
                 <React.Fragment key={`${r.departure_airport}-${r.arrival_airport}`}>
