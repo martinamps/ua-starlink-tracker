@@ -277,16 +277,19 @@ export const oldScheduleRead = (readAt: number | null, nowSec: number): number |
 export const hoursAhead = (leg: NamedLeg, nowSec: number): number =>
   leg.departure_time ? (leg.departure_time - (oldReadOf(leg, nowSec) ?? nowSec)) / HOUR : 0;
 
-const readClause = (oldRead: number) => `our last look at the schedule was ${utcDayTime(oldRead)}`;
+/** Planes are read one at a time, so a flight's own read is hours from the
+ * airline's last. A page can link to the other's, so each says whose it is. */
+const readClause = (oldRead: number, of: "the" | "this flight's" = "this flight's") =>
+  `our last look at ${of} schedule was ${utcDayTime(oldRead)}`;
 
 /** For a page with flights to count but no schedule younger than `oldRead` to
  * count them in: what it says in place of a "none". */
 export const noScheduleNote = (flights: string, oldRead: number): string =>
-  `We have no fresh schedule for ${flights}: ${readClause(oldRead)}.`;
+  `We have no fresh schedule for ${flights}: ${readClause(oldRead, "the")}.`;
 
 /** A count from an old read, dated in one short sentence. */
 export const datedCount = (sentence: string, oldRead: number): string =>
-  `${sentence.replace(/\.$/, "")}; ${readClause(oldRead)}.`;
+  `${sentence.replace(/\.$/, "")}; ${readClause(oldRead, "the")}.`;
 
 const BEFORE_LEAVING = "before you leave for the airport";
 const THAT_DAY = "on the day you fly";
@@ -306,10 +309,7 @@ export function oldReadNote(legs: readonly NamedLeg[], nowSec: number): AheadNot
 
 /** The same note for a list of flights, by when the first of them leaves. */
 export const oldListNote = (firstLeaves: number, oldRead: number, nowSec: number): string =>
-  oldReadNote(
-    [{ departure_time: Math.max(firstLeaves, nowSec + 1), last_updated: oldRead }],
-    nowSec
-  )?.brief ?? "";
+  `${CHANGES}: ${readClause(oldRead, "the")}. Check again ${againBy([{ departure_time: firstLeaves }], nowSec)}.`;
 
 /**
  * How far to trust a yes for the legs it names, or null when none leaves
