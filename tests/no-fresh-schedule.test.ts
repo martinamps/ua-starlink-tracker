@@ -334,6 +334,7 @@ describe("a fresh schedule", () => {
       const said = await page(path);
       expect(said, path).not.toMatch(/our last look|no fresh schedule|At least/);
     }
+    expect(await read("/routes")).toContain('"numberOfItems":2');
   });
 
   test("an airport with no Starlink flight still says so, and stays out of search", async () => {
