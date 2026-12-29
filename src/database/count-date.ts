@@ -10,6 +10,10 @@
  * So the count is dated by the newest day on which a source that decides it
  * was read, and never before the day of the newest plane in it. If all of
  * those sources fall silent, the date stands still with the count.
+ *
+ * A read that finds nothing new for longer than such a list has ever gone
+ * without a plane is no news of the count either: from then on it is dated by
+ * its newest plane (getListQuietSince), and so is every sentence quoting it.
  */
 
 import type { Database } from "bun:sqlite";
@@ -22,13 +26,44 @@ import { equippedSql } from "./sql/equipped";
 const DAY_START = "T00:00:00.000Z";
 const dayOf = (iso: string) => iso.slice(0, 10);
 
+/** Airlines whose list gains planes every few days, so that a gap in it means
+ * something. The others' lists stand still for months in the ordinary way. */
+const GROWS_BY_THE_DAY: ReadonlySet<string> = new Set(["UA"]);
+
+/** No two listing days in a row on United's list were further apart from May
+ * to December 2026, but for one gap of eight days that ended on 4 Nov. */
+export const LIST_QUIET_DAYS = 7;
+
+/**
+ * The day (YYYY-MM-DD) of the newest plane in the count, once no plane has
+ * joined it for more than LIST_QUIET_DAYS; null while planes keep joining.
+ * Pages then say so wherever empty weeks would read as a rollout that stopped.
+ */
+export function getListQuietSince(db: Database, airline: string): string | null {
+  if (!GROWS_BY_THE_DAY.has(airline)) return null;
+  return requestMemo(db, `listQuietSince:${airline}`, () => {
+    const newest = newestCountedDay(db, airline, "");
+    if (!newest) return null;
+    const today = dayOf(new Date().toISOString());
+    return Date.parse(today) - Date.parse(newest) > LIST_QUIET_DAYS * 86_400_000 ? newest : null;
+  });
+}
+
 /**
  * ISO time, or null where the airline was never stamped. The held stamp itself
  * unless something later falls on a later UTC day: pages print the day, and a
  * sitemap date that moved with every check would tell a crawler nothing.
  */
 export function getCountedAt(db: Database, airline: string): string | null {
-  return requestMemo(db, `countedAt:${airline}`, () => {
+  const read = getCountReadAt(db, airline);
+  const quiet = read && getListQuietSince(db, airline);
+  return quiet ? `${quiet}${DAY_START}` : read;
+}
+
+/** The same date before a quiet list holds it back: the day of what we read,
+ * for an answer about one plane, flight or airport that quotes no count. */
+export function getCountReadAt(db: Database, airline: string): string | null {
+  return requestMemo(db, `countReadAt:${airline}`, () => {
     const stamp = capToQuietSources(db, airline, getMeta(db, "lastUpdated", airline));
     if (!stamp || Number.isNaN(Date.parse(stamp))) return stamp;
     // A community list is as fresh as its curator's last edit, whenever we

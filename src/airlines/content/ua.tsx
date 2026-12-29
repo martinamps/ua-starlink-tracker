@@ -5,7 +5,7 @@ import { RolloutPanel } from "../../components/home/rollout";
 import { LINK, StatInline } from "../../components/layout";
 import { publishedSpeedsAnswer } from "../../components/published-speeds";
 import { statedTargetsAnswer } from "../../components/target-words";
-import { fmt, pct } from "../../components/ui/format";
+import { fmt, longDate, pct } from "../../components/ui/format";
 import { siteAirline } from "../registry";
 import { fleetTargetSentence } from "./fleet-target";
 import type { AirlineContent, ContentStats, HeroProps } from "./index";
@@ -24,6 +24,9 @@ const statedTargets = (s: ContentStats): string =>
   (s.targets && statedTargetsAnswer(s.targets, "United")) ??
   "United's stated targets are dated on the install pace page.";
 
+/** What a count in an answer opens with: "Today", or the day its list ends. */
+const dayOfCount = (s: ContentStats): string =>
+  s.listQuietSince ? `As of ${longDate(s.listQuietSince)},` : "Today";
 const express = (s: ContentStats) => s.fleetStats?.express ?? { starlink: 0, total: 0 };
 const mainline = (s: ContentStats) => s.fleetStats?.mainline ?? { starlink: 0, total: 0 };
 
@@ -266,7 +269,8 @@ export const content: AirlineContent = {
               {s.widebody && s.widebody.total > 0 && (
                 <>
                   {" "}
-                  Today <StatInline n={s.widebody.starlink} /> of {fmt(s.widebody.total)} United
+                  {`${dayOfCount(s)} `}
+                  <StatInline n={s.widebody.starlink} /> of {fmt(s.widebody.total)} United
                   widebodies have it.
                 </>
               )}{" "}
@@ -300,7 +304,8 @@ export const content: AirlineContent = {
             <p>
               {installsPerMonth(s) && <>About {installsPerMonth(s)} aircraft a month. </>}
               United's first Starlink install was in March 2025, and{" "}
-              <StatInline n={s.starlinkCount} /> aircraft have it today. The{" "}
+              <StatInline n={s.starlinkCount} />
+              {` aircraft ${s.listQuietSince ? `had it on ${longDate(s.listQuietSince)}` : "have it today"}. The`}{" "}
               <a href="/install-rate" className={LINK}>
                 install pace page
               </a>{" "}
@@ -312,7 +317,8 @@ export const content: AirlineContent = {
           q: "When will all United flights have Starlink?",
           a: (s) => (
             <p>
-              {statedTargets(s)} Reports say the ERJ-145s are not part of that plan. Today{" "}
+              {statedTargets(s)}
+              {` Reports say the ERJ-145s are not part of that plan. ${dayOfCount(s)}`}{" "}
               {pct(s.starlinkCount, s.totalCount)} of the {fmt(s.totalCount)} aircraft in the
               rollout have it. The{" "}
               <a href="/timeline" className={LINK}>

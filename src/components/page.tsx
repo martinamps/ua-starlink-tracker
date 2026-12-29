@@ -70,6 +70,7 @@ interface PageProps {
   targets?: TargetProjection[];
   /** Installs per calendar week, oldest first (rollout sparkline). */
   weeklyInstalls?: number[];
+  listQuietSince?: string | null;
   /** Pre-rendered share card path; null until the nightly batch produced one. */
   shareCard?: string | null;
   pageLinks?: Link[];
@@ -110,6 +111,7 @@ export function buildContentStats(input: {
   targets?: TargetProjection[];
   installs30d?: number;
   weeklyInstalls?: number[];
+  listQuietSince?: string | null;
   lastUpdated?: string;
   perAirline?: PerAirlineStat[];
   programme?: ProgrammeHeadline | null;
@@ -136,6 +138,7 @@ export function buildContentStats(input: {
     targets: input.targets,
     installs30d: input.installs30d,
     weeklyInstalls: input.weeklyInstalls,
+    listQuietSince: input.listQuietSince,
     asOf: longDate(input.lastUpdated),
     perAirline: input.perAirline,
   };
@@ -271,6 +274,7 @@ export default function Page({
   installsPaceWindow,
   targets,
   weeklyInstalls,
+  listQuietSince,
   shareCard,
   pageLinks,
   popularFlights = [],
@@ -298,6 +302,7 @@ export default function Page({
     targets,
     installs30d,
     weeklyInstalls,
+    listQuietSince,
     lastUpdated,
     perAirline: perAirlineStats,
     programme,

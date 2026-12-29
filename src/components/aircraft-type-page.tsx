@@ -64,6 +64,7 @@ import {
   paceBlocks,
   targetSentence,
 } from "./outlook-copy";
+import { quietListSentence } from "./quiet-list";
 import { SpeedFigureLine } from "./speed-figure";
 import { tailHref } from "./tail-link";
 import { capitalize, fmt, shortDate } from "./ui/format";
@@ -359,6 +360,7 @@ function PaceSection({
       <h2 className={H2_CARD}>How fast {def.short}s are getting Starlink</h2>{" "}
       <p className="text-sm text-secondary leading-relaxed">
         {foundSentence(o, def.short)}
+        {outlook.quietSince && ` ${quietListSentence(outlook.quietSince)}`}
         {forecast ? ` ${forecast}` : ""}
       </p>{" "}
       {drawn && (

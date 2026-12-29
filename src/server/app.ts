@@ -4663,6 +4663,7 @@ function airlineInstallRate(
       // a programme's headline: such a site states no day from them.
       dayCounts: programme ? [] : r.getDayCounts(),
       ownChart,
+      quietSince: r.getListQuietSince(),
       nowMs,
     }),
   };
@@ -8849,6 +8850,7 @@ function renderFleet(
       airlineCounts,
       installRateHref:
         ctx.site.features.installRatePage && hasInstallRate(ctx) ? "/install-rate" : null,
+      listQuietSince: ctx.reader.getListQuietSince(),
       hangarReplay: replayLink ? replayLink.replay : fleetHangarReplay(ctx, data),
       basemapHref: ROUTES_BASEMAP_HREF,
       scheduleAt: ctx.reader.getNewestScheduleWrite(),
@@ -9625,6 +9627,7 @@ function typeOutlookRef(
     href: served ? `/fleet/${def.slug}` : null,
     outlook,
     now: all.now,
+    quietSince: reader.getListQuietSince(),
   };
 }
 
@@ -11299,10 +11302,18 @@ const homePage: Handler = async (ctx) => {
   const flightsByTail = groupEquippedFlightsByTail(starlink, reader.getUpcomingFlights());
   const nowMs = Date.now();
   const daily = isHub ? [] : reader.getDailyInstalls();
+  const listQuietSince = reader.getListQuietSince();
   // The same measured pace /install-rate publishes, so the two never disagree.
   const installRate = isHub
     ? null
-    : computeInstallRate({ daily, equipped: starlink.length, total, targets: [], nowMs });
+    : computeInstallRate({
+        daily,
+        equipped: starlink.length,
+        total,
+        targets: [],
+        quietSince: listQuietSince,
+        nowMs,
+      });
   const installsPerMonth = installRate?.paceMonthly ?? null;
   const installsPaceWindow = installRate ? paceWindowSpan(installRate) : undefined;
   // Each stated target as /install-rate reads it, so the home answer gives a
@@ -11347,6 +11358,7 @@ const homePage: Handler = async (ctx) => {
         installsPaceWindow,
         targets,
         weeklyInstalls: weekly,
+        listQuietSince,
         flightsByTail,
         airportDepartures: reader.getAirportDepartures(),
         airportHref: indexedAirportHref(ctx),
@@ -11397,6 +11409,7 @@ const homePage: Handler = async (ctx) => {
     targets,
     installs30d,
     weeklyInstalls: weekly,
+    listQuietSince,
     lastUpdated,
     perAirline: isHub ? perAirlineStats : undefined,
     programme,
@@ -11569,7 +11582,7 @@ function paceDayAhead(ctx: RequestContext, r: SharePictureRequest): boolean {
 }
 
 function pictureDate(ctx: RequestContext, picture: SharePicture | null): string | null {
-  return picture?.asOf !== undefined ? picture.asOf : sharePictureDate(ctx.reader.getCountedAt());
+  return picture?.asOf !== undefined ? picture.asOf : sharePictureDate(ctx.reader.getCountReadAt());
 }
 
 const SHARE_PICTURE_TTL_SEC = 900;

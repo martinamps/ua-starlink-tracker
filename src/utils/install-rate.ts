@@ -125,6 +125,9 @@ export interface InstallRateStats {
   /** The clock these stats were computed against; the current month in
    * `months` is partial as of this instant. */
   asOfMs: number;
+  /** The list's newest day (YYYY-MM-DD) once no aircraft has joined it for a
+   * while; null while they keep joining. */
+  quietSince: string | null;
   /** Average installs/month over the last complete months (up to PACE_WINDOW);
    * null when fewer than MIN_COMPLETE_MONTHS complete months exist. */
   paceMonthly: number | null;
@@ -181,6 +184,12 @@ const isCalendarDay = (day: unknown): day is string =>
   !Number.isNaN(Date.parse(`${day}T00:00:00Z`));
 
 const monthOf = (ms: number): string => new Date(ms).toISOString().slice(0, 7);
+
+/** The first month the list does not cover in full, which no pace may
+ * average: the current one, or the one it went quiet in. */
+export function openMonth(s: { asOfMs: number; quietSince: string | null }): string {
+  return s.quietSince?.slice(0, 7) ?? monthOf(s.asOfMs);
+}
 
 function addMonths(month: string, n: number): string {
   const [y, m] = month.split("-").map(Number);
@@ -446,6 +455,8 @@ export function computeInstallRate(opts: {
     asOf: string;
     pace: ChartPace | null;
   } | null;
+  /** The list's newest day once it has gone quiet (getListQuietSince). */
+  quietSince?: string | null;
   nowMs: number;
 }): InstallRateStats {
   const { equipped, total, targets, nowMs } = opts;
@@ -456,8 +467,8 @@ export function computeInstallRate(opts: {
   const kept = [...split.kept, ...late];
   const months = zeroFillMonths(monthsFromDays(kept), nowMs);
 
-  const currentMonth = monthOf(nowMs);
-  const complete = months.filter((m) => m.month < currentMonth);
+  const quietSince = opts.quietSince ?? null;
+  const complete = months.filter((m) => m.month < openMonth({ asOfMs: nowMs, quietSince }));
   const window = complete.slice(-PACE_WINDOW);
   const paceMonthly = own
     ? (own.pace?.monthly ?? null)
@@ -554,6 +565,7 @@ export function computeInstallRate(opts: {
     months,
     days: [...kept].sort((a, b) => a.day.localeCompare(b.day)),
     asOfMs: nowMs,
+    quietSince,
     paceMonthly,
     paceWindowMonths: paceMonthly === null || own ? 0 : window.length,
     paceBasis: own?.pace ? { ...own.pace, per: own.per } : null,
