@@ -4215,6 +4215,13 @@ const FEED_LIMIT = 50;
  * reader keeps resolving for as long as its tail is still rendered. Must never
  * drop below FEED_LIMIT or a permalink would be dead the day it was published. */
 const LOG_PAGE_LIMIT = 250;
+/** The feed takes its newest entries by what they are dated by: a plane our
+ * checks settle on Starlink enters then, however long it has been listed.
+ * Taken by found day alone, N502GJ (listed 17 Nov 2026, settled 13 Dec, some 60
+ * planes listed between) never reached a subscriber as "now has Starlink". Only
+ * settles from this day on count so: an earlier one may have been in the feed
+ * and left it, and would come back to a reader as new. */
+export const FEED_TAKES_SETTLES_FROM = Date.UTC(2026, 11, 29) / 1000;
 
 // DateFound is a calendar date, not a timestamp — noon UTC keeps the entry on
 // the same calendar day in every timezone a feed reader renders it in. A
@@ -4358,7 +4365,11 @@ const feedXml: Handler = (ctx) => {
   if (!hasInstallLog(ctx)) return notFound(site);
   const host = site.canonicalHost;
   const installs = datedForFeed(
-    reader.getRecentInstalls(FEED_LIMIT, recentInstallCap(site.scope, FEED_LIMIT)),
+    reader.getRecentInstalls(
+      FEED_LIMIT,
+      recentInstallCap(site.scope, FEED_LIMIT),
+      FEED_TAKES_SETTLES_FROM
+    ),
     nowMs
   );
   // A listing less than a day old waits for the rule's answer: told now as
