@@ -195,7 +195,7 @@ describe("a summary that would read stale from 1 Jan 2027", () => {
     expect(vs?.summary).toBeDefined();
     expect(vs?.summary).not.toContain("787 installs start in the second half of 2026");
     expect(vs?.summary).toMatch(
-      /own page, read on \w+ \d+, 2026, dates the start of the 787 installs/
+      /own page, read on \w+ \d+, 2026, said installs on its 787s began in November 2026/
     );
     expect(vs?.summary).toContain("As reported on June 2, 2026, the A330neos");
   });

@@ -1968,14 +1968,15 @@ export const AIRLINE_FACTS: AirlineFactsEntry[] = [
     status: "installing",
     statusLabel: "A350 fleet done",
     summary:
-      "All 12 A350s done June 2, 2026, five months early. Virgin Atlantic's own page, read on December 23, 2026, dates the start of the 787 installs to early November 2026 and expected them to be completed in early 2027, with only some 787 flights having Starlink before that. As reported on June 2, 2026, the A330neos were to follow in 2027, when Virgin planned to finish the fleet.",
+      "All 12 A350s done June 2, 2026, five months early. Virgin Atlantic's own page, read on December 30, 2026, said installs on its 787s began in November 2026 and were expected to be completed in early 2027, with Starlink on only some 787 flights before that. As reported on June 2, 2026, the A330neos were to follow in 2027, when Virgin planned to finish the fleet.",
     facts: [
       {
-        // Virgin's own 787 Wi-Fi page. It carries no date, and still words the
-        // November start in the future tense while saying some 787 flights are
-        // already switched on.
-        fact: "Virgin Atlantic gives early November 2026 for the start of Starlink installations on its Boeing 787 fleet and expects them to be completed in early 2027. Until then, it says, some 787 flights have Starlink and others keep the existing Wi-Fi, which is paid, with a full-flight messaging pass from £2.99.",
-        accessed: "2026-12-23",
+        // Virgin's own 787 Wi-Fi page, which carries no date: "Installations
+        // began in November 2026, and we expect them to be completed in early
+        // 2027." Until December 23 it still put the start in the future tense.
+        // It names no aircraft and gives no count.
+        fact: "Virgin Atlantic says Starlink installations on its Boeing 787 fleet began in November 2026 and expects them to be completed in early 2027. Until then, it says, some 787 flights have Starlink and others keep the existing Wi-Fi, which is paid, with a full-flight messaging pass from £2.99.",
+        accessed: "2026-12-30",
         goals: [{ by: "2027-04-30" }],
         source: {
           label: "Virgin Atlantic (B787 connectivity)",
@@ -2000,7 +2001,7 @@ export const AIRLINE_FACTS: AirlineFactsEntry[] = [
           {
             by: "2026-12-31",
             since:
-              "Virgin Atlantic's own page gives early November 2026 for the start of the 787 installs.",
+              "Virgin Atlantic's own page, read December 30, 2026, says the 787 installs began in November 2026.",
           },
           { by: "2027-12-31" },
         ],
