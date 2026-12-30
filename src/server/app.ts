@@ -492,6 +492,7 @@ import {
   zonedDeparture,
   zonedShortDate,
 } from "../components/ui/format";
+import { departureLocalDate } from "../database/assignment-log";
 import {
   DEPARTURE_WINDOW_HOURS,
   type DepartureSlot,
@@ -527,6 +528,7 @@ import {
   withSpan,
 } from "../observability";
 import { askedByRequest } from "../observability/asked-airline";
+import { renumberedNote } from "../outlook/renumbering";
 import { unassignedAnswer, unassignedNote } from "../outlook/unassigned-odds";
 import { indexNowKeyFile, readIndexNowKey } from "../scripts/indexnow";
 import {
@@ -548,6 +550,7 @@ import {
   planRoute,
   predictLeg,
   predictLegOrFlight,
+  renumberedSince,
   soleLeg,
   starlinkFlown,
   storedUnreadAircraft,
@@ -6018,6 +6021,22 @@ const withUnseen = (unseen: UnseenFlight | null) => (unseen ? { unseen } : {});
 
 const withOddsNote = (note: OddsNote | null) => (note ? { oddsNote: note } : {});
 
+/** The sentence under odds for a number that a move of many numbers to other
+ * routes may have changed. A number priced as a new one has no old route. */
+function withMovedNote(
+  cfg: AirlineConfig,
+  reader: ScopedReader,
+  verdict: ShownVerdict,
+  date: string
+): { movedNote?: string } {
+  if (verdict.kind !== "prediction" || verdict.pred.n_observations === 0) return {};
+  const nowSec = unixNow();
+  const moved = renumberedSince(reader, verdict.normalized, date, nowSec);
+  if (!moved) return {};
+  const begun = departureLocalDate("ORD", nowSec) >= moved.day;
+  return { movedNote: renumberedNote(moved, verdict.normalized, cfg.shortName, begun, nowSec) };
+}
+
 /** The flight's figure for the permalink, its asked leg's when the page is
  * scoped to one, so the page, the planner and the APIs quote one figure.
  * Best-effort: the page renders without it. */
@@ -6766,6 +6785,7 @@ async function datedShown(
       ...(verdict.kind === "prediction" && verdict.unassigned
         ? { lowOddsNote: unassignedNote(verdict.unassigned, cfg.shortName) }
         : {}),
+      ...withMovedNote(cfg, reader, verdict, date),
       ...(typeRuleYes(body)
         ? withUnseen(unseenFlight(cfg, reader, flightNumber))
         : newNumberEstimate(body) && neverSeen(cfg, reader, flightNumber)

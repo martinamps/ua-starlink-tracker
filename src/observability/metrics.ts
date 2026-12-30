@@ -2273,6 +2273,19 @@ export const GAUGES = {
   PRECISION_SWAP_N: "precision.swap.n",
   PRECISION_SWAP_CHECKS: "precision.swap.checks",
 
+  // The day United moves many of its flight numbers to other routes, read from
+  // the assignment log at each build of the leg index, about every 15 minutes
+  // (outlook/renumbering.ts); the log line "renumbering" names it when it
+  // changes. tags: airline
+  //   kept_share: the smallest share of a judged day's legs on routes their
+  //     numbers had in the days before, about 0.99 normally; under 0.8 is a move
+  //   judged_days: days the log held enough to judge, 0 where it is too thin
+  //   days_since: whole days from that day to now, -2 or -1 while it is still
+  //     to come; sent only while the log shows one
+  RENUMBERING_KEPT_SHARE: "renumbering.kept_share",
+  RENUMBERING_JUDGED_DAYS: "renumbering.judged_days",
+  RENUMBERING_DAYS_SINCE: "renumbering.days_since",
+
   // Headline equipped count (equippedSql over the listings) — tags: airline
   FLEET_EQUIPPED: "fleet.equipped",
   // The day's count as stored in equipped_by_day (database/day-counts.ts),

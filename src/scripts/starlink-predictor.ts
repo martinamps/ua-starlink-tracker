@@ -108,6 +108,7 @@ import {
   isoDateDaysAgo,
   unixNow,
 } from "../database/sql/windows";
+import { GAUGES, metrics, normalizeAirlineTag } from "../observability/metrics";
 import {
   type PoolAhead,
   daysToProject,
@@ -115,6 +116,13 @@ import {
   typeInstallChance,
 } from "../outlook/odds-ahead";
 import { PROJECTION_WINDOW_DAYS } from "../outlook/pace";
+import {
+  type RenumberingRead,
+  type SinceMove,
+  leanWeight,
+  readRenumbering,
+  stillUnsettled,
+} from "../outlook/renumbering";
 import { scheduleHeld } from "../outlook/schedule-held";
 import {
   SETTLED_SEC,
@@ -143,6 +151,7 @@ import {
 } from "../utils/airport-tz";
 import { type Found, bestStates } from "../utils/best-states";
 import { seenNearDeparture } from "../utils/ics";
+import { info } from "../utils/logger";
 import { plainTypeName } from "../utils/outside-text";
 import { memo, perOwner } from "../utils/ttl-cache";
 import {
@@ -6633,6 +6642,12 @@ interface LegIndex {
   schedule: LoggedSchedule | null;
   /** Mainline swap pools from `adsb`, and the moment they were read at. */
   pools: { at: number; pools: SwapPools } | null;
+  /** The day many of the airline's numbers moved to other routes, read once a
+   * build; null for an airline it isn't read for (RENUMBERED_AIRLINE). */
+  renumbering: RenumberingRead | null;
+  /** The last week's share of sightings on Starlink planes, by number band
+   * (recentShare), built on first ask. */
+  recentShares?: Map<LegClass, number>;
   /** Departures in `adsb` by hour (sweepUp), built on first ask. */
   hourly?: Map<number, number>;
   /** legWeekdays, by leg. */
@@ -6805,11 +6820,142 @@ function buildLegIndex(reader: ScopedReader): LegIndex {
     draws: new Map(),
     schedule: null,
     pools: null,
+    renumbering: legsRenumbering(reader, legs),
     weekdays: new Map(),
     onward,
     recurs,
     oldRoute,
   };
+}
+
+/** Whose log is read for a day of renumbering: the moves were measured on
+ * United's flights alone, and its log holds enough of a day to judge one. */
+const RENUMBERED_AIRLINE = "UA";
+let loggedRenumbering: string | null | undefined;
+
+/** readRenumbering over a fresh build's legs, with what it found gauged each
+ * build and logged when it changes. */
+function legsRenumbering(
+  reader: ScopedReader,
+  legs: ReadonlyMap<string, readonly RouteFlightLeg[]>
+): RenumberingRead | null {
+  if (reader.scope !== RENUMBERED_AIRLINE) return null;
+  const read = readRenumbering([...legs.values()].flat());
+  const tags = { airline: normalizeAirlineTag(reader.scope) };
+  metrics.gauge(GAUGES.RENUMBERING_JUDGED_DAYS, read.judged, tags);
+  if (read.kept !== null) metrics.gauge(GAUGES.RENUMBERING_KEPT_SHARE, read.kept, tags);
+  if (read.day) {
+    const since = (unixNow() - Date.parse(`${read.day}T00:00:00Z`) / 1000) / DAY_SEC;
+    metrics.gauge(GAUGES.RENUMBERING_DAYS_SINCE, Math.floor(since), tags);
+  }
+  if (read.day !== loggedRenumbering) {
+    loggedRenumbering = read.day;
+    info(
+      `renumbering ${reader.scope} day=${read.day ?? "none"} kept=${read.kept?.toFixed(3) ?? "n/a"} judged=${read.judged}`
+    );
+  }
+  return read;
+}
+
+/** Sightings of a band in a week before its share of them says anything. */
+const RECENT_SHARE_MIN = 300;
+
+/** The share of the last week's sightings of the number's band, mainline or
+ * Express, on planes with Starlink; null where too few were seen. */
+function recentShare(reader: ScopedReader, band: LegClass, nowSec: number): number | null {
+  const index = legIndex(reader);
+  if (!index.recentShares) {
+    const fleet = legFleet(reader);
+    const seen = new Map<LegClass, { on: number; n: number }>();
+    for (const [fn, draws] of index.adsb) {
+      const of = fleet.band(fn);
+      const tally = seen.get(of) ?? { on: 0, n: 0 };
+      seen.set(of, tally);
+      for (const d of draws) {
+        const tail = fleet.tails.get(d.tail_number);
+        if (!tail || d.first_seen > nowSec || d.first_seen < nowSec - WEEK_SEC) continue;
+        tally.n += 1;
+        if (tail.equipped) tally.on += 1;
+      }
+    }
+    index.recentShares = new Map(
+      [...seen].filter(([, t]) => t.n >= RECENT_SHARE_MIN).map(([b, t]) => [b, t.on / t.n])
+    );
+  }
+  return index.recentShares.get(band) ?? null;
+}
+
+/** A sighting that names no origin counts as flown on a date from this many
+ * hours into it, UTC: midnight in Honolulu, the last of the airline's cities. */
+const DAY_BEGUN_EVERYWHERE_SEC = 10 * 3600;
+
+/** Whether a sighting's airports, each where it names one, are a route's. */
+const seenOnRoute = (d: AdsbFlightDraw, pair: string): boolean => {
+  const [origin, destination] = pair.split("-");
+  return (!d.origin || d.origin === origin) && (!d.destination || d.destination === destination);
+};
+
+/**
+ * The day the airline moved many numbers to other routes, and what we hold of
+ * this one since, for a flight on `date`: its odds may be for a route it has
+ * left. Null without such a day, for a date before it, once a logged flight
+ * of the number has left since, and for a number that kept its route: down to
+ * fly it again, or seen since at an airport of it.
+ */
+export function renumberedSince(
+  reader: ScopedReader,
+  flightNumber: string,
+  date: string,
+  nowSec: number = unixNow()
+): { day: string; since: SinceMove } | null {
+  if (reader.scope !== RENUMBERED_AIRLINE) return null;
+  const index = legIndex(reader);
+  const day = index.renumbering?.day;
+  if (!day || date < day || !stillUnsettled(day, nowSec)) return null;
+  const legs = (index.legs.get(flightNumber) ?? []).filter((l) => !l.withdrawn);
+  const after = legs.filter((l) => l.dep_date >= day);
+  if (after.some((l) => l.departure_time <= nowSec)) return null;
+  const old = new Set(legs.filter((l) => l.dep_date < day).map(pairOf));
+  const placed = (index.adsb.get(flightNumber) ?? []).filter(
+    (d) => d.first_seen <= nowSec && (d.origin || d.destination)
+  );
+  const dayStart = Date.parse(`${day}T00:00:00Z`) / 1000;
+  const flewSince = (d: AdsbFlightDraw) =>
+    d.origin
+      ? departureLocalDate(d.origin, d.first_seen) >= day
+      : d.first_seen >= dayStart + DAY_BEGUN_EVERYWHERE_SEC;
+  if (after.length > 0) {
+    // One that skipped the log's week, as a Saturday flight can, is known by
+    // its older sightings.
+    const had = (pair: string) =>
+      old.size > 0
+        ? old.has(pair)
+        : placed.some((d) => d.origin && d.destination && !flewSince(d) && seenOnRoute(d, pair));
+    return after.every((l) => had(pairOf(l))) ? null : { day, since: "planned" };
+  }
+  const seen = placed.filter(flewSince);
+  if (seen.some((d) => [...old].some((pair) => seenOnRoute(d, pair)))) return null;
+  return { day, since: seen.length > 0 && old.size > 0 ? "seen" : "unknown" };
+}
+
+/** `pred` for a flight `daysOut` days ahead, leaned to its band's average
+ * where the number may have moved to another route by then (renumberedSince). */
+function leanedAfterMove(
+  reader: ScopedReader,
+  pred: Prediction,
+  daysOut: number,
+  nowSec: number
+): Prediction {
+  if (daysToProject(daysOut) === 0 || pred.n_observations === 0) return pred;
+  const date = isoDateDaysAgo(-daysOut, nowSec);
+  const moved = renumberedSince(reader, pred.flight_number, date, nowSec);
+  if (!moved) return pred;
+  const band = legFleet(reader).band(pred.flight_number);
+  const average = band && recentShare(reader, band, nowSec);
+  if (!band || average === null) return pred;
+  const weight = leanWeight(moved.since, band, moved.day, nowSec);
+  if (weight === 0) return pred;
+  return { ...pred, probability: pred.probability + weight * (average - pred.probability) };
 }
 
 /** The swap pools a United mainline leg is priced against, from the same
@@ -8077,8 +8223,10 @@ function adsbDrawFamilies(
  * leans on the pool more (projectedOdds, swapPoolWeight); one priced from the
  * number's own history leans on it less a few days out (numberPoolWeight). A
  * flight today or tomorrow, a figure priced from no draw, a United Express
- * number, and any other scope keep `pred` itself (projectsOnDate). Only the
- * probability moves.
+ * number, and any other scope keep `pred` itself (projectsOnDate). Then, in
+ * the days around a move of many numbers to other routes, a number that may be
+ * one of them is leaned to the average (leanedAfterMove), Express too. Only
+ * the probability moves.
  */
 export function oddsOnDate(
   reader: ScopedReader,
@@ -8086,6 +8234,18 @@ export function oddsOnDate(
   families: ReadonlyMap<string, number>,
   daysOut: number,
   nowSec = Math.floor(Date.now() / 1000),
+  projections?: DateProjections
+): Prediction {
+  const projected = projectedOnDate(reader, pred, families, daysOut, nowSec, projections);
+  return leanedAfterMove(reader, projected, daysOut, nowSec);
+}
+
+function projectedOnDate(
+  reader: ScopedReader,
+  pred: Prediction,
+  families: ReadonlyMap<string, number>,
+  daysOut: number,
+  nowSec: number,
   projections?: DateProjections
 ): Prediction {
   const days = daysToProject(daysOut);
@@ -8146,10 +8306,10 @@ export function legOddsOnDate<P extends Prediction>(
   nowSec = Math.floor(Date.now() / 1000),
   projections?: DateProjections
 ): P {
-  if (daysToProject(daysOut) === 0 || !projectsOnDate(reader.scope, pred.flight_number)) {
-    return pred;
-  }
-  const families = oddsFamilies(reader, flightNumber, origin, destination, nowSec);
+  if (daysToProject(daysOut) === 0) return pred;
+  const families = projectsOnDate(reader.scope, pred.flight_number)
+    ? oddsFamilies(reader, flightNumber, origin, destination, nowSec)
+    : new Map<string, number>();
   return oddsOnDate(reader, pred, families, daysOut, nowSec, projections) as P;
 }
 
@@ -8393,6 +8553,7 @@ export function oddsReplay(
         answers: new Map(),
         draws: new Map(),
         schedule: null,
+        renumbering: null,
         pools: null,
         weekdays: new Map(),
       };

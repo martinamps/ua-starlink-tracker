@@ -1,0 +1,145 @@
+/**
+ * The day an airline moves many of its flight numbers to other routes.
+ *
+ * About once a month United's new timetable gives a quarter to half of its
+ * numbers to other routes. Our odds for a number come from what it flew before,
+ * so for some days they may be about a route it has left. The assignment log
+ * shows the day itself: normally about 99 in 100 of a day's flights are on a
+ * route their number had in the days before, and on the first day of a new
+ * timetable 50 to 80 are. The log holds a day about two days ahead.
+ *
+ * Measured on the government's on-time files for October 2025 to January 2026
+ * and June to October 2026, with the days before a day held as the log would
+ * have held them: nine such days, the weakest at 78%, and no other day under
+ * 85%, Thanksgiving, Christmas and New Year included.
+ *
+ * Pure: the caller brings the log's legs and the clock.
+ */
+import { monthDay } from "../components/ui/format";
+import { isoDateDaysAgo } from "../database/sql/windows";
+
+/** A day with a smaller share of its legs on routes their numbers had is a move. */
+const MOVED_BELOW = 0.8;
+/** The least legs, of numbers known from the days before, a day is judged by. */
+const MIN_LEGS = 300;
+/** A day is judged against this many days right before it. After one day alone
+ * the Friday after Thanksgiving and 5 July read as moves (77% and 79%). */
+const HISTORY_DAYS = 3;
+/** Each of those days must hold this share of the judged day's legs. With half
+ * of them missing, as after a gap in our reads, quiet days read as low as 72%. */
+const HISTORY_FULL = 0.75;
+
+export interface LoggedRoute {
+  flight_number: string;
+  departure_airport: string;
+  arrival_airport: string;
+  dep_date: string;
+}
+
+/** What the log says of moves: the day, and the share it was read from. */
+export interface RenumberingRead {
+  /** The first local date (YYYY-MM-DD) flown on the new routes; null for none. */
+  day: string | null;
+  /** The smallest share of a judged day's legs on routes their numbers had; null where no day could be judged. */
+  kept: number | null;
+  /** Days the log held enough to judge. */
+  judged: number;
+}
+
+const dayBefore = (date: string, days: number): string =>
+  isoDateDaysAgo(days, Date.parse(`${date}T00:00:00Z`) / 1000);
+
+/** The first day in the log on which many numbers fly routes new to them. */
+export function readRenumbering(legs: Iterable<LoggedRoute>): RenumberingRead {
+  const days = new Map<string, Map<string, Set<string>>>();
+  for (const l of legs) {
+    let day = days.get(l.dep_date);
+    if (!day) {
+      day = new Map();
+      days.set(l.dep_date, day);
+    }
+    let routes = day.get(l.flight_number);
+    if (!routes) {
+      routes = new Set();
+      day.set(l.flight_number, routes);
+    }
+    routes.add(`${l.departure_airport}-${l.arrival_airport}`);
+  }
+  const size = (day: Map<string, Set<string>> | undefined) =>
+    [...(day?.values() ?? [])].reduce((sum, routes) => sum + routes.size, 0);
+  const read: RenumberingRead = { day: null, kept: null, judged: 0 };
+  for (const [date, numbers] of [...days].sort(([a], [b]) => a.localeCompare(b))) {
+    const before = Array.from({ length: HISTORY_DAYS }, (_, i) => days.get(dayBefore(date, i + 1)));
+    if (before.some((day) => size(day) < HISTORY_FULL * size(numbers))) continue;
+    let known = 0;
+    let kept = 0;
+    for (const [number, routes] of numbers) {
+      const had = before.flatMap((day) => [...(day?.get(number) ?? [])]);
+      if (had.length === 0) continue;
+      known += routes.size;
+      kept += [...routes].filter((r) => had.includes(r)).length;
+    }
+    if (known < MIN_LEGS) continue;
+    const share = kept / known;
+    read.judged += 1;
+    read.kept = Math.min(read.kept ?? 1, share);
+    if (share < MOVED_BELOW) read.day ??= date;
+  }
+  return read;
+}
+
+/** Days after the day that its numbers are still treated as unsettled. Most
+ * have flown again by then, and answers are as good as before a move; the
+ * log's week can't show the day for longer either (HISTORY_DAYS before it). */
+const UNSETTLED_DAYS = 4;
+
+/** Whether numbers not flown since the move of `day` are still unsettled. */
+export const stillUnsettled = (day: string, nowSec: number): boolean =>
+  isoDateDaysAgo(UNSETTLED_DAYS, nowSec) <= day;
+
+/**
+ * What we hold of a number that hasn't flown a logged flight since the move:
+ * - "planned": it is down to fly a route it didn't have before;
+ * - "seen": a sighting since put it at airports none of its old routes has;
+ * - "unknown": neither, nor anything that shows it kept its route.
+ */
+export type SinceMove = "planned" | "seen" | "unknown";
+
+/**
+ * How far the odds of such a number lean to the average of its band, for a
+ * flight two or more days ahead. Fitted on four moves of 2026, 260,000
+ * flights in the weeks after them: a number down for a new route was best
+ * leaned 50 to 80% of the way, in both bands and at every move. One we hold
+ * nothing of leans only until the day comes. From then on we would mostly hold
+ * it if a Starlink plane flew it, so the average is too high for it, and any
+ * lean made its odds worse.
+ */
+export function leanWeight(
+  since: SinceMove,
+  band: "mainline" | "express",
+  day: string,
+  nowSec: number
+): number {
+  if (since === "planned") return 0.6;
+  if (since === "seen" || isoDateDaysAgo(0, nowSec) >= day) return 0;
+  return band === "mainline" ? 0.4 : 0.1;
+}
+
+/**
+ * The sentence under a dated page's odds for such a number. `begun`: the day
+ * has come where most of the airline's flights leave.
+ */
+export function renumberedNote(
+  { day, since }: { day: string; since: SinceMove },
+  flightNumber: string,
+  airline: string,
+  begun: boolean,
+  nowSec: number
+): string {
+  const moves = begun ? "moved" : "is moving";
+  const ours =
+    since === "unknown"
+      ? `we don't know yet whether ${flightNumber} is one of them`
+      : `${flightNumber} looks like one of them`;
+  return `${airline} ${moves} many flight numbers to other routes on ${monthDay(day, nowSec)}, and ${ours}. These odds may be for its old route.`;
+}
