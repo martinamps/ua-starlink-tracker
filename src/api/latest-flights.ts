@@ -38,8 +38,9 @@ export interface LatestFlight {
   /** We last saw it on the flight too long before departure to say it flew
    * (seenNearDeparture, where the dated page says "was assigned" at most). */
   assigned?: true;
-  /** It is on the sheet's list and doesn't count, and its own page says "Not
-   * confirmed": neither a yes nor a no, as among the next departures. */
+  /** Neither a yes nor a no: it is on the sheet's list and doesn't count, and
+   * its own page says "Not confirmed", as among the next departures; or we hold
+   * neither its type nor a reading of its Wi-Fi. */
   unconfirmed?: true;
 }
 
@@ -108,6 +109,7 @@ export function latestFlights(
   if (!cfg.flightHistoryModel) return [];
   const seen = new Set<string>();
   const unverified = reader.getUnverifiedTails();
+  const unread = reader.getUnreadUntypedTails();
   const rows: Array<LatestFlight & { t: number }> = [];
   const pairs = [
     ...legs.slice(0, LEGS_READ).map((l) => ({
@@ -143,7 +145,9 @@ export function latestFlights(
     .slice(0, LATEST_FLIGHTS_SHOWN)
     .sort((a, b) => b.t - a.t)
     .map(({ t: _, ...row }) =>
-      !row.starlink && listingWaits(reader, row.tail, nowSec) ? { ...row, unconfirmed: true } : row
+      !row.starlink && (unread.has(row.tail) || listingWaits(reader, row.tail, nowSec))
+        ? { ...row, unconfirmed: true }
+        : row
     );
 }
 

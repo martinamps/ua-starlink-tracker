@@ -185,7 +185,10 @@ export type FleetSource =
   // Our own flight data saw the tail flying a United number (sighted-tails.ts).
   | "sighting"
   // Only the community sheet's Future tab names it (future-tails.ts).
-  | "sheet_future";
+  | "sheet_future"
+  // The government's monthly flight file names it on a partner's United flights
+  // (bts-tails.ts).
+  | "bts";
 export type StarlinkStatus = "confirmed" | "negative" | "unknown";
 
 export interface FleetAircraft {
@@ -215,8 +218,8 @@ export interface FleetAircraft {
   rts_until?: number | null;
   adsb_last_airborne?: number | null;
   gap_pulled_at?: number | null;
-  /** 1 while the row stands on our own sightings, or the sheet's Future tab,
-   * alone (sighted-tails.ts, future-tails.ts). */
+  /** 1 while the row stands on our own sightings, the sheet's Future tab or the
+   * government's flight file alone (sighted-tails.ts, future-tails.ts, bts-tails.ts). */
   sighting_only?: number | null;
 }
 
