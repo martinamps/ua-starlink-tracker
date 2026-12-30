@@ -855,14 +855,71 @@ describe("a chart that must not replace the good one", () => {
     expect(lead(db)).toBe("171 of 379, 2026-12-01");
   });
 
+  test("a chart that read too low keeps no right one out after it", async () => {
+    const db = await december();
+    // The E175's two cells the wrong way round: 93 fewer, and no size is off.
+    const low = cells("Embraer 175", "-", "93", JAN);
+    expect((await read(db, low, "January 5, 2027", "2027-01-06")).rejected).toBeNull();
+    expect((await read(db, JAN, "January 5, 2027", "2027-01-07")).rejected).toBeNull();
+    expect(lead(db)).toBe("183 of 379, 2027-01-05");
+    // What no chart has counted is still a jump.
+    expect((await read(db, low, "January 5, 2027", "2027-01-08")).rejected).toBeNull();
+    const swapped = cells("737-900", "79", "Update complete", JAN);
+    expect((await read(db, swapped, "January 5, 2027", "2027-01-09")).rejected).toBe(
+      "connected_jump"
+    );
+  });
+
+  test("old counts printed under a new date keep out no later chart, for a type we name none of", async () => {
+    const db = await december();
+    // October's 4 MAX 9s again, then February's right 48: 44 more than the
+    // chart stored last, 24 more than December's.
+    const old = cells("9 MAX", "4", "76");
+    expect((await read(db, old, "January 5, 2027", "2027-01-06")).rejected).toBeNull();
+    const feb = cells("9 MAX", "48", "32");
+    expect((await read(db, feb, "February 5, 2027", "2027-02-06")).rejected).toBeNull();
+    expect(lead(db)).toBe("195 of 379, 2027-02-05");
+  });
+
+  test("the only chart kept, read too low under its own date, keeps no right one out", async () => {
+    const db = await december();
+    // The low reading takes the place of December's in the kept record, so
+    // only our own list still holds the 93 E175s.
+    const low = cells("Embraer 175", "-", "93");
+    expect((await read(db, low, "December 1, 2026", "2026-12-20")).rejected).toBeNull();
+    expect(readings(db)).toEqual(["2026-12-01"]);
+    expect((await read(db, DEC, "December 1, 2026", "2026-12-21")).rejected).toBeNull();
+    expect(lead(db)).toBe("171 of 379, 2026-12-01");
+  });
+
+  test("a chart that read too high widens the limit for its own type alone", async () => {
+    const db = await december();
+    // The MAX 9's two cells the wrong way round: 32 more, inside the limit.
+    const high = cells("9 MAX", "56", "24");
+    expect((await read(db, high, "January 5, 2027", "2027-01-06")).rejected).toBeNull();
+    // The next right chart counts 16 fewer, and is taken.
+    const feb = cells("9 MAX", "40", "40");
+    expect((await read(db, feb, "February 5, 2027", "2027-02-06")).rejected).toBeNull();
+    expect(lead(db)).toBe("187 of 379, 2027-02-05");
+    for (const type of ["737-900", "737-800"]) {
+      const [, , pending] = DEC.find((r) => r[0].includes(type)) as Rows[number];
+      const swapped = cells(type, pending, "Update complete", feb);
+      const result = await read(db, swapped, "March 5, 2027", "2027-03-06");
+      expect(result.rejected, type).toBe("connected_jump");
+    }
+  });
+
   test("the limit: over twice Alaska's fastest month passes, one more does not", () => {
     const chart = (asOf: string, ...connected: number[]) => ({
       asOf,
       types: connected.map((c, i) => ({ family: `T${i}`, connected: c, total: 999 })),
     });
-    const stored = chart("2026-12-01", 100, 50);
+    const counted = new Map([
+      ["T0", 100],
+      ["T1", 50],
+    ]);
     const reason = (next: ReturnType<typeof chart>) =>
-      chartSuccessionProblem(stored, next)?.reason ?? null;
+      chartSuccessionProblem("2026-12-01", counted, next)?.reason ?? null;
     // The fastest pair of charts held: 151 on 26 Oct 2026, 171 on 1 Dec.
     expect(CHART_MAX_MONTHLY_GAIN).toBeGreaterThan((2 * 20 * 31) / 36);
     // Under a month apart, the same date included, a month's gain is allowed.
@@ -878,7 +935,7 @@ describe("a chart that must not replace the good one", () => {
     // A fall in one type hides no jump in another, and passes alone.
     expect(reason(chart("2027-01-01", 100 + CHART_MAX_MONTHLY_GAIN + 1, 0))).toBe("connected_jump");
     expect(reason(chart("2027-01-01", 0, 0))).toBeNull();
-    // A type the stored chart had no line for gains all it counts.
+    // A type nothing counted before gains all it counts.
     expect(reason(chart("2027-01-01", 100, 50, CHART_MAX_MONTHLY_GAIN + 1))).toBe("connected_jump");
   });
 

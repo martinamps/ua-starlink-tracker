@@ -97,8 +97,26 @@ export function chartReplacementProblem(
   const kept = boundedChart(db, code, today).chart;
   if (!kept) return null;
   const next = heldToRoster(db, code, chartFromRows(rows, today));
-  const problem = next.chart ? chartSuccessionProblem(kept, next.chart) : next.problem;
+  const problem = next.chart
+    ? chartSuccessionProblem(kept.asOf, mostCounted(db, code, today), next.chart)
+    : next.problem;
   return problem && { problem, kept };
+}
+
+/**
+ * The most aircraft of each type that any kept chart counted, or that we list
+ * as equipped: what a new chart's gains are measured from. Not from the stored
+ * chart alone, since after one that read too low (a type's two cells swapped)
+ * the right chart would look like a jump. Our list is there for a chart
+ * re-read too low under its own date, whose kept rows it replaces.
+ */
+function mostCounted(db: Database, code: string, today: string): Map<string, number> {
+  const most = new Map<string, number>();
+  for (const [family, n] of countRoster(tenantProgrammeRoster(db, code), (t) => t.family))
+    most.set(family, n.equipped);
+  for (const { types } of storedChartReadings(db, code, today))
+    for (const t of types) most.set(t.family, Math.max(most.get(t.family) ?? 0, t.connected));
+  return most;
 }
 
 /** One type's line on the airline's chart, beside the tails of that type this

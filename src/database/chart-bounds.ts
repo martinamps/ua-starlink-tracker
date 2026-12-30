@@ -177,37 +177,36 @@ export function chartRosterProblem(
     : null;
 }
 
-interface DatedChart {
-  asOf: string;
-  types: readonly ChartTypeSize[];
-}
-
 /**
- * A newly read chart against the good one it would replace. It may carry the
- * same date (a correction made in place) or a later one, however late it was
- * published, and may not gain more connected aircraft than the days between
- * the two dates allow (CHART_MAX_MONTHLY_GAIN, a whole month's worth at
- * least). Gains are added type by type, so a fall in one type hides no jump
- * in another. A fall alone passes: it names no aircraft.
+ * A newly read chart against the good one it would replace, dated `storedAsOf`.
+ * It may carry the same date (a correction made in place) or a later one,
+ * however late it was published, and may not gain more connected aircraft than
+ * the days between the two dates allow (CHART_MAX_MONTHLY_GAIN, a whole
+ * month's worth at least). `counted` is the most of each type counted so far
+ * (airline-count.ts). Gains are added type by type, so a fall in one type
+ * hides no jump in another. A fall alone passes: it names no aircraft.
  */
-export function chartSuccessionProblem(stored: DatedChart, next: DatedChart): ChartProblem | null {
-  if (next.asOf < stored.asOf) {
+export function chartSuccessionProblem(
+  storedAsOf: string,
+  counted: ReadonlyMap<string, number>,
+  next: { asOf: string; types: readonly ChartTypeSize[] }
+): ChartProblem | null {
+  if (next.asOf < storedAsOf) {
     return {
       reason: "date_backwards",
-      detail: `dated ${next.asOf}, before the stored chart's ${stored.asOf}`,
+      detail: `dated ${next.asOf}, before the stored chart's ${storedAsOf}`,
     };
   }
-  const days = Math.round((Date.parse(next.asOf) - Date.parse(stored.asOf)) / 86400_000);
+  const days = Math.round((Date.parse(next.asOf) - Date.parse(storedAsOf)) / 86400_000);
   const limit = Math.floor((CHART_MAX_MONTHLY_GAIN * Math.max(days, 31)) / 31);
-  const had = new Map(stored.types.map((t) => [t.family, t.connected]));
   const gains = next.types
-    .map((t) => ({ family: t.family, n: t.connected - (had.get(t.family) ?? 0) }))
+    .map((t) => ({ family: t.family, n: t.connected - (counted.get(t.family) ?? 0) }))
     .filter((g) => g.n > 0);
   const gained = gains.reduce((sum, g) => sum + g.n, 0);
   return gained > limit
     ? {
         reason: "connected_jump",
-        detail: `${gained} more connected than on the stored chart of ${stored.asOf} (${gains.map((g) => `${g.family} +${g.n}`).join(", ")}), over the limit of ${limit} for ${days} days`,
+        detail: `${gained} more connected than counted before (${gains.map((g) => `${g.family} +${g.n}`).join(", ")}), over the limit of ${limit} for ${days} days since the stored chart's ${storedAsOf}`,
       }
     : null;
 }
