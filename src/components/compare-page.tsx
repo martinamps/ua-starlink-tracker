@@ -183,8 +183,10 @@ const WHOLE_FLEET = "Shares are of each airline's whole fleet. ";
  * our list and has a date of its own, so the pair shares neither. */
 function shareBasis({ cfg, stat, phases, typeProgress }: CompareSide): string {
   const { own } = rowLead(stat);
-  if (own)
-    return `${cfg.shortName}'s share is of the aircraft on its own chart, ${ownCountAsOf(own)}.`;
+  if (own) {
+    const operated = cfg.programmePartners ? `${cfg.shortName}-operated ` : "";
+    return `${cfg.shortName}'s share is of the ${operated}aircraft on its own chart, ${ownCountAsOf(own)}.`;
+  }
   return phases || typeProgress
     ? `${cfg.shortName}'s table is from our fleet list${ourCountDate(stat)}.`
     : `${cfg.shortName}'s share is our count of its whole fleet${ourCountDate(stat)}.`;

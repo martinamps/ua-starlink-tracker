@@ -28,6 +28,7 @@ import {
   leadCountUnit,
   listedLead,
   onOurList,
+  ourCountDate,
   ownCountAsOf,
   partlyByType,
   publishedCount,
@@ -956,6 +957,7 @@ function EquippedCell({ o }: { o: AirlineOverview }) {
     );
   }
   const { n, total, own } = rowLead(stat);
+  const ourDate = ourCountDate(stat).replace(/^, /, "");
   // Short lines, as the airline's own figures above and below it stack.
   const credit = own && (
     <>
@@ -963,7 +965,12 @@ function EquippedCell({ o }: { o: AirlineOverview }) {
       <span className="block text-xs text-muted">
         <Dated text={ownCountAsOf(own)} />
       </span>
-      <span className="block text-xs text-muted text-balance">{onOurList(stat)}</span>
+      <span className="mt-1 block text-xs text-muted text-balance">{onOurList(stat)}</span>
+      {ourDate && (
+        <span className="block text-xs text-muted">
+          <Dated text={ourDate} />
+        </span>
+      )}
     </>
   );
   if (shareIsPublishable(cfg, stat)) {

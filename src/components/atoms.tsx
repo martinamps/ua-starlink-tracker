@@ -2,6 +2,7 @@ import React from "react";
 import { aircraftName } from "../airlines/aircraft-families";
 import {
   onOurList,
+  ourCountDate,
   ownCountAsOf,
   ownCountCredit,
   ownCountCreditShort,
@@ -307,8 +308,9 @@ export function StagePill({ info }: { info: StageInfo }) {
  * published-count.ts), and ranks by that.
  */
 /** Whose figure leads a hub row while it is the airline's own chart's, of
- * which day, and our count of the same aircraft: "Per Alaska's own chart, as
- * of Dec 1, 2026. On our list: 105 of 348." Nothing where our count leads. */
+ * which day, and our count of the same aircraft with its own: "Per Alaska's own
+ * chart, as of Dec 1, 2026. On our list: 105 of 348, as of Dec 30, 2026."
+ * Nothing where our count leads. */
 export function ChartLeadLine({
   cfg,
   stat,
@@ -328,8 +330,8 @@ export function ChartLeadLine({
       >
         {cfg.shortName}'s own chart
       </a>
-      , <span className="whitespace-nowrap">{ownCountAsOf(own)}</span>. {onOurList(stat)}.
-      {more && ` ${more}`}
+      , <span className="whitespace-nowrap">{ownCountAsOf(own)}</span>. {onOurList(stat)}
+      {ourCountDate(stat)}.{more && ` ${more}`}
     </p>
   );
 }

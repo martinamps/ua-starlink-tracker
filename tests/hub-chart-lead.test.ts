@@ -7,6 +7,8 @@
 
 import type { Database } from "bun:sqlite";
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
+import React from "react";
+import { renderToStaticMarkup } from "react-dom/server";
 import {
   type Summary,
   buildCardSpecs,
@@ -17,7 +19,7 @@ import {
 import { figureDatesNote, publishedCount, rowLead } from "../src/airlines/published-count";
 import { AIRLINES, SITES } from "../src/airlines/registry";
 import { formatFactDate } from "../src/airlines/rollout-facts";
-import { shareIsPublishable, trackedStage } from "../src/components/atoms";
+import { AirlineProgressList, shareIsPublishable, trackedStage } from "../src/components/atoms";
 import { airlineOperatedChartCount } from "../src/database/airline-count";
 import { CHART_MAX_HEADLINE_AGE_DAYS, utcDay } from "../src/database/chart-bounds";
 import { refreshFleetMeta, setMeta } from "../src/database/database";
@@ -26,7 +28,7 @@ import { unixNow } from "../src/database/sql/windows";
 import { runAlaskaTrackerSync } from "../src/scripts/alaska-tracker";
 import { createApp } from "../src/server/app";
 import type { PerAirlineStat } from "../src/types";
-import { bodyOf, jsonOf, makeSyntheticDb, readableText } from "./helpers";
+import { bodyOf, jsonOf, makeSyntheticDb, mcpTool, readableText } from "./helpers";
 
 const HUB = SITES.airline.canonicalHost;
 const day = (offset: number) => utcDay(Date.now() + offset * 86400_000);
@@ -144,7 +146,7 @@ describe("while Alaska's chart counts more than we name", () => {
     test(`${path} leads with the chart's figure, its date, and ours beneath`, async () => {
       const page = await read(led, path);
       const lead = page.indexOf("7 of 17");
-      const ours = page.indexOf("On our list: 5 of 18");
+      const ours = page.search(/On our list: 5 of 18,? as of [A-Z][a-z]{2} \d+, \d{4}/);
       expect(lead).toBeGreaterThan(-1);
       expect(ours).toBeGreaterThan(lead);
       expect(page.toLowerCase()).toContain(`as of ${formatFactDate(CHART_DAY).toLowerCase()}`);
@@ -176,7 +178,9 @@ describe("while Alaska's chart counts more than we name", () => {
       );
     }
     const pair = await read(led, "/compare/alaska-vs-united");
-    expect(pair).toContain(`on its own chart, as of ${formatFactDate(CHART_DAY)}.`);
+    expect(pair).toContain(
+      `of the Alaska-operated aircraft on its own chart, as of ${formatFactDate(CHART_DAY)}.`
+    );
     expect(pair).toContain("United's share is our count of its whole fleet, as of ");
     expect(pair).not.toContain("Shares are of each airline's whole fleet");
   });
@@ -266,6 +270,20 @@ describe("where the chart does not lead, the pages read as with no chart of it",
   }
 });
 
+describe("what the row's lead leaves alone", () => {
+  test("the assistant's fleet stats keep our count of Alaska's aircraft", async () => {
+    const { text: stats } = await mcpTool(createApp(led), HUB, "get_fleet_stats");
+    expect(stats).toContain("**Alaska Airlines**: 5 of 18 aircraft (27%)");
+    expect(stats).not.toContain("7 of 17");
+  });
+
+  test("Alaska's own site leads with its whole programme, as it did", async () => {
+    const { text } = await bodyOf(createApp(led), "/", SITES.alaska.canonicalHost);
+    expect(text).toContain("11 of 21");
+    expect(text).not.toContain("7 of 17");
+  });
+});
+
 describe("one rule for the row's figure", () => {
   const cfg = AIRLINES.AS;
   const chart = (connected: number, total: number): AirlineChartCount => ({
@@ -289,6 +307,27 @@ describe("one rule for the row's figure", () => {
     expect(airlineOperatedChartCount(led, "AS", 5)).toMatchObject({ connected: 7, total: 17 });
     expect(airlineOperatedChartCount(led, "AS", 7)).toBeNull();
     expect(airlineOperatedChartCount(led, "UA", 0)).toBeNull();
+  });
+
+  test("a chart that leads one scope and not the other says only what leads", () => {
+    const row = (own: AirlineChartCount | null, whole: AirlineChartCount | null) =>
+      readableText(
+        renderToStaticMarkup(
+          React.createElement(AirlineProgressList, {
+            stats: [{ ...stat(105, 348), operatedCount: own, airlineCount: whole }],
+          })
+        ).replace(/<[^>]+>/g, "")
+      );
+    const both = row(chart(129, 337), chart(171, 379));
+    expect(both).toContain("129 of 337 · 38%");
+    expect(both).toContain("Alaska's chart counts 171 of 379.");
+    const ownOnly = row(chart(129, 337), null);
+    expect(ownOnly).toContain("129 of 337 · 38%");
+    expect(ownOnly).not.toContain("With Hawaiian");
+    const wholeOnly = row(null, chart(171, 379));
+    expect(wholeOnly).toContain("105 of 348 · 30%");
+    expect(wholeOnly).toContain("Alaska's own chart counts 171 of 379 as of Dec 1, 2026");
+    expect(wholeOnly).not.toContain("On our list");
   });
 
   test("the stage moves with the figure shown", () => {

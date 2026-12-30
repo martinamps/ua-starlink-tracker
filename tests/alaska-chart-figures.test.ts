@@ -141,7 +141,7 @@ describe("the hub home's Alaska row", () => {
     const page = await words(db, "/", HUB);
     expect(page).toContain("7 of 17 · 41%");
     expect(page).toContain("Per Alaska's own chart, as of ");
-    expect(page).toMatch(/On our list: \d+ of 17\./);
+    expect(page).toMatch(/On our list: \d+ of 17\b/);
   });
 
   test("without a chart, only our count", async () => {
