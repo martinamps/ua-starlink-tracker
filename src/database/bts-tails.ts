@@ -8,8 +8,8 @@
  *
  * So each partner's tail that the newest stored month names, and no row holds,
  * gets one the way a sighting makes it (sighted-tails.ts): sighting_only = 1,
- * which keeps it out of every count until FR24's list or the sheet names the
- * tail, or it is equipped. Like a Future-tab row it is no reason to read
+ * which keeps it out of every count until the sheet has the tail on a working
+ * tab and we have seen it fly for United (roster.ts), or it is equipped. Like a Future-tab row it is no reason to read
  * united.com (heldUnsightedSql).
  *
  * Left out: United's own planes, which FR24 lists while they fly, so one it

@@ -98,7 +98,7 @@ const SOURCES: Record<string, DataSource[]> = {
       name: "Flightradar24 fleet and schedules",
       cadence: "fleet daily, schedules continuously",
       detail:
-        "The fleet list gives us the total and each aircraft's type. Schedules tell us which aircraft flies which flight, and when a listed aircraft leaves a Starlink installation line on a ferry flight. When our check of United's site finds another aircraft on a flight, we show that aircraft on it until Flightradar24 next says otherwise.",
+        "The fleet list gives us most aircraft and their types. An aircraft counts in our total when two of three sources place it with United: this list, the spreadsheet above, and the flights we have seen it fly. One found with Starlink always counts. Schedules tell us which aircraft flies which flight, and when a listed aircraft leaves a Starlink installation line on a ferry flight. When our check of United's site finds another aircraft on a flight, we show that aircraft on it until Flightradar24 next says otherwise.",
     },
     {
       // The sweep covers United only. Its sightings feed the shadow check of
