@@ -93,6 +93,8 @@ interface Itinerary {
 interface Baseline {
   duration_hours?: number;
   duration_source?: "great_circle" | "sparse_history" | string;
+  /** On a great_circle pair that United is known to have flown nonstop: when, in a sentence. */
+  last_flown?: { note: string };
   /** No Starlink plane seen on the nonstop this week: `probability` is no odds of it. */
   starlink_unseen?: boolean;
   probability: number;
@@ -336,7 +338,9 @@ function baselineHtml(b: Baseline | null | undefined, listed: boolean): string {
   const said = b.starlink_unseen
     ? `${esc(noStarlinkPlaneSeen("United"))} Nonstop flying time: ${hours}.`
     : b.duration_source === "great_circle"
-      ? `No United nonstop on this pair, so every option connects (${hours} straight-line for reference).`
+      ? b.last_flown
+        ? `${esc(b.last_flown.note)} Straight-line flying time: ${hours}.`
+        : `No United nonstop on this pair, so every option connects (${hours} straight-line for reference).`
       : b.departed
         ? "Today's nonstops that we know of were due to leave already."
         : `Nonstop${seen && ` seen ${seen} (may not run on your date)`}: ${listed ? "" : `~${flightLabel(b.probability, b.n_observations ?? 1)} Starlink · `}${hours} flying${listed ? "" : baselineDay(b)}`;

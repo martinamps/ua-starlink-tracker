@@ -274,7 +274,8 @@ export function getFlownRouteNumbers(
   const scope = slotScope(airline, true);
   const arm = (table: string) =>
     `SELECT uf.airline, uf.flight_number, uf.dep_date,
-            uf.arrival_time - uf.departure_time AS block FROM ${table} uf
+            CASE WHEN uf.arrival_time > uf.departure_time
+              THEN uf.arrival_time - uf.departure_time END AS block FROM ${table} uf
      WHERE uf.departure_airport = ? AND uf.arrival_airport = ?
        AND uf.departure_time IS NOT NULL AND ${scope.sql}`;
   const params = [origin, destination, ...scope.params];
