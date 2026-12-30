@@ -1,8 +1,8 @@
 /**
  * What a calendar still holds when it isn't fetched again: a downloaded copy
  * never is, and a subscribed one only every few hours, while a plane can change
- * until the flight leaves. So the entry says when it was written and where to
- * look again, and no later version may count lower than one a client holds.
+ * until the flight leaves. So the entry says when its answer dates from and where
+ * to look again, and no later version may count lower than one a client holds.
  *
  * Seeded through the real writers with the clock pinned; no outside request.
  */
@@ -11,6 +11,7 @@ import type { Database } from "bun:sqlite";
 import { afterEach, beforeEach, describe, expect, setSystemTime, test } from "bun:test";
 import { SITES } from "../src/airlines/registry";
 import { setAssignmentFetcher } from "../src/api/flight-verdict";
+import { logResolvedAssignments } from "../src/database/assignment-log";
 import { updateFlights } from "../src/database/database";
 import { noteLeftDepartures } from "../src/database/left-departures";
 import { DAY_SEC } from "../src/database/sql/windows";
@@ -95,6 +96,29 @@ describe("the entry says when its answer dates from", () => {
     expect(said.at(-2)).toBe("As of Dec 24, 8:00 AM CST.");
   });
 
+  test("an answer read back from an earlier sighting dates from that sighting", async () => {
+    addFleet(db, "N1NO", "negative", { verifiedWifi: "Viasat", verifiedAt: NOW - DAY_SEC });
+    logResolvedAssignments(
+      db,
+      ["UA"],
+      FN,
+      [
+        {
+          tail_number: "N1NO",
+          origin: "ORD",
+          destination: "DEN",
+          departure_time: FIRST,
+          arrival_time: FIRST + 2 * HOUR,
+        },
+      ],
+      NOW
+    );
+    clock(NOW + 15 * HOUR);
+    const { title, said } = await entry();
+    expect(title).toContain("No Starlink");
+    expect(said.at(-2)).toBe(`As of Dec 23, 11:00 AM CST. ${LOOK_AGAIN}`);
+  });
+
   const base: WatchIcsInput = {
     canonicalHost: UA,
     fn: FN,
@@ -172,4 +196,15 @@ test("the version never falls when the first leg leaves and the answer moves to 
   expect(after.title).toContain("N2YES");
   expect(after.title).not.toBe(before.title);
   expect(after.version).toBeGreaterThanOrEqual(before.version);
+});
+
+test("a swap raises the version though the new plane flies the day's other leg too", async () => {
+  updateFlights(db, "N1YES", [A]);
+  updateFlights(db, "N2YES", [B]);
+  const before = await entry();
+
+  clock(NOW + HOUR);
+  updateFlights(db, "N2YES", []);
+  updateFlights(db, "N1YES", [A, B]);
+  expect((await entry()).version).toBeGreaterThan(before.version);
 });

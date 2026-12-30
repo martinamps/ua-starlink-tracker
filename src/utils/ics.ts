@@ -148,6 +148,9 @@ export interface WatchIcsInput {
   arr: string | null;
   depUnix: number | null;
   arrUnix: number | null;
+  /** When we last saw the planes named, for an answer read back from an earlier
+   * sighting (readBackSeenAt): the entry dates from then, not from its writing. */
+  seenAt?: number | null;
   now: number;
 }
 
@@ -382,8 +385,8 @@ function notWholeFlight(partial: PartialYes, now: number, subject = "the yes"): 
 }
 
 /**
- * The entry's last lines: when it was written, and where to look again. The
- * app decides when to fetch it anew, a downloaded copy never is, and a plane
+ * The entry's last lines: when its answer dates from, and where to look again.
+ * The app decides when to fetch it anew, a downloaded copy never is, and a plane
  * can change until the flight leaves, so the answer above holds for that
  * moment alone. It gives the time alone where a note above already asks to check
  * again, and where no later look helps: a partner's Wi-Fi, a flight due to have left.
@@ -398,7 +401,7 @@ function closingLines(input: WatchIcsInput): string[] {
   const awaited =
     (verdict.state === "prediction" || (verdict.state === "none" && !verdict.partner)) &&
     legRows(input.history, input.dep).length === 0;
-  const asOf = `As of ${formatLocal(now, input.dep)}.`;
+  const asOf = `As of ${formatLocal(input.seenAt ?? now, input.dep)}.`;
   return [
     "",
     ...(awaited ? [ASSIGNED_NOTE] : []),

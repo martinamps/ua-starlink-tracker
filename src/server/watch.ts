@@ -39,6 +39,7 @@ import {
   normalizeAirportCode,
   otherLegNote,
   parseLegQuery,
+  readBackSeenAt,
   resolveFlightVerdict,
   saysProbably,
   selectLeg,
@@ -745,6 +746,7 @@ export async function watchFeed(ctx: RequestContext): Promise<Response> {
       parsed.date
     ),
     ...leg,
+    seenAt: readBackSeenAt(verdict),
     now,
   });
   return calendarResponse(
