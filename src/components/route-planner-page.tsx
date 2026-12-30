@@ -72,7 +72,7 @@ function drawnAnswer(search: PlannerSearch | undefined): {
   const board = b ? renderRouteFlights(b, stopLine(search.plan, b), historySrc) : "";
   const out = { innerHTML: "" };
   renderResults(out, search.plan, board !== "");
-  const note = search.dateNote ?? scheduleNote(search.plan.itineraries ?? [], b);
+  const note = search.dateNote ?? scheduleNote(search.plan.itineraries ?? [], b, search.date);
   return { note: dateNoteHtml(note), board, results: out.innerHTML };
 }
 
