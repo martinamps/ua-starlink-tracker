@@ -155,6 +155,7 @@ import {
 } from "../airlines/type-conversions";
 import { resolveAirline } from "../api/airline-status";
 import type { FallbackSegment } from "../api/flight-verdict";
+import { flightLeavesFrom } from "../api/flown-record";
 import {
   qatarOperatedAnswer,
   qatarOperatedBody,
@@ -249,6 +250,7 @@ import {
   wifiLabel,
   withLeg,
   withLegNote,
+  withoutCancelledLegs,
 } from "../api/check-flight-core";
 import { askedLegFlown, routesFlown } from "../api/flight-legs";
 import {
@@ -6782,6 +6784,25 @@ async function datedShown(
       ...(unfinished.length > 0 ? { unfinishedTypes: unfinished } : {}),
       ...(legParse.leg ? { leg: legParse.leg } : {}),
       body,
+      // A date still ahead of UTC's has ended nowhere.
+      ...(verdict.window.daysOut <= 0
+        ? {
+            leavesFrom: flightLeavesFrom(
+              reader,
+              buildFlightLookupVariants(cfg, flightNumber),
+              legParse.leg,
+              verdict.kind === "cancelled"
+                ? verdict.legs.map((l) => ({ departure_airport: l.origin }))
+                : withoutCancelledLegs(
+                    reader.getFlownAssignmentHistory(
+                      buildAirlineFlightNumberVariants(cfg, flightNumber),
+                      date
+                    ),
+                    cancelledLegsOn(cfg, reader, flightNumber, date)
+                  )
+            ),
+          }
+        : {}),
       ...(dayLegs.length > 0 ? { dayLegs } : {}),
       ...((verdict.kind === "fr24" || verdict.kind === "fr24_no") && verdict.storedAsOf
         ? { seenAt: verdict.storedAsOf }

@@ -187,13 +187,7 @@ export function flownOn(
     withoutCancelledLegs(reader.getFlownAssignmentHistory(variants, date), cancelled)
   );
   if (
-    !flightDateOver(
-      reader,
-      lookupVariants,
-      { date, daysOut: window.daysOut, now },
-      asked.leg,
-      () => rows
-    )
+    !flightDateOver(reader, lookupVariants, { date, daysOut: window.daysOut, now }, asked.leg, rows)
   ) {
     return null;
   }

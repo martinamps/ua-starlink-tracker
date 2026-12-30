@@ -733,29 +733,30 @@ export async function watchFeed(ctx: RequestContext): Promise<Response> {
           arrival_time: l.arrival_time,
           departed_at: null,
         }));
-  // From here the page tells the flight from its record, and so does the entry.
+  // A partner's plane on the number is in the final entry alone, and it too
+  // has to have left.
+  const flown = heldOf(
+    asked,
+    flownDayLog(cfg, ctx.reader, parsed.fn, parsed.date, dayCancelled),
+    dayCancelled
+  ).history;
+  const final =
+    (window.daysOut < -1 || (window.daysOut === -1 && allDeparted(legs, parsed.date, now))) &&
+    allLeft([...legs, ...flown], now);
+  // From the date's end the page tells the flight from its record, and so does
+  // the entry. A final one stays final when the number gains a route further west.
   if (
-    flightDateOver(
+    final ||
+    (flightDateOver(
       ctx.reader,
       buildFlightLookupVariants(cfg, parsed.fn),
       { date: parsed.date, daysOut: window.daysOut, now },
       asked.leg,
-      () => [...dayLog, ...legs]
-    )
+      [...dayLog, ...legs]
+    ) &&
+      (flown.length > 0 || held.cancelled.length === 0))
   ) {
-    // A partner's plane on the number is in the final entry alone, and it too
-    // has to have left.
-    const flown = heldOf(
-      asked,
-      flownDayLog(cfg, ctx.reader, parsed.fn, parsed.date, dayCancelled),
-      dayCancelled
-    ).history;
-    const final =
-      (window.daysOut < -1 || allDeparted(legs, parsed.date, now)) &&
-      allLeft([...legs, ...flown], now);
-    if (final || flown.length > 0 || held.cancelled.length === 0) {
-      return flownFeed(ctx, cfg, parsed.fn, parsed.date, asked, window, now, final);
-    }
+    return flownFeed(ctx, cfg, parsed.fn, parsed.date, asked, window, now, final);
   }
   // The stored answer names one plane per airport. Where the number leaves the
   // leg's airport twice that day, that is the leg's own.

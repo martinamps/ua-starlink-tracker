@@ -77,25 +77,41 @@ function lastSeen(rows: AssignmentLogRow[]): AssignmentLogRow {
   );
 }
 
+type RouteReader = Pick<ScopedReader, "getFlightRoutePairs">;
+
 /**
- * Has the date ended everywhere the flight may have left from: at the asked
- * leg's airport, else at each airport on the number's known routes, else at
- * those its rows of the date name? From then on every surface tells the flight
- * from the flown record; before it, none does.
+ * Where the flight may leave from on a date: the asked leg's airport, else each
+ * airport on the number's known routes and on its rows of the date. All of
+ * them: a number can have more legs than a page lists, and leave tonight from
+ * an airport that is new to it.
+ */
+export function flightLeavesFrom(
+  reader: RouteReader,
+  lookupVariants: string[],
+  leg: { origin?: string } | undefined,
+  rows: readonly Pick<AssignmentLogRow, "departure_airport">[]
+): string[] {
+  if (leg?.origin) return [leg.origin];
+  const routes = reader.getFlightRoutePairs(lookupVariants, Number.POSITIVE_INFINITY);
+  return [...new Set([...routes, ...rows].map((r) => toIata(r.departure_airport)))];
+}
+
+/**
+ * Has the date ended everywhere the flight may have left from
+ * (flightLeavesFrom)? From then on every surface tells the flight from the
+ * flown record; before it, none does.
  */
 export function flightDateOver(
-  reader: Pick<ScopedReader, "getFlightRoutePairs">,
+  reader: RouteReader,
   lookupVariants: string[],
   { date, daysOut, now }: { date: string; daysOut: number; now: number },
   leg: { origin?: string } | undefined,
-  history: () => readonly Pick<AssignmentLogRow, "departure_airport">[]
+  rows: readonly Pick<AssignmentLogRow, "departure_airport">[]
 ): boolean {
   if (daysOut > 0) return false;
-  const routes = leg?.origin
-    ? [leg.origin]
-    : reader.getFlightRoutePairs(lookupVariants).map((r) => r.departure_airport);
-  const from = routes.length > 0 ? routes : history().map((r) => r.departure_airport);
-  const zones = [...new Set(from)].flatMap((airport) => airportTimezone(airport) ?? []);
+  const zones = flightLeavesFrom(reader, lookupVariants, leg, rows).flatMap(
+    (airport) => airportTimezone(airport) ?? []
+  );
   return datePassed({ date, daysOut, nowSec: now, originZone: zones[0], otherZones: zones });
 }
 

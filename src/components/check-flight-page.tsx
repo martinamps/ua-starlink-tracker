@@ -201,7 +201,9 @@ export function answerContext(
     ? []
     : [
         ...new Set(
-          (flight?.routes ?? []).map((r) => airportTimezone(r.departure_airport) ?? originZone)
+          (dated.leavesFrom ?? (flight?.routes ?? []).map((r) => r.departure_airport)).map(
+            (airport) => airportTimezone(airport) ?? originZone
+          )
         ),
       ].filter((zone): zone is string => !!zone && zone !== originZone);
   const partners = site.features.tailPages ? (cfg.operatingPartners ?? []) : [];

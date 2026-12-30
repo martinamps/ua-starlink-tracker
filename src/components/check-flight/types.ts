@@ -360,6 +360,9 @@ export interface DatedAnswer {
    * the browser re-check asks the API for the same leg. */
   leg?: { origin?: string; destination?: string };
   body: CheckFlightBody;
+  /** Every airport the flight may leave from on the date (flightLeavesFrom),
+   * so the page's date ends when the calendar's and the APIs' does. */
+  leavesFrom?: string[];
   /** With no leg chosen: the date's legs the answer may not cover (flightDayLegs). */
   dayLegs?: DayLeg[];
   /** A change of aircraft on the answered departure, from our own log. */
