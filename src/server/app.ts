@@ -4669,6 +4669,7 @@ function airlineInstallRate(
       // a programme's headline: such a site states no day from them.
       dayCounts: programme ? [] : r.getDayCounts(),
       ownChart,
+      quietSince: r.getListQuietSince(),
       nowMs,
     }),
   };
@@ -8911,6 +8912,7 @@ function renderFleet(
       airlineCounts,
       installRateHref:
         ctx.site.features.installRatePage && hasInstallRate(ctx) ? "/install-rate" : null,
+      listQuietSince: ctx.reader.getListQuietSince(),
       hangarReplay: replayLink ? replayLink.replay : fleetHangarReplay(ctx, data),
       basemapHref: ROUTES_BASEMAP_HREF,
       scheduleAt: ctx.reader.getNewestScheduleWrite(),
@@ -9689,6 +9691,7 @@ function typeOutlookRef(
     href: served ? `/fleet/${def.slug}` : null,
     outlook,
     now: all.now,
+    quietSince: reader.getListQuietSince(),
   };
 }
 
@@ -10181,7 +10184,7 @@ const timelinePage: Handler = (ctx) => {
     "/timeline",
     {
       siteTitle: `${cfg.shortName} Starlink Rollout Timeline: Every Milestone, Dated`,
-      siteDescription: `${cfg.shortName}'s Starlink rollout, dated and sourced, from ${formatFactDate(first.date)} to ${starlinkCount.toLocaleString("en-US")} aircraft with Starlink today, plus ${cfg.shortName}'s stated targets.`,
+      siteDescription: `${cfg.shortName}'s Starlink rollout, dated and sourced, from ${formatFactDate(first.date)} to ${starlinkCount.toLocaleString("en-US")} aircraft with Starlink ${pace.stats.quietSince ? `on ${longDate(pace.stats.quietSince)}` : "today"}, plus ${cfg.shortName}'s stated targets.`,
       keywords: `${cfg.name.toLowerCase()} starlink rollout, ${cfg.shortName.toLowerCase()} starlink timeline, when will ${cfg.shortName.toLowerCase()} have starlink, ${cfg.shortName.toLowerCase()} starlink schedule`,
       ogTitle: `${cfg.shortName} Starlink Rollout Timeline`,
       ogDescription: `Every dated milestone in the ${cfg.name} Starlink rollout, plus stated targets and the live equipped-aircraft count.`,
@@ -10471,6 +10474,7 @@ const isStarlinkFreePage: Handler = (ctx) => {
     {
       starlinkCount: ctx.reader.getStarlinkPlanes().length,
       totalCount: ctx.reader.getTotalCount(),
+      quietSince: ctx.reader.getListQuietSince(),
       ...(ctx.site.features.flownAnswer
         ? { flownSince: ctx.reader.getOldestAssignmentDate() }
         : {}),
@@ -11367,10 +11371,18 @@ const homePage: Handler = async (ctx) => {
   const flightsByTail = groupEquippedFlightsByTail(starlink, reader.getUpcomingFlights());
   const nowMs = Date.now();
   const daily = isHub ? [] : reader.getDailyInstalls();
+  const listQuietSince = reader.getListQuietSince();
   // The same measured pace /install-rate publishes, so the two never disagree.
   const installRate = isHub
     ? null
-    : computeInstallRate({ daily, equipped: starlink.length, total, targets: [], nowMs });
+    : computeInstallRate({
+        daily,
+        equipped: starlink.length,
+        total,
+        targets: [],
+        quietSince: listQuietSince,
+        nowMs,
+      });
   const installsPerMonth = installRate?.paceMonthly ?? null;
   const installsPaceWindow = installRate ? paceWindowSpan(installRate) : undefined;
   // Each stated target as /install-rate reads it, so the home answer gives a
@@ -11415,6 +11427,7 @@ const homePage: Handler = async (ctx) => {
         installsPaceWindow,
         targets,
         weeklyInstalls: weekly,
+        listQuietSince,
         flightsByTail,
         airportDepartures: reader.getAirportDepartures(),
         airportHref: indexedAirportHref(ctx),
@@ -11465,6 +11478,7 @@ const homePage: Handler = async (ctx) => {
     targets,
     installs30d,
     weeklyInstalls: weekly,
+    listQuietSince,
     lastUpdated,
     perAirline: isHub ? perAirlineStats : undefined,
     programme,
@@ -11637,7 +11651,7 @@ function paceDayAhead(ctx: RequestContext, r: SharePictureRequest): boolean {
 }
 
 function pictureDate(ctx: RequestContext, picture: SharePicture | null): string | null {
-  return picture?.asOf !== undefined ? picture.asOf : sharePictureDate(ctx.reader.getCountedAt());
+  return picture?.asOf !== undefined ? picture.asOf : sharePictureDate(ctx.reader.getCountReadAt());
 }
 
 const SHARE_PICTURE_TTL_SEC = 900;

@@ -15,6 +15,7 @@ import { whenAnswer } from "./install-rate-page";
 import type { Link } from "./layout";
 import { LINK, PageHeader, PageShell, Section, StatInline, WRAP_AT_LARGE_TEXT } from "./layout";
 import type { MonthSummary } from "./month-account-links";
+import { quietListSentence } from "./quiet-list";
 import { standingSentence } from "./target-words";
 import { yearLinkLabel, yearPath } from "./timeline-year-page";
 import { fmt, longSourceDate, pct } from "./ui/format";
@@ -159,6 +160,7 @@ export default function TimelinePage({
               <>
                 About <StatInline n={Math.round(stats.paceMonthly)} /> installs a month (
                 {paceWindowSpan(stats)}).
+                {stats.quietSince && ` ${quietListSentence(stats.quietSince)}`}
               </>
             ) : undefined
           }

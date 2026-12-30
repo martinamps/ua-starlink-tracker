@@ -33,6 +33,7 @@ import {
   WRAP_AT_LARGE_TEXT,
 } from "./layout";
 import { MonthAccountLinks, type MonthSummary } from "./month-account-links";
+import { quietListSentence } from "./quiet-list";
 import {
   byDay,
   citedStanding,
@@ -294,6 +295,7 @@ function AirlineSection({ a }: { a: AirlineInstallRate }) {
             <MonthlyInstallsBars stats={stats} accent={a.accentColor} />
             <p className="mt-2 text-xs text-muted">
               An aircraft counts in the month it joined our list.
+              {stats.quietSince && ` ${quietListSentence(stats.quietSince)}`}
               {partlyByType(AIRLINES[a.code]) &&
                 " Left out are the ones we count by aircraft type, which have no such date, and the ones that came with a list's first import."}
             </p>
