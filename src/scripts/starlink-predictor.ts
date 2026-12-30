@@ -31,8 +31,9 @@ import { type SubfleetOnRoute, subfleetOnRoutes } from "../airlines/announced-su
 import {
   buildAirlineFlightNumberVariants,
   canonicalPermalinkFor,
-  ensureAirlinePrefix,
   inferSubfleet,
+  isOperatorsOwnFlight,
+  rowFlightNumber,
   slotFlightKey,
 } from "../airlines/flight-number";
 import { isPartnerNumber, partnerWifiUnknown } from "../airlines/partner-numbers";
@@ -165,7 +166,7 @@ import {
 // observations — its fleet split and priors are UA-bound by design.
 const UA_CFG = AIRLINES.UA;
 const uaSubfleet = (fn: string) => inferSubfleet(UA_CFG, fn) as "express" | "mainline" | "unknown";
-const uaPrefix = (fn: string) => ensureAirlinePrefix(UA_CFG, fn);
+const uaPrefix = (fn: string) => rowFlightNumber(UA_CFG, fn);
 
 /** A family's swap pool: the share of its body class's recent departures
  * flown on Starlink (withSwapPool). Undefined leaves the family out. */
@@ -3414,7 +3415,7 @@ export function compareRouteForAirline(
   }
   // flight_routes has no airline column, so the prefix glob would attribute
   // shared-regional rows (OO/SKW for SkyWest, ENY/PDT etc.) to UA. flight_routes
-  // is written via ensureAirlinePrefix → marketing IATA, so iata+icao is enough.
+  // is written via rowFlightNumber → marketing IATA, so iata+icao is enough.
   const prefixes = [cfg.iata, cfg.icao];
 
   // ---- 1. Type-deterministic carriers (HA today) ----
@@ -5991,7 +5992,8 @@ const NO_SCHEDULE: LoggedSchedule = { pairs: new Map(), starlinkDepartures: [], 
  * 15 minutes), so the planner can time each leg it prices without a query.
  */
 function loggedSchedule(reader: ScopedReader): LoggedSchedule {
-  if (reader.scope === "ALL" || !AIRLINES[reader.scope]?.flightHistoryModel) return NO_SCHEDULE;
+  const cfg = reader.scope === "ALL" ? undefined : AIRLINES[reader.scope];
+  if (!cfg?.flightHistoryModel) return NO_SCHEDULE;
   const index = legIndex(reader);
   if (index.schedule) return index.schedule;
   const perDay = new Map<string, RouteFlightLeg>();
@@ -6012,6 +6014,8 @@ function loggedSchedule(reader: ScopedReader): LoggedSchedule {
   type PairSoFar = { blocks: number[]; departures: LoggedPair["departures"] };
   const acc = new Map<string, PairSoFar>();
   for (const l of perDay.values()) {
+    // An operator's own flight (SKW644) is no nonstop that anybody can book.
+    if (isOperatorsOwnFlight(cfg, l.flight_number)) continue;
     const pair = pairOf(l);
     const a: PairSoFar = acc.get(pair) ?? { blocks: [], departures: new Map() };
     const byDate = a.departures.get(l.flight_number) ?? new Map<string, LoggedDeparture>();

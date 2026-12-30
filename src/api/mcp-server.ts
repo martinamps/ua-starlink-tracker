@@ -29,6 +29,7 @@ import {
   detectAirline,
   ensureAirlinePrefix,
   inferSubfleet,
+  isOperatorsOwnFlight,
   marketingFlightNumber,
   normalizeAirlineFlightNumber,
   toolFlightInput,
@@ -4096,7 +4097,10 @@ function toolSearchStarlinkFlights(
     .untilWrite("searchSlots", () =>
       reader
         .getDepartureSlots({ from: now + 1, to: now + SEARCH_HORIZON_SEC, partners: true })
-        .filter((f) => f.equipped === 1)
+        .filter((f) => {
+          const cfg = AIRLINES[f.airline];
+          return f.equipped === 1 && !(cfg && isOperatorsOwnFlight(cfg, f.flight_number));
+        })
     )
     .filter((f) => f.departure_time > now);
 

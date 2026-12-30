@@ -16,10 +16,11 @@ import {
   CACHEABLE_FLIGHT_NUMBER,
   CANONICAL_FLIGHT_PERMALINK,
   canonicalPermalinkFor,
-  ensureAirlinePrefix,
   inferSubfleet,
+  isOperatorsOwnFlight,
   marketingFlightNumber,
   permalinkFlightNumber,
+  rowFlightNumber,
   slotFlightKey,
   slotFlightPrefixes,
 } from "../airlines/flight-number";
@@ -234,7 +235,7 @@ import {
   regionalFlapSql,
   uncountedReason,
 } from "./sql/listed-not-counted";
-import { heldOnFutureTabSql } from "./sql/sightings";
+import { OWN_NUMBERS, heldOnFutureTabSql } from "./sql/sightings";
 import {
   DAY_SEC,
   DEPARTURE_WINDOW_HOURS,
@@ -3375,7 +3376,7 @@ export function updateFlights(
     for (const flight of flights) {
       if (!flight.flight_number || !flight.departure_airport || !flight.arrival_airport) continue;
       const normalized = cfg
-        ? ensureAirlinePrefix(cfg, flight.flight_number)
+        ? rowFlightNumber(cfg, flight.flight_number)
         : flight.flight_number.trim().toUpperCase();
       const dur =
         flight.arrival_time > flight.departure_time &&
@@ -3699,6 +3700,14 @@ export interface RouteFlightRow {
   route_obs: number;
 }
 
+/** Leaves out the flights that the one airline read doesn't sell, a regional
+ * operator's own (SKW644): no answer for a trip may offer one. */
+function sold<R extends { flight_number: string }>(rows: R[], airline?: AirlineFilter): R[] {
+  const codes = airlineCodes(airline);
+  const cfg = codes.length === 1 ? AIRLINES[codes[0]] : undefined;
+  return cfg ? rows.filter((r) => !isOperatorsOwnFlight(cfg, r.flight_number)) : rows;
+}
+
 export function getRouteFlights(
   db: Database,
   origin: string | null,
@@ -3717,11 +3726,12 @@ export function getRouteFlights(
     params.push(destination);
   }
   const q = withAirline(sql, airline, "", params);
-  return db
+  const rows = db
     .query(
       `${q.sql} GROUP BY flight_number, departure_airport, arrival_airport ORDER BY route_obs DESC`
     )
     .all(...q.params) as RouteFlightRow[];
+  return sold(rows, airline);
 }
 
 export interface RouteGraphEdge {
@@ -3742,9 +3752,10 @@ export function getRouteGraphEdges(db: Database, airline?: AirlineFilter): Route
      FROM upcoming_flights WHERE 1=1`,
     airline
   );
-  return db
+  const rows = db
     .query(`${q.sql} GROUP BY flight_number, departure_airport, arrival_airport`)
     .all(...q.params) as RouteGraphEdge[];
+  return sold(rows, airline);
 }
 
 export interface RouteGraphSighting {
@@ -3993,9 +4004,8 @@ export function getDirectRouteEdge(
     "",
     [origin, destination]
   );
-  return db
-    .query(`${q.sql} GROUP BY flight_number LIMIT 1`)
-    .get(...q.params) as DirectRouteEdge | null;
+  const rows = db.query(`${q.sql} GROUP BY flight_number`).all(...q.params) as DirectRouteEdge[];
+  return sold(rows, airline)[0] ?? null;
 }
 
 export interface RouteEntryRow {
@@ -4725,7 +4735,7 @@ export function getRouteFlightNumbers(
   // Partners included: AS832 on a Hawaiian A330 is stored on an HA row and is
   // still an Alaska departure on this pair, as departure slots count it.
   const scope = slotScope(airline, true);
-  const live = db
+  const scheduled = db
     .query(
       `SELECT uf.flight_number, uf.airline, COUNT(*) AS times,
               CAST(AVG(uf.arrival_time - uf.departure_time) AS INTEGER) AS duration_sec
@@ -4740,6 +4750,7 @@ export function getRouteFlightNumbers(
     times: number;
     duration_sec: number | null;
   }>;
+  const live = sold(scheduled, airline);
 
   // Marketing numbers only, normalized the same way getSitemapFlights does.
   // upcoming_flights also carries operating-carrier numbers (SKW4726 for a
@@ -10537,7 +10548,16 @@ function slotFlightSql(col: string, airlineCol: string): string {
   const cases = slotFlightPrefixes().map(({ prefix, marketing, fallback }) => {
     const rest = `substr(${col}, ${prefix.length + 1})`;
     const iata = marketing ? `'${marketing}'` : `COALESCE(${rowIata}, '${fallback}')`;
-    return `WHEN ${col} GLOB '${prefix}[0-9]*' AND ${rest} NOT GLOB '*[^0-9]*'
+    // soldForOperator's rule.
+    const sold = marketing
+      ? ""
+      : Object.entries(OWN_NUMBERS)
+          .map(
+            ([own, { expressFirst, last }]) => `
+          AND (${iata} IS NOT '${own}' OR CAST(${rest} AS INTEGER) BETWEEN ${expressFirst} AND ${last})`
+          )
+          .join("");
+    return `WHEN ${col} GLOB '${prefix}[0-9]*' AND ${rest} NOT GLOB '*[^0-9]*'${sold}
           THEN ${iata} || CAST(${rest} AS INTEGER)`;
   });
   return `CASE ${cases.join("\n        ")} ELSE ${col} END`;

@@ -50,6 +50,12 @@ describe("slot flight key", () => {
     "AS832",
     "QXE2304",
     "SKW302M",
+    "SKW644",
+    "OO0644",
+    "RPA2999",
+    "GJS3000",
+    "SKW6379",
+    "SKW6380",
     "KL1234",
     "UA",
   ];
@@ -63,6 +69,13 @@ describe("slot flight key", () => {
     expect(slotFlightKey("ASA832")).toBe(slotFlightKey("AS832"));
     expect(slotFlightKey("SKW302M")).toBe("SKW302M");
     expect(slotFlightKey(null)).toBeNull();
+  });
+
+  test("an operator's flight outside United's Express numbers is no flight of United's", () => {
+    for (const fn of ["SKW644", "OO0644", "RPA2999", "SKW6380"]) expect(slotFlightKey(fn)).toBe(fn);
+    expect(slotFlightKey("GJS3000")).toBe("UA3000");
+    expect(slotFlightKey("SKW6379")).toBe("UA6379");
+    expect(slotFlightKey("SKW2304", "AS")).toBe("AS2304");
   });
 
   test("the SQL key agrees with the TS key for every spelling", () => {
