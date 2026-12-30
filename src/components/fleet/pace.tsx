@@ -1,17 +1,22 @@
 import { type CSSProperties, Fragment } from "react";
 import type { FleetPageData } from "../../types";
 import { Section } from "../layout";
+import { quietListSentence } from "../quiet-list";
 import { fmt, monthDay } from "../ui/format";
 
 export function InstallPaceSection({
   pace,
   projectionHref,
+  quietSince,
 }: {
   pace: FleetPageData["installPace"];
   /** /install-rate when this host serves it: the monthly pace against the
    * airline's stated targets. The link promises no more than that page gives,
    * and that page states no finish date of ours. */
   projectionHref?: string | null;
+  /** The last day the list or the count grew, once it has gone quiet
+   * (getListQuietSince). */
+  quietSince?: string | null;
 }) {
   if (!pace || pace.weeks.length === 0) return null;
   const totalRecent = pace.weeks.reduce((s, w) => s + w.installs, 0);
@@ -29,7 +34,7 @@ export function InstallPaceSection({
       dek={
         <>
           Aircraft added per week: {fmt(totalRecent)} in the last {pace.weeks.length} weeks, this
-          week so far included.
+          week so far included.{quietSince && ` ${quietListSentence(quietSince)}`}
         </>
       }
     >

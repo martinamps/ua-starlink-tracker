@@ -17,7 +17,7 @@ import { airportPlaceName } from "../../utils/airport-places";
 import { excludeMassWriteDays } from "../../utils/install-rate";
 import { Sparkline } from "../charts/sparkline";
 import { LINK, Panel, SECTION_WIDE, StatInline } from "../layout";
-import { fmt, pct } from "../ui/format";
+import { fmt, longDate, pct } from "../ui/format";
 import { Meter } from "../ui/meter";
 
 interface RolloutSegment {
@@ -78,7 +78,7 @@ function StackedBar({ segments, total }: { segments: RolloutSegment[]; total: nu
   );
 }
 
-function WeeklySparkline({ values }: { values: number[] }) {
+function WeeklySparkline({ values, quietSince }: { values: number[]; quietSince?: string | null }) {
   if (values.length < 2 || values.every((v) => v === 0)) return null;
   const last = values[values.length - 1];
   return (
@@ -89,7 +89,13 @@ function WeeklySparkline({ values }: { values: number[] }) {
       />{" "}
       <figcaption className="mt-1 text-xs text-muted">
         Added per week, last {values.length} weeks ·{" "}
-        <span className="tabular-nums">{fmt(last)}</span> this week so far
+        {quietSince ? (
+          <>none since {longDate(quietSince)}</>
+        ) : (
+          <>
+            <span className="tabular-nums">{fmt(last)}</span> this week so far
+          </>
+        )}
       </figcaption>
     </figure>
   );
@@ -235,7 +241,7 @@ export function RolloutPanel({
         </ul>
       </div>{" "}
       {children && <div className="sm:col-span-2">{children}</div>}{" "}
-      {weekly && <WeeklySparkline values={weekly} />}
+      {weekly && <WeeklySparkline values={weekly} quietSince={stats.listQuietSince} />}
     </Panel>
   );
 }

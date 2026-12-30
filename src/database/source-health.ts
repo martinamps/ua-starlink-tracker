@@ -297,6 +297,31 @@ function updateSourceState(
   return state;
 }
 
+/**
+ * How many checks in a row have to end without a reading before united.com
+ * counts as refusing us. It is there for a server that was itself away: after
+ * a night off, the hours since the last reading say nothing of the site, and
+ * one failed check on the way back is not a refusal.
+ */
+export const STEADY_REFUSAL_FAILURES = 20;
+
+/**
+ * united.com is refusing us steadily: no check has read a page for the hours
+ * after which the source counts as quiet, and at least
+ * STEADY_REFUSAL_FAILURES have tried. The check budget then allows one a day.
+ *
+ * From 30 Sep to 25 Dec 2026 the site never let three hours pass without a
+ * reading, and at most 7 checks failed in a day. An ordinary fault stays far
+ * short of both. One reading ends it: the count of failures starts again at 0.
+ * Both figures are kept in `meta`, so a restart changes nothing.
+ */
+export function unitedRefusesUs(db: Database, now = Date.now()): boolean {
+  const state = readSourceState(db, "united_site", "UA");
+  if (!state || state.failuresSinceSuccess < STEADY_REFUSAL_FAILURES) return false;
+  const quietMs = SOURCES.united_site.quietAfterHours * 3600 * 1000;
+  return now - (state.lastSuccessAt ?? state.firstSeenAt) > quietMs;
+}
+
 // A job's own work must never fail because its health report did.
 function guarded(what: string, fn: () => void): void {
   try {
