@@ -41,6 +41,7 @@ import { startFleetProgressJob } from "./src/scripts/fleet-progress";
 import { startFleetProgressTailsJob } from "./src/scripts/fleet-progress-tails";
 import { startFleetSync } from "./src/scripts/fleet-sync";
 import { ensureIndexNowKey, indexNowOn } from "./src/scripts/indexnow";
+import { startListNoticeJob } from "./src/scripts/list-notice";
 import { startOddsCalibrationJob } from "./src/scripts/odds-calibration";
 import { startQatarScheduleIngester } from "./src/scripts/qatar-schedule-ingester";
 import { startRouteBacktestJob } from "./src/scripts/route-backtest";
@@ -206,6 +207,8 @@ if (JOBS_ENABLED) {
   // one Slack notice when a source passes its quiet threshold, one when it
   // returns (the freshness gauges above have no memory and no voice).
   track(startSourceHealthJob(db));
+  // The same kind of notice when no plane has joined a list for too long.
+  track(startListNoticeJob(db));
 
   track(
     startJob({

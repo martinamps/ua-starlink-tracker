@@ -1390,6 +1390,8 @@ max(last_15m):max:starlink.source.quiet{*} by {source,airline} >= 1
 
 Set it to notify on missing data after 30 minutes: the sweep emits every 5, so silence means the server or its jobs are down.
 
+A list can also stand still while every read of it succeeds. When no plane has joined United's list or count for more than seven days (`getListQuietSince` in `src/database/count-date.ts`, the rule by which the pages then date the count), the server posts one notice of the same kind and one more when planes join again (`src/scripts/list-notice.ts`, every 5 minutes). Its record is `UA:list_quiet` in `meta`, and it sends `starlink.source.quiet{source:list_growth,airline:united}`, so the monitor above covers it. From October to December 2026 planes joined four days apart at most, but for one gap of eight that ended on 4 November. No other airline has one: their lists stand still for months in the ordinary way.
+
 While a source behind an airline's pages is quiet (`sheet_scrape`, `united_site`, `flight_schedule`, `fleet_roster`, `alaska_site`, `alaska_tracker`, `qatar_schedule`), that airline's "last updated" date is held at the source's last good read.
 
 ### The stored day's count
