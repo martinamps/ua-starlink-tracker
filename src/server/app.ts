@@ -169,7 +169,14 @@ import { storedMainlineEvidence } from "../database/airline-count";
 import { nextLocalDay } from "../database/airports";
 import { utcDay } from "../database/chart-bounds";
 
-import { AHEAD_SHARES, noAhead, oldReadNote, yesAhead } from "../airlines/ahead-shares";
+import {
+  AHEAD_SHARES,
+  noAhead,
+  noScheduleNote,
+  oldListNote,
+  oldReadNote,
+  yesAhead,
+} from "../airlines/ahead-shares";
 import {
   RETIRED_CODE_NOTES,
   retiredCodeNote,
@@ -7905,7 +7912,8 @@ export function routeMetaDescription(
   cfg: AirlineConfig,
   board: RouteFlightBoard,
   flightNumbers: string[],
-  max = META_DESCRIPTION_MAX
+  max = META_DESCRIPTION_MAX,
+  oldRead?: number
 ): string {
   const named = routePairLabel(board.origin, board.destination);
   const codes = `${board.origin} to ${board.destination}`;
@@ -7914,12 +7922,12 @@ export function routeMetaDescription(
   const from = airportSpokenPlace(board.origin);
   const to = airportSpokenPlace(board.destination);
   const cities = from && to && from !== to ? `${from} to ${to}` : null;
+  const told = (pair: string, nextFlight: boolean) =>
+    routeDescription(cfg, board, flightNumbers, pair, nextFlight, oldRead);
   return (
-    [
-      routeDescription(cfg, board, flightNumbers, named, true),
-      ...(cities ? [routeDescription(cfg, board, flightNumbers, cities, true)] : []),
-      routeDescription(cfg, board, flightNumbers, named, false),
-    ].find((t) => t.length <= max) ?? routeDescription(cfg, board, flightNumbers, codes, true)
+    [told(named, true), ...(cities ? [told(cities, true)] : []), told(named, false)].find(
+      (t) => t.length <= max
+    ) ?? told(codes, true)
   );
 }
 
@@ -7936,7 +7944,8 @@ function routeDescription(
   board: RouteFlightBoard,
   flightNumbers: string[],
   pair: string,
-  nextFlight: boolean
+  nextFlight: boolean,
+  oldRead?: number
 ): string {
   const n = board.flights.length;
   if (n === 0) {
@@ -7954,7 +7963,8 @@ function routeDescription(
   }
   const nonstops = `${n === 1 ? "the" : n === 2 ? "both" : `all ${fmt(n)}`} ${cfg.shortName} ${pair} nonstop${n === 1 ? "" : "s"}`;
   const odds = `Starlink odds for ${nonstops} seen in the past week.`;
-  if (board.date) return odds;
+  // Nor does an old schedule count the coming flights: the page dates its own.
+  if (board.date || oldRead) return odds;
   const assigned = upcomingStarlink(board);
   if (assigned.length === 0) {
     const plane = chartHedged(board) ? "known Starlink plane" : "Starlink plane";
@@ -7997,12 +8007,15 @@ function routeDescription(
  * showing no plane mostly has one we don't follow. Where a row's odds rest on
  * the airline's chart, the planes it can't name may still have Starlink, so a
  * "none" speaks only for the planes we know have it. Undated boards only: a
- * board filtered to one day answers for that day in its own rows.
+ * board filtered to one day answers for that day in its own rows. From a
+ * schedule last read at `oldRead` its count is a floor and is dated, and none
+ * left is no "none", as on the airports' pages.
  */
 export function routeLead(
   cfg: AirlineConfig,
   board: RouteFlightBoard,
-  nowSec: number = unixNow()
+  nowSec: number = unixNow(),
+  oldRead?: number
 ): string | null {
   const n = board.flights.length;
   if (n === 0 || board.date) return null;
@@ -8019,15 +8032,22 @@ export function routeLead(
     );
     const next = `${assigned[0].fn} on ${at.date} at ${at.time}${unverifiedPlane(assigned[0])}`;
     const probably = assigned.every((a) => a.probably) ? "probably " : "";
+    const dated = oldRead ? ` ${oldListNote(assigned[0].t, oldRead, nowSec)}` : "";
     if (n === 1)
-      return `${asOf}, the only ${nonstops} ${probably}has a Starlink plane assigned ${window}: ${next}.`;
+      return `${asOf}, the only ${nonstops} ${probably}has a Starlink plane assigned ${window}: ${next}.${dated}`;
     const k = assigned.length;
-    const which = k < n ? `${fmt(k)} of the ${fmt(n)}` : n === 2 ? "both" : `all ${fmt(n)}`;
-    return `${asOf}, ${which} ${nonstops} ${probably}${k === 1 ? "has" : "have"} a Starlink plane assigned ${window}. The next is ${next}.`;
+    const which =
+      k < n
+        ? `${oldRead ? "at least " : ""}${fmt(k)} of the ${fmt(n)}`
+        : n === 2
+          ? "both"
+          : `all ${fmt(n)}`;
+    return `${asOf}, ${which} ${nonstops} ${probably}${k === 1 ? "has" : "have"} a Starlink plane assigned ${window}. The next is ${next}.${dated}`;
   }
   const plane = chartHedged(board) ? "known Starlink plane" : "Starlink plane";
-  const none =
-    n === 1
+  const none = oldRead
+    ? noScheduleNote(`${cfg.shortName} flights from ${pair}`, oldRead)
+    : n === 1
       ? `${asOf}, the only ${nonstops} has no ${plane} assigned ${window}.`
       : `${asOf}, none of the ${fmt(n)} ${nonstops} has a ${plane} assigned ${window}.`;
   const best = bestOddsRow(board);
@@ -8065,7 +8085,13 @@ function routePageMeta(
   const { origin, destination } = board;
   const pair = `${origin} to ${destination}`;
   const named = routePairLabel(origin, destination);
-  const description = routeMetaDescription(cfg, board, flightNumbers);
+  const description = routeMetaDescription(
+    cfg,
+    board,
+    flightNumbers,
+    META_DESCRIPTION_MAX,
+    ctx.reader.getOldScheduleRead()
+  );
   return {
     siteTitle: routeTitle(cfg.shortName, origin, destination),
     siteDescription: description,
@@ -8530,7 +8556,7 @@ const routePlannerPage: Handler = (ctx) => {
         destination: parsed.destination,
         board,
         unusedDate: dateNote ? { day, note: dateNote } : null,
-        lead: routeLead(cfg, board),
+        lead: routeLead(cfg, board, unixNow(), ctx.reader.getOldScheduleRead()),
         flightNumbers,
         reverseLinkable,
         airportLinks,
@@ -9787,6 +9813,7 @@ function routeNetwork(reader: ScopedReader): RouteNetwork {
 
 const routesPage: Handler = (ctx) => {
   const schedule = ctx.reader.getRouteStarlinkSchedule();
+  const oldRead = ctx.reader.getOldScheduleRead();
   // ItemList over the live-window route rows; URLs only where the route pages
   // actually serve (routePlannerPage can lag routesPage on a new tenant).
   const routesJsonLd = jsonLdBlock({
@@ -9810,15 +9837,24 @@ const routesPage: Handler = (ctx) => {
     ctx,
     RoutesPage,
     "/routes",
-    { ...subPageMeta(ctx, "routes"), pageJsonLd: routesJsonLd },
+    // The list carries no date, so an old schedule gives none.
+    {
+      ...subPageMeta(ctx, "routes"),
+      ...(oldRead ? {} : { pageJsonLd: routesJsonLd }),
+    },
     {
       schedule,
+      oldRead,
       airports: ctx.reader.getAirportDepartures(),
-      ranking: ctx.site.features.airportPages
-        ? buildAirportRanking(siteAirline(ctx.site), ctx.reader)
-        : undefined,
+      // By each airport's own today and tomorrow, which an old schedule, or one
+      // back from a silence that day, doesn't cover: the busiest airports of
+      // the window take its place.
+      ranking:
+        ctx.site.features.airportPages && !oldRead && !ctx.reader.todayHasGap()
+          ? buildAirportRanking(siteAirline(ctx.site), ctx.reader)
+          : undefined,
       popularFlights,
-      stamp: pageStamp(ctx.reader),
+      stamp: pageStamp(ctx.reader, oldRead),
       airportHref: indexedAirportHref(ctx),
       network: routeNetwork(ctx.reader),
       basemapHref: ROUTES_BASEMAP_HREF,
@@ -9920,7 +9956,7 @@ const airportPage: Handler = (ctx) => {
     AirportPage,
     canonicalPath,
     airportPageMeta(ctx, cfg, board),
-    { board, stamp: pageStamp(ctx.reader) },
+    { board, stamp: pageStamp(ctx.reader, board.old?.read) },
     200,
     board.today?.date
   );

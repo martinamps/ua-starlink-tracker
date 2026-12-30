@@ -35,7 +35,7 @@ const TAIL = "N27419";
 const DEPARTS = NOW + 3 * HOUR;
 const OLD = NOW - 26 * HOUR;
 const FRESH = NOW - 4 * HOUR;
-const READ = `our last look at the schedule was ${utcDayTime(OLD)}`;
+const READ = `our last look at this flight's schedule was ${utcDayTime(OLD)}`;
 
 let db: Database;
 beforeEach(() => {
@@ -124,7 +124,9 @@ describe("a plane read 26 hours ago, on a flight leaving in three", () => {
     const any = await checkAny();
     expect(any).toMatchObject({ hasStarlink: true, schedule_read_at: OLD });
     expect(checkAnyLead(any, false)?.label).toBe("Starlink planned");
-    expect(checkAnyHtml(any, false)).toContain("our last look at the schedule was");
+    expect(checkAnyHtml(any, false).replaceAll("&#39;", "'")).toContain(
+      "our last look at this flight's schedule was"
+    );
   });
 
   test("an assistant is told it is a plan, and how old", async () => {

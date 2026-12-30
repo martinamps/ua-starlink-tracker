@@ -545,6 +545,9 @@ const SCHEMAS: Record<string, Schema> = {
               "Only true: the community fleet sheet lists the aircraft with Starlink, and our own checks don't confirm it. Absent otherwise."
             ),
             past: bool(),
+            schedule_read_at: int(
+              "Unix seconds: when we last read this aircraft down for the flight, set only where that is half a day ago or more. It may have been swapped since. Absent otherwise."
+            ),
             label: str(),
           },
           ["date", "departure_time", "tail_number", "starlink", "past"]
