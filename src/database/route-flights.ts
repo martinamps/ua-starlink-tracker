@@ -304,11 +304,18 @@ export function getFlownRouteNumbers(
   }
   const numbers = [...held].map(([fn, h]) => {
     const days = [...h.days].map((d) => Date.parse(`${d}T00:00:00Z`) / 1000);
-    return { fn, ...h, first_seen_at: Math.min(...days), last_seen_at: Math.max(...days) };
+    return {
+      flight_number: fn,
+      ...h,
+      first_seen_at: Math.min(...days),
+      last_seen_at: Math.max(...days),
+    };
   });
   return withoutOneOffFlights(db, airline, origin, destination, numbers)
-    .filter((h) => historyCorroborated(cfg, h.fn, { times: h.days.size, durationSec: h.block }))
-    .map((h) => h.fn);
+    .filter((h) =>
+      historyCorroborated(cfg, h.flight_number, { times: h.days.size, durationSec: h.block })
+    )
+    .map((h) => h.flight_number);
 }
 
 /**

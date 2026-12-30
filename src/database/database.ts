@@ -3020,29 +3020,80 @@ export function leftOutOfRouteCensus(
 const ONE_FLIGHT_SPAN_SEC = 3 * DAY_SEC;
 
 /**
- * A pair's records without the flights that nobody could book: a number seen
- * once, over a week ago, on a pair left out of the route census. SkyWest took a
+ * Was every flight we logged of this number on this pair one that nobody could
+ * book? The number and the plane tell: one of United's own jets on an Express
+ * number (mainlineFerrySql), or an operator's jet on a number outside the range
+ * United sells it under (SkyWest's SKW644, stored as UA644). None of the
+ * 2,995,821 United flights in the BTS files of November 2024 to October 2026 is
+ * either. By the plane's type, not its fleet: a tail we first met on a flight
+ * takes its fleet from that flight's number (admitSightedTails). False where
+ * nothing is logged, a plane's type isn't known, or the airline has no number
+ * range on file.
+ */
+function onlyUnsoldFlights(
+  db: Database,
+  airline: string,
+  flightNumber: string,
+  origin: string,
+  destination: string
+): boolean {
+  const cfg = AIRLINES[airline];
+  const own = OWN_NUMBERS[airline];
+  if (!cfg || !own) return false;
+  const arm = (table: string) =>
+    `SELECT tail_number FROM ${table}
+     WHERE airline = ?4 AND flight_number = ?1
+       AND departure_airport = ?2 AND arrival_airport = ?3`;
+  const flights = db
+    .query(
+      `SELECT ${tailAircraftTypeSql("l.tail_number", "?4")} AS type
+       FROM (${arm("flight_assignment_log")} UNION ALL ${arm("flown_assignments")}) l`
+    )
+    .all(flightNumber, origin, destination, airline) as { type: string | null }[];
+  const n = Number.parseInt(flightNumber.slice(cfg.iata.length), 10);
+  const unsold = {
+    express: n < own.expressFirst || n > own.last,
+    mainline: n >= 3100 && n <= 6999,
+  } as Record<string, boolean>;
+  return (
+    flights.length > 0 &&
+    flights.every((f) => f.type !== null && unsold[cfg.classifyFleet?.(f.type) ?? ""])
+  );
+}
+
+/**
+ * A pair's records without the flights that nobody could book. SkyWest took a
  * new jet home from Northwest Arkansas to Tucson, stored as UA644, and
- * assistants went on calling it an occasional nonstop.
+ * assistants went on calling it an occasional nonstop. A number leaves when it
+ * was seen once (all within ONE_FLIGHT_SPAN_SEC), over a week ago, on a pair
+ * left out of the route census, and either its plane says that nobody could
+ * book it (onlyUnsoldFlights) or the census holds a month after the last
+ * sighting's.
  *
- * Seen once alone won't do: we follow Starlink planes, so a daily flight mostly
- * on other planes looks the same. Of 2,989 numbers seen once and then not for a
- * week (24 Nov to 29 Dec 2026), 858 came back; of the 45 on such pairs, none.
+ * Seen once on such a pair won't do alone: the census runs two to three months
+ * behind, and we follow Starlink planes, so a route just begun and flown daily
+ * on other planes looks the same (Washington-Lynchburg, begun March 2026).
  * Told by time, not by seen_count, which every poll of one flight raises. The
  * rows stay: the flight's own page still tells of them.
  */
-export function withoutOneOffFlights<T extends { first_seen_at: number; last_seen_at: number }>(
-  db: Database,
-  airline: string,
-  origin: string,
-  destination: string,
-  rows: T[]
-): T[] {
+export function withoutOneOffFlights<
+  T extends { flight_number: string; first_seen_at: number; last_seen_at: number },
+>(db: Database, airline: string, origin: string, destination: string, rows: T[]): T[] {
   const once = (r: T) => r.last_seen_at - r.first_seen_at < ONE_FLIGHT_SPAN_SEC;
   if (airline !== "UA" || !rows.some(once)) return rows;
   if (!leftOutOfRouteCensus(db, origin, destination, unixNow())) return rows;
   const weekAgo = getObservationAnchor(db, airline) - ROUTE_RECENT_SEC;
-  return rows.filter((r) => !once(r) || r.last_seen_at >= weekAgo);
+  const { newest } = db.query("SELECT MAX(month) AS newest FROM bts_monthly_routes").get() as {
+    newest: string;
+  };
+  const monthOf = (sec: number) => new Date(sec * 1000).toISOString().slice(0, 7);
+  return rows.filter(
+    (r) =>
+      !once(r) ||
+      r.last_seen_at >= weekAgo ||
+      (newest <= monthOf(r.last_seen_at) &&
+        !onlyUnsoldFlights(db, airline, r.flight_number, origin, destination))
+  );
 }
 
 export interface HubAirlineStat {
@@ -3888,10 +3939,11 @@ export function getServedRoutePairs(db: Database, airline?: AirlineFilter): Set<
     const glob = flightNumberGlob([cfg.iata, cfg.icao]);
     const rows = db
       .query(
-        `SELECT origin, destination, first_seen_at, last_seen_at FROM flight_routes
+        `SELECT flight_number, origin, destination, first_seen_at, last_seen_at FROM flight_routes
          WHERE ${glob.clause}`
       )
       .all(...glob.params) as Array<{
+      flight_number: string;
       origin: string;
       destination: string;
       first_seen_at: number;

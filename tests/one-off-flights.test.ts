@@ -57,9 +57,14 @@ function flown(db: Database, fn: string, o: string, d: string, at: number) {
   ).run(fn, departureLocalDate(o, at), o, d, at, at + 11700, at, at);
 }
 
+function plane(db: Database, fleet: "express" | "mainline") {
+  addPlane(db, "N644SY", "Starlink", { aircraft: fleet === "express" ? "E175" : "737-900" });
+  db.query("UPDATE starlink_planes SET fleet = ? WHERE TailNumber = 'N644SY'").run(fleet);
+}
+
 function seed(): Database {
   const db = makeFreshDb();
-  addPlane(db, "N644SY", "Starlink", { aircraft: "E175" });
+  plane(db, "express");
   addFleet(db, "N644SY", "confirmed", { aircraftType: "E175" });
   addFlight(db, "N644SY", "UA5212", "XNA", now + 7200, {
     arrivalAirport: "DEN",
@@ -125,10 +130,23 @@ describe("a flight seen once on a pair United doesn't sell", () => {
 });
 
 describe("what stays listed", () => {
-  const kept = (last: number, days: number, o = "SAF", d = "ORD", airline = "UA") => {
+  type Flown = { fn?: string; fleet?: "express" | "mainline" };
+  const kept = (
+    last: number,
+    days: number,
+    o = "SAF",
+    d = "ORD",
+    airline = "UA",
+    { fn = "UA1225", fleet }: Flown = {}
+  ) => {
     const db = makeFreshDb();
     census(db, ["XNA", "DEN"], ["EUG", "ORD"]);
-    route(db, `${airline}1225`, o, d, last, days);
+    const number = airline === "UA" ? fn : `${airline}1225`;
+    route(db, number, o, d, last, days);
+    if (fleet) {
+      plane(db, fleet);
+      flown(db, number, o, d, last);
+    }
     // The airline's newest observation, which the week is counted back from.
     route(db, `${airline}1`, "DEN", "SEA", now, 60);
     const got = getRouteFlightNumbers(db, o, d, airline).flightNumbers.length;
@@ -136,9 +154,63 @@ describe("what stays listed", () => {
     return got === 1;
   };
 
-  test("a route that has just begun, for the board's week", () => {
-    expect(kept(ago(6), ONCE)).toBe(true);
-    expect(kept(ago(8), ONCE)).toBe(false);
+  const ferry = { fn: "UA3876", fleet: "mainline" } as const;
+
+  test("a flight nobody could book, for the board's week", () => {
+    expect(kept(ago(6), ONCE, "AMA", "ORD", "UA", ferry)).toBe(true);
+    expect(kept(ago(8), ONCE, "AMA", "ORD", "UA", ferry)).toBe(false);
+  });
+
+  // Washington-Lynchburg began in March 2026, daily, mostly on planes without
+  // Starlink, and entered the census two months later.
+  test("a route that has just begun, until the census holds a month after it", () => {
+    const daily = { fn: "UA5743", fleet: "express" } as const;
+    expect(kept(ago(20), ONCE, "IAD", "LYH", "UA", daily)).toBe(true);
+    expect(kept(ago(20), ONCE, "IAD", "LYH", "UA", { fn: "UA5743" })).toBe(true);
+    expect(kept(ago(120), ONCE, "IAD", "LYH", "UA", daily)).toBe(false);
+  });
+
+  test("a route begun in the census's newest month", () => {
+    const db = seed();
+    const { month } = db.query("SELECT MAX(month) AS month FROM bts_monthly_routes").get() as {
+      month: string;
+    };
+    route(db, "UA5743", "IAD", "LYH", Date.parse(`${month}-15T12:00:00Z`) / 1000, ONCE);
+    expect(listed(db, "IAD", "LYH")).toEqual(["UA5743"]);
+    db.close();
+  });
+
+  test("a number that a sold flight's plane flew there too", () => {
+    const db = seed();
+    addPlane(db, "N37538", "Starlink");
+    flown(db, "UA644", "XNA", "TUS", ago(11));
+    db.query("UPDATE flown_assignments SET tail_number = 'N37538' WHERE departure_time = ?").run(
+      ago(11)
+    );
+    expect(listed(db, "XNA", "TUS")).toEqual(["UA644"]);
+    db.close();
+  });
+
+  test("a flight whose plane has the wrong fleet on file, no type, or no row", () => {
+    const db = seed();
+    route(db, "UA555", "SFO", "DJT", ago(10), ONCE);
+    flown(db, "UA555", "SFO", "DJT", ago(10));
+    const plane = db.query("UPDATE starlink_planes SET fleet = 'express', Aircraft = ?");
+    const type = db.query("UPDATE united_fleet SET aircraft_type = ?");
+    plane.run("737-900");
+    type.run("737-900");
+    expect(listed(db, "SFO", "DJT")).toEqual(["UA555"]);
+    plane.run("");
+    type.run(null);
+    expect(listed(db, "SFO", "DJT")).toEqual(["UA555"]);
+    db.exec("DELETE FROM starlink_planes; DELETE FROM united_fleet");
+    expect(listed(db, "SFO", "DJT")).toEqual(["UA555"]);
+    db.close();
+  });
+
+  test("a new mainline route on United's own jet, and a replacement flight's number", () => {
+    expect(kept(ago(20), ONCE, "SFO", "DJT", "UA", { fn: "UA555", fleet: "mainline" })).toBe(true);
+    expect(kept(ago(20), ONCE, "MIA", "RSW", "UA", { fn: "UA3010", fleet: "mainline" })).toBe(true);
   });
 
   test("a new route that flew again, however long ago", () => {
