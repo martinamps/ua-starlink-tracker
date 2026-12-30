@@ -1299,7 +1299,7 @@
         "by": "aircraft_type",
         "aircraft_type": null
       },
-      "reason": "It depends on the aircraft. Virgin Atlantic's own page, checked Nov 26, 2026, says that Starlink is now available across its A350 fleet. Of its other aircraft the page says that more get Starlink over time until rollout completes in 2027, and that availability may vary depending on your aircraft and route. We hold no Virgin Atlantic schedule, so a flight number alone can't tell us the aircraft: give the aircraft type your booking shows to get an answer for this flight.",
+      "reason": "It depends on the aircraft. Virgin Atlantic's own page, checked Nov 26, 2026, says that Starlink is now available across its A350 fleet. Of its other aircraft the page says that more get Starlink over time until rollout completes in 2027, and that availability may vary depending on your aircraft and route. Its Boeing 787 page, checked Dec 30, 2026, says that installs on its 787s began in November 2026 and that some 787 flights already have Starlink. We hold no Virgin Atlantic schedule, so a flight number alone can't tell us the aircraft: give the aircraft type your booking shows to get an answer for this flight.",
       "flights": []
     }
   },
@@ -1361,7 +1361,7 @@
         "by": "aircraft_type",
         "aircraft_type": "Boeing 787-9"
       },
-      "reason": "No yes or no for the aircraft type given (Boeing 787-9): that is not a no. Virgin Atlantic's own page, checked Nov 26, 2026, says that Starlink is now available across its A350 fleet. Of its other aircraft the page says that more get Starlink over time until rollout completes in 2027, and that availability may vary depending on your aircraft and route.",
+      "reason": "No yes or no for the aircraft type given (Boeing 787-9): that is not a no. Virgin Atlantic's own page, checked Nov 26, 2026, says that Starlink is now available across its A350 fleet. Of its other aircraft the page says that more get Starlink over time until rollout completes in 2027, and that availability may vary depending on your aircraft and route. Its Boeing 787 page, checked Dec 30, 2026, says that installs on its 787s began in November 2026 and that some 787 flights already have Starlink.",
       "flights": []
     }
   },

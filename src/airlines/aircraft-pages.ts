@@ -40,6 +40,12 @@ export interface AircraftPageDef {
   /** Aliases that name a part of the type with its own section on the page,
    * mapped to that section's id: the find box and the alias URL land on it. */
   sectionAliases?: Readonly<Record<string, string>>;
+  /** The airline plans to retire the type: what it has said of it, printed
+   * after its fleet-wide target. That target names no types, so it is then
+   * not said to cover this one, and no monthly pace is worked out from it
+   * (outlook/published.ts). Restates the type's own facts in
+   * rollout-facts.ts (tests/retiring-types.test.ts). */
+  retiring?: string;
 }
 
 export const MIN_TYPE_TAILS = 5;
@@ -50,6 +56,9 @@ export const MIN_TYPE_TAILS = 5;
 const MAX8_ALIASES = ["737-max8", "737max8", "b38m", "38m", "max-8", "max8", "737-8-max"];
 const MAX9_ALIASES = ["737-max9", "737max9", "b39m", "39m", "max-9", "max9", "737-9-max"];
 const E175_ALIASES = ["erj-175", "erj175", "embraer-175", "embraer-e175", "e-175"];
+
+const UA_A319_A320_RETIRING =
+  'United\'s own tracker listed its A319s and A320s as "Coming soon" on Nov 9, 2026, Air Data News reported. United also plans to retire both types by 2030, AirlineGeeks reported on Oct 21, 2025.';
 
 export const AIRCRAFT_PAGES: Record<AircraftPageTenant, readonly AircraftPageDef[]> = {
   UA: [
@@ -163,8 +172,22 @@ export const AIRCRAFT_PAGES: Record<AircraftPageTenant, readonly AircraftPageDef
         { label: "767-300ER", match: /767-3/ },
       ],
     },
-    { slug: "a319", family: "A319", name: "Airbus A319", short: "A319", aliases: ["airbus-a319"] },
-    { slug: "a320", family: "A320", name: "Airbus A320", short: "A320", aliases: ["airbus-a320"] },
+    {
+      slug: "a319",
+      family: "A319",
+      name: "Airbus A319",
+      short: "A319",
+      aliases: ["airbus-a319"],
+      retiring: UA_A319_A320_RETIRING,
+    },
+    {
+      slug: "a320",
+      family: "A320",
+      name: "Airbus A320",
+      short: "A320",
+      aliases: ["airbus-a320"],
+      retiring: UA_A319_A320_RETIRING,
+    },
     // Served before its first tails reach us, from United's own announcement
     // (type-conversions.ts): see announcedTypePage in app.ts.
     {
@@ -1270,13 +1293,15 @@ export function aircraftTypeFaq(
     const ownType = target.aircraftPages?.includes(def.slug);
     const scope = ownType
       ? `${copy.possessive} stated target for the ${short}`
-      : `${copy.possessive} fleet-wide target, which covers the ${short}`;
+      : def.retiring
+        ? `${copy.possessive} fleet-wide target`
+        : `${copy.possessive} fleet-wide target, which covers the ${short}`;
     const notes = fleetTargetNotes(target, def.slug, opts.targetNotes);
     items.push({
       q: `When will every ${copy.airline} ${short} have Starlink?`,
       // The source follows the airline's words alone: what comes after it
       // (what is held since a passed date, our count on that day) is ours.
-      a: `${scope} (${formatFactDate(target.asOf)}): ${factText(target)} Source: ${target.source.label}.${passedGoalSuffix(target)}${notes}`,
+      a: `${scope} (${formatFactDate(target.asOf)}): ${factText(target)} Source: ${target.source.label}.${passedGoalSuffix(target)}${notes}${def.retiring ? ` ${def.retiring}` : ""}`,
     });
   }
 

@@ -72,9 +72,9 @@ const UA_X_2026_10_03 = {
   title: "United Airlines (@united) on X",
   url: "https://x.com/united/status/2106516734148562984",
 };
-const UA_Q1_2026 = {
-  title: "United Airlines Q1 2026 earnings release (SEC Form 8-K, Ex-99.1)",
-  url: "https://www.sec.gov/Archives/edgar/data/100517/000010051726000089/ual_erx03312026xex991.htm",
+const UA_Q3_2026 = {
+  title: "United Airlines Q3 2026 earnings release (SEC Form 8-K, Ex-99.1)",
+  url: "https://www.sec.gov/Archives/edgar/data/100517/000010051726000184/ual_erx09302026xex991.htm",
 };
 
 const AS_Q1_2026 = {
@@ -105,12 +105,13 @@ const ROLLOUT_TARGETS: Record<KnownAirlineCode, RolloutTargetDef[]> = {
       source: UA_X_2026_10_03,
     },
     {
-      // "Starlink installations expected fleet-wide by the end of 2027."
+      // "… available fleet-wide by the end of 2027", first said in the Q1
+      // release of April 21, 2026.
       label: "Entire fleet equipped",
       deadline: "2027-12-31",
       fractionOfTracked: 1,
-      statedOn: "2026-04-21",
-      source: UA_Q1_2026,
+      statedOn: "2026-10-20",
+      source: UA_Q3_2026,
     },
   ],
   // Rollout complete since September 2024 — nothing left to project.
