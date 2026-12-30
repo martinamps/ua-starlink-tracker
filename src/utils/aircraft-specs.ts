@@ -276,8 +276,9 @@ export const AIRCRAFT_SPECS: Record<string, AircraftSpec> = {
   E175: {
     seats: "70–76",
     // Embraer's airport planning manual: wingspan with the first winglets and with
-    // the longer wingtips, range for the LR and the AR with every seat taken,
-    // https://www.embraer.com/media/g2tdpwcc/e175-apm_apm_175-1.pdf
+    // the longer wingtips, https://www.embraer.com/media/g2tdpwcc/e175-apm_apm_175-1.pdf
+    // Range for the LR and the AR with every seat taken, Embraer's data sheet,
+    // https://www.embraer.com/media/5hun3qcb/e175_spec.pdf
     // Engines: FAA type certificate A56NM.
     wingspan_ft: "85.3–93.9",
     length_ft: 103.9,
@@ -309,7 +310,8 @@ export const AIRCRAFT_SPECS: Record<string, AircraftSpec> = {
     // For the ERJ-145XR, the one United Express flies; the others are 65.8 ft wide.
     // Embraer's airport planning manual, figure 2.2,
     // https://www.embraer.com/media/2q1d040a/erj-emb-145_apm_140.pdf
-    // Range: https://www.embraer.com/erjs/erj145xr/en/
+    // Range: https://www.embraer.com/erjs/erj145xr/en/ (its "3,057km" beside the
+    // 2,000 nm is a slip: the manual's figure 3.2.1 shows 2,000 nm with 50 aboard)
     // Engines: EASA IM.A.032, https://www.easa.europa.eu/en/downloads/7461/en
     wingspan_ft: 68.9,
     length_ft: 98.0,
