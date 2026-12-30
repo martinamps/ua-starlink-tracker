@@ -46,12 +46,20 @@ function storedChart(db: Database, code: string, today: string): ChartRead {
   );
 }
 
-/** The stored chart, checked against the calendar and the fleet list. */
+/** The stored chart, checked against the calendar and the fleet list, where
+ * the aircraft listed since the chart's date may or may not be on it. */
 function boundedChart(db: Database, code: string, today: string): ChartRead {
   const read = storedChart(db, code, today);
   if (!read.chart) return read;
-  const listed = countRoster(tenantProgrammeRoster(db, code), (t) => t.family);
-  const problem = chartRosterProblem(read.chart.types, listed);
+  const { asOf, types } = read.chart;
+  const roster = tenantProgrammeRoster(db, code);
+  const drawnAt = Date.parse(`${asOf}T00:00:00Z`) / 1000;
+  const byFamily = (tails: typeof roster) => countRoster(tails, (t) => t.family);
+  const problem = chartRosterProblem(
+    types,
+    byFamily(roster),
+    byFamily(roster.filter((t) => t.first_seen_at >= drawnAt))
+  );
   return problem ? { chart: null, problem } : read;
 }
 

@@ -32,6 +32,9 @@ export interface RosterTail {
   starlink_status: string;
   verified_wifi: string | null;
   verified_at: number | null;
+  /** When the tail's row was made, unix seconds: about when it joined the fleet
+   * list, or the day the list itself was built. */
+  first_seen_at: number;
   equipped: boolean;
   /** A listing names Starlink, so the tail is evidence tier "verified" rather
    * than "listed". Equipped either way; only the display differs. */
@@ -74,7 +77,7 @@ function readFleetRoster(db: Database, airline: AirlineFilter): RosterTail[] {
        GROUP BY airline
      )
      SELECT uf.airline, uf.tail_number, uf.aircraft_type, uf.fleet, uf.operated_by,
-            uf.starlink_status, uf.verified_wifi, uf.verified_at,
+            uf.starlink_status, uf.verified_wifi, uf.verified_at, uf.first_seen_at,
             ${tailEquippedSql("uf.tail_number", "uf.airline")} AS equipped,
             ${listedVerifiedSql("uf.tail_number", "uf.airline")} AS listed_verified,
             uf.sighting_only
