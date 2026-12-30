@@ -122,6 +122,12 @@ interface RolloutFactBase {
    * test holds that). Set on every superseded fact, so /timeline can say which
    * entry took its place rather than just that one did. */
   replacedBy?: { asOf: string; opens: string };
+  /** True and worth a row, but not where the airline's Starlink stands (a
+   * court case, a count of its fleet, a country it doesn't work over): a
+   * flight answer and a brand's line lead with the newest current fact, and
+   * never with this. A flight answer prints the entry's `summary` too, so a
+   * court case stays out of that as well. */
+  sideNote?: true;
   /** The fact is about another service of the same release (live TV), named
    * on the airline page so its figures are not read as Starlink counts. */
   topic?: "Live TV";
@@ -522,6 +528,28 @@ export const AIRLINE_FACTS: AirlineFactsEntry[] = [
           url: "https://www.prnewswire.com/news-releases/more-than-half-of-uniteds-daily-flights-now-have-starlink-in-time-for-thanksgiving-travel-302937787.html",
           by: "airline",
         },
+      },
+      {
+        // The report's reading of United's tracker, so not United's own words.
+        fact: 'United\'s own Starlink tracker, updated November 9, 2026, listed its Airbus A319 and A320 fleets as "Coming soon", Air Data News reported.',
+        asOf: "2026-11-12",
+        source: {
+          label: "Air Data News",
+          url: "https://www.airdatanews.com/united-brings-starlink-to-more-than-half-its-flights-but-long-haul-fleet-still-lags/",
+          by: "report",
+        },
+        aircraftPages: ["a319", "a320"],
+      },
+      {
+        fact: "United plans to retire its Airbus A319s and A320s by 2030, its chief commercial officer said on an earnings call, as AirlineGeeks reported on October 21, 2025.",
+        asOf: "2025-10-21",
+        goals: [{ by: "2030-12-31" }],
+        source: {
+          label: "AirlineGeeks",
+          url: "https://airlinegeeks.com/2025/10/21/united-plans-a319-a320-retirement/",
+          by: "report",
+        },
+        aircraftPages: ["a319", "a320"],
       },
       {
         // The September 17 release's sentence on who the service is free for, kept apart so the terms carry their own date.
@@ -1546,6 +1574,20 @@ export const AIRLINE_FACTS: AirlineFactsEntry[] = [
         },
       },
       {
+        // "Entire fleet" and "every cabin" say nothing of where it works, and
+        // British Airways flies to China and India.
+        fact: "British Airways says Starlink works over oceans and around the poles, but that it currently has no service over countries including China, Russia, India and North Korea, Aviation Wire reported.",
+        asOf: "2026-12-27",
+        sideNote: true,
+        brands: ["BA"],
+        source: {
+          label: "Aviation Wire (Japanese)",
+          url: "https://www.aviationwire.jp/archives/357420",
+          secondHand: true,
+          by: "report",
+        },
+      },
+      {
         // The March 2026 release names no login, and Airliner World's review of
         // September 26, 2026 met none. This report, Opodo (November 23) and
         // others since describe one. British Airways' own page does not open
@@ -1940,6 +1982,7 @@ export const AIRLINE_FACTS: AirlineFactsEntry[] = [
         source: {
           label: "Head for Points",
           url: "https://www.headforpoints.com/2026/06/02/virgin-atlantic-completes-a350-starlink-rollout/",
+          by: "report",
         },
       },
       {
@@ -2148,7 +2191,7 @@ export const AIRLINE_FACTS: AirlineFactsEntry[] = [
     status: "installing",
     statusLabel: "Installing",
     summary:
-      "airBaltic was the first European airline to launch Starlink, on an A220-300 in February 2025, with installation then continuing across the fleet. Its page, read August 29, 2026, advertised it as free from boarding through the flight. The airline said in March 2026 that 28 aircraft had been equipped.",
+      "airBaltic was the first European airline to launch Starlink, in February 2025, and says it is still being installed across its A220-300 fleet. Its page, read December 30, 2026, calls it free from boarding through the flight and says to check with the crew whether your flight has it. The airline said in March 2026 that 28 aircraft had been equipped.",
     facts: [
       {
         // Slide 12: "Until March 2026 28 aircraft have been equipped with
@@ -2172,14 +2215,38 @@ export const AIRLINE_FACTS: AirlineFactsEntry[] = [
         },
       },
       {
-        fact: "airBaltic advertises free Starlink internet from boarding through the flight. The page gives no count of finished aircraft.",
+        fact: "airBaltic advertises free Starlink internet from boarding through the flight, with no login required. It says Starlink is being gradually installed across its Airbus A220-300 fleet, that the rollout will continue through 2026, and to check with the crew whether it is available on your flight. The page gives no count of finished aircraft.",
         // airBaltic's product page carries no date of its own; this is when we
         // last read it, and it deliberately does not move the page's lastmod.
-        accessed: "2026-08-29",
+        accessed: "2026-12-30",
+        goals: [{ by: "2026-12-31" }],
         source: {
           label: "airBaltic — internet on board",
           url: "https://www.airbaltic.com/en/extra-services/fast-and-free-internet-on-board",
           by: "airline",
+        },
+      },
+      {
+        // From court papers. No report says which of the aircraft that leave
+        // have Starlink, so neither does this.
+        fact: "airBaltic is handing aircraft back in its Chapter 11 case. If the court approves every request still open, the airline would keep 32 of the 54 Airbus A220-300s it had when the case began, BNN reported from court papers. We hold no word on how many of the aircraft that stay have Starlink.",
+        asOf: "2026-12-30",
+        sideNote: true,
+        source: {
+          label: "BNN (Baltic News Network)",
+          url: "https://bnn-news.com/money/from-54-to-32-aircraft-court-documents-reveal-how-significantly-airbaltic-s-fleet-could-shrink-r5bf9gf",
+          by: "report",
+        },
+      },
+      {
+        fact: "airBaltic filed for Chapter 11 bankruptcy protection in the United States on September 14, 2026. It said flights would continue as scheduled throughout the process, which it expected to take until around June 2027, Skift reported.",
+        asOf: "2026-09-14",
+        sideNote: true,
+        goals: [{ by: "2027-06-30" }],
+        source: {
+          label: "Skift",
+          url: "https://skift.com/2026/09/14/airbaltic-files-for-chapter-11-bankruptcy-protection-as-financial-pressures-mount/",
+          by: "report",
         },
       },
       {
@@ -2648,14 +2715,15 @@ export const AIRLINE_FACTS: AirlineFactsEntry[] = [
     status: "complete",
     statusLabel: "Complete",
     summary:
-      "JSX said in January 2026, when it flew 51 Embraer jets, that it had offered Starlink free on all flights since May 2023. Its ATR 42-600 turboprops had Starlink on all their flights by April 2026. It became the first air carrier to adopt Starlink in April 2022. Free with no login.",
+      "JSX said in January 2026 that it had offered Starlink free on all flights since May 2023. Its ATR 42-600 turboprops had it on all their flights by April 2026. The Points Guy put its fleet at 56 Embraer ERJ jets and 4 ATRs in November 2026. In April 2022 it was the first air carrier to choose Starlink. Free with no login.",
     facts: [
       {
         // Was "first airline in the world to COMPLETE a Starlink rollout",
         // sourced to a Runway Girl page no client can open. No reachable source
-        // states that; the joint JSX/SpaceX release says "first air carrier to
-        // adopt", which is what this now says.
-        fact: "JSX became the first air carrier to adopt Starlink, with the service offered to all JSX customers at no charge and with no login required.",
+        // states that. The joint JSX/SpaceX release's headline says "first air
+        // carrier to adopt", but its text announces a selection: no JSX
+        // aircraft flew with Starlink that day.
+        fact: "JSX announced that it had selected Starlink for its Wi-Fi, the first air carrier to do so, with the service to be offered to all JSX customers at no charge and with no login required.",
         asOf: "2022-04-25",
         source: {
           label: "SpaceNews (JSX/SpaceX release)",
@@ -2683,9 +2751,33 @@ export const AIRLINE_FACTS: AirlineFactsEntry[] = [
         },
       },
       {
+        // JSX's certificate for more seats, not its Starlink: kept because
+        // these flights would be the first that "all flights" was not said of.
+        fact: "JSX bought New Pacific Airlines out of bankruptcy in August 2026, FlightGlobal reported. It plans to restart the airline to fly charters for JSX. That could allow 42 seats on Embraer ERJ-145s, which JSX flies with 30, and New Pacific plans to lease six in its first year. The report doesn't say whether those aircraft would have Wi-Fi.",
+        asOf: "2026-11-23",
+        sideNote: true,
+        source: {
+          label: "FlightGlobal",
+          url: "https://www.flightglobal.com/airlines/2026/11/jsx-plans-to-restart-bankrupt-new-pacific-airlines/",
+          by: "report",
+        },
+      },
+      {
+        // The report's own count, credited to no one. JSX's president told
+        // AirlineGeeks (August 4, 2026) to expect 64 aircraft by the end of
+        // 2026, four of them ATRs; no report says that it got there.
+        fact: "JSX has a fleet of 56 ERJ-family jets and 4 ATR 42-600 turboprops, The Points Guy reported, naming Starlink Wi-Fi as part of the flight.",
+        asOf: "2026-11-18",
+        sideNote: true,
+        source: {
+          label: "The Points Guy",
+          url: "https://thepointsguy.com/news/jsx-new-york-dallas-love-field",
+          by: "report",
+        },
+      },
+      {
         // jsx.com answers 503 to automated clients; this page carries the
-        // announcement, CEO quote included. It names no fleet size, and no
-        // readable JSX page gives one newer than the 40 jets of 2023.
+        // announcement, CEO quote included. It names no fleet size.
         fact: "JSX rolled out Starlink across its fleet of ATR 42-600 turboprops, now available on all of their flights at no extra charge: customers connect by selecting the network name, without entering credit card details.",
         asOf: "2026-04-27",
         source: {

@@ -232,6 +232,7 @@ function Header({
           {airline}'s stated target ({formatFactDate(target.asOf)}): {factText(target)}
           {passedGoalSuffix(target)}
           {fleetTargetNotes(target, def.slug, targetNotes)}
+          {def.retiring && ` ${def.retiring}`}
         </p>
       )}{" "}
       <TailMatrix def={def} data={data} airline={airline} official={official} />
