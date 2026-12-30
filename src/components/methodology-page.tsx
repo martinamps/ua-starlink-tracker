@@ -254,7 +254,7 @@ export const UA_REPORTED_CASES: readonly ReportedCase[] = [
 
 /** How a listing leaves the count (settleDrops), and what holds a big change. */
 export const UA_DROPS_SENTENCE =
-  "When the spreadsheet stops listing an aircraft, it comes out of our count, unless our latest checks read Starlink on it. If unusually many aircraft leave the spreadsheet within a day, we look at the change before we take any of them out.";
+  "An aircraft comes out of our count when its row in the spreadsheet no longer says Starlink, or has been missing for a day, unless our latest checks read Starlink on it. If unusually many aircraft leave the spreadsheet within a day, we look at the change before we take any of them out.";
 
 /** The words the tail pages and the newly-equipped page use for each side. */
 export function reportedCaseSentence(c: ReportedCase): string {
