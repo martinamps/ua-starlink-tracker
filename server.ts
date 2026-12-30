@@ -4,6 +4,7 @@ import "dotenv/config";
 
 import { checkNewPlanes, startFlightUpdater } from "./src/api/flight-updater";
 import { closeFR24Transport } from "./src/api/fr24-browser-transport";
+import { admitBtsTails } from "./src/database/bts-tails";
 import {
   archivePastDepartures,
   expirePassengerDedupeKeys,
@@ -234,12 +235,14 @@ if (JOBS_ENABLED) {
   // A tail our lookups saw on a United number gets a fleet row, so discovery
   // reads it before FR24's list or the sheet names it, and the row goes once
   // those sightings are a window old and nothing else holds it (sighted-tails.ts).
+  // So does a partner's plane that the government's flight file names (bts-tails.ts).
   track(
     startJob({
       name: "sighted_tails",
       intervalMs: 10 * 60 * 1000,
       run: () => {
         admitSightedTails(db, "UA");
+        admitBtsTails(db, "UA");
         retireStaleSightedTails(db, "UA");
       },
     })

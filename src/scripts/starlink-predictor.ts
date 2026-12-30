@@ -211,7 +211,9 @@ function adsbPools(
   for (const d of draws) {
     if (d.first_seen < since || d.first_seen > nowSec) continue;
     const tail = tailOf(d.tail_number);
-    if (!tail) continue;
+    // A plane of unknown type is a partner's regional jet far more often than
+    // United's own, and bodyClassOf would put it among the narrowbodies.
+    if (!tail || tail.family === "unknown") continue;
     const body = bodyClassOf(tail.family);
     departures.push({ t: d.first_seen, body, equipped: tail.equipped });
     if (tail.equipped) continue;
@@ -1262,7 +1264,7 @@ const modelMemo = perOwner<ScopedReader, ReturnType<typeof memo<ProductionModel>
  */
 function censusRoster(reader: ScopedReader): FleetRosterEntry[] {
   if (reader.scope === "ALL") return [];
-  const roster = reader.getFleetRoster();
+  const roster = reader.getOddsRoster();
   return roster.length >= AIRLINES[reader.scope].minFleetSanity ? roster : [];
 }
 
@@ -6819,7 +6821,7 @@ function buildLegFleet(reader: ScopedReader): LegFleet {
     ["mainline", "express"].every((k) => cfg.subfleets.some((sf) => sf.key === k));
   const tails = new Map<string, LegTail>();
   const agg = new Map<string, { s: number; n: number }>();
-  for (const r of reader.getFleetRoster()) {
+  for (const r of reader.getOddsRoster()) {
     const family = normalizeAircraftType(r.aircraft_type);
     const on = equipped.has(r.tail_number);
     const fleet = split ? legClass(cfg?.classifyFleet?.(r.aircraft_type)) : null;

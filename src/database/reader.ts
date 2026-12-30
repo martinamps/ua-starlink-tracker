@@ -171,6 +171,7 @@ import {
   getMeta,
   getNewestScheduleWrite,
   getObservationAnchor,
+  getOddsRoster,
   getPendingFleetTails,
   getPopularFlights,
   getQatarEquipmentHistory,
@@ -206,6 +207,7 @@ import {
   getTypeProgress,
   getUnconfirmedListing,
   getUnequippedAssignments,
+  getUnreadUntypedTails,
   getUpcomingFlights,
   getVerificationObservations,
   getVerificationSummary,
@@ -351,6 +353,10 @@ export interface ScopedReader {
   getFleetStats(): FleetStats | null;
   /** Typed airframe roster; empty on the hub (no cross-airline roster exists). */
   getFleetRoster(): FleetRosterEntry[];
+  /** getFleetRoster plus the tails whose type we don't hold, for the odds. */
+  getOddsRoster(): FleetRosterEntry[];
+  /** Tails with no type held and no reading of their Wi-Fi: "Not confirmed". */
+  getUnreadUntypedTails(): ReadonlySet<string>;
   getTotalCount(): number;
   getLastUpdated(): string;
   /** Raw lastUpdated stamp — null when never stamped. getLastUpdated's now()
@@ -892,6 +898,9 @@ function buildReader(db: Database, scope: Scope): ScopedReader {
     getFleetStats: () =>
       scope === "ALL" ? null : kept("fleetStats", () => getFleetStats(db, scope)),
     getFleetRoster: () => (scope === "ALL" ? [] : getFleetRoster(db, scope)),
+    getOddsRoster: () => (scope === "ALL" ? [] : getOddsRoster(db, scope)),
+    getUnreadUntypedTails: () =>
+      kept("unreadUntypedTails", () => getUnreadUntypedTails(db, airlines)),
     getTotalCount: () =>
       scope === "ALL"
         ? airlines.reduce((s, c) => s + getTotalCount(db, c), 0)

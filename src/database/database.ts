@@ -237,7 +237,7 @@ import {
   regionalFlapSql,
   uncountedReason,
 } from "./sql/listed-not-counted";
-import { OWN_NUMBERS, heldOnFutureTabSql } from "./sql/sightings";
+import { OWN_NUMBERS, heldUnsightedSql } from "./sql/sightings";
 import {
   DAY_SEC,
   DEPARTURE_WINDOW_HOURS,
@@ -3322,6 +3322,41 @@ export function getFleetRoster(db: Database, airline?: AirlineFilter): FleetRost
     airline
   );
   return db.query(q.sql).all(...q.params) as FleetRosterEntry[];
+}
+
+/**
+ * The fleet the odds count: getFleetRoster plus the tails whose type we don't
+ * hold, with an empty type, which reads as the family "unknown". Left out, a
+ * plane without Starlink vanished from its flights' history while the Starlink
+ * planes on the same numbers still counted, so the odds came out too high.
+ *
+ * A tail only the sheet's Future tab names stays out until we see it on a
+ * United number: it may still fly for another airline, whose callsigns read as
+ * United's numbers (keptAdsbDraws).
+ */
+export function getOddsRoster(db: Database, airline: string, now = unixNow()): FleetRosterEntry[] {
+  return db
+    .query(
+      `SELECT tail_number, COALESCE(aircraft_type, '') AS aircraft_type, verified_wifi
+       FROM united_fleet
+       WHERE airline = ?2 AND (COALESCE(aircraft_type, '') <> ''
+         OR NOT ${heldUnsightedSql("united_fleet", airline, "?1", ["sheet_future"])})`
+    )
+    .all(now, airline) as FleetRosterEntry[];
+}
+
+/** Tails without Starlink that nothing speaks for either way: no type held, and
+ * no reading of their Wi-Fi. The odds count them as planes without, and a page
+ * that names one says "Not confirmed", never "No Starlink". */
+export function getUnreadUntypedTails(db: Database, airline: AirlineFilter): Set<string> {
+  const q = withAirline(
+    `SELECT tail_number FROM united_fleet
+     WHERE COALESCE(aircraft_type, '') = '' AND starlink_status = 'unknown'
+       AND verified_wifi IS NULL`,
+    airline
+  );
+  const rows = db.query(q.sql).all(...q.params) as { tail_number: string }[];
+  return new Set(rows.map((r) => r.tail_number));
 }
 
 // FR24 has shipped epoch-0 / half-parsed departure rows before. Enforce the
@@ -8418,9 +8453,9 @@ export function keepsRebuiltType(stored: string | null, incoming: string | null)
 }
 
 /** Sources that make a row discovery may read but no count holds (roster.ts):
- * our own sightings, and the sheet's Future tab. */
+ * our own sightings, the sheet's Future tab, and the government's flight file. */
 function isUnlistedSource(source: FleetSource): boolean {
-  return source === "sighting" || source === "sheet_future";
+  return source === "sighting" || source === "sheet_future" || source === "bts";
 }
 
 export function upsertFleetAircraft(
@@ -9091,9 +9126,10 @@ export function deferConfirmedRecheck(db: Database, tailNumber: string): void {
  *
  * Never-checked tails first, then negatives, then confirmed ones; within each,
  * a tail held on our own sightings alone (sighted-tails.ts) after every listed
- * one. A row only the sheet's Future tab holds up is left out altogether
- * (heldOnFutureTabSql): no listing and no sighting yet, so no check of
- * united.com is spent on it. Among due negatives a tail bumped by name leads, then the family with the shortest
+ * one. A row only the sheet's Future tab or the government's flight file holds
+ * up is left out altogether (heldUnsightedSql): no listing and no sighting
+ * yet, so no check of united.com is spent on it. Among due negatives a tail
+ * bumped by name leads, then the family with the shortest
  * re-check interval: when the loop is behind (after an outage or a deploy)
  * the checks go where an install is likeliest instead of in sync order. The
  * loop is usually idle, so what mostly decides lag is next_check_after.
@@ -9109,7 +9145,7 @@ export function getNextPlanesToVerify(
   opts: { unsettledOnly?: boolean; listedOnly?: boolean } = {}
 ): FleetAircraft[] {
   const scope = [
-    `AND NOT ${heldOnFutureTabSql("united_fleet", airline, "?1")}`,
+    `AND NOT ${heldUnsightedSql("united_fleet", airline, "?1", ["sheet_future", "bts"])}`,
     opts.unsettledOnly ? `AND NOT ${settledStarlinkSql("united_fleet")}` : "",
     opts.listedOnly ? "AND sighting_only IS NOT 1" : "",
   ].join(" ");
@@ -9759,7 +9795,8 @@ export function getConfirmedFleetTails(
  * pending_verification counts, by its own rule: unknown tails of the
  * programme roster. The rest are a sighting-only row off the roster, or a
  * tail outside the programme, so a caller that splits the counted ones adds
- * back up to that total.
+ * back up to that total. A row only the government's flight file holds up
+ * (bts-tails.ts) is left out: no read is due for it.
  */
 export function getPendingFleetTails(
   db: Database,
@@ -9780,7 +9817,8 @@ export function getPendingFleetTails(
   const q = withAirline(
     `SELECT tail_number, aircraft_type, verified_at, last_check_error, sighting_only
      FROM united_fleet
-     WHERE starlink_status = 'unknown'`,
+     WHERE starlink_status = 'unknown'
+       AND NOT ${heldUnsightedSql("united_fleet", "UA", "CAST(strftime('%s', 'now') AS INTEGER)", ["bts"])}`,
     airline
   );
   const rows = db.query(`${q.sql} ORDER BY verified_at ASC NULLS FIRST`).all(...q.params) as Omit<
