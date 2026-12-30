@@ -61,6 +61,7 @@ import {
   conversionsFor,
   onConversionRoute,
 } from "../airlines/type-conversions";
+import { STORED_SIGHTING_MAX_AGE_SEC } from "../api/flight-verdict";
 import { type UnseenFlight, unseenLead, unseenRule } from "../components/check-flight/unseen";
 import { SURE_FROM } from "../components/ui/format";
 import {
@@ -5963,7 +5964,7 @@ interface LoggedPair {
 
 type LoggedDeparture = Pick<
   RouteFlightLeg,
-  "departure_time" | "arrival_time" | "equipped" | "withdrawn"
+  "departure_time" | "arrival_time" | "equipped" | "settled_negative" | "last_seen" | "withdrawn"
 >;
 
 interface LoggedSchedule {
@@ -6128,12 +6129,24 @@ export function oddsWithoutPlane<P extends BasePrediction>(
 }
 
 /**
+ * A plane without Starlink that storedTailSightings no longer answers "No" by:
+ * taken off the flight, or seen too long ago. The flight is then no likelier to
+ * have Starlink than one nobody looked up. Of 68 flights we had answered "No",
+ * and saw no Starlink plane on later (24-28 Dec 2026), nine flew with it: the
+ * lowered odds expected eight, the usual ones about 29.
+ */
+const isDroppedNo = (d: LoggedDeparture, nowSec: number): boolean =>
+  !d.equipped &&
+  d.settled_negative &&
+  (d.withdrawn || nowSec - d.last_seen > STORED_SIGHTING_MAX_AGE_SEC);
+
+/**
  * Whether a leg has no Starlink plane down for it on `date`, why, and the time
  * from our last read to its departure. Null wherever the schedule can't tell:
  * a departure whose hours we haven't read (heldAround), a flight with no time
- * on record for the leg, a day that is over, one another plane was found on, and
- * one still on the log with a Starlink plane, whose missing schedule row may be
- * a short read.
+ * on record for the leg, a day that is over, one another plane was found on
+ * (until isDroppedNo), and one still on the log with a Starlink plane, whose
+ * missing schedule row may be a short read.
  */
 function legWithoutPlane(
   reader: ScopedReader,
@@ -6145,7 +6158,7 @@ function legWithoutPlane(
 ): { why: UnassignedWhy; lead: number } | null {
   const slot = slotFlightKey(flightNumber, reader.scope) ?? flightNumber;
   const own = loggedPair(reader, origin, destination)?.departures.get(slot)?.get(date);
-  if (own && !(own.equipped && own.withdrawn)) return null;
+  if (own && !(own.equipped && own.withdrawn) && !isDroppedNo(own, nowSec)) return null;
   const departs = departureOn(reader, flightNumber, origin, destination, date);
   if (departs === null || !heldAround(reader, departs)) return null;
   // Listed times only: on a stormy day one flight in four leaves over an hour
@@ -6156,7 +6169,14 @@ function legWithoutPlane(
     ? planned.has(edgeKey(slot, origin, destination))
     : starlinkPlanePlanned(reader, flightNumber, origin, destination, date);
   if (isPlanned) return null;
-  return { why: own ? "removed" : "never", lead: departs - loggedSchedule(reader).readAt };
+  // Also where a plane without Starlink was seen on it since.
+  const hadStarlink = legIndex(reader)
+    .legs.get(slot)
+    ?.some((l) => l.equipped && l.dep_date === date && pairOf(l) === `${origin}-${destination}`);
+  return {
+    why: hadStarlink ? "removed" : "never",
+    lead: departs - loggedSchedule(reader).readAt,
+  };
 }
 
 /** Does a Starlink plane's schedule, or a lookup since it was read, hold the leg on `date`? */
