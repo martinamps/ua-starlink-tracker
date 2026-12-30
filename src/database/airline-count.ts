@@ -37,7 +37,7 @@ import {
   programmeRoster,
   tenantProgrammeRoster,
 } from "./roster";
-import { type ChartRead, type StoredChart, chartFromRows } from "./stored-chart";
+import { type ChartRead, type ChartType, type StoredChart, chartFromRows } from "./stored-chart";
 
 /** The stored chart by family (stored-chart.ts), for an airline that publishes one. */
 function storedChart(db: Database, code: string, today: string): ChartRead {
@@ -193,18 +193,48 @@ export function airlineChartCount(
   headline: ProgrammeHeadline,
   today = utcDay()
 ): AirlineChartCount | null {
-  const cfg = AIRLINES[code];
   const { chart, problem } = boundedChart(db, code, today);
   if (problem) reportChartRejected(code, "read", problem);
-  if (!cfg?.officialTracker || !chart) return null;
-  const connected = chart.types.reduce((s, t) => s + t.connected, 0);
-  const total = chart.types.reduce((s, t) => s + t.total, 0);
-  if (connected <= headline.equipped || total === 0) return null;
+  if (!chart) return null;
+  return countOver(code, chart, chart.types, headline.equipped, tenantProgrammeRoster(db, code));
+}
 
-  const roster = tenantProgrammeRoster(db, code);
+/**
+ * airlineChartCount over the aircraft the airline operates itself: the chart's
+ * lines without a partner's (Hawaiian's Airbus jets on Alaska's chart), against
+ * the `named` ones the hub's row counts. By the same rule: null unless the
+ * chart passes its bounds and counts more, and where it is not null it leads.
+ * A chart refused here is reported by the whole-programme read.
+ */
+export function airlineOperatedChartCount(
+  db: Database,
+  code: string,
+  named: number,
+  today = utcDay()
+): AirlineChartCount | null {
+  const { chart } = boundedChart(db, code, today);
+  if (!chart) return null;
+  const own = chart.types.filter((t) => t.segment !== "partner");
+  return countOver(code, chart, own, named, programmeRoster(db, code));
+}
+
+/** What `types`, some or all of the chart's lines, add up to beside the same
+ * aircraft on our list; null where that is no more than the `named` count. */
+function countOver(
+  code: string,
+  chart: StoredChart,
+  types: readonly ChartType[],
+  named: number,
+  roster: ReturnType<typeof programmeRoster>
+): AirlineChartCount | null {
+  const tracker = AIRLINES[code]?.officialTracker;
+  const connected = types.reduce((s, t) => s + t.connected, 0);
+  const total = types.reduce((s, t) => s + t.total, 0);
+  if (!tracker || connected <= named || total === 0) return null;
+
   const ours = countRoster(roster, (t) => t.family);
-  const charted = new Map(chart.types.map((t) => [t.family, t]));
-  const unnamed = chart.types
+  const charted = new Map(types.map((t) => [t.family, t]));
+  const unnamed = types
     .map((t) => ({ family: t.family, count: t.connected - (ours.get(t.family)?.equipped ?? 0) }))
     .filter((t) => t.count > 0);
   const rosterDiff = [
@@ -213,7 +243,7 @@ export function airlineChartCount(
       ours: o.total,
       chart: charted.get(family)?.total ?? null,
     })),
-    ...chart.types
+    ...types
       .filter((t) => !ours.has(t.family))
       .map((t) => ({ family: t.family, ours: 0, chart: t.total as number | null })),
   ].filter((d) => d.ours !== d.chart);
@@ -222,8 +252,8 @@ export function airlineChartCount(
     connected,
     total,
     asOf: chart.asOf,
-    sourceLabel: cfg.officialTracker.label,
-    url: cfg.officialTracker.url,
+    sourceLabel: tracker.label,
+    url: tracker.url,
     unnamed,
     rosterDiff,
   };

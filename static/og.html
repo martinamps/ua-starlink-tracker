@@ -12,7 +12,7 @@
     accent         hex color e.g. 0ea5e9
     count          hero number (count layout)
     sub            caption under the number (count layout)
-    note           optional second line under the caption (count layout)
+    note           optional second line under the caption (both layouts)
     series         comma-separated cumulative install counts for the sparkline (count layout)
     cards          JSON array [{name,pct,accent}], or {name,count,accent} for an
                    airline with no share to state (grid layout)
@@ -100,6 +100,8 @@
     position: absolute; left: 0; right: 0; bottom: 138px; text-align: center;
     font-size: 21px; letter-spacing: 0.26em; color: var(--muted); text-transform: uppercase;
   }
+  /* Hangs below the caption, so the caption keeps its place with or without it. */
+  .caption .credit { position: absolute; left: 0; right: 0; top: 100%; margin-top: 12px; font-size: 16px; letter-spacing: 0.16em; }
 </style>
 </head>
 <body>
@@ -182,6 +184,7 @@ if (layout === "count") {
   let cards = [];
   try { cards = JSON.parse(q.get("cards") || "[]"); } catch {}
   const caption = esc(q.get("caption") || "PER-AIRCRAFT STARLINK WIFI STATUS");
+  const note = esc(q.get("note") || "");
   content.innerHTML = `
     <div class="cards">
       ${cards.map((c) => {
@@ -203,7 +206,7 @@ if (layout === "count") {
         </div>`;
       }).join("")}
     </div>
-    <div class="caption">${caption}</div>`;
+    <div class="caption">${caption}${note ? `<div class="credit">${note}</div>` : ""}</div>`;
 }
 </script>
 </body>

@@ -218,12 +218,16 @@ describe("the pace graph on Alaska's chart", () => {
 });
 
 describe("the hub home's Alaska line follows the same lead rule", () => {
+  const LINE = "Per Alaska's own chart, as of Dec 1, 2026.";
+  const home = async (d: Database) =>
+    (await text(d, "/", HUB)).replace(/<[^>]+>/g, "").replace(/\s+/g, " ");
+
   test("while the chart leads, the line gives it", async () => {
-    expect(await text(db, "/", HUB)).toContain("Alaska's own chart counts");
+    expect(await home(db)).toContain(LINE);
   });
 
   test("a tail named after the chart's date leaves the line in place", async () => {
-    expect(await text(later, "/", HUB)).toContain("Alaska's own chart counts");
+    expect(await home(later)).toContain(LINE);
   });
 });
 

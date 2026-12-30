@@ -42,6 +42,7 @@ import {
 } from "./adsb-flight-draws";
 import {
   type AirlineTypeCount,
+  airlineOperatedChartCount,
   airlineTypeCount,
   leftOutTypeCount,
   namedOfType,
@@ -814,10 +815,11 @@ function buildPerAirlineStats(db: Database, codes: readonly AirlineCode[]): PerA
     const cfg = AIRLINES[code];
     if (!cfg) continue;
     const h: HubAirlineStat | undefined = byCode[code];
+    const starlink = h?.starlink ?? countStarlinkPlanes(db, code);
     out.push({
       code,
       name: cfg.name,
-      starlink: h?.starlink ?? countStarlinkPlanes(db, code),
+      starlink,
       total: h?.total ?? getTotalCount(db, code),
       fleetTotal: h?.fleetTotal,
       installs30d: h?.installs30d,
@@ -827,6 +829,8 @@ function buildPerAirlineStats(db: Database, codes: readonly AirlineCode[]): PerA
       accentColor: cfg.brand.accentColor,
       accentText: uiAccent(cfg.brand),
       href: airlineHomeUrl(code),
+      operatedCount: airlineOperatedChartCount(db, code, starlink),
+      countedAt: getCountedAt(db, code),
     });
   }
   return out;
