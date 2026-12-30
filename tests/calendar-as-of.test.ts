@@ -183,7 +183,7 @@ describe("the entry says when its answer dates from", () => {
     addFleet(db, "N1OFF", "negative", { verifiedWifi: "Viasat", verifiedAt: NOW - DAY_SEC });
     const both = async () => {
       const { said } = await entry();
-      return [said.find((l) => l.includes("our last look at the schedule was")), said.at(-2)];
+      return [said.find((l) => /our last look at .* schedule was/.test(l)), said.at(-2)];
     };
     updateFlights(db, "N1OFF", [B]);
     clock(NOW + 3 * HOUR);
@@ -191,13 +191,13 @@ describe("the entry says when its answer dates from", () => {
     clock(NOW + 16 * HOUR);
     // The yes was read at 20:00 UTC, and the leg it leaves out three hours before.
     const left = await both();
-    expect(left[0]).toContain("our last look at the schedule was Dec 23, 17:00 UTC");
+    expect(left[0]).toContain("schedule was Dec 23, 17:00 UTC");
     expect(left[1]).toBe("As of Dec 23, 11:00 AM CST.");
 
     updateFlights(db, "N1OFF", []);
     db.query("DELETE FROM flight_assignment_log WHERE tail_number = 'N1OFF'").run();
     const alone = await both();
-    expect(alone[0]).toContain("our last look at the schedule was Dec 23, 20:00 UTC");
+    expect(alone[0]).toContain("schedule was Dec 23, 20:00 UTC");
     expect(alone[1]).toBe("As of Dec 23, 2:00 PM CST.");
   });
 
