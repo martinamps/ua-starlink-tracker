@@ -261,6 +261,24 @@ describe("the entry says when its answer dates from", () => {
   });
 });
 
+test("once the date is over, the page's answer dates from our last sight of the plane, until it is final", async () => {
+  updateFlights(db, "N1YES", [A]);
+  // 1 AM in Chicago, the day after.
+  clock(FIRST + 18 * HOUR);
+  const { title, said, version } = await entry();
+  expect(title).toBe("UA540 · aircraft not confirmed (last seen assigned: N1YES)");
+  expect(said.slice(-2)).toEqual([
+    "As of Dec 23, 11:00 AM CST.",
+    `https://${UA}/check-flight/${FN}/${DATE}?utm_source=cal`,
+  ]);
+  expect(said.join("\n")).not.toMatch(/look again|\d% chance|final/);
+  clock(FIRST + 3 * DAY_SEC);
+  const last = await entry();
+  expect(last.said.join("\n")).toContain("This calendar is final");
+  expect(last.said.join("\n")).not.toContain("As of ");
+  expect(last.version).toBeGreaterThan(version);
+});
+
 test("the version never falls when the first leg leaves and the answer moves to the next", async () => {
   updateFlights(db, "N1YES", [A]);
   updateFlights(db, "N2YES", [B]);

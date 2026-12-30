@@ -86,19 +86,16 @@ describe("/api/check-flight contract", () => {
   // Both dates sit outside FR24's lookup window (~24h past to ~3d future), so
   // the no-assignment path degrades to the predictor without any network.
   test.each([
-    ["past date", "2024-01-15"],
-    ["far-future date", new Date(Date.now() + 60 * 86400 * 1000).toISOString().slice(0, 10)],
-  ])("miss (%s): exact key set, prediction rides along", async (_label, date) => {
+    ["past date", "2024-01-15", ["flown"]],
+    ["far-future date", new Date(Date.now() + 60 * 86400 * 1000).toISOString().slice(0, 10), []],
+  ])("miss (%s): exact key set, prediction rides along", async (_label, date, added) => {
     const body = await checkFlight("UA1234", date);
     // Chrome extension contract core + the additive prediction block — an
-    // unexpected new key here is a wire change, fail loudly.
-    expect(Object.keys(body).sort()).toEqual([
-      "confidence",
-      "flights",
-      "hasStarlink",
-      "message",
-      "prediction",
-    ]);
+    // unexpected new key here is a wire change, fail loudly. `flown` is added
+    // once the date is over: what our records say of it.
+    expect(Object.keys(body).sort()).toEqual(
+      ["confidence", "flights", "hasStarlink", "message", "prediction", ...added].sort()
+    );
     // null, not false: false is reserved for a *verified* negative
     // (scheduled_no / fr24_no). On the prediction branch there is no assignment
     // to verify, and false asserted "no Starlink" for flights the model puts
@@ -465,7 +462,7 @@ describe("MCP tools", () => {
     });
     const text = json.result.content[0].text;
     expect(text).not.toContain("1-2 days before departure");
-    expect(text).toContain("in the past");
+    expect(text).toContain("before our aircraft records begin");
   });
 
   test("check_flight: far-future date says 'check 1-2 days before'", async () => {

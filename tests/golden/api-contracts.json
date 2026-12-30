@@ -303,6 +303,10 @@
         "n_recent_observations": 0
       },
       "message": "No aircraft assignment on record — 2026-09-14 has already passed. No history for UA1010 yet; about 2% is our estimate for new mainline flight numbers.",
+      "flown": {
+        "answer": "before_records",
+        "note": "UA1010 on Sep 14 is before our aircraft records begin."
+      },
       "flights": []
     }
   },
@@ -2682,7 +2686,7 @@
         "content": [
           {
             "type": "text",
-            "text": "**UA1010 on 2026-09-14**: ~2% Starlink probability (no flight history). This date is in the past; we don't retain historical assignments.\n\nLive answer, updated if the aircraft is swapped: https://unitedstarlinktracker.com/check-flight/UA1010?utm_source=mcp"
+            "text": "UA1010 on Sep 14 is before our aircraft records begin.\n\nThe flight's page: https://unitedstarlinktracker.com/check-flight/UA1010?utm_source=mcp"
           }
         ]
       }

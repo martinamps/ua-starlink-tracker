@@ -87,6 +87,18 @@ const NOT_CONFIRMED = (): Schema =>
     "The aircraft in the answer, on any of its legs, that the community fleet sheet lists with Starlink and our own checks don't confirm. `hasStarlink` stays `false` for them: don't count on Starlink there. Absent when there are none."
   );
 
+const FLOWN = (): Schema =>
+  obj(
+    {
+      answer: str(
+        "`yes` / `no`: the aircraft last seen on the flight close to departure had Starlink that day, or did not. `assigned_yes` / `assigned_no`: the same aircraft, last seen on it hours before it left. `unconfirmed`: we can't confirm which aircraft flew it. `unknown` / `undated`: we know the aircraft, not its Wi-Fi that day. `every_plane`: every aircraft that flies the number has Starlink, and we can't confirm which one did. `mixed`: the day's legs differ, and `note` tells each. `none`: no aircraft on record. `before_records`: the date is before our records begin. `unknown_number`: we have never seen the number."
+      ),
+      note: str("The same in a few sentences, as the flight's page tells it."),
+    },
+    ["answer", "note"],
+    "Set once the date is over where the flight leaves from: what our stored records say of the aircraft that flew it. Any odds beside it are the number's usual ones, not this flight's. Beside `unconfirmed`, `unknown` and `undated`, `hasStarlink` is `null`. Absent before that, and for airlines whose answers don't come from aircraft records."
+  );
+
 const LAST_SEEN = (): Schema =>
   orNull({
     type: "string",
@@ -316,6 +328,7 @@ const SCHEMAS: Record<string, Schema> = {
       legs: arr(ref("DayLeg"), PART_LEGS),
       not_confirmed: NOT_CONFIRMED(),
       schedule_read_at: SCHEDULE_READ_AT(),
+      flown: FLOWN(),
       flights: arr(
         ref("CheckFlightFlight"),
         "Starlink-equipped aircraft assigned to the flight; empty when there is none, or none yet."
@@ -386,6 +399,7 @@ const SCHEMAS: Record<string, Schema> = {
       legs: arr(ref("DayLeg"), PART_LEGS),
       not_confirmed: NOT_CONFIRMED(),
       schedule_read_at: SCHEDULE_READ_AT(),
+      flown: FLOWN(),
       flights: arr(ref("AnyFlightLeg")),
       flight_number_note: str("Which number is sold today, for a retired flight-number code."),
     },

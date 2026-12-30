@@ -691,6 +691,10 @@ browserDescribe(import.meta.path, NO_CHROMIUM, "the undated page's own look-up",
         });
         await found(t.page);
         expect(asked).toHaveLength(1);
+        // Its view count is sent after the answer shows. Closed before that, it
+        // would arrive in the next test, which counts none.
+        await settle(t.page);
+        expect(views()).toEqual([{ ...VIEW, answer: "yes", action: "looked_up" }]);
       } finally {
         await t.close();
       }

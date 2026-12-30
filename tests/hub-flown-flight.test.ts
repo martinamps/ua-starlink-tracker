@@ -12,9 +12,10 @@
  * still held the flight when its departure time passed (the departure
  * archive), so a plane our own read saw leave the flight is never named.
  *
- * On the day itself the answer stays as it was. Every time we store is the
- * scheduled one, so nothing tells a flight that left from one still at the
- * gate whose plane was then swapped.
+ * On the day itself the answer stays as it was, unless a read said when the
+ * flight really left (departed_at). Every other time we store is the scheduled
+ * one, so nothing else tells a flight that left from one still at the gate
+ * whose plane was then swapped.
  *
  * Every case that the rule must not turn into a yes is here too, each seeded
  * through the real writers on a fresh database; no outside request.
@@ -363,8 +364,8 @@ const SAME_DAY: SameDay[] = [
     asks: [{ at: NOON, when: "an hour after its departure time", names: false }],
   },
   {
-    // A flight that truly flew today: blank on the day, named once the date
-    // is over in Chicago, from the same rows.
+    // A flight that truly flew today: a read saw it leave, so it is named from
+    // then on, as on its own page, and once the date is over in Chicago.
     name: "flown this morning, read while in the air and dropped once landed",
     flight: "UA2473",
     seed: () => {
@@ -377,13 +378,13 @@ const SAME_DAY: SameDay[] = [
       return tail;
     },
     asks: [
-      { at: NOON, when: "three hours after it landed", names: false },
+      { at: NOON, when: "three hours after it landed", names: true },
       // Half an hour either side, inside the hour that separates Chicago from
       // its neighbours' zones and from its own other offset.
       {
         at: CHICAGO_DAY_END - HOUR / 2,
         when: "half an hour before midnight in Chicago",
-        names: false,
+        names: true,
       },
       {
         at: CHICAGO_DAY_END + HOUR / 2,

@@ -21,10 +21,11 @@ import {
 
 const MCP_UTM_SOURCE = "mcp";
 
-export type LivePage = { kind: "flight" | "route" | "planner"; url: string };
+export type LivePage = { kind: "flight" | "flown" | "route" | "planner"; url: string };
 
 const LEADS: Record<LivePage["kind"], string> = {
   flight: "Live answer, updated if the aircraft is swapped",
+  flown: "The flight's page",
   route: "Live route page, updated as aircraft are assigned",
   planner: "Live route planner for this trip",
 };
@@ -42,9 +43,10 @@ export function flightLivePage(
   cfg: AirlineConfig,
   reader: ScopedReader,
   flightNumber: string,
-  date: string | null
+  date: string | null,
+  kind: "flight" | "flown" = "flight"
 ): LivePage | null {
-  return live("flight", flightAnswerPage(cfg, reader, flightNumber, date));
+  return live(kind, flightAnswerPage(cfg, reader, flightNumber, date));
 }
 
 export function routeLivePage(

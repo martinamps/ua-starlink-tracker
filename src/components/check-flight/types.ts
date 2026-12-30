@@ -452,6 +452,9 @@ export interface FlownDeparture {
   /** `starlink` is true for a plane that was listed and that no check of ours
    * has verified since (AssignmentLogRow's starlink_unverified). */
   probably?: true;
+  /** `starlink` is true on our list alone, at an airline whose yes says so
+   * (AssignmentLogRow's starlink_listed). */
+  likely?: true;
   /** When we last saw it assigned (unix seconds). */
   lastSeen: number;
   /** Still the assignment close to departure, by the calendar feed's rule,
@@ -489,4 +492,12 @@ export interface FlownAnswer {
   /** Legs of the number that were listed as cancelled that date, beside these.
    * Absent where there are none, and on a page asked about one leg. */
   cancelled?: { origin: string; destination: string; confirmed: boolean }[];
+  /** The one leg the page is asked about, where no row of the date is on it.
+   * `others`: the legs that have some, whose planes say nothing of this one. */
+  leg?: { asked: string; others: { origin: string; destination: string | null }[] };
+  /** Our records follow every plane of the airline that has Starlink, so a
+   * flight without one more likely had a plane without. */
+  likelierWithout?: true;
+  /** No row settles the date, and every plane that can fly the number has Starlink. */
+  every?: true;
 }

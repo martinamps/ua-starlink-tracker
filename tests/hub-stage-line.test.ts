@@ -94,6 +94,15 @@ describe("the all-airlines home's stage line", () => {
     expect(spokenFor(others(joined)).names).not.toContain(other.shortName);
   });
 
+  test("a fleet we count stands at the stage the list below works out", () => {
+    const row = (starlink: number) => [{ code: "UA", name: "United", starlink, total: 1000 }];
+    const named = (n: number, label: string) =>
+      spokenFor(part(stageLine(AIRLINE_FACTS, row(n)), label)).names;
+    expect(named(599, "Mostly done")).not.toContain("United");
+    expect(named(600, "Mostly done")).toContain("United");
+    expect(named(600, "Installing")).not.toContain("United");
+  });
+
   test("a stage nobody is at is left out, and never reads 'and 1 more'", () => {
     const [a, b] = at("Not Starlink");
     expect(stageLine([a])).toBe(`${a.shortName} chose other Wi-Fi.`);

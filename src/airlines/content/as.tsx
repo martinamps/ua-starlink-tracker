@@ -76,6 +76,16 @@ const noneCharted = (s: ContentStats, families: readonly string[]) =>
 const partnerFamilies = (label: string) =>
   AIRLINES.AS.programmePartners?.partners.find((p) => p.label === label)?.families ?? [];
 
+/** "All", or how many: Alaska's chart can hold a new E175 as pending that our
+ * list doesn't have yet. */
+function regionalLead(s: ContentStats): string {
+  const ours = regional(s);
+  if (!complete(ours)) return `${pct(ours.starlink, ours.total)} of`;
+  if (noneCharted(s, ["E175"])) return "All";
+  const chart = s.chartTypes?.types.find((t) => t.family === "E175");
+  return chart ? `${fmt(chart.connected)} of ${fmt(chart.total)}` : "All";
+}
+
 /** The fleets that are finished, in the words a traveller knows them by: whole
  * on our list, with nothing pending on Alaska's chart where there is one. */
 function finishedFleets(s: ContentStats): string[] {
@@ -218,7 +228,12 @@ const share = (n: number, total: number, what: string, lead = false) => (
 
 const whichPlanes = (s: ContentStats) => (
   <p>
-    {share(regional(s).starlink, regional(s).total, "regional E175s", true)}
+    {share(
+      regional(s).starlink,
+      regional(s).total,
+      noneCharted(s, ["E175"]) ? "regional E175s" : "regional E175s on our list",
+      true
+    )}
     {s.partners?.length ? ", " : " and "}
     {share(mainline(s).starlink, mainline(s).total, "mainline jets")}
     {(s.partners ?? []).map((p) => (
@@ -336,8 +351,7 @@ export const content: AirlineContent = {
             : "so check your flight: a 737 may or may not have it yet";
         return (
           <p>
-            No.{" "}
-            {complete(regional(s)) ? "All" : `${pct(regional(s).starlink, regional(s).total)} of`}{" "}
+            No. {regionalLead(s)}{" "}
             {state === "few" ? (
               <>
                 regional E175s have it, but we can name only {fmt(main.starlink)} of{" "}

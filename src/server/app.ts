@@ -209,6 +209,7 @@ import {
   carrierReader,
   dayLegsBeside,
   decideCarrier,
+  everyPlaneHasIt,
   firstReadField,
   fr24DegradedNote,
   isPlausibleFlightNumber,
@@ -219,7 +220,6 @@ import {
   legPairKey,
   legPrefix,
   legSubject,
-  legsHeldTogether,
   listingField,
   normalizeAirportCode,
   notConfirmedField,
@@ -665,7 +665,7 @@ import {
 } from "./fleet-search";
 import { flightDays } from "./flight-days";
 import { NOTICE_PREFIX, countNotice, createNoticeHandler } from "./flight-notice";
-import { flownAnswerFor, unheldLegs } from "./flown-answer";
+import { type FlownTold, flownLeftOpen, flownOn, flownTold } from "./flown-answer";
 import {
   FLOWN_REPORT_PATH,
   type NamedLeg,
@@ -1765,6 +1765,7 @@ const apiCheckFlight: Handler = async ({ req, url, reader, getReader, tenant, si
   // the Chrome-extension contract and stays unchanged). The hub never does
   // FR24 reverse lookups, matching /api/check-any-flight.
   const hubAirline = isHub ? { airline: cfg.name } : {};
+  const asked = parseLegQuery(url.searchParams.get("origin"), url.searchParams.get("destination"));
 
   const verdict = await resolveFlightVerdict(
     cfg,
@@ -1775,7 +1776,7 @@ const apiCheckFlight: Handler = async ({ req, url, reader, getReader, tenant, si
       isHub
         ? { lookupTail: null, storedNo: true, aircraftType: aircraftTypeParam(url) }
         : { caller: classifyLookupCaller(req, url) },
-      parseLegQuery(url.searchParams.get("origin"), url.searchParams.get("destination"))
+      asked
     )
   );
   if (verdict.kind === "invalid_date") {
@@ -1799,7 +1800,8 @@ const apiCheckFlight: Handler = async ({ req, url, reader, getReader, tenant, si
   }
   if (verdict.kind === "prediction") recordPrediction(verdict.pred, cfg.code);
 
-  return json(checkFlightBody(cfg, carrier.reader, verdict, date, hubAirline));
+  const flown = flownTold(cfg, carrier.reader, verdict, date, asked, unixNow());
+  return json(checkFlightBody(cfg, carrier.reader, verdict, date, hubAirline, flown));
 };
 
 type CheckFlightVerdict = Exclude<
@@ -1833,18 +1835,28 @@ function checkFlightBody(
   reader: ScopedReader,
   verdict: CheckFlightVerdict,
   date: string,
-  hubAirline: { airline?: string }
+  hubAirline: { airline?: string },
+  /** The date is over: what our records say of it. The page tells it in a card of its own. */
+  flown: FlownTold | null = null
 ): Record<string, unknown> {
   const summary = verdictSummary(verdict);
-  const answer = { hasStarlink: summary.hasStarlink, ...hubAirline };
+  const flownNote = flownMessage(flown);
+  const open = flownLeftOpen(flown);
+  // A yes or no that the record leaves open rests on nothing of that day.
+  const confidence = open ? "none" : summary.confidence;
+  const answer = { hasStarlink: open ? null : summary.hasStarlink, ...hubAirline };
   switch (verdict.kind) {
     case "scheduled": {
       // Only a leg adds a message here, so the unscoped body keeps its bytes.
       const note = legNote(verdict);
       return {
         ...answer,
-        confidence: summary.confidence,
-        ...(note ? { message: `${legPrefix(verdict)}Starlink-equipped. ${note}` } : {}),
+        confidence,
+        ...(open
+          ? { message: flownNote }
+          : note
+            ? { message: `${legPrefix(verdict)}Starlink-equipped. ${note}` }
+            : {}),
         ...firstReadField(summary, cfg),
         ...shopExitField(summary, cfg),
         ...listingField(summary, cfg),
@@ -1854,6 +1866,7 @@ function checkFlightBody(
         ...notConfirmedField(verdict),
         ...readBackField(verdict),
         ...scheduleReadField(verdict, unixNow()),
+        ...flownField(flown),
         flights: scheduledFlights(verdict).map((flight) =>
           checkFlightWireFlight({
             tail_number: flight.tail_number,
@@ -1873,16 +1886,19 @@ function checkFlightBody(
     case "scheduled_no": {
       return {
         ...answer,
-        confidence: summary.confidence,
-        message: withLegNote(
-          `${noSentence(verdict, summary)}${verdict.fr24Error ? ` ${SWAP_DEGRADED_NOTE}` : ""}`,
-          verdict
-        ),
+        confidence,
+        message:
+          flownNote ??
+          withLegNote(
+            `${noSentence(verdict, summary)}${verdict.fr24Error ? ` ${SWAP_DEGRADED_NOTE}` : ""}`,
+            verdict
+          ),
         ...legField(verdict),
         ...cancelledFields(verdict),
         ...partField(summary),
         ...notConfirmedField(verdict),
         ...scheduleReadField(verdict, unixNow()),
+        ...flownField(flown),
         flights: [],
         ...sameDayAlternatives(reader, verdict, date),
       };
@@ -1891,9 +1907,13 @@ function checkFlightBody(
       const note = legNote(verdict);
       return {
         ...answer,
-        confidence: summary.confidence,
+        confidence,
         method: "fr24_tail_lookup",
-        ...(note ? { message: `${legPrefix(verdict)}Starlink-equipped. ${note}` } : {}),
+        ...(open
+          ? { message: flownNote }
+          : note
+            ? { message: `${legPrefix(verdict)}Starlink-equipped. ${note}` }
+            : {}),
         ...firstReadField(summary, cfg),
         ...shopExitField(summary, cfg),
         ...listingField(summary, cfg),
@@ -1902,6 +1922,7 @@ function checkFlightBody(
         ...partField(summary),
         ...notConfirmedField(verdict),
         ...readBackField(verdict),
+        ...flownField(flown),
         flights: verdict.starlink.map((s) =>
           checkFlightWireFlight({
             tail_number: s.tail_number,
@@ -1923,12 +1944,17 @@ function checkFlightBody(
         ...answer,
         method: "fr24_tail_lookup",
         // A no for the whole flight adds no message here, as it never did.
-        ...(summary.partNo ? { message: withLegNote(noSentence(verdict, summary), verdict) } : {}),
+        ...(flownNote
+          ? { message: flownNote }
+          : summary.partNo
+            ? { message: withLegNote(noSentence(verdict, summary), verdict) }
+            : {}),
         ...legField(verdict),
         ...cancelledFields(verdict),
         ...partField(summary),
         ...notConfirmedField(verdict),
         ...readBackField(verdict),
+        ...flownField(flown),
         flights: [],
         fallback: { segments: verdict.segments },
         ...sameDayAlternatives(reader, verdict, date),
@@ -1937,12 +1963,15 @@ function checkFlightBody(
     case "no_model": {
       // Same outage honesty as the prediction branch: "no assignment data"
       // would be a lie when FR24 simply couldn't be consulted.
-      const message = withLegNote(
-        verdict.fr24Error
-          ? `${fr24DegradedNote(verdict)} ${describeCarrierPrediction(cfg, verdict.answer, { date })}`
-          : describeCarrierPrediction(cfg, verdict.answer, { date }),
-        verdict
-      );
+      const said = describeCarrierPrediction(cfg, verdict.answer, { date });
+      const lead = flown
+        ? everyPlaneHasIt(summary)
+          ? ""
+          : `${noAssignmentOn(date)} `
+        : verdict.fr24Error
+          ? `${fr24DegradedNote(verdict, summary.probability !== null)} `
+          : "";
+      const message = flownNote ?? withLegNote(`${lead}${said}`, verdict);
       return {
         ...answer,
         confidence: summary.confidence,
@@ -1955,6 +1984,7 @@ function checkFlightBody(
         message,
         ...legField(verdict),
         ...cancelledFields(verdict),
+        ...flownField(flown),
         flights: [],
       };
     }
@@ -1971,13 +2001,15 @@ function checkFlightBody(
       // exists — don't claim it isn't published yet. Nor when other legs of
       // the number are assigned: the leg note names them instead.
       // daysOut is UTC-day math, so -1 can still be "today" west of UTC.
-      const assignmentNote = verdict.fr24Error
-        ? `${fr24DegradedNote(verdict)} `
-        : legOffRoute(verdict)
-          ? ""
-          : verdict.window.daysOut < -1
-            ? `No aircraft assignment on record — ${date} has already passed. `
-            : `Aircraft assignment not yet published — ${cfg.name} assigns aircraft ~2 days before departure. `;
+      const assignmentNote = flown
+        ? `${noAssignmentOn(date)} `
+        : verdict.fr24Error
+          ? `${fr24DegradedNote(verdict)} `
+          : legOffRoute(verdict)
+            ? ""
+            : verdict.window.daysOut < -1
+              ? `${noAssignmentOn(date)} `
+              : `Aircraft assignment not yet published — ${cfg.name} assigns aircraft ~2 days before departure. `;
       return {
         ...answer,
         confidence: summary.confidence,
@@ -1987,17 +2019,20 @@ function checkFlightBody(
           n_observations: pred.n_observations,
           n_recent_observations: pred.n_recent_observations,
         },
-        message: withLegNote(
-          verdict.unassigned
-            ? `${verdict.fr24Error ? assignmentNote : ""}${unassignedAnswer(pred.probability, verdict.normalized, verdict.unassigned, cfg.shortName)}`
-            : pred.n_observations > 0
-              ? `${assignmentNote}${capitalize(flightShare(pred.probability, verdict.normalized, pred.n_observations))}.`
-              : `${assignmentNote}${coldEstimate(pred.probability, pred.method, verdict.normalized)}`,
-          verdict
-        ),
+        message:
+          flownNote ??
+          withLegNote(
+            verdict.unassigned
+              ? `${verdict.fr24Error || flown ? assignmentNote : ""}${unassignedAnswer(pred.probability, verdict.normalized, verdict.unassigned, cfg.shortName)}`
+              : pred.n_observations > 0
+                ? `${assignmentNote}${capitalize(flightShare(pred.probability, verdict.normalized, pred.n_observations))}.`
+                : `${assignmentNote}${coldEstimate(pred.probability, pred.method, verdict.normalized)}`,
+            verdict
+          ),
         ...partnerNoteField(verdict.partnerNote),
         ...legField(verdict),
         ...cancelledFields(verdict),
+        ...flownField(flown),
         flights: [],
       };
     }
@@ -2025,6 +2060,23 @@ function checkFlightBody(
     }
   }
 }
+
+/** Additive, on a date that is over: what our records say of the flight, as its page tells it. */
+const flownField = (flown: FlownTold | null): { flown?: FlownTold } => (flown ? { flown } : {});
+
+/** The records' word in place of odds, or of an assignment told as one to come.
+ * Null where they hold no aircraft: the odds then stand, behind noAssignmentOn. */
+const flownMessage = (flown: FlownTold | null): string | null =>
+  flown && !NO_FLOWN_RECORD.has(flown.answer) ? flown.note : null;
+const NO_FLOWN_RECORD: ReadonlySet<FlownTold["answer"]> = new Set([
+  "none",
+  "before_records",
+  "unknown_number",
+  "every_plane",
+] as const);
+
+const noAssignmentOn = (date: string) =>
+  `No aircraft assignment on record — ${date} has already passed.`;
 
 function sameDayAlternatives(
   reader: ScopedReader,
@@ -2123,15 +2175,13 @@ async function checkAnyFlight(
 
   // The hub never does FR24 reverse lookups (lookupTail: null); it reads back
   // the no an earlier lookup logged, as the dated page and calendar do.
+  const asked = parseLegQuery(url.searchParams.get("origin"), url.searchParams.get("destination"));
   const verdict = await resolveFlightVerdict(
     cfg,
     carrier.reader,
     flightNumber,
     date,
-    withLeg(
-      { lookupTail: null, storedNo: true, aircraftType: aircraftTypeParam(url) },
-      parseLegQuery(url.searchParams.get("origin"), url.searchParams.get("destination"))
-    )
+    withLeg({ lookupTail: null, storedNo: true, aircraftType: aircraftTypeParam(url) }, asked)
   );
   if (verdict.kind === "invalid_date") {
     return jsonError(400, "Invalid date format. Use YYYY-MM-DD");
@@ -2148,26 +2198,31 @@ async function checkAnyFlight(
   }
 
   const summary = verdictSummary(verdict);
-  const head = { hasStarlink: summary.hasStarlink, airline: cfg.name };
+  const flown = flownTold(cfg, carrier.reader, verdict, date, asked, unixNow());
+  const open = flownLeftOpen(flown);
+  const head = { hasStarlink: open ? null : summary.hasStarlink, airline: cfg.name };
+  const flownNote = flownMessage(flown);
   switch (verdict.kind) {
-    case "scheduled": {
+    // fr24: a leg that left on a listed plane, or the flown record of a date that is
+    // over. The schedule has dropped both (storedTailSightings, flownSegments).
+    case "scheduled":
+    case "fr24": {
       const a = verdictAssignment(verdict);
       return json({
         ...head,
-        confidence: summary.confidence,
-        reason: withLegNote(
-          `${legPrefix(verdict)}${[
-            `${a.tail} (${a.aircraft}) — ${a.origin} → ${a.destination}`,
-            basisSentence(verdict.kind === "scheduled" ? verdict.restsOn : undefined).replace(
-              /\.$/,
-              ""
+        confidence: open ? "none" : summary.confidence,
+        reason: open
+          ? flownNote
+          : withLegNote(
+              `${legPrefix(verdict)}${[
+                `${a.tail} (${a.aircraft}) — ${a.origin} → ${a.destination}`,
+                basisSentence(verdict.restsOn).replace(/\.$/, ""),
+                summary.partYes?.rest,
+              ]
+                .filter(Boolean)
+                .join(". ")}`,
+              verdict
             ),
-            summary.partYes?.rest,
-          ]
-            .filter(Boolean)
-            .join(". ")}`,
-          verdict
-        ),
         ...firstReadField(summary, cfg),
         ...shopExitField(summary, cfg),
         ...listingField(summary, cfg),
@@ -2176,13 +2231,23 @@ async function checkAnyFlight(
         ...partField(summary),
         ...notConfirmedField(verdict),
         ...scheduleReadField(verdict, unixNow()),
-        flights: scheduledFlights(verdict).map((m) => ({
-          tail_number: m.tail_number,
-          aircraft_type: m.aircraft_type,
-          departure_airport: m.departure_airport,
-          arrival_airport: m.arrival_airport,
-          departure_time: m.departure_time,
-        })),
+        ...flownField(flown),
+        flights:
+          verdict.kind === "scheduled"
+            ? scheduledFlights(verdict).map((m) => ({
+                tail_number: m.tail_number,
+                aircraft_type: m.aircraft_type,
+                departure_airport: m.departure_airport,
+                arrival_airport: m.arrival_airport,
+                departure_time: m.departure_time,
+              }))
+            : verdict.starlink.map((l) => ({
+                tail_number: l.tail_number,
+                aircraft_type: l.aircraft_model,
+                departure_airport: l.origin,
+                arrival_airport: l.destination,
+                departure_time: l.departure_time,
+              })),
       });
     }
     case "scheduled_no":
@@ -2193,16 +2258,19 @@ async function checkAnyFlight(
         ...head,
         // Every answered body here carries confidence; a read-back names a plane
         // whose WiFi we checked, as the scheduled no does.
-        confidence: summary.confidence ?? "verified",
-        reason: withLegNote(
-          `${summary.partNo ? `${verdict.normalized} ${summary.partNo.leg}: ` : legPrefix(verdict)}${a.tail} (${a.aircraft}) — verified ${wifiLabel(a.wifi)} WiFi, not Starlink.${summary.partNo?.rest ? ` ${summary.partNo.rest}` : ""}`,
-          verdict
-        ),
+        confidence: open ? "none" : (summary.confidence ?? "verified"),
+        reason:
+          flownNote ??
+          withLegNote(
+            `${summary.partNo ? `${verdict.normalized} ${summary.partNo.leg}: ` : legPrefix(verdict)}${a.tail} (${a.aircraft}) — verified ${wifiLabel(a.wifi)} WiFi, not Starlink.${summary.partNo?.rest ? ` ${summary.partNo.rest}` : ""}`,
+            verdict
+          ),
         ...legField(verdict),
         ...cancelledFields(verdict),
         ...partField(summary),
         ...notConfirmedField(verdict),
         ...scheduleReadField(verdict, unixNow()),
+        ...flownField(flown),
         flights: [],
         ...sameDayAlternatives(carrier.reader, verdict, date),
       });
@@ -2216,9 +2284,15 @@ async function checkAnyFlight(
         ...lastSeenField(summary.unseen),
         ...communityWireFields(verdict.answer),
         ...airlineCountField(summary),
-        reason: withLegNote(describeCarrierPrediction(cfg, verdict.answer, { date }), verdict),
+        reason:
+          flownNote ??
+          withLegNote(
+            `${flown && !everyPlaneHasIt(summary) ? `${noAssignmentOn(date)} ` : ""}${describeCarrierPrediction(cfg, verdict.answer, { date })}`,
+            verdict
+          ),
         ...legField(verdict),
         ...cancelledFields(verdict),
+        ...flownField(flown),
         flights: [],
       });
     }
@@ -2234,8 +2308,9 @@ async function checkAnyFlight(
           ? `${flightShare(pred.probability, verdict.normalized, pred.n_observations)}.`
           : coldEstimate(pred.probability, pred.method, verdict.normalized);
       // Other legs of the number are scheduled; the leg note names them.
-      const lead =
-        legOffRoute(verdict) || verdict.unassigned
+      const lead = flown
+        ? `${noAssignmentOn(date)} `
+        : legOffRoute(verdict) || verdict.unassigned
           ? ""
           : `No schedule data for this date${informative ? ";" : "."} `;
       // This surface publishes the model's own grade, not the REST "predicted".
@@ -2244,10 +2319,11 @@ async function checkAnyFlight(
         probability: summary.probability,
         confidence: pred.confidence,
         n_recent_observations: pred.n_recent_observations,
-        reason: withLegNote(lead ? `${lead}${history}` : capitalize(history), verdict),
+        reason: flownNote ?? withLegNote(lead ? `${lead}${history}` : capitalize(history), verdict),
         ...partnerNoteField(verdict.partnerNote),
         ...legField(verdict),
         ...cancelledFields(verdict),
+        ...flownField(flown),
         flights: [],
       });
     }
@@ -2264,10 +2340,8 @@ async function checkAnyFlight(
         ...cancelledFields(verdict),
         flights: [],
       });
-    // Structurally unreachable on the hub: lookupTail is null, and a logged
-    // sighting is read back only as a no (storedTailSightings).
+    // Structurally unreachable on the hub: only a live lookup lists the days around.
     case "not_listed":
-    case "fr24":
       throw new Error(`unexpected verdict kind ${verdict.kind} on hub check-any-flight`);
     default: {
       const exhaustive: never = verdict;
@@ -7508,7 +7582,7 @@ const checkFlightPage: Handler = async (ctx) => {
     const shown = date ? await datedShown(cfg, reader, fn, date, legParse) : undefined;
     if (!reader.flightNumberHasData(variants)) {
       const dated = withRouteNext(ctx, cfg, reader, shown?.dated);
-      const flown = flownAnswer(ctx, cfg, reader, dated);
+      const flown = flownAnswer(ctx, cfg, reader, shown);
       const flownReports = pageReportLegs(ctx, cfg, reader, shown, flown);
       countShareShown(ctx, dated);
       // The card can still answer the date from stored data; its lines go with it.
@@ -7566,7 +7640,7 @@ const checkFlightPage: Handler = async (ctx) => {
     );
     const dated = withRouteNext(ctx, cfg, reader, shown?.dated, facts);
     countShareShown(ctx, dated, facts);
-    const flown = flownAnswer(ctx, cfg, reader, dated, facts);
+    const flown = flownAnswer(ctx, cfg, reader, shown);
     const flownReports = pageReportLegs(ctx, cfg, reader, shown, flown);
     // Out of search only while both hold: the stored answer drew on nothing
     // of this flight's own for a whole wait, and the live one still does. A
@@ -7671,33 +7745,15 @@ function flownAnswer(
   ctx: RequestContext,
   cfg: AirlineConfig,
   reader: ScopedReader,
-  dated: DatedAnswer | undefined,
-  facts?: FlightFacts
+  shown: { verdict: ShownVerdict; dated: DatedAnswer } | undefined
 ): FlownAnswer | undefined {
-  if (!ctx.site.features.flownAnswer || !dated || dated.body.error) return undefined;
   // A flight that never left has no aircraft to tell: the card says it was cancelled.
-  if (isOff(dated.body)) return undefined;
-  if (!datePassed(answerContext(ctx.site, dated, facts))) return undefined;
+  if (!ctx.site.features.flownAnswer || !shown || shown.dated.body.error) return undefined;
+  const { date, leg } = shown.dated;
   try {
-    const cancelled = cancelledLegsOn(cfg, reader, dated.flightNumber, dated.date);
-    const flown = flownAnswerFor(
-      ctx,
-      reader,
-      dated.flightNumber,
-      dated.date,
-      buildAirlineFlightNumberVariants(cfg, dated.flightNumber),
-      buildFlightLookupVariants(cfg, dated.flightNumber),
-      dated.leg,
-      cancelled
-    );
-    if (dated.leg || flown.state !== "record" || cfg.statementRule) return flown;
-    const unheld = unheldLegs(
-      flown.departures,
-      legsHeldTogether(cfg, reader, dated.flightNumber, dated.date)
-    ).filter((u) => !cancelled.some((c) => c.origin === u.origin));
-    return unheld.length > 0 ? { ...flown, unheld } : flown;
+    return flownOn(ctx.site, cfg, reader, shown.verdict, date, { leg }, unixNow()) ?? undefined;
   } catch (err) {
-    logError(`Flown answer failed for ${dated.flightNumber} ${dated.date}`, err);
+    logError(`Flown answer failed for ${shown.dated.flightNumber} ${date}`, err);
     return undefined;
   }
 }
@@ -7773,13 +7829,7 @@ const flownReportLegs: ReportLegsFor = async (ctx, fn, date, scope) => {
   const legParse = parseLegQuery(scope.origin, scope.destination);
   const shown = await datedShown(cfg, ctx.reader, fn, date, legParse);
   if (!shown) return null;
-  const variants = buildFlightLookupVariants(cfg, fn);
-  const facts = ctx.reader.flightNumberHasData(variants)
-    ? buildFlightFacts(ctx.reader, cfg, fn, variants, legParse.leg, datedAnswerLegs(shown.dated), {
-        storedSightings: true,
-      })
-    : undefined;
-  const flown = flownAnswer(ctx, cfg, ctx.reader, shown.dated, facts);
+  const flown = flownAnswer(ctx, cfg, ctx.reader, shown);
   return { airline: cfg.code, legs: pageReportLegs(ctx, cfg, ctx.reader, shown, flown) };
 };
 

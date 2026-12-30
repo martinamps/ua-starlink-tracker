@@ -1528,7 +1528,8 @@ export function factsHeadline(entry: AirlineFactsEntry): string {
  */
 export function noFlightCheckLine(entry: AirlineFactsEntry): string | null {
   if (rolloutTally([entry]).flying === 0) return null;
-  if (hubLookupAirlines().some((a) => a.iata === entry.iata)) return null;
+  const codes = [entry.iata, ...Object.keys(entry.brandCodes ?? {})];
+  if (hubLookupAirlines().some((a) => codes.includes(a.iata))) return null;
   // A group's page speaks for each of its airlines, and none has a check.
   const airline = entry.brandCodes
     ? entry.name.replace(/ \(.*\)$/, "")

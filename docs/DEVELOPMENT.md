@@ -352,6 +352,7 @@ Two endpoints power the [Chrome extension](https://chromewebstore.google.com/det
 
 - Accept `flight_number` and `date` query parameters
 - Optionally accept `origin` / `destination` (IATA; K/P ICAO accepted) to scope the answer to one leg — also on `/api/check-any-flight` and MCP `check_flight`. The response then gains `leg: { origin, destination, match, reason?, otherLegs }`; bad input answers unscoped with `match: "unscoped"`, never an error
+- Once the date is over where the flight leaves from, both endpoints add `flown: { answer, note }`: what our records say of that day, in the page's words
 - Return `hasStarlink` (boolean) and `flights` (array)
 - Include CORS headers for Google Flights domains
 

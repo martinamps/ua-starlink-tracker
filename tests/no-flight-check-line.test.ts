@@ -89,6 +89,13 @@ describe("airlines whose flights we can't check", () => {
   });
 });
 
+test("a group with one airline we check is not called unchecked", () => {
+  const group = AIRLINE_FACTS.find((x) => x.brandCodes && noFlightCheckLine(x));
+  if (!group) throw new Error("no group left whose flights we can't check");
+  const joined = { ...group, brandCodes: { ...group.brandCodes, HA: { name: "Hawaiian" } } };
+  expect(noFlightCheckLine(joined as AirlineFactsEntry)).toBeNull();
+});
+
 describe("the Emirates page's first screen", () => {
   // Under a heading of 84, a reader met "on 65 aircraft" with no date on it
   // and could not tell which was right.
