@@ -45,7 +45,7 @@ import {
   verifierSourceTag,
 } from "../airlines/registry";
 import { aircraftOnlySite } from "../airlines/starlink-basis";
-import { conversionAnnouncedSec, conversionsFor } from "../airlines/type-conversions";
+import { conversionAnnouncedSec, conversionsFor, flownType } from "../airlines/type-conversions";
 import { instrumentDatabase } from "../observability/db-timing";
 import {
   COUNTERS,
@@ -1140,6 +1140,7 @@ export function setupTables(db: Database) {
   dropRedundantIndexes(db);
   runOnce(db, "backfill_alaska_regional_operators", () => backfillAlaskaRegionalOperators(db));
   runOnce(db, "clear_alaska_forum_wifi_marks", () => clearAlaskaForumWifiMarks(db));
+  runOnce(db, "backfill_flown_types", () => backfillFlownTypes(db));
   runOnce(db, "drop_flown_launch_test_reports", () => {
     const n = dropLaunchTestReports(db);
     if (n > 0) info(`Database migration: ${n} flown-report test rows dropped`);
@@ -1280,6 +1281,27 @@ export function backfillAlaskaRegionalOperators(db: Database): number {
   }
   if (changes > 0) info(`Backfilled operator on ${changes} Alaska regional tail rows`);
   return changes;
+}
+
+/** Renames rostered tails stored under an airframe their airline no longer
+ * flies as built (flownType). Runs once per rule set (migrate);
+ * upsertFleetAircraft applies the same rule to every later write. */
+export function backfillFlownTypes(db: Database): number {
+  const rows = db.query("SELECT tail_number, airline, aircraft_type FROM united_fleet").all() as {
+    tail_number: string;
+    airline: string;
+    aircraft_type: string | null;
+  }[];
+  const rename = db.query("UPDATE united_fleet SET aircraft_type = ? WHERE tail_number = ?");
+  const renamed: string[] = [];
+  for (const row of rows) {
+    const type = flownType(row.airline, row.aircraft_type);
+    if (type === row.aircraft_type) continue;
+    rename.run(type, row.tail_number);
+    renamed.push(row.tail_number);
+  }
+  if (renamed.length > 0) info(`Database migration: retyped rebuilt tails ${renamed.join(", ")}`);
+  return renamed.length;
 }
 
 /**
@@ -8432,12 +8454,12 @@ export function recordDiscoveryLag(
  */
 /**
  * A CRJ550 is a CRJ700 airframe limited to 50 seats, and FR24 names 30 of
- * United's by the airframe ("Mitsubishi CRJ-701ER"). The sheet sync and the
- * FAA (CL-600-2C11) say CRJ-550, so a daily FR24 pass that wrote its name
- * moved those tails to CRJ-700 until the sheet sync put them back minutes
- * later (7 Dec 2026: CRJ-550 75 of 76 and CRJ-700 30 of 32 for ~2 min). A
- * CRJ-700 name never replaces a stored CRJ-550; the sheet's own writer, which
- * does not come through here, can still move a reconverted tail.
+ * United's by the airframe ("Mitsubishi CRJ-701ER"). The sheet sync says
+ * CRJ-550, so a daily FR24 pass that wrote its name moved those tails to
+ * CRJ-700 until the sheet sync put them back minutes later (7 Dec 2026:
+ * CRJ-550 75 of 76 and CRJ-700 30 of 32 for ~2 min). A CRJ-700 name never
+ * replaces a stored CRJ-550; the sheet's own writer, which does not come
+ * through here, can still move a reconverted tail.
  */
 /** Each rebuilt type FR24 may still name by its airframe → that airframe's
  * family, whose name never replaces it here. United's CRJ450 is a CRJ200
@@ -8488,7 +8510,11 @@ export function upsertFleetAircraft(
   const now = unixNow();
   // Empty/placeholder type strings must not clobber a real value via COALESCE.
   const type = aircraftType?.trim();
-  const safeType = type && !/^unknown$/i.test(type) ? type : null;
+  const feedType = type && !/^unknown$/i.test(type) ? type : null;
+  // keepsRebuiltType guards only a tail already stored as rebuilt, so a
+  // newcomer FR24 calls a CRJ-701ER (N517GJ, N584GJ) stayed a CRJ-700 for as
+  // long as no sheet tab listed it.
+  const safeType = flownType(airline, feedType);
 
   const existing = db
     .query(
@@ -8512,7 +8538,7 @@ export function upsertFleetAircraft(
   }
 
   if (existing) {
-    const keep = keepsRebuiltType(existing.aircraft_type, safeType);
+    const keep = keepsRebuiltType(existing.aircraft_type, feedType);
     const keptType = keep ? null : safeType;
     db.query(`
       UPDATE united_fleet
@@ -9685,7 +9711,7 @@ export function addDiscoveredStarlinkPlane(
       verified_wifi, verified_at, starlink_settled_at, airline
     ) VALUES (?, 'StrLnk', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
   `).run(
-    aircraftType || null,
+    flownType(opts.airline, aircraftType || null),
     gid,
     gid,
     typeRule ? null : (opts.dateFound ?? today),
