@@ -148,9 +148,9 @@ export interface WatchIcsInput {
   arr: string | null;
   depUnix: number | null;
   arrUnix: number | null;
-  /** When we last saw the planes named, for an answer read back from an earlier
-   * sighting (readBackSeenAt): the entry dates from then, not from its writing. */
-  seenAt?: number | null;
+  /** When we last saw the planes the answer rests on (oldestSighting): the entry
+   * dates from then, not from its writing. */
+  seenAt?: number;
   now: number;
 }
 

@@ -282,10 +282,16 @@ const againBy = (legs: readonly NamedLeg[], nowSec: number) =>
   legs.some((l) => (l.departure_time ?? 0) - nowSec < 24 * HOUR) ? BEFORE_LEAVING : THAT_DAY;
 
 /** What an answer resting on an old read says where no share goes with it, for
- * any airline; null where no read is old. */
-export function oldReadNote(legs: readonly NamedLeg[], nowSec: number): AheadNote | null {
-  const oldRead = oldestRead(legs, nowSec);
-  if (oldRead === undefined) return null;
+ * any airline; null where no read is old. It names `seenAt` instead, where the
+ * answer is dated from an earlier sighting, so that it gives one time. */
+export function oldReadNote(
+  legs: readonly NamedLeg[],
+  nowSec: number,
+  seenAt = Number.POSITIVE_INFINITY
+): AheadNote | null {
+  const oldest = oldestRead(legs, nowSec);
+  if (oldest === undefined) return null;
+  const oldRead = Math.min(oldest, seenAt);
   const said = `${CHANGES}: ${readClause(oldRead)}. Check again ${againBy(legs, nowSec)}.`;
   return { note: said, brief: said, unsure: false, oldRead };
 }
@@ -296,7 +302,11 @@ export function oldReadNote(legs: readonly NamedLeg[], nowSec: number): AheadNot
  * several legs the least certain one speaks for the answer. Only for
  * AHEAD_SHARES.airline's flights.
  */
-export function yesAhead(legs: readonly NamedLeg[], nowSec: number): AheadNote | null {
+export function yesAhead(
+  legs: readonly NamedLeg[],
+  nowSec: number,
+  seenAt?: number
+): AheadNote | null {
   const ahead = legs.flatMap((l) => {
     const hours = hoursAhead(l, nowSec);
     return hours >= NOTE_FROM_HOURS
@@ -312,7 +322,7 @@ export function yesAhead(legs: readonly NamedLeg[], nowSec: number): AheadNote |
     const cell = row?.yes[band];
     return cell && hours <= MEASURED_TO_HOURS ? [{ name: row.name, band, share: ratio(cell) }] : [];
   });
-  const old = oldReadNote(legs, nowSec);
+  const old = oldReadNote(legs, nowSec, seenAt);
   if (scored.length === 0 || !quotable(AHEAD_SHARES.yes, nowSec))
     return { note: SWAP_CAVEAT_ON_DAY, brief: SWAP_CAVEAT_ON_DAY, ...old, unsure };
   const least = scored.reduce((a, b) => (b.share < a.share ? b : a));
@@ -333,7 +343,11 @@ export function yesAhead(legs: readonly NamedLeg[], nowSec: number): AheadNote |
  * several legs the likeliest to turn speaks for the answer. One resting on an
  * old read is dated on every type. Only for AHEAD_SHARES.airline's flights.
  */
-export function noAhead(legs: readonly NamedLeg[], nowSec: number): AheadNote | null {
+export function noAhead(
+  legs: readonly NamedLeg[],
+  nowSec: number,
+  seenAt?: number
+): AheadNote | null {
   const ahead = legs.flatMap((l) => {
     const hours = hoursAhead(l, nowSec);
     const row = rowOf(l.aircraft_type);
@@ -341,7 +355,7 @@ export function noAhead(legs: readonly NamedLeg[], nowSec: number): AheadNote | 
     const band = bandOf(hours);
     return [{ row, band, share: row.no[Math.min(band, 2)] ?? 0 }];
   });
-  const old = oldReadNote(legs, nowSec);
+  const old = oldReadNote(legs, nowSec, seenAt);
   if (ahead.length === 0) return old;
   const { row, band, share } = ahead.reduce((a, b) => (b.share > a.share ? b : a));
   const turn = band < 3 && quotable(AHEAD_SHARES.no, nowSec) ? row.noWords?.[band - 1] : undefined;
