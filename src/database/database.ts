@@ -3015,6 +3015,36 @@ export function leftOutOfRouteCensus(
   return row.held === 1 && row.sold === 0;
 }
 
+/** A departure is polled from two days ahead until it lands, so sightings
+ * closer together than this can all be of one flight. */
+const ONE_FLIGHT_SPAN_SEC = 3 * DAY_SEC;
+
+/**
+ * A pair's records without the flights that nobody could book: a number seen
+ * once, over a week ago, on a pair left out of the route census. SkyWest took a
+ * new jet home from Northwest Arkansas to Tucson, stored as UA644, and
+ * assistants went on calling it an occasional nonstop.
+ *
+ * Seen once alone won't do: we follow Starlink planes, so a daily flight mostly
+ * on other planes looks the same. Of 2,989 numbers seen once and then not for a
+ * week (24 Nov to 29 Dec 2026), 858 came back; of the 45 on such pairs, none.
+ * Told by time, not by seen_count, which every poll of one flight raises. The
+ * rows stay: the flight's own page still tells of them.
+ */
+export function withoutOneOffFlights<T extends { first_seen_at: number; last_seen_at: number }>(
+  db: Database,
+  airline: string,
+  origin: string,
+  destination: string,
+  rows: T[]
+): T[] {
+  const once = (r: T) => r.last_seen_at - r.first_seen_at < ONE_FLIGHT_SPAN_SEC;
+  if (airline !== "UA" || !rows.some(once)) return rows;
+  if (!leftOutOfRouteCensus(db, origin, destination, unixNow())) return rows;
+  const weekAgo = getObservationAnchor(db, airline) - ROUTE_RECENT_SEC;
+  return rows.filter((r) => !once(r) || r.last_seen_at >= weekAgo);
+}
+
 export interface HubAirlineStat {
   code: string;
   starlink: number;
@@ -3825,7 +3855,8 @@ export function getRouteGraphSightings(
  * Every ORIG-DEST pair the carrier flies. Only proves absence when a route
  * census exists — that's United's BTS T-100 only (bts_monthly_routes has no
  * airline column) — so any other scope, or an empty census, returns null.
- * upcoming_flights + the flight_routes lookup cache only ADD pairs on top.
+ * upcoming_flights + the flight_routes lookup cache only ADD pairs on top,
+ * the cache's one-off flights apart (withoutOneOffFlights).
  */
 export function getServedRoutePairs(db: Database, airline?: AirlineFilter): Set<string> | null {
   const codes = airlineCodes(airline);
@@ -3857,10 +3888,27 @@ export function getServedRoutePairs(db: Database, airline?: AirlineFilter): Set<
     const glob = flightNumberGlob([cfg.iata, cfg.icao]);
     const rows = db
       .query(
-        `SELECT DISTINCT origin || '-' || destination AS r FROM flight_routes WHERE ${glob.clause}`
+        `SELECT origin, destination, first_seen_at, last_seen_at FROM flight_routes
+         WHERE ${glob.clause}`
       )
-      .all(...glob.params) as { r: string }[];
-    for (const row of rows) pairs.add(row.r);
+      .all(...glob.params) as Array<{
+      origin: string;
+      destination: string;
+      first_seen_at: number;
+      last_seen_at: number;
+    }>;
+    const uncounted = new Map<string, typeof rows>();
+    for (const row of rows) {
+      const pair = `${row.origin}-${row.destination}`;
+      if (pairs.has(pair)) continue;
+      const list = uncounted.get(pair);
+      if (list) list.push(row);
+      else uncounted.set(pair, [row]);
+    }
+    for (const [pair, list] of uncounted) {
+      const [{ origin, destination }] = list;
+      if (withoutOneOffFlights(db, cfg.code, origin, destination, list).length > 0) pairs.add(pair);
+    }
   }
   return pairs;
 }
@@ -4752,10 +4800,10 @@ export function getRouteFlightNumbers(
   airline: string
 ): RouteFlightNumbers {
   const cfg = AIRLINES[airline];
-  const cached = cfg
+  const stored = cfg
     ? (db
         .query(
-          `SELECT flight_number, seen_count AS times, duration_sec
+          `SELECT flight_number, seen_count AS times, duration_sec, first_seen_at, last_seen_at
            FROM flight_routes
            WHERE origin = ? AND destination = ? AND flight_number GLOB ?`
         )
@@ -4763,8 +4811,11 @@ export function getRouteFlightNumbers(
         flight_number: string;
         times: number;
         duration_sec: number | null;
+        first_seen_at: number;
+        last_seen_at: number;
       }>)
     : [];
+  const cached = withoutOneOffFlights(db, airline, origin, destination, stored);
   // Partners included: AS832 on a Hawaiian A330 is stored on an HA row and is
   // still an Alaska departure on this pair, as departure slots count it.
   const scope = slotScope(airline, true);
