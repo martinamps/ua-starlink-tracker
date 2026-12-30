@@ -357,9 +357,10 @@ function baselineDay(b: Baseline): string {
 }
 
 /** Said where the schedule's line stands: four of four readers of a plan with
- * no date took the list for their own day until a second look. */
+ * no date took the list for their own day until a second look, and about one
+ * trip with a stop in four can't be flown on a given day. */
 const NO_DATE =
-  "No date chosen, so these are each flight's usual odds. Add your date above for that day's odds.";
+  "No date chosen, so these are usual times and odds, and a flight may not run every day. Add your date above for that day's flights.";
 
 /** Rows of a day this close may lack a plane because the airline runs none
  * with Starlink there, not because its schedule is still to come. */
@@ -375,13 +376,19 @@ const SCHEDULE_DAYS = 2;
  * So it does for today and tomorrow, whose schedule comes in hour by hour.
  * An answer of nonstops alone has no legs to tell by, and Alaska's have no
  * day: there the note waits for a day beyond any schedule.
+ *
+ * `date` is the day searched for, "" for none. It is asked for because the
+ * answer can't always tell: the board is null when its request fails or an
+ * airport's time zone isn't known, and a leg without a known time has no day
+ * on a dated search either.
  */
 export function scheduleNote(
   itins: Itinerary[],
   board: Pick<RouteFlightBoard, "date" | "flights"> | null,
+  date: string,
   nowSec = unixNow()
 ): string | null {
-  if (board?.date === null) return board.flights.length ? NO_DATE : null;
+  if (!date) return itins.length || board?.flights.length ? NO_DATE : null;
   const legs = itins.flatMap((it) => it.legs);
   if (legs.some((l) => l.seen_on_date !== undefined)) return null;
   const rows = board?.date ? board.flights : [];
@@ -820,7 +827,7 @@ export function wireRoutePlanner(): void {
             : [
                 nonstops === "lost" && plan.itineraries?.length ? NONSTOPS_LOST : null,
                 (plan.page !== undefined ? dateNote : null) ??
-                  scheduleNote(plan.itineraries ?? [], b),
+                  scheduleNote(plan.itineraries ?? [], b, date),
               ]
                 .filter(Boolean)
                 .join(" ");
