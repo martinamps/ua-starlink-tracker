@@ -9,6 +9,7 @@ import {
   factText,
   fleetTargetNotes,
   sheetComparison,
+  targetFact,
   tenantCopy,
   typeTargetFact,
 } from "../airlines/aircraft-pages";
@@ -794,6 +795,11 @@ export default function AircraftTypePage({
   // Above the fold only where the answer is "not yet"; it then leaves the
   // facts list so the page states it once besides the FAQ.
   const headerTarget = target?.asOf && TARGET_IN_HEADER.has(answer.kind) ? target : null;
+  // A rebuilt type has no date of its own, so the fleet-wide one isn't listed
+  // beside the number to be rebuilt.
+  const setAside = conversionFrom(data.airline, def.family)
+    ? targetFact(facts, def.slug)
+    : headerTarget;
   // The flight form's card, as the answer's line jumps to it.
   const flightCardId =
     answer.shareLine && checkFlight && hasFleetAnswerNote(site) ? FLIGHT_CARD_ID : null;
@@ -876,7 +882,7 @@ export default function AircraftTypePage({
         <RecentSection site={site} def={def} data={data} /> <RoutesSection def={def} data={data} />{" "}
         <FlightsSection def={def} data={data} answer={answer} />{" "}
         <FactsSection
-          facts={facts.filter((f) => f !== headerTarget && !subfleets.some((a) => a.fact === f))}
+          facts={facts.filter((f) => f !== setAside && !subfleets.some((a) => a.fact === f))}
           airline={airline}
           caveat={
             answer.kind === "not_in_programme"

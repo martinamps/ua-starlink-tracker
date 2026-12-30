@@ -76,7 +76,7 @@ const ACCESS: Record<string, FreeAccess> = {
     program: "MileagePlus",
     // The ad step is not in United's own instructions, so it is said as what
     // a named review saw on its date, never as a standing fact of ours.
-    access: `On board, connect to the Wi-Fi network and sign in with your MileagePlus number, or join on the spot. You don't need to buy anything or have status. A TechRadar review dated ${formatFactDate("2026-03-25")} reports two short ads before the connection starts.`,
+    access: `On board, connect to the Wi-Fi network and sign in with your MileagePlus number, or join on the spot. You don't need to buy anything or have status. Air Canada Aeroplan members get it free too, Prince of Travel reported on ${formatFactDate("2026-04-08")}: add your Aeroplan number to the United booking before you board, then sign in with your date of birth and confirmation code. A TechRadar review dated ${formatFactDate("2026-03-25")} reports two short ads before the connection starts.`,
     limits: "Voice and video calls aren't allowed on United flights.",
   },
   // Every sentence restates Alaska's or Hawaiian's own words, opened and read

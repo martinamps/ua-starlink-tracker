@@ -10442,7 +10442,7 @@ const hubFreeTermsPage: Handler = (ctx) => {
   const rows = freeTermsFlying();
   return renderSubPage(ctx, FreeTermsPage, "/is-starlink-free", {
     siteTitle: "Is Starlink Wi-Fi Free? Each Airline's Terms",
-    siteDescription: `Who Starlink Wi-Fi is free for on ${fmt(rows.length)} airlines, what you need to join and any limit, each as the airline stated it, with its source and date.`,
+    siteDescription: `Who Starlink Wi-Fi is free for on ${fmt(rows.length)} airlines, what you need to join and any limit, each with its source and date.`,
     keywords:
       "is starlink free on planes, is starlink wifi free, airlines with free starlink, starlink wifi cost by airline",
     ogTitle: "Is Starlink Wi-Fi Free? Each Airline's Terms",

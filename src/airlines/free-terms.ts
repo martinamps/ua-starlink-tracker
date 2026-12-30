@@ -1,5 +1,6 @@
 /**
- * Who each airline's Starlink Wi-Fi is free for, as the airline stated it.
+ * Who each airline's Starlink Wi-Fi is free for, as the airline stated it or a
+ * named report gave it.
  *
  * A row holds no claim of its own. Every cell restates a fact in
  * rollout-facts.ts, named here by its source URL, and the row takes its
@@ -9,10 +10,8 @@
  * "No account needed" is said only where a held fact says it in words; a
  * source that calls the service free and stops there is shown as silent.
  *
- * Left off on purpose: an airline with no held statement on price (Virgin
- * Atlantic, Singapore, the Indigo Partners airlines), one whose only word on
- * price is an aside in a release about something else (flydubai), one whose
- * announcement did not say (easyJet), one whose free Wi-Fi is not Starlink
+ * Left off on purpose: an airline with no held statement on price (the Indigo
+ * Partners airlines), one whose announcement did not say (easyJet), one whose free Wi-Fi is not Starlink
  * (American today, Delta, ANA, LATAM).
  */
 
@@ -28,14 +27,13 @@ import {
  * - "no-login": the source says no login or account is needed. "Free for all
  *   customers" or "in all cabins" is not that: it says who, not how.
  * - "no-signup": the source says there is no sign-up, and names a portal step
- *   that takes details from the boarding pass. Not "no-login": its words are
+ *   that takes your name and seat number. Not "no-login": its words are
  *   about joining, and the portal still asks who you are.
  * - "account": an account with the airline or its loyalty programme.
  * - "sign-in": a sign-in step that takes an email address or a member number,
  *   so no membership is required.
  * - "some": a status, cabin or subscription most passengers lack.
  * - "unstated": the source calls it free and is silent on any account.
- * - "unsettled": the held sources leave it open.
  * Silence is never filed under an answer nobody gave. */
 export type FreeTermsAccess =
   | "no-login"
@@ -43,8 +41,7 @@ export type FreeTermsAccess =
   | "account"
   | "sign-in"
   | "some"
-  | "unstated"
-  | "unsettled";
+  | "unstated";
 
 interface FreeTermsDef {
   /** /airlines/{slug}, and the entry the facts come from. */
@@ -73,9 +70,10 @@ const DEFS: readonly FreeTermsDef[] = [
     slug: "united",
     access: "account",
     freeFor: "MileagePlus members, in every class of service",
-    need: "A MileagePlus account",
+    need: "A MileagePlus account. An Air Canada Aeroplan account works too, by a report of April 8, 2026, if its number is on the United booking before you board",
     facts: [
       "https://www.prnewswire.com/news-releases/united-teams-up-with-dish-to-broadcast-professional-and-college-football-games-live-on-starlink-enabled-seatback-screens-302882330.html",
+      "https://princeoftravel.com/news/aeroplan-united-mileageplus-free-wifi/",
     ],
   },
   {
@@ -102,10 +100,12 @@ const DEFS: readonly FreeTermsDef[] = [
     access: "account",
     freeFor: "Privilege Club members, for the whole journey",
     need: "Signing in to Privilege Club, or enrolling",
-    limit: "Gate-to-gate access can be unavailable at some airports, for local regulatory reasons",
+    limit:
+      "Without Privilege Club you get 45 minutes free, and on flights to China, Hong Kong and Japan everyone can use it without signing in, by a report of August 6, 2026. Gate-to-gate access can be unavailable at some airports, for local regulatory reasons",
     lineLimit: "Gate-to-gate access can be unavailable at some airports",
     facts: [
       "https://traveltomorrow.com/qatar-airways-reaches-150-starlink-equipped-planes-with-worlds-first-boeing-787-9/",
+      "https://awardwallet.com/airlines/qatar-airways-wifi/",
     ],
   },
   {
@@ -120,7 +120,7 @@ const DEFS: readonly FreeTermsDef[] = [
   },
   {
     slug: "lufthansa",
-    name: "Lufthansa, Austrian and Brussels Airlines",
+    name: "Lufthansa, SWISS, Austrian and Brussels Airlines",
     access: "account",
     freeFor: "Miles & More members and Travel ID users",
     need: "A Miles & More or Travel ID account",
@@ -128,6 +128,7 @@ const DEFS: readonly FreeTermsDef[] = [
       "A board letter reported on November 20, 2026 says Lufthansa wants to earn revenue from Wi-Fi access, without saying how",
     facts: [
       "https://newsroom.lufthansagroup.com/en/lufthansa-takes-off-with-starlink-high-speed-internet-for-the-first-time/",
+      "https://newsroom.swiss.com/en/from-gate-to-gate-always-online-iseltwald-launches-with-high-speed-internet-powered-by-starlink/",
       "https://press.brusselsairlines.com/free-starlink-high-speed-wi-fi-takes-off-with-brussels-airlines",
       "https://www.pax-intl.com/ife-connectivity/connectivity-and-satellites/2026/09/08/austrian-airlines-brings-starlink-high-speed-internet-onboard/",
       "https://www.airliners.de/lufthansa-starlink-einbau-flugzeuge-monat-beschleunigen/91635",
@@ -136,10 +137,14 @@ const DEFS: readonly FreeTermsDef[] = [
   {
     slug: "iag",
     name: "British Airways",
-    access: "unstated",
-    freeFor: "all customers, in every cabin",
-    need: null,
+    access: "account",
+    // Its release says "all customers" and names no account; the later report
+    // of its Wi-Fi page does. The row says both, and which is which.
+    freeFor:
+      "members of The British Airways Club or a partner airline's frequent flyer programme, in every cabin",
+    need: "A British Airways Club account, which is free to join, or a partner programme's, with its number on the booking before you fly, by a report citing its Wi-Fi pages, checked November 9, 2026. Its own release of March 2026 said free for all customers and named no account",
     facts: [
+      "https://rewardflightfinder.com/news-and-advice/british-airways-to-roll-out-free-wifi-on-all-flights-with-space-x-s-starlink",
       "https://mediacentre.britishairways.com/news/19032026/british-airways-first-starlink-flight-takes-off-making-the-airline-the-first-in-the-uk-to-launch-the-fastest-wi-fi-in-the-sky",
     ],
   },
@@ -173,21 +178,34 @@ const DEFS: readonly FreeTermsDef[] = [
     slug: "sas",
     access: "account",
     freeFor: "EuroBonus members, gate to gate",
-    need: "A EuroBonus account",
+    need: "A EuroBonus account. SAS said in March 2026 that customers of the mobile operator 3, its partner in Denmark and Sweden, would get it free too",
     facts: [
       "https://www.sasgroup.net/newsroom/press-releases/2026/sas-goes-live-with-starlink-high-speed-wifi/",
+      "https://www.sasgroup.net/newsroom/press-releases/2026/sas-enters-strategic-partnership-with-3/",
     ],
   },
   {
     slug: "westjet",
     access: "account",
     freeFor: "WestJet Rewards members",
-    need: "A WestJet Rewards account",
+    need: "A WestJet Rewards account, which is free and can be opened during the flight. One account connects up to three devices",
     limit:
       "Only on aircraft with WestJet Wi-Fi presented by TELUS; WestJet's pages list Wi-Fi for a fee on its other layouts",
     facts: [
       "https://westjet.mediaroom.com/2025-10-09-SKY-HIGH-STREAMING-ALERT-WestJet-equips-its-100th-aircraft-with-WestJet-Wi-Fi,-presented-by-TELUS,-free-for-WestJet-Rewards-members",
+      "https://www.westjet.com/en-ca/help/westjet-wifi",
       "https://www.westjet.com/en-ca/aircraft",
+    ],
+  },
+  {
+    slug: "virgin-atlantic",
+    access: "account",
+    freeFor: "Flying Club members",
+    need: "A Flying Club account, in any cabin, by its announcement of July 2025",
+    limit: "Only on aircraft with Starlink: one third of the fleet on June 17, 2026, it said",
+    facts: [
+      "https://www.virginatlantic.com/corporate/media/press-releases/wi-fly-virgin-atlantic-becomes-the-first-uk-airline-to-announce-free-fleet-wide-starlink",
+      "https://www.virginatlantic.com/corporate/media/press-releases/game-on-virgin-atlantic-partners-with-sport-24",
     ],
   },
   {
@@ -196,9 +214,11 @@ const DEFS: readonly FreeTermsDef[] = [
     freeFor:
       "ConnectMiles PreferMember Gold, Platinum and Presidential members, Business Class passengers, and Starlink Residential or Roam subscribers",
     need: "That status, cabin or subscription",
-    limit: "All other passengers buy access through Starlink's onboard portal",
+    limit:
+      "All other passengers buy access through Starlink's onboard portal, at an introductory US$2.50 per device, per flight, as reported on October 28, 2026",
     facts: [
       "https://www.futuretravelexperience.com/2026/07/copa-airlines-becomes-first-in-latin-america-to-offer-starlink-inflight-connectivity/",
+      "https://aviacionaldia.com/en/2026/10/how-starlink-works-on-copa-airlines-everything-you-need-to-know-about-the-new-inflight-wi-fi-service.html",
     ],
   },
   {
@@ -217,10 +237,13 @@ const DEFS: readonly FreeTermsDef[] = [
   },
   {
     slug: "airbaltic",
-    access: "unstated",
+    access: "no-login",
     freeFor: "passengers, from boarding through the flight",
-    need: null,
-    facts: ["https://www.airbaltic.com/en/extra-services/fast-and-free-internet-on-board"],
+    need: "Nothing: no login, by its announcement of February 2025",
+    facts: [
+      "https://www.airbaltic.com/en/extra-services/fast-and-free-internet-on-board",
+      "https://careers.airbaltic.com/en/news/articles/airbaltic-makes-history-as-the-first-european-airline-to-launch-spacex-s-starlink-in-flight-connectivity",
+    ],
   },
   {
     slug: "southwest",
@@ -230,25 +253,29 @@ const DEFS: readonly FreeTermsDef[] = [
     limit: "$8 per device per flight otherwise",
     facts: ["https://simpleflying.com/southwest-first-starlink-wifi-flight-300-jets-2026/"],
   },
-  // One entry, two airlines, a row each: Korean Air's release speaks for its
-  // own portal alone, and the report held for Asiana is not the airline's word.
   {
     slug: "korean-air",
     name: "Korean Air",
     access: "no-signup",
     freeFor: "passengers in every cabin class on Starlink aircraft",
     need: "No sign-up. The Korean Air Wi-Fi portal asks for the passenger name and seat number on your boarding pass and shows an advert",
+    limit:
+      "These terms are from September 2026, before Asiana joined Korean Air, and don't mention Asiana's aircraft. Aircraft still waiting for Starlink keep their paid Wi-Fi for now, where they have it, as reported on December 18, 2026",
     facts: [
       "https://news.koreanair.com/%eb%8c%80%ed%95%9c%ed%95%ad%ea%b3%b5-9%ec%9b%94-15%ec%9d%bc%eb%b6%80%ed%84%b0-%ec%8a%a4%ed%83%80%eb%a7%81%ed%81%ac-%ea%b8%b0%eb%b0%98-%ea%b8%b0%eb%82%b4-%ec%99%80%ec%9d%b4%ed%8c%8c%ec%9d%b4-%ec%84%9c/",
+      "https://apex.aero/articles/korean-air-to-unify-passenger-experience-following-asiana-integration/",
     ],
   },
   {
-    slug: "korean-air",
-    name: "Asiana Airlines",
-    access: "unsettled",
-    freeFor: "passengers in all cabin classes",
-    need: "Not stated by Asiana in the report cited here. Its writer tells travellers to expect the usual onboard portal flow rather than a separate membership signup",
-    facts: ["https://teslanorth.com/2026/09/15/asiana-airlines-starlink-free-wifi-onboard/"],
+    slug: "jin-air",
+    name: "Jin Air",
+    access: "no-signup",
+    freeFor: "all passengers on its Boeing 737-8s with Starlink",
+    need: "No sign-up, by press reports. A reporter on a December 5, 2026 flight gave a name and seat number and watched two 30-second adverts",
+    facts: [
+      "https://www.traveltimes.co.kr/news/articleView.html?idxno=500872",
+      "https://www.hankyung.com/article/202612072695i",
+    ],
   },
   {
     slug: "gulf-air",
@@ -257,6 +284,16 @@ const DEFS: readonly FreeTermsDef[] = [
     need: null,
     facts: [
       "https://centreforaviation.com/news/gulf-air-launches-first-aircraft-equipped-with-starlink-1359284",
+    ],
+  },
+  {
+    slug: "flydubai",
+    access: "unstated",
+    freeFor: "customers on aircraft with Starlink, with no limit on use",
+    need: null,
+    facts: [
+      "https://news.flydubai.com/flydubai-closes-2026-with-a-100-aircraft-fleet-and-629-new-colleagues-as-its-network-expands",
+      "https://news.flydubai.com/flydubai-spreads-festive-cheer-across-the-customer-journey",
     ],
   },
   {
@@ -296,19 +333,39 @@ const DEFS: readonly FreeTermsDef[] = [
     slug: "klm",
     access: "account",
     freeFor: "Flying Blue members, in all cabin classes",
-    need: "A Flying Blue account",
+    need: "A Flying Blue account, which you can open before or during the flight",
     starts: "On intercontinental flights from mid-2027",
     facts: ["https://news.klm.com/free-high-speed-wi-fi-on-klm-intercontinental-flights/"],
   },
   {
     slug: "royal-air-maroc",
     access: "account",
-    freeFor: "Safar Flyer members",
-    need: "A Safar Flyer account",
-    starts: "From early 2027",
+    freeFor: "Safar Flyer members, with no time or data limit",
+    need: "A Safar Flyer account, which is free to open, also on board. Other passengers get no access",
+    starts: "First installations in early 2027, on 41 aircraft in all",
     facts: [
+      "https://www.royalairmaroc.com/connectivity",
       "https://www.moroccoworldnews.com/2026/10/341102/royal-air-maroc-to-equip-41-aircraft-with-starlink-wi-fi-starting-in-2027/",
     ],
+  },
+  {
+    slug: "singapore",
+    access: "account",
+    freeFor:
+      "Suites, First and Business Class passengers, PPS Club members, and KrisFlyer members in Premium Economy and Economy",
+    need: "In Premium Economy and Economy, a KrisFlyer account",
+    starts: "On the A380 from early 2027, and on long-haul A350s with their cabin refit",
+    facts: [
+      "https://mainlymiles.com/2026/10/22/singapore-airlines-reveals-next-gen-krisworld-with-new-cabin-glimpses/",
+    ],
+  },
+  {
+    slug: "el-al",
+    access: "unstated",
+    freeFor: "customers, subject to terms and conditions",
+    need: null,
+    starts: "Installation to begin gradually in 2027",
+    facts: ["https://ir.elal.com/media/jkwb4iwj/financial-statements-q2-2026-en.pdf"],
   },
   {
     slug: "vietjet",

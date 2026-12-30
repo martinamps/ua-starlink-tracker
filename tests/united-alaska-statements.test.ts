@@ -62,6 +62,39 @@ describe("United's live TV", () => {
   });
 });
 
+describe("the pages themselves", () => {
+  test("the live TV page gives the flights a day and links what it names", async () => {
+    const app = createApp(openSnapshot());
+    const { status, text } = await bodyOf(app, "/live-tv", SITES.united.canonicalHost);
+    expect(status).toBe(200);
+    expect(text).toContain("runs on about 900 flights a day");
+    expect(text).toContain("302903749.html");
+    expect(text).toContain(
+      "https://liveandletsfly.com/united-airlines-seatback-screens-dark-starlink/"
+    );
+  });
+
+  test("the CRJ200 page lists no fleet-wide date, and other types keep it", async () => {
+    const db = makeSyntheticDb();
+    for (const n of [1, 2, 3, 4, 5, 6]) {
+      addFleet(db, `N46${n}SW`, "negative", {
+        aircraftType: "Mitsubishi CRJ-200",
+        verifiedWifi: "None",
+      });
+      addFleet(db, `N1${n}777`, "negative", {
+        aircraftType: "Boeing 777-222",
+        verifiedWifi: "Panasonic",
+      });
+    }
+    const app = createApp(db);
+    const page = async (p: string) => (await bodyOf(app, p, SITES.united.canonicalHost)).text;
+    const crj = await page("/fleet/crj-200");
+    expect(crj).toContain("SkyWest, which flies them, expects to convert about 50 by 2028");
+    expect(crj).not.toContain("whole fleet by the end of 2027");
+    expect(await page("/fleet/777")).toContain("by the end of 2027");
+  });
+});
+
 describe("United's CRJ450 and the CRJ200s it is made from", () => {
   const [conv] = conversionsFor("UA");
 

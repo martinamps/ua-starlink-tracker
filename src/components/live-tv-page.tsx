@@ -31,6 +31,10 @@ const DISH_RELEASE =
   "https://www.globenewswire.com/news-release/2026/09/17/3364268/0/en/dish-teams-up-with-united-airlines-to-provide-live-football-at-35-000-feet.html";
 const UNITED_RELEASE =
   "https://www.prnewswire.com/news-releases/united-teams-up-with-dish-to-broadcast-professional-and-college-football-games-live-on-starlink-enabled-seatback-screens-302882330.html";
+const UNITED_TBS_RELEASE =
+  "https://www.prnewswire.com/news-releases/united-and-dish-add-playoff-baseball-to-the-live-streaming-lineup-on-airplanes-with-starlink-equipped-seatback-screens-302903749.html";
+const DARK_SCREENS_REPORT =
+  "https://liveandletsfly.com/united-airlines-seatback-screens-dark-starlink/";
 
 /** The live-TV fleet target, as cited on /airlines/united — never a figure
  * typed into this page, which drifted from the rollout facts once already. */
@@ -108,7 +112,7 @@ export function liveTvTypeRows(planes: Aircraft[]): LiveTvTypeRow[] {
  * markup can never describe answers the page does not show. */
 export function liveTvFaq(nowMs: number = Date.now()): Array<{ q: string; a: string }> {
   const said =
-    "DISH and United said on September 17, 2026 that DISH would stream live TV to seatback screens on Starlink aircraft on domestic flights through Super Bowl LXI in February 2027. United's release of October 9, 2026 listed ABC, CBS, NBC, FOX, FS1, ESPN, ESPN2, NFL Network, TNF on Prime Video and, newly added, TBS.";
+    "DISH and United said on September 17, 2026 that DISH would stream live TV to seatback screens on Starlink aircraft on domestic flights through Super Bowl LXI in February 2027. United said on October 9, 2026 that the service runs on about 900 flights a day, with ABC, CBS, NBC, FOX, FS1, ESPN, ESPN2, NFL Network, TNF on Prime Video and, newly added, TBS.";
   return [
     {
       q: "Can I watch live football on my United flight?",
@@ -175,6 +179,24 @@ export default function LiveTvPage({
               target="_blank"
             >
               United release, PR Newswire
+            </a>{" "}
+            ·{" "}
+            <a
+              href={UNITED_TBS_RELEASE}
+              className="text-accent hover:underline"
+              rel="noopener noreferrer"
+              target="_blank"
+            >
+              United release, PR Newswire, Oct 9, 2026
+            </a>{" "}
+            ·{" "}
+            <a
+              href={DARK_SCREENS_REPORT}
+              className="text-accent hover:underline"
+              rel="noopener noreferrer"
+              target="_blank"
+            >
+              Live and Let's Fly, Nov 5, 2026
             </a>
           </p>
         </div>

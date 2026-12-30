@@ -535,6 +535,11 @@ describe("the dated rows read on a phone", () => {
       const linked = brandFactIds(entry);
       const open = facts.filter((f, i) => i < 3 || linked.has(f));
       if (linked.size > 0) kept += open.length - 3;
+      // The panel can link to every older row: then there is nothing to fold.
+      if (open.length === facts.length) {
+        expect(fold, entry.slug).toBeNull();
+        continue;
+      }
       folded++;
       if (!fold) throw new Error(`${entry.slug}: ${facts.length} rows and no fold`);
       expect(fold[0], entry.slug).not.toMatch(/<details[^>]* open/);
