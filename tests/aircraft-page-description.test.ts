@@ -109,13 +109,17 @@ function logRow(
 }
 
 /** Five United E175s, two with Starlink (none when `listed` is false);
- * united.com last answered at `goodAt`, and the sheet was last read then. */
-function united(goodAt: number | null, listed = true): Database {
+ * united.com last answered at `goodAt`, and the sheet was last read then and
+ * named the two that day, or on `listedOn` where no check has answered. */
+function united(goodAt: number | null, listed = true, listedOn = "2026-01-01"): Database {
   const db = makeSyntheticDb();
   for (const tail of ["N101SY", "N102SY"]) {
     addFleet(db, tail, "confirmed", { aircraftType: "ERJ-175", verifiedWifi: "Starlink" });
     if (listed) addPlane(db, tail, "Starlink", { aircraft: "ERJ-175" });
   }
+  db.query("UPDATE starlink_planes SET DateFound = ?").run(
+    goodAt === null ? listedOn : new Date(goodAt * 1000).toISOString().slice(0, 10)
+  );
   addFleet(db, "N103SY", "negative", { aircraftType: "ERJ-175", verifiedWifi: "Viasat" });
   addFleet(db, "N104SY", "negative", { aircraftType: "E175SC", verifiedWifi: "Viasat" });
   addFleet(db, "N105SY", "negative", { aircraftType: "E175SC", verifiedWifi: "None" });
@@ -212,7 +216,7 @@ describe("a count we made carries the page's own day", () => {
   });
 
   test("with no answered check, both take the stored last-updated day", async () => {
-    const db = united(null);
+    const db = united(null, true, "2026-10-20");
     setMeta(db, "lastUpdated", "2026-10-20T08:00:00.000Z", "UA");
     const page = await draw(createApp(db), UNITED, "e175");
     expect(page.day).toBe(shortDate("2026-10-20"));
