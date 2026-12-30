@@ -1298,13 +1298,13 @@ the schedule above asks for, the ground-gap pulls and the sheet-listing move inc
 that claim.
 
 While united.com refuses us, that budget is one check in any rolling 24 hours, whichever job makes
-it. "Refuses" is at least 20 checks in a row without a reading and more than six hours since the
-last one (`unitedRefusesUs` in `src/database/source-health.ts`); both are kept in `meta`, so a
-restart changes neither. The first reading ends it, and for a day after the last such check the
-ceiling is spread evenly: a `settle` check at most every four minutes, a re-confirmation at most
-every eight. Discovery goes on looking up the flights of tails still being settled, because that is
-how a jet leaving its fit line is seen. A tail whose turn passed that way is due as soon as the site
-answers.
+it, and the verifier takes the tail longest due, with no turn ahead for a disputed one. "Refuses" is
+at least 20 checks in a row without a reading and more than six hours since the last one
+(`unitedRefusesUs` in `src/database/source-health.ts`); both are kept in `meta`, so a restart
+changes neither. The first reading ends it, and for a day after the last such check the ceiling is
+spread evenly: a `settle` check at most every four minutes, a re-confirmation at most every eight.
+Discovery goes on looking up the flights of tails still being settled, because that is how a jet
+leaving its fit line is seen. A tail whose turn passed that way is due as soon as the site answers.
 
 | Metric | Tags | Reading it |
 |--------|------|------------|
@@ -1323,7 +1323,7 @@ answers.
 | `starlink.planes.total` | Total tracked planes |
 | `starlink.planes.verified_starlink` | Verified Starlink-equipped count |
 | `starlink.planes.pending` | Planes pending verification |
-| `starlink.data.freshness_seconds` | Age of each pipeline's newest write, tagged `job`/`dataset`, `airline`. `job:verifier,airline:united` is not sent while united.com refuses us and we ask once a day; `source.quiet` covers that. `job:fleet_progress,airline:alaska` is the Alaska tracker ingest (daily; ages only when it fails) |
+| `starlink.data.freshness_seconds` | Age of each pipeline's newest write, tagged `job`/`dataset`, `airline`. While united.com refuses us and we ask once a day, `job:verifier,airline:united` counts from a day after the last check: 0 until the next is due, and rising if that one is late. `job:fleet_progress,airline:alaska` is the Alaska tracker ingest (daily; ages only when it fails) |
 | `starlink.fleet_progress.count` | Per-segment `total`/`complete` rollups, `UA` from the progress sheets, `AS` from Alaska's newsroom tracker |
 | `starlink.fleet_progress.unattributed` | `aircraft_type`, `airline`: aircraft Alaska counts as connected that we can't yet name by registration (its connected count minus our equipped listings). Persistently above 0 = manual tail attribution backlog |
 | `starlink.fleet_progress.type_rule_over_chart` | `aircraft_type`, `airline`: for a type the airline calls fully connected (Alaska's E175s, Hawaiian's A321neos and A330s), roster tails beyond the connected count on the airline's own dated chart. Sent hourly with the type rule's reconcile, 0 when they agree. Above 0, the rule names no further tail of the type and a `Type rule: … is over …` warning lists the tails waiting; look at the fleet list for a new delivery or a misfiled plane. Not sent while no chart can be read (none stored, undated, past its age bound): the rule then counts as before and logs why |
