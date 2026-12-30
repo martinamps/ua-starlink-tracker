@@ -87,13 +87,23 @@ const LIVE_ROWS: Array<[string, string, string]> = [
   ["Boeing 787 Dreamliner", "-", "5"],
 ];
 
-function seedRoster(db: Database, type: string, n: number, prefix: string): void {
+/** `seenOn` is the day the list first saw the tails; today unless given. */
+function seedRoster(
+  db: Database,
+  type: string,
+  n: number,
+  prefix: string,
+  { seenOn = day(0), airline = "AS" } = {}
+): void {
   const now = Math.floor(Date.now() / 1000);
+  const seen = Date.parse(`${seenOn}T12:00:00Z`) / 1000;
   const q = db.query(
     `INSERT INTO united_fleet (tail_number, aircraft_type, first_seen_source, first_seen_at, last_seen_at, fleet, starlink_status, airline)
-     VALUES (?, ?, 'fr24', ?, ?, 'mainline', 'unknown', 'AS')`
+     VALUES (?, ?, 'fr24', ?, ?, 'mainline', 'unknown', ?)`
   );
-  for (let i = 0; i < n; i++) q.run(`N${prefix}${String(i).padStart(2, "0")}AS`, type, now, now);
+  for (let i = 0; i < n; i++) {
+    q.run(`N${prefix}${String(i).padStart(2, "0")}${airline}`, type, seen, now, airline);
+  }
 }
 
 function listedCount(db: Database, type: string): number {
@@ -547,6 +557,162 @@ describe("chart bounds", () => {
     expect(chartRosterProblem(charted({ "B737-800": null }), LISTED)?.reason).toBe(
       "types_left_out"
     );
+  });
+});
+
+describe("aircraft that join the fleet list between two charts", () => {
+  // Alaska's list at its real size: at 20 of a type, three aircraft is the
+  // whole tolerance.
+  const FLEET: Array<[string, number, string, "AS" | "HA"]> = [
+    ["Embraer E175LR", 93, "6", "AS"],
+    ["Boeing 737-800", 59, "5", "AS"],
+    ["Boeing 737 MAX 8", 20, "8", "AS"],
+    ["Boeing 737-900", 79, "4", "AS"],
+    ["Boeing 737 MAX 9", 80, "9", "AS"],
+    ["Boeing 737-700", 11, "7", "AS"],
+    ["Boeing 787-9 Dreamliner", 6, "1", "AS"],
+    ["Airbus A321-271N", 18, "2", "HA"],
+    ["Airbus A330-243", 24, "3", "HA"],
+  ];
+  const LINES: Array<[string, string, string]> = [
+    ["Embraer 175", "93", "Update complete"],
+    ["Boeing 737-800", "-", "59"],
+    ["Boeing 737-8 MAX", "12", "8"],
+    ["Boeing 737-900 ER", "-", "79"],
+    ["Boeing 737-9 MAX", "24", "56"],
+    ["Airbus A321-200neo", "18", "Update complete"],
+    ["Airbus A330", "24", "Update complete"],
+    ["Boeing 787 Dreamliner", "-", "6"],
+  ];
+  const lines = (label: string, connected: string, pending: string) =>
+    LINES.map((r): [string, string, string] =>
+      r[0].includes(label) ? [r[0], connected, pending] : r
+    );
+  const BEFORE = day(-60);
+  const SINCE = day(-10);
+
+  function fleet(seenOn = BEFORE): Database {
+    const db = makeSyntheticDb();
+    for (const [type, n, prefix, airline] of FLEET)
+      seedRoster(db, type, n, prefix, { seenOn, airline });
+    return db;
+  }
+  /** What keeps the chart out once it is stored beside this list. */
+  async function problemWith(db: Database, rows: Array<[string, string, string]>) {
+    await runAlaskaTrackerSync(db, async () => trackerHtml(rows));
+    return validateChartAgainstRoster(db, "AS")?.reason ?? null;
+  }
+  const chartLead = (db: Database) => {
+    const c = programmeHeadlineWithChart(db, "AS")?.airlineCount;
+    return c ? { connected: c.connected, total: c.total, asOf: c.asOf } : null;
+  };
+
+  test("four of one type join: the chart drawn before them stays", async () => {
+    const db = fleet();
+    expect(await problemWith(db, LINES)).toBeNull();
+    const before = chartLead(db);
+    expect(before?.connected).toBe(LINES.reduce((n, r) => n + (Number(r[1]) || 0), 0));
+    seedRoster(db, "Boeing 737 MAX 8", 4, "88", { seenOn: SINCE });
+    expect(validateChartAgainstRoster(db, "AS")).toBeNull();
+    expect(chartLead(db)).toEqual(before);
+    // The next day's read of the same chart passes too.
+    expect(await problemWith(db, LINES)).toBeNull();
+  });
+
+  test("four of one type join: a chart that counts all, or some, of them stays", async () => {
+    const db = fleet();
+    seedRoster(db, "Boeing 737 MAX 8", 4, "88", { seenOn: SINCE });
+    expect(await problemWith(db, lines("8 MAX", "12", "12"))).toBeNull();
+    expect(await problemWith(db, lines("8 MAX", "12", "10"))).toBeNull();
+    // Four more of another type, which this chart doesn't count yet.
+    seedRoster(db, "Boeing 787-9 Dreamliner", 4, "18", { seenOn: SINCE });
+    expect(await problemWith(db, lines("8 MAX", "12", "12"))).toBeNull();
+  });
+
+  test("a tail first seen on the chart's own day may be on it or not", async () => {
+    const db = fleet();
+    seedRoster(db, "Boeing 737 MAX 8", 4, "88", { seenOn: chartDate });
+    expect(await problemWith(db, LINES)).toBeNull();
+    expect(await problemWith(db, lines("8 MAX", "12", "12"))).toBeNull();
+  });
+
+  test("four the list already had before the chart's date are no excuse", async () => {
+    const db = fleet();
+    seedRoster(db, "Boeing 737 MAX 8", 4, "88", { seenOn: day(-31) });
+    expect(await problemWith(db, LINES)).toBe("type_size");
+  });
+
+  test("a misread chart is refused with new aircraft on the list", async () => {
+    const db = fleet();
+    seedRoster(db, "Boeing 737 MAX 8", 4, "88", { seenOn: SINCE });
+    // 120 for 20, 2 for 20, and a slip on a type that nothing joined.
+    expect(await problemWith(db, lines("8 MAX", "12", "108"))).toBe("type_size");
+    expect(await problemWith(db, lines("8 MAX", "2", "-"))).toBe("type_size");
+    expect(await problemWith(db, lines("175", "39", "Update complete"))).toBe("type_size");
+    expect(chartLead(db)).toBeNull();
+    // Either end of the range is still the plain tolerance: 17 to 27.
+    for (const [total, reason] of [
+      [16, "type_size"],
+      [17, null],
+      [27, null],
+      [28, "type_size"],
+    ] as const) {
+      expect(await problemWith(db, lines("8 MAX", "12", String(total - 12)))).toBe(reason);
+    }
+  });
+
+  test("a chart with a row missing is refused, whatever joined that type", async () => {
+    const db = fleet();
+    const without = LINES.filter((r) => !r[0].includes("8 MAX"));
+    expect(await problemWith(db, without)).toBe("types_left_out");
+    seedRoster(db, "Boeing 737 MAX 8", 4, "88", { seenOn: SINCE });
+    expect(await problemWith(db, without)).toBe("types_left_out");
+  });
+
+  test("Hawaiian's aircraft on Alaska's chart are treated the same way", async () => {
+    const db = fleet();
+    seedRoster(db, "Airbus A321-271N", 4, "28", { seenOn: SINCE, airline: "HA" });
+    const sync = await runAlaskaTrackerSync(db, async () => trackerHtml(LINES));
+    expect(validateChartAgainstRoster(db, "AS")).toBeNull();
+    expect(sync.withheld).toBe(0);
+    const listed = (like: string) =>
+      (
+        db
+          .query(
+            "SELECT COUNT(*) AS n FROM starlink_planes WHERE airline = 'HA' AND aircraft LIKE ?"
+          )
+          .get(like) as { n: number }
+      ).n;
+    // The chart can't say which 18 of our 22 it counts, so it names none; the
+    // A330s, where the two lists agree, settle.
+    expect(listed("Airbus A321%")).toBe(0);
+    expect(listed("Airbus A330%")).toBe(24);
+    expect(await problemWith(db, lines("A321", "22", "Update complete"))).toBeNull();
+    expect(await problemWith(db, lines("A321", "8", "Update complete"))).toBe("type_size");
+  });
+
+  test("a fleet list built again since the chart gives no aircraft that allowance", async () => {
+    const db = fleet(SINCE);
+    expect(await problemWith(db, LINES)).toBeNull();
+    // Every row is newer than the chart, so a low misread would pass on dates.
+    expect(await problemWith(db, lines("175", "39", "Update complete"))).toBe("type_size");
+    expect(await problemWith(db, lines("8 MAX", "2", "-"))).toBe("type_size");
+  });
+
+  test("no chart that passed on the fleet list alone is refused for what joined", () => {
+    const one = (total: number) => new Map([["E175", { total }]]);
+    const refused: string[] = [];
+    for (let ours = 0; ours <= 120; ours++) {
+      for (let joined = 0; joined <= ours; joined++) {
+        for (let total = Math.max(0, ours - 12); total <= ours + 12; total++) {
+          const line = [{ family: "E175", connected: 0, total }];
+          if (chartRosterProblem(line, one(ours)) !== null) continue;
+          if (chartRosterProblem(line, one(ours), one(joined)) !== null)
+            refused.push(`chart ${total}, list ${ours}, ${joined} joined`);
+        }
+      }
+    }
+    expect(refused).toEqual([]);
   });
 });
 

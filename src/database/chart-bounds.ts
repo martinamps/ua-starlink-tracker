@@ -32,8 +32,9 @@ export const CHART_MAX_HEADLINE_AGE_DAYS = 92;
  * How far a type's fleet size on the chart may sit from the fleet list's:
  * 3 aircraft, or 5% of the type where that is more (5 for 93 E175s). On
  * 2026-11-25 the two lists differed by one 787 and agreed exactly on the other
- * seven types, so this leaves room for a month of deliveries and retirements
- * and none for a slipped digit.
+ * seven types, so this leaves room for a month of retirements and none for a
+ * slipped digit. Aircraft that joined the list since the chart's date are
+ * allowed for apart (chartRosterProblem): four of one type can come in a month.
  */
 export function typeSizeTolerance(listed: number): number {
   return Math.max(3, Math.ceil(listed * 0.05));
@@ -121,25 +122,40 @@ export function chartCountProblem(types: readonly ChartTypeSize[]): ChartProblem
  * The chart against the fleet list, type by type and in all. A type on the
  * chart must be near the listed size of that type, and the listed aircraft of
  * types the chart leaves out must be few.
+ *
+ * `joined` is how many of `listed` the list first saw on the chart's date or
+ * later. The chart may count any number of those, from none to all, so a type
+ * is held to the range between its size without them and its size with them.
+ * They still count among the types left out: a missing row is no delivery.
+ *
+ * That trusts the dates, and a fleet list built again from nothing dates every
+ * aircraft that day, which would let any low figure through. So where more
+ * than a few of the whole list are that new (leftOutTolerance), the dates say
+ * nothing about deliveries and each type is held to its full listed size.
  */
 export function chartRosterProblem(
   types: readonly ChartTypeSize[],
-  listed: ReadonlyMap<string, { total: number }>
+  listed: ReadonlyMap<string, { total: number }>,
+  joined: ReadonlyMap<string, { total: number }> = new Map()
 ): ChartProblem | null {
+  const sum = (m: ReadonlyMap<string, { total: number }>) =>
+    [...m.values()].reduce((n, o) => n + o.total, 0);
+  const all = sum(listed);
+  const datesHold = sum(joined) <= leftOutTolerance(all);
   for (const t of types) {
     const ours = listed.get(t.family)?.total ?? 0;
-    if (Math.abs(t.total - ours) > typeSizeTolerance(ours)) {
+    const newer = datesHold ? (joined.get(t.family)?.total ?? 0) : 0;
+    const before = ours - newer;
+    if (t.total > ours + typeSizeTolerance(ours) || t.total < before - typeSizeTolerance(before)) {
       return {
         reason: "type_size",
-        detail: `${t.family}: chart ${t.total}, fleet list ${ours}`,
+        detail: `${t.family}: chart ${t.total}, fleet list ${ours}${newer > 0 ? ` (${newer} since the chart's date)` : ""}`,
       };
     }
   }
   const charted = new Set(types.map((t) => t.family));
-  let all = 0;
   let leftOut = 0;
   for (const [family, o] of listed) {
-    all += o.total;
     if (!charted.has(family)) leftOut += o.total;
   }
   return leftOut > leftOutTolerance(all)
