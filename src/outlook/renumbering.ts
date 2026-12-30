@@ -113,9 +113,10 @@ export type SinceMove = "planned" | "seen" | "unknown";
  * and they only lean down to it.
  *
  * Fitted on the logs of four moves of 2026, rebuilt from the government's
- * files: 178,000 odds for flights in the week after them. At each of the four
- * the best weights were near 1 where 0.8 and 0.7 stand, and up from silence
- * near 0. They are held back because the rebuilt logs are cleaner than ours.
+ * files: 178,000 odds for flights in the week after them. The best weights,
+ * move by move and band by band: 0.9 to 1 up and 0.1 to 0.5 down for a new
+ * route, 0 to 0.1 up and 0.8 to 1 down for silence. Held back from those,
+ * because the rebuilt logs are cleaner than ours.
  */
 export function leanWeight(since: SinceMove, up: boolean): number {
   if (since === "planned") return up ? 0.8 : 0.2;
