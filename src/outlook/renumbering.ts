@@ -89,8 +89,8 @@ export function readRenumbering(legs: Iterable<LoggedRoute>): RenumberingRead {
 }
 
 /** Days after the day that its numbers are still treated as unsettled. Most
- * have flown again by then, and answers are as good as before a move; the
- * log's week can't show the day for longer either (HISTORY_DAYS before it). */
+ * have flown again by then, and the log's week can't show the day for longer
+ * (HISTORY_DAYS before it). */
 const UNSETTLED_DAYS = 4;
 
 /** Whether numbers not flown since the move of `day` are still unsettled. */
