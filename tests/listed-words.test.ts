@@ -299,12 +299,23 @@ test("the sentence over the past flights, by how many planes wait", () => {
     ...o,
   });
   const waits = flight({ unconfirmed: true });
+  const unchecked = flight({ unconfirmed: true, reads: "none" });
   const said = (...flights: LatestFlight[]) => latestFlightsCount("UA1", flights);
   expect(said(waits)).toBe(
     "The last UA1 departure we saw was on a plane whose Starlink isn't confirmed yet."
   );
   expect(said(waits, flight({}), flight({ starlink: true }))).toBe(
     "1 of the last 3 UA1 departures we saw was on a plane that has Starlink now; 1 was on one not confirmed yet."
+  );
+  // No list speaks for these two, so nothing hints at Starlink.
+  expect(said(flight({ unconfirmed: true, reads: "unsettled" }))).toBe(
+    "The last UA1 departure we saw was on a plane whose Wi-Fi we haven't confirmed yet."
+  );
+  expect(said(unchecked)).toBe(
+    "The last UA1 departure we saw was on a plane whose Wi-Fi we haven't checked yet."
+  );
+  expect(said(unchecked, waits, flight({ assigned: true }), flight({ starlink: true }))).toBe(
+    "1 of the last 4 UA1 departures we saw was on a plane that has Starlink now; 1 was on one not confirmed yet; for 1 we haven't checked the plane's Wi-Fi yet; for 1 we can't confirm which plane flew."
   );
   expect(said(flight({}), flight({ starlink: true }))).toBe(
     "1 of the last 2 UA1 departures we saw was on a plane that has Starlink now."
@@ -347,6 +358,8 @@ test("legs with one departure each, of which the same is to be said, share a sen
     [{ starlink: true }, "that have Starlink now."],
     [{ starlink: true, probably: true }, "that probably have Starlink now."],
     [{ unconfirmed: true }, "whose Starlink isn't confirmed yet."],
+    [{ unconfirmed: true, reads: "none" }, "whose Wi-Fi we haven't checked yet."],
+    [{ unconfirmed: true, reads: "unsettled" }, "whose Wi-Fi we haven't confirmed yet."],
   ] as const) {
     expect(said(on("SFO → NRT", flown), on("NRT → KHH", flown))).toBe(
       `The last departures we saw of UA1 SFO → NRT and NRT → KHH were on planes ${end}`

@@ -42,6 +42,9 @@ export interface LatestFlight {
    * its own page says "Not confirmed", as among the next departures; or we hold
    * neither its type nor a reading of its Wi-Fi. */
   unconfirmed?: true;
+  /** With `unconfirmed`, for a plane that no list names: whether a check of
+   * ours has read it, without settling. Its words must not hint at Starlink. */
+  reads?: "none" | "unsettled";
 }
 
 /** One flight ("leg") of a number that may cover several. */
@@ -141,14 +144,18 @@ export function latestFlights(
   // Each flight's newest departure first of all: eight of one flown twice a
   // day would leave no row for another flown on some days.
   const newest = new Set(covered.map((c) => rows.find((r) => samePair(r, c))));
-  return [...rows.filter((r) => newest.has(r)), ...rows.filter((r) => !newest.has(r))]
+  const shown = [...rows.filter((r) => newest.has(r)), ...rows.filter((r) => !newest.has(r))]
     .slice(0, LATEST_FLIGHTS_SHOWN)
-    .sort((a, b) => b.t - a.t)
-    .map(({ t: _, ...row }) =>
-      !row.starlink && (unread.has(row.tail) || listingWaits(reader, row.tail, nowSec))
-        ? { ...row, unconfirmed: true }
-        : row
-    );
+    .sort((a, b) => b.t - a.t);
+  const checked = reader.getLastCheckTimes(
+    shown.filter((r) => unread.has(r.tail)).map((r) => r.tail)
+  );
+  return shown.map(({ t: _, ...row }) => {
+    if (row.starlink) return row;
+    if (listingWaits(reader, row.tail, nowSec)) return { ...row, unconfirmed: true };
+    if (!unread.has(row.tail)) return row;
+    return { ...row, unconfirmed: true, reads: checked.has(row.tail) ? "unsettled" : "none" };
+  });
 }
 
 /**

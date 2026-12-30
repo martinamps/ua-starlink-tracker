@@ -51,6 +51,9 @@ export interface FlightUpcomingDeparture {
   /** It passes on our list alone, at an airline whose yes says so (yesBasis). */
   likely?: boolean;
   wifiLabel: string;
+  /** Its label is "Not confirmed" because we hold neither its type nor a
+   * settled reading of its Wi-Fi (getUnreadUntypedTails), not because a list names it. */
+  unread?: boolean;
   /** When the schedule row that names the plane was read; absent on a stored no. */
   last_updated?: number;
 }
