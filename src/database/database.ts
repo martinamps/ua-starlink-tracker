@@ -612,10 +612,12 @@ export function setupTables(db: Database) {
   addColumn(db, "united_fleet", "sighting_only", "INTEGER");
   // The other two signs that a plane flies for the airline, beside its fleet
   // list's last_seen_at: the newest whole sheet read that had the tail on a
-  // working tab, and the newest time we saw it fly for the airline
-  // (fleet-standing.ts). The roster counts on two of the three (roster.ts).
+  // working tab, and the newest time we saw it fly for the airline, by a logged
+  // departure or on a page of the airline's site (fleet-standing.ts, which moves them across a source's quiet spells). The
+  // roster counts on two of the three (roster.ts).
   addColumn(db, "united_fleet", "sheet_tab_at", "INTEGER");
   addColumn(db, "united_fleet", "flown_at", "INTEGER");
+  addColumn(db, "united_fleet", "page_at", "INTEGER");
 
   if (!tableExists(db, "upcoming_flights")) {
     db.query(

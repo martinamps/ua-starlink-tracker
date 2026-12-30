@@ -35,11 +35,14 @@ const FLYING = seq(60, "1");
 const PARKED = seq(5, "2");
 /** Flying and on the sheet; FR24 files them under SkyWest. */
 const SKYWEST = seq(26, "3");
+/** On FR24's list and flying; the sheet has dropped them. */
+const OFF_SHEET = seq(3, "6");
 /** On FR24's list alone. */
 const NOT_UNITED = seq(7, "4");
 /** Equipped, on FR24's list alone. */
 const EQUIPPED = seq(3, "5");
-const COUNTED = [...FLYING, ...PARKED, ...SKYWEST, ...EQUIPPED].sort();
+const COUNTED = [...FLYING, ...PARKED, ...OFF_SHEET, ...SKYWEST, ...EQUIPPED].sort();
+const FR24_LIST = [...FLYING, ...PARKED, ...OFF_SHEET, ...NOT_UNITED, ...EQUIPPED];
 
 const rollOf = (tails: string[], aircraft = "CRJ-200"): SheetRollRow[] =>
   tails.map((tail) => ({ tail, aircraft, operatedBy: "SkyWest floater" }));
@@ -82,20 +85,20 @@ const read = (db: Database, roll = SHEET, now = day(0), whole = true) =>
 
 function fleet(): Database {
   const db = makeFreshDb();
-  for (const t of [...FLYING, ...PARKED, ...NOT_UNITED, ...EQUIPPED]) {
+  for (const t of FR24_LIST) {
     addRow(db, t, "fr24", day(-200), "CRJ-200");
   }
-  fr24Read(db, [...FLYING, ...PARKED, ...NOT_UNITED, ...EQUIPPED], day(0));
+  fr24Read(db, FR24_LIST, day(0));
   for (const t of SKYWEST) addRow(db, t, "sighting", day(-20), null);
   for (const t of EQUIPPED) addPlane(db, t, "Starlink", { aircraft: "CRJ-200" });
-  for (const t of [...FLYING, ...SKYWEST]) fly(db, t, day(-1));
+  for (const t of [...FLYING, ...OFF_SHEET, ...SKYWEST]) fly(db, t, day(-1));
   return db;
 }
 
 describe("two signs of three", () => {
   test("planes only FR24's list names leave, and flying ones it lacks join", () => {
     const db = fleet();
-    expect(counted(db)).toEqual([...FLYING, ...PARKED, ...NOT_UNITED, ...EQUIPPED].sort());
+    expect(counted(db)).toEqual([...FR24_LIST].sort());
 
     const moved = read(db);
     expect(moved.joined.sort()).toEqual(SKYWEST);
@@ -159,9 +162,11 @@ describe("two signs of three", () => {
     addRow(db, "N777ZZ", "fr24", day(1), "CRJ-200");
     read(db, SHEET, day(1) + 3600);
     expect(counted(db)).toContain("N777ZZ");
-    fr24Read(db, ["N777ZZ"], day(16));
-    read(db, SHEET, day(16));
-    expect(counted(db)).not.toContain("N777ZZ");
+    for (let n = 2; n <= 16; n++) {
+      fr24Read(db, ["N777ZZ"], day(n));
+      read(db, SHEET, day(n));
+      expect(counted(db).includes("N777ZZ")).toBe(n <= 15);
+    }
     db.close();
   });
 
@@ -198,11 +203,13 @@ describe("no source that goes quiet moves the total", () => {
   function runDay(db: Database, n: number, quiet: readonly Source[], sheetFails?: SheetFailure) {
     const at = day(n);
     if (!quiet.includes("fr24")) {
-      fr24Read(db, [...FLYING, ...PARKED, ...NOT_UNITED, ...EQUIPPED], at);
+      fr24Read(db, FR24_LIST, at);
     }
     // Each plane flies on two days of three, so nobody is seen every day.
     if (!quiet.includes("flights")) {
-      for (const [i, t] of [...FLYING, ...SKYWEST].entries()) if ((i + n) % 3) fly(db, t, at);
+      for (const [i, t] of [...FLYING, ...OFF_SHEET, ...SKYWEST].entries()) {
+        if ((i + n) % 3) fly(db, t, at);
+      }
     }
     if (!quiet.includes("united")) {
       unitedPage(db, FLYING[Math.abs(n) % FLYING.length], at);
@@ -273,6 +280,7 @@ describe("a plane does not go in and out", () => {
     const db = fleet();
     read(db);
     const without = SHEET.filter((r) => r.tail !== SKYWEST[0]);
+    for (let n = 1; n <= 14; n++) expect(read(db, without, day(n)).left).toEqual([]);
     fly(db, SKYWEST[0], day(14));
     expect(read(db, without, day(15)).left).toEqual([SKYWEST[0]]);
     db.close();
@@ -282,13 +290,26 @@ describe("a plane does not go in and out", () => {
     const db = fleet();
     read(db);
     const without = SHEET.filter((r) => r.tail !== FLYING[0]);
-    const list = [...FLYING, ...PARKED, ...NOT_UNITED, ...EQUIPPED];
     const last = FLOWN_STANDS_SEC / DAY_SEC - 1;
     for (let n = 1; n <= last + 1; n++) {
-      fr24Read(db, list, day(n));
-      fly(db, FLYING[1], day(n) - 60);
+      fr24Read(db, FR24_LIST, day(n));
+      for (const t of [FLYING[1], ...OFF_SHEET]) fly(db, t, day(n) - 60);
       const { left } = read(db, without, day(n));
       expect(left).toEqual(n <= last ? [] : [FLYING[0]]);
+    }
+    db.close();
+  });
+
+  test("a plane only united.com's pages name stays while United refuses them", () => {
+    const db = fleet();
+    const [plane] = NOT_UNITED;
+    unitedPage(db, plane, day(-1));
+    for (let n = 0; n <= 90; n++) {
+      fr24Read(db, FR24_LIST, day(n));
+      for (const t of FLYING) fly(db, t, day(n) - 60);
+      unitedPage(db, plane, day(n) - 60, "HTTP 403");
+      read(db, SHEET, day(n));
+      expect(counted(db)).toContain(plane);
     }
     db.close();
   });

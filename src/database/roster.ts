@@ -85,19 +85,22 @@ interface RosterRow extends Omit<RosterTail, "family" | "equipped" | "listedVeri
   sighting_only: number | null;
   sheet_tab_at: number | null;
   flown_at: number | null;
+  page_at: number | null;
   /** The airline's fleet list still names it (LEFT_FLEET_AFTER_SEC). */
   in_source: number;
   /** A Starlink list of any kind names it. */
   starlink_listed: number;
-  /** The airline's newest whole sheet read, and newest flight of any tail. */
+  /** The airline's newest of each stamp, over all its tails. */
   newest_sheet: number | null;
   newest_flown: number | null;
+  newest_page: number | null;
 }
 
 /**
  * Two signs of three put a tail in the airline's fleet: its fleet list, the
  * community sheet's working tabs, and a flight of the airline's that we saw it
- * fly (fleet-standing.ts writes the last two). Until a sheet read is stored,
+ * fly (fleet-standing.ts writes the last two, the flight as flown_at from our
+ * flight lookups and page_at from united.com). Until a sheet read is stored,
  * which is always so for airlines without one, the fleet list alone decides.
  *
  *  - The list names it: it counts, unless the sheet has had two weeks to list
@@ -109,34 +112,32 @@ interface RosterRow extends Omit<RosterTail, "family" | "equipped" | "listedVeri
  *    the sheet decides, however long ago that flight was, so a quiet schedule
  *    feed or united.com refusing our checks takes no such plane out.
  *
- * Both limits are measured to the newest stamp of the same source, so a source
- * that stops altogether changes nothing.
+ * Both limits are measured to the newest stamp of the same source, and days
+ * that source was quiet don't count, so one that stops changes nothing.
  */
 function fliesForAirline(r: RosterRow): boolean {
   const listed = r.in_source === 1 || r.starlink_listed === 1;
   if (listed && r.equipped === 1) return true;
-  const onSheet =
-    r.sheet_tab_at !== null &&
-    r.newest_sheet !== null &&
-    r.sheet_tab_at >= r.newest_sheet - SHEET_ROLL_STANDS_SEC;
+  const stands = (at: number | null, newest: number | null, sec: number) =>
+    at !== null && newest !== null && at >= newest - sec;
+  const onSheet = stands(r.sheet_tab_at, r.newest_sheet, SHEET_ROLL_STANDS_SEC);
   if (!listed || r.sighting_only === 1) {
-    return onSheet && r.flown_at !== null && !!r.aircraft_type;
+    return onSheet && (r.flown_at ?? r.page_at) !== null && !!r.aircraft_type;
   }
   return (
     r.starlink_listed === 1 ||
     r.newest_sheet === null ||
     onSheet ||
     r.first_seen_at >= r.newest_sheet - SHEET_ROLL_STANDS_SEC ||
-    (r.flown_at !== null &&
-      r.newest_flown !== null &&
-      r.flown_at >= r.newest_flown - FLOWN_STANDS_SEC)
+    stands(r.flown_at, r.newest_flown, FLOWN_STANDS_SEC) ||
+    stands(r.page_at, r.newest_page, FLOWN_STANDS_SEC)
   );
 }
 
 function readRosterRows(db: Database, airline: AirlineFilter): RosterRow[] {
   const q = withAirline(
     `WITH newest AS (
-       SELECT airline, MAX(sheet_tab_at) AS sheet, MAX(flown_at) AS flown,
+       SELECT airline, MAX(sheet_tab_at) AS sheet, MAX(flown_at) AS flown, MAX(page_at) AS page,
               MAX(CASE WHEN COALESCE(first_seen_source, '')
                          NOT IN ('spreadsheet', 'sighting', 'sheet_future', 'bts')
                        THEN last_seen_at END) AS seen
@@ -146,8 +147,8 @@ function readRosterRows(db: Database, airline: AirlineFilter): RosterRow[] {
             uf.starlink_status, uf.verified_wifi, uf.verified_at, uf.first_seen_at,
             ${tailEquippedSql("uf.tail_number", "uf.airline")} AS equipped,
             ${listedVerifiedSql("uf.tail_number", "uf.airline")} AS listed_verified,
-            uf.sighting_only, uf.sheet_tab_at, uf.flown_at,
-            n.sheet AS newest_sheet, n.flown AS newest_flown,
+            uf.sighting_only, uf.sheet_tab_at, uf.flown_at, uf.page_at,
+            n.sheet AS newest_sheet, n.flown AS newest_flown, n.page AS newest_page,
             (n.seen IS NULL OR uf.last_seen_at >= n.seen - ${LEFT_FLEET_AFTER_SEC}) AS in_source,
             EXISTS (SELECT 1 FROM starlink_planes _sp
                     WHERE _sp.TailNumber = uf.tail_number AND _sp.airline = uf.airline) AS starlink_listed
@@ -166,10 +167,12 @@ function readFleetRoster(db: Database, airline: AirlineFilter): RosterTail[] {
         sighting_only: _only,
         sheet_tab_at: _sheet,
         flown_at: _flown,
+        page_at: _page,
         in_source: _source,
         starlink_listed: _listed,
         newest_sheet: _newestSheet,
         newest_flown: _newestFlown,
+        newest_page: _newestPage,
         ...r
       }) => ({
         ...r,

@@ -10,15 +10,17 @@
  * So the roster (roster.ts) counts a plane on two signs of three:
  *  - FR24's list names it (last_seen_at),
  *  - the community sheet has it on a working tab (sheet_tab_at),
- *  - we saw it fly for the airline (flown_at): a departure our lookups logged
- *    on one of the airline's own numbers, or a united.com page that named it.
- * This job writes the last two, after each accepted hourly sheet read. It asks
- * nobody anything: all three come from what the site already reads.
+ *  - we saw it fly for the airline: a departure our lookups logged on one of
+ *    the airline's own numbers (flown_at), or a united.com page that named it
+ *    on a flight (page_at).
+ * This job writes the last two signs, after each accepted hourly sheet read. It
+ * asks nobody anything: all of it comes from what the site already reads.
  *
- * A source that goes quiet must not shrink the total. Each stamp is therefore
- * compared with the newest of its own kind, never with the clock, and a sheet
- * read moves the sheet's newest stamp only when it can show that a plane is
- * gone: every tab was read, and no more than SHEET_ABSENT_LIMIT of the planes
+ * A source that goes quiet must not shrink the total, nor when it comes back.
+ * Each stamp is therefore compared with the newest of its own kind, never with
+ * the clock, and a quiet spell is taken out of the count (skipQuietSpell). A
+ * sheet read moves the sheet's newest stamp only when it can show that a plane
+ * is gone: every tab was read, and no more than SHEET_ABSENT_LIMIT of the planes
  * FR24 lists are missing from it. Any other read can add a plane but not take
  * one away.
  */
@@ -35,7 +37,7 @@ import { DAY_SEC, unixNow } from "./sql/windows";
 
 /**
  * More of FR24's planes than this missing from one read is the sheet's trouble,
- * not that many departures: a tab moved, emptied or cut short. Nine were
+ * not that many departures: a tab moved, emptied or cut short. Ten were
  * missing on 30 Dec 2026; the smallest big tab holds 21.
  */
 export const SHEET_ABSENT_LIMIT = 20;
@@ -43,6 +45,10 @@ export const SHEET_ABSENT_LIMIT = 20;
 /** Flights land in the log for days after they leave, so each run looks this
  * far behind the newest one it has. */
 const FLOWN_OVERLAP_SEC = 7 * DAY_SEC;
+
+/** The sheet is read hourly, a United plane departs every few minutes, and
+ * united.com is read daily, so a longer gap than this is a source's silence. */
+const QUIET_SPELL_SEC = 2 * DAY_SEC;
 
 export interface StandingMoves {
   joined: string[];
@@ -88,16 +94,33 @@ export function recordFleetStanding(
     .immediate();
 }
 
-function newestStamp(
-  db: Database,
-  airline: string,
-  column: "sheet_tab_at" | "flown_at"
-): number | null {
+type Stamp = "sheet_tab_at" | "flown_at" | "page_at";
+
+function newestStamp(db: Database, airline: string, column: Stamp): number | null {
   return (
     db.query(`SELECT MAX(${column}) AS at FROM united_fleet WHERE airline = ?`).get(airline) as {
       at: number | null;
     }
   ).at;
+}
+
+/**
+ * Move every stamp made up to `from`, the newest before this run, across the
+ * quiet spell that this run ended. Without this, the first flight we see after
+ * two silent months would age every plane at once, and each would leave until
+ * it is seen again.
+ */
+function skipQuietSpell(
+  db: Database,
+  airline: string,
+  column: Stamp,
+  from: number | null,
+  to = newestStamp(db, airline, column)
+): void {
+  if (from === null || to === null || to - from <= QUIET_SPELL_SEC) return;
+  db.query(
+    `UPDATE united_fleet SET ${column} = ${column} + ?1 WHERE airline = ?2 AND ${column} <= ?3`
+  ).run(to - from, airline, from);
 }
 
 /** Stamp every plane the sheet's working tabs name, and fill in the type and
@@ -117,9 +140,10 @@ function stampSheetRoll(
       { tails: absent.slice(0, 40) }
     );
   }
-  const stamp =
-    whole && absent.length <= SHEET_ABSENT_LIMIT ? now : newestStamp(db, airline, "sheet_tab_at");
+  const newest = newestStamp(db, airline, "sheet_tab_at");
+  const stamp = whole && absent.length <= SHEET_ABSENT_LIMIT ? now : newest;
   if (stamp === null) return;
+  skipQuietSpell(db, airline, "sheet_tab_at", newest, stamp);
   const update = db.query(
     `UPDATE united_fleet
      SET sheet_tab_at = ?1,
@@ -139,24 +163,42 @@ function stampSheetRoll(
   }
 }
 
-/** Bring flown_at up to the newest departure or united.com page of each tail. */
+/**
+ * Bring flown_at and page_at up to each tail's newest departure and newest
+ * united.com page. Two stamps, not one: with the pages refused and the
+ * departures still coming, a plane that only the pages had named would age.
+ */
 function stampFlown(db: Database, airline: string, now: number): void {
-  const newest = newestStamp(db, airline, "flown_at");
-  const since = Math.max(now - FLOWN_STANDS_SEC, (newest ?? 0) - FLOWN_OVERLAP_SEC);
-  const sinceDate = new Date((since - DAY_SEC) * 1000).toISOString().slice(0, 10);
+  const since = (newest: number | null) =>
+    Math.max(now - FLOWN_STANDS_SEC, (newest ?? 0) - FLOWN_OVERLAP_SEC);
+  const stamp = (column: "flown_at" | "page_at", seen: string) =>
+    `UPDATE united_fleet SET ${column} = s.at
+     FROM (SELECT tail, MAX(at) AS at FROM (${seen}) GROUP BY tail) s
+     WHERE united_fleet.tail_number = s.tail AND united_fleet.airline = ?1
+       AND s.at > COALESCE(united_fleet.${column}, 0)`;
+
   const departed = (table: string) =>
     `SELECT l.tail_number AS tail, l.departure_time AS at FROM ${table} l
      WHERE l.airline = ?1 AND l.dep_date >= ?4 AND l.departure_time BETWEEN ?2 AND ?3
        AND l.withdrawn_at IS NULL AND ${ownNumberSql("l", airline)}`;
+  const lastFlown = newestStamp(db, airline, "flown_at");
+  const flownSince = since(lastFlown);
+  const sinceDate = new Date((flownSince - DAY_SEC) * 1000).toISOString().slice(0, 10);
   db.query(
-    `UPDATE united_fleet SET flown_at = s.at
-     FROM (SELECT tail, MAX(at) AS at FROM (
-             ${departed("flight_assignment_log")} UNION ALL ${departed("flown_assignments")}
-             UNION ALL
-             SELECT v.tail_number, v.checked_at FROM starlink_verification_log v
-             WHERE v.airline = ?1 AND v.checked_at BETWEEN ?2 AND ?3 AND ${TAIL_CHECK_WHERE})
-           GROUP BY tail) s
-     WHERE united_fleet.tail_number = s.tail AND united_fleet.airline = ?1
-       AND s.at > COALESCE(united_fleet.flown_at, 0)`
-  ).run(airline, since, now, sinceDate);
+    stamp(
+      "flown_at",
+      `${departed("flight_assignment_log")} UNION ALL ${departed("flown_assignments")}`
+    )
+  ).run(airline, flownSince, now, sinceDate);
+  skipQuietSpell(db, airline, "flown_at", lastFlown);
+
+  const lastPage = newestStamp(db, airline, "page_at");
+  db.query(
+    stamp(
+      "page_at",
+      `SELECT v.tail_number AS tail, v.checked_at AS at FROM starlink_verification_log v
+       WHERE v.airline = ?1 AND v.checked_at BETWEEN ?2 AND ?3 AND ${TAIL_CHECK_WHERE}`
+    )
+  ).run(airline, since(lastPage), now);
+  skipQuietSpell(db, airline, "page_at", lastPage);
 }
