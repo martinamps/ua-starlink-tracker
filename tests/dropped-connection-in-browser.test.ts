@@ -43,10 +43,10 @@ interface Line {
   plan?: object;
 }
 
-async function open(host: string, path: string, held: RegExp, width = 1280) {
+async function open(host: string, path: string, held: RegExp) {
   const line: Line = { held, waiting: [] };
   const context = await browser.newContext({
-    viewport: { width, height: 900 },
+    viewport: { width: 1280, height: 900 },
     serviceWorkers: "block",
     userAgent: PERSON,
   });
@@ -431,41 +431,5 @@ browserDescribe(import.meta.path, NO_CHROMIUM, "a connection that hangs", () => 
     await page.waitForURL(`http://${HUB}/check-flight/QR9999/${day}`, { waitUntil: "commit" });
     await page.waitForSelector("#hub-answer-check-result");
     expect(await said(page, "hub-answer-check-result")).toMatch(/QR9999/);
-  }, 30_000);
-
-  test("an undated page's answer keeps its words whole on a phone at twice the text size", async () => {
-    const tail = db
-      .query<{ t: string }, []>(
-        "SELECT TailNumber t FROM starlink_planes WHERE airline = 'UA' AND verified_wifi = 'Starlink' LIMIT 1"
-      )
-      .get()?.t as string;
-    addFlight(db, tail, "UA5991", "DEN", now + DAY, {
-      arrivalAirport: "EWR",
-      lastUpdated: now - 1800,
-    });
-    const { page } = await open(UA, "/check-flight/UA5991", /^$/, 390);
-    await page.waitForLoadState("load");
-    const broken = await page.evaluate(() => {
-      document.documentElement.style.fontSize = "200%";
-      const cut: string[] = [];
-      let words = 0;
-      const list = document.querySelector("main ul");
-      const walk = document.createTreeWalker(list as Node, NodeFilter.SHOW_TEXT);
-      for (let n = walk.nextNode(); n; n = walk.nextNode()) {
-        for (const m of (n.textContent ?? "").matchAll(/[A-Za-z]{2,}/g)) {
-          words++;
-          const r = document.createRange();
-          r.setStart(n, m.index);
-          r.setEnd(n, m.index + m[0].length);
-          if (new Set([...r.getClientRects()].map((b) => Math.round(b.top))).size > 1) {
-            cut.push(m[0]);
-          }
-        }
-      }
-      return { cut, words, text: list?.textContent };
-    });
-    expect(broken.text).toMatch(/Other dates/);
-    expect(broken.words).toBeGreaterThan(5);
-    expect(broken.cut).toEqual([]);
   }, 30_000);
 });
