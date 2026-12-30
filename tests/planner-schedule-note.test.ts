@@ -1,7 +1,8 @@
 /**
  * "We don't have the Jan 4 schedule yet" is about every flight of the answer,
  * and the nonstops are listed first: it stands above them, on the page the
- * server draws and after a search from the form.
+ * server draws and after a search from the form. So does the line of a plan
+ * for no date, whether it lists nonstops, trips with a stop or both.
  *
  * Seeded on a fresh database: no outside request is made.
  */
@@ -30,6 +31,8 @@ const NOT_YET = (date: string) =>
 const IN_PART = (date: string) =>
   `We have only part of the ${monthDay(date)} schedule so far. A flight listed with no plane has its usual time and odds, so check that it flies that day before you book.`;
 const ANY = /schedule (yet|so far)/;
+const NO_DATE =
+  "No date chosen, so these are usual times and odds, and a flight may not run every day. Add your date above for that day's flights.";
 /** Where the first connection is drawn. */
 const CARD = 'class="itin-card';
 
@@ -153,9 +156,38 @@ describe("the page the server draws", () => {
   });
 
   test("a date left out of the answer has its own line, and only that", async () => {
-    const text = await planner("LAX", "ORD", day(900));
-    expect(text).toContain("The date is too far ahead");
-    expect(text).not.toMatch(ANY);
+    for (const to of ["ORD", "IAD"]) {
+      const text = await planner("LAX", to, day(900));
+      expect(text).toContain("The date is too far ahead");
+      expect(text).not.toMatch(ANY);
+      expect(text).not.toContain("No date chosen");
+    }
+  });
+
+  test("no date: one line above nonstops, trips with a stop, or both", async () => {
+    expectAbove(await planner("LAX", "ORD", ""), NO_DATE, ["Nonstop flights", "UA600", CARD]);
+    const trips = await planner("LAX", "IAD", "");
+    expect(trips).not.toContain("Nonstop flights");
+    expectAbove(trips, NO_DATE, [CARD]);
+    const nonstops = await planner("SFO", "ORD", "");
+    expect(nonstops).not.toContain(CARD);
+    expectAbove(nonstops, NO_DATE, ["Nonstop flights", "UA220"]);
+    expectAbove(await planner("SEA", "PDX", "", AS), NO_DATE, ["AS340"]);
+  });
+
+  test("no date and nothing listed, one airport, or a date: no such line", async () => {
+    const none = await planner("ORD", "LAX", "");
+    expect(none).not.toContain("Nonstop flights");
+    expect(none).not.toContain(CARD);
+    expect(none).not.toContain("No date chosen");
+    expect(await planner("LAX", "", "")).not.toContain("No date chosen");
+    for (const to of ["ORD", "IAD"]) {
+      for (const ahead of [1, 5, 9]) {
+        const text = await planner("LAX", to, day(ahead));
+        expect(text).toContain(CARD);
+        expect(text).not.toContain("No date chosen");
+      }
+    }
   });
 });
 
@@ -169,37 +201,48 @@ describe("the rule", () => {
   test("a leg on the schedule, or known to be missing from it, means that we hold the day", () => {
     const date = day(2);
     for (const seen_on_date of [true, false]) {
-      expect(scheduleNote(trip({ date }, { date, seen_on_date }), null, now)).toBeNull();
+      expect(scheduleNote(trip({ date }, { date, seen_on_date }), null, date, now)).toBeNull();
     }
-    expect(scheduleNote(trip({ date }, { date }), null, now)).toBe(NOT_YET(date));
+    expect(scheduleNote(trip({ date }, { date }), null, date, now)).toBe(NOT_YET(date));
   });
 
   test("today's and tomorrow's schedule is in for some of the day's hours", () => {
     for (const near of [0, 1])
-      expect(scheduleNote(trip({ date: day(near) }), null, now)).toBe(IN_PART(day(near)));
+      expect(scheduleNote(trip({ date: day(near) }), null, day(near), now)).toBe(
+        IN_PART(day(near))
+      );
   });
 
   test("nonstops alone wait for a day beyond any schedule, and a plane on one is part of it", () => {
-    for (const near of [0, 1, 2]) expect(scheduleNote([], board(day(near), bare), now)).toBeNull();
-    expect(scheduleNote([], board(day(3), bare), now)).toBe(NOT_YET(day(3)));
-    expect(scheduleNote([], board(day(3), bare, { assignment: {} }), now)).toBeNull();
-    expect(scheduleNote([], board(day(3), { ...bare, usual_probability: 0.9 }), now)).toBeNull();
+    for (const near of [0, 1, 2])
+      expect(scheduleNote([], board(day(near), bare), day(near), now)).toBeNull();
+    expect(scheduleNote([], board(day(3), bare), day(3), now)).toBe(NOT_YET(day(3)));
+    expect(scheduleNote([], board(day(3), bare, { assignment: {} }), day(3), now)).toBeNull();
+    expect(
+      scheduleNote([], board(day(3), { ...bare, usual_probability: 0.9 }), day(3), now)
+    ).toBeNull();
   });
 
-  test("a list for no day says so; nothing listed has no note", () => {
-    expect(scheduleNote([], null, now)).toBeNull();
-    expect(scheduleNote([], board(day(9)), now)).toBeNull();
-    expect(scheduleNote(trip({}), board(null), now)).toBeNull();
-    expect(scheduleNote(trip({}), null, now)).toBeNull();
-    for (const trips of [[], trip({})]) {
-      expect(scheduleNote(trips, board(null, bare), now)).toStartWith("No date chosen, ");
+  test("a list for no day says so, whatever it lists; nothing listed has no note", () => {
+    for (const b of [null, board(null)]) {
+      expect(scheduleNote([], b, "", now)).toBeNull();
+      expect(scheduleNote(trip({}), b, "", now)).toBe(NO_DATE);
     }
+    for (const trips of [[], trip({})]) {
+      expect(scheduleNote(trips, board(null, bare), "", now)).toBe(NO_DATE);
+    }
+  });
+
+  test("a searched day is never called no day, where neither the board nor a leg names it", () => {
+    expect(scheduleNote([], null, day(9), now)).toBeNull();
+    expect(scheduleNote([], board(day(9)), day(9), now)).toBeNull();
+    expect(scheduleNote(trip({}), null, day(9), now)).toBeNull();
   });
 });
 
 /** The browser's own search, against a stand-in for the few DOM calls it makes. */
 describe("a search sent from the form", () => {
-  async function send(o: string, d: string, date: string) {
+  async function send(o: string, d: string, date: string, lost?: string) {
     let submit: ((e: { preventDefault(): void }) => void) | undefined;
     const el = (id: string, value = "") => ({
       id,
@@ -234,7 +277,10 @@ describe("a search sent from the form", () => {
       matchMedia: () => ({ matches: false }),
     };
     g.history = { replaceState() {} };
-    g.fetch = async (url: string) => app.dispatch(req(url, UA));
+    g.fetch = async (url: string) => {
+      if (lost && url.startsWith(lost)) throw new TypeError("Failed to fetch");
+      return app.dispatch(req(url, UA));
+    };
     try {
       wireRoutePlanner();
       submit?.({ preventDefault() {} });
@@ -267,5 +313,33 @@ describe("a search sent from the form", () => {
     const near = await send("LAX", "ORD", day(1));
     expect(near.plan).toContain(CARD);
     expect(`${near.board} ${near.plan} ${near.said}`).not.toMatch(ANY);
+  });
+
+  test("no date: the server's line, once, above the first trip or nonstop", async () => {
+    const trips = await send("LAX", "IAD", "");
+    expect(trips.board).toBe(dateNoteHtml(NO_DATE).replace("&#39;", "'"));
+    expect(trips.plan).toContain(CARD);
+    expect(trips.plan).not.toContain("No date chosen");
+    expect(trips.said).toBe(`${NO_DATE} Flights from LAX to IAD are listed below the form.`);
+
+    const both = await send("LAX", "ORD", "");
+    expectAbove(both.board, NO_DATE, ["Nonstop flights", "UA600"]);
+    expect(both.plan).toContain(CARD);
+    expect(both.plan).not.toContain("No date chosen");
+
+    const none = await send("ORD", "LAX", "");
+    expect(`${none.board} ${none.plan} ${none.said}`).not.toContain("No date chosen");
+  });
+
+  test("the list of nonstops lost: the line stands on the trips alone, and only without a date", async () => {
+    const board = "/api/route-flights";
+    const undated = await send("LAX", "IAD", "", board);
+    expect(undated.plan).toContain(CARD);
+    expect(undated.board).toContain("We couldn't get the list of nonstops");
+    expectAbove(undated.board, NO_DATE, []);
+    const dated = await send("LAX", "IAD", day(1), board);
+    expect(dated.plan).toContain(CARD);
+    expect(dated.board).toContain("We couldn't get the list of nonstops");
+    expect(`${dated.board} ${dated.said}`).not.toContain("No date chosen");
   });
 });
