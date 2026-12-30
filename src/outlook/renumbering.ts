@@ -10,16 +10,18 @@
  *
  * Measured on the government's on-time files for October 2025 to January 2026
  * and June to October 2026, with the days before a day held as the log would
- * have held them: nine such days, the weakest at 78%, and no other day under
- * 85%, Thanksgiving, Christmas and New Year included.
+ * have held them: nine such days, the weakest at 78 to 80%, and no other day
+ * under 85%, Thanksgiving, Christmas and New Year included.
  *
  * Pure: the caller brings the log's legs and the clock.
  */
 import { monthDay } from "../components/ui/format";
 import { isoDateDaysAgo } from "../database/sql/windows";
 
-/** A day with a smaller share of its legs on routes their numbers had is a move. */
-const MOVED_BELOW = 0.8;
+/** A day with a smaller share of its legs on routes their numbers had is a move.
+ * Between the weakest move, whose share wavers around 80% from build to build,
+ * and the lowest other day: nearer to either, one would come and go. */
+const MOVED_BELOW = 0.83;
 /** The least legs, of numbers known from the days before, a day is judged by. */
 const MIN_LEGS = 300;
 /** A day is judged against this many days right before it. After one day alone
@@ -99,8 +101,9 @@ export const stillUnsettled = (day: string, nowSec: number): boolean =>
 
 /**
  * What we hold of a number that hasn't flown a logged flight since the move:
- * - "planned": it is down to fly a route it didn't have before;
- * - "seen": a sighting since put it at airports none of its old routes has;
+ * - "planned": a Starlink plane is down to fly it on a route it didn't have before;
+ * - "seen": on such a route we hold only planes without Starlink, or a sighting
+ *   since put it at airports none of its old routes has;
  * - "unknown": neither, nor anything that shows it kept its route.
  */
 export type SinceMove = "planned" | "seen" | "unknown";
@@ -108,9 +111,9 @@ export type SinceMove = "planned" | "seen" | "unknown";
 /**
  * How far the odds of such a number lean to the average of its band, for a
  * flight two or more days ahead. The log holds the flights a Starlink plane is
- * down for, and few others. So a new route in it speaks for Starlink, and the
- * odds lean mostly up to the average; no word of the number speaks against,
- * and they only lean down to it.
+ * down for, and few others. So one down for a new route speaks for Starlink,
+ * and the odds lean mostly up to the average. No word of the number, or only
+ * planes without Starlink there, speaks against, and they only lean down to it.
  *
  * Fitted on the logs of four moves of 2026, rebuilt from the government's
  * files: 178,000 odds for flights in the week after them. The best weights,

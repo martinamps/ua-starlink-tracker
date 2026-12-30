@@ -88,6 +88,28 @@ describe("the day, read from the log", () => {
     expect(read.kept).toBeCloseTo(0.9, 2);
   });
 
+  test("a move of a fifth of the numbers holds from build to build", () => {
+    // 25 June 2026 read 78 to 80.2%, by the hour.
+    for (const [moved, day] of [
+      [0.198, date(0)],
+      [0.21, date(0)],
+      [0.15, null],
+    ] as const) {
+      const legs = [-3, -2, -1, 0].flatMap((d) =>
+        Array.from({ length: 1000 }, (_, n) => {
+          const [from, to] = routeOf(n, d === 0 && n < moved * 1000).split("-");
+          return {
+            flight_number: `UA${n + 1}`,
+            departure_airport: from,
+            arrival_airport: to,
+            dep_date: date(d),
+          };
+        })
+      );
+      expect(readRenumbering(legs).day).toBe(day);
+    }
+  });
+
   test("a number that adds a route still counts for the one it kept", () => {
     const legs = week();
     const more = week({ from: 1, to: 1, move: 1, share: 0.2 }).filter((_, n) => n < NETWORK * 0.2);
@@ -318,6 +340,20 @@ describe("a number's odds around the day", () => {
     }
   });
 
+  test("a new route on a plane without Starlink never leans the odds up", () => {
+    seed(2);
+    db.query("UPDATE flight_assignment_log SET tail_number = 'N901UA' WHERE flight_number = ?").run(
+      LOW
+    );
+    for (const fn of [EXPRESS, LOW]) log(fn, NEW, 2, "N901UA");
+    for (const fn of [EXPRESS, LOW]) expect(since(fn, date(3))).toBe("seen");
+    expect(odds(LOW, 3)).toBe(usual(LOW));
+    expect(odds(EXPRESS, 3)).toBeCloseTo(leaned(EXPRESS, 0.7), 9);
+    // Another plane down for it, with Starlink, speaks for it again.
+    log(LOW, NEW, 2, "N333UA");
+    expect(since(LOW, date(4))).toBe("planned");
+  });
+
   test("low odds of a number we hold nothing of stay as they are", () => {
     seed(2);
     db.query("UPDATE flight_assignment_log SET tail_number = 'N901UA' WHERE flight_number = ?").run(
@@ -474,12 +510,44 @@ describe("what a reader sees", () => {
     const plan = planRoute(reader(), "SLC", "SEA", { targetDateUnix: flightDateWindow(day)!.mid });
     expect(plan.baseline?.flight_number).toBe(EXPRESS);
     expect(plan.baseline?.probability).toBeCloseTo(leaned(EXPRESS, 0.7), 9);
+    // "projected" would say that installs were counted, and no Express figure counts any.
+    expect(plan.baseline?.on_date).toBeUndefined();
     expect(onBoard(EXPRESS)).toBeCloseTo(leaned(EXPRESS, 0.7), 3);
     const tool = await mcpTool(app, UA, "predict_flight_starlink", {
       flight_number: MAIN,
       date: day,
     });
     expect(tool.text).toContain(`${pct(want)} Starlink probability`);
+  });
+
+  test("a look-up that finds a plane without Starlink on the new route raises no later day", async () => {
+    seed(1);
+    db.query("UPDATE flight_assignment_log SET tail_number = 'N901UA' WHERE flight_number = ?").run(
+      LOW
+    );
+    const ask = async (n: number) =>
+      jsonOf(createApp(db), `/api/check-flight?flight_number=${LOW}&date=${date(n)}`, UA);
+    const before = (await ask(3)).prediction.probability;
+    const dep = MIDNIGHT + DAY + 19 * HOUR;
+    setAssignmentFetcher(async () => [
+      {
+        origin: "SFO",
+        destination: "SEA",
+        departure_time: dep,
+        arrival_time: dep + 2 * HOUR,
+        tail_number: "N901UA",
+        aircraft_model: null,
+      },
+    ]);
+    expect((await ask(1)).hasStarlink).toBe(false);
+    setAssignmentFetcher(async () => []);
+    const found = db
+      .query(
+        "SELECT tail_number FROM flight_assignment_log WHERE flight_number = ? AND dep_date = ?"
+      )
+      .all(LOW, date(1));
+    expect(found).toEqual([{ tail_number: "N901UA" }]);
+    expect((await ask(3)).prediction.probability).toBeLessThanOrEqual(before);
   });
 
   test("the sentence stands under the odds from today on, never before the day", async () => {

@@ -2278,7 +2278,7 @@ export const GAUGES = {
   // (outlook/renumbering.ts); the log line "renumbering" names it when it
   // changes. tags: airline
   //   kept_share: the smallest share of a judged day's legs on routes their
-  //     numbers had in the days before, about 0.99 normally; under 0.8 is a move
+  //     numbers had in the days before, about 0.99 normally; under 0.83 is a move
   //   judged_days: days the log held enough to judge, 0 where it is too thin
   //   days_since: whole days from that day to now, -2 or -1 while it is still
   //     to come; sent only while the log shows one

@@ -4818,7 +4818,9 @@ function searchRoute(
       planesOn(date).planned
     );
     if (day.unassigned) return { ...day, basis: "unassigned" };
-    return { pred, basis: pred === hist ? null : "projected" };
+    // An Express figure counts no installs: only a move of numbers changes it.
+    const counted = pred !== hist && projectsOnDate(reader.scope, pred.flight_number);
+    return { pred, basis: counted ? "projected" : null };
   };
   const nonstopOnDay: NonstopOnDay = (slotFlight, flight, hist, date) =>
     legOnDay(slotFlight, flight, hist, orig, dest, date);
@@ -6931,7 +6933,11 @@ export function renumberedSince(
       old.size > 0
         ? old.has(pair)
         : placed.some((d) => d.origin && d.destination && !flewSince(d) && seenOnRoute(d, pair));
-    return after.every((l) => had(pairOf(l))) ? null : { day, since: "planned" };
+    const moved = after.filter((l) => !had(pairOf(l)));
+    if (moved.length === 0) return null;
+    // A look-up logs whatever flies the number. A new route on a plane without
+    // Starlink speaks against it, as a sighting there does.
+    return { day, since: moved.some((l) => l.equipped) ? "planned" : "seen" };
   }
   const seen = placed.filter(flewSince);
   if (seen.some((d) => [...old].some((pair) => seenOnRoute(d, pair)))) return null;
