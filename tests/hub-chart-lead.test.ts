@@ -28,7 +28,15 @@ import { unixNow } from "../src/database/sql/windows";
 import { runAlaskaTrackerSync } from "../src/scripts/alaska-tracker";
 import { createApp } from "../src/server/app";
 import type { PerAirlineStat } from "../src/types";
-import { bodyOf, jsonOf, makeSyntheticDb, mcpTool, readableText } from "./helpers";
+import {
+  bodyOf,
+  jsonOf,
+  makeSyntheticDb,
+  mcpReq,
+  mcpTool,
+  readableText,
+  toolText,
+} from "./helpers";
 
 const HUB = SITES.airline.canonicalHost;
 const day = (offset: number) => utcDay(Date.now() + offset * 86400_000);
@@ -174,7 +182,7 @@ describe("while Alaska's chart counts more than we name", () => {
   test("two figures of two days each carry their own", async () => {
     for (const path of ["/", "/airlines"]) {
       expect(await read(led, path), path).toContain(
-        `Alaska's figure is its own, as of ${formatFactDate(CHART_DAY)}. United's is our count, as of `
+        `Alaska's figure is our sum of its chart's counts of Alaska-operated aircraft, as of ${formatFactDate(CHART_DAY)}. United's is our count, as of `
       );
     }
     const pair = await read(led, "/compare/alaska-vs-united");
@@ -261,7 +269,7 @@ describe("where the chart does not lead, the pages read as with no chart of it",
         const page = await read(db(), path);
         expect(page, path).toContain(`${n} of 18`);
         expect(page, path).not.toContain("On our list:");
-        expect(page, path).not.toContain("Alaska's figure is its own");
+        expect(page, path).not.toContain("Alaska's figure is our sum");
       }
       expect(await read(db(), "/compare/alaska-vs-united")).toContain(
         "Shares are of each airline's whole fleet."
@@ -270,13 +278,72 @@ describe("where the chart does not lead, the pages read as with no chart of it",
   }
 });
 
-describe("what the row's lead leaves alone", () => {
-  test("the assistant's fleet stats keep our count of Alaska's aircraft", async () => {
-    const { text: stats } = await mcpTool(createApp(led), HUB, "get_fleet_stats");
-    expect(stats).toContain("**Alaska Airlines**: 5 of 18 aircraft (27%)");
-    expect(stats).not.toContain("7 of 17");
+describe("the assistants' answers beside the row", () => {
+  const stats = async (d: Database) => (await mcpTool(createApp(d), HUB, "get_fleet_stats")).text;
+  const undated = (text: string) => text.replace(/\(as of [^)]*\)/, "");
+  const CHART_LINE = /\n\*\*Alaska Airlines, by Alaska's own chart[^\n]*/;
+
+  test("the chart's line stands right below ours, with whose, when and why", async () => {
+    const text = await stats(led);
+    const lines = text.split("\n");
+    const ours = lines.findIndex((l) =>
+      l.startsWith("**Alaska Airlines**: 5 of 18 aircraft (27%)")
+    );
+    expect(ours).toBeGreaterThan(-1);
+    expect(lines[ours + 1]).toBe(
+      `**Alaska Airlines, by Alaska's own chart**: 7 of 17 aircraft (41%) as of ${formatFactDate(CHART_DAY)}, the figure ${HUB} leads with. It is our sum of the chart's counts, leaving out Hawaiian A321neo & A330. It covers the same fleet as the 5 of 18 above, so never add the two: the 5, used in the total, are the aircraft we can identify by tail number. The chart shows Starlink on 2 of type 737 MAX 9 that we can't identify yet and leaves out type 737-700 (1 on our list).`
+    );
+    expect(text.match(/by Alaska's own chart/g)).toHaveLength(1);
   });
 
+  // Seeded alike but for the chart, so what is left must be the same bytes.
+  // Hawaiian's line and the rollout notes read the same chart, so they are not
+  // compared.
+  test("every other line is the one said without the chart", async () => {
+    const rest = (text: string) =>
+      undated(text)
+        .split("\n")
+        .filter((l) => !l.startsWith("**Hawaiian Airlines**"))
+        .map((l) => l.split(" — ")[0]);
+    expect(rest((await stats(led)).replace(CHART_LINE, ""))).toEqual(rest(await stats(bare)));
+  });
+
+  test("an answer for every airline on another host names the site that leads with it", async () => {
+    const res = await createApp(led).dispatch(
+      mcpReq(
+        SITES.united.canonicalHost,
+        "tools/call",
+        { name: "get_fleet_stats", arguments: {} },
+        { query: "?scope=ALL" }
+      )
+    );
+    const { text } = toolText(await res.json());
+    expect(text).toMatch(
+      /7 of 17 aircraft \(41%\) as of [^.]*, the figure airlinestarlinktracker\.com leads with\./
+    );
+  });
+
+  for (const [state, db, n] of [
+    ["no chart", () => bare, 5],
+    ["a chart too old to lead", () => old, 5],
+    ["our list as long as the chart's count", () => passed, 7],
+  ] as Array<[string, () => Database, number]>) {
+    test(`${state}: our count alone`, async () => {
+      const text = await stats(db());
+      expect(text).toContain(`**Alaska Airlines**: ${n} of 18 aircraft`);
+      expect(text).not.toContain("by Alaska's own chart");
+    });
+  }
+
+  test("a single airline's server keeps its answer", async () => {
+    for (const site of [SITES.alaska, SITES.united]) {
+      const { text } = await mcpTool(createApp(led), site.canonicalHost, "get_fleet_stats");
+      expect(text, site.canonicalHost).not.toContain("by Alaska's own chart");
+    }
+  });
+});
+
+describe("what the row's lead leaves alone", () => {
   test("Alaska's own site leads with its whole programme, as it did", async () => {
     const { text } = await bodyOf(createApp(led), "/", SITES.alaska.canonicalHost);
     expect(text).toContain("11 of 21");
