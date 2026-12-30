@@ -15,11 +15,13 @@ import type { Database } from "bun:sqlite";
 import { SHEET_CODE_TO_FAMILY } from "../airlines/aircraft-pages";
 import { AIRLINES } from "../airlines/registry";
 import type { MainlineEvidence } from "../airlines/rollout-evidence";
+import type { FleetProgressRow } from "../types";
 import { requestMemo } from "../utils/ttl-cache";
 import {
   type ChartProblem,
   chartCountProblem,
   chartRosterProblem,
+  chartSuccessionProblem,
   isCalendarDay,
   reportChartRejected,
   utcDay,
@@ -49,7 +51,10 @@ function storedChart(db: Database, code: string, today: string): ChartRead {
 /** The stored chart, checked against the calendar and the fleet list, where
  * the aircraft listed since the chart's date may or may not be on it. */
 function boundedChart(db: Database, code: string, today: string): ChartRead {
-  const read = storedChart(db, code, today);
+  return heldToRoster(db, code, storedChart(db, code, today));
+}
+
+function heldToRoster(db: Database, code: string, read: ChartRead): ChartRead {
   if (!read.chart) return read;
   const { asOf, types } = read.chart;
   const roster = tenantProgrammeRoster(db, code);
@@ -71,6 +76,29 @@ export function validateChartAgainstRoster(
   today = utcDay()
 ): ChartProblem | null {
   return boundedChart(db, code, today).problem;
+}
+
+/**
+ * Why a chart just read must not replace the stored one, if anything. While
+ * the stored chart can be shown, a chart the pages would refuse (undated, too
+ * old, far from the fleet list) or one that can't follow it
+ * (chartSuccessionProblem) leaves it standing: Alaska's January chart typed
+ * with last year's date would otherwise take the count off every page until
+ * Alaska corrected it. Null once the stored chart can't be shown either, its
+ * 92 days over or its sizes off our list: then there is nothing to protect,
+ * and a wrong refusal here ends by itself.
+ */
+export function chartReplacementProblem(
+  db: Database,
+  code: string,
+  rows: ReadonlyArray<Omit<FleetProgressRow, "airline" | "fetched_at">>,
+  today = utcDay()
+): { problem: ChartProblem; kept: StoredChart } | null {
+  const kept = boundedChart(db, code, today).chart;
+  if (!kept) return null;
+  const next = heldToRoster(db, code, chartFromRows(rows, today));
+  const problem = next.chart ? chartSuccessionProblem(kept, next.chart) : next.problem;
+  return problem && { problem, kept };
 }
 
 /** One type's line on the airline's chart, beside the tails of that type this

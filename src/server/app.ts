@@ -8596,7 +8596,7 @@ function fleetItemListJsonLd(
   const itemListElement = useFamilies
     ? families.slice(0, 25).map((f, i) => {
         const slug = pageFor.get(f.family);
-        const { n, per } = typeRowFigure(f, airlineCounts);
+        const { n, total, per } = typeRowFigure(f, airlineCounts);
         return {
           "@type": "ListItem",
           position: i + 1,
@@ -8604,7 +8604,7 @@ function fleetItemListJsonLd(
             ? `${aircraftName(f.family)}: ${f.outsideProgramme.label}`
             : per?.rosterShort
               ? `${aircraftName(f.family)}: ${per.count} connected, per ${per.owner}`
-              : `${aircraftName(f.family)}: ${n} of ${f.total} with Starlink${per ? `, per ${per.owner}` : ""}`,
+              : `${aircraftName(f.family)}: ${n} of ${total} with Starlink${per ? `, per ${per.owner}` : ""}`,
           ...(slug ? { url: `https://${ctx.site.canonicalHost}/fleet/${slug}` } : {}),
         };
       })
@@ -8932,9 +8932,7 @@ function renderFleet(
       chartGaps: programme?.chartGaps ?? null,
       countParts,
       typeLinks,
-      typeFigures: new Map(
-        typeAnswers.map((t) => [t.def.family, answerChipFigure(t.answer, t.data.total)])
-      ),
+      typeFigures: new Map(typeAnswers.map((t) => [t.def.family, answerChipFigure(t.answer)])),
       airlineCounts,
       installRateHref:
         ctx.site.features.installRatePage && hasInstallRate(ctx) ? "/install-rate" : null,
@@ -9037,12 +9035,14 @@ function typeAirlineCounts(
     ? answers.filter((t) => hasOwnFigure(t.def))
     : servedAircraftAnswers(ctx, hasOwnFigure);
   for (const { def, data, answer } of rows) {
-    // Where the airline's figure is no more than the tails named here, the
-    // row's own count already is the page's.
+    // Where the tails named here come to the airline's figure, the row's own
+    // count already is the page's, unless the page gives the airline's total.
     if (!answer.perAirline || !answer.official) continue;
-    if (!answer.rosterShort && answer.effective <= data.equipped) continue;
+    const named = answer.effective <= data.equipped && answer.outOf === data.total;
+    if (!answer.rosterShort && named) continue;
     out.set(def.family, {
       count: answer.rosterShort ? answer.official.count : answer.effective,
+      total: answer.outOf,
       owner,
       asOf: answer.official.asOf,
       rosterShort: answer.rosterShort,
@@ -9249,7 +9249,7 @@ const aircraftTypePage: Handler = (ctx) => {
     .flatMap((d) => {
       const s = ctx.reader.getAircraftTypePage(d.slug);
       if (!s) return [];
-      const { n, per } = typeRowFigure(
+      const { n, total, per } = typeRowFigure(
         { family: d.family, starlink: s.equipped, total: s.total },
         airlineCounts
       );
@@ -9258,7 +9258,7 @@ const aircraftTypePage: Handler = (ctx) => {
           slug: d.slug,
           short: d.short,
           starlink: n,
-          total: s.total,
+          total,
           ...(s.outsideProgramme ? { outsideProgramme: s.outsideProgramme } : { per }),
         },
       ];

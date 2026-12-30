@@ -75,6 +75,10 @@ interface RolloutFactBase {
    * dated figure is the best answer a type page has — 0 included, because
    * "none connected yet, per the airline" is a real answer, not missing data. */
   officialCounts?: Readonly<Record<string, number>>;
+  /** How many of a type the airline counts in all, by slug, where `fact` states
+   * it ("24 Boeing 737-9 MAX (56 pending)" is 80). A page says "N of its M"
+   * with this M, never with our own list's. */
+  officialTotals?: Readonly<Record<string, number>>;
   /** Slugs whose `officialCounts` figure `fact` states as the whole type
    * ("all 93 Embraer 175s"). A bare count has no denominator, so without this
    * a short roster would read the count as "every one". */
@@ -837,6 +841,7 @@ export const AIRLINE_FACTS: AirlineFactsEntry[] = [
           "737-900": 0,
           "787": 0,
         },
+        officialTotals: { "737-max-8": 20, "737-max-9": 80 },
         officialAll: ["e175"],
       },
     ],

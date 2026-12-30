@@ -29,6 +29,15 @@ export const CHART_MAX_STORE_AGE_DAYS = 366;
 export const CHART_MAX_HEADLINE_AGE_DAYS = 92;
 
 /**
+ * The most connected aircraft a chart may add in 31 days, all types together.
+ * Alaska's charts added 4 from 25 Sep to 26 Oct 2026 and 20 in the 36 days to
+ * 1 Dec, 17 in 31 days at the fastest; this is over twice that. The 79 of the
+ * 737-900s, whose two cells swapped would call the type complete, are past it
+ * until a chart is two months newer than the stored one.
+ */
+export const CHART_MAX_MONTHLY_GAIN = 40;
+
+/**
  * How far a type's fleet size on the chart may sit from the fleet list's:
  * 3 aircraft, or 5% of the type where that is more (5 for 93 E175s). On
  * 2026-11-25 the two lists differed by one 787 and agreed exactly on the other
@@ -54,9 +63,11 @@ export type ChartRejectReason =
   | "date_invalid"
   | "date_future"
   | "date_old"
+  | "date_backwards"
   | "count_invalid"
   | "type_size"
-  | "types_left_out";
+  | "types_left_out"
+  | "connected_jump";
 
 export interface ChartProblem {
   reason: ChartRejectReason;
@@ -166,18 +177,54 @@ export function chartRosterProblem(
     : null;
 }
 
+interface DatedChart {
+  asOf: string;
+  types: readonly ChartTypeSize[];
+}
+
+/**
+ * A newly read chart against the good one it would replace. It may carry the
+ * same date (a correction made in place) or a later one, however late it was
+ * published, and may not gain more connected aircraft than the days between
+ * the two dates allow (CHART_MAX_MONTHLY_GAIN, a whole month's worth at
+ * least). Gains are added type by type, so a fall in one type hides no jump
+ * in another. A fall alone passes: it names no aircraft.
+ */
+export function chartSuccessionProblem(stored: DatedChart, next: DatedChart): ChartProblem | null {
+  if (next.asOf < stored.asOf) {
+    return {
+      reason: "date_backwards",
+      detail: `dated ${next.asOf}, before the stored chart's ${stored.asOf}`,
+    };
+  }
+  const days = Math.round((Date.parse(next.asOf) - Date.parse(stored.asOf)) / 86400_000);
+  const limit = Math.floor((CHART_MAX_MONTHLY_GAIN * Math.max(days, 31)) / 31);
+  const had = new Map(stored.types.map((t) => [t.family, t.connected]));
+  const gains = next.types
+    .map((t) => ({ family: t.family, n: t.connected - (had.get(t.family) ?? 0) }))
+    .filter((g) => g.n > 0);
+  const gained = gains.reduce((sum, g) => sum + g.n, 0);
+  return gained > limit
+    ? {
+        reason: "connected_jump",
+        detail: `${gained} more connected than on the stored chart of ${stored.asOf} (${gains.map((g) => `${g.family} +${g.n}`).join(", ")}), over the limit of ${limit} for ${days} days`,
+      }
+    : null;
+}
+
 const HOUR_MS = 3600_000;
 const lastReported = new Map<string, number>();
 
 /**
  * Count and log a chart that failed its bounds. The read path runs on every
  * page view, so one failure reports once an hour there, not once a request.
+ * "store" is the daily job keeping the good chart it holds instead of this one.
  * "settle" is the daily job declining to name a complete type's tails from a
  * chart refused at "sync": it counts when that chart called any type complete.
  */
 export function reportChartRejected(
   airline: string,
-  stage: "parse" | "sync" | "settle" | "read",
+  stage: "parse" | "store" | "sync" | "settle" | "read",
   problem: ChartProblem,
   now = Date.now()
 ): void {
