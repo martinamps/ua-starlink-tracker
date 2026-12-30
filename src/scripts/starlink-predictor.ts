@@ -6953,7 +6953,7 @@ function leanedAfterMove(
   const band = legFleet(reader).band(pred.flight_number);
   const average = band && recentShare(reader, band, nowSec);
   if (!band || average === null) return pred;
-  const weight = leanWeight(moved.since, band, moved.day, nowSec);
+  const weight = leanWeight(moved.since, average > pred.probability);
   if (weight === 0) return pred;
   return { ...pred, probability: pred.probability + weight * (average - pred.probability) };
 }

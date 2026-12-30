@@ -123,13 +123,16 @@ describe("the day, read from the log", () => {
 });
 
 describe("the weight and the sentence", () => {
-  test("a number down for a new route leans most, one we hold nothing of only before the day", () => {
-    const weights = (now: number) =>
-      (["planned", "unknown", "seen"] as const).flatMap((since) =>
-        (["mainline", "express"] as const).map((band) => leanWeight(since, band, date(1), now))
-      );
-    expect(weights(NOW)).toEqual([0.6, 0.6, 0.4, 0.1, 0, 0]);
-    expect(weights(NOW + DAY)).toEqual([0.6, 0.6, 0, 0, 0, 0]);
+  test("a new route in the log leans the odds mostly up, no word of the number only down", () => {
+    const weights = (["planned", "unknown", "seen"] as const).map((since) => [
+      leanWeight(since, true),
+      leanWeight(since, false),
+    ]);
+    expect(weights).toEqual([
+      [0.8, 0.2],
+      [0, 0.7],
+      [0, 0.7],
+    ]);
   });
 
   test("it ends five days after the day, whatever the log still holds", () => {
@@ -206,10 +209,12 @@ function network(move: number | null, airline = "UA", days: [number, number] = [
 
 const MAIN = "UA1003";
 const EXPRESS = "UA4003";
+/** An Express number the tests put on planes without Starlink. */
+const LOW = "UA4005";
 const OLD = "SLC-SEA";
 const NEW = "SFO-SEA";
 /** A quarter of the week's mainline sightings are on Starlink planes, and half of Express's. */
-const AVERAGE = { [MAIN]: 0.25, [EXPRESS]: 0.5 };
+const AVERAGE = { [MAIN]: 0.25, [EXPRESS]: 0.5, [LOW]: 0.5 };
 
 /** Two days before it by default: a move the log shows for the day after tomorrow. */
 function seed(move: number | null, days?: [number, number]) {
@@ -217,6 +222,7 @@ function seed(move: number | null, days?: [number, number]) {
   for (let d = -10; d <= -1; d++) {
     log(MAIN, OLD, d, d % 3 === 0 ? "N900UA" : "N111UA");
     log(EXPRESS, OLD, d, d % 5 === 0 ? "N901UA" : "N333UA");
+    log(LOW, OLD, d, d % 5 === 0 ? "N333UA" : "N901UA");
   }
 }
 
@@ -285,8 +291,8 @@ describe("a number's odds around the day", () => {
     expect(odds(MAIN, 1)).toBe(usual(MAIN));
     for (const [i, n] of AHEAD.entries()) {
       expect(since(MAIN, date(n))).toBe("unknown");
-      expect(odds(MAIN, n)).toBeCloseTo(leaned(MAIN, 0.4, quiet[i].main), 9);
-      expect(odds(EXPRESS, n)).toBeCloseTo(leaned(EXPRESS, 0.1, quiet[i].express), 9);
+      expect(odds(MAIN, n)).toBeCloseTo(leaned(MAIN, 0.7, quiet[i].main), 9);
+      expect(odds(EXPRESS, n)).toBeCloseTo(leaned(EXPRESS, 0.7, quiet[i].express), 9);
     }
   });
 
@@ -294,18 +300,31 @@ describe("a number's odds around the day", () => {
     seed(1);
     expect(since(MAIN, date(1))).toBe("unknown");
     expect(odds(MAIN, 1)).toBe(usual(MAIN));
-    expect(odds(MAIN, 2)).toBeCloseTo(leaned(MAIN, 0.4), 9);
+    expect(odds(MAIN, 2)).toBeCloseTo(leaned(MAIN, 0.7), 9);
   });
 
-  test("down for a new route, a number leans further, before the day and after it", () => {
+  test("down for a new route: low odds go up to the average, high ones a little down", () => {
     for (const move of [2, 0]) {
       db.query("DELETE FROM flight_assignment_log").run();
       seed(move);
-      log(EXPRESS, NEW, 2, "N333UA");
+      db.query(
+        "UPDATE flight_assignment_log SET tail_number = 'N901UA' WHERE flight_number = ?"
+      ).run(LOW);
+      for (const fn of [EXPRESS, LOW]) log(fn, NEW, 2, "N333UA");
       expect(since(EXPRESS, date(3))).toBe("planned");
-      const from = usual(EXPRESS);
-      expect(odds(EXPRESS, 3)).toBeCloseTo(leaned(EXPRESS, 0.6, from), 9);
+      expect(odds(EXPRESS, 3)).toBeCloseTo(leaned(EXPRESS, 0.2), 9);
+      expect(usual(LOW)).toBeLessThan(AVERAGE[LOW]);
+      expect(odds(LOW, 3)).toBeCloseTo(leaned(LOW, 0.8), 9);
     }
+  });
+
+  test("low odds of a number we hold nothing of stay as they are", () => {
+    seed(2);
+    db.query("UPDATE flight_assignment_log SET tail_number = 'N901UA' WHERE flight_number = ?").run(
+      LOW
+    );
+    expect(since(LOW, date(3))).toBe("unknown");
+    expect(odds(LOW, 3)).toBe(usual(LOW));
   });
 
   test("down to fly its own route again, it keeps its odds", () => {
@@ -315,7 +334,7 @@ describe("a number's odds around the day", () => {
     expect(odds(MAIN, 3)).toBe(usual(MAIN));
   });
 
-  test("on the day and after it, one we hold nothing of keeps its odds, though its page says it", () => {
+  test("on the day and after it, one we hold nothing of still leans down", () => {
     for (const move of [0, -2]) {
       db.query("DELETE FROM flight_assignment_log").run();
       seed(move);
@@ -324,7 +343,7 @@ describe("a number's odds around the day", () => {
         date(move)
       );
       expect(since(MAIN, date(3))).toBe("unknown");
-      expect(odds(MAIN, 3)).toBe(usual(MAIN));
+      expect(odds(MAIN, 3)).toBeCloseTo(leaned(MAIN, 0.7), 9);
     }
   });
 
@@ -348,7 +367,7 @@ describe("a number's odds around the day", () => {
     sight(EXPRESS, "N901UA", -0.5, ["GRB", "ORD"]);
     expect(since(MAIN, date(3), NOW + DAY)).toBeNull();
     expect(since(EXPRESS, date(3), NOW + DAY)).toBe("seen");
-    expect(odds(EXPRESS, 2, NOW + DAY)).toBe(
+    expect(odds(EXPRESS, 2, NOW + DAY)).toBeLessThan(
       predictLeg(reader(), EXPRESS, "SLC", "SEA", NOW + DAY).probability
     );
   });
@@ -422,7 +441,7 @@ describe("what a reader sees", () => {
   test("one number for one flight: its page, the APIs, the board, the planner and the tool", async () => {
     seed(2);
     const day = date(3);
-    const want = leaned(MAIN, 0.4);
+    const want = leaned(MAIN, 0.7);
     expect(pct(want)).not.toBe(pct(usual(MAIN)));
     const app = createApp(db);
     for (const leg of ["", "&origin=SLC&destination=SEA"]) {
@@ -454,8 +473,8 @@ describe("what a reader sees", () => {
     // The planner weighs a route by its best nonstop, the Express flight here.
     const plan = planRoute(reader(), "SLC", "SEA", { targetDateUnix: flightDateWindow(day)!.mid });
     expect(plan.baseline?.flight_number).toBe(EXPRESS);
-    expect(plan.baseline?.probability).toBeCloseTo(leaned(EXPRESS, 0.1), 9);
-    expect(onBoard(EXPRESS)).toBeCloseTo(leaned(EXPRESS, 0.1), 3);
+    expect(plan.baseline?.probability).toBeCloseTo(leaned(EXPRESS, 0.7), 9);
+    expect(onBoard(EXPRESS)).toBeCloseTo(leaned(EXPRESS, 0.7), 3);
     const tool = await mcpTool(app, UA, "predict_flight_starlink", {
       flight_number: MAIN,
       date: day,

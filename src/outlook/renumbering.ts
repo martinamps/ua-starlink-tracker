@@ -107,22 +107,19 @@ export type SinceMove = "planned" | "seen" | "unknown";
 
 /**
  * How far the odds of such a number lean to the average of its band, for a
- * flight two or more days ahead. Fitted on four moves of 2026, 260,000
- * flights in the weeks after them: a number down for a new route was best
- * leaned 50 to 80% of the way, in both bands and at every move. One we hold
- * nothing of leans only until the day comes. From then on we would mostly hold
- * it if a Starlink plane flew it, so the average is too high for it, and any
- * lean made its odds worse.
+ * flight two or more days ahead. The log holds the flights a Starlink plane is
+ * down for, and few others. So a new route in it speaks for Starlink, and the
+ * odds lean mostly up to the average; no word of the number speaks against,
+ * and they only lean down to it.
+ *
+ * Fitted on the logs of four moves of 2026, rebuilt from the government's
+ * files: 178,000 odds for flights in the week after them. At each of the four
+ * the best weights were near 1 where 0.8 and 0.7 stand, and up from silence
+ * near 0. They are held back because the rebuilt logs are cleaner than ours.
  */
-export function leanWeight(
-  since: SinceMove,
-  band: "mainline" | "express",
-  day: string,
-  nowSec: number
-): number {
-  if (since === "planned") return 0.6;
-  if (since === "seen" || isoDateDaysAgo(0, nowSec) >= day) return 0;
-  return band === "mainline" ? 0.4 : 0.1;
+export function leanWeight(since: SinceMove, up: boolean): number {
+  if (since === "planned") return up ? 0.8 : 0.2;
+  return up ? 0 : 0.7;
 }
 
 /**
