@@ -11,9 +11,7 @@
  * source that calls the service free and stops there is shown as silent.
  *
  * Left off on purpose: an airline with no held statement on price (the Indigo
- * Partners airlines), one whose only word on
- * price is an aside in a release about something else (flydubai), one whose
- * announcement did not say (easyJet), one whose free Wi-Fi is not Starlink
+ * Partners airlines), one whose announcement did not say (easyJet), one whose free Wi-Fi is not Starlink
  * (American today, Delta, ANA, LATAM).
  */
 
@@ -289,6 +287,16 @@ const DEFS: readonly FreeTermsDef[] = [
     ],
   },
   {
+    slug: "flydubai",
+    access: "unstated",
+    freeFor: "customers on aircraft with Starlink, with no limit on use",
+    need: null,
+    facts: [
+      "https://news.flydubai.com/flydubai-closes-2026-with-a-100-aircraft-fleet-and-629-new-colleagues-as-its-network-expands",
+      "https://news.flydubai.com/flydubai-spreads-festive-cheer-across-the-customer-journey",
+    ],
+  },
+  {
     slug: "zipair",
     access: "unstated",
     freeFor: "passengers in all cabin classes",
@@ -364,9 +372,10 @@ const DEFS: readonly FreeTermsDef[] = [
     access: "unstated",
     freeFor: "passengers on Vietjet flights",
     need: null,
-    starts: "No start date given yet",
+    starts: "Launch in early 2027",
     facts: [
       "https://www.vietjetair.com/en/pages/news-1697697232035/vietjet-signs-agreement-with-starlink-to-bring-high-speed-internet-to-flights-across-its-global-network-1790214783295",
+      "https://dtinews.dantri.com.vn/vietnam-today/vietnamese-airlines-cite-hurdles-to-satellite-internet-on-flights-20261014200104987.htm",
     ],
   },
   {

@@ -9,7 +9,7 @@ import type {
   SheetModNote,
   WifiProvider,
 } from "../../types";
-import { AIRCRAFT_SPECS, type AircraftSpec } from "../../utils/aircraft-specs";
+import { type AircraftSpec, aircraftSpecFor } from "../../utils/aircraft-specs";
 import { reportedClause } from "../../utils/reported-reason";
 import { H2, SECTION_WIDE, SkipLink, SkipTarget, TextGap } from "../layout";
 import { fmt, pct } from "../ui/format";
@@ -186,6 +186,7 @@ function SpecCard({ id, name, spec }: { id: string; name: string; spec: Aircraft
 
 function FamilyBlock({
   fam,
+  airline,
   marks,
   typeLink,
   typeLinks,
@@ -194,6 +195,8 @@ function FamilyBlock({
   replayable = false,
 }: {
   fam: FleetFamily;
+  /** The site's airline, whose seats the spec card gives; null on the hub. */
+  airline: string | null;
   marks: TailMarks;
   typeLink?: FleetTypeLink;
   typeLinks: Map<string, FleetTypeLink>;
@@ -202,7 +205,7 @@ function FamilyBlock({
   /** The hangar has a replay: a slot for the block's running count beside its figure. */
   replayable?: boolean;
 }) {
-  const spec = AIRCRAFT_SPECS[fam.family];
+  const spec = aircraftSpecFor(fam.family, airline);
   // The type page's own figure, as /fleet's bars give it; the squares below
   // still light only the tails named here.
   const { n, per } = typeRowFigure(fam, airlineCounts);
@@ -290,6 +293,7 @@ export function familyAnchor(family: string, typeLink?: FleetTypeLink): string {
 
 export function HangarFloor({
   families,
+  airline,
   marks,
   typeLinks,
   labels = PROVIDER_LABEL,
@@ -297,6 +301,7 @@ export function HangarFloor({
   replay,
 }: {
   families: FleetFamily[];
+  airline: string | null;
   marks: TailMarks;
   typeLinks: Map<string, FleetTypeLink>;
   labels?: Record<WifiProvider, string>;
@@ -359,6 +364,7 @@ export function HangarFloor({
             <FamilyBlock
               labels={labels}
               fam={fam}
+              airline={airline}
               marks={marks}
               typeLink={typeLinks.get(fam.family)}
               typeLinks={typeLinks}

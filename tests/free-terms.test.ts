@@ -80,7 +80,7 @@ describe("each row restates a held fact", () => {
 
   test("an airline whose announcement gave no price has no row", () => {
     const listed = new Set(FREE_TERMS_DEFS.map((d) => d.slug));
-    for (const slug of ["easyjet", "flydubai", "delta"]) {
+    for (const slug of ["easyjet", "delta"]) {
       expect(listed.has(slug), slug).toBe(false);
     }
   });

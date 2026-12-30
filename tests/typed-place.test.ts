@@ -266,6 +266,17 @@ describe("the hub's address-bar search", () => {
 });
 
 describe("the hub's flight box, before it asks the flight API", () => {
+  test("the find box hands a real day on to the route's list, and no other text", async () => {
+    for (const [date, day] of [
+      ["2027-01-15", "?date=2027-01-15"],
+      ["2027-02-30", ""],
+      ["<b>", ""],
+    ]) {
+      const res = await get(`/fleet?${new URLSearchParams({ q: "LAX-SFO", date })}`, HUB);
+      expect(res.headers.get("location"), date).toBe(`https://${HUB}/routes/LAX-SFO${day}`);
+    }
+  });
+
   // The codes the hub's bundle carries (bundle.ts), read as its script reads them.
   const airport = airportReaderFrom(browserAirportCodes());
 
@@ -278,6 +289,11 @@ describe("the hub's flight box, before it asks the flight API", () => {
     expect(readNotAFlight("lax to sfo", false, airport)).toEqual({
       kind: "go",
       href: "/fleet?q=LAX-SFO",
+    });
+    // With the day in the form, which the find box hands on to the route's list.
+    expect(readNotAFlight("lax to sfo", false, airport, undefined, "2027-01-15")).toEqual({
+      kind: "go",
+      href: "/fleet?q=LAX-SFO&date=2027-01-15",
     });
     // K/P codes reach the comparer as the airports they name.
     expect(readNotAFlight("KLAX KSFO", true, airport)).toEqual({

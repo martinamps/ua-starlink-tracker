@@ -1297,13 +1297,22 @@ before each check: 364 in any rolling 24 hours (`src/scripts/united-check-budget
 the schedule above asks for, the ground-gap pulls and the sheet-listing move included, goes through
 that claim.
 
+While united.com refuses us, that budget is one check in any rolling 24 hours, whichever job makes
+it. "Refuses" is at least 20 checks in a row without a reading and more than six hours since the
+last one (`unitedRefusesUs` in `src/database/source-health.ts`); both are kept in `meta`, so a
+restart changes neither. The first reading ends it, and for a day after the last such check the
+ceiling is spread evenly: a `settle` check at most every four minutes, a re-confirmation at most
+every eight. Discovery goes on looking up the flights of tails still being settled, because that is
+how a jet leaving its fit line is seen. A tail whose turn passed that way is due as soon as the site
+answers.
+
 | Metric | Tags | Reading it |
 |--------|------|------------|
-| `starlink.united_check.budget_used` (gauge) | `airline` | Checks started in the last 24 hours, sampled on every tick of either job. Never above the limit |
-| `starlink.united_check.budget_limit` (gauge) | `airline` | The ceiling itself, 364, so a dashboard can draw the line |
-| `starlink.united_check.held` (counter) | `job:verifier\|discovery`, `class:settle\|reconfirm\|sighted`, `airline` | One per tick a job had an aircraft due and sat out. `class:reconfirm` (a settled Starlink tail looked at again) with `settle` at zero is the ceiling working. `class:sighted` (discovery only: a tail no list names yet, held on our own sightings of it on a United number) goes through the re-confirmation gate, so it rises with `reconfirm` and is no alarm either. `class:settle` (an unknown, unequipped or disputed listed tail) above zero means even new aircraft are waiting: the one to alarm on |
+| `starlink.united_check.budget_used` (gauge) | `airline` | Checks started in the last 24 hours, sampled on every tick of either job. Never above the limit, except in the first day of a refusal, while the checks made before it leave the window |
+| `starlink.united_check.budget_limit` (gauge) | `airline` | The ceiling in force, so a dashboard can draw the line: 364, or 1 while united.com refuses us |
+| `starlink.united_check.held` (counter) | `job:verifier\|discovery`, `class:settle\|reconfirm\|sighted`, `airline` | One per tick a job had an aircraft due and sat out. `class:reconfirm` (a settled Starlink tail looked at again) with `settle` at zero is the ceiling working. `class:sighted` (discovery only: a tail no list names yet, held on our own sightings of it on a United number) goes through the re-confirmation gate, so it rises with `reconfirm` and is no alarm either. `class:settle` (an unknown, unequipped or disputed listed tail) above zero means even new aircraft are waiting: the one to alarm on, unless `budget_limit` is 1 or was within the last day |
 | `starlink.united_check.due_no_flight` (gauge) | `class:settle\|reconfirm`, `airline` | Aircraft due a check that the verifier cannot try, because we hold no coming flight united.com can be asked about (none stored, or only flights dated past tomorrow or with no plain flight number). Sampled on every verifier tick, zero included; a tick whose count cannot be read sends none. No check is made and none is held for them, so `held` and `vendor.request` both stay flat: read this before calling a late re-check missed. `class:settle` above zero for days is a listed or disputed aircraft we hold no such flight for: parked, or our stored schedule for it is empty. Discovery counts its own turns of the same kind in `fleet.check_skipped{reason:no_flights}` |
-| `starlink.fleet.check_skipped` (counter) | `reason:no_flights\|verifier_fresh\|just_read\|same_departure`, `fleet`, `airline` | A discovery turn that made no check. `verifier_fresh`: a settled tail the verifier confirmed inside its own window, put off a week. `just_read`: a tail still being settled that either job read in the last 12 hours; its next reading waits the usual 36 hours from that one, so two jobs cannot read one page twice in a minute and count it as two. The verifier counts one too when its reading is the first since a sheet listing: it sets the turn the listing moved up to where discovery's own reading would have set it. `same_departure`: a tail the sheet does not list, waiting on the second Starlink reading the two-read rule asks for, whose flight pick was still the departure the first reading looked at; put off until that flight has landed, with no check slot claimed |
+| `starlink.fleet.check_skipped` (counter) | `reason:no_flights\|verifier_fresh\|just_read\|same_departure\|site_refuses`, `fleet`, `airline` | A discovery turn that made no check. `verifier_fresh`: a settled tail the verifier confirmed inside its own window, put off a week. `just_read`: a tail still being settled that either job read in the last 12 hours; its next reading waits the usual 36 hours from that one, so two jobs cannot read one page twice in a minute and count it as two. The verifier counts one too when its reading is the first since a sheet listing: it sets the turn the listing moved up to where discovery's own reading would have set it. `same_departure`: a tail the sheet does not list, waiting on the second Starlink reading the two-read rule asks for, whose flight pick was still the departure the first reading looked at; put off until that flight has landed, with no check slot claimed. `site_refuses`: a tail whose flights were looked up while united.com refuses us; it is looked up again at its usual pace, and is due a check as soon as the site answers |
 
 `starlink.vendor.request{vendor:united}` is still the count of checks and means what it meant.
 
@@ -1314,7 +1323,7 @@ that claim.
 | `starlink.planes.total` | Total tracked planes |
 | `starlink.planes.verified_starlink` | Verified Starlink-equipped count |
 | `starlink.planes.pending` | Planes pending verification |
-| `starlink.data.freshness_seconds` | Age of each pipeline's newest write, tagged `job`/`dataset`, `airline`. `job:fleet_progress,airline:alaska` is the Alaska tracker ingest (daily; ages only when it fails) |
+| `starlink.data.freshness_seconds` | Age of each pipeline's newest write, tagged `job`/`dataset`, `airline`. `job:verifier,airline:united` is not sent while united.com refuses us and we ask once a day; `source.quiet` covers that. `job:fleet_progress,airline:alaska` is the Alaska tracker ingest (daily; ages only when it fails) |
 | `starlink.fleet_progress.count` | Per-segment `total`/`complete` rollups, `UA` from the progress sheets, `AS` from Alaska's newsroom tracker |
 | `starlink.fleet_progress.unattributed` | `aircraft_type`, `airline`: aircraft Alaska counts as connected that we can't yet name by registration (its connected count minus our equipped listings). Persistently above 0 = manual tail attribution backlog |
 | `starlink.fleet_progress.type_rule_over_chart` | `aircraft_type`, `airline`: for a type the airline calls fully connected (Alaska's E175s, Hawaiian's A321neos and A330s), roster tails beyond the connected count on the airline's own dated chart. Sent hourly with the type rule's reconcile, 0 when they agree. Above 0, the rule names no further tail of the type and a `Type rule: … is over …` warning lists the tails waiting; look at the fleet list for a new delivery or a misfiled plane. Not sent while no chart can be read (none stored, undated, past its age bound): the rule then counts as before and logs why |
@@ -1417,6 +1426,12 @@ Background job spans:
 
 HTTP spans:
 - `web.request` - Every incoming HTTP request (`http.request` is dd-trace's outbound fetch span)
+  - `http.url` names the kind of page asked for, never the query. A flight, plane, airport,
+    airline or day keeps its name; other text reads `(text)`, and under `/check-flight/`
+    `(not a flight number)`. On an address no page answered (3xx, 4xx, 5xx), only plain
+    lowercase words stay beside those (`src/server/unanswered-path.ts`). From a Starlink
+    address a part with a digit reads `(number)`, dates aside. `http.route`,
+    `resource.name` and the metrics go by the route, not by this path
 
 ### No visitor addresses
 

@@ -699,6 +699,7 @@ import {
   typedShip,
   typedTail,
 } from "./typed-dead-ends";
+import { unansweredPath } from "./unanswered-path";
 import { unheldBeforeLead } from "./unheld-departures";
 import { neverSeen, unseenFlight } from "./unseen-flight";
 import { VIEW_TAP_PATH, viewTap } from "./view-count";
@@ -4668,6 +4669,7 @@ function airlineInstallRate(
       // a programme's headline: such a site states no day from them.
       dayCounts: programme ? [] : r.getDayCounts(),
       ownChart,
+      quietSince: r.getListQuietSince(),
       nowMs,
     }),
   };
@@ -5257,6 +5259,50 @@ export function noJsPermalink(pinned: AirlineConfig | null, params: URLSearchPar
   const query = leg.size ? `?${leg}` : "";
   return `/check-flight/${permalinkSegment(fn)}${isRealIsoDate(date) ? `/${date}` : ""}${query}`;
 }
+
+/** An email address, words with spaces, or an escape nobody can read: no
+ * address of ours holds one. */
+function holdsWords(part: string): boolean {
+  try {
+    return /[@\s]/.test(decodeURIComponent(part));
+  } catch {
+    return true;
+  }
+}
+
+/** Whether a part of a path is text and no address: words, or whatever stands
+ * after a flight number where only a date does. */
+function isTextPart(parts: readonly string[], i: number): boolean {
+  const part = parts[i];
+  if (holdsWords(part)) return true;
+  return parts[1] === "check-flight" && i > 2 && part !== "" && !DATE_PART.test(part);
+}
+
+/** The path our own traces and logs keep of a request: what follows
+ * /check-flight/ and is no flight number can be anything somebody typed. */
+const keptPath = (pathname: string): string => {
+  const flightPage = pathname.startsWith("/check-flight/");
+  if (flightPage && parseCheckFlightPath(pathname).kind === "invalid") {
+    return "/check-flight/(not a flight number)";
+  }
+  // What was just read as a flight is one, space and all ("ua 544").
+  return pathname
+    .split("/")
+    .map((part, i, parts) => (!(flightPage && i === 2) && isTextPart(parts, i) ? "(text)" : part))
+    .join("/");
+};
+
+const DATE_PART = /^\d{4}-\d{2}-\d{2}(\.ics)?$/;
+
+/** keptPath for a visitor on a Starlink address. Its span says so, and beside a
+ * flight number or a tail that would say which flight somebody on board asked
+ * about. Every part with a digit goes, so no new page can bring one back; a
+ * date stays, for the reads that count same-day answers. */
+const keptPathOnStarlink = (pathname: string): string =>
+  keptPath(pathname)
+    .split("/")
+    .map((part) => (/\d/.test(part) && !DATE_PART.test(part) ? "(number)" : part))
+    .join("/");
 
 /** Cap what an invalid segment can echo back into the page. React escapes it;
  * this only keeps a pasted essay from wrecking the layout. */
@@ -7392,7 +7438,11 @@ const checkFlightPage: Handler = async (ctx) => {
       CheckFlightPage,
       ctx.url.pathname,
       invalidFlightMeta(ctx, invalid),
-      { invalid, noindex: true },
+      {
+        invalid,
+        askedDate: parsed.kind === "bare" ? undefined : (parsed.date ?? undefined),
+        noindex: true,
+      },
       404
     );
   const pinned = tenantConfig(ctx.tenant);
@@ -8228,8 +8278,10 @@ function typedPlace(ctx: RequestContext, raw: string, date: string | null): Type
         ? { kind: "none", place: "route", codes: [origin, destination] }
         : null;
     if (isHubSite(ctx)) {
+      // The board takes a typed day, as an airline site's route page does.
+      const day = date ? `?${new URLSearchParams({ date })}` : "";
       return hubRouteHasData(ctx.getReader, origin, destination)
-        ? { kind: "go", href: `${here}/routes/${origin}-${destination}`, permanent: true }
+        ? { kind: "go", href: `${here}/routes/${origin}-${destination}${day}`, permanent: true }
         : unflown;
     }
     if (!ctx.site.features.routePlannerPage) return unflown;
@@ -8751,10 +8803,11 @@ function hubTypeOnlyTail(ctx: RequestContext, typed: string): string | null {
   return null;
 }
 
-/** A route or an airport, as every box reads one; an airport the hub has no
- * board for goes to the board on each airline site that has one. */
+/** A route or an airport, as every box reads one, with the day the flight box
+ * sends along; an airport the hub has no board for goes to the board on each
+ * airline site that has one. */
 function hubPlace(ctx: RequestContext, typed: string): FleetPlace | null {
-  const place = typedPlace(ctx, typed, null);
+  const place = typedPlace(ctx, typed, hubRouteDay(ctx) || null);
   if (place?.kind !== "none" || place.place !== "airport") return place;
   const [airport] = place.codes;
   if (currentAirportCode(airport) !== airport) return place;
@@ -8859,6 +8912,7 @@ function renderFleet(
       airlineCounts,
       installRateHref:
         ctx.site.features.installRatePage && hasInstallRate(ctx) ? "/install-rate" : null,
+      listQuietSince: ctx.reader.getListQuietSince(),
       hangarReplay: replayLink ? replayLink.replay : fleetHangarReplay(ctx, data),
       basemapHref: ROUTES_BASEMAP_HREF,
       scheduleAt: ctx.reader.getNewestScheduleWrite(),
@@ -9635,6 +9689,7 @@ function typeOutlookRef(
     href: served ? `/fleet/${def.slug}` : null,
     outlook,
     now: all.now,
+    quietSince: reader.getListQuietSince(),
   };
 }
 
@@ -10127,7 +10182,7 @@ const timelinePage: Handler = (ctx) => {
     "/timeline",
     {
       siteTitle: `${cfg.shortName} Starlink Rollout Timeline: Every Milestone, Dated`,
-      siteDescription: `${cfg.shortName}'s Starlink rollout, dated and sourced, from ${formatFactDate(first.date)} to ${starlinkCount.toLocaleString("en-US")} aircraft with Starlink today, plus ${cfg.shortName}'s stated targets.`,
+      siteDescription: `${cfg.shortName}'s Starlink rollout, dated and sourced, from ${formatFactDate(first.date)} to ${starlinkCount.toLocaleString("en-US")} aircraft with Starlink ${pace.stats.quietSince ? `on ${longDate(pace.stats.quietSince)}` : "today"}, plus ${cfg.shortName}'s stated targets.`,
       keywords: `${cfg.name.toLowerCase()} starlink rollout, ${cfg.shortName.toLowerCase()} starlink timeline, when will ${cfg.shortName.toLowerCase()} have starlink, ${cfg.shortName.toLowerCase()} starlink schedule`,
       ogTitle: `${cfg.shortName} Starlink Rollout Timeline`,
       ogDescription: `Every dated milestone in the ${cfg.name} Starlink rollout, plus stated targets and the live equipped-aircraft count.`,
@@ -10417,6 +10472,7 @@ const isStarlinkFreePage: Handler = (ctx) => {
     {
       starlinkCount: ctx.reader.getStarlinkPlanes().length,
       totalCount: ctx.reader.getTotalCount(),
+      quietSince: ctx.reader.getListQuietSince(),
       ...(ctx.site.features.flownAnswer
         ? { flownSince: ctx.reader.getOldestAssignmentDate() }
         : {}),
@@ -11313,10 +11369,18 @@ const homePage: Handler = async (ctx) => {
   const flightsByTail = groupEquippedFlightsByTail(starlink, reader.getUpcomingFlights());
   const nowMs = Date.now();
   const daily = isHub ? [] : reader.getDailyInstalls();
+  const listQuietSince = reader.getListQuietSince();
   // The same measured pace /install-rate publishes, so the two never disagree.
   const installRate = isHub
     ? null
-    : computeInstallRate({ daily, equipped: starlink.length, total, targets: [], nowMs });
+    : computeInstallRate({
+        daily,
+        equipped: starlink.length,
+        total,
+        targets: [],
+        quietSince: listQuietSince,
+        nowMs,
+      });
   const installsPerMonth = installRate?.paceMonthly ?? null;
   const installsPaceWindow = installRate ? paceWindowSpan(installRate) : undefined;
   // Each stated target as /install-rate reads it, so the home answer gives a
@@ -11361,6 +11425,7 @@ const homePage: Handler = async (ctx) => {
         installsPaceWindow,
         targets,
         weeklyInstalls: weekly,
+        listQuietSince,
         flightsByTail,
         airportDepartures: reader.getAirportDepartures(),
         airportHref: indexedAirportHref(ctx),
@@ -11411,6 +11476,7 @@ const homePage: Handler = async (ctx) => {
     targets,
     installs30d,
     weeklyInstalls: weekly,
+    listQuietSince,
     lastUpdated,
     perAirline: isHub ? perAirlineStats : undefined,
     programme,
@@ -11583,7 +11649,7 @@ function paceDayAhead(ctx: RequestContext, r: SharePictureRequest): boolean {
 }
 
 function pictureDate(ctx: RequestContext, picture: SharePicture | null): string | null {
-  return picture?.asOf !== undefined ? picture.asOf : sharePictureDate(ctx.reader.getCountedAt());
+  return picture?.asOf !== undefined ? picture.asOf : sharePictureDate(ctx.reader.getCountReadAt());
 }
 
 const SHARE_PICTURE_TTL_SEC = 900;
@@ -12176,7 +12242,7 @@ export function createApp(
 
       return finalizeResponse(await dispatchTenant(req, url, server), true, url);
     } catch (err) {
-      logError(`Unhandled error dispatching ${req.method} ${url.pathname}`, err);
+      logError(`Unhandled error dispatching ${req.method} ${keptPath(url.pathname)}`, err);
       // API-shaped headers (incl. CORS) on every path: /api/* consumers need
       // ACAO to even see the failure; on pages the JSON body is still honest.
       return finalizeResponse(
@@ -12381,7 +12447,10 @@ export function createApp(
         // URLs are 404ing" is unanswerable — the span only carried the matched
         // prefix, and an unmatched path carried "/*". Pathname only: query
         // strings can hold caller-supplied values and this tag is high-volume.
-        span.setTag("http.url", url.pathname);
+        span.setTag(
+          "http.url",
+          onStarlinkIp ? keptPathOnStarlink(url.pathname) : keptPath(url.pathname)
+        );
 
         // A throw leaves as dispatch()'s finalized 500, so that is the status
         // counted. Counting only after a successful await made every handler
@@ -12418,6 +12487,11 @@ export function createApp(
           span.setTag("http.status_code", 500);
           throw err;
         } finally {
+          // No page answered there, so the path can be any text at all.
+          if (status >= 300 && status !== 304) {
+            const kept = onStarlinkIp ? keptPathOnStarlink(url.pathname) : keptPath(url.pathname);
+            span.setTag("http.url", unansweredPath(kept));
+          }
           // Emitted for unmatched paths too. Gating this on `m` hid every 404 on
           // a path that matched no route — measured at ~82% of all 404s, i.e. a
           // 5.4x undercount — from every metric-backed dashboard and monitor.

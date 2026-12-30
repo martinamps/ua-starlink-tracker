@@ -61,7 +61,8 @@ const now = Math.floor(NOW_MS / 1000);
 const DATE = utcDay((now + DAY) * 1000);
 // Midday in Seattle and morning in Honolulu, so every fixture leg departs on DATE locally.
 const DEPARTS = Math.floor(Date.parse(`${DATE}T21:00:00Z`) / 1000);
-const CHART_DATE = utcDay((now - 30 * DAY) * 1000);
+// Newer than the chart typed in rollout-facts.ts, or that one is served.
+const CHART_DATE = utcDay((now - 20 * DAY) * 1000);
 
 const TYPES = {
   e175: { type: "Embraer E175LR", airline: "AS", fleet: "horizon", n: 6, listed: 6 },

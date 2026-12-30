@@ -176,7 +176,7 @@ import {
   shopExitTakenBackOf,
   shopStays,
 } from "./shop-exit";
-import { readSourceState } from "./source-health";
+import { readSourceState, unitedRefusesUs } from "./source-health";
 import { SPEED_SAMPLES_ADDED_COLUMNS, SPEED_SAMPLES_DDL } from "./speed-samples";
 import {
   FIT_LINE_GID,
@@ -6888,6 +6888,9 @@ export function bumpDiscoveryPriority(
  * N13954, 18 Dec 2026: discovery found N29984 on UA3818, a calendar feed for
  * UA32 named N13954 23 seconds later, and the next tick read the UA3818 page
  * again. A clean reading is no bar: the hour after one is takeTurnFromSameLook's.
+ *
+ * While united.com refuses us nothing is queued: no check would follow, and
+ * every request naming the tail would only set off another flight lookup.
  */
 export function requeueNamedTail(
   db: Database,
@@ -6895,6 +6898,7 @@ export function requeueNamedTail(
   airline?: AirlineFilter,
   now = unixNow()
 ): void {
+  if (unitedRefusesUs(db, now * 1000)) return;
   const newest = db
     .query(
       `SELECT checked_at, (${CLEAN_OBSERVATION_WHERE}) AS clean FROM starlink_verification_log
@@ -9135,6 +9139,58 @@ export function takeListingTurnFromVerifier(
     "UPDATE united_fleet SET next_check_after = ?, discovery_priority = ? WHERE tail_number = ? AND airline = 'UA'"
   ).run(turn, calculateDiscoveryPriority(row.aircraft_type, status, tailNumber), tailNumber);
   return turn;
+}
+
+/** last_check_error of a tail whose turn passed without a check. */
+const UNREAD_TURN = "Not checked: united.com refuses us";
+
+/**
+ * Discovery looked a due tail's flights up, and united.com, which is refusing
+ * us, was not asked about it. The next turn comes where a check that changed
+ * nothing would have put it, so the flights are looked up at their usual pace
+ * (a jet leaving its fit line shows in them). No verdict, date or reading is
+ * written, and the tail's check is still owed: see makeUnreadTurnsDue.
+ *
+ * The run of failed looks neither grows nor ends, so a jet back from storage
+ * still gets its week of daily reads. It is never left at 0, which says that
+ * the last look read the page: applySheetFitLabels would then move a labelled
+ * tail up again at every hourly read.
+ */
+export function passUnreadTurn(
+  db: Database,
+  plane: FleetAircraft,
+  opts: { awaitingSettle: boolean },
+  now = unixNow()
+): void {
+  const delay = discoveryRecheckDelaySecs(
+    db,
+    plane.tail_number,
+    { ...plane, airline: "UA" },
+    {
+      starlinkStatus: plane.starlink_status,
+      needsMoreObs: plane.starlink_status !== "negative",
+      awaitingSettle: opts.awaitingSettle,
+    },
+    plane.rts_until ?? null,
+    now
+  );
+  db.query(
+    `UPDATE united_fleet
+     SET next_check_after = ?, check_attempts = MAX(check_attempts, 1), last_check_error = ?
+     WHERE tail_number = ? AND airline = 'UA'`
+  ).run(now + jitteredRecheck(delay), UNREAD_TURN, plane.tail_number);
+}
+
+/**
+ * united.com answers again: every tail that passed a turn unread is due now,
+ * not at its next turn, which for a tail without Starlink can be weeks away.
+ * The check budget spreads the reads.
+ */
+export function makeUnreadTurnsDue(db: Database, now = unixNow()): void {
+  db.query(
+    `UPDATE united_fleet SET next_check_after = MIN(next_check_after, ?), last_check_error = NULL
+     WHERE airline = 'UA' AND last_check_error = ?`
+  ).run(now, UNREAD_TURN);
 }
 
 /**

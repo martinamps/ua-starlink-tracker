@@ -102,7 +102,7 @@ import {
   getCancelledDepartures,
   noteLookupCancellations,
 } from "./cancelled-departures";
-import { getCountedAt } from "./count-date";
+import { getCountReadAt, getCountedAt, getListQuietSince } from "./count-date";
 import {
   type DepartureSlot,
   type DepartureSlotQuery,
@@ -375,6 +375,12 @@ export interface ScopedReader {
    * (count-date.ts). lastUpdated is held back while any source is quiet; the
    * count isn't, so the two can differ. Null when never stamped. */
   getCountedAt(): string | null;
+  /** The same date not held back by a quiet list, for an answer that quotes no
+   * count (getCountReadAt). */
+  getCountReadAt(): string | null;
+  /** The last day one airline's list or count grew, once it has gone quiet
+   * (getListQuietSince); null otherwise, and on the hub. */
+  getListQuietSince(): string | null;
   /** The newest upcoming_flights write itself, epoch seconds, not held back
    * by any other source: whether the schedule is still being written. */
   getNewestScheduleWrite(): number | null;
@@ -921,6 +927,13 @@ function buildReader(db: Database, scope: Scope): ScopedReader {
         .filter((v): v is string => v !== null)
         .sort()
         .at(-1) ?? null,
+    getCountReadAt: () =>
+      airlines
+        .map((c) => getCountReadAt(db, c))
+        .filter((v): v is string => v !== null)
+        .sort()
+        .at(-1) ?? null,
+    getListQuietSince: () => getListQuietSince(db, scope),
     getNewestScheduleWrite: () =>
       Math.max(0, ...airlines.map((c) => getNewestScheduleWrite(db, c) ?? 0)) || null,
     getSitemapFlights: () => (scope === "ALL" ? [] : getSitemapFlights(db, scope)),
