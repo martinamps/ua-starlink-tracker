@@ -609,8 +609,9 @@ export function withPartnersSentence(
 
 /**
  * Whose the figures side by side are and of which day, once a chart leads one
- * of them: "Alaska's figure is its own, as of Dec 1, 2026. United's is our
- * count, as of Dec 30, 2026." Null while none does: every figure is then ours,
+ * of them: "Alaska's figure is our sum of its chart's counts of
+ * Alaska-operated aircraft, as of Dec 1, 2026. United's is our count, as of
+ * Dec 30, 2026." Null while none does: every figure is then ours,
  * of the day the page carries. An airline known by type has no count of ours
  * and its row dates its own figure.
  */
@@ -620,7 +621,11 @@ export function figureDatesNote(
   const counted = rows.filter((r) => trackingMethod(r.cfg) !== "type" && r.stat.total > 0);
   const led = counted.flatMap(({ cfg, stat }) => {
     const { own } = rowLead(stat);
-    return own ? [`${cfg.shortName}'s figure is its own, ${ownCountAsOf(own)}.`] : [];
+    return own
+      ? [
+          `${cfg.shortName}'s figure is our sum of its chart's counts of ${cfg.shortName}-operated aircraft, ${ownCountAsOf(own)}.`,
+        ]
+      : [];
   });
   if (led.length === 0) return null;
   const ours = counted
