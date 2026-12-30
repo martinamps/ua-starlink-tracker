@@ -30,7 +30,7 @@ const dayOf = (iso: string) => iso.slice(0, 10);
 
 /** Airlines whose list gains planes every few days, so that a gap in it means
  * something. The others' lists stand still for months in the ordinary way. */
-const GROWS_BY_THE_DAY: ReadonlySet<string> = new Set(["UA"]);
+export const GROWS_BY_THE_DAY: ReadonlySet<string> = new Set(["UA"]);
 
 /** No two listing days in a row on United's list were further apart from May
  * to December 2026, but for one gap of eight days that ended on 4 Nov. */
