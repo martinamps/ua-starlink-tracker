@@ -9,7 +9,8 @@ import { beforeAll, describe, expect, test } from "bun:test";
 import { SITES } from "../src/airlines/registry";
 import { createApp } from "../src/server/app";
 import { AIRCRAFT_SPECS, rangeMiles } from "../src/utils/aircraft-specs";
-import { bodyOf, openSnapshot } from "./helpers";
+import { seedFullFleet } from "./fixtures/full-fleet";
+import { bodyOf, makeFreshDb, openSnapshot } from "./helpers";
 
 const plain = (html: string) =>
   html
@@ -59,7 +60,7 @@ describe("hangar spec cards read as separate words", () => {
         expect(t.dataName).toBe(t.name);
         // The name once, then the rows, each label apart from its value.
         expect(t.text.startsWith(`${t.name} Seats `), t.text).toBe(true);
-        // The range only where the maker states one, and never a dash or a blank.
+        // The range only where the spec has one, and never a dash or a blank.
         expect(t.text).toMatch(
           / Seats [\d,–]+ Wingspan [\d.–]+ ft Length [\d.–]+ ft (Max range [\d,–]+ mi (\([^)]+\) )?)?First flight \d{4} Engines \S/
         );
@@ -88,16 +89,21 @@ describe("a card's range", () => {
     });
   });
 
-  test("is left off the card and the type's page when no source gives one", async () => {
+  test("is left off the card and the type's page when the spec has none", async () => {
     expect(rangeMiles({ ...spec, range_nmi: undefined })).toBeNull();
     const host = SITES.united.canonicalHost;
+    // The snapshot is too small for a page on every type.
+    const db = makeFreshDb();
+    seedFullFleet(db);
+    const fullFleet = createApp(db);
     const specsOf = async (slug: string) => {
-      const { status, text } = await bodyOf(app, `/fleet/${slug}`, host);
+      const { status, text } = await bodyOf(fullFleet, `/fleet/${slug}`, host);
       expect(status, slug).toBe(200);
       return plain(text.match(/<dl class="grid[\s\S]*?<\/dl>/)?.[0] ?? "");
     };
-    expect(rangeMiles(AIRCRAFT_SPECS["CRJ-550"])).toBeNull();
-    expect(await specsOf("crj-550")).toMatch(/^Seats \S+ First flight \d{4} Engines \S/);
+    expect(rangeMiles(AIRCRAFT_SPECS.A319)).toBeNull();
+    expect(await specsOf("a319")).toMatch(/^Seats \S+ First flight \d{4} Engines \S/);
     expect(await specsOf("737-800")).toMatch(/^Seats \S+ Max range [\d,]+ mi First flight /);
+    db.close();
   });
 });

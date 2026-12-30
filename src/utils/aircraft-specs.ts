@@ -8,10 +8,13 @@
  * A321XLR of 150. Alaska's own are in SEATS_BY_AIRLINE.
  *
  * Range, wingspan, length and engines carry their source beside them: the
- * maker's own document, or an FAA or EASA one, all read December 30, 2026. A
- * figure none of them states is left out, and the card drops its row: ranges
- * read off a payload chart, and every cruise speed, since makers give a top
- * cruise for one type, a chart's assumption for another and nothing for most.
+ * maker's own document, or an FAA or EASA one, all read December 30, 2026.
+ *
+ * A card has no range row where the range is left out until it is checked
+ * against the version flown here: 787, A319, A320, A321, A330 and E170. No card
+ * has a cruise speed: some makers print a top speed and others a typical one,
+ * most as a Mach number, so the cards' speeds couldn't be compared.
+ *
  * Sources that recur:
  * - "FAA characteristics": the FAA's Aircraft Characteristics Database,
  *   https://www.faa.gov/airports/engineering/aircraft_char_database/aircraft_data
@@ -116,8 +119,12 @@ export const AIRCRAFT_SPECS: Record<string, AircraftSpec> = {
     // https://www.boeing.com/content/dam/boeing/v2/airports/acaps/757_Rev_H.pdf
     // With winglets: https://www.aviationpartnersboeing.com/products_757_200.php
     // Engines: EASA IM.A.205, https://www.easa.europa.eu/en/downloads/7246/en
+    // Range for the 757-300 and the 757-200, two classes, Rolls-Royce engines, at the
+    // highest weight Boeing offers and without winglets,
+    // https://www.boeing.com/content/dam/boeing/v2/company/startupboeing/historical/757_passenger.pdf
     wingspan_ft: "124.8–134.6",
     length_ft: "155.3–178.6",
+    range_nmi: [3190, 3685],
     first_flight: 1982,
     engines: "2× RR RB211",
     fun_fact: "Pilots love how overpowered it is. Boeing stopped building it in 2004.",
@@ -127,8 +134,11 @@ export const AIRCRAFT_SPECS: Record<string, AircraftSpec> = {
     // Boeing's airport planning manual, Rev B,
     // https://www.boeing.com/content/dam/boeing/v2/airports/acaps/717.pdf
     // Engines: FAA type certificate A6WE.
+    // Range of the basic aircraft; Boeing's longer 2,055 nmi needs extra fuel tanks,
+    // https://www.boeing.com/content/dam/boeing/v2/company/startupboeing/historical/717_passenger.pdf
     wingspan_ft: 93.3,
     length_ft: 124.0,
+    range_nmi: 1415,
     first_flight: 1998,
     engines: "2× RR BR715",
     fun_fact:
@@ -157,8 +167,12 @@ export const AIRCRAFT_SPECS: Record<string, AircraftSpec> = {
     // Boeing's airport planning manual, Rev K: the 300ER without winglets to the 400ER,
     // https://www.boeing.com/content/dam/boeing/v2/airports/acaps/767_REV_K.pdf
     // Engines: EASA IM.A.035, https://www.easa.europa.eu/en/downloads/7454/en
+    // Range for the 767-400ER (GE) and the 767-300ER (Pratt & Whitney), two classes,
+    // at the highest weight Boeing offers, pages 25 and 26,
+    // https://www.boeing.com/content/dam/boeing/v2/company/startupboeing/historical/767_passenger.pdf
     wingspan_ft: "156.1–170.3",
     length_ft: "180.3–201.3",
+    range_nmi: [5500, 5720],
     first_flight: 1981,
     engines: "2× GE CF6-80C2 or PW4000",
     fun_fact:
@@ -190,11 +204,12 @@ export const AIRCRAFT_SPECS: Record<string, AircraftSpec> = {
   },
   B787: {
     seats: "222–318",
-    // Boeing, https://www.boeing.com/commercial/787: 8,000 nmi for the 787-8,
-    // 8,300 for the 787-9, 7,500 for the 787-10.
+    // Boeing, https://www.boeing.com/commercial/787
+    // Its ranges for the 787-9 and 787-10 are at takeoff weights the FAA cleared in
+    // March 2026, for aircraft assembled since December 2025. Range left out until
+    // it is checked against the version flown here.
     wingspan_ft: 197.3,
     length_ft: "186.1–224.1",
-    range_nmi: [7500, 8300],
     first_flight: 2009,
     engines: "2× GEnx-1B",
     fun_fact:
@@ -277,12 +292,13 @@ export const AIRCRAFT_SPECS: Record<string, AircraftSpec> = {
     seats: "70–76",
     // Embraer's airport planning manual: wingspan with the first winglets and with
     // the longer wingtips, https://www.embraer.com/media/g2tdpwcc/e175-apm_apm_175-1.pdf
-    // Range for the LR and the AR with every seat taken, Embraer's data sheet,
+    // Range for the LR with every seat taken, the version flown here (the heavier
+    // AR's is 2,200 nmi), Embraer's data sheet,
     // https://www.embraer.com/media/5hun3qcb/e175_spec.pdf
     // Engines: FAA type certificate A56NM.
     wingspan_ft: "85.3–93.9",
     length_ft: 103.9,
-    range_nmi: [2150, 2200],
+    range_nmi: 2150,
     first_flight: 2003,
     engines: "2× GE CF34-8E",
     fun_fact:
@@ -325,8 +341,11 @@ export const AIRCRAFT_SPECS: Record<string, AircraftSpec> = {
     // Bombardier's airport planning manual CSP A-020, Rev 8,
     // https://customer.aero.bombardier.com/webd/BAG/CustSite/BRAD/RACSDocument.nsf/51aae8b2b3bfdf6685256c300045ff31/ec63f8639ff3ab9d85257c1500635bd8/$FILE/ATT1ES4H.pdf/CRJ200APMR8.pdf
     // Engines: EASA IM.A.673, https://www.easa.europa.eu/en/downloads/111186/en
+    // Range: MHIRJ, which holds the CRJ's type certificate,
+    // https://mhirj.com/en/products-and-services/crj-series
     wingspan_ft: 69.7,
     length_ft: 87.8,
+    range_nmi: 1400,
     // November 13, 1995; 1991 was the CRJ100. Aircraft Commerce's CRJ guide,
     // https://www.aircraft-commerce.com/wp-content/uploads/aircraft-commerce-docs/Aircraft%20guides/CRJ%20FAMILY%20CF34%20FAMILY/ISSUE66_CRJGUIDE.pdf
     first_flight: 1995,
@@ -337,18 +356,22 @@ export const AIRCRAFT_SPECS: Record<string, AircraftSpec> = {
   // airframe's, bar the first flight, which is the rebuilt type's own year.
   "CRJ-450": {
     seats: 41,
+    // Range: MHIRJ's own figure for the CRJ450, https://mhirj.com/en/products-and-services/crj-series
     wingspan_ft: 69.7,
     length_ft: 87.8,
+    range_nmi: 1800,
     first_flight: 2026,
     engines: "2× GE CF34-3B1",
     fun_fact: "United First has a luggage closet where the overhead bins would be.",
   },
   "CRJ-550": {
     seats: 50,
-    // The CRJ700's airframe and engines, FAA type certificate A21EA-1. Bombardier's
-    // manual predates this version, and no source we could open gives its range.
+    // The CRJ700's airframe and engines, FAA type certificate A21EA-1.
+    // Range at its takeoff weight of 65,000 lb: MHIRJ,
+    // https://mhirj.com/en/products-and-services/crj-series
     wingspan_ft: 76.3,
     length_ft: 106.1,
+    range_nmi: 1000,
     first_flight: 2019,
     engines: "2× GE CF34-8C",
     fun_fact:
@@ -359,8 +382,11 @@ export const AIRCRAFT_SPECS: Record<string, AircraftSpec> = {
     // Bombardier's airport planning manual CSP B-020, Rev 15,
     // https://customer.aero.bombardier.com/webd/BAG/CustSite/BRAD/RACSDocument.nsf/51aae8b2b3bfdf6685256c300045ff31/ec63f8639ff3ab9d85257c1500635bd8/$FILE/ATTE8Q23.pdf/CRJ700APMR15.pdf
     // Engines (CF34-8C1 or -8C5B1): FAA type certificate A21EA-1.
+    // Range: MHIRJ, which holds the CRJ's type certificate,
+    // https://mhirj.com/en/products-and-services/crj-series
     wingspan_ft: 76.3,
     length_ft: 106.1,
+    range_nmi: 1400,
     first_flight: 1999,
     engines: "2× GE CF34-8C",
     fun_fact: "Bigger overhead bins than the CRJ200, so your carry-on might actually fit.",
@@ -388,7 +414,7 @@ const SEATS_BY_AIRLINE: Readonly<Record<string, Readonly<Record<string, number |
 const MILES_PER_NMI = 1.15078;
 
 /** The range as pages print it, in statute miles to the nearest ten; null when
- * no source gives one, and the row is left out. */
+ * the spec has none, and the row is left out. */
 export function rangeMiles(spec: AircraftSpec): { value: string; unit: string } | null {
   if (spec.range_nmi === undefined) return null;
   const value = [spec.range_nmi]
