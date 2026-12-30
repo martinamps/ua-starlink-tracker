@@ -184,7 +184,7 @@ describe("the page opens with two short sentences and what to do", () => {
   test("planes of a type that we name, and never one of them", async () => {
     expect(oddsOf(db, "AS434")).toBe(0);
     expect((await page("AS434")).top).toContain(
-      `AS434 usually flies planes without Starlink. In the last 10 days, we haven't seen it on a plane with Starlink. ${CHOOSE}`
+      `Not yet for AS434: in the last 10 days, we haven't seen it on a plane with Starlink. ${CHOOSE}`
     );
   });
 
@@ -197,7 +197,7 @@ describe("the page opens with two short sentences and what to do", () => {
 
   test("a type the airline counts: its count, whose it is, and its date", async () => {
     expect((await page("AS436")).top).toContain(
-      `AS436 usually flies planes without Starlink. We have seen it on 737-900s, and Alaska says none of those had Starlink on ${chartDay}. ${CHOOSE}`
+      `Not yet for AS436: we have seen it on 737-900s, and Alaska says none of those had Starlink on ${chartDay}. ${CHOOSE}`
     );
     expect((await page("AS438")).top).toContain(
       `${chance("AS438")} We have seen it on 737 MAX 9s, and Alaska says 3 of its 8 had Starlink on ${chartDay}. ${CHOOSE}`
@@ -206,7 +206,7 @@ describe("the page opens with two short sentences and what to do", () => {
 
   test("a number seen on planes its block doesn't mean", async () => {
     expect((await page("AS1140")).top).toContain(
-      `AS1140 usually flies planes without Starlink. We have seen it on a 737-900, and Alaska says none of those had Starlink on ${chartDay}. ${CHOOSE}`
+      `Not yet for AS1140: we have seen it on a 737-900, and Alaska says none of those had Starlink on ${chartDay}. ${CHOOSE}`
     );
     // No one share to quote: the fact is the whole answer.
     expect((await page("AS1142")).top).toContain(
@@ -227,11 +227,28 @@ describe("the page opens with two short sentences and what to do", () => {
     done.close();
   });
 
+  test("every type complete, on planes whose type we don't know: no type is named, and none left blank", async () => {
+    const done = await fleetDb(
+      CHART.map(([type, on, off]) => [
+        type,
+        String(Number(on) || 0 + Number(off)),
+        "Update complete",
+      ])
+    );
+    for (const d of [1, 2]) logged(done, "AS434", `N99${d}ZZ`, d);
+    const { top } = await page("AS434", createApp(done));
+    expect(top).toContain("AS434");
+    expect(top).not.toMatch(/all of its\s+have/);
+    done.close();
+  });
+
   test("beside a departure whose plane we know, the other dates read the same", async () => {
     const held = await fleetDb();
     logged(held, "AS999", tail("b739", 5), 9);
     for (const d of [1, 2]) logged(held, "AS434", tail("max8", 5), d);
-    const soon = now + 30 * 3600;
+    // Tomorrow's is held and today's, still to come, is not, at any hour the suite runs.
+    setSystemTime(new Date(`${utcDay(NOW_MS)}T17:00:00Z`));
+    const soon = midday(-1);
     held
       .query(
         `INSERT INTO upcoming_flights (tail_number, flight_number, departure_airport, arrival_airport, departure_time, arrival_time, last_updated, airline)
@@ -240,11 +257,17 @@ describe("the page opens with two short sentences and what to do", () => {
       .run(tail("max8", 0), soon, soon + 9000, now);
     const { top, account } = await page("AS434", createApp(held));
     expect(top).toContain(
-      "On other dates: AS434 usually flies planes without Starlink. In the last 10 days, we haven't seen it on a plane with Starlink."
+      "On other dates: not yet. In the last 10 days, we haven't seen it on a plane with Starlink."
+    );
+    expect(top).toContain("Other dates : No Starlink yet");
+    // Sooner, with no plane held: the day's line and its sentence give one answer.
+    expect(top).toMatch(
+      /: No Starlink yet .*Choose your day Not yet for AS434 from SEA to LAX on [^:]*, by the airline's own count\. We have no /
     );
     expect(top).not.toContain("we don't name");
     expect(account).toContain("we don't name");
     held.close();
+    setSystemTime(new Date(NOW_MS));
   });
 });
 

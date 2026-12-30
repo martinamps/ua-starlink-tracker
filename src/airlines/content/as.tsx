@@ -428,7 +428,7 @@ export const content: AirlineContent = {
                     SkyWest, have Starlink.
                   </>
                 )}{" "}
-                They were the first to get it.
+                They were Alaska's first to get it.
               </p>
             );
           },

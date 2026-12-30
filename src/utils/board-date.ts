@@ -9,6 +9,8 @@ import { isoDateDaysAgo, unixNow } from "../database/sql/windows";
 const DATE_PAST_DAYS = 1;
 const DATE_AHEAD_DAYS = 330;
 
+const AROUND_NOW = "so this answer is for flights around now.";
+
 /** Strict YYYY-MM-DD that names a real calendar day — Date.parse rolls 2026-02-30 over to March 2. */
 export function isRealIsoDate(date: string): boolean {
   if (!/^\d{4}-\d{2}-\d{2}$/.test(date)) return false;
@@ -29,13 +31,13 @@ export function routeBoardDateOk(date: string, nowSec = unixNow()): boolean {
 export function unusedDateNote(date: string, nowSec = unixNow()): string | null {
   if (!date) return null;
   if (!isRealIsoDate(date)) {
-    return "We couldn't read the date, so this answer is for flights around now.";
+    return `We couldn't read the date, ${AROUND_NOW}`;
   }
   if (date > isoDateDaysAgo(-DATE_AHEAD_DAYS, nowSec)) {
-    return "The date is too far ahead, so this answer is for flights around now. Check again nearer the day.";
+    return `The date is too far ahead, ${AROUND_NOW} Check again nearer the day.`;
   }
   if (date < isoDateDaysAgo(DATE_PAST_DAYS, nowSec)) {
-    return "The date has passed, so this answer is for flights around now.";
+    return `The date has passed, ${AROUND_NOW}`;
   }
   return null;
 }

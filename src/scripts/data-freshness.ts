@@ -13,6 +13,7 @@ import {
   getFleetGuideTails,
 } from "../database/database";
 import { type DayCountState, dayCountStates, recordDayCounts } from "../database/day-counts";
+import { unitedRefusesUs } from "../database/source-health";
 import { scheduleReadRow } from "../database/sql/fragments";
 import { recordYearClose } from "../database/year-close";
 import {
@@ -180,6 +181,9 @@ export function emitDataFreshness(db: Database, queries = FRESHNESS_QUERIES): vo
     try {
       const rows = db.query(sql).all() as Array<{ airline: string; ts: number | null }>;
       for (const row of rows) {
+        // One check a day is the pace we chose while united.com refuses us, not
+        // a verifier that stopped; source.quiet says the site doesn't answer.
+        if (job === "verifier" && row.airline === "UA" && unitedRefusesUs(db)) continue;
         let ts = row.ts;
         if (ts == null) {
           // GROUP BY queries skip airlines with no rows. Fixed-airline queries

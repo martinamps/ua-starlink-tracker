@@ -44,6 +44,7 @@ import {
   checkPageHref,
   hubAnswerPath,
 } from "./flight-search";
+import { inTime } from "./timed-fetch";
 import { countRowView, rowKind } from "./view-count";
 
 export const RECENT_KEY = "recent_checks_v1";
@@ -645,10 +646,12 @@ export async function askAirlineSite(
   if (c.a) leg.set("destination", c.a);
   const query = leg.toString();
   const path = [...ANSWER_PATH, encodeURIComponent(c.f), encodeURIComponent(c.d)].join("/");
-  const res = await fetch(`${path}${query ? `?${query}` : ""}`);
-  if (!res.ok) return null;
-  const body: unknown = await res.json();
-  return isRowAnswer(body) ? body : null;
+  return inTime(async (signal) => {
+    const res = await fetch(`${path}${query ? `?${query}` : ""}`, { signal });
+    if (!res.ok) return null;
+    const body: unknown = await res.json();
+    return isRowAnswer(body) ? body : null;
+  });
 }
 
 /** The hub's answer for one flight, as its flight box asks; null for a
@@ -662,8 +665,10 @@ export async function askHub(
   if (c.o) params.set("origin", c.o);
   if (c.a) params.set("destination", c.a);
   if (c.t) params.set("aircraft_type", c.t);
-  const res = await fetch(`${path}?${params}`);
-  const body = (await res.json()) as CheckAnyBody;
+  const body = await inTime(async (signal) => {
+    const res = await fetch(`${path}?${params}`, { signal });
+    return (await res.json()) as CheckAnyBody;
+  });
   return body && typeof body === "object" && !body.error ? body : null;
 }
 

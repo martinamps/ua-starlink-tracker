@@ -59,9 +59,8 @@ describe("Alaska's pace page at its edges", () => {
     expect(withUncalled(" and", s)).toBe("");
   });
 
-  test("a target in Alaska's own words names its year, and the day as our reading", () => {
-    const [, whole] = rolloutTargets("AS");
-    expect(whole.statedWords).toContain("by 2027");
+  test("words that name only a year give the year, and the day as our reading", () => {
+    const whole = { statedWords: "all aircraft connected by 2027", deadline: "2027-12-31" };
     // Beside a figure, "379 counted to Dec 2027" read as a count so far.
     expect(byDay(whole, "Dec 2027")).toBe("by 2027 (read as Dec 2027)");
     expect(byDay(whole, "Dec 31, 2027", "targeted by")).toBe(
@@ -71,6 +70,12 @@ describe("Alaska's pace page at its edges", () => {
       expect(words).not.toContain("counted to");
     const [half] = rolloutTargets("AS");
     expect(byDay(half, "Dec 31, 2026")).toBe("by Dec 31, 2026");
+  });
+
+  test("words that name the end of the year name the day themselves", () => {
+    const [, whole] = rolloutTargets("AS");
+    expect(whole.statedWords).toContain("by the end of 2027");
+    expect(byDay(whole, "Dec 31, 2027")).toBe("by Dec 31, 2027");
   });
 });
 

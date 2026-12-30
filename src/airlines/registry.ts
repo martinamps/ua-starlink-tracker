@@ -225,6 +225,9 @@ export interface RouteStatementRule extends StatementRuleBase {
   /** The partner that flies the pair under the airline's numbers, where the
    * airline flies none of its own there: the statement speaks for its planes. */
   flownBy?: (origin: string, destination: string) => string | null;
+  /** Our own caution about aircraft that may fly the pair, as a sentence: a
+   * covered route's yes ends with it. */
+  cautionFor?: (origin: string, destination: string) => string | null;
 }
 
 /**
@@ -1044,6 +1047,16 @@ const AIRLINE_DEFS = {
         const far = airportCountry(o) === "IE" ? d : airportCountry(d) === "IE" ? o : null;
         return far === "DFW" || far === "CLT" ? "American Airlines" : null;
       },
+      // Its two A330-200s. A report of October 24, 2026 had them as the last
+      // of its A330s still to get Starlink, and nothing held since says that
+      // they did: unknown, not a no. These are the three routes that
+      // AeroLOPA's page for the type listed with data of December 21, 2026.
+      // The schedule calls those flights A330-300s, so the words can't send a
+      // reader to the type on their booking.
+      cautionFor: (o, d) =>
+        [o, d].some((code) => ["SFO", "LAX", "ORD"].includes(code))
+          ? "We haven't confirmed Starlink on two of Aer Lingus's Airbus A330s, EI-DAA and EI-DUO, which may fly this route"
+          : null,
       // The last day of the winter 2026-27 schedule season, the one the
       // statement was made in. The summer schedule (from March 28, 2027) can
       // bring routes and leased aircraft the statement never saw. Read again

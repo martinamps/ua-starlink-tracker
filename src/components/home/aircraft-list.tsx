@@ -334,7 +334,9 @@ export function AircraftList({
               type="text"
               id="aircraft-search"
               placeholder="Tail, route (sfo-lax) or flight"
-              className="w-full font-mono text-xs sm:text-sm px-4 py-2 pl-9 pr-8 bg-surface-elevated border border-neutral rounded text-primary placeholder-muted focus:outline-none focus:border-accent focus:ring-1 focus:ring-accent/50 transition-all"
+              // Under 16px, an iPhone zooms the page in when the field is
+              // tapped and leaves it zoomed. The hint stays small, to fit.
+              className="w-full font-mono text-base placeholder:text-xs sm:text-sm sm:placeholder:text-sm px-4 py-2 pl-9 pr-8 bg-surface-elevated border border-neutral rounded text-primary placeholder-muted focus:outline-none focus:border-accent focus:ring-1 focus:ring-accent/50 transition-colors"
             />
             <svg
               className="absolute left-3 top-1/2 transform -translate-y-1/2 w-4 h-4 text-muted"

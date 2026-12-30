@@ -61,7 +61,8 @@ const now = Math.floor(NOW_MS / 1000);
 const DATE = utcDay((now + DAY) * 1000);
 // Midday in Seattle and morning in Honolulu, so every fixture leg departs on DATE locally.
 const DEPARTS = Math.floor(Date.parse(`${DATE}T21:00:00Z`) / 1000);
-const CHART_DATE = utcDay((now - 30 * DAY) * 1000);
+// Newer than the chart typed in rollout-facts.ts, or that one is served.
+const CHART_DATE = utcDay((now - 20 * DAY) * 1000);
 
 const TYPES = {
   e175: { type: "Embraer E175LR", airline: "AS", fleet: "horizon", n: 6, listed: 6 },
@@ -1859,7 +1860,7 @@ describe("a date in a headline is never split across lines", () => {
     logged(db, "AS121", tail("b787", 1), 2);
     const page = await bodyOf(app, "/check-flight/AS121", AS_HOST);
     const whole = formatFactDate(CHART_DATE).replaceAll(" ", NBSP);
-    const lede = page.text.slice(page.text.indexOf("AS121 usually flies planes without"));
+    const lede = page.text.slice(page.text.indexOf("Not yet for AS121"));
     expect(lede.slice(0, 400)).toContain(`had Starlink on ${whole}.`);
     // The whole account behind it keeps the chart's date whole too.
     const account = page.text.slice(page.text.indexOf("data-account"));

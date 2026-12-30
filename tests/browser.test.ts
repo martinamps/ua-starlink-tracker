@@ -6,6 +6,8 @@ import { Glob } from "bun";
 import { chooseChromium, installedChromium, onCI } from "./browser";
 import { type FileSkip, skipRecord, skipSummary } from "./skipped-browser-tests";
 
+const ROOT = join(import.meta.dir, "..");
+
 describe("finding an installed Chromium", () => {
   const made = (dir: string, rev: number) => {
     const bin = join(dir, `chromium-${rev}`, "chrome-linux64", "chrome");
@@ -167,5 +169,35 @@ describe("the skip record", () => {
       { file: "tests/b.test.ts", reason: "no Chromium", tests: 3 },
       { file: "tests/a.test.ts", reason: "not Linux", tests: 1 },
     ]);
+  });
+});
+
+/**
+ * Bun's expect(promise).resolves and .rejects run the event loop inside the
+ * call until the promise settles, so callbacks queued during that wait overtake
+ * those queued before it. Playwright passes every message between its two halves
+ * by setImmediate and needs them in order: a response's "requestFinished" that
+ * overtakes its "__create__" throws "Object with guid response@… was not bound
+ * in the connection" into whichever test is running. `expect(await promise)`
+ * waits in the ordinary queue.
+ */
+describe("waiting for a promise beside a browser", () => {
+  const SPINS = /\.\s*(resolves|rejects)\b/;
+  const DRIVES = /from\s+"(playwright[^"]*|\.\/browser)"/;
+
+  test("no file that can drive one waits inside expect", async () => {
+    const drivers: string[] = [];
+    const spinning: string[] = [];
+    for await (const file of new Glob("tests/**/*.{ts,tsx}").scan({ cwd: ROOT })) {
+      const text = readFileSync(join(ROOT, file), "utf8");
+      if (!DRIVES.test(text)) continue;
+      drivers.push(file);
+      if (file !== "tests/browser.test.ts" && SPINS.test(text)) spinning.push(file);
+    }
+    expect(drivers).toContain("tests/since-visit-in-browser.test.ts");
+    expect(
+      spinning,
+      "write expect(await promise), or expect(await rejection(promise)) from ./browser"
+    ).toEqual([]);
   });
 });

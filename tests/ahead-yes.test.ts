@@ -284,6 +284,8 @@ describe("the undated page", () => {
     expect(far.text).not.toContain("Checked against United's site");
     clock(NOW + 20 * HOUR);
     score(NOW + 20 * HOUR);
+    // Read again since: one left at the first read is an old read's answer.
+    db.query("UPDATE upcoming_flights SET last_updated = ?").run(NOW + 19 * HOUR);
     const near = await page(`/check-flight/${FN}`);
     expect(near.text).toContain("check your date again on the day you fly");
     expect(near.text).toContain("Checked against United's site");

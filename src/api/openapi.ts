@@ -69,6 +69,11 @@ const UNIX = "Unix time, seconds";
 const PART_LEGS =
   "Set beside a `hasStarlink` of `true` or `false` that is not the answer for every leg the number flies, or may fly, that day: every leg we know of, in the order they fly. The answer is for the legs marked the same. Also set where every leg is `false` and `not_confirmed` names the aircraft of only some. Absent on an answer for the whole flight.";
 
+const SCHEDULE_READ_AT = (): Schema =>
+  int(
+    "Unix seconds: when we last read the schedule behind a `hasStarlink` of `true` or `false`, set only where that is half a day ago or more. The aircraft may have been swapped since. Absent otherwise."
+  );
+
 const NOT_CONFIRMED = (): Schema =>
   arr(
     obj(
@@ -310,6 +315,7 @@ const SCHEMAS: Record<string, Schema> = {
       leg: ref("Leg"),
       legs: arr(ref("DayLeg"), PART_LEGS),
       not_confirmed: NOT_CONFIRMED(),
+      schedule_read_at: SCHEDULE_READ_AT(),
       flights: arr(
         ref("CheckFlightFlight"),
         "Starlink-equipped aircraft assigned to the flight; empty when there is none, or none yet."
@@ -379,6 +385,7 @@ const SCHEMAS: Record<string, Schema> = {
       leg: ref("Leg"),
       legs: arr(ref("DayLeg"), PART_LEGS),
       not_confirmed: NOT_CONFIRMED(),
+      schedule_read_at: SCHEDULE_READ_AT(),
       flights: arr(ref("AnyFlightLeg")),
       flight_number_note: str("Which number is sold today, for a retired flight-number code."),
     },
@@ -415,6 +422,9 @@ const SCHEMAS: Record<string, Schema> = {
       confirmed: bool("From an aircraft already assigned, not from history."),
       typical_departure: str("Usual local departure, such as `8:15 AM`."),
       typical_arrival: str(),
+      arrival_day_offset: int(
+        "Days from the local date the leg leaves on to the one it lands on, such as 1 for a night flight. Absent when they are the same date."
+      ),
       date: str("Local date the leg flies on, given a searched date."),
       seen_on_date: bool(
         "True: an aircraft is down to fly it on `date`, and the times are that day's. False: the Starlink aircraft's schedule is in for the hours it leaves in and none is down to fly it: it may fly on another aircraft or not at all. Absent undated and while those hours aren't in."
@@ -499,11 +509,16 @@ const SCHEMAS: Record<string, Schema> = {
       flight_number: str(),
       typical_departure: orNull(str("Local clock time at the origin, such as `8:15 AM`.")),
       departure_label: orNull(str()),
+      arrival_label: str(
+        "When it lands, on the destination's clock, such as `lands 8:40 PM` or `lands 6:10 AM the next day`. Absent when not on record."
+      ),
       weekdays: arr(str()),
       departures_logged: int(),
       established: bool(),
       not_seen_since: orNull(
-        str("The local date the number last flew this leg, when it no longer does; else null.")
+        str(
+          "The local date the number last flew this leg, when it no longer does or may only be pausing; else null."
+        )
       ),
       operates_on_date: orNull(bool()),
       probability: orNull(num("0 to 1")),

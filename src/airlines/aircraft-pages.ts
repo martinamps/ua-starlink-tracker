@@ -20,7 +20,7 @@ import { article } from "../utils/grammar";
 import { sheetDated } from "../utils/sheet-stamp";
 import { passedGoalSuffix } from "./fact-goal";
 import { type RolloutFact, factsForCode, formatFactDate } from "./rollout-facts";
-import { conversionFrom } from "./type-conversions";
+import { conversionFrom, reportedWords } from "./type-conversions";
 
 export type AircraftPageTenant = "UA" | "AS";
 
@@ -1174,6 +1174,15 @@ export function targetFact(facts: RolloutFact[], slug: string): RolloutFact | nu
   return targets.find((f) => f.aircraftPages?.includes(slug)) ?? targets[0] ?? null;
 }
 
+/** The target a type's page states. None for a type being rebuilt as another:
+ * the fleet-wide date is met by the new type, and the old one gets no Starlink
+ * under its own name (type-conversions.ts). */
+export const typeTargetFact = (
+  airline: string,
+  def: Pick<AircraftPageDef, "family" | "slug">,
+  facts: RolloutFact[]
+): RolloutFact | null => (conversionFrom(airline, def.family) ? null : targetFact(facts, def.slug));
+
 /** The passed-target sentences that follow a target fact, with their leading
  * space: only after the airline's fleet-wide target, since they speak of the
  * whole fleet. A target stated for this type alone gets none. */
@@ -1231,7 +1240,7 @@ export function aircraftTypeFaq(
   if (rebuilt) {
     items.push({
       q: `Will ${copy.possessive} ${shorts} get Starlink?`,
-      a: `${copy.airline} is rebuilding ${shorts} as ${rebuilt.short}s with Starlink. Its ${formatFactDate(rebuilt.source.published)} release puts the first ${rebuilt.short} flight on ${formatFactDate(rebuilt.firstFlight)}, ${rebuilt.firstRouteWords}, and gives no count of how many ${shorts} will be rebuilt.`,
+      a: `${copy.airline} is rebuilding ${shorts} as ${rebuilt.short}s with Starlink. The first ${rebuilt.short} flight was on ${formatFactDate(rebuilt.firstFlight)}, ${rebuilt.firstRouteWords}. ${rebuilt.planned}, ${reportedWords(rebuilt)}.`,
     });
   }
 
@@ -1256,7 +1265,7 @@ export function aircraftTypeFaq(
   const target =
     answer.kind === "all" || answer.kind === "not_in_programme"
       ? null
-      : targetFact(facts, def.slug);
+      : typeTargetFact(data.airline, def, facts);
   if (target?.asOf) {
     const ownType = target.aircraftPages?.includes(def.slug);
     const scope = ownType

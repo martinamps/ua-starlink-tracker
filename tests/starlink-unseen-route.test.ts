@@ -207,7 +207,7 @@ describe("a pair on record that no Starlink plane was seen on this week", () => 
       expect(drawn).toContain(SAID);
       expect(drawn).toContain("Nonstop flying time");
       expect(drawn).not.toMatch(
-        /\d%? Starlink ·|Nonstop baseline|seen only occasionally|No United nonstop/
+        /\d%? Starlink ·|Nonstop: ~|seen only occasionally|No United nonstop/
       );
       const page = await words(`/route-planner?origin=${o}&destination=${d}`);
       expect(page).toContain(SAID);

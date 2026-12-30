@@ -177,7 +177,7 @@ describe("the status tool and the hub pages", () => {
         .map((f) => f.a)
         .join(" ");
     };
-    const note = "Alaska's tracker of October 26, 2026 listed no Boeing 787 as connected.";
+    const note = "Alaska's tracker of December 1, 2026 listed no Boeing 787 as connected.";
     const before = faq("2026-12-20T23:59:59Z");
     expect(before).toContain(
       "then expected its entire widebody fleet equipped by the fall of 2026."

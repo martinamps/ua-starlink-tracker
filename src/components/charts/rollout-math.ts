@@ -9,6 +9,7 @@ import {
   type InstallRateStats,
   MIN_PROJECTED_PACE,
   type TargetProjection,
+  openMonth,
 } from "../../utils/install-rate";
 import { byDay } from "../target-words";
 import { fmt, monthYear } from "../ui/format";
@@ -68,8 +69,7 @@ export function paceWindowSpan(stats: InstallRateStats): string {
   const basis = stats.paceBasis;
   if (basis) return `${formatFactDate(basis.from)}–${formatFactDate(basis.to)}`;
   const n = stats.paceWindowMonths;
-  const current = monthKey(stats.asOfMs);
-  const window = stats.months.filter((m) => m.month < current).slice(-n);
+  const window = stats.months.filter((m) => m.month < openMonth(stats)).slice(-n);
   if (n === 0 || window.length === 0) return "";
   const short = (m: string) =>
     new Date(isoMs(`${m}-15`)).toLocaleDateString("en-US", { month: "short", timeZone: "UTC" });

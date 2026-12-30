@@ -250,7 +250,7 @@ const AIRBUS_NEO_CODE = /^a(19|20|21)n$/;
  */
 const TYPE_MODEL =
   /^(?:(?:a ?\d{3}|a ?\d\dn|(?:b ?)?7\d7|e[- ]?\d{3})(?!\d(?!\d{2}(?!\d)))|emb|erj|crj)/;
-const TYPE_MARKS = /^(?:[-\d]|neo|ceo|max|er|lr|sc|nx|x|n)*$/;
+const TYPE_MARKS = /^(?:[-\d]|neo|ceo|max|er|lr|sc|x|n)*$/;
 const unspaced = (s: string) => s.replace(/\s+/g, "");
 
 function typeShape(q: string): string | null {

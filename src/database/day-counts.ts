@@ -35,6 +35,9 @@ function hasDayTable(db: Database): boolean {
  * counts may hold the next day's holds under this day. The row of the run
  * before (in the day's last minutes) stands. A number is a clock that stands
  * still. Returns whether the rows were written.
+ *
+ * The counts are read under the write lock: read before it, a write by the
+ * previous deploy's process in between would fail this one at once (runOnce).
  */
 export function recordDayCounts(db: Database, clock: number | (() => number) = Date.now): boolean {
   const read = typeof clock === "number" ? () => clock : clock;
@@ -47,14 +50,15 @@ export function recordDayCounts(db: Database, clock: number | (() => number) = D
        SET equipped = excluded.equipped, recorded_at = excluded.recorded_at
        WHERE excluded.recorded_at >= equipped_by_day.recorded_at`
   );
-  return db.transaction(() => {
+  const store = db.transaction(() => {
     const counts = enabledAirlines().map(
       ({ code }) => [code, countStarlinkPlanes(db, code)] as const
     );
     if (utcDay(read()) !== day) return false;
     for (const [code, equipped] of counts) write.run(code, day, equipped, at);
     return true;
-  })();
+  });
+  return store.immediate();
 }
 
 /** One airline's stored days, oldest first. */

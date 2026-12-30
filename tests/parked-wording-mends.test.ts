@@ -81,12 +81,12 @@ function phoneLine(b: RouteFlightBoard): string | null {
 }
 
 describe("route board: a row with nothing weighed", () => {
-  test('says too few flights, never "0 flights, weighted to recent"', () => {
+  test('says too few flights, never "0 recent flights"', () => {
     expect(recentFlights({ n_observations: 0 })).toBe("too few flights on this route yet");
-    expect(oddsBasis(noHistory("UA2641"))).not.toContain("0 flights");
+    expect(oddsBasis(noHistory("UA2641"))).not.toMatch(/^0/);
     // A row with flights keeps its count.
-    expect(recentFlights({ n_observations: 1 })).toBe("1 flight, weighted to recent");
-    expect(recentFlights({ n_observations: 53 })).toBe("53 flights, weighted to recent");
+    expect(recentFlights({ n_observations: 1 })).toBe("1\u00a0recent\u00a0flight");
+    expect(recentFlights({ n_observations: 53 })).toBe("53\u00a0recent\u00a0flights");
   });
 });
 

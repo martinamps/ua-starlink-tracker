@@ -466,7 +466,7 @@ function day(finds: (tick: number) => number[]) {
 }
 
 describe("the number of reads", () => {
-  test("is the same in a day with and without finds, and a flood takes one in ten", () => {
+  test("is the same in a day with and without finds, and a flood takes one in five", () => {
     const quiet = day(() => []);
     // Every tick, a look-up finds another plane elsewhere: far more than any
     // day has, and more than the share can serve.
@@ -482,19 +482,19 @@ describe("the number of reads", () => {
         MOVED_TAIL_ONE_IN
       );
     }
-    // Nobody's round grows by more than the ninth that share can take.
+    // Nobody's round grows by more than the quarter that share can take.
     expect(quiet.longestWait).toBe(1000);
     expect(flood.longestWait).toBeLessThanOrEqual(
       Math.ceil((1000 * MOVED_TAIL_ONE_IN) / (MOVED_TAIL_ONE_IN - 1)) + 1
     );
   }, 60_000);
 
-  test("a burst of ten finds is read within a hundred ticks, one in ten", () => {
+  test("a burst of ten finds is read within fifty ticks, one in five", () => {
     const { polls, moved } = day((i) =>
       i === 0 ? Array.from({ length: 10 }, (_, n) => 500 + n) : []
     );
     expect(polls.length).toBe(DAY_TICKS);
-    expect(moved.map((p) => p.tick)).toEqual(Array.from({ length: 10 }, (_, n) => n * 10));
+    expect(moved.map((p) => p.tick)).toEqual(Array.from({ length: 10 }, (_, n) => n * 5));
     expect(new Set(moved.map((p) => p.tail)).size).toBe(10);
   }, 60_000);
 
@@ -529,8 +529,8 @@ describe("the number of reads", () => {
     } finally {
       handle?.stop();
     }
-    expect([asked[0], asked[10], asked[20]].every((t) => t >= "N10040" && t < "N10050")).toBe(true);
-    expect(asked.slice(1, 10)).toEqual(Array.from({ length: 9 }, (_, i) => `N${10000 + i}`));
+    expect([asked[0], asked[5], asked[10]].every((t) => t >= "N10040" && t < "N10050")).toBe(true);
+    expect(asked.slice(1, 5)).toEqual(Array.from({ length: 4 }, (_, i) => `N${10000 + i}`));
     db.close();
   });
 

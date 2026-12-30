@@ -76,6 +76,9 @@ export function shipSyncStatus(r: Omit<ShipSyncResult, "status">): ShipSyncStatu
   return r.changed === 0 ? "noop" : "success";
 }
 
+/** The shape united.com's own number is read in (united-starlink-checker.ts). */
+const SHIP_NUMBER = /^\d{3,4}$/;
+
 /** The last three digits of United's ship number are the registration's on
  * nearly every 737, 757-300 and 787. It is no rule for the Airbuses, 767s and
  * 777s, so it only decides between two tails that claim one number. */
@@ -138,8 +141,10 @@ export async function syncShipNumbers(deps: {
       if (!lines[i].trim()) continue;
       const cols = parseCsvLine(lines[i]);
       const tail = cols[1]?.replace(/"/g, "").trim();
-      const ship = cols[2]?.replace(/"/g, "").trim();
+      // "3479*": the sheet marks some cells for a footnote.
+      const ship = cols[2]?.replace(/["*†‡]/g, "").trim();
       if (!tail || !ship || !AIRLINES.UA.tailPattern.test(tail)) continue;
+      if (!SHIP_NUMBER.test(ship)) continue;
       counts.rowsSeen++;
       if (known.has(tail)) claims.set(tail, ship);
     }
@@ -148,6 +153,11 @@ export async function syncShipNumbers(deps: {
   db.transaction(() => {
     for (const { tail_number: tail, ship_number: ship } of roster) {
       if (!ship || claims.has(tail)) continue;
+      // Stored in another shape before this read asked for one.
+      if (!SHIP_NUMBER.test(ship)) {
+        counts.changed += updateShipNumber(db, tail, null);
+        continue;
+      }
       // Not met this time: its tab failed to load and its claim stands, or the
       // sheet has dropped it, and then a number it gives another tail is free.
       if (counts.failedGids > 0 || !onSheet.has(ship)) claims.set(tail, ship);

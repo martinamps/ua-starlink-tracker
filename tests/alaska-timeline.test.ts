@@ -77,7 +77,10 @@ describe("chart readings", () => {
   });
 
   test("a kept chart adds its counts, fleet sizes and rows' share; partners only in the share", () => {
-    const [last] = typedCharts().slice(-1);
+    // The newest typed chart whose percentage was printed and typed.
+    const [last] = typedCharts()
+      .filter((f) => f.officialShare !== undefined)
+      .slice(-1);
     const later = "2099-01-01";
     const kept = [
       {
@@ -104,11 +107,12 @@ describe("chart readings", () => {
     const same = t.readings.find((r) => r.asOf === last.asOf);
     expect(same?.share).toEqual({ kind: "stated", percent: last.officialShare as number });
     expect(same?.total.get("B737-MAX9")).toBe(80);
+    const newestTyped = typedCharts().at(-1);
     expect(t.changes[0]).toEqual({
       family: "B737-MAX9",
-      from: 4,
+      from: newestTyped?.officialCounts?.["737-max-9"] as number,
       to: 30,
-      after: last.asOf as string,
+      after: newestTyped?.asOf as string,
       by: later,
     });
     // A type one reading doesn't state is no change.

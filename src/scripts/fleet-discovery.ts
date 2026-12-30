@@ -36,7 +36,9 @@ import {
   isSettledStarlink,
   knowsDeparture,
   lastCheckConfirmedStarlink,
+  makeUnreadTurnsDue,
   needsVerification,
+  passUnreadTurn,
   postponeDiscoveryCheck,
   recordDiscoveryLag,
   setMeta,
@@ -46,6 +48,7 @@ import {
   updateFlights,
 } from "../database/database";
 import { noteShopExit } from "../database/shop-exit";
+import { unitedRefusesUs } from "../database/source-health";
 import { FIT_LINE_GID } from "../database/sql/equipped";
 import {
   COUNTERS,
@@ -528,6 +531,16 @@ export async function verifyPlane(
       // the plane stays due and the next tick asks again.
       const budgetClass = budgetClassOf(db, plane);
       if (!claimUnitedCheck(db, budgetClass)) {
+        if (unitedRefusesUs(db)) {
+          passUnreadTurn(db, plane, { awaitingSettle: awaited !== null });
+          span.setTag("result", "site_refuses");
+          metrics.increment(COUNTERS.FLEET_CHECK_SKIPPED, {
+            reason: "site_refuses",
+            fleet: fleetTag,
+            airline: normalizeAirlineTag("UA"),
+          });
+          return null;
+        }
         span.setTag("result", "budget_held");
         recordUnitedCheckHeld("discovery", budgetClass);
         return null;
@@ -617,7 +630,7 @@ export async function verifyPlane(
               );
             }
           }
-        })();
+        }).immediate();
 
         const wifiProviderTag = normalizeWifiProvider(result.wifiProvider);
         const checkTags = {
@@ -796,9 +809,9 @@ export async function runDiscoveryBatch(
     return false;
   };
 
-  // A due find is announced ahead of the queue, the budget and the checking
-  // browser: it costs no check. It takes the tick, as a deferral does, so no
-  // check comes sooner.
+  // A find a reading already made is announced ahead of the queue, the budget
+  // and the checking browser: it costs no check. It takes the tick, as a
+  // deferral does, so no check comes sooner.
   for (const plane of dueSameLookFinds(db)) {
     if (!startReadingTail(plane.tail_number)) continue;
     try {
@@ -809,7 +822,13 @@ export async function runDiscoveryBatch(
   }
 
   if (checkingBrowserRefused()) return stats;
-  const planes = getNextPlanesToVerify(db, limit, "UA");
+  // While united.com refuses us, tails still being settled keep their turns
+  // though no check follows: the flight lookup a turn begins with is the one
+  // that sees a jet leave its fit line (noteShopExit). A settled tail's turn
+  // has no other use, so it waits.
+  const refused = unitedRefusesUs(db);
+  if (!refused) makeUnreadTurnsDue(db);
+  const planes = getNextPlanesToVerify(db, limit, "UA", undefined, { unsettledOnly: refused });
   if (planes.length === 0) {
     debug("No planes need verification at this time");
     return stats;
@@ -822,7 +841,7 @@ export async function runDiscoveryBatch(
     try {
       const budgetClass = budgetClassOf(db, plane);
       if (alreadyRead(plane, budgetClass)) continue;
-      if (!unitedBudgetState(db).open[gateOf(budgetClass)]) {
+      if (!unitedBudgetState(db).open[gateOf(budgetClass)] && !refused) {
         held ??= budgetClass;
         continue;
       }

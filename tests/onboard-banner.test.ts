@@ -312,7 +312,9 @@ describe("the portal check keeps the banner from homes", () => {
     );
     // What quietLive drops: QUIET_MS after the last answer other than "reached",
     // which itself drops everything.
-    expect(ONBOARD_CHECK_NOTICE.banner).toContain("forgets them four weeks after the last check");
+    expect(ONBOARD_CHECK_NOTICE.banner).toContain(
+      "our pages stop using them four weeks after the last check"
+    );
   });
 });
 

@@ -2,7 +2,10 @@
  * Static aircraft specs keyed by normalized family name
  * (see normalizeAircraftType in airlines/aircraft-families.ts).
  * Seat counts reflect the operating carrier's configuration (United for the
- * shared families, Hawaiian for A330/B717, Qatar for A380).
+ * shared families, Hawaiian for A330/B717, Qatar for A380). United's are the
+ * fleet table of its 10-K for 2025 (E175 as 70 or 76, the 777-200 as 276 or
+ * 364), with the cabins that have flown since: the 787-9 of 222 and the
+ * A321XLR of 150. Alaska's own are in SEATS_BY_AIRLINE.
  */
 
 import { normalizeAircraftType } from "../airlines/aircraft-families";
@@ -28,7 +31,8 @@ export const AIRCRAFT_SPECS: Record<string, AircraftSpec> = {
     cruise_mph: 530,
     first_flight: 1997,
     engines: "2× CFM56-7B",
-    fun_fact: "The Boeing Business Jet is the same airframe, minus about 100 seats.",
+    fun_fact:
+      "The first Boeing Business Jet was this fuselage on the 737-800's wings and landing gear.",
   },
   "B737-800": {
     seats: 166,
@@ -41,7 +45,7 @@ export const AIRCRAFT_SPECS: Record<string, AircraftSpec> = {
     fun_fact: "Nearly 5,000 built, the most-produced jet airliner variant ever.",
   },
   "B737-900": {
-    seats: "167–179",
+    seats: 179,
     wingspan_ft: 117.4,
     length_ft: 138.2,
     range_mi: 3235,
@@ -60,7 +64,7 @@ export const AIRCRAFT_SPECS: Record<string, AircraftSpec> = {
     first_flight: 2016,
     engines: "2× CFM LEAP-1B",
     fun_fact:
-      "Grounded worldwide for 20 months after two crashes, the longest grounding of a U.S. airliner.",
+      "Grounded in the U.S. for 20 months after two crashes, the longest grounding of a U.S. airliner.",
   },
   "B737-MAX9": {
     seats: 179,
@@ -84,13 +88,13 @@ export const AIRCRAFT_SPECS: Record<string, AircraftSpec> = {
       "So long its landing gear stretches taller for takeoff, or the tail would hit the runway.",
   },
   B757: {
-    seats: "169–234",
+    seats: "176–234",
     wingspan_ft: 124.8,
     length_ft: "155.3–178.6",
     range_mi: 4490,
     cruise_mph: 530,
     first_flight: 1982,
-    engines: "2× PW2000 or RR RB211",
+    engines: "2× RR RB211",
     fun_fact: "Pilots love how overpowered it is. Boeing stopped building it in 2004.",
   },
   B717: {
@@ -127,7 +131,7 @@ export const AIRCRAFT_SPECS: Record<string, AircraftSpec> = {
       "The nose swings up so cargo loads straight through the front. That's why the cockpit sits in the hump.",
   },
   B767: {
-    seats: "167–240",
+    seats: "167–231",
     wingspan_ft: "156.1–170.3",
     length_ft: "180.3–201.3",
     range_mi: 6880,
@@ -138,13 +142,13 @@ export const AIRCRAFT_SPECS: Record<string, AircraftSpec> = {
       "One of the first widebodies flown by just two pilots. Flight engineers were not fans.",
   },
   B777: {
-    seats: "276–350",
+    seats: "276–364",
     wingspan_ft: "199.9–212.6",
     length_ft: "209.1–242.3",
     range_mi: 8480,
     cruise_mph: 560,
     first_flight: 1994,
-    engines: "2× PW4000 or GE90-115B",
+    engines: "2× PW4000 or GE90",
     fun_fact:
       "The 777-300ER's GE90-115B is the most powerful jet engine in airline service, with a fan nearly as wide as a 737's cabin.",
   },
@@ -160,7 +164,7 @@ export const AIRCRAFT_SPECS: Record<string, AircraftSpec> = {
       "Hauls 102 tonnes of freight on two engines, which made four-engine freighters a hard sell.",
   },
   B787: {
-    seats: "243–318",
+    seats: "222–318",
     wingspan_ft: 197.3,
     length_ft: "186.1–224.0",
     range_mi: 8705,
@@ -213,7 +217,7 @@ export const AIRCRAFT_SPECS: Record<string, AircraftSpec> = {
       "First airliner flown with a sidestick instead of a control yoke, which scandalized pilots in 1987.",
   },
   A321: {
-    seats: 200,
+    seats: "150–200",
     wingspan_ft: 117.4,
     length_ft: 146.0,
     range_mi: 4600,
@@ -255,7 +259,7 @@ export const AIRCRAFT_SPECS: Record<string, AircraftSpec> = {
   },
   // Regional jets
   E175: {
-    seats: 76,
+    seats: "70–76",
     wingspan_ft: 93.9,
     length_ft: 103.9,
     range_mi: 2530,
@@ -263,10 +267,10 @@ export const AIRCRAFT_SPECS: Record<string, AircraftSpec> = {
     first_flight: 2003,
     engines: "2× GE CF34-8E",
     fun_fact:
-      "Sized to the 76-seat cap in US pilot scope clauses. One more seat and mainline pilots would have to fly it.",
+      "Seated for 76 at most in the US, the cap in pilot scope clauses. One more seat and mainline pilots would have to fly it.",
   },
   E170: {
-    seats: "70–78",
+    seats: 70,
     wingspan_ft: 85.3,
     length_ft: 98.1,
     range_mi: 2450,
@@ -326,7 +330,7 @@ export const AIRCRAFT_SPECS: Record<string, AircraftSpec> = {
     first_flight: 2019,
     engines: "2× GE CF34-8C5",
     fun_fact:
-      "United yanked 20 seats out of a 70-seater so they could add first class and a snack bar.",
+      "United yanked 20 seats out of a 70-seater to make room for more first class and a snack bar.",
   },
   "CRJ-700": {
     seats: 70,
@@ -339,6 +343,33 @@ export const AIRCRAFT_SPECS: Record<string, AircraftSpec> = {
     fun_fact: "Bigger overhead bins than the CRJ200, so your carry-on might actually fit.",
   },
 };
+
+/** Seats by airline where it flies a family above in cabins of its own: the
+ * fleet table of Alaska Air Group's 10-K for 2025, Hawaiian's aircraft
+ * included. */
+const ALASKA_AIR_GROUP_SEATS: Readonly<Record<string, number | string>> = {
+  "B737-700": 124,
+  "B737-800": "159–161",
+  "B737-900": 178,
+  "B737-MAX8": "159–161",
+  "B737-MAX9": 178,
+  B787: 300,
+  A321: 189,
+  E175: 76,
+};
+const SEATS_BY_AIRLINE: Readonly<Record<string, Readonly<Record<string, number | string>>>> = {
+  AS: ALASKA_AIR_GROUP_SEATS,
+  HA: ALASKA_AIR_GROUP_SEATS,
+};
+
+/** A family's specs with the seats `airline` fits; null for a family we hold
+ * none for. */
+export function aircraftSpecFor(family: string, airline: string | null): AircraftSpec | null {
+  const spec = AIRCRAFT_SPECS[family];
+  if (!spec) return null;
+  const seats = airline ? SEATS_BY_AIRLINE[airline]?.[family] : undefined;
+  return seats === undefined ? spec : { ...spec, seats };
+}
 
 /**
  * Live TV on the seatback (United + DISH, Sept 2026) needs a Starlink jet AND
@@ -370,7 +401,8 @@ export function seatbackLiveTv(
 }
 
 export const SEATBACK_LIVE_TV_COPY: Record<SeatbackLiveTv, string> = {
-  likely: "Live TV: likely (this type has seatback screens).",
-  possible: "Live TV: possible (some older cabins of this type have no seatback screen).",
+  likely: "Live TV: likely on domestic flights (this type has seatback screens).",
+  possible:
+    "Live TV: possible on domestic flights (some older cabins of this type have no working seatback screen).",
   no: "Live TV: no seatback screens on United Express; stream on your own device.",
 };

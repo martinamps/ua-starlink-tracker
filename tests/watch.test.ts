@@ -40,6 +40,7 @@ import {
   jsonOf,
   makeSyntheticDb,
   openSnapshot,
+  readableText,
   req,
 } from "./helpers";
 
@@ -749,7 +750,14 @@ describe("feed agrees with check-flight without its own FR24 call (synthetic)", 
     ).run();
     const ics = await bodyOf(createApp(db), `/cal/UA675/${date}.ics`, UA_HOST);
     expectWellFormedIcs(ics.text);
-    expect(prop(ics.text, "SUMMARY")).not.toContain("N64809");
+    // Each leg by its own plane, as the page tells them.
+    expect(prop(ics.text, "SUMMARY")).toBe(
+      "UA675 · Starlink ✅ DEN→ORD on N11111 and ORD→MSP on N64809"
+    );
+    const page = readableText(
+      (await bodyOf(createApp(db), `/check-flight/UA675/${date}`, UA_HOST)).text
+    );
+    expect(page).toContain("has Starlink (DEN → ORD on N11111, ORD → MSP on N64809, verified)");
     expect(prop(ics.text, "DTSTART")).toBe(
       `${new Date(denDep * 1000).toISOString().slice(0, 19).replace(/[-:]/g, "")}Z`
     );

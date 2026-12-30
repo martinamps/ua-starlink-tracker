@@ -3,10 +3,8 @@
  * but doesn't answer by flight (rollout-facts.ts, untracked-airline.ts), to
  * that IATA code. People type the designator a flight tracker shows (SWA123,
  * UAE215, KLM641); hubFlightSpelling reads it as the airline's IATA number,
- * which gets the airline's dated card where it has a fact of its own. One
- * listed with none yet (JetSMART, Volaris on 22 Dec 2026) still gets the bare
- * refusal. The airlines the registry holds carry their own `icao` and
- * are not repeated here.
+ * which gets the airline's dated card where it has a fact of its own. The
+ * airlines the registry holds carry their own `icao` and are not repeated here.
  *
  * Read from OpenFlights' airline list and, where that is out of date or
  * silent, the airline's Wikipedia infobox (Brussels, ITA, Discover, Lufthansa

@@ -17,7 +17,7 @@ export interface LegOdds {
   probability: number | null;
   n_observations: number;
   /** The leg's usual odds, where `probability` is lowered because no Starlink
-   * plane is down to fly it: what its page says once a live lookup has run. */
+   * plane is down to fly it. */
   usual?: number;
 }
 
@@ -37,8 +37,9 @@ export function legsApart(figure: number, legs: readonly LegOdds[]): boolean {
   return Math.max(...figures) - Math.min(...figures) >= LEGS_APART;
 }
 
-/** The legs as their pages read after a live lookup that found no plane. */
-export const afterLookup = (legs: readonly LegOdds[]): LegOdds[] =>
+/** The legs with none of their odds lowered, as they read once a live lookup
+ * names a plane whose Wi-Fi we don't know. */
+export const usualLegOdds = (legs: readonly LegOdds[]): LegOdds[] =>
   legs.map(({ usual, ...l }) => (usual === undefined ? l : { ...l, probability: usual }));
 
 const COUNT = ["no", "one", "two", "three", "four", "five", "six"];

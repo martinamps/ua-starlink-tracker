@@ -4,8 +4,9 @@
  * Starlink: each says what the sheet lists and what our check has or hasn't read.
  */
 
-import { longDate } from "../components/ui/format";
+import { longDate, zonedDeparture } from "../components/ui/format";
 import { firstReadTakenBackNote } from "../database/first-read";
+import { LISTING_WAIT_SECS } from "../database/listing-rule";
 import { shopExitTakenBackNote } from "../database/shop-exit";
 import type { ReportedInstall } from "../types";
 
@@ -47,6 +48,30 @@ export function reportedClause(r: Reported, who: "our" | "this tracker's" = "our
         ? `${we} not checked it since first seeing the listing`
         : `${who} reads since the listing have not settled on a reading`;
   }
+}
+
+/**
+ * reportedClause for the /newly-equipped page, whose rows carry their times
+ * (getReportedPanel). It is held to `now` where the shared words are only as
+ * true as our newest read: our copy of the progress workbook can be older than
+ * the listing it holds back, and a listing's first day ends before the sheet's
+ * next read counts it.
+ */
+export function panelClause(
+  r: Reported & Pick<ReportedInstall, "listed_at" | "workbook_read_at">,
+  now: number
+): string {
+  if (r.reason === "workbook_mark" && r.workbook_read_at !== undefined) {
+    const { date, time } = zonedDeparture(r.workbook_read_at ?? 0, null);
+    const copy = r.workbook_read_at
+      ? `our last copy of the community progress sheet, from ${date}, ${time}, still`
+      : "an earlier copy of the community progress sheet";
+    return `${copy} had it in the shop or awaiting verification`;
+  }
+  if (r.reason === "new_listing" && r.listed_at && now >= r.listed_at + LISTING_WAIT_SECS) {
+    return "the sheet has listed it for a full day, and it counts once our next read still finds it there";
+  }
+  return reportedClause(r);
 }
 
 /** One reading by whatever spelling a table holds it in. */

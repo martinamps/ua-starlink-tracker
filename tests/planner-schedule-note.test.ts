@@ -174,6 +174,11 @@ describe("the rule", () => {
     expect(scheduleNote(trip({ date }, { date }), null, now)).toBe(NOT_YET(date));
   });
 
+  test("today's and tomorrow's schedule is in for some of the day's hours", () => {
+    for (const near of [0, 1])
+      expect(scheduleNote(trip({ date: day(near) }), null, now)).toBe(IN_PART(day(near)));
+  });
+
   test("nonstops alone wait for a day beyond any schedule, and a plane on one is part of it", () => {
     for (const near of [0, 1, 2]) expect(scheduleNote([], board(day(near), bare), now)).toBeNull();
     expect(scheduleNote([], board(day(3), bare), now)).toBe(NOT_YET(day(3)));
@@ -181,10 +186,14 @@ describe("the rule", () => {
     expect(scheduleNote([], board(day(3), { ...bare, usual_probability: 0.9 }), now)).toBeNull();
   });
 
-  test("nothing listed, and nothing dated, has no note", () => {
+  test("a list for no day says so; nothing listed has no note", () => {
     expect(scheduleNote([], null, now)).toBeNull();
     expect(scheduleNote([], board(day(9)), now)).toBeNull();
-    expect(scheduleNote(trip({}), board(null, bare), now)).toBeNull();
+    expect(scheduleNote(trip({}), board(null), now)).toBeNull();
+    expect(scheduleNote(trip({}), null, now)).toBeNull();
+    for (const trips of [[], trip({})]) {
+      expect(scheduleNote(trips, board(null, bare), now)).toStartWith("No date chosen, ");
+    }
   });
 });
 

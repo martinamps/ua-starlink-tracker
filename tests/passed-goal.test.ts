@@ -117,7 +117,7 @@ describe("goals in the facts file", () => {
   // and was to grow as each year turned; it reads every later year now, so a
   // date of 2028 typed today carries its goal from the day it is typed.
   const AHEAD =
-    /\b(expect\w*|plan\w*|aim\w*|due|will|would|target\w*|on track|scheduled|hop\w+|set to|to follow|to be)\b/i;
+    /\b(expect\w*|plan\w*|aim\w*|due|will|would|target\w*|on track|beginning|starting|completing|scheduled|hop\w+|set to|to follow|to be)\b/i;
   const NAMED =
     /\b(by|in|during|from|before|until|as of|later in|end of|throughout)\b[^.;]{0,40}?\b(202[4-9]|20[3-9]\d)\b/i;
   /** Sentences that match and carry no goal on purpose, with the reason. */

@@ -4,7 +4,13 @@ import { aircraftTiming } from "../api/check-flight-core";
 import type { RouteFlightBoard } from "../api/route-flights";
 import { clientScriptSrc } from "../client/bundle";
 import { renderRouteFlights } from "../client/route-flights";
-import { type PlanBody, dateNoteHtml, renderResults, scheduleNote } from "../client/route-planner";
+import {
+  type PlanBody,
+  dateNoteHtml,
+  renderResults,
+  scheduleNote,
+  stopLine,
+} from "../client/route-planner";
 import { routePlannerPath } from "../utils/airport-renames";
 import { AirportField, busyAirports } from "./airport-field";
 import { ClientScriptTag } from "./layout";
@@ -63,7 +69,7 @@ function drawnAnswer(search: PlannerSearch | undefined): {
         history: "1",
       })}`
     : undefined;
-  const board = b ? renderRouteFlights(b, "", historySrc) : "";
+  const board = b ? renderRouteFlights(b, stopLine(search.plan, b), historySrc) : "";
   const out = { innerHTML: "" };
   renderResults(out, search.plan, board !== "");
   const note = search.dateNote ?? scheduleNote(search.plan.itineraries ?? [], b);

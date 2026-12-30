@@ -12,7 +12,7 @@ import { recordSyncOutcome } from "../database/source-health";
 import { COUNTERS, GAUGES, metrics, normalizeAirlineTag, withSpan } from "../observability";
 import { type JobHandle, startJob } from "../utils/job-runner";
 import { info, error as logError, warn } from "../utils/logger";
-import { fetchSheetCsv } from "../utils/utils";
+import { fetchSheetCsv, loggableCell } from "../utils/utils";
 
 // "partner": another operator's aircraft an airline's own tracker counts
 // (Hawaiian's Airbus jets on Alaska's chart).
@@ -94,12 +94,32 @@ function toCount(raw: string | undefined): number | null {
   return Number.isFinite(n) ? Math.round(n) : null;
 }
 
-// Sheet column headers carry positional junk ("Tab#2 E175", "Wide E175",
-// "Bottom CRJ2") — the real type code is the last token.
+// Twice the longest heading of today's tabs. Longer text is no type code.
+const MAX_TYPE_CODE = 24;
+
+/**
+ * The type a column heading names. Headings carry positional junk ("Tab#2
+ * E175", "Wide E175", "Bottom CRJ2"), so the code is the last word, or the last
+ * few when that word is one character ("737 MAX 8"). Footnote marks and
+ * punctuation around a word are no part of it ("39M *", "39M:"), and inside
+ * one they read as a hyphen, as a long dash does ("787–10"). "" when no word is
+ * left or it is too long: that column is left out, so in doubt it is a code.
+ */
 export function cleanTypeCode(header: string): string {
-  const trimmed = header.trim();
-  const last = trimmed.split(/\s+/).at(-1) ?? "";
-  return last.length >= 2 ? last : trimmed;
+  const words = header
+    .trim()
+    .slice(-100)
+    .split(/\s+/)
+    .map((word) =>
+      word
+        .replace(/[^A-Za-z0-9/&+()]+/g, "-")
+        .replace(/^[^A-Za-z0-9(]+/, "")
+        .replace(/[^A-Za-z0-9)]+$/, "")
+    )
+    .filter((word) => /[A-Za-z0-9]/.test(word));
+  const last = words.at(-1) ?? "";
+  const code = last.length >= 2 ? last : words.slice(-3).join(" ");
+  return code.length <= MAX_TYPE_CODE ? code : "";
 }
 
 export interface ProgressTypeRow {
@@ -120,13 +140,21 @@ export function parseProgressCsv(csvText: string, segment: ProgressSegment): Pro
   const header = grid[headerIdx];
 
   const columns: Array<{ col: number; type: string }> = [];
+  const leftOut: string[] = [];
   for (let col = 1; col < header.length; col++) {
     const name = cleanTypeCode(header[col] ?? "");
-    if (!name) continue;
+    if (!name) {
+      if (header[col]?.trim()) leftOut.push(header[col]);
+      continue;
+    }
     // "Of Total" (the %-of-total view) is not an aircraft type — only the
     // exact "Totals" rollup column survives (github issue #64).
     if (/^total$/i.test(name)) continue;
     columns.push({ col, type: name });
+  }
+  if (leftOut.length > 0) {
+    const shown = leftOut.slice(0, 5).map(loggableCell).join(", ");
+    warn(`fleet-progress: ${leftOut.length} ${segment} columns left out, no type code in ${shown}`);
   }
   if (columns.length === 0) return [];
 
