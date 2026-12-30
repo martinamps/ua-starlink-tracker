@@ -21,7 +21,7 @@ import {
   updateFlights,
   updateLastFlightCheck,
 } from "../database/database";
-import { noteLeftDepartures } from "../database/left-departures";
+import { logFlownDepartures, noteLeftDepartures } from "../database/left-departures";
 import { failureKindOf, recordSourceFailure, recordSourceSuccess } from "../database/source-health";
 import { unixNow } from "../database/sql/windows";
 import { DISTRIBUTIONS, metrics, normalizeAirlineTag, withSpan } from "../observability";
@@ -133,6 +133,7 @@ async function pollTailFlights(
         const ahead = flights.filter((f) => !f.cancelled || f.departure_time > now);
 
         span.setTag("flights.count", flights.filter((f) => !f.cancelled).length);
+        if (airline) logFlownDepartures(db, airline, tailNumber, read, now);
 
         if (ahead.length === 0) {
           noteCancelledLegs(db, tailNumber, flights);
