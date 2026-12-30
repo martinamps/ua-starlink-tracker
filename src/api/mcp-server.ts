@@ -43,6 +43,7 @@ import {
   listed,
   ownCountAsOf,
   programmePartsText,
+  rowLead,
   splitByMethod,
   trackingMethod,
 } from "../airlines/published-count";
@@ -157,6 +158,7 @@ import { aircraftTypeText } from "../server/community-wire";
 import { isPassengerVerifyAudience } from "../server/passenger-detect";
 import { jsonRpc, mcpMethodNotAllowed } from "../server/respond";
 import type { SpeedFigures } from "../server/speed-check";
+import type { PerAirlineStat } from "../types";
 import { toIata } from "../utils/airport-code";
 import { AIRPORT_COORDS } from "../utils/airport-geo";
 import {
@@ -3738,6 +3740,39 @@ function aircraftShare(starlink: number, total: number, rosterIsProgramScope: bo
     : `${starlink} aircraft`;
 }
 
+/** The line under an airline's own while its chart leads its row on the
+ * comparison site (rowLead): that figure, whose it is, and why it differs from
+ * ours above. It names the host, since other hosts' servers answer for every
+ * airline too, and says "24 more of type 737 MAX 9", since "24 737 MAX 9s"
+ * reads as 24,737 where nothing but text is heard. Fleet sizes stand in a
+ * sentence of their own that says so: beside the Starlink counts, "5 of type
+ * 787" read as five with Starlink. Null where our count leads. */
+function chartLedLine(stat: PerAirlineStat): string | null {
+  const { own } = rowLead(stat);
+  const cfg = AIRLINES[stat.code];
+  if (!own || !cfg) return null;
+  const share = aircraftShare(own.connected, own.total, cfg.rollout.rosterIsProgramScope);
+  const partners = cfg.programmePartners?.partners.map((p) => p.label) ?? [];
+  const more = own.unnamed.map((u) => `${u.count} more of type ${aircraftName(u.family)}`);
+  const sizes = own.rosterDiff.map((d) => {
+    const type = `of type ${aircraftName(d.family)}`;
+    return d.chart === null
+      ? `leaves out our ${d.ours} ${type}`
+      : `lists ${d.chart} ${type} where we list ${d.ours}`;
+  });
+  return [
+    `**${cfg.name}, by ${cfg.shortName}'s own chart**: ${share} ${ownCountAsOf(own)}, the figure our comparison site, ${SITES.airline.canonicalHost}, leads with.`,
+    `Both numbers are our sums of the chart's counts${partners.length > 0 ? `, leaving out ${listed(partners)}` : ""}.`,
+    `This and the ${stat.starlink} of ${stat.total} above are two counts of one airline's aircraft, so never add them: the ${stat.starlink}, used in the total at the top, are the aircraft we can identify by tail number.`,
+    more.length > 0 ? `The chart shows Starlink on ${listed(more)} than we can identify.` : null,
+    sizes.length > 0
+      ? `The fleet sizes, ${own.total} and ${stat.total}, count every aircraft, with Starlink or not: the chart ${listed(sizes)}.`
+      : null,
+  ]
+    .filter(Boolean)
+    .join(" ");
+}
+
 /** An airline known by aircraft type has no count of its own here: the sum of
  * its finished types is labelled as that, never as "N aircraft have Starlink",
  * and the airline's own figure rides beside it with its date. "Whole fleet"
@@ -3817,7 +3852,9 @@ function toolGetFleetStats(
       const count = byType(a)
         ? `${byTypeCount(a.starlink, heldBackCount(a.code))}${sourced ? `; ${sourced}` : ""}`
         : `${floor(a) ? "at least " : ""}${aircraftShare(a.starlink, a.total, inScope(a))}`;
-      return `**${a.name}**: ${count}${a.phaseNote ? ` — ${a.phaseNote}` : ""}`;
+      const line = `**${a.name}**: ${count}${a.phaseNote ? ` — ${a.phaseNote}` : ""}`;
+      const chartLed = chartLedLine(a);
+      return chartLed ? `${line}\n${chartLed}` : line;
     });
     // The total adds up only airlines counted on this site: one known by
     // aircraft type has a fleet-list sum, which is no count of installs.
