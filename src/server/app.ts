@@ -5651,6 +5651,7 @@ function buildFlightFacts(
     (reader.getUnconfirmedListing(f.tail_number, now) !== null ||
       (contradictingWifi(f) === null &&
         reader.assignedTails.getStarlinkPlaneByTail(f.tail_number)?.held === 1));
+  const unreadTails = reader.getUnreadUntypedTails();
   const upcoming = [
     ...slots.map((f) => {
       const starlink = f.equipped === 1;
@@ -5661,6 +5662,9 @@ function buildFlightFacts(
       const lapped = !starlink && !!cfg.rosterPollLap && reader.isRosterLapTail(f.tail_number);
       const typed = lapped ? slotTypeVerdict(cfg, reader, flightNumber, f, now) : null;
       const share = typed ? verdictSummary(typed).probability : null;
+      const waits = !lapped && listingWaits(f);
+      // The latest flights below say "Not confirmed" of the same plane.
+      const unread = !starlink && !lapped && !waits && unreadTails.has(f.tail_number);
       return {
         departure_airport: f.departure_airport,
         arrival_airport: f.arrival_airport,
@@ -5678,6 +5682,7 @@ function buildFlightFacts(
         starlink,
         ...(probably ? { probably } : {}),
         ...(likely ? { likely } : {}),
+        ...(unread ? { unread } : {}),
         wifiLabel: starlink
           ? probably
             ? "Probably Starlink"
@@ -5688,7 +5693,7 @@ function buildFlightFacts(
             ? share !== null && share < 1
               ? typedWifiLabel(share)
               : "Not known"
-            : listingWaits(f)
+            : waits || unread
               ? "Not confirmed"
               : upcomingWifiLabel(contradictingWifi(f)),
         last_updated: f.last_updated,
