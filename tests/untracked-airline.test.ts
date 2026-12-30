@@ -89,6 +89,28 @@ describe("untrackedAirlineInfo", () => {
     }
   });
 
+  // An answer prints the entry's summary and one fact, so a case in either
+  // would reach someone who asked about one flight's Wi-Fi.
+  test("an airline's court case is on its own page, and in no answer about a flight", async () => {
+    const CASE = /chapter 11|bankrupt|insolven|creditor|\bcourts?\b/i;
+    for (const e of answered) {
+      for (const code of new Set([e.iata, ...e.facts.flatMap((f) => f.brands ?? [])])) {
+        const info = untrackedAirlineInfo(`${code}12`);
+        expect(info?.summary ?? "", `${e.slug} ${code}`).not.toMatch(CASE);
+      }
+    }
+    const { text: page } = await bodyOf(app, `/check-flight/BT422/${DATE}`, HUB);
+    const { body } = await api(HUB, "/api/check-any-flight", "BT422");
+    const mcp = await mcpTool(app, HUB, "check_flight", { flight_number: "BT422", date: DATE });
+    for (const said of [page, JSON.stringify(body), mcp.text]) {
+      expect(said).toContain("airBaltic was the first European airline to launch Starlink");
+      expect(said).not.toMatch(CASE);
+    }
+    const { text: own } = await bodyOf(app, "/airlines/airbaltic", HUB);
+    expect(own).toMatch(/Chapter 11/);
+    expect(own).toContain("flights would continue as scheduled");
+  });
+
   test("a group entry answers a flight with its own brand's newest fact", () => {
     const group = AIRLINE_FACTS.find((e) => e.slug === "cebu-pacific-indigo");
     const info = untrackedAirlineInfo("5J100");

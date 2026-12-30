@@ -123,8 +123,10 @@ interface RolloutFactBase {
    * entry took its place rather than just that one did. */
   replacedBy?: { asOf: string; opens: string };
   /** True and worth a row, but not where the airline's Starlink stands (a
-   * fleet plan, a country it doesn't work over): a flight answer and a
-   * brand's line lead with the newest current fact, and never with this. */
+   * court case, a count of its fleet, a country it doesn't work over): a
+   * flight answer and a brand's line lead with the newest current fact, and
+   * never with this. A flight answer prints the entry's `summary` too, so a
+   * court case stays out of that as well. */
   sideNote?: true;
   /** The fact is about another service of the same release (live TV), named
    * on the airline page so its figures are not read as Starlink counts. */
@@ -2189,7 +2191,7 @@ export const AIRLINE_FACTS: AirlineFactsEntry[] = [
     status: "installing",
     statusLabel: "Installing",
     summary:
-      "airBaltic was the first European airline to launch Starlink, in February 2025, and says it is still being installed across its A220-300 fleet. Its page, read December 30, 2026, calls it free from boarding through the flight and says to check with the crew whether your flight has it. The airline said in March 2026 that 28 aircraft had been equipped. In Chapter 11 since September 14, 2026, it said then that flights would continue as scheduled. Its fleet was reported in December 2026 to be shrinking from 54 aircraft to 36 from 2027.",
+      "airBaltic was the first European airline to launch Starlink, in February 2025, and says it is still being installed across its A220-300 fleet. Its page, read December 30, 2026, calls it free from boarding through the flight and says to check with the crew whether your flight has it. The airline said in March 2026 that 28 aircraft had been equipped.",
     facts: [
       {
         // Slide 12: "Until March 2026 28 aircraft have been equipped with
@@ -2225,15 +2227,14 @@ export const AIRLINE_FACTS: AirlineFactsEntry[] = [
         },
       },
       {
-        // The report never names Starlink, so it says nothing of which aircraft
-        // leave, and neither does this.
-        fact: "airBaltic plans to cut its fleet from 54 Airbus A220-300s to 36 from 2027 as part of its Chapter 11 restructuring, then to grow it gradually to as many as 40, Aviation.Direct reported. The report doesn't mention Starlink.",
-        asOf: "2026-12-07",
-        goals: [{ by: "2027-12-31" }],
+        // From court papers. No report says which of the aircraft that leave
+        // have Starlink, so neither does this.
+        fact: "airBaltic is handing aircraft back in its Chapter 11 case. If the court approves every request still open, the airline would keep 32 of the 54 Airbus A220-300s it had when the case began, BNN reported from court papers. We hold no word on how many of the aircraft that stay have Starlink.",
+        asOf: "2026-12-30",
         sideNote: true,
         source: {
-          label: "Aviation.Direct",
-          url: "https://aviation.direct/en/air-baltic-erhaelt-175-millionen-euro-staatsgarantie-und-schrumpft-flotte-im-chapter-11-verfahren",
+          label: "BNN (Baltic News Network)",
+          url: "https://bnn-news.com/money/from-54-to-32-aircraft-court-documents-reveal-how-significantly-airbaltic-s-fleet-could-shrink-r5bf9gf",
           by: "report",
         },
       },
@@ -2767,6 +2768,7 @@ export const AIRLINE_FACTS: AirlineFactsEntry[] = [
         // 2026, four of them ATRs; no report says that it got there.
         fact: "JSX has a fleet of 56 ERJ-family jets and 4 ATR 42-600 turboprops, The Points Guy reported, naming Starlink Wi-Fi as part of the flight.",
         asOf: "2026-11-18",
+        sideNote: true,
         source: {
           label: "The Points Guy",
           url: "https://thepointsguy.com/news/jsx-new-york-dallas-love-field",
