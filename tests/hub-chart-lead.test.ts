@@ -280,8 +280,11 @@ describe("where the chart does not lead, the pages read as with no chart of it",
 
 describe("the assistants' answers beside the row", () => {
   const stats = async (d: Database) => (await mcpTool(createApp(d), HUB, "get_fleet_stats")).text;
+  const stages = async (d: Database) =>
+    (await mcpTool(createApp(d), HUB, "get_airline_starlink_status")).text;
   const undated = (text: string) => text.replace(/\(as of [^)]*\)/, "");
   const CHART_LINE = /\n\*\*Alaska Airlines, by Alaska's own chart[^\n]*/;
+  const BY_CHART = " (for Alaska, its own chart's count, while that is higher than ours)";
 
   test("the chart's line stands right below ours, with whose, when and why", async () => {
     const text = await stats(led);
@@ -328,12 +331,25 @@ describe("the assistants' answers beside the row", () => {
     ["a chart too old to lead", () => old, 5],
     ["our list as long as the chart's count", () => passed, 7],
   ] as Array<[string, () => Database, number]>) {
-    test(`${state}: our count alone`, async () => {
+    test(`${state}: our count alone, and stages by our counts`, async () => {
       const text = await stats(db());
       expect(text).toContain(`**Alaska Airlines**: ${n} of 18 aircraft`);
       expect(text).not.toContain("by Alaska's own chart");
+      const list = await stages(db());
+      expect(list).toContain("their stage follows our own counts and programme notes, as on ");
+      expect(list).not.toContain(BY_CHART);
     });
   }
+
+  test("the list of stages says whose count Alaska's follows while the chart leads", async () => {
+    const list = await stages(led);
+    expect(list).toContain(
+      `their stage follows our own counts and programme notes${BY_CHART}, as on `
+    );
+    expect(list.replace(BY_CHART, "")).toContain(
+      "their stage follows our own counts and programme notes, as on "
+    );
+  });
 
   test("a single airline's server keeps its answer", async () => {
     for (const site of [SITES.alaska, SITES.united]) {
