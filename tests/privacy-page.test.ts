@@ -134,6 +134,8 @@ describe("its promises are the code's", () => {
     expect(text).toContain("erase it within a day");
     expect(SPEED_HOLD_MAX_LIFE_SEC).toBe(2 * DAY);
     expect(text).toContain("for at most two days, then erase them");
+    // speed_samples' aircraft_family and our_answer.
+    expect(text).toContain("the plane, its type, what we had said of its Wi-Fi");
     expect(SPEED_KEEP_DAYS).toBe(365);
     expect(text).toContain("for up to a year");
   });
@@ -175,7 +177,9 @@ describe("its promises are the code's", () => {
       expect(said(site)).toContain("an answer shown, a form used or the page scrolled");
       // More than flight pages: the booking checker's rows ask at an address
       // with the flight in it too (starlink-paths.test.ts lists them).
-      expect(said(site)).toContain("which can hold the flight number, date or route you look up");
+      expect(said(site)).toContain(
+        "which can name the flight, plane, date or airports you look up"
+      );
     }
     // The browser itself asks the portal, so United gets the visitor's address.
     expect(PROBE_SNIPPET).toContain(`fetch("https://${ONBOARD_PORTAL_HOST}/`);

@@ -10,7 +10,7 @@ import { LINK, PageHeader, PageShell, REPO_URL, Section } from "./layout";
 import { fmt, longDate } from "./ui/format";
 
 /** The day this page's words last changed. */
-export const PRIVACY_PAGE_UPDATED = "2026-12-27";
+export const PRIVACY_PAGE_UPDATED = "2026-12-30";
 
 /**
  * How long Datadog keeps what we send it, as read from its account on
@@ -88,11 +88,11 @@ export default function PrivacyPage({
     },
     {
       lead: "Monitoring.",
-      body: "Our server sends Datadog, a monitoring service, counts of its requests by kind, such as the type of page, the site that linked here, whether a person or a robot asked, and whether the visitor is in an airline's home country. Steps on a page are counted too, such as an answer shown, a form used or the page scrolled. Our server also sends the requests one by one: the time, the kind of visitor and the address asked for on our site, which can hold the flight number, date or route you look up. A request from a Starlink connection is marked as one, and its flight number is left out.",
+      body: "Our server sends Datadog, a monitoring service, counts of its requests by kind, such as the type of page, the site that linked here, whether a person or a robot asked, and whether the visitor is in an airline's home country. Steps on a page are counted too, such as an answer shown, a form used or the page scrolled. Our server also sends the requests one by one: the time, the kind of visitor and the page asked for, which can name the flight, plane, date or airports you look up. We take out most other text in its address, but some can get through. A request from a Starlink connection is marked as one, and its flight or plane number is left out.",
     },
     {
       lead: "Your internet address.",
-      body: "Our server uses it to limit how often one connection can ask or answer and to see whether you are on Starlink. It holds the address in memory only.",
+      body: "Our server uses it to limit how often one connection can ask or answer, to take one network's requests in turn so that others aren't held up, and to see whether you are on Starlink. It holds the address in memory only.",
     },
   ];
 
@@ -165,7 +165,7 @@ export default function PrivacyPage({
     },
     {
       lead: "The speed check.",
-      body: "It runs only when you tap. We keep the speeds, the hour, the airline, the plane, that you were on Starlink, and whether you used a phone, a tablet or a computer, for up to a year. Datadog gets the speeds too, with the airline. A flight number you sent or typed in the box goes along, to find your plane. If we can't name the plane at once, we hold the flight number and the minute for at most two days, then erase them.",
+      body: "It runs only when you tap. We keep the speeds, the hour, the airline, the plane, its type, what we had said of its Wi-Fi, that you were on Starlink, and whether you used a phone, a tablet or a computer, for up to a year. Datadog gets the speeds too, with the airline. A flight number you sent or typed in the box goes along, to find your plane. If we can't name the plane at once, we hold the flight number and the minute for at most two days, then erase them.",
     },
   ];
 
@@ -223,7 +223,12 @@ export default function PrivacyPage({
           When an assistant asks us something, we get its question, such as a flight number, a date
           or a route, but not the rest of your conversation. We also get the name of the program and
           the internet address it asks from. Plausible counts the request with that name and address
-          and the tool that was used, but not the question.
+          and the tool that was used, but not the question. If it sends an airline name we don't
+          know, or a tool name that isn't ours, our log keeps a short, cleaned copy of that name.
+        </p>{" "}
+        <p className="mt-3 text-sm leading-relaxed text-secondary">
+          To look up a flight that the extension or an assistant asks about, our server may ask
+          Flightradar24 too, which learns the flight and nothing about you.
         </p>
       </Section>
 
