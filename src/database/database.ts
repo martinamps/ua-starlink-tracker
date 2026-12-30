@@ -149,6 +149,8 @@ import { FLIGHT_NOTICE_DDL, noteAssignmentWrites } from "./flight-notice";
 import { FLOWN_REPORTS_DDL, dropLaunchTestReports } from "./flown-reports";
 import type { InstallDayCount } from "./install-days";
 import {
+  DROP_WAIT_SECS,
+  LISTING_WAIT_SECS,
   type ListingHold,
   type MissingRow,
   holdDrops,
@@ -512,6 +514,7 @@ export function setupTables(db: Database) {
   addColumn(db, "starlink_planes", "listing_hold", "TEXT");
   addColumn(db, "starlink_planes", "reads_count_from", "INTEGER");
   addColumn(db, "starlink_planes", "missing_since", "INTEGER");
+  addColumn(db, "starlink_planes", "row_missing_since", "INTEGER");
 
   if (!tableExists(db, "meta")) {
     db.query(
@@ -1489,7 +1492,8 @@ export function getSheetListedTails(db: Database): {
  * workbook (`fleet`): the two workbooks reuse small gids. */
 export interface SheetHold {
   tabs: ReadonlyArray<{ gid: string; fleet: string }>;
-  /** Every tail the read saw on a tab it did read, Starlink or not. */
+  /** Every tail the read saw on a tab it did read, Starlink or not. Without a
+   * SheetHold, updateDatabase takes a tail that isn't listed as taken back. */
   readTails: ReadonlySet<string>;
 }
 
@@ -1538,6 +1542,10 @@ function acceptedDrops(
  * (listing-rule.ts):
  *  - too many planes that count, gone at once, stay as they are, marked
  *    `missing_since`, until a person has looked;
+ *  - one with no row in this read stays as it is, counted or not, marked
+ *    `row_missing_since`, until DROP_WAIT_SECS are over. A row that is there
+ *    without Starlink is the sheet's word, and so is a listing withdrawn on
+ *    its first day: those don't wait;
  *  - one that doesn't count moves no count: it uses up none of that limit and
  *    goes, so a slip that is taken back leaves nothing behind. Only while many
  *    wait does it stay too where our reads speak against the listing, since
@@ -1559,8 +1567,9 @@ function settleDrops(
   const rows = (
     db
       .query(
-        `SELECT TailNumber AS tail, missing_since, ${held} AS held_tab,
+        `SELECT TailNumber AS tail, missing_since, row_missing_since, ${held} AS held_tab,
                 ${equippedSql("starlink_planes")} AS counts,
+                COALESCE(listed_at, 0) <= ? AS stood,
                 COALESCE(listing_hold, 'other_reading') = 'other_reading' AS read_against,
                 (verified_wifi IS 'Starlink' OR (
                   SELECT COUNT(*) = 2 AND MIN(has_starlink) = 1 FROM (
@@ -1570,10 +1579,12 @@ function settleDrops(
                     ORDER BY checked_at DESC LIMIT 2))) AS read_starlink
          FROM starlink_planes WHERE ${SHEET_ROSTER_WHERE}`
       )
-      .all(...hold.heldParams, airline) as Array<
+      .all(...hold.heldParams, now - LISTING_WAIT_SECS, airline) as Array<
       MissingRow & {
+        row_missing_since: number | null;
         held_tab: number;
         counts: number;
+        stood: number;
         read_against: number;
         read_starlink: number;
       }
@@ -1587,26 +1598,46 @@ function settleDrops(
   // Held before, and on a tab this read couldn't read: still held, and still
   // part of the change a person has to look at.
   const waiting = rows.filter((r) => !isRead(r) && r.missing_since !== null);
-  const since = [...missing, ...waiting].flatMap((r) => r.missing_since ?? []);
+  const missedAt = (r: (typeof rows)[number]) => r.missing_since ?? r.row_missing_since ?? now;
+  const since = [...missing, ...waiting].map(missedAt);
   const accepted = acceptedDrops(db, airline, now, since.length ? Math.min(...since) : null);
-  const stays = holdDrops(
-    missing.filter(weighs),
+  const tooMany = holdDrops(
+    missing.filter(weighs).map((m) => ({ tail: m.tail, missing_since: missedAt(m) })),
     [...accepted, ...waiting.flatMap((r) => r.missing_since ?? [])],
     now
   );
-  if (stays.size > 0) {
-    for (const m of missing) if (m.counts !== 1 && m.read_against === 1) stays.add(m.tail);
+  if (tooMany.size > 0) {
+    for (const m of missing) if (m.counts !== 1 && m.read_against === 1) tooMany.add(m.tail);
   }
+  const rowGone = missing.filter(
+    (m) => hold.readTails?.has(m.tail) === false && (m.counts === 1 || m.stood === 1)
+  );
+  const waits = new Set(
+    rowGone.filter((m) => now < missedAt(m) + DROP_WAIT_SECS).map((m) => m.tail)
+  );
+  const stays = new Set([...tooMany, ...waits]);
   const list = (tails: Iterable<string>) => JSON.stringify([...tails]);
   // A plane the sheet lists again is missing no more.
   db.query(
-    `UPDATE starlink_planes SET missing_since = NULL
+    `UPDATE starlink_planes SET missing_since = NULL, row_missing_since = NULL
      WHERE ${SHEET_ROSTER_WHERE} AND TailNumber NOT IN (SELECT value FROM json_each(?))`
-  ).run(airline, list(waiting.map((r) => r.tail)));
+  ).run(airline, list(rows.filter((r) => !isRead(r)).map((r) => r.tail)));
   const mark = db.query(
-    `UPDATE starlink_planes SET missing_since = ? WHERE ${SHEET_ROSTER_WHERE} AND TailNumber = ?`
+    `UPDATE starlink_planes SET missing_since = ?, row_missing_since = ?
+     WHERE ${SHEET_ROSTER_WHERE} AND TailNumber = ?`
   );
-  for (const m of missing) if (stays.has(m.tail)) mark.run(m.missing_since ?? now, airline, m.tail);
+  for (const m of missing) {
+    if (!stays.has(m.tail)) continue;
+    const at = missedAt(m);
+    mark.run(tooMany.has(m.tail) ? at : null, waits.has(m.tail) ? at : null, airline, m.tail);
+  }
+  const newlyMissed = rowGone.filter((m) => waits.has(m.tail) && missedAt(m) === now);
+  if (newlyMissed.length > 0) {
+    info("Sheet read has no row for these tails; their listings stand for a day", {
+      airline,
+      tails: newlyMissed.map((m) => m.tail),
+    });
+  }
   const goes = missing.filter((m) => !stays.has(m.tail));
   const ours = goes.filter((m) => m.read_starlink === 1).map((m) => m.tail);
   db.query(
@@ -1623,7 +1654,7 @@ function settleDrops(
   setMeta(
     db,
     SHEET_DROPS_META,
-    JSON.stringify([...accepted, ...goes.filter(weighs).map(() => now)]),
+    JSON.stringify([...accepted, ...goes.filter(weighs).map(missedAt)]),
     airline
   );
   return stays;
@@ -1864,14 +1895,16 @@ export function updateDatabase(
         modNotes,
         undefined,
         heldTabs.length > 0 ? hold?.readTails : undefined,
-        new Set(starlinkAircraft.map((a) => (a.TailNumber ?? "").trim().toUpperCase()))
+        new Set(starlinkAircraft.map((a) => (a.TailNumber ?? "").trim().toUpperCase())),
+        new Set([...stays].filter((t) => hold?.readTails.has(t) === false))
       );
     }
 
     // Update meta data
     // Only delete spreadsheet planes, preserve discovered ones (sheet_gid = 'discovery')
     db.query(
-      `DELETE FROM starlink_planes WHERE ${SHEET_ROSTER_WHERE}${notHeld} AND missing_since IS NULL`
+      `DELETE FROM starlink_planes WHERE ${SHEET_ROSTER_WHERE}${notHeld}
+         AND missing_since IS NULL AND row_missing_since IS NULL`
     ).run(airline, ...heldParams);
     stampLastUpdated(db, airline, "sheet-scrape");
     setMeta(

@@ -7,6 +7,7 @@
 
 import type { Database } from "bun:sqlite";
 import { afterEach, describe, expect, setSystemTime, test } from "bun:test";
+import { SITES } from "../src/airlines/registry";
 import { resolveTailVerdict } from "../src/api/flight-verdict";
 import { tailStarlinkFlag } from "../src/database/assignment-log";
 import {
@@ -27,8 +28,9 @@ import {
 import { createReaderFactory } from "../src/database/reader";
 import { recordSourceSuccess } from "../src/database/source-health";
 import { equippedSql } from "../src/database/sql/equipped";
+import { createApp } from "../src/server/app";
 import type { FleetStats } from "../src/types";
-import { addFleet, makeFreshDb, utc } from "./helpers";
+import { addFleet, makeFreshDb, req, utc } from "./helpers";
 
 const HOUR = 3600;
 const DAY = 24 * HOUR;
@@ -46,13 +48,19 @@ const STATS = {
 } as unknown as FleetStats;
 
 /** The hourly read at `at`: the sheet lists the filler and `tails`, those in
- * `tab2` on a second tab, which `unread` says this read couldn't open. */
+ * `tab2` on a second tab, which `unread` says this read couldn't open. The rows
+ * of `other` are there, and name another system. */
 function sheet(
   db: Database,
   at: number,
   tails: readonly string[],
   filler = FILLER,
-  o: { tab2?: readonly string[]; unread?: boolean } = {}
+  o: {
+    tab2?: readonly string[];
+    unread?: boolean;
+    other?: readonly string[];
+    takenBack?: string[];
+  } = {}
 ): string | null {
   setSystemTime(new Date(at * 1000));
   const all = [...filler, ...tails].filter((t) => !(o.unread && o.tab2?.includes(t)));
@@ -71,8 +79,11 @@ function sheet(
     STATS,
     "UA",
     undefined,
-    undefined,
-    o.unread ? { tabs: [{ gid: "200", fleet: "mainline" }], readTails: new Set(all) } : undefined
+    o.takenBack,
+    {
+      tabs: o.unread ? [{ gid: "200", fleet: "mainline" }] : [],
+      readTails: new Set([...all, ...(o.other ?? [])]),
+    }
   );
   reconcileConsensus(db, at);
   return refusal;
@@ -139,6 +150,7 @@ describe("a plane the sheet lists", () => {
       expect(counts(db, X), `day ${d}`).toBe(true);
     }
     sheet(db, T0 + 121 * DAY, []);
+    sheet(db, T0 + 122 * DAY, []);
     expect(counts(db, X)).toBe(false);
     db.close();
   });
@@ -220,6 +232,7 @@ describe("a plane the sheet lists", () => {
     sheet(db, T0 + 2 * DAY, [X]);
     expect(counts(db, X)).toBe(true);
     sheet(db, T0 + 3 * DAY, []);
+    sheet(db, T0 + 4 * DAY, []);
     expect(counts(db, X)).toBe(false);
     const row = db
       .query(
@@ -228,9 +241,9 @@ describe("a plane the sheet lists", () => {
       .get(X);
     expect(row).toEqual({ s: "negative", w: "Viasat" });
     // Listed again later: the day starts over.
-    sheet(db, T0 + 4 * DAY, [X]);
-    expect(counts(db, X)).toBe(false);
     sheet(db, T0 + 5 * DAY, [X]);
+    expect(counts(db, X)).toBe(false);
+    sheet(db, T0 + 6 * DAY, [X]);
     expect(counts(db, X)).toBe(true);
     db.close();
   });
@@ -273,6 +286,178 @@ describe("a read of united.com after the listing", () => {
       sheet(db, T0 + d * DAY, [X]);
       expect(counts(db, X), `day ${d}`).toBe(false);
     }
+    db.close();
+  });
+});
+
+describe("a plane's row is missing", () => {
+  /** X has counted since T0, listed five days before it. */
+  function counted(): Database {
+    const db = start();
+    for (const d of [5, 3, 0]) sheet(db, T0 - d * DAY, [X]);
+    expect(counts(db, X)).toBe(true);
+    return db;
+  }
+  const PAGES = [
+    "/",
+    "/fleet",
+    `/fleet/${X}`,
+    "/newly-equipped",
+    "/feed.xml",
+    "/data/starlink-tails.csv",
+    "/api/fleet-summary",
+  ];
+  const pages = (db: Database) => {
+    const app = createApp(db);
+    return Promise.all(
+      PAGES.map(async (p) => {
+        const res = await app.dispatch(req(p, SITES.united.canonicalHost));
+        expect(res.status, p).toBe(200);
+        return res.text();
+      })
+    );
+  };
+  const stored = (db: Database) => [
+    db.query("SELECT * FROM starlink_planes WHERE TailNumber = ?").all(X).map(withoutId),
+    db.query("SELECT * FROM united_fleet WHERE tail_number = ?").all(X),
+  ];
+  const withoutId = (row: unknown) => ({ ...(row as object), id: null });
+
+  test("for less than a day: nothing a reader sees, then or later, tells it from one that was there", async () => {
+    for (const hours of [1, 23]) {
+      const slipped = counted();
+      const steady = counted();
+      const takenBack: string[] = [];
+      for (let h = 1; h <= 50; h++) {
+        sheet(slipped, T0 + h * HOUR, h <= hours ? [] : [X], FILLER, { takenBack });
+        sheet(steady, T0 + h * HOUR, [X]);
+        expect(counts(slipped, X), `hour ${h}`).toBe(true);
+        if (![1, 23, 24, 50].includes(h)) continue;
+        const [is, was] = [await pages(slipped), await pages(steady)];
+        for (const [i, p] of PAGES.entries())
+          expect(is[i] === was[i], `${p}, hour ${h}`).toBe(true);
+      }
+      expect(takenBack).toEqual([]);
+      expect(stored(slipped)).toEqual(stored(steady));
+      slipped.close();
+      steady.close();
+    }
+  });
+
+  test("for a day: it goes, and a row that was back in between starts the day again", () => {
+    const db = counted();
+    const takenBack: string[] = [];
+    sheet(db, T0 + HOUR, [], FILLER, { takenBack });
+    sheet(db, T0 + 20 * HOUR, [X], FILLER, { takenBack });
+    for (const h of [21, 30, 44]) {
+      sheet(db, T0 + h * HOUR, [], FILLER, { takenBack });
+      expect(counts(db, X), `hour ${h}`).toBe(true);
+    }
+    expect(takenBack).toEqual([]);
+    sheet(db, T0 + 45 * HOUR, [], FILLER, { takenBack });
+    expect(counts(db, X)).toBe(false);
+    expect(takenBack).toEqual([X]);
+    db.close();
+  });
+
+  test("a row that is there and names another system takes the plane out at once", () => {
+    for (const missedFirst of [false, true]) {
+      const db = counted();
+      if (missedFirst) sheet(db, T0 + HOUR, []);
+      sheet(db, T0 + 2 * HOUR, [], FILLER, { other: [X] });
+      expect(counts(db, X)).toBe(false);
+      db.close();
+    }
+  });
+
+  test("on the listing's first day the plane goes with its row, and the day starts over", () => {
+    const db = start();
+    sheet(db, T0, [X]);
+    sheet(db, T0 + 20 * HOUR, []);
+    sheet(db, T0 + 21 * HOUR, [X]);
+    sheet(db, T0 + 44 * HOUR, [X]);
+    expect(counts(db, X)).toBe(false);
+    sheet(db, T0 + 45 * HOUR, [X]);
+    expect(counts(db, X)).toBe(true);
+    db.close();
+  });
+
+  test("a listing held back keeps its hold, and what holds it still speaks to it after", () => {
+    const db = start();
+    sheet(db, T0 - 5 * DAY, [X]);
+    read(db, X, T0 - 3 * DAY, "Viasat");
+    sheet(db, T0, [X]);
+    expect(reason(db, X)).toBe("other_provider");
+    const takenBack: string[] = [];
+    sheet(db, T0 + HOUR, [], FILLER, { takenBack });
+    expect(reason(db, X)).toBe("other_provider");
+    for (const h of [2, 26, 27, 240]) {
+      sheet(db, T0 + h * HOUR, [X], FILLER, { takenBack });
+      expect(counts(db, X), `hour ${h}`).toBe(false);
+    }
+    expect(takenBack).toEqual([]);
+    // Gone for a day it goes, and uses up none of the day's limit.
+    for (const h of [250, 274]) sheet(db, T0 + h * HOUR, [], FILLER, { takenBack });
+    expect(takenBack).toEqual([X]);
+    sheet(db, T0 + 275 * HOUR, [], FILLER.slice(SHEET_DAILY_LIMIT));
+    expect(heldSheetChanges(db, "UA").dropped).toEqual([]);
+    db.close();
+  });
+
+  test("more than fifteen held listings gone for a day go, and wait for nobody", () => {
+    const db = start();
+    const slip = Array.from({ length: SHEET_DAILY_LIMIT + 5 }, (_, i) => `N${70000 + i}`);
+    for (const d of [0, 2]) sheet(db, T0 + d * DAY, slip);
+    const takenBack: string[] = [];
+    for (const h of [49, 60, 73]) {
+      expect(takenBack).toEqual([]);
+      sheet(db, T0 + h * HOUR, [], FILLER, { takenBack });
+      expect(heldSheetChanges(db, "UA").dropped).toEqual([]);
+      expect(slip.some((t) => counts(db, t))).toBe(false);
+    }
+    expect(takenBack.sort()).toEqual(slip);
+    db.close();
+  });
+
+  test("a read that is refused, or couldn't open the plane's tab, starts no day", () => {
+    const db = counted();
+    const tab2 = [X];
+    sheet(db, T0 + HOUR, [X], FILLER, { tab2 });
+    expect(sheet(db, T0 + 2 * HOUR, [], [])).not.toBeNull();
+    sheet(db, T0 + 3 * HOUR, [X], FILLER, { tab2, unread: true });
+    for (const h of [27, 40, 50]) {
+      sheet(db, T0 + h * HOUR, [], FILLER, { tab2 });
+      expect(counts(db, X), `hour ${h}`).toBe(true);
+    }
+    // Nor does such a read end a day that has started.
+    sheet(db, T0 + 50.5 * HOUR, [], FILLER, { tab2, unread: true });
+    sheet(db, T0 + 51 * HOUR, [], FILLER, { tab2 });
+    expect(counts(db, X)).toBe(false);
+    db.close();
+  });
+
+  test("our own read of another system still takes it out while its row is missing", () => {
+    const db = counted();
+    sheet(db, T0 + HOUR, []);
+    read(db, X, T0 + 2 * HOUR, "Viasat");
+    sheet(db, T0 + 3 * HOUR, []);
+    expect(counts(db, X)).toBe(false);
+    // Back within the day, the listing is the old one, and the read speaks to it.
+    for (const h of [4, 40, 200]) sheet(db, T0 + h * HOUR, [X]);
+    expect(counts(db, X)).toBe(false);
+    db.close();
+  });
+
+  test("it waits for nobody, but the day's limit counts it from the hour it went missing", () => {
+    const db = start();
+    const [first, second] = [FILLER.slice(0, 8), FILLER.slice(8, 16)];
+    sheet(db, T0, []);
+    sheet(db, T0 + HOUR, [], FILLER.slice(8));
+    expect(heldSheetChanges(db, "UA").dropped).toEqual([]);
+    // Eight more a day and a half later: no more than eight in any 24 hours.
+    for (const h of [25, 37, 61]) sheet(db, T0 + h * HOUR, [], FILLER.slice(h > 25 ? 16 : 8));
+    expect(heldSheetChanges(db, "UA").dropped).toEqual([]);
+    expect([...first, ...second].some((t) => counts(db, t))).toBe(false);
     db.close();
   });
 });
@@ -339,11 +524,10 @@ describe("more than fifteen planes in a day", () => {
       // Taken back within the hour, on a day the sheet drops one plane for good.
       sheet(db, T0 + 2 * HOUR, [], rest);
       expect(heldSheetChanges(db, "UA")).toEqual({ added: [], dropped: [] });
-      expect(counts(db, FILLER[0])).toBe(false);
       // A plane listed for real that day counts a day later, and none of the slip does.
       for (const at of [T0 + 6 * HOUR, T0 + 3 * DAY, T0 + 40 * DAY]) sheet(db, at, [X], rest);
       expect(counts(db, X)).toBe(true);
-      expect(slip.some((t) => counts(db, t))).toBe(false);
+      expect([FILLER[0], ...slip].some((t) => counts(db, t))).toBe(false);
       db.close();
     }
   });
@@ -366,7 +550,8 @@ describe("more than fifteen planes in a day", () => {
       sheet(db, T0 + 3 * HOUR, [], rest);
       expect(heldSheetChanges(db, "UA")).toEqual({ added: [], dropped: [] });
       // Nor does it use up the day's limit for a plane that is really gone.
-      for (const at of [T0 + 4 * HOUR, T0 + 30 * DAY]) {
+      sheet(db, T0 + 4 * HOUR, [], FILLER.slice(2));
+      for (const at of [T0 + 28 * HOUR, T0 + 30 * DAY]) {
         sheet(db, at, [], FILLER.slice(2));
         expect([...FILLER.slice(0, 2), ...slip].some((t) => counts(db, t))).toBe(false);
       }
@@ -378,10 +563,12 @@ describe("more than fifteen planes in a day", () => {
     const db = start();
     const slip = many(SHEET_DAILY_LIMIT + 5);
     sheet(db, T0, slip);
-    sheet(db, T0 + HOUR, slip.slice(0, SHEET_DAILY_LIMIT + 1));
-    sheet(db, T0 + 2 * DAY, slip.slice(0, SHEET_DAILY_LIMIT + 1));
+    const taken = (from: number) => ({ other: slip.slice(from) });
+    const most = SHEET_DAILY_LIMIT + 1;
+    sheet(db, T0 + HOUR, slip.slice(0, most), FILLER, taken(most));
+    sheet(db, T0 + 2 * DAY, slip.slice(0, most), FILLER, taken(most));
     expect(slip.some((t) => counts(db, t))).toBe(false);
-    sheet(db, T0 + 3 * DAY, slip.slice(0, 8));
+    sheet(db, T0 + 3 * DAY, slip.slice(0, 8), FILLER, taken(8));
     expect(slip.filter((t) => counts(db, t))).toEqual(slip.slice(0, 8));
     db.close();
   });
@@ -396,7 +583,7 @@ describe("more than fifteen planes in a day", () => {
       sheet(db, T0 + h * HOUR, [X], FILLER, { tab2, unread: true });
       expect(tab2.some((t) => counts(db, t))).toBe(false);
     }
-    sheet(db, T0 + 73 * HOUR, [X], FILLER.slice(1), { tab2 });
+    for (const h of [73, 97]) sheet(db, T0 + h * HOUR, [X], FILLER.slice(1), { tab2 });
     expect(counts(db, X)).toBe(true);
     expect([FILLER[0], ...slip].some((t) => counts(db, t))).toBe(false);
     expect(heldSheetChanges(db, "UA").dropped).toEqual([]);
@@ -423,9 +610,11 @@ describe("more than fifteen planes in a day", () => {
     const gone = FILLER.slice(0, SHEET_DAILY_LIMIT + 5);
     sheet(db, T0, [], FILLER.slice(gone.length));
     for (const [i, d] of [3, 6].entries()) {
-      sheet(db, T0 + d * DAY, [], FILLER.slice(gone.length + 1 + i));
+      for (const day of [d, d + 1]) {
+        sheet(db, T0 + day * DAY, [], FILLER.slice(gone.length + 1 + i));
+        expect(heldSheetChanges(db, "UA").dropped).toEqual(gone);
+      }
       expect(counts(db, FILLER[gone.length + i])).toBe(false);
-      expect(heldSheetChanges(db, "UA").dropped).toEqual(gone);
     }
     expect(gone.every((t) => counts(db, t))).toBe(true);
     db.close();
