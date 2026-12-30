@@ -7,11 +7,14 @@ import {
   rowFlightNumber,
 } from "../src/airlines/flight-number";
 import { AIRLINES } from "../src/airlines/registry";
+import { getSameDayStarlinkAlternatives } from "../src/database/assignment-log";
+import { departureOf } from "../src/database/cancelled-departures";
 import { updateFlights } from "../src/database/database";
 import { getRouteFlightLegs } from "../src/database/route-flights";
+import { flightSightingFromObservation } from "../src/scripts/adsb-sweep";
 import { createApp } from "../src/server/app";
 import { pickVerifiableFlight } from "../src/utils/constants";
-import { addPlane, makeFreshDb, readableText, req } from "./helpers";
+import { addPlane, bodyOf, makeFreshDb, mcpTool, readableText, req } from "./helpers";
 
 /**
  * SkyWest flew its new E175 N644SY home from the factory as SKW644, by way of
@@ -87,5 +90,63 @@ describe("a flight under an operator's own number", () => {
     const soon = NOW + 7200;
     const flights = [leg("SKW644", "XNA", "TUS", soon), leg("SKW5212", "TUS", "DEN", soon + 60)];
     expect(pickVerifiableFlight(flights)?.flight_number).toBe("SKW5212");
+  });
+
+  test("is offered by no trip plan and no assistant's tool, dated or not", async () => {
+    const db = delivered();
+    const app = createApp(db);
+    const day = departureOf(["UA"], leg("SKW644", "XNA", "TUS", NOW + 7200)).date;
+    for (const date of ["", `&date=${day}`]) {
+      const plan = await bodyOf(app, `/api/plan-route?origin=XNA&destination=TUS${date}`, HOST);
+      expect(plan.status).toBe(200);
+      expect(plan.text, date).not.toContain("644");
+    }
+    const trip = { origin: "XNA", destination: "TUS" };
+    for (const tool of [
+      "search_starlink_flights",
+      "predict_route_starlink",
+      "plan_starlink_itinerary",
+    ]) {
+      expect((await mcpTool(app, HOST, tool, trip)).text, tool).not.toContain("644");
+    }
+    // Nor does it count as a nonstop that runs now and then.
+    const planned = (await mcpTool(app, HOST, "plan_starlink_itinerary", trip)).text;
+    expect(planned).toContain("**No United nonstop** XNA→TUS");
+    const sameDay = { ...trip, dateLocal: day, aroundUnix: NOW + 7200 };
+    expect(getSameDayStarlinkAlternatives(db, ["UA"], sameDay)).toEqual([]);
+    const sold = { origin: "TUS", destination: "DEN" };
+    expect((await mcpTool(app, HOST, "search_starlink_flights", sold)).text).toContain("UA5212");
+    db.close();
+  });
+
+  test("keeps its own number on the home page's list", async () => {
+    const db = delivered();
+    const home = (await bodyOf(createApp(db), "/", HOST)).text;
+    expect(home).toContain("<b>SKW644</b>");
+    expect(home).toContain('href="/check-flight/UA5212"');
+    // The one UA644 there is United's own, out of Denver.
+    expect(home.split("<b>UA644</b>")).toHaveLength(2);
+    db.close();
+  });
+
+  test("is neither cancelled nor flown as United's flight", () => {
+    const own = departureOf(["UA"], leg("SKW644", "XNA", "TUS", NOW));
+    expect(own.number).toBe("SKW644");
+    expect(own.spellings).toEqual(["SKW644"]);
+    const sold = departureOf(["UA"], leg("SKW5212", "TUS", "DEN", NOW));
+    expect(sold.number).toBe("UA5212");
+    expect(sold.spellings).toContain("OO5212");
+
+    const seen = (callsign: string) =>
+      flightSightingFromObservation({
+        observed_at: NOW,
+        tail_number: "N644SY",
+        callsign,
+        airborne: 1,
+        ground_speed: 400,
+      })?.flight_number;
+    expect(seen("SKW644")).toBeUndefined();
+    expect(seen("SKW5212")).toBe("UA5212");
+    expect(seen("UAL644")).toBe("UA644");
   });
 });

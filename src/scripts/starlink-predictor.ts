@@ -32,6 +32,7 @@ import {
   buildAirlineFlightNumberVariants,
   canonicalPermalinkFor,
   inferSubfleet,
+  isOperatorsOwnFlight,
   rowFlightNumber,
   slotFlightKey,
 } from "../airlines/flight-number";
@@ -5991,7 +5992,8 @@ const NO_SCHEDULE: LoggedSchedule = { pairs: new Map(), starlinkDepartures: [], 
  * 15 minutes), so the planner can time each leg it prices without a query.
  */
 function loggedSchedule(reader: ScopedReader): LoggedSchedule {
-  if (reader.scope === "ALL" || !AIRLINES[reader.scope]?.flightHistoryModel) return NO_SCHEDULE;
+  const cfg = reader.scope === "ALL" ? undefined : AIRLINES[reader.scope];
+  if (!cfg?.flightHistoryModel) return NO_SCHEDULE;
   const index = legIndex(reader);
   if (index.schedule) return index.schedule;
   const perDay = new Map<string, RouteFlightLeg>();
@@ -6012,6 +6014,8 @@ function loggedSchedule(reader: ScopedReader): LoggedSchedule {
   type PairSoFar = { blocks: number[]; departures: LoggedPair["departures"] };
   const acc = new Map<string, PairSoFar>();
   for (const l of perDay.values()) {
+    // An operator's own flight (SKW644) is no nonstop that anybody can book.
+    if (isOperatorsOwnFlight(cfg, l.flight_number)) continue;
     const pair = pairOf(l);
     const a: PairSoFar = acc.get(pair) ?? { blocks: [], departures: new Map() };
     const byDate = a.departures.get(l.flight_number) ?? new Map<string, LoggedDeparture>();

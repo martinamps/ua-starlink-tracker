@@ -7,10 +7,10 @@ import { Fragment } from "react";
 import { aircraftName } from "../../airlines/aircraft-families";
 import type { AirlineContent } from "../../airlines/content";
 import {
-  ensureAirlinePrefix,
   icaoCallsignToIata,
   isFlightZero,
   marketedRowFlightNumber,
+  rowFlightNumber,
 } from "../../airlines/flight-number";
 import {
   BY_TYPE_METHOD,
@@ -69,7 +69,7 @@ export function operatorName(raw: string | null | undefined): string {
  *
  * The pill carries the OPERATING carrier's callsign (OO4757, SKW5366) but the
  * permalink is minted under the marketing code, so this goes through
- * ensureAirlinePrefix — never a bare prefix strip, which turns G74561 into
+ * rowFlightNumber — never a bare prefix strip, which turns G74561 into
  * UA74561 instead of UA4561. The row is already the site's own airline, so a
  * shared operator's callsign (OO3053 on an Alaska row) maps too, the same
  * number the pill prints. Non-numeric callsigns (SKW394Y) normalize to
@@ -82,7 +82,7 @@ function permalinker(airline: AirlineConfig | null, airlineByTail: Record<string
   return (tailNumber: string, flightNumber: string): string | null => {
     if (!airline || !pattern) return null;
     if ((airlineByTail[tailNumber] || airline.code) !== airline.code) return null;
-    const fn = ensureAirlinePrefix(airline, marketedRowFlightNumber(airline, flightNumber));
+    const fn = rowFlightNumber(airline, marketedRowFlightNumber(airline, flightNumber));
     return pattern.test(fn) && !isFlightZero(fn) ? `/check-flight/${fn}` : null;
   };
 }
@@ -97,7 +97,7 @@ function permalinker(airline: AirlineConfig | null, airlineByTail: Record<string
  */
 function rowMarketingNumber(rowAirline: AirlineConfig | undefined, flightNumber: string): string {
   const own = rowAirline
-    ? ensureAirlinePrefix(rowAirline, marketedRowFlightNumber(rowAirline, flightNumber))
+    ? rowFlightNumber(rowAirline, marketedRowFlightNumber(rowAirline, flightNumber))
     : flightNumber;
   return own === flightNumber ? icaoCallsignToIata(flightNumber) : own;
 }
