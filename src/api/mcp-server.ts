@@ -2855,7 +2855,7 @@ function formatHubRouteComparison(
   });
   lines.push(...lookupLines);
   return textResult(
-    `**${origin}→${destination} — Starlink odds by airline (nonstop)**\n\n${lines.join("\n")}\n\nFor itinerary planning or flight-level detail, use an airline-specific scope (e.g. \`?scope=UA\`) or check_flight with a flight number and date.`
+    `**${origin}→${destination} — Starlink odds by airline (nonstop)**\n\n${lines.join("\n")}\n\nFor a specific flight, use check_flight with the flight number and date.`
   );
 }
 

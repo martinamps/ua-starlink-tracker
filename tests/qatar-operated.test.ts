@@ -117,14 +117,17 @@ describe("hub /api/check-any-flight", () => {
 });
 
 describe("other surfaces stay as they were", () => {
-  test("hub /api/check-flight still refuses VA numbers with no added fact", async () => {
+  test.each([
+    ["VA1", ["error", "check_any_flight"]],
+    ["VA30", ["error"]],
+  ])("hub /api/check-flight still refuses %s with no added fact", async (fn, keys) => {
     const { status, text } = await bodyOf(
       app,
-      `/api/check-flight?flight_number=VA1&date=${DATE}`,
+      `/api/check-flight?flight_number=${fn}&date=${DATE}`,
       HUB
     );
     expect(status).toBe(404);
-    expect(Object.keys(JSON.parse(text))).toEqual(["error"]);
+    expect(Object.keys(JSON.parse(text))).toEqual(keys);
   });
 
   test("no VA number gets the untracked-airline fact", () => {
