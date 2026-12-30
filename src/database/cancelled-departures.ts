@@ -187,6 +187,11 @@ export function takeOff(
   );
 }
 
+/** Take the departure out of the stored schedule, for one plane or for all. A
+ * row read before the flight was retimed past midnight is the same departure
+ * under the date before, as it is to loggedPlanes: left standing, it answered
+ * "yes" for a cancelled flight on every page. A row after the cancelled time on
+ * the next date stays: it is the flight listed again, and it may still fly. */
 export function clearSchedule(db: Database, d: Departure, asOf: number, tail?: string): void {
   const a = airlineIn(d.airlines);
   const rows = (
@@ -209,7 +214,9 @@ export function clearSchedule(db: Database, d: Departure, asOf: number, tail?: s
   ).filter(
     (r) =>
       icaoToIata(r.departure_airport) === d.origin &&
-      departureLocalDate(r.departure_airport, r.departure_time) === d.date
+      (departureLocalDate(r.departure_airport, r.departure_time) === d.date ||
+        (r.departure_time < d.leg.departure_time &&
+          d.leg.departure_time - r.departure_time < SAME_DEPARTURE_SEC))
   );
   const drop = db.query("DELETE FROM upcoming_flights WHERE id = ?");
   for (const r of rows) drop.run(r.id);

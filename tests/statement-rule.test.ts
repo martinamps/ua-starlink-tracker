@@ -142,6 +142,25 @@ describe("statementAnswer", () => {
     expect(a.route).toEqual({ origin: "DUB", destination: "JFK" });
   });
 
+  test("where the two A330s we haven't confirmed may fly, the yes ends by naming them", () => {
+    const caution =
+      "We haven't confirmed Starlink on two of Aer Lingus's Airbus A330s, EI-DAA and EI-DUO, which may fly this route.";
+    for (const far of ["SFO", "LAX", "ORD"]) {
+      for (const a of [ask("DUB", far), ask(far, "DUB")]) {
+        expect(a.outcome).toBe("likely");
+        expect(a.sentence).toStartWith("Likely yes. ");
+        expect(a.sentence).toEndWith(`can alter it. ${caution}`);
+        // Unknown, never a no.
+        expect(a.sentence).not.toMatch(/without Starlink|no Starlink|not have/i);
+      }
+      // An answer with no yes needs no caution on it.
+      expect(ask("DUB", far, "2027-04-01").sentence).not.toContain("EI-DAA");
+    }
+    for (const far of NORTH_AMERICA.filter((code) => !["SFO", "LAX", "ORD"].includes(code))) {
+      expect(ask("DUB", far).sentence, far).not.toContain("A330");
+    }
+  });
+
   test.each([
     [undefined, undefined],
     ["DUB", undefined],

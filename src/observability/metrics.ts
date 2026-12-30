@@ -1955,8 +1955,10 @@ export const COUNTERS = {
   // listing and it sets discovery's moved-up turn to discovery's own pace) or
   // same_departure (an unlisted tail's second reading, which the two-read
   // rule waits on, would have looked at the first reading's departure again;
-  // put off to the next flight, with no slot claimed)
-  // tags: fleet, reason (no_flights|verifier_fresh|just_read|same_departure), airline
+  // put off to the next flight, with no slot claimed) or site_refuses (its
+  // flights were looked up while united.com refuses us, and no check made)
+  // tags: fleet, reason (no_flights|verifier_fresh|just_read|same_departure|
+  // site_refuses), airline
   FLEET_CHECK_SKIPPED: "fleet.check_skipped",
 
   // A job tick that had an aircraft due and sat out because the united.com
@@ -2291,10 +2293,10 @@ export const GAUGES = {
   DAY_COUNT_YESTERDAY_CLOSED: "day_count.yesterday_closed",
   DAY_COUNT_EQUIPPED: "day_count.equipped",
 
-  // united.com checks started in the last 24 hours, against the fixed ceiling
-  // (scripts/united-check-budget.ts), sampled on every verifier and discovery
-  // tick. `used` at `limit` with united_check.held rising is the ceiling
-  // holding. tags: airline
+  // united.com checks started in the last 24 hours, against the ceiling (364,
+  // or 1 while the site refuses us: scripts/united-check-budget.ts), sampled
+  // on every verifier and discovery tick. `used` at `limit` with
+  // united_check.held rising is the ceiling holding. tags: airline
   UNITED_CHECK_BUDGET_USED: "united_check.budget_used",
   UNITED_CHECK_BUDGET_LIMIT: "united_check.budget_limit",
   // Aircraft due a united.com check that the verifier cannot try, because we

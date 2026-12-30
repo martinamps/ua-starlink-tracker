@@ -271,7 +271,7 @@ export function FlightSearchForm({
       <form
         id={id}
         method="GET"
-        action={mode === "permalink" ? "/check-flight" : undefined}
+        action={mode === "report" ? undefined : "/check-flight"}
         noValidate={mode === "report"}
         data-flight-search={mode}
         data-rules={rules}
@@ -362,38 +362,25 @@ export function FlightSearchForm({
           {submitLabel}
         </button>
       </form>{" "}
-      {/* The answer is fetched and printed by the page's script. With scripts
-          off, pressing Check reloaded the page and showed nothing, with no
-          word why. */}
-      {mode === "check-any" && (
-        <>
-          <noscript>
-            <p
-              className="mt-3 text-sm leading-relaxed text-secondary"
-              data-flight-search-noscript=""
-            >
-              This flight check needs JavaScript, which is off in your browser: pressing Check shows
-              no answer here. Turn it on for this site to check a flight.
-            </p>
-          </noscript>{" "}
-          {answerHtml === undefined ? (
-            <div
-              id={`${id}-result`}
-              aria-live="polite"
-              className="mt-3 hidden text-sm leading-relaxed text-secondary"
-            />
-          ) : (
-            <div
-              id={`${id}-result`}
-              aria-live="polite"
-              data-served-answer=""
-              className="mt-3 text-sm leading-relaxed text-secondary"
-              // biome-ignore lint/security/noDangerouslySetInnerHtml: checkAnyAnswerHtml escapes every value it prints, as in the browser.
-              dangerouslySetInnerHTML={{ __html: answerHtml }}
-            />
-          )}
-        </>
-      )}{" "}
+      {/* The page's script fetches the answer and prints it here. Without it
+          the form goes to /check-flight, which leads to the answer's page. */}
+      {mode === "check-any" &&
+        (answerHtml === undefined ? (
+          <div
+            id={`${id}-result`}
+            aria-live="polite"
+            className="mt-3 hidden text-sm leading-relaxed text-secondary"
+          />
+        ) : (
+          <div
+            id={`${id}-result`}
+            aria-live="polite"
+            data-served-answer=""
+            className="mt-3 text-sm leading-relaxed text-secondary"
+            // biome-ignore lint/security/noDangerouslySetInnerHtml: checkAnyAnswerHtml escapes every value it prints, as in the browser.
+            dangerouslySetInnerHTML={{ __html: answerHtml }}
+          />
+        ))}{" "}
       {mode === "check-any" && answer === "tracked" && (
         <div
           id={`${id}-route`}

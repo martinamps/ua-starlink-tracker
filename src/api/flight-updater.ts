@@ -392,11 +392,13 @@ export type QueueTier = "starlink" | "moved" | "slow_lap" | "roster_lap" | "flee
  * At most one main-queue read in this many goes to a moved plane.
  *
  * A look-up is a visitor's to make, and a crawler's, so the share must hold
- * whatever they ask for. One in ten stretches everyone else's round by a
- * ninth at worst, under an hour of the eight or so it takes, while the fifth
- * of five planes found in the same minute still waits minutes, not hours.
+ * whatever they ask for. One in five stretches everyone else's round by a
+ * quarter at worst, about two hours on the eight or so it takes, and only if
+ * finds keep coming for that whole round: otherwise their number sets the
+ * cost, not the share. At one in ten, some moved planes waited up to 40
+ * minutes (27 Dec 2026).
  */
-export const MOVED_TAIL_ONE_IN = 10;
+export const MOVED_TAIL_ONE_IN = 5;
 
 /** Main-queue reads since the last moved plane's; none yet reads as enough. In
  * memory: a restart lets one through early, and the finds are in the table. */

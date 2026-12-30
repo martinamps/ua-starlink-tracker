@@ -396,7 +396,7 @@ export function getAdsbFlightDrawsFor(
   if (!hasDrawsTable(db)) return [];
   return db
     .query(
-      `SELECT flight_number, tail_number, first_seen, last_seen
+      `SELECT flight_number, tail_number, first_seen, last_seen, origin, destination, landed_at
        FROM adsb_flight_draws WHERE flight_number = ? AND first_seen >= ?
        ORDER BY first_seen`
     )

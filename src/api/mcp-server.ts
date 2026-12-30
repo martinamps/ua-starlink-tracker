@@ -119,7 +119,7 @@ import {
   normalizeMcpTool,
 } from "../observability/metrics";
 import { daysToProject } from "../outlook/odds-ahead";
-import { unassignedNote } from "../outlook/unassigned-odds";
+import { type Unassigned, unassignedNote } from "../outlook/unassigned-odds";
 import {
   ENFORCE_ITINERARY_TIME_BUDGET,
   type LegDayOdds,
@@ -912,6 +912,8 @@ function suggestTool(unknown: string): string | null {
   // Exact substring match first — catches "predict_flight" → "predict_flight_starlink".
   const sub = TOOL_NAMES.find((t) => t.includes(lower) || lower.includes(t));
   if (sub) return sub;
+  // Past this length the distance is over the bar below for every tool.
+  if (lower.length > 96) return null;
   let best: string | null = null;
   let bestDist = Number.POSITIVE_INFINITY;
   for (const t of TOOL_NAMES) {
@@ -960,7 +962,8 @@ function resolveFlightToolCarrier(
     // The hub matches marketing codes only (OO/SKW fly for several airlines),
     // so an operating-carrier code gets pointed at the number on the ticket.
     const operator = decision.pinnedCfg ? null : detectAirline(flightNumber, decision.tracked);
-    const digits = flightNumber.match(/\d+$/)?.[0];
+    // The trailing number, read in one pass: a match starts only where its digits do.
+    const digits = flightNumber.match(/(?<!\d)\d+$/)?.[0];
     const text = decision.pinnedCfg
       ? `This server covers ${decision.pinnedCfg.name} flights (${decision.pinnedCfg.iata} + flight number, e.g. ${decision.pinnedCfg.iata}123). For other carriers, use that airline's tracker or airlinestarlinktracker.com.`
       : operator && digits
@@ -1123,6 +1126,10 @@ function allUncheckedText(
     verdict
   );
 }
+
+/** Why an estimate is lower than the flight's usual one, after its figure; "" where it isn't. */
+const loweredNote = (cfg: AirlineConfig, { unassigned }: { unassigned?: Unassigned }): string =>
+  unassigned ? ` ${unassignedNote(unassigned, cfg.shortName)}` : "";
 
 // One wording for an aircraft the lookup named and no check of ours has read.
 const UNCHECKED = "which we haven't checked";
@@ -1596,7 +1603,7 @@ async function unmatchedLegText(
     : `${fn}'s history`;
   const estimate =
     pred.n_observations > 0
-      ? `For your ${asked} departing on ${date} we hold nothing to answer from; ${source} puts it at ${flightPct(pred.probability, pred.n_observations)} Starlink probability (${pred.n_observations} historical obs).${verdict.partnerNote ? ` ${verdict.partnerNote}` : ""}`
+      ? `For your ${asked} departing on ${date} we hold nothing to answer from; ${source} puts it at ${flightPct(pred.probability, pred.n_observations)} Starlink probability (${pred.n_observations} historical obs).${loweredNote(cfg, verdict)}${verdict.partnerNote ? ` ${verdict.partnerNote}` : ""}`
       : `For your ${asked} departing on ${date} we hold nothing to answer from and no flight history, so we can't say whether it has Starlink.`;
   return [
     `**${fn} on ${date}**: leg unmatched. We hold no ${asked} for ${fn} departing on ${date}.`,
@@ -2095,10 +2102,15 @@ export async function renderCheckFlightVerdict(
       // A lookup that finds the number's route has seen it, and the table shows it.
       let routeFound = false;
       if (pred.probability < 0.2 && !isPast) {
-        const routes = await lookupFlightRoutes(cfg, reader, normalized, mid, {
-          liveAssignments: opts.liveLookup !== false,
-          lookedUp: lookupAnswerBehind(opts.lookedUp),
-        });
+        // Low only for want of a Starlink plane, after a lookup of its own: its
+        // legs are known, and a route lookup would be a second outside read.
+        const legsKnown = !!opts.lookedUp && (verdict.unassigned?.usual ?? 0) >= 0.2;
+        const routes: RouteEntry[] = legsKnown
+          ? askedLegs(reader, normalized, from, to)
+          : await lookupFlightRoutes(cfg, reader, normalized, mid, {
+              liveAssignments: opts.liveLookup !== false,
+              lookedUp: lookupAnswerBehind(opts.lookedUp),
+            });
         // A figure one leg priced is that leg's: on a through flight's other
         // legs the person's row would print it for a leg it doesn't describe.
         const priced = verdict.leg?.pricedLeg;
@@ -2123,7 +2135,7 @@ export async function renderCheckFlightVerdict(
       const unseenNote =
         neverSeen && !routeFound ? ` ${neverSeenNote(cfg, normalized, askedLeg)}` : "";
       const probLine = withLegNote(
-        `**${normalized} on ${date}**: ${flightPct(pred.probability, pred.n_observations)} Starlink probability ${pred.n_observations > 0 ? `(${pred.n_observations} historical obs)` : "(no flight history)"}.${verdict.unassigned ? ` ${unassignedNote(verdict.unassigned, cfg.shortName)}` : ""}${verdict.partnerNote ? ` ${verdict.partnerNote}` : ""}${unseenNote}${assignmentNote ? ` ${assignmentNote}` : ""}`,
+        `**${normalized} on ${date}**: ${flightPct(pred.probability, pred.n_observations)} Starlink probability ${pred.n_observations > 0 ? `(${pred.n_observations} historical obs)` : "(no flight history)"}.${loweredNote(cfg, verdict)}${verdict.partnerNote ? ` ${verdict.partnerNote}` : ""}${unseenNote}${assignmentNote ? ` ${assignmentNote}` : ""}`,
         verdict
       );
 
@@ -3569,7 +3581,7 @@ function toolPredictRouteStarlink(
   args: { origin?: unknown; destination?: unknown; limit?: unknown }
 ): ToolResult {
   const limit =
-    typeof args.limit === "number" && args.limit > 0 ? Math.min(args.limit, 50) : ROUTE_ROWS;
+    typeof args.limit === "number" && args.limit >= 1 ? Math.min(args.limit, 50) : ROUTE_ROWS;
   const airports = airportArgs("predict_route_starlink", args, "either");
   if ("content" in airports) return airports;
   const { origin, destination } = airports;
@@ -4079,9 +4091,15 @@ function toolSearchStarlinkFlights(
   const now = unixNow();
   // One entry per physical departure: a tail swap leaves the old row behind,
   // so the slot is claimed first and only then tested for Starlink.
+  // The airport pairs of a city code, and calls until the next write, share
+  // one read; a flight that has left since then is dropped after it.
   const allFuture = reader
-    .getDepartureSlots({ from: now + 1, to: now + SEARCH_HORIZON_SEC, partners: true })
-    .filter((f) => f.equipped === 1);
+    .untilWrite("searchSlots", () =>
+      reader
+        .getDepartureSlots({ from: now + 1, to: now + SEARCH_HORIZON_SEC, partners: true })
+        .filter((f) => f.equipped === 1)
+    )
+    .filter((f) => f.departure_time > now);
 
   // Data horizon from every equipped departure, before the route filter: an
   // empty route result stamped with now() would imply no forward data at all.
@@ -4750,6 +4768,9 @@ export async function handleMcpRequest(
     return jsonRpc(rpcError(null, -32700, "Parse error: invalid JSON"), 400);
   }
 
+  if (msg === null) {
+    return jsonRpc(rpcError(null, -32600, "Invalid Request: not JSON-RPC 2.0"), 400);
+  }
   if (msg.jsonrpc !== "2.0" || typeof msg.method !== "string") {
     return jsonRpc(rpcError(msg.id ?? null, -32600, "Invalid Request: not JSON-RPC 2.0"), 400);
   }

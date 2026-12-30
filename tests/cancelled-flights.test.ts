@@ -518,6 +518,73 @@ describe("a lookup of the flight number", () => {
   });
 });
 
+describe("moved past midnight, then cancelled, before its plane is read again", () => {
+  const LATE = utc("2026-12-25T04:30:00Z");
+  /** 11:30 PM on the 24th by the plane's list; 12:30 AM on the 25th and off by a lookup. */
+  beforeEach(async () => {
+    updateFlights(db, PLANE, [leg({ departure_time: LATE })]);
+    expect((await check()).hasStarlink).toBe(true);
+    clock(NOW + HOUR);
+    answers([looked({ departure_time: LATE + HOUR, cancelled: true })]);
+    await check("UA3519", NEXT);
+  });
+
+  test("no surface still promises the plane on either date", async () => {
+    expect(stored()).toEqual([]);
+    for (const date of [DATE, NEXT]) {
+      const body = await check("UA3519", date);
+      expect(body.hasStarlink, date).not.toBe(true);
+      expect(JSON.stringify(body), date).not.toContain(PLANE);
+      expect(await page("UA3519", date), date).not.toMatch(/Yes, has Starlink|N773YX/);
+      expect(await calendar("UA3519", date), date).not.toContain("✅");
+      const said = await ask("check_flight", { flight_number: "UA3519", date });
+      expect(said, date).not.toContain(PLANE);
+    }
+    const hub = `/api/check-any-flight?flight_number=UA3519&date=${DATE}`;
+    expect((await jsonOf(createApp(db), hub, HUB)).hasStarlink).not.toBe(true);
+    expect(await ask("search_starlink_flights", { origin: "EWR" })).not.toContain("UA3519");
+    for (const more of ["", `&date=${DATE}`]) {
+      const list = `/api/route-flights?origin=EWR&destination=IND${more}`;
+      expect(JSON.stringify(await jsonOf(createApp(db), list, UA)), more).not.toContain(PLANE);
+    }
+  });
+
+  test("the day after's flight keeps its plane", async () => {
+    updateFlights(db, OTHER, [leg({ departure_time: LATE + DAY })]);
+    answers([looked({ departure_time: LATE + HOUR, cancelled: true })]);
+    await check("UA3519", NEXT);
+    expect(stored()).toEqual([{ tail_number: OTHER }]);
+  });
+});
+
+describe("cancelled, listed again after midnight, then moved on", () => {
+  // 11:30 PM on the 24th is off. The flight is listed anew for 12:30 AM on the
+  // 25th, and the plane's list has it so when a lookup finds it moved again.
+  const OFF = utc("2026-12-25T04:30:00Z");
+  const AGAIN = OFF + HOUR;
+
+  for (const hours of [8, 10]) {
+    test(`${hours} hours after the cancelled time, it keeps its plane until the next reading`, async () => {
+      updateFlights(db, PLANE, [leg({ departure_time: AGAIN })]);
+      clock(NOW + HOUR);
+      const moved = OFF + hours * HOUR;
+      answers([
+        looked({ departure_time: OFF, cancelled: true }),
+        looked({ departure_time: moved }),
+      ]);
+      await check("UA3519", DATE);
+      expect(stored()).toEqual([{ tail_number: PLANE }]);
+      expect((await check("UA3519", NEXT)).hasStarlink).toBe(true);
+      expect(await page("UA3519", NEXT)).toContain("Yes — UA3519 on Dec 25 has Starlink (N773YX");
+      expect(await ask("search_starlink_flights", { origin: "EWR" })).toContain("UA3519");
+
+      updateFlights(db, PLANE, [leg({ departure_time: moved })]);
+      expect((await check("UA3519", NEXT)).hasStarlink).toBe(true);
+      expect((await check("UA3519", DATE)).hasStarlink).not.toBe(true);
+    });
+  }
+});
+
 describe("one leg cancelled of a number with several", () => {
   const second = () =>
     leg({
@@ -987,7 +1054,10 @@ describe("trips and routes", () => {
         `/api/route-flights?origin=EWR&destination=IND${date ? `&date=${date}` : ""}`,
         UA
       )
-    ).flights as Array<{ flight_number: string; assignment: { tail_number?: string } | null }>;
+    ).flights as Array<{
+      flight_number: string;
+      assignment: { tail_number?: string; date?: string } | null;
+    }>;
   const numbers = async (date?: string) => (await board(date)).map((f) => f.flight_number).sort();
   const trip = async (date: string) =>
     JSON.stringify(
@@ -1017,7 +1087,11 @@ describe("trips and routes", () => {
     });
     expect(said).not.toContain("UA3519");
     // The list with no date is about the number: its next departure is tomorrow's.
-    expect(await numbers()).toContain("UA3519");
+    const undated = (await board()).find((f) => f.flight_number === "UA3519");
+    expect(undated?.assignment).toMatchObject({ date: NEXT, tail_number: PLANE });
+    const plan = await bodyOf(createApp(db), "/route-planner?origin=EWR&destination=IND", UA);
+    expect(plan.text).toContain("Fri Dec 25 only: Starlink");
+    expect(plan.text.match(/Thu Dec 24 only: Starlink/g)).toHaveLength(1);
   });
 
   test("one leg of a connection cancelled, the trip through it is not offered", async () => {

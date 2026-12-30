@@ -124,14 +124,14 @@ describe("untrackedAirlineInfo", () => {
       LX: "SWISS",
       OS: "Austrian Airlines",
       SN: "Brussels Airlines",
-      OZ: "Asiana offers Starlink",
+      OZ: "Korean Air has completed its integration with Asiana Airlines",
       VY: "Vueling",
     };
     for (const [code, words] of Object.entries(quotes)) {
       expect(untrackedAirlineInfo(`${code}100`)?.fact, code).toContain(words);
     }
-    // Same day, same kind: Asiana's own page beats the two airlines' joint count.
-    expect(untrackedAirlineInfo("OZ100")?.source.url).toContain("flyasiana.com");
+    // The merger is held for Asiana's code: a Korean Air number doesn't lead with it.
+    expect(untrackedAirlineInfo("KE100")?.source.url).not.toContain("apex.aero");
     // Lufthansa's own code still answers with its newest word.
     expect(untrackedAirlineInfo("LH100")?.fact).toContain(
       "Lufthansa Group said on December 17, 2026"
@@ -153,14 +153,12 @@ describe("untrackedAirlineInfo", () => {
   });
 
   test("a brand its group only names gets the group's dated words about it, as a not yet", () => {
-    // Each of these is named in one release of its group and has no aircraft
-    // or date of its own there: the answer is that release, not the group's
-    // newest news about another airline.
+    // Each of these is answered by the newest release of its group that names
+    // it, not by the group's newest news about another airline.
     const named: Record<string, [string, string]> = {
-      AZ: ["ITA Airways", "lufthansa-group-launches-free-high-speed-internet"],
-      EW: ["Eurowings", "lufthansa-group-launches-free-high-speed-internet"],
-      WK: ["Edelweiss", "lufthansa-group-launches-free-high-speed-internet"],
-      "4Y": ["Discover Airlines", "lufthansa-group-launches-free-high-speed-internet"],
+      AZ: ["ITA Airways", "starlink-takes-off-on-long-haul-flights"],
+      WK: ["Edelweiss", "starlink-takes-off-on-long-haul-flights"],
+      "4Y": ["Discover Airlines", "starlink-takes-off-on-long-haul-flights"],
       EN: ["Air Dolomiti", "lufthansa-group-launches-free-high-speed-internet"],
       VL: ["Lufthansa City Airlines", "lufthansa-takes-off-with-starlink"],
       LL: ["LEVEL", "headforpoints.com"],
@@ -180,13 +178,20 @@ describe("untrackedAirlineInfo", () => {
       // No tail, flight number or count that belongs to a sister airline.
       expect(info.fact, code).not.toMatch(/D-A[A-Z]{3}|OE-|HB-|OO-|\b[A-Z]{2}\d{3,4}\b/);
     }
-    // Listed with no fact of their own, so their lookups stay unanswered.
-    for (const code of ["Y4", "JA"]) {
-      expect(untrackedAirlineInfo(`${code}100`), code).toBeNull();
+    // A brand with dated words of its own answers with them, as its own plan.
+    for (const [code, name, words] of [
+      ["W6", "Wizz Air", "February 2027"],
+      ["Y4", "Volaris", "earnings call"],
+      ["JA", "JetSMART", "to begin in 2027"],
+      ["EW", "Eurowings", "the end of 2027"],
+    ]) {
+      const info = untrackedAirlineInfo(`${code}100`);
+      expect(info?.airline, code).toBe(name);
+      expect(info?.fact, code).toContain(name);
+      expect(info?.fact, code).toContain(words);
+      expect(info?.lead, code).toStartWith("Not yet");
+      expect(info?.caveat, code).toBe("This is the airline's plan, not a check of this flight.");
     }
-    // Wizz Air has dated words of its own, so it answers with them.
-    expect(untrackedAirlineInfo("W6100")?.airline).toBe("Wizz Air");
-    expect(untrackedAirlineInfo("W6100")?.fact).toContain("February 2027");
     // The group's own code and its flying brands answer as before.
     expect(untrackedAirlineInfo("LH100")?.fact).toContain(
       "Lufthansa Group said on December 17, 2026"
@@ -219,7 +224,7 @@ describe("untrackedAirlineInfo", () => {
   });
 
   test("an airline with nothing flying reads as a dated not yet", () => {
-    for (const e of announced.filter((e) => !e.saysUnderway)) {
+    for (const e of announced) {
       const info = untrackedAirlineInfo(`${e.iata}12`);
       expect(info?.lead.startsWith("Not yet")).toBe(true);
       expect(info?.dated).toMatch(/^(As of|Checked) /);
@@ -229,19 +234,15 @@ describe("untrackedAirlineInfo", () => {
     }
   });
 
-  // flydubai's own words are that its rollout is underway, with no aircraft
-  // named: "Not yet" would say less than the airline, and "flying" more.
-  test("an airline that says its rollout is underway gets neither a not yet nor a yes", () => {
-    const underway = announced.filter((e) => e.saysUnderway);
-    expect(underway.map((e) => e.slug)).toContain("flydubai");
-    for (const e of underway) {
-      const info = untrackedAirlineInfo(`${e.iata}12`);
-      expect(info?.flying).toBe(false);
-      expect(info?.lead).toContain("says its Starlink rollout is underway");
-      expect(info?.lead).toContain("we hold no report of an aircraft flying with it");
-      expect(info?.summary).not.toMatch(/Not yet|the airline's plan/);
-      expect(info?.dated).toMatch(/^As of /);
-    }
+  // flydubai speaks of passengers on equipped aircraft and says no more: the
+  // answer has to say whose word it is and that no count or aircraft is given.
+  test("a flydubai flight gets flydubai's own words, and no yes for the flight", () => {
+    const info = untrackedAirlineInfo("FZ12");
+    expect(info?.flying).toBe(true);
+    expect(info?.lead).toContain("flydubai said on");
+    expect(info?.lead).toContain("named no aircraft and gave no count");
+    expect(info?.summary).not.toMatch(/Not yet|the airline's plan|no report of an aircraft/);
+    expect(info?.caveat).toContain("not an answer for this flight");
   });
 
   // "We hold no report of an aircraft flying with it" would be false beside a
@@ -725,12 +726,11 @@ describe("a flight typed with its airline's ICAO code", () => {
     expect(untrackedAirlineInfo(`${icao}12`)).toEqual(untrackedAirlineInfo(`${iata}12`));
   });
 
-  test("nearly every ICAO code typed gets a card", () => {
+  test("every listed ICAO code typed gets a card", () => {
     const carded = Object.keys(CARD_AIRLINE_ICAO).filter(
       (icao) => untrackedAirlineInfo(`${icao}12`) !== null
     );
-    // Volaris and JetSMART are listed with no fact of their own.
-    expect(carded.length).toBeGreaterThanOrEqual(Object.keys(CARD_AIRLINE_ICAO).length - 2);
+    expect(carded).toEqual(Object.keys(CARD_AIRLINE_ICAO));
   });
 
   test("typed as people type it", () => {

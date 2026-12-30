@@ -1,4 +1,4 @@
-import { Database } from "bun:sqlite";
+import { constants, Database } from "bun:sqlite";
 import { FAMILY_SQL, isFreighterFamily } from "../airlines/aircraft-families";
 import {
   SHEET_CODE_TO_FAMILY,
@@ -77,6 +77,7 @@ import type {
   FleetPageData,
   FleetProgressRow,
   FleetProgressTailRow,
+  FleetProgressTailState,
   FleetSource,
   FleetStats,
   FleetTail,
@@ -152,6 +153,7 @@ import {
   type MissingRow,
   holdDrops,
   listingSpeaksAloneSql,
+  listingsOnFirstDay,
   noteListingsCountedAtStart,
   settleListings,
 } from "./listing-rule";
@@ -177,7 +179,7 @@ import {
   shopExitTakenBackOf,
   shopStays,
 } from "./shop-exit";
-import { readSourceState } from "./source-health";
+import { readSourceState, unitedRefusesUs } from "./source-health";
 import { SPEED_SAMPLES_ADDED_COLUMNS, SPEED_SAMPLES_DDL } from "./speed-samples";
 import {
   FIT_LINE_GID,
@@ -287,6 +289,40 @@ export function openDatabase(path = DB_PATH): Database {
 }
 
 /**
+ * Keeps the database's -wal and -shm files when the last handle closes. SQLite
+ * otherwise deletes them at a clean stop, and the next open makes them again,
+ * which takes free disk. A kept -shm file holds the 32 KB that an open needs:
+ * SQLite empties it and writes it again at once. For the server's own handle,
+ * right after the open. Whoever puts another database file in place takes both
+ * side files away with the old one.
+ */
+export function keepSideFiles(db: Database): void {
+  db.fileControl(constants.SQLITE_FCNTL_PERSIST_WAL, 1);
+}
+
+/**
+ * Large sorts stay in memory. SQLite writes them to a temporary file by
+ * default, so that an answer that only reads takes free disk too. For the
+ * server's own handle, after migrate(): building an index sorts a whole table,
+ * and that one belongs in a file.
+ */
+export function keepSortsInMemory(db: Database): void {
+  db.exec("PRAGMA temp_store = MEMORY");
+}
+
+/**
+ * True when SQLite had no room or no lock for a write: what is stored still
+ * reads, and a later write can work. Not for a damaged table, a query that
+ * doesn't fit the tables or a database this process may never write
+ * (SQLITE_READONLY). A start that meets one of those has to stop, so that a
+ * faulty release never passes for a healthy one.
+ */
+export function isWriteRefused(err: unknown): boolean {
+  const code = String((err as { code?: unknown } | null)?.code);
+  return /^SQLITE_(FULL|BUSY(_\w+)?|IOERR_(WRITE|SHMSIZE))$/.test(code);
+}
+
+/**
  * Bring the schema up to date, then refresh planner statistics. Once per
  * process: server boot, or a script's main.
  *
@@ -297,7 +333,13 @@ export function openDatabase(path = DB_PATH): Database {
  */
 export function migrate(db: Database): void {
   setupTables(db);
-  refreshPlannerStats(db);
+  // Older statistics still serve; a start must not fail for want of new ones.
+  try {
+    refreshPlannerStats(db);
+  } catch (err) {
+    if (!isWriteRefused(err)) throw err;
+    logError("Planner statistics not refreshed", err);
+  }
 }
 
 /**
@@ -805,6 +847,19 @@ export function setupTables(db: Database) {
       CREATE INDEX idx_pipeline_events_time ON pipeline_events(airline, observed_at DESC);
     `);
   }
+
+  // When a grid read last had each tail in each state. fleet_progress_tails
+  // holds only what the newest read says, so a tail that one read misses would
+  // look like an arrival to the next (rememberPipelineStates).
+  db.query(`
+    CREATE TABLE IF NOT EXISTS pipeline_last_seen (
+      airline TEXT NOT NULL,
+      tail TEXT NOT NULL,
+      state TEXT NOT NULL,
+      seen_at INTEGER NOT NULL,
+      PRIMARY KEY (airline, tail, state)
+    );
+  `).run();
 
   // Officially-reported fleet/Starlink figures from SEC filings, plus the
   // watcher's record of which filings have already been seen.
@@ -2030,7 +2085,7 @@ export function updateDatabase(
     }
 
     if (airline === "UA") operatorOverrides = applyExpressOperatorsFromFlights(db);
-  })();
+  }).immediate();
 
   // The only trace of a take-back: the row is simply gone from the next read.
   if (takenBack.length > 0) {
@@ -2222,11 +2277,20 @@ export function refreshFleetMeta(db: Database, airline: string): void {
  * and /fleet reads the roster live; without this the cached headline would
  * disagree with it until Google Sheets next answers. Limited to sheet-owned
  * airlines because for the rest refreshFleetMeta also stamps lastUpdated, and
- * a restart is not fresh data.
+ * a restart is not fresh data. A start that has no room or no lock to write
+ * them goes on with the stored totals, all of them.
  */
 export function refreshSheetOwnedFleetMeta(db: Database): void {
   for (const a of enabledAirlines()) {
-    if (lastUpdatedOwner(a.code) === "sheet-scrape") refreshFleetMeta(db, a.code);
+    if (lastUpdatedOwner(a.code) !== "sheet-scrape") continue;
+    try {
+      db.transaction(() => refreshFleetMeta(db, a.code)).immediate();
+    } catch (err) {
+      if (!isWriteRefused(err)) throw err;
+      // A lock refuses before anything is read, and pages count the same roster.
+      programmeRoster(db, a.code);
+      logError(`Fleet totals not refreshed at start for ${a.code}`, err);
+    }
   }
 }
 
@@ -2308,17 +2372,42 @@ const installCols = () => `airline, TailNumber, aircraft as Aircraft, OperatedBy
     CASE WHEN ${observedStarlinkSql("starlink_planes.TailNumber", "starlink_planes.airline")}
       THEN 'verified' ELSE 'listed' END AS tier`;
 
+/**
+ * SQL: where a row stands in a take of the newest by news: the moment our
+ * checks first settled it on Starlink, for a settle from `settlesFrom` (unix
+ * seconds) on, else its found day. A settle that follows a clean Starlink read
+ * from before the settling rule's window is no first one: N797SK read Starlink
+ * from May 2026 on, had its verdict cleared for two days in December and was
+ * settled again, which is news to nobody.
+ */
+const newsDaySql = (settlesFrom: number) => `CASE
+    WHEN starlink_planes.verified_wifi = 'Starlink'
+      AND starlink_planes.starlink_settled_at >= ${Math.trunc(settlesFrom)}
+      AND NOT EXISTS (
+        SELECT 1 FROM starlink_verification_log
+        WHERE tail_number = starlink_planes.TailNumber AND airline = starlink_planes.airline
+          AND source IN (${OBSERVED_WIFI_SOURCES.map((s) => `'${s}'`).join(", ")})
+          AND has_starlink = 1 AND ${TAIL_CHECK_WHERE}
+          AND checked_at < starlink_planes.starlink_settled_at - ${DEFAULT_CONSENSUS_RULE.windowDays * DAY_SEC})
+    THEN strftime('%Y-%m-%dT%H:%M:%SZ', starlink_planes.starlink_settled_at, 'unixepoch')
+    ELSE starlink_planes.DateFound END`;
+
+/** The newest rows of the install log by found day or, given `settlesFrom`, by
+ * newsDaySql. It decides which rows are taken, and no figure on them. */
 export function getRecentInstalls(
   db: Database,
   airline: AirlineFilter,
   limit = 25,
-  perAirlineCap?: number
+  perAirlineCap?: number,
+  settlesFrom?: number
 ): RecentInstall[] {
   const cols = installCols();
+  const day = settlesFrom === undefined ? "starlink_planes.DateFound" : newsDaySql(settlesFrom);
   const filter = `${equippedSql("starlink_planes")} AND ${INSTALL_FILTER}`;
   if (perAirlineCap && perAirlineCap > 0) {
     const q = withAirline(
-      `SELECT ${cols}, ROW_NUMBER() OVER (PARTITION BY airline ORDER BY DateFound DESC) AS rn
+      `SELECT ${cols}, ${day} AS taken_by,
+              ROW_NUMBER() OVER (PARTITION BY airline ORDER BY ${day} DESC) AS rn
        FROM starlink_planes WHERE ${filter}`,
       airline
     );
@@ -2329,13 +2418,13 @@ export function getRecentInstalls(
                 shop_exit_at, shop_exit_station, shop_exit_to, shop_exit_flight,
                 shop_exit_counted_at, shop_exit_confirmed_at, listed_since, starlink_reads
          FROM (${q.sql})
-         WHERE rn <= ? ORDER BY DateFound DESC LIMIT ?`
+         WHERE rn <= ? ORDER BY taken_by DESC LIMIT ?`
       )
       .all(...q.params, perAirlineCap, limit) as RecentInstall[];
   }
   const q = withAirline(`SELECT ${cols} FROM starlink_planes WHERE ${filter}`, airline);
   return db
-    .query(`${q.sql} ORDER BY DateFound DESC LIMIT ?`)
+    .query(`${q.sql} ORDER BY ${day} DESC LIMIT ?`)
     .all(...q.params, limit) as RecentInstall[];
 }
 
@@ -3311,7 +3400,7 @@ export function updateFlights(
           : null;
       cacheFlightRoute(db, normalized, flight.departure_airport, flight.arrival_airport, dur, now);
     }
-  })();
+  }).immediate();
   return held;
 }
 
@@ -3675,7 +3764,8 @@ export interface RouteGraphSighting {
  * Each local day a flight was logged on a pair (flight_assignment_log: a week
  * back, about two days ahead). The planner's times come from upcoming_flights,
  * which holds one or two departures; these days say whether a time is a usual
- * one and which weekdays the flight runs.
+ * one and name weekdays the flight runs. One missing here says nothing
+ * (legWeekdays).
  */
 export function getRouteGraphSightings(
   db: Database,
@@ -3761,31 +3851,46 @@ export interface StarlinkEdgeRow {
 /** Every schedule row on a listed tail, the rows getFlightAssignments reads,
  * so a caller can keep each departure's newest row (newestPerDeparture) before
  * asking rowEvidence whether it is verified: an older row on a verified tail
- * is a swap.
- * Bounds are the WIDENED window (flightDateWindow queryStart/queryEnd) —
- * callers must filter rows by the departure airport's local date. */
-export function getStarlinkEdgeRows(
-  db: Database,
-  queryStart: number,
-  queryEnd: number,
-  airline?: AirlineFilter
-): StarlinkEdgeRow[] {
+ * is a swap. In a fixed order, since the first row wins a tie.
+ * A plane's evidence takes a dozen look-ups and it flies some ten rows, so the
+ * planes are read once each and put beside their rows here. */
+export function getStarlinkEdgeRows(db: Database, airline?: AirlineFilter): StarlinkEdgeRow[] {
+  const planes = new Map<string, Omit<PlaneEvidence, "tail">[]>();
+  for (const { tail, ...plane } of db
+    .query(
+      `SELECT sp.TailNumber AS tail, sp.fleet, sp.Aircraft AS aircraft_type, sp.verified_wifi,
+         CASE WHEN _neg.tail_number IS NOT NULL THEN 1 ELSE 0 END AS settled_negative,
+         CASE WHEN ${shopExitOnlySql("sp")} THEN 1 ELSE 0 END AS shop_exit
+       FROM starlink_planes sp
+       ${settledNegativeJoin("_neg", "sp.TailNumber", "sp.airline")}
+       WHERE ${notModHeldSql("sp", "_neg")}
+       ORDER BY sp.id`
+    )
+    .all() as PlaneEvidence[]) {
+    const held = planes.get(tail);
+    if (held) held.push(plane);
+    else planes.set(tail, [plane]);
+  }
   const q = withAirline(
-    `SELECT uf.flight_number, uf.departure_airport, uf.arrival_airport, uf.departure_time,
-       uf.last_updated, sp.fleet, sp.Aircraft AS aircraft_type, sp.verified_wifi,
-       CASE WHEN _neg.tail_number IS NOT NULL THEN 1 ELSE 0 END AS settled_negative,
-       CASE WHEN ${shopExitOnlySql("sp")} THEN 1 ELSE 0 END AS shop_exit
-     FROM upcoming_flights uf
-     JOIN starlink_planes sp ON uf.tail_number = sp.TailNumber
-     ${settledNegativeJoin("_neg", "sp.TailNumber", "sp.airline")}
-     WHERE uf.departure_time >= ? AND uf.departure_time < ?
-       AND ${notModHeldSql("sp", "_neg")}`,
-    airline,
-    "uf",
-    [queryStart, queryEnd]
+    `SELECT tail_number, flight_number, departure_airport, arrival_airport, departure_time,
+       last_updated
+     FROM upcoming_flights WHERE departure_time IS NOT NULL`,
+    airline
   );
-  return db.query(q.sql).all(...q.params) as StarlinkEdgeRow[];
+  const rows = db.query(`${q.sql} ORDER BY airline, flight_number, id`).all(...q.params) as (Omit<
+    StarlinkEdgeRow,
+    keyof PlaneEvidence
+  > & { tail_number: string })[];
+  return rows.flatMap(({ tail_number, ...row }) =>
+    (planes.get(tail_number) ?? []).map((plane) => ({ ...row, ...plane }))
+  );
 }
+
+/** A listed plane and the evidence columns its schedule rows carry. */
+type PlaneEvidence = { tail: string } & Pick<
+  StarlinkEdgeRow,
+  "fleet" | "aircraft_type" | "verified_wifi" | "settled_negative" | "shop_exit"
+>;
 
 export interface SubfleetPenetration {
   equipped: number;
@@ -4457,8 +4562,11 @@ export const PERMALINK_STALE_NOTE_DAYS = 30;
 export function getObservationAnchor(db: Database, airline: string, now?: number): number {
   return requestMemo(db, `observationAnchor:${airline}:${now ?? ""}`, () =>
     now === undefined
-      ? untilWrite(db, `observationAnchor:${airline}`, () =>
-          readObservationAnchor(db, airline, unixNow())
+      ? untilWrite(
+          db,
+          `observationAnchor:${airline}`,
+          () => readObservationAnchor(db, airline, unixNow()),
+          true
         )
       : readObservationAnchor(db, airline, now)
   );
@@ -4467,16 +4575,18 @@ export function getObservationAnchor(db: Database, airline: string, now?: number
 function readObservationAnchor(db: Database, airline: string, now: number): number {
   const cfg = AIRLINES[airline];
   if (!cfg) return 0;
+  // Most routes are the airline's own, so the table in its own order is four
+  // times as fast to go through as each of them looked up by its number.
   const row = db
     .query(
       `SELECT MAX(
-         COALESCE((SELECT MAX(last_seen_at) FROM flight_routes
-                   WHERE flight_number GLOB ? AND last_seen_at <= ?), 0),
+         COALESCE((SELECT MAX(last_seen_at) FROM flight_routes NOT INDEXED
+                   WHERE last_seen_at <= ? AND flight_number GLOB ?), 0),
          COALESCE((SELECT MAX(last_updated) FROM upcoming_flights
                    WHERE airline = ? AND last_updated <= ?), 0)
        ) AS anchor`
     )
-    .get(prefixGlob(cfg.iata), now, airline, now) as { anchor: number | null } | null;
+    .get(now, prefixGlob(cfg.iata), airline, now) as { anchor: number | null } | null;
   return row?.anchor ?? 0;
 }
 
@@ -4834,7 +4944,8 @@ export function getFlightRoutePairs(
   db: Database,
   variants: string[],
   airline?: AirlineFilter,
-  now = unixNow()
+  now = unixNow(),
+  max = MAX_ROUTE_PAIRS
 ): FlightRoutePair[] {
   const ph = placeholders(variants);
   const scoped = corroboratedRouteFilter(variants, airline);
@@ -4888,7 +4999,7 @@ export function getFlightRoutePairs(
 
   return rows
     .sort((a, b) => b.scheduled - a.scheduled || score(b) - score(a) || b.times - a.times)
-    .slice(0, MAX_ROUTE_PAIRS);
+    .slice(0, max);
 }
 
 export interface FlightHistorySummary {
@@ -6807,6 +6918,9 @@ export function bumpDiscoveryPriority(
  * N13954, 18 Dec 2026: discovery found N29984 on UA3818, a calendar feed for
  * UA32 named N13954 23 seconds later, and the next tick read the UA3818 page
  * again. A clean reading is no bar: the hour after one is takeTurnFromSameLook's.
+ *
+ * While united.com refuses us nothing is queued: no check would follow, and
+ * every request naming the tail would only set off another flight lookup.
  */
 export function requeueNamedTail(
   db: Database,
@@ -6814,6 +6928,7 @@ export function requeueNamedTail(
   airline?: AirlineFilter,
   now = unixNow()
 ): void {
+  if (unitedRefusesUs(db, now * 1000)) return;
   const newest = db
     .query(
       `SELECT checked_at, (${CLEAN_OBSERVATION_WHERE}) AS clean FROM starlink_verification_log
@@ -7832,10 +7947,53 @@ export function getUnconfirmedListing(
   tail: string,
   now = unixNow()
 ): ReportedInstall | null {
-  const [row] = getListedNotCounted(db, airline, { scope: "tail", tail, now });
+  // Pages ask about every plane they name, so the short list is read once for all.
+  const today = utcToday(now * 1000);
+  const listed = untilWrite(
+    db,
+    `unconfirmed:${airlineCodes(airline)}:${today}`,
+    () => getListedNotCounted(db, airline, { scope: "tail", now }),
+    true
+  );
+  const row = listed.find((r) => r.TailNumber === tail);
   if (!row) return null;
-  const note = getSheetModNote(db, row.airline, tail, utcToday(now * 1000));
+  const note = getSheetModNote(db, row.airline, tail, today);
   return note && !note.unsure ? null : row;
+}
+
+/**
+ * The /newly-equipped page's rows of getListedNotCounted: the planes on their
+ * first day on the sheet first, newest listing first, then the rest by the day
+ * found. The page draws the two apart.
+ */
+export function getReportedPanel(
+  db: Database,
+  airline: AirlineFilter,
+  now = unixNow()
+): ReportedInstall[] {
+  const firstDay = listingsOnFirstDay(db, now);
+  const listedAt = db.query(
+    "SELECT MAX(listed_at) AS at FROM starlink_planes WHERE airline = ? AND TailNumber = ?"
+  );
+  const workbookReadAt = db.query(
+    `SELECT fetched_at AS at FROM fleet_progress_tails
+     WHERE airline = ? AND tail = ? AND state IN ('in_mod', 'verification_needed')`
+  );
+  type At = { at: number | null } | null;
+  return getListedNotCounted(db, airline, { approxDates: true, now })
+    .map((r) => ({
+      ...r,
+      listed_at: (listedAt.get(r.airline, r.TailNumber) as At)?.at ?? null,
+      first_day: r.airline === "UA" && firstDay.has(r.TailNumber),
+      ...(r.reason === "workbook_mark" && {
+        workbook_read_at: (workbookReadAt.get(r.airline, r.TailNumber) as At)?.at ?? null,
+      }),
+    }))
+    .sort(
+      (a, b) =>
+        Number(b.first_day) - Number(a.first_day) ||
+        (a.first_day ? (b.listed_at ?? 0) - (a.listed_at ?? 0) : 0)
+    );
 }
 
 /** The install log's second list: getListedNotCounted, narrowed to the log. */
@@ -8696,18 +8854,31 @@ export function takeTurnFromSameLook(
 }
 
 /**
- * Due United tails holding a find a reading already made (sameLook), oldest
- * turn first. Discovery takes their turns ahead of its queue: a find costs no
- * check, so it waits on neither the queue's order, which puts every unknown
- * tail before a negative one and the head back first while the check budget
- * holds it, nor on the budget. Only tails whose newest clean reading showed
- * Starlink can hold one, so the rest are passed over in SQL.
+ * United tails holding a find a reading already made (sameLook), oldest turn
+ * first: those that are due, and those whose listing our checks have settled on
+ * Starlink, due or not. Discovery takes their turns ahead of its queue: a find
+ * costs no check, so it waits on neither the queue's order, which puts every
+ * unknown tail before a negative one and the head back first while the check
+ * budget holds it, nor on the budget. Only tails whose newest clean reading
+ * showed Starlink can hold one, so the rest are passed over in SQL.
+ *
+ * The settled ones are the finds the window's ageing makes: the hourly
+ * reconcile settles the listing and moves no turn, so N78003 waited 32 minutes
+ * for its own (14 Dec 2026), and a tail with none that soon waited for the next
+ * hour's sync. They are looked for here, and the reconcile still moves no turn,
+ * because the hold's hour runs from the turn (leaveFindToDiscovery): moved up
+ * at the settle, the turn would end the hold an hour sooner, and a discovery
+ * stopped for that hour would leave the find unannounced for good.
  */
 export function dueSameLookFinds(db: Database, now = unixNow()): FleetAircraft[] {
   const due = db
     .query(
       `SELECT uf.* FROM united_fleet uf
-       WHERE uf.airline = 'UA' AND uf.next_check_after <= ? AND uf.starlink_status <> 'confirmed'
+       WHERE uf.airline = 'UA' AND uf.starlink_status <> 'confirmed'
+         AND (uf.next_check_after <= ? OR EXISTS (
+           SELECT 1 FROM starlink_planes sp
+           WHERE sp.TailNumber = uf.tail_number AND sp.airline = uf.airline
+             AND sp.verified_wifi = 'Starlink'))
          AND (SELECT has_starlink FROM starlink_verification_log
               WHERE tail_number = uf.tail_number AND source = 'united' AND tail_confirmed = 1
                 AND ${CLEAN_OBSERVATION_WHERE} AND checked_at <= ?
@@ -9000,6 +9171,58 @@ export function takeListingTurnFromVerifier(
   return turn;
 }
 
+/** last_check_error of a tail whose turn passed without a check. */
+const UNREAD_TURN = "Not checked: united.com refuses us";
+
+/**
+ * Discovery looked a due tail's flights up, and united.com, which is refusing
+ * us, was not asked about it. The next turn comes where a check that changed
+ * nothing would have put it, so the flights are looked up at their usual pace
+ * (a jet leaving its fit line shows in them). No verdict, date or reading is
+ * written, and the tail's check is still owed: see makeUnreadTurnsDue.
+ *
+ * The run of failed looks neither grows nor ends, so a jet back from storage
+ * still gets its week of daily reads. It is never left at 0, which says that
+ * the last look read the page: applySheetFitLabels would then move a labelled
+ * tail up again at every hourly read.
+ */
+export function passUnreadTurn(
+  db: Database,
+  plane: FleetAircraft,
+  opts: { awaitingSettle: boolean },
+  now = unixNow()
+): void {
+  const delay = discoveryRecheckDelaySecs(
+    db,
+    plane.tail_number,
+    { ...plane, airline: "UA" },
+    {
+      starlinkStatus: plane.starlink_status,
+      needsMoreObs: plane.starlink_status !== "negative",
+      awaitingSettle: opts.awaitingSettle,
+    },
+    plane.rts_until ?? null,
+    now
+  );
+  db.query(
+    `UPDATE united_fleet
+     SET next_check_after = ?, check_attempts = MAX(check_attempts, 1), last_check_error = ?
+     WHERE tail_number = ? AND airline = 'UA'`
+  ).run(now + jitteredRecheck(delay), UNREAD_TURN, plane.tail_number);
+}
+
+/**
+ * united.com answers again: every tail that passed a turn unread is due now,
+ * not at its next turn, which for a tail without Starlink can be weeks away.
+ * The check budget spreads the reads.
+ */
+export function makeUnreadTurnsDue(db: Database, now = unixNow()): void {
+  db.query(
+    `UPDATE united_fleet SET next_check_after = MIN(next_check_after, ?), last_check_error = NULL
+     WHERE airline = 'UA' AND last_check_error = ?`
+  ).run(now, UNREAD_TURN);
+}
+
 /**
  * Update fleet verification result
  */
@@ -9100,23 +9323,13 @@ export function updateFleetVerificationResult(
  * Marks spreadsheet planes as confirmed Starlink
  */
 export function syncSpreadsheetToFleet(db: Database, airline: string): number {
-  const now = unixNow();
   let synced = 0;
 
-  const spreadsheetPlanes = db
-    .query(`
+  const listStmt = db.query(`
     SELECT TailNumber, aircraft, OperatedBy, fleet, verified_wifi
     FROM starlink_planes
     WHERE airline = ?
-  `)
-    .all(airline) as Array<{
-    TailNumber: string;
-    aircraft: string;
-    OperatedBy: string;
-    fleet: string;
-    verified_wifi: string | null;
-  }>;
-
+  `);
   const existsStmt = db.query(
     "SELECT id, starlink_status, fleet, airline FROM united_fleet WHERE tail_number = ?"
   );
@@ -9156,6 +9369,18 @@ export function syncSpreadsheetToFleet(db: Database, airline: string): number {
   }> = [];
 
   const sync = db.transaction(() => {
+    // Read under the write lock, and the clock with it: a plane that the
+    // previous deploy's process settles while this one waits is copied as it
+    // stands now, and its reading isn't taken for one of the future, which
+    // leaveFindToDiscovery would pass over and the find go unannounced.
+    const now = unixNow();
+    const spreadsheetPlanes = listStmt.all(airline) as Array<{
+      TailNumber: string;
+      aircraft: string;
+      OperatedBy: string;
+      fleet: string;
+      verified_wifi: string | null;
+    }>;
     for (const plane of spreadsheetPlanes) {
       // NULL verified_wifi means unverified — must map to 'unknown', not
       // 'negative'. The UPDATE CASE guard bootstraps unknown→this value, so
@@ -9223,7 +9448,7 @@ export function syncSpreadsheetToFleet(db: Database, airline: string): number {
       }
     }
   });
-  sync();
+  sync.immediate();
 
   for (const t of transitions) emitFleetStatusChange(t.prev, t.next);
 
@@ -9563,21 +9788,33 @@ export function replaceFleetProgress(
   })();
 }
 
-/** Replace one segment's per-tail pipeline rows. Segment-scoped so a segment
- * whose color parse failed validation keeps nothing stale from the last run
- * while untouched segments keep serving. */
+/** Note when each stored pipeline row was read, before a write that may remove
+ * it: insertPipelineEvents asks when a tail was last in a state. */
+export function rememberPipelineStates(db: Database, airline: string): void {
+  db.query(`
+    INSERT INTO pipeline_last_seen (airline, tail, state, seen_at)
+    SELECT airline, tail, state, fetched_at FROM fleet_progress_tails WHERE airline = ?
+    ON CONFLICT(airline, tail, state) DO UPDATE SET seen_at = MAX(seen_at, excluded.seen_at)
+  `).run(airline);
+}
+
+/** Replace one segment's per-tail pipeline rows, all but those of `keep`: tails
+ * whose state this read could not settle. A kept row keeps its fetched_at, so
+ * readers that limit its age still do. */
 export function replaceFleetProgressTails(
   db: Database,
   airline: string,
   segment: string,
-  rows: Array<Omit<FleetProgressTailRow, "airline" | "fetched_at">>
+  rows: Array<Omit<FleetProgressTailRow, "airline" | "fetched_at">>,
+  keep: readonly string[] = []
 ): void {
   const now = unixNow();
   db.transaction(() => {
-    db.query("DELETE FROM fleet_progress_tails WHERE airline = ? AND segment = ?").run(
-      airline,
-      segment
-    );
+    rememberPipelineStates(db, airline);
+    db.query(
+      `DELETE FROM fleet_progress_tails
+       WHERE airline = ? AND segment = ? AND tail NOT IN (SELECT value FROM json_each(?))`
+    ).run(airline, segment, JSON.stringify(keep));
     for (const r of rows) {
       db.query(`
         INSERT OR REPLACE INTO fleet_progress_tails
@@ -9612,9 +9849,19 @@ export function getFleetProgressTails(
   return rows.map((r) => ({ ...r, mod_location: workbookStation(r.mod_location) }));
 }
 
-/** Record pipeline transitions, skipping any (tail, event) already seen in the
- * last 14 days — a tail flapping in and out of the sheet (or a state failing
- * the count gate for a day) must not re-announce itself. */
+/** A tail that some read had in a state this recently has not newly come to it. */
+const PIPELINE_AWAY_SECS = 30 * DAY_SEC;
+
+const PIPELINE_EVENT_STATES: Record<PipelineEventRow["event"], FleetProgressTailState[]> = {
+  queued: ["scheduled", "in_mod", "verification_needed"],
+  entered_mod: ["in_mod"],
+  to_verification: ["verification_needed"],
+};
+
+/** Record pipeline transitions, skipping any that is no news: the same (tail,
+ * event) was recorded in the last 14 days, or a read had the tail there within
+ * PIPELINE_AWAY_SECS. A tail that a read misses is not told again when the
+ * next one has it back, however long ago it first came. */
 export function insertPipelineEvents(
   db: Database,
   airline: string,
@@ -9631,6 +9878,19 @@ export function insertPipelineEvents(
         )
         .get(airline, e.tail, e.event, cutoff);
       if (dupe) continue;
+      const wasThere = db
+        .query(
+          `SELECT 1 FROM pipeline_last_seen
+           WHERE airline = ? AND tail = ? AND seen_at > ?
+             AND state IN (SELECT value FROM json_each(?))`
+        )
+        .get(
+          airline,
+          e.tail,
+          now - PIPELINE_AWAY_SECS,
+          JSON.stringify(PIPELINE_EVENT_STATES[e.event])
+        );
+      if (wasThere) continue;
       db.query(`
         INSERT INTO pipeline_events (airline, tail, type_code, segment, event, mod_location, observed_at)
         VALUES (?, ?, ?, ?, ?, ?, ?)

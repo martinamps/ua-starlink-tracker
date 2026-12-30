@@ -229,6 +229,9 @@ describe("the rows the script draws", () => {
     expect(tripDay("2027-01-06", "2026-12-31")).toBe("Jan 6, 2027");
     expect(tripDay("2027-01-06", "2027-01-01")).toBe("Jan 6");
     expect(tripDay("2026-12-31", "2027-01-01")).toBe("Dec 31, 2026");
+    // "Dec 5" pasted in January is read as the one ahead, eleven months on:
+    // the same year, and nobody's first reading of a bare Dec 5.
+    expect(tripDay("2027-12-05", "2027-01-02")).toBe("Dec 5, 2027");
   });
 
   test("what the text says is escaped, never markup", () => {

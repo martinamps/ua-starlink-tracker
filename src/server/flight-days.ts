@@ -59,6 +59,8 @@ export function flightDays(q: {
   /** Those expected on either side of the lead, of a number that flies several
    * legs: a day that names one leg's answer names the leg we have none for. */
   otherLegs: readonly UnheldDeparture[];
+  /** The leg the page was asked about, when it was: see FlightDay. */
+  leg?: FlightDay["leg"];
   /** The legs listed as cancelled on a local date. */
   cancelledOn: (date: string) => readonly CancelledLeg[];
 }): FlightDay[] {
@@ -148,6 +150,7 @@ export function flightDays(q: {
       {
         date,
         zone: departures[0]?.zone ?? opening.zone,
+        ...(q.leg !== undefined ? { leg: q.leg } : {}),
         departures: departures.map(({ date: _d, zone: _z, ...d }) => d),
       },
     ];

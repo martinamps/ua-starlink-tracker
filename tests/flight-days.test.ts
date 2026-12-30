@@ -288,6 +288,26 @@ describe("the lines on the page", () => {
   const hold = (d: Database, tail: string, at: number, dep = "DEN", arr = "EWR") =>
     addFlight(d, tail, FN, dep, at, { arrivalAirport: arr, lastUpdated: NOW - 1800 });
 
+  /** A plane that a look-up named for the day, kept in our log. */
+  const found = (d: Database, tail: string, at: number, dep = "DEN", arr = "EWR") =>
+    logFlightAssignments(
+      d,
+      "UA",
+      tail,
+      [
+        {
+          flight_number: FN,
+          departure_airport: dep,
+          arrival_airport: arr,
+          departure_time: at,
+          arrival_time: at + 3 * HOUR,
+        },
+      ],
+      NOW - 1800,
+      NOW - 1800,
+      "lookup"
+    );
+
   async function page(d: Database, path = `/check-flight/${FN}`, host = UA_HOST) {
     const res = await createApp(d).dispatch(req(path, host));
     const html = (await res.text()).replace(/<!-- -->/g, "");
@@ -305,10 +325,13 @@ describe("the lines on the page", () => {
   test("two days that differ: each answer behind its own day, under the heading", async () => {
     const d = seeded();
     hold(d, "N601UX", TODAY);
-    hold(d, "N202UA", TODAY + DAY);
+    found(d, "N202UA", TODAY + DAY);
     const p = await page(d);
     expect(p.lines[0]).toMatch(/^Friday Dec 4: Yes/);
-    expect(p.lines[1]).toMatch(/^Saturday Dec 5: No/);
+    // The no that a look-up stored, which that day's own page opens with.
+    expect(p.lines[1]).toMatch(/^Saturday Dec 5: No\b(?!t known)/);
+    expect(p.list).not.toContain("Check Saturday");
+    expect((await page(d, `/check-flight/${FN}/2026-12-05`)).html).toMatch(/<h2[^>]*>No\b/);
     expect(p.lines[2]).toMatch(/^Other dates: .*Choose your day$/);
     const header = p.html.slice(p.html.indexOf("<h1"), p.html.indexOf("</header>"));
     // A green yes, for today, was read first by people who fly tomorrow.
@@ -325,7 +348,7 @@ describe("the lines on the page", () => {
     expect(p.html).toMatch(/<div data-nosnippet="[^"]*"><ul id="flight-days"/);
   });
 
-  test("tomorrow not held: the line says so and leads to that day's check, with nothing looked up", async () => {
+  test("tomorrow not held: the chance that day's page gives, and a link to its check, with nothing looked up", async () => {
     const d = seeded();
     hold(d, "N601UX", TODAY);
     let looked = 0;
@@ -338,8 +361,12 @@ describe("the lines on the page", () => {
       return [];
     });
     const p = await page(d);
-    expect(p.lines[1]).toBe("Saturday Dec 5: Not known yet Check Saturday, Dec 5");
+    const chance = p.lines[1].match(/^Saturday Dec 5: (About \d+% chance) Check Saturday, Dec 5$/);
+    expect(chance).not.toBeNull();
     expect(p.list).toContain(`href="/check-flight/${FN}/2026-12-05"`);
+    expect((await page(d, `/check-flight/${FN}/2026-12-05`)).html).toContain(
+      `${chance?.[1]} ${FN}`
+    );
     expect(looked).toBe(0);
   });
 
@@ -368,7 +395,7 @@ describe("the lines on the page", () => {
     hold(d, "N601UX", TODAY);
     const p = await page(d);
     expect(p.lines[0]).toMatch(
-      /^Friday Dec 4: Denver to Newark Yes.* Newark to Boston Not known yet Check Dec 4$/
+      /^Friday Dec 4: Denver to Newark Yes.* Newark to Boston (About )?[<>]?\d+% chance Check Dec 4$/
     );
     expect(p.list).toContain(
       `href="/check-flight/${FN}/2026-12-04?origin=EWR&amp;destination=BOS"`
@@ -382,6 +409,26 @@ describe("the lines on the page", () => {
     const p = await page(d, `/check-flight/${FN}?origin=EWR&destination=BOS`);
     expect(p.lines[0]).toMatch(/^Friday Dec 4: Yes, as planned now( Newark to Boston)?$/);
     expect(p.list).not.toContain("Denver");
+  });
+
+  test("one airport asked: tomorrow's line is for its leg, and never another's answer", async () => {
+    const d = seeded();
+    hold(d, "N601UX", TODAY);
+    for (const back of [2, 3]) {
+      found(d, "N601UX", TODAY - back * DAY);
+      found(d, "N601UX", TODAY - back * DAY + 6 * HOUR, "EWR", "BOS");
+    }
+    found(d, "N202UA", TODAY + DAY + 6 * HOUR, "EWR", "BOS");
+    const p = await page(d, `/check-flight/${FN}?origin=DEN`);
+    expect(p.lines[1]).toMatch(/^Saturday Dec 5: .*chance Check Saturday, Dec 5$/);
+    expect(p.list).toContain(
+      `href="/check-flight/${FN}/2026-12-05?origin=DEN&amp;destination=EWR"`
+    );
+
+    // Two legs from that airport: no telling which, so the line only links.
+    hold(d, "N601UX", TODAY + 3 * HOUR, "DEN", "BOS");
+    const either = await page(d, `/check-flight/${FN}?origin=DEN`);
+    expect(either.lines[1]).toBe("Saturday Dec 5: Not known yet Check Saturday, Dec 5");
   });
 
   test("a departure listed as cancelled says so on its day", async () => {

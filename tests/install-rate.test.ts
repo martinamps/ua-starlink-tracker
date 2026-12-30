@@ -92,6 +92,23 @@ describe("computeInstallRate", () => {
     expect(stats.paceMonthly).toBe(28); // (30+24+30)/3 — the June 99 never counts
   });
 
+  test("a list gone quiet keeps the months it covers in full", () => {
+    const opts = {
+      daily: daily(["2026-02", 30], ["2026-03", 24], ["2026-04", 30], ["2026-05", 3]),
+      equipped: 500,
+      total: 1400,
+      targets: [TARGET],
+      nowMs: NOW,
+    };
+    const joining = computeInstallRate(opts);
+    expect(joining.paceMonthly).toBe(19); // (24+30+3)/3
+    expect(paceWindowSpan(joining)).toBe("Mar–May 2026");
+    const quiet = computeInstallRate({ ...opts, quietSince: "2026-05-04" });
+    expect(quiet.paceMonthly).toBe(28); // (30+24+30)/3: May stopped on its 4th
+    expect(paceWindowSpan(quiet)).toBe("Feb–Apr 2026");
+    expect(quiet.projections[0].remaining).toBe(joining.projections[0].remaining);
+  });
+
   test("on-track projection lands before the deadline", () => {
     const stats = computeInstallRate({
       daily: daily(["2026-03", 100], ["2026-04", 100], ["2026-05", 100]),
@@ -640,6 +657,7 @@ describe("/install-rate with a day of late listings", () => {
     }
     for (let i = 0; i < 30; i++)
       list(new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth() - 1, 28)));
+    list(now); // the list is still growing, whatever day of the month this runs
     for (let i = n; i < 1000; i++)
       addFleet(db, `N${50000 + i}`, "negative", { verifiedWifi: "Viasat" });
     const meta = db.query("INSERT OR REPLACE INTO meta (key, value) VALUES (?, ?)");

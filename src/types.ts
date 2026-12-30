@@ -129,6 +129,14 @@ export interface ReportedInstall extends RecentInstall {
   /** DateFound is a bulk import's day, not a find, so the listing may be older
    * (TailListing.foundApprox's rule). Set only where asked for: the page panel. */
   found_approx?: boolean;
+  /** Unix seconds when the sheet's listing that stands was first read; null on
+   * one from before that was kept. Set only for the page panel, as are the next two. */
+  listed_at?: number | null;
+  /** On its first day on the sheet, never listed before (listingsOnFirstDay). */
+  first_day?: boolean;
+  /** Unix seconds of our copy of the progress workbook that has the plane in
+   * the shop or awaiting verification; null when our newest copy doesn't. */
+  workbook_read_at?: number | null;
 }
 
 /** A newly equipped tail's first observed revenue departure (first_flights). */

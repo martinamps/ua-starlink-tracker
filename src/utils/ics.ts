@@ -49,6 +49,8 @@ export type WatchVerdict =
       /** Too many such answers break for this one to be told as a fact: why
        * (ahead-shares.ts). The title then says "planned", as the page does. */
       planned?: string;
+      /** A schedule read long ago (ahead-shares.ts), said where `planned` doesn't. */
+      oldRead?: string;
       tail: string;
       aircraft: string | null;
       confidence: "verified" | "type" | "likely";
@@ -66,6 +68,8 @@ export type WatchVerdict =
       state: "no";
       /** As a yes's `planned`: the title then says "so far". */
       soFar?: string;
+      /** As a yes's, beside `soFar`. */
+      oldRead?: string;
       tail: string | null;
       aircraft: string | null;
       wifi: string | null;
@@ -122,9 +126,15 @@ export interface WatchIcsInput {
   verdict: WatchVerdict;
   history: readonly AssignmentLogRow[];
   alternatives: readonly SameDayAlternative[];
-  /** A yes for some of the date's legs: the ones it covers, and the rest. */
+  /** A yes for some of the date's legs, or for legs on different planes: the
+   * ones it covers, and the rest. */
   partial?: {
-    covered: readonly { origin: string; destination: string; tail: string }[];
+    covered: readonly {
+      origin: string;
+      destination: string;
+      tail: string;
+      aircraft?: string | null;
+    }[];
     others: DayLeg[];
   };
   /** The leg the address asked for. */
@@ -312,6 +322,20 @@ function coveredLegs(partial: PartialYes, arrow: string): string {
     .join(" and ");
 }
 
+/** The planes of a yes, each with its leg where there are several. */
+function namedPlanes(
+  yes: Extract<WatchVerdict, { state: "yes" }>,
+  partial: PartialYes | undefined
+): string {
+  const named = (tail: string, aircraft: string | null | undefined) =>
+    `${tail}${aircraft ? ` (${aircraft})` : ""}`;
+  return partial && !onePlane(partial)
+    ? partial.covered
+        .map((l) => `${named(l.tail, l.aircraft)} on ${l.origin} → ${l.destination}`)
+        .join(", ")
+    : named(yes.tail, yes.aircraft);
+}
+
 /** A yes for some legs says which in the title, which a traveller on another one reads too. */
 function partialTitle(partial: PartialYes): string {
   const rest = partial.others.map((l) => {
@@ -394,11 +418,12 @@ export function watchDescription(input: WatchIcsInput): string[] {
       break;
     case "yes":
       lines.push(
-        `${verdict.planned ? "Planned aircraft" : "Aircraft"}: ${verdict.tail}${verdict.aircraft ? ` (${verdict.aircraft})` : ""} — ${verdict.typed ?? `Starlink ${verdict.confidence === "verified" ? "verified" : (verdict.listedStatus ?? "listed, not yet verified")}.`}`
+        `${verdict.planned ? "Planned aircraft" : "Aircraft"}: ${namedPlanes(verdict, input.partial)} — ${verdict.typed ?? `Starlink ${verdict.confidence === "verified" ? "verified" : (verdict.listedStatus ?? "listed, not yet verified")}.`}`
       );
       if (verdict.probably?.why) lines.push(verdict.probably.why);
       if (verdict.planned) lines.push(verdict.planned);
-      if (input.partial) {
+      if (verdict.oldRead) lines.push(verdict.oldRead);
+      if (input.partial && input.partial.others.length > 0) {
         lines.push(
           notWholeFlight(
             input.partial,
@@ -415,6 +440,7 @@ export function watchDescription(input: WatchIcsInput): string[] {
       );
       if (verdict.unconfirmed) lines.push(`${verdict.unconfirmed} ${UNCONFIRMED_ADVICE}`);
       if (verdict.soFar) lines.push(verdict.soFar);
+      if (verdict.oldRead) lines.push(verdict.oldRead);
       if (verdict.part) {
         const { leg, rest } = verdict.part;
         lines.push(`That is the ${leg} leg only.${rest ? ` ${rest}` : ""}`);

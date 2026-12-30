@@ -7,6 +7,8 @@ import { closeFR24Transport } from "./src/api/fr24-browser-transport";
 import {
   archivePastDepartures,
   expirePassengerDedupeKeys,
+  keepSideFiles,
+  keepSortsInMemory,
   metaJobStamps,
   migrate,
   openDatabase,
@@ -81,7 +83,9 @@ const JOBS_ENABLED = process.env.DISABLE_JOBS !== "1";
 
 // One handle for the server and every in-process job; migrations run once, here.
 const db = openDatabase();
+keepSideFiles(db);
 migrate(db);
+keepSortsInMemory(db);
 // After the open, so the database's side files exist; before any job launches a browser.
 prepareCheckingBrowser({
   dbPath: DB_PATH,

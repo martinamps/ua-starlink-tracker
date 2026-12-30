@@ -154,7 +154,7 @@ browserDescribe(
         });
         try {
           await page.goto(`${origin}/`, { waitUntil: "load" });
-          await expect(line(page).isHidden()).resolves.toBe(true);
+          expect(await line(page).isHidden()).toBe(true);
           const first = await stored(page);
           expect(first?.prev).toBeUndefined();
           expect(first?.cur.day).toMatch(/^\d{4}-\d{2}-\d{2}$/);
@@ -167,26 +167,24 @@ browserDescribe(
             last: now - 2 * 3_600_000,
           });
           await page.reload({ waitUntil: "load" });
-          await expect(line(page).isVisible()).resolves.toBe(true);
+          expect(await line(page).isVisible()).toBe(true);
           const words = (await line(page).innerText()).trim();
           // One more on that day, two the day after it, three today.
           expect(words).toBe(
             `6 more planes got Starlink since your last visit on ${saidDay(before, now)}.`
           );
-          await expect(line(page).locator("a").getAttribute("href")).resolves.toBe(
-            "/newly-equipped#since"
-          );
+          expect(await line(page).locator("a").getAttribute("href")).toBe("/newly-equipped#since");
 
           await page.goto(`${origin}/fleet`, { waitUntil: "load" });
-          await expect(line(page).isVisible()).resolves.toBe(true);
-          await expect(line(page).innerText()).resolves.toBe(words);
+          expect(await line(page).isVisible()).toBe(true);
+          expect(await line(page).innerText()).toBe(words);
 
           // A new visit with nothing found since the last: no line.
           const state = await stored(page);
           if (!state) throw new Error("no stored visit");
           await setStored(page, { ...state, last: Date.now() - 2 * 3_600_000 });
           await page.goto(`${origin}/`, { waitUntil: "load" });
-          await expect(line(page).isHidden()).resolves.toBe(true);
+          expect(await line(page).isHidden()).toBe(true);
 
           // Nothing about the line was sent: no API call, no count naming it.
           expect(asked).toEqual([]);
@@ -227,7 +225,7 @@ browserDescribe(
             last: now - 2 * 3_600_000,
           });
           await page.reload({ waitUntil: "load" });
-          await expect(line(page).isVisible()).resolves.toBe(true);
+          expect(await line(page).isVisible()).toBe(true);
           await page.waitForTimeout(400);
           spy.mockClear();
           beacons = [];

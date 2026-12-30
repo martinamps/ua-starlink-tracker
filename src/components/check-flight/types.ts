@@ -1,6 +1,6 @@
 import type { AheadNote } from "../../airlines/ahead-shares";
 import type { StarlinkBasis } from "../../airlines/starlink-basis";
-import type { LatestFlight } from "../../api/latest-flights";
+import type { CoveredFlight, LatestFlight } from "../../api/latest-flights";
 import type { OddsNote } from "../../api/odds-note";
 import type {
   AssignedLeg,
@@ -9,6 +9,7 @@ import type {
   RouteDropped,
   RouteNext,
 } from "../../client/flight-answer";
+import type { NextFlightAnswer } from "../../client/next-flight";
 import type { RouteUnread } from "../../observability/view-words";
 import type { TypeOutlookRef } from "../outlook-copy";
 import type { UnseenFlight } from "./unseen";
@@ -16,10 +17,15 @@ import type { UnseenFlight } from "./unseen";
 export interface FlightRouteFact {
   departure_airport: string;
   arrival_airport: string;
+  /** 0 where the count is unknown or behind: the row then says no number. */
   times: number;
   dur_sec: number | null;
   /** Newest evidence for this leg (unix seconds); null when the row carries none. */
   last_seen_at: number | null;
+  /** The same as YYYY-MM-DD at the departure airport, the day the latest flights
+   * give a departure. Only on a row `routesFlown` dates by a departure;
+   * the list works out the others' (lastSeenDay). */
+  last_seen_on?: string | null;
   /** Whether /route-planner/{dep}/{arr} serves; false renders the pair unlinked. */
   linkable: boolean;
 }
@@ -45,6 +51,8 @@ export interface FlightUpcomingDeparture {
   /** It passes on our list alone, at an airline whose yes says so (yesBasis). */
   likely?: boolean;
   wifiLabel: string;
+  /** When the schedule row that names the plane was read; absent on a stored no. */
+  last_updated?: number;
 }
 
 /** The next departure our own rows name an aircraft for, with that aircraft's
@@ -157,8 +165,19 @@ export interface FlightDay {
   date: string;
   /** IANA zone the date is read in. */
   zone: string;
+  /** The leg the page was asked about, which its day's page is asked about too.
+   * Null where one airport was given and more than one leg, or none, has it. */
+  leg?: { origin: string; destination: string } | null;
   /** Soonest first; empty for a day we hold nothing for. */
   departures: DayDeparture[];
+}
+
+/** What a day's own page answers, worded for its line on the undated page. */
+export interface DaySaid {
+  word: string;
+  /** Set where that page's answer is settled without another look-up: a plane,
+   * every plane alike, or a cancelled flight. Absent beside odds. */
+  found?: NextFlightAnswer;
 }
 
 /** Server-assembled facts for a /check-flight/{fn} permalink — the page's
@@ -229,6 +248,9 @@ export interface FlightFacts {
   /** Newest check that found Starlink on this number: a check time, not a departure. */
   lastStarlink: { tail: string; checked_at: number } | null;
   routes: FlightRouteFact[];
+  /** Set on a page opened for one leg alone: that leg as the page may name it,
+   * null where the number isn't seen to fly it (askedLegFlown). */
+  askedLeg?: { origin?: string; destination?: string } | null;
   upcoming: FlightUpcomingDeparture[];
   /** The soonest departure whose aircraft's status is settled: the first
    * slot's, or a logged lookup's where that departs sooner. */
@@ -239,6 +261,9 @@ export interface FlightFacts {
   /** The undated page's first lines, a day each: that of the departure it
    * opens with, and the one after. Set on that page only. */
   days?: FlightDay[];
+  /** What each day's own page says for the lines `days` holds no plane for, by
+   * that page's address (src/server/day-said.ts). */
+  daySaid?: Record<string, DaySaid>;
   /** Other marketing flight numbers on this flight's primary route — sibling
    * permalinks, so the corpus links laterally instead of only via /routes. */
   siblings: string[];
@@ -256,6 +281,13 @@ export interface FlightFacts {
   /** The number's latest departures, newest first, with the plane last seen
    * on each: the departures its odds rest on. Page only, history model only. */
   latestFlights?: LatestFlight[];
+  /** The flights the number covers now, whichever one was asked about. */
+  covers?: CoveredFlight[];
+  /** Those of them the page was asked about: all, but for ?origin=&destination=. */
+  coversAsked?: CoveredFlight[];
+  /** `routes`, the first few of the route cache, with the flights of `covers`
+   * they lack: what the page lists. */
+  routesFlown?: FlightRouteFact[];
   /** The odds are priced from one leg's departures, those latestFlights lists. */
   oddsFromLatest?: boolean;
   /** The leg the undated page was asked about (?origin=&destination=), set
@@ -378,8 +410,8 @@ export interface PlaneSwap {
   toStarlink: boolean;
   fromStarlink: boolean | null;
   change: SwapStarlinkChange;
-  /** One of the two counts on a listing our checks haven't verified. */
-  probably?: true;
+  /** Which of the two count on a listing our checks haven't verified. */
+  probably?: "from" | "to" | "both";
   /** `to` is on our list alone, at an airline whose yes says so (yesBasis). */
   likely?: true;
   /** The swapped leg's airports (IATA), set only when the flight flies more

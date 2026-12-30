@@ -29,8 +29,6 @@ const names = (rows: readonly FreeTermsRow[]) => {
     : `${list.slice(0, -1).join(", ")} and ${list[list.length - 1]}`;
 };
 
-const airlines = (n: number) => `${fmt(n)} ${n === 1 ? "airline" : "airlines"}`;
-
 /** The whole question in one line, counted from the rows below it so the
  * line can never say more than the rows do. */
 export function freeTermsAnswer(rows: readonly FreeTermsRow[] = freeTermsFlying()): string {
@@ -41,26 +39,26 @@ export function freeTermsAnswer(rows: readonly FreeTermsRow[] = freeTermsFlying(
   const signIn = of("sign-in");
   const some = of("some");
   const unstated = of("unstated");
-  const unsettled = of("unsettled");
   const parts = [
-    noLogin.length > 0 &&
-      `${fmt(noLogin.length)} ${noLogin.length === 1 ? "says" : "say"} in words that it is free with no login (${names(noLogin)})`,
+    noLogin.length > 0 && `with no login on ${fmt(noLogin.length)} (${names(noLogin)})`,
     noSignup.length > 0 &&
-      `${names(noSignup)} that it is free with no sign-up, after a portal step that takes details from your boarding pass`,
+      `with no sign-up on ${fmt(noSignup.length)}, where you give your name and seat number (${names(noSignup)})`,
     account.length > 0 &&
-      `${fmt(account.length)} that it is free once you sign in with a loyalty or airline account`,
+      `once you sign in with a loyalty or airline account on ${fmt(account.length)}`,
     signIn.length > 0 &&
-      `${names(signIn)} that it is free after a sign-in that takes an email address or a frequent flyer number`,
-    some.length > 0 && `${names(some)} that it is free only for some passengers`,
-    unstated.length > 0 &&
-      `${fmt(unstated.length)} call it free without saying whether you need an account`,
+      `after a sign-in that takes an email address or a frequent flyer number on ${names(signIn)}`,
+    some.length > 0 && `only for some passengers on ${names(some)}`,
   ].filter((p): p is string => Boolean(p));
   const counted =
     parts.length < 2
       ? (parts[0] ?? "")
-      : `${parts.slice(0, -1).join(", ")}, and ${parts[parts.length - 1]}`;
-  return `It depends on the airline. Of the ${airlines(rows.length)} flying Starlink whose terms we hold, ${counted}.${
-    unsettled.length > 0 ? ` For ${names(unsettled)} our sources leave it open.` : ""
+      : `${parts.slice(0, -1).join("; ")}; and ${parts[parts.length - 1]}`;
+  // "By the statements cited": some rows rest on a report, so "the airline
+  // says" would claim more than they hold.
+  return `It depends on the airline. We hold terms for ${fmt(rows.length)} airlines and airline groups flying Starlink. By the statements cited here, it is free ${counted}.${
+    unstated.length > 0
+      ? ` The other ${fmt(unstated.length)} call it free without saying whether you need an account.`
+      : ""
   }`;
 }
 
@@ -87,7 +85,7 @@ export function freeTermsFaq(rows: readonly FreeTermsRow[] = freeTermsFlying()):
             q: "Does any airline say Starlink is free with no login?",
             a: `By the statements listed here, ${names(noLogin)} ${noLogin.length === 1 ? "says" : "say"} so in words, as of the dates in ${noLogin.length === 1 ? "its row" : "their rows"}.${
               noSignup.length > 0
-                ? ` ${names(noSignup)} ${noSignup.length === 1 ? "says" : "say"} there is no sign-up, and that the portal asks for details from your boarding pass.`
+                ? ` ${names(noSignup)} ${noSignup.length === 1 ? "has" : "have"} no sign-up either, but passengers are asked for a name and seat number, by the sources in ${noSignup.length === 1 ? "its row" : "their rows"}.`
                 : ""
             }${
               unstated.length > 0
@@ -190,7 +188,7 @@ export default function FreeTermsPage({ site, pageLinks, currentPath }: FreeTerm
       <Section
         bare
         title="Airlines flying Starlink today"
-        dek="Each row is what the airline has said, as of the date in the row. Each source line says whether it is the airline's own statement or another publisher's report of it. Terms change, so a row is true for its date and may not be for yours."
+        dek="Each row is what the airline, or a named report on it, has said as of the date in the row. Each source line says whether it is the airline's own statement or another publisher's report of it. Terms change, so a row is true for its date and may not be for yours."
       >
         <TermsList rows={flying} />
       </Section>
@@ -199,7 +197,7 @@ export default function FreeTermsPage({ site, pageLinks, currentPath }: FreeTerm
         <Section
           bare
           title="Announced, not flying yet"
-          dek="Terms these airlines have stated for a Starlink service that has not started."
+          dek="Terms stated or reported for a Starlink service that has not started."
         >
           <TermsList rows={announced} />
         </Section>

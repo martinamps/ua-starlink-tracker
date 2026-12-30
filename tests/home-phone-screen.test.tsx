@@ -1,5 +1,5 @@
 /**
- * United's home on a phone: one menu row, one count, the date beside Check.
+ * United's home on a phone: one menu row, the count, the date beside Check.
  * Each saving is phone-only CSS; these hold that nothing left the HTML.
  */
 import { describe, expect, test } from "bun:test";
@@ -26,12 +26,13 @@ describe("home's first phone screen", () => {
     }
   });
 
-  test("United's panel still carries its count, hidden only on a phone", async () => {
+  test("United's panel shows its count and total on a phone too", async () => {
     const app = createApp(openSnapshot());
     const { status, text } = await bodyOf(app, "/", SITES.united.canonicalHost);
     expect(status).toBe(200);
     const stat = text.match(/<div id="starlink-stat">([\s\S]*?)<\/div>/)?.[1] ?? "";
-    expect(stat).toMatch(/max-sm:sr-only/);
+    // The heading gives the count without its total, so nothing here is an echo.
+    expect(stat).not.toContain("sr-only");
     expect(stat).toMatch(/United aircraft in the rollout/);
   });
 

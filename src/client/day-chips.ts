@@ -14,6 +14,43 @@ export function dayChipFor(value: string, now = new Date()): "today" | "tomorrow
   return "other";
 }
 
+const daysFrom = (today: string, day: string) => (Date.parse(day) - Date.parse(today)) / 86_400_000;
+
+/**
+ * The date meant by a month and day typed over a year the field already held.
+ * The forms open on today, so on New Year's Eve "01/02" lands on the January 2
+ * a year back, and on New Year's Day "12/30" on the December 30 a year ahead.
+ * A day over nine months back is taken as the one coming, and one further
+ * ahead than airlines sell (about 340 days) as the one just gone. Any other
+ * date stays, and so does one whose year isn't the held one: that year was
+ * chosen.
+ */
+export function settleTypedYear(value: string, held: string, today = localDay()): string {
+  if (value === held || value.slice(0, 4) !== held.slice(0, 4)) return value;
+  const off = daysFrom(today, value);
+  const farOff = off < -275 || off > 340;
+  // No neighbouring year has a February 29.
+  if (!farOff || value.endsWith("-02-29")) return value;
+  const near = `${Number(value.slice(0, 4)) + (off < 0 ? 1 : -1)}${value.slice(4)}`;
+  // A year wrong by more than the turn stays too.
+  return Math.abs(daysFrom(today, near)) <= 91 ? near : value;
+}
+
+/** Settles a date field's typed year as the form is sent, so the box, the
+ * answer and its address all show the date checked. Wire it before the
+ * handler that reads the date. */
+export function wireTypedYear(form: HTMLFormElement, date: HTMLInputElement): void {
+  let held = date.value;
+  form.addEventListener("submit", () => {
+    const settled = settleTypedYear(date.value, held);
+    if (settled !== date.value) {
+      date.value = settled;
+      date.dispatchEvent(new Event("change", { bubbles: true }));
+    }
+    held = date.value;
+  });
+}
+
 type Plausible = (event: string, options: { props: Record<string, string> }) => void;
 
 /**

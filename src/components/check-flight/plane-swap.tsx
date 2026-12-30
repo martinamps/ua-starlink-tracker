@@ -13,9 +13,11 @@ const CHANGE_PILL: Record<"gained" | "lost", { tone: Tone; label: string }> = {
  * The answer card already carries the page's one "can be swapped" caveat. */
 function sameLine(swap: PlaneSwap): string | null {
   if (swap.change !== "same") return null;
-  return swap.toStarlink
-    ? `Both ${swap.from} and ${swap.to} ${swap.probably ? "probably " : swap.likely ? "likely " : ""}have Starlink.`
-    : `Neither ${swap.from} nor ${swap.to} has Starlink.`;
+  const { from, to, probably } = swap;
+  if (!swap.toStarlink) return `Neither ${from} nor ${to} has Starlink.`;
+  if (probably === "from") return `${to} has Starlink, and ${from} probably does.`;
+  if (probably === "to") return `${from} has Starlink, and ${to} probably does.`;
+  return `Both ${from} and ${to} ${probably ? "probably " : swap.likely ? "likely " : ""}have Starlink.`;
 }
 
 /** Every plane in the order the log saw them, the current one last: "N1 first.
@@ -37,13 +39,22 @@ function subject(swap: PlaneSwap): string {
     : `The leg from ${airportCityWithCode(leg.dep)}`;
 }
 
-/** One short note over the answer: the aircraft our log saw change on this
+/** One short note beside the answer: the aircraft our log saw change on this
  * departure. A second leg's note takes its own id, so no two share one. */
-export function PlaneSwapNote({ swap, id = "plane-swap" }: { swap: PlaneSwap; id?: string }) {
+export function PlaneSwapNote({
+  swap,
+  id = "plane-swap",
+  below = false,
+}: {
+  swap: PlaneSwap;
+  id?: string;
+  /** Under the answer card instead of over it. */
+  below?: boolean;
+}) {
   const pill = swap.change === "gained" || swap.change === "lost" ? CHANGE_PILL[swap.change] : null;
   const same = sameLine(swap);
   return (
-    <Panel pad="sm" id={id} className="mb-3 text-sm">
+    <Panel pad="sm" id={id} className={`${below ? "mt-3" : "mb-3"} text-sm`}>
       <p className="flex flex-wrap items-center gap-x-2 gap-y-1 text-secondary">
         <span className="font-semibold text-primary">Plane changed</span>
         {pill &&

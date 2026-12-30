@@ -471,7 +471,7 @@ describe("a flight number with no history prints one percent everywhere", () => 
         } as never,
         false
       );
-      return /Nonstop baseline: ~(\S+) Starlink/.exec(out.innerHTML)?.[1];
+      return /Nonstop: ~(\S+) Starlink/.exec(out.innerHTML)?.[1];
     };
     expect(line(0.297, 0)).toBe("29%");
     expect(line(0.297, 6)).toBe("30%");

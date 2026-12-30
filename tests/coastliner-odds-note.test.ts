@@ -424,6 +424,19 @@ describe("in the first days (8 January 2027)", () => {
     }
   });
 
+  test("a list with no date keeps the note where every flight has its next plane", async () => {
+    for (const [to, city] of [
+      ["LAX", "Los Angeles"],
+      ["SFO", "San Francisco"],
+    ]) {
+      const list = await api(w, `/api/route-flights?origin=EWR&destination=${to}`);
+      expect(list.flights.every((f: { assignment: unknown }) => f.assignment !== null)).toBe(true);
+      const plan = await html(w, `/route-planner?origin=EWR&destination=${to}`);
+      expect(noteOf(plan)).toBe(board("Newark", city));
+      expect(noteOf(await html(w, `/route-planner/EWR/${to}`))).toBe(board("Newark", city));
+    }
+  });
+
   test("under an assigned departure, the note stands beside the odds for other dates", async () => {
     const page = await html(w, "/check-flight/UA2103");
     const text = readableText(page);
