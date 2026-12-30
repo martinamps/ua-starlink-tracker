@@ -77,6 +77,7 @@ import type {
   FleetPageData,
   FleetProgressRow,
   FleetProgressTailRow,
+  FleetProgressTailState,
   FleetSource,
   FleetStats,
   FleetTail,
@@ -844,6 +845,19 @@ export function setupTables(db: Database) {
       CREATE INDEX idx_pipeline_events_time ON pipeline_events(airline, observed_at DESC);
     `);
   }
+
+  // When a grid read last had each tail in each state. fleet_progress_tails
+  // holds only what the newest read says, so a tail that one read misses would
+  // look like an arrival to the next (rememberPipelineStates).
+  db.query(`
+    CREATE TABLE IF NOT EXISTS pipeline_last_seen (
+      airline TEXT NOT NULL,
+      tail TEXT NOT NULL,
+      state TEXT NOT NULL,
+      seen_at INTEGER NOT NULL,
+      PRIMARY KEY (airline, tail, state)
+    );
+  `).run();
 
   // Officially-reported fleet/Starlink figures from SEC filings, plus the
   // watcher's record of which filings have already been seen.
@@ -9758,21 +9772,33 @@ export function replaceFleetProgress(
   })();
 }
 
-/** Replace one segment's per-tail pipeline rows. Segment-scoped so a segment
- * whose color parse failed validation keeps nothing stale from the last run
- * while untouched segments keep serving. */
+/** Note when each stored pipeline row was read, before a write that may remove
+ * it: insertPipelineEvents asks when a tail was last in a state. */
+export function rememberPipelineStates(db: Database, airline: string): void {
+  db.query(`
+    INSERT INTO pipeline_last_seen (airline, tail, state, seen_at)
+    SELECT airline, tail, state, fetched_at FROM fleet_progress_tails WHERE airline = ?
+    ON CONFLICT(airline, tail, state) DO UPDATE SET seen_at = MAX(seen_at, excluded.seen_at)
+  `).run(airline);
+}
+
+/** Replace one segment's per-tail pipeline rows, all but those of `keep`: tails
+ * whose state this read could not settle. A kept row keeps its fetched_at, so
+ * readers that limit its age still do. */
 export function replaceFleetProgressTails(
   db: Database,
   airline: string,
   segment: string,
-  rows: Array<Omit<FleetProgressTailRow, "airline" | "fetched_at">>
+  rows: Array<Omit<FleetProgressTailRow, "airline" | "fetched_at">>,
+  keep: readonly string[] = []
 ): void {
   const now = unixNow();
   db.transaction(() => {
-    db.query("DELETE FROM fleet_progress_tails WHERE airline = ? AND segment = ?").run(
-      airline,
-      segment
-    );
+    rememberPipelineStates(db, airline);
+    db.query(
+      `DELETE FROM fleet_progress_tails
+       WHERE airline = ? AND segment = ? AND tail NOT IN (SELECT value FROM json_each(?))`
+    ).run(airline, segment, JSON.stringify(keep));
     for (const r of rows) {
       db.query(`
         INSERT OR REPLACE INTO fleet_progress_tails
@@ -9807,9 +9833,19 @@ export function getFleetProgressTails(
   return rows.map((r) => ({ ...r, mod_location: workbookStation(r.mod_location) }));
 }
 
-/** Record pipeline transitions, skipping any (tail, event) already seen in the
- * last 14 days — a tail flapping in and out of the sheet (or a state failing
- * the count gate for a day) must not re-announce itself. */
+/** A tail that some read had in a state this recently has not newly come to it. */
+const PIPELINE_AWAY_SECS = 30 * DAY_SEC;
+
+const PIPELINE_EVENT_STATES: Record<PipelineEventRow["event"], FleetProgressTailState[]> = {
+  queued: ["scheduled", "in_mod", "verification_needed"],
+  entered_mod: ["in_mod"],
+  to_verification: ["verification_needed"],
+};
+
+/** Record pipeline transitions, skipping any that is no news: the same (tail,
+ * event) was recorded in the last 14 days, or a read had the tail there within
+ * PIPELINE_AWAY_SECS. A tail that a read misses is not told again when the
+ * next one has it back, however long ago it first came. */
 export function insertPipelineEvents(
   db: Database,
   airline: string,
@@ -9826,6 +9862,19 @@ export function insertPipelineEvents(
         )
         .get(airline, e.tail, e.event, cutoff);
       if (dupe) continue;
+      const wasThere = db
+        .query(
+          `SELECT 1 FROM pipeline_last_seen
+           WHERE airline = ? AND tail = ? AND seen_at > ?
+             AND state IN (SELECT value FROM json_each(?))`
+        )
+        .get(
+          airline,
+          e.tail,
+          now - PIPELINE_AWAY_SECS,
+          JSON.stringify(PIPELINE_EVENT_STATES[e.event])
+        );
+      if (wasThere) continue;
       db.query(`
         INSERT INTO pipeline_events (airline, tail, type_code, segment, event, mod_location, observed_at)
         VALUES (?, ?, ?, ?, ?, ?, ?)

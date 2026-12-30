@@ -15,8 +15,10 @@ import {
   getFleetProgressTails,
   insertPipelineEvents,
   metaJobStamps,
+  rememberPipelineStates,
   replaceFleetProgressTails,
 } from "../database/database";
+import { WORKBOOK_MARK_STANDS_SECS } from "../database/listing-rule";
 import { recordSyncOutcome } from "../database/source-health";
 import { unixNow } from "../database/sql/windows";
 import { COUNTERS, GAUGES, metrics, normalizeAirlineTag, withSpan } from "../observability";
@@ -65,6 +67,8 @@ export interface TailGridParse {
   rows: ProgressTailParsedRow[];
   /** States whose color tally disagreed with the summary rollup too much. */
   rejected: Array<{ state: string; parsed: number; expected: number | null }>;
+  /** Tails whose cell says that they are finished. */
+  finished: string[];
   /** Non-legend colors seen on tail cells, for drift logging. */
   unknownColors: Array<{ color: string; count: number }>;
   /** Tails in a Verification/station shared color that their column didn't settle. */
@@ -193,6 +197,7 @@ export function parseProgressTailGrid(
   const empty: TailGridParse = {
     rows: [],
     rejected: [],
+    finished: [],
     unknownColors: [],
     heldOut: [],
     listed: { types: [], tails: [] },
@@ -258,6 +263,7 @@ export function parseProgressTailGrid(
   // that is also an open station's waits for settleSharedColor.
   const tally = new Map<InternalState, number>();
   const candidates: ProgressTailParsedRow[] = [];
+  const finished: string[] = [];
   const unknown = new Map<string, number>();
   const seen = new Set<string>();
   const columnTally = new Map<number, Map<InternalState, number>>();
@@ -295,7 +301,10 @@ export function parseProgressTailGrid(
       colTally.set(state, (colTally.get(state) ?? 0) + 1);
       columnTally.set(col, colTally);
       tally.set(state, (tally.get(state) ?? 0) + 1);
-      if (state === "complete") continue;
+      if (state === "complete") {
+        finished.push(cell.v);
+        continue;
+      }
       candidates.push({
         segment,
         type_code: type,
@@ -375,6 +384,7 @@ export function parseProgressTailGrid(
   return {
     rows: candidates.filter((c) => accepted.has(c.state)),
     rejected,
+    finished,
     unknownColors: [...unknown.entries()].map(([color, count]) => ({ color, count })),
     heldOut,
     listed: { types: columns.map((col) => col.type), tails: [...seen] },
@@ -402,6 +412,30 @@ export function refusedGridReason(
   const types = new Set(parse.listed.types);
   if (stored.some((r) => tails.has(r.tail) || types.has(r.type_code))) return null;
   return "none of the stored tails or type columns";
+}
+
+/**
+ * The stored tails that a read says nothing sure about: their state failed the
+ * count gate, and the tab doesn't show them finished or in another state. A
+ * total left blank for a day moves no plane, so they stay as last read, for as
+ * long as a workbook mark stands.
+ */
+function unsettledTails(
+  parse: TailGridParse,
+  stored: Array<Pick<FleetProgressTailRow, "tail" | "state" | "fetched_at">>,
+  now = unixNow()
+): string[] {
+  const failed = new Set(parse.rejected.map((r) => r.state));
+  if (failed.has("in_mod")) failed.add("scheduled");
+  const settled = new Set([...parse.finished, ...parse.rows.map((r) => r.tail)]);
+  return stored
+    .filter(
+      (r) =>
+        failed.has(r.state) &&
+        !settled.has(r.tail) &&
+        r.fetched_at > now - WORKBOOK_MARK_STANDS_SECS
+    )
+    .map((r) => r.tail);
 }
 
 export type PipelineEventDraft = Omit<PipelineEventRow, "airline" | "observed_at">;
@@ -532,10 +566,16 @@ export async function runFleetProgressTailsSync(
             );
             continue;
           }
+          const keep = unsettledTails(parse, oldRows);
           for (const rej of parse.rejected) {
             warn(
               `fleet-progress-tails: ${sheet.segment} ${rej.state} failed the count gate ` +
-                `(colors say ${rej.parsed}, summary says ${rej.expected ?? "n/a"}) — state dropped`
+                `(colors say ${rej.parsed}, summary says ${rej.expected ?? "n/a"}) — not read`
+            );
+          }
+          if (keep.length > 0) {
+            warn(
+              `fleet-progress-tails: ${sheet.segment} kept ${keep.length} rows of the last read`
             );
           }
           if (parse.unknownColors.length > 0) {
@@ -550,7 +590,7 @@ export async function runFleetProgressTailsSync(
           // if they are not stored, the old states have to stand for the next read.
           const emitted = db
             .transaction(() => {
-              replaceFleetProgressTails(db, "UA", sheet.segment, parse.rows);
+              replaceFleetProgressTails(db, "UA", sheet.segment, parse.rows, keep);
               return insertPipelineEvents(
                 db,
                 "UA",
@@ -622,6 +662,7 @@ export async function refreshPipelineAfterTakeBack(
   } catch (err) {
     warn("fleet-progress-tails: re-read after a sheet take-back failed", err);
   }
+  rememberPipelineStates(db, "UA");
   const dropped = db
     .query(
       `DELETE FROM fleet_progress_tails

@@ -347,7 +347,7 @@ describe("fleet_progress_tails storage", () => {
     ]);
     expect(getFleetProgressTails(db, "UA")).toHaveLength(parse.rows.length + 1);
 
-    // A segment whose next parse validated nothing serves nothing stale.
+    // A segment whose next read has no tail in the pipeline serves none.
     replaceFleetProgressTails(db, "UA", "mainline_nb", []);
     const remaining = getFleetProgressTails(db, "UA");
     expect(remaining).toHaveLength(1);
@@ -443,6 +443,17 @@ describe("runFleetProgressTailsSync", () => {
     getFleetProgressTails(db, "UA").find((r) => r.tail === tail)?.state;
   const announced = (db: Database) =>
     getPipelineEvents(db, "UA").map((e) => `${e.tail}:${e.event}`);
+
+  /** Everything stored so far was stored `n` days earlier. */
+  const daysPass = (db: Database, n: number) => {
+    for (const [table, column] of [
+      ["fleet_progress_tails", "fetched_at"],
+      ["pipeline_last_seen", "seen_at"],
+      ["pipeline_events", "observed_at"],
+    ]) {
+      db.query(`UPDATE ${table} SET ${column} = ${column} - ?`).run(n * 86400);
+    }
+  };
 
   test("writes validated rows from every sheet with an injected fetcher", async () => {
     const db = makeSyntheticDb();
@@ -566,9 +577,103 @@ describe("runFleetProgressTailsSync", () => {
     await read(stationTab(24, openTails(23), [tail]));
     await read(stationTab(23, openTails(23), []));
     expect(stateOf(db, tail)).toBeUndefined();
-    db.query("UPDATE pipeline_events SET observed_at = observed_at - 60 * 86400").run();
+    daysPass(db, 60);
     await read(stationTab(24, openTails(23), [tail]));
     expect(announced(db)).toEqual([`${tail}:entered_mod`, `${tail}:entered_mod`]);
+  });
+
+  test("a plane missing from one read is not told again, however long ago it came", async () => {
+    const db = makeSyntheticDb();
+    const read = (grid: GridCell[][]) => runFleetProgressTailsSync(db, oneTab(grid), "test-key");
+    const [tail] = futureTails(1);
+    const [verified] = openTails(24).slice(-1);
+    const green = (grid: GridCell[][], bg = GREEN) => {
+      grid[2] = [c("Verification needed", GREEN), c(bg ? "1" : "0"), c(bg ? "1" : "0")];
+      return [...grid, [c(""), c(verified, bg)]];
+    };
+    await read(green(stationTab(23, openTails(23), []), ""));
+    await read(green(stationTab(24, openTails(23), [tail])));
+    const told = [`${tail}:entered_mod`, `${verified}:to_verification`].sort();
+    expect(announced(db).sort()).toEqual(told);
+
+    daysPass(db, 29);
+    await read(green(stationTab(24, openTails(23), [tail])));
+    await read(green(stationTab(23, openTails(23), []), ""));
+    expect([stateOf(db, tail), stateOf(db, verified)]).toEqual([undefined, undefined]);
+    daysPass(db, 29);
+    await read(green(stationTab(24, openTails(23), [tail])));
+    expect([stateOf(db, tail), stateOf(db, verified)]).toEqual(["in_mod", "verification_needed"]);
+    expect(announced(db).sort()).toEqual(told);
+  });
+
+  describe("a read whose In Mod total is no number", () => {
+    const total = (grid: GridCell[][], v = "") =>
+      grid.map((row) => (row[0].v === "In Mod" ? [...row.slice(0, -1), c(v)] : row));
+    const shop = [...openTails(23), ...futureTails(4)];
+    const good = () => stationTab(27, openTails(23), futureTails(4));
+    const start = async () => {
+      const db = makeSyntheticDb();
+      const read = (grid: GridCell[][]) => runFleetProgressTailsSync(db, oneTab(grid), "test-key");
+      await read(good());
+      return { db, read };
+    };
+    const inShop = (db: Database) =>
+      getFleetProgressTails(db, "UA")
+        .filter((r) => r.state === "in_mod")
+        .map((r) => r.tail)
+        .sort();
+
+    for (const v of ["", "#REF!", "n/a"]) {
+      test(`"${v}" moves no plane, and the next read tells none as new`, async () => {
+        const { db, read } = await start();
+        daysPass(db, 1);
+        const before = getFleetProgressTails(db, "UA");
+        await read(total(good(), v));
+        // Kept as last read: the rows say themselves how old they are.
+        expect(getFleetProgressTails(db, "UA")).toEqual(before);
+        await read(good());
+        expect(inShop(db)).toEqual(shop);
+        expect(announced(db)).toEqual([]);
+      });
+    }
+
+    test("still lets a plane go that the tab shows finished, or awaiting verification", async () => {
+      const { db, read } = await start();
+      const [done, awaiting] = shop;
+      const moved = total(good()).map((row) =>
+        row.map((x) => (x.v === done ? c(done, BLUE) : x.v === awaiting ? c(awaiting, GREEN) : x))
+      );
+      await read(moved);
+      expect(stateOf(db, done)).toBeUndefined();
+      expect(stateOf(db, awaiting)).toBe("verification_needed");
+      expect(inShop(db)).toEqual(shop.slice(2));
+      expect(announced(db)).toEqual([`${awaiting}:to_verification`]);
+    });
+
+    test("tells a plane that came meanwhile once, when a total counts it", async () => {
+      const { db, read } = await start();
+      const more = stationTab(28, openTails(24), futureTails(4));
+      const tail = openTails(24)[23];
+      await read(total(more));
+      expect(announced(db)).toEqual([]);
+      await read(more);
+      await read(total(more));
+      await read(more);
+      expect(announced(db)).toEqual([`${tail}:entered_mod`]);
+    });
+
+    test("keeps no plane for more than 14 days, and tells none as new after that", async () => {
+      const { db, read } = await start();
+      daysPass(db, 13);
+      await read(total(good()));
+      expect(inShop(db)).toEqual(shop);
+      daysPass(db, 2);
+      await read(total(good()));
+      expect(inShop(db)).toEqual([]);
+      await read(good());
+      expect(inShop(db)).toEqual(shop);
+      expect(announced(db)).toEqual([]);
+    });
   });
 
   test("skips without an API key and reports error when every fetch fails", async () => {
