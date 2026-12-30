@@ -8,6 +8,7 @@
 import { beforeAll, describe, expect, test } from "bun:test";
 import { SITES } from "../src/airlines/registry";
 import { createApp } from "../src/server/app";
+import { AIRCRAFT_SPECS, rangeMiles } from "../src/utils/aircraft-specs";
 import { bodyOf, openSnapshot } from "./helpers";
 
 const plain = (html: string) =>
@@ -58,8 +59,10 @@ describe("hangar spec cards read as separate words", () => {
         expect(t.dataName).toBe(t.name);
         // The name once, then the rows, each label apart from its value.
         expect(t.text.startsWith(`${t.name} Seats `), t.text).toBe(true);
-        expect(t.text).toMatch(/ Seats [\d,–]+ Wingspan [\d.–]+ ft Length [\d.–]+ ft Range /);
-        expect(t.text).toMatch(/ First flight \d{4} Engines \S/);
+        // The range only where the maker states one, and never a dash or a blank.
+        expect(t.text).toMatch(
+          / Seats [\d,–]+ Wingspan [\d.–]+ ft Length [\d.–]+ ft (Max range [\d,–]+ mi (\([^)]+\) )?)?First flight \d{4} Engines \S/
+        );
         // The description points at the rows and the fact, both on the page.
         expect(t.describedBy).toHaveLength(2);
         for (const id of t.describedBy) expect(html).toContain(`id="${id}"`);
@@ -71,5 +74,30 @@ describe("hangar spec cards read as separate words", () => {
 
   test("the hosts above rendered spec cards", () => {
     expect(seen).toBeGreaterThan(0);
+  });
+});
+
+describe("a card's range", () => {
+  const spec = AIRCRAFT_SPECS["B737-800"];
+
+  test("turns the maker's nautical miles into miles, to the nearest ten", () => {
+    expect(rangeMiles({ ...spec, range_nmi: 1000 })).toEqual({ value: "1,150", unit: "mi" });
+    expect(rangeMiles({ ...spec, range_nmi: [1000, 2000], range_of: "ER models" })).toEqual({
+      value: "1,150–2,300",
+      unit: "mi (ER models)",
+    });
+  });
+
+  test("is left off the card and the type's page when no source gives one", async () => {
+    expect(rangeMiles({ ...spec, range_nmi: undefined })).toBeNull();
+    const host = SITES.united.canonicalHost;
+    const specsOf = async (slug: string) => {
+      const { status, text } = await bodyOf(app, `/fleet/${slug}`, host);
+      expect(status, slug).toBe(200);
+      return plain(text.match(/<dl class="grid[\s\S]*?<\/dl>/)?.[0] ?? "");
+    };
+    expect(rangeMiles(AIRCRAFT_SPECS["CRJ-550"])).toBeNull();
+    expect(await specsOf("crj-550")).toMatch(/^Seats \S+ First flight \d{4} Engines \S/);
+    expect(await specsOf("737-800")).toMatch(/^Seats \S+ Max range [\d,]+ mi First flight /);
   });
 });
