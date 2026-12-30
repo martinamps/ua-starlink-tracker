@@ -9,7 +9,7 @@ import type {
   SheetModNote,
   WifiProvider,
 } from "../../types";
-import { type AircraftSpec, aircraftSpecFor } from "../../utils/aircraft-specs";
+import { type AircraftSpec, aircraftSpecFor, rangeMiles } from "../../utils/aircraft-specs";
 import { reportedClause } from "../../utils/reported-reason";
 import { H2, SECTION_WIDE, SkipLink, SkipTarget, TextGap } from "../layout";
 import { fmt, pct } from "../ui/format";
@@ -148,6 +148,7 @@ function SpecCard({ id, name, spec }: { id: string; name: string; spec: Aircraft
       </div>{" "}
     </>
   );
+  const range = rangeMiles(spec);
   return (
     <span
       id={id}
@@ -169,8 +170,7 @@ function SpecCard({ id, name, spec }: { id: string; name: string; spec: Aircraft
         {row("Seats", spec.seats)}
         {row("Wingspan", spec.wingspan_ft, "ft")}
         {row("Length", spec.length_ft, "ft")}
-        {row("Range", fmt(spec.range_mi), "mi")}
-        {row("Cruise", spec.cruise_mph, "mph")}
+        {range && row("Max range", range.value, range.unit)}
         {row("First flight", spec.first_flight)}
         {row("Engines", spec.engines)}
       </dl>{" "}
