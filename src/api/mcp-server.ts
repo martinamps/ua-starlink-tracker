@@ -3743,32 +3743,31 @@ function aircraftShare(starlink: number, total: number, rosterIsProgramScope: bo
 /** The line under an airline's own while its chart leads its row on the
  * comparison site (rowLead): that figure, whose it is, and why it differs from
  * ours above. It names the host, since other hosts' servers answer for every
- * airline too, and says "24 of type 737 MAX 9", since "24 737 MAX 9s" reads as
- * 24,737 where nothing but text is heard. Null where our count leads. */
+ * airline too, and says "24 more of type 737 MAX 9", since "24 737 MAX 9s"
+ * reads as 24,737 where nothing but text is heard. Fleet sizes stand in a
+ * sentence of their own that says so: beside the Starlink counts, "5 of type
+ * 787" read as five with Starlink. Null where our count leads. */
 function chartLedLine(stat: PerAirlineStat): string | null {
   const { own } = rowLead(stat);
   const cfg = AIRLINES[stat.code];
   if (!own || !cfg) return null;
   const share = aircraftShare(own.connected, own.total, cfg.rollout.rosterIsProgramScope);
   const partners = cfg.programmePartners?.partners.map((p) => p.label) ?? [];
-  const ofType = (n: number, family: string) => `${n} of type ${aircraftName(family)}`;
-  const differs = [
-    ...(own.unnamed.length > 0
-      ? [
-          `shows Starlink on ${listed(own.unnamed.map((u) => ofType(u.count, u.family)))} that we can't identify yet`,
-        ]
-      : []),
-    ...own.rosterDiff.map((d) =>
-      d.chart === null
-        ? `leaves out type ${aircraftName(d.family)} (${d.ours} on our list)`
-        : `counts ${ofType(d.chart, d.family)} where we list ${d.ours}`
-    ),
-  ];
+  const more = own.unnamed.map((u) => `${u.count} more of type ${aircraftName(u.family)}`);
+  const sizes = own.rosterDiff.map((d) => {
+    const type = `of type ${aircraftName(d.family)}`;
+    return d.chart === null
+      ? `leaves out our ${d.ours} ${type}`
+      : `lists ${d.chart} ${type} where we list ${d.ours}`;
+  });
   return [
-    `**${cfg.name}, by ${cfg.shortName}'s own chart**: ${share} ${ownCountAsOf(own)}, the figure ${SITES.airline.canonicalHost} leads with.`,
-    `It is our sum of the chart's counts${partners.length > 0 ? `, leaving out ${listed(partners)}` : ""}.`,
-    `It covers the same fleet as the ${stat.starlink} of ${stat.total} above, so never add the two: the ${stat.starlink}, used in the total, are the aircraft we can identify by tail number.`,
-    differs.length > 0 ? `The chart ${listed(differs)}.` : null,
+    `**${cfg.name}, by ${cfg.shortName}'s own chart**: ${share} ${ownCountAsOf(own)}, the figure our comparison site, ${SITES.airline.canonicalHost}, leads with.`,
+    `Both numbers are our sums of the chart's counts${partners.length > 0 ? `, leaving out ${listed(partners)}` : ""}.`,
+    `This and the ${stat.starlink} of ${stat.total} above are two counts of one airline's aircraft, so never add them: the ${stat.starlink}, used in the total at the top, are the aircraft we can identify by tail number.`,
+    more.length > 0 ? `The chart shows Starlink on ${listed(more)} than we can identify.` : null,
+    sizes.length > 0
+      ? `The fleet sizes, ${own.total} and ${stat.total}, count every aircraft, with Starlink or not: the chart ${listed(sizes)}.`
+      : null,
   ]
     .filter(Boolean)
     .join(" ");
