@@ -107,15 +107,12 @@ function FlightPills({
   flights,
   permalink,
   rowAirline,
-  readableClock,
 }: {
   tailNumber: string;
   flights: Flight[];
   permalink: (tail: string, fn: string) => string | null;
   /** The row's airline, whose marketing number each pill shows. */
   rowAirline: AirlineConfig | undefined;
-  /** The time at the pill's own size, not 10px. */
-  readableClock: boolean;
 }) {
   if (flights.length === 0) {
     return <span className="text-muted text-xs italic font-mono">No flights scheduled</span>;
@@ -173,9 +170,7 @@ function FlightPills({
               <b>{number}</b> <span className="text-accent font-medium">{dep}</span>{" "}
               <span className="text-muted">→</span>{" "}
               <span className="text-accent font-medium">{arr}</span>{" "}
-              <span className={`text-muted ${readableClock ? "text-xs" : "text-[10px]"}`}>
-                {clock}
-              </span>
+              <span className="text-muted text-xs">{clock}</span>
             </a>{" "}
           </Fragment>
         );
@@ -270,11 +265,7 @@ export function AircraftList({
   tailPages = false,
   title = "Aircraft with Starlink",
   listedTails,
-  readableClock = false,
 }: {
-  /** Departure times at the pill's 12px rather than 10px. The hub's only, for
-   * now: the airline sites keep theirs until they are looked at on a phone. */
-  readableClock?: boolean;
   /** Counted tails the tier rule calls "listed" (getListedTierTails): each
    * such row carries /fleet's own label, where its airline's check reads
    * Wi-Fi. Absent where no check does. */
@@ -507,7 +498,6 @@ export function AircraftList({
                           flights={flights}
                           permalink={permalink}
                           rowAirline={AIRLINES[airline]}
-                          readableClock={readableClock}
                         />
                       </div>
                     </div>
