@@ -171,8 +171,8 @@ describe("FR24 fleet scrape: steps with no timeout of their own", () => {
 describe("withTimeout", () => {
   test("passes a value through and rejects a late one with StepTimeoutError", async () => {
     expect(await withTimeout(Promise.resolve(7), 50, "x")).toBe(7);
-    await expect(withTimeout(new Promise(() => {}), 10, "slow step")).rejects.toBeInstanceOf(
-      StepTimeoutError
-    );
+    expect(
+      await withTimeout(new Promise(() => {}), 10, "slow step").catch((e) => e)
+    ).toBeInstanceOf(StepTimeoutError);
   });
 });

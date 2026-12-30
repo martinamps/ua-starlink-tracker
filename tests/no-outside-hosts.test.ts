@@ -11,7 +11,7 @@ import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { Glob } from "bun";
 import { chromium } from "playwright";
-import { CHROMIUM, NO_CHROMIUM, browserDescribe, describe, test } from "./browser";
+import { CHROMIUM, NO_CHROMIUM, browserDescribe, describe, rejection, test } from "./browser";
 import { closeBrowser } from "./helpers";
 import { OutsideHostRefused, isThisMachine, takeRefusals } from "./no-outside-hosts";
 
@@ -78,7 +78,7 @@ describe("fetch", () => {
       ["http://vendor.example/c", new Request("http://vendor.example/c", { method: "POST" })],
     ];
     for (const [, input] of forms) {
-      await expect(fetch(input)).rejects.toBeInstanceOf(OutsideHostRefused);
+      expect(await rejection(fetch(input))).toBeInstanceOf(OutsideHostRefused);
     }
     expect(takeRefusals()).toEqual(forms.map(([url]) => ({ way: "fetch", url })));
     expect(takeRefusals()).toEqual([]);
@@ -167,7 +167,9 @@ browserDescribe(import.meta.path, NO_CHROMIUM, "a browser Playwright launches", 
         )
       );
       expect(fetched).toBe("refused");
-      await expect(page.goto("https://vendor.example/page", { timeout: 10_000 })).rejects.toThrow();
+      expect(
+        await rejection(page.goto("https://vendor.example/page", { timeout: 10_000 }))
+      ).toBeInstanceOf(Error);
       expect(takeRefusals()).toEqual([
         { way: "browser", url: "https://vendor.example/data" },
         { way: "browser", url: "https://vendor.example/page" },
@@ -180,7 +182,9 @@ browserDescribe(import.meta.path, NO_CHROMIUM, "a browser Playwright launches", 
   test("a page made without a context of its own is held to the same rule", async () => {
     const page = await (await launched()).newPage();
     try {
-      await expect(page.goto("http://vendor.example/", { timeout: 10_000 })).rejects.toThrow();
+      expect(
+        await rejection(page.goto("http://vendor.example/", { timeout: 10_000 }))
+      ).toBeInstanceOf(Error);
       expect(takeRefusals()).toEqual([{ way: "browser", url: "http://vendor.example/" }]);
     } finally {
       await page.close();
@@ -218,10 +222,10 @@ browserDescribe(import.meta.path, NO_CHROMIUM, "a browser Playwright launches", 
   }, 40_000);
 
   test("attaching to a browser that is already running is refused", async () => {
-    await expect(chromium.connectOverCDP("http://vendor.example:9222")).rejects.toBeInstanceOf(
+    expect(await rejection(chromium.connectOverCDP("http://vendor.example:9222"))).toBeInstanceOf(
       OutsideHostRefused
     );
-    await expect(chromium.connect("ws://vendor.example/")).rejects.toBeInstanceOf(
+    expect(await rejection(chromium.connect("ws://vendor.example/"))).toBeInstanceOf(
       OutsideHostRefused
     );
     expect(takeRefusals().map((r) => r.url)).toEqual(["connectOverCDP()", "connect()"]);
