@@ -22,7 +22,16 @@ import {
   predictLegOrFlight,
 } from "../src/scripts/starlink-predictor";
 import { createApp } from "../src/server/app";
-import { addFleet, addPlane, makeFreshDb, readableText, req } from "./helpers";
+import {
+  addFleet,
+  addFlight,
+  addPlane,
+  bodyOf,
+  makeFreshDb,
+  readableText,
+  req,
+  sectionOf,
+} from "./helpers";
 
 const NOW = unixNow();
 const TODAY = Math.floor(NOW / DAY_SEC) * DAY_SEC;
@@ -207,6 +216,107 @@ describe("on a page", () => {
     const h = legHistory(draws, "America/Chicago", NOW, new Set(), r.getUnreadUntypedTails());
     expect(h.recent.length).toBeGreaterThan(3);
     for (const f of h.recent) expect(f.unconfirmed ?? false).toBe(f.tail === UNTYPED);
+    db.close();
+  });
+});
+
+describe("a plane we haven't checked, down for a flight tomorrow", () => {
+  const UA = SITES.united.canonicalHost;
+  const TOMORROW = at(-1);
+  const DATE = departureLocalDate("SGF", TOMORROW);
+  const words = (html: string) =>
+    readableText(html)
+      .replace(/<[^>]+>/g, " ")
+      .replace(/\s+/g, " ");
+
+  function route(db: Database, fn: string, from: string, to: string): void {
+    db.query(
+      `INSERT INTO flight_routes (flight_number, origin, destination, duration_sec, first_seen_at,
+         last_seen_at, seen_count) VALUES (?, ?, ?, 7200, ?, ?, 10)`
+    ).run(fn, from, to, NOW - 60 * DAY_SEC, NOW - 3600);
+  }
+
+  /** It flew UA5541 yesterday, and is down for it tomorrow. */
+  function assigned(type: string | null = null): Database {
+    const db = fleet(type);
+    route(db, "UA5541", "SGF", "DEN");
+    logged(db, "UA5541", UNTYPED, 1);
+    addFlight(db, UNTYPED, "UA5541", "SGF", TOMORROW, { arrivalAirport: "DEN", lastUpdated: NOW });
+    return db;
+  }
+  const lists = async (db: Database) => {
+    const { text } = await bodyOf(createApp(db), "/check-flight/UA5541", UA);
+    return {
+      next: words(sectionOf(text, "Next UA5541 departures")),
+      latest: words(sectionOf(text, "Latest UA5541 flights")),
+    };
+  };
+
+  test("both lists say Not confirmed, and the sentence says why", async () => {
+    const db = assigned();
+    const { next, latest } = await lists(db);
+    expect(next).toMatch(/N909EV Not confirmed/);
+    expect(latest).toMatch(/N909EV Not confirmed/);
+    expect(next + latest).not.toMatch(/n[o']t? (have )?Starlink|Starlink isn't/i);
+    expect(latest).toContain(
+      "The last UA5541 departure we saw was on a plane whose Wi-Fi we haven't checked yet."
+    );
+    db.close();
+  });
+
+  test("read once, which settles nothing, it isn't told as never checked", async () => {
+    const db = assigned();
+    db.query(
+      `INSERT INTO starlink_verification_log (tail_number, source, checked_at, has_starlink,
+         wifi_provider, aircraft_type, flight_number, tail_confirmed, airline)
+       VALUES (?, 'united', ?, 0, 'None', '', 'UA5541', 1, 'UA')`
+    ).run(UNTYPED, NOW - 90 * DAY_SEC);
+    const { next, latest } = await lists(db);
+    expect(next).toMatch(/N909EV Not confirmed/);
+    expect(latest).toMatch(/N909EV Not confirmed/);
+    expect(latest).toContain("on a plane whose Wi-Fi we haven't confirmed yet.");
+    db.close();
+  });
+
+  test("once we read it, neither says so", async () => {
+    const db = assigned();
+    db.query(
+      "UPDATE united_fleet SET starlink_status = 'negative', verified_wifi = 'None' WHERE tail_number = ?"
+    ).run(UNTYPED);
+    const { next, latest } = await lists(db);
+    expect(next).toMatch(/N909EV No Wi-Fi/);
+    expect(latest).toMatch(/N909EV No Starlink/);
+    expect(latest).not.toContain("haven't checked");
+    db.close();
+  });
+
+  test("the route's board and the calendar give no no either", async () => {
+    const db = assigned();
+    const app = createApp(db);
+    const board = words((await bodyOf(app, "/route-planner/SGF/DEN", UA)).text);
+    expect(board).toMatch(/N909EV.{0,20}Not checked yet/);
+    const event = (await bodyOf(app, `/cal/UA5541/${DATE}.ics`, UA)).text.replace(/\r\n /g, "");
+    expect(event).toContain("UA5541");
+    expect(event).not.toMatch(/not? Starlink/i);
+    db.close();
+  });
+
+  test("a number of two flights opens as before: that day has no answer of ours", async () => {
+    const db = assigned();
+    route(db, "UA5541", "DEN", "HOB");
+    for (let d = 1; d <= 3; d++) {
+      const t = at(d) + 5 * 3600;
+      db.query(
+        `INSERT INTO flight_assignment_log (airline, flight_number, dep_date, departure_airport,
+           arrival_airport, tail_number, departure_time, arrival_time, first_seen, last_seen)
+         VALUES ('UA', 'UA5541', ?, 'DEN', 'HOB', ?, ?, ?, ?, ?)`
+      ).run(departureLocalDate("DEN", t), STARLINK, t, t + 6000, t - DAY_SEC, t);
+    }
+    const { text } = await bodyOf(createApp(db), "/check-flight/UA5541", UA);
+    const opening = words(text.slice(text.indexOf("<main")).split("Choose your day")[0]);
+    expect(opening).toContain("UA5541 covers two flights");
+    expect(opening).not.toContain("Not confirmed");
+    expect(words(sectionOf(text, "Next UA5541 departures"))).toMatch(/N909EV Not confirmed/);
     db.close();
   });
 });
