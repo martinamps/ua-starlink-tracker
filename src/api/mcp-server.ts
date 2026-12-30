@@ -86,8 +86,10 @@ import {
 } from "../client/flight-answer";
 import { countSplit, homeHeadline } from "../components/home/headline";
 import { everyLegReadsYes, legReadsYes, shownJoint } from "../components/itinerary-odds";
+import { KINDS_LEAD, aboutEven, kindShares } from "../components/route-compare-copy";
 import { speedAnswer } from "../components/speed-answer";
 import {
+  approxFleetPct,
   approxProb,
   approxShare as approxShareLabel,
   bandLabel,
@@ -131,7 +133,6 @@ import {
   carrierPrediction,
   carrierPredictionTelemetry,
   carrierRouteAnswer,
-  compareRoute,
   describeCarrierPrediction,
   emptyPlanMessage,
   isPartnerAnswer,
@@ -232,6 +233,7 @@ import {
   lookupAnswerBehind,
   lookupFlightTailVerdict,
 } from "./flight-verdict";
+import { compareRouteByFlights } from "./hub-route-board";
 import {
   type PartNotes,
   noteAnswer,
@@ -934,7 +936,7 @@ function suggestTool(unknown: string): string | null {
 // Airline scopes use their own config — never United's config against another
 // airline's reader. The hub has NO single config: flight-taking tools resolve
 // the carrier from the flight number (resolveFlightToolCarrier), route tools
-// answer per-airline via compareRoute, and search normalizes per row.
+// answer per-airline via compareRouteByFlights, and search normalizes per row.
 function scopeCfg(scope: Scope): AirlineConfig | null {
   return scope === "ALL" ? null : (AIRLINES[scope] ?? null);
 }
@@ -2790,7 +2792,7 @@ function formatCarrierRoute(
   return textResult(text);
 }
 
-// Hub lookup-only carriers (QR): answered per flight, absent from compareRoute's
+// Hub lookup-only carriers (QR): answered per flight, absent from the comparison's
 // public panel, so the route tools would otherwise report "no route data".
 const HUB_LOOKUP_ONLY = hubLookupAirlines().filter((a) => !a.publicInHub);
 
@@ -2819,8 +2821,21 @@ function hubLookupRouteLines(getReader: GetReader, origin: string, destination: 
   ];
 }
 
+/** One airline's line in the route comparison: what to expect of its own
+ * flights first, then the kinds of plane behind it. */
+function comparedLine(r: RouteCompareResult): string {
+  const lead = `- **${r.name}**: `;
+  if (r.starlinkUnseen) return `${lead}${r.reason}`;
+  if (r.kind === "no_data") return `${lead}no route data yet`;
+  if (!r.flightsSummary) {
+    return `${lead}${routeOdds(r)} Starlink${r.reason ? ` — ${r.reason}` : ""}`;
+  }
+  if (r.oneKindSeen) return lead + joinSentences(r.flightsSummary, r.reason);
+  return lead + joinSentences(r.flightsSummary, `${KINDS_LEAD}: ${kindShares(r.breakdown)}`);
+}
+
 /**
- * Hub route answer: per-airline nonstop odds from the registry/penetration
+ * Hub route answer: each airline's nonstops on the pair, best first
  * (same engine as the hub's /api/compare-route). The itinerary planner and
  * predictRoute run the UA-trained model — on the ALL-scope reader they would
  * score other airlines' flights with United's priors.
@@ -2836,7 +2851,7 @@ function formatHubRouteComparison(
       "missing_argument"
     );
   }
-  const results = compareRoute(getReader, origin, destination);
+  const results = compareRouteByFlights((code) => getReader(code as Scope), origin, destination);
   const lookupLines = hubLookupRouteLines(getReader, origin, destination);
   const answered = results.some((r) => r.kind !== "no_data") || lookupLines.length > 0;
   recordFlightLookup("mcp", answered ? "predicted" : "no_data", answered ? "low" : "none", "ALL");
@@ -2848,14 +2863,10 @@ function formatHubRouteComparison(
         : `No route data for ${origin}→${destination} on any tracked airline yet. For a specific flight, use check_flight with the flight number and date${lookupNames ? ` — ${lookupNames} ${HUB_LOOKUP_ONLY.length === 1 ? "answers" : "answer"} per flight there` : ""}.`
     );
   }
-  const lines = results.map((r) => {
-    if (r.starlinkUnseen) return `- **${r.name}**: ${r.reason}`;
-    if (r.kind === "no_data") return `- **${r.name}**: no route data yet`;
-    return `- **${r.name}**: ${routeOdds(r)} Starlink${r.reason ? ` — ${r.reason}` : ""}`;
-  });
-  lines.push(...lookupLines);
+  const lines = [...results.map(comparedLine), ...lookupLines];
+  const body = [lines.join("\n"), ...aboutEven(results)].join("\n\n");
   return textResult(
-    `**${origin}→${destination} — Starlink odds by airline (nonstop)**\n\n${lines.join("\n")}\n\nFor itinerary planning or flight-level detail, use an airline-specific scope (e.g. \`?scope=UA\`) or check_flight with a flight number and date.`
+    `**${origin}→${destination} — Starlink odds by airline (nonstop)**\n\n${body}\n\nFor itinerary planning or flight-level detail, use an airline-specific scope (e.g. \`?scope=UA\`) or check_flight with a flight number and date.`
   );
 }
 
@@ -3252,7 +3263,10 @@ function toolPlanStarlinkItinerary(
   // not score the multi-airline reader's edges.
   if (reader.scope === "ALL") {
     noteDateLine(unused);
-    return formatHubRouteComparison(getReader, origin.toUpperCase(), destination.toUpperCase());
+    // As predict_route_starlink's: an MCP call is a POST, which gets no memo from the app.
+    return withRequestMemo(() =>
+      formatHubRouteComparison(getReader, origin.toUpperCase(), destination.toUpperCase())
+    );
   }
   noteDateLine([dated?.line, unused].filter(Boolean).join(" ") || null);
   const dateStr = (!unused && dated?.date) || "";
@@ -4014,12 +4028,6 @@ const SEARCH_HORIZON_SEC = 14 * 86400;
 export function approxPct(p: number): string {
   const n = Number((p * 100).toFixed(0));
   return n === 0 ? "0%" : `~${n}%`;
-}
-
-/** approxPct for a share of aircraft: rounded down like the fleet pages, so a
- * route or flight answered by its subfleet never says more than /fleet does. */
-export function approxFleetPct(p: number): string {
-  return p > 0 ? approxShareLabel(p) : "0%";
 }
 
 /** A flight's number: odds once it has history, its fleet's share until then.
