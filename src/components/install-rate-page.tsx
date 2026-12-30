@@ -2,6 +2,7 @@ import type React from "react";
 import { partlyByType } from "../airlines/published-count";
 import { AIRLINES, type SiteConfig, programmeExclusionCaveat } from "../airlines/registry";
 import { formatFactDate, rolloutTimeline } from "../airlines/rollout-facts";
+import type { AirlineChartCount } from "../database/roster";
 import {
   type InstallRateStats,
   MIN_PROJECTED_PACE,
@@ -62,6 +63,9 @@ export interface AirlineInstallRate {
   /** The tenant's own page, where the count spans a partner known by aircraft
    * type: the count's two parts, each named for what it is. */
   headlineParts?: string | null;
+  /** The hub's page, while the airline's own chart leads the aircraft it
+   * operates (rowLead): the section opens with that figure, ours after it. */
+  chartLead?: { own: AirlineChartCount; ours: string; withPartners: string | null } | null;
   stats: InstallRateStats;
 }
 
@@ -234,18 +238,39 @@ function AirlineSection({ a }: { a: AirlineInstallRate }) {
       {/* The one sentence to quote, dated with THIS airline's own stamp: on the
           hub, one shared date once post-dated a stale airline by four months. */}
       <p id={statId} className="mb-4 text-sm text-secondary">
-        As of {a.asOfDate}, <StatInline n={stats.equipped} /> of <StatInline n={stats.total} />{" "}
-        {a.noun}
-        {/* No share over a count that adds a by-type partner's aircraft. */}
-        {stats.rosterDisagrees || a.headlineParts ? "" : ` (${pct(stats.equipped, stats.total)})`}{" "}
-        have Starlink.
+        {a.chartLead ? (
+          <>
+            As of {formatFactDate(a.chartLead.own.asOf)},{" "}
+            <StatInline n={a.chartLead.own.connected} /> of <StatInline n={a.chartLead.own.total} />{" "}
+            {a.noun} ({pct(a.chartLead.own.connected, a.chartLead.own.total)}) have Starlink, by{" "}
+            {a.shortName}
+            's own chart. {a.chartLead.ours}
+            {a.chartLead.withPartners && ` ${a.chartLead.withPartners}`}
+          </>
+        ) : (
+          <>
+            As of {a.asOfDate}, <StatInline n={stats.equipped} /> of <StatInline n={stats.total} />{" "}
+            {a.noun}
+            {/* No share over a count that adds a by-type partner's aircraft. */}
+            {stats.rosterDisagrees || a.headlineParts
+              ? ""
+              : ` (${pct(stats.equipped, stats.total)})`}{" "}
+            have Starlink.
+          </>
+        )}
         {a.headlineParts && ` That is ${a.headlineParts}.`}
         {stats.chartCount && (
           <>
             {" "}
-            {stats.chartCount.per}'s own chart of {formatFactDate(stats.chartCount.asOf)} counts{" "}
-            <StatInline n={stats.chartCount.connected} /> of {fmt(stats.chartCount.total)}, aircraft
-            no source names by tail included; the targets below are measured on it.
+            {a.chartLead ? (
+              "The targets below are measured on its chart, aircraft no source names by tail included."
+            ) : (
+              <>
+                {stats.chartCount.per}'s own chart of {formatFactDate(stats.chartCount.asOf)} counts{" "}
+                <StatInline n={stats.chartCount.connected} /> of {fmt(stats.chartCount.total)},
+                aircraft no source names by tail included; the targets below are measured on it.
+              </>
+            )}
             {stats.paceMonthly === null &&
               ` We hold no earlier chart of ${stats.chartCount.per}'s from one to four months before it, so no pace is measured${withUncalled(" and", stats)}.`}
             {stats.paceBasis &&

@@ -690,6 +690,11 @@ const SCHEMAS: Record<string, Schema> = {
               [],
               "The airline's own published count, where it counts more than the aircraft we name."
             ),
+            airlineOperatedCount: obj(
+              {},
+              [],
+              "The same published count over only the aircraft the airline operates itself, the ones `installed` and `total` count, where it counts more of them."
+            ),
           },
           ["code", "name", "installed", "total", "percentage", "families"]
         )

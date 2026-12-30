@@ -70,6 +70,13 @@ export interface PerAirlineStat {
    * included (programmeHeadlineWithChart), where it counts more than the
    * tails named. Only the hub home sets it, to print beside the row's count. */
   airlineCount?: AirlineChartCount | null;
+  /** The airline's own chart over the aircraft it operates itself, the ones
+   * `starlink` and `total` count, where it counts more of them. While it is
+   * set it is the row's figure (rowLead) and `starlink` stands beneath it. */
+  operatedCount?: AirlineChartCount | null;
+  /** The date of `starlink` (getCountedAt): beside a figure of another day
+   * the two each say their own. */
+  countedAt?: string | null;
 }
 
 /** The shop-exit columns ride along (sql/equipped.ts shopExitColumnsSql) where

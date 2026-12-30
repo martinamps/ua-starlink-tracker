@@ -89,17 +89,21 @@ import {
   leadCount,
   leftOutByType,
   listed,
+  onOurList,
+  ourCountDate,
   ownCountAsOf,
   partnerIsByType,
   programmeParts,
   programmePartsText,
   rosterDiffSentence,
+  rowLead,
   splitByMethod,
   statedCount,
   statsParts,
   trackedAirlineOrder,
   trackingMethod,
   unnamedSentence,
+  withPartnersSentence,
 } from "../airlines/published-count";
 import {
   AIRLINES,
@@ -1438,7 +1442,9 @@ const sharedPct = (n: number, total: number, rosterIsProgramScope = true) =>
 // `installed` stays the aircraft we name, on every key that has it. Where the
 // airline's own chart counts aircraft no source names by tail (Alaska's
 // 737-9 MAXs), `airlineCount` sits beside it, at the airline and on each type
-// the chart has a line for: the chart's own count, total and date. Added keys
+// the chart has a line for: the chart's own count, total and date. The
+// airline's spans its whole programme; `airlineOperatedCount` is the same chart
+// over only the aircraft `installed` counts, as the hub's pages lead. Added keys
 // only, and only where a chart passes its bounds, so United's answer is
 // unchanged.
 const apiFleetSummary: Handler = ({ getReader }) => {
@@ -1477,6 +1483,9 @@ const apiFleetSummary: Handler = ({ getReader }) => {
           airlineCount: programme.airlineCount,
         }).own
       : null;
+    // The same chart over the aircraft `installed` and `total` count.
+    const [row] = r.getPerAirlineStats();
+    const operated = row && rowLead(row).own;
     return {
       code: cfg.code,
       name: cfg.name,
@@ -1493,6 +1502,18 @@ const apiFleetSummary: Handler = ({ getReader }) => {
               asOf: own.asOf,
               source: own.sourceLabel,
               url: own.url,
+            },
+          }
+        : {}),
+      ...(operated
+        ? {
+            airlineOperatedCount: {
+              installed: operated.connected,
+              total: operated.total,
+              percentage: sharedPct(operated.connected, operated.total),
+              asOf: operated.asOf,
+              source: operated.sourceLabel,
+              url: operated.url,
             },
           }
         : {}),
@@ -4620,6 +4641,9 @@ function airlineInstallRate(
         pace: ownChartPace(r.getChartReadings(), typedChartCounts(cfg.code)),
       }
     : null;
+  // The hub's row count, led as the hub's other pages lead it.
+  const row = tenantScope ? undefined : r.getPerAirlineStats()[0];
+  const rowOwn = row && rowLead(row).own;
   return {
     code: cfg.code,
     name: cfg.name,
@@ -4637,6 +4661,13 @@ function airlineInstallRate(
         : `${cfg.shortName}-operated aircraft`
       : `${cfg.name} aircraft`,
     headlineParts: tenantScope ? programmeParts : null,
+    chartLead: rowOwn
+      ? {
+          own: rowOwn,
+          ours: `${onOurList(row)}${ourCountDate(row)}.`,
+          withPartners: withPartnersSentence(cfg, rowOwn, chart),
+        }
+      : null,
     stats: computeInstallRate({
       daily: r.getDailyInstalls(),
       equipped: own.equipped,
@@ -10640,11 +10671,12 @@ function airlineOverview(
   getReader: RequestContext["getReader"],
   cfg: AirlineConfig
 ): AirlineOverview {
+  const stat = getReader(cfg.code).getPerAirlineStats()[0];
   return {
     cfg,
-    stat: getReader(cfg.code).getPerAirlineStats()[0],
+    stat,
     trackerHost: siteForAirline(cfg.code, true)?.canonicalHost ?? null,
-    scopeNote: programmeScopeNote(getReader, cfg),
+    scopeNote: programmeScopeNote(getReader, cfg, stat),
   };
 }
 
@@ -10672,11 +10704,25 @@ function withAirlineCount(
 
 /** The hub counts each airline's own aircraft so no partner tail is counted
  * twice; where the airline itself reports a wider scope (Alaska with Hawaiian's
- * Airbus fleet), one line says so and gives that figure. */
+ * Airbus fleet), one line says so and gives that figure. While the airline's
+ * chart leads the row, the line says instead why the chart's figure and ours
+ * differ, from the two lists themselves. */
 function programmeScopeNote(
   getReader: RequestContext["getReader"],
-  cfg: AirlineConfig
+  cfg: AirlineConfig,
+  stat: PerAirlineStat
 ): string | null {
+  const { own } = rowLead(stat);
+  if (own) {
+    return [
+      unnamedSentence(cfg, own),
+      rosterDiffSentence(cfg, own),
+      cfg.programmePartners && `Both counts are ${cfg.shortName}-operated aircraft only.`,
+      withPartnersSentence(cfg, own, getReader(cfg.code).getProgrammeHeadline()?.airlineCount),
+    ]
+      .filter(Boolean)
+      .join(" ");
+  }
   const partners = cfg.programmePartners?.partners ?? [];
   const p = partners.length > 0 ? getReader(cfg.code).getProgrammeHeadline() : null;
   if (!p || p.total === 0) return programmeExclusionCaveat(cfg.code)?.short ?? null;
@@ -11154,9 +11200,10 @@ function buildCompareSide(ctx: RequestContext, cfg: AirlineConfig): CompareSide 
   const liveSite = siteForAirline(cfg.code, true);
   const phases = passengerPhases(cfg.code, reader);
   const typeProgress = cfg.communitySource ? reader.getTypeProgress() : null;
+  const stat = reader.getPerAirlineStats()[0];
   return {
     cfg,
-    stat: reader.getPerAirlineStats()[0],
+    stat,
     trackerHost: liveSite?.canonicalHost ?? null,
     // Type-determined programs render the phase table INSTEAD of any blended
     // number — see PhaseTable for why the fleet percentage is unpublishable
@@ -11168,7 +11215,7 @@ function buildCompareSide(ctx: RequestContext, cfg: AirlineConfig): CompareSide 
       typeProgress !== null &&
       isGuideStale(reader.getMeta(COMMUNITY_SOURCE_UPDATED_META), Date.now()),
     facts: hubFacts(cfg.code),
-    scopeNote: phases || typeProgress ? null : programmeScopeNote(ctx.getReader, cfg),
+    scopeNote: phases || typeProgress ? null : programmeScopeNote(ctx.getReader, cfg, stat),
     checkFlightUrl: liveSite?.features.checkFlightPage
       ? `https://${liveSite.canonicalHost}/check-flight`
       : null,

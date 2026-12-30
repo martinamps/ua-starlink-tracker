@@ -17,6 +17,7 @@
 
 import { fmt } from "../components/ui/format";
 import type { AirlineChartCount, AirlineChartGaps, ProgrammeHeadline } from "../database/roster";
+import type { PerAirlineStat } from "../types";
 import { aircraftName } from "./aircraft-families";
 import { chartLedTypeSum } from "./chart-fact";
 import { AIRLINES, type AirlineConfig, heldBackCount, wifiPhaseFamilies } from "./registry";
@@ -41,8 +42,9 @@ export function trackingMethod(cfg: AirlineConfig): "tail" | "type" | "community
 }
 
 export type PublishedCount =
-  /** Counted on this site, aircraft by aircraft. */
-  | { basis: "tracked"; count: number }
+  /** Counted on this site, aircraft by aircraft; with `own`, the count is the
+   * airline's chart over those same aircraft, which counts more (rowLead). */
+  | { basis: "tracked"; count: number; own?: AirlineChartCount }
   /** Known by type; the count is the airline's own dated figure. */
   | ({ basis: "airline" } & AirlineOwnCount)
   /** Known by type; the count is this site's sum of the counts a source gives
@@ -51,8 +53,15 @@ export type PublishedCount =
   /** Known by type, and neither figure is on file: no count. */
   | { basis: "type" };
 
-export function publishedCount(cfg: AirlineConfig, tracked: number): PublishedCount {
-  if (trackingMethod(cfg) !== "type") return { basis: "tracked", count: tracked };
+export function publishedCount(
+  cfg: AirlineConfig,
+  tracked: number,
+  chart?: AirlineChartCount | null
+): PublishedCount {
+  if (trackingMethod(cfg) !== "type") {
+    const { n, own } = leadCount({ starlinkCount: tracked, totalCount: 0, airlineCount: chart });
+    return { basis: "tracked", count: n, ...(own ? { own } : {}) };
+  }
   const own = airlineOwnCount(cfg.code);
   if (own) return { basis: "airline", ...own };
   // Brought to the stored chart, so the hub home, its description and the
@@ -296,11 +305,14 @@ export function byPublishedCount<T extends { published: PublishedCount }>(rows: 
 /** The one order the hub lists its tracked airlines in, the home page's rollout
  * list and /airlines' table alike: most aircraft fitted first, by the count
  * each publishes. Two lists once kept two orders. */
-export function trackedAirlineOrder<T extends { cfg: AirlineConfig; stat: { starlink: number } }>(
-  rows: T[]
-): (T & { published: PublishedCount })[] {
+export function trackedAirlineOrder<
+  T extends { cfg: AirlineConfig; stat: Pick<PerAirlineStat, "starlink" | "operatedCount"> },
+>(rows: T[]): (T & { published: PublishedCount })[] {
   return byPublishedCount(
-    rows.map((r) => ({ ...r, published: publishedCount(r.cfg, r.stat.starlink) }))
+    rows.map((r) => ({
+      ...r,
+      published: publishedCount(r.cfg, r.stat.starlink, r.stat.operatedCount),
+    }))
   );
 }
 
@@ -562,6 +574,67 @@ export function leadCount(c: {
   return own
     ? { n: own.connected, total: own.total, own }
     : { n: c.starlinkCount, total: c.totalCount, own: null };
+}
+
+/** leadCount for a hub row, which counts only the aircraft the airline
+ * operates itself. Every order, share, stage and sentence about the row reads
+ * this, so no two of them can rest on different counts. */
+export function rowLead(
+  stat: Pick<PerAirlineStat, "starlink" | "total" | "operatedCount">
+): ReturnType<typeof leadCount> {
+  return leadCount({
+    starlinkCount: stat.starlink,
+    totalCount: stat.total,
+    airlineCount: stat.operatedCount,
+  });
+}
+
+/** "On our list: 105 of 348": our own count, under a chart's that leads. */
+export function onOurList(stat: Pick<PerAirlineStat, "starlink" | "total">): string {
+  return `On our list: ${fmt(stat.starlink)} of ${fmt(stat.total)}`;
+}
+
+/** "With Hawaiian A321neo & A330, Alaska's chart counts 171 of 379.": the
+ * chart over the airline's whole programme, after its figure for the aircraft
+ * it operates. Null where the two are one figure. */
+export function withPartnersSentence(
+  cfg: AirlineConfig,
+  own: AirlineChartCount,
+  whole: AirlineChartCount | null | undefined
+): string | null {
+  const partners = cfg.programmePartners?.partners.map((p) => p.label) ?? [];
+  if (!whole || partners.length === 0 || whole.total === own.total) return null;
+  return `With ${listed(partners)}, ${cfg.shortName}'s chart counts ${fmt(whole.connected)} of ${fmt(whole.total)}.`;
+}
+
+/**
+ * Whose the figures side by side are and of which day, once a chart leads one
+ * of them: "Alaska's figure is its own, as of Dec 1, 2026. United's is our
+ * count, as of Dec 30, 2026." Null while none does: every figure is then ours,
+ * of the day the page carries. An airline known by type has no count of ours
+ * and its row dates its own figure.
+ */
+export function figureDatesNote(
+  rows: ReadonlyArray<{ cfg: AirlineConfig; stat: PerAirlineStat }>
+): string | null {
+  const counted = rows.filter((r) => trackingMethod(r.cfg) !== "type" && r.stat.total > 0);
+  const led = counted.flatMap(({ cfg, stat }) => {
+    const { own } = rowLead(stat);
+    return own ? [`${cfg.shortName}'s figure is its own, ${ownCountAsOf(own)}.`] : [];
+  });
+  if (led.length === 0) return null;
+  const ours = counted
+    .filter((r) => !rowLead(r.stat).own)
+    .map(({ cfg, stat }) => `${cfg.shortName}'s is our count${ourCountDate(stat)}.`);
+  return [...led, ...ours].join(" ");
+}
+
+/** ", as of Dec 30, 2026", or nothing where our count carries no date. */
+export function ourCountDate(stat: Pick<PerAirlineStat, "countedAt">): string {
+  const at = Date.parse(stat.countedAt ?? "");
+  return Number.isNaN(at)
+    ? ""
+    : `, as of ${formatFactDate(new Date(at).toISOString().slice(0, 10))}`;
 }
 
 /** "Alaska counts 4 737 MAX 9s that we don't name by tail yet." */
