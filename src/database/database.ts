@@ -12278,22 +12278,26 @@ function computeAircraftTypePages(
     if (sheetRows.length > 0) {
       const fetchedAt = Math.max(...sheetRows.map((r) => r.fetched_at));
       const asOf = sheetRows.find((r) => r.sheet_updated)?.sheet_updated ?? null;
-      if (logClock !== null && logClock - fetchedAt > SHEET_STALE_SEC) {
-        debug(`${airline} ${def.slug}: fleet-progress sheet stale, pipeline dropped`);
-      } else if (tracker) {
+      if (tracker) {
         // The airline's own counts: an official figure, not a mod-line
-        // pipeline (no in-mod or verifying states to show).
+        // pipeline (no in-mod or verifying states to show). It ages by the
+        // chart's own date, which the page prints, not by our last read: a good
+        // chart stays stored for weeks while a misdated one is refused, and
+        // home and the odds go on quoting it.
         if (asOf && /^\d{4}-\d{2}-\d{2}$/.test(asOf)) {
           const total = sheetRows.reduce((s, r) => s + (r.total ?? 0), 0);
           const count = sheetRows.reduce((s, r) => s + (r.starlink_complete ?? 0), 0);
           officialTracker = {
             count,
+            total,
             all: total > 0 && count === total,
             asOf,
             sourceLabel: tracker.label,
             url: tracker.url,
           };
         }
+      } else if (logClock !== null && logClock - fetchedAt > SHEET_STALE_SEC) {
+        debug(`${airline} ${def.slug}: fleet-progress sheet stale, pipeline dropped`);
       } else {
         const sum = (k: "total" | "starlink_complete" | "in_mod" | "verification_needed") =>
           sheetRows.reduce((s, r) => s + (r[k] ?? 0), 0);

@@ -208,7 +208,7 @@ function FamilyBlock({
   const spec = aircraftSpecFor(fam.family, airline);
   // The type page's own figure, as /fleet's bars give it; the squares below
   // still light only the tails named here.
-  const { n, per } = typeRowFigure(fam, airlineCounts);
+  const { n, total, per } = typeRowFigure(fam, airlineCounts);
   const name = familyLabel(fam.family, typeLinks);
   const specId = `spec-${fam.family.toLowerCase().replace(/[^a-z0-9]+/g, "-")}`;
   // One link per block, placed by CSS: beside the name on a phone, under the
@@ -248,11 +248,11 @@ function FamilyBlock({
               </>
             ) : (
               <>
-                {fmt(n)}/{fmt(fam.total)}
+                {fmt(n)}/{fmt(total)}
                 {n > 0 && (
                   <>
                     <TextGap />
-                    <span className="text-accent ml-1.5">{pct(n, fam.total)}</span>
+                    <span className="text-accent ml-1.5">{pct(n, total)}</span>
                   </>
                 )}
                 {per && (

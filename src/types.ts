@@ -676,6 +676,8 @@ export interface AircraftTypePageData {
    * read daily; null where the airline publishes none. */
   officialTracker?: {
     count: number;
+    /** The airline's own count of the type, not our list's. */
+    total: number;
     all: boolean;
     asOf: string;
     sourceLabel: string;
