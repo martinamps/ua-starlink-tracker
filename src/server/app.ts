@@ -540,6 +540,7 @@ import { unassignedAnswer, unassignedNote } from "../outlook/unassigned-odds";
 import { indexNowKeyFile, readIndexNowKey } from "../scripts/indexnow";
 import {
   type RouteCompareResult,
+  askedLegs,
   carrierPrediction,
   carrierPredictionTelemetry,
   carrierRouteAnswer,
@@ -6117,7 +6118,9 @@ function permalinkPrediction(
  * The asked leg, where it priced the page's odds: the one leg an asked end or
  * pair is priced on (soleLeg), which predictLeg answers, so predictLegOrFlight
  * quotes it. UA123 asked from LHR is priced on its LHR-EWR leg and says so.
- * Anything else (no end, an end on several legs or none, a pair the number
+ * With no end asked, the one leg of several logged this week that the number
+ * still flies: the page lists the others' departures too. Anything else (a
+ * number on one route, an end on several legs or none, a pair the number
  * doesn't fly) is priced as the bare page is, and the opening must not name a
  * leg over that figure.
  */
@@ -6127,9 +6130,11 @@ function oddsLeg(
   flightNumber: string,
   leg: LegQuery | undefined
 ): { origin: string; destination: string } | null {
-  if (!cfg.flightHistoryModel || (!leg?.origin && !leg?.destination)) return null;
+  if (!cfg.flightHistoryModel) return null;
   try {
-    const pair = soleLeg(reader, flightNumber, leg.origin, leg.destination);
+    if (!leg?.origin && !leg?.destination && flownPairs(reader, flightNumber).length < 2)
+      return null;
+    const pair = soleLeg(reader, flightNumber, leg?.origin, leg?.destination);
     return pair && predictLeg(reader, flightNumber, pair.origin, pair.destination) ? pair : null;
   } catch {
     return null;
@@ -7682,7 +7687,9 @@ const checkFlightPage: Handler = async (ctx) => {
     // hourly pass. A dated page answers for its date and keeps its rule.
     const thin = !date && answersNothingOwn(facts) && reader.isThinFlightPage(fn);
     const pricedOn = oddsLeg(reader, cfg, fn, legParse.leg);
-    const leftNote = leftLegNote(cfg, reader, fn, pricedOn, null);
+    // Asked for no leg, its odds rest on one it has left only where we hold no other.
+    const oddsOn = pricedOn ?? (legParse.leg ? null : askedLegs(reader, fn, null, null)[0]);
+    const leftNote = leftLegNote(cfg, reader, fn, oddsOn, null);
     const priced = {
       ...facts,
       ...withOddsLeg(pricedOn),
