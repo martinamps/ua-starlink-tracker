@@ -7180,9 +7180,11 @@ export function leftSinceListed(
   const by = date ?? departureLocalDate(origin, nowSec);
   const fresh = newPairs(reader, flightNumber, nowSec);
   const last = fresh.size > 0 ? moveToPrice(reader, nowSec)?.day : null;
-  const leftLast = !!last && !fresh.has(pair) && by >= last;
-  // On its new route it stays until the next move, of which that route says nothing.
-  if (last && !leftLast && !nextMove(reader, last, by, nowSec)) return null;
+  // The next move can give it back a route the last one took, so from its day on
+  // the number is asked about as any other.
+  const settled = !!last && !nextMove(reader, last, by, nowSec);
+  const leftLast = settled && !fresh.has(pair) && by >= last;
+  if (settled && !leftLast) return null;
   const day = leftLast ? last : movedSinceListed(reader, flightNumber, pair, by, nowSec);
   if (!day) return null;
   const index = legIndex(reader);

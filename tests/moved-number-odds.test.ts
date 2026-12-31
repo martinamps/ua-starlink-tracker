@@ -579,7 +579,9 @@ describe("once the log's week no longer shows the move", () => {
     expect((await get(`/check-flight/${FN}/${date(0)}`)).text).not.toContain("is moving");
     // No word of the number after it is no sign that it leaves this route too.
     expect(leftSinceListed(reader(), FN, NEW, date(5), now)).toBeNull();
-    expect(leftSinceListed(reader(), FN, OLD, date(5), now)).toBe(date(-10));
+    expect(leftSinceListed(reader(), FN, OLD, date(0), now)).toBe(date(-10));
+    // Nor that it doesn't get its old one back.
+    expect(leftSinceListed(reader(), FN, OLD, date(5), now)).toBeNull();
     log(FN, "EWR-BOS", at(2, 14), STARLINK);
     expect(leftSinceListed(reader(), FN, NEW, date(5), now)).toBe(date(1));
   });
