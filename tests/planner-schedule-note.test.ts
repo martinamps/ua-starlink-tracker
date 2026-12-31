@@ -11,13 +11,13 @@ import { afterAll, beforeAll, describe, expect, setSystemTime, test } from "bun:
 import { SITES } from "../src/airlines/registry";
 import { setAssignmentFetcher } from "../src/api/flight-verdict";
 import type { RouteFlightBoard } from "../src/api/route-flights";
-import { dateNoteHtml, scheduleNote, wireRoutePlanner } from "../src/client/route-planner";
+import { dateNoteHtml, scheduleNote } from "../src/client/route-planner";
 import { monthDay } from "../src/components/ui/format";
 import { departureLocalDate } from "../src/database/assignment-log";
 import { DAY_SEC, isoDateDaysAgo } from "../src/database/sql/windows";
 import { createApp } from "../src/server/app";
-import { isRealIsoDate } from "../src/utils/board-date";
-import { addFleet, addFlight, addPlane, bodyOf, makeFreshDb, readableText, req } from "./helpers";
+import { addFleet, addFlight, addPlane, bodyOf, makeFreshDb, readableText } from "./helpers";
+import { type PlannerSend, sendPlannerSearch } from "./planner-form";
 
 const UA = SITES.united.canonicalHost;
 const AS = SITES.alaska.canonicalHost;
@@ -256,6 +256,26 @@ describe("the rule", () => {
     expect(note(trip(held, { date: day(3) }), null, day(2))).toBe(IN_PART(day(3)));
   });
 
+  test("the searched day is named where a flight of its own waits too, wherever it is listed", () => {
+    const night = trip({ date: day(2), seen_on_date: true }, { date: day(3) });
+    const waiting = { date: day(2) };
+    expect(note([...night, ...trip(waiting)], null, day(2))).toBe(IN_PART(day(2)));
+    expect(note([...night, ...trip({}, waiting)], null, day(2))).toBe(IN_PART(day(2)));
+    expect(note(night, board(day(2), bare), day(2))).toBe(IN_PART(day(2)));
+    // A nonstop with a plane doesn't wait, and none of tomorrow's says that it does.
+    expect(note(night, board(day(2), plane), day(2))).toBe(IN_PART(day(3)));
+    const eve = trip({ date: day(1), seen_on_date: true }, { date: day(2) });
+    expect(note(eve, board(day(1), bare), day(1))).toBe(IN_PART(day(2)));
+  });
+
+  test("a leg after the date line leaves on the day before, and the searched day is named", () => {
+    // Guam to San Francisco: UA200 lands in Honolulu on the day before.
+    const guam = trip({ date: day(5) }, { date: day(4) });
+    expect(note(guam, null, day(5))).toContain(`the ${monthDay(day(5))} schedule`);
+    const held = trip({ date: day(5), seen_on_date: true }, { date: day(4) });
+    expect(note(held, null, day(5))).toBe(IN_PART(day(5)));
+  });
+
   test("today's and tomorrow's schedule is in for some of the day's hours", () => {
     for (const near of [0, 1])
       expect(note(trip({ date: day(near) }), null, day(near))).toBe(IN_PART(day(near)));
@@ -315,84 +335,9 @@ describe("the rule", () => {
   });
 });
 
-/** The browser's own search, against a stand-in for the few DOM calls it makes. */
 describe("a search sent from the form", () => {
-  /** `lost`: an address whose request fails. `link`: the page's own address,
-   * searched on arrival where the server drew no answer; else the form is sent. */
-  async function send(
-    o: string,
-    d: string,
-    date: string,
-    { lost, badInput = false, link }: { lost?: string; badInput?: boolean; link?: string } = {}
-  ) {
-    let submit: ((e: { preventDefault(): void }) => void) | undefined;
-    let boxed = date;
-    const el = (id: string, value = "") => ({
-      id,
-      dataset: {} as Record<string, string>,
-      value,
-      defaultValue: value,
-      innerHTML: "",
-      textContent: "",
-      childElementCount: 0,
-      addEventListener(kind: string, fn: typeof submit) {
-        if (kind === "submit") submit = fn;
-      },
-      focus() {},
-      getBoundingClientRect: () => ({ top: 0 }),
-      scrollIntoView() {},
-    });
-    const els: Record<string, ReturnType<typeof el>> = {
-      "route-form": { ...el("route-form"), dataset: link ? {} : { drawn: "" } },
-      "route-results": el("route-results"),
-      "route-flights": el("route-flights"),
-      "airport-status": el("airport-status"),
-      origin: el("origin", o),
-      destination: el("destination", d),
-      // As a browser keeps it: a value that is no date is dropped.
-      "travel-date": Object.defineProperty(
-        { ...el("travel-date", date), validity: { badInput } },
-        "value",
-        {
-          get: () => boxed,
-          set: (v: string) => {
-            boxed = isRealIsoDate(v) ? v : "";
-          },
-        }
-      ),
-    };
-    const g = globalThis as Record<string, unknown>;
-    const before = { document: g.document, window: g.window, fetch: g.fetch, history: g.history };
-    g.document = { getElementById: (id: string) => els[id] ?? null };
-    g.window = {
-      location: { search: link ?? "" },
-      innerHeight: 844,
-      matchMedia: () => ({ matches: false }),
-    };
-    let address = "";
-    g.history = {
-      replaceState: (_state: unknown, _title: string, to: string) => {
-        address = to;
-      },
-    };
-    g.fetch = async (url: string) => {
-      if (lost && url.startsWith(lost)) throw new TypeError("Failed to fetch");
-      return app.dispatch(req(url, UA));
-    };
-    try {
-      wireRoutePlanner();
-      if (!link) submit?.({ preventDefault() {} });
-      for (let i = 0; i < 200 && !els["airport-status"].textContent; i++) await Bun.sleep(10);
-    } finally {
-      Object.assign(g, before);
-    }
-    return {
-      board: readableText(els["route-flights"].innerHTML),
-      plan: readableText(els["route-results"].innerHTML),
-      said: els["airport-status"].textContent,
-      address,
-    };
-  }
+  const send = (o: string, d: string, date: string, opts?: PlannerSend) =>
+    sendPlannerSearch(app, UA, o, d, date, opts);
 
   test("draws the note where the server does, and a screen reader hears it first", async () => {
     const far = await send("LAX", "ORD", day(9));

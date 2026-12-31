@@ -144,3 +144,19 @@ export function renumberedNote(
       : `${flightNumber} looks like one of them`;
   return `${airline} ${moves} many flight numbers to other routes on ${monthDay(day, nowSec)}, and ${ours}. These odds may be for its old route.`;
 }
+
+/**
+ * The line above a plan that lists flights we know only from before the move.
+ * It stands there in place of what else is said of a day whose schedule isn't
+ * in, so it says what to do too. The airline announces no such day: the line
+ * says who saw it.
+ */
+export function movedPlanNote(
+  { shortName, verifySite }: { shortName: string; verifySite: string },
+  day: string,
+  begun: boolean,
+  nowSec: number
+): string {
+  const changes = begun ? "changed" : "is changing";
+  return `Our records show that ${shortName} ${changes} the routes of many flight numbers on ${monthDay(day, nowSec)}, so some flights here may not fly the route shown. Check yours on ${verifySite} before you book.`;
+}
