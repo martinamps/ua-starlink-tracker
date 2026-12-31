@@ -1,8 +1,8 @@
 import {
+  AHEAD_SHARES,
   type AheadNote,
   NO_NOTE_FROM_HOURS,
   noAhead,
-  oldReadNote,
   yesAhead,
 } from "../airlines/ahead-shares";
 /**
@@ -364,9 +364,9 @@ export interface AnswerContext {
   /** In place of a forecast's basis where its odds are lower than usual, no
    * Starlink plane being down to fly it: the usual odds, and why. */
   lowOddsNote?: string;
-  /** An answer hours ahead says how often such an answer lasted (ahead-shares.ts); set
-   * for the airline that was measured, absent for the others. */
-  aheadShares?: true;
+  /** The airline's code where an answer hours ahead says how often such an
+   * answer lasted (hasAheadShares); absent for the others. */
+  aheadShares?: string;
   /** The legs of the date a read showed gone, each with the plane it left on
    * (leftKey): an answer about them is in the past tense. Absent for none. */
   leftOn?: string[];
@@ -1084,6 +1084,7 @@ function flightAwareLink(f: WireFlight, ctx: AnswerContext): string {
  * plain "Starlink flights" only while we are sure of one of them. */
 export function alternativesTitle(list: readonly ListedDoubt[]): string {
   const doubt = sharedDoubt(list);
+  if (doubt === "planned") return "Starlink planned on this route that day";
   return doubt
     ? `${capitalize(doubt)} Starlink on this route that day`
     : "Starlink flights on this route that day";
@@ -1403,12 +1404,12 @@ const noSaid = (ahead?: AheadNote | null): Said =>
  * ahead its no says that it can change, which is true on every type.
  */
 function legNo(l: DayLeg, ctx: AnswerContext, type?: string | null): Said {
-  if (!ctx.aheadShares) return noSaid();
+  if (ctx.aheadShares !== AHEAD_SHARES.airline) return noSaid();
   const aircraft_type = type ?? (l.tail ? ctx.planeTypes?.[l.tail] : undefined);
   const { departure_time } = l;
   const farAhead = (departure_time ?? 0) - ctx.nowSec >= NO_NOTE_FROM_HOURS * 3600;
   if (!aircraft_type && farAhead) return { word: "No", note: "can change" };
-  return noSaid(noAhead([{ aircraft_type, departure_time }], ctx.nowSec));
+  return noSaid(noAhead(ctx.aheadShares, [{ aircraft_type, departure_time }], ctx.nowSec));
 }
 
 /** Whether the date asked is over where the leg leaves. */
@@ -1783,7 +1784,7 @@ function answerCard(body: CheckFlightBody, ctx: AnswerContext): FlightAnswer {
     });
     const partial = others.length > 0;
     const read = flights.map((f) => ({ ...f, last_updated: body.schedule_read_at }));
-    const ahead = (ctx.aheadShares ? yesAhead : oldReadNote)(read, ctx.nowSec);
+    const ahead = yesAhead(ctx.aheadShares, read, ctx.nowSec);
     const planned = ahead?.unsure === true;
     const probably = status === LISTED_UNVERIFIED;
     const likely = listedOnly(status, ctx);
@@ -1818,7 +1819,7 @@ function answerCard(body: CheckFlightBody, ctx: AnswerContext): FlightAnswer {
                   : listedOnly(known, ctx)
                     ? "Likely yes"
                     : "Yes",
-                planned && !!yesAhead(own, ctx.nowSec)?.unsure
+                planned && !!yesAhead(ctx.aheadShares, own, ctx.nowSec)?.unsure
               );
             },
             no: (l) => legNo(l, ctx),
@@ -1869,8 +1870,9 @@ function answerCard(body: CheckFlightBody, ctx: AnswerContext): FlightAnswer {
       })
       .join(" ");
     const ahead =
-      firmNo && !open && ctx.aheadShares
+      firmNo && !open
         ? noAhead(
+            ctx.aheadShares,
             segments.map((s) => ({
               aircraft_type: s.aircraft_model,
               departure_time: s.departure_time,
@@ -1970,7 +1972,8 @@ function answerCard(body: CheckFlightBody, ctx: AnswerContext): FlightAnswer {
     const open = part ? part.noLegs.length === 0 : !!note;
     const ahead =
       leg && !open
-        ? (ctx.aheadShares ? noAhead : oldReadNote)(
+        ? noAhead(
+            ctx.aheadShares,
             [
               {
                 aircraft_type: leg.aircraft,

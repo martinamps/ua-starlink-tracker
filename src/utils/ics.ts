@@ -764,16 +764,16 @@ export function seenNearDeparture(record: Parameters<typeof flownConfirmed>[0]):
 /** A flown yes in the title: as sure as the least sure plane it names. */
 function flownMark(records: readonly AssignmentLogRow[]): string {
   const yes = records.filter((r) => r.starlink === 1 && flownConfirmed(r));
-  const probably = yes.some((r) => r.starlink_unverified);
+  const word = yes.some((r) => r.starlink_unverified)
+    ? "probably"
+    : yes.some((r) => r.starlink_listed)
+      ? "likely"
+      : null;
   // Last seen on the flight hours before it left: the page says no more either.
   if (!yes.every(seenNearDeparture)) {
-    return `${probably ? "probably " : ""}was assigned a Starlink plane:`;
+    return `${word ? `${word} ` : ""}was assigned a Starlink plane:`;
   }
-  return probably
-    ? "probably Starlink"
-    : yes.some((r) => r.starlink_listed)
-      ? "likely Starlink"
-      : "Starlink ✅";
+  return word ? `${word} Starlink` : "Starlink ✅";
 }
 
 export function flownSummary(

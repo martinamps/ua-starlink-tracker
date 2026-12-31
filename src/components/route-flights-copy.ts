@@ -11,7 +11,7 @@ import type {
   RouteFlightRow,
 } from "../api/route-flights";
 import { flightLabel, fmt, noStarlinkPlaneSeen, probTier, weekdayName } from "./ui/format";
-import type { ListedDoubt } from "./ui/listed-doubt";
+import { LIKELY_LABEL, type ListedDoubt } from "./ui/listed-doubt";
 import { PROB_TIER_TONE, type Tone } from "./ui/tone-classes";
 
 /** The assigned plane's answer in words, where it isn't Starlink. */
@@ -25,7 +25,8 @@ const UNCONFIRMED = "Not confirmed";
 
 export function assignedWords(a: RouteFlightAssignment): string {
   if (a.probably) return "Probably Starlink (listed, not yet verified)";
-  if (a.likely) return "Likely Starlink (listed, not confirmed)";
+  if (a.planned) return "Starlink planned (listed, not confirmed)";
+  if (a.likely) return LIKELY_LABEL;
   if (a.unconfirmed) return "Not confirmed to have Starlink";
   return NOT_STARLINK[a.starlink] ?? "Starlink";
 }
@@ -48,6 +49,7 @@ export function rankGroup(r: RouteFlightRow): number {
 export function oddsCell(row: RouteFlightRow): string {
   const a = row.assignment;
   if (a?.probably) return "Probably";
+  if (a?.planned) return "Planned";
   if (a?.likely) return "Likely";
   if (a?.unconfirmed) return UNCONFIRMED;
   if (a) return NOT_STARLINK[a.starlink] ?? "Starlink";
@@ -170,6 +172,7 @@ export function upcomingStarlink(
               t: f.assignment.departure_time,
               ...(f.assignment.probably ? { probably: true as const } : {}),
               ...(f.assignment.likely ? { likely: true as const } : {}),
+              ...(f.assignment.planned ? { planned: true as const } : {}),
             },
           ]
         : []

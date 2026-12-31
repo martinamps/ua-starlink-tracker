@@ -1,4 +1,5 @@
 import type React from "react";
+import { hasAheadShares } from "../airlines/ahead-shares";
 import { type SiteConfig, siteAirline, verifierReadsWifi } from "../airlines/registry";
 import { siteShowsAircraftNotWifi } from "../api/check-flight-core";
 import { article } from "../utils/grammar";
@@ -192,10 +193,18 @@ export default function HowToCheckPage({ site, pageLinks, currentPath }: HowToCh
             A <span className="font-semibold text-primary">likely yes</span> means the aircraft on
             that flight is on our list: a source names it with Starlink, or it is of a type where
             every aircraft has it. But {siteShowsAircraftNotWifi(cfg)}, so we can't confirm it
-            there. A {probability} means we don't know the aircraft yet, or don't know whether it
-            has Starlink, so it's based on the types of aircraft that fly that flight number.{" "}
-            {short}'s own tracker lists aircraft still waiting for the update, so having Wi-Fi isn't
-            the same as having Starlink. The{" "}
+            there.{" "}
+            {hasAheadShares(cfg.code) && (
+              <>
+                A Starlink plane <span className="font-semibold text-primary">planned</span> means
+                that such a plane is down for a flight 12 hours or more ahead, when {short} still
+                often swaps it.{" "}
+              </>
+            )}
+            A {probability} means we don't know the aircraft yet, or don't know whether it has
+            Starlink, so it's based on the types of aircraft that fly that flight number. {short}'s
+            own tracker lists aircraft still waiting for the update, so having Wi-Fi isn't the same
+            as having Starlink. The{" "}
             <a href="/methodology" className="text-accent hover:underline">
               methodology
             </a>{" "}

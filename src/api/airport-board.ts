@@ -17,7 +17,7 @@ import { listed, typeGapSentences } from "../airlines/published-count";
 import type { AirlineConfig } from "../airlines/registry";
 import { aircraftOnlySite } from "../airlines/starlink-basis";
 import { fmt, monthDay, zonedDeparture } from "../components/ui/format";
-import { doubtNote, doubtWord } from "../components/ui/listed-doubt";
+import { doubtNote, partDoubt, sharedDoubt } from "../components/ui/listed-doubt";
 import { type AirportHistory, countOnLocalDay, nextLocalDay } from "../database/airports";
 import type { ScopedReader } from "../database/reader";
 import { DEPARTURE_WINDOW_HOURS, unixNow } from "../database/sql/windows";
@@ -55,6 +55,8 @@ export interface AirportBoardDeparture {
   probably?: true;
   /** Listed, where our list alone counts the plane and no check can confirm it. */
   likely?: true;
+  /** Beside `likely`: too far ahead for the flight's own page to say that. */
+  planned?: true;
   /** A partner flies it (Hawaiian, on an Alaska number): no page for the plane here. */
   partner?: true;
 }
@@ -139,7 +141,7 @@ export function buildAirportBoard(
   nowSec = unixNow()
 ): AirportBoard {
   const zone = airportTimezone(airport);
-  const doubtOf = listedDoubtOf(cfg, reader);
+  const doubtOf = listedDoubtOf(cfg, reader, nowSec);
   const departures: AirportBoardDeparture[] = reader
     .getAirportStarlinkDepartures(airport)
     .filter((d) => d.departure_time >= nowSec)
@@ -348,10 +350,9 @@ function windowSentence(board: AirportBoard, { destinations = true } = {}): stri
     // Planes the chart counts and we can't name may fly more, and an old
     // schedule holds only part of the window: a floor.
     const count = unnamed || board.old ? `At least ${fmt(n)}` : fmt(n);
-    const doubts = board.departures.flatMap((d) => doubtWord(d) ?? []);
-    const listed = doubts.length;
-    const sure = listed === n ? `${doubts[0]} ` : "";
-    const some = listed > 0 && listed < n ? `, ${fmt(listed)} of them ${doubts[0]}` : "";
+    const all = sharedDoubt(board.departures);
+    const sure = all ? `${all} ` : "";
+    const some = partDoubt(board.departures);
     return `${count} ${airline} ${plural(n, "departure")} from ${place} in ${window} ${n === 1 ? `is ${sure}on a Starlink plane` : `are ${sure}on Starlink planes`}${some}${to}.`;
   }
   // A "none" can only speak for the planes we know have it, the route
@@ -416,14 +417,18 @@ export function airportMetaDescription(board: AirportBoard, max: number): string
     return dated.find((t) => t.length <= max) ?? unknown;
   }
   if (!next) return lead;
-  const sentence = (opening: string, to: string) =>
-    `${opening} The next is ${next.flight_number} to ${to} on ${next.day} at ${next.time}${doubtNote(next)}.`;
+  const sentence = (opening: string, to: string, note = doubtNote(next)) =>
+    `${opening} The next is ${next.flight_number} to ${to} on ${next.day} at ${next.time}${note}.`;
+  // Where the count itself says "likely" or "planned", the next flight's own
+  // note repeats it, and goes before the sentence does.
+  const said = /likely|planned/.test(sharedDoubt(board.departures) ?? "");
   return (
     [
       sentence(lead, airportWithCode(next.destination)),
       sentence(lead, next.destination),
       sentence(short, airportWithCode(next.destination)),
       sentence(short, next.destination),
+      ...(said ? [sentence(short, next.destination, "")] : []),
     ].find((t) => t.length <= max) ?? lead
   );
 }

@@ -20,7 +20,12 @@
  *     from registry type rules / subfleet penetration — never UA priors.
  */
 
-import { type AheadNote, datedCount, noScheduleNote } from "../airlines/ahead-shares";
+import {
+  type AheadNote,
+  datedCount,
+  hasAheadShares,
+  noScheduleNote,
+} from "../airlines/ahead-shares";
 import { aircraftName } from "../airlines/aircraft-families";
 import { chartLedTypeSum } from "../airlines/chart-fact";
 import {
@@ -74,6 +79,7 @@ import {
 import { aircraftOnlySite, yesBasis } from "../airlines/starlink-basis";
 import { conversionOddsNote } from "../airlines/type-conversions";
 import { retiredCodeNote, untrackedAirlineInfo } from "../airlines/untracked-airline";
+import { likelyDoubt, listOnlyOf } from "./listed-doubt";
 import {
   qatarOperatedAnswer,
   qatarOperatedTelemetry,
@@ -104,6 +110,7 @@ import {
   shareLabel,
   weekdayName,
 } from "../components/ui/format";
+import { doubtClause } from "../components/ui/listed-doubt";
 import type { FlightAssignmentRow } from "../database/database";
 import { type Scope, type ScopedReader, aggregatePenetration } from "../database/reader";
 import { inLookupWindow, lookupWindowPosition, unixNow } from "../database/sql/windows";
@@ -574,7 +581,7 @@ function buildTools(scope: Scope) {
     : scope === "QR"
       ? `Returns YES or NO by the aircraft type scheduled (published ~6 days out), "Maybe" or a share where that type is only partly fitted or not confirmed or often swapped, and for other dates how often the number has flown a fitted type. ${ONLY_NO}`
       : cfg && !verifierReadsWifi(cfg)
-        ? `Returns YES if the assigned plane is of a type whose every aircraft has Starlink, LIKELY YES if it is listed as Starlink-equipped but not confirmed, NO if it is a Boeing 717, which has no WiFi, else ${sold ? "what the number tells: YES for AS800-999, the block of the A330s and A321neos, which all have it, unless we have seen another aircraft on that number, ~0% for AS1000-1299, the block of the interisland 717s, or that we can't tell" : "what the aircraft type tells: often a probability, also for an assigned plane we don't list"}. ${ONLY_NO} Planes are assigned ~2 days out. ${LATER_DATES}`
+        ? `Returns YES if the assigned plane is of a type whose every aircraft has Starlink, LIKELY YES if it is listed as Starlink-equipped but not confirmed${hasAheadShares(cfg.code) ? ` (${PLANNED})` : ""}, NO if it is a Boeing 717, which has no WiFi, else ${sold ? "what the number tells: YES for AS800-999, the block of the A330s and A321neos, which all have it, unless we have seen another aircraft on that number, ~0% for AS1000-1299, the block of the interisland 717s, or that we can't tell" : "what the aircraft type tells: often a probability, also for an assigned plane we don't list"}. ${ONLY_NO} Planes are assigned ~2 days out. ${LATER_DATES}`
         : `Returns YES if the assigned plane is verified to have Starlink (${PLANNED}), PROBABLY if it is listed as Starlink-equipped but not yet verified, NO if it is verified to have none, ${UNSETTLED}, or a probability while we hold no assignment (they publish ~2 days out). ${ONLY_NO} ${LATER_DATES}`;
 
   const predictAnswers = planner
@@ -1863,7 +1870,9 @@ export async function renderCheckFlightVerdict(
       ? "Aircraft swaps can happen."
       : "Aircraft swaps can happen, but the assignment is currently firm.";
   const free = freeTermsSentence(cfg.code);
-  const listedLead = saysProbably(cfg, "likely") ? "Probably" : "Likely yes";
+  // United's listed plane stays "Probably" at any distance, with its note.
+  const likelyLead = (ahead: AheadNote | null) =>
+    saysProbably(cfg, "likely") ? "Probably —" : ahead?.unsure ? yesLead(ahead) : "Likely yes —";
   switch (verdict.kind) {
     case "scheduled": {
       // Firm YES: united.com-verified tail. "Probably": the spreadsheet lists
@@ -1902,8 +1911,9 @@ export async function renderCheckFlightVerdict(
             // from a report, and the airline's site can't settle it.
             {
               where: `on our list of Starlink aircraft (listed from a report, not confirmed: ${siteLimit})`,
-              caveat:
-                "The list can lag an install, and the aircraft can still be swapped before departure.",
+              caveat: ahead?.unsure
+                ? "The list can lag an install."
+                : "The list can lag an install, and the aircraft can still be swapped before departure.",
             }
           : {
               where: `tracked as Starlink in the fleet spreadsheet (${unverifiedAgainst})`,
@@ -1911,7 +1921,7 @@ export async function renderCheckFlightVerdict(
             };
       return textResult(
         withLegNote(
-          `${listedLead} — ${legSubject(verdict)} on ${date} is assigned to a tail ${source.where}:\n\n${(verdict.restsOn ? scheduledFlights(verdict) : verdict.unverified).map(renderAssignment).join("\n")}\n\n${firstRead ? `${firstRead} ` : ""}${source.caveat}${ahead ? `\n\n${ahead.note}` : ""}${verdict.restsOn && free ? `\n\n${free}` : ""}`,
+          `${likelyLead(ahead)} ${legSubject(verdict)} on ${date} is assigned to a tail ${source.where}:\n\n${(verdict.restsOn ? scheduledFlights(verdict) : verdict.unverified).map(renderAssignment).join("\n")}\n\n${firstRead ? `${firstRead} ` : ""}${source.caveat}${ahead ? `\n\n${ahead.note}` : ""}${verdict.restsOn && free ? `\n\n${free}` : ""}`,
           verdict
         )
       );
@@ -2001,8 +2011,8 @@ export async function renderCheckFlightVerdict(
           : verdictConfidence(verdict) === "verified"
             ? `${yesLead(ahead)} ${legSubject(verdict)} on ${date} is assigned to a verified Starlink aircraft${via}:`
             : siteLimit
-              ? `Likely yes — ${legSubject(verdict)} on ${date} is assigned to a Starlink-listed aircraft, not confirmed: ${siteLimit}${via}:`
-              : `${listedLead} — ${legSubject(verdict)} on ${date} is assigned to a Starlink-listed aircraft not yet verified against ${cfg.verifySite}${via}:`;
+              ? `${likelyLead(ahead)} ${legSubject(verdict)} on ${date} is assigned to a Starlink-listed aircraft, not confirmed: ${siteLimit}${via}:`
+              : `${likelyLead(ahead)} ${legSubject(verdict)} on ${date} is assigned to a Starlink-listed aircraft not yet verified against ${cfg.verifySite}${via}:`;
       return textResult(
         withLegNote(
           [
@@ -4035,17 +4045,6 @@ ${lines.join("\n")}`;
   return textResult(text);
 }
 
-/** Whether a listed plane of an airline counts on our list alone (yesBasis). */
-function listOnlyOf(
-  reader: ScopedReader
-): (airline: string | null | undefined, aircraftType: string | null | undefined) => boolean {
-  const unfinished = reader.getUnfinishedTypes();
-  return (airline, aircraftType) => {
-    const cfg = airline ? AIRLINES[airline as AirlineCode] : undefined;
-    return !!cfg && yesBasis(cfg, [aircraftType], unfinished)?.by === "list";
-  };
-}
-
 function toolListStarlinkAircraft(
   reader: ScopedReader,
   args: { fleet?: unknown; limit?: unknown }
@@ -4301,7 +4300,7 @@ function toolSearchStarlinkFlights(
     const probably = listedOnly.has(f.tail_number)
       ? ", probably: listed, not yet verified"
       : likely(f.airline, f.aircraft_type)
-        ? ", likely: listed, not confirmed"
+        ? doubtClause(likelyDoubt(f.airline, f, now))
         : "";
     const fn = rowCfg ? marketingFlightNumber(rowCfg, f.flight_number) : f.flight_number;
     const dep = new Date(f.departure_time * 1000).toISOString().slice(0, 16).replace("T", " ");
@@ -4466,7 +4465,7 @@ function handleInitialize(
     ? '"Probably", "Likely", "Planned, not certain", "Maybe" and "Uncertain" are not a firm yes; "Not confirmed" and no data are not a no.'
     : planner
       ? '"Probably" and "Planned, not certain" are not a firm yes; "Not confirmed", "Not sure yet" and no data are not a no.'
-      : `${scope === "QR" ? '"Maybe", "Likely" and "Uncertain" are not a firm yes, and "Unlikely" is not a firm no' : '"Likely yes" is not a firm yes'}; no data is not a no.`;
+      : `${scope === "QR" ? '"Maybe", "Likely" and "Uncertain" are not a firm yes, and "Unlikely" is not a firm no' : scope === "AS" ? '"Likely yes" and "Planned, not certain" are not a firm yes' : '"Likely yes" is not a firm yes'}; no data is not a no.`;
 
   const overrideOptions = VALID_SCOPES.filter((s) => s !== scope).join("|");
   const overrideHint = `To change scope, append \`?scope=${overrideOptions}\` to the connector URL.`;

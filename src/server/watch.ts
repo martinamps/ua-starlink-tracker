@@ -18,7 +18,6 @@ import {
   ensureAirlinePrefix,
 } from "../airlines/flight-number";
 import type { AirlineConfig, SiteConfig } from "../airlines/registry";
-import { aircraftOnlySite, yesBasis } from "../airlines/starlink-basis";
 import {
   type AnsweredLeg,
   type CancelledLeg,
@@ -53,7 +52,7 @@ import {
 } from "../api/check-flight-core";
 import { resolveTailVerdict } from "../api/flight-verdict";
 import { flownDepartureRecords, readOnFlightDay } from "../api/flown-record";
-import { listedDoubtOf } from "../api/listed-doubt";
+import { listOnlyTailOf, listedDoubtOf } from "../api/listed-doubt";
 import { type DayLeg, uncoveredInOrder } from "../client/flight-answer";
 import { unseenLead, unseenRule } from "../components/check-flight/unseen";
 import { monthDay } from "../components/ui/format";
@@ -365,7 +364,7 @@ export function sameDayAlternativesFor(
           at: verdict.segments[0].departure_time,
         };
   if (!leg.origin || !leg.destination) return [];
-  const doubtOf = listedDoubtOf(cfg, reader);
+  const doubtOf = listedDoubtOf(cfg, reader, unixNow());
   return reader
     .getSameDayStarlinkAlternatives({
       origin: leg.origin,
@@ -374,7 +373,7 @@ export function sameDayAlternativesFor(
       aroundUnix: leg.at,
       exclude: [verdict.normalized],
     })
-    .map((a) => ({ ...a, ...doubtOf(a) }));
+    .map(({ last_updated, ...a }) => ({ ...a, ...doubtOf({ ...a, last_updated }) }));
 }
 
 /** What a yes rests on, for an airline whose yes says it (withBasis). */
@@ -426,15 +425,9 @@ function withListedOnly(
   reader: ScopedReader,
   rows: AssignmentLogRow[]
 ): AssignmentLogRow[] {
-  if (!aircraftOnlySite(cfg)) return rows;
-  const unfinished = reader.getUnfinishedTypes();
-  const { getFleetEntryByTail, getStarlinkPlaneByTail } = reader.assignedTails;
-  const typeOf = (tail: string) =>
-    getFleetEntryByTail(tail)?.aircraft_type ?? getStarlinkPlaneByTail(tail)?.Aircraft;
+  const listOnly = listOnlyTailOf(cfg, reader);
   return rows.map((r) =>
-    r.starlink === 1 && yesBasis(cfg, [typeOf(r.tail_number)], unfinished)?.by === "list"
-      ? { ...r, starlink_listed: true as const }
-      : r
+    r.starlink === 1 && listOnly(r.tail_number) ? { ...r, starlink_listed: true as const } : r
   );
 }
 

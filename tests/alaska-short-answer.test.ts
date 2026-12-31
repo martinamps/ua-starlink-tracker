@@ -173,11 +173,11 @@ describe("the page opens with two short sentences and what to do", () => {
   test("Starlink planes flew it: how many of its departures, of the days counted", async () => {
     const { top } = await page("AS432");
     expect(top).toContain(
-      `${chance("AS432")} In the last 10 days, 3 of its departures had a plane with Starlink. ${CHOOSE}`
+      `${chance("AS432")} In the last 10 days, 3 of its departures likely had a plane with Starlink. ${CHOOSE}`
     );
     // The count is the whole account's own.
     expect(answerOf(db, "AS432").aircraft.sentence).toStartWith(
-      "Planes with Starlink flew 3 of its departures in the 10 days since"
+      "Planes that likely have Starlink flew 3 of its departures in the 10 days since"
     );
   });
 

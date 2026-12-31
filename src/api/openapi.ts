@@ -307,6 +307,9 @@ const SCHEMAS: Record<string, Schema> = {
             likely: bool(
               "`true` where our list alone counts the aircraft and no check can confirm it: it likely has it. Absent otherwise."
             ),
+            planned: bool(
+              "`true` beside `likely` where the flight is far enough ahead that such planes are often swapped: a Starlink aircraft is planned, not certain. Absent otherwise."
+            ),
           },
           ["flight_number", "departure_time", "tail_number", "aircraft_type"]
         ),

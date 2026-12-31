@@ -62,6 +62,7 @@ import {
   onConversionRoute,
 } from "../airlines/type-conversions";
 import { STORED_SIGHTING_MAX_AGE_SEC } from "../api/flight-verdict";
+import { listOnlyOf } from "../api/listed-doubt";
 import { type UnseenFlight, unseenLead, unseenRule } from "../components/check-flight/unseen";
 import { SURE_FROM } from "../components/ui/format";
 import {
@@ -2272,6 +2273,8 @@ interface SightedEstimate {
   window: SightedWindow;
   /** Departures to date flown by a plane with Starlink. */
   starlink: number;
+  /** Those of them on a plane that our list alone counts (listOnlyOf). */
+  likely: number;
   /** The most departures the window can hold on the legs seen: one a day each. */
   slots: number;
   /** Departures to date we hold, whatever flew them. */
@@ -2332,7 +2335,10 @@ function sightedEstimate(
 ): SightedEstimate | null {
   if (!cfg.officialTracker) return null;
   const past = sighted.filter((r) => r.dep_date <= window.today);
-  const starlink = past.filter(flewStarlink).length;
+  const flew = past.filter(flewStarlink);
+  const starlink = flew.length;
+  const listOnly = listOnlyOf(reader);
+  const likely = flew.filter((r) => listOnly(r.airline, r.aircraft_type)).length;
   const legs = new Set(past.map((r) => r.departure_airport)).size || 1;
   const slots = Math.max(window.days * legs, starlink);
   const unbiased = unbiasedSighting(reader);
@@ -2349,6 +2355,7 @@ function sightedEstimate(
     return {
       window,
       starlink,
+      likely,
       slots,
       held: past.length,
       others,
@@ -2371,6 +2378,7 @@ function sightedEstimate(
   return {
     window,
     starlink,
+    likely,
     slots,
     held: past.length,
     others: byType ? others : [],
@@ -2431,6 +2439,8 @@ export interface StarlinkFlown {
   flightNumber: string;
   /** The departure's local date. */
   depDate: string;
+  /** Our list alone counts the plane (listOnlyOf). */
+  likely?: true;
 }
 
 /**
@@ -2463,6 +2473,7 @@ export function starlinkFlown(
         aircraftType: plainTypeName(hit.aircraft_type),
         flightNumber,
         depDate: hit.dep_date,
+        ...(listOnlyOf(reader)(hit.airline, hit.aircraft_type) ? { likely: true as const } : {}),
       }
     : null;
 }
@@ -2784,6 +2795,9 @@ function sightedAnswer(
   const since = formatFactDate(est.window.from);
   const where = anyRoute ? ", on any of its routes" : "";
   const k = est.starlink;
+  // Where our list alone counts the planes, the count says so, as the page does of each.
+  const sure = est.likely === k ? "likely " : "";
+  const some = est.likely > 0 && est.likely < k ? `, ${est.likely} of them likely` : "";
 
   const inWindow =
     est.window.days === 1
@@ -2791,7 +2805,7 @@ function sightedAnswer(
       : `in the ${est.window.days} days since ${since}${where}`;
   const flewIt =
     k > 0
-      ? `${k === 1 ? "a plane" : "planes"} with Starlink flew ${k} of its departures ${inWindow}`
+      ? `${k === 1 ? "a plane" : "planes"} ${sure ? `that likely ${k === 1 ? "has" : "have"}` : "with"} Starlink flew ${k} of its departures ${inWindow}${some}`
       : est.band
         ? est.held === 1
           ? `the one departure we hold for it ${inWindow} was not on a plane we name by tail`
@@ -2899,7 +2913,7 @@ function sightedAnswer(
   const lately = `${est.window.days === 1 ? `On ${since}` : `In the last ${est.window.days} days`}${where}`;
   const brief =
     k > 0
-      ? `${lately}, ${k} of its departures had a plane with Starlink.`
+      ? `${lately}, ${k} of its departures ${sure}had a plane with Starlink${some}.`
       : one?.named === 0
         ? `We have seen it on ${plural(label(one.family))}, and ${briefCount(cfg, one)}.`
         : // The rest of the odds are the connected planes that we don't name.

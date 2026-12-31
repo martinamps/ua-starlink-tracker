@@ -10,7 +10,7 @@
  * board's one-line note says so once, not every row.
  */
 
-import { AHEAD_SHARES, oldestRead, yesAhead } from "../airlines/ahead-shares";
+import { oldestRead, yesAhead } from "../airlines/ahead-shares";
 import { aircraftName, normalizeAircraftType } from "../airlines/aircraft-families";
 import { buildAirlineFlightNumberVariants, slotFlightKey } from "../airlines/flight-number";
 import { type AirlineConfig, verifierReadsWifi } from "../airlines/registry";
@@ -85,6 +85,7 @@ import { routeBoardDateOk } from "../utils/board-date";
 import { seenNearDeparture } from "../utils/ics";
 import { normalizeAirportCode, verdictSummary } from "./check-flight-core";
 import { resolveTailVerdict } from "./flight-verdict";
+import { likelyDoubt } from "./listed-doubt";
 import { type OddsNote, routeOddsNote } from "./odds-note";
 
 /** Below this many draws on the leg, its odds are the share of its aircraft types. */
@@ -114,6 +115,9 @@ export interface RouteFlightAssignment {
   /** With "listed", where our list alone counts the plane and no check can
    * confirm it: the flight page's "Likely yes" (yesBasis). */
   likely?: true;
+  /** Beside "likely", on a flight too far ahead for its own page to say that:
+   * it says a Starlink plane is planned (yesAhead). */
+  planned?: true;
   /** Without a Starlink answer: the community sheet lists the plane with it,
    * and our checks don't confirm it. The board then says "Not confirmed", as
    * the plane's own page does. */
@@ -313,7 +317,7 @@ function assignmentOf(
     ...(starlink === "listed" && verifierReadsWifi(cfg) ? { probably: true as const } : {}),
     ...(starlink === "listed" &&
     yesBasis(cfg, [leg.aircraft_type], reader.getUnfinishedTypes())?.by === "list"
-      ? { likely: true as const }
+      ? likelyDoubt(cfg.code, { ...leg, last_updated: leg.last_seen }, nowSec)
       : {}),
     ...(unconfirmed ? { unconfirmed: true as const } : {}),
     past,
@@ -705,7 +709,7 @@ export function planeDoubt(airline: string, r: RouteFlightRow, nowSec: number): 
   if (!a || !onStarlinkPlane(r)) return 3;
   if (a.probably || a.likely) return 2;
   const read = { ...a, last_updated: a.schedule_read_at };
-  return airline === AHEAD_SHARES.airline && yesAhead([read], nowSec)?.unsure ? 1 : 0;
+  return yesAhead(airline, [read], nowSec)?.unsure ? 1 : 0;
 }
 
 function summaryOf(r: Omit<RouteFlightRow, "summary">): string {
