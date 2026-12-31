@@ -6754,9 +6754,10 @@ interface LegIndex {
   /** The coming legs whose plane was swapped off (supersededFutureLegs), as
    * planeOnLeg names them, read on first ask. */
   swappedOff?: Set<string>;
-  /** The pairs the route cache held for the number before a day, and lately
-   * then. Absent in the odds replay, which reads no move. */
-  heldBefore?: (flightNumber: string, day: string) => string[];
+  /** The pairs the route cache held for the number before a day, by its first
+   * stamp, and lately then or since, by its last: `restamped` where that one is
+   * of the day or later. Absent in the odds replay, which reads no move. */
+  heldBefore?: (flightNumber: string, day: string) => Array<{ pair: string; restamped: boolean }>;
   /** The last week's share of sightings on Starlink planes, by number band
    * (recentShare), built on first ask. */
   recentShares?: Map<LegClass, number>;
@@ -6950,7 +6951,7 @@ function buildLegIndex(reader: ScopedReader): LegIndex {
         (r) =>
           r.first_seen_at < at - 3 * DAY_SEC && r.last_seen_at >= at - CACHE_RECURRING_FRESH_SEC
       )
-      .map((r) => `${r.origin}-${r.destination}`);
+      .map((r) => ({ pair: `${r.origin}-${r.destination}`, restamped: r.last_seen_at >= at }));
   };
   const recent = (reader.getObservationAnchor() || unixNow()) - ROUTE_RECENT_SEC;
   const pastFrom = isoDateDaysAgo(ADSB_DRAW_WINDOW_DAYS);
@@ -7381,17 +7382,27 @@ function pairsHad(
   const index = legIndex(reader);
   const { day } = move;
   const lately = Date.parse(`${day}T00:00:00Z`) / 1000 - CACHE_RECURRING_FRESH_SEC;
-  return new Set([
+  const before = placedSightings(index, flightNumber, nowSec).filter(
+    (d) => d.first_seen >= lately && !flewSince(d, day)
+  );
+  const flown = new Set([
     ...legsAroundMove(index, move, flightNumber)
       .filter((l) => !l.withdrawn && l.dep_date < day)
       .map(pairOf),
-    ...placedPairs(
-      placedSightings(index, flightNumber, nowSec).filter(
-        (d) => d.first_seen >= lately && !flewSince(d, day)
-      )
-    ),
-    ...(index.heldBefore?.(flightNumber, day) ?? []),
+    ...placedPairs(before),
   ]);
+  // A pair flown in an older timetable, left and given back by the move reads
+  // in the cache like one never left: its first stamp is old, and the last one
+  // is overwritten once the number flies it again. So where we know what the
+  // number flew just before the move, such a pair was one of them only if a
+  // sighting from then fits it and none of those.
+  const held = (index.heldBefore?.(flightNumber, day) ?? []).filter(
+    ({ pair, restamped }) =>
+      !restamped ||
+      flown.size === 0 ||
+      before.some((d) => seenOnRoute(d, pair) && ![...flown].some((other) => seenOnRoute(d, other)))
+  );
+  return new Set([...flown, ...held.map((h) => h.pair)]);
 }
 
 /** pairsHad, for a flight on a `date` before the airline's last move of many
