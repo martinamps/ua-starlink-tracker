@@ -5,12 +5,13 @@
 // type we can't place keeps the last good chart instead.
 
 import type { Database } from "bun:sqlite";
-import { afterAll, describe, expect, setSystemTime, test } from "bun:test";
+import { afterAll, describe, expect, setSystemTime, spyOn, test } from "bun:test";
 import { SITES } from "../src/airlines/registry";
 import { programmeHeadlineWithChart } from "../src/database/airline-count";
 import { logResolvedAssignments } from "../src/database/assignment-log";
 import { CHART_MAX_MONTHLY_GAIN } from "../src/database/chart-bounds";
 import { getChartHistory, getFleetProgress, refreshFleetMeta } from "../src/database/database";
+import { COUNTERS, metrics } from "../src/observability";
 import { runAlaskaTrackerSync } from "../src/scripts/alaska-tracker";
 import { createApp } from "../src/server/app";
 import { makeSyntheticDb, mcpTool, readableText, req } from "./helpers";
@@ -243,6 +244,19 @@ describe("a chart with a row for the 737-700", () => {
     }
   );
 
+  test.each([
+    "Boeing 737\u2011700",
+    "Boeing 737\u2013700",
+    "Boeing 737\u2212700",
+    "Boeing 737&#8209;700",
+    "Boeing 737&#x2011;700",
+    "Boeing&nbsp;737&ndash;700",
+  ])("%s is the same type, whatever its dash", async (label) => {
+    const { db } = await january([...JAN, [label, "2", "9"]]);
+    expect(lead(db)).toBe("185 of 390, 2027-01-05");
+    db.close();
+  });
+
   test("where Alaska counts more than we name, the type's row is Alaska's count, on home too", async () => {
     const { db } = await january([...JAN, ["Boeing 737-700", "2", "9"]]);
     const said = await surfaces(db);
@@ -298,10 +312,112 @@ describe("a chart with a row for a type we can't place", () => {
     db.close();
   });
 
-  test("a row that adds up the others is no type, and stops nothing", async () => {
-    const { db, result } = await january([...JAN, ["Total", "183", "196"]]);
-    expect(result).toMatchObject({ outcome: "success", rejected: null });
+  test.each<[string, Rows[number]]>([
+    ["the word total in its name", ["Boeing 717 total", "-", "19"]],
+    ["a total in brackets", ["Boeing 737-10 (5 total)", "1", "4"]],
+  ])("the chart is refused too where the row has %s", async (_what, row) => {
+    const { db, result } = await january([...JAN, row]);
+    expect(result).toMatchObject({ outcome: "error", rejected: "type_unknown" });
+    db.close();
+  });
+});
+
+describe("a row without a count of its own", () => {
+  test.each(["Boeing 717", "Boeing 737-700", "Boeing 787 Dreamliner"])(
+    "%s, called complete with no number, is no such row: the last good chart stays",
+    async (label) => {
+      const rows: Rows = [...JAN.filter((r) => r[0] !== label), [label, "-", "Update complete"]];
+      const { db, result } = await january(rows);
+      expect(result.outcome).toBe("error");
+      expect(lead(db)).toBe("171 of 379, 2026-12-01");
+      db.close();
+    }
+  );
+
+  test.each<[string, Rows[number]]>([
+    ["a sum of the others", ["Total", "183", "196"]],
+    ["a sum by another name", ["Grand total", "183", "196"]],
+    ["a sum of a part", ["Subtotal", "141", "196"]],
+    ["a sum that names a type", ["Total (excluding 737-700s)", "183", "196"]],
+    ["a heading", ["Hawaiian Airlines", "", ""]],
+    ["a heading that names a type with a row", ["Boeing 737-800", "", ""]],
+    ["a footnote", ["* Includes aircraft awaiting certification.", "", ""]],
+    ["a note that names a type without a row", ["Note: 737-700s aren't included.", "", ""]],
+    ["the 737-700 without numbers", ["Boeing 737-700", "-", "-"]],
+    ["a type that counts no aircraft", ["Boeing 717", "&mdash;", "&mdash;"]],
+    ["a type at zero of zero", ["Boeing 717", "0", "0"]],
+    ["an empty row", ["", "&nbsp;", ""]],
+  ])("%s stops nothing and adds nothing", async (_what, row) => {
+    for (const rows of [
+      [...JAN, row],
+      [row, ...JAN],
+    ]) {
+      const { db, result } = await january(rows);
+      expect(result).toMatchObject({ outcome: "success", rejected: null });
+      expect(lead(db)).toBe("183 of 379, 2027-01-05");
+      db.close();
+    }
+  });
+
+  test("a note across the table may name a type without a row", async () => {
+    const db = await december();
+    at("2027-01-06T12:00:00Z");
+    const note = '<tr><td colspan="3">Boeing 737-700s are not included.</td></tr></tbody>';
+    const html = chartHtml(JAN, "January 5, 2027").replace("</tbody>", note);
+    expect(await runAlaskaTrackerSync(db, async () => html)).toMatchObject({ rejected: null });
     expect(lead(db)).toBe("183 of 379, 2027-01-05");
+    db.close();
+  });
+
+  test.each(["", "-"])(
+    "is no reason to lose a type that a chart has counted: with its cells at '%s' the last good chart stays",
+    async (cell) => {
+      for (const label of ["Boeing 787 Dreamliner", "* Boeing 787 Dreamliner"]) {
+        const { db, result } = await january([...JAN.slice(0, -1), [label, cell, cell]]);
+        expect(result).toMatchObject({ outcome: "error", rejected: "type_size" });
+        expect(lead(db)).toBe("171 of 379, 2026-12-01");
+        db.close();
+      }
+    }
+  );
+
+  test("the 737-700, once charted, is held to that too", async () => {
+    const { db } = await january([...JAN, ["Boeing 737-700", "2", "9"]]);
+    at("2027-02-06T12:00:00Z");
+    const next = await readChart(db, [...JAN, ["Boeing 737-700", "-", "-"]], "February 5, 2027");
+    expect(next).toMatchObject({ outcome: "error", rejected: "type_size" });
+    expect(lead(db)).toBe("185 of 390, 2027-01-05");
+    db.close();
+  });
+});
+
+describe("two rows that count one type", () => {
+  test.each<[string, Rows]>([
+    [
+      "the E175 by operator",
+      [
+        ["Embraer 175 (Horizon Air)", "48", "Update complete"],
+        ["Embraer 175 (SkyWest)", "45", "Update complete"],
+        ...JAN.slice(1),
+      ],
+    ],
+    ["a second 787", [...JAN, ["Boeing 787-10", "-", "1"]]],
+    ["a row given twice", [...JAN, JAN[2]]],
+  ])("%s: the last good chart stays, and the failed read is counted", async (_what, rows) => {
+    const db = await december();
+    at("2027-01-06T12:00:00Z");
+    const before = getFleetProgress(db, "AS");
+    const counted: string[] = [];
+    const spy = spyOn(metrics, "increment").mockImplementation((name, tags) => {
+      counted.push(`${name} ${tags?.stage ?? tags?.status} ${tags?.reason ?? ""}`.trim());
+    });
+    const result = await readChart(db, rows, "January 5, 2027");
+    spy.mockRestore();
+    expect(result).toMatchObject({ outcome: "error", rejected: "type_twice", settled: 0 });
+    expect(counted).toContain(`${COUNTERS.CHART_REJECTED} parse type_twice`);
+    expect(counted).toContain(`${COUNTERS.SCRAPER_SYNC} error`);
+    expect(getFleetProgress(db, "AS")).toEqual(before);
+    expect(lead(db)).toBe("171 of 379, 2026-12-01");
     db.close();
   });
 });
