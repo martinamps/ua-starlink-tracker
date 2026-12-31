@@ -248,7 +248,7 @@ export const UA_REPORTED_CASES: readonly ReportedCase[] = [
     // sql/equipped.ts, evidence 7: it outranks a settled reading of another
     // system, so the case carries one, and the five days are its own end.
     when: `Our own flight data shows it leaving a Starlink installation line on a ferry flight, from a line where nearly every such departure we had checked by ${longDate(SHOP_EXIT_RECORD.to)} turned out to have Starlink (${shopExitRecordsPhrase()}), within three days of the listing, or while the spreadsheet's own note has it being fitted at that line (only on these: ${shopExitLinesPhrase({ fitNote: true })})`,
-    readme: `the tracker's own flight data shows it leaving a Starlink installation line on a ferry flight, from a line where every such departure measured before this rule began turned out to have Starlink (${shopExitLinesPhrase()}), within three days of the listing, or while the sheet's own note has it being fitted at that line (only on these: ${shopExitLinesPhrase({ fitNote: true })}), for five days from that flight`,
+    readme: `the tracker's own flight data shows it leaving a Starlink installation line on a ferry flight, from a line where nearly every such departure checked by ${longDate(SHOP_EXIT_RECORD.to)} turned out to have Starlink (${shopExitRecordsPhrase()}), within three days of the listing, or while the sheet's own note has it being fitted at that line (only on these: ${shopExitLinesPhrase({ fitNote: true })}), for five days from that flight`,
     evidence: {
       listed: { verified_wifi: "Thales" },
       fleet: { starlink_status: "negative" },
