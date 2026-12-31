@@ -213,7 +213,8 @@ describe("on a page", () => {
     for (let d = 1; d <= 6; d++) logged(db, "UA5541", d <= 3 ? STARLINK : UNTYPED, d);
     const r = reader(db);
     const draws = predictLegDraws(r, "UA5541", "SGF", "DEN", NOW) ?? [];
-    const h = legHistory(draws, "America/Chicago", NOW, new Set(), r.getUnreadUntypedTails());
+    const unread = r.getUnreadUntypedTails();
+    const h = legHistory(draws, "America/Chicago", NOW, new Set(), (t) => unread.has(t));
     expect(h.recent.length).toBeGreaterThan(3);
     for (const f of h.recent) expect(f.unconfirmed ?? false).toBe(f.tail === UNTYPED);
     db.close();
