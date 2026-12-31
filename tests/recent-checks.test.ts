@@ -306,6 +306,13 @@ describe("the change note", () => {
     }
   });
 
+  test("a listed plane that is gone was down to fly it, whether we said likely or planned", () => {
+    const listed: Seen = { ...yes(), tone: "likely_yes", tails: ["N801AK"] };
+    expect(changeNote(listed, { ...no(), tails: ["N900AS"] }, WHEN)).toBe(
+      `Changed since you checked ${WHEN}: the plane was N801AK, now N900AS; a plane on our Starlink list was down to fly it.`
+    );
+  });
+
   const odds = (tone: string, figure: string): Seen => ({ ...forecast(tone), odds: figure });
 
   test("odds that drift within a tier are no change", () => {

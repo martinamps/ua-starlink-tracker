@@ -321,10 +321,13 @@ export function checkedWhen(
   return `on ${DATE_RE.test(day) ? monthDay(day, nowSec) : day}`;
 }
 
+/** True of a "likely yes" and of a plane only planned, which share the tone. */
+const WAS_LIKELY = "a plane on our Starlink list was down to fly it";
+
 const WAS: Record<string, string> = {
   yes: "the answer was a yes",
   probably: 'the answer was "probably"',
-  likely_yes: 'the answer was "likely yes"',
+  likely_yes: WAS_LIKELY,
   partial: "the answer was a yes for some of its legs",
   no: "the answer was a no",
   unknown: "we weren't sure yet",
@@ -334,7 +337,7 @@ const WAS: Record<string, string> = {
 const WAS_FORECAST: Record<string, string> = {
   yes: "the answer was a yes",
   probably: 'the answer was "probably"',
-  likely_yes: 'the answer was "likely yes"',
+  likely_yes: WAS_LIKELY,
   likely: "the forecast was likely",
   maybe: "the forecast was a maybe",
   unlikely: "the forecast was unlikely",
