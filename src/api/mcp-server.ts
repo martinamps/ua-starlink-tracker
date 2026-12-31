@@ -284,9 +284,11 @@ import {
   type QatarVerdict,
   addDaysISO,
   qatarA321RouteWords,
+  qatarFittedShares,
   qatarHistoryReason,
   qatarNoDataReason,
   qatarRollingRouteWords,
+  qatarRouteNumberWords,
   qatarShortTypeName,
 } from "./qatar-verdict";
 
@@ -2826,7 +2828,8 @@ const HUB_LOOKUP_ONLY = hubLookupAirlines().filter((a) => !a.publicInHub);
 function hubLookupRouteLines(getReader: GetReader, origin: string, destination: string): string[] {
   if (!HUB_LOOKUP_ONLY.some((a) => a.code === "QR")) return [];
   const now = unixNow();
-  const rows = getReader("QR")
+  const reader = getReader("QR");
+  const rows = reader
     .getQatarScheduleByRoute(
       origin,
       destination,
@@ -2838,12 +2841,11 @@ function hubLookupRouteLines(getReader: GetReader, origin: string, destination: 
   const classes = rows.map((r) => qatarEquipmentClass(r.equipment_code));
   const yes = classes.filter((c) => c === "yes").length;
   const rolling = classes.filter((c) => c === "rolling").length;
-  const flights = [...new Set(rows.map((r) => r.flight_number))];
-  const shown = flights.slice(0, 5).join(", ") + (flights.length > 5 ? ", …" : "");
   const rollingWords = qatarRollingRouteWords(rolling);
   const a321Words = qatarA321RouteWords(rows.map((r) => r.equipment_code));
+  const numberWords = qatarRouteNumberWords(rows, qatarFittedShares(reader.getFleetRoster()));
   return [
-    `- **Qatar Airways**: ${yes} of ${rows.length} scheduled departures in the next ~${QATAR_PUBLISHED_DAYS_FORWARD} days on Starlink-fitted aircraft types${rollingWords.count}${a321Words.count} (${shown}).${rollingWords.sentence}${a321Words.sentence} Starlink follows the aircraft type, so use check_flight with the QR flight number and date for a per-flight answer.`,
+    `- **Qatar Airways**: ${yes} of ${rows.length} scheduled departures in the next ~${QATAR_PUBLISHED_DAYS_FORWARD} days on Starlink-fitted aircraft types${rollingWords.count}${a321Words.count}.${numberWords}${rollingWords.sentence}${a321Words.sentence} Starlink follows the aircraft type, so use check_flight with the QR flight number and date for a per-flight answer.`,
   ];
 }
 

@@ -375,7 +375,7 @@ describe("Qatar's other 787-9 lines read the same at either clock", () => {
     for (const iso of [BEFORE_TURN, AFTER_TURN]) {
       const { text } = await mcpTool(historyApp(iso), hub, "predict_route_starlink", route);
       expect(text, iso).toContain(
-        `- **Qatar Airways**: 1 of 2 scheduled departures in the next ~6 days on Starlink-fitted aircraft types, 1 more on the 787-9 (QR9, QR1). Qatar's 787-9 Starlink ${QATAR_787_INSTALLS}. Starlink follows the aircraft type`
+        `- **Qatar Airways**: 1 of 2 scheduled departures in the next ~6 days on Starlink-fitted aircraft types, 1 more on the 787-9. Flights on a fitted type: QR1. Not confirmed: QR9 (787-9). Qatar's 787-9 Starlink ${QATAR_787_INSTALLS}. Starlink follows the aircraft type`
       );
     }
   });
