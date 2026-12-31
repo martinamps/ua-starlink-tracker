@@ -204,10 +204,14 @@ export interface FlightFacts {
   prediction?: {
     probability: number;
     n_observations: number;
+    /** Those of them still to leave, on the plane down to fly them. */
+    n_planned?: number;
     confidence: "high" | "medium" | "low";
     /** Where the figure came from; a fleet_prior_* method with no
      * observations is the estimate for a new number. */
     method?: string;
+    /** For a route the number has just got: how few flights the odds rest on. */
+    fewNote?: string;
   } | null;
   /** For carriers whose flight-number band fixes the aircraft type (AS800–999
    * on Hawaiian widebodies): that band's Starlink share, the API's "type" answer. */
@@ -300,7 +304,8 @@ export interface FlightFacts {
    * one the number still flies of several this week, set only where that leg
    * priced the odds: the opening then names it. */
   oddsLeg?: { origin: string; destination: string };
-  /** That the number has left that leg with a move of many numbers. */
+  /** That the number has left that leg with a move of many numbers, or got it
+   * with one and the odds rest on few flights there (prediction.fewNote). */
   leftNote?: string;
   /** Said beside the undated odds where they rest mostly on other planes than
    * one now flying the route (src/api/odds-note.ts). */
@@ -393,8 +398,9 @@ export interface DatedAnswer {
   /** Said under odds that rest mostly on other planes than one now flying the
    * route (src/api/odds-note.ts); never beside a plane's own answer. */
   oddsNote?: OddsNote;
-  /** Said under odds that may be for a route the number has left: the airline
-   * just moved many numbers to other routes (src/outlook/renumbering.ts). */
+  /** Said under odds that may be for a route the number has left, or rest on few
+   * flights of one it got: the airline just moved many numbers to other routes
+   * (src/outlook/renumbering.ts). */
   movedNote?: string;
   /** The type rule's yes, or the estimate for a new number, is for one we
    * never saw fly, or not lately. */

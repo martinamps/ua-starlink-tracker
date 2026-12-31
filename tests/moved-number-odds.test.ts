@@ -15,7 +15,16 @@ import { departureLocalDate } from "../src/database/assignment-log";
 import { createReaderFactory } from "../src/database/reader";
 import { predictLeg, predictLegOrFlight } from "../src/scripts/starlink-predictor";
 import { createApp } from "../src/server/app";
-import { addFleet, addPlane, bodyOf, jsonOf, makeFreshDb, mcpTool, readableText } from "./helpers";
+import {
+  addFleet,
+  addFlight,
+  addPlane,
+  bodyOf,
+  jsonOf,
+  makeFreshDb,
+  mcpTool,
+  readableText,
+} from "./helpers";
 
 const UA = SITES.united.canonicalHost;
 const HUB = SITES.airline.canonicalHost;
@@ -224,21 +233,205 @@ describe("a number that a move has left one route", () => {
   });
 });
 
+/** Seen in the air on the pair, up to `hours` after it left. */
+function sighted(pair: string, dep: number, tail: string, hours = 2) {
+  const [from, to] = pair.split("-");
+  db.query(
+    `INSERT INTO adsb_flight_draws (flight_number, tail_number, first_seen, last_seen, origin, destination)
+     VALUES (?, ?, ?, ?, ?, ?)`
+  ).run(FN, tail, dep, dep + hours * HOUR, from || null, to || null);
+}
+
 describe("a number that has left every route we hold", () => {
-  test("keeps its odds, and its page says that they may be for the old one", async () => {
+  const MOVE = "United moved many flight numbers to other routes on Jan";
+  const onLeg = "from PHX to DFW we know of since then";
+  const now0 = () => predictLegOrFlight(reader(), FN, null, null, now);
+  /** On its old route until yesterday, and a move yesterday. */
+  const goneSinceYesterday = () => {
     network(-1);
     for (let d = -7; d < -1; d++) log(FN, OLD, at(d, 17), STARLINK);
     cached(OLD, at(-30, 17), at(-2, 17));
-    expect((await get(`/check-flight/${FN}`)).text).not.toContain(MOVED);
-    db.query(
-      `INSERT INTO adsb_flight_draws (flight_number, tail_number, first_seen, last_seen, origin, destination)
-       VALUES (?, ?, ?, ?, 'PHX', 'DFW')`
-    ).run(FN, WITHOUT[0], at(0, 14), at(0, 16));
-    expect(predictLegOrFlight(reader(), FN, null, null, now).probability).toBe(
-      legOdds(OLD).probability
-    );
-    expect((await get(`/check-flight/${FN}`)).text).toContain(MOVED);
+  };
+
+  test("with no word of it, keeps its odds", async () => {
+    goneSinceYesterday();
+    expect(now0().probability).toBe(legOdds(OLD).probability);
+    expect(now0().new_route_since).toBeUndefined();
+    expect((await get(`/check-flight/${FN}`)).text).not.toContain("looks like one of them");
   });
+
+  test("seen once on another, has the odds of the plane it flew there, and says so", async () => {
+    goneSinceYesterday();
+    const old = legOdds(OLD).probability;
+    sighted(NEW, at(0, 14), WITHOUT[0]);
+    const odds = now0();
+    expect(odds).toMatchObject({ n_observations: 1, confidence: "low", new_route_since: date(-1) });
+    expect(odds.n_planned).toBeUndefined();
+    expect(odds.probability).toBeLessThan(old - 0.4);
+    expect(odds.probability).toBe(legOdds(NEW).probability);
+
+    const page = await get(`/check-flight/${FN}`);
+    expect(page.text).toContain(`about ${pct(odds.probability)} Starlink odds`);
+    expect(page.text).toContain(`${MOVE} 3, and ${FN} looks like one of them.`);
+    expect(page.text).toContain(`These odds rest on the one flight ${onLeg}.`);
+    expect(page.text).not.toContain(MOVED);
+    const dated = await get(`/check-flight/${FN}/${date(5)}`);
+    expect(dated.text).toContain(`Based on the aircraft on 1 recent ${FN} flight.`);
+    expect(dated.text).toContain(`These odds rest on the one flight ${onLeg}.`);
+    // Asked for the route it left, the odds are that route's.
+    expect(predictLegOrFlight(reader(), FN, "SFO", "ORD", now).probability).toBe(old);
+    expect((await get(`/check-flight/${FN}?origin=SFO&destination=ORD`)).text).toContain(MOVED);
+  });
+
+  test("counts the planes down to fly it there, and every answer says how many", async () => {
+    goneSinceYesterday();
+    log(FN, NEW, at(0, 14), WITHOUT[0]);
+    const flown = now0().probability;
+    log(FN, NEW, at(1, 14), STARLINK);
+    log(FN, NEW, at(2, 14), STARLINK);
+    db.query("UPDATE flight_assignment_log SET first_seen = ? WHERE dep_date >= ?").run(
+      now - DAY,
+      date(1)
+    );
+    const odds = now0();
+    expect(odds.probability).toBeGreaterThan(flown + 0.2);
+    expect(odds).toMatchObject({ n_observations: 3, n_planned: 2, confidence: "low" });
+
+    const dated = await get(`/check-flight/${FN}/${date(5)}`);
+    expect(dated.text).toContain(`Based on the aircraft on 1 recent ${FN} flight and 2 upcoming.`);
+    expect(dated.text).toContain(
+      `These odds rest on the 3 flights ${onLeg}, 2 of them still to come.`
+    );
+    // The page that opens on tomorrow's yes says it of its other dates.
+    const page = await get(`/check-flight/${FN}`);
+    expect(page.text).toMatch(/On other dates: about \d+% Starlink odds[^.]*\. United moved many/);
+    expect(page.text).toContain(
+      `These odds rest on the 3 flights ${onLeg}, 2 of them still to come.`
+    );
+
+    const app = createApp(db);
+    const api = await jsonOf(app, `/api/predict-flight?flight_number=${FN}`, UA);
+    expect(api).toMatchObject({ n_observations: 3, n_planned: 2, new_route_since: date(-1) });
+    const day = await jsonOf(app, `/api/check-flight?flight_number=${FN}&date=${date(5)}`, UA);
+    expect(day.prediction).toMatchObject({ n_observations: 3, n_planned: 2 });
+    const board = await jsonOf(app, "/api/route-flights?origin=PHX&destination=DFW", UA);
+    const row = board.flights.find((f: { flight_number: string }) => f.flight_number === FN);
+    expect(row).toMatchObject({ n_observations: 3, n_planned: 2, enough_history: false });
+    const predict = await mcpTool(app, UA, "predict_flight_starlink", { flight_number: FN });
+    expect(predict.text).toContain("(1 observed departure, 2 assigned · low confidence)");
+    const check = await mcpTool(app, UA, "check_flight", { flight_number: FN, date: date(5) });
+    expect(check.text).toContain("(1 historical obs, 2 assigned)");
+  });
+
+  test("known there only by the plane down for it, is priced on that plane", async () => {
+    goneSinceYesterday();
+    log(FN, NEW, at(1, 14), WITHOUT[0]);
+    const odds = now0();
+    expect(odds).toMatchObject({ n_observations: 1, n_planned: 1 });
+    expect(odds.probability).toBeLessThan(legOdds(OLD).probability - 0.4);
+    expect((await get(`/check-flight/${FN}/${date(5)}`)).text).toContain(
+      `Based on the aircraft assigned to 1 upcoming ${FN} flight.`
+    );
+  });
+
+  test("counts a departure once, on the plane seen on it last, and none swapped off", () => {
+    goneSinceYesterday();
+    // Down for one plane and then another, and seen flying on a third.
+    log(FN, NEW, at(0, 14), STARLINK);
+    log(FN, NEW, at(0, 14), WITHOUT[0]);
+    sighted(NEW, at(0, 14) + 900, WITHOUT[1]);
+    expect(now0()).toMatchObject({ n_observations: 1, new_route_since: date(-1) });
+    const flown = now0().probability;
+    // Tomorrow's plane is read again without the flight.
+    log(FN, NEW, at(1, 14), STARLINK);
+    db.query("UPDATE flight_assignment_log SET last_seen = ? WHERE dep_date >= ?").run(
+      now - 2 * HOUR,
+      date(1)
+    );
+    expect(now0().n_planned).toBe(1);
+    addFlight(db, STARLINK, "UA9", "SFO", at(1, 20), { lastUpdated: now });
+    expect(now0().n_planned).toBeUndefined();
+    expect(now0().probability).toBe(flown);
+  });
+
+  test("a sighting that fits two new routes is counted for both together only", () => {
+    goneSinceYesterday();
+    log(FN, NEW, at(0, 9), WITHOUT[0]);
+    log(FN, "DFW-MCI", at(0, 14), WITHOUT[1]);
+    sighted("-", at(0, 21), WITHOUT[2]);
+    expect(now0().n_observations).toBe(3);
+    expect(legOdds(NEW).n_observations).toBe(1);
+  });
+
+  test("three departures there stand alone, with no word of the move", async () => {
+    network(-2);
+    movedFor(3);
+    log(FN, NEW, at(1, 14), STARLINK);
+    const odds = now0();
+    expect(odds).toMatchObject({ n_observations: 4, n_planned: 1, new_route_since: date(-2) });
+    expect(legOdds(NEW).basis).toBe("leg_history");
+    expect((await get(`/check-flight/${FN}`)).text).not.toContain("looks like one of them");
+  });
+
+  test("an old route that connects with the new one doesn't weigh on it", () => {
+    goneSinceYesterday();
+    log(FN, "ORD-BOS", at(0, 20), WITHOUT[0]);
+    expect(now0().n_observations).toBe(1);
+    expect(now0().probability).toBe(legOdds("ORD-BOS").probability);
+  });
+
+  test("a route it had in the route cache alone is no new one", () => {
+    goneSinceYesterday();
+    cached(NEW, at(-40, 14), at(-10, 14));
+    sighted(NEW, at(0, 14), WITHOUT[0]);
+    expect(now0().new_route_since).toBeUndefined();
+  });
+
+  test("a number that kept its route keeps its odds, whatever else it flew", () => {
+    network(-1);
+    for (let d = -7; d <= 0; d++) log(FN, OLD, at(d, 17), STARLINK);
+    cached(OLD, at(-30, 17), at(0, 17));
+    const kept = now0();
+    expect(kept.n_observations).toBe(8);
+    log(FN, NEW, at(1, 14), WITHOUT[0]);
+    expect(now0()).toMatchObject({ probability: kept.probability, n_observations: 8 });
+    expect(now0().new_route_since).toBeUndefined();
+  });
+
+  test("one seen since at an airport of its old route alone has not left it", () => {
+    goneSinceYesterday();
+    sighted("SFO-", at(0, 17), STARLINK);
+    expect(now0().new_route_since).toBeUndefined();
+  });
+});
+
+/** An Express number whose type never has Starlink, as the CRJ200s. */
+test("one or two flights make no flat 0% or 100%", async () => {
+  const EXPRESS = "UA5382";
+  addFleet(db, "N957SW", "negative", { aircraftType: "CRJ-200" });
+  network(-1);
+  const old = (tail: string) => {
+    for (let d = -7; d < -1; d++) log(EXPRESS, "LIT-ORD", at(d, 17), tail);
+  };
+  // The average it starts from is that of the week's sightings.
+  db.transaction(() => {
+    for (let n = 0; n < 300; n++)
+      db.query(
+        "INSERT INTO adsb_flight_draws (flight_number, tail_number, first_seen, last_seen) VALUES (?, ?, ?, ?)"
+      ).run(`UA${4000 + n}`, n % 4 ? "N333UA" : "N957SW", at(-3, n % 20), at(-3, (n % 20) + 1));
+  })();
+  old("N333UA");
+  log(EXPRESS, "DEN-MOT", at(0, 14), "N957SW");
+  db.query("UPDATE flight_assignment_log SET starlink = 0 WHERE tail_number = 'N957SW'").run();
+  const low = predictLegOrFlight(reader(), EXPRESS, null, null, now).probability;
+  expect(low).toBeGreaterThan(0.02);
+  expect(low).toBeLessThan(0.06);
+  const dated = await get(`/check-flight/${EXPRESS}/${date(5)}`);
+  expect(dated.text).toContain(`About ${pct(low)} chance ${EXPRESS}`);
+  db.query("UPDATE flight_assignment_log SET tail_number = 'N333UA', starlink = 1").run();
+  const high = predictLegOrFlight(reader(), EXPRESS, null, null, now).probability;
+  expect(high).toBeGreaterThan(0.95);
+  expect(high).toBeLessThan(0.99);
 });
 
 test("a number that flies two routes in a week with no move keeps the odds of both", async () => {

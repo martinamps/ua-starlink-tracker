@@ -538,10 +538,11 @@ import {
   withSpan,
 } from "../observability";
 import { askedByRequest } from "../observability/asked-airline";
-import { renumberedNote } from "../outlook/renumbering";
+import { newRouteNote, renumberedNote } from "../outlook/renumbering";
 import { unassignedAnswer, unassignedNote } from "../outlook/unassigned-odds";
 import { indexNowKeyFile, readIndexNowKey } from "../scripts/indexnow";
 import {
+  type Prediction,
   type RouteCompareResult,
   askedLegs,
   carrierPrediction,
@@ -555,12 +556,14 @@ import {
   joinSentences,
   leftSinceListed,
   legsFlownNow,
+  newRouteFields,
   oddsConversion,
   partnerInPlaceOfOdds,
   planRoute,
   predictLeg,
   predictLegOrFlight,
   renumberedSince,
+  restsOnFew,
   soleLeg,
   starlinkFlown,
   storedUnreadAircraft,
@@ -2021,6 +2024,7 @@ function checkFlightBody(
           confidence: pred.confidence,
           n_observations: pred.n_observations,
           n_recent_observations: pred.n_recent_observations,
+          ...newRouteFields(pred),
         },
         message: withLegNote(
           verdict.unassigned
@@ -2280,6 +2284,7 @@ async function checkAnyFlight(
         probability: summary.probability,
         confidence: pred.confidence,
         n_recent_observations: pred.n_recent_observations,
+        ...newRouteFields(pred),
         reason: withLegNote(lead ? `${lead}${history}` : capitalize(history), verdict),
         ...partnerNoteField(verdict.partnerNote),
         ...legField(verdict),
@@ -2459,6 +2464,7 @@ const apiPredictFlight: Handler = ({ req, url, reader, getReader, tenant, site }
     method: pred.method,
     n_observations: pred.n_observations,
     n_recent_observations: pred.n_recent_observations,
+    ...newRouteFields(pred),
     ...partnerNoteField(partnerOddsNote(asked)),
     page: page(),
   });
@@ -6101,6 +6107,28 @@ function leftLegNote(
   return renumberedNote(moved, flightNumber, cfg.shortName, moveBegun(day, nowSec), nowSec);
 }
 
+/** newRouteNote under odds for a route new to the number, while few flights
+ * of it are known (restsOnFew). `leg` is the ask the odds are for. */
+function fewFlightsNote(
+  cfg: AirlineConfig,
+  reader: ScopedReader,
+  pred: Prediction,
+  leg: { origin?: string | null; destination?: string | null } | null | undefined
+): string | null {
+  if (!restsOnFew(pred)) return null;
+  const { flight_number: fn, new_route_since: day, n_observations: n, n_planned = 0 } = pred;
+  const legs = askedLegs(reader, fn, leg?.origin, leg?.destination);
+  return newRouteNote(
+    day,
+    n,
+    n_planned,
+    legs.length === 1 ? legs[0] : null,
+    fn,
+    cfg.shortName,
+    unixNow()
+  );
+}
+
 /** The sentence under odds for a number that a move of many numbers to other
  * routes may have changed. A number priced as a new one has no old route. */
 function withMovedNote(
@@ -6110,6 +6138,10 @@ function withMovedNote(
   date: string
 ): { movedNote?: string } {
   if (verdict.kind !== "prediction" || verdict.pred.n_observations === 0) return {};
+  if (verdict.pred.new_route_since) {
+    const few = fewFlightsNote(cfg, reader, verdict.pred, verdict.leg);
+    return few ? { movedNote: few } : {};
+  }
   const nowSec = unixNow();
   // On the leg that priced the odds, the number may have flown since on another.
   const left = leftLegNote(cfg, reader, verdict.normalized, verdict.leg?.pricedLeg, date);
@@ -6133,11 +6165,14 @@ function permalinkPrediction(
   if (permalinkConversion(reader, cfg, flightNumber, leg)) return null;
   try {
     const p = predictLegOrFlight(reader, flightNumber, leg?.origin, leg?.destination);
+    const fewNote = fewFlightsNote(cfg, reader, p, leg);
     return {
       probability: p.probability,
       n_observations: p.n_observations,
+      ...(p.n_planned ? { n_planned: p.n_planned } : {}),
       confidence: p.confidence,
       method: p.method,
+      ...(fewNote ? { fewNote } : {}),
     };
   } catch {
     return null;
@@ -7720,7 +7755,7 @@ const checkFlightPage: Handler = async (ctx) => {
     const pricedOn = oddsLeg(reader, cfg, fn, legParse.leg);
     // Asked for no leg, its odds rest on one it has left only where we hold no other.
     const oddsOn = pricedOn ?? (legParse.leg ? null : askedLegs(reader, fn, null, null)[0]);
-    const leftNote = leftLegNote(cfg, reader, fn, oddsOn, null);
+    const leftNote = facts.prediction?.fewNote ?? leftLegNote(cfg, reader, fn, oddsOn, null);
     const priced = {
       ...facts,
       ...withOddsLeg(pricedOn),

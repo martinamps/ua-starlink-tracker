@@ -65,6 +65,8 @@ interface Leg {
   probability: number;
   confidence: string;
   n_observations: number;
+  /** Those of them still to leave, on the plane down to fly them. */
+  n_planned?: number;
   /** Flying time; null when unknown, so the itinerary's totals are null too. */
   duration_hours?: number | null;
   /** On a dated search: the leg's plane is assigned and verified Starlink. */
@@ -170,7 +172,9 @@ function renderLeg(leg: Leg): string {
   // An assigned verified plane reads as its flight page reads it.
   const label = legReadsYes(leg) ? "Yes" : flightLabel(leg.probability, leg.n_observations);
   const any = leg.flight_number === "(any)";
-  const checks = `${leg.n_observations} check${leg.n_observations === 1 ? "" : "s"}${leg.confidence === "low" ? " · low confidence" : ""}`;
+  const planned = leg.n_planned ?? 0;
+  const seen = leg.n_observations - planned;
+  const checks = `${seen} check${seen === 1 ? "" : "s"}${planned ? `, ${planned} assigned` : ""}${leg.confidence === "low" ? " · low confidence" : ""}`;
   const basis = any
     ? "We know no flight here that connects. Find one before you count on this trip."
     : leg.confirmed
