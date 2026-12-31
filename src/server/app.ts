@@ -280,7 +280,7 @@ import {
   routeOdds,
   unseenAirports,
 } from "../api/mcp-server";
-import { moveBegun, plannedMoveNote, unassignedNonstops } from "../api/moved-plan";
+import { baselineNonstop, moveBegun, plannedMoveNote, unassignedNonstops } from "../api/moved-plan";
 import { type OddsNote, flightOddsNote } from "../api/odds-note";
 import { OPENAPI_PATH, openApiDocument } from "../api/openapi";
 import { PLAN_MAX_STOPS, planStops } from "../api/plan-stops";
@@ -2679,13 +2679,14 @@ function planRouteAnswer(
   const baseline = plan.baseline;
   // Additive: that flight numbers have moved by the date, where a flight shown
   // may be one of them. The page lists the pair's nonstops above the plan.
-  const moved = plannedMoveNote(cfg, reader, day, plan.itineraries, () =>
-    unassignedNonstops(
+  const moved = plannedMoveNote(cfg, reader, day, plan.itineraries, () => [
+    ...unassignedNonstops(
       airportTimezone(from) && airportTimezone(to)
         ? buildRouteFlightBoard(cfg, reader, from, to, { date: day })
         : null
-    )
-  );
+    ),
+    ...baselineNonstop(baseline),
+  ]);
   const movedNote = moved ? { moved_note: moved } : {};
   if (itineraries.length > 0) {
     return {

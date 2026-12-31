@@ -520,8 +520,11 @@ const SCHEMAS: Record<string, Schema> = {
       established: bool(),
       not_seen_since: orNull(
         str(
-          "The local date the number last flew this leg, when it no longer does or may only be pausing; else null."
+          "The local date the number last flew this leg, when it no longer does by the board's date, or may only be pausing; else null."
         )
+      ),
+      on_another_route_since: str(
+        "Beside `not_seen_since`: the day the airline moved the number to another route, which can be ahead. Absent where it didn't."
       ),
       operates_on_date: orNull(bool()),
       probability: orNull(num("0 to 1")),

@@ -265,7 +265,7 @@ import {
   routeLivePage,
 } from "./mcp-live-page";
 import { type ProbeKind, createSweepWatch, isProbeToolName, sweepCallerKey } from "./mcp-probe";
-import { plannedMoveNote } from "./moved-plan";
+import { baselineNonstop, plannedMoveNote } from "./moved-plan";
 import { type OddsNote, flightOddsNote, routeOddsNote } from "./odds-note";
 import { planStops } from "./plan-stops";
 import {
@@ -3363,13 +3363,7 @@ function toolPlanStarlinkItinerary(
   // baseline's own flight isn't named, so it is no reason for the line.
   const hasDirect = itineraries.some((it) => it.via.length === 0);
   const moved = plannedMoveNote(cfg, reader, dateStr || null, itineraries, () =>
-    !hasDirect &&
-    baseline?.flight_number &&
-    !baseline.departed &&
-    planned !== "starlink" &&
-    planned !== "no_starlink"
-      ? [{ flight_number: baseline.flight_number, route: `${orig}-${dest}` }]
-      : []
+    hasDirect ? [] : baselineNonstop(baseline)
   );
   const nonstopLines = [moved, baselineLine].filter(Boolean).join("\n\n");
 
