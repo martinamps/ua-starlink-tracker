@@ -53,11 +53,16 @@ export interface RouteFlightLeg {
   withdrawn: boolean;
 }
 
+/** A logged leg without what we hold of its plane. */
+export type PastLeg = Omit<
+  RouteFlightLeg,
+  "aircraft_type" | "equipped" | "verified" | "settled_negative"
+>;
+
 /** Which of two rows speaks for one departure: the plane seen on it last, even
  * one since taken off. That sighting already showed the flight leave the other
  * plane, and nobody has seen it go back. */
-export const outranks = (a: RouteFlightLeg, b: RouteFlightLeg): boolean =>
-  a.last_seen > b.last_seen;
+export const outranks = (a: PastLeg, b: PastLeg): boolean => a.last_seen > b.last_seen;
 
 /** One pair, and of it only the stored spellings in `numbers` where given. */
 type LegFilter = { origin: string; destination: string; numbers?: readonly string[] } | null;
@@ -368,6 +373,30 @@ export function getStarlinkPairDates(
 /** Every logged leg of the airline, on every pair: the per-leg model's input. */
 export function getAllFlightLegs(db: Database, airline: string): RouteFlightLeg[] {
   return loggedLegs(db, airline, null);
+}
+
+/** The airline's legs from local date `fromDate` on that have left the log's
+ * week, without what we hold of their planes: looking that up for each of some
+ * 50,000 rows takes ten times as long as reading them. */
+export function getPastFlightLegs(db: Database, airline: string, fromDate: string): PastLeg[] {
+  if (!AIRLINES[airline]) return [];
+  const scope = slotScope(airline, true);
+  const rows = db
+    .query(
+      `SELECT uf.airline, uf.flight_number, uf.departure_airport, uf.arrival_airport, uf.dep_date,
+              uf.departure_time, uf.arrival_time, uf.tail_number, uf.last_seen, uf.withdrawn_at
+       FROM flown_assignments uf
+       WHERE uf.departure_time IS NOT NULL AND uf.arrival_airport IS NOT NULL
+         AND ${scope.sql} AND uf.dep_date >= ?`
+    )
+    .all(...scope.params, fromDate) as Array<
+    Omit<PastLeg, "withdrawn"> & { airline: string; withdrawn_at: number | null }
+  >;
+  return rows.filter(notCancelled(db, rows)).map(({ airline: listed, withdrawn_at, ...leg }) => ({
+    ...leg,
+    flight_number: slotFlightKey(leg.flight_number, listed) ?? leg.flight_number,
+    withdrawn: withdrawn_at !== null,
+  }));
 }
 
 /** The coming legs the log holds with a plane since swapped off them (SUPERSEDED_FUTURE_LEG). */

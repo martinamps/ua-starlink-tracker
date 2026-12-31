@@ -37,6 +37,8 @@ export type WatchVerdict =
       state: "prediction";
       probability: number | null;
       observations: number;
+      /** Those of them still to leave, with a plane assigned. */
+      planned?: number;
       /** The odds and why they are lower than usual (unassignedAnswer), where they are. */
       lowered?: string;
       /** What the event says in place of odds, where the number alone answers:
@@ -445,7 +447,7 @@ export function watchDescription(input: WatchIcsInput): string[] {
               (verdict.probability === null
                 ? pending
                 : verdict.observations > 0
-                  ? `${pending} ${capitalize(flightShare(verdict.probability, fn, verdict.observations))}.`
+                  ? `${pending} ${capitalize(flightShare(verdict.probability, fn, verdict.observations, verdict.planned))}.`
                   : `${pending} ${coldShare(verdict.probability, fn)}.`))
       );
       if (verdict.partnerNote) lines.push(verdict.partnerNote);

@@ -11,9 +11,14 @@ import { afterAll, beforeEach, describe, expect, setSystemTime, test } from "bun
 import { SITES } from "../src/airlines/registry";
 import { setAssignmentFetcher } from "../src/api/flight-verdict";
 import { ensureAdsbFlightDrawsTable } from "../src/database/adsb-flight-draws";
-import { departureLocalDate } from "../src/database/assignment-log";
+import { departureLocalDate, pruneAssignmentLog } from "../src/database/assignment-log";
 import { createReaderFactory } from "../src/database/reader";
-import { predictLeg, predictLegOrFlight } from "../src/scripts/starlink-predictor";
+import {
+  leftSinceListed,
+  numbersMoved,
+  predictLeg,
+  predictLegOrFlight,
+} from "../src/scripts/starlink-predictor";
 import { createApp } from "../src/server/app";
 import {
   addFleet,
@@ -283,6 +288,20 @@ describe("a number that has left every route we hold", () => {
     expect((await get(`/check-flight/${FN}?origin=SFO&destination=ORD`)).text).toContain(MOVED);
   });
 
+  test("on two new routes, its page says under each how few flights the odds rest on", async () => {
+    goneSinceYesterday();
+    log(FN, NEW, at(0, 8), WITHOUT[0]);
+    log(FN, "DFW-MCI", at(0, 14), STARLINK);
+    const { text } = await get(`/check-flight/${FN}`);
+    expect(text).toContain("covers two flights");
+    expect(text).toContain(
+      "These odds rest on the one flight from PHX to DFW we know of since then."
+    );
+    expect(text).toContain(
+      "These odds rest on the one flight from DFW to MCI we know of since then."
+    );
+  });
+
   test("counts the planes down to fly it there, and every answer says how many", async () => {
     goneSinceYesterday();
     log(FN, NEW, at(0, 14), WITHOUT[0]);
@@ -332,6 +351,12 @@ describe("a number that has left every route we hold", () => {
     expect((await get(`/check-flight/${FN}/${date(5)}`)).text).toContain(
       `Based on the aircraft assigned to 1 upcoming ${FN} flight.`
     );
+    // Nor do the check's message and the calendar call it recent.
+    const app = createApp(db);
+    const day = await jsonOf(app, `/api/check-flight?flight_number=${FN}&date=${date(5)}`, UA);
+    const calendar = (await bodyOf(app, `/cal/${FN}/${date(5)}.ics`, UA)).text;
+    for (const said of [day.message, calendar.replace(/\r?\n /g, "").replaceAll("\\,", ",")])
+      expect(said).toContain(`weighted to assigned ${FN} flights (1 tracked)`);
   });
 
   test("counts a departure once, on the plane seen on it last, and none swapped off", () => {
@@ -398,10 +423,189 @@ describe("a number that has left every route we hold", () => {
     expect(now0().new_route_since).toBeUndefined();
   });
 
+  test("seen elsewhere only on a plane its odds don't count, keeps its odds", async () => {
+    goneSinceYesterday();
+    const before = now0();
+    sighted(NEW, at(0, 14), "N999ZZ");
+    expect(now0()).toMatchObject({ probability: before.probability, n_observations: 6 });
+    // A small plane under a mainline number is a ferry, not its flight.
+    sighted(NEW, at(0, 18), "N333UA");
+    expect(now0().n_observations).toBe(6);
+    const page = await get(`/check-flight/${FN}/${date(5)}`);
+    expect(page.text).not.toContain("We haven't seen");
+    expect(page.text).toContain(MOVED);
+  });
+
+  test("asked for a pair it doesn't fly, the sentence names no such route", async () => {
+    goneSinceYesterday();
+    sighted(NEW, at(0, 14), WITHOUT[0]);
+    const { text } = await get(`/check-flight/${FN}/${date(5)}?origin=SFO&destination=SFO`);
+    expect(text).toContain("These odds rest on the one flight we know of since then.");
+  });
+
   test("one seen since at an airport of its old route alone has not left it", () => {
     goneSinceYesterday();
     sighted("SFO-", at(0, 17), STARLINK);
     expect(now0().new_route_since).toBeUndefined();
+  });
+});
+
+describe("once the log's week no longer shows the move", () => {
+  const MOVE = date(-1);
+  const now0 = () => predictLegOrFlight(reader(), FN, null, null, now);
+  /** `days` after the move, with the log pruned as it is every day. */
+  const daysAfter = (days: number) => {
+    setNow(NOW + (days - 1) * DAY);
+    pruneAssignmentLog(db, now);
+  };
+  /** On its old route until the day before the move, and not seen since. */
+  const goneWithTheMove = () => {
+    network(-1);
+    for (let d = -7; d < -1; d++) log(FN, OLD, at(d, 17), STARLINK);
+    cached(OLD, at(-30, 17), at(-2, 17));
+  };
+
+  /** Three weeks of 330 other numbers: a third of them gets another route on day
+   * `first`, and another third on day `next`. */
+  const movesOn = (first: number, next: number) =>
+    db.transaction(() => {
+      for (let d = -20; d <= 2; d++)
+        for (let n = 0; n < 330; n++) {
+          const moved = (n % 3 === 0 && d >= first) || (n % 3 === 1 && d >= next);
+          log(`UA${3300 + n}`, PAIRS[(n + (moved ? 3 : 0)) % PAIRS.length], at(d, 19), "N333UA");
+        }
+    })();
+
+  test("the number is priced on its flights since for four weeks, then as any other", () => {
+    goneWithTheMove();
+    log(FN, NEW, at(2, 14), WITHOUT[0]);
+    const seen: Array<[string | undefined, number]> = [];
+    for (const days of [4, 5, 8, 28, 29]) {
+      daysAfter(days);
+      const odds = now0();
+      seen.push([odds.new_route_since, odds.n_observations]);
+      if (odds.new_route_since) expect(odds.probability).toBe(legOdds(NEW).probability);
+    }
+    expect(seen.slice(0, 4)).toEqual(Array(4).fill([MOVE, 1]));
+    expect(seen[4][0]).toBeUndefined();
+  });
+
+  test("a flight that has left the log's week still counts, and the page says how few", async () => {
+    goneWithTheMove();
+    log(FN, NEW, at(0, 14), WITHOUT[0]);
+    daysAfter(9);
+    expect(
+      reader()
+        .getAllFlightLegs()
+        .some((l) => l.flight_number === FN)
+    ).toBe(false);
+    log(FN, NEW, at(7, 14), STARLINK);
+    const odds = now0();
+    expect(odds).toMatchObject({ n_observations: 2, new_route_since: MOVE });
+    expect(odds.probability).toBeGreaterThan(0.1);
+    expect((await get(`/check-flight/${FN}`)).text).toContain(
+      `United moved many flight numbers to other routes on Jan 3, and ${FN} looks like one of them. These odds rest on the 2 flights from PHX to DFW we know of since then.`
+    );
+  });
+
+  test("a number back on a route it had is priced as any other", () => {
+    goneWithTheMove();
+    log(FN, NEW, at(0, 14), WITHOUT[0]);
+    daysAfter(8);
+    expect(now0().new_route_since).toBe(MOVE);
+    log(FN, OLD, at(6, 17), STARLINK);
+    expect(now0().new_route_since).toBeUndefined();
+  });
+
+  test("its page names the new route alone, and rests no odds on the flights of the old", async () => {
+    goneWithTheMove();
+    for (const d of [0, 1, 2, 3]) sighted(NEW, at(d, 14), WITHOUT[0]);
+    daysAfter(6);
+    expect(now0()).toMatchObject({ n_observations: 4, new_route_since: MOVE });
+    const { text, title } = await get(`/check-flight/${FN}`);
+    expect(title).not.toContain("SFO");
+    expect(text).not.toContain("covers two flights");
+    // The list below the odds still holds the old route's flights.
+    expect(text).toContain("These odds rest on the 4 flights from PHX to DFW");
+    expect(text).not.toContain("The odds above weigh these");
+    expect(text).not.toContain(MOVED);
+  });
+
+  test("its answer points to other flights on the new route, not on the old", async () => {
+    goneWithTheMove();
+    for (const d of [0, 1, 2, 3]) sighted(NEW, at(d, 14), WITHOUT[0]);
+    for (const [fn, pair] of [
+      ["UA1901", OLD],
+      ["UA1902", NEW],
+    ])
+      for (let d = -1; d < 7; d++) log(fn, pair, at(d, 20), STARLINK);
+    daysAfter(6);
+    const { text } = await get(`/check-flight/${FN}/${date(9)}`);
+    expect(text).toContain("See the PHX → DFW flight with better Starlink odds");
+    expect(text).not.toContain("SFO → ORD flight with better");
+    // Asked for the old route, it stays on that one.
+    const { text: old } = await get(`/check-flight/${FN}/${date(9)}?origin=SFO&destination=ORD`);
+    expect(old).not.toContain("See the PHX");
+  });
+
+  test("once the next move is announced, a date after it is told so and leaned again", async () => {
+    // One ten days ago, and planes down for the next from tomorrow.
+    movesOn(-10, 1);
+    db.transaction(() => {
+      // Two in five of the big planes seen this week have Starlink.
+      for (let n = 0; n < 300; n++)
+        db.query(
+          "INSERT INTO adsb_flight_draws (flight_number, tail_number, first_seen, last_seen) VALUES (?, ?, ?, ?)"
+        ).run(`UA${1000 + n}`, n % 5 < 2 ? STARLINK : WITHOUT[0], at(-3, 5), at(-3, 8));
+    })();
+    for (let d = -20; d < -10; d++) log(FN, OLD, at(d, 17), WITHOUT[-d % 3]);
+    for (let d = -10; d <= 0; d++) log(FN, NEW, at(d, 14), STARLINK);
+    pruneAssignmentLog(db, now);
+    const odds = now0();
+    expect(odds.new_route_since).toBe(date(-10));
+    const on = async (n: number) =>
+      (
+        await jsonOf(
+          createApp(db),
+          `/api/check-any-flight?flight_number=${FN}&date=${date(n)}`,
+          HUB
+        )
+      ).probability;
+    expect(await on(5)).toBeLessThan(odds.probability - 0.1);
+    expect((await get(`/check-flight/${FN}/${date(5)}`)).text).toContain(
+      `United is moving many flight numbers to other routes on Jan 5, and we don't know yet whether ${FN} is one of them. These odds may be for its old route.`
+    );
+    // Today's flight is before it.
+    expect((await get(`/check-flight/${FN}/${date(0)}`)).text).not.toContain("is moving");
+    // No word of the number after it is no sign that it leaves this route too.
+    expect(leftSinceListed(reader(), FN, NEW, date(5), now)).toBeNull();
+    expect(leftSinceListed(reader(), FN, OLD, date(5), now)).toBe(date(-10));
+    log(FN, "EWR-BOS", at(2, 14), STARLINK);
+    expect(leftSinceListed(reader(), FN, NEW, date(5), now)).toBe(date(1));
+  });
+
+  test("the second day of the same move is no next one", async () => {
+    movesOn(-5, -4);
+    for (let d = -12; d < -5; d++) log(FN, OLD, at(d, 17), STARLINK);
+    log(FN, NEW, at(-5, 14), WITHOUT[0]);
+    pruneAssignmentLog(db, now);
+    // The log's week holds the second day alone.
+    expect(numbersMoved(reader(), date(2), now)).toBe(date(-4));
+    expect(now0().new_route_since).toBe(date(-5));
+    expect((await get(`/check-flight/${FN}/${date(2)}`)).text).toContain(
+      "These odds rest on the one flight from PHX to DFW we know of since then."
+    );
+    expect(leftSinceListed(reader(), FN, NEW, date(2), now)).toBeNull();
+  });
+
+  test("without a move, a number that changes routes alone is priced as any other", () => {
+    network(null);
+    for (let d = -7; d < -1; d++) log(FN, OLD, at(d, 17), STARLINK);
+    log(FN, NEW, at(0, 14), WITHOUT[0]);
+    for (const days of [1, 5, 8, 28]) {
+      daysAfter(days);
+      expect(now0().new_route_since).toBeUndefined();
+    }
   });
 });
 

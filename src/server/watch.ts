@@ -299,6 +299,7 @@ export function watchVerdictFrom(
         state: "prediction",
         probability: s.probability,
         observations: s.observations,
+        planned: verdict.kind === "prediction" ? verdict.pred.n_planned : undefined,
         ...(said ? { said } : {}),
         ...(verdict.kind === "prediction" && verdict.partnerNote
           ? { partnerNote: verdict.partnerNote }

@@ -257,7 +257,12 @@ import {
   hubRouteBoardIndexable,
   hubRouteHasData,
 } from "../api/hub-route-board";
-import { flightsCovered, latestFlights, oddsFromLatestFlights } from "../api/latest-flights";
+import {
+  flightsCovered,
+  latestFlights,
+  oddsFromLatestFlights,
+  samePair,
+} from "../api/latest-flights";
 import { doubtsByTail, likelyDoubt, listOnlyOf } from "../api/listed-doubt";
 import { type LookupAsker, asLookupAsker, lookupShareKey } from "../api/lookup-budget";
 import {
@@ -555,6 +560,7 @@ import {
   planRoute,
   predictLeg,
   predictLegOrFlight,
+  pricedSinceMove,
   renumberedSince,
   restsOnFew,
   soleLeg,
@@ -2023,7 +2029,7 @@ function checkFlightBody(
           verdict.unassigned
             ? `${verdict.fr24Error ? assignmentNote : ""}${unassignedAnswer(pred.probability, verdict.normalized, verdict.unassigned, cfg.shortName)}`
             : pred.n_observations > 0
-              ? `${assignmentNote}${capitalize(flightShare(pred.probability, verdict.normalized, pred.n_observations))}.`
+              ? `${assignmentNote}${capitalize(flightShare(pred.probability, verdict.normalized, pred.n_observations, pred.n_planned))}.`
               : `${assignmentNote}${coldEstimate(pred.probability, pred.method, verdict.normalized)}`,
           verdict
         ),
@@ -2264,7 +2270,7 @@ async function checkAnyFlight(
       const history = verdict.unassigned
         ? unassignedAnswer(pred.probability, verdict.normalized, verdict.unassigned, cfg.shortName)
         : informative
-          ? `${flightShare(pred.probability, verdict.normalized, pred.n_observations)}.`
+          ? `${flightShare(pred.probability, verdict.normalized, pred.n_observations, pred.n_planned)}.`
           : coldEstimate(pred.probability, pred.method, verdict.normalized);
       // Other legs of the number are scheduled; the leg note names them.
       const lead =
@@ -6108,26 +6114,35 @@ function leftLegNote(
   return renumberedNote(moved, flightNumber, cfg.shortName, moveBegun(day, nowSec), nowSec);
 }
 
+/** Whether the log's week holds no flight on the route new to a number that its
+ * odds are for: only sightings do, or legs that left the log. Its page then
+ * lists none of its flights, just those of the route it left. */
+function newRouteUnlisted(
+  reader: ScopedReader,
+  pred: Prediction,
+  leg: { origin?: string | null; destination?: string | null } | null | undefined
+): pred is Prediction & { new_route_since: string } {
+  if (!pred.new_route_since) return false;
+  const legs = askedLegs(reader, pred.flight_number, leg?.origin, leg?.destination);
+  return !legsFlownNow(reader, pred.flight_number).some((l) => legs.some((a) => samePair(a, l)));
+}
+
 /** newRouteNote under odds for a route new to the number, while few flights
- * of it are known (restsOnFew). `leg` is the ask the odds are for. */
+ * of it are known (restsOnFew) or the page can list none. `leg` is the ask
+ * the odds are for. */
 function fewFlightsNote(
   cfg: AirlineConfig,
   reader: ScopedReader,
   pred: Prediction,
   leg: { origin?: string | null; destination?: string | null } | null | undefined
 ): string | null {
-  if (!restsOnFew(pred)) return null;
+  if (!restsOnFew(pred) && !newRouteUnlisted(reader, pred, leg)) return null;
   const { flight_number: fn, new_route_since: day, n_observations: n, n_planned = 0 } = pred;
   const legs = askedLegs(reader, fn, leg?.origin, leg?.destination);
-  return newRouteNote(
-    day,
-    n,
-    n_planned,
-    legs.length === 1 ? legs[0] : null,
-    fn,
-    cfg.shortName,
-    unixNow()
-  );
+  // An ask for a pair it doesn't fly is answered for the whole number: name none.
+  const one = legs.length === 1 ? legs[0] : null;
+  const priced = one && predictLeg(reader, fn, one.origin, one.destination)?.new_route_since;
+  return newRouteNote(day, n, n_planned, priced ? one : null, fn, cfg.shortName, unixNow());
 }
 
 /** The sentence under odds for a number that a move of many numbers to other
@@ -6139,11 +6154,11 @@ function withMovedNote(
   date: string
 ): { movedNote?: string } {
   if (verdict.kind !== "prediction" || verdict.pred.n_observations === 0) return {};
-  if (verdict.pred.new_route_since) {
+  const nowSec = unixNow();
+  if (pricedSinceMove(reader, verdict.pred, date, nowSec)) {
     const few = fewFlightsNote(cfg, reader, verdict.pred, verdict.leg);
     return few ? { movedNote: few } : {};
   }
-  const nowSec = unixNow();
   // On the leg that priced the odds, the number may have flown since on another.
   const left = leftLegNote(cfg, reader, verdict.normalized, verdict.leg?.pricedLeg, date);
   if (left) return { movedNote: left };
@@ -6248,6 +6263,7 @@ async function pageLegOdds(
         probability: own?.probability ?? null,
         n_observations: own?.n_observations ?? 0,
         ...(own && "usual" in own ? { usual: own.usual } : {}),
+        ...(own && "fewNote" in own ? { fewNote: own.fewNote } : {}),
       });
     }
     return !date ||
@@ -6816,9 +6832,19 @@ function withRouteNext(
       ? pair(dated.assignedLeg.origin, dated.assignedLeg.destination)
       : null;
   const first = facts && pageRoute(facts);
-  const lead = first
+  let lead = first
     ? pair(first.origin, first.destination)
     : pair(dated.leg?.origin, dated.leg?.destination);
+  // Asked for no route, a number that has left the page's is priced on its new one.
+  const fn = dated.flightNumber;
+  if (
+    lead &&
+    !dated.leg &&
+    leftSinceListed(reader, fn, `${lead.origin}-${lead.destination}`, dated.date)
+  ) {
+    const legs = askedLegs(reader, fn, null, null);
+    lead = legs.length === 1 ? pair(legs[0].origin, legs[0].destination) : null;
+  }
   try {
     const { next, dropped } = routeNextFor(cfg, reader, dated.flightNumber, dated.date, {
       answered,
@@ -7785,6 +7811,18 @@ const checkFlightPage: Handler = async (ctx) => {
     const asked = covers.filter((c) =>
       onLeg({ departure_airport: c.origin, arrival_airport: c.destination }, legParse.leg)
     );
+    // The list calls each plane "Starlink" or "No Starlink", and we can't say
+    // either of a partner's.
+    const listed = facts.typeRule?.partner
+      ? []
+      : latestFlights(
+          reader,
+          cfg,
+          fn,
+          facts.routes.filter((r) => onLeg(r, legParse.leg)),
+          now,
+          asked
+        );
     const said = await daySaid(
       facts.days ? openLines(facts, legOdds, now) : [],
       (next) => nextFlightAsk(cfg, fn, next, facts.unfinishedTypes ?? [], now),
@@ -7811,18 +7849,7 @@ const checkFlightPage: Handler = async (ctx) => {
           typeOutlook: facts.aircraftTypes[0]
             ? typeOutlookRef(ctx, reader, cfg, normalizeAircraftType(facts.aircraftTypes[0]))
             : null,
-          // The list calls each plane "Starlink" or "No Starlink", and we
-          // can't say either of a partner's.
-          latestFlights: facts.typeRule?.partner
-            ? []
-            : latestFlights(
-                reader,
-                cfg,
-                fn,
-                facts.routes.filter((r) => onLeg(r, legParse.leg)),
-                now,
-                asked
-              ),
+          latestFlights: listed,
           covers,
           coversAsked: asked,
           routesFlown: routesFlown(
@@ -7834,7 +7861,7 @@ const checkFlightPage: Handler = async (ctx) => {
             legParse.leg,
             now
           ),
-          oddsFromLatest: oddsFromLatestFlights(reader, cfg, fn, legParse.leg, unixNow()),
+          oddsFromLatest: oddsFromLatestFlights(reader, cfg, fn, legParse.leg, unixNow(), listed),
         },
         ...(legOdds.length > 0 ? { legOdds } : {}),
         rowFacts,
