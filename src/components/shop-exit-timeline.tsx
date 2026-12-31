@@ -2,11 +2,13 @@ import {
   type LikelyShopExit,
   type ShopExitTimeline,
   likelyShopExitDays,
+  shopExitRecordRest,
   shopExitRecordsPhrase,
   shopExitTimelineDays,
 } from "../database/shop-exit";
+import { SHOP_EXIT_RECORD } from "../database/sql/equipped";
 import { stationPhrase } from "../utils/mod-stations";
-import { monthDay } from "./ui/format";
+import { monthDay, shortDate } from "./ui/format";
 
 /**
  * A plane counted on its shop exit, as three dated facts: the ferry out of
@@ -77,7 +79,9 @@ export function LikelyShopExitLine({
 
 /**
  * What the likely list is and is not, under it on both pages: seen in our own
- * flight data, named by no list, in no count or answer, and how it leaves.
+ * flight data, named by no list, in no count or answer, how it leaves, and
+ * how the planes before it turned out. That record gives its days and why it
+ * ends, so it stays true beside a later plane's correction.
  */
 export function LikelyShopExitNote({ site = "united.com" }: { site?: string }) {
   return (
@@ -88,9 +92,12 @@ export function LikelyShopExitNote({ site = "united.com" }: { site?: string }) {
       leaves this list once a list names it, or five days after its ferry. If a list names it and
       then takes it back, it stays off unless it leaves a fit line again. The airline's site often
       shows the old Wi-Fi for a few days after a fit, so a check of ours that reads it then does not
-      take a plane off. Of the listed planes we saw leave these lines while {site} still showed the
-      old Wi-Fi, from 8 Nov to 8 Dec 2026, these turned Starlink: {shopExitRecordsPhrase()}. Dates
-      are the fit line's local day.
+      take a plane off. Of the listed planes we saw leave these lines from{" "}
+      {monthDay(SHOP_EXIT_RECORD.from)} to {shortDate(SHOP_EXIT_RECORD.to)} while {site} still
+      showed the old Wi-Fi, our checks then read Starlink on: {shopExitRecordsPhrase()}. On the
+      other {shopExitRecordRest()} they had not by the end of that time, when {site} stopped
+      answering our checks. Later planes are not in these figures. Dates are the fit line's local
+      day.
     </p>
   );
 }

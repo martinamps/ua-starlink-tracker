@@ -5,8 +5,13 @@ import { OPENAPI_PATH } from "../api/openapi";
 import { REPORTED_MAX_AGE_DAYS } from "../database/database";
 import { listingsCheckedSentence } from "../database/listing-note";
 import type { ListingHold } from "../database/listing-rule";
-import { shopExitLinesPhrase } from "../database/shop-exit";
-import { type TailEvidenceInput, isEquipped, tailEvidence } from "../database/sql/equipped";
+import { shopExitLinesPhrase, shopExitRecordsPhrase } from "../database/shop-exit";
+import {
+  SHOP_EXIT_RECORD,
+  type TailEvidenceInput,
+  isEquipped,
+  tailEvidence,
+} from "../database/sql/equipped";
 import { ADSB_SWEEP_INTERVAL_MS } from "../scripts/adsb-sweep";
 import { ALASKA_TRACKER_INTERVAL_MS } from "../scripts/alaska-tracker";
 import { UNITED_DAILY_CHECK_BUDGET } from "../scripts/united-check-budget";
@@ -239,7 +244,7 @@ export const UA_REPORTED_CASES: readonly ReportedCase[] = [
   {
     // sql/equipped.ts, evidence 7: it outranks a settled reading of another
     // system, so the case carries one, and the five days are its own end.
-    when: `Our own flight data shows it leaving a Starlink installation line on a ferry flight, from a line where every such departure we measured before this rule began turned out to have Starlink (${shopExitLinesPhrase()}), within three days of the listing, or while the spreadsheet's own note has it being fitted at that line (only on these: ${shopExitLinesPhrase({ fitNote: true })})`,
+    when: `Our own flight data shows it leaving a Starlink installation line on a ferry flight, from a line where nearly every such departure we had checked by ${longDate(SHOP_EXIT_RECORD.to)} turned out to have Starlink (${shopExitRecordsPhrase()}), within three days of the listing, or while the spreadsheet's own note has it being fitted at that line (only on these: ${shopExitLinesPhrase({ fitNote: true })})`,
     readme: `the tracker's own flight data shows it leaving a Starlink installation line on a ferry flight, from a line where every such departure measured before this rule began turned out to have Starlink (${shopExitLinesPhrase()}), within three days of the listing, or while the sheet's own note has it being fitted at that line (only on these: ${shopExitLinesPhrase({ fitNote: true })}), for five days from that flight`,
     evidence: {
       listed: { verified_wifi: "Thales" },
