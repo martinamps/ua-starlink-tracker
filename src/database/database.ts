@@ -8540,11 +8540,21 @@ export function upsertFleetAircraft(
   if (existing) {
     const keep = keepsRebuiltType(existing.aircraft_type, feedType);
     const keptType = keep ? null : safeType;
+    // A row stored without a type was filed by a default or a flight number, so
+    // its first type refiles it. Once typed it stays: one odd reading must not
+    // move a plane between fleets. Another airline's list never refiles it: its
+    // fleet names are its own, and a SkyWest jet can stand on two lists.
+    const refile =
+      existing.fleet === "unknown" ||
+      (safeType !== null &&
+        fleet !== "unknown" &&
+        existing.airline === airline &&
+        normalizeAircraftType(existing.aircraft_type) === "unknown");
     db.query(`
       UPDATE united_fleet
       SET aircraft_type = COALESCE(?, aircraft_type),
           last_seen_at = ?,
-          fleet = CASE WHEN fleet = 'unknown' THEN ? ELSE fleet END,
+          fleet = CASE WHEN ? THEN ? ELSE fleet END,
           operated_by = COALESCE(?, operated_by),
           discovery_priority = ?,
           sighting_only = CASE WHEN ? THEN sighting_only END
@@ -8552,6 +8562,7 @@ export function upsertFleetAircraft(
     `).run(
       keptType,
       now,
+      refile ? 1 : 0,
       fleet,
       operatedBy,
       calculateDiscoveryPriority(
