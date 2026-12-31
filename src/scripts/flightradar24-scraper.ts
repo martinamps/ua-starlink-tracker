@@ -50,6 +50,7 @@ const PAGE_CLOSE_TIMEOUT_MS = 10_000;
 const EARLY_READ_GAP_MS = 250;
 const EARLY_READS_FOR_MS = 5_000;
 const STALL_FACTS_TIMEOUT_MS = 3_000;
+const CONSENT_BOX = '.didomi-popup, [class*="consent"], [class*="cookie"]';
 
 export interface FleetPageRow {
   links: { text: string; href: string }[];
@@ -86,7 +87,11 @@ export function parseFleetRows(rows: FleetPageRow[]): FR24Aircraft[] {
     if (!reg || seen.has(reg.text)) continue;
     seen.add(reg.text);
     const typeLink = row.links.find((l) => l.text && lastSegment(l.href) !== lastSegment(reg.href));
-    out.push({ registration: reg.text, aircraftType: typeLink?.text ?? row.cells[1] ?? "" });
+    const type = typeLink?.text ?? row.cells[1] ?? "";
+    // Every aircraft type is named with a number. Text without one in its place
+    // ("-", "Loading...") is a type still to come, and an empty type never
+    // replaces a stored one.
+    out.push({ registration: reg.text, aircraftType: /\d/.test(type) ? type : "" });
   }
   return out;
 }
@@ -245,18 +250,36 @@ export async function scrapeFlightRadar24Fleet(
       `FR24 ${slug} page: HTTP ${response?.status() ?? "none"}, cf-mitigated ${response?.headers()["cf-mitigated"] ?? "none"}, title ${JSON.stringify(title)}`
     );
 
-    // The list is read the moment it is whole. Four to eight seconds after the
-    // load the page can stop answering for 20 s and more, and no read returns
-    // until it answers again: the first read used to come 7 s after the load,
-    // and 9 of 83 loads from 17 to 31 Dec were lost or held up there.
-    // A list with a type missing is used only if the page then stalls.
+    // The list is read as soon as it is whole. Some seconds after the load the
+    // page can stop answering for 20 s and more, and no read returns until it
+    // answers again: the first read used to come 7 s after the load, and about
+    // one load in nine was lost or held up there in late December. A list with
+    // a type missing is used only if the page then stalls.
+    // A page that came as a refusal or a challenge, or that asks for consent,
+    // is not read early: it takes the slower steps below, as it always did.
     let untyped: FR24Aircraft[] | null = null;
-    const until = Date.now() + EARLY_READS_FOR_MS;
-    do {
+    let seen = "";
+    const until = Date.now() + (response?.ok() ? EARLY_READS_FOR_MS : 0);
+    if (!response?.ok()) await page.waitForTimeout(3000);
+    while (Date.now() < until) {
       try {
+        // Several matches at once throw, and count as no box, as below.
+        const box = await step("consent check", page.locator(CONSENT_BOX).isVisible()).catch(
+          (err) => {
+            if (err instanceof StepTimeoutError) throw err;
+            return false;
+          }
+        );
+        if (box) break;
         const list = await wholeList(page);
-        if (list?.every((a) => a.aircraftType)) return useWhole(list);
-        untyped = list ?? untyped;
+        // The same list twice in a row: a count that grows with its rows
+        // matches them at every step.
+        const now = JSON.stringify(list);
+        if (list && now === seen) {
+          if (list.every((a) => a.aircraftType)) return useWhole(list);
+          untyped = list;
+        }
+        seen = now;
       } catch (err) {
         await logStall(err);
         if (err instanceof StepTimeoutError) {
@@ -267,7 +290,7 @@ export async function scrapeFlightRadar24Fleet(
         // Anything else is a page that replaced itself: it is read again.
       }
       await page.waitForTimeout(EARLY_READ_GAP_MS);
-    } while (Date.now() < until);
+    }
 
     // Handle consent popups - try multiple times
     console.log("Handling consent popups...");
@@ -275,10 +298,7 @@ export async function scrapeFlightRadar24Fleet(
       try {
         // isVisible ignores its timeout option and answers at once, unless the
         // renderer is stuck.
-        const hasPopup = await step(
-          "consent check",
-          page.locator('.didomi-popup, [class*="consent"], [class*="cookie"]').isVisible()
-        );
+        const hasPopup = await step("consent check", page.locator(CONSENT_BOX).isVisible());
         if (hasPopup) {
           await step("consent escape", page.keyboard.press("Escape"));
           await page.waitForTimeout(500);

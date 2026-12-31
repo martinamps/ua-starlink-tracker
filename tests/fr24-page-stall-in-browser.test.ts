@@ -1,7 +1,7 @@
 /**
  * A fleet page that stops answering seconds after it loads, in Chromium: its
  * script holds it, or it waits for another page in its place. A read made then
- * hangs, which is how the daily fleet read lost an airline for the day; the
+ * hangs, which is how the fleet read lost an airline; the
  * list has to be in hand by then. Where it can't be, the log says which it was.
  *
  * No address is opened: every request is answered here, and the pages are made
@@ -91,7 +91,7 @@ browserDescribe(import.meta.path, NO_CHROMIUM, "a fleet page that stops answerin
     const { result, log } = await scrape(at(300, HOLD), 2_000);
     expect(result.success).toBe(false);
     expect(log).toMatch(
-      /^FR24 ha-hal page [\d.]+s after the page loaded \(FR24 ha-hal whole list did not return in 2s\): /
+      /^FR24 ha-hal page [\d.]+s after the page loaded \(FR24 ha-hal (?:consent check|whole list) did not return in 2s\): /
     );
     const script = Number(/script ([\d.]+)s/.exec(log)?.[1]);
     const age = Number(/page ([\d.]+)s old/.exec(log)?.[1]);
