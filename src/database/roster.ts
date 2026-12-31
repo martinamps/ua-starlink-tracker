@@ -32,6 +32,9 @@ export interface RosterTail {
   starlink_status: string;
   verified_wifi: string | null;
   verified_at: number | null;
+  /** When the tail's row was made, unix seconds: about when it joined the fleet
+   * list, or the day the list itself was built. */
+  first_seen_at: number;
   equipped: boolean;
   /** A listing names Starlink, so the tail is evidence tier "verified" rather
    * than "listed". Equipped either way; only the display differs. */
@@ -53,7 +56,8 @@ export function fleetRoster(db: Database, airline: AirlineFilter): RosterTail[] 
  * (Republic's E170s fly for American; N27602 is Boeing's own MAX 10).
  * Measured against the airline's newest stamp, not the clock, so a sync
  * outage drops nobody. That stamp leaves out rows the sheet (its Future tab
- * too) or a sighting created: they are stamped once, the day they arrive, and
+ * too), a sighting or the government's flight file created: they are stamped
+ * once, the day they arrive, and
  * would otherwise move it while the sync is down. A tail a Starlink list
  * names stays: the sheet is evidence too.
  */
@@ -69,11 +73,11 @@ function readFleetRoster(db: Database, airline: AirlineFilter): RosterTail[] {
   const q = withAirline(
     `WITH newest AS (
        SELECT airline, MAX(last_seen_at) AS seen FROM united_fleet
-       WHERE COALESCE(first_seen_source, '') NOT IN ('spreadsheet', 'sighting', 'sheet_future')
+       WHERE COALESCE(first_seen_source, '') NOT IN ('spreadsheet', 'sighting', 'sheet_future', 'bts')
        GROUP BY airline
      )
      SELECT uf.airline, uf.tail_number, uf.aircraft_type, uf.fleet, uf.operated_by,
-            uf.starlink_status, uf.verified_wifi, uf.verified_at,
+            uf.starlink_status, uf.verified_wifi, uf.verified_at, uf.first_seen_at,
             ${tailEquippedSql("uf.tail_number", "uf.airline")} AS equipped,
             ${listedVerifiedSql("uf.tail_number", "uf.airline")} AS listed_verified,
             uf.sighting_only

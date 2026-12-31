@@ -23,6 +23,7 @@ import type { Database } from "bun:sqlite";
 import { AIRLINES } from "../airlines/registry";
 import { COUNTERS, metrics, normalizeAirlineTag } from "../observability/metrics";
 import { info } from "../utils/logger";
+import { btsNamedSince, namedByBtsSql } from "./bts-tails";
 import { upsertFleetAircraft } from "./database";
 import { futureTabMetaKey, onFutureTabSql } from "./future-tails";
 import { OWN_NUMBERS, SIGHTING_WINDOW_DAYS, sightingWindow } from "./sql/sightings";
@@ -94,13 +95,15 @@ export function admitSightedTails(db: Database, airline: string, now = unixNow()
 }
 
 /**
- * Remove the rows our sightings (or the sheet's Future tab, future-tails.ts)
- * alone still hold up, once none is left inside the window: no lookup has
+ * Remove the rows our sightings (or the sheet's Future tab, future-tails.ts, or
+ * the government's flight file, bts-tails.ts) alone still hold up, once none
+ * is left inside the window: no lookup has
  * seen the tail on any of the airline's flights for SIGHTING_WINDOW_DAYS (a
  * withdrawn one is no sighting), and the row is at least that old. Kept
  * whatever its age: a row FR24's list or the sheet has named (sighting_only
  * cleared), one any list holds (the sheet, its Future tab at a full read
- * inside the window, the progress sheets, a fleet guide), one with any
+ * inside the window, the progress sheets, a fleet guide), one the newest month
+ * of the government's file names on a partner's United flights, one with any
  * reading of united.com that was not an error, or any verdict; so nothing removed is in a count or holds a reading.
  * The tail's logs stay; a later sighting makes the row again. Returns the
  * tails removed.
@@ -120,6 +123,7 @@ export function retireStaleSightedTails(db: Database, airline: string, now = uni
          AND NOT ${seen("flight_assignment_log")}
          AND NOT ${seen("flown_assignments")}
          AND NOT ${onFutureTabSql("uf.tail_number", "?4", "?2")}
+         AND NOT ${namedByBtsSql("uf.tail_number", airline, "?5")}
          AND NOT EXISTS (SELECT 1 FROM starlink_planes sp WHERE sp.TailNumber = uf.tail_number)
          AND NOT EXISTS (SELECT 1 FROM fleet_progress_tails fp WHERE fp.tail = uf.tail_number)
          AND NOT EXISTS (SELECT 1 FROM fleet_guide_tails fg WHERE fg.tail_number = uf.tail_number)
@@ -129,7 +133,9 @@ export function retireStaleSightedTails(db: Database, airline: string, now = uni
              AND (v.error IS NULL OR v.has_starlink IS NOT NULL OR v.wifi_provider IS NOT NULL)
          )`
     )
-    .all(airline, since, sinceDate, futureTabMetaKey(airline)) as { tail_number: string }[];
+    .all(airline, since, sinceDate, futureTabMetaKey(airline), btsNamedSince(now)) as {
+    tail_number: string;
+  }[];
   if (stale.length === 0) return [];
   const remove = db.query(
     "DELETE FROM united_fleet WHERE tail_number = ? AND airline = ? AND sighting_only = 1"

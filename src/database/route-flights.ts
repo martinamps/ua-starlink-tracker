@@ -4,7 +4,12 @@ import { AIRLINES } from "../airlines/registry";
 import { icaoToIata } from "../utils/airport-tz";
 import { departureLocalDate } from "./assignment-log";
 import { getCancelledBetween } from "./cancelled-departures";
-import { getDepartureSlots, historyCorroborated, slotScope } from "./database";
+import {
+  getDepartureSlots,
+  historyCorroborated,
+  slotScope,
+  withoutOneOffFlights,
+} from "./database";
 import { listedVerifiedSql, settledNegativeJoin, tailEquippedSql } from "./sql/equipped";
 import { SUPERSEDED_FUTURE_LEG, airlineIn, tailAircraftTypeSql } from "./sql/fragments";
 import { DEPARTURE_WINDOW_SEC } from "./sql/windows";
@@ -261,7 +266,8 @@ export function getRouteFlightLegs(
  * local date as one sighting: a mainline number stands on one, since a daily
  * long-haul is often looked up once; a regional or charter one needs two. A
  * nonstop seen only by lookups (UA935 LHR-LAX) is on no route-cache row, so
- * past the log's week the flown record is all that holds it.
+ * past the log's week the flown record is all that holds it. Without the
+ * flights nobody could book, as the route cache is read (withoutOneOffFlights).
  */
 export function getFlownRouteNumbers(
   db: Database,
@@ -296,9 +302,20 @@ export function getFlownRouteNumbers(
     seen.block ??= r.block;
     held.set(fn, seen);
   }
-  return [...held]
-    .filter(([fn, h]) => historyCorroborated(cfg, fn, { times: h.days.size, durationSec: h.block }))
-    .map(([fn]) => fn);
+  const numbers = [...held].map(([fn, h]) => {
+    const days = [...h.days].map((d) => Date.parse(`${d}T00:00:00Z`) / 1000);
+    return {
+      flight_number: fn,
+      ...h,
+      first_seen_at: Math.min(...days),
+      last_seen_at: Math.max(...days),
+    };
+  });
+  return withoutOneOffFlights(db, airline, origin, destination, numbers)
+    .filter((h) =>
+      historyCorroborated(cfg, h.flight_number, { times: h.days.size, durationSec: h.block })
+    )
+    .map((h) => h.flight_number);
 }
 
 /**

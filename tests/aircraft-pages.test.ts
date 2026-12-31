@@ -26,6 +26,7 @@ import {
   aircraftPagesFor,
   aircraftTypeFaq,
   aircraftTypeTitle,
+  answerChipFigure,
   answerFor,
   answerSummary,
   countDay,
@@ -321,8 +322,14 @@ function input(over: Partial<AircraftTypePageData> = {}): AircraftTypePageData {
   };
 }
 
-const official = (count: number, asOf = "2026-08-28", all = false): OfficialCount => ({
+const official = (
+  count: number,
+  asOf = "2026-08-28",
+  all = false,
+  total: number | null = all ? count : null
+): OfficialCount => ({
   count,
+  total,
   all,
   asOf,
   sourceLabel: "Alaska Airlines newsroom — Starlink tracker",
@@ -1569,6 +1576,50 @@ describe("answerFor edge verdicts", () => {
     expect(answerSummary(data, AS_MAX8, a)).toMatch(
       /^12 of Alaska's 20 737 MAX 8s have Starlink \(60%\), per Alaska\./
     );
+  });
+
+  test("a plane that joins our list never enters the airline's own figure", () => {
+    const theirs = official(12, "2026-12-01", false, 20);
+    const on = (total: number, starlink = 7) => {
+      const data = input({ airline: "AS", total, starlink, checked: 7, unchecked: total - 7 });
+      const a = answerFor(data, AS_MAX8, theirs);
+      const faq = aircraftTypeFaq(data, AS_MAX8, [], theirs)[0].a;
+      const texts = [answerSummary(data, AS_MAX8, a), aircraftTypeTitle(data, AS_MAX8, a), faq];
+      return { a, texts: [...texts, a.headline, a.sentence, a.shareLine ?? ""] };
+    };
+    const before = on(20);
+    const after = on(24);
+    expect(after.a.headline).toBe("12 of 20 (60%), per Alaska.");
+    expect(after.a.sentence).toContain("Alaska reports 12 of its 20 737 MAX 8s connected.");
+    expect(after.a.shareLine).toBe(before.a.shareLine);
+    expect(answerChipFigure(after.a)).toEqual({ figure: "60%", share: 0.6 });
+    for (const text of after.texts) expect(text).not.toMatch(/of (its |Alaska's )?24\b|50%/);
+    // Our own list is said as ours, and only where the two differ.
+    expect(after.a.sentence).toContain("We list 24 737 MAX 8s.");
+    expect(before.texts.join(" ")).not.toContain("We list");
+    // Once we name more than the airline counts, the figure and its base are ours.
+    expect(on(24, 13).a.headline).toBe("13 of 24 (54%).");
+  });
+
+  test("a complete type: a new plane of ours leaves the airline's figure, a missing one changes nothing", () => {
+    const theirs = official(20, "2026-12-01", true, 20);
+    const on = (total: number) =>
+      answerFor(input({ airline: "AS", total, starlink: 0, checked: 0 }), AS_MAX8, theirs);
+    expect(on(21).headline).toBe("20 of 20 (100%), per Alaska.");
+    expect(on(21).sentence).toContain("We list 21 737 MAX 8s.");
+    for (const total of [20, 19]) {
+      expect(on(total)).toMatchObject({ kind: "all", effective: total, outOf: total });
+    }
+  });
+
+  test("a typed count of the airline's carries the airline's own total", () => {
+    for (const [code, defs] of Object.entries(AIRCRAFT_PAGES)) {
+      for (const def of defs) {
+        const typed = officialCountFor(code, def.slug);
+        if (!typed || typed.count === 0) continue;
+        expect(typed.total ?? 0, def.slug).toBeGreaterThanOrEqual(typed.count);
+      }
+    }
   });
 
   test("an official count without 'all' never becomes 'every one' on a short roster", () => {

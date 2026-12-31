@@ -43,6 +43,7 @@ const sheetRow = (tail: string) => ({
   OperatedBy: "United Airlines",
 });
 
+/** A row that isn't among `tails` is there, and names another system. */
 const sheetOf = (tails: string[]) =>
   (async () => ({
     totalAircraftCount: 900,
@@ -50,6 +51,7 @@ const sheetOf = (tails: string[]) =>
     fleetStats: STATS,
     modNotes: [],
     sheetOrder: null,
+    readTails: new Set([...KEPT, TAKEN_BACK]),
   })) as unknown as typeof fetchAllSheets;
 
 const pipelineRow = (tail: string) => ({

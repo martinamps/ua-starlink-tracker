@@ -71,7 +71,7 @@ All metrics are prefixed with `starlink.` for easy filtering in Datadog.
 | Metric | Tags | Description |
 |--------|------|-------------|
 | `starlink.scraper.sync` | `source:spreadsheet\|fr24\|ship_numbers\|…`, `airline`, `status:success\|partial\|noop\|error` | Sync operation completed |
-| `starlink.planes.discovered` | `source:spreadsheet\|fr24\|sighting` | New plane discovered (`sighting`: our lookups saw it on a United number with no fleet row) |
+| `starlink.planes.discovered` | `source:spreadsheet\|fr24\|sighting\|bts` | New plane discovered (`sighting`: our lookups saw it on a United number with no fleet row; `bts`: the government's monthly flight file names it on a partner's United flights and no row holds it) |
 | `starlink.planes.starlink_detected` | `fleet`, `aircraft_type`, `airline` | Trusted positive Starlink verification — fires on every positive re-check, not just new installs. For installs use `starlink.fleet.status_change{to:confirmed}` |
 | `starlink.verification.check` | `result:success\|error` | Verification attempt |
 | `starlink.verification.mismatch` | - | Spreadsheet/United.com WiFi mismatch |
@@ -1300,13 +1300,13 @@ the schedule above asks for, the ground-gap pulls and the sheet-listing move inc
 that claim.
 
 While united.com refuses us, that budget is one check in any rolling 24 hours, whichever job makes
-it. "Refuses" is at least 20 checks in a row without a reading and more than six hours since the
-last one (`unitedRefusesUs` in `src/database/source-health.ts`); both are kept in `meta`, so a
-restart changes neither. The first reading ends it, and for a day after the last such check the
-ceiling is spread evenly: a `settle` check at most every four minutes, a re-confirmation at most
-every eight. Discovery goes on looking up the flights of tails still being settled, because that is
-how a jet leaving its fit line is seen. A tail whose turn passed that way is due as soon as the site
-answers.
+it, and the verifier takes the tail longest due, with no turn ahead for a disputed one. "Refuses" is
+at least 20 checks in a row without a reading and more than six hours since the last one
+(`unitedRefusesUs` in `src/database/source-health.ts`); both are kept in `meta`, so a restart
+changes neither. The first reading ends it, and for a day after the last such check the ceiling is
+spread evenly: a `settle` check at most every four minutes, a re-confirmation at most every eight.
+Discovery goes on looking up the flights of tails still being settled, because that is how a jet
+leaving its fit line is seen. A tail whose turn passed that way is due as soon as the site answers.
 
 | Metric | Tags | Reading it |
 |--------|------|------------|
@@ -1325,11 +1325,11 @@ answers.
 | `starlink.planes.total` | Total tracked planes |
 | `starlink.planes.verified_starlink` | Verified Starlink-equipped count |
 | `starlink.planes.pending` | Planes pending verification |
-| `starlink.data.freshness_seconds` | Age of each pipeline's newest write, tagged `job`/`dataset`, `airline`. `job:verifier,airline:united` is not sent while united.com refuses us and we ask once a day; `source.quiet` covers that. `job:fleet_progress,airline:alaska` is the Alaska tracker ingest (daily; ages only when it fails) |
+| `starlink.data.freshness_seconds` | Age of each pipeline's newest write, tagged `job`/`dataset`, `airline`. While united.com refuses us and we ask once a day, `job:verifier,airline:united` counts from a day after the last check: 0 until the next is due, and rising if that one is late. `job:fleet_progress,airline:alaska` is the Alaska tracker ingest (daily; ages only when it fails) |
 | `starlink.fleet_progress.count` | Per-segment `total`/`complete` rollups, `UA` from the progress sheets, `AS` from Alaska's newsroom tracker |
 | `starlink.fleet_progress.unattributed` | `aircraft_type`, `airline`: aircraft Alaska counts as connected that we can't yet name by registration (its connected count minus our equipped listings). Persistently above 0 = manual tail attribution backlog |
 | `starlink.fleet_progress.type_rule_over_chart` | `aircraft_type`, `airline`: for a type the airline calls fully connected (Alaska's E175s, Hawaiian's A321neos and A330s), roster tails beyond the connected count on the airline's own dated chart. Sent hourly with the type rule's reconcile, 0 when they agree. Above 0, the rule names no further tail of the type and a `Type rule: … is over …` warning lists the tails waiting; look at the fleet list for a new delivery or a misfiled plane. Not sent while no chart can be read (none stored, undated, past its age bound): the rule then counts as before and logs why |
-| `starlink.fleet_progress.chart_rejected` | Counter. `stage` (`parse`/`sync`/`settle`/`read`), `reason`, `airline`: Alaska's chart failed its bounds (a date that is no real day, in the future or too old; a count out of range; a type or total far from our fleet list). At `parse` the last good chart is kept; at `sync` and `read` the chart is stored but leaves the headline, and our named count leads. `settle` counts beside `sync` when that refused chart also called a type "Update complete": no tail of any type is settled from it. Any value above 0 wants a look at Alaska's page and our fleet list |
+| `starlink.fleet_progress.chart_rejected` | Counter. `stage` (`parse`/`store`/`sync`/`settle`/`read`), `reason`, `airline`: Alaska's chart failed its bounds (a date that is no real day, in the future or too old; a count out of range; a type or total far from our fleet list, planes that joined it since the chart's date allowed for). At `parse` and `store` the last good chart is kept. `store` is a chart that reads well but must not replace the stored one while the pages can show that: one the pages would refuse, one dated before it (`date_backwards`), or one that adds more connected aircraft than `CHART_MAX_MONTHLY_GAIN` allows for the time between their dates (`connected_jump`: each type counted from the most any kept chart or our own list gave it, so a chart that read too low keeps no right one out; src/database/chart-bounds.ts). Its warning, `chart bounds: AS chart refused at store (…)`, gives the kept chart and the refused one type by type, each day until Alaska corrects it or the kept chart passes its age bound; at `sync` and `read` the chart is stored but leaves the headline, and our named count leads. `settle` counts beside `sync` when that refused chart also called a type "Update complete": no tail of any type is settled from it. Any value above 0 wants a look at Alaska's page and our fleet list |
 | `starlink.fleet.equipped` | `airline`: the headline equipped count (5-min sweep) |
 | `starlink.day_count.age_seconds` | `airline` (every enabled airline): seconds since the last write to that airline's newest row in `equipped_by_day`, which the 5-min sweep writes just before it sends this. Normally about 0; about 300 from a run that met midnight and wrote nothing. It grows only while runs go on and their writes fail. A stopped server sends no age at all: only a monitor's missing-data notice shows that. With no row stored it is the age since the epoch, so a monitor fires. A passed target's day is stated from the row written in that day's last half hour UTC (`closingCount`): an old age, or none, in that half hour means the day reads "not stored" on the pages unless a write lands before midnight. A gap earlier in the day that ends before then costs nothing |
 | `starlink.day_count.days_behind` | `airline`: UTC days from the newest stored day to today's; 0 from every run that wrote today's row. No run sends in the minutes after midnight before the day's first, so a 1 comes only from a run that met midnight (its count crossed it, so it wrote nothing; or it wrote just before and sent just after) or whose write failed. Above 1, writes have failed for days. Not sent with no row |
@@ -1366,6 +1366,8 @@ The hourly precision step also stores its counts for United under one `meta` row
 
 The Alaska tracker ingest also counts `starlink.scraper.sync{source:alaska_tracker}` with `status:success|error`; `error` means the page failed to fetch or its table no longer parses, and the last good chart keeps serving.
 
+A chart refused at `parse` or `store` (`chart_rejected` above) is an `error` there too. Nothing is written, so `data.freshness_seconds{job:fleet_progress,airline:alaska}` ages.
+
 ### Source health
 
 Every outside source a job reads on a schedule keeps a record in `meta` (`<scope>:source_health.<source>`): its last good read, its last failure and that failure's kind. A good read means usable data came back. A page that loads and parses to nothing is a failure of kind `empty` or `refused`. The record lives in the database, so a restart does not reset it. The ADS-B sweep is the one exception: its last good read is taken from its own `adsb_sweeps` table (the newest sweep that observed any aircraft). Code: `src/database/source-health.ts`.
@@ -1380,7 +1382,7 @@ Thresholds, in hours: `sheet_scrape` 6, `sheet_tabs` 6, `united_site` 6, `flight
 
 `sheet_tabs` is good only when the hourly sheet read read every tab. A read may hold up to two tabs it could not read (deleted upstream while listings still cite it, or failing to load, which includes an export with no `Reg #` or `WiFi` column): their stored listings stand while every other tab's new tails come in, and the read still counts for `sheet_scrape`, though a held tab's rows are not a current listing for a first-read count. Each held tab counts `starlink.sheet.tab_held{reason:vanished|failed}` on a read that was not refused and logs one error line each read, and the run counts `starlink.scraper.sync{source:sheet,status:partial}`; `sheet_tabs` fails with kind `partial`, so a hold that lasts past six hours raises the quiet notice below. A vanished tab stays held until a person sorts its tails and drops its gid from `FLEET_SHEETS` (src/utils/utils.ts). Three or more unreadable tabs at once fail the whole read (before holds, one was enough).
 
-`starlink.sheet.changes_held` (gauge, tags `change:added|dropped`, `airline:united`) is the number of aircraft the hourly read holds for a person because the sheet added, or dropped, more than 15 within 24 hours (`SHEET_DAILY_LIMIT`, `src/database/listing-rule.ts`). It is set on every read, 0 while nothing is held, and each read that holds any also logs one error line with their registrations. Aircraft added this way are listed but not in the count; aircraft dropped this way stay as they were. To let a batch through, look at it in the sheet, then set `SHEET_CHANGES_REVIEWED_THROUGH` in that file to a time after it and deploy.
+`starlink.sheet.changes_held` (gauge, tags `change:added|dropped`, `airline:united`) is the number of aircraft the hourly read holds for a person because the sheet added, or dropped, more than 15 within 24 hours (`SHEET_DAILY_LIMIT`, `src/database/listing-rule.ts`). It is set on every read, 0 while nothing is held, and each read that holds any also logs one error line with their registrations. Aircraft added this way are listed but not in the count; aircraft dropped this way stay as they were. The day a listing stands once its row is missing (`DROP_WAIT_SECS`) is not counted here. To let a batch through, look at it in the sheet, then set `SHEET_CHANGES_REVIEWED_THROUGH` in that file to a time after it and deploy.
 
 The hourly read stores a Starlink row's sheet cells only in a plain shape: the tail a registration, the Aircraft cell a model name and the Operated By cell an operator name (letters, digits, spaces and `( ) . / -`, up to 60 characters; `src/utils/outside-text.ts`). A cell of any other shape keeps its plane listed: the row stands by its registration and the listing keeps the type and operator it had (a plane new that read takes a looked-up type, or none, and the airline's name as operator). A stored type or operator of the wrong shape is not used as that fallback. A tail cell that is no registration skips its row, as it always did. Each such cell counts `starlink.sheet.cell_dropped{field:tail|aircraft|operated_by|sheet_type}` every read, and logs one warning a process naming the tail, the tab and the value, escaped and cut to 40 characters. No real cell has had another shape (25 Nov to 6 Dec 2026), so any count is an edit to the sheet worth a look.
 
@@ -1391,6 +1393,8 @@ max(last_15m):max:starlink.source.quiet{*} by {source,airline} >= 1
 ```
 
 Set it to notify on missing data after 30 minutes: the sweep emits every 5, so silence means the server or its jobs are down.
+
+A list can also stand still while every read of it succeeds. When no plane has joined United's list or count for more than seven days (`getListQuietSince` in `src/database/count-date.ts`, the rule by which the pages then date the count), the server posts one notice of the same kind and one more when planes join again (`src/scripts/list-notice.ts`, every 5 minutes). Its record is `UA:list_quiet` in `meta`, and it sends `starlink.source.quiet{source:list_growth,airline:united}`, so the monitor above covers it. From October to December 2026 planes joined four days apart at most, but for one gap of eight that ended on 4 November. No other airline has one: their lists stand still for months in the ordinary way.
 
 While a source behind an airline's pages is quiet (`sheet_scrape`, `united_site`, `flight_schedule`, `fleet_roster`, `alaska_site`, `alaska_tracker`, `qatar_schedule`), that airline's "last updated" date is held at the source's last good read.
 

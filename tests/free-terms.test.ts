@@ -241,6 +241,7 @@ describe("the hub's /is-starlink-free", () => {
     expect(ba.name).toBe("British Airways");
     expect(ba.access).toBe("account");
     expect(ba.sources.map((s) => [s.by, s.date])).toEqual([
+      ["report", "2026-12-27"],
       ["report", "2026-11-09"],
       ["airline", "2026-03-19"],
     ]);

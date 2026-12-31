@@ -10,6 +10,7 @@ import path from "node:path";
 import { type Page, chromium } from "playwright";
 import { BY_TYPE_CARD_CAPTION, trackingMethod } from "../src/airlines/published-count";
 import { AIRLINES, type AirlineConfig, SITES, siteForAirline } from "../src/airlines/registry";
+import { formatFactDate } from "../src/airlines/rollout-facts";
 import { pctWhole } from "../src/components/ui/format";
 import { isBulkGid } from "../src/database/database";
 import { denominatorIsPublishable, shareCardFile } from "../src/utils/share-cards";
@@ -31,6 +32,10 @@ export interface Summary {
     /** The airline's own dated count, present only while that airline's site
      * leads with it (leadCount). */
     airlineCount?: { installed: number; total: number; asOf: string };
+    /** The same count over the aircraft `installed` counts, present only while
+     * the hub's pages lead that airline's row with it (rowLead). Absent from a
+     * server that predates it. */
+    airlineOperatedCount?: { installed: number; total: number; asOf: string };
   }>;
 }
 export interface ApiData {
@@ -143,9 +148,12 @@ async function renderWebp(page: Page, params: URLSearchParams, out: string) {
  * badge and its share card would print one (denominatorIsPublishable): a
  * roster with aircraft outside the programme, or a count above its total, is
  * drawn as the count alone. Worked from the counts, never the summary's own
- * `percentage`.
+ * `percentage`. Where the airline's own count leads its row on the hub's
+ * pages, it leads the card too, and hubGridNote says whose it is and its date.
  */
 export type HubGridCard = { name: string; accent: string } & ({ pct: number } | { count: number });
+
+const hubFigure = (a: Summary["airlines"][number]) => a.airlineOperatedCount ?? a;
 
 export function hubGridCards(summary: Summary): HubGridCard[] {
   return summary.airlines.map((a) => {
@@ -153,15 +161,30 @@ export function hubGridCards(summary: Summary): HubGridCard[] {
       name: a.name.replace(/ Airlines?$/, "").toUpperCase(),
       accent: AIRLINES[a.code]?.brand.accentColor.replace("#", "") ?? "0ea5e9",
     };
+    const { installed, total } = hubFigure(a);
     const shared = denominatorIsPublishable(
-      a.installed,
-      a.total,
+      installed,
+      total,
       AIRLINES[a.code]?.rollout.rosterIsProgramScope ?? false
     );
-    return shared
-      ? { ...card, pct: pctWhole(a.installed, a.total) }
-      : { ...card, count: a.installed };
+    return shared ? { ...card, pct: pctWhole(installed, total) } : { ...card, count: installed };
   });
+}
+
+/** "ALASKA'S SHARE: ITS OWN COUNT, DEC 1, 2026": the line under the hub grid for each
+ * card whose number is the airline's own; "" where every number is ours. */
+export function hubGridNote(summary: Summary): string {
+  return summary.airlines
+    .flatMap((a) => {
+      const cfg = AIRLINES[a.code];
+      return cfg && a.airlineOperatedCount
+        ? [
+            `${cfg.shortName}'s share: its own count, ${formatFactDate(a.airlineOperatedCount.asOf)}`,
+          ]
+        : [];
+    })
+    .join(" · ")
+    .toUpperCase();
 }
 
 /**
@@ -267,6 +290,7 @@ export async function buildCardSpecs(
       accent: SITES.airline.brand.accentColor.replace("#", ""),
       cards: JSON.stringify(cards),
       caption: "PER-AIRCRAFT STARLINK WIFI STATUS",
+      note: hubGridNote(summary),
       date: oldestCardDate(stamps),
     }),
     desc: cards.map(cardDesc).join(" "),
@@ -320,6 +344,7 @@ export function buildShareCardSpecs(
       accent: SITES.airline.brand.accentColor.replace("#", ""),
       cards: JSON.stringify(cards),
       caption: "PER-AIRCRAFT STARLINK WIFI STATUS",
+      note: hubGridNote(summary),
       date: oldestCardDate(summary.airlines.map((a) => countDateOf(a.code))),
     }),
     desc: `share hub ${cards.map(cardDesc).join(" ")}`,

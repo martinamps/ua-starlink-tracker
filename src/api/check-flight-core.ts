@@ -1311,25 +1311,31 @@ export function scheduleReadField(
 }
 
 /** How far to trust a yes or a no given hours ahead, by the shares of the
- * airline measured; for any airline, that the schedule was read long ago. */
+ * airline measured; for any airline, that the schedule was read long ago, or
+ * that its planes were last seen at `seenAt`, where the answer says that too. */
 export function aheadOf(
   cfg: AirlineConfig,
   verdict: Extract<
     FlightVerdict,
     { kind: "scheduled" } | { kind: "scheduled_no" } | { kind: "fr24" } | { kind: "fr24_no" }
   >,
-  nowSec: number
+  nowSec: number,
+  seenAt?: number
 ): AheadNote | null {
-  if (cfg.code !== AHEAD_SHARES.airline) return oldReadNote(scheduleRows(verdict), nowSec);
+  if (cfg.code !== AHEAD_SHARES.airline) return oldReadNote(scheduleRows(verdict), nowSec, seenAt);
   switch (verdict.kind) {
     case "scheduled":
-      return yesAhead(scheduledFlights(verdict), nowSec);
+      return yesAhead(scheduledFlights(verdict), nowSec, seenAt);
     case "fr24":
-      return yesAhead(lookedUpLegs(verdict.starlink), nowSec);
+      return yesAhead(lookedUpLegs(verdict.starlink), nowSec, seenAt);
     case "scheduled_no":
-      return noAhead(verdict.flights, nowSec);
+      return noAhead(verdict.flights, nowSec, seenAt);
     case "fr24_no":
-      return noAhead(lookedUpLegs(verdict.segments.filter((s) => s.hasStarlink === false)), nowSec);
+      return noAhead(
+        lookedUpLegs(verdict.segments.filter((s) => s.hasStarlink === false)),
+        nowSec,
+        seenAt
+      );
   }
 }
 

@@ -1711,9 +1711,11 @@ const CHART_REJECT_REASONS: ReadonlySet<string> = new Set([
   "date_invalid",
   "date_future",
   "date_old",
+  "date_backwards",
   "count_invalid",
   "type_size",
   "types_left_out",
+  "connected_jump",
 ]);
 
 export function normalizeChartRejectReason(raw: string | null | undefined): string {
@@ -1797,9 +1799,10 @@ export const COUNTERS = {
   // tags: source (FleetSource), reason (invalid_registration|non_airliner), airline
   FLEET_ROW_REJECTED: "fleet.row_rejected",
   // An airline's own chart failed its bounds (database/chart-bounds.ts), so
-  // it was not stored (parse), cannot stand in a headline (sync, read), or
-  // had a complete type's tails left unsettled (settle) —
-  // tags: stage (parse|sync|settle|read), reason (normalizeChartRejectReason), airline
+  // it was not stored (parse; store, where the good one stays instead), cannot
+  // stand in a headline (sync, read), or had a complete type's tails left
+  // unsettled (settle) —
+  // tags: stage (parse|store|sync|settle|read), reason (normalizeChartRejectReason), airline
   CHART_REJECTED: "fleet_progress.chart_rejected",
   // Sheet tab list drifted from the gids we know (utils.ts reconcileSheetTabs) —
   // tags: state (vanished_empty|vanished_listed|new), airline

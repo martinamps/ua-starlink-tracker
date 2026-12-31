@@ -31,7 +31,7 @@ import { isStarlinkProvider } from "../database/sql/equipped";
 import { MIN_INSTALLS_FOR_PACE } from "../outlook/pace";
 import { type SpeedFigure, speedMethodHref } from "../server/speed-check";
 import type { AircraftTypePageData, AircraftVerdictKind, FleetTail, WifiProvider } from "../types";
-import type { AircraftSpec } from "../utils/aircraft-specs";
+import { type AircraftSpec, rangeMiles } from "../utils/aircraft-specs";
 import { article } from "../utils/grammar";
 import { Faq } from "./faq";
 import { FleetAnswerNote, hasFleetAnswerNote } from "./fleet/answer-note";
@@ -232,6 +232,7 @@ function Header({
           {airline}'s stated target ({formatFactDate(target.asOf)}): {factText(target)}
           {passedGoalSuffix(target)}
           {fleetTargetNotes(target, def.slug, targetNotes)}
+          {def.retiring && ` ${def.retiring}`}
         </p>
       )}{" "}
       <TailMatrix def={def} data={data} airline={airline} official={official} />
@@ -718,10 +719,10 @@ function FactsSection({
 
 function SpecsSection({ def, spec }: { def: AircraftPageDef; spec: AircraftSpec | null }) {
   if (!spec) return null;
+  const range = rangeMiles(spec);
   const rows: Array<[string, string]> = [
     ["Seats", String(spec.seats)],
-    ["Range", `${fmt(spec.range_mi)} mi`],
-    ["Cruise", `${fmt(spec.cruise_mph)} mph`],
+    ...(range ? [["Max range", `${range.value} ${range.unit}`] as [string, string]] : []),
     ["First flight", String(spec.first_flight)],
     ["Engines", spec.engines],
   ];

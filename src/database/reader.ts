@@ -42,6 +42,7 @@ import {
 } from "./adsb-flight-draws";
 import {
   type AirlineTypeCount,
+  airlineOperatedChartCount,
   airlineTypeCount,
   leftOutTypeCount,
   namedOfType,
@@ -171,6 +172,7 @@ import {
   getMeta,
   getNewestScheduleWrite,
   getObservationAnchor,
+  getOddsRoster,
   getPendingFleetTails,
   getPopularFlights,
   getQatarEquipmentHistory,
@@ -206,6 +208,7 @@ import {
   getTypeProgress,
   getUnconfirmedListing,
   getUnequippedAssignments,
+  getUnreadUntypedTails,
   getUpcomingFlights,
   getVerificationObservations,
   getVerificationSummary,
@@ -245,6 +248,7 @@ import {
   getStarlinkPairDates,
 } from "./route-flights";
 import { getRouteFlightLastSeen } from "./route-history";
+import { getOldScheduleRead, todayHasGap } from "./schedule-age";
 import { capToQuietSources, readSourceState } from "./source-health";
 import { unixNow } from "./sql/windows";
 import type { StoredChart } from "./stored-chart";
@@ -350,6 +354,10 @@ export interface ScopedReader {
   getFleetStats(): FleetStats | null;
   /** Typed airframe roster; empty on the hub (no cross-airline roster exists). */
   getFleetRoster(): FleetRosterEntry[];
+  /** getFleetRoster plus the tails whose type we don't hold, for the odds. */
+  getOddsRoster(): FleetRosterEntry[];
+  /** Tails with no type held and no reading of their Wi-Fi: "Not confirmed". */
+  getUnreadUntypedTails(): ReadonlySet<string>;
   getTotalCount(): number;
   getLastUpdated(): string;
   /** Raw lastUpdated stamp — null when never stamped. getLastUpdated's now()
@@ -548,6 +556,11 @@ export interface ScopedReader {
   getAirportHistory(): AirportHistory;
   /** Starlink departures on each airport's next local day, most first. */
   getAirportDayCounts(): AirportDayCount[];
+  /** When this scope's schedule was last read, where that is too long ago to
+   * list or count flights as of now; undefined with a fresh one. */
+  getOldScheduleRead(nowSec?: number): number | undefined;
+  /** Whether a count of today's flights would lack some our schedule never held. */
+  todayHasGap(nowSec?: number): boolean;
 
   // /fleet/{tail}
   /** A typed tail (any case, with or without the N) as the airline stores it; null when it has none. */
@@ -802,10 +815,11 @@ function buildPerAirlineStats(db: Database, codes: readonly AirlineCode[]): PerA
     const cfg = AIRLINES[code];
     if (!cfg) continue;
     const h: HubAirlineStat | undefined = byCode[code];
+    const starlink = h?.starlink ?? countStarlinkPlanes(db, code);
     out.push({
       code,
       name: cfg.name,
-      starlink: h?.starlink ?? countStarlinkPlanes(db, code),
+      starlink,
       total: h?.total ?? getTotalCount(db, code),
       fleetTotal: h?.fleetTotal,
       installs30d: h?.installs30d,
@@ -815,6 +829,8 @@ function buildPerAirlineStats(db: Database, codes: readonly AirlineCode[]): PerA
       accentColor: cfg.brand.accentColor,
       accentText: uiAccent(cfg.brand),
       href: airlineHomeUrl(code),
+      operatedCount: airlineOperatedChartCount(db, code, starlink),
+      countedAt: getCountedAt(db, code),
     });
   }
   return out;
@@ -886,6 +902,9 @@ function buildReader(db: Database, scope: Scope): ScopedReader {
     getFleetStats: () =>
       scope === "ALL" ? null : kept("fleetStats", () => getFleetStats(db, scope)),
     getFleetRoster: () => (scope === "ALL" ? [] : getFleetRoster(db, scope)),
+    getOddsRoster: () => (scope === "ALL" ? [] : getOddsRoster(db, scope)),
+    getUnreadUntypedTails: () =>
+      kept("unreadUntypedTails", () => getUnreadUntypedTails(db, airlines)),
     getTotalCount: () =>
       scope === "ALL"
         ? airlines.reduce((s, c) => s + getTotalCount(db, c), 0)
@@ -1051,6 +1070,8 @@ function buildReader(db: Database, scope: Scope): ScopedReader {
     getStarlinkDeparturesLeft: (a, now = unixNow()) =>
       getStarlinkDeparturesLeft(db, soleAirline(), now, a),
     getAirportHistory: () => airportHistoryMemo("", () => getAirportHistory(db, soleAirline())),
+    getOldScheduleRead: (now = unixNow()) => getOldScheduleRead(db, airlines, now),
+    todayHasGap: (now = unixNow()) => todayHasGap(db, now),
     getAirportDayCounts: () => airportDayMemo("", () => getAirportDayCounts(db, soleAirline())),
 
     resolveTail: (segment) => resolveTail(db, soleAirline(), segment),

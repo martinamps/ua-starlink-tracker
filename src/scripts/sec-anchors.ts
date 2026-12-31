@@ -36,8 +36,52 @@ const WATCHED_FORMS = new Set(["10-K", "10-Q", "8-K"]);
 const EARNINGS_8K_ITEM = "2.02";
 const WATCH_WINDOW_DAYS = 450;
 
-// Verified against the filings on 2026-06-13.
+// Verified against the filings: the 2025-12-31 and 2026-03-31 rows on
+// 2026-06-13, the 2026-09-30 rows on 2026-12-30. Older rows stay: /fleet shows
+// the newest of each metric, and the first one dates the dataset's start.
+// SkyWest's 243 is its table's 205 under contract plus 38 CRJ200s it flies
+// under a prorate agreement.
 export const SEED_ANCHORS: Array<Omit<FleetAnchorRow, "added_at">> = [
+  {
+    airline: "UA",
+    as_of_date: "2026-09-30",
+    scope: "Mainline fleet",
+    metric: "mainline_fleet_total",
+    value: "1143",
+    source_form: "UAL Q3 2026 earnings 8-K",
+    source_url:
+      "https://www.sec.gov/Archives/edgar/data/100517/000010051726000184/ual_erx09302026xex992.htm",
+  },
+  {
+    airline: "UA",
+    as_of_date: "2026-09-30",
+    scope: "Regional fleet",
+    metric: "regional_fleet_total",
+    value: "432",
+    source_form: "UAL Q3 2026 earnings 8-K",
+    source_url:
+      "https://www.sec.gov/Archives/edgar/data/100517/000010051726000184/ual_erx09302026xex992.htm",
+  },
+  {
+    airline: "UA",
+    as_of_date: "2026-09-30",
+    scope: "SkyWest aircraft under United Express agreements",
+    metric: "skywest_united_express_total",
+    value: "243",
+    source_form: "SkyWest Q3 2026 10-Q",
+    source_url:
+      "https://www.sec.gov/Archives/edgar/data/793733/000110465926120651/skyw-20260930x10q.htm",
+  },
+  {
+    airline: "UA",
+    as_of_date: "2026-09-30",
+    scope: "Republic aircraft operated for United",
+    metric: "republic_united_total",
+    value: "126",
+    source_form: "Republic Q3 2026 10-Q",
+    source_url:
+      "https://www.sec.gov/Archives/edgar/data/810332/000162828026068594/rjet-20260930.htm",
+  },
   {
     airline: "UA",
     as_of_date: "2025-12-31",

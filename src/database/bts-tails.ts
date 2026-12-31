@@ -1,0 +1,90 @@
+/**
+ * The government's monthly flight file (scripts/bts-sync.ts) names the plane
+ * of every United flight inside the US, the partners' too. FR24's United list
+ * and the sheet lack some of the partners' older planes: in October 2026
+ * twelve flew United numbers with no fleet row, eleven of them SkyWest's
+ * without Starlink. The odds count the flights of planes with a row, so those
+ * numbers' odds rested on the Starlink planes beside them.
+ *
+ * So each partner's tail that the newest stored month names, and no row holds,
+ * gets one the way a sighting makes it (sighted-tails.ts): sighting_only = 1,
+ * which keeps it out of every count until FR24's list or the sheet names the
+ * tail, or it is equipped. Like a Future-tab row it is no reason to read
+ * united.com (heldUnsightedSql).
+ *
+ * Left out: United's own planes, which FR24 lists while they fly, so one it
+ * lacks has been retired since the month; and CommutAir's, whose ERJ-145s are
+ * outside the programme.
+ *
+ * The month is read from the table the import fills, not from the import's own
+ * run, so a month stored before this job existed counts too. The file runs two
+ * to three months late: past BTS_NAMED_MONTHS its newest month neither makes a
+ * row nor keeps one.
+ */
+
+import type { Database } from "bun:sqlite";
+import { AIRLINES } from "../airlines/registry";
+import { COUNTERS, metrics, normalizeAirlineTag } from "../observability/metrics";
+import { info } from "../utils/logger";
+import { upsertFleetAircraft } from "./database";
+import { unixNow } from "./sql/windows";
+
+/** The import's own look-back (bts-sync.ts, CATCHUP_MONTHS): no older month is news. */
+const BTS_NAMED_MONTHS = 4;
+
+/** CommutAir: see the file header. */
+const OUTSIDE_PROGRAMME = "C5";
+
+/** The partners whose planes the stored month can name for `airline`. The
+ * import keeps the flights sold as United's alone, so no other airline has any. */
+function btsPartners(airline: string): string[] {
+  if (airline !== "UA") return [];
+  return (AIRLINES[airline]?.operators ?? [])
+    .map((o) => o.iata)
+    .filter((code) => code !== airline && code !== OUTSIDE_PROGRAMME);
+}
+
+/** The oldest month (YYYY-MM) that still says which planes fly for United. */
+export function btsNamedSince(now: number): string {
+  const d = new Date(now * 1000);
+  return new Date(Date.UTC(d.getUTCFullYear(), d.getUTCMonth() - BTS_NAMED_MONTHS, 1))
+    .toISOString()
+    .slice(0, 7);
+}
+
+/** SQL: true while the newest stored month names `tailExpr` on a flight that a
+ * partner flew for `airline`. The caller binds btsNamedSince(now) to `sinceParam`. */
+export function namedByBtsSql(tailExpr: string, airline: string, sinceParam: string): string {
+  return `${tailExpr} IN (SELECT b.tail_number FROM bts_monthly_tails b
+      WHERE b.month = (SELECT MAX(month) FROM bts_monthly_tails) AND b.month >= ${sinceParam}
+        AND b.op_carrier IN (${btsPartners(airline)
+          .map((code) => `'${code}'`)
+          .join(", ")}))`;
+}
+
+/** Give each partner's tail that only the government's file names an uncounted
+ * fleet row; returns the tails that got one. */
+export function admitBtsTails(db: Database, airline: string, now = unixNow()): string[] {
+  const rows = db
+    .query(
+      `SELECT DISTINCT t.tail_number, t.month FROM bts_monthly_tails t
+       WHERE t.month = (SELECT MAX(month) FROM bts_monthly_tails)
+         AND ${namedByBtsSql("t.tail_number", airline, "?1")}
+         AND NOT EXISTS (SELECT 1 FROM united_fleet uf WHERE uf.tail_number = t.tail_number)
+       ORDER BY t.tail_number`
+    )
+    .all(btsNamedSince(now)) as { tail_number: string; month: string }[];
+  const admitted: string[] = [];
+  for (const { tail_number, month } of rows) {
+    if (!upsertFleetAircraft(db, tail_number, null, "bts", "express", null, airline)) continue;
+    admitted.push(tail_number);
+    metrics.increment(COUNTERS.PLANES_DISCOVERED, {
+      source: "bts",
+      airline: normalizeAirlineTag(airline),
+    });
+    info(
+      `fleet: ${tail_number} joined from the government's flights of ${month}; no list names it`
+    );
+  }
+  return admitted;
+}
