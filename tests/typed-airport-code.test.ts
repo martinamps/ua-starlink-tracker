@@ -2,7 +2,7 @@
  * Three letters typed into a From/To box (United's home page search, and the
  * planner on every site that has one) that are a code on record the names
  * table lacks: a hand table or the register places it, and the browser holds
- * no name for it. Read as text AZO (Kalamazoo) found the Azores and BUS
+ * no name for it, but for the few in NAMES_BEYOND_TABLE. Read as text AZO (Kalamazoo) found the Azores and BUS
  * (Batumi) Houston Bush, and the search ran for the wrong airport: there the
  * code is that airport. But "pho" is also how Phoenix starts, and PHO (Point
  * Hope) has no flights: where a name or a city starts with the letters, the
@@ -23,6 +23,7 @@ import { clientScriptResponse, clientScriptSrc } from "../src/client/bundle";
 import { createApp } from "../src/server/app";
 import { AIRPORT_NAMES, airportPlaceName } from "../src/utils/airport-names";
 import { codesOnRecordBeyondNames, isAirportOnRecord } from "../src/utils/airport-on-record";
+import { NAMES_BEYOND_TABLE } from "../src/utils/airport-other-names";
 import {
   type AirportMatch,
   foldPlace,
@@ -71,7 +72,9 @@ const PLANNER_HOSTS = Object.values(SITES)
   .filter((s) => s.features.routePlannerPage && s.scope !== "ALL")
   .map((s) => s.canonicalHost);
 
-const own = (code: string): AirportMatch => ({ code, name: "" });
+/** Most such codes have no name in the browser; NAMES_BEYOND_TABLE names a few. */
+const nameOf = (code: string) => NAMES_BEYOND_TABLE[code] ?? null;
+const own = (code: string): AirportMatch => ({ code, name: nameOf(code) ?? "" });
 
 describe("a typed code on record that no city starts with is that airport", () => {
   test(
@@ -96,7 +99,7 @@ describe("a typed code on record that no city starts with is that airport", () =
           expect(resolveAirport(typed, [], pickerKnows), typed).toEqual({
             kind: "code",
             code,
-            name: null,
+            name: nameOf(code),
           });
         }
       }
@@ -206,7 +209,7 @@ describe("a typed code that is also how a city starts is read as text", () => {
         expect(resolveAirport(code, [], pickerKnows, alone), code).toEqual({
           kind: "code",
           code,
-          name: null,
+          name: nameOf(code),
         });
         const withAll = (c: string) => c === code || asText.some((m) => m.code === c);
         const sent = resolveAirport(code, [], pickerKnows, withAll);
@@ -214,7 +217,7 @@ describe("a typed code that is also how a city starts is read as text", () => {
           expect(sent.kind, code).toBe("choose");
           if (sent.kind === "choose") expect(sent.matches[0], code).toEqual(own(code));
         } else {
-          expect(sent, code).toEqual({ kind: "code", code, name: null });
+          expect(sent, code).toEqual({ kind: "code", code, name: nameOf(code) });
         }
       }
     },
@@ -561,7 +564,7 @@ describe("the box on each site's own form, by Enter, the button, Down then Enter
           expect(resolveAirport(code, lists.prefer, pickerKnows, served), code).toEqual({
             kind: "code",
             code,
-            name: null,
+            name: nameOf(code),
           });
         }
       }
@@ -627,7 +630,7 @@ describe("the planner page and the plan address, for each such code", () => {
           expect(status, `${host} ${path}`).toBe(200);
           expect(elementAttrs(text, "origin").value, path).toBe(code);
           const hint = text.match(/id="origin-hint"[^>]*>([^<]*)</)?.[1] ?? "";
-          expect(hint, `${host} ${path}`).toBe("");
+          expect(hint, `${host} ${path}`).toBe(nameOf(code) ?? "");
         }
       }
     },

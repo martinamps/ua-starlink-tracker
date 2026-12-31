@@ -1,20 +1,23 @@
 /**
  * "chicago" -> O'Hare and Midway: the names table searched by what a visitor
- * types. The table (airport-names.ts) is the only source of airports; the
- * short alias list (airport-aliases.ts) adds other names for places it holds,
- * never an airport. A city neither has is not found, and the box says so.
+ * types. The table (airport-names.ts) comes first, and the short alias list
+ * (airport-aliases.ts) adds city codes and the like for places it holds. From
+ * four letters on, airport-other-names.ts adds what else people call a place
+ * ("cabo", "oahu") and the airports our airlines fly to that the table lacks.
+ * A city none of them has is not found, and the box says so.
  *
  * Pure and DOM-free: the browser's picker runs it (src/client/airport-picker)
  * and the tests run the same code.
  */
 import { PLACE_ALIASES } from "./airport-aliases";
 import { AIRPORT_NAMES, airportPlaceName } from "./airport-names";
+import { NAMES_BEYOND_TABLE, OTHER_NAMES } from "./airport-other-names";
 import { currentAirportCode, formerAirportCodes, isRetiredAirportCode } from "./airport-renames";
 
 export interface AirportMatch {
   code: string;
   /** "Chicago O'Hare": the place as airportPlaceName prints it. Empty for a
-   * code on record that the table cannot name. */
+   * code on record that this file has no name for. */
   name: string;
 }
 
@@ -49,6 +52,8 @@ interface Row extends AirportMatch {
    */
   cities: string[];
   words: string[];
+  /** From NAMES_BEYOND_TABLE, not the names table. */
+  beyond: boolean;
 }
 
 /** Longest text a search reads: the longest name is 31 characters. */
@@ -82,18 +87,23 @@ function spellings(phrase: string): string[] {
   return [...new Set([phrase, respell(phrase, LONG_FORM), respell(phrase, SHORT_FORM)])];
 }
 
+const nameOf = (code: string) => airportPlaceName(code) ?? NAMES_BEYOND_TABLE[code];
+
 let rows: Row[] | null = null;
+/** Every airport the search can offer: the names table's, then those beyond it. */
 function table(): Row[] {
   if (rows) return rows;
   // A retired code is no row of its own: its airport answers for it.
-  const codes = Object.keys(AIRPORT_NAMES).filter((code) => !isRetiredAirportCode(code));
+  const codes = [...Object.keys(AIRPORT_NAMES), ...Object.keys(NAMES_BEYOND_TABLE)].filter(
+    (code) => !isRetiredAirportCode(code)
+  );
   const sharing = new Map<string, string[]>();
   for (const code of codes) {
-    const name = airportPlaceName(code) as string;
+    const name = nameOf(code);
     sharing.set(name, [...(sharing.get(name) ?? []), code]);
   }
   rows = codes.map((code) => {
-    const name = airportPlaceName(code) as string;
+    const name = nameOf(code);
     const phrases = spellings(foldPlace(name));
     // "O'Hare" answers to "ohare" and to "hare".
     const apart = spellings(foldPlace(name.replace(/'/g, " ")));
@@ -116,6 +126,7 @@ function table(): Row[] {
         .split("/")
         .flatMap((city) => spellings(foldPlace(city))),
       words: [...new Set([...phrases, ...apart].join(" ").split(" "))],
+      beyond: !AIRPORT_NAMES[code],
     };
   });
   return rows;
@@ -123,6 +134,32 @@ function table(): Row[] {
 
 /** A name this short is offered only once typed whole: "nol" is not yet "nola". */
 const STARTED_ALIAS_MIN = 5;
+/**
+ * Other names and the airports beyond the table are read from this many
+ * letters on, spaces aside. Three letters may be a code, and keep the rules
+ * made for one (readTypedCode, resolveAirport): "azo" stays Kalamazoo, and is
+ * no start of "azores".
+ */
+const OTHER_NAMES_MIN = 4;
+
+let otherNames: Array<{ names: string[]; airports: readonly string[] }> | null = null;
+const allOtherNames = () => {
+  otherNames ??= OTHER_NAMES.map(({ names, airports }) => ({
+    names: names.flatMap(spellings),
+    airports,
+  }));
+  return otherNames;
+};
+
+/** Airport -> its place in the row that names it, best first. */
+type Named = Map<string, number>;
+
+interface Aliased {
+  whole: Named;
+  started: Named;
+  otherWhole: Named;
+  otherStarted: Named;
+}
 
 /**
  * The airports an alias names for this text. `whole` when the text is the
@@ -131,10 +168,14 @@ const STARTED_ALIAS_MIN = 5;
  * lists Newark but "d" does not list Dulles. A short alias is never started:
  * three letters that only begin "nola" would otherwise be sent as New
  * Orleans, where they are a code for the plan address to refuse.
+ * `otherWhole` and `otherStarted` are the same for airport-other-names.ts.
+ * Typed whole, those names hide nothing: "texas" still ends with Victoria.
  */
-function aliased(q: string): { whole: Set<string>; started: Set<string> } {
-  const whole = new Set<string>();
-  const started = new Set<string>();
+function aliased(q: string): Aliased {
+  const whole: Named = new Map();
+  const started: Named = new Map();
+  const otherWhole: Named = new Map();
+  const otherStarted: Named = new Map();
   const closed = q.replace(/ /g, "");
   for (const { names, airports } of PLACE_ALIASES) {
     for (const name of names) {
@@ -144,10 +185,19 @@ function aliased(q: string): { whole: Set<string>; started: Set<string> } {
           : q.length >= 3 && name.length >= STARTED_ALIAS_MIN && name.startsWith(q)
             ? started
             : null;
-      if (into) for (const code of airports) into.add(code);
+      if (into) for (const code of airports) into.set(code, 0);
     }
   }
-  return { whole, started };
+  const found = { whole, started, otherWhole, otherStarted };
+  if (closed.length < OTHER_NAMES_MIN) return found;
+  for (const { names, airports } of allOtherNames()) {
+    for (const name of names) {
+      const into =
+        name.replace(/ /g, "") === closed ? otherWhole : name.startsWith(q) ? otherStarted : null;
+      if (into) airports.forEach((code, i) => into.set(code, Math.min(i, into.get(code) ?? i)));
+    }
+  }
+  return found;
 }
 
 /** A three-letter code the table holds, or a K/P ICAO spelling of one. */
@@ -178,6 +228,30 @@ function currentTableCode(text: string): string | null {
 const SQUASH_MIN = 6;
 
 /**
+ * The text without the word "airport" after a name, or "international" before
+ * it: "Dulles Airport", "Denver International". No name holds either word.
+ */
+const withoutAirport = (text: string): string =>
+  text
+    .trim()
+    .slice(0, AIRPORT_QUERY_MAX)
+    .replace(/ +(?:(?:international|intl\.?)(?: +airport)?|airport)$/i, "");
+
+/**
+ * How well a row fits the text, best first. OTHER is what only
+ * airport-other-names.ts finds, by a name not typed to its end. It comes last,
+ * so those names move nothing down while a visitor types: "cana" still opens
+ * with Punta Cana, and "canada" with Canada's airports.
+ */
+const CODE = 0;
+const WHOLE = 1;
+const STARTS = 2;
+const HOLDS = 3;
+const CODE_STARTS = 4;
+const OTHER = 5;
+const NONE = 6;
+
+/**
  * Airports matching what was typed, best first: the code typed exactly, a
  * place's other name typed whole ("dc", "new york", a city code), names that
  * start with the text, names with a later word that does ("hare", "dulles")
@@ -186,7 +260,8 @@ const SQUASH_MIN = 6;
  * place and names that start the same way are offered: "new york" is the
  * city's airports, not every airport in the state. Three letters are the
  * exception: a city code is also the start of a word, so "chi" leads with
- * Chicago and still offers Ho Chi Minh City.
+ * Chicago and still offers Ho Chi Minh City. From four letters on, what
+ * airport-other-names.ts adds comes last, or first once a name is typed whole.
  * Within a rank, the airports in `prefer` come first in its order (the ones
  * this airline flies most, so "chicago" leads with O'Hare and "new york"
  * with Newark on United's site), then by name.
@@ -201,15 +276,23 @@ export function searchAirports(
   onRecord?: OnRecord,
   served?: Served
 ): { matches: AirportMatch[]; total: number } {
-  const typed = readTypedCode(query, limit, prefer, onRecord, served);
-  const all = typed ? typed.list : rankedRows(query, prefer).map(({ row }) => asMatch(row));
+  const text = withoutAirport(query);
+  const typed = readTypedCode(text, limit, prefer, onRecord, served);
+  const all = typed ? typed.list : rankedRows(text, prefer).map(({ row }) => asMatch(row));
   return { matches: all.slice(0, limit), total: all.length };
 }
 
 const asMatch = (row: Row): AirportMatch => ({ code: row.code, name: row.name });
 
-/** The table's rows that match the text, best first, each with its rank. */
-function rankedRows(query: string, prefer: readonly string[]): Array<{ rank: number; row: Row }> {
+interface Ranked {
+  rank: number;
+  row: Row;
+  /** The rank without airport-other-names.ts: NONE when only that file finds it. */
+  own: number;
+}
+
+/** The rows that match the text, best first, each with its rank. */
+function rankedRows(query: string, prefer: readonly string[]): Ranked[] {
   const q = foldPlace(query);
   if (!q) return [];
   const tokens = q.split(" ");
@@ -217,34 +300,43 @@ function rankedRows(query: string, prefer: readonly string[]): Array<{ rank: num
   const codePrefix = tokens.length === 1 && q.length <= 3 ? q.toUpperCase() : null;
   const squash = q.replace(/ /g, "");
   const closedUp = squash.length >= SQUASH_MIN ? squash : null;
-  const { whole, started } = aliased(q);
+  const { whole, started, otherWhole, otherStarted } = aliased(q);
   const onlyThePlace = whole.size > 0 && !(tokens.length === 1 && q.length === 3);
-  const ranked: Array<{ rank: number; row: Row }> = [];
+  const ranked: Ranked[] = [];
   for (const row of table()) {
-    let rank = -1;
-    if (row.code === exact) rank = 0;
-    else if (whole.has(row.code)) rank = 1;
-    else if (started.has(row.code) || row.phrases.some((p) => p.startsWith(q))) rank = 2;
-    else if (onlyThePlace) rank = -1;
-    else if (tokens.every((t) => row.words.some((w) => w.startsWith(t)))) rank = 3;
+    if (row.beyond && squash.length < OTHER_NAMES_MIN) continue;
+    // A code beside its place: "paris cdg", "SFO San Francisco".
+    const code = tokens.length > 1 ? row.code.toLowerCase() : null;
+    let own = NONE;
+    if (row.code === exact) own = CODE;
+    else if (whole.has(row.code)) own = WHOLE;
+    else if (started.has(row.code) || row.phrases.some((p) => p.startsWith(q))) own = STARTS;
+    else if (onlyThePlace) own = NONE;
+    else if (tokens.every((t) => row.words.some((w) => w.startsWith(t)) || t === code)) own = HOLDS;
     else if (
       closedUp &&
       (row.squashed.some((s) => s.startsWith(closedUp)) ||
         row.words.some((w) => w.startsWith(closedUp)))
     )
-      rank = 3;
+      own = HOLDS;
     else if (codePrefix && [row.code, ...row.former].some((c) => c.startsWith(codePrefix)))
-      rank = 4;
-    if (rank >= 0) ranked.push({ rank, row });
+      own = CODE_STARTS;
+    if (row.beyond && own !== NONE) own = row.phrases.includes(q) ? WHOLE : OTHER;
+    const other = otherWhole.has(row.code) ? WHOLE : otherStarted.has(row.code) ? OTHER : NONE;
+    const rank = Math.min(own, other);
+    if (rank !== NONE) ranked.push({ rank, own: row.beyond ? NONE : own, row });
   }
   const place = (code: string) => {
     const i = prefer.indexOf(code);
     return i < 0 ? prefer.length : i;
   };
+  const listed = ({ rank, row }: Ranked) =>
+    (rank === WHOLE ? otherWhole : rank === OTHER ? otherStarted : null)?.get(row.code) ?? 0;
   return ranked.sort(
     (a, b) =>
       a.rank - b.rank ||
       place(a.row.code) - place(b.row.code) ||
+      listed(a) - listed(b) ||
       a.row.name.localeCompare(b.row.name)
   );
 }
@@ -282,7 +374,7 @@ function readTypedCode(
 ): { list: AirportMatch[]; settle: AirportMatch | null } | null {
   const code = recordCode(query, onRecord);
   if (!code) return null;
-  const own: AirportMatch = { code, name: "" };
+  const own: AirportMatch = { code, name: NAMES_BEYOND_TABLE[code] ?? "" };
   const q = foldPlace(query);
   const found = rankedRows(query, prefer);
   const names = found.map(({ row }) => asMatch(row));
@@ -293,7 +385,7 @@ function readTypedCode(
     return { list: [own, ...here, ...elsewhere], settle: asks ? null : own };
   }
   const startsACity = found.some(
-    ({ rank, row }) => rank <= 2 || row.cities.some((city) => city.startsWith(q))
+    ({ rank, row }) => rank <= STARTS || row.cities.some((city) => city.startsWith(q))
   );
   if (!startsACity) return { list: [own, ...names], settle: own };
   const list = [...here, ...elsewhere];
@@ -325,8 +417,8 @@ export type AirportResolution =
  * the plan address reads by its own, wider table. Any other four letters that
  * match nothing are no code at all.
  * Given `onRecord`, three letters that are a code on record the table lacks
- * are read by readTypedCode: that airport, with no name printed for it,
- * unless a name or a city starts with the same letters.
+ * are read by readTypedCode: that airport, named only if
+ * NAMES_BEYOND_TABLE holds it, unless a name or a city starts with the same letters.
  */
 export function resolveAirport(
   text: string,
@@ -334,7 +426,7 @@ export function resolveAirport(
   onRecord?: OnRecord,
   served?: Served
 ): AirportResolution {
-  const typed = text.trim();
+  const typed = withoutAirport(text);
   const upper = typed.toUpperCase();
   const code = tableCode(typed);
   if (code && isRetiredAirportCode(code)) {
@@ -351,9 +443,18 @@ export function resolveAirport(
     const { list } = typedCode;
     return { kind: "choose", matches: list.slice(0, RESOLVE_SHOWN), total: list.length };
   }
-  const { matches, total } = searchAirports(typed, RESOLVE_SHOWN, prefer);
-  if (total === 1) return { kind: "code", code: matches[0].code, name: matches[0].name };
-  if (total > 1) return { kind: "choose", matches, total };
+  const ranked = rankedRows(typed, prefer);
+  const [best, next] = ranked;
+  if (best) {
+    // The one airport whose own name starts with the text is meant, though the
+    // text also begins another place's other name: "vancouver" is no choice
+    // between YVR and Vancouver Island's Victoria.
+    const alone =
+      best.own === best.rank && best.rank <= STARTS && ranked.slice(1).every((m) => m.own === NONE);
+    if (!next || alone) return { kind: "code", code: best.row.code, name: best.row.name };
+    const matches = ranked.slice(0, RESOLVE_SHOWN).map(({ row }) => asMatch(row));
+    return { kind: "choose", matches, total: ranked.length };
+  }
   if (/^[KP]?[A-Z]{3}$/.test(upper)) return { kind: "code", code: upper, name: null };
   return { kind: "none" };
 }

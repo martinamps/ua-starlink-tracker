@@ -152,7 +152,10 @@ describe("other spellings", () => {
     expect(codesOf("minneapolis saint paul")).toEqual(["MSP"]);
     // Part-way through the long spelling the list does not go empty.
     expect(codesOf("sain")).toContain("STL");
-    for (const m of searchAirports("saint", 50).matches) expect(m.name).toMatch(/St\.|Saint/);
+    for (const m of searchAirports("saint", 50).matches) {
+      // Tampa is St. Petersburg's airport (airport-other-names.ts).
+      if (m.code !== "TPA") expect(m.name).toMatch(/St\.|Saint/);
+    }
     for (const m of searchAirports("fort", 50).matches) expect(m.name).toMatch(/Fort/);
   });
 
@@ -181,7 +184,7 @@ describe("other spellings", () => {
   });
 
   test("four letters that are no code and no name are refused in the box", () => {
-    for (const typed of ["roma", "bern", "oahu", "zzzz", "QQQQ"]) {
+    for (const typed of ["bern", "zzzz", "QQQQ"]) {
       expect(resolveAirport(typed), typed).toEqual({ kind: "none" });
     }
     expect(resolveAirport("kord")).toMatchObject({ kind: "code", code: "KORD" });

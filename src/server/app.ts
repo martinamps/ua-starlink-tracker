@@ -589,6 +589,7 @@ import {
   isAirportOnRecord,
   typedCodeRivals,
 } from "../utils/airport-on-record";
+import { NAMES_BEYOND_TABLE } from "../utils/airport-other-names";
 import { airportCityWithCode, airportSpokenPlace, routePairLabel } from "../utils/airport-places";
 import { currentAirportCode } from "../utils/airport-renames";
 import { AIRPORT_QUERY_MAX, resolveAirport } from "../utils/airport-search";
@@ -2783,7 +2784,8 @@ function plannerSearch(ctx: RequestContext, cfg: AirlineConfig): PlannerSearch |
     // a code its table lacks is the start of another airport's name (AZO,
     // Kalamazoo, finds the Azores).
     const found = code ? resolveAirport(code) : null;
-    const name = found?.kind === "code" && found.code === code ? found.name : null;
+    const named = found?.kind === "code" && found.code === code ? found.name : null;
+    const name = named ?? NAMES_BEYOND_TABLE[code ?? ""] ?? null;
     return { value: code ?? typed, name };
   };
   const origin = box(typedOrigin);
