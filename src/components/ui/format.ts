@@ -145,9 +145,11 @@ export const probPhrase = (p: number) => inWords(probLabel(p), !(p > 0 && p < 1)
  * the card, the APIs and the calendar feed: "about 12% Starlink odds, weighted
  * to recent UA1932 flights (49 tracked)". Odds, not a share: the estimate is
  * recency-weighted and smoothed, so "12% of 49 had it" would be a count it
- * isn't. Lowercase, no period, so callers can lead with it. */
-export function flightShare(p: number, fn: string, n?: number): string {
-  return `${probPhrase(p)} Starlink odds, weighted to recent ${fn} flights${n ? ` (${fmt(n)} tracked)` : ""}`;
+ * isn't. Lowercase, no period, so callers can lead with it. Where all `n` are
+ * `planned`, still to leave with a plane assigned, none of them is recent. */
+export function flightShare(p: number, fn: string, n?: number, planned = 0): string {
+  const which = n && planned >= n ? "assigned" : "recent";
+  return `${probPhrase(p)} Starlink odds, weighted to ${which} ${fn} flights${n ? ` (${fmt(n)} tracked)` : ""}`;
 }
 
 /** The estimate for a flight number with no history, never called an install

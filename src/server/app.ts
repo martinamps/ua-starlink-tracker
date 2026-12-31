@@ -2032,7 +2032,7 @@ function checkFlightBody(
           verdict.unassigned
             ? `${verdict.fr24Error ? assignmentNote : ""}${unassignedAnswer(pred.probability, verdict.normalized, verdict.unassigned, cfg.shortName)}`
             : pred.n_observations > 0
-              ? `${assignmentNote}${capitalize(flightShare(pred.probability, verdict.normalized, pred.n_observations))}.`
+              ? `${assignmentNote}${capitalize(flightShare(pred.probability, verdict.normalized, pred.n_observations, pred.n_planned))}.`
               : `${assignmentNote}${coldEstimate(pred.probability, pred.method, verdict.normalized)}`,
           verdict
         ),
@@ -2273,7 +2273,7 @@ async function checkAnyFlight(
       const history = verdict.unassigned
         ? unassignedAnswer(pred.probability, verdict.normalized, verdict.unassigned, cfg.shortName)
         : informative
-          ? `${flightShare(pred.probability, verdict.normalized, pred.n_observations)}.`
+          ? `${flightShare(pred.probability, verdict.normalized, pred.n_observations, pred.n_planned)}.`
           : coldEstimate(pred.probability, pred.method, verdict.normalized);
       // Other legs of the number are scheduled; the leg note names them.
       const lead =

@@ -346,6 +346,12 @@ describe("a number that has left every route we hold", () => {
     expect((await get(`/check-flight/${FN}/${date(5)}`)).text).toContain(
       `Based on the aircraft assigned to 1 upcoming ${FN} flight.`
     );
+    // Nor do the check's message and the calendar call it recent.
+    const app = createApp(db);
+    const day = await jsonOf(app, `/api/check-flight?flight_number=${FN}&date=${date(5)}`, UA);
+    const calendar = (await bodyOf(app, `/cal/${FN}/${date(5)}.ics`, UA)).text;
+    for (const said of [day.message, calendar.replace(/\r?\n /g, "").replaceAll("\\,", ",")])
+      expect(said).toContain(`weighted to assigned ${FN} flights (1 tracked)`);
   });
 
   test("counts a departure once, on the plane seen on it last, and none swapped off", () => {
