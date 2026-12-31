@@ -6940,6 +6940,18 @@ const seenOnRoute = (d: AdsbFlightDraw, pair: string): boolean => {
   return (!d.origin || d.origin === origin) && (!d.destination || d.destination === destination);
 };
 
+/** The number's sightings by now that name an airport. */
+const placedSightings = (index: LegIndex, flightNumber: string, nowSec: number): AdsbFlightDraw[] =>
+  (index.adsb.get(flightNumber) ?? []).filter(
+    (d) => d.first_seen <= nowSec && (d.origin || d.destination)
+  );
+
+/** Whether a sighting that names an airport left on `day` or later. */
+const flewSince = (d: AdsbFlightDraw, day: string): boolean =>
+  d.origin
+    ? departureLocalDate(d.origin, d.first_seen) >= day
+    : d.first_seen >= Date.parse(`${day}T00:00:00Z`) / 1000 + DAY_BEGUN_EVERYWHERE_SEC;
+
 /**
  * The day the airline moved many numbers to other routes, and what we hold of
  * this one since, for a flight on `date`: its odds may be for a route it has
@@ -6953,38 +6965,67 @@ export function renumberedSince(
   date: string,
   nowSec: number = unixNow()
 ): { day: string; since: SinceMove } | null {
-  if (reader.scope !== RENUMBERED_AIRLINE) return null;
+  const day = numbersMoved(reader, date, nowSec);
+  if (!day) return null;
   const index = legIndex(reader);
-  const day = index.renumbering?.day;
-  if (!day || date < day || !stillUnsettled(day, nowSec)) return null;
   const legs = (index.legs.get(flightNumber) ?? []).filter((l) => !l.withdrawn);
   const after = legs.filter((l) => l.dep_date >= day);
   if (after.some((l) => l.departure_time <= nowSec)) return null;
   const old = new Set(legs.filter((l) => l.dep_date < day).map(pairOf));
-  const placed = (index.adsb.get(flightNumber) ?? []).filter(
-    (d) => d.first_seen <= nowSec && (d.origin || d.destination)
-  );
-  const dayStart = Date.parse(`${day}T00:00:00Z`) / 1000;
-  const flewSince = (d: AdsbFlightDraw) =>
-    d.origin
-      ? departureLocalDate(d.origin, d.first_seen) >= day
-      : d.first_seen >= dayStart + DAY_BEGUN_EVERYWHERE_SEC;
+  const placed = placedSightings(index, flightNumber, nowSec);
   if (after.length > 0) {
     // One that skipped the log's week, as a Saturday flight can, is known by
     // its older sightings.
     const had = (pair: string) =>
       old.size > 0
         ? old.has(pair)
-        : placed.some((d) => d.origin && d.destination && !flewSince(d) && seenOnRoute(d, pair));
+        : placed.some(
+            (d) => d.origin && d.destination && !flewSince(d, day) && seenOnRoute(d, pair)
+          );
     const moved = after.filter((l) => !had(pairOf(l)));
     if (moved.length === 0) return null;
     // A look-up logs whatever flies the number. A new route on a plane without
     // Starlink speaks against it, as a sighting there does.
     return { day, since: moved.some((l) => l.equipped) ? "planned" : "seen" };
   }
-  const seen = placed.filter(flewSince);
+  const seen = placed.filter((d) => flewSince(d, day));
   if (seen.some((d) => [...old].some((pair) => seenOnRoute(d, pair)))) return null;
   return { day, since: seen.length > 0 && old.size > 0 ? "seen" : "unknown" };
+}
+
+/** The day the airline moved many numbers to other routes, for a flight on
+ * `date`: null without one, before it, and once it is some days past. */
+export function numbersMoved(reader: ScopedReader, date: string, nowSec: number): string | null {
+  if (reader.scope !== RENUMBERED_AIRLINE) return null;
+  const day = legIndex(reader).renumbering?.day;
+  return day && date >= day && stillUnsettled(day, nowSec) ? day : null;
+}
+
+/**
+ * That day, for a flight listed on `pair` for `date` that we know there only
+ * from before it: no plane was down for the number on that route since, and no
+ * sighting fits it. Null for any other. Unlike renumberedSince it asks about
+ * the route: a number that has flown another one since is settled, and a trip
+ * that lists it on its old one is not.
+ */
+export function movedSinceListed(
+  reader: ScopedReader,
+  flightNumber: string,
+  pair: string,
+  date: string,
+  nowSec: number
+): string | null {
+  const day = numbersMoved(reader, date, nowSec);
+  if (!day) return null;
+  const index = legIndex(reader);
+  const known =
+    index.legs
+      .get(flightNumber)
+      ?.some((l) => !l.withdrawn && l.dep_date >= day && pairOf(l) === pair) ||
+    placedSightings(index, flightNumber, nowSec).some(
+      (d) => flewSince(d, day) && seenOnRoute(d, pair)
+    );
+  return known ? null : day;
 }
 
 /** `pred` for a flight `daysOut` days ahead, leaned to its band's average

@@ -119,11 +119,14 @@ export interface PlanBody {
   message?: string;
   /** The API's refusal of the search itself (an airport it does not know). */
   error?: string;
+  /** The airline has moved many flight numbers to other routes by the searched
+   * day, and a flight listed may be one of them: said in place of scheduleNote. */
+  moved_note?: string;
   /** Sent, null included, once both airports are on record and the trip was planned. */
   page?: unknown;
 }
 
-/** Said above the whole answer, the nonstop list included (unusedDateNote, scheduleNote). */
+/** Said above the whole answer, the nonstop list included (unusedDateNote, moved_note, scheduleNote). */
 export const dateNoteHtml = (note: string | null | undefined): string =>
   note ? `<p class="mb-6 text-sm text-secondary text-pretty">${esc(note)}</p>` : "";
 
@@ -132,7 +135,6 @@ const TIER_COLOR = {
   maybe: "var(--color-warn)",
   unlikely: "var(--color-neutral)",
 } as const;
-const LIKELY = TIER_COLOR.likely;
 const probColor = (p: number) => TIER_COLOR[probTier(p)];
 const isLikely = (p: number) => probTier(p) === "likely";
 
@@ -255,8 +257,8 @@ function flightPath(legs: Leg[]): string {
     const end = !next
       ? color
       : live && isLikely(shownLegProbability(next))
-        ? LIKELY
-        : "var(--color-neutral)";
+        ? TIER_COLOR.likely
+        : TIER_COLOR.unlikely;
     return `${i ? "" : node(true, color)}<span class="flight-path__line${live ? " flight-path__line--live" : ""}" style="color:${color}"></span>${node(!next, end)}`;
   });
   return `<div class="flight-path">${path.join("")}</div>`;
@@ -392,10 +394,10 @@ const waits = (f: Listed): boolean => !isIn(f) && (f.probability ?? 0) >= SELDOM
  * A day comes in plane by plane and hour by hour. Once any flight listed is on
  * it, the note says that we have part of it, for as long as another waits. One
  * that waits is enough: a trip needs each of its flights. The day named is the
- * waiting leg's own, since a later leg can fly the day after. For today and
- * tomorrow, some of whose hours are always in, the note never says that we
- * have none, and a nonstop without a plane is no sign of a gap: on most, no
- * Starlink plane is assigned.
+ * searched one where a flight of it waits, else the day after, on which a
+ * later leg can fly. For today and tomorrow, some of whose hours are always
+ * in, the note never says that we have none, and a nonstop without a plane is
+ * no sign of a gap: on most, no Starlink plane is assigned.
  *
  * An answer of nonstops alone has no legs to tell by, and Alaska's have no
  * day: with no plane on any of them, the note waits for a day beyond any
@@ -412,16 +414,19 @@ export function scheduleNote(
   date: string,
   nowSec = unixNow()
 ): string | null {
-  if (!date) return itins.length || board?.flights.length ? NO_DATE : null;
-  const legs = itins.flatMap((it) => it.legs);
   const rows = board?.flights ?? [];
+  if (!date) return itins.length || rows.length ? NO_DATE : null;
+  const legs = itins.flatMap((it) => it.legs);
   const part = [...legs, ...rows].some(isIn);
   const isAfter = (day: string, days: number) => day > isoDateDaysAgo(US_WEST - days, nowSec);
   const day =
-    legs.find((l) => l.date && (!part || waits(l)))?.date ??
     (isAfter(date, part ? 1 : SCHEDULE_DAYS) &&
       rows.some((r) => !part || (waits(r) && !rankGroup(r))) &&
-      date);
+      date) ||
+    legs
+      // A leg after the date line can leave on the day before the searched one.
+      .flatMap((l) => (!part || waits(l) ? (l.date! < date ? date : l.date) : []))
+      .sort()[0];
   if (!day) return null;
   const only = part || !isAfter(day, 1);
   return `We ${only ? "have only part of" : "don't have"} the ${monthDay(day)} schedule ${
@@ -855,6 +860,7 @@ export function wireRoutePlanner(): void {
             : [
                 nonstops === "lost" && plan.itineraries?.length ? NONSTOPS_LOST : null,
                 (plan.page !== undefined ? dateNote : null) ??
+                  plan.moved_note ??
                   scheduleNote(plan.itineraries ?? [], b, date),
               ]
                 .filter(Boolean)

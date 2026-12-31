@@ -14,7 +14,10 @@ import {
 } from "../database/sql/equipped";
 import { ADSB_SWEEP_INTERVAL_MS } from "../scripts/adsb-sweep";
 import { ALASKA_TRACKER_INTERVAL_MS } from "../scripts/alaska-tracker";
-import { UNITED_DAILY_CHECK_BUDGET } from "../scripts/united-check-budget";
+import {
+  UNITED_CHECKS_WHILE_REFUSED,
+  UNITED_DAILY_CHECK_BUDGET,
+} from "../scripts/united-check-budget";
 import { ONBOARD_CHECK_NOTICE } from "../server/passenger-report-fields";
 import { SPEED_CHECK_NOTICE } from "../server/speed-check";
 import {
@@ -91,7 +94,7 @@ const SOURCES: Record<string, DataSource[]> = {
       // verifier's re-check window. "Scheduled": a run forced by hand is
       // counted against the ceiling but never refused by it.
       cadence: `at most ${UNITED_DAILY_CHECK_BUDGET} checks a day`,
-      detail: `When United's site answers, we check an aircraft against the Wi-Fi it lists for the aircraft's upcoming flight. Our scheduled checks number at most ${UNITED_DAILY_CHECK_BUDGET} in any 24 hours, across the whole fleet. An aircraft on our Starlink list comes due for a fresh check two to four days after its last one, sooner when the spreadsheet and our check disagree, and it waits longer when the day's checks are used up or the site doesn't answer. Only this can mark an aircraft as verified.`,
+      detail: `When United's site answers, we check an aircraft against the Wi-Fi it lists for the aircraft's upcoming flight. Our scheduled checks number at most ${UNITED_DAILY_CHECK_BUDGET} in any 24 hours across the whole fleet, and ${UNITED_CHECKS_WHILE_REFUSED} once the site has stopped answering us. An aircraft on our Starlink list comes due for a fresh check two to four days after its last one, sooner when the spreadsheet and our check disagree, and it waits longer when the day's checks are used up. Only this can mark an aircraft as verified.`,
     },
     {
       name: "Community fleet spreadsheet",
@@ -357,13 +360,13 @@ export const UA_FLIGHT_SCORE_PASSAGE = [
  * was counted, and which figure is an estimate. Each side goes with its figure
  * once that is too old to quote; none left, no passage. */
 export function aheadPassage(nowSec: number): string[] {
-  const { yes, no, turning, maxAgeDays } = aheadFigures(nowSec);
-  const types = `${turning.slice(0, -1).join(", ")} and ${turning[turning.length - 1]}`;
+  const { yes, no, turning, noHours, maxAgeDays } = aheadFigures(nowSec);
+  const types = `${turning.slice(0, -1).join(", ")} or ${turning[turning.length - 1]}`;
   const said = [
     yes &&
       `For a flight planned on a plane with Starlink 12 hours or more ahead, the page says how many such flights, on that type of plane, left with Starlink. We measured this from ${yes}: once a day we noted the planes on the schedule, and public ADS-B data then showed which plane left. A flight counts if that plane was on our Starlink list, even if it wasn't the one planned.`,
     no &&
-      `For a flight planned on a plane without Starlink, of a type United is still fitting (${types}), the page says how many leave with Starlink after all. This is an estimate: the middle one of three counts from the schedule and the flights of ${no}.`,
+      `For a ${types} planned without Starlink, ${noHours.from} to ${noHours.to} hours ahead, the page says how many leave with it after all. This is an estimate: the middle one of three counts from the schedule and the flights of ${no}.`,
   ].filter((s): s is string => !!s);
   return said.length > 0
     ? [...said, `We quote these figures for ${maxAgeDays} days after the last day they cover.`]
@@ -462,7 +465,7 @@ export default function MethodologyPage({
               ? cfg.code === "UA"
                 ? " from the aircraft it has used before and, for a mainline flight, how often the planes it could be swapped to have Starlink, adding for a date more than a day ahead the planes of those types likely to get Starlink by then, counted up to 21 days ahead, at each type's pace over the last 30 days, and leaning more on the planes it could be swapped to for a date over a week ahead"
                 : " from the aircraft it has used before"
-              : " from the types of aircraft that fly it and the share of each type with Starlink"}
+              : " from the aircraft that recently flew it and the share of each type with Starlink"}
             . Predictions never change the fleet count.
           </p>
           <p>{checks?.reconcile}</p>
@@ -493,8 +496,9 @@ export default function MethodologyPage({
       <Section title="How fresh it is">
         <Prose>
           <p>
-            Schedule updates run all day, and most pages show a change within a minute or two.
-            Flight odds, route plans and some aircraft look-ups can be up to an hour old.
+            Schedule updates run all day. Once we have read a change, most pages show it within a
+            minute or two. Flight odds, route plans and some aircraft look-ups can be up to an hour
+            old.
             {siteAnswered &&
               ` ${capitalize(cfg.verifySite)} last answered one of our checks on ${siteAnswered}.`}
             {dateLabel && (
@@ -551,7 +555,7 @@ export default function MethodologyPage({
             is open JSON, no key needed. It lists the Starlink {cfg.shortName} aircraft we count
             (type, operator
             {cfg.verifierBackend === "united"
-              ? ", date found, and the Wi-Fi the community sheet lists"
+              ? ", date found, and the Wi-Fi each is listed with"
               : " and, where we have one, the date found"}
             ),{" "}
             {partners
@@ -597,8 +601,11 @@ export default function MethodologyPage({
             {partners
               ? `${cfg.shortName}'s own count and ours, each with its fleet total`
               : `the ${cfg.name} count, the fleet total and the percentage`}
-            . The numbers change, so include the date from the page's "Data last updated" line.
-            Credit to {site.canonicalHost} is appreciated. The{" "}
+            . The numbers change, so include the date{" "}
+            {partners
+              ? `beside ${cfg.shortName}'s count, or, for ours, the page's "Data last updated" line`
+              : `from the page's "Data last updated" line`}
+            . Credit to {site.canonicalHost} is appreciated. The{" "}
             <a
               href="https://github.com/martinamps/ua-starlink-tracker"
               target="_blank"

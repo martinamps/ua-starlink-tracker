@@ -398,11 +398,13 @@ export function noAhead(
 }
 
 /** What the methodology page says of the figures above: the days each side
- * covers, null once it is no longer quoted, and the types whose noes turn. */
+ * covers, null once it is no longer quoted, the types whose noes turn, and the
+ * hours ahead at which noAhead gives a figure for one. */
 export const aheadFigures = (nowSec: number) => ({
   yes: quotable(AHEAD_SHARES.yes, nowSec) ? datesOf(AHEAD_SHARES.yes) : null,
   no: quotable(AHEAD_SHARES.no, nowSec) ? datesOf(AHEAD_SHARES.no) : null,
   turning: AHEAD_SHARES.types.filter((t) => t.noWords).map((t) => t.name),
+  noHours: { from: BANDS[1].from, to: BANDS[3].from },
   maxAgeDays: MAX_AGE_DAYS,
 });
 

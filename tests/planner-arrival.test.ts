@@ -324,7 +324,7 @@ describe("a search named in the planner's address", () => {
       expect(elementAttrs(html, "route-form")["data-drawn"]).toBe("");
     });
 
-    test("How it works says what the odds are made of: the aircraft type, never a flight's history", async () => {
+    test("How it works says what the odds are made of: the aircraft type and a flight's own departures, no history model", async () => {
       expect(cfg.flightHistoryModel).toBe(false);
       // The rule, read from the answers themselves: every row's odds are its
       // subfleet's share of aircraft with Starlink, and none rests on history.
@@ -344,7 +344,7 @@ describe("a search named in the planner's address", () => {
 
       const how = howOf(await page("/route-planner", AS));
       expect(how).toContain(
-        "Odds come from the aircraft type, not from each flight's own history."
+        "Odds come from the aircraft type and, where we have seen enough, the flight's own recent departures."
       );
       expect(how).toContain("we show each kind's share");
       expect(how).not.toContain("has used recently");

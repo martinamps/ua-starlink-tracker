@@ -312,7 +312,6 @@ export interface FleetPulse {
   /** The second of the line's last sample: asOf when there is no line. */
   through: number;
   peak: number;
-  trough: number;
   totalHours: number;
   /** The second the pulse was computed for. */
   asOf: number;
