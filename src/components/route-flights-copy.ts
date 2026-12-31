@@ -11,6 +11,7 @@ import type {
   RouteFlightRow,
 } from "../api/route-flights";
 import { flightLabel, fmt, noStarlinkPlaneSeen, probTier, weekdayName } from "./ui/format";
+import type { ListedDoubt } from "./ui/listed-doubt";
 import { PROB_TIER_TONE, type Tone } from "./ui/tone-classes";
 
 /** The assigned plane's answer in words, where it isn't Starlink. */
@@ -152,7 +153,7 @@ export const stillFlying = (board: RouteFlightBoard): RouteFlightBoard => ({
  * we haven't checked is none of them. */
 export function upcomingStarlink(
   board: RouteFlightBoard
-): { fn: string; t: number; probably: boolean }[] {
+): ({ fn: string; t: number } & ListedDoubt)[] {
   return board.flights
     .flatMap((f) =>
       f.assignment && !f.assignment.past && !(f.assignment.starlink in NOT_STARLINK)
@@ -160,7 +161,8 @@ export function upcomingStarlink(
             {
               fn: f.flight_number,
               t: f.assignment.departure_time,
-              probably: f.assignment.probably === true,
+              ...(f.assignment.probably ? { probably: true as const } : {}),
+              ...(f.assignment.likely ? { likely: true as const } : {}),
             },
           ]
         : []

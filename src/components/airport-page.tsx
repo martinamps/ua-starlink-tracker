@@ -31,6 +31,7 @@ import {
 import { type PageStamp, stampSentence } from "./page-stamp";
 import { VERIFIED_LEGEND, VERIFIED_MARK } from "./route-flights-copy";
 import { fmt, weekdayDate } from "./ui/format";
+import { doubtLegend, doubtWord } from "./ui/listed-doubt";
 import { Meter } from "./ui/meter";
 
 interface AirportPageProps {
@@ -62,13 +63,12 @@ function FlightLink({ airport, d }: { airport: string; d: AirportBoardDeparture 
 
 /** The plane, linked to its own page where the site has tail pages. */
 function Plane({ d, tailPages }: { d: AirportBoardDeparture; tailPages: boolean }) {
+  const doubt = doubtWord(d);
   const mark =
     d.starlink === "verified" ? (
       ` ${VERIFIED_MARK}`
-    ) : d.probably || d.likely ? (
-      <span className="font-sans text-xs text-secondary">
-        {d.probably ? " probably" : " likely"}
-      </span>
+    ) : doubt ? (
+      <span className="font-sans text-xs text-secondary"> {doubt}</span>
     ) : null;
   return tailPages && !d.partner ? (
     <a href={`/fleet/${d.tail_number}`} className={`${FLIGHT_LINK} whitespace-nowrap`}>
@@ -306,8 +306,7 @@ export default function AirportPage({
   const { airport, place, departures, destinations, history } = board;
   const max = destinations[0]?.departures.length ?? 0;
   const anyVerified = departures.some((d) => d.starlink === "verified");
-  const anyProbable = departures.some((d) => d.probably);
-  const anyLikely = departures.some((d) => d.likely);
+  const legend = doubtLegend(departures);
   return (
     <PageShell site={site} currentPath={currentPath} pageLinks={pageLinks}>
       <PageHeader title={`Which flights from ${place} have Starlink?`} dek={airportDek(board)} />
@@ -342,8 +341,7 @@ export default function AirportPage({
             {(departures.length > 0 || !board.old) &&
               "Counts only planes assigned so far, and planes can be swapped before departure."}
             {anyVerified && ` ${VERIFIED_LEGEND}`}
-            {anyProbable && " Probably: the plane is listed with Starlink, not yet verified."}
-            {anyLikely && " Likely: the plane is listed with Starlink, not confirmed."}
+            {legend && ` ${legend}`}
             {stampSentence(stamp)}
           </p>
         </Section>

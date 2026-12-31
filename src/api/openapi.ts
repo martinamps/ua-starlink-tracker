@@ -283,7 +283,21 @@ const SCHEMAS: Record<string, Schema> = {
       airline_count: obj({}, [], "The airline's own published count behind the odds."),
       fallback: obj({}, [], "The legs a live lookup found, none of them on Starlink."),
       sameDayAlternatives: arr(
-        obj({}),
+        obj(
+          {
+            flight_number: str(),
+            departure_time: int(UNIX),
+            tail_number: str(),
+            aircraft_type: orNull(str()),
+            probably: bool(
+              "`true` where the aircraft is listed with Starlink and our own checks haven't verified it: it probably has it. Absent otherwise."
+            ),
+            likely: bool(
+              "`true` where our list alone counts the aircraft and no check can confirm it: it likely has it. Absent otherwise."
+            ),
+          },
+          ["flight_number", "departure_time", "tail_number", "aircraft_type"]
+        ),
         "Other flights on the same route that day with a Starlink aircraft, beside a no."
       ),
       cancelled: bool(
