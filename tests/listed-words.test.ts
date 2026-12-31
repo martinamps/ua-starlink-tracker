@@ -124,7 +124,7 @@ const PAGES: Array<[path: string, says: RegExp]> = [
   ["/newly-equipped", /Probably Starlink \(listed, not yet verified\)/],
   ["/feed.xml", /N555ZZ \(Boeing 737-900\) probably has Starlink \(listed, not yet verified\)/],
   ["/data/starlink-tails.csv", /N555ZZ,.*,listed/],
-  ["/llms.txt", /1 probable/],
+  ["/llms.txt", /The page gives both parts, now 1 confirmed on united\.com, 1 probable/],
   [`/cal/UA1111/${DATE}.ics`, /SUMMARY:UA1111 SFO→DEN · Probably Starlink/],
 ];
 

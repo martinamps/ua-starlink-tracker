@@ -11511,7 +11511,6 @@ export function computePulse(
       sparkline: [],
       through: nowSec,
       peak: 0,
-      trough: 0,
       totalHours: 0,
       asOf: nowSec,
       until: nowSec + PULSE_LEAD_SEC,
@@ -11521,8 +11520,8 @@ export function computePulse(
 
   const events: Array<[number, number]> = [];
   let totalSec = 0;
-  // The last second any stored leg is off the ground: the line ends there, so
-  // its low is a real one and not the end of the schedule.
+  // The last second any stored leg is off the ground: the line ends there, not
+  // at a promised three days.
   let lastAloft = 0;
   for (const f of rows) {
     const { liftoff, landing } = airborneWindow(f.d, f.a);
@@ -11538,7 +11537,6 @@ export function computePulse(
   let airborne = 0;
   let ei = 0;
   let peak = 0;
-  let trough = Number.POSITIVE_INFINITY;
 
   for (let t = nowSec; t <= Math.max(winEnd, nowSec); t += step) {
     while (ei < events.length && events[ei][0] <= t) {
@@ -11547,7 +11545,6 @@ export function computePulse(
     }
     sparkline.push(airborne);
     if (airborne > peak) peak = airborne;
-    if (airborne < trough) trough = airborne;
   }
 
   return {
@@ -11556,7 +11553,6 @@ export function computePulse(
     through: nowSec + Math.max(0, sparkline.length - 1) * step,
     // The buckets sample every half hour; the exact count can sit above them.
     peak: Math.max(peak, airborneNow),
-    trough: Math.min(trough, airborneNow),
     totalHours: totalSec / 3600,
     asOf: nowSec,
     until: nowSec + PULSE_LEAD_SEC,

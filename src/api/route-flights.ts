@@ -893,7 +893,9 @@ export function buildRouteFlightBoard(
     bases.size === 2
       ? `${recent}, and aircraft type`
       : bases.has("aircraft_type")
-        ? "aircraft type"
+        ? rows.some((r) => r.flown_share)
+          ? "aircraft type and the flights' own recent departures"
+          : "aircraft type"
         : recent;
   return {
     origin,

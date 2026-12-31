@@ -215,9 +215,9 @@ describe("Alaska route board: odds by aircraft type from Alaska's chart", () => 
     expect(order.indexOf("AS300")).toBeLessThan(order.indexOf("AS200"));
   });
 
-  test("the note names the chart and its date; without one it is unchanged", () => {
+  test("the note names the chart, its date and the departures seen; without a chart, the type alone", () => {
     expect(board(db).note).toMatch(
-      /^Odds come from aircraft type; by type, from Alaska's own chart \([A-Z][a-z]+ \d{1,2}, \d{4}\)\. Planes can be swapped before departure\.$/
+      /^Odds come from aircraft type and the flights' own recent departures; by type, from Alaska's own chart \([A-Z][a-z]+ \d{1,2}, \d{4}\)\. Planes can be swapped before departure\.$/
     );
     expect(board(noChart).note).toBe(
       "Odds come from aircraft type. Planes can be swapped before departure."

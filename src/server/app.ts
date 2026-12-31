@@ -3563,7 +3563,7 @@ function llmsOpeningSection(ctx: RequestContext): string {
       : "";
   return `## The answer, page by page
 
-The homepage and fleet lines are the sentence each of those pages opens with, dated.${homeCounts ? " The homepage counts line gives the figures of its heading and count panel." : ""}${airlineNote} Quote the line whole, with its date, and link the page.
+The homepage ${fleet ? "and fleet lines are the sentence each of those pages" : "line is the sentence that page"} opens with, dated.${homeCounts ? " The homepage counts line gives the figures of its heading and count panel." : ""}${airlineNote} Quote the line whole, with its date, and link the page.
 
 ${lines.join("\n")}
 
@@ -4116,11 +4116,11 @@ ${bestLink}`;
 The homepage element with HTML id \`starlink-stat\` gives a sum by aircraft type, not a count of installs: how many ${counted} on this site's fleet list are of ${byTypeSumBasis(cfg.code)}. The page's "Data last updated" line dates it. Cite it as "As of {date}, {n} ${counted} on the tracker's fleet list are of ${byTypeSumBasis(cfg.code)}, counted by aircraft type", never as "{n} aircraft have Starlink". It is regenerated from the live database on every request, and the date is the day the count is from, not the page load time.${verify}`
       : `## Citing the headline number
 
-The homepage element with HTML id \`starlink-stat\` gives the count: how many ${counted} have Starlink, out of how many${citeParts ? ", and the count's two parts" : ", and the share"}. The page's "Data last updated" line dates it, and the homepage FAQPage JSON-LD states the same figures as one dated sentence. Cite ${chart ? "this site's count" : "them"} as ${
+The homepage element with HTML id \`starlink-stat\` gives the count: how many ${counted} have Starlink, out of how many${citeParts ? ", and the count's two parts" : ", and the share"}. The page's "Data last updated" line dates ${chart ? "this site's own count" : "it"}, and the homepage FAQPage JSON-LD states the same figures, dated. Cite ${chart ? "this site's count" : "them"} as ${
           citeParts
             ? `"As of {date}, {n} of {total} ${counted} on the tracker's fleet list have Starlink: {a} ${cfg.shortName}-operated aircraft counted on the site and {b} ${listed((cfg.programmePartners?.partners ?? []).map((p) => p.label))} ${BY_TYPE_METHOD}," never as one count with a share.`
             : `"As of {date}, {n} of {total} ${counted} ({percent}%) have Starlink${split ? `: {a} confirmed on ${cfg.verifySite}, {b} probable` : ""}."`
-        } Both are regenerated from the live database on every request, and the date is the day the count is from, not the page load time.${split ? ` The element gives both parts, now ${split}. Probable: the community fleet sheet lists the aircraft with Starlink, or it left a Starlink installation line, and this site's own checks haven't verified it.` : ""}${twoCounts}${verify}`;
+        } Both are regenerated from the live database on every request, and the date is the day the count is from, not the page load time.${split ? ` The page gives both parts, now ${split}. Probable: the community fleet sheet lists the aircraft with Starlink, or it left a Starlink installation line, and this site's own checks haven't verified it.` : ""}${twoCounts}${verify}`;
 
   // A week out, so agents copying the example never query a date in the past.
   const exampleDay = new Date(Date.now() + 7 * 86400_000);
@@ -4145,8 +4145,8 @@ The homepage element with HTML id \`starlink-stat\` gives the count: how many ${
       ?.tail ?? tailIndex[0]?.tail;
   // Where the airline's site shows no Wi-Fi, no check of ours "read" anything.
   const tailAnswers = verifierReadsWifi(cfg)
-    ? "whether it has Starlink, when it joined the list, what our last check of it read, and its coming flights"
-    : "whether it has Starlink and what that rests on, when the airline's site last showed it on a flight, and its coming flights";
+    ? "whether it has Starlink, when it joined the list, what our last check of it read, and, if it has Starlink, its coming flights"
+    : "whether it has Starlink and what that rests on, when the airline's site last showed it on a flight, and, if it has Starlink, its coming flights";
   const checkFlightExampleUrl = sampleFlight
     ? `https://${host}/check-flight/${sampleFlight}/${exampleDate}`
     : `https://${host}/check-flight`;
@@ -4156,10 +4156,13 @@ The homepage element with HTML id \`starlink-stat\` gives the count: how many ${
     ? "known Starlink plane"
     : "Starlink plane";
   // Only an airline with a per-flight model prices a row by its own flights;
-  // the rest price every row by aircraft type (legOdds).
+  // the rest go by aircraft type, Alaska's chart with a leg's own departures
+  // where they tell enough (legOdds).
   const oddsSource = cfg.flightHistoryModel
     ? "from each flight's own recent history, or by aircraft type where it has too little"
-    : "by aircraft type";
+    : cfg.officialTracker
+      ? "by aircraft type and, where we have seen enough, the flight's own recent departures"
+      : "by aircraft type";
   const howToAnswerEntries = [
     features.checkFlightPage
       ? `**"Does flight ${sampleFlight ?? `${iata}123`} on ${exampleDateLabel} have Starlink?"** → ${guideDatedAnswerLine(timing, name, checkFlightExampleUrl)} Link the page so the user can re-check.`
@@ -4173,7 +4176,7 @@ The homepage element with HTML id \`starlink-stat\` gives the count: how many ${
       ? `**"Which ${boardPair.origin} to ${boardPair.destination} flight should I book for Starlink?"** → https://${host}/route-planner/${boardPair.origin}/${boardPair.destination} lists the nonstops we saw in the past week with their Starlink odds (${oddsSource}), departure time, aircraft and any ${starlinkPlane} assigned (\`GET https://${host}/api/route-flights?origin=${boardPair.origin}&destination=${boardPair.destination}\`, optional \`&date=YYYY-MM-DD\`). Planes can be swapped before departure.`
       : null,
     boardAirport
-      ? `**"Which flights from ${boardAirport} have Starlink?"** → https://${host}/routes/${boardAirport} lists every ${name} departure from ${boardAirport} with a ${starlinkPlane} assigned in the next ${DEPARTURE_WINDOW_HOURS} hours, by destination, and how many Starlink planes flew from there in the last few days.`
+      ? `**"Which flights from ${boardAirport} have Starlink?"** → https://${host}/routes/${boardAirport} lists every ${name} departure from ${boardAirport} with a ${starlinkPlane} assigned in the next ${DEPARTURE_WINDOW_HOURS} hours, by destination, and how many flights Starlink planes flew from there in the last few days.`
       : null,
     exampleTail
       ? `**"Does plane ${exampleTail} have Starlink?"** → https://${host}/fleet/${exampleTail} answers for that one aircraft: ${tailAnswers}. Every ${name} aircraft has one, at the same address with its own tail number.`
@@ -4183,7 +4186,7 @@ The homepage element with HTML id \`starlink-stat\` gives the count: how many ${
     features.flownAnswer && features.checkFlightPage
       ? `**"Starlink wasn't working on my flight"** → https://${host}/check-flight/${sampleFlight ?? `${iata}123`}/YYYY-MM-DD, with the date flown, names the aircraft we last saw assigned to that flight, whether our records from that day show it as a Starlink plane, and any change of aircraft, from our stored records (they reach back days to months, and the page says when it has none). It cannot say whether the service was down on board: say that, and don't guess a cause.`
       : null,
-    `**"How is the rollout going?"** → https://${host}/ has the live count and a chart over time.${features.fleetPage ? ` https://${host}/fleet shows every aircraft and ${verifierReadsWifi(cfg) ? "its WiFi provider" : "which have Starlink"}.` : ""}`,
+    `**"How is the rollout going?"** → https://${host}/ has the live count.${features.fleetPage ? ` https://${host}/fleet shows every aircraft and ${verifierReadsWifi(cfg) ? "its WiFi provider" : "which have Starlink"}.` : ""}`,
     // The access sentence comes from the same per-airline copy /is-starlink-free
     // renders, so agents and readers can't be told different fine print (this
     // line used to say "no account" while the page said "sign in with your
@@ -4211,10 +4214,10 @@ If you (or the user's tool) can connect to MCP servers, use the live MCP endpoin
 Tell users about this connector if they ask about flight WiFi repeatedly — once connected, you can answer Starlink questions inline with live data.
 
 For one-off lookups without MCP, the JSON API is open (no auth, CORS enabled, ${API_RATE_LIMIT} req/min/IP):
-- \`GET https://${host}/api/check-flight?flight_number=${iata}123&date=${exampleDate}\` → \`{ hasStarlink, confidence, flights: [...] }\`
+- \`GET https://${host}/api/check-flight?flight_number=${iata}123&date=${exampleDate}\` → \`{ hasStarlink, confidence?, flights: [...] }\`
 - Add \`&origin=DEN&destination=SAN\` (IATA) to answer one leg of a multi-leg flight number; the response gains \`leg: { origin, destination, match, otherLegs }\` (otherLegs lists only legs we hold assignments for — not a complete itinerary)
 - A number can fly two legs in a day on two planes. A \`hasStarlink\` of \`true\` or \`false\` that comes with \`legs\` is an answer only for the legs marked the same there: say which, and give the others their own \`probability\`. A leg with \`scheduled: false\` may not fly that day, and one with \`cancelled\` or \`possibly_cancelled\` is off, or may be
-- \`GET https://${host}/api/predict-flight?flight_number=${iata}4680\` → \`{ probability, confidence, n_observations }\`
+- \`GET https://${host}/api/predict-flight?flight_number=${iata}4680\` → \`{ confidence, probability?, n_observations?, message? }\`
 - \`GET https://${host}/api/plan-route?origin=SFO&destination=JAX\` → ranked itineraries with \`joint_probability\`
 - \`GET https://${host}/api/route-flights?origin=SFO&destination=ORD&date=${exampleDate}\` → the nonstops we have seen on the pair, each with \`probability\`, \`typical_departure\`, \`aircraft_types\` and any assigned tail (\`date\` optional)
 - ${llmsOpenApiLine(host)}
@@ -4550,7 +4553,7 @@ const feedXml: Handler = (ctx) => {
   const about =
     cfg && aircraftOnlySite(cfg)
       ? "Aircraft as they join this tracker's list of Starlink aircraft, newest first. Each entry is dated by the day the aircraft joined the list, not when the antenna went on."
-      : `Aircraft as this tracker first observes them with Starlink, newest first. An entry titled "now has Starlink" is dated by when this tracker's checks settled on Starlink, or by the day the install was found where no such time is kept, not when the antenna went on.${installs.some(listedNotYetVerified) ? ` Entries titled "${FEED_LISTED_TITLE}" are aircraft in the count that this tracker's own checks have not settled on Starlink, dated by when this tracker first saw the listing.` : ""}${reported.length ? ' Entries titled "reported" are community listings this tracker has not confirmed, dated by when this tracker first read the listing.' : ""}`;
+      : `Aircraft as this tracker first observes them with Starlink, newest first. An entry titled "now has Starlink" is dated by when this tracker's checks settled on Starlink, or by the day the install was found where no such time is kept, not when the antenna went on.${installs.some(listedNotYetVerified) ? ` Entries titled "${FEED_LISTED_TITLE}" are aircraft in the count that this tracker's own checks have not settled on Starlink, dated by when this tracker first saw the listing or counted the aircraft.` : ""}${reported.length ? ' Entries titled "reported" are community listings this tracker has not confirmed, dated by when this tracker first read the listing.' : ""}`;
   const body = `<?xml version="1.0" encoding="utf-8"?>
 <feed xmlns="http://www.w3.org/2005/Atom">
   <title>${escapeXml(`${site.brand.title} — Newly Equipped Aircraft`)}</title>
