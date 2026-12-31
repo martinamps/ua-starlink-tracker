@@ -9,7 +9,7 @@ import type {
   SheetModNote,
   WifiProvider,
 } from "../../types";
-import { AIRCRAFT_SPECS, type AircraftSpec } from "../../utils/aircraft-specs";
+import { type AircraftSpec, aircraftSpecFor, rangeMiles } from "../../utils/aircraft-specs";
 import { reportedClause } from "../../utils/reported-reason";
 import { H2, SECTION_WIDE, SkipLink, SkipTarget, TextGap } from "../layout";
 import { fmt, pct } from "../ui/format";
@@ -148,6 +148,7 @@ function SpecCard({ id, name, spec }: { id: string; name: string; spec: Aircraft
       </div>{" "}
     </>
   );
+  const range = rangeMiles(spec);
   return (
     <span
       id={id}
@@ -169,8 +170,7 @@ function SpecCard({ id, name, spec }: { id: string; name: string; spec: Aircraft
         {row("Seats", spec.seats)}
         {row("Wingspan", spec.wingspan_ft, "ft")}
         {row("Length", spec.length_ft, "ft")}
-        {row("Range", fmt(spec.range_mi), "mi")}
-        {row("Cruise", spec.cruise_mph, "mph")}
+        {range && row("Max range", range.value, range.unit)}
         {row("First flight", spec.first_flight)}
         {row("Engines", spec.engines)}
       </dl>{" "}
@@ -186,6 +186,7 @@ function SpecCard({ id, name, spec }: { id: string; name: string; spec: Aircraft
 
 function FamilyBlock({
   fam,
+  airline,
   marks,
   typeLink,
   typeLinks,
@@ -194,6 +195,8 @@ function FamilyBlock({
   replayable = false,
 }: {
   fam: FleetFamily;
+  /** The site's airline, whose seats the spec card gives; null on the hub. */
+  airline: string | null;
   marks: TailMarks;
   typeLink?: FleetTypeLink;
   typeLinks: Map<string, FleetTypeLink>;
@@ -202,10 +205,10 @@ function FamilyBlock({
   /** The hangar has a replay: a slot for the block's running count beside its figure. */
   replayable?: boolean;
 }) {
-  const spec = AIRCRAFT_SPECS[fam.family];
+  const spec = aircraftSpecFor(fam.family, airline);
   // The type page's own figure, as /fleet's bars give it; the squares below
   // still light only the tails named here.
-  const { n, per } = typeRowFigure(fam, airlineCounts);
+  const { n, total, per } = typeRowFigure(fam, airlineCounts);
   const name = familyLabel(fam.family, typeLinks);
   const specId = `spec-${fam.family.toLowerCase().replace(/[^a-z0-9]+/g, "-")}`;
   // One link per block, placed by CSS: beside the name on a phone, under the
@@ -245,11 +248,11 @@ function FamilyBlock({
               </>
             ) : (
               <>
-                {fmt(n)}/{fmt(fam.total)}
+                {fmt(n)}/{fmt(total)}
                 {n > 0 && (
                   <>
                     <TextGap />
-                    <span className="text-accent ml-1.5">{pct(n, fam.total)}</span>
+                    <span className="text-accent ml-1.5">{pct(n, total)}</span>
                   </>
                 )}
                 {per && (
@@ -290,6 +293,7 @@ export function familyAnchor(family: string, typeLink?: FleetTypeLink): string {
 
 export function HangarFloor({
   families,
+  airline,
   marks,
   typeLinks,
   labels = PROVIDER_LABEL,
@@ -297,6 +301,7 @@ export function HangarFloor({
   replay,
 }: {
   families: FleetFamily[];
+  airline: string | null;
   marks: TailMarks;
   typeLinks: Map<string, FleetTypeLink>;
   labels?: Record<WifiProvider, string>;
@@ -359,6 +364,7 @@ export function HangarFloor({
             <FamilyBlock
               labels={labels}
               fam={fam}
+              airline={airline}
               marks={marks}
               typeLink={typeLinks.get(fam.family)}
               typeLinks={typeLinks}

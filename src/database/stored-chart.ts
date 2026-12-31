@@ -36,7 +36,10 @@ export type ChartRead =
   | { chart: StoredChart; problem: null }
   | { chart: null; problem: ChartProblem | null };
 
-export function chartFromRows(stored: readonly FleetProgressRow[], today: string): ChartRead {
+export function chartFromRows(
+  stored: ReadonlyArray<Omit<FleetProgressRow, "airline" | "fetched_at">>,
+  today: string
+): ChartRead {
   const none: ChartRead = { chart: null, problem: null };
   const rows = stored.filter((r) => r.type_code !== "Totals");
   const asOf = rows.find((r) => r.sheet_updated)?.sheet_updated ?? null;

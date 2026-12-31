@@ -5,7 +5,8 @@
  * (alaskaair.com flight status, seat maps and fleet pages carry none), so this
  * is the only automatable first-party signal for its mainline.
  *
- * Writes:
+ * Writes, unless the chart read is one that must not replace the good chart
+ * already stored (chartReplacementProblem), which then stays as it is:
  *  - fleet_progress rows under AS (segments express / mainline_nb /
  *    mainline_wb, and partner for Hawaiian's A321neo/A330, which Alaska's
  *    chart counts too), read by /fleet, the type pages' official counts, the
@@ -22,10 +23,11 @@
 import type { Database } from "bun:sqlite";
 import { normalizeAircraftType } from "../airlines/aircraft-families";
 import { AIRLINES } from "../airlines/registry";
-import { validateChartAgainstRoster } from "../database/airline-count";
+import { chartReplacementProblem, validateChartAgainstRoster } from "../database/airline-count";
 import {
   CHART_MAX_CELL,
   CHART_MAX_STORE_AGE_DAYS,
+  type ChartRejectReason,
   ChartRejected,
   chartDateProblem,
   isCalendarDay,
@@ -194,8 +196,10 @@ export interface AlaskaTrackerResult {
   rows: number;
   settled: number;
   /** Types the chart called complete that were not settled, because the chart
-   * failed its bounds. */
+   * failed its bounds or was not stored. */
   withheld: number;
+  /** Why the chart read is kept out of every headline, where it is. */
+  rejected?: ChartRejectReason | null;
 }
 
 async function fetchTrackerHtml(): Promise<string> {
@@ -206,6 +210,13 @@ async function fetchTrackerHtml(): Promise<string> {
   if (!res.ok) throw new Error(`HTTP ${res.status}`);
   return res.text();
 }
+
+/** "E175 93/93, 38M 12/20": the chart in one log line. */
+const chartLine = (parsed: ParsedTracker) =>
+  parsed.rows
+    .filter((r) => FAMILY_CODE[r.family])
+    .map((r) => `${FAMILY_CODE[r.family].code} ${r.connected}/${r.connected + r.pending}`)
+    .join(", ");
 
 export async function runAlaskaTrackerSync(
   db: Database,
@@ -229,7 +240,13 @@ export async function runAlaskaTrackerSync(
           status: "error",
         });
         span.setTag("result", "error");
-        return { outcome: "error", rows: 0, settled: 0, withheld: 0 };
+        return {
+          outcome: "error",
+          rows: 0,
+          settled: 0,
+          withheld: 0,
+          rejected: err instanceof ChartRejected ? err.problem.reason : null,
+        };
       }
 
       const unknown = parsed.rows.filter((r) => !FAMILY_CODE[r.family]);
@@ -244,25 +261,51 @@ export async function runAlaskaTrackerSync(
           airline: airlineTag,
           status: "error",
         });
-        return { outcome: "error", rows: 0, settled: 0, withheld: 0 };
+        return { outcome: "error", rows: 0, settled: 0, withheld: 0, rejected: null };
+      }
+      const complete = parsed.rows.filter(
+        (r) => FAMILY_CODE[r.family] && r.pending === 0 && r.connected > 0
+      );
+      const rejected = chartReplacementProblem(db, "AS", rows, today);
+      if (rejected) {
+        const { problem, kept } = rejected;
+        const connected = kept.types.reduce((n, t) => n + t.connected, 0);
+        const total = kept.types.reduce((n, t) => n + t.total, 0);
+        reportChartRejected("AS", "store", {
+          reason: problem.reason,
+          detail: `${problem.detail}; keeping the chart of ${kept.asOf}, ${connected} of ${total} connected. New chart as read, dated ${parsed.asOf ?? "nothing readable"}: ${chartLine(parsed)}`,
+        });
+        // An error, not a success: nothing was written, so the freshness
+        // monitor and the quiet-source notice are left to say so in Slack.
+        metrics.increment(COUNTERS.SCRAPER_SYNC, {
+          source: "alaska_tracker",
+          airline: airlineTag,
+          status: "error",
+        });
+        span.setTag("result", "error");
+        return {
+          outcome: "error",
+          rows: 0,
+          settled: 0,
+          withheld: complete.length,
+          rejected: problem.reason,
+        };
       }
       replaceFleetProgress(db, "AS", rows, { wholeAirline: true });
       emitFleetProgressCounts(
         "AS",
         rows.filter((r) => r.type_code === "Totals")
       );
-      // Stored either way, since /fleet shows it as Alaska's with its date;
-      // a chart far from our fleet list is kept out of the headline by the
-      // read and reported here once a day, where the job's log is read.
+      // With no good chart to keep, one far from our fleet list is stored too,
+      // since /fleet shows it as Alaska's with its date. The read keeps it out
+      // of the headline, and it is reported here once a day, where the job's
+      // log is read.
       const offList = validateChartAgainstRoster(db, "AS", today);
       if (offList) reportChartRejected("AS", "sync", offList);
       // The dated record /timeline reads: only a dated chart that passes its
       // bounds, the same test that lets it reach a headline.
       else if (parsed.asOf) recordChartReading(db, "AS", parsed.asOf, rows);
 
-      const complete = parsed.rows.filter(
-        (r) => FAMILY_CODE[r.family] && r.pending === 0 && r.connected > 0
-      );
       // A settle names every tail of a type as equipped, and nothing takes
       // that back when a later chart reads otherwise. The bounds judge the
       // chart as one reading: a garbled row elsewhere means the parse or the
@@ -311,14 +354,16 @@ export async function runAlaskaTrackerSync(
         status: "success",
       });
       span.setTag("result", "success");
-      const summary = parsed.rows
-        .filter((r) => FAMILY_CODE[r.family])
-        .map((r) => `${FAMILY_CODE[r.family].code} ${r.connected}/${r.connected + r.pending}`)
-        .join(", ");
       info(
-        `alaska-tracker sync: chart ${parsed.asOf ?? "undated"}; ${summary}; ${settled} tails settled${withheld > 0 ? `; ${withheld} complete types withheld, chart refused` : ""}`
+        `alaska-tracker sync: chart ${parsed.asOf ?? "undated"}; ${chartLine(parsed)}; ${settled} tails settled${withheld > 0 ? `; ${withheld} complete types withheld, chart refused` : ""}`
       );
-      return { outcome: "success", rows: rows.length, settled, withheld };
+      return {
+        outcome: "success",
+        rows: rows.length,
+        settled,
+        withheld,
+        rejected: offList?.reason ?? null,
+      };
     },
     { "job.type": "background" }
   );

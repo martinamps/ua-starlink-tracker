@@ -77,7 +77,9 @@
    and font-family likewise matches index.html's .font-mono. */
 @layer components {
   .flight-pill {
-    @apply items-center gap-1.5 px-2 py-1 border rounded text-xs transition-all;
+    /* Wraps, so that at larger text the time moves under the route whole; on
+       one line it ran past a phone's edge. */
+    @apply flex-wrap items-center gap-x-1.5 px-2 py-1 border rounded text-xs transition-all;
     font-family: var(--font-mono);
     background-color: var(--color-surface-elevated);
     border-color: var(--color-border);

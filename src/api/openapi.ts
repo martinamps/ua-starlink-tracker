@@ -548,6 +548,9 @@ const SCHEMAS: Record<string, Schema> = {
               "Only true: the community fleet sheet lists the aircraft with Starlink, and our own checks don't confirm it. Absent otherwise."
             ),
             past: bool(),
+            schedule_read_at: int(
+              "Unix seconds: when we last read this aircraft down for the flight, set only where that is half a day ago or more. It may have been swapped since. Absent otherwise."
+            ),
             label: str(),
           },
           ["date", "departure_time", "tail_number", "starlink", "past"]
@@ -618,10 +621,19 @@ const SCHEMAS: Record<string, Schema> = {
               type: "string",
               enum: ["type_rule", "observed_single", "observed_mixed", "no_data"],
             },
-            probability: num("0 to 1; -1 with `no_data`."),
-            lo: num(),
-            hi: num(),
-            breakdown: arr(obj({})),
+            probability: num(
+              "0 to 1; -1 with `no_data`. With `lo` and `hi`, the middle of the two, which no flight has."
+            ),
+            lo: num("The lowest share in `breakdown`."),
+            hi: num("The highest share in `breakdown`."),
+            breakdown: arr(
+              obj({}),
+              "The kinds of aircraft on the pair, each with the share of its whole fleet that has Starlink, not of this route's flights."
+            ),
+            flightsAverage: num(
+              "0 to 1: the average Starlink odds of the airline's regular flights from origin to destination, each weighted by the weekdays it flies. Absent with `type_rule` and `no_data`, and where we know no regular flight."
+            ),
+            flightsSummary: str("`flightsAverage` in a sentence; absent with it."),
             reason: str(),
             starlinkUnseen: bool(
               "Only true, with `no_data`: the pair has nonstops on record, and none of the airline's Starlink aircraft was seen on it in the past week. `reason` says so."
@@ -630,7 +642,7 @@ const SCHEMAS: Record<string, Schema> = {
           },
           ["airline", "name", "kind", "probability", "reason"]
         ),
-        "Best odds first; empty when no airline has data on the pair."
+        "Best first, by `flightsAverage`, or `probability` where it is absent; empty when no airline has data on the pair."
       ),
       flights_page: orNull(str("The pair's flight-by-flight page on the hub, where one serves.")),
       page: orNull(
@@ -689,6 +701,11 @@ const SCHEMAS: Record<string, Schema> = {
               {},
               [],
               "The airline's own published count, where it counts more than the aircraft we name."
+            ),
+            airlineOperatedCount: obj(
+              {},
+              [],
+              "The same published count over only the aircraft the airline operates itself, the ones `installed` and `total` count, where it counts more of them."
             ),
           },
           ["code", "name", "installed", "total", "percentage", "families"]
@@ -944,7 +961,7 @@ const OPS: Op[] = [
     path: "/api/compare-route",
     operationId: "compareRoute",
     summary: "Starlink odds per airline on one nonstop route",
-    description: `The odds of each of ${hubAirlines("public")} on the pair, best first.`,
+    description: `The odds of each of ${hubAirlines("public")} on the pair, best first: by the average odds of its regular flights there, where we know any.`,
     on: isHub,
     parameters: () => pairParams("Departure"),
     answer: () => "CompareRouteAnswer",

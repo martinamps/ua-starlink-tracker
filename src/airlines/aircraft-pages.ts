@@ -20,7 +20,7 @@ import { article } from "../utils/grammar";
 import { sheetDated } from "../utils/sheet-stamp";
 import { passedGoalSuffix } from "./fact-goal";
 import { type RolloutFact, factsForCode, formatFactDate } from "./rollout-facts";
-import { conversionFrom } from "./type-conversions";
+import { conversionFrom, reportedWords } from "./type-conversions";
 
 export type AircraftPageTenant = "UA" | "AS";
 
@@ -40,6 +40,12 @@ export interface AircraftPageDef {
   /** Aliases that name a part of the type with its own section on the page,
    * mapped to that section's id: the find box and the alias URL land on it. */
   sectionAliases?: Readonly<Record<string, string>>;
+  /** The airline plans to retire the type: what it has said of it, printed
+   * after its fleet-wide target. That target names no types, so it is then
+   * not said to cover this one, and no monthly pace is worked out from it
+   * (outlook/published.ts). Restates the type's own facts in
+   * rollout-facts.ts (tests/retiring-types.test.ts). */
+  retiring?: string;
 }
 
 export const MIN_TYPE_TAILS = 5;
@@ -50,6 +56,9 @@ export const MIN_TYPE_TAILS = 5;
 const MAX8_ALIASES = ["737-max8", "737max8", "b38m", "38m", "max-8", "max8", "737-8-max"];
 const MAX9_ALIASES = ["737-max9", "737max9", "b39m", "39m", "max-9", "max9", "737-9-max"];
 const E175_ALIASES = ["erj-175", "erj175", "embraer-175", "embraer-e175", "e-175"];
+
+const UA_A319_A320_RETIRING =
+  'United\'s own tracker listed its A319s and A320s as "Coming soon" on Nov 9, 2026, Air Data News reported. United also plans to retire both types by 2030, AirlineGeeks reported on Oct 21, 2025.';
 
 export const AIRCRAFT_PAGES: Record<AircraftPageTenant, readonly AircraftPageDef[]> = {
   UA: [
@@ -163,8 +172,22 @@ export const AIRCRAFT_PAGES: Record<AircraftPageTenant, readonly AircraftPageDef
         { label: "767-300ER", match: /767-3/ },
       ],
     },
-    { slug: "a319", family: "A319", name: "Airbus A319", short: "A319", aliases: ["airbus-a319"] },
-    { slug: "a320", family: "A320", name: "Airbus A320", short: "A320", aliases: ["airbus-a320"] },
+    {
+      slug: "a319",
+      family: "A319",
+      name: "Airbus A319",
+      short: "A319",
+      aliases: ["airbus-a319"],
+      retiring: UA_A319_A320_RETIRING,
+    },
+    {
+      slug: "a320",
+      family: "A320",
+      name: "Airbus A320",
+      short: "A320",
+      aliases: ["airbus-a320"],
+      retiring: UA_A319_A320_RETIRING,
+    },
     // Served before its first tails reach us, from United's own announcement
     // (type-conversions.ts): see announcedTypePage in app.ts.
     {
@@ -395,6 +418,8 @@ export function typeFactsFor(code: string, slug: string): RolloutFact[] {
 
 export interface OfficialCount {
   count: number;
+  /** Of how many, on the airline's own count; null where it states none. */
+  total: number | null;
   /** The airline states `count` is the whole type, not just a count. */
   all: boolean;
   asOf: string;
@@ -406,9 +431,12 @@ export interface OfficialCount {
 export function officialCountFor(code: string, slug: string): OfficialCount | null {
   const fact = typeFactsFor(code, slug).find((f) => f.officialCounts?.[slug] !== undefined);
   if (!fact?.officialCounts) return null;
+  const count = fact.officialCounts[slug];
+  const all = fact.officialAll?.includes(slug) ?? false;
   return {
-    count: fact.officialCounts[slug],
-    all: fact.officialAll?.includes(slug) ?? false,
+    count,
+    total: all ? count : (fact.officialTotals?.[slug] ?? null),
+    all,
     asOf: factDate(fact),
     sourceLabel: fact.source.label,
     url: fact.source.url,
@@ -506,6 +534,10 @@ export interface AircraftAnswer {
   indexable: boolean;
   /** The count the verdict is built on: ours, or the airline's own when higher. */
   effective: number;
+  /** What `effective` is out of: the airline's own count of the type beside
+   * the airline's figure, the aircraft we list beside ours. The two part when
+   * a plane joins our list before the airline's next chart. */
+  outOf: number;
   official: OfficialCount | null;
   /** The airline's bare count reaches our roster size, so the roster is
    * missing tails and a fleet share would be invented. */
@@ -569,7 +601,7 @@ export const SHARE_KINDS: ReadonlySet<AircraftVerdictKind> = new Set([
 ]);
 
 /** The count a type's answer quotes: ours, or the airline's own where it is
- * higher, never past the aircraft we list. */
+ * higher, never past the aircraft it is out of. */
 export function effectiveCount(own: number, airlineCount: number, total: number): number {
   return Math.max(own, Math.min(airlineCount, total));
 }
@@ -606,11 +638,12 @@ export function answerStarlinkCount(answer: AircraftAnswer): number | null {
  * none has it, and otherwise its headline's words ("not checked yet"), so a
  * chip on /fleet never says more than the page it opens.
  */
-export function answerChipFigure(answer: AircraftAnswer, total: number): TypeChipFigure {
-  if (SHARE_KINDS.has(answer.kind) && !answer.rosterShort && total > 0) {
-    return { figure: pct(answer.effective, total), share: answer.effective / total };
+export function answerChipFigure(answer: AircraftAnswer): TypeChipFigure {
+  const { effective, outOf } = answer;
+  if (SHARE_KINDS.has(answer.kind) && !answer.rosterShort && outOf > 0) {
+    return { figure: pct(effective, outOf), share: effective / outOf };
   }
-  if (NONE_KINDS.has(answer.kind)) return { figure: pct(0, total), share: 0 };
+  if (NONE_KINDS.has(answer.kind)) return { figure: pct(0, outOf), share: 0 };
   if (answer.kind === "not_in_programme") return { figure: NOT_IN_ROLLOUT_CHIP, share: null };
   return { figure: lowerFirst(answer.headline.replace(/\.$/, "")), share: null };
 }
@@ -640,9 +673,13 @@ export function answerFor(
   // never undercut the roster figure /fleet and MCP report. Which verdict we
   // reach still turns on `s`: nothing is called confirmed on a listing alone.
   const own = s + L;
-  const E = O ? effectiveCount(own, O.count, T) : own;
   const attributed = O !== null && O.count > own;
-  const share = pct(E, T);
+  // The airline's count goes with the airline's total, ours with our list: a
+  // plane we listed after its chart is none of the planes it counted. A type
+  // it calls complete stays out of our list where that is the shorter.
+  const outOf = attributed && O.total ? (O.all ? Math.min(O.total, T) : O.total) : T;
+  const E = O ? effectiveCount(own, O.count, outOf) : own;
+  const share = pct(E, outOf);
   const short = def.short;
   const shorts = `${short}s`;
   const oDate = O ? formatFactDate(O.asOf) : "";
@@ -684,6 +721,7 @@ export function answerFor(
     shareLine,
     indexable: INDEXABLE_KINDS.has(kind),
     effective: E,
+    outOf,
     official: O,
     rosterShort,
     perAirline: SHARE_KINDS.has(kind) && (attributed || rosterShort),
@@ -695,6 +733,7 @@ export function answerFor(
   // whether a list or the type rule names them. No check of ours stands behind
   // either, so it is never "confirmed".
   const byTail = `We can name ${data.equipped || "none"} of them.`;
+  const listedToo = outOf === T ? "" : ` We list ${T} ${shorts}.`;
 
   if (data.outsideProgramme) {
     return build(
@@ -717,10 +756,10 @@ export function answerFor(
   }
 
   const attributedShare = () =>
-    `${copy.airline} reports ${O?.count} of its ${T} ${shorts} connected (${oDate}), about ${share}. ${byTail} ${copy.swapNote}`;
+    `${copy.airline} reports ${O?.count} of its ${outOf} ${shorts} connected (${oDate}), about ${share}. ${byTail} ${copy.swapNote}`;
 
   const everyTail = copy.checksEveryTail ? K === 0 && U === 0 : s === T || O?.all === true;
-  if (E > 0 && E === T && everyTail) {
+  if (E > 0 && E === outOf && E >= T && everyTail) {
     if (O?.all && attributed) {
       const ours = !copy.evidence
         ? `we list ${T} by tail`
@@ -767,12 +806,12 @@ export function answerFor(
   }
 
   if (s > 0 || (O !== null && O.count > 0)) {
-    const kind = E / T >= 0.5 ? "most" : "some";
+    const kind = E / outOf >= 0.5 ? "most" : "some";
     if (attributed) {
       return build(
         kind,
-        `${E} of ${T} (${share}), per ${copy.airline}.`,
-        `${copy.airline} reports ${O?.count} of its ${T} ${shorts} connected. ${byTail}`,
+        `${E} of ${outOf} (${share}), per ${copy.airline}.`,
+        `${copy.airline} reports ${O?.count} of its ${outOf} ${shorts} connected. ${byTail}${listedToo}`,
         attributedShare()
       );
     }
@@ -862,9 +901,9 @@ export function answerFor(
 /** The verdict as one self-contained sentence, for the FAQ and the meta
  * description, which are read without the page's H1 naming the type. */
 export function answerSummary(
-  data: Pick<AircraftTypePageData, "airline" | "total">,
+  data: Pick<AircraftTypePageData, "airline">,
   def: AircraftPageDef,
-  answer: Pick<AircraftAnswer, "kind" | "headline" | "sentence" | "effective"> &
+  answer: Pick<AircraftAnswer, "kind" | "headline" | "sentence" | "effective" | "outOf"> &
     Partial<Pick<AircraftAnswer, "rosterShort">>
 ): string {
   // A short roster's headline gives the airline's count and no share; `E` is
@@ -873,10 +912,9 @@ export function answerSummary(
     return `${answer.headline} ${answer.sentence}`.trim();
   }
   const copy = tenantCopy(data.airline);
-  const E = answer.effective;
-  const T = data.total;
+  const { effective: E, outOf } = answer;
   const per = answer.headline.endsWith(`per ${copy.airline}.`) ? `, per ${copy.airline}` : "";
-  const count = `${E} of ${copy.possessive} ${T} ${def.short}s ${plural(E, "has", "have")} Starlink (${pct(E, T)})${per}.`;
+  const count = `${E} of ${copy.possessive} ${outOf} ${def.short}s ${plural(E, "has", "have")} Starlink (${pct(E, outOf)})${per}.`;
   return `${count} ${answer.sentence}`.trim();
 }
 
@@ -1098,15 +1136,15 @@ export const TITLE_MAX = 60;
 export function aircraftTypeTitle(
   data: Pick<AircraftTypePageData, "airline" | "total" | "equipped">,
   def: AircraftPageDef,
-  answer: Pick<AircraftAnswer, "kind" | "effective" | "official"> &
+  answer: Pick<AircraftAnswer, "kind" | "effective" | "outOf" | "official"> &
     Partial<Pick<AircraftAnswer, "rosterShort">>
 ): string {
   const { airline, possessive } = tenantCopy(data.airline);
   const s = def.short;
   const T = data.total;
-  const E = answer.effective;
+  const { effective: E, outOf } = answer;
   const O = answer.official;
-  const perAirline = O !== null && O.count > data.equipped;
+  const perAirline = O !== null && (O.count > data.equipped || outOf !== T);
   const ladder: string[] = [];
   switch (answer.kind) {
     case "all":
@@ -1122,10 +1160,11 @@ export function aircraftTypeTitle(
     case "some":
       if (O && answer.rosterShort)
         ladder.push(`${airline} ${s} Starlink: ${O.count} Connected, per ${airline}`);
-      else if (perAirline) ladder.push(`${airline} ${s} Starlink: ${E} of ${T}, per ${airline}`);
+      else if (perAirline)
+        ladder.push(`${airline} ${s} Starlink: ${E} of ${outOf}, per ${airline}`);
       // "1 of 96 Do" doesn't parse; a lone tail takes the plain count form.
-      else if (E > 1) ladder.push(`Does the ${airline} ${s} Have Starlink? ${E} of ${T} Do`);
-      ladder.push(`${airline} ${s} Starlink: ${E} of ${T}`);
+      else if (E > 1) ladder.push(`Does the ${airline} ${s} Have Starlink? ${E} of ${outOf} Do`);
+      ladder.push(`${airline} ${s} Starlink: ${E} of ${outOf}`);
       break;
     case "verifying":
       ladder.push(`Does ${possessive} ${s} Have Starlink? Not Verified Yet`);
@@ -1173,6 +1212,15 @@ export function targetFact(facts: RolloutFact[], slug: string): RolloutFact | nu
   const targets = facts.filter((f) => f.asOf && TARGET_RE.test(factText(f)));
   return targets.find((f) => f.aircraftPages?.includes(slug)) ?? targets[0] ?? null;
 }
+
+/** The target a type's page states. None for a type being rebuilt as another:
+ * the fleet-wide date is met by the new type, and the old one gets no Starlink
+ * under its own name (type-conversions.ts). */
+export const typeTargetFact = (
+  airline: string,
+  def: Pick<AircraftPageDef, "family" | "slug">,
+  facts: RolloutFact[]
+): RolloutFact | null => (conversionFrom(airline, def.family) ? null : targetFact(facts, def.slug));
 
 /** The passed-target sentences that follow a target fact, with their leading
  * space: only after the airline's fleet-wide target, since they speak of the
@@ -1231,7 +1279,7 @@ export function aircraftTypeFaq(
   if (rebuilt) {
     items.push({
       q: `Will ${copy.possessive} ${shorts} get Starlink?`,
-      a: `${copy.airline} is rebuilding ${shorts} as ${rebuilt.short}s with Starlink. Its ${formatFactDate(rebuilt.source.published)} release puts the first ${rebuilt.short} flight on ${formatFactDate(rebuilt.firstFlight)}, ${rebuilt.firstRouteWords}, and gives no count of how many ${shorts} will be rebuilt.`,
+      a: `${copy.airline} is rebuilding ${shorts} as ${rebuilt.short}s with Starlink. The first ${rebuilt.short} flight was on ${formatFactDate(rebuilt.firstFlight)}, ${rebuilt.firstRouteWords}. ${rebuilt.planned}, ${reportedWords(rebuilt)}.`,
     });
   }
 
@@ -1256,18 +1304,20 @@ export function aircraftTypeFaq(
   const target =
     answer.kind === "all" || answer.kind === "not_in_programme"
       ? null
-      : targetFact(facts, def.slug);
+      : typeTargetFact(data.airline, def, facts);
   if (target?.asOf) {
     const ownType = target.aircraftPages?.includes(def.slug);
     const scope = ownType
       ? `${copy.possessive} stated target for the ${short}`
-      : `${copy.possessive} fleet-wide target, which covers the ${short}`;
+      : def.retiring
+        ? `${copy.possessive} fleet-wide target`
+        : `${copy.possessive} fleet-wide target, which covers the ${short}`;
     const notes = fleetTargetNotes(target, def.slug, opts.targetNotes);
     items.push({
       q: `When will every ${copy.airline} ${short} have Starlink?`,
       // The source follows the airline's words alone: what comes after it
       // (what is held since a passed date, our count on that day) is ours.
-      a: `${scope} (${formatFactDate(target.asOf)}): ${factText(target)} Source: ${target.source.label}.${passedGoalSuffix(target)}${notes}`,
+      a: `${scope} (${formatFactDate(target.asOf)}): ${factText(target)} Source: ${target.source.label}.${passedGoalSuffix(target)}${notes}${def.retiring ? ` ${def.retiring}` : ""}`,
     });
   }
 

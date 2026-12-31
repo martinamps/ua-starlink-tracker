@@ -28,6 +28,8 @@ const HOUR = 60 * MIN;
 
 /** The year's count, read the morning after. */
 const NOW = Date.parse("2027-01-01T06:30:00.000Z");
+/** The listing day a week before NOW: the longest gap that is still ordinary. */
+const WEEK_AGO = "2026-12-25";
 /** united.com's last answer, and the sheet's newest read. */
 const ANSWERED = Date.parse("2026-12-25T17:42:11.000Z");
 const SHEET_READ = NOW - 20 * MIN;
@@ -55,11 +57,19 @@ const planeListed = (
   db.query("UPDATE starlink_planes SET DateFound = ? WHERE TailNumber = ?").run(found, tail);
 };
 
-/** Twelve United E175s, eight with Starlink, the newest found on `newest`. */
+/** Twelve United E175s, eight with Starlink, the newest found on `newest` and
+ * the one before it on `before`. */
 async function united(
-  o: { newest?: string; sheet?: number; site?: number; newestWifi?: string | null } = {}
+  o: {
+    newest?: string;
+    before?: string;
+    sheet?: number;
+    site?: number;
+    newestWifi?: string | null;
+  } = {}
 ): Promise<Database> {
   const { newest = "2026-12-31", sheet = SHEET_READ, site = ANSWERED } = o;
+  const { before = "2026-10-07" } = o;
   const db = makeSyntheticDb();
   for (let i = 0; i < 12; i++) {
     const tail = `N${100 + i}SY`;
@@ -69,7 +79,8 @@ async function united(
       verifiedWifi: listed ? "Starlink" : "Viasat",
     });
     if (listed && i > 0) {
-      planeListed(db, `2026-10-0${i}`, tail, "Starlink", { aircraft: "ERJ-175" });
+      const found = i === 7 ? before : `2026-10-0${i}`;
+      planeListed(db, found, tail, "Starlink", { aircraft: "ERJ-175" });
     }
   }
   // Listed by the sheet, never read on united.com.
@@ -110,14 +121,14 @@ describe("the rule", () => {
     const db = await united({
       sheet: ANSWERED,
       site: NOW - 5 * MIN,
-      newest: "2026-12-20",
+      newest: WEEK_AGO,
     });
     expect(dates(db)).toEqual({ counted: iso(NOW - 5 * MIN), held: iso(ANSWERED) });
     db.close();
   });
 
   test("with both silent the date stands still, whatever else is read", async () => {
-    const db = await united({ sheet: ANSWERED - HOUR, newest: "2026-12-20" });
+    const db = await united({ sheet: ANSWERED - HOUR, newest: WEEK_AGO });
     expect(dates(db).counted).toBe(iso(ANSWERED - HOUR));
     db.close();
   });
@@ -138,7 +149,7 @@ describe("the rule", () => {
     db.close();
 
     // One our checks settled as something else isn't in the count.
-    const settled = await united({ ...both, newestWifi: "Viasat" });
+    const settled = await united({ ...both, before: WEEK_AGO, newestWifi: "Viasat" });
     expect(dates(settled).counted).toBe(iso(ANSWERED - HOUR));
     settled.close();
   });
@@ -146,7 +157,7 @@ describe("the rule", () => {
   test.each([["2027-03-01"], ["2026-12-99"], ["soon"], [""]])(
     "a listing day of %p dates nothing",
     async (newest) => {
-      const db = await united({ sheet: ANSWERED - HOUR, newest });
+      const db = await united({ sheet: ANSWERED - HOUR, newest, before: WEEK_AGO });
       expect(dates(db).counted).toBe(iso(ANSWERED - HOUR));
       db.close();
     }
@@ -165,6 +176,83 @@ describe("the rule", () => {
     recordSourceSuccess(db, "fleet_roster", "AF", NOW);
     planeListed(db, "2026-12-30", "F-GZNA", null, { airline: "AF" });
     expect(dates(db, "AF").counted).toBe("2026-11-02T00:00:00.000Z");
+    db.close();
+  });
+
+  test("once no plane has joined for over a week it is the day the list last grew", async () => {
+    const quiet = async (newest: string) => {
+      const db = await united({ newest, before: "2026-11-28" });
+      const read = createReaderFactory(db);
+      const out = { at: read("UA").getCountedAt(), since: read("UA").getListQuietSince() };
+      expect(read("ALL").getListQuietSince()).toBeNull();
+      db.close();
+      return out;
+    };
+    expect(await quiet(WEEK_AGO)).toEqual({ at: iso(SHEET_READ), since: null });
+    expect(await quiet("2026-12-24")).toEqual({
+      at: "2026-12-24T00:00:00.000Z",
+      since: "2026-12-24",
+    });
+  });
+
+  test("a plane held out of the count has joined the list all the same", async () => {
+    // The pages show it by its listing day, beside "none has joined since".
+    const db = await united({ newest: "2026-12-30", before: "2026-12-20", newestWifi: "Viasat" });
+    expect(createReaderFactory(db)("UA").getListQuietSince()).toBeNull();
+    expect(dates(db).counted).toBe(iso(SHEET_READ));
+    db.close();
+  });
+
+  test("a count that grew later than its newest listing day is dated by that growth", async () => {
+    // A plane listed weeks ago and counted from the 22nd: the date may not say
+    // the count already stood there on the 1st.
+    const since = async (rows: [string, number][]) => {
+      const db = await united({ newest: "2026-12-01", before: "2026-11-28" });
+      const add = db.query("INSERT INTO equipped_by_day VALUES ('UA', ?, ?, 0)");
+      for (const [day, n] of rows) add.run(day, n);
+      const day = createReaderFactory(db)("UA").getListQuietSince();
+      db.close();
+      return day;
+    };
+    expect(
+      await since([
+        ["2026-12-21", 7],
+        ["2026-12-22", 8],
+        ["2026-12-23", 8],
+      ])
+    ).toBe("2026-12-22");
+    // Dipped and came back: no growth.
+    expect(
+      await since([
+        ["2026-12-09", 7],
+        ["2026-12-10", 8],
+        ["2026-12-20", 7],
+        ["2026-12-21", 8],
+      ])
+    ).toBe("2026-12-10");
+    // One taken back: the weeks since the 10th are as empty as before.
+    expect(
+      await since([
+        ["2026-12-09", 7],
+        ["2026-12-10", 9],
+        ["2026-12-21", 8],
+      ])
+    ).toBe("2026-12-10");
+    // Grew within the week.
+    expect(
+      await since([
+        ["2026-12-10", 7],
+        ["2026-12-30", 8],
+      ])
+    ).toBeNull();
+  });
+
+  test("a list that stands still in the ordinary way is never quiet", () => {
+    const db = makeSyntheticDb();
+    setMeta(db, "lastUpdated", iso(NOW), "AS");
+    planeListed(db, "2026-06-01", "N644QX", "Starlink", { airline: "AS" });
+    expect(createReaderFactory(db)("AS").getListQuietSince()).toBeNull();
+    expect(dates(db, "AS").counted).toBe(iso(NOW));
     db.close();
   });
 
@@ -252,5 +340,89 @@ describe("while united.com is silent, on the pages", () => {
     expect(card?.params.get("date")).toBe("2027-01-01");
     // A server that predates the key.
     expect(countDate({ starlinkPlanes: [], lastUpdated: iso(ANSWERED) })).toBe(iso(ANSWERED));
+  });
+});
+
+describe("once no plane has joined for over a week, on the pages", () => {
+  const SENTENCE =
+    "No aircraft has joined our list since December 20, 2026, so any fitted later are missing here.";
+  const pages = async (o: Parameters<typeof united>[0]) => {
+    const db = await united(o);
+    // For the lines on widebodies and on the pipeline.
+    addFleet(db, "N27901", "negative", { aircraftType: "787-9", verifiedWifi: "Viasat" });
+    db.query(
+      `INSERT INTO fleet_progress (airline, segment, type_code, total, starlink_complete, in_mod, fetched_at)
+       VALUES ('UA', 'express', 'Totals', 12, 8, 1, ?)`
+    ).run(NOW / 1000 - 3600);
+    db.query(
+      `INSERT INTO fleet_progress_tails (tail, airline, segment, type_code, state, fetched_at)
+       VALUES ('N108SY', 'UA', 'express', 'E175', 'in_mod', ?)`
+    ).run(NOW / 1000 - 3600);
+    const app = createApp(db);
+    const get = async (path: string, host = UNITED) => {
+      const { status, text } = await bodyOf(app, path, host);
+      expect(status, path).toBe(200);
+      return text.replace(/<!-- -->/g, "");
+    };
+    return { db, app, get };
+  };
+
+  test("every page dates the count by the day it last grew, and says why its last weeks are empty", async () => {
+    const { db, app, get } = await pages({ newest: "2026-12-20", before: "2026-11-28" });
+    const today = /As of Jan(uary)? 1, 2027|as of Jan(uary)? 1, 2027/;
+    for (const [path, words] of [
+      ["/", "As of December 20, 2026, "],
+      ["/", "none since December 20, 2026"],
+      ["/fleet", "As of December 20, 2026, "],
+      ["/fleet", SENTENCE],
+      ["/install-rate", "As of Dec 20, 2026, "],
+      ["/install-rate", SENTENCE],
+      ["/timeline", SENTENCE],
+      ["/timeline", "aircraft with Starlink on December 20, 2026, plus"],
+      ["/fleet/e175", SENTENCE],
+      ["/is-starlink-free", "had Starlink on December 20, 2026. Most of the rest"],
+      ["/llms.txt", "As of December 20, 2026, "],
+    ] as const) {
+      const text = await get(path);
+      expect(text, path).toContain(words);
+      expect(text, path).not.toMatch(today);
+    }
+    expect(await get("/")).not.toContain("this week so far");
+    // Nor does an answer on the home page say "today" of the count.
+    const home = await get("/");
+    expect(home).toContain("aircraft had it on December 20, 2026. The");
+    expect(home).toContain("not part of that plan. As of December 20, 2026, ");
+    expect(home).toMatch(/On some\. As of December 20, 2026, .* United widebodies have it/);
+    // October and November: December stopped on its 20th.
+    expect(home).toContain("About 4 aircraft a month.");
+    expect(home).not.toMatch(/aircraft have it today|plan\. Today |some\. Today /);
+    // One plane's picture quotes no count: it keeps the day it was drawn from.
+    expect(await get("/fleet/N101SY")).toContain("/static/share/tail/N101SY.png?d=2027-01-01");
+    expect(await get("/install-rate", HUB)).toContain(SENTENCE);
+    expect((await mcpTool(app, UNITED, "get_fleet_stats")).text).toContain(
+      "(as of 2026-12-20T00:00:00.000Z):"
+    );
+    db.close();
+  });
+
+  test("two empty weeks in the pipeline are told as ours", async () => {
+    const { db, get } = await pages({ newest: "2026-12-10", before: "2026-11-28" });
+    const fleet = await get("/fleet");
+    expect(fleet).toContain("No changes are on record here from the last 14 days.");
+    expect(fleet).not.toContain("No aircraft moved through the pipeline");
+    db.close();
+  });
+
+  test("while planes keep joining no page says it", async () => {
+    const { db, get } = await pages({ newest: WEEK_AGO, before: "2026-11-28" });
+    for (const path of ["/", "/fleet", "/install-rate", "/timeline"]) {
+      expect(await get(path), path).not.toMatch(/has joined our list since|none since/);
+    }
+    expect(await get("/")).toContain("aircraft have it today. The");
+    expect(await get("/")).toContain("not part of that plan. Today ");
+    expect(await get("/")).toContain("On some. Today ");
+    expect(await get("/")).toContain("About 3 aircraft a month.");
+    expect(await get("/")).toContain("this week so far");
+    db.close();
   });
 });

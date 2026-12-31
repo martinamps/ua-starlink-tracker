@@ -1,13 +1,17 @@
 import React from "react";
 import { aircraftName } from "../airlines/aircraft-families";
 import {
+  onOurList,
+  ourCountDate,
   ownCountAsOf,
   ownCountCredit,
   ownCountCreditShort,
+  rowLead,
   trackedAirlineOrder,
   trackingMethod,
   typeSumCredit,
   typeSumParts,
+  withPartnersSentence,
 } from "../airlines/published-count";
 import {
   AIRLINES,
@@ -185,13 +189,17 @@ export function completeScope(code: string | undefined): string | undefined {
 /** Can this airline's equipped/total ratio be published? Same rule the share
  * card and /badge.svg follow, so no surface quotes a share another refuses. */
 export function shareIsPublishable(cfg: AirlineConfig, stat: PerAirlineStat): boolean {
-  return denominatorIsPublishable(stat.starlink, stat.total, cfg.rollout.rosterIsProgramScope);
+  const { n, total } = rowLead(stat);
+  return denominatorIsPublishable(n, total, cfg.rollout.rosterIsProgramScope);
 }
 
 export function trackedStage(cfg: AirlineConfig, stat: PerAirlineStat): StageInfo {
   if (shareIsPublishable(cfg, stat)) {
-    const share = stat.starlink / stat.total;
-    const stage: Stage = share >= 1 ? "Complete" : share >= 0.6 ? "Mostly done" : "Installing";
+    const { n, total } = rowLead(stat);
+    // A chart can leave out types we list (Alaska's 737-700s): every aircraft
+    // on it is not yet the whole fleet.
+    const whole = n >= total && n >= stat.total;
+    const stage: Stage = whole ? "Complete" : n / total >= 0.6 ? "Mostly done" : "Installing";
     return { stage, label: stage };
   }
   const stage = rolloutStage(cfg);
@@ -299,6 +307,41 @@ export function StagePill({ info }: { info: StageInfo }) {
  * whole-type counts, or no count (see
  * published-count.ts), and ranks by that.
  */
+/** Whose figure leads a hub row while it is the airline's own chart's, of
+ * which day, and our count of the same aircraft with its own: "Per Alaska's own
+ * chart, as of Dec 1, 2026. On our list: 105 of 348, as of Dec 30, 2026."
+ * Nothing where our count leads. */
+export function ChartLeadLine({
+  cfg,
+  stat,
+  className,
+}: { cfg: AirlineConfig; stat: PerAirlineStat; className: string }) {
+  const { own } = rowLead(stat);
+  if (!own) return null;
+  const more = withPartnersSentence(cfg, own, stat.airlineCount);
+  return (
+    <p className={className}>
+      Per{" "}
+      <a
+        href={own.url}
+        target="_blank"
+        rel="noopener noreferrer"
+        className="text-accent hover:underline"
+      >
+        {cfg.shortName}'s own chart
+      </a>
+      , <span className="whitespace-nowrap">{ownCountAsOf(own)}</span>. {onOurList(stat)}
+      {ourCountDate(stat)}.{more && ` ${more}`}
+    </p>
+  );
+}
+
+/** "+170 in the last 30 days": installs our list dates, so beside a chart's
+ * figure they are said to be on it. */
+export function recentInstallsText(stat: PerAirlineStat): string {
+  return `+${fmt(stat.installs30d ?? 0)}${rowLead(stat).own ? " on our list" : ""} in the last 30 days`;
+}
+
 /** The airline's own count beside a row that counts only the aircraft it
  * operates: "Alaska's own chart counts 171 of 379 as of Dec 1, 2026,
  * Hawaiian A321neo & A330 included." */
@@ -384,6 +427,7 @@ export function AirlineProgressList({ stats }: { stats: PerAirlineStat[] }) {
     <ul className="divide-y divide-subtle">
       {rows.map(({ stat, cfg, published }) => {
         const publishable = published.basis === "tracked" && shareIsPublishable(cfg, stat);
+        const lead = rowLead(stat);
         const brief = cfg.rollout.phaseBrief;
         return (
           <React.Fragment key={cfg.code}>
@@ -421,12 +465,12 @@ export function AirlineProgressList({ stats }: { stats: PerAirlineStat[] }) {
               {publishable ? (
                 <div className="mt-2 grid grid-cols-[1fr_auto] items-center gap-3">
                   <Meter
-                    share={stat.starlink / stat.total}
+                    share={lead.n / lead.total}
                     color={stat.accentText ?? stat.accentColor}
-                    label={`${cfg.name}: ${fmt(stat.starlink)} of ${fmt(stat.total)} aircraft (${pct(stat.starlink, stat.total)})`}
+                    label={`${cfg.name}: ${fmt(lead.n)} of ${fmt(lead.total)} aircraft (${pct(lead.n, lead.total)})`}
                   />{" "}
                   <span className="text-sm text-secondary tabular-nums">
-                    {fmt(stat.starlink)} of {fmt(stat.total)} · {pct(stat.starlink, stat.total)}
+                    {fmt(lead.n)} of {fmt(lead.total)} · {pct(lead.n, lead.total)}
                   </span>
                 </div>
               ) : published.basis === "type" ? (
@@ -463,12 +507,13 @@ export function AirlineProgressList({ stats }: { stats: PerAirlineStat[] }) {
                   <PhaseAtAGlance cfg={cfg} lines={brief} note={stat.phaseNote} />{" "}
                 </>
               )}
+              <ChartLeadLine cfg={cfg} stat={stat} className="mt-1 text-xs text-muted" />
               {(stat.installs30d ?? 0) > 0 && (
-                <p className="mt-1 text-xs text-muted">
-                  +{fmt(stat.installs30d ?? 0)} in the last 30 days
-                </p>
+                <p className="mt-1 text-xs text-muted">{recentInstallsText(stat)}</p>
               )}{" "}
-              {stat.airlineCount && <AirlineCountLine cfg={cfg} count={stat.airlineCount} />}
+              {stat.airlineCount && !lead.own && (
+                <AirlineCountLine cfg={cfg} count={stat.airlineCount} />
+              )}
             </li>{" "}
           </React.Fragment>
         );

@@ -217,3 +217,14 @@ export const test = new Proxy(bunTest, {
     };
   },
 });
+
+/**
+ * What a promise rejects with, or a small plain object when it doesn't. A page,
+ * a response or a browser must not reach expect: printed by a failed test, one
+ * is about 100 MB of log.
+ */
+export const rejection = (promise: Promise<unknown>): Promise<unknown> =>
+  promise.then(
+    () => ({ rejected: false }),
+    (e) => e
+  );

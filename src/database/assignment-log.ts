@@ -29,7 +29,9 @@ import {
   buildAirlineFlightNumberVariants,
   detectAirline,
   ensureAirlinePrefix,
+  isOperatorsOwnFlight,
   normalizeAirlineFlightNumber,
+  rowFlightNumber,
   slotFlightKey,
 } from "../airlines/flight-number";
 import { AIRLINES, type AirlineConfig } from "../airlines/registry";
@@ -316,7 +318,7 @@ export function logFlightAssignments(
   for (const f of flights) {
     if (!f.flight_number || !f.departure_airport) continue;
     const flightNumber = cfg
-      ? ensureAirlinePrefix(cfg, f.flight_number)
+      ? rowFlightNumber(cfg, f.flight_number)
       : f.flight_number.trim().toUpperCase();
     const depDate = departureLocalDate(f.departure_airport, f.departure_time);
     written.push({ flight_number: flightNumber, dep_date: depDate });
@@ -442,17 +444,19 @@ const LONGEST_LEG_SEC = 20 * 3600;
 export function withdrawReplacedLegs(
   db: Database,
   tail: string,
-  listed: readonly ScheduledLeg[],
+  listed: readonly NumberedLeg[],
   standing: readonly ScheduledLeg[],
   now: number,
   landed?: readonly NumberedLeg[]
 ): AssignmentWrite[] {
   const departure = (l: ScheduledLeg) => `${icaoToIata(l.departure_airport)}|${l.departure_time}`;
-  const read = new Set(listed.map(departure));
-  // A landed leg too: one that came down elsewhere may name another arrival.
-  // By its number as well, since two flights often leave an airport at the same
-  // minute, and a plane moved from one to the other flew only the second.
+  // Two flights often leave an airport at the same minute, and a plane moved
+  // from one to the other flies only the second, so the minute alone is not the
+  // leg. Its number is, wherever it came down, and so is its arrival, since one
+  // leg can be read under two numbers.
   const named = (l: NumberedLeg) => `${departure(l)}|${slotFlightKey(l.flight_number)}`;
+  const bound = (l: ScheduledLeg) => `${departure(l)}|${icaoToIata(l.arrival_airport)}`;
+  const read = new Set(listed.flatMap((l) => [named(l), bound(l)]));
   const flew = new Set(landed?.map(named));
   const missing = (
     db
@@ -466,7 +470,7 @@ export function withdrawReplacedLegs(
       .all(tail, now - LONGEST_LEG_SEC, now) as Array<
       ScheduledLeg & AssignmentWrite & { id: number }
     >
-  ).filter((l) => !read.has(departure(l)) && !flew.has(named(l)));
+  ).filter((l) => !read.has(named(l)) && !read.has(bound(l)) && !flew.has(named(l)));
   if (missing.length === 0) return [];
   const isStanding = new Set(standing);
   const overlaps = (a: ScheduledLeg, b: ScheduledLeg) =>
@@ -1249,9 +1253,10 @@ function listedSightings(
  * still in the plane's schedule, and a schedule read that no longer returns
  * the leg deletes it first. So a plane our own read saw leave the flight
  * before departure has no row here, however late it was last seen, and
- * neither has one that only a lookup ever placed on the flight. The archive
- * keeps no flight number, so a plane seen since on another number leaving at
- * the same minute is left out too: that departure may be the other flight's.
+ * neither has one that only a lookup placed on the flight before it left. One
+ * seen on it since needs no archive (logFlownDepartures). The archive keeps no
+ * flight number, so a plane seen since on another number leaving at the same
+ * minute is left out too: that departure may be the other flight's.
  */
 export function getFlaggedLogRows(
   db: Database,
@@ -1267,11 +1272,11 @@ export function getFlaggedLogRows(
       `${listedLogRowSql(listed.sql, "l.airline AS logAirline,")}
        WHERE ${a.sql} AND l.flight_number IN (${placeholders(variants)}) AND l.dep_date = ?
          AND l.starlink = 1 AND l.arrival_time IS NOT NULL AND l.arrival_airport IS NOT NULL
-         AND EXISTS (
+         AND (l.last_seen >= l.departed_at OR EXISTS (
            SELECT 1 FROM departure_log dl
            WHERE dl.tail_number = l.tail_number AND dl.departed_at = l.departure_time
              AND dl.airport = l.departure_airport
-         )
+         ))
          AND NOT EXISTS (
            SELECT 1 FROM flight_assignment_log o
            WHERE o.tail_number = l.tail_number AND o.departure_time = l.departure_time
@@ -1555,6 +1560,7 @@ export function getSameDayStarlinkAlternatives(
     if (r.non_starlink) continue;
     if (departureLocalDate(q.origin, r.departure_time) !== q.dateLocal) continue;
     const cfg = AIRLINES[r.airline];
+    if (cfg && isOperatorsOwnFlight(cfg, r.flight_number)) continue;
     const flightNumber = cfg ? normalizeAirlineFlightNumber(cfg, r.flight_number) : r.flight_number;
     if (exclude.has(flightNumber) || exclude.has(r.flight_number)) continue;
     out.push({

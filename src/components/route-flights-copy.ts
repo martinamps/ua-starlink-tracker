@@ -194,18 +194,19 @@ export const onStarlinkPlane = ({ assignment: a }: RouteFlightRow): boolean =>
 
 /** How a board's rows are ordered (rankOdds). Starlink planes are named only
  * where a row has one: over a list of odds alone, "flights with a Starlink
- * plane first" had readers take the top flight for one of them. */
-export const boardOrder = (rows: readonly RouteFlightRow[]): string =>
-  rows.length === 1
-    ? ""
-    : rows.some(onStarlinkPlane)
-      ? ", flights with a Starlink plane first, then by odds"
-      : ", best odds first";
+ * plane first" had readers take the top flight for one of them. On a chosen
+ * day the surest of several stand first (planeDoubt), so their times jump. */
+export function boardOrder(rows: readonly RouteFlightRow[], date: string | null): string {
+  const planes = rows.filter(onStarlinkPlane).length;
+  if (rows.length === 1) return "";
+  if (!planes) return ", best odds first";
+  return `, ${date && planes > 1 ? "the surest Starlink planes" : "flights with a Starlink plane"} first, then by odds`;
+}
 
 /** The line under a list's heading. `place`: whose clock its times are on. */
 export function boardLine(board: RouteFlightBoard, place: string): string {
   const n = board.flights.length;
-  const head = `${fmt(n)} ${board.airline} nonstop${n === 1 ? "" : "s"} seen on this route in the past week${boardOrder(board.flights)}. ${board.utc_times ? "Times in UTC" : `Times local to ${place}`}.`;
+  const head = `${fmt(n)} ${board.airline} nonstop${n === 1 ? "" : "s"} seen on this route in the past week${boardOrder(board.flights, board.date)}. ${board.utc_times ? "Times in UTC" : `Times local to ${place}`}.`;
   return board.date && board.flights.some((f) => f.operates_on_date === false)
     ? `${head} Flights not seen on a ${weekdayName(board.date)} are listed last.`
     : head;

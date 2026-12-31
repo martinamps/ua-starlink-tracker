@@ -15,10 +15,20 @@ import { LINK, Section } from "../layout";
 import { tailHref } from "../tail-link";
 import { fmt, monthDay, weekdayName } from "../ui/format";
 
+/** What we can't say yet of a plane that is neither a yes nor a no. Only one
+ * that the sheet lists is told by its Starlink: of any other that hints at a yes. */
+const openWords = ({ reads }: LatestFlight): string =>
+  reads === "none"
+    ? "Wi-Fi we haven't checked yet"
+    : reads === "unsettled"
+      ? "Wi-Fi we haven't confirmed yet"
+      : "Starlink isn't confirmed yet";
+
 /** "3 of the last 8 UA1492 departures we saw were on a plane that has Starlink now."
- * A plane whose listing doesn't count yet is counted beside them, never as one
- * without Starlink. So is a departure we can't name the plane of, as its own
- * dated page says: the plane it was assigned counts on neither side. */
+ * A plane whose listing doesn't count yet, or whose Wi-Fi we haven't checked, is
+ * counted beside them, never as one without Starlink. So is a departure we
+ * can't name the plane of, as its own dated page says: the plane it was
+ * assigned counts on neither side. */
 export function latestFlightsCount(fn: string, flights: readonly LatestFlight[]): string {
   const n = flights.length;
   const flew = flights.filter((f) => !f.assigned);
@@ -29,10 +39,11 @@ export function latestFlightsCount(fn: string, flights: readonly LatestFlight[])
   }
   const k = flew.filter((f) => f.starlink).length;
   const guessed = flew.filter((f) => f.starlink && f.probably).length;
-  const waits = flew.filter((f) => f.unconfirmed).length;
+  const unchecked = flew.filter((f) => f.reads === "none").length;
+  const waits = flew.filter((f) => f.unconfirmed).length - unchecked;
   if (n === 1) {
-    if (waits === 1) {
-      return `The last ${fn} departure we saw was on a plane whose Starlink isn't confirmed yet.`;
+    if (flew[0].unconfirmed) {
+      return `The last ${fn} departure we saw was on a plane whose ${openWords(flew[0])}.`;
     }
     const has = k === 0 ? "doesn't have" : guessed > 0 ? "probably has" : "has";
     return `The last ${fn} departure we saw was on a plane that ${has} Starlink now.`;
@@ -40,6 +51,7 @@ export function latestFlightsCount(fn: string, flights: readonly LatestFlight[])
   const count = `${fmt(k)} of the last ${fmt(n)} ${fn} departures we saw ${k === 1 ? "was" : "were"} on a plane that`;
   const beside = [
     waits > 0 ? `; ${fmt(waits)} ${waits === 1 ? "was" : "were"} on one not confirmed yet` : "",
+    unchecked > 0 ? `; for ${fmt(unchecked)} we haven't checked the plane's Wi-Fi yet` : "",
     unsure > 0 ? `; for ${fmt(unsure)} we can't confirm which plane flew` : "",
   ].join("");
   if (guessed === 0) return `${count} has Starlink now${beside}.`;
@@ -71,7 +83,7 @@ export function latestFlightsCounts(fn: string, byLeg: readonly LegFlights[]): s
 function lastOfEach(legs: string, f: LatestFlight): string {
   const departures = `last departures we saw of ${legs}`;
   if (f.assigned) return `We can't confirm which planes flew the ${departures}.`;
-  if (f.unconfirmed) return `The ${departures} were on planes whose Starlink isn't confirmed yet.`;
+  if (f.unconfirmed) return `The ${departures} were on planes whose ${openWords(f)}.`;
   const have = !f.starlink ? "don't have" : f.probably ? "probably have" : "have";
   return `The ${departures} were on planes that ${have} Starlink now.`;
 }

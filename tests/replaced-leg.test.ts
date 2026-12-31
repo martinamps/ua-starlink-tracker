@@ -14,7 +14,8 @@
 
 import type { Database } from "bun:sqlite";
 import { afterEach, describe, expect, setSystemTime, test } from "bun:test";
-import { AIRLINES } from "../src/airlines/registry";
+import { AIRLINES, SITES } from "../src/airlines/registry";
+import { setAssignmentFetcher, setRouteFetcher } from "../src/api/flight-verdict";
 import { flownDepartureRecords } from "../src/api/flown-record";
 import { buildRouteFlightBoard } from "../src/api/route-flights";
 import { getStarlinkDeparturesLeft } from "../src/database/airports";
@@ -26,8 +27,9 @@ import {
 import { updateFlights, updateLastFlightCheck } from "../src/database/database";
 import { createReaderFactory } from "../src/database/reader";
 import { getTailRecentFlights } from "../src/database/tails";
+import { createApp } from "../src/server/app";
 import { flownSummary } from "../src/utils/ics";
-import { addFleet, addPlane, makeFreshDb } from "./helpers";
+import { addFleet, addPlane, jsonOf, makeFreshDb } from "./helpers";
 
 const TAIL = "N37532";
 const OTHER = "N14249";
@@ -282,6 +284,72 @@ describe("a leg whose plane is next read leaving from somewhere else", () => {
   });
 });
 
+describe("a leg whose plane is read on another flight out at the same minute", () => {
+  // SFO, 22 Dec 2026: the route page gave UA1320 to a plane at 13:12 that had
+  // been read on UA589, out at the same minute, at 09:40.
+  const SANTA_BARBARA = leg("UA1320", "SFO-SBA", "23 03:10", "23 04:20");
+  const SANTA_ANA = leg("UA589", "SFO-SNA", "23 03:10", "23 04:45");
+  const HOME = leg("UA2210", "SNA-SFO", "23 13:00", "23 14:35");
+  const DATE = "2026-12-22";
+
+  afterEach(() => {
+    setAssignmentFetcher(null);
+    setRouteFetcher(null);
+  });
+
+  function moved(): Database {
+    const db = freshDb();
+    read(db, "22 01:30", [SANTA_BARBARA]);
+    read(db, "22 09:40", [SANTA_ANA, HOME]);
+    return db;
+  }
+
+  test("is taken off, and the plane stays on the flight it moved to", () => {
+    const db = moved();
+    expect(takenOff(db, SANTA_BARBARA, DATE)).toBe(true);
+    expect(takenOff(db, SANTA_ANA, DATE)).toBe(false);
+    expect(boardRow(db, SANTA_BARBARA, "22 13:12").assignment).toBeNull();
+    expect(boardRow(db, SANTA_ANA, "22 13:12").assignment?.tail_number).toBe(TAIL);
+    db.close();
+  });
+
+  test("gets one answer from the route's list and from the flight's own check", async () => {
+    setAssignmentFetcher(async () => []);
+    setRouteFetcher(async () => []);
+    const db = moved();
+    setSystemTime(new Date(utc("22 13:12") * 1000));
+    const app = createApp(db);
+    const host = SITES.united.canonicalHost;
+    const both = async ({ flight_number, departure_airport: o, arrival_airport: d }: Leg) => {
+      const list = (await jsonOf(
+        app,
+        `/api/route-flights?origin=${o}&destination=${d}&date=${DATE}`,
+        host
+      )) as { flights: { flight_number: string; assignment: { tail_number: string } | null }[] };
+      const check = (await jsonOf(
+        app,
+        `/api/check-flight?flight_number=${flight_number}&date=${DATE}&origin=${o}&destination=${d}`,
+        host
+      )) as { flights: { tail_number: string }[] };
+      return [
+        list.flights.find((f) => f.flight_number === flight_number)?.assignment?.tail_number,
+        check.flights[0]?.tail_number,
+      ];
+    };
+    expect(await both(SANTA_BARBARA)).toEqual([undefined, undefined]);
+    expect(await both(SANTA_ANA)).toEqual([TAIL, TAIL]);
+    db.close();
+  });
+
+  test("comes back when the plane is read on it again", () => {
+    const db = moved();
+    read(db, "22 17:30", [SANTA_BARBARA]);
+    expect(takenOff(db, SANTA_BARBARA, DATE)).toBe(false);
+    expect(takenOff(db, SANTA_ANA, DATE)).toBe(true);
+    db.close();
+  });
+});
+
 describe("a leg the plane may well have flown stays, though the read lacks it", () => {
   const stays: Array<[string, string, Leg[]]> = [
     ["dropped shortly before departure, the rest of the day unchanged", "22 17:40", [ONWARD]],
@@ -313,6 +381,19 @@ describe("a leg the plane may well have flown stays, though the read lacks it", 
     read(db, when, flights);
     expect(takenOff(db, UA793)).toBe(false);
     expect(boardRow(db, UA793, "23 02:00").assignment?.label).toEndWith(`flew on ${TAIL}`);
+    db.close();
+  });
+
+  test("sent to another airport under its own number, on the row a lookup wrote", () => {
+    // A lookup of AS810 logs a Hawaiian plane under Alaska, so the read adds a
+    // row of its own under Hawaiian and leaves the lookup's to be judged.
+    const plane = "N380HA";
+    const AS810 = leg("AS810", "HNL-SEA", "22 18:00", "22 23:40");
+    const db = freshDb();
+    addPlane(db, plane, "Starlink", { airline: "HA", aircraft: "Airbus A330-243" });
+    logFlightAssignments(db, "AS", plane, [AS810], utc("22 12:00"), undefined, "lookup");
+    read(db, "22 17:10", [{ ...AS810, arrival_airport: "PDX" }], plane);
+    expect(getAssignmentHistory(db, ["AS"], ["AS810"], "2026-12-22")[0].withdrawn_at).toBeNull();
     db.close();
   });
 

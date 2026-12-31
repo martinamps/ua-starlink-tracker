@@ -42,6 +42,7 @@ import {
 } from "./adsb-flight-draws";
 import {
   type AirlineTypeCount,
+  airlineOperatedChartCount,
   airlineTypeCount,
   leftOutTypeCount,
   namedOfType,
@@ -102,7 +103,7 @@ import {
   getCancelledDepartures,
   noteLookupCancellations,
 } from "./cancelled-departures";
-import { getCountedAt } from "./count-date";
+import { getCountReadAt, getCountedAt, getListQuietSince } from "./count-date";
 import {
   type DepartureSlot,
   type DepartureSlotQuery,
@@ -171,6 +172,7 @@ import {
   getMeta,
   getNewestScheduleWrite,
   getObservationAnchor,
+  getOddsRoster,
   getPendingFleetTails,
   getPopularFlights,
   getQatarEquipmentHistory,
@@ -206,6 +208,7 @@ import {
   getTypeProgress,
   getUnconfirmedListing,
   getUnequippedAssignments,
+  getUnreadUntypedTails,
   getUpcomingFlights,
   getVerificationObservations,
   getVerificationSummary,
@@ -245,6 +248,7 @@ import {
   getStarlinkPairDates,
 } from "./route-flights";
 import { getRouteFlightLastSeen } from "./route-history";
+import { getOldScheduleRead, todayHasGap } from "./schedule-age";
 import { capToQuietSources, readSourceState } from "./source-health";
 import { unixNow } from "./sql/windows";
 import type { StoredChart } from "./stored-chart";
@@ -350,6 +354,10 @@ export interface ScopedReader {
   getFleetStats(): FleetStats | null;
   /** Typed airframe roster; empty on the hub (no cross-airline roster exists). */
   getFleetRoster(): FleetRosterEntry[];
+  /** getFleetRoster plus the tails whose type we don't hold, for the odds. */
+  getOddsRoster(): FleetRosterEntry[];
+  /** Tails with no type held and no reading of their Wi-Fi: "Not confirmed". */
+  getUnreadUntypedTails(): ReadonlySet<string>;
   getTotalCount(): number;
   getLastUpdated(): string;
   /** Raw lastUpdated stamp — null when never stamped. getLastUpdated's now()
@@ -375,6 +383,12 @@ export interface ScopedReader {
    * (count-date.ts). lastUpdated is held back while any source is quiet; the
    * count isn't, so the two can differ. Null when never stamped. */
   getCountedAt(): string | null;
+  /** The same date not held back by a quiet list, for an answer that quotes no
+   * count (getCountReadAt). */
+  getCountReadAt(): string | null;
+  /** The last day one airline's list or count grew, once it has gone quiet
+   * (getListQuietSince); null otherwise, and on the hub. */
+  getListQuietSince(): string | null;
   /** The newest upcoming_flights write itself, epoch seconds, not held back
    * by any other source: whether the schedule is still being written. */
   getNewestScheduleWrite(): number | null;
@@ -542,6 +556,11 @@ export interface ScopedReader {
   getAirportHistory(): AirportHistory;
   /** Starlink departures on each airport's next local day, most first. */
   getAirportDayCounts(): AirportDayCount[];
+  /** When this scope's schedule was last read, where that is too long ago to
+   * list or count flights as of now; undefined with a fresh one. */
+  getOldScheduleRead(nowSec?: number): number | undefined;
+  /** Whether a count of today's flights would lack some our schedule never held. */
+  todayHasGap(nowSec?: number): boolean;
 
   // /fleet/{tail}
   /** A typed tail (any case, with or without the N) as the airline stores it; null when it has none. */
@@ -796,10 +815,11 @@ function buildPerAirlineStats(db: Database, codes: readonly AirlineCode[]): PerA
     const cfg = AIRLINES[code];
     if (!cfg) continue;
     const h: HubAirlineStat | undefined = byCode[code];
+    const starlink = h?.starlink ?? countStarlinkPlanes(db, code);
     out.push({
       code,
       name: cfg.name,
-      starlink: h?.starlink ?? countStarlinkPlanes(db, code),
+      starlink,
       total: h?.total ?? getTotalCount(db, code),
       fleetTotal: h?.fleetTotal,
       installs30d: h?.installs30d,
@@ -809,6 +829,8 @@ function buildPerAirlineStats(db: Database, codes: readonly AirlineCode[]): PerA
       accentColor: cfg.brand.accentColor,
       accentText: uiAccent(cfg.brand),
       href: airlineHomeUrl(code),
+      operatedCount: airlineOperatedChartCount(db, code, starlink),
+      countedAt: getCountedAt(db, code),
     });
   }
   return out;
@@ -880,6 +902,9 @@ function buildReader(db: Database, scope: Scope): ScopedReader {
     getFleetStats: () =>
       scope === "ALL" ? null : kept("fleetStats", () => getFleetStats(db, scope)),
     getFleetRoster: () => (scope === "ALL" ? [] : getFleetRoster(db, scope)),
+    getOddsRoster: () => (scope === "ALL" ? [] : getOddsRoster(db, scope)),
+    getUnreadUntypedTails: () =>
+      kept("unreadUntypedTails", () => getUnreadUntypedTails(db, airlines)),
     getTotalCount: () =>
       scope === "ALL"
         ? airlines.reduce((s, c) => s + getTotalCount(db, c), 0)
@@ -921,6 +946,13 @@ function buildReader(db: Database, scope: Scope): ScopedReader {
         .filter((v): v is string => v !== null)
         .sort()
         .at(-1) ?? null,
+    getCountReadAt: () =>
+      airlines
+        .map((c) => getCountReadAt(db, c))
+        .filter((v): v is string => v !== null)
+        .sort()
+        .at(-1) ?? null,
+    getListQuietSince: () => getListQuietSince(db, scope),
     getNewestScheduleWrite: () =>
       Math.max(0, ...airlines.map((c) => getNewestScheduleWrite(db, c) ?? 0)) || null,
     getSitemapFlights: () => (scope === "ALL" ? [] : getSitemapFlights(db, scope)),
@@ -1038,6 +1070,8 @@ function buildReader(db: Database, scope: Scope): ScopedReader {
     getStarlinkDeparturesLeft: (a, now = unixNow()) =>
       getStarlinkDeparturesLeft(db, soleAirline(), now, a),
     getAirportHistory: () => airportHistoryMemo("", () => getAirportHistory(db, soleAirline())),
+    getOldScheduleRead: (now = unixNow()) => getOldScheduleRead(db, airlines, now),
+    todayHasGap: (now = unixNow()) => todayHasGap(db, now),
     getAirportDayCounts: () => airportDayMemo("", () => getAirportDayCounts(db, soleAirline())),
 
     resolveTail: (segment) => resolveTail(db, soleAirline(), segment),

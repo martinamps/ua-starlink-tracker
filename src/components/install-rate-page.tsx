@@ -2,6 +2,7 @@ import type React from "react";
 import { partlyByType } from "../airlines/published-count";
 import { AIRLINES, type SiteConfig, programmeExclusionCaveat } from "../airlines/registry";
 import { formatFactDate, rolloutTimeline } from "../airlines/rollout-facts";
+import type { AirlineChartCount } from "../database/roster";
 import {
   type InstallRateStats,
   MIN_PROJECTED_PACE,
@@ -33,6 +34,7 @@ import {
   WRAP_AT_LARGE_TEXT,
 } from "./layout";
 import { MonthAccountLinks, type MonthSummary } from "./month-account-links";
+import { quietListSentence } from "./quiet-list";
 import {
   byDay,
   citedStanding,
@@ -61,6 +63,9 @@ export interface AirlineInstallRate {
   /** The tenant's own page, where the count spans a partner known by aircraft
    * type: the count's two parts, each named for what it is. */
   headlineParts?: string | null;
+  /** The hub's page, while the airline's own chart leads the aircraft it
+   * operates (rowLead): the section opens with that figure, ours after it. */
+  chartLead?: { own: AirlineChartCount; ours: string; withPartners: string | null } | null;
   stats: InstallRateStats;
 }
 
@@ -107,12 +112,10 @@ export function targetStatus(
   shortName: string
 ): string {
   const { over } = p;
-  // Where the airline's own words are stored, the day is our reading of
+  // Where the airline's own words name only a year, the day is our reading of
   // them (byDay), and the words follow on the row.
   const day = formatFactDate(p.target.deadline);
-  const due = p.target.statedWords
-    ? `${over ? "Was due" : "Due"} ${byDay(p.target, day)}`
-    : `${over ? "Was due" : "Due"} ${day}`;
+  const due = `${over ? "Was due" : "Due"} ${byDay(p.target, day).replace(`by ${day}`, day)}`;
   // equipped is a live row count and total a separately scraped meta value;
   // mid-reconcile they can disagree, and nothing is projected from that.
   if (p.rosterDisagrees) return `${due} · no projection (fleet counts out of sync)`;
@@ -235,18 +238,39 @@ function AirlineSection({ a }: { a: AirlineInstallRate }) {
       {/* The one sentence to quote, dated with THIS airline's own stamp: on the
           hub, one shared date once post-dated a stale airline by four months. */}
       <p id={statId} className="mb-4 text-sm text-secondary">
-        As of {a.asOfDate}, <StatInline n={stats.equipped} /> of <StatInline n={stats.total} />{" "}
-        {a.noun}
-        {/* No share over a count that adds a by-type partner's aircraft. */}
-        {stats.rosterDisagrees || a.headlineParts ? "" : ` (${pct(stats.equipped, stats.total)})`}{" "}
-        have Starlink.
+        {a.chartLead ? (
+          <>
+            As of {formatFactDate(a.chartLead.own.asOf)},{" "}
+            <StatInline n={a.chartLead.own.connected} /> of <StatInline n={a.chartLead.own.total} />{" "}
+            {a.noun} ({pct(a.chartLead.own.connected, a.chartLead.own.total)}) have Starlink, by{" "}
+            {a.shortName}
+            's own chart. {a.chartLead.ours}
+            {a.chartLead.withPartners && ` ${a.chartLead.withPartners}`}
+          </>
+        ) : (
+          <>
+            As of {a.asOfDate}, <StatInline n={stats.equipped} /> of <StatInline n={stats.total} />{" "}
+            {a.noun}
+            {/* No share over a count that adds a by-type partner's aircraft. */}
+            {stats.rosterDisagrees || a.headlineParts
+              ? ""
+              : ` (${pct(stats.equipped, stats.total)})`}{" "}
+            have Starlink.
+          </>
+        )}
         {a.headlineParts && ` That is ${a.headlineParts}.`}
         {stats.chartCount && (
           <>
             {" "}
-            {stats.chartCount.per}'s own chart of {formatFactDate(stats.chartCount.asOf)} counts{" "}
-            <StatInline n={stats.chartCount.connected} /> of {fmt(stats.chartCount.total)}, aircraft
-            no source names by tail included; the targets below are measured on it.
+            {a.chartLead ? (
+              "The targets below are measured on its chart, aircraft no source names by tail included."
+            ) : (
+              <>
+                {stats.chartCount.per}'s own chart of {formatFactDate(stats.chartCount.asOf)} counts{" "}
+                <StatInline n={stats.chartCount.connected} /> of {fmt(stats.chartCount.total)},
+                aircraft no source names by tail included; the targets below are measured on it.
+              </>
+            )}
             {stats.paceMonthly === null &&
               ` We hold no earlier chart of ${stats.chartCount.per}'s from one to four months before it, so no pace is measured${withUncalled(" and", stats)}.`}
             {stats.paceBasis &&
@@ -296,6 +320,7 @@ function AirlineSection({ a }: { a: AirlineInstallRate }) {
             <MonthlyInstallsBars stats={stats} accent={a.accentColor} />
             <p className="mt-2 text-xs text-muted">
               An aircraft counts in the month it joined our list.
+              {stats.quietSince && ` ${quietListSentence(stats.quietSince)}`}
               {partlyByType(AIRLINES[a.code]) &&
                 " Left out are the ones we count by aircraft type, which have no such date, and the ones that came with a list's first import."}
             </p>
@@ -388,9 +413,8 @@ function wholeFleetTarget(stats: InstallRateStats): TargetProjection | null {
 
 /** Airlines whose sentence below was read against the target's own source.
  * The sentence joins a deadline, a programme name and "free" from three places
- * in the registry, so it is only as true as that reading: Alaska's target page
- * says "by 2027" and names no programme, and a later blog report says
- * "early 2027". An airline joins this list with a sentence its sources carry. */
+ * in the registry, so it is only as true as that reading: Alaska's target
+ * names no programme. An airline joins this list with a sentence its sources carry. */
 const WHEN_ANSWER_AIRLINES: ReadonlySet<string> = new Set(["UA"]);
 
 /** The traveller's question and its answer in one sentence: the airline's own

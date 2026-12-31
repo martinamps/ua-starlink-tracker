@@ -147,6 +147,7 @@ export function RoutesMap({
   stamp,
   airportHref,
   airlineLabel,
+  runningOut = false,
 }: {
   net: RouteNetwork;
   basemapHref: string;
@@ -156,6 +157,9 @@ export function RoutesMap({
   airportHref?: (airport: string) => string | null;
   /** "United " or "" on the hub. */
   airlineLabel: string;
+  /** The rows are what is left of an old schedule: an airport with none left
+   * is not one with none. */
+  runningOut?: boolean;
 }) {
   const maxArc = net.arcs.at(-1)?.departures ?? 1;
   const maxAirport = net.airports.at(-1)?.departures ?? 1;
@@ -178,7 +182,7 @@ export function RoutesMap({
   }));
   const shownOff = net.offMap.slice(0, OFF_MAP_SHOWN);
   const offFlights = net.totalDepartures - net.drawnDepartures;
-  const summary = `${fmt(net.arcs.length)} routes between ${fmt(net.airports.length)} airports with ${airlineLabel}Starlink departures in the ${windowLabel}`;
+  const summary = `${runningOut ? "At least " : ""}${fmt(net.arcs.length)} routes between ${fmt(net.airports.length)} airports with ${airlineLabel}Starlink departures in the ${windowLabel}`;
 
   return (
     <section className="relative mx-auto mb-8 w-full max-w-6xl">
@@ -229,7 +233,10 @@ export function RoutesMap({
                 strokeWidth="1.5"
               >
                 {[...busiest.filter((a) => !hits.has(a.code)), ...linked].map((ap) => {
-                  const title = `${ap.code}: ${fmt(ap.departures)} Starlink departure${ap.departures === 1 ? "" : "s"}`;
+                  const title =
+                    runningOut && ap.departures === 0
+                      ? ap.code
+                      : `${ap.code}: ${fmt(ap.departures)} Starlink departure${ap.departures === 1 ? "" : "s"}`;
                   const r = dotRadius(ap.departures, maxAirport).toFixed(1);
                   const hit = hits.get(ap.code);
                   if (!hit)

@@ -17,7 +17,7 @@ import { AIRLINES, SITES, hubLookupAirlines } from "../src/airlines/registry";
 import { RETIRED_CODE_NOTES } from "../src/airlines/untracked-airline";
 import { createApp } from "../src/server/app";
 import { typedFlight, typedTail } from "../src/server/typed-dead-ends";
-import { addFleet, addPlane, makeFreshDb, req } from "./helpers";
+import { addFleet, addFlight, addPlane, makeFreshDb, req } from "./helpers";
 
 const UA = SITES.united.canonicalHost;
 const AS = SITES.alaska.canonicalHost;
@@ -65,6 +65,9 @@ beforeAll(() => {
     aircraftType: "Boeing 737 MAX 9",
     verifiedWifi: "Starlink",
   });
+  const soon = Math.floor(Date.now() / 1000) + 6 * 3600;
+  addFlight(db, "N1UA", "UA46", "IAH", soon, { arrivalAirport: "FRA" });
+  addFlight(db, "N7AS", "AS99", "SEA", soon, { arrivalAirport: "ANC", airline: "AS" });
   addFleet(db, "N2HA", "confirmed", { airline: "HA", aircraftType: "Airbus A330-200" });
   app = createApp(db);
 });
@@ -267,6 +270,67 @@ describe("a flight of an airline this site does not check", () => {
         expect(notice, seg).toContain(`href="https://${HUB}/airlines"`);
         expect(body, seg).not.toMatch(/Delta Air|Southwest Airlines|Lufthansa|ITA Airways/);
         expect(body, seg).toContain('id="check-flight-form"');
+      }
+    }
+  });
+
+  // LH7600 is a seat on United's UA46. No list says which partner numbers are
+  // whose, so the page tells the rule by the words on the booking.
+  test("a number a partner may have sold: what the booking says, and two airports to type", async () => {
+    for (const [host, name, route, planner] of [
+      [UA, "a United", "IAH-FRA", "/route-planner/IAH/FRA"],
+      [AS, "an Alaska", "SEA-ANC", "/route-planner/SEA/ANC"],
+    ] as const) {
+      const short = name.split(" ")[1];
+      const rule = `If your booking says “operated by ${short}”, the same flight has ${name} number too.`;
+      for (const path of ["/check-flight/LH7600", "/check-flight/AC3900/2026-12-01"]) {
+        const { res, body } = await page(path, host);
+        expectDeadEnd(res, body, `${host} ${path}`);
+        expect(noticeOf(body), path).toContain(rule);
+        expect(noticeOf(body), path).toContain(`>${route}</span>`);
+      }
+      // The words hold: the typed pair reaches the flights between the two.
+      const typed = await get(`/check-flight?flight_number=${route}`, host);
+      const next = await get(typed.headers.get("location") ?? "", host);
+      expect(next.headers.get("location"), host).toBe(`https://${host}${planner}`);
+    }
+    // Where the page knows better, it says only that.
+    for (const [path, host] of [
+      ["/check-flight/AS102", UA],
+      ["/check-flight/US852", UA],
+      ["/check-flight/G74174", UA],
+      ["/check-flight/HA50", AS],
+      ["/check-flight/banana", UA],
+    ] as const) {
+      expect(noticeOf((await page(path, host)).body), path).not.toContain("operated by");
+    }
+  });
+
+  // The notice sends the traveller back to the box: without the day they asked
+  // about, the route it finds would answer for today.
+  test("the form under the notice keeps the day that was asked about", async () => {
+    const day = new Date(Date.now() + 17 * 86_400_000).toISOString().slice(0, 10);
+    for (const host of [UA, AS]) {
+      const dated = await page(`/check-flight/LH7600/${day}`, host);
+      expect(dated.body, host).toMatch(new RegExp(`name="date"[^>]*value="${day}"`));
+      const undated = await page("/check-flight/LH7600", host);
+      expect(undated.body, host).not.toMatch(/name="date"[^>]*value="\d/);
+    }
+  });
+
+  test("the address bar calls another airline's number a flight number", async () => {
+    for (const { host, cfg } of SITES_WITH_FLIGHT_PAGES) {
+      for (const typed of ["LH7600", "lh 7600", "LH07600", "B6123"]) {
+        const { res, body } = await page(`/check-flight?q=${encodeURIComponent(typed)}`, host);
+        expect(res.status, typed).toBe(200);
+        const notice = noticeOf(body);
+        expect(notice, typed).toContain(`${cfg.shortName} flight number. This site checks`);
+        expect(notice, typed).toContain("operated by");
+        expect(body, typed).not.toContain("isn&#x27;t a flight number");
+      }
+      for (const typed of ["LH0", "hello", "LH76000"]) {
+        const { body } = await page(`/check-flight?q=${typed}`, host);
+        expect(noticeOf(body), typed).not.toContain("operated by");
       }
     }
   });

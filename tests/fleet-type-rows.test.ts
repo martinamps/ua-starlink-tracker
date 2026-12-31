@@ -8,6 +8,7 @@
 
 import type { Database } from "bun:sqlite";
 import { describe, expect, test } from "bun:test";
+import { officialCountFor } from "../src/airlines/aircraft-pages";
 import { SITES } from "../src/airlines/registry";
 import { airlineRowsNote } from "../src/components/fleet/type-bars";
 import { createApp } from "../src/server/app";
@@ -111,11 +112,12 @@ describe("a type row gives its page's count", () => {
     const page = await html(app, "/fleet/737-max-9", ALASKA);
     const fleet = await html(app, "/fleet", ALASKA);
     const row = rowFigures(fleet).get("737 MAX 9");
-    expect(row).toBeDefined();
+    // Alaska's 24 of its 80, not of the 30 this list holds.
+    const typed = officialCountFor("AS", "737-max-9");
+    expect(row).toBe(`${typed?.count} of ${typed?.total}`);
     expect(page).toContain(row as string);
-    expect(fleet).toMatch(
-      /737 MAX 9: \d+ of 30 with Starlink \(\d+%\)\. Alaska's own count, Oct 26, 2026/
-    );
+    expect(fleet).toContain(`737 MAX 9: ${row} with Starlink`);
+    expect(fleet).toMatch(/737 MAX 9: [^"]*\. Alaska's own count, Dec 1, 2026/);
     db.close();
   });
 
@@ -129,7 +131,7 @@ describe("a type row gives its page's count", () => {
 });
 
 describe("airlineRowsNote", () => {
-  const per = { count: 24, owner: "Alaska", asOf: "2026-12-01", rosterShort: false };
+  const per = { count: 24, total: 80, owner: "Alaska", asOf: "2026-12-01", rosterShort: false };
   test("one row, then two", () => {
     expect(airlineRowsNote([])).toBeNull();
     expect(airlineRowsNote([{ label: "737 MAX 9", per }])).toBe(
