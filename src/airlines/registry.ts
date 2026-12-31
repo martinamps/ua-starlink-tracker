@@ -1423,7 +1423,7 @@ const EX_CATHAY: HeldBackTail = {
   evidence: "passenger_reports",
   asOf: "2026-07-15",
   reason:
-    "Second-hand from Cathay Pacific. Qatar called 54 777s the whole 777 programme (The Peninsula, 2025-07-10) while flying 64; passengers on the ex-Cathay aircraft report paid Wi-Fi and no Starlink (One Mile at a Time reader comments, 2026-01-07 to 2026-07-15).",
+    "Second-hand from Cathay Pacific. Qatar called 54 Boeing 777s the whole 777 programme (The Peninsula, 2025-07-10) while flying 64; passengers on the ex-Cathay aircraft report paid Wi-Fi and no Starlink (One Mile at a Time reader comments, 2026-01-07 to 2026-07-15).",
 };
 const EX_VIRGIN_AUSTRALIA: HeldBackTail = {
   equipment: "77W",

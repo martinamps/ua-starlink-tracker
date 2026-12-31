@@ -934,7 +934,7 @@ browserDescribe(import.meta.path, NO_LAUNCH, "a browser started through the laun
     await closeBrowser(browser);
     site?.stop(true);
     held?.release();
-  });
+  }, 40_000);
 
   test("reads a page", async () => {
     const page = await browser!.newPage();

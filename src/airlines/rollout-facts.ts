@@ -655,9 +655,9 @@ export const AIRLINE_FACTS: AirlineFactsEntry[] = [
     trackedCode: "AS",
     status: "installing",
     statusLabel: "Installing (regional done)",
-    summary: `More than 40% of the Alaska Air Group fleet had Starlink as of the September 29, 2026 investor day, including every Alaska regional aircraft and Hawaiian's long-haul fleet. On Alaska's December 1, 2026 tracker, 12 737-8 MAX and 24 737-9 MAX were connected and no 737-800, 737-900 or 787 yet. On ${longDate(ALASKA_FLEET_TARGET.statedOn)}, Alaska said of Starlink: "${ALASKA_FLEET_TARGET.words}". Free for Atmos Rewards members via T-Mobile.`,
+    summary: `More than 40% of the Alaska Air Group fleet had Starlink as of the September 29, 2026 investor day, including every Alaska regional aircraft and Hawaiian's long-haul fleet. On Alaska's December 1, 2026 tracker, 12 Boeing 737-8 MAX and 24 Boeing 737-9 MAX were connected and no 737-800, 737-900 or 787 yet. On ${longDate(ALASKA_FLEET_TARGET.statedOn)}, Alaska said of Starlink: "${ALASKA_FLEET_TARGET.words}". Free for Atmos Rewards members via T-Mobile.`,
     chartClause:
-      "On Alaska's December 1, 2026 tracker, 12 737-8 MAX and 24 737-9 MAX were connected and no 737-800, 737-900 or 787 yet",
+      "On Alaska's December 1, 2026 tracker, 12 Boeing 737-8 MAX and 24 Boeing 737-9 MAX were connected and no 737-800, 737-900 or 787 yet",
     ownFigure: {
       words: "more than 40% of the Alaska Air Group fleet",
       source:
@@ -1074,7 +1074,7 @@ export const AIRLINE_FACTS: AirlineFactsEntry[] = [
       "Emirates had Starlink on 84 Boeing 777s and A380s on December 1, 2026. On July 2 it was 33 Boeing 777s and three A380s. In November 2025 it planned all 232 jets by mid-2027. Free in every cabin, no login.",
     facts: [
       {
-        fact: "Emirates began Starlink installs on its Boeing 777s in November 2025, and said then that it would equip its entire in-service fleet of 232 777s and A380s by mid-2027, at roughly 14 aircraft per month, with installation on the A380 fleet commencing in February 2026. Access is free in all cabins with no payment or Skywards login required.",
+        fact: "Emirates began Starlink installs on its Boeing 777s in November 2025, and said then that it would equip its entire in-service fleet of 232 Boeing 777s and A380s by mid-2027, at roughly 14 aircraft per month, with installation on the A380 fleet commencing in February 2026. Access is free in all cabins with no payment or Skywards login required.",
         asOf: "2025-11",
         goals: [
           {
@@ -1477,7 +1477,7 @@ export const AIRLINE_FACTS: AirlineFactsEntry[] = [
     // finish date.
     headline: "Does British Airways Have Starlink? Installing Fleet-Wide",
     summary:
-      "British Airways said on March 19, 2026 that it was fitting Starlink to its 787-8 fleet and that its whole fleet of more than 300 aircraft, not BA Cityflyer, would have it within two years, free in every cabin. A report citing its Wi-Fi pages, checked November 9, 2026, says you log in with a British Airways Club or partner frequent flyer account. A press report of December 12, 2026 put it on all its 787-8s and A350-1000s and on 14 of its 16 777-300s, naming each aircraft. The IAG deal (announced November 2025) covers 500+ aircraft, including Aer Lingus and Iberia.",
+      "British Airways said on March 19, 2026 that it was fitting Starlink to its 787-8 fleet and that its whole fleet of more than 300 aircraft, not BA Cityflyer, would have it within two years, free in every cabin. A report citing its Wi-Fi pages, checked November 9, 2026, says you log in with a British Airways Club or partner frequent flyer account. A press report of December 12, 2026 put it on all its 787-8s and A350-1000s and on 14 of its 16 Boeing 777-300s, naming each aircraft. The IAG deal (announced November 2025) covers 500+ aircraft, including Aer Lingus and Iberia.",
     aliases: ["british-airways", "vueling", "level"],
     ownBrand: { alias: "british-airways" },
     // IAG's deal is the one word held for Vueling and for LEVEL; nothing
@@ -1891,7 +1891,7 @@ export const AIRLINE_FACTS: AirlineFactsEntry[] = [
     status: "installing",
     statusLabel: "Installing",
     summary:
-      "WestJet says its Wi-Fi presented by TELUS is on over 100 737s (help page, read December 29, 2026); its October 9, 2025 release called it powered by Starlink. Its 737-8 MAX and 737-800 come in layouts with and without it; its 737-700 and 787-9 pages list only Wi-Fi for a fee, and the Dash 8-400 has none. Free for WestJet Rewards members.",
+      "WestJet says its Wi-Fi presented by TELUS is on over 100 Boeing 737s (help page, read December 29, 2026); its October 9, 2025 release called it powered by Starlink. Its 737-8 MAX and 737-800 come in layouts with and without it; its 737-700 and 787-9 pages list only Wi-Fi for a fee, and the Dash 8-400 has none. Free for WestJet Rewards members.",
     facts: [
       {
         // WestJet's own type pages, read one by one. A type with two layouts
@@ -2629,7 +2629,7 @@ export const AIRLINE_FACTS: AirlineFactsEntry[] = [
     // waiting for a certification (the two newest facts below). Not
     // "Installing": nothing is reported as being fitted, and new aircraft are
     // handed over with the system on board (Aviation Wire, October 12, 2026).
-    statusLabel: "Complete (first 8 787s)",
+    statusLabel: "Complete (first eight 787s)",
     headline: "Does ZIPAIR Have Starlink? Yes, on Most of Its 787s",
     summary:
       "ZIPAIR's first eight Boeing 787s have Starlink, by its May 2026 announcement; a newer one, JA852J, may not. ZIPAIR said on November 5, 2026 that it expected no in-flight internet on JA852J until a delayed Starlink certification was granted, and the aircraft began flying on November 27, 2026. Free in every cabin.",
@@ -3031,7 +3031,7 @@ export const AIRLINE_FACTS: AirlineFactsEntry[] = [
     status: "announced",
     statusLabel: "Announced, installs from 2027",
     summary:
-      "El Al announced a Starlink agreement on June 15, 2026: installs were to start in 2027 on the 32 Boeing 737s, followed by six 777s and 17 787s, with the rollout then due to be completed by 2029. Geektime reported on October 21, 2026 that El Al planned to fit the first aircraft in February 2027 and every aircraft then without internet by the end of 2027.",
+      "El Al announced a Starlink agreement on June 15, 2026: installs were to start in 2027 on the 32 Boeing 737s, followed by six 777s and 17 Boeing 787s, with the rollout then due to be completed by 2029. Geektime reported on October 21, 2026 that El Al planned to fit the first aircraft in February 2027 and every aircraft then without internet by the end of 2027.",
     facts: [
       {
         // Efi Gotsman, El Al's head of innovation and marketing data, to the
@@ -4066,7 +4066,7 @@ export const AIRLINE_FACTS: AirlineFactsEntry[] = [
         },
       },
       {
-        fact: "In its FY26 results presentation of August 27, 2026, the Qantas Group reported 2 of Jetstar's 11 787s reconfigured with new seats, crew rest and Wi-Fi.",
+        fact: "In its FY26 results presentation of August 27, 2026, the Qantas Group reported 2 of Jetstar's 11 Boeing 787s reconfigured with new seats, crew rest and Wi-Fi.",
         asOf: "2026-08-27",
         source: {
           label: "Qantas Group FY26 investor presentation",

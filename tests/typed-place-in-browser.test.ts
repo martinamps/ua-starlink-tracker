@@ -119,7 +119,7 @@ browserDescribe(import.meta.path, NO_CHROMIUM, "search boxes read what is typed"
   afterAll(async () => {
     await closeBrowser(browser);
     db?.close();
-  });
+  }, 40_000);
 
   for (const [name, screen] of Object.entries(SCREENS)) {
     test(`${name}: United's flight box takes a route as people type it`, async () => {

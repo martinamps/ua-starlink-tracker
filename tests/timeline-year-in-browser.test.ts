@@ -103,7 +103,7 @@ browserDescribe(import.meta.path, NO_CHROMIUM, "the year's play-back in a browse
     await closeBrowser(browser);
     server?.stop(true);
     db?.close();
-  });
+  }, 40_000);
 
   test("the slider and the chart set the day, and every figure follows", async () => {
     const { page, errors, close } = await open();

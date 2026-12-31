@@ -481,10 +481,10 @@ describe("Alaska's own chart beside the named tails", () => {
       expect(stat).toMatch(/We can name/);
       expect(html).toContain("Named by tail:");
       expect(unnamedSentence(AIRLINES.AS, chart)).toMatch(
-        /^Alaska counts \d+ 737 MAX 9s? that we don't name/
+        /^Alaska counts \d+ Boeing 737 MAX 9s? that we don't name/
       );
       expect(rosterDiffSentence(AIRLINES.AS, chart)).toMatch(
-        /leaves out the \d+ 737-700s on our fleet list/
+        /leaves out the \d+ Boeing 737-700s on our fleet list/
       );
     }
     // No chart, no second figure: the panel is the named count alone.
@@ -968,7 +968,7 @@ describe("a chart that must not replace the good one", () => {
       expect(type).toContain("Alaska 737 MAX 8 Starlink: 12 of 20, per Alaska");
       expect(type).toContain("12 of 20 (60%), per Alaska.");
       expect(type).toContain(
-        `Alaska reports 12 of its 20 737 MAX 8s connected. We can name ${named ? 12 : word} of them. We list 24 737 MAX 8s.`
+        `Alaska reports 12 of 20 Boeing 737 MAX 8s connected. We can name ${named ? 12 : word} of them. We list 24 Boeing 737 MAX 8s.`
       );
       // The row and the chip that lead to that page say what it says.
       for (const path of ["/", "/fleet", "/fleet/737-max-8", "/fleet/737-max-9"]) {

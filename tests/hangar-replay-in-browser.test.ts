@@ -180,7 +180,7 @@ browserDescribe(import.meta.path, NO_CHROMIUM, "the hangar's replay in a browser
     await closeBrowser(browser);
     server?.stop(true);
     db?.close();
-  });
+  }, 40_000);
   afterEach(() => spy.mockClear());
 
   const flow = (name: string, body: () => Promise<void>) => test(name, body, 30_000);

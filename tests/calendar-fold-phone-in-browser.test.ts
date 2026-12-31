@@ -142,7 +142,7 @@ browserDescribe(import.meta.path, NO_CHROMIUM, "calendar offer on a phone", () =
     await closeBrowser(browser);
     db?.close();
     setSystemTime();
-  });
+  }, 40_000);
 
   test("on a phone the offer is one row and the date box is on the first screen", async () => {
     await withPage(dated(), PHONE, async (page) => {

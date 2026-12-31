@@ -119,7 +119,7 @@ describe("the chart's gap, type by type", () => {
     const none = airlineChartGaps(db, "AS");
     if (!none) throw new Error("gaps missing");
     expect(typeGapSentences(AIRLINES.AS, none)).toMatch(
-      /^Alaska counts \d+ of its \d+ 737 MAX 9s with Starlink \(its chart of [A-Z][a-z]{2} \d{1,2}, \d{4}\)\. It doesn't say which aircraft, so we list none by tail yet\.$/
+      /^Alaska counts \d+ of its \d+ Boeing 737 MAX 9s with Starlink \(its chart of [A-Z][a-z]{2} \d{1,2}, \d{4}\)\. It doesn't say which aircraft, so we list none by tail yet\.$/
     );
     expect(mainlineChartNote(AIRLINES.AS, none)).toMatch(
       /^named by tail; Alaska counts \d+ as of [A-Z][a-z]{2} \d{1,2}, \d{4}$/
@@ -138,7 +138,7 @@ describe("the chart's gap, type by type", () => {
     const two = airlineChartGaps(db, "AS");
     if (!two) throw new Error("gaps missing");
     expect(typeGapSentences(AIRLINES.AS, two)).toMatch(
-      /^Alaska counts \d+ of its \d+ 737 MAX 8s and \d+ of its \d+ 737 MAX 9s with Starlink \(its chart of [^)]+\)\. It doesn't say which aircraft, and by tail we list \d+ of the 737 MAX 8s and none of the 737 MAX 9s\.$/
+      /^Alaska counts \d+ of its \d+ Boeing 737 MAX 8s and \d+ of its \d+ Boeing 737 MAX 9s with Starlink \(its chart of [^)]+\)\. It doesn't say which aircraft, and by tail we list \d+ of the 737 MAX 8s and none of the 737 MAX 9s\.$/
     );
   });
 
@@ -490,6 +490,22 @@ describe("the rollout note's 'none connected yet' follows the stored chart", () 
     }
   });
 
+  // Alaska's chart has no row for its 737-700s, so "none is connected yet" isn't
+  // its word on them: the line gives ours, that we know of none, and the reason.
+  const LEFT_OUT = /We know of no 737-700 with Starlink; Alaska's chart leaves that type out\./;
+
+  test("the 737-700, which the chart leaves out, is said to be unknown to us, on every surface", async () => {
+    const db = await fleet([12, 4, 0, 0, 0]);
+    seedRoster(db, "Boeing 737-700", 3, "3", "mainline");
+    for (const [where, text] of Object.entries(await surfaces(db))) {
+      expect(text, where).toMatch(LEFT_OUT);
+      expect(text, where).not.toMatch(/no [^.]*737-700[^.]* is connected yet/);
+    }
+    name(db, "N300AS", "Boeing 737-700");
+    for (const [where, text] of Object.entries(await surfaces(db)))
+      expect(text, where).not.toMatch(/We know of no 737-700/);
+  });
+
   test("a chart past its headline age says nothing of any type", async () => {
     const db = await fleet([12, 4, 0, 0, 0]);
     db.run(
@@ -497,7 +513,10 @@ describe("the rollout note's 'none connected yet' follows the stored chart", () 
     );
     expect(storedMainlineEvidence(db, "AS").chart).toBe("refused");
     const all = await surfaces(db);
-    for (const [where, text] of Object.entries(all)) expect(text, where).not.toMatch(NONE_YET);
+    for (const [where, text] of Object.entries(all)) {
+      expect(text, where).not.toMatch(NONE_YET);
+      expect(text, where).not.toMatch(LEFT_OUT);
+    }
   });
 
   test("outside a request nothing is checked, so no type is named", () => {

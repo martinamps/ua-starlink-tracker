@@ -269,7 +269,7 @@ describe("answerFor and the FAQ word the bucket from its reads", () => {
     expect(read.kind).toBe("unknown");
     expect(read.headline).toBe("Not settled yet.");
     expect(read.sentence).toBe(
-      "None of United's 10 737-900s has a settled reading on united.com yet: 8 not checked yet, 2 checked but not settled."
+      "None of the 10 United 737-900s has a settled reading on united.com yet: 8 not checked yet, 2 checked but not settled."
     );
   });
 

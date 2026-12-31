@@ -70,7 +70,7 @@ function namesAt(stage: Stage): string[] {
 /** "Planes done: JSX and Hawaiian's Airbus fleet. Mostly done: …": one line
  * over every airline's stage, so it moves with them. "Planes", since without
  * it "mostly done" read as either planes or flights. An airline that
- * finished only a dated set of aircraft, with more due ("first 8 787s"), or
+ * finished only a dated set of aircraft, with more due ("first eight 787s"), or
  * that has Starlink only on a partner's, fits no part of it and is left to the
  * list below. */
 export function stageLine(entries: readonly AirlineFactsEntry[] = AIRLINE_FACTS): string {

@@ -18,7 +18,7 @@
 import { fmt } from "../components/ui/format";
 import type { AirlineChartCount, AirlineChartGaps, ProgrammeHeadline } from "../database/roster";
 import type { PerAirlineStat } from "../types";
-import { aircraftName } from "./aircraft-families";
+import { afterCount, aircraftName } from "./aircraft-families";
 import { chartLedTypeSum } from "./chart-fact";
 import { AIRLINES, type AirlineConfig, heldBackCount, wifiPhaseFamilies } from "./registry";
 import {
@@ -544,7 +544,7 @@ export const listed = (parts: string[]) =>
   parts.length > 2 ? `${parts.slice(0, -1).join(", ")} and ${parts.at(-1)}` : parts.join(" and ");
 
 const typeCount = (n: number, family: string) =>
-  `${fmt(n)} ${aircraftName(family)}${n === 1 ? "" : "s"}`;
+  `${fmt(n)} ${afterCount(aircraftName(family))}${n === 1 ? "" : "s"}`;
 
 /** "18 A321neos and 24 A330s": the counts as the source gives them. */
 export function typeSumParts(sum: AirlineOwnTypeSum): string {
@@ -642,15 +642,15 @@ export function ourCountDate(stat: Pick<PerAirlineStat, "countedAt">): string {
     : `, as of ${formatFactDate(new Date(at).toISOString().slice(0, 10))}`;
 }
 
-/** "Alaska counts 4 737 MAX 9s that we don't name by tail yet." */
+/** "Alaska counts 4 Boeing 737 MAX 9s that we don't name by tail yet." */
 export function unnamedSentence(cfg: AirlineConfig, c: AirlineChartCount): string | null {
   if (c.unnamed.length === 0) return null;
   return `${cfg.shortName} counts ${listed(c.unnamed.map((u) => typeCount(u.count, u.family)))} that we don't name by tail yet.`;
 }
 
 /** Why the two denominators differ, from the two lists themselves: "Alaska's
- * chart leaves out the 11 737-700s on our fleet list and counts 5 787s where
- * we list 6." */
+ * chart leaves out the 11 Boeing 737-700s on our fleet list and counts 5 Boeing
+ * 787s where we list 6." */
 export function rosterDiffSentence(cfg: AirlineConfig, c: AirlineChartCount): string | null {
   const parts = c.rosterDiff.map((d) =>
     d.chart === null
@@ -662,9 +662,9 @@ export function rosterDiffSentence(cfg: AirlineConfig, c: AirlineChartCount): st
 
 /**
  * A type the airline's chart counts more of than this site names, said both
- * ways with the chart's owner and date: "Alaska counts 4 of its 80 737 MAX 9s
- * with Starlink (its chart of Oct 26, 2026). It doesn't say which aircraft,
- * so we list none by tail yet." Null once every type's figures meet.
+ * ways with the chart's owner and date: "Alaska counts 4 of its 80 Boeing 737
+ * MAX 9s with Starlink (its chart of Oct 26, 2026). It doesn't say which
+ * aircraft, so we list none by tail yet." Null once every type's figures meet.
  */
 export function typeGapSentences(cfg: AirlineConfig, gaps: AirlineChartGaps): string | null {
   const { types } = gaps;

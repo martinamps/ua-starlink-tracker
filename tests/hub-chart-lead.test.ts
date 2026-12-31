@@ -182,7 +182,7 @@ describe("while Alaska's chart counts more than we name", () => {
     for (const path of ["/airlines", "/airlines/alaska", "/compare/alaska-vs-united"]) {
       const page = await read(led, path);
       expect(page, path).toContain("that we don't name by tail yet.");
-      expect(page, path).toContain("leaves out the 1 737-700 on our fleet list");
+      expect(page, path).toContain("leaves out the 1 Boeing 737-700 on our fleet list");
     }
   });
 
