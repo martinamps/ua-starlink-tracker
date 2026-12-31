@@ -389,9 +389,9 @@ export interface CancelledLeg {
   confirmed: boolean;
 }
 
-/** A plane that the community sheet lists with Starlink and our checks don't
- * confirm: its own page says "Not confirmed" (getUnconfirmedListing), so an
- * answer that names it says so too, never a bare no. */
+/** A plane that a community sheet lists with Starlink and our checks don't
+ * confirm: its own page says "Not confirmed" or "Not verified yet"
+ * (getUnconfirmedListing), so an answer that names it is never a bare no. */
 export interface UnconfirmedPlane {
   tail: string;
   /** Unix seconds of our newest reading of it; null without one. */
@@ -1905,7 +1905,8 @@ async function withLegsOfPart(
   return { ...verdict, day: priced };
 }
 
-/** `tail` as an answer names it where its own page says "Not confirmed"; else null. */
+/** `tail` as an answer names it where its own page gives neither a yes nor a no
+ * (reader.getUnconfirmedListing); else null. */
 export function unconfirmedPlane(
   cfg: Pick<AirlineConfig, "verifySite">,
   reader: ScopedReader,

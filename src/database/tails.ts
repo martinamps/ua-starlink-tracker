@@ -32,6 +32,7 @@ import type {
   FleetProgressTailRow,
   ReportedInstall,
   SheetModNote,
+  UnconfirmedListing,
 } from "../types";
 import { type NoVerifiableFlightReason, noVerifiableFlightReason } from "../utils/constants";
 import { excludeMassWriteDays } from "../utils/install-rate";
@@ -66,9 +67,10 @@ import {
   shopExitTimelineColumnsSql,
   tailEvidence,
 } from "./sql/equipped";
-import { isCleanAirportPair } from "./sql/fragments";
+import { type AirlineFilter, airlineCodes, isCleanAirportPair } from "./sql/fragments";
 import { listedSinceSql } from "./sql/listed-not-counted";
 import { DAY_SEC, TRAILING_WINDOW_DAYS, TRAILING_WINDOW_SEC, unixNow } from "./sql/windows";
+import { untilWrite } from "./until-write";
 
 /**
  * A US registration as a URL segment: N, then up to five characters. The
@@ -655,6 +657,57 @@ export function getTailRecord(
     faa: getFaaRegistryByTail(db, tail),
     indexable: tailIndexable(kind, pipeline !== null || (fitting !== null && !fitting.unsure)),
   };
+}
+
+/** The install pipeline's state where it leads the plane's answer: only where
+ * the page would otherwise say "No" or "Not checked yet". */
+export const pipelineLead = (
+  r: Pick<TailRecord, "kind" | "pipeline">
+): FleetProgressTailRow["state"] | null =>
+  r.pipeline && (r.kind === "other" || r.kind === "unchecked") ? r.pipeline.state : null;
+
+/**
+ * `tail` where its own page says "Not verified yet": the progress sheet has it
+ * as fitted and awaiting verification. A flight assigned it then says "Not
+ * confirmed" and never a bare "No", as with a listing our check contradicts
+ * (getUnconfirmedListing): our last check may be older than the fitting. Of 31
+ * planes so marked from 26 Nov to 20 Dec 2026 while united.com still showed
+ * another system, 22 later read Starlink, but only 4 of the last 12, so the
+ * mark is no reason to say "Probably" either.
+ */
+export function getAwaitingVerification(
+  db: Database,
+  airline: AirlineFilter,
+  tail: string,
+  nowSec = unixNow()
+): UnconfirmedListing | null {
+  const codes = airlineCodes(airline);
+  // Pages ask about every plane they name, and few are on this list.
+  const marked = untilWrite(
+    db,
+    `awaiting:${codes}`,
+    () => getFleetProgressTails(db, airline).filter((p) => p.state === "verification_needed"),
+    true
+  ).find((p) => p.tail === tail);
+  if (!marked) return null;
+  return untilWrite(
+    db,
+    `awaiting:${codes}:${tail}:${utcToday(nowSec * 1000)}`,
+    () => {
+      const r = getTailRecord(db, marked.airline, tail, nowSec);
+      const fitting = r?.fitting && !r.fitting.unsure;
+      if (!r || fitting || pipelineLead(r) !== "verification_needed") return null;
+      return {
+        TailNumber: tail,
+        observed_wifi: r.otherWifi,
+        settled_wifi: null,
+        last_read_at: r.checks.last?.checked_at ?? null,
+        last_read_wifi: r.checks.last?.wifi_provider ?? null,
+        awaiting: true as const,
+      };
+    },
+    true
+  );
 }
 
 export interface TailFlight {
