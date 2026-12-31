@@ -339,9 +339,10 @@ describe("once the log's week no longer shows the move", () => {
     flownOnOld(PLAIN);
     log(FN, "DEN-JAX", at(0, 14), PLAIN);
     for (let d = 1; d <= 12; d++) log(FN, NEW, at(d, 14), PLAIN);
-    const on = (held: string[]) => pairsOnDate(reader(), FN, held, date(15), now);
+    const on = (held: string[], day = 15) => pairsOnDate(reader(), FN, held, date(day), now);
     daysAfter(3);
-    expect(on([NEW])).toEqual([NEW, "DEN-JAX"]);
+    // A weekday it hasn't flown on since: one it has says more (fliesInstead).
+    expect(on([NEW], 17)).toEqual([NEW, "DEN-JAX"]);
     daysAfter(12);
     expect(on([NEW])).toEqual([NEW]);
     // Where none of them is held, all the ones known since the move.

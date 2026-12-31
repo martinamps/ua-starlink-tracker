@@ -3169,7 +3169,12 @@ async function toolPredictFlightStarlink(
   const expected =
     daysOut === undefined || daysToProject(daysOut) === 0
       ? undated
-      : oddsOnDate(reader, undated, oddsFamilies(reader, forPredict), daysOut);
+      : oddsOnDate(
+          reader,
+          undated,
+          oddsFamilies(reader, forPredict, null, null, undefined, undefined, givenDate),
+          daysOut
+        );
   // No Starlink aircraft down to fly it that day: lower odds, and why.
   const legs = givenDate ? askedLegs(reader, forPredict, null, null, undefined, givenDate) : [];
   const { pred, unassigned }: LegDayOdds<Prediction> = givenDate

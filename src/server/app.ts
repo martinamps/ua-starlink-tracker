@@ -548,6 +548,7 @@ import {
   carrierRouteAnswer,
   describeCarrierPrediction,
   emptyPlanMessage,
+  fliesInstead,
   flownPairs,
   isBandShare,
   isPartnerAnswer,
@@ -5672,6 +5673,8 @@ interface FlightFactsOptions {
    * opening. Off elsewhere: the answer key leaves a departure's date out on
    * purpose, and a dated page answers for its own date. */
   unheldDepartures?: boolean;
+  /** The date the page is for. */
+  date?: string | null;
 }
 
 /** The one leg that a page was asked about, by both its airports or by one. */
@@ -5939,6 +5942,14 @@ function buildFlightFacts(
       return i < 0 ? dateLegs.length : i;
     };
     routes.sort((a, b) => rank(a) - rank(b));
+  } else if (!leg && opts.date) {
+    // Nor does a route it flies another in place of on that weekday lead.
+    const day = opts.date;
+    const away = (r: (typeof routes)[number]) => {
+      const { origin, destination } = pairOf(r);
+      return Number(fliesInstead(reader, flightNumber, `${origin}-${destination}`, day, now));
+    };
+    routes.sort((a, b) => away(a) - away(b));
   }
   // With none asked the page is named for its first route, unless the number
   // has left that one too (the cache may not have the new one yet).
@@ -6811,14 +6822,16 @@ function withRouteNext(
   let lead = first
     ? pair(first.origin, first.destination)
     : pair(dated.leg?.origin, dated.leg?.destination);
-  // Asked for no route, a number that has left the page's is priced on its new one.
+  // Asked for no route, a number that has left the page's is priced on its new
+  // one, and one that flies another in its place that weekday on that one.
   const fn = dated.flightNumber;
   if (
     lead &&
     !dated.leg &&
-    leftSinceListed(reader, fn, `${lead.origin}-${lead.destination}`, dated.date)
+    (leftSinceListed(reader, fn, `${lead.origin}-${lead.destination}`, dated.date) ||
+      fliesInstead(reader, fn, `${lead.origin}-${lead.destination}`, dated.date))
   ) {
-    const legs = askedLegs(reader, fn, null, null);
+    const legs = askedLegs(reader, fn, null, null, undefined, dated.date);
     lead = legs.length === 1 ? pair(legs[0].origin, legs[0].destination) : null;
   }
   try {
@@ -7755,6 +7768,7 @@ const checkFlightPage: Handler = async (ctx) => {
       {
         storedSightings: true,
         unheldDepartures: !shown?.dated,
+        date,
       }
     );
     const dated = withRouteNext(ctx, cfg, reader, shown?.dated, facts);

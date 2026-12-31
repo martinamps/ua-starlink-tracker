@@ -2078,6 +2078,9 @@ export async function ownPageOdds(
   };
 }
 
+const askedDay = (window: FlightDateWindow): string =>
+  new Date(window.mid * 1000).toISOString().slice(0, 10);
+
 /**
  * A prediction for a date past tomorrow, with the installs expected by then
  * (oddsOnDate). `pricedOn` names the ask the figure came from: the leg asked,
@@ -2100,7 +2103,15 @@ function onItsDate(
   const families =
     pricedOn === "flight"
       ? numberFamilies(reader, verdict.normalized, now)
-      : oddsFamilies(reader, verdict.normalized, pricedOn?.origin, pricedOn?.destination, now);
+      : oddsFamilies(
+          reader,
+          verdict.normalized,
+          pricedOn?.origin,
+          pricedOn?.destination,
+          now,
+          undefined,
+          askedDay(verdict.window)
+        );
   const pred = oddsOnDate(reader, verdict.pred, families, verdict.window.daysOut, now);
   return pred === verdict.pred ? verdict : { ...verdict, pred };
 }
@@ -2119,7 +2130,7 @@ function conversionVerdict(
   asked?: LegQuery
 ): AnsweredVerdict | null {
   const leg = pricedOn === "flight" ? asked : pricedOn;
-  const day = new Date(verdict.window.mid * 1000).toISOString().slice(0, 10);
+  const day = askedDay(verdict.window);
   const conv = oddsConversion(
     reader,
     verdict.normalized,
