@@ -1655,7 +1655,7 @@ async function unmatchedLegText(
     : `${fn}'s history`;
   const estimate =
     pred.n_observations > 0
-      ? `For your ${asked} departing on ${date} we hold nothing to answer from; ${source} puts it at ${flightPct(pred.probability, pred.n_observations)} Starlink probability (${pred.n_observations} historical obs).${loweredNote(cfg, verdict)}${verdict.partnerNote ? ` ${verdict.partnerNote}` : ""}`
+      ? `For your ${asked} departing on ${date} we hold nothing to answer from; ${source} puts it at ${flightPct(pred.probability, pred.n_observations)} Starlink probability (${obsCount(pred)}).${loweredNote(cfg, verdict)}${verdict.partnerNote ? ` ${verdict.partnerNote}` : ""}`
       : `For your ${asked} departing on ${date} we hold nothing to answer from and no flight history, so we can't say whether it has Starlink.`;
   return [
     `**${fn} on ${date}**: leg unmatched. We hold no ${asked} for ${fn} departing on ${date}.`,
@@ -2187,7 +2187,7 @@ export async function renderCheckFlightVerdict(
       const unseenNote =
         neverSeen && !routeFound ? ` ${neverSeenNote(cfg, normalized, askedLeg)}` : "";
       const probLine = withLegNote(
-        `**${normalized} on ${date}**: ${flightPct(pred.probability, pred.n_observations)} Starlink probability ${pred.n_observations > 0 ? `(${pred.n_observations} historical obs)` : "(no flight history)"}.${loweredNote(cfg, verdict)}${verdict.partnerNote ? ` ${verdict.partnerNote}` : ""}${unseenNote}${assignmentNote ? ` ${assignmentNote}` : ""}`,
+        `**${normalized} on ${date}**: ${flightPct(pred.probability, pred.n_observations)} Starlink probability ${pred.n_observations > 0 ? `(${obsCount(pred)})` : "(no flight history)"}.${loweredNote(cfg, verdict)}${verdict.partnerNote ? ` ${verdict.partnerNote}` : ""}${unseenNote}${assignmentNote ? ` ${assignmentNote}` : ""}`,
         verdict
       );
 
@@ -2345,9 +2345,15 @@ function renderQatarCheckFlight(
  * to the probability number so they don't get mentally merged.
  * e.g. "92% (4 observed departures · medium confidence)" not "92% Likely — 4 obs, medium"
  */
-function confidenceTag(nObs: number, confidence: string): string {
-  return `(${nObs} observed departure${nObs === 1 ? "" : "s"} · ${confidence} confidence)`;
+function confidenceTag(nObs: number, confidence: string, planned = 0): string {
+  const flown = nObs - planned;
+  return `(${flown} observed departure${flown === 1 ? "" : "s"}${planned ? `, ${planned} assigned` : ""} · ${confidence} confidence)`;
 }
+
+/** "14 historical obs", or "1 historical obs, 2 assigned" for a route new to
+ * its number, some of whose flights are still to leave. */
+const obsCount = ({ n_observations: n, n_planned: planned = 0 }: Prediction): string =>
+  `${n - planned} historical obs${planned ? `, ${planned} assigned` : ""}`;
 
 type RouteEntry = {
   origin: string;
@@ -3124,7 +3130,7 @@ async function toolPredictFlightStarlink(
 
   // A fleet prior is a share of aircraft, and rounds down as the fleet page does.
   const tracked = pred.method === "flight_history_smoothed" ? Math.max(1, pred.n_observations) : 0;
-  const probLine = `**${forPredict}**: ${flightPct(pred.probability, tracked)} Starlink probability ${pred.method === "flight_history_smoothed" ? confidenceTag(pred.n_observations, pred.confidence) : "(fleet prior)"}. ${details}${partners}${lowered}`;
+  const probLine = `**${forPredict}**: ${flightPct(pred.probability, tracked)} Starlink probability ${pred.method === "flight_history_smoothed" ? confidenceTag(pred.n_observations, pred.confidence, pred.n_planned) : "(fleet prior)"}. ${details}${partners}${lowered}`;
 
   // Alternatives LAST so it's the agent's final impression (recency bias).
   let altBlock = "";
@@ -3494,7 +3500,7 @@ function toolPlanStarlinkItinerary(
       ? legReadsYes(leg)
         ? "Yes, assigned to a verified Starlink aircraft (planes can be swapped)"
         : `${listedPct(leg.probability, leg.n_observations)}, assigned to a verified Starlink aircraft (planes can be swapped)`
-      : `${listedPct(leg.probability, leg.n_observations)} ${confidenceTag(leg.n_observations, leg.confidence)}`;
+      : `${listedPct(leg.probability, leg.n_observations)} ${confidenceTag(leg.n_observations, leg.confidence, leg.n_planned)}`;
     const day = leg.date && dateStr && leg.date !== dateStr ? ` on ${leg.date}` : "";
     const times = `${leg.typical_departure}${leg.typical_arrival ? `–${leg.typical_arrival}` : ""}${day}`;
     const offDay =
@@ -3646,7 +3652,7 @@ function routeFlightLine(cfg: AirlineConfig, f: RouteFlightPrediction): string {
   const obsNote =
     f.n_observations === 0
       ? "(unobserved — fleet prior)"
-      : confidenceTag(f.n_observations, f.confidence);
+      : confidenceTag(f.n_observations, f.confidence, f.n_planned);
   // The route board's "seen once": a diversion or one-off, listed after the regulars.
   const once =
     f.established === false ? "  [seen once this week — may not be a regular nonstop]" : "";

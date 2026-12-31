@@ -65,6 +65,7 @@ import {
   typeSettled,
   undatedOpening,
   usualAnswer,
+  withLeftNote,
 } from "./check-flight/usual";
 import { Faq, type FaqEntry, JsonLd, breadcrumbJsonLd, scriptSafeJson } from "./faq";
 import { FlightSearchForm } from "./flight-search-form";
@@ -608,7 +609,7 @@ export default function CheckFlightPage({
   const names = [cfg.shortName, cfg.name, airlineName];
   const otherDates =
     flight && (assigned || unheld)
-      ? (briefOtherDates(flight, names) ?? otherDatesLine(flight, names))
+      ? (briefOtherDates(flight, names) ?? withLeftNote(flight, otherDatesLine(flight, names)))
       : null;
   const opening = flight && briefOpening(flight, timing, airlineName, names);
   const lead = !flight
@@ -826,7 +827,8 @@ export default function CheckFlightPage({
   // inside the window; every listed row is one of them (oddsWeighAll).
   const earlierWeighed =
     latestUnderOdds &&
-    (flight?.prediction?.n_observations ?? 0) > (flight?.latestFlights?.length ?? 0);
+    (flight?.prediction?.n_observations ?? 0) - (flight?.prediction?.n_planned ?? 0) >
+      (flight?.latestFlights?.length ?? 0);
   // Beside a yes or no, never beside odds or a day we have no answer for: the score measures our reading of
   // the plane on the flight, which a forecast doesn't have yet. Nor beside an
   // answer that says how far to trust it hours ahead: the score compares two

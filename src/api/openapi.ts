@@ -87,6 +87,17 @@ const NOT_CONFIRMED = (): Schema =>
     "The aircraft in the answer, on any of its legs, that the community fleet sheet lists with Starlink and our own checks don't confirm. `hasStarlink` stays `false` for them: don't count on Starlink there. Absent when there are none."
   );
 
+const ODDS_FLIGHTS =
+  "Departures the odds rest on: past ones, and on a route the flight number has just got also those still to leave with an aircraft assigned.";
+
+/** Beside n_observations, on a route the number got with a move of many of them. */
+const NEW_ROUTE = () => ({
+  n_planned: int("Those of the departures counted that are still to leave. Absent for none."),
+  new_route_since: str(
+    "`YYYY-MM-DD`: the day the airline moved many flight numbers to other routes, where the odds are for one this number got with it and rest on its flights since then alone. Absent otherwise."
+  ),
+});
+
 const LAST_SEEN = (): Schema =>
   orNull({
     type: "string",
@@ -169,7 +180,7 @@ const SCHEMAS: Record<string, Schema> = {
       probability: num(
         "0 to 1: the leg's own odds if it flies, where its aircraft is not known yet."
       ),
-      n_observations: int("Past departures those odds rest on."),
+      n_observations: int(ODDS_FLIGHTS),
     },
     ["origin", "destination", "scheduled", "departure_time", "tail_number", "hasStarlink"]
   ),
@@ -252,8 +263,9 @@ const SCHEMAS: Record<string, Schema> = {
           confidence: str(
             "The model's grade: `high`, `medium` or `low`. Also `low` for a near date whose live lookup was refused or failed; `message` then says so."
           ),
-          n_observations: int("Past departures the odds rest on."),
+          n_observations: int(ODDS_FLIGHTS),
           n_recent_observations: int(),
+          ...NEW_ROUTE(),
         },
         ["probability"],
         "Odds from the flight's history or its aircraft types, where there is no yes or no."
@@ -374,6 +386,7 @@ const SCHEMAS: Record<string, Schema> = {
         "What an answer by type or odds rests on, such as `schedule` or `history` for Qatar Airways, or `airline_statement` for a Virgin Australia number Qatar Airways flies."
       ),
       n_recent_observations: int(),
+      ...NEW_ROUTE(),
       reason: str("The answer in one sentence, or one for each leg beside `legs`."),
       cancelled: bool(
         "`true`: the flight, or the leg asked for, is listed as cancelled that date; no aircraft and no odds apply. Absent otherwise."
@@ -413,8 +426,9 @@ const SCHEMAS: Record<string, Schema> = {
       partner_note: PARTNER_NOTE(),
       confidence: str(),
       method: str("What the odds rest on."),
-      n_observations: int(),
+      n_observations: int(ODDS_FLIGHTS),
       n_recent_observations: int(),
+      ...NEW_ROUTE(),
       message: str("Set where the airline is answered by aircraft type."),
       page: orNull(
         str(
@@ -431,7 +445,8 @@ const SCHEMAS: Record<string, Schema> = {
       probability: num("0 to 1"),
       confidence: str(),
       method: str(),
-      n_observations: int(),
+      n_observations: int(ODDS_FLIGHTS),
+      ...NEW_ROUTE(),
       duration_hours: orNull(num()),
       confirmed: bool("From an aircraft already assigned, not from history."),
       typical_departure: str("Usual local departure, such as `8:15 AM`."),
@@ -540,7 +555,8 @@ const SCHEMAS: Record<string, Schema> = {
       ),
       operates_on_date: orNull(bool()),
       probability: orNull(num("0 to 1")),
-      n_observations: orNull(int()),
+      n_observations: orNull(int(ODDS_FLIGHTS)),
+      ...NEW_ROUTE(),
       confidence: orNull(str()),
       basis: { type: "string", enum: ["flight_history", "aircraft_type"] },
       enough_history: bool(),

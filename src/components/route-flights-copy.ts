@@ -70,10 +70,17 @@ export function oddsTone(row: RouteFlightRow): Tone {
  * "no flights logged": a departure can be logged on the route and still leave
  * nothing to weigh (DEN-COS UA6038 read "last seen 7:11 PM" with one departure
  * logged). */
-export function recentFlights(r: Pick<RouteFlightRow, "n_observations">): string {
+export function recentFlights(r: Pick<RouteFlightRow, "n_observations" | "n_planned">): string {
   const n = r.n_observations ?? 0;
   if (n === 0) return "too few flights on this route yet";
-  return `${fmt(n)}\u00a0recent\u00a0flight${n === 1 ? "" : "s"}`;
+  return flightsWeighed(n, r.n_planned).replaceAll(" ", "\u00a0");
+}
+
+/** "3 recent flights", or "1 recent flight and 2 assigned" where `planned` of
+ * the `n` are still to leave with a plane down to fly them. */
+export function flightsWeighed(n: number, planned = 0): string {
+  const flown = n - planned;
+  return `${fmt(flown)} recent flight${flown === 1 ? "" : "s"}${planned ? ` and ${fmt(planned)} assigned` : ""}`;
 }
 
 /** "mainline 737/787 fleet, per Alaska": a band's share, and whose count it is. */

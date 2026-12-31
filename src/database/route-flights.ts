@@ -370,6 +370,20 @@ export function getAllFlightLegs(db: Database, airline: string): RouteFlightLeg[
   return loggedLegs(db, airline, null);
 }
 
+/** The coming legs the log holds with a plane since swapped off them (SUPERSEDED_FUTURE_LEG). */
+export function getSupersededFutureLegs(
+  db: Database,
+  airline: string,
+  nowSec: number
+): Array<Pick<RouteFlightLeg, "tail_number" | "departure_airport" | "departure_time">> {
+  return db
+    .query(
+      `SELECT uf.tail_number, uf.departure_airport, uf.departure_time FROM flight_assignment_log uf
+       WHERE uf.airline = ? AND ${SUPERSEDED_FUTURE_LEG}`
+    )
+    .all(airline, nowSec) as ReturnType<typeof getSupersededFutureLegs>;
+}
+
 /**
  * A number's departures on a pair from local date `fromDate` on, newest first,
  * of one day the plane seen on it last, as outranks has it: the rows that left

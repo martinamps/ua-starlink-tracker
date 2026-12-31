@@ -19,6 +19,9 @@ export interface LegDraw {
   /** Last seen on the flight too long before it left to say this plane flew it
    * (seenNearDeparture), and not seen flying it. The odds weigh it all the same. */
   assigned?: true;
+  /** Still to leave, on the plane down to fly it. Only a route new to its number
+   * since the airline's move is priced on such (drawsSinceMove). */
+  planned?: true;
 }
 
 export interface LegWeighting {
@@ -41,8 +44,19 @@ export interface LegWeighting {
  */
 export const LEG_WEIGHTING: LegWeighting = { halfLifeDays: 7, priorStrength: 8, windowDays: 90 };
 
-/** Below this many draws on the leg, its odds are the share of its aircraft types. */
+/** Below this many departed draws on the leg, its odds are the share of its
+ * aircraft types (on a route new to its number, legEstimate's `average`). */
 export const LEG_MIN_DRAWS = 3;
+
+/**
+ * Flights at the average of its band that a route new to its number starts with.
+ * Without them one flight on a type that never has Starlink reads a flat 0%,
+ * and one on a type that always has it 100%. Replayed over the fifteen moves
+ * of September 2025 to October 2026 against the government's files, Express
+ * numbers seen only on such types since the move flew Starlink 4 to 6% of the
+ * time; half a flight says 4%. A whole one, or none, scored no better.
+ */
+export const NEW_ROUTE_AVERAGE_FLIGHTS = 0.5;
 
 export interface LegEstimate {
   /** Null when there are too few draws and no known type to fall back on. */
@@ -60,11 +74,19 @@ export function drawWeight(ageSec: number, w: LegWeighting): number {
   return 0.5 ** (Math.max(0, ageSec) / DAY / w.halfLifeDays);
 }
 
+/**
+ * `average`, for a route new to its number since the airline's move: the share
+ * of its band's flights with Starlink, or null where that isn't known. The own
+ * planes and the types' share then count from the first flight on, with
+ * NEW_ROUTE_AVERAGE_FLIGHTS of the average beside them, and flights still to
+ * leave count as today's. `enough` asks for LEG_MIN_DRAWS that have left.
+ */
 export function legEstimate(
   draws: readonly LegDraw[],
   familyShare: (family: string) => number | undefined,
   nowSec: number,
-  w: LegWeighting = LEG_WEIGHTING
+  w: LegWeighting = LEG_WEIGHTING,
+  average?: number | null
 ): LegEstimate {
   const since = nowSec - w.windowDays * DAY;
   let s = 0;
@@ -73,13 +95,19 @@ export function legEstimate(
   let mixWeight = 0;
   let mixShare = 0;
   let count = 0;
+  let flown = 0;
+  let flownWeight = 0;
   for (const d of draws) {
-    if (d.t < since || d.t > nowSec) continue;
+    if (d.t < since || (d.t > nowSec && !d.planned)) continue;
     count++;
     const wt = drawWeight(nowSec - d.t, w);
+    if (!d.planned) {
+      flown++;
+      flownWeight += wt;
+      n2 += wt * wt;
+    }
     s += d.equipped ? wt : 0;
     n += wt;
-    n2 += wt * wt;
     const share = familyShare(d.family);
     if (share !== undefined) {
       mixWeight += wt;
@@ -87,11 +115,14 @@ export function legEstimate(
     }
   }
   const prior = mixWeight > 0 ? mixShare / mixWeight : null;
-  const enough = count >= LEG_MIN_DRAWS;
-  const effective = n2 > 0 ? (n * n) / n2 : 0;
-  if (!enough) return { probability: prior, enough, effective, count };
+  const enough = flown >= LEG_MIN_DRAWS;
+  const effective = n2 > 0 ? (flownWeight * flownWeight) / n2 : 0;
+  if (count === 0 || (!enough && average === undefined))
+    return { probability: prior, enough, effective, count };
   const a = w.priorStrength;
-  return { probability: (s + a * (prior ?? s / n)) / (n + a), enough, effective, count };
+  const k = average == null ? 0 : NEW_ROUTE_AVERAGE_FLIGHTS;
+  const probability = (s + a * (prior ?? s / n) + k * (average ?? 0)) / (n + a + k);
+  return { probability, enough, effective, count };
 }
 
 /** The last two weeks against the last eight (the span the board charts),
