@@ -1,5 +1,5 @@
 import type React from "react";
-import { AHEAD_SHARES, aheadFigures } from "../airlines/ahead-shares";
+import { AHEAD_SHARES, aheadFigures, alaskaAheadFigure } from "../airlines/ahead-shares";
 import { type SiteConfig, lastUpdatedOwner, siteAirline } from "../airlines/registry";
 import { OPENAPI_PATH } from "../api/openapi";
 import { REPORTED_MAX_AGE_DAYS } from "../database/database";
@@ -22,7 +22,7 @@ import {
 } from "./check-flight/flight-score";
 import type { Link } from "./layout";
 import { PageHeader, PageShell, Section, independenceSentence } from "./layout";
-import { capitalize, longDate } from "./ui/format";
+import { capitalize, fmt, longDate } from "./ui/format";
 
 interface MethodologyPageProps {
   site: SiteConfig;
@@ -351,10 +351,25 @@ export const UA_FLIGHT_SCORE_PASSAGE = [
   "Both readings are United's site, not what passengers got on board.",
 ].join(" ");
 
+/** The same for Alaska's one type, whose count is small enough to say so. */
+function alaskaAheadPassage(nowSec: number): string[] {
+  const f = alaskaAheadFigure(nowSec);
+  if (!f?.near || !f.far) return [];
+  const times = ([lasted, scored]: readonly [number, number]) =>
+    `${fmt(lasted)} of ${fmt(scored)} times`;
+  return [
+    `Alaska often swaps the ${f.name}s we list with Starlink for planes without it. So for a flight planned on one ${f.from} hours or more ahead, the page says that a Starlink plane is planned, and that ${f.words} such flights left with Starlink. Closer to departure it says "Likely yes".`,
+    `We measured this from ${f.dates}, by comparing the plane we had named with the plane that left. ${f.from} hours or more ahead, the flight left with Starlink ${times(f.far)}; closer in, ${times(f.near)}. It counts if the plane that left was on our Starlink list, even if it wasn't the one planned. These are ${fmt(f.planes)} planes over a holiday week, so the true share could be anywhere from 5 to 7 in 10.`,
+    `We quote these figures for ${f.maxAgeDays} days after the last day they cover.`,
+  ];
+}
+
 /** What stands behind a flight page's "75% left with it": which days, how it
  * was counted, and which figure is an estimate. Each side goes with its figure
  * once that is too old to quote; none left, no passage. */
-export function aheadPassage(nowSec: number): string[] {
+export function aheadPassage(airline: string, nowSec: number): string[] {
+  if (airline === "AS") return alaskaAheadPassage(nowSec);
+  if (airline !== AHEAD_SHARES.airline) return [];
   const { yes, no, turning, noHours, maxAgeDays } = aheadFigures(nowSec);
   const types = `${turning.slice(0, -1).join(", ")} or ${turning[turning.length - 1]}`;
   const said = [
@@ -400,7 +415,7 @@ export default function MethodologyPage({
       ? "We last read the community spreadsheet on"
       : "We last pulled the fleet list on";
   const listingsRight = listingsCheckedSentence(Math.floor(Date.now() / 1000));
-  const ahead = aheadPassage(Math.floor(Date.now() / 1000));
+  const ahead = aheadPassage(cfg.code, Math.floor(Date.now() / 1000));
   const partners = cfg.programmePartners?.partners.map((p) => p.label).join(" and ");
 
   return (
@@ -478,7 +493,7 @@ export default function MethodologyPage({
         </Section>
       )}
 
-      {cfg.code === AHEAD_SHARES.airline && ahead.length > 0 && (
+      {ahead.length > 0 && (
         <Section title="How often a planned plane changes" id="planned-planes">
           <Prose>
             {ahead.map((said) => (

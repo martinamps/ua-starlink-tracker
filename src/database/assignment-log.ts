@@ -1494,6 +1494,9 @@ export interface SameDayAlternative {
   aircraft_type: string | null;
 }
 
+/** With when its schedule row was read, which the wire row leaves out. */
+export type SameDayAlternativeRow = SameDayAlternative & { last_updated: number };
+
 export interface SameDayAlternativesQuery {
   origin: string;
   destination: string;
@@ -1528,14 +1531,14 @@ export function getSameDayStarlinkAlternatives(
   db: Database,
   airlines: readonly string[],
   q: SameDayAlternativesQuery
-): SameDayAlternative[] {
+): SameDayAlternativeRow[] {
   const now = q.now ?? Math.floor(Date.now() / 1000);
   const windowSec = (q.windowH ?? 10) * 3600;
   const a = airlineIn(airlines, "uf.airline");
   const rows = db
     .query(
       `SELECT uf.flight_number, uf.departure_time, uf.tail_number, uf.airline,
-              sp.Aircraft AS aircraft_type,
+              uf.last_updated, sp.Aircraft AS aircraft_type,
               CASE WHEN ${equippedSql("sp")} THEN 0 ELSE 1 END AS non_starlink
        FROM upcoming_flights uf
        INNER JOIN starlink_planes sp ON sp.TailNumber = uf.tail_number
@@ -1551,11 +1554,11 @@ export function getSameDayStarlinkAlternatives(
       now,
       q.aroundUnix - windowSec,
       q.aroundUnix + windowSec
-    ) as (SameDayAlternative & { airline: string; non_starlink: number })[];
+    ) as (SameDayAlternativeRow & { airline: string; non_starlink: number })[];
 
   const exclude = new Set(q.exclude ?? []);
   const seenSlots = new Set<number>();
-  const out: SameDayAlternative[] = [];
+  const out: SameDayAlternativeRow[] = [];
   for (const r of rows) {
     if (!r.flight_number || CALLSIGN_SHAPED.test(r.flight_number)) continue;
     if (seenSlots.has(r.departure_time)) continue;
@@ -1573,6 +1576,7 @@ export function getSameDayStarlinkAlternatives(
       departure_time: r.departure_time,
       tail_number: r.tail_number,
       aircraft_type: r.aircraft_type ?? null,
+      last_updated: r.last_updated,
     });
   }
   const gap = (x: SameDayAlternative) => Math.abs(x.departure_time - q.aroundUnix);

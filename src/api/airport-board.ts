@@ -55,6 +55,8 @@ export interface AirportBoardDeparture {
   probably?: true;
   /** Listed, where our list alone counts the plane and no check can confirm it. */
   likely?: true;
+  /** Beside `likely`: too far ahead for the flight's own page to say that. */
+  planned?: true;
   /** A partner flies it (Hawaiian, on an Alaska number): no page for the plane here. */
   partner?: true;
 }
@@ -139,7 +141,7 @@ export function buildAirportBoard(
   nowSec = unixNow()
 ): AirportBoard {
   const zone = airportTimezone(airport);
-  const doubtOf = listedDoubtOf(cfg, reader);
+  const doubtOf = listedDoubtOf(cfg, reader, nowSec);
   const departures: AirportBoardDeparture[] = reader
     .getAirportStarlinkDepartures(airport)
     .filter((d) => d.departure_time >= nowSec)
@@ -417,9 +419,9 @@ export function airportMetaDescription(board: AirportBoard, max: number): string
   if (!next) return lead;
   const sentence = (opening: string, to: string, note = doubtNote(next)) =>
     `${opening} The next is ${next.flight_number} to ${to} on ${next.day} at ${next.time}${note}.`;
-  // Where the count itself says "likely", the next flight's own note repeats
-  // it, and goes before the sentence does.
-  const said = sharedDoubt(board.departures) === "likely";
+  // Where the count itself says "likely" or "planned", the next flight's own
+  // note repeats it, and goes before the sentence does.
+  const said = /likely|planned/.test(sharedDoubt(board.departures) ?? "");
   return (
     [
       sentence(lead, airportWithCode(next.destination)),
