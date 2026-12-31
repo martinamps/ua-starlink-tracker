@@ -10,6 +10,7 @@ import {
   airRowHtml,
   expandAir,
 } from "../../client/air-board";
+import { HELD_SEC } from "../../outlook/schedule-held";
 import type { FleetPulse } from "../../types";
 import { EARLY_LANDING_MIN, TAXI_OUT_MIN } from "../../utils/airborne-window";
 import { airportTimezone } from "../../utils/airport-tz";
@@ -290,8 +291,9 @@ export function InTheAir({
               <span>Now</span> <span>{span.end}</span>
             </p>{" "}
             <p className="text-xs text-muted mt-2 tabular-nums">
-              From now through the next {span.next}: peak {fmt(pulse.peak)}, low {fmt(pulse.trough)}{" "}
-              in the air at once.
+              From now through the next {span.next}: peak {fmt(pulse.peak)} in the air at once.
+              {pulse.through - pulse.asOf > HELD_SEC &&
+                " The far end reads low: its schedule is still filling in."}
             </p>
           </div>
         )}

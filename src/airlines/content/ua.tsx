@@ -208,8 +208,9 @@ export const content: AirlineContent = {
           <a href="/check-flight" className={LINK}>
             flight check
           </a>
-          . About two days before departure United assigns the aircraft and you get a yes or no.
-          Further out you get the odds, based on the planes that flight has used recently. The{" "}
+          . About two days before departure United assigns the aircraft and the answer is about that
+          plane. Further out you get the odds, based on the planes that flight has used recently.
+          The{" "}
           <a href="/chrome" className={LINK}>
             Chrome extension
           </a>{" "}
@@ -254,7 +255,7 @@ export const content: AirlineContent = {
               <a href="/route-planner" className={LINK}>
                 route planner
               </a>
-              . It ranks nonstop flights and one-stop connections by their chance of Starlink.
+              . It lists nonstops first, then connections by Starlink odds, stops and trip length.
               Express jets are far likelier to have it than mainline, so a connection on two Express
               jets can beat a mainline nonstop. Denver to Chicago nonstop is mainline, for example,
               while Denver to Aspen to Chicago is Express on both legs.
@@ -370,9 +371,8 @@ export const content: AirlineContent = {
             <>
               <p>
                 We combine fleet data from aviation data providers with flight schedules. For an
-                aircraft's Wi-Fi we go by our last check of it on united.com and by a community
-                fleet sheet. An aircraft we count before our checks have settled it is marked
-                "Probably". The{" "}
+                aircraft's Wi-Fi we go by our checks of united.com and by a community fleet sheet.
+                An aircraft we count before our checks have settled it is marked "Probably". The{" "}
                 <a href="/methodology" className={LINK}>
                   methodology page
                 </a>{" "}

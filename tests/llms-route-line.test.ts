@@ -32,13 +32,15 @@ describe("llms.txt's route line", () => {
     expect(line).not.toContain("we can name");
   });
 
-  test("on a site with no per-flight model says every row is priced by aircraft type", async () => {
-    // Alaska prices every row by its type or its chart (legOdds): no flight's
-    // own history is ever the source there.
+  test("on a site with no per-flight model says rows go by aircraft type and a leg's own departures", async () => {
+    // Alaska prices a row by its type or its chart, with the leg's own
+    // departures where they tell enough (legOdds, sightedLegShare).
     expect(AIRLINES.AS.flightHistoryModel).toBe(false);
     const line = routeLine(await llms(SITES.alaska.canonicalHost));
     expect(line).toContain("/route-planner/");
-    expect(line).toContain("with their Starlink odds (by aircraft type), departure time");
+    expect(line).toContain(
+      "with their Starlink odds (by aircraft type and, where we have seen enough, the flight's own recent departures), departure time"
+    );
     expect(line).not.toContain("own recent history");
   });
 

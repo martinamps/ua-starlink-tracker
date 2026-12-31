@@ -199,9 +199,12 @@ export default function RoutePlannerPage({
               // one seen beside a sibling under half equipped (oneKindSeen)
               // when only the best-equipped kind is.
               <p>
-                Odds come from the aircraft type, not from each flight's own history. On {shortName}
-                , a flight's number or route tells us the kind of aircraft that flies it, and its
-                odds follow the share of that kind with Starlink.
+                Odds come from the aircraft type
+                {cfg.officialTracker
+                  ? " and, where we have seen enough, the flight's own recent departures"
+                  : ", not from each flight's own history"}
+                . On {shortName}, a flight's number or route tells us the kind of aircraft that
+                flies it, and its odds start from the share of that kind with Starlink.
                 {!cfg.routeTypeRule &&
                   " Where we have seen more than one kind on a route, we show each kind's share, so go by the odds on each flight. Where we have seen only the best-equipped kind, we also give the share of a kind less than half equipped that may fly it too."}
               </p>
