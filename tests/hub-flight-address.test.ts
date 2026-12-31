@@ -464,12 +464,15 @@ describe("the form and the address bar", () => {
     // Flight 0 is no address, however it is typed; an unknown code moves nowhere.
     expect((await get(`/check-flight/SWA0/${SOON}`)).status).toBe(404);
     expect((await get(`/check-flight/RYR812/${SOON}`)).status).toBe(404);
-    // Volaris is listed with no fact of its own: its ICAO code moves nowhere.
-    // Wizz Air has facts, so its does.
-    expect((await get(`/check-flight/VOI12/${SOON}`)).status).toBe(404);
-    expect((await get(`/check-flight/WZZ12/${SOON}`)).headers.get("location")).toBe(
-      `https://${HUB}/check-flight/W612/${SOON}`
-    );
+    // Brands of a group entry move too: each has facts of its own.
+    for (const [icao, iata] of [
+      ["WZZ", "W6"],
+      ["VOI", "Y4"],
+      ["JAT", "JA"],
+    ])
+      expect((await get(`/check-flight/${icao}12/${SOON}`)).headers.get("location")).toBe(
+        `https://${HUB}/check-flight/${iata}12/${SOON}`
+      );
   });
 
   test("every check-any box reads a typed ICAO code's airline for its statement box", async () => {

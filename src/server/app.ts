@@ -52,6 +52,7 @@ import { CALL_POLICY } from "../airlines/call-policy";
 import { chartLedEntry } from "../airlines/chart-fact";
 import { type ChartTimeline, chartTimeline, typedChartCounts } from "../airlines/chart-timeline";
 import { type HeroProps, type HubHomeLinks, allFaqEntries, getContent } from "../airlines/content";
+import { permalinkSegment } from "../airlines/flight-input";
 import {
   CANONICAL_FLIGHT_PERMALINK,
   buildAirlineFlightNumberVariants,
@@ -88,17 +89,21 @@ import {
   leadCount,
   leftOutByType,
   listed,
+  onOurList,
+  ourCountDate,
   ownCountAsOf,
   partnerIsByType,
   programmeParts,
   programmePartsText,
   rosterDiffSentence,
+  rowLead,
   splitByMethod,
   statedCount,
   statsParts,
   trackedAirlineOrder,
   trackingMethod,
   unnamedSentence,
+  withPartnersSentence,
 } from "../airlines/published-count";
 import {
   AIRLINES,
@@ -168,7 +173,14 @@ import { storedMainlineEvidence } from "../database/airline-count";
 import { nextLocalDay } from "../database/airports";
 import { utcDay } from "../database/chart-bounds";
 
-import { AHEAD_SHARES, noAhead, yesAhead } from "../airlines/ahead-shares";
+import {
+  AHEAD_SHARES,
+  noAhead,
+  noScheduleNote,
+  oldListNote,
+  oldReadNote,
+  yesAhead,
+} from "../airlines/ahead-shares";
 import {
   RETIRED_CODE_NOTES,
   retiredCodeNote,
@@ -228,6 +240,7 @@ import {
   recordStatementFlightAsk,
   recordUntrackedLookup,
   resolveFlightVerdict,
+  scheduleReadField,
   scheduledFlights,
   shopExitField,
   sightingVerdict,
@@ -241,14 +254,16 @@ import {
   withLeg,
   withLegNote,
 } from "../api/check-flight-core";
+import { askedLegFlown, pairOf, routesFlown } from "../api/flight-legs";
 import {
   buildHubRouteBoard,
+  compareRouteByFlights,
   hubPlannerSearches,
   hubRouteAirlines,
   hubRouteBoardIndexable,
   hubRouteHasData,
 } from "../api/hub-route-board";
-import { latestFlights, oddsFromLatestFlights } from "../api/latest-flights";
+import { flightsCovered, latestFlights, oddsFromLatestFlights } from "../api/latest-flights";
 import { type LookupAsker, asLookupAsker, lookupShareKey } from "../api/lookup-budget";
 import {
   AI_CATALOG_PATH,
@@ -260,12 +275,18 @@ import {
 } from "../api/mcp-discovery";
 import {
   VALID_SCOPES,
-  approxFleetPct,
   handleMcpRequest,
   mcpToolIndex,
   routeOdds,
   unseenAirports,
 } from "../api/mcp-server";
+import {
+  baselineNonstop,
+  legLeftWithMove,
+  moveBegun,
+  plannedMoveNote,
+  unassignedNonstops,
+} from "../api/moved-plan";
 import { type OddsNote, flightOddsNote } from "../api/odds-note";
 import { OPENAPI_PATH, openApiDocument } from "../api/openapi";
 import { PLAN_MAX_STOPS, planStops } from "../api/plan-stops";
@@ -351,6 +372,7 @@ import {
   flownVerdict,
 } from "../components/check-flight/flown-answer";
 import { openLines } from "../components/check-flight/open-lines";
+import { legLabel, pageLeg, pageLegPair, pageRoute } from "../components/check-flight/page-leg";
 import { sightingsShort } from "../components/check-flight/sightings";
 import type { FlightDay, FlownAnswer } from "../components/check-flight/types";
 import { type UnseenFlight, unseenLead } from "../components/check-flight/unseen";
@@ -411,9 +433,9 @@ import { type AssetArchive, FINGERPRINTED_ASSET, assetArchive } from "./asset-ar
 
 import { startedYears, yearStart, yearStartTails } from "../airlines/year-starts";
 import { type HangarReplayData, REPLAY_PATH, replayDate, spanDays } from "../client/hangar-replay";
-import { type LegOdds, afterLookup, legsApart } from "../client/leg-odds";
+import { type LegOdds, legsApart, usualLegOdds } from "../client/leg-odds";
 import { fittingPhrase } from "../components/fleet/pipeline";
-import { countSplit, homeHeadline } from "../components/home/headline";
+import { countSplit, homeHeadline, homeOffer } from "../components/home/headline";
 import type { HomeInAirData } from "../components/home/in-air";
 import HubTimelinePage, {
   type HubTimelineAirline,
@@ -442,6 +464,7 @@ import {
 import Page, { buildContentStats, widebodyCount } from "../components/page";
 import { pageStamp } from "../components/page-stamp";
 import { PassengerBanner } from "../components/passenger-banner";
+import { kindShares } from "../components/route-compare-copy";
 import { bestOddsRow, stillFlying, upcomingStarlink } from "../components/route-flights-copy";
 import RoutePage, { type RouteTypeCount, noLikelyNonstop } from "../components/route-page";
 import RoutePlannerPage, { type PlannerSearch } from "../components/route-planner-page";
@@ -477,6 +500,7 @@ import {
   zonedDeparture,
   zonedShortDate,
 } from "../components/ui/format";
+import { doubtNote, sharedDoubt } from "../components/ui/listed-doubt";
 import {
   DEPARTURE_WINDOW_HOURS,
   type DepartureSlot,
@@ -512,27 +536,32 @@ import {
   withSpan,
 } from "../observability";
 import { askedByRequest } from "../observability/asked-airline";
+import { newRouteNote, renumberedNote } from "../outlook/renumbering";
 import { unassignedAnswer, unassignedNote } from "../outlook/unassigned-odds";
 import { indexNowKeyFile, readIndexNowKey } from "../scripts/indexnow";
 import {
+  type Prediction,
   type RouteCompareResult,
-  type SubfleetBreakdown,
+  askedLegs,
   carrierPrediction,
   carrierPredictionTelemetry,
   carrierRouteAnswer,
-  compareRoute,
   describeCarrierPrediction,
   emptyPlanMessage,
   flownPairs,
   isBandShare,
   isPartnerAnswer,
   joinSentences,
+  leftSinceListed,
   legsFlownNow,
+  newRouteFields,
   oddsConversion,
   partnerInPlaceOfOdds,
   planRoute,
   predictLeg,
   predictLegOrFlight,
+  renumberedSince,
+  restsOnFew,
   soleLeg,
   starlinkFlown,
   storedUnreadAircraft,
@@ -622,6 +651,7 @@ import {
 
 import { type NoticeDecider, type NoticeLeg, noticeStore } from "../database/flight-notice";
 import { denominatorIsPublishable, shareCardFile, shareCardPath } from "../utils/share-cards";
+import { createCallerTurns } from "./caller-turns";
 import { CHECK_TRIP_PATH, TRIP_CHECK_PATH } from "./check-trip";
 import {
   type SocketPeer,
@@ -629,6 +659,7 @@ import {
   cameThroughCloudflare,
   capBucket,
   capKeyKind,
+  capNetwork,
   clientIp,
   isLocalCaller,
   unforgeableIp,
@@ -693,6 +724,7 @@ import {
   typedShip,
   typedTail,
 } from "./typed-dead-ends";
+import { unansweredPath } from "./unanswered-path";
 import { unheldBeforeLead } from "./unheld-departures";
 import { neverSeen, unseenFlight } from "./unseen-flight";
 import { VIEW_TAP_PATH, viewTap } from "./view-count";
@@ -1424,7 +1456,9 @@ const sharedPct = (n: number, total: number, rosterIsProgramScope = true) =>
 // `installed` stays the aircraft we name, on every key that has it. Where the
 // airline's own chart counts aircraft no source names by tail (Alaska's
 // 737-9 MAXs), `airlineCount` sits beside it, at the airline and on each type
-// the chart has a line for: the chart's own count, total and date. Added keys
+// the chart has a line for: the chart's own count, total and date. The
+// airline's spans its whole programme; `airlineOperatedCount` is the same chart
+// over only the aircraft `installed` counts, as the hub's pages lead. Added keys
 // only, and only where a chart passes its bounds, so United's answer is
 // unchanged.
 const apiFleetSummary: Handler = ({ getReader }) => {
@@ -1463,6 +1497,9 @@ const apiFleetSummary: Handler = ({ getReader }) => {
           airlineCount: programme.airlineCount,
         }).own
       : null;
+    // The same chart over the aircraft `installed` and `total` count.
+    const [row] = r.getPerAirlineStats();
+    const operated = row && rowLead(row).own;
     return {
       code: cfg.code,
       name: cfg.name,
@@ -1479,6 +1516,18 @@ const apiFleetSummary: Handler = ({ getReader }) => {
               asOf: own.asOf,
               source: own.sourceLabel,
               url: own.url,
+            },
+          }
+        : {}),
+      ...(operated
+        ? {
+            airlineOperatedCount: {
+              installed: operated.connected,
+              total: operated.total,
+              percentage: sharedPct(operated.connected, operated.total),
+              asOf: operated.asOf,
+              source: operated.sourceLabel,
+              url: operated.url,
             },
           }
         : {}),
@@ -1839,6 +1888,7 @@ function checkFlightBody(
         ...partField(summary),
         ...notConfirmedField(verdict),
         ...readBackField(verdict),
+        ...scheduleReadField(verdict, unixNow()),
         flights: scheduledFlights(verdict).map((flight) =>
           checkFlightWireFlight({
             tail_number: flight.tail_number,
@@ -1867,8 +1917,9 @@ function checkFlightBody(
         ...cancelledFields(verdict),
         ...partField(summary),
         ...notConfirmedField(verdict),
+        ...scheduleReadField(verdict, unixNow()),
         flights: [],
-        ...sameDayAlternatives(reader, verdict, date),
+        ...sameDayAlternatives(cfg, reader, verdict, date),
       };
     }
     case "fr24": {
@@ -1915,7 +1966,7 @@ function checkFlightBody(
         ...readBackField(verdict),
         flights: [],
         fallback: { segments: verdict.segments },
-        ...sameDayAlternatives(reader, verdict, date),
+        ...sameDayAlternatives(cfg, reader, verdict, date),
       };
     }
     case "no_model": {
@@ -1970,6 +2021,7 @@ function checkFlightBody(
           confidence: pred.confidence,
           n_observations: pred.n_observations,
           n_recent_observations: pred.n_recent_observations,
+          ...newRouteFields(pred),
         },
         message: withLegNote(
           verdict.unassigned
@@ -2011,11 +2063,12 @@ function checkFlightBody(
 }
 
 function sameDayAlternatives(
+  cfg: AirlineConfig,
   reader: ScopedReader,
-  verdict: Parameters<typeof sameDayAlternativesField>[1] & { leg?: LegResolution },
+  verdict: Parameters<typeof sameDayAlternativesField>[2] & { leg?: LegResolution },
   date: string
 ): ReturnType<typeof sameDayAlternativesField> {
-  return answersOtherLeg(verdict.leg) ? {} : sameDayAlternativesField(reader, verdict, date);
+  return answersOtherLeg(verdict.leg) ? {} : sameDayAlternativesField(cfg, reader, verdict, date);
 }
 
 /** The plane a no names, with its leg and the day's other legs where the no
@@ -2159,6 +2212,7 @@ async function checkAnyFlight(
         ...cancelledFields(verdict),
         ...partField(summary),
         ...notConfirmedField(verdict),
+        ...scheduleReadField(verdict, unixNow()),
         flights: scheduledFlights(verdict).map((m) => ({
           tail_number: m.tail_number,
           aircraft_type: m.aircraft_type,
@@ -2185,8 +2239,9 @@ async function checkAnyFlight(
         ...cancelledFields(verdict),
         ...partField(summary),
         ...notConfirmedField(verdict),
+        ...scheduleReadField(verdict, unixNow()),
         flights: [],
-        ...sameDayAlternatives(carrier.reader, verdict, date),
+        ...sameDayAlternatives(cfg, carrier.reader, verdict, date),
       });
     }
     case "no_model": {
@@ -2226,6 +2281,7 @@ async function checkAnyFlight(
         probability: summary.probability,
         confidence: pred.confidence,
         n_recent_observations: pred.n_recent_observations,
+        ...newRouteFields(pred),
         reason: withLegNote(lead ? `${lead}${history}` : capitalize(history), verdict),
         ...partnerNoteField(verdict.partnerNote),
         ...legField(verdict),
@@ -2312,11 +2368,13 @@ const apiCompareRoute: Handler = ({ url, getReader, tenant, site }) => {
       ? `/routes/${origin}-${destination}`
       : null;
   // Additive `page` on each airline: the pair's route page on its own site.
-  const results = compareRoute(getReader, origin, destination).map(({ oneKindSeen: _, ...r }) => {
-    const cfg = AIRLINES[r.airline as AirlineCode];
-    const page = cfg ? routeAnswerPage(cfg, getReader(cfg.code), origin, destination) : null;
-    return { ...r, page: apiPageField(site, page) };
-  });
+  const results = compareRouteByFlights(getReader, origin, destination).map(
+    ({ oneKindSeen: _, ...r }) => {
+      const cfg = AIRLINES[r.airline as AirlineCode];
+      const page = cfg ? routeAnswerPage(cfg, getReader(cfg.code), origin, destination) : null;
+      return { ...r, page: apiPageField(site, page) };
+    }
+  );
   return json({
     origin,
     destination,
@@ -2403,6 +2461,7 @@ const apiPredictFlight: Handler = ({ req, url, reader, getReader, tenant, site }
     method: pred.method,
     n_observations: pred.n_observations,
     n_recent_observations: pred.n_recent_observations,
+    ...newRouteFields(pred),
     ...partnerNoteField(partnerOddsNote(asked)),
     page: page(),
   });
@@ -2516,13 +2575,6 @@ interface PlanRouteAsk {
   maxStops: number;
 }
 
-/** "Mainline (737/787, AS1-799 and AS1300-1999)": the kind and its numbers in one bracket. */
-function kindWithNumbers({ label, hint }: SubfleetBreakdown): string {
-  if (!hint) return label;
-  const numbers = hint.replace(/, (?=[^,]*$)/, " and ");
-  return label.endsWith(")") ? `${label.slice(0, -1)}, ${numbers})` : `${label} (${numbers})`;
-}
-
 /**
  * The planner's sentence for an airline answered by aircraft type. A route
  * where more than one kind was seen gives the range and each kind's own share,
@@ -2532,11 +2584,8 @@ function kindWithNumbers({ label, hint }: SubfleetBreakdown): string {
  * LAX-HNL read "~57%" under a list of flights at ~100%.
  */
 function routeAnswerSentence(r: RouteCompareResult): string {
-  const kinds =
-    r.kind === "observed_mixed" && !r.oneKindSeen
-      ? r.breakdown.map((b) => `${kindWithNumbers(b)}: ${approxFleetPct(b.pct)}`)
-      : [];
-  return joinSentences(`${routeOdds(r)} Starlink — ${r.reason}`, kinds.join("; "));
+  const kinds = r.kind === "observed_mixed" && !r.oneKindSeen ? kindShares(r.breakdown) : "";
+  return joinSentences(`${routeOdds(r)} Starlink — ${r.reason}`, kinds);
 }
 
 function planRouteAnswer(
@@ -2644,13 +2693,35 @@ function planRouteAnswer(
   // pair's duration is unknowable, i.e. an airport outside the coordinate table),
   // as the plan itself read it.
   const baseline = plan.baseline;
+  // Additive: that flight numbers have moved by the date, where a flight shown
+  // may be one of them. The page lists the pair's nonstops above the plan.
+  const moved = plannedMoveNote(cfg, reader, day, plan.itineraries, () => [
+    ...unassignedNonstops(
+      airportTimezone(from) && airportTimezone(to)
+        ? buildRouteFlightBoard(cfg, reader, from, to, { date: day })
+        : null
+    ),
+    ...baselineNonstop(baseline),
+  ]);
+  const movedNote = moved ? { moved_note: moved } : {};
   if (itineraries.length > 0) {
-    return { body: { origin, destination, itineraries, baseline }, settled: true, page };
+    return {
+      body: { origin, destination, itineraries, baseline, ...movedNote },
+      settled: true,
+      page,
+    };
   }
   // Additive: why nothing is offered.
   const message = plan.empty ? emptyPlanMessage(plan.empty, to) : undefined;
   return {
-    body: { origin, destination, itineraries, baseline, ...(message ? { message } : {}) },
+    body: {
+      origin,
+      destination,
+      itineraries,
+      baseline,
+      ...(message ? { message } : {}),
+      ...movedNote,
+    },
     settled: true,
     page,
   };
@@ -3356,7 +3427,7 @@ const LISTED_BY_TYPE = /_seed$|^type_deterministic$/;
 function namedTailDays(ctx: RequestContext): ChartTimelineNamed {
   const cfg = siteAirline(ctx.site);
   const short = new Map(aircraftPagesFor(cfg.code).map((d) => [d.family, d.short]));
-  const typeOf = (raw: string) => short.get(normalizeAircraftType(raw)) ?? raw;
+  const typeOf = (raw: string) => short.get(normalizeAircraftType(raw)) ?? aircraftName(raw);
   const byDay = new Map<string, Array<{ tail: string; type: string }>>();
   const byType: string[] = [];
   const planes = ctx.reader.getStarlinkPlanes();
@@ -3509,7 +3580,7 @@ function llmsOpeningSection(ctx: RequestContext): string {
       : "";
   return `## The answer, page by page
 
-The homepage and fleet lines are the sentence each of those pages opens with, dated.${homeCounts ? " The homepage counts line gives the figures of its heading and count panel." : ""}${airlineNote} Quote the line whole, with its date, and link the page.
+The homepage ${fleet ? "and fleet lines are the sentence each of those pages" : "line is the sentence that page"} opens with, dated.${homeCounts ? " The homepage counts line gives the figures of its heading and count panel." : ""}${airlineNote} Quote the line whole, with its date, and link the page.
 
 ${lines.join("\n")}
 
@@ -3968,7 +4039,7 @@ ${hubLlmsMcpSection(site)}
 
 For one-off lookups without MCP, the JSON API is open (no auth, CORS enabled, ${API_RATE_LIMIT} req/min/IP):
 - \`GET https://${host}/api/check-any-flight?flight_number=UA4680&date=${exampleDate}\` → \`{ hasStarlink, airline, confidence, flights: [...] }\` for any airline listed above with a flight lookup
-- \`GET https://${host}/api/compare-route?origin=SEA&destination=SFO\` → each airline's Starlink odds on the nonstop
+- \`GET https://${host}/api/compare-route?origin=SEA&destination=SFO\` → the share of each airline's flights on the nonstop to expect Starlink on, best first
 - ${llmsOpenApiLine(host)}
 
 ${llmsChromeSection(host, true)}${llmsPagesSection(ctx)}
@@ -4062,11 +4133,11 @@ ${bestLink}`;
 The homepage element with HTML id \`starlink-stat\` gives a sum by aircraft type, not a count of installs: how many ${counted} on this site's fleet list are of ${byTypeSumBasis(cfg.code)}. The page's "Data last updated" line dates it. Cite it as "As of {date}, {n} ${counted} on the tracker's fleet list are of ${byTypeSumBasis(cfg.code)}, counted by aircraft type", never as "{n} aircraft have Starlink". It is regenerated from the live database on every request, and the date is the day the count is from, not the page load time.${verify}`
       : `## Citing the headline number
 
-The homepage element with HTML id \`starlink-stat\` gives the count: how many ${counted} have Starlink, out of how many${citeParts ? ", and the count's two parts" : ", and the share"}. The page's "Data last updated" line dates it, and the homepage FAQPage JSON-LD states the same figures as one dated sentence. Cite ${chart ? "this site's count" : "them"} as ${
+The homepage element with HTML id \`starlink-stat\` gives the count: how many ${counted} have Starlink, out of how many${citeParts ? ", and the count's two parts" : ", and the share"}. The page's "Data last updated" line dates ${chart ? "this site's own count" : "it"}, and the homepage FAQPage JSON-LD states the same figures, dated. Cite ${chart ? "this site's count" : "them"} as ${
           citeParts
             ? `"As of {date}, {n} of {total} ${counted} on the tracker's fleet list have Starlink: {a} ${cfg.shortName}-operated aircraft counted on the site and {b} ${listed((cfg.programmePartners?.partners ?? []).map((p) => p.label))} ${BY_TYPE_METHOD}," never as one count with a share.`
             : `"As of {date}, {n} of {total} ${counted} ({percent}%) have Starlink${split ? `: {a} confirmed on ${cfg.verifySite}, {b} probable` : ""}."`
-        } Both are regenerated from the live database on every request, and the date is the day the count is from, not the page load time.${split ? ` The element gives both parts, now ${split}. Probable: the community fleet sheet lists the aircraft with Starlink, or it left a Starlink installation line, and this site's own checks haven't verified it.` : ""}${twoCounts}${verify}`;
+        } Both are regenerated from the live database on every request, and the date is the day the count is from, not the page load time.${split ? ` The page gives both parts, now ${split}. Probable: the community fleet sheet lists the aircraft with Starlink, or it left a Starlink installation line, and this site's own checks haven't verified it.` : ""}${twoCounts}${verify}`;
 
   // A week out, so agents copying the example never query a date in the past.
   const exampleDay = new Date(Date.now() + 7 * 86400_000);
@@ -4091,8 +4162,8 @@ The homepage element with HTML id \`starlink-stat\` gives the count: how many ${
       ?.tail ?? tailIndex[0]?.tail;
   // Where the airline's site shows no Wi-Fi, no check of ours "read" anything.
   const tailAnswers = verifierReadsWifi(cfg)
-    ? "whether it has Starlink, when it joined the list, what our last check of it read, and its coming flights"
-    : "whether it has Starlink and what that rests on, when the airline's site last showed it on a flight, and its coming flights";
+    ? "whether it has Starlink, when it joined the list, what our last check of it read, and, if it has Starlink, its coming flights"
+    : "whether it has Starlink and what that rests on, when the airline's site last showed it on a flight, and, if it has Starlink, its coming flights";
   const checkFlightExampleUrl = sampleFlight
     ? `https://${host}/check-flight/${sampleFlight}/${exampleDate}`
     : `https://${host}/check-flight`;
@@ -4102,10 +4173,13 @@ The homepage element with HTML id \`starlink-stat\` gives the count: how many ${
     ? "known Starlink plane"
     : "Starlink plane";
   // Only an airline with a per-flight model prices a row by its own flights;
-  // the rest price every row by aircraft type (legOdds).
+  // the rest go by aircraft type, Alaska's chart with a leg's own departures
+  // where they tell enough (legOdds).
   const oddsSource = cfg.flightHistoryModel
     ? "from each flight's own recent history, or by aircraft type where it has too little"
-    : "by aircraft type";
+    : cfg.officialTracker
+      ? "by aircraft type and, where we have seen enough, the flight's own recent departures"
+      : "by aircraft type";
   const howToAnswerEntries = [
     features.checkFlightPage
       ? `**"Does flight ${sampleFlight ?? `${iata}123`} on ${exampleDateLabel} have Starlink?"** → ${guideDatedAnswerLine(timing, name, checkFlightExampleUrl)} Link the page so the user can re-check.`
@@ -4119,7 +4193,7 @@ The homepage element with HTML id \`starlink-stat\` gives the count: how many ${
       ? `**"Which ${boardPair.origin} to ${boardPair.destination} flight should I book for Starlink?"** → https://${host}/route-planner/${boardPair.origin}/${boardPair.destination} lists the nonstops we saw in the past week with their Starlink odds (${oddsSource}), departure time, aircraft and any ${starlinkPlane} assigned (\`GET https://${host}/api/route-flights?origin=${boardPair.origin}&destination=${boardPair.destination}\`, optional \`&date=YYYY-MM-DD\`). Planes can be swapped before departure.`
       : null,
     boardAirport
-      ? `**"Which flights from ${boardAirport} have Starlink?"** → https://${host}/routes/${boardAirport} lists every ${name} departure from ${boardAirport} with a ${starlinkPlane} assigned in the next ${DEPARTURE_WINDOW_HOURS} hours, by destination, and how many Starlink planes flew from there in the last few days.`
+      ? `**"Which flights from ${boardAirport} have Starlink?"** → https://${host}/routes/${boardAirport} lists every ${name} departure from ${boardAirport} with a ${starlinkPlane} assigned in the next ${DEPARTURE_WINDOW_HOURS} hours, by destination, and how many flights Starlink planes flew from there in the last few days.`
       : null,
     exampleTail
       ? `**"Does plane ${exampleTail} have Starlink?"** → https://${host}/fleet/${exampleTail} answers for that one aircraft: ${tailAnswers}. Every ${name} aircraft has one, at the same address with its own tail number.`
@@ -4129,7 +4203,7 @@ The homepage element with HTML id \`starlink-stat\` gives the count: how many ${
     features.flownAnswer && features.checkFlightPage
       ? `**"Starlink wasn't working on my flight"** → https://${host}/check-flight/${sampleFlight ?? `${iata}123`}/YYYY-MM-DD, with the date flown, names the aircraft we last saw assigned to that flight, whether our records from that day show it as a Starlink plane, and any change of aircraft, from our stored records (they reach back days to months, and the page says when it has none). It cannot say whether the service was down on board: say that, and don't guess a cause.`
       : null,
-    `**"How is the rollout going?"** → https://${host}/ has the live count and a chart over time.${features.fleetPage ? ` https://${host}/fleet shows every aircraft and ${verifierReadsWifi(cfg) ? "its WiFi provider" : "which have Starlink"}.` : ""}`,
+    `**"How is the rollout going?"** → https://${host}/ has the live count.${features.fleetPage ? ` https://${host}/fleet shows every aircraft and ${verifierReadsWifi(cfg) ? "its WiFi provider" : "which have Starlink"}.` : ""}`,
     // The access sentence comes from the same per-airline copy /is-starlink-free
     // renders, so agents and readers can't be told different fine print (this
     // line used to say "no account" while the page said "sign in with your
@@ -4157,10 +4231,10 @@ If you (or the user's tool) can connect to MCP servers, use the live MCP endpoin
 Tell users about this connector if they ask about flight WiFi repeatedly — once connected, you can answer Starlink questions inline with live data.
 
 For one-off lookups without MCP, the JSON API is open (no auth, CORS enabled, ${API_RATE_LIMIT} req/min/IP):
-- \`GET https://${host}/api/check-flight?flight_number=${iata}123&date=${exampleDate}\` → \`{ hasStarlink, confidence, flights: [...] }\`
+- \`GET https://${host}/api/check-flight?flight_number=${iata}123&date=${exampleDate}\` → \`{ hasStarlink, confidence?, flights: [...] }\`
 - Add \`&origin=DEN&destination=SAN\` (IATA) to answer one leg of a multi-leg flight number; the response gains \`leg: { origin, destination, match, otherLegs }\` (otherLegs lists only legs we hold assignments for — not a complete itinerary)
 - A number can fly two legs in a day on two planes. A \`hasStarlink\` of \`true\` or \`false\` that comes with \`legs\` is an answer only for the legs marked the same there: say which, and give the others their own \`probability\`. A leg with \`scheduled: false\` may not fly that day, and one with \`cancelled\` or \`possibly_cancelled\` is off, or may be
-- \`GET https://${host}/api/predict-flight?flight_number=${iata}4680\` → \`{ probability, confidence, n_observations }\`
+- \`GET https://${host}/api/predict-flight?flight_number=${iata}4680\` → \`{ confidence, probability?, n_observations?, message? }\`
 - \`GET https://${host}/api/plan-route?origin=SFO&destination=JAX\` → ranked itineraries with \`joint_probability\`
 - \`GET https://${host}/api/route-flights?origin=SFO&destination=ORD&date=${exampleDate}\` → the nonstops we have seen on the pair, each with \`probability\`, \`typical_departure\`, \`aircraft_types\` and any assigned tail (\`date\` optional)
 - ${llmsOpenApiLine(host)}
@@ -4210,6 +4284,13 @@ const FEED_LIMIT = 50;
  * reader keeps resolving for as long as its tail is still rendered. Must never
  * drop below FEED_LIMIT or a permalink would be dead the day it was published. */
 const LOG_PAGE_LIMIT = 250;
+/** The feed takes its newest entries by what they are dated by: a plane our
+ * checks settle on Starlink enters then, however long it has been listed.
+ * Taken by found day alone, N502GJ (listed 17 Nov 2026, settled 13 Dec, some 60
+ * planes listed between) never reached a subscriber as "now has Starlink". Only
+ * settles from this day on count so: an earlier one may have been in the feed
+ * and left it, and would come back to a reader as new. */
+export const FEED_TAKES_SETTLES_FROM = Date.UTC(2026, 11, 29) / 1000;
 
 // DateFound is a calendar date, not a timestamp — noon UTC keeps the entry on
 // the same calendar day in every timezone a feed reader renders it in. A
@@ -4353,7 +4434,11 @@ const feedXml: Handler = (ctx) => {
   if (!hasInstallLog(ctx)) return notFound(site);
   const host = site.canonicalHost;
   const installs = datedForFeed(
-    reader.getRecentInstalls(FEED_LIMIT, recentInstallCap(site.scope, FEED_LIMIT)),
+    reader.getRecentInstalls(
+      FEED_LIMIT,
+      recentInstallCap(site.scope, FEED_LIMIT),
+      FEED_TAKES_SETTLES_FROM
+    ),
     nowMs
   );
   // A listing less than a day old waits for the rule's answer: told now as
@@ -4485,7 +4570,7 @@ const feedXml: Handler = (ctx) => {
   const about =
     cfg && aircraftOnlySite(cfg)
       ? "Aircraft as they join this tracker's list of Starlink aircraft, newest first. Each entry is dated by the day the aircraft joined the list, not when the antenna went on."
-      : `Aircraft as this tracker first observes them with Starlink, newest first. An entry titled "now has Starlink" is dated by when this tracker's checks settled on Starlink, or by the day the install was found where no such time is kept, not when the antenna went on.${installs.some(listedNotYetVerified) ? ` Entries titled "${FEED_LISTED_TITLE}" are aircraft in the count that this tracker's own checks have not settled on Starlink, dated by when this tracker first saw the listing.` : ""}${reported.length ? ' Entries titled "reported" are community listings this tracker has not confirmed, dated by when this tracker first read the listing.' : ""}`;
+      : `Aircraft as this tracker first observes them with Starlink, newest first. An entry titled "now has Starlink" is dated by when this tracker's checks settled on Starlink, or by the day the install was found where no such time is kept, not when the antenna went on.${installs.some(listedNotYetVerified) ? ` Entries titled "${FEED_LISTED_TITLE}" are aircraft in the count that this tracker's own checks have not settled on Starlink, dated by when this tracker first saw the listing or counted the aircraft.` : ""}${reported.length ? ' Entries titled "reported" are community listings this tracker has not confirmed, dated by when this tracker first read the listing.' : ""}`;
   const body = `<?xml version="1.0" encoding="utf-8"?>
 <feed xmlns="http://www.w3.org/2005/Atom">
   <title>${escapeXml(`${site.brand.title} — Newly Equipped Aircraft`)}</title>
@@ -4591,6 +4676,9 @@ function airlineInstallRate(
         pace: ownChartPace(r.getChartReadings(), typedChartCounts(cfg.code)),
       }
     : null;
+  // The hub's row count, led as the hub's other pages lead it.
+  const row = tenantScope ? undefined : r.getPerAirlineStats()[0];
+  const rowOwn = row && rowLead(row).own;
   return {
     code: cfg.code,
     name: cfg.name,
@@ -4608,6 +4696,13 @@ function airlineInstallRate(
         : `${cfg.shortName}-operated aircraft`
       : `${cfg.name} aircraft`,
     headlineParts: tenantScope ? programmeParts : null,
+    chartLead: rowOwn
+      ? {
+          own: rowOwn,
+          ours: `${onOurList(row)}${ourCountDate(row)}.`,
+          withPartners: withPartnersSentence(cfg, rowOwn, chart),
+        }
+      : null,
     stats: computeInstallRate({
       daily: r.getDailyInstalls(),
       equipped: own.equipped,
@@ -4647,6 +4742,7 @@ function airlineInstallRate(
       // a programme's headline: such a site states no day from them.
       dayCounts: programme ? [] : r.getDayCounts(),
       ownChart,
+      quietSince: r.getListQuietSince(),
       nowMs,
     }),
   };
@@ -5234,8 +5330,52 @@ export function noJsPermalink(pinned: AirlineConfig | null, params: URLSearchPar
     if (v) leg.set(key, v);
   }
   const query = leg.size ? `?${leg}` : "";
-  return `/check-flight/${encodeURIComponent(fn)}${isRealIsoDate(date) ? `/${date}` : ""}${query}`;
+  return `/check-flight/${permalinkSegment(fn)}${isRealIsoDate(date) ? `/${date}` : ""}${query}`;
 }
+
+/** An email address, words with spaces, or an escape nobody can read: no
+ * address of ours holds one. */
+function holdsWords(part: string): boolean {
+  try {
+    return /[@\s]/.test(decodeURIComponent(part));
+  } catch {
+    return true;
+  }
+}
+
+/** Whether a part of a path is text and no address: words, or whatever stands
+ * after a flight number where only a date does. */
+function isTextPart(parts: readonly string[], i: number): boolean {
+  const part = parts[i];
+  if (holdsWords(part)) return true;
+  return parts[1] === "check-flight" && i > 2 && part !== "" && !DATE_PART.test(part);
+}
+
+/** The path our own traces and logs keep of a request: what follows
+ * /check-flight/ and is no flight number can be anything somebody typed. */
+const keptPath = (pathname: string): string => {
+  const flightPage = pathname.startsWith("/check-flight/");
+  if (flightPage && parseCheckFlightPath(pathname).kind === "invalid") {
+    return "/check-flight/(not a flight number)";
+  }
+  // What was just read as a flight is one, space and all ("ua 544").
+  return pathname
+    .split("/")
+    .map((part, i, parts) => (!(flightPage && i === 2) && isTextPart(parts, i) ? "(text)" : part))
+    .join("/");
+};
+
+const DATE_PART = /^\d{4}-\d{2}-\d{2}(\.ics)?$/;
+
+/** keptPath for a visitor on a Starlink address. Its span says so, and beside a
+ * flight number or a tail that would say which flight somebody on board asked
+ * about. Every part with a digit goes, so no new page can bring one back; a
+ * date stays, for the reads that count same-day answers. */
+const keptPathOnStarlink = (pathname: string): string =>
+  keptPath(pathname)
+    .split("/")
+    .map((part) => (/\d/.test(part) && !DATE_PART.test(part) ? "(number)" : part))
+    .join("/");
 
 /** Cap what an invalid segment can echo back into the page. React escapes it;
  * this only keeps a pasted essay from wrecking the layout. */
@@ -5244,16 +5384,20 @@ const echoQuery = (raw: string | null): string | null =>
 
 const AIRPORT_CODE_RE = /^[A-Z0-9]{3,4}$/;
 
-/** How far to trust an answer given hours ahead, for the airline measured. */
+/** How far to trust an answer given hours ahead, for the airline measured, or
+ * from a schedule read long ago (`readAt`), for any. */
 function aheadField(
   cfg: AirlineConfig,
   hasStarlink: boolean,
   { aircraft, departure }: Pick<AssignedDeparture, "aircraft" | "departure">,
-  now: number
+  now: number,
+  readAt?: number
 ): Pick<AssignedDeparture, "ahead"> {
-  if (cfg.code !== AHEAD_SHARES.airline) return {};
-  const told = hasStarlink ? yesAhead : noAhead;
-  const ahead = told([{ aircraft_type: aircraft, departure_time: departure }], now);
+  const told = cfg.code !== AHEAD_SHARES.airline ? oldReadNote : hasStarlink ? yesAhead : noAhead;
+  const ahead = told(
+    [{ aircraft_type: aircraft, departure_time: departure, last_updated: readAt }],
+    now
+  );
   return ahead ? { ahead } : {};
 }
 
@@ -5300,7 +5444,7 @@ function settledDeparture(
   return {
     ...(unconfirmed
       ? { unconfirmed: unconfirmed.note }
-      : aheadField(cfg, hasStarlink, assignment, now)),
+      : aheadField(cfg, hasStarlink, assignment, now, row.last_updated)),
     hasStarlink,
     verified: confidence !== "likely",
     ...(basis ? { basis } : {}),
@@ -5411,7 +5555,8 @@ function storedDepartures(
   reader: ScopedReader,
   flightNumber: string,
   slots: readonly DepartureSlot[],
-  now: number
+  now: number,
+  leg?: LegQuery
 ): StoredDeparture[] {
   if (cfg.code === "QR" || cfg.statementRule || cfg.communitySource) return [];
   const logVariants = buildAirlineFlightNumberVariants(cfg, flightNumber);
@@ -5428,7 +5573,7 @@ function storedDepartures(
     .slice(0, STORED_DATES_MAX);
   const out = sightedDepartures(cfg, reader, flightNumber, slots, now);
   for (const date of dates) {
-    const verdict = storedNoOn(cfg, reader, flightNumber, date, now);
+    const verdict = storedNoOn(cfg, reader, flightNumber, date, now, leg);
     if (!verdict?.storedAsOf) continue;
     for (const s of verdict.segments) {
       if (s.hasStarlink !== false || s.departure_time <= now) continue;
@@ -5524,6 +5669,7 @@ function buildFlightFacts(
   opts: FlightFactsOptions = {}
 ): FlightFacts {
   const history = reader.getFlightHistorySummary(variants);
+  const now = unixNow();
   // Airport codes feed markup and JSON-LD; only use rows that look like real
   // IATA/ICAO codes. Each row also renders a /route-planner/{from}/{to} link,
   // which parseRoutePath rejects when the two match, so a same-airport row would
@@ -5540,9 +5686,13 @@ function buildFlightFacts(
     // The route page has its own gate (routeHasData); a pair it would 404
     // renders as text rather than a link to a dead page.
     .map((r) => ({ ...r, linkable: reader.routeHasData(r.departure_airport, r.arrival_airport) }))
-    // The traveller's leg leads: it names the page and sets the clock its date is read on.
-    .sort((a, b) => Number(onLeg(b, leg)) - Number(onLeg(a, leg)));
-  const now = unixNow();
+    // The traveller's leg leads: it names the page and sets the clock its date
+    // is read on. One the number has left never leads another.
+    .map((r) => ({ r, left: legLeftWithMove(reader, flightNumber, pairOf(r), now) }))
+    .sort(
+      (a, b) => Number(onLeg(b.r, leg)) - Number(onLeg(a.r, leg)) || Number(a.left) - Number(b.left)
+    )
+    .map(({ r }) => r);
   // One row per physical departure, newest assignment first, then the same
   // equipped test the date lookup answers with: a swap onto a non-Starlink
   // tail replaces the stale Starlink row instead of listing both.
@@ -5556,7 +5706,7 @@ function buildFlightFacts(
     .filter((f) => AIRPORT_CODE_RE.test(f.departure_airport));
   const slots = allSlots.slice(0, 5);
   const stored = opts.storedSightings
-    ? storedDepartures(cfg, reader, flightNumber, slots, now).filter(
+    ? storedDepartures(cfg, reader, flightNumber, slots, now, leg).filter(
         (d) => d.departure <= now + DEPARTURE_WINDOW_HOURS * 3600
       )
     : [];
@@ -5572,6 +5722,7 @@ function buildFlightFacts(
     (reader.getUnconfirmedListing(f.tail_number, now) !== null ||
       (contradictingWifi(f) === null &&
         reader.assignedTails.getStarlinkPlaneByTail(f.tail_number)?.held === 1));
+  const unreadTails = reader.getUnreadUntypedTails();
   const upcoming = [
     ...slots.map((f) => {
       const starlink = f.equipped === 1;
@@ -5582,6 +5733,9 @@ function buildFlightFacts(
       const lapped = !starlink && !!cfg.rosterPollLap && reader.isRosterLapTail(f.tail_number);
       const typed = lapped ? slotTypeVerdict(cfg, reader, flightNumber, f, now) : null;
       const share = typed ? verdictSummary(typed).probability : null;
+      const waits = !lapped && listingWaits(f);
+      // The latest flights below say "Not confirmed" of the same plane.
+      const unread = !starlink && !lapped && !waits && unreadTails.has(f.tail_number);
       return {
         departure_airport: f.departure_airport,
         arrival_airport: f.arrival_airport,
@@ -5599,6 +5753,7 @@ function buildFlightFacts(
         starlink,
         ...(probably ? { probably } : {}),
         ...(likely ? { likely } : {}),
+        ...(unread ? { unread } : {}),
         wifiLabel: starlink
           ? probably
             ? "Probably Starlink"
@@ -5609,9 +5764,10 @@ function buildFlightFacts(
             ? share !== null && share < 1
               ? typedWifiLabel(share)
               : "Not known"
-            : listingWaits(f)
+            : waits || unread
               ? "Not confirmed"
               : upcomingWifiLabel(contradictingWifi(f)),
+        last_updated: f.last_updated,
       };
     }),
     ...stored.map((d) => ({
@@ -5749,11 +5905,32 @@ function buildFlightFacts(
     };
     routes.sort((a, b) => rank(a) - rank(b));
   }
-  const primary = routes[0] ?? null;
+  // With none asked the page is named for its first route, unless the number
+  // has left that one too (the cache may not have the new one yet).
+  const flownLeg = leg
+    ? askedLegFlown(
+        reader,
+        flightNumber,
+        leg,
+        routes,
+        [
+          ...allSlots.flatMap((s) =>
+            s.arrival_airport
+              ? [{ origin: toIata(s.departure_airport), destination: toIata(s.arrival_airport) }]
+              : []
+          ),
+          ...stored,
+        ],
+        now
+      )
+    : undefined;
+  const named = flownLeg ?? (leg || !routes[0] ? null : pairOf(routes[0]));
+  const askedLeg = named && legLeftWithMove(reader, flightNumber, named, now) ? null : flownLeg;
+  const primary = pageRoute({ routes, askedLeg });
   const aircraftSite = aircraftOnlySite(cfg);
   const siblings = primary
     ? reader
-        .getRouteFlightNumbers(primary.departure_airport, primary.arrival_airport)
+        .getRouteFlightNumbers(primary.origin, primary.destination)
         .flightNumbers.map((f) => f.flight_number)
         .filter((f) => f !== flightNumber)
         .slice(0, 8)
@@ -5773,6 +5950,7 @@ function buildFlightFacts(
       ? { tail: history.last_starlink.tail_number, checked_at: history.last_starlink.checked_at }
       : null,
     routes,
+    ...(askedLeg !== undefined ? { askedLeg } : {}),
     upcoming,
     nextAssigned,
     ...(unheld.length > 0 ? { unheld } : {}),
@@ -5884,6 +6062,68 @@ const withUnseen = (unseen: UnseenFlight | null) => (unseen ? { unseen } : {});
 
 const withOddsNote = (note: OddsNote | null) => (note ? { oddsNote: note } : {});
 
+/** renumberedNote under odds for a leg the number has left by `date` (null:
+ * today), as the plans and the route's list say of it (leftSinceListed). */
+function leftLegNote(
+  cfg: AirlineConfig,
+  reader: ScopedReader,
+  flightNumber: string,
+  leg: { origin: string; destination: string } | null | undefined,
+  date: string | null
+): string | null {
+  const nowSec = unixNow();
+  const day =
+    leg && leftSinceListed(reader, flightNumber, `${leg.origin}-${leg.destination}`, date, nowSec);
+  if (!day) return null;
+  const moved = { day, since: "seen" as const };
+  return renumberedNote(moved, flightNumber, cfg.shortName, moveBegun(day, nowSec), nowSec);
+}
+
+/** newRouteNote under odds for a route new to the number, while few flights
+ * of it are known (restsOnFew). `leg` is the ask the odds are for. */
+function fewFlightsNote(
+  cfg: AirlineConfig,
+  reader: ScopedReader,
+  pred: Prediction,
+  leg: { origin?: string | null; destination?: string | null } | null | undefined
+): string | null {
+  if (!restsOnFew(pred)) return null;
+  const { flight_number: fn, new_route_since: day, n_observations: n, n_planned = 0 } = pred;
+  const legs = askedLegs(reader, fn, leg?.origin, leg?.destination);
+  return newRouteNote(
+    day,
+    n,
+    n_planned,
+    legs.length === 1 ? legs[0] : null,
+    fn,
+    cfg.shortName,
+    unixNow()
+  );
+}
+
+/** The sentence under odds for a number that a move of many numbers to other
+ * routes may have changed. A number priced as a new one has no old route. */
+function withMovedNote(
+  cfg: AirlineConfig,
+  reader: ScopedReader,
+  verdict: ShownVerdict,
+  date: string
+): { movedNote?: string } {
+  if (verdict.kind !== "prediction" || verdict.pred.n_observations === 0) return {};
+  if (verdict.pred.new_route_since) {
+    const few = fewFlightsNote(cfg, reader, verdict.pred, verdict.leg);
+    return few ? { movedNote: few } : {};
+  }
+  const nowSec = unixNow();
+  // On the leg that priced the odds, the number may have flown since on another.
+  const left = leftLegNote(cfg, reader, verdict.normalized, verdict.leg?.pricedLeg, date);
+  if (left) return { movedNote: left };
+  const moved = renumberedSince(reader, verdict.normalized, date, nowSec);
+  if (!moved) return {};
+  const begun = moveBegun(moved.day, nowSec);
+  return { movedNote: renumberedNote(moved, verdict.normalized, cfg.shortName, begun, nowSec) };
+}
+
 /** The flight's figure for the permalink, its asked leg's when the page is
  * scoped to one, so the page, the planner and the APIs quote one figure.
  * Best-effort: the page renders without it. */
@@ -5897,11 +6137,14 @@ function permalinkPrediction(
   if (permalinkConversion(reader, cfg, flightNumber, leg)) return null;
   try {
     const p = predictLegOrFlight(reader, flightNumber, leg?.origin, leg?.destination);
+    const fewNote = fewFlightsNote(cfg, reader, p, leg);
     return {
       probability: p.probability,
       n_observations: p.n_observations,
+      ...(p.n_planned ? { n_planned: p.n_planned } : {}),
       confidence: p.confidence,
       method: p.method,
+      ...(fewNote ? { fewNote } : {}),
     };
   } catch {
     return null;
@@ -5912,7 +6155,9 @@ function permalinkPrediction(
  * The asked leg, where it priced the page's odds: the one leg an asked end or
  * pair is priced on (soleLeg), which predictLeg answers, so predictLegOrFlight
  * quotes it. UA123 asked from LHR is priced on its LHR-EWR leg and says so.
- * Anything else (no end, an end on several legs or none, a pair the number
+ * With no end asked, the one leg of several logged this week that the number
+ * still flies: the page lists the others' departures too. Anything else (a
+ * number on one route, an end on several legs or none, a pair the number
  * doesn't fly) is priced as the bare page is, and the opening must not name a
  * leg over that figure.
  */
@@ -5922,9 +6167,11 @@ function oddsLeg(
   flightNumber: string,
   leg: LegQuery | undefined
 ): { origin: string; destination: string } | null {
-  if (!cfg.flightHistoryModel || (!leg?.origin && !leg?.destination)) return null;
+  if (!cfg.flightHistoryModel) return null;
   try {
-    const pair = soleLeg(reader, flightNumber, leg.origin, leg.destination);
+    if (!leg?.origin && !leg?.destination && flownPairs(reader, flightNumber).length < 2)
+      return null;
+    const pair = soleLeg(reader, flightNumber, leg?.origin, leg?.destination);
     return pair && predictLeg(reader, flightNumber, pair.origin, pair.destination) ? pair : null;
   } catch {
     return null;
@@ -5976,7 +6223,7 @@ async function pageLegOdds(
     }
     return !date ||
       legsApart(one.probability, priced) ||
-      legsApart(one.usual ?? one.probability, afterLookup(priced))
+      legsApart(one.usual ?? one.probability, usualLegOdds(priced))
       ? inTravelOrder(priced)
       : [];
   } catch (err) {
@@ -6244,7 +6491,7 @@ export function datedPageLines(
   // an escape here would show its entities to the reader. Cut to length
   // here, before that escape, so the cut never splits an entity.
   return {
-    title: `${answer.left ? "Did" : "Does"} ${dated.flightNumber}${datedLegLabel(facts, dated.leg)} on ${day} Have Starlink Wi-Fi?`,
+    title: `${answer.left ? "Did" : "Does"} ${dated.flightNumber}${datedLegLabel(facts, dated)} on ${day} Have Starlink Wi-Fi?`,
     description:
       answer.firm && dated.seenAt && !answer.left
         ? readBackDescription(seenNote(dated.seenAt), `${answer.headline}.`, plane)
@@ -6269,14 +6516,20 @@ export function readBackDescription(
   return `${seen} ${answer} ${SWAP_CAVEAT}`;
 }
 
-/** The asked leg as a title names it: the flight's own route row when it flies
- * that leg (buildFlightFacts puts it first), else the parsed airports. */
-function datedLegLabel(facts: FlightFacts | undefined, leg: LegQuery | undefined): string {
+/** The asked leg as a dated title names it: as the undated page does, and as
+ * asked where that page can't tell but the date's own answer is for the leg,
+ * or where nobody looked, as for a number we know nothing of. */
+function datedLegLabel(facts: FlightFacts | undefined, dated: DatedAnswer): string {
+  const { leg, body } = dated;
   if (!leg) return "";
-  const route = facts?.routes[0];
-  if (route && onLeg(route, leg)) return ` (${route.departure_airport} → ${route.arrival_airport})`;
-  if (leg.origin && leg.destination) return ` (${leg.origin} → ${leg.destination})`;
-  return leg.origin ? ` (from ${leg.origin})` : leg.destination ? ` (to ${leg.destination})` : "";
+  if (facts?.askedLeg === undefined) return legLabel(leg);
+  const answered =
+    body.leg?.match === "exact" ||
+    (body.leg?.match === "origin" && !leg.destination) ||
+    body.cancelled_legs?.some((c) =>
+      onLeg({ departure_airport: c.origin, arrival_airport: c.destination }, leg)
+    );
+  return legLabel(facts.askedLeg ?? (answered ? leg : null));
 }
 
 function flightPageMeta(
@@ -6289,8 +6542,8 @@ function flightPageMeta(
   dated?: DatedAnswer,
   leg?: LegQuery
 ): PageMeta {
-  const route = facts.routes[0] ?? null;
-  const routeLabel = route ? ` (${route.departure_airport} → ${route.arrival_airport})` : "";
+  const routeLabel = legLabel(pageLeg(facts));
+  const named = pageLegPair(facts);
   const answer = flightMetaAnswer(reader, cfg, flightNumber, facts, leg);
   // A date brings a partner's flight no answer, so none is asked for.
   const dateLine = facts.typeRule?.partner
@@ -6327,7 +6580,16 @@ function flightPageMeta(
   const dateLegs = datedAnswerLegs(dated);
   const dateRoutes =
     dateLegs.length > 1 ? facts.routes.filter((r) => dateLegs.some((l) => onLeg(r, l))) : [];
-  const pageJsonLd = (dateRoutes.length > 1 ? dateRoutes : route ? [route] : [])
+  const pageJsonLd = (
+    dateRoutes.length > 1
+      ? dateRoutes.map((r) => ({
+          origin: r.departure_airport,
+          destination: r.arrival_airport,
+        }))
+      : named
+        ? [named]
+        : []
+  )
     .map((r) =>
       jsonLdBlock({
         "@context": "https://schema.org",
@@ -6335,8 +6597,8 @@ function flightPageMeta(
         name: `${cfg.name} ${flightNumber}`,
         flightNumber: flightNumber.replace(cfg.iata, ""),
         provider: { "@type": "Airline", name: cfg.name, iataCode: cfg.iata },
-        departureAirport: { "@type": "Airport", iataCode: r.departure_airport },
-        arrivalAirport: { "@type": "Airport", iataCode: r.arrival_airport },
+        departureAirport: { "@type": "Airport", iataCode: r.origin },
+        arrivalAirport: { "@type": "Airport", iataCode: r.destination },
         url: `https://${ctx.site.canonicalHost}/check-flight/${flightNumber}`,
       })
     )
@@ -6524,9 +6786,9 @@ function withRouteNext(
     : dated.assignedLeg
       ? pair(dated.assignedLeg.origin, dated.assignedLeg.destination)
       : null;
-  const first = facts?.routes[0];
+  const first = facts && pageRoute(facts);
   const lead = first
-    ? pair(first.departure_airport, first.arrival_airport)
+    ? pair(first.origin, first.destination)
     : pair(dated.leg?.origin, dated.leg?.destination);
   try {
     const { next, dropped } = routeNextFor(cfg, reader, dated.flightNumber, dated.date, {
@@ -6604,13 +6866,20 @@ async function datedShown(
         reader,
         verdict,
         history,
-        (body.flights ?? []).map((f) => f.departure_airport)
+        // Every flight the card names, those with no plane yet included: the
+        // note then says which one changed, and stays out from over the others.
+        [
+          ...(body.flights ?? []).map((f) => f.departure_airport),
+          ...dayLegs.map((l) => l.origin),
+          ...(("day" in verdict && verdict.day) || []).map((l) => l.origin),
+        ]
       ),
       ...(legSwaps.length > 0 ? { legSwaps } : {}),
       ...(assigned ? { assignedLeg: assigned } : {}),
       ...(verdict.kind === "prediction" && verdict.unassigned
         ? { lowOddsNote: unassignedNote(verdict.unassigned, cfg.shortName) }
         : {}),
+      ...withMovedNote(cfg, reader, verdict, date),
       ...(typeRuleYes(body)
         ? withUnseen(unseenFlight(cfg, reader, flightNumber))
         : newNumberEstimate(body) && neverSeen(cfg, reader, flightNumber)
@@ -7326,7 +7595,11 @@ const checkFlightPage: Handler = async (ctx) => {
       CheckFlightPage,
       ctx.url.pathname,
       invalidFlightMeta(ctx, invalid),
-      { invalid, noindex: true },
+      {
+        invalid,
+        askedDate: parsed.kind === "bare" ? undefined : (parsed.date ?? undefined),
+        noindex: true,
+      },
       404
     );
   const pinned = tenantConfig(ctx.tenant);
@@ -7450,7 +7723,15 @@ const checkFlightPage: Handler = async (ctx) => {
     // page that gains its own evidence indexes on this read, not the next
     // hourly pass. A dated page answers for its date and keeps its rule.
     const thin = !date && answersNothingOwn(facts) && reader.isThinFlightPage(fn);
-    const priced = { ...facts, ...withOddsLeg(oddsLeg(reader, cfg, fn, legParse.leg)) };
+    const pricedOn = oddsLeg(reader, cfg, fn, legParse.leg);
+    // Asked for no leg, its odds rest on one it has left only where we hold no other.
+    const oddsOn = pricedOn ?? (legParse.leg ? null : askedLegs(reader, fn, null, null)[0]);
+    const leftNote = facts.prediction?.fewNote ?? leftLegNote(cfg, reader, fn, oddsOn, null);
+    const priced = {
+      ...facts,
+      ...withOddsLeg(pricedOn),
+      ...(leftNote ? { leftNote } : {}),
+    };
     const one = shown
       ? shown.verdict.kind === "prediction" && !flown
         ? { ...shown.verdict.pred, usual: shown.verdict.unassigned?.usual }
@@ -7459,6 +7740,10 @@ const checkFlightPage: Handler = async (ctx) => {
     const legOdds = await pageLegOdds(reader, cfg, fn, legParse.leg, one, date);
     const rowFacts = flown ? {} : await legRowFacts(reader, cfg, dated);
     const now = unixNow();
+    const covers = flightsCovered(reader, fn, facts.routes, now);
+    const asked = covers.filter((c) =>
+      onLeg({ departure_airport: c.origin, arrival_airport: c.destination }, legParse.leg)
+    );
     const said = await daySaid(
       facts.days ? openLines(facts, legOdds, now) : [],
       (next) => nextFlightAsk(cfg, fn, next, facts.unfinishedTypes ?? [], now),
@@ -7494,8 +7779,20 @@ const checkFlightPage: Handler = async (ctx) => {
                 cfg,
                 fn,
                 facts.routes.filter((r) => onLeg(r, legParse.leg)),
-                unixNow()
+                now,
+                asked
               ),
+          covers,
+          coversAsked: asked,
+          routesFlown: routesFlown(
+            reader,
+            fn,
+            covers,
+            facts.routes,
+            reader.getFlightRoutePairs(variants, Number.POSITIVE_INFINITY),
+            legParse.leg,
+            now
+          ),
           oddsFromLatest: oddsFromLatestFlights(reader, cfg, fn, legParse.leg, unixNow()),
         },
         ...(legOdds.length > 0 ? { legOdds } : {}),
@@ -7773,7 +8070,8 @@ export function routeMetaDescription(
   cfg: AirlineConfig,
   board: RouteFlightBoard,
   flightNumbers: string[],
-  max = META_DESCRIPTION_MAX
+  max = META_DESCRIPTION_MAX,
+  oldRead?: number
 ): string {
   const named = routePairLabel(board.origin, board.destination);
   const codes = `${board.origin} to ${board.destination}`;
@@ -7782,12 +8080,12 @@ export function routeMetaDescription(
   const from = airportSpokenPlace(board.origin);
   const to = airportSpokenPlace(board.destination);
   const cities = from && to && from !== to ? `${from} to ${to}` : null;
+  const told = (pair: string, nextFlight: boolean) =>
+    routeDescription(cfg, board, flightNumbers, pair, nextFlight, oldRead);
   return (
-    [
-      routeDescription(cfg, board, flightNumbers, named, true),
-      ...(cities ? [routeDescription(cfg, board, flightNumbers, cities, true)] : []),
-      routeDescription(cfg, board, flightNumbers, named, false),
-    ].find((t) => t.length <= max) ?? routeDescription(cfg, board, flightNumbers, codes, true)
+    [told(named, true), ...(cities ? [told(cities, true)] : []), told(named, false)].find(
+      (t) => t.length <= max
+    ) ?? told(codes, true)
   );
 }
 
@@ -7796,15 +8094,13 @@ export function routeMetaDescription(
 const chartHedged = (board: RouteFlightBoard): boolean =>
   board.flights.some((f) => f.fleet_share || f.flown_share);
 
-/** After the flight a route's lead names next, where its plane is only listed. */
-const unverifiedPlane = (a: { probably: boolean }) => (a.probably ? " (not yet verified)" : "");
-
 function routeDescription(
   cfg: AirlineConfig,
   board: RouteFlightBoard,
   flightNumbers: string[],
   pair: string,
-  nextFlight: boolean
+  nextFlight: boolean,
+  oldRead?: number
 ): string {
   const n = board.flights.length;
   if (n === 0) {
@@ -7822,7 +8118,8 @@ function routeDescription(
   }
   const nonstops = `${n === 1 ? "the" : n === 2 ? "both" : `all ${fmt(n)}`} ${cfg.shortName} ${pair} nonstop${n === 1 ? "" : "s"}`;
   const odds = `Starlink odds for ${nonstops} seen in the past week.`;
-  if (board.date) return odds;
+  // Nor does an old schedule count the coming flights: the page dates its own.
+  if (board.date || oldRead) return odds;
   const assigned = upcomingStarlink(board);
   if (assigned.length === 0) {
     const plane = chartHedged(board) ? "known Starlink plane" : "Starlink plane";
@@ -7831,8 +8128,9 @@ function routeDescription(
   }
   const at = zonedDeparture(assigned[0].t, airportTimezone(board.origin));
   const window = `in the next ${DEPARTURE_WINDOW_HOURS} hours`;
-  const next = `${assigned[0].fn} on ${at.date} at ${at.time}${unverifiedPlane(assigned[0])}`;
-  const probably = assigned.every((a) => a.probably) ? "probably " : "";
+  const next = `${assigned[0].fn} on ${at.date} at ${at.time}${doubtNote(assigned[0])}`;
+  const all = sharedDoubt(assigned);
+  const doubt = all ? `${all} ` : "";
   // The answer sentence's words: "all 9" and "both", never "9 of 9"; a lone
   // nonstop names its flight after a colon, as the lead does. The count is the
   // board's, nonstops seen in the past week, and says so (the page lists more
@@ -7840,7 +8138,7 @@ function routeDescription(
   // pushed even Chicago (ORD) to Denver (DEN) past the limit, codes and all.
   const week = "the past week's";
   if (n === 1) {
-    const only = `The past week's only ${cfg.shortName} ${pair} nonstop ${probably}has a Starlink plane assigned ${window}`;
+    const only = `The past week's only ${cfg.shortName} ${pair} nonstop ${doubt}has a Starlink plane assigned ${window}`;
     return nextFlight ? `${only}: ${next}.` : `${only}.`;
   }
   const k = assigned.length;
@@ -7850,7 +8148,7 @@ function routeDescription(
       : n === 2
         ? `Both of ${week}`
         : `All ${fmt(n)} of ${week}`;
-  const count = `${which} ${cfg.shortName} ${pair} nonstops ${probably}${k === 1 ? "has" : "have"} a Starlink plane assigned ${window}.`;
+  const count = `${which} ${cfg.shortName} ${pair} nonstops ${doubt}${k === 1 ? "has" : "have"} a Starlink plane assigned ${window}.`;
   return nextFlight ? `${count} The next is ${next}.` : count;
 }
 
@@ -7865,12 +8163,15 @@ function routeDescription(
  * showing no plane mostly has one we don't follow. Where a row's odds rest on
  * the airline's chart, the planes it can't name may still have Starlink, so a
  * "none" speaks only for the planes we know have it. Undated boards only: a
- * board filtered to one day answers for that day in its own rows.
+ * board filtered to one day answers for that day in its own rows. From a
+ * schedule last read at `oldRead` its count is a floor and is dated, and none
+ * left is no "none", as on the airports' pages.
  */
 export function routeLead(
   cfg: AirlineConfig,
   board: RouteFlightBoard,
-  nowSec: number = unixNow()
+  nowSec: number = unixNow(),
+  oldRead?: number
 ): string | null {
   const n = board.flights.length;
   if (n === 0 || board.date) return null;
@@ -7885,17 +8186,25 @@ export function routeLead(
       assigned[0].t,
       board.utc_times ? null : airportTimezone(board.origin)
     );
-    const next = `${assigned[0].fn} on ${at.date} at ${at.time}${unverifiedPlane(assigned[0])}`;
-    const probably = assigned.every((a) => a.probably) ? "probably " : "";
+    const next = `${assigned[0].fn} on ${at.date} at ${at.time}${doubtNote(assigned[0])}`;
+    const all = sharedDoubt(assigned);
+    const doubt = all ? `${all} ` : "";
+    const dated = oldRead ? ` ${oldListNote(assigned[0].t, oldRead, nowSec)}` : "";
     if (n === 1)
-      return `${asOf}, the only ${nonstops} ${probably}has a Starlink plane assigned ${window}: ${next}.`;
+      return `${asOf}, the only ${nonstops} ${doubt}has a Starlink plane assigned ${window}: ${next}.${dated}`;
     const k = assigned.length;
-    const which = k < n ? `${fmt(k)} of the ${fmt(n)}` : n === 2 ? "both" : `all ${fmt(n)}`;
-    return `${asOf}, ${which} ${nonstops} ${probably}${k === 1 ? "has" : "have"} a Starlink plane assigned ${window}. The next is ${next}.`;
+    const which =
+      k < n
+        ? `${oldRead ? "at least " : ""}${fmt(k)} of the ${fmt(n)}`
+        : n === 2
+          ? "both"
+          : `all ${fmt(n)}`;
+    return `${asOf}, ${which} ${nonstops} ${doubt}${k === 1 ? "has" : "have"} a Starlink plane assigned ${window}. The next is ${next}.${dated}`;
   }
   const plane = chartHedged(board) ? "known Starlink plane" : "Starlink plane";
-  const none =
-    n === 1
+  const none = oldRead
+    ? noScheduleNote(`${cfg.shortName} flights from ${pair}`, oldRead)
+    : n === 1
       ? `${asOf}, the only ${nonstops} has no ${plane} assigned ${window}.`
       : `${asOf}, none of the ${fmt(n)} ${nonstops} has a ${plane} assigned ${window}.`;
   const best = bestOddsRow(board);
@@ -7933,7 +8242,13 @@ function routePageMeta(
   const { origin, destination } = board;
   const pair = `${origin} to ${destination}`;
   const named = routePairLabel(origin, destination);
-  const description = routeMetaDescription(cfg, board, flightNumbers);
+  const description = routeMetaDescription(
+    cfg,
+    board,
+    flightNumbers,
+    META_DESCRIPTION_MAX,
+    ctx.reader.getOldScheduleRead()
+  );
   return {
     siteTitle: routeTitle(cfg.shortName, origin, destination),
     siteDescription: description,
@@ -8146,8 +8461,10 @@ function typedPlace(ctx: RequestContext, raw: string, date: string | null): Type
         ? { kind: "none", place: "route", codes: [origin, destination] }
         : null;
     if (isHubSite(ctx)) {
+      // The board takes a typed day, as an airline site's route page does.
+      const day = date ? `?${new URLSearchParams({ date })}` : "";
       return hubRouteHasData(ctx.getReader, origin, destination)
-        ? { kind: "go", href: `${here}/routes/${origin}-${destination}`, permanent: true }
+        ? { kind: "go", href: `${here}/routes/${origin}-${destination}${day}`, permanent: true }
         : unflown;
     }
     if (!ctx.site.features.routePlannerPage) return unflown;
@@ -8396,7 +8713,7 @@ const routePlannerPage: Handler = (ctx) => {
         destination: parsed.destination,
         board,
         unusedDate: dateNote ? { day, note: dateNote } : null,
-        lead: routeLead(cfg, board),
+        lead: routeLead(cfg, board, unixNow(), ctx.reader.getOldScheduleRead()),
         flightNumbers,
         reverseLinkable,
         airportLinks,
@@ -8436,7 +8753,7 @@ function fleetItemListJsonLd(
   const itemListElement = useFamilies
     ? families.slice(0, 25).map((f, i) => {
         const slug = pageFor.get(f.family);
-        const { n, per } = typeRowFigure(f, airlineCounts);
+        const { n, total, per } = typeRowFigure(f, airlineCounts);
         return {
           "@type": "ListItem",
           position: i + 1,
@@ -8444,7 +8761,7 @@ function fleetItemListJsonLd(
             ? `${aircraftName(f.family)}: ${f.outsideProgramme.label}`
             : per?.rosterShort
               ? `${aircraftName(f.family)}: ${per.count} connected, per ${per.owner}`
-              : `${aircraftName(f.family)}: ${n} of ${f.total} with Starlink${per ? `, per ${per.owner}` : ""}`,
+              : `${aircraftName(f.family)}: ${n} of ${total} with Starlink${per ? `, per ${per.owner}` : ""}`,
           ...(slug ? { url: `https://${ctx.site.canonicalHost}/fleet/${slug}` } : {}),
         };
       })
@@ -8669,10 +8986,11 @@ function hubTypeOnlyTail(ctx: RequestContext, typed: string): string | null {
   return null;
 }
 
-/** A route or an airport, as every box reads one; an airport the hub has no
- * board for goes to the board on each airline site that has one. */
+/** A route or an airport, as every box reads one, with the day the flight box
+ * sends along; an airport the hub has no board for goes to the board on each
+ * airline site that has one. */
 function hubPlace(ctx: RequestContext, typed: string): FleetPlace | null {
-  const place = typedPlace(ctx, typed, null);
+  const place = typedPlace(ctx, typed, hubRouteDay(ctx) || null);
   if (place?.kind !== "none" || place.place !== "airport") return place;
   const [airport] = place.codes;
   if (currentAirportCode(airport) !== airport) return place;
@@ -8771,12 +9089,11 @@ function renderFleet(
       chartGaps: programme?.chartGaps ?? null,
       countParts,
       typeLinks,
-      typeFigures: new Map(
-        typeAnswers.map((t) => [t.def.family, answerChipFigure(t.answer, t.data.total)])
-      ),
+      typeFigures: new Map(typeAnswers.map((t) => [t.def.family, answerChipFigure(t.answer)])),
       airlineCounts,
       installRateHref:
         ctx.site.features.installRatePage && hasInstallRate(ctx) ? "/install-rate" : null,
+      listQuietSince: ctx.reader.getListQuietSince(),
       hangarReplay: replayLink ? replayLink.replay : fleetHangarReplay(ctx, data),
       basemapHref: ROUTES_BASEMAP_HREF,
       scheduleAt: ctx.reader.getNewestScheduleWrite(),
@@ -8855,9 +9172,11 @@ function servedAircraftAnswers(
  * here, so the row and the page give one number: /fleet's bars, its chips,
  * its cards and its ItemList, home's by-type block, and each type page's list
  * of the others. Elsewhere a row's count is the page's too: the tails named
- * here. /fleet passes the answers its chips already read, so chips and rows
- * share one pass; other callers read only for an airline that publishes
- * figures of its own.
+ * here. A type the airline charts and we have no page for (Alaska's 737-700)
+ * reads the chart's line wherever that counts more than we name, so its row
+ * agrees with the rows beside it and the sentences above them. /fleet passes
+ * the answers its chips already read, so chips and rows share one pass; other
+ * callers read only for an airline that publishes figures of its own.
  */
 function typeAirlineCounts(
   ctx: RequestContext,
@@ -8875,15 +9194,29 @@ function typeAirlineCounts(
     ? answers.filter((t) => hasOwnFigure(t.def))
     : servedAircraftAnswers(ctx, hasOwnFigure);
   for (const { def, data, answer } of rows) {
-    // Where the airline's figure is no more than the tails named here, the
-    // row's own count already is the page's.
+    // Where the tails named here come to the airline's figure, the row's own
+    // count already is the page's, unless the page gives the airline's total.
     if (!answer.perAirline || !answer.official) continue;
-    if (!answer.rosterShort && answer.effective <= data.equipped) continue;
+    const named = answer.effective <= data.equipped && answer.outOf === data.total;
+    if (!answer.rosterShort && named) continue;
     out.set(def.family, {
       count: answer.rosterShort ? answer.official.count : answer.effective,
+      total: answer.outOf,
       owner,
       asOf: answer.official.asOf,
       rosterShort: answer.rosterShort,
+    });
+  }
+  const charted = ctx.reader.getProgrammeHeadline()?.chartTypes;
+  for (const t of charted?.types ?? []) {
+    if (t.segment === "partner" || aircraftPageForFamily(cfg.code, t.family)) continue;
+    if (!charted || t.connected <= t.ours.equipped) continue;
+    out.set(t.family, {
+      count: t.connected,
+      total: t.total,
+      owner,
+      asOf: charted.asOf,
+      rosterShort: t.connected > t.ours.total,
     });
   }
   return out;
@@ -9087,7 +9420,7 @@ const aircraftTypePage: Handler = (ctx) => {
     .flatMap((d) => {
       const s = ctx.reader.getAircraftTypePage(d.slug);
       if (!s) return [];
-      const { n, per } = typeRowFigure(
+      const { n, total, per } = typeRowFigure(
         { family: d.family, starlink: s.equipped, total: s.total },
         airlineCounts
       );
@@ -9096,7 +9429,7 @@ const aircraftTypePage: Handler = (ctx) => {
           slug: d.slug,
           short: d.short,
           starlink: n,
-          total: s.total,
+          total,
           ...(s.outsideProgramme ? { outsideProgramme: s.outsideProgramme } : { per }),
         },
       ];
@@ -9553,6 +9886,7 @@ function typeOutlookRef(
     href: served ? `/fleet/${def.slug}` : null,
     outlook,
     now: all.now,
+    quietSince: reader.getListQuietSince(),
   };
 }
 
@@ -9650,6 +9984,7 @@ function routeNetwork(reader: ScopedReader): RouteNetwork {
 
 const routesPage: Handler = (ctx) => {
   const schedule = ctx.reader.getRouteStarlinkSchedule();
+  const oldRead = ctx.reader.getOldScheduleRead();
   // ItemList over the live-window route rows; URLs only where the route pages
   // actually serve (routePlannerPage can lag routesPage on a new tenant).
   const routesJsonLd = jsonLdBlock({
@@ -9673,15 +10008,24 @@ const routesPage: Handler = (ctx) => {
     ctx,
     RoutesPage,
     "/routes",
-    { ...subPageMeta(ctx, "routes"), pageJsonLd: routesJsonLd },
+    // The list carries no date, so an old schedule gives none.
+    {
+      ...subPageMeta(ctx, "routes"),
+      ...(oldRead ? {} : { pageJsonLd: routesJsonLd }),
+    },
     {
       schedule,
+      oldRead,
       airports: ctx.reader.getAirportDepartures(),
-      ranking: ctx.site.features.airportPages
-        ? buildAirportRanking(siteAirline(ctx.site), ctx.reader)
-        : undefined,
+      // By each airport's own today and tomorrow, which an old schedule, or one
+      // back from a silence that day, doesn't cover: the busiest airports of
+      // the window take its place.
+      ranking:
+        ctx.site.features.airportPages && !oldRead && !ctx.reader.todayHasGap()
+          ? buildAirportRanking(siteAirline(ctx.site), ctx.reader)
+          : undefined,
       popularFlights,
-      stamp: pageStamp(ctx.reader),
+      stamp: pageStamp(ctx.reader, oldRead),
       airportHref: indexedAirportHref(ctx),
       network: routeNetwork(ctx.reader),
       basemapHref: ROUTES_BASEMAP_HREF,
@@ -9783,7 +10127,7 @@ const airportPage: Handler = (ctx) => {
     AirportPage,
     canonicalPath,
     airportPageMeta(ctx, cfg, board),
-    { board, stamp: pageStamp(ctx.reader) },
+    { board, stamp: pageStamp(ctx.reader, board.old?.read) },
     200,
     board.today?.date
   );
@@ -10045,7 +10389,7 @@ const timelinePage: Handler = (ctx) => {
     "/timeline",
     {
       siteTitle: `${cfg.shortName} Starlink Rollout Timeline: Every Milestone, Dated`,
-      siteDescription: `${cfg.shortName}'s Starlink rollout, dated and sourced, from ${formatFactDate(first.date)} to ${starlinkCount.toLocaleString("en-US")} aircraft with Starlink today, plus ${cfg.shortName}'s stated targets.`,
+      siteDescription: `${cfg.shortName}'s Starlink rollout, dated and sourced, from ${formatFactDate(first.date)} to ${starlinkCount.toLocaleString("en-US")} aircraft with Starlink ${pace.stats.quietSince ? `on ${longDate(pace.stats.quietSince)}` : "today"}, plus ${cfg.shortName}'s stated targets.`,
       keywords: `${cfg.name.toLowerCase()} starlink rollout, ${cfg.shortName.toLowerCase()} starlink timeline, when will ${cfg.shortName.toLowerCase()} have starlink, ${cfg.shortName.toLowerCase()} starlink schedule`,
       ogTitle: `${cfg.shortName} Starlink Rollout Timeline`,
       ogDescription: `Every dated milestone in the ${cfg.name} Starlink rollout, plus stated targets and the live equipped-aircraft count.`,
@@ -10305,7 +10649,7 @@ const hubFreeTermsPage: Handler = (ctx) => {
   const rows = freeTermsFlying();
   return renderSubPage(ctx, FreeTermsPage, "/is-starlink-free", {
     siteTitle: "Is Starlink Wi-Fi Free? Each Airline's Terms",
-    siteDescription: `Who Starlink Wi-Fi is free for on ${fmt(rows.length)} airlines, what you need to join and any limit, each as the airline stated it, with its source and date.`,
+    siteDescription: `Who Starlink Wi-Fi is free for on ${fmt(rows.length)} airlines, what you need to join and any limit, each with its source and date.`,
     keywords:
       "is starlink free on planes, is starlink wifi free, airlines with free starlink, starlink wifi cost by airline",
     ogTitle: "Is Starlink Wi-Fi Free? Each Airline's Terms",
@@ -10335,6 +10679,7 @@ const isStarlinkFreePage: Handler = (ctx) => {
     {
       starlinkCount: ctx.reader.getStarlinkPlanes().length,
       totalCount: ctx.reader.getTotalCount(),
+      quietSince: ctx.reader.getListQuietSince(),
       ...(ctx.site.features.flownAnswer
         ? { flownSince: ctx.reader.getOldestAssignmentDate() }
         : {}),
@@ -10461,11 +10806,12 @@ function airlineOverview(
   getReader: RequestContext["getReader"],
   cfg: AirlineConfig
 ): AirlineOverview {
+  const stat = getReader(cfg.code).getPerAirlineStats()[0];
   return {
     cfg,
-    stat: getReader(cfg.code).getPerAirlineStats()[0],
+    stat,
     trackerHost: siteForAirline(cfg.code, true)?.canonicalHost ?? null,
-    scopeNote: programmeScopeNote(getReader, cfg),
+    scopeNote: programmeScopeNote(getReader, cfg, stat),
   };
 }
 
@@ -10493,11 +10839,25 @@ function withAirlineCount(
 
 /** The hub counts each airline's own aircraft so no partner tail is counted
  * twice; where the airline itself reports a wider scope (Alaska with Hawaiian's
- * Airbus fleet), one line says so and gives that figure. */
+ * Airbus fleet), one line says so and gives that figure. While the airline's
+ * chart leads the row, the line says instead why the chart's figure and ours
+ * differ, from the two lists themselves. */
 function programmeScopeNote(
   getReader: RequestContext["getReader"],
-  cfg: AirlineConfig
+  cfg: AirlineConfig,
+  stat: PerAirlineStat
 ): string | null {
+  const { own } = rowLead(stat);
+  if (own) {
+    return [
+      unnamedSentence(cfg, own),
+      rosterDiffSentence(cfg, own),
+      cfg.programmePartners && `Both counts are ${cfg.shortName}-operated aircraft only.`,
+      withPartnersSentence(cfg, own, getReader(cfg.code).getProgrammeHeadline()?.airlineCount),
+    ]
+      .filter(Boolean)
+      .join(" ");
+  }
   const partners = cfg.programmePartners?.partners ?? [];
   const p = partners.length > 0 ? getReader(cfg.code).getProgrammeHeadline() : null;
   if (!p || p.total === 0) return programmeExclusionCaveat(cfg.code)?.short ?? null;
@@ -10975,9 +11335,10 @@ function buildCompareSide(ctx: RequestContext, cfg: AirlineConfig): CompareSide 
   const liveSite = siteForAirline(cfg.code, true);
   const phases = passengerPhases(cfg.code, reader);
   const typeProgress = cfg.communitySource ? reader.getTypeProgress() : null;
+  const stat = reader.getPerAirlineStats()[0];
   return {
     cfg,
-    stat: reader.getPerAirlineStats()[0],
+    stat,
     trackerHost: liveSite?.canonicalHost ?? null,
     // Type-determined programs render the phase table INSTEAD of any blended
     // number — see PhaseTable for why the fleet percentage is unpublishable
@@ -10989,7 +11350,7 @@ function buildCompareSide(ctx: RequestContext, cfg: AirlineConfig): CompareSide 
       typeProgress !== null &&
       isGuideStale(reader.getMeta(COMMUNITY_SOURCE_UPDATED_META), Date.now()),
     facts: hubFacts(cfg.code),
-    scopeNote: phases || typeProgress ? null : programmeScopeNote(ctx.getReader, cfg),
+    scopeNote: phases || typeProgress ? null : programmeScopeNote(ctx.getReader, cfg, stat),
     checkFlightUrl: liveSite?.features.checkFlightPage
       ? `https://${liveSite.canonicalHost}/check-flight`
       : null,
@@ -11066,7 +11427,7 @@ function homeMeta(
     fleetStats?: ReturnType<ScopedReader["getFleetStats"]>;
     perAirline?: PerAirlineStat[];
   }
-): { siteTitle: string; siteDescription: string } | null {
+): { siteTitle: string; siteDescription?: string } | null {
   if (site.scope === "ALL") {
     const flying = new Set(
       AIRLINE_FACTS.filter((e) => e.status === "installing" || e.status === "complete").map(
@@ -11104,12 +11465,15 @@ function homeMeta(
   // (no room for the date: the description gives it); else our named count.
   const headline =
     cfg && homeHeadline(cfg, stats.starlinkCount, stats.totalCount, stats.airlineCount);
-  if (!cfg || !headline) return null;
+  const offer = cfg && homeOffer(cfg, stats.starlinkCount);
+  const offerTitle = offer && `${offer.name}: ${offer.line}`;
+  // Without a ratio to state, the offer still heads the page as it does the H1.
+  if (!cfg || !headline) return offerTitle ? { siteTitle: offerTitle } : null;
   const { name: lead, count, share, owner } = headline;
   // Over a by-type partner's aircraft the count keeps its place but carries
   // no share, and the snippet states only the part counted on this site.
   const parts = statsParts(cfg, stats);
-  const siteTitle = owner
+  const countTitle = owner
     ? ([
         `${lead}: ${count} Planes Have Starlink, per ${owner}`,
         `${lead}: ${count} Planes, per ${owner}`,
@@ -11119,6 +11483,7 @@ function homeMeta(
         `${lead}: ${count} Planes Have Starlink`,
         ...(parts ? [] : [`${lead}: ${count} Planes (${share})`]),
       ].find((t) => t.length <= TITLE_MAX) ?? `${lead}: ${count}`);
+  const siteTitle = offerTitle ?? countTitle;
   const { own } = leadCount(stats);
   if (own) {
     // The airline's chart figure never stands without its owner and date; the
@@ -11227,10 +11592,18 @@ const homePage: Handler = async (ctx) => {
   const flightsByTail = groupEquippedFlightsByTail(starlink, reader.getUpcomingFlights());
   const nowMs = Date.now();
   const daily = isHub ? [] : reader.getDailyInstalls();
+  const listQuietSince = reader.getListQuietSince();
   // The same measured pace /install-rate publishes, so the two never disagree.
   const installRate = isHub
     ? null
-    : computeInstallRate({ daily, equipped: starlink.length, total, targets: [], nowMs });
+    : computeInstallRate({
+        daily,
+        equipped: starlink.length,
+        total,
+        targets: [],
+        quietSince: listQuietSince,
+        nowMs,
+      });
   const installsPerMonth = installRate?.paceMonthly ?? null;
   const installsPaceWindow = installRate ? paceWindowSpan(installRate) : undefined;
   // Each stated target as /install-rate reads it, so the home answer gives a
@@ -11275,6 +11648,7 @@ const homePage: Handler = async (ctx) => {
         installsPaceWindow,
         targets,
         weeklyInstalls: weekly,
+        listQuietSince,
         flightsByTail,
         airportDepartures: reader.getAirportDepartures(),
         airportHref: indexedAirportHref(ctx),
@@ -11325,6 +11699,7 @@ const homePage: Handler = async (ctx) => {
     targets,
     installs30d,
     weeklyInstalls: weekly,
+    listQuietSince,
     lastUpdated,
     perAirline: isHub ? perAirlineStats : undefined,
     programme,
@@ -11345,7 +11720,7 @@ const homePage: Handler = async (ctx) => {
         webPageJsonLd: sitePageJsonLd(site, {
           path: "/",
           name: meta.siteTitle,
-          description: meta.siteDescription,
+          description: meta.siteDescription ?? baseVars.siteDescription,
           isoDate: stampedIso(reader.getCountedAt()),
         }),
       }
@@ -11497,7 +11872,7 @@ function paceDayAhead(ctx: RequestContext, r: SharePictureRequest): boolean {
 }
 
 function pictureDate(ctx: RequestContext, picture: SharePicture | null): string | null {
-  return picture?.asOf !== undefined ? picture.asOf : sharePictureDate(ctx.reader.getCountedAt());
+  return picture?.asOf !== undefined ? picture.asOf : sharePictureDate(ctx.reader.getCountReadAt());
 }
 
 const SHARE_PICTURE_TTL_SEC = 900;
@@ -11703,6 +12078,10 @@ function finalizeResponse(res: Response, varyHost: boolean, url: URL | null): Re
   });
 }
 
+/** The longest path answered. No address of ours comes near it; a query may be
+ * longer. */
+export const MAX_PATH_CHARS = 2048;
+
 /** 301 for parked domains (HOST_REDIRECTS, any method) and non-canonical
  * aliases of registered sites, path + query preserved.
  *
@@ -11725,6 +12104,7 @@ function hostRedirect(req: Request, url: URL): Response | null {
       : Response.redirect(target.href, 301);
   }
   if (req.method !== "GET" && req.method !== "HEAD") return null;
+  if (url.pathname.length > MAX_PATH_CHARS) return null; // dispatchTenant refuses it
   const site = Object.values(SITES).find((s) => s.hosts.includes(host));
   if (site && host !== site.canonicalHost) {
     return Response.redirect(
@@ -11855,6 +12235,7 @@ export function createApp(
   const ipHits = new Map<string, number[]>();
   let lastSweep = 0;
   const rateLimitLog = createLogThrottle(RATE_LIMIT_LOG_INTERVAL_MS);
+  const turns = createCallerTurns();
 
   const apiPassengerProbe: Handler = async (ctx) => {
     const { req, ip, onStarlinkIp } = ctx;
@@ -12084,7 +12465,7 @@ export function createApp(
 
       return finalizeResponse(await dispatchTenant(req, url, server), true, url);
     } catch (err) {
-      logError(`Unhandled error dispatching ${req.method} ${url.pathname}`, err);
+      logError(`Unhandled error dispatching ${req.method} ${keptPath(url.pathname)}`, err);
       // API-shaped headers (incl. CORS) on every path: /api/* consumers need
       // ACAO to even see the failure; on pages the JSON body is still honest.
       return finalizeResponse(
@@ -12110,6 +12491,11 @@ export function createApp(
       return text("Misdirected Request", "text/plain", { status: 421 });
     }
     const tenant = site.scope === "ALL" ? "ALL" : AIRLINES[site.scope];
+
+    if (url.pathname.length > MAX_PATH_CHARS) {
+      countRequest(req, url, null, tenant, 414, server);
+      return text("URI Too Long", "text/plain", { status: 414, cache: CACHE.noStore });
+    }
 
     // A shorthand for /chrome, kept out of the route table (and so out of the
     // `route` tag budget) like the www alias redirects.
@@ -12216,6 +12602,19 @@ export function createApp(
       return response;
     }
 
+    const turn = local ? undefined : turns(capNetwork(callerIp));
+    if (turn) {
+      await turn;
+      // The caller hung up while in line, so there is nobody to read this
+      // answer. What a caller posts is still taken in; the MCP tools only read.
+      // 499 is nginx's word for it, and only the count below ever sees it.
+      const readsOnly = req.method === "GET" || req.method === "HEAD" || url.pathname === "/mcp";
+      if (readsOnly && req.signal.aborted) {
+        countRequest(req, url, m, tenant, 499, server);
+        return empty(499, SECURITY_HEADERS.api);
+      }
+    }
+
     // By callerIp, like the limiter: through Cloudflare that is `ip` itself.
     const onStarlinkIp = detector?.match(callerIp) ?? false;
     if (onStarlinkIp) {
@@ -12271,7 +12670,10 @@ export function createApp(
         // URLs are 404ing" is unanswerable — the span only carried the matched
         // prefix, and an unmatched path carried "/*". Pathname only: query
         // strings can hold caller-supplied values and this tag is high-volume.
-        span.setTag("http.url", url.pathname);
+        span.setTag(
+          "http.url",
+          onStarlinkIp ? keptPathOnStarlink(url.pathname) : keptPath(url.pathname)
+        );
 
         // A throw leaves as dispatch()'s finalized 500, so that is the status
         // counted. Counting only after a successful await made every handler
@@ -12308,6 +12710,11 @@ export function createApp(
           span.setTag("http.status_code", 500);
           throw err;
         } finally {
+          // No page answered there, so the path can be any text at all.
+          if (status >= 300 && status !== 304) {
+            const kept = onStarlinkIp ? keptPathOnStarlink(url.pathname) : keptPath(url.pathname);
+            span.setTag("http.url", unansweredPath(kept));
+          }
           // Emitted for unmatched paths too. Gating this on `m` hid every 404 on
           // a path that matched no route — measured at ~82% of all 404s, i.e. a
           // 5.4x undercount — from every metric-backed dashboard and monitor.

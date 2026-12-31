@@ -1,4 +1,4 @@
-import { type AheadNote, yesAhead } from "../airlines/ahead-shares";
+import { type AheadNote, oldReadNote, yesAhead } from "../airlines/ahead-shares";
 /**
  * Browser behavior for every FlightSearchForm (see its header for the modes).
  * Permalink forms normalize the typed number with the router's own rules and
@@ -9,6 +9,7 @@ import {
   canonicalFlightFor,
   canonicalFlightInput,
   designatorFlight,
+  permalinkSegment,
   stripFlightNumberZeros,
 } from "../airlines/flight-input";
 import { isPartnerNumber } from "../airlines/partner-numbers";
@@ -23,7 +24,7 @@ import {
   readTailShape,
   withFlownAirports,
 } from "../utils/typed-route";
-import { localDay, wireDayChips } from "./day-chips";
+import { localDay, wireDayChips, wireTypedYear } from "./day-chips";
 import { esc } from "./esc";
 import {
   type CheckFlightBody,
@@ -48,7 +49,7 @@ export function permalinkFor(rules: FlightInputRules, raw: string, date: string)
     (pair
       ? `${pair.origin}-${pair.destination}`
       : (nDigitFlightSegment(raw) ?? canonicalFlightInput(raw)));
-  return `/check-flight/${encodeURIComponent(fn)}${date ? `/${encodeURIComponent(date)}` : ""}`;
+  return `/check-flight/${permalinkSegment(fn)}${date ? `/${encodeURIComponent(date)}` : ""}`;
 }
 
 /** The dated fact /api/check-any-flight adds for an airline it doesn't answer
@@ -119,6 +120,8 @@ export interface CheckAnyBody {
   /** Whose planes the odds are about, on a number partners may fly too. */
   partner_note?: string;
   flights?: unknown;
+  /** As CheckFlightBody's. */
+  schedule_read_at?: number;
   /** What the count of the plane rests on, where the sheet's listing alone. */
   listing?: { note: string };
   /** Every leg of the date, on a yes or no that isn't for all of them. */
@@ -218,9 +221,23 @@ function plainError(d: CheckAnyBody, tracked: string[]): string {
     : `That isn't a flight of an airline we check. ${ours}`;
 }
 
-export function checkAnyHtml(d: CheckAnyBody, community: boolean, tracked: string[] = []): string {
+/** The airlines whose nonstops the hub lists for two airports. */
+export const HUB_ROUTE_NAMES = ["United", "Hawaiian", "Alaska"];
+
+/** For a seat sold under a partner's number (AC3900 is a United plane): which
+ * partner numbers those are is published nowhere, but the booking says it. */
+const partnerTicketHtml = () =>
+  `<span class="mt-2 block text-primary">If your booking says “operated by” ${HUB_ROUTE_NAMES.slice(0, -1).join(", ")} or ${HUB_ROUTE_NAMES.at(-1)}, type that flight's two airport codes instead, like IAH-FRA.</span>`;
+
+export function checkAnyHtml(
+  d: CheckAnyBody,
+  community: boolean,
+  tracked: string[] = [],
+  flightShaped = false
+): string {
   if (d.error) {
-    return `<span class="text-warn">${esc(plainError(d, tracked))}</span>${d.airline_info ? airlineInfoHtml(d.airline_info) : ""}`;
+    const said = plainError(d, tracked);
+    return `<span class="text-warn">${esc(said)}</span>${flightShaped && said !== d.error ? partnerTicketHtml() : ""}${d.airline_info ? airlineInfoHtml(d.airline_info) : ""}`;
   }
   const sentence = esc(plainWords(unconfirmedWords(d, d.reason || d.message || "")));
   if (community) {
@@ -252,12 +269,13 @@ export interface AnswerLead {
   odds?: string;
 }
 
-/** How far to trust a yes given hours ahead, for the airline measured. */
+/** How far to trust a yes given hours ahead, for the airline measured, or from
+ * a schedule read long ago, for any. */
 function hubYesAhead(d: CheckAnyBody): AheadNote | null {
-  if (d.hasStarlink !== true || d.airline !== "United Airlines" || !Array.isArray(d.flights)) {
-    return null;
-  }
-  return yesAhead(d.flights, Math.floor(Date.now() / 1000));
+  if (d.hasStarlink !== true || !Array.isArray(d.flights)) return null;
+  const flights = d.flights.map((f) => ({ ...f, last_updated: d.schedule_read_at }));
+  const told = d.airline === "United Airlines" ? yesAhead : oldReadNote;
+  return told(flights, Math.floor(Date.now() / 1000));
 }
 
 function verdictLabel(d: CheckAnyBody): AnswerLead {
@@ -448,9 +466,10 @@ export function checkAnyAnswerHtml(
   date: string,
   ownAddress?: string | null
 ): string {
+  const malformed = shapeHint(typed, print.example);
   return (
-    checkAnyHtml(d, print.community, print.tracked) +
-    (d.error ? shapeHint(typed, print.example) : numberNoteHtml(print.notes, typed)) +
+    checkAnyHtml(d, print.community, print.tracked, malformed === "") +
+    (d.error ? malformed : numberNoteHtml(print.notes, typed)) +
     checkPageLink(d, print.pages, typed, date) +
     (print.community ? "" : checkPageShare(d, print.pages, typed, date, ownAddress))
   );
@@ -498,13 +517,15 @@ export type NotAFlight =
   | { kind: "go"; href: string }
   | { kind: "say"; html: string };
 
-const fleetSearch = (q: string) => `/fleet?${new URLSearchParams({ q })}`;
+const fleetSearch = (q: string, date = "") =>
+  `/fleet?${new URLSearchParams({ q, ...(date ? { date } : {}) })}`;
 
 export function readNotAFlight(
   raw: string,
   hasComparer: boolean,
   airport: AirportReader,
-  example = "UA1736"
+  example = "UA1736",
+  date = ""
 ): NotAFlight | null {
   const pair = readRoutePair(raw, false);
   if (pair) {
@@ -513,7 +534,7 @@ export function readNotAFlight(
     if (!origin || !destination || origin === destination) return null;
     return hasComparer
       ? { kind: "compare", origin, destination }
-      : { kind: "go", href: fleetSearch(`${origin}-${destination}`) };
+      : { kind: "go", href: fleetSearch(`${origin}-${destination}`, date) };
   }
   const tail = readTailShape(raw);
   if (tail) return { kind: "go", href: fleetSearch(tail) };
@@ -696,7 +717,9 @@ function wireCheckAny(form: HTMLFormElement, hand: AirportReader, onChecked?: On
     out.classList.remove("hidden");
     const comparer = document.getElementById("hub-compare-route") as HTMLFormElement | null;
     const other = readOtherNumber(typed, params.get("date") ?? "", others);
-    const elsewhere = other ?? readNotAFlight(typed, !!comparer, airport, example || undefined);
+    const elsewhere =
+      other ??
+      readNotAFlight(typed, !!comparer, airport, example || undefined, params.get("date") ?? "");
     if (elsewhere?.kind === "go") {
       out.textContent = "Looking it up…";
       window.location.assign(elsewhere.href);
@@ -720,6 +743,7 @@ function wireCheckAny(form: HTMLFormElement, hand: AirportReader, onChecked?: On
         const field = comparer.elements.namedItem(name);
         if (field instanceof HTMLInputElement) field.value = code;
       }
+      comparer.dataset.day = params.get("date") ?? "";
       comparer.requestSubmit();
       comparer.scrollIntoView({ block: "start" });
       return;
@@ -789,6 +813,7 @@ export function wireFlightSearchForms(
     if (!number) continue;
     if (date && !date.value && form.dataset.prefillDate !== undefined) date.value = localDay();
     if (date) wireDayChips(form, date);
+    if (date) wireTypedYear(form, date);
     const mode = form.dataset.flightSearch;
     if (mode === "check-any") {
       wireCheckAny(form, airport, onChecked);

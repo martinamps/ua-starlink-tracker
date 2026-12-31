@@ -102,7 +102,7 @@ describe("hub airline link previews", () => {
     }
   });
 
-  test("every description is the page's summary, dated, and cut clean", async () => {
+  test("every description is the page's summary, dated, and ends at a whole sentence", async () => {
     for (const p of pages()) {
       const h = await head(`/airlines/${p.slug}`);
       const d = h.ogDescription ?? "";
@@ -110,16 +110,22 @@ describe("hub airline link previews", () => {
       // Search snippets read the same words.
       expect(h.description, p.slug).toBe(d);
       expect(d.length, p.slug).toBeLessThanOrEqual(158);
-      expect(d, p.slug).toMatch(YEAR);
-      // Its head is the summary's own words; a cut ends on a clause or word.
+      // Undated only where the shortest stamp has no room after a whole sentence.
+      if (!YEAR.test(d))
+        expect(d.length + " Updated Nov 2026.".length, p.slug).toBeGreaterThan(158);
       const own = d.replace(/ (?:Updated|Checked) [A-Z][a-z]{2} (?:\d{1,2}, )?\d{4}\.$/, "");
-      if (own.endsWith("…")) {
-        const kept = own.slice(0, -1);
-        expect(p.summary.startsWith(kept), p.slug).toBe(true);
-        expect(p.summary.charAt(kept.length), `${p.slug}: cut mid-word`).toMatch(/[\s,;:.]/);
-      } else {
-        expect(p.summary.startsWith(own), `${p.slug}: ${own}`).toBe(true);
-      }
+      expect(own, p.slug).toMatch(/[a-z0-9%)]\.$/i);
+      // The summary's own words from its first on, which may leave out what it
+      // says in parentheses, and stop at a mark or before "and", never mid-word.
+      const [first] = own.split(/(?<=\.) (?=[A-Z])/);
+      const kept = first.slice(0, -1);
+      const said = [p.summary, p.summary.replace(/ \([^()]*\)/g, "")].find((t) =>
+        t.startsWith(kept)
+      );
+      expect(said, `${p.slug}: ${own}`).toBeDefined();
+      expect(said?.slice(kept.length), `${p.slug}: ${own}`).toMatch(/^(?:[.,;:]| and )/);
+      // "said on April 7." would be a sentence that lost its year.
+      expect(own, p.slug).not.toMatch(/\b[A-Z][a-z]+ \d{1,2}\.$/);
     }
   });
 
@@ -201,22 +207,51 @@ describe("cutting a summary", () => {
   const long =
     "Starlink on more than 640 aircraft per the October 20, 2026 results, and on more than half of its daily flights as of November 12, 2026; it expects nearly 64% of daily flights by the end of 2026.";
 
-  test("whole sentences first, then a clause, then a word; never mid-word", () => {
+  test("whole sentences first, then the part that is one by itself; never mid-word", () => {
     expect(cutClean("One. Two three four.", 10)).toBe("One.");
     expect(cutClean(long, 158)).toBe(
-      "Starlink on more than 640 aircraft per the October 20, 2026 results, and on more than half of its daily flights as of November 12, 2026…"
+      "Starlink on more than 640 aircraft per the October 20, 2026 results, and on more than half of its daily flights as of November 12, 2026."
     );
     expect(cutClean("U.S. carriers fly it. Not mine.", 25)).toBe("U.S. carriers fly it.");
-    // A word cut would leave "new Airbus and Embraer…" hanging; the clause
-    // cut ends where a thought ends, and a comma inside parentheses is no clause.
+    // Never "new Airbus and Embraer…": it stops where a sentence could.
     expect(
       cutClean(
         "LATAM chose SES multi-orbit (GEO plus Eutelsat OneWeb LEO), investing over US$25 million to equip more than 60 new Airbus and Embraer aircraft.",
         136
       )
-    ).toBe("LATAM chose SES multi-orbit (GEO plus Eutelsat OneWeb LEO)…");
+    ).toBe("LATAM chose SES multi-orbit (GEO plus Eutelsat OneWeb LEO).");
     const word = cutClean("alpha beta gamma delta epsilon", 20);
     expect(word).toBe("alpha beta gamma…");
+  });
+
+  test("a date, a list and a condition are never cut in two", () => {
+    // Both read oddly in search results: "results of November 18…", "April 7…".
+    expect(
+      cutClean(
+        "Copa said in its third-quarter results of November 18, 2026 that about one-quarter of its fleet had Starlink and that it expects to finish the installation on every aircraft in 2027.",
+        158
+      )
+    ).toBe(
+      "Copa said in its third-quarter results of November 18, 2026 that about one-quarter of its fleet had Starlink."
+    );
+    // "Every aircraft." alone would be false: the list says which, and by when.
+    const promise = "It will fit every aircraft, including the older 737-700s, by fall 2027.";
+    expect(cutClean(promise, 60)).toEndWith("…");
+    expect(cutClean("It is on all its A350s, A330s and most of its older 777s today.", 40)).toBe(
+      "It is on all its A350s."
+    );
+    // What parentheses hold is left out only where the sentence fits without it.
+    expect(cutClean("One group (Frontier, Wizz Air, JetSMART) chose it in 2026.", 40)).toBe(
+      "One group chose it in 2026."
+    );
+    // A sentence that offers no such stop still says that it was cut.
+    expect(cutClean("alpha beta, gamma delta epsilon", 24)).toEndWith("…");
+  });
+
+  test("a whole sentence without its date beats a broken one with it", () => {
+    const whole = "It will put Starlink on every one of its aircraft over the next two years.";
+    const stamp = { label: "updated", date: "2026-07-29" };
+    expect(previewDescription(`${whole} More follows.`, stamp, whole.length)).toBe(whole);
   });
 
   test("a head with no year carries the page's source stamp", () => {

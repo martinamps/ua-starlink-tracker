@@ -64,13 +64,24 @@ export function unassignedOdds(
   return flightLabel(lowered, tracked) === flightLabel(usual, tracked) ? null : lowered;
 }
 
+const NOTE_OPENS = "That's lower than its usual";
+const NOTE_ENDS = "Planes can still be swapped.";
+
 /** Why the odds are low, in the one sentence every surface prints beside them. */
 export function unassignedNote(u: Unassigned, airline: string): string {
   const why =
     u.why === "removed"
       ? "the Starlink plane that was due to fly it has been taken off it, and we see no other in its place"
       : `we know most of the flights ${airline}'s Starlink planes are due to make around then, and this isn't one of them`;
-  return `That's lower than its usual ${flightLabel(u.usual, u.tracked)}: ${why}. Planes can still be swapped.`;
+  return `${NOTE_OPENS} ${flightLabel(u.usual, u.tracked)}: ${why}. ${NOTE_ENDS}`;
+}
+
+/** That note, read back from an API's message for the open flight page;
+ * undefined where the odds in it are the usual ones. */
+export function unassignedNoteIn(message: string | undefined): string | undefined {
+  const from = message?.indexOf(NOTE_OPENS) ?? -1;
+  const to = message?.indexOf(NOTE_ENDS, from) ?? -1;
+  return from < 0 || to < 0 ? undefined : message?.slice(from, to + NOTE_ENDS.length);
 }
 
 /** The figure and the note, for an answer given in sentences (the APIs, the calendar). */

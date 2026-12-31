@@ -176,8 +176,10 @@ export function OtherDates() {
 const ROW = "flex flex-wrap items-baseline gap-x-3 px-4 py-2.5";
 // Under the day where the line has no room beside it (a phone at twice the
 // text size, where "Yes" broke after its second letter).
-const SAID = "min-w-0 grow basis-32";
-const DAY = "w-24 shrink-0";
+export const SAID = "min-w-0 grow basis-32";
+// It grows to its text: "Wednesday" stays under 6rem in most systems' fonts,
+// but takes 6.5rem in a wide one (DejaVu Sans, Verdana) and was cut in two.
+const DAY = "min-w-24 shrink-0";
 
 /** A line with no plane: what its day's page says, and a link to that page,
  * which looks the plane up, unless it has settled the day without one. */

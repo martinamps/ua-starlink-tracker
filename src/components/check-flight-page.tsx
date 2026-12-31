@@ -55,6 +55,7 @@ import type {
   FlightFacts,
   FlownAnswer,
   InvalidFlightQuery,
+  PlaneSwap,
   UnheldDeparture,
 } from "./check-flight/types";
 import { BOOKING_CHECK, type UnseenFlight, unseenLead, unseenRule } from "./check-flight/unseen";
@@ -64,6 +65,7 @@ import {
   typeSettled,
   undatedOpening,
   usualAnswer,
+  withLeftNote,
 } from "./check-flight/usual";
 import { Faq, type FaqEntry, JsonLd, breadcrumbJsonLd, scriptSafeJson } from "./faq";
 import { FlightSearchForm } from "./flight-search-form";
@@ -115,6 +117,9 @@ interface CheckFlightPageProps {
   /** Address-bar text that was no flight of this site, exactly as typed, kept
    * in the form so the traveller corrects it rather than types it again. */
   typed?: string;
+  /** The day asked about beside `invalid`, kept in the form: the notice asks
+   * for another entry, and its answer should be for that day, not today. */
+  askedDate?: string;
   dated?: DatedAnswer;
   /** Asked with no airport: the odds of each of the number's legs (pageLegOdds). */
   legOdds?: LegOdds[];
@@ -233,6 +238,7 @@ export function answerContext(
     ...(dated.routeUnread ? { routeUnread: dated.routeUnread } : {}),
     ...(dated.oddsNote ? { oddsNote: dated.oddsNote } : {}),
     ...(dated.lowOddsNote ? { lowOddsNote: dated.lowOddsNote } : {}),
+    ...(dated.movedNote ? { movedNote: dated.movedNote } : {}),
     ...(dated.unseen ? { unseen: dated.unseen } : {}),
   };
 }
@@ -244,15 +250,22 @@ function datedAnswerUrl(site: SiteConfig, dated: DatedAnswer): string {
   return `https://${site.canonicalHost}${path}${leg ? `?${leg}` : ""}`;
 }
 
+/** Two airports to type on a site whose airline flies seats sold under other
+ * airlines' numbers (LH7600 is a United plane). Those blocks are neither
+ * published nor all one airline's, so the notice never claims to know one. */
+const PARTNER_TICKET_ROUTE: Partial<Record<string, string>> = { UA: "IAH-FRA", AS: "SEA-ANC" };
+
 function InvalidQueryNotice({
   invalid,
   example,
+  partnerRoute,
   shortName,
   showRoutePlanner,
   showFleet,
 }: {
   invalid: InvalidFlightQuery;
   example: string;
+  partnerRoute: string | undefined;
   shortName: string;
   showRoutePlanner: boolean;
   showFleet: boolean;
@@ -289,6 +302,15 @@ function InvalidQueryNotice({
               ?
             </p>
           )}{" "}
+          {partnerRoute &&
+            !invalid.operatedAs &&
+            !invalid.didYouMean &&
+            elsewhere?.kind !== "sister" && (
+              <p className="mt-2 text-primary">
+                {`If your booking says “operated by ${shortName}”, the same flight has ${article(shortName)} ${shortName} number too. To find it, type its two airport codes in the box, like `}
+                <span className="whitespace-nowrap font-mono">{partnerRoute}</span>.
+              </p>
+            )}{" "}
           {elsewhere && (
             // A deliberate cross-site mention, marked like the footer's.
             <p data-cross-site-links className="mt-2 text-secondary">
@@ -411,6 +433,7 @@ export default function CheckFlightPage({
   partner = false,
   invalid,
   typed,
+  askedDate,
   dated,
   legOdds,
   rowFacts,
@@ -469,6 +492,20 @@ export default function CheckFlightPage({
   const refresh =
     !!ctx && !!answer && (!answer.firm || !!dated?.seenAt) && !datePassed(ctx) && ctx.daysOut <= 2;
 
+  // Starlink gained or lost on the flight asked about is what a traveller who
+  // checked before needs first. A swap that changed no answer, or was on one of
+  // several flights, goes under the card: over it, two of these notes put the
+  // answer below the middle of a phone's screen.
+  const swaps = answer?.firm
+    ? [...(dated?.swap ? [dated.swap] : []), ...(dated?.legSwaps ?? [])]
+    : [];
+  const swapAbove = swaps.find(
+    (s) => (!s.leg || !!dated?.leg) && (s.change === "gained" || s.change === "lost")
+  );
+  const swapsBelow = swaps.filter((s) => s !== swapAbove);
+  const swapId = (s: PlaneSwap) =>
+    s === dated?.swap ? undefined : `plane-swap-${(s.leg?.dep ?? s.to).toLowerCase()}`;
+
   // Beside a yes or no for another of the date's flights: those whose planes we
   // don't know, which the browser looks up as their own pages would.
   const lookUpLegs =
@@ -501,7 +538,7 @@ export default function CheckFlightPage({
 
   const accuracyCopy =
     cfg.verifierBackend === "united"
-      ? "For an aircraft's Wi-Fi we go by our last check of it on united.com and by a community fleet sheet. We match aircraft to flights using flight schedule data."
+      ? "For an aircraft's Wi-Fi we go by our checks of united.com and by a community fleet sheet. We match aircraft to flights using flight schedule data."
       : cfg.verifierBackend === "alaska-json"
         ? `We combine ${shortName}'s own status data, public fleet data and the aircraft seen on each flight.`
         : "We combine public fleet data, rollout updates and the aircraft seen on each flight.";
@@ -572,7 +609,7 @@ export default function CheckFlightPage({
   const names = [cfg.shortName, cfg.name, airlineName];
   const otherDates =
     flight && (assigned || unheld)
-      ? (briefOtherDates(flight, names) ?? otherDatesLine(flight, names))
+      ? (briefOtherDates(flight, names) ?? withLeftNote(flight, otherDatesLine(flight, names)))
       : null;
   const opening = flight && briefOpening(flight, timing, airlineName, names);
   const lead = !flight
@@ -790,7 +827,8 @@ export default function CheckFlightPage({
   // inside the window; every listed row is one of them (oddsWeighAll).
   const earlierWeighed =
     latestUnderOdds &&
-    (flight?.prediction?.n_observations ?? 0) > (flight?.latestFlights?.length ?? 0);
+    (flight?.prediction?.n_observations ?? 0) - (flight?.prediction?.n_planned ?? 0) >
+      (flight?.latestFlights?.length ?? 0);
   // Beside a yes or no, never beside odds or a day we have no answer for: the score measures our reading of
   // the plane on the flight, which a forecast doesn't have yet. Nor beside an
   // answer that says how far to trust it hours ahead: the score compares two
@@ -890,22 +928,16 @@ export default function CheckFlightPage({
 
       {answer && !flown && (
         <Section bare>
-          {/* Above the card: a changed plane is what a traveller who checked before needs first. */}
-          {answer.firm && dated?.swap && <PlaneSwapNote swap={dated.swap} />}
-          {answer.firm &&
-            dated?.legSwaps?.map((swap) => (
-              <PlaneSwapNote
-                key={swap.leg?.dep ?? swap.to}
-                id={`plane-swap-${(swap.leg?.dep ?? swap.to).toLowerCase()}`}
-                swap={swap}
-              />
-            ))}
+          {swapAbove && <PlaneSwapNote id={swapId(swapAbove)} swap={swapAbove} />}
           <div
             id="flight-answer"
             aria-live="polite"
             // biome-ignore lint/security/noDangerouslySetInnerHtml: renderFlightAnswer escapes every value
             dangerouslySetInnerHTML={{ __html: answer.html }}
           />
+          {swapsBelow.map((swap) => (
+            <PlaneSwapNote key={swap.leg?.dep ?? swap.to} id={swapId(swap)} swap={swap} below />
+          ))}
           {firmAnswerShown && score && (
             <>
               {" "}
@@ -925,6 +957,8 @@ export default function CheckFlightPage({
           site={site}
           fn={fn}
           flights={flight.latestFlights}
+          covers={flight.covers}
+          asked={flight.coversAsked}
           belowOdds
           odds={latestOdds}
           earlierWeighed={earlierWeighed}
@@ -941,6 +975,7 @@ export default function CheckFlightPage({
             <InvalidQueryNotice
               invalid={invalid}
               example={flightExample}
+              partnerRoute={PARTNER_TICKET_ROUTE[cfg.code]}
               shortName={shortName}
               showRoutePlanner={site.features.routePlannerPage}
               showFleet={site.features.fleetPage}
@@ -950,7 +985,7 @@ export default function CheckFlightPage({
             site={site}
             id="check-flight-form"
             flightNumber={fn ?? typed}
-            date={dated?.date}
+            date={dated?.date ?? askedDate}
             prefillDate
             withScript={false}
           />
@@ -982,6 +1017,8 @@ export default function CheckFlightPage({
           site={site}
           fn={fn}
           flights={flight.latestFlights}
+          covers={flight.covers}
+          asked={flight.coversAsked}
           belowOdds
           odds={latestOdds}
           earlierWeighed={earlierWeighed}

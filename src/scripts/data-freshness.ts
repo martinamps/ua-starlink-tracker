@@ -13,7 +13,9 @@ import {
   getFleetGuideTails,
 } from "../database/database";
 import { type DayCountState, dayCountStates, recordDayCounts } from "../database/day-counts";
+import { unitedRefusesUs } from "../database/source-health";
 import { scheduleReadRow } from "../database/sql/fragments";
+import { DAY_SEC } from "../database/sql/windows";
 import { recordYearClose } from "../database/year-close";
 import {
   GAUGES,
@@ -189,7 +191,11 @@ export function emitDataFreshness(db: Database, queries = FRESHNESS_QUERIES): vo
           else if (job === "faa_registry" || job === "adsb_sweep" || job === "sheet_scrape") ts = 0;
           else continue;
         }
-        const ageSec = Math.max(0, now - ts);
+        // One check a day is the pace we chose while united.com refuses us, so
+        // the age then counts from when the next check is due: 0 until that
+        // moment, and rising like any other pipeline's if the check is late.
+        const daily = job === "verifier" && row.airline === "UA" && unitedRefusesUs(db);
+        const ageSec = Math.max(0, now - ts - (daily ? DAY_SEC : 0));
         // dataset mirrors job: DD monitors/dashboards group this gauge by
         // dataset, which read N/A while only job was emitted. job stays so
         // existing series and queries keep working.

@@ -3,9 +3,19 @@
 // read it. Fixture mirrors the live markup (ninja_table, 2026-10).
 
 import type { Database } from "bun:sqlite";
-import { afterAll, beforeAll, describe, expect, setSystemTime, test } from "bun:test";
+import {
+  afterAll,
+  afterEach,
+  beforeAll,
+  describe,
+  expect,
+  setSystemTime,
+  spyOn,
+  test,
+} from "bun:test";
 import { renderToStaticMarkup } from "react-dom/server";
 import { SHEET_CODE_TO_FAMILY, newestOfficial } from "../src/airlines/aircraft-pages";
+import { CHART_NAMES } from "../src/airlines/chart-fact";
 import {
   leadCount,
   ownCountAsOf,
@@ -21,18 +31,26 @@ import {
 } from "../src/database/airline-count";
 import {
   CHART_MAX_HEADLINE_AGE_DAYS,
+  CHART_MAX_MONTHLY_GAIN,
   CHART_MAX_STORE_AGE_DAYS,
+  type ChartRejectReason,
   chartDateProblem,
   chartRosterProblem,
+  chartSuccessionProblem,
   isCalendarDay,
   leftOutTolerance,
   typeSizeTolerance,
   utcDay,
 } from "../src/database/chart-bounds";
-import { getFleetProgress } from "../src/database/database";
+import {
+  getAircraftTypePageData,
+  getChartHistory,
+  getFleetProgress,
+} from "../src/database/database";
 import { programmeHeadline, programmeRoster, tenantProgrammeRoster } from "../src/database/roster";
 import { COUNTERS, metrics } from "../src/observability";
 import {
+  FAMILY_CODE,
   parseAlaskaTracker,
   parseNewsroomDate,
   runAlaskaTrackerSync,
@@ -87,13 +105,23 @@ const LIVE_ROWS: Array<[string, string, string]> = [
   ["Boeing 787 Dreamliner", "-", "5"],
 ];
 
-function seedRoster(db: Database, type: string, n: number, prefix: string): void {
+/** `seenOn` is the day the list first saw the tails; today unless given. */
+function seedRoster(
+  db: Database,
+  type: string,
+  n: number,
+  prefix: string,
+  { seenOn = day(0), airline = "AS" } = {}
+): void {
   const now = Math.floor(Date.now() / 1000);
+  const seen = Date.parse(`${seenOn}T12:00:00Z`) / 1000;
   const q = db.query(
     `INSERT INTO united_fleet (tail_number, aircraft_type, first_seen_source, first_seen_at, last_seen_at, fleet, starlink_status, airline)
-     VALUES (?, ?, 'fr24', ?, ?, 'mainline', 'unknown', 'AS')`
+     VALUES (?, ?, 'fr24', ?, ?, 'mainline', 'unknown', ?)`
   );
-  for (let i = 0; i < n; i++) q.run(`N${prefix}${String(i).padStart(2, "0")}AS`, type, now, now);
+  for (let i = 0; i < n; i++) {
+    q.run(`N${prefix}${String(i).padStart(2, "0")}${airline}`, type, seen, now, airline);
+  }
 }
 
 function listedCount(db: Database, type: string): number {
@@ -156,6 +184,13 @@ describe("trackerProgressRows", () => {
     const partner = rows.filter((r) => r.segment === "partner" && r.type_code !== "Totals");
     expect(partner.length).toBeGreaterThan(0);
     for (const r of partner) expect(SHEET_CODE_TO_FAMILY[r.type_code]).toMatch(/^A3/);
+  });
+
+  test("every type the reader takes is one the pages can read back and name", () => {
+    for (const [family, { code }] of Object.entries(FAMILY_CODE)) {
+      expect(SHEET_CODE_TO_FAMILY[code], family).toBe(family);
+      expect(CHART_NAMES[family], family).toBeDefined();
+    }
   });
 });
 
@@ -455,10 +490,10 @@ describe("Alaska's own chart beside the named tails", () => {
       expect(stat).toMatch(/We can name/);
       expect(html).toContain("Named by tail:");
       expect(unnamedSentence(AIRLINES.AS, chart)).toMatch(
-        /^Alaska counts \d+ 737 MAX 9s? that we don't name/
+        /^Alaska counts \d+ Boeing 737 MAX 9s? that we don't name/
       );
       expect(rosterDiffSentence(AIRLINES.AS, chart)).toMatch(
-        /leaves out the \d+ 737-700s on our fleet list/
+        /leaves out the \d+ Boeing 737-700s on our fleet list/
       );
     }
     // No chart, no second figure: the panel is the named count alone.
@@ -547,6 +582,459 @@ describe("chart bounds", () => {
     expect(chartRosterProblem(charted({ "B737-800": null }), LISTED)?.reason).toBe(
       "types_left_out"
     );
+  });
+});
+
+describe("aircraft that join the fleet list between two charts", () => {
+  // Alaska's list at its real size: at 20 of a type, three aircraft is the
+  // whole tolerance.
+  const FLEET: Array<[string, number, string, "AS" | "HA"]> = [
+    ["Embraer E175LR", 93, "6", "AS"],
+    ["Boeing 737-800", 59, "5", "AS"],
+    ["Boeing 737 MAX 8", 20, "8", "AS"],
+    ["Boeing 737-900", 79, "4", "AS"],
+    ["Boeing 737 MAX 9", 80, "9", "AS"],
+    ["Boeing 737-700", 11, "7", "AS"],
+    ["Boeing 787-9 Dreamliner", 6, "1", "AS"],
+    ["Airbus A321-271N", 18, "2", "HA"],
+    ["Airbus A330-243", 24, "3", "HA"],
+  ];
+  const LINES: Array<[string, string, string]> = [
+    ["Embraer 175", "93", "Update complete"],
+    ["Boeing 737-800", "-", "59"],
+    ["Boeing 737-8 MAX", "12", "8"],
+    ["Boeing 737-900 ER", "-", "79"],
+    ["Boeing 737-9 MAX", "24", "56"],
+    ["Airbus A321-200neo", "18", "Update complete"],
+    ["Airbus A330", "24", "Update complete"],
+    ["Boeing 787 Dreamliner", "-", "6"],
+  ];
+  const lines = (label: string, connected: string, pending: string) =>
+    LINES.map((r): [string, string, string] =>
+      r[0].includes(label) ? [r[0], connected, pending] : r
+    );
+  const BEFORE = day(-60);
+  const SINCE = day(-10);
+
+  function fleet(seenOn = BEFORE): Database {
+    const db = makeSyntheticDb();
+    for (const [type, n, prefix, airline] of FLEET)
+      seedRoster(db, type, n, prefix, { seenOn, airline });
+    return db;
+  }
+  /** What keeps the chart, read beside this list, out of the headline. */
+  async function problemWith(db: Database, rows: Array<[string, string, string]>) {
+    return (await runAlaskaTrackerSync(db, async () => trackerHtml(rows))).rejected;
+  }
+  const chartLead = (db: Database) => {
+    const c = programmeHeadlineWithChart(db, "AS")?.airlineCount;
+    return c ? { connected: c.connected, total: c.total, asOf: c.asOf } : null;
+  };
+
+  test("four of one type join: the chart drawn before them stays", async () => {
+    const db = fleet();
+    expect(await problemWith(db, LINES)).toBeNull();
+    const before = chartLead(db);
+    expect(before?.connected).toBe(LINES.reduce((n, r) => n + (Number(r[1]) || 0), 0));
+    seedRoster(db, "Boeing 737 MAX 8", 4, "88", { seenOn: SINCE });
+    expect(validateChartAgainstRoster(db, "AS")).toBeNull();
+    expect(chartLead(db)).toEqual(before);
+    // The next day's read of the same chart passes too.
+    expect(await problemWith(db, LINES)).toBeNull();
+  });
+
+  test("four of one type join: a chart that counts all, or some, of them stays", async () => {
+    const db = fleet();
+    seedRoster(db, "Boeing 737 MAX 8", 4, "88", { seenOn: SINCE });
+    expect(await problemWith(db, lines("8 MAX", "12", "12"))).toBeNull();
+    expect(await problemWith(db, lines("8 MAX", "12", "10"))).toBeNull();
+    // Four more of another type, which this chart doesn't count yet.
+    seedRoster(db, "Boeing 787-9 Dreamliner", 4, "18", { seenOn: SINCE });
+    expect(await problemWith(db, lines("8 MAX", "12", "12"))).toBeNull();
+  });
+
+  test("a tail first seen on the chart's own day may be on it or not", async () => {
+    const db = fleet();
+    seedRoster(db, "Boeing 737 MAX 8", 4, "88", { seenOn: chartDate });
+    expect(await problemWith(db, LINES)).toBeNull();
+    expect(await problemWith(db, lines("8 MAX", "12", "12"))).toBeNull();
+  });
+
+  test("four the list already had before the chart's date are no excuse", async () => {
+    const db = fleet();
+    seedRoster(db, "Boeing 737 MAX 8", 4, "88", { seenOn: day(-31) });
+    expect(await problemWith(db, LINES)).toBe("type_size");
+  });
+
+  test("a misread chart is refused with new aircraft on the list", async () => {
+    const db = fleet();
+    seedRoster(db, "Boeing 737 MAX 8", 4, "88", { seenOn: SINCE });
+    // 120 for 20, 2 for 20, and a slip on a type that nothing joined.
+    expect(await problemWith(db, lines("8 MAX", "12", "108"))).toBe("type_size");
+    expect(await problemWith(db, lines("8 MAX", "2", "-"))).toBe("type_size");
+    expect(await problemWith(db, lines("175", "39", "Update complete"))).toBe("type_size");
+    expect(chartLead(db)).toBeNull();
+    // Either end of the range is still the plain tolerance: 17 to 27.
+    for (const [total, reason] of [
+      [16, "type_size"],
+      [17, null],
+      [27, null],
+      [28, "type_size"],
+    ] as const) {
+      expect(await problemWith(db, lines("8 MAX", "12", String(total - 12)))).toBe(reason);
+    }
+  });
+
+  test("a chart with a row missing is refused, whatever joined that type", async () => {
+    const db = fleet();
+    const without = LINES.filter((r) => !r[0].includes("8 MAX"));
+    expect(await problemWith(db, without)).toBe("types_left_out");
+    seedRoster(db, "Boeing 737 MAX 8", 4, "88", { seenOn: SINCE });
+    expect(await problemWith(db, without)).toBe("types_left_out");
+  });
+
+  test("Hawaiian's aircraft on Alaska's chart are treated the same way", async () => {
+    const db = fleet();
+    seedRoster(db, "Airbus A321-271N", 4, "28", { seenOn: SINCE, airline: "HA" });
+    const sync = await runAlaskaTrackerSync(db, async () => trackerHtml(LINES));
+    expect(validateChartAgainstRoster(db, "AS")).toBeNull();
+    expect(sync.withheld).toBe(0);
+    const listed = (like: string) =>
+      (
+        db
+          .query(
+            "SELECT COUNT(*) AS n FROM starlink_planes WHERE airline = 'HA' AND aircraft LIKE ?"
+          )
+          .get(like) as { n: number }
+      ).n;
+    // The chart can't say which 18 of our 22 it counts, so it names none; the
+    // A330s, where the two lists agree, settle.
+    expect(listed("Airbus A321%")).toBe(0);
+    expect(listed("Airbus A330%")).toBe(24);
+    expect(await problemWith(db, lines("A321", "22", "Update complete"))).toBeNull();
+    expect(await problemWith(db, lines("A321", "8", "Update complete"))).toBe("type_size");
+  });
+
+  test("a fleet list built again since the chart gives no aircraft that allowance", async () => {
+    const db = fleet(SINCE);
+    expect(await problemWith(db, LINES)).toBeNull();
+    // Every row is newer than the chart, so a low misread would pass on dates.
+    expect(await problemWith(db, lines("175", "39", "Update complete"))).toBe("type_size");
+    expect(await problemWith(db, lines("8 MAX", "2", "-"))).toBe("type_size");
+  });
+
+  test("no chart that passed on the fleet list alone is refused for what joined", () => {
+    const one = (total: number) => new Map([["E175", { total }]]);
+    const refused: string[] = [];
+    for (let ours = 0; ours <= 120; ours++) {
+      for (let joined = 0; joined <= ours; joined++) {
+        for (let total = Math.max(0, ours - 12); total <= ours + 12; total++) {
+          const line = [{ family: "E175", connected: 0, total }];
+          if (chartRosterProblem(line, one(ours)) !== null) continue;
+          if (chartRosterProblem(line, one(ours), one(joined)) !== null)
+            refused.push(`chart ${total}, list ${ours}, ${joined} joined`);
+        }
+      }
+    }
+    expect(refused).toEqual([]);
+  });
+});
+
+describe("a chart that must not replace the good one", () => {
+  // Alaska's chart of 1 Dec 2026 beside the fleet list of that month, under a
+  // clock of its own: the next chart is due as the year turns.
+  const DEC: Array<[string, string, string]> = [
+    ["Embraer 175", "93", "Update complete"],
+    ["Boeing 737-800", "-", "59"],
+    ["Boeing 737-8 MAX", "12", "8"],
+    ["Boeing 737-900 ER", "-", "79"],
+    ["Boeing 737-9 MAX", "24", "56"],
+    ["Airbus A321-200neo", "18", "Update complete"],
+    ["Airbus A330", "24", "Update complete"],
+    ["Boeing 787 Dreamliner", "-", "6"],
+  ];
+  const ROSTER: Array<[string, number, string, "AS" | "HA"]> = [
+    ["Embraer E175LR", 93, "6", "AS"],
+    ["Boeing 737-800", 59, "5", "AS"],
+    ["Boeing 737 MAX 8", 20, "8", "AS"],
+    ["Boeing 737-900", 79, "4", "AS"],
+    ["Boeing 737 MAX 9", 80, "9", "AS"],
+    ["Boeing 737-700", 11, "7", "AS"],
+    ["Boeing 787-9 Dreamliner", 6, "1", "AS"],
+    ["Airbus A321-271N", 18, "2", "HA"],
+    ["Airbus A330-243", 24, "3", "HA"],
+  ];
+  type Rows = typeof DEC;
+  const cells = (label: string, connected: string, pending: string, rows: Rows = DEC): Rows =>
+    rows.map((r) => (r[0].includes(label) ? [r[0], connected, pending] : r));
+  const JAN = cells("9 MAX", "36", "44");
+
+  /** Reads a page dated `asOf` (as Alaska prints it) on the day `on`. */
+  async function read(db: Database, rows: Rows, asOf: string | null, on: string) {
+    setSystemTime(new Date(`${on}T12:00:00Z`));
+    const line = asOf === null ? null : `This chart was last updated on ${asOf}.`;
+    return runAlaskaTrackerSync(db, async () => trackerHtml(rows, line));
+  }
+  const lead = (db: Database) => {
+    const c = programmeHeadlineWithChart(db, "AS")?.airlineCount;
+    return c ? `${c.connected} of ${c.total}, ${c.asOf}` : null;
+  };
+  const readings = (db: Database) =>
+    [...new Set(getChartHistory(db, "AS").map((r) => r.chart_date))].sort();
+  const listed = (db: Database, type: string) =>
+    programmeRoster(db, "AS").filter((t) => t.equipped && t.aircraft_type === type).length;
+
+  async function december(): Promise<Database> {
+    setSystemTime(new Date("2026-12-02T12:00:00Z"));
+    const db = makeSyntheticDb();
+    for (const [type, n, prefix, airline] of ROSTER)
+      seedRoster(db, type, n, prefix, { seenOn: "2026-06-01", airline });
+    expect((await read(db, DEC, "December 1, 2026", "2026-12-02")).rejected).toBeNull();
+    expect(lead(db)).toBe("171 of 379, 2026-12-01");
+    return db;
+  }
+  afterEach(() => setSystemTime(new Date(LOADED_MS)));
+
+  test("last year's date on January's chart: December's stays until the date is mended", async () => {
+    const db = await december();
+    for (const on of ["2027-01-06", "2027-01-07", "2027-01-25"]) {
+      const result = await read(db, JAN, "January 5, 2026", on);
+      expect(result).toMatchObject({ outcome: "error", rows: 0, settled: 0 });
+      expect(lead(db)).toBe("171 of 379, 2026-12-01");
+    }
+    expect(readings(db)).toEqual(["2026-12-01"]);
+    expect((await read(db, JAN, "January 5, 2027", "2027-01-26")).rejected).toBeNull();
+    expect(lead(db)).toBe("183 of 379, 2027-01-05");
+    expect(readings(db)).toEqual(["2026-12-01", "2027-01-05"]);
+  });
+
+  test("a date before the stored chart's is refused inside the age limit too", async () => {
+    const db = await december();
+    expect((await read(db, JAN, "November 5, 2026", "2027-01-06")).rejected).toBe("date_backwards");
+    expect(lead(db)).toBe("171 of 379, 2026-12-01");
+    expect(readings(db)).toEqual(["2026-12-01"]);
+  });
+
+  test.each<[string, Rows, string | null, ChartRejectReason]>([
+    ["no date", JAN, null, "date_invalid"],
+    ["a day the calendar lacks", JAN, "January 32, 2027", "date_invalid"],
+    ["a slipped digit in a fleet size", cells("9 MAX", "36", "4"), "January 5, 2027", "type_size"],
+    [
+      "a missing row",
+      JAN.filter((r) => !r[0].includes("737-800")),
+      "January 5, 2027",
+      "types_left_out",
+    ],
+  ])("a chart the pages would refuse, with %s, replaces nothing", async (_n, rows, asOf, why) => {
+    const db = await december();
+    expect((await read(db, rows, asOf, "2027-01-06")).rejected).toBe(why);
+    expect(lead(db)).toBe("171 of 379, 2026-12-01");
+  });
+
+  test("a right chart published late, or mended without a new date, is taken", async () => {
+    const late = await december();
+    expect((await read(late, JAN, "January 5, 2027", "2027-02-20")).rejected).toBeNull();
+    expect(lead(late)).toBe("183 of 379, 2027-01-05");
+
+    const mended = await december();
+    const fixed = cells("8 MAX", "11", "9");
+    expect((await read(mended, fixed, "December 1, 2026", "2026-12-20")).rejected).toBeNull();
+    expect(lead(mended)).toBe("170 of 379, 2026-12-01");
+  });
+
+  test("a page left alone past the age limit is no error, and the next chart is taken", async () => {
+    const db = await december();
+    const old = await read(db, DEC, "December 1, 2026", "2027-03-10");
+    expect(old).toMatchObject({ outcome: "success", rejected: "date_old" });
+    expect(lead(db)).toBeNull();
+    // Nothing is left to protect, so not even a real jump can hold it back.
+    const spring = cells("9 MAX", "80", "Update complete", cells("8 MAX", "20", "-"));
+    expect((await read(db, spring, "March 9, 2027", "2027-03-11")).rejected).toBeNull();
+  });
+
+  test("a type's two cells swapped would name 79 planes: refused, none named", async () => {
+    const db = await december();
+    const before = listed(db, "Boeing 737-900");
+    const swapped = cells("737-900", "79", "Update complete", JAN);
+    const result = await read(db, swapped, "January 5, 2027", "2027-01-06");
+    expect(result.rejected).toBe("connected_jump");
+    expect(result.withheld).toBeGreaterThan(0);
+    expect(before).toBe(0);
+    expect(listed(db, "Boeing 737-900")).toBe(0);
+    expect(lead(db)).toBe("171 of 379, 2026-12-01");
+  });
+
+  test("a chart that read too low keeps no right one out after it", async () => {
+    const db = await december();
+    // The E175's two cells the wrong way round: 93 fewer, and no size is off.
+    const low = cells("Embraer 175", "-", "93", JAN);
+    expect((await read(db, low, "January 5, 2027", "2027-01-06")).rejected).toBeNull();
+    expect((await read(db, JAN, "January 5, 2027", "2027-01-07")).rejected).toBeNull();
+    expect(lead(db)).toBe("183 of 379, 2027-01-05");
+    // What no chart has counted is still a jump.
+    expect((await read(db, low, "January 5, 2027", "2027-01-08")).rejected).toBeNull();
+    const swapped = cells("737-900", "79", "Update complete", JAN);
+    expect((await read(db, swapped, "January 5, 2027", "2027-01-09")).rejected).toBe(
+      "connected_jump"
+    );
+  });
+
+  test("old counts printed under a new date keep out no later chart, for a type we name none of", async () => {
+    const db = await december();
+    // October's 4 MAX 9s again, then February's right 48: 44 more than the
+    // chart stored last, 24 more than December's.
+    const old = cells("9 MAX", "4", "76");
+    expect((await read(db, old, "January 5, 2027", "2027-01-06")).rejected).toBeNull();
+    const feb = cells("9 MAX", "48", "32");
+    expect((await read(db, feb, "February 5, 2027", "2027-02-06")).rejected).toBeNull();
+    expect(lead(db)).toBe("195 of 379, 2027-02-05");
+  });
+
+  test("the only chart kept, read too low under its own date, keeps no right one out", async () => {
+    const db = await december();
+    // The low reading takes the place of December's in the kept record, so
+    // only our own list still holds the 93 E175s.
+    const low = cells("Embraer 175", "-", "93");
+    expect((await read(db, low, "December 1, 2026", "2026-12-20")).rejected).toBeNull();
+    expect(readings(db)).toEqual(["2026-12-01"]);
+    expect((await read(db, DEC, "December 1, 2026", "2026-12-21")).rejected).toBeNull();
+    expect(lead(db)).toBe("171 of 379, 2026-12-01");
+  });
+
+  test("a chart that read too high widens the limit for its own type alone", async () => {
+    const db = await december();
+    // The MAX 9's two cells the wrong way round: 32 more, inside the limit.
+    const high = cells("9 MAX", "56", "24");
+    expect((await read(db, high, "January 5, 2027", "2027-01-06")).rejected).toBeNull();
+    // The next right chart counts 16 fewer, and is taken.
+    const feb = cells("9 MAX", "40", "40");
+    expect((await read(db, feb, "February 5, 2027", "2027-02-06")).rejected).toBeNull();
+    expect(lead(db)).toBe("187 of 379, 2027-02-05");
+    for (const type of ["737-900", "737-800"]) {
+      const [, , pending] = DEC.find((r) => r[0].includes(type)) as Rows[number];
+      const swapped = cells(type, pending, "Update complete", feb);
+      const result = await read(db, swapped, "March 5, 2027", "2027-03-06");
+      expect(result.rejected, type).toBe("connected_jump");
+    }
+  });
+
+  test("the limit: over twice Alaska's fastest month passes, one more does not", () => {
+    const chart = (asOf: string, ...connected: number[]) => ({
+      asOf,
+      types: connected.map((c, i) => ({ family: `T${i}`, connected: c, total: 999 })),
+    });
+    const counted = new Map([
+      ["T0", 100],
+      ["T1", 50],
+    ]);
+    const reason = (next: ReturnType<typeof chart>) =>
+      chartSuccessionProblem("2026-12-01", counted, next)?.reason ?? null;
+    // The fastest pair of charts held: 151 on 26 Oct 2026, 171 on 1 Dec.
+    expect(CHART_MAX_MONTHLY_GAIN).toBeGreaterThan((2 * 20 * 31) / 36);
+    // Under a month apart, the same date included, a month's gain is allowed.
+    for (const asOf of ["2026-12-01", "2026-12-10", "2027-01-01"]) {
+      expect(reason(chart(asOf, 100 + CHART_MAX_MONTHLY_GAIN, 50))).toBeNull();
+      expect(reason(chart(asOf, 100 + CHART_MAX_MONTHLY_GAIN, 51))).toBe("connected_jump");
+    }
+    // Two months apart, twice that.
+    expect(reason(chart("2027-02-01", 100 + 2 * CHART_MAX_MONTHLY_GAIN, 50))).toBeNull();
+    expect(reason(chart("2027-02-01", 101 + 2 * CHART_MAX_MONTHLY_GAIN, 50))).toBe(
+      "connected_jump"
+    );
+    // A fall in one type hides no jump in another, and passes alone.
+    expect(reason(chart("2027-01-01", 100 + CHART_MAX_MONTHLY_GAIN + 1, 0))).toBe("connected_jump");
+    expect(reason(chart("2027-01-01", 0, 0))).toBeNull();
+    // A type nothing counted before gains all it counts.
+    expect(reason(chart("2027-01-01", 100, 50, CHART_MAX_MONTHLY_GAIN + 1))).toBe("connected_jump");
+  });
+
+  test.each([
+    ["none", 0],
+    ["all 12", 12],
+  ])(
+    "four MAX 8s join our list, %s of Alaska's named: every page keeps its 20",
+    async (word, named) => {
+      const db = await december();
+      setSystemTime(new Date("2026-12-10T12:00:00Z"));
+      seedRoster(db, "Boeing 737 MAX 8", 4, "88", { seenOn: "2026-12-10" });
+      db.query(
+        `INSERT INTO starlink_planes (aircraft, wifi, DateFound, TailNumber, OperatedBy, fleet, airline)
+       SELECT aircraft_type, 'StrLnk', '2026-09-20', tail_number, 'Alaska Airlines', 'mainline', 'AS'
+       FROM united_fleet WHERE airline = 'AS' AND aircraft_type = 'Boeing 737 MAX 8'
+       ORDER BY first_seen_at, tail_number LIMIT ?`
+      ).run(named);
+      const app = createApp(db);
+      const get = async (path: string) => {
+        const r = await app.dispatch(
+          new Request(`http://x${path}`, { headers: { Host: "alaskastarlinktracker.com" } })
+        );
+        return (await r.text())
+          .replace(/<[^>]+>/g, " ")
+          .replace(/&#x27;/g, "'")
+          .replace(/\s+/g, " ");
+      };
+      const type = await get("/fleet/737-max-8");
+      expect(type).toContain("Alaska 737 MAX 8 Starlink: 12 of 20, per Alaska");
+      expect(type).toContain("12 of 20 (60%), per Alaska.");
+      expect(type).toContain(
+        `Alaska reports 12 of 20 Boeing 737 MAX 8s connected. We can name ${named ? 12 : word} of them. We list 24 Boeing 737 MAX 8s.`
+      );
+      // The row and the chip that lead to that page say what it says.
+      for (const path of ["/", "/fleet", "/fleet/737-max-8", "/fleet/737-max-9"]) {
+        const text = await get(path);
+        expect(text, path).toMatch(/12 ?\/ ?20|12 of 20/);
+        expect(text, path).not.toMatch(/12 ?\/ ?24|12 of (its |Alaska's )?24/);
+      }
+      expect(await get("/fleet")).toMatch(/737 MAX 8 ?: ?60%/);
+    }
+  );
+
+  test("a type page quotes the kept chart however long the new one is refused", async () => {
+    const db = await december();
+    // The page's own clock: the newest row of the airline's check log.
+    const log = Date.parse("2027-01-25T12:00:00Z") / 1000;
+    db.run(
+      `INSERT INTO starlink_verification_log (tail_number, source, checked_at, has_starlink, airline)
+       VALUES ('N800AS', 'alaska', ${log}, 0, 'AS')`
+    );
+    await read(db, JAN, "January 5, 2026", "2027-01-25");
+    const data = getAircraftTypePageData(db, "AS", "737-max-9");
+    expect(data?.logClock).toBe(log);
+    expect(data?.officialTracker).toMatchObject({ count: 24, total: 80, asOf: "2026-12-01" });
+  });
+
+  test("a refusal is counted and logged each day with what was kept and what was read", async () => {
+    const db = await december();
+    const counted: string[] = [];
+    const original = metrics.increment;
+    metrics.increment = (name, tags) => {
+      if (name === COUNTERS.CHART_REJECTED)
+        counted.push(`${tags?.stage} ${tags?.reason} ${tags?.airline}`);
+      if (name === COUNTERS.SCRAPER_SYNC) counted.push(`sync ${tags?.status}`);
+    };
+    const warned = spyOn(console, "error").mockImplementation(() => {});
+    let said: string;
+    try {
+      await read(db, JAN, "January 5, 2026", "2027-01-06");
+      await read(db, JAN, "January 5, 2026", "2027-01-07");
+      said = warned.mock.calls.flat().join("\n");
+    } finally {
+      warned.mockRestore();
+      metrics.increment = original;
+    }
+    // 366 days old on the first day; past the parse's own limit from the next.
+    expect(counted).toEqual([
+      "store date_old alaska",
+      "sync error",
+      "parse date_old alaska",
+      "sync error",
+    ]);
+    expect(said).toContain("AS chart refused at store (date_old)");
+    expect(said).toContain("keeping the chart of 2026-12-01, 171 of 379 connected");
+    expect(said).toContain("dated 2026-01-05: E175 93/93");
+    // Nothing is written, so the freshness monitor's clock runs on.
+    const read1 = Date.parse("2026-12-02T12:00:00Z") / 1000;
+    expect(getFleetProgress(db, "AS").every((r) => r.fetched_at === read1)).toBe(true);
   });
 });
 
@@ -658,7 +1146,8 @@ describe("a hostile chart never leads", () => {
     expect(s.badge).not.toContain(theirs);
   });
 
-  // [name, the page the tracker reads next, whether that read is refused outright]
+  // [name, the page the tracker reads next, whether it is stored where there is
+  // no good chart to keep]
   const PAGES: Array<[string, string, "refused" | "stored"]> = [
     ["a date years ahead", trackerHtml(GOOD, dated("2099-10-26")), "refused"],
     ["a date tomorrow", trackerHtml(GOOD, dated(day(1))), "refused"],
@@ -692,23 +1181,30 @@ describe("a hostile chart never leads", () => {
       ),
       "refused",
     ],
-    ["a row given twice", trackerHtml([...GOOD, GOOD[2]], dated(day(-2))), "stored"],
+    ["a row given twice", trackerHtml([...GOOD, GOOD[2]], dated(day(-2))), "refused"],
+    [
+      "a type we can't place",
+      trackerHtml([...GOOD, ["Boeing 747 Jumbo", "500", "0"]], dated(day(-2))),
+      "refused",
+    ],
   ];
 
-  test.each(PAGES)("%s: our count leads everywhere", async (_name, html, fate) => {
+  test.each(PAGES)("%s: the good chart before it stays and leads", async (_name, html) => {
     const db = await site();
-    const before = getFleetProgress(db, "AS").map((r) => ({ ...r, fetched_at: 0 }));
+    const before = getFleetProgress(db, "AS");
     const result = await runAlaskaTrackerSync(db, async () => html).catch(() => null);
-    const after = getFleetProgress(db, "AS").map((r) => ({ ...r, fetched_at: 0 }));
-    if (fate === "refused") {
-      // The last good chart stays, and it is the one that may still lead.
-      expect(result?.outcome).toBe("error");
-      expect(after).toEqual(before);
-      const s = await surfaces(db);
-      expectOursWhereNoRoom(s, db);
-      expect(s.stat).toContain(ownCountAsOf({ asOf: chartDate }));
-      return;
-    }
+    expect(result?.outcome).toBe("error");
+    expect(getFleetProgress(db, "AS")).toEqual(before);
+    const s = await surfaces(db);
+    expectOursWhereNoRoom(s, db);
+    expect(s.stat).toContain(ownCountAsOf({ asOf: chartDate }));
+  });
+
+  test.each(PAGES)("%s, with no good chart to keep: our count leads", async (_name, html, fate) => {
+    const db = await site();
+    db.run("DELETE FROM fleet_progress WHERE airline = 'AS'");
+    await runAlaskaTrackerSync(db, async () => html).catch(() => null);
+    expect(getFleetProgress(db, "AS").length > 0).toBe(fate === "stored");
     const chart = programmeHeadlineWithChart(db, "AS")?.airlineCount ?? null;
     const s = await surfaces(db);
     expectOursWhereNoRoom(s, db);
@@ -721,18 +1217,6 @@ describe("a hostile chart never leads", () => {
     } else {
       expectChartAbsent(s);
     }
-  });
-
-  test("an unmapped type with a large count changes nothing", async () => {
-    const db = await site();
-    const good = programmeHeadlineWithChart(db, "AS")?.airlineCount;
-    await runAlaskaTrackerSync(db, async () =>
-      trackerHtml([...GOOD, ["Boeing 747 Jumbo", "500", "0"]])
-    );
-    const chart = programmeHeadlineWithChart(db, "AS")?.airlineCount;
-    expect(chart?.connected).toBe(good?.connected ?? -1);
-    expect(chart?.total).toBe(good?.total ?? -1);
-    expectOursWhereNoRoom(await surfaces(db), db);
   });
 
   // Stored rows gone wrong after the write: the read holds the same bounds.

@@ -9,14 +9,20 @@
  * dated fact for has no board at all.
  */
 
-import { type AirlineConfig, publicAirlines, siteForAirline } from "../airlines/registry";
+import { normalizeAircraftType } from "../airlines/aircraft-families";
+import { AIRLINES, type AirlineConfig, publicAirlines, siteForAirline } from "../airlines/registry";
+import { expectedShare } from "../components/route-compare-copy";
+import { rankGroup } from "../components/route-flights-copy";
 import type { ScopedReader } from "../database/reader";
+import { unixNow } from "../database/sql/windows";
+import { type RouteCompareResult, compareRoute, rankCompared } from "../scripts/starlink-predictor";
 import { isHandPlacedAirportPair } from "../utils/airport-tz";
+import { requestMemo } from "../utils/ttl-cache";
 import {
   type RouteFlightBoard,
   type RouteFlightRow,
   buildRouteFlightBoard,
-  rankGroup,
+  planeDoubt,
   rankOdds,
 } from "./route-flights";
 
@@ -170,16 +176,19 @@ export function buildHubRouteBoard(
       });
     }
   }
+  const nowSec = opts.nowSec ?? unixNow();
+  const first = airlines[0]?.board;
+  const doubt = (r: HubRouteRow) => (first?.date ? planeDoubt(r.airline, r.row, nowSec) : 0);
   // The airlines' own order, across airlines: regulars first, the assigned
   // plane's answer or the best odds next, then the earlier departure.
   rows.sort(
     (a, b) =>
       rankGroup(a.row) - rankGroup(b.row) ||
       rankOdds(b.row) - rankOdds(a.row) ||
+      doubt(a) - doubt(b) ||
       clockMinutes(a.row.typical_departure) - clockMinutes(b.row.typical_departure) ||
       a.row.flight_number.localeCompare(b.row.flight_number)
   );
-  const first = airlines[0]?.board;
   return {
     origin,
     destination,
@@ -189,4 +198,78 @@ export function buildHubRouteBoard(
     rows,
     ...(first?.utc_times ? { utc_times: true as const } : {}),
   };
+}
+
+/**
+ * The pair's board on no chosen day, built once per request: a route
+ * comparison averages its odds, and the same answer's page link asks whether
+ * it has rows. Owned by a reader, which both callers get from one factory.
+ */
+export function undatedHubRouteBoard(
+  getReader: (code: string) => ScopedReader,
+  origin: string,
+  destination: string
+): HubRouteBoard {
+  const owner = getReader(hubRouteAirlines()[0].code);
+  return requestMemo(owner, `hubRouteBoard:${origin}-${destination}`, () =>
+    buildHubRouteBoard(getReader, origin, destination)
+  );
+}
+
+/**
+ * The average odds of an airline's regular flights on the board, a daily
+ * flight counting seven times a weekly one. Weighted by weekdays, not by
+ * departures seen: we see more of the planes that have Starlink. A partner's
+ * planes have the partner's own line (Hawaiian's Airbuses, and the 717s of its
+ * routeScoped band, under Alaska's numbers): `partners` says some were left out.
+ */
+function flightsAverage(
+  cfg: AirlineConfig,
+  board: RouteFlightBoard
+): { average: number; partners: boolean } | null {
+  const partnerFamilies = new Set(
+    cfg.subfleets.flatMap((sf) => (sf.flownBy || sf.routeScoped ? (sf.families ?? []) : []))
+  );
+  let sum = 0;
+  let days = 0;
+  let partners = false;
+  for (const row of board.flights) {
+    if (row.probability === null || rankGroup(row) !== 0) continue;
+    if (partnerFamilies.has(normalizeAircraftType(row.aircraft_types[0]))) {
+      partners = true;
+      continue;
+    }
+    sum += row.probability * row.weekdays.length;
+    days += row.weekdays.length;
+  }
+  return days > 0 ? { average: sum / days, partners } : null;
+}
+
+/**
+ * compareRoute with each airline's own flights on the pair: their average
+ * odds, the figure that ranks the airlines and that a reader sees first. An
+ * airline a type rule answers keeps the rule's figure, and one we know no
+ * regular flight of keeps the shares of the kinds seen.
+ */
+export function compareRouteByFlights(
+  getReader: (code: string) => ScopedReader,
+  origin: string,
+  destination: string
+): RouteCompareResult[] {
+  const results = compareRoute(getReader, origin, destination);
+  if (!results.some((r) => r.kind.startsWith("observed"))) return results;
+  const board = undatedHubRouteBoard(getReader, origin, destination);
+  return rankCompared(
+    results.map((r) => {
+      const cfg = AIRLINES[r.airline];
+      const own = board.airlines.find((a) => a.code === r.airline)?.board;
+      const flights = cfg && own && r.kind.startsWith("observed") ? flightsAverage(cfg, own) : null;
+      if (!flights) return r;
+      return {
+        ...r,
+        flightsAverage: flights.average,
+        flightsSummary: expectedShare(r.shortName, flights.average, flights.partners),
+      };
+    })
+  );
 }

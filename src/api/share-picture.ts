@@ -16,6 +16,7 @@ import type { SiteConfig } from "../airlines/registry";
 import { type FlightAnswer, datePassed, renderFlightAnswer } from "../client/flight-answer";
 import { type HangarReplayData, replayDate, spanDays } from "../client/hangar-replay";
 import { answerContext } from "../components/check-flight-page";
+import { pageLegPair } from "../components/check-flight/page-leg";
 import type { DatedAnswer, FlightFacts } from "../components/check-flight/types";
 import { usualAnswer } from "../components/check-flight/usual";
 import { type ReplayYear, importClause } from "../components/fleet/replay";
@@ -194,10 +195,10 @@ function datedFlightShareAnswer(
 
 function flightShareAnswer(flight: FlightFacts): ShareAnswer {
   const usual = usualAnswer(flight);
-  const route = flight.routes[0];
+  const route = pageLegPair(flight);
   return {
     subject: flight.flightNumber,
-    context: route ? `${route.departure_airport} to ${route.arrival_airport}` : null,
+    context: route ? `${route.origin} to ${route.destination}` : null,
     figure: usual.figure,
     tone: usual.tone,
     caption: usual.caption,
@@ -235,10 +236,11 @@ export function tailShareAnswer(m: TailPageModel): ShareAnswer | null {
   };
 }
 
-/** The page's first stat: Starlink departures assigned in the window. */
+/** The page's first stat: Starlink departures assigned in the window. None
+ * with an old schedule: the figure alone would be neither dated nor whole. */
 export function airportShareAnswer(board: AirportBoard): ShareAnswer | null {
   const n = board.departures.length;
-  if (!board.indexable || (n === 0 && board.history.starlink === 0)) return null;
+  if (!board.indexable || board.old || (n === 0 && board.history.starlink === 0)) return null;
   return {
     subject: board.airport,
     context: `${board.airline} departures`,

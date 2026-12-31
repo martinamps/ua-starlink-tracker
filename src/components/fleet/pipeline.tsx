@@ -41,7 +41,7 @@ export function stationKey(codes: Array<string | null>): string {
 
 /** Progress-sheet column code ("39M", "77W") as the aircraft name the rest of the page uses. */
 export function sheetTypeName(code: string): string {
-  return TYPE_DISPLAY[code] ?? aircraftName(code);
+  return Object.hasOwn(TYPE_DISPLAY, code) ? TYPE_DISPLAY[code] : aircraftName(code);
 }
 
 const PIPELINE_LABEL: Record<FleetProgressTailRow["state"], string> = {
@@ -241,16 +241,22 @@ export function MovementsPanel({
   movements,
   anchorBase = "",
   foldNarrow = false,
+  quietSince,
 }: {
   movements: FleetMovement[];
   anchorBase?: string;
   /** Folded behind its heading on a phone (/fleet's pipeline). */
   foldNarrow?: boolean;
+  /** The last day the list or the count grew, once it has gone quiet
+   * (getListQuietSince). */
+  quietSince?: string | null;
 }) {
   const body =
     movements.length === 0 ? (
       <p className="text-sm text-muted">
-        No aircraft moved through the pipeline in the last 14 days.
+        {quietSince
+          ? "No changes are on record here from the last 14 days."
+          : "No aircraft moved through the pipeline in the last 14 days."}
       </p>
     ) : (
       // As in FittingPanel: with a large browser font on a phone, the mark,
@@ -386,7 +392,7 @@ export function ShopExitPanel({
         ))}
       </ul>{" "}
       <p className="text-xs text-muted mt-2 text-pretty">
-        Each is in our count on the fleet sheet's listing and its ferry out of the line, seen in our
+        Each is in our count on the fleet sheet's word and its ferry out of the line, seen in our
         flight data. Dates are the fit line's local day. The last is the day our own check first
         read Starlink, which can be days after the airline's site first showed it.
       </p>
@@ -531,6 +537,7 @@ export function InstallPipelineSection({
   fitting = [],
   shopExits = [],
   likelyExits = [],
+  quietSince,
 }: {
   progress: FleetProgressRow[];
   tails: FleetProgressTailRow[];
@@ -540,6 +547,9 @@ export function InstallPipelineSection({
   shopExits?: ShopExitRow[];
   /** Planes seen leaving a fit line that no list names (FleetPageData.likelyExits). */
   likelyExits?: LikelyShopExitRow[];
+  /** The last day the list or the count grew, once it has gone quiet
+   * (getListQuietSince). */
+  quietSince?: string | null;
 }) {
   const totals = progress.filter((r) => r.type_code === "Totals");
   if (totals.length === 0) {
@@ -675,7 +685,9 @@ export function InstallPipelineSection({
       )}{" "}
       <ShopExitPanel exits={shopExits} /> <LikelyExitPanel exits={likelyExits} />{" "}
       <FittingPanel fitting={fitting} />{" "}
-      {tails.length > 0 && <MovementsPanel movements={movements} foldNarrow />}{" "}
+      {tails.length > 0 && (
+        <MovementsPanel movements={movements} foldNarrow quietSince={quietSince} />
+      )}{" "}
       {stations && <p className="text-xs text-muted mt-3">Install stations: {stations}</p>}
     </section>
   );

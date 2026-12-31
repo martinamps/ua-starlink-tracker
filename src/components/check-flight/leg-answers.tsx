@@ -6,7 +6,7 @@
  * departure and of the number's one figure, which a traveller on another leg
  * would take as theirs.
  */
-import { AHEAD_SHARES, noAhead, yesAhead } from "../../airlines/ahead-shares";
+import { AHEAD_SHARES, noAhead, oldReadNote, yesAhead } from "../../airlines/ahead-shares";
 import { normalizeAirportCode } from "../../api/check-flight-core";
 import { answerPath } from "../../client/answer-path";
 import {
@@ -19,7 +19,7 @@ import {
 import { airportTimezone, localDateISO } from "../../utils/airport-tz";
 import { LINK } from "../layout";
 import { capitalize, flightPhrase } from "../ui/format";
-import { DayName, DayWord, OtherDates, isOpen, wordOf } from "./day-list";
+import { DayName, DayWord, OtherDates, SAID, isOpen, wordOf } from "./day-list";
 import { dayWord } from "./firm-lead";
 import type {
   DayDeparture,
@@ -57,13 +57,13 @@ const same = (a: Pair, b: Pair) =>
 function upcomingWord(u: FlightUpcomingDeparture, nowSec: number): string | null {
   // Its answer is worded as a count or not at all: the leg's own page has it.
   if (u.wifiLabel === "Not known") return null;
-  const unconfirmed = u.wifiLabel === "Not confirmed";
+  const unconfirmed = u.wifiLabel === "Not confirmed" && !u.unread;
   // Scheduled on a plane of no type we know: it is on no list of ours, and its
   // day's page doesn't call it a no either.
   if (!u.starlink && !unconfirmed && u.airline && !u.aircraft_type) return null;
   // A stored no names no airline: it is the number's own.
   const measured = (u.airline ?? AHEAD_SHARES.airline) === AHEAD_SHARES.airline;
-  const ahead = measured ? (u.starlink ? yesAhead : noAhead)([u], nowSec) : null;
+  const ahead = (!measured ? oldReadNote : u.starlink ? yesAhead : noAhead)([u], nowSec);
   return dayWord({
     hasStarlink: u.starlink,
     verified: !u.probably,
@@ -226,7 +226,7 @@ export function LegAnswers({
   );
 }
 
-const LINE = "mt-2 flex items-baseline gap-3";
+const LINE = "mt-2 flex flex-wrap items-baseline gap-x-3";
 
 function LegRow({
   flightNumber,
@@ -269,7 +269,7 @@ function LegRow({
                 id="next-flight"
                 aria-live="polite"
                 aria-atomic
-                className="min-w-0 flex-1 text-primary"
+                className={`${SAID} text-primary`}
               >
                 <strong id="next-flight-word" className="font-semibold">
                   {shown}
@@ -277,7 +277,7 @@ function LegRow({
                 <span id="next-flight-why" />
               </span>
             ) : (
-              <span className="min-w-0 flex-1">
+              <span className={SAID}>
                 {open ? (
                   <DayWord href={href} date={date} said={said} short />
                 ) : (
@@ -290,7 +290,7 @@ function LegRow({
       })}{" "}
       <div className={LINE}>
         {lines.length > 0 && <OtherDates />}
-        <strong className="min-w-0 flex-1 font-semibold text-primary">
+        <strong className={`${SAID} font-semibold text-primary`}>
           {odds ? `${capitalize(odds)} chance` : "Not known"}
         </strong>
       </div>

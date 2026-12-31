@@ -579,6 +579,9 @@ describe("structured data blocks", () => {
   test("/fleet and /routes carry ItemList JSON-LD", async () => {
     for (const path of ["/fleet", "/routes"]) {
       const { text } = await getText(path, UA);
+      // A snapshot with no fresh schedule has no routes to list
+      // (tests/no-fresh-schedule.test.ts).
+      if (text.includes("We have no fresh schedule")) continue;
       expect(text, path).toContain('"@type":"ItemList"');
     }
   });

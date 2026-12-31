@@ -53,7 +53,8 @@
  *   job, class:      united_check.held only: verifier | discovery, and
  *                    settle | reconfirm | sighted (closed unions in
  *                    united-check-budget.ts; sighted is discovery's alone) (2, 3);
- *                    united_check.due_no_flight carries class alone
+ *                    united_check.due_no_flight carries class alone,
+ *                    united_check.refused job alone
  *   bucket:          api | mcp | page — http.rate_limited only (the limiter's meter) (3)
  *   key_kind:        v4 | v6_64 | v6_addr | other — http.rate_limited and
  *                    http.rate_limit_exempt only: what one limiter count
@@ -1705,9 +1706,13 @@ const CHART_REJECT_REASONS: ReadonlySet<string> = new Set([
   "date_invalid",
   "date_future",
   "date_old",
+  "date_backwards",
   "count_invalid",
+  "type_unknown",
+  "type_twice",
   "type_size",
   "types_left_out",
+  "connected_jump",
 ]);
 
 export function normalizeChartRejectReason(raw: string | null | undefined): string {
@@ -1791,9 +1796,10 @@ export const COUNTERS = {
   // tags: source (FleetSource), reason (invalid_registration|non_airliner), airline
   FLEET_ROW_REJECTED: "fleet.row_rejected",
   // An airline's own chart failed its bounds (database/chart-bounds.ts), so
-  // it was not stored (parse), cannot stand in a headline (sync, read), or
-  // had a complete type's tails left unsettled (settle) —
-  // tags: stage (parse|sync|settle|read), reason (normalizeChartRejectReason), airline
+  // it was not stored (parse; store, where the good one stays instead), cannot
+  // stand in a headline (sync, read), or had a complete type's tails left
+  // unsettled (settle) —
+  // tags: stage (parse|store|sync|settle|read), reason (normalizeChartRejectReason), airline
   CHART_REJECTED: "fleet_progress.chart_rejected",
   // Sheet tab list drifted from the gids we know (utils.ts reconcileSheetTabs) —
   // tags: state (vanished_empty|vanished_listed|new), airline
@@ -1949,8 +1955,10 @@ export const COUNTERS = {
   // listing and it sets discovery's moved-up turn to discovery's own pace) or
   // same_departure (an unlisted tail's second reading, which the two-read
   // rule waits on, would have looked at the first reading's departure again;
-  // put off to the next flight, with no slot claimed)
-  // tags: fleet, reason (no_flights|verifier_fresh|just_read|same_departure), airline
+  // put off to the next flight, with no slot claimed) or site_refuses (its
+  // flights were looked up while united.com refuses us, and no check made)
+  // tags: fleet, reason (no_flights|verifier_fresh|just_read|same_departure|
+  // site_refuses), airline
   FLEET_CHECK_SKIPPED: "fleet.check_skipped",
 
   // A job tick that had an aircraft due and sat out because the united.com
@@ -1959,6 +1967,12 @@ export const COUNTERS = {
   // means even new and unsettled tails are waiting.
   // tags: job (verifier|discovery), class (settle|reconfirm), airline
   UNITED_CHECK_HELD: "united_check.held",
+  // A check united.com turned away while it is known to refuse us. Counted
+  // here and not in verification.check, not even as another result: the
+  // failed-checks alarm divides by every result, so a refusal there would
+  // either set it off or hide a failure of the few Alaska and Hawaiian checks.
+  // tags: job (verifier|discovery), airline
+  UNITED_CHECK_REFUSED: "united_check.refused",
 
   // User-facing flight lookup outcome — how often we actually answer the question.
   // tags: endpoint (api_check|api_predict|mcp), outcome (verified_yes|verified_no|type_yes|type_no|
@@ -2268,6 +2282,19 @@ export const GAUGES = {
   PRECISION_SWAP_N: "precision.swap.n",
   PRECISION_SWAP_CHECKS: "precision.swap.checks",
 
+  // The day United moves many of its flight numbers to other routes, read from
+  // the assignment log at each build of the leg index, about every 15 minutes
+  // (outlook/renumbering.ts); the log line "renumbering" names it when it
+  // changes. tags: airline
+  //   kept_share: the smallest share of a judged day's legs on routes their
+  //     numbers had in the days before, about 0.99 normally; under 0.83 is a move
+  //   judged_days: days the log held enough to judge, 0 where it is too thin
+  //   days_since: whole days from that day to now, -2 or -1 while it is still
+  //     to come; sent only while the log shows one
+  RENUMBERING_KEPT_SHARE: "renumbering.kept_share",
+  RENUMBERING_JUDGED_DAYS: "renumbering.judged_days",
+  RENUMBERING_DAYS_SINCE: "renumbering.days_since",
+
   // Headline equipped count (equippedSql over the listings) — tags: airline
   FLEET_EQUIPPED: "fleet.equipped",
   // The day's count as stored in equipped_by_day (database/day-counts.ts),
@@ -2285,10 +2312,10 @@ export const GAUGES = {
   DAY_COUNT_YESTERDAY_CLOSED: "day_count.yesterday_closed",
   DAY_COUNT_EQUIPPED: "day_count.equipped",
 
-  // united.com checks started in the last 24 hours, against the fixed ceiling
-  // (scripts/united-check-budget.ts), sampled on every verifier and discovery
-  // tick. `used` at `limit` with united_check.held rising is the ceiling
-  // holding. tags: airline
+  // united.com checks started in the last 24 hours, against the ceiling (364,
+  // or 1 while the site refuses us: scripts/united-check-budget.ts), sampled
+  // on every verifier and discovery tick. `used` at `limit` with
+  // united_check.held rising is the ceiling holding. tags: airline
   UNITED_CHECK_BUDGET_USED: "united_check.budget_used",
   UNITED_CHECK_BUDGET_LIMIT: "united_check.budget_limit",
   // Aircraft due a united.com check that the verifier cannot try, because we

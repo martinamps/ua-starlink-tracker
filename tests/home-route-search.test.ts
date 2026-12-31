@@ -242,7 +242,7 @@ browserDescribe(import.meta.path, NO_CHROMIUM, "the day choice in a browser", ()
     await closeBrowser(browser);
     for (const server of servers) server.stop(true);
     browserDb?.close();
-  });
+  }, 40_000);
 
   async function open(javaScriptEnabled = true, at = EVENING, width = 390, host: string = UA) {
     const base = bases.get(host) ?? "";
@@ -364,6 +364,48 @@ browserDescribe(import.meta.path, NO_CHROMIUM, "the day choice in a browser", ()
       expect(url.searchParams.get("date")).toBe(day);
       expect(await page.locator("#origin").inputValue()).toBe("DEN");
     }
+    await close();
+  }, 30_000);
+
+  // The field reads empty with part of a date in it, so the plan came back with
+  // no date and no word about it.
+  for (const width of [390, 1280]) {
+    test(`a date typed in part stops at its box at ${width}px, and goes once it is whole`, async () => {
+      const { page, close } = await open(true, EVENING, width);
+      const date = page.locator("#home-route-date");
+      const asked = page.locator("#home-route-date:focus");
+      await page.evaluate(() => {
+        const field = document.getElementById("home-route-date") as HTMLInputElement;
+        field.addEventListener("invalid", () => field.setAttribute("data-said", ""));
+      });
+      const [, month, day] = TOMORROW.split("-");
+      await date.focus();
+      await page.keyboard.type(`${month}${day}`);
+      expect(await date.inputValue()).toBe("");
+      await search(page).locator('[type="submit"]').click();
+      // Said by the browser, at the box, which takes the focus back.
+      await page.locator("#home-route-date[data-said]").waitFor();
+      expect(await asked.count()).toBe(1);
+      expect(await date.evaluate((d: HTMLInputElement) => d.validationMessage)).not.toBe("");
+      expect(new URL(page.url()).pathname).toBe("/");
+      // The boxes keep their airports, and a whole date sends it.
+      await date.fill(TOMORROW);
+      const url = await send(page);
+      expect(`${url.pathname}${url.search}`).toBe(
+        `/route-planner?origin=DEN&destination=ORD&date=${TOMORROW}`
+      );
+      await close();
+    }, 30_000);
+  }
+
+  test("part of a date taken out again is no date: the search goes as it always did", async () => {
+    const { page, close } = await open();
+    const date = page.locator("#home-route-date");
+    await date.focus();
+    await page.keyboard.type("0");
+    await page.keyboard.press("Backspace");
+    const url = await send(page);
+    expect(`${url.pathname}${url.search}`).toBe("/route-planner?origin=DEN&destination=ORD");
     await close();
   }, 30_000);
 

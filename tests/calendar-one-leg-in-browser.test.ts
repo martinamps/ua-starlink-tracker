@@ -139,7 +139,7 @@ browserDescribe(import.meta.path, NO_CHROMIUM, "the calendar buttons on one leg'
     await server?.stop(true);
     db?.close();
     setSystemTime();
-  });
+  }, 40_000);
 
   for (const at of SIZES) {
     const { size, fn } = at;

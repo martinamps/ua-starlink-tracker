@@ -21,6 +21,7 @@ import {
   expirePassengerDedupeKeys,
   getStarlinkPrefixes,
   isFlightAirborne,
+  isWriteRefused,
   passengerReportSeenRecently,
   passengerReportsSince,
   recordPassengerReport,
@@ -38,7 +39,7 @@ import {
 import { PROBE_CONNECT_ORIGINS } from "../utils/constants";
 import { PrefixSet, dedupePrefix } from "../utils/ip-prefix";
 import { createLogThrottle } from "../utils/log-throttle";
-import { info, warn } from "../utils/logger";
+import { info, error as logError, warn } from "../utils/logger";
 import { DEDUPE_WINDOW_SEC, MAX_REPORTS_PER_DAY } from "./passenger-report-fields";
 
 export const PASSENGER_VERIFY_MODE = process.env.PASSENGER_VERIFY ?? "probe";
@@ -148,7 +149,8 @@ function clampString(v: unknown, max: number, re?: RegExp): string | null {
  * table: one row per network and source in the dedupe window, whatever the
  * report claims; MAX_REPORTS_PER_DAY from every network together; and the
  * sweep's row limit (server.ts). "counted" is a report that was only counted,
- * "full" one the day had no room for.
+ * "full" one the day had no room for, "failed" one the database had no room or
+ * no lock for, which must not cost the passenger the answer that follows.
  */
 export function handlePassengerProbe(
   db: Database,
@@ -156,7 +158,7 @@ export function handlePassengerProbe(
   inGeofeed: boolean,
   body: ProbeBody,
   { store = true }: { store?: boolean } = {}
-): "duplicate" | "stored" | "full" | "counted" {
+): "duplicate" | "stored" | "full" | "counted" | "failed" {
   const dedupeKey = reportDedupeKey(ip);
 
   const source = clampString(body.source, 16, /^(probe|manual)$/) ?? "probe";
@@ -186,28 +188,34 @@ export function handlePassengerProbe(
   });
 
   if (!store) return "counted";
-  expirePassengerDedupeKeys(db, DEDUPE_WINDOW_SEC);
-  if (passengerReportSeenRecently(db, dedupeKey, source, DEDUPE_WINDOW_SEC)) {
-    return "duplicate";
-  }
-  if (passengerReportsSince(db, unixNow() - 86400) >= MAX_REPORTS_PER_DAY) {
-    // One line an hour: the day's limit is far above a real day's reports.
-    const suppressed = fullLog("full", Date.now());
-    if (suppressed !== null) {
-      warn("passenger report not stored: the day's limit is reached", { suppressed });
+  try {
+    expirePassengerDedupeKeys(db, DEDUPE_WINDOW_SEC);
+    if (passengerReportSeenRecently(db, dedupeKey, source, DEDUPE_WINDOW_SEC)) {
+      return "duplicate";
     }
-    return "full";
-  }
+    if (passengerReportsSince(db, unixNow() - 86400) >= MAX_REPORTS_PER_DAY) {
+      // One line an hour: the day's limit is far above a real day's reports.
+      const suppressed = fullLog("full", Date.now());
+      if (suppressed !== null) {
+        warn("passenger report not stored: the day's limit is reached", { suppressed });
+      }
+      return "full";
+    }
 
-  recordPassengerReport(db, {
-    dedupe_key: dedupeKey,
-    in_geofeed: inGeofeed,
-    source,
-    outcome,
-    claimed_flight: claimedFlight,
-    claimed_tail: claimedTail,
-    claimed_date: claimedDate,
-    airborne_match: airborneMatch,
-  });
-  return "stored";
+    recordPassengerReport(db, {
+      dedupe_key: dedupeKey,
+      in_geofeed: inGeofeed,
+      source,
+      outcome,
+      claimed_flight: claimedFlight,
+      claimed_tail: claimedTail,
+      claimed_date: claimedDate,
+      airborne_match: airborneMatch,
+    });
+    return "stored";
+  } catch (err) {
+    if (!isWriteRefused(err)) throw err;
+    logError("passenger report not stored", err);
+    return "failed";
+  }
 }

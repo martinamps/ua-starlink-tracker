@@ -105,3 +105,19 @@ test("a number that fits neither claimant is held by neither; a lone one needs n
   );
   expect(Object.fromEntries(settled)).toEqual({ N801UA: null, N802UA: null, N420UA: "4720" });
 });
+
+test("a ship number is digits: a footnote mark is dropped, other text is not stored", async () => {
+  const db = fleet("N17496", "N37498", "N38479");
+  db.query("UPDATE united_fleet SET ship_number = 'TBD' WHERE tail_number = 'N37498'").run();
+  await syncShipNumbers({
+    db,
+    fetchSheet: async () =>
+      sheet([
+        ["N17496", "7496"],
+        ["N37498", "see note"],
+        ["N38479", "3479*"],
+      ]),
+  });
+  expect(numbers(db)).toEqual({ N17496: "7496", N37498: null, N38479: "3479" });
+  db.close();
+});

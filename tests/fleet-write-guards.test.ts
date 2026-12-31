@@ -5,7 +5,10 @@
  */
 
 import { describe, expect, test } from "bun:test";
+import { flownType } from "../src/airlines/type-conversions";
 import {
+  addDiscoveredStarlinkPlane,
+  backfillFlownTypes,
   keepsRebuiltType,
   syncSpreadsheetToFleet,
   upsertFleetAircraft,
@@ -21,7 +24,7 @@ import {
   reconcileSheetTabs,
   sheetTabKey,
 } from "../src/utils/utils";
-import { addPlane, makeSyntheticDb } from "./helpers";
+import { addFleet, addPlane, makeSyntheticDb } from "./helpers";
 
 const ac = (slug: string) => `https://www.flightradar24.com/data/aircraft/${slug}`;
 
@@ -74,6 +77,16 @@ describe("parseFleetRows", () => {
     expect(parseFleetRows(rows)).toEqual([
       { registration: "F-HPJA", aircraftType: "Airbus A380-861" },
     ]);
+  });
+
+  test("text without a number in a type's place is no type", () => {
+    for (const later of ["-", "Loading...", "N/A"]) {
+      const reg = { text: "N475HA", href: ac("n475ha") };
+      const typeLink = { text: later, href: ac("b712") };
+      const bare = { registration: "N475HA", aircraftType: "" };
+      expect(parseFleetRows([{ links: [reg], cells: ["N475HA", later] }])).toEqual([bare]);
+      expect(parseFleetRows([{ links: [reg, typeLink], cells: [] }])).toEqual([bare]);
+    }
   });
 
   test("fleet size header in both layouts", () => {
@@ -199,6 +212,53 @@ describe("FR24 does not undo a CRJ-550", () => {
     syncSpreadsheetToFleet(db, "UA");
     expect(typeOf(db, "N99977")).toBe("CRJ-700");
     db.close();
+  });
+
+  test("a tail FR24 first names by its airframe joins United as a CRJ-550", () => {
+    const db = makeSyntheticDb();
+    for (let pass = 0; pass < 2; pass++) {
+      upsertFleetAircraft(db, "N584GJ", "Mitsubishi CRJ-701ER", "fr24", "express", null, "UA");
+      expect(typeOf(db, "N584GJ")).toBe("CRJ-550");
+    }
+    db.close();
+  });
+
+  test("a find united.com names by its airframe is listed, and stays, a CRJ-550", () => {
+    const db = makeSyntheticDb();
+    upsertFleetAircraft(db, "N584GJ", "Mitsubishi CRJ-701ER", "fr24", "express", null, "UA");
+    addDiscoveredStarlinkPlane(
+      db,
+      "N584GJ",
+      "Bombardier CRJ-700",
+      "Starlink",
+      "GoJet dba UAX",
+      "express",
+      { airline: "UA", evidence: "observed" }
+    );
+    syncSpreadsheetToFleet(db, "UA");
+    expect(typeOf(db, "N584GJ")).toBe("CRJ-550");
+    db.close();
+  });
+
+  test("the backfill renames stored United CRJ-700s and nothing else", () => {
+    const db = makeSyntheticDb();
+    addFleet(db, "N517GJ", "unknown", { aircraftType: "Mitsubishi CRJ-701ER" });
+    addFleet(db, "N963SW", "unknown", { aircraftType: "Mitsubishi CRJ-200LR" });
+    addFleet(db, "N99978", "unknown", { aircraftType: "Boeing 737-724" });
+    expect(backfillFlownTypes(db)).toBe(1);
+    expect(typeOf(db, "N517GJ")).toBe("CRJ-550");
+    expect(typeOf(db, "N963SW")).toBe("Mitsubishi CRJ-200LR");
+    expect(typeOf(db, "N99978")).toBe("Boeing 737-724");
+    expect(backfillFlownTypes(db)).toBe(0);
+    db.close();
+  });
+
+  test("flownType renames only United's CRJ-700s", () => {
+    expect(flownType("UA", "Mitsubishi CRJ-701ER")).toBe("CRJ-550");
+    expect(flownType("UA", "Bombardier CRJ-550")).toBe("Bombardier CRJ-550");
+    expect(flownType("UA", "Mitsubishi CRJ-200LR")).toBe("Mitsubishi CRJ-200LR");
+    expect(flownType("UA", null)).toBeNull();
+    expect(flownType("AS", "CRJ-700")).toBe("CRJ-700");
   });
 
   test("keepsRebuiltType keeps only a rebuilt type over its airframe", () => {

@@ -228,7 +228,7 @@ describe("a dated plan weighs the nonstop by its odds that day", () => {
     const out = { innerHTML: "" };
     renderResults(out, body as never, false);
     expect(out.innerHTML).toContain(
-      `Nonstop baseline: ~${Math.round(100 * (noShare("Boeing 757-224", 24) as number))}% Starlink`
+      `Nonstop: ~${Math.round(100 * (noShare("Boeing 757-224", 24) as number))}% Starlink`
     );
     expect(out.innerHTML).toContain(
       ` · ${monthDay(tomorrow)}: on N201UA, no Starlink so far</div>`

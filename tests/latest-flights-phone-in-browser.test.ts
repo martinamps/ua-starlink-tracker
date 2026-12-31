@@ -169,7 +169,7 @@ browserDescribe(import.meta.path, NO_CHROMIUM, "latest departures on a phone", (
     await closeBrowser(browser);
     db?.close();
     setSystemTime();
-  });
+  }, 40_000);
 
   test("undated, on a phone: the date box is on the first screen and the list follows the form", async () => {
     const l = await layout(UNDATED, PHONE);

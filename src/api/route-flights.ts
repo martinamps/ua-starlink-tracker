@@ -10,6 +10,7 @@
  * board's one-line note says so once, not every row.
  */
 
+import { AHEAD_SHARES, oldestRead, yesAhead } from "../airlines/ahead-shares";
 import { aircraftName, normalizeAircraftType } from "../airlines/aircraft-families";
 import { buildAirlineFlightNumberVariants, slotFlightKey } from "../airlines/flight-number";
 import { type AirlineConfig, verifierReadsWifi } from "../airlines/registry";
@@ -25,6 +26,8 @@ import {
   assignedWords,
   fleetLabel,
   flownLabel,
+  onStarlinkPlane,
+  rankGroup,
   recentFlights,
 } from "../components/route-flights-copy";
 import {
@@ -53,6 +56,8 @@ import {
 import {
   type CarrierPrediction,
   type LegDayOdds,
+  MAX_BLOCK_SEC,
+  MIN_BLOCK_SEC,
   type Prediction,
   USUAL_TIME_DAYS,
   carrierPrediction,
@@ -60,8 +65,11 @@ import {
   flownPairs,
   isBandShare,
   legAsPrediction,
+  legLeftAt,
   legOddsOnDate,
   legStoppedAt,
+  legWeekdays,
+  newRouteFields,
   oddsConversion,
   oddsWithoutPlane,
   partnerInPlaceOfOdds,
@@ -112,6 +120,10 @@ export interface RouteFlightAssignment {
   unconfirmed?: true;
   /** Already departed: the plane that flew, not one that will. */
   past: boolean;
+  /** Unix seconds when we read this plane down for the flight, set only where
+   * that is too long ago to answer as of now (oldestRead): the flight page
+   * dates its answer by it, and is as sure of it as it was then. */
+  schedule_read_at?: number;
   /** "Thu Oct 9 · N37525", or "Sat Oct 3 · flew on N37525", or "was assigned
    * N37525" where our last sighting is too long before departure to say it
    * flew (seenNearDeparture, the dated page's own test). */
@@ -136,6 +148,8 @@ export interface RouteFlightHistory {
     starlink: boolean;
     /** Counted on a listing our checks haven't verified. */
     probably?: true;
+    /** We hold neither its type nor a reading of its Wi-Fi. */
+    unconfirmed?: true;
     /** Last seen on it too long before departure to say it flew, as an
      * assignment's label tells it (seenNearDeparture). */
     assigned?: true;
@@ -150,23 +164,36 @@ export interface RouteFlightRow {
   /** Local clock time at the origin, no zone name: "8:15 AM". */
   typical_departure: string | null;
   /** "usually 8:15 AM", "next 2:30 PM" or "last seen 2:30 PM"; for a number
-   * that no longer flies the leg, "not seen since Dec 16" in place of a clock. */
+   * that no longer flies the leg, "not seen since Dec 16" in place of a clock,
+   * or "last seen Dec 23" where it may only be pausing. */
   departure_label: string | null;
+  /** When that departure lands, on the destination's clock: "lands 8:40 PM",
+   * "lands 6:10 AM the next day". Absent where its landing isn't on record. */
+  arrival_label?: string;
   /** Weekdays it was seen departing on this leg ("Mon"…"Sun"). */
   weekdays: string[];
   /** Days it was logged on this leg. */
   departures_logged: number;
   /** Logged on this leg on two or more days; one-offs are listed last. */
   established: boolean;
-  /** Set when the number has stopped flying this leg (legStoppedAt): the
-   * origin-local date it last did. Listed after everything else. */
+  /** Set when the number has stopped flying this leg, for good or for a pause
+   * (legStoppedAt), or is on another route by the board's day (legLeftAt): the
+   * origin-local date it last did. Listed after everything
+   * else. */
   not_seen_since: string | null;
-  /** With a date: seen on that weekday (true), only on others (false,
-   * listed last), unknown or no longer flown (null). */
+  /** Beside it: the day the airline moved the number to another route, where
+   * that is why (legLeftAt). It can be ahead. */
+  on_another_route_since?: string;
+  /** With a date: seen on that weekday (true), never on it while our records
+   * would show it (false, listed last), unknown or no longer flown (null). */
   operates_on_date: boolean | null;
   probability: number | null;
   /** Departures behind the odds, counted plainly. */
   n_observations: number | null;
+  /** Those of them still to leave, and the day the number got the route
+   * (Prediction); absent but for a route it has just got. */
+  n_planned?: number;
+  new_route_since?: string;
   /** The same departures as an effective count, recent ones weighing most. */
   n_effective: number | null;
   /** The last two weeks running 15+ points above or below the whole history. */
@@ -268,6 +295,10 @@ function assignmentOf(
     (starlink === "none" || starlink === "unknown") &&
     reader.getUnconfirmedListing(leg.tail_number, nowSec) !== null;
   const past = leg.departure_time <= nowSec;
+  const oldRead = oldestRead(
+    [{ departure_time: leg.departure_time, last_updated: leg.last_seen }],
+    nowSec
+  );
   const day = `${zonedWeekday(leg.departure_time, zone)} ${zonedDeparture(leg.departure_time, zone).date}`;
   return {
     date: leg.dep_date,
@@ -286,6 +317,7 @@ function assignmentOf(
       : {}),
     ...(unconfirmed ? { unconfirmed: true as const } : {}),
     past,
+    ...(oldRead ? { schedule_read_at: oldRead } : {}),
     label: past
       ? `${day} · ${seenNearDeparture(leg) ? "flew on" : "was assigned"} ${leg.tail_number}`
       : `${day} · ${leg.tail_number}`,
@@ -327,6 +359,22 @@ function mayHaveStarlink(
   return line !== null && line.connected > line.named;
 }
 
+const LANDS_ON: Partial<Record<number, string>> = {
+  [-1]: " the day before",
+  0: "",
+  1: " the next day",
+  2: " two days later",
+};
+
+/** RouteFlightRow's arrival_label for one departure. */
+function landing(leg: RouteFlightLeg, zone: string | undefined): string | undefined {
+  const block = leg.arrival_time === null ? 0 : leg.arrival_time - leg.departure_time;
+  if (!zone || !leg.arrival_time || block < MIN_BLOCK_SEC || block > MAX_BLOCK_SEC) return;
+  const landsOn = Date.parse(zonedIsoDate(leg.arrival_time, zone));
+  const on = LANDS_ON[(landsOn - Date.parse(leg.dep_date)) / 86_400_000];
+  return on === undefined ? undefined : `lands ${zonedClock(leg.arrival_time, zone)}${on}`;
+}
+
 interface Odds {
   probability: number | null;
   n_observations: number | null;
@@ -342,6 +390,8 @@ interface Odds {
   flown_share: RouteFlightRow["flown_share"];
   /** Set where the odds are lower than usual on the board's day. */
   lowered?: { usual_probability: number; odds_note: string };
+  /** newRouteFields. */
+  since_move?: { n_planned?: number; new_route_since?: string };
 }
 
 const NO_HISTORY: Odds = {
@@ -438,6 +488,7 @@ function legOdds(
       aircraft: leg.aircraft,
       fleet_share: null,
       flown_share: null,
+      since_move: newRouteFields(leg),
       ...(unassigned
         ? {
             lowered: {
@@ -579,7 +630,8 @@ export function legHistory(
   draws: readonly LegDraw[],
   zone: string | undefined,
   nowSec: number,
-  unverified: ReadonlySet<string> = new Set()
+  unverified: ReadonlySet<string> = new Set(),
+  unread: ReadonlySet<string> = new Set()
 ): RouteFlightHistory {
   const localDate = (t: number) => (zone ? zonedIsoDate(t, zone) : isoDateDaysAgo(0, t));
   const from = nowSec - HISTORY_WEEKS * WEEK_SEC;
@@ -606,6 +658,7 @@ export function legHistory(
         type: d.type ? aircraftName(d.type) : null,
         starlink: d.equipped,
         ...(d.equipped && unverified.has(d.tail) ? { probably: true as const } : {}),
+        ...(!d.equipped && unread.has(d.tail) ? { unconfirmed: true as const } : {}),
         ...(d.assigned ? { assigned: true as const } : {}),
       })),
     last_14_days: tally(past.filter((d) => d.t > nowSec - TREND_RECENT_DAYS * DAY_SEC)),
@@ -634,12 +687,25 @@ export function rankOdds(r: RouteFlightRow): number {
   return r.probability ?? -1;
 }
 
-/** Listed first to last: regulars, flights not seen on the asked weekday,
- * one-offs, numbers that no longer fly the leg. */
-export function rankGroup(r: RouteFlightRow): number {
-  if (r.not_seen_since) return 3;
-  if (!r.established) return 2;
-  return r.operates_on_date === false ? 1 : 0;
+/**
+ * Among a chosen day's Starlink planes the surest come first: one whose row
+ * says a plain "Starlink" (0), one of a type swapped too often this far ahead
+ * for the flight's own page to say a plain yes (1, yesAhead's `unsure`, by hours
+ * from an old read where the page counts from one), one that is only
+ * "Probably" or "Likely" (2). By the row's word, as an Alaska E175
+ * is a plain yes by its type and no Alaska plane is "verified" on its site.
+ * A flight with no plane yet but odds of 100% ranks level with them on
+ * rankOdds, and follows (3): boardOrder says planes first, then odds. Within
+ * a step they stay in order of time. Ranked by the exact share, the first
+ * flight changed on 36% of the next day's lists of 29 Dec 2026, by one point
+ * at the median, and the times jumped about for nothing a reader sees.
+ */
+export function planeDoubt(airline: string, r: RouteFlightRow, nowSec: number): number {
+  const a = r.assignment;
+  if (!a || !onStarlinkPlane(r)) return 3;
+  if (a.probably || a.likely) return 2;
+  const read = { ...a, last_updated: a.schedule_read_at };
+  return airline === AHEAD_SHARES.airline && yesAhead([read], nowSec)?.unsure ? 1 : 0;
 }
 
 function summaryOf(r: Omit<RouteFlightRow, "summary">): string {
@@ -652,13 +718,14 @@ function summaryOf(r: Omit<RouteFlightRow, "summary">): string {
       : r.odds_note
         ? `${said} that day. ${r.odds_note}`
         : r.basis === "flight_history"
-          ? `${said} from ${recentFlights(r)}.`
+          ? `${said} from ${recentFlights(r).replaceAll("\u00a0", " ")}.`
           : r.fleet_share
             ? `${said} across the ${fleetLabel(r.fleet_share)}.`
             : r.flown_share
               ? `${said} from ${flownLabel(r.flown_share)}.`
               : `${said} by aircraft type.`;
-  if (r.not_seen_since) return `${odds} Not seen since ${monthDay(r.not_seen_since)}.`;
+  if (r.not_seen_since && r.departure_label)
+    return `${odds} ${r.departure_label.replace(/^./, (c) => c.toUpperCase())}.`;
   const a = r.assignment;
   if (!a) return odds;
   return `${odds} ${a.label} · ${assignedWords(a)}.`;
@@ -695,6 +762,7 @@ export function buildRouteFlightBoard(
   const nowSec = opts.nowSec ?? unixNow();
   const date = opts.date && routeBoardDateOk(opts.date, nowSec) ? opts.date : null;
   const zone = airportTimezone(origin);
+  const landingZone = airportTimezone(destination);
   const originCity = airportCity(origin);
   const weekday = date ? zonedWeekday(Date.parse(`${date}T12:00:00Z`) / 1000, "UTC") : null;
 
@@ -709,6 +777,7 @@ export function buildRouteFlightBoard(
   const localDate = (t: number) => (zone ? zonedIsoDate(t, zone) : isoDateDaysAgo(0, t));
   const today = localDate(nowSec);
   const unverified = reader.getUnverifiedTails();
+  const unread = reader.getUnreadUntypedTails();
   const rebuilt =
     conversionsFor(cfg.code).find((c) => onConversionRoute(c, origin, destination)) ?? null;
   let chartDate: string | null = null;
@@ -718,24 +787,39 @@ export function buildRouteFlightBoard(
     const upcoming = days.find((d) => d.departure_time > nowSec);
     const newest = upcoming ?? days.at(-1);
     const clock = newest ? zonedClock(newest.departure_time, zone) : null;
-    const stoppedAt =
+    const stopped =
       cfg.flightHistoryModel && !upcoming
         ? legStoppedAt(reader, fn, origin, destination, nowSec)
         : null;
-    const notSeenSince = stoppedAt === null ? null : localDate(stoppedAt);
-    const departureLabel = !newest
-      ? null
-      : notSeenSince
-        ? `not seen since ${monthDay(notSeenSince)}`
+    const notSeenSince = stopped && localDate(stopped.last);
+    const departureLabel = notSeenSince
+      ? `${stopped?.mayReturn ? "last seen" : "not seen since"} ${monthDay(notSeenSince)}`
+      : !newest
+        ? null
         : days.length >= USUAL_TIME_DAYS
           ? `usually ${clock}`
           : newest.departure_time > nowSec
             ? `next ${clock}`
             : `last seen ${clock}`;
-    const weekdays = [...new Set(days.map((d) => zonedWeekday(d.departure_time, zone)))];
+    // Before the day of a move it may still have a departure planned here.
+    const left =
+      cfg.flightHistoryModel && !stopped
+        ? legLeftAt(reader, fn, origin, destination, date, nowSec)
+        : null;
+    const goneSince = left ? localDate(left.last) : notSeenSince;
+    const lands = newest && zone && !goneSince ? landing(newest, landingZone) : undefined;
+    const past = legWeekdays(reader, fn, origin, destination, nowSec);
+    const weekdays = [
+      ...new Set([
+        ...days.map((d) => zonedWeekday(d.departure_time, zone)),
+        ...[...past].flatMap(([day, seen]) => (seen ? [day] : [])),
+      ]),
+    ];
     // Last week's weekdays promise nothing of a number that no longer flies.
     const operates =
-      weekday === null || days.length === 0 || notSeenSince ? null : weekdays.includes(weekday);
+      weekday === null || days.length === 0 || goneSince
+        ? null
+        : weekdays.includes(weekday) || (past.get(weekday) ?? null);
 
     const shown = date
       ? days.find((d) => d.dep_date === date && !d.withdrawn)
@@ -759,7 +843,10 @@ export function buildRouteFlightBoard(
     const row: Omit<RouteFlightRow, "summary"> = {
       flight_number: fn,
       typical_departure: clock,
-      departure_label: departureLabel,
+      departure_label: left
+        ? `on another route ${left.day > today ? "from" : "since"} ${monthDay(left.day)}`
+        : departureLabel,
+      ...(lands ? { arrival_label: lands } : {}),
       weekdays,
       departures_logged: days.length,
       // Two logged days, or a leg history of its own, as route answers read
@@ -768,13 +855,15 @@ export function buildRouteFlightBoard(
       established:
         establishedOnLeg(reader, fn, origin, destination, days.length, nowSec) ||
         (days.length === 0 && (sightings.get(fn) ?? 0) >= 2),
-      not_seen_since: notSeenSince,
+      not_seen_since: goneSince,
+      ...(left ? { on_another_route_since: left.day } : {}),
       operates_on_date: operates,
       probability: odds.probability,
       n_observations: odds.n_observations,
+      ...odds.since_move,
       n_effective: odds.n_effective,
       trend: odds.trend,
-      history: odds.draws?.length ? legHistory(odds.draws, zone, nowSec, unverified) : null,
+      history: odds.draws?.length ? legHistory(odds.draws, zone, nowSec, unverified, unread) : null,
       confidence: odds.confidence,
       basis: odds.basis,
       enough_history: odds.enough_history,
@@ -796,16 +885,22 @@ export function buildRouteFlightBoard(
     });
   }
 
+  // With no day chosen each row's next plane is for its own day: no order for them.
+  const doubt = (r: RouteFlightRow) => (date ? planeDoubt(cfg.code, r, nowSec) : 0);
   rows.sort(
     (a, b) =>
       rankGroup(a) - rankGroup(b) ||
       rankOdds(b) - rankOdds(a) ||
+      doubt(a) - doubt(b) ||
       a.minutes - b.minutes ||
       a.flight_number.localeCompare(b.flight_number)
   );
 
-  // A row with a plane assigned answers from that plane, not from the odds.
-  const byOdds = rows.filter((r) => r.probability !== null && !r.not_seen_since && !r.assignment);
+  // On a chosen day, a row with a plane assigned answers from that plane, not
+  // from the odds. With no day chosen its odds stand for every other date.
+  const byOdds = rows.filter(
+    (r) => r.probability !== null && !r.not_seen_since && !(date && r.assignment)
+  );
   const oddsNote = routeOddsNote(
     cfg,
     reader,
@@ -816,12 +911,15 @@ export function buildRouteFlightBoard(
     nowSec
   );
   const bases = new Set(rows.map((r) => r.basis));
+  const recent = "recent flights, the latest counting most";
   const source =
     bases.size === 2
-      ? "recent flights and aircraft type"
+      ? `${recent}, and aircraft type`
       : bases.has("aircraft_type")
-        ? "aircraft type"
-        : "recent flights";
+        ? rows.some((r) => r.flown_share)
+          ? "aircraft type and the flights' own recent departures"
+          : "aircraft type"
+        : recent;
   return {
     origin,
     destination,

@@ -438,7 +438,7 @@ describe.each(CLOCKS)("an unlisted plane's flight, at %s", (iso) => {
     expect(p.opening).toStartWith("Not yet: as of ");
     expect(p.opening).toContain("Alaska Airlines flight AS700 from SEA to LAX on ");
     expect(p.opening).toContain(
-      ` is assigned N500AS, a 737-800. Alaska's own chart (${chartDate(now)}) counts none of its 4 737-800s as connected.`
+      ` is assigned N500AS, a 737-800. Alaska's own chart (${chartDate(now)}) counts none of its 4 Boeing 737-800s as connected.`
     );
     expect(p.verdict).toBe("no");
     expect(p.kind).toBe("no");
@@ -456,7 +456,7 @@ describe.each(CLOCKS)("an unlisted plane's flight, at %s", (iso) => {
     const p = await page(d, "/check-flight/AS710");
     expect(p.opening).toStartWith("About 40% chance: as of ");
     expect(p.opening).toContain(
-      ` is assigned N900AS, a 737 MAX 9. Alaska's own chart (${chartDate(now)}) counts 2 of its 5 737 MAX 9s as connected.`
+      ` is assigned N900AS, a 737 MAX 9. Alaska's own chart (${chartDate(now)}) counts 2 of its 5 Boeing 737 MAX 9s as connected.`
     );
     expect(p.verdict).toBe("likely");
     expect(p.kind).toBe("likely");
@@ -474,7 +474,7 @@ describe.each(CLOCKS)("an unlisted plane's flight, at %s", (iso) => {
     const p = await page(d, "/check-flight/AS720");
     expect(p.opening).toStartWith("Not yet: as of ");
     expect(p.opening).toContain(
-      "counts 2 of its 4 737 MAX 8s as connected. We name 2 of them by tail, and N802AS is not one."
+      "counts 2 of its 4 Boeing 737 MAX 8s as connected. We name 2 of them by tail, and N802AS is not one."
     );
     expect(p.verdict).toBe("no");
     expect(p.shared).toMatch(/(N802AS is not one|2 of 4 connected, all on our list)\.$/);
@@ -616,7 +616,8 @@ describe("what the type answer leaves alone", () => {
         seenAt: now,
         byType: {
           probability: 0,
-          counted: "Alaska's own chart (Dec 1, 2026) counts none of its 59 737-800s as connected.",
+          counted:
+            "Alaska's own chart (Dec 1, 2026) counts none of its 59 Boeing 737-800s as connected.",
           count: {
             airline: "Alaska",
             aircraft: "737-800",

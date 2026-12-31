@@ -180,6 +180,9 @@ interface FleetPageProps {
   airlineCounts?: ReadonlyMap<string, AirlineTypeCount>;
   /** /install-rate when this host serves it. */
   installRateHref?: string | null;
+  /** The last day the list or the count grew, once it has gone quiet
+   * (getListQuietSince). */
+  listQuietSince?: string | null;
   /** The hangar's replay of the rollout; null where the site has none. */
   hangarReplay?: HangarReplayData | null;
   /** The /routes coastline image; without it the in-the-air block draws no map. */
@@ -232,6 +235,7 @@ export default function FleetPage({
   typeFigures,
   airlineCounts,
   installRateHref = null,
+  listQuietSince = null,
   hangarReplay = null,
   basemapHref = null,
   scheduleAt,
@@ -408,6 +412,7 @@ export default function FleetPage({
           pipeline it sat 14 screens down an iPhone SE; here about 3. */}
       <HangarFloor
         families={data.families}
+        airline={scopeCode}
         marks={marks}
         typeLinks={typeLinkByFamily}
         labels={labels}
@@ -415,13 +420,18 @@ export default function FleetPage({
         replay={hangarReplay}
       />{" "}
       <InTheAir pulse={data.pulse} site={site} basemapHref={basemapHref} scheduleAt={scheduleAt} />{" "}
-      <InstallPaceSection pace={data.installPace} projectionHref={installRateHref} />{" "}
+      <InstallPaceSection
+        pace={data.installPace}
+        projectionHref={installRateHref}
+        quietSince={listQuietSince}
+      />{" "}
       <InstallPipelineSection
         progress={data.progress}
         tails={data.progressTails}
         movements={data.movements}
         fitting={data.sheetFitting}
         shopExits={data.shopExits}
+        quietSince={listQuietSince}
         likelyExits={data.likelyExits}
       />{" "}
       <OfficialAnchorsSection anchors={data.anchors} /> <CarrierSection carriers={data.carriers} />{" "}

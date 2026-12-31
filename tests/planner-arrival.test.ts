@@ -29,7 +29,7 @@ const AS = SITES.alaska.canonicalHost;
 const HUB = SITES.airline.canonicalHost;
 
 type Pair = { origin: string; destination: string };
-type Plan = { itineraries: unknown[]; message?: string };
+type Plan = { itineraries: { via: string[] }[]; message?: string };
 
 /** The inner markup of the element carrying `id`, up to the next marker. */
 function between(html: string, id: string, next: string): string {
@@ -82,18 +82,33 @@ describe("a search named in the planner's address", () => {
   }
 
   test("the plan is drawn in the page, card for card with /api/plan-route", async () => {
-    const { pair, body } = await pairWhere<Plan>(
-      "/api/plan-route",
-      UA,
-      uaPairs,
-      (b) => (b.itineraries?.length ?? 0) > 0
+    const { pair, body } = await pairWhere<Plan>("/api/plan-route", UA, uaPairs, (b) =>
+      (b.itineraries ?? []).some((it) => it.via.length > 0)
     );
     const html = await page(`/route-planner?${query(pair)}`);
     const cards = resultsOf(html).match(/class="itin-card /g) ?? [];
-    expect(cards.length).toBe(body.itineraries.length);
+    // The list above speaks for the nonstops, where there is one.
+    const listed = boardOf(html).includes('<tr class="align-top">');
+    expect(cards.length).toBe(body.itineraries.filter((it) => it.via.length > 0 || !listed).length);
     expect(elementAttrs(html, "route-form")["data-drawn"]).toBe("");
     expect(elementAttrs(html, "origin").value).toBe(pair.origin);
     expect(elementAttrs(html, "destination").value).toBe(pair.destination);
+  });
+
+  test("with a date, a nonstop is a row of the board above and no card", async () => {
+    const day = new Date(Date.now() + 3 * 86_400_000).toISOString().slice(0, 10);
+    const dated = (p: Pair) => query(p, `date=${day}`);
+    let seen = 0;
+    for (const pair of uaPairs) {
+      const body = (await jsonOf(app, `/api/plan-route?${dated(pair)}`, UA)) as Plan;
+      if (!body.itineraries.some((it) => it.via.length === 0)) continue;
+      const html = await page(`/route-planner?${dated(pair)}`);
+      if (!boardOf(html).includes('<tr class="align-top">')) continue;
+      const cards = resultsOf(html).match(/class="itin-card /g) ?? [];
+      expect(cards.length).toBe(body.itineraries.filter((it) => it.via.length > 0).length);
+      if (++seen === 3) break;
+    }
+    expect(seen).toBeGreaterThan(0);
   });
 
   test("the nonstop board is drawn row for row with /api/route-flights, cards left to fetch", async () => {
@@ -309,7 +324,7 @@ describe("a search named in the planner's address", () => {
       expect(elementAttrs(html, "route-form")["data-drawn"]).toBe("");
     });
 
-    test("How it works says what the odds are made of: the aircraft type, never a flight's history", async () => {
+    test("How it works says what the odds are made of: the aircraft type and a flight's own departures, no history model", async () => {
       expect(cfg.flightHistoryModel).toBe(false);
       // The rule, read from the answers themselves: every row's odds are its
       // subfleet's share of aircraft with Starlink, and none rests on history.
@@ -329,7 +344,7 @@ describe("a search named in the planner's address", () => {
 
       const how = howOf(await page("/route-planner", AS));
       expect(how).toContain(
-        "Odds come from the aircraft type, not from each flight's own history."
+        "Odds come from the aircraft type and, where we have seen enough, the flight's own recent departures."
       );
       expect(how).toContain("we show each kind's share");
       expect(how).not.toContain("has used recently");

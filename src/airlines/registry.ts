@@ -225,6 +225,9 @@ export interface RouteStatementRule extends StatementRuleBase {
   /** The partner that flies the pair under the airline's numbers, where the
    * airline flies none of its own there: the statement speaks for its planes. */
   flownBy?: (origin: string, destination: string) => string | null;
+  /** Our own caution about aircraft that may fly the pair, as a sentence: a
+   * covered route's yes ends with it. */
+  cautionFor?: (origin: string, destination: string) => string | null;
 }
 
 /**
@@ -1044,6 +1047,16 @@ const AIRLINE_DEFS = {
         const far = airportCountry(o) === "IE" ? d : airportCountry(d) === "IE" ? o : null;
         return far === "DFW" || far === "CLT" ? "American Airlines" : null;
       },
+      // Its two A330-200s. A report of October 24, 2026 had them as the last
+      // of its A330s still to get Starlink, and nothing held since says that
+      // they did: unknown, not a no. These are the three routes that
+      // AeroLOPA's page for the type listed with data of December 21, 2026.
+      // The schedule calls those flights A330-300s, so the words can't send a
+      // reader to the type on their booking.
+      cautionFor: (o, d) =>
+        [o, d].some((code) => ["SFO", "LAX", "ORD"].includes(code))
+          ? "We haven't confirmed Starlink on two of Aer Lingus's Airbus A330s, EI-DAA and EI-DUO, which may fly this route"
+          : null,
       // The last day of the winter 2026-27 schedule season, the one the
       // statement was made in. The summer schedule (from March 28, 2027) can
       // bring routes and leased aircraft the statement never saw. Read again
@@ -1112,13 +1125,13 @@ const AIRLINE_DEFS = {
       // Same page: "While it lands across more of our planes, availability
       // may vary depending on your aircraft and route."
       beyond:
-        "Of its other aircraft the page says that more get Starlink over time until rollout completes in 2027, and that availability may vary depending on your aircraft and route",
+        "Of its other aircraft the page says that more get Starlink over time until rollout completes in 2027, and that availability may vary depending on your aircraft and route. Its Boeing 787 page, checked Dec 30, 2026, says that installs on its 787s began in November 2026 and that some 787 flights already have Starlink",
       typeName: "an A350",
       matchType: virginAtlanticA350,
       caution: "The same page says that availability may vary depending on your aircraft and route",
       // Our own choice, as for Aer Lingus: the page is undated and promises
       // change ("more aircraft … over time"), so it is read again before the
-      // summer schedule (from March 28, 2027). Read again on Dec 18, 2026:
+      // summer schedule (from March 28, 2027). Read again on Dec 30, 2026:
       // the same sentence. `asOf` keeps the first reading: moving it would
       // drop flights between the two reads, and the season is the same.
       validThrough: "2027-03-27",
@@ -1354,6 +1367,17 @@ export function withOperatingPartners(codes: readonly AirlineCode[]): readonly A
   return [...new Set(codes.flatMap((c) => [c, ...(AIRLINES[c]?.operatingPartners ?? [])]))];
 }
 
+/** The numbers another airline sells this airline's own flights under: with the
+ * HA code retired, Hawaiian's are Alaska's AS800-999 and AS1000-1299. Null for
+ * an airline that sells its own. No other number of the seller's belongs here. */
+export function soldUnder(
+  code: AirlineCode
+): { seller: AirlineConfig; bands: readonly SubfleetDef[] } | null {
+  const seller = Object.values(AIRLINES).find((a) => a.operatingPartners?.includes(code));
+  const bands = seller?.subfleets.filter((sf) => sf.flownBy === code || sf.routeScoped) ?? [];
+  return seller && bands.length > 0 ? { seller, bands } : null;
+}
+
 // ── Canonical type→Starlink program state ────────────────────────────────────
 // One phase table per type-deterministic airline, keyed by the families that
 // normalizeAircraftType (the single free-text matcher) produces. Keyspace
@@ -1410,7 +1434,7 @@ const EX_CATHAY: HeldBackTail = {
   evidence: "passenger_reports",
   asOf: "2026-07-15",
   reason:
-    "Second-hand from Cathay Pacific. Qatar called 54 777s the whole 777 programme (The Peninsula, 2025-07-10) while flying 64; passengers on the ex-Cathay aircraft report paid Wi-Fi and no Starlink (One Mile at a Time reader comments, 2026-01-07 to 2026-07-15).",
+    "Second-hand from Cathay Pacific. Qatar called 54 Boeing 777s the whole 777 programme (The Peninsula, 2025-07-10) while flying 64; passengers on the ex-Cathay aircraft report paid Wi-Fi and no Starlink (One Mile at a Time reader comments, 2026-01-07 to 2026-07-15).",
 };
 const EX_VIRGIN_AUSTRALIA: HeldBackTail = {
   equipment: "77W",

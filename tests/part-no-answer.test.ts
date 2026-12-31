@@ -214,7 +214,8 @@ describe("the dated page of a day whose no is for one leg", () => {
       expect(p.heading).toMatch(
         withDay(/^No Starlink (so far )?on UA16\d\d LAX → MCO on <day>$/, DATE)
       );
-      expect(p.heading.length).toBeLessThan(50);
+      // Less the year, which only a day of the next year carries.
+      expect(p.heading.replace(/, \d{4}$/, "").length).toBeLessThan(50);
       expect(p.tone).toBe("no");
       expect(p.imageAlt).toContain(p.heading);
       expect(p.text).not.toContain(`${fn} on ${DATE} doesn't have Starlink`);

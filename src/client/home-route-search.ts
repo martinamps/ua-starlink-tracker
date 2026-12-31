@@ -3,7 +3,7 @@
  * (wireAirportNames), and a search goes to the planner's address with the two
  * codes, where the planner runs it. A day picked under the boxes (the flight
  * form's chips, or the date) goes on as the planner's `date`; with none the
- * address is the two codes alone. With no script the form sends what was
+ * address is the two codes alone, and one typed in part stops at its box. With no script the form sends what was
  * typed to the same address.
  */
 import { wireDayChips } from "./day-chips";
@@ -24,6 +24,9 @@ export function wireHomeRouteSearch(): void {
     const origin = await codeOf(originInput);
     const dest = origin ? await codeOf(destInput) : null;
     if (!origin || !dest) return;
+    // A half-typed date reads as none. The browser names it at the field, as it
+    // would on its own but for noValidate, which wireAirportNames sets.
+    if (dateInput?.reportValidity() === false) return;
     const query = new URLSearchParams({ origin, destination: dest });
     const date = dateInput?.value ?? "";
     if (date) query.set("date", date);

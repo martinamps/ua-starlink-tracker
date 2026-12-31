@@ -739,6 +739,52 @@ describe("a find the 30-day window's ageing makes", () => {
     t.db.close();
   });
 
+  test("announced on discovery's next tick after the scrape that settles it, its own turn days away", async () => {
+    const t = agedOutTail();
+    at(t.agedAt);
+    sheetScrapeLists(t.db, t.tail);
+    expect(t.listing()).toBe("Starlink");
+    expect(t.row().next_check_after).toBeGreaterThan(t.agedAt + DAY);
+    at(t.agedAt + 30);
+    await runDiscoveryBatch(t.db, 1, t.fleet.discovery);
+
+    expect(t.checks()).toEqual([]);
+    expect(t.row().starlink_status).toBe("confirmed");
+    expect(announced(t.tail).length).toBe(1);
+    expect(noticed(t.tail).length).toBe(1);
+    expect(noticed(t.tail)[0]).toMatch(/UA5000 SFO→EWR/);
+    expect(toConfirmed().length).toBe(1);
+
+    // The next hour's scrape and turn have nothing left to announce.
+    at(t.agedAt + HOUR);
+    sheetScrapeLists(t.db, t.tail);
+    at(t.agedAt + HOUR + 90);
+    await runDiscoveryBatch(t.db, 1, t.fleet.discovery);
+    expect(announced(t.tail).length).toBe(1);
+    expect(toConfirmed().length).toBe(1);
+    t.db.close();
+  });
+
+  test("the settle moves no turn, so the hold's hour still starts at the next scrape", () => {
+    const t = agedOutTail();
+    const before = t.row().next_check_after;
+    at(t.agedAt);
+    sheetScrapeLists(t.db, t.tail);
+    expect(t.listing()).toBe("Starlink");
+    expect(t.row().next_check_after).toBe(before);
+    t.db.close();
+  });
+
+  test("a tail that is not due and not settled is left alone", async () => {
+    const t = agedOutTail();
+    const before = t.row();
+    await runDiscoveryBatch(t.db, 1, t.fleet.discovery);
+    expect(t.row()).toEqual(before);
+    expect(t.checks()).toEqual([]);
+    expect(announced(t.tail).length).toBe(0);
+    t.db.close();
+  });
+
   // The verifier stays off: a reading of its own would make the find inside
   // the hour, the case above.
   test("a week of scrapes and discovery turns announces it once, first read on the confirmed pace", async () => {
@@ -918,6 +964,19 @@ describe("a due aged find while the checking browser is refused", () => {
     expect(announced(t.tail).length).toBe(1);
     expect(noticed(t.tail).length).toBe(1);
     expect(noticed(t.tail)[0]).toMatch(/UA5000 SFO→EWR/);
+    t.db.close();
+  });
+
+  test("a find whose own turn is days away is announced as soon, too", async () => {
+    const t = agedOutTail();
+    refuseCheckingBrowser();
+    at(t.agedAt);
+    sheetScrapeLists(t.db, t.tail);
+    at(t.agedAt + 30);
+    await runDiscoveryBatch(t.db, 1, t.fleet.discovery);
+    expect(t.checks()).toEqual([]);
+    expect(t.row().starlink_status).toBe("confirmed");
+    expect(announced(t.tail).length).toBe(1);
     t.db.close();
   });
 

@@ -6,18 +6,29 @@
  */
 import React, { type ReactNode } from "react";
 import { isPartnerNumber } from "../../airlines/partner-numbers";
+import { listed } from "../../airlines/published-count";
 import type { SiteConfig } from "../../airlines/registry";
-import type { LatestFlight } from "../../api/latest-flights";
+import type { CoveredFlight, LatestFlight } from "../../api/latest-flights";
 import { isoDateDaysAgo } from "../../database/sql/windows";
 import { LEG_WEIGHTING } from "../../scripts/leg-estimate";
 import { LINK, Section } from "../layout";
 import { tailHref } from "../tail-link";
 import { fmt, monthDay, weekdayName } from "../ui/format";
 
+/** What we can't say yet of a plane that is neither a yes nor a no. Only one
+ * that the sheet lists is told by its Starlink: of any other that hints at a yes. */
+const openWords = ({ reads }: LatestFlight): string =>
+  reads === "none"
+    ? "Wi-Fi we haven't checked yet"
+    : reads === "unsettled"
+      ? "Wi-Fi we haven't confirmed yet"
+      : "Starlink isn't confirmed yet";
+
 /** "3 of the last 8 UA1492 departures we saw were on a plane that has Starlink now."
- * A plane whose listing doesn't count yet is counted beside them, never as one
- * without Starlink. So is a departure we can't name the plane of, as its own
- * dated page says: the plane it was assigned counts on neither side. */
+ * A plane whose listing doesn't count yet, or whose Wi-Fi we haven't checked, is
+ * counted beside them, never as one without Starlink. So is a departure we
+ * can't name the plane of, as its own dated page says: the plane it was
+ * assigned counts on neither side. */
 export function latestFlightsCount(fn: string, flights: readonly LatestFlight[]): string {
   const n = flights.length;
   const flew = flights.filter((f) => !f.assigned);
@@ -28,10 +39,11 @@ export function latestFlightsCount(fn: string, flights: readonly LatestFlight[])
   }
   const k = flew.filter((f) => f.starlink).length;
   const guessed = flew.filter((f) => f.starlink && f.probably).length;
-  const waits = flew.filter((f) => f.unconfirmed).length;
+  const unchecked = flew.filter((f) => f.reads === "none").length;
+  const waits = flew.filter((f) => f.unconfirmed).length - unchecked;
   if (n === 1) {
-    if (waits === 1) {
-      return `The last ${fn} departure we saw was on a plane whose Starlink isn't confirmed yet.`;
+    if (flew[0].unconfirmed) {
+      return `The last ${fn} departure we saw was on a plane whose ${openWords(flew[0])}.`;
     }
     const has = k === 0 ? "doesn't have" : guessed > 0 ? "probably has" : "has";
     return `The last ${fn} departure we saw was on a plane that ${has} Starlink now.`;
@@ -39,11 +51,41 @@ export function latestFlightsCount(fn: string, flights: readonly LatestFlight[])
   const count = `${fmt(k)} of the last ${fmt(n)} ${fn} departures we saw ${k === 1 ? "was" : "were"} on a plane that`;
   const beside = [
     waits > 0 ? `; ${fmt(waits)} ${waits === 1 ? "was" : "were"} on one not confirmed yet` : "",
+    unchecked > 0 ? `; for ${fmt(unchecked)} we haven't checked the plane's Wi-Fi yet` : "",
     unsure > 0 ? `; for ${fmt(unsure)} we can't confirm which plane flew` : "",
   ].join("");
   if (guessed === 0) return `${count} has Starlink now${beside}.`;
   if (guessed === k) return `${count} probably has Starlink now${beside}.`;
   return `${count} has Starlink now, or probably has it (${fmt(guessed)})${beside}.`;
+}
+
+type LegFlights = { leg: string; on: readonly LatestFlight[] };
+
+/** A count for each leg. Legs with one departure listed each, of which the
+ * same is to be said, share a sentence: an island hopper's five stops had
+ * five, alike but for the airports. */
+export function latestFlightsCounts(fn: string, byLeg: readonly LegFlights[]): string {
+  const alone = byLeg.filter(({ on }) => on.length === 1);
+  return byLeg
+    .flatMap(({ leg, on }) => {
+      const same = latestFlightsCount(fn, on);
+      const alike =
+        on.length === 1 ? alone.filter((l) => latestFlightsCount(fn, l.on) === same) : [];
+      if (alike.length < 2) return [latestFlightsCount(`${fn} ${leg}`, on)];
+      return alike[0].leg === leg
+        ? [lastOfEach(`${fn} ${listed(alike.map((l) => l.leg))}`, on[0])]
+        : [];
+    })
+    .join(" ");
+}
+
+/** latestFlightsCount's words for one departure, of several legs' last ones. */
+function lastOfEach(legs: string, f: LatestFlight): string {
+  const departures = `last departures we saw of ${legs}`;
+  if (f.assigned) return `We can't confirm which planes flew the ${departures}.`;
+  if (f.unconfirmed) return `The ${departures} were on planes whose ${openWords(f)}.`;
+  const have = !f.starlink ? "don't have" : f.probably ? "probably have" : "have";
+  return `The ${departures} were on planes that ${have} Starlink now.`;
 }
 
 /**
@@ -72,6 +114,8 @@ export function LatestFlights({
   site,
   fn,
   flights,
+  covers = [],
+  asked = covers,
   belowOdds,
   odds,
   earlierWeighed = false,
@@ -82,6 +126,10 @@ export function LatestFlights({
   site: SiteConfig;
   fn: string;
   flights: readonly LatestFlight[];
+  /** The flights the number covers now, the listed one or more. */
+  covers?: readonly CoveredFlight[];
+  /** Those of them the page was asked about. */
+  asked?: readonly CoveredFlight[];
   /** Placed under a forecast: say how the two relate. */
   belowOdds: boolean;
   /** The odds themselves, on a page whose opening left them to this list. */
@@ -94,21 +142,29 @@ export function LatestFlights({
   className?: string;
 }) {
   if (flights.length === 0) return null;
-  const legOf = (f: LatestFlight) => `${f.origin} → ${f.destination}`;
-  const legs = new Set(flights.map(legOf));
+  const legOf = (f: CoveredFlight | LatestFlight) => `${f.origin} → ${f.destination}`;
+  const inList = new Set(flights.map(legOf));
+  // As the page's opening names them, in flying order; then any it has left.
+  const legs = new Set([...covers.map(legOf).filter((l) => inList.has(l)), ...inList]);
   // One count over the number's flights reads as each traveller's own. A leg
   // seen once, as a diversion or a charter's, is no flight of the number.
   const byLeg = [...legs].map((leg) => ({ leg, on: flights.filter((f) => legOf(f) === leg) }));
-  const apart = legs.size > 1 && byLeg.every(({ on }) => on.length > 1);
+  // So does a count of one flight, unsaid, on a number that covers another.
+  const several = covers.length > 1 || covers.some((c) => !inList.has(legOf(c)));
+  const missing = asked.map(legOf).filter((l) => !inList.has(l));
+  const regular = byLeg.filter(
+    ({ leg, on }) => on.length > 1 || covers.some((c) => legOf(c) === leg)
+  );
+  const apart = several || (legs.size > 1 && regular.length > 0);
+  const counted = regular.length > 0 ? regular : byLeg;
   // Shared with partners, the number's route is often theirs, so each departure
   // of the airline's own names where it went.
-  const namesLeg = isPartnerNumber(fn) || legs.size > 1;
+  const namesLeg = isPartnerNumber(fn) || several || legs.size > 1;
   return (
     <Section title={`Latest ${fn} flights`} id={id} className={className}>
       <p className="mb-3 text-sm text-secondary text-pretty">
-        {apart
-          ? byLeg.map(({ leg, on }) => latestFlightsCount(`${fn} ${leg}`, on)).join(" ")
-          : latestFlightsCount(fn, flights)}
+        {apart ? latestFlightsCounts(fn, counted) : latestFlightsCount(fn, flights)}
+        {missing.length > 0 && ` This list has no ${missing.join(" or ")} departures.`}
         {odds ? (
           <span data-odds-note=""> {odds}</span>
         ) : (

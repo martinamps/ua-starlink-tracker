@@ -24,17 +24,20 @@ import {
 import { HUB_COMPARE_ANCHOR, type Link } from "../../components/layout";
 import { TrackerLinks } from "../../components/tracker-links";
 import { fmt, longSourceDate } from "../../components/ui/format";
+import type { AirlineChartCount } from "../../database/roster";
 import type { PerAirlineStat } from "../../types";
 import { chartLedEntry } from "../chart-fact";
 import {
   byPublishedCount,
   countingMethodSentences,
+  figureDatesNote,
   ownCountAsOf,
   ownCountSourced,
   publishedCount,
   typeSumFigure,
+  withPartnersSentence,
 } from "../published-count";
-import { AIRLINES, SITES, airlineHomeUrl, publicAirlines } from "../registry";
+import { AIRLINES, SITES, airlineHomeUrl, hubLookupAirlines, publicAirlines } from "../registry";
 import {
   AIRLINE_FACTS,
   type AirlineFactsEntry,
@@ -67,7 +70,7 @@ function namesAt(stage: Stage): string[] {
 /** "Planes done: JSX and Hawaiian's Airbus fleet. Mostly done: …": one line
  * over every airline's stage, so it moves with them. "Planes", since without
  * it "mostly done" read as either planes or flights. An airline that
- * finished only a dated set of aircraft, with more due ("first 8 787s"), or
+ * finished only a dated set of aircraft, with more due ("first eight 787s"), or
  * that has Starlink only on a partner's, fits no part of it and is left to the
  * list below. */
 export function stageLine(entries: readonly AirlineFactsEntry[] = AIRLINE_FACTS): string {
@@ -113,6 +116,15 @@ const ownChartAside = (r: { code: string; airlineCount?: PerAirlineStat["airline
   if (!cfg || !c) return "";
   const partners = cfg.programmePartners?.partners.map((p) => p.label) ?? [];
   return `; ${cfg.shortName}'s own chart counts ${fmt(c.connected)} of ${fmt(c.total)} ${ownCountAsOf(c)}${partners.length > 0 ? `, ${partners.join(" and ")} included` : ""}`;
+};
+
+/** ", by its own chart as of Dec 1, 2026; on our list, 105; with Hawaiian
+ * A321neo & A330, Alaska's chart counts 171 of 379": after a count of the
+ * aircraft an airline operates that its own chart leads. */
+const chartLedAside = (r: PerAirlineStat, own: AirlineChartCount) => {
+  const cfg = AIRLINES[r.code];
+  const more = cfg && withPartnersSentence(cfg, own, r.airlineCount);
+  return `, by its own chart ${ownCountAsOf(own)}; on our list, ${fmt(r.starlink)}${more ? `; ${more.replace(/^With/, "with").replace(/\.$/, "")}` : ""}`;
 };
 
 // Matches the progress row's label: the airline's own site counts partner fleets too.
@@ -203,7 +215,8 @@ function RouteComparePanel() {
     <Panel>
       <Eyebrow className="mb-1">Starlink odds by airline</Eyebrow>
       <div className="text-xs font-mono text-muted leading-relaxed mb-3">
-        Share of each airline's planes on this nonstop route that have Starlink today.
+        Share of each airline's nonstops on a route to expect Starlink on, averaged from each
+        flight's odds.
       </div>{" "}
       <form id={HUB_COMPARE_ANCHOR} className="flex flex-col sm:flex-row gap-2">
         <input
@@ -272,6 +285,12 @@ const HubHero = ({
   typedDate,
   flownAirports,
 }: HeroProps) => {
+  const datesNote = figureDatesNote(
+    perAirlineStats.flatMap((stat) => {
+      const cfg = AIRLINES[stat.code];
+      return cfg ? [{ cfg, stat }] : [];
+    })
+  );
   return (
     <div className={`${SECTION_WIDE} space-y-6`}>
       {/* First: most visitors come to ask about one flight, and on a phone the
@@ -309,6 +328,7 @@ const HubHero = ({
         <Panel className="mt-4">
           <AirlineProgressList stats={perAirlineStats} />
         </Panel>
+        {datesNote && <p className="mt-2 text-xs text-muted">{datesNote}</p>}
         <p className="mt-2 text-sm">
           <a href="/airlines" className={LINK}>
             All {AIRLINE_FACTS.length} airlines, including the ones that said no →
@@ -373,14 +393,16 @@ export const content: AirlineContent = {
         const rows = byPublishedCount(
           perAirline.flatMap((r) => {
             const cfg = AIRLINES[r.code];
-            return cfg ? [{ ...r, published: publishedCount(cfg, r.starlink) }] : [];
+            return cfg
+              ? [{ ...r, published: publishedCount(cfg, r.starlink, r.operatedCount) }]
+              : [];
           })
         );
         // Only a count ranks: plane by plane, the airline's own dated figure, or
         // our sum of the whole-type counts its source gives.
         const figure = (r: (typeof rows)[number]) =>
           r.published.basis === "tracked"
-            ? `${fmt(r.published.count)}${operatedBy(r.code)}${ownChartAside(r)}`
+            ? `${fmt(r.published.count)}${operatedBy(r.code)}${r.published.own ? chartLedAside(r, r.published.own) : ownChartAside(r)}`
             : r.published.basis === "airline"
               ? `${fmt(r.published.count)}, its own figure ${ownCountSourced(r.published)}`
               : r.published.basis === "type-sum"
@@ -450,8 +472,8 @@ export const content: AirlineContent = {
       q: "How do I check if my flight has Starlink?",
       a: () => (
         <p>
-          Enter the flight number and date in the flight check at the top of this page; it covers
-          every airline we track. For United flights,{" "}
+          Enter the flight number and date in the flight check at the top of this page; it covers{" "}
+          {list(hubLookupAirlines().map((a) => a.shortName))}. For United flights,{" "}
           <a href={UNITED_URL} className={LINK}>
             {UNITED_HOST}
           </a>{" "}
@@ -505,10 +527,10 @@ export const content: AirlineContent = {
             <p>
               Fleet rosters and flight schedules come from public aviation data.{" "}
               {countingMethodSentences(publicAirlines(), "tracked")} A United aircraft's Wi-Fi comes
-              from our last check of it on united.com or from a community fleet sheet. Alaska's site
-              shows which aircraft flies, not its Wi-Fi, so the mainline jets we list there come
-              from community reports. Airlines that have finished whole types are tracked by
-              aircraft type (Hawaiian, Qatar). Other airlines get a status page with dated sources.
+              from our checks of united.com or from a community fleet sheet. Alaska's site shows
+              which aircraft flies, not its Wi-Fi, so the mainline jets we list there come from
+              community reports. Airlines that have finished whole types are tracked by aircraft
+              type (Hawaiian, Qatar). Other airlines get a status page with dated sources.
             </p>
           ),
         },
@@ -516,10 +538,9 @@ export const content: AirlineContent = {
           q: "How accurate is this?",
           a: () => (
             <p>
-              For United we go by our last check of each aircraft on united.com and by a community
-              fleet sheet. Type-based answers (Hawaiian, Qatar) are as good as the airline's own
-              type list. Aircraft swaps close to departure are the main source of error on any
-              airline.
+              For United we go by our checks of united.com and by a community fleet sheet.
+              Type-based answers (Hawaiian, Qatar) are as good as the airline's own type list.
+              Aircraft swaps close to departure are the main source of error on any airline.
             </p>
           ),
         },

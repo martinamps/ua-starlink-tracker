@@ -7,7 +7,9 @@
  * 2026: a listing counts once it has stood for one full day, whatever
  * united.com read before the plane was listed, since such a read may be of
  * the plane before its fit. It is held back while something speaks against
- * it (ListingHold), and it ends when the sheet stops listing the plane.
+ * it (ListingHold), and it ends when the sheet stops listing the plane: at once
+ * where the plane's row says something else, after a day where the row is gone
+ * (DROP_WAIT_SECS).
  *
  * Reads made after the listing decide as they always have (first-read.ts,
  * the consensus in database.ts), so this rule only ever fills their silence.
@@ -27,6 +29,8 @@
  *    at once that a person has to look first (holdDrops). The row stands. Only
  *    planes that count are weighed for this, so a slip that is taken back
  *    before it counts leaves nothing behind (settleDrops in database.ts).
+ *  - `row_missing_since`: the first read since the row was last there, on a
+ *    listing that stands without one until DROP_WAIT_SECS are over.
  *
  * SHEET_CHANGES_REVIEWED_THROUGH is how that person lets a held batch through.
  */
@@ -42,6 +46,10 @@ import { DAY_SEC, unixNow } from "./sql/windows";
 
 /** How long the sheet must have listed a plane before the listing counts. */
 export const LISTING_WAIT_SECS = DAY_SEC;
+
+/** How long a listing stands once its row is missing. A listing still on its
+ * first day, of a plane that doesn't count yet, goes with its row. */
+export const DROP_WAIT_SECS = DAY_SEC;
 
 /**
  * More planes than this added, or dropped, inside 24 hours are held for a
@@ -149,6 +157,11 @@ function listingsCountedAtStart(db: Database): Set<string> {
   return new Set(row ? (JSON.parse(row.value) as string[]) : []);
 }
 
+/** Our reads settle this plane (`sp` with its `uf`), so its listing moves no
+ * count and uses up none of the day's limit when it is deleted and put back. */
+const READ_DECIDES_SQL = `(sp.verified_wifi IS 'Starlink' OR uf.starlink_status IS 'confirmed'
+               OR uf.first_read_counted_at IS NOT NULL)`;
+
 interface ListingRow {
   id: number;
   tail: string;
@@ -180,8 +193,7 @@ export function settleListings(
     .query(
       `SELECT sp.id, sp.TailNumber AS tail, sp.listed_at, sp.listing_hold, sp.reads_count_from,
               sp.sheet_subfleet, COALESCE(uf.aircraft_type, sp.aircraft) AS aircraft,
-              (sp.verified_wifi IS 'Starlink' OR uf.starlink_status IS 'confirmed'
-               OR uf.first_read_counted_at IS NOT NULL) AS read_decides,
+              ${READ_DECIDES_SQL} AS read_decides,
               EXISTS (
                 SELECT 1 FROM fleet_progress_tails wb
                 WHERE wb.tail = sp.TailNumber AND wb.airline = sp.airline
@@ -192,8 +204,6 @@ export function settleListings(
        WHERE sp.airline = 'UA' AND sp.listed_at IS NOT NULL AND ${independentListingSql("sp")}`
     )
     .all(now - WORKBOOK_MARK_STANDS_SECS) as ListingRow[];
-  // A plane our reads decide moves no count by being listed, so one deleted and
-  // put back uses up none of the day's limit.
   const over = overDailyLimit(rows.filter((r) => !r.read_decides).map((r) => r.listed_at));
   const atStart = listingsCountedAtStart(db);
   const write = db.query(
@@ -235,6 +245,34 @@ export function settleListings(
       }
     }
   })();
+}
+
+/**
+ * The planes on their first day on United's sheet: listed less than
+ * LISTING_WAIT_SECS ago and, as far as our stamps tell, never listed before,
+ * whatever holds the listing. A plane that was dropped and listed again has
+ * its first day behind it, unless that earlier listing is under a day old too:
+ * united_fleet keeps the start of a listing for a week over a drop
+ * (sheet_listed_at), and past that only the drop itself.
+ *
+ * Without those listed among more than SHEET_DAILY_LIMIT in a day, whatever
+ * holds each: so many at once are likelier a slip in the sheet than news.
+ */
+export function listingsOnFirstDay(db: Database, now = unixNow()): Set<string> {
+  // Back by one more day, for the listings that share 24 hours with today's.
+  const rows = db
+    .query(
+      `SELECT sp.TailNumber AS tail, sp.listed_at, ${READ_DECIDES_SQL} AS read_decides,
+              sp.missing_since IS NULL
+                AND COALESCE(uf.sheet_listed_at, sp.listed_at) > ?1
+                AND (uf.listing_dropped_at IS NULL OR uf.sheet_listed_at < sp.listed_at) AS first
+       FROM starlink_planes sp
+       LEFT JOIN united_fleet uf ON uf.tail_number = sp.TailNumber AND uf.airline = sp.airline
+       WHERE sp.airline = 'UA' AND sp.listed_at > ?1 - ${DAY_SEC} AND ${independentListingSql("sp")}`
+    )
+    .all(now - LISTING_WAIT_SECS) as (Listing & { read_decides: number; first: number })[];
+  const over = overDailyLimit(rows.filter((r) => !r.read_decides).map((r) => r.listed_at));
+  return new Set(rows.filter((r) => r.first === 1 && !over.has(r.listed_at)).map((r) => r.tail));
 }
 
 /** The first service of the announced subfleet the sheet lists the plane in, or
@@ -301,7 +339,7 @@ export function listingSpeaksAloneSql(tail: string, airline: string): string {
 /** A sheet row the read no longer lists with Starlink. */
 export interface MissingRow {
   tail: string;
-  /** When an earlier read first missed it, on a row held since then. */
+  /** When an earlier read first missed it, on a listing that stood since then. */
   missing_since: number | null;
 }
 

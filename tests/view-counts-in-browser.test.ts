@@ -172,7 +172,7 @@ browserDescribe(import.meta.path, NO_CHROMIUM, "counts sent by a browser", () =>
     await closeBrowser(headless);
     for (const s of servers) s.stop(true);
     db?.close();
-  });
+  }, 40_000);
 
   const flow = (name: string, body: () => Promise<void>) => test(name, body, 30_000);
 

@@ -394,7 +394,9 @@ describe("ZIPAIR's tail pattern beside JetSMART's flight code, JA", () => {
   test.each(SITES_BY_HOST)("%s: a JA1234 flight page is not read as a tail", async (host) => {
     for (const path of ["/check-flight/JA1234", `/check-flight/JA1234/${day}`]) {
       const { status, text } = await bodyOf(app, path, host);
-      expect(status).toBe(404);
+      // The hub holds JetSMART's own dated plan, and answers with it.
+      expect(status).toBe(host === HUB ? 200 : 404);
+      if (host === HUB) expect(readableText(text)).toContain("We don't check JetSMART flights");
       expect(readableText(text)).not.toMatch(TAIL_WORDS);
     }
   });
@@ -489,13 +491,13 @@ describe("the entries", () => {
     expect(lead?.asOf).toBe("2026-07-29");
   });
 
-  test("JSX's jets rest on a 2026 statement, and its summary no longer leads with 2023's 40", () => {
+  test("JSX's jets rest on 2026 statements, and its summary gives the newest count, not 2023's 40", () => {
     const entry = factsBySlug("jsx");
     const jan = entry?.facts.find((f) => f.asOf === "2026-01-13");
     expect(jan?.fact).toMatch(/51 Embraer jets/);
     expect(jan?.fact).toMatch(/all flights since May 2023/);
-    expect(entry?.summary).toMatch(/51 Embraer jets/);
-    expect(entry?.summary).not.toMatch(/40 Embraer jets/);
+    expect(entry?.summary).toMatch(/56 Embraer ERJ jets/);
+    expect(entry?.summary).not.toMatch(/\b40\b/);
     expect(entry?.facts.some((f) => f.statedCount)).toBe(false);
   });
 });

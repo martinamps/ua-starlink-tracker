@@ -296,7 +296,7 @@ function contradictedSentence(r: TailRecord, site: string): string {
 }
 
 const someReadStarlink = ({ checks }: TailRecord) =>
-  `${fmt(checks.starlink)} of our ${fmt(checks.total)} checks read Starlink on this plane; this page changes when they settle on it.`;
+  `${fmt(checks.starlink)} of our ${fmt(checks.total)} checks read Starlink on this plane.`;
 
 /**
  * For a listing whose reads "have not settled" while the rows below show a
@@ -435,7 +435,7 @@ function caseAnswer(
           answer: unchecked
             ? `The community fleet sheet lists ${tail} with Starlink. We have not checked it on ${site} since we first saw the listing.`
             : `The community fleet sheet lists ${tail} with Starlink. Our reads of it on ${site} since the listing have not settled on a reading.`,
-          note: `${count} We have not confirmed that it has Starlink; this page changes when our own check reads it.${before}`,
+          note: `${count} We have not confirmed that it has Starlink.${before}`,
         };
       }
       return {
@@ -443,9 +443,9 @@ function caseAnswer(
         note:
           reason === "no_wifi"
             ? r.checks.starlink === 0
-              ? `${count} Our check has never read Starlink on this plane; this page changes when it does.`
+              ? `${count} Our check has never read Starlink on this plane.`
               : `${count} ${someReadStarlink(r)}`
-            : `${count} An airline's site can take several days to show a new install; this page changes when our check agrees.`,
+            : `${count} An airline's site can take several days to show a new install, so that reading may be out of date.`,
       };
     }
     case "observed":
@@ -755,8 +755,8 @@ function siteOnlyDated(r: TailRecord, s: SiteOnly): string | null {
   return parts.length > 0 ? `${capitalize(parts.join(", "))}.` : null;
 }
 
-/** The chart's sentence for one type: "Alaska counts 24 of its 79 737 MAX 9s
- * with Starlink (…). It doesn't say which aircraft, so we list none by tail
+/** The chart's sentence for one type: "Alaska counts 24 of its 79 Boeing
+ * 737 MAX 9s with Starlink (…). It doesn't say which aircraft, so we list none by tail
  * yet." Null where the chart names no more of the type than we do. */
 function typeGap(cfg: AirlineConfig, reader: ScopedReader, raw: string | null): string | null {
   if (!raw) return null;

@@ -44,7 +44,7 @@ const CHART: Array<[string, string, string]> = [
 ];
 
 const chartHtml = () =>
-  `<p>This chart was last updated on ${newsroom(day(-30))}, and is refreshed monthly.</p>
+  `<p>This chart was last updated on ${newsroom(day(-20))}, and is refreshed monthly.</p>
 <table aria-label="Starlink tracker"><thead><tr><th>Aircraft type</th><th>Connected</th><th>Pending update</th></tr></thead>
 <tbody>${CHART.map((r) => `<tr>${r.map((c) => `<td>${c}</td>`).join("")}</tr>`).join("")}</tbody></table>`;
 
@@ -104,7 +104,7 @@ describe("the chart's gap, type by type", () => {
     const db = await seeded();
     const gaps = airlineChartGaps(db, "AS");
     if (!gaps) throw new Error("gaps missing");
-    expect(gaps.asOf).toBe(day(-30));
+    expect(gaps.asOf).toBe(day(-20));
     expect(gaps.types.map((t) => t.family)).toEqual(["B737-MAX9"]);
     const [max9] = gaps.types;
     expect(max9.connected).toBeGreaterThan(max9.named);
@@ -119,7 +119,7 @@ describe("the chart's gap, type by type", () => {
     const none = airlineChartGaps(db, "AS");
     if (!none) throw new Error("gaps missing");
     expect(typeGapSentences(AIRLINES.AS, none)).toMatch(
-      /^Alaska counts \d+ of its \d+ 737 MAX 9s with Starlink \(its chart of [A-Z][a-z]{2} \d{1,2}, \d{4}\)\. It doesn't say which aircraft, so we list none by tail yet\.$/
+      /^Alaska counts \d+ of its \d+ Boeing 737 MAX 9s with Starlink \(its chart of [A-Z][a-z]{2} \d{1,2}, \d{4}\)\. It doesn't say which aircraft, so we list none by tail yet\.$/
     );
     expect(mainlineChartNote(AIRLINES.AS, none)).toMatch(
       /^named by tail; Alaska counts \d+ as of [A-Z][a-z]{2} \d{1,2}, \d{4}$/
@@ -138,7 +138,7 @@ describe("the chart's gap, type by type", () => {
     const two = airlineChartGaps(db, "AS");
     if (!two) throw new Error("gaps missing");
     expect(typeGapSentences(AIRLINES.AS, two)).toMatch(
-      /^Alaska counts \d+ of its \d+ 737 MAX 8s and \d+ of its \d+ 737 MAX 9s with Starlink \(its chart of [^)]+\)\. It doesn't say which aircraft, and by tail we list \d+ of the 737 MAX 8s and none of the 737 MAX 9s\.$/
+      /^Alaska counts \d+ of its \d+ Boeing 737 MAX 8s and \d+ of its \d+ Boeing 737 MAX 9s with Starlink \(its chart of [^)]+\)\. It doesn't say which aircraft, and by tail we list \d+ of the 737 MAX 8s and none of the 737 MAX 9s\.$/
     );
   });
 
@@ -239,7 +239,7 @@ describe("the home's mainline sentence follows the chart as the rollout goes on"
         String(n - connected[i]),
       ]),
     ];
-    const html = `<p>This chart was last updated on ${newsroom(day(-30))}, and is refreshed monthly.</p>
+    const html = `<p>This chart was last updated on ${newsroom(day(-20))}, and is refreshed monthly.</p>
 <table aria-label="Starlink tracker"><thead><tr><th>Aircraft type</th><th>Connected</th><th>Pending update</th></tr></thead>
 <tbody>${rows.map((r) => `<tr>${r.map((c) => `<td>${c}</td>`).join("")}</tr>`).join("")}</tbody></table>`;
     await runAlaskaTrackerSync(db, async () => html);
@@ -379,7 +379,7 @@ describe("the home's mainline sentence follows the chart as the rollout goes on"
   test("with no mainline jet on the fleet list the page names no share of them", async () => {
     const db = makeSyntheticDb();
     seedRoster(db, "Embraer E175LR", 3, "6", "horizon");
-    const html = `<p>This chart was last updated on ${newsroom(day(-30))}, and is refreshed monthly.</p>
+    const html = `<p>This chart was last updated on ${newsroom(day(-20))}, and is refreshed monthly.</p>
 <table aria-label="Starlink tracker"><thead><tr><th>Aircraft type</th><th>Connected</th><th>Pending update</th></tr></thead>
 <tbody><tr><td>Embraer 175</td><td>3</td><td>Update complete</td></tr></tbody></table>`;
     await runAlaskaTrackerSync(db, async () => html);
@@ -421,7 +421,7 @@ describe("the rollout note's 'none connected yet' follows the stored chart", () 
         return k === null ? [] : [[chartName, k ? String(k) : "-", String(n - k)]];
       }),
     ];
-    const html = `<p>This chart was last updated on ${newsroom(day(-30))}, and is refreshed monthly.</p>
+    const html = `<p>This chart was last updated on ${newsroom(day(-20))}, and is refreshed monthly.</p>
 <table aria-label="Starlink tracker"><thead><tr><th>Aircraft type</th><th>Connected</th><th>Pending update</th></tr></thead>
 <tbody>${rows.map((r) => `<tr>${r.map((c) => `<td>${c}</td>`).join("")}</tr>`).join("")}</tbody></table>`;
     await runAlaskaTrackerSync(db, async () => html);
@@ -490,6 +490,23 @@ describe("the rollout note's 'none connected yet' follows the stored chart", () 
     }
   });
 
+  // Alaska's chart has no row for its 737-700s, so "none is connected yet" isn't
+  // its word on them: the line gives ours, that we know of none, and the reason.
+  const LEFT_OUT =
+    /We know of no Alaska 737-700 with Starlink; Alaska's chart leaves that type out\./;
+
+  test("the 737-700, which the chart leaves out, is said to be unknown to us, on every surface", async () => {
+    const db = await fleet([12, 4, 0, 0, 0]);
+    seedRoster(db, "Boeing 737-700", 3, "3", "mainline");
+    for (const [where, text] of Object.entries(await surfaces(db))) {
+      expect(text, where).toMatch(LEFT_OUT);
+      expect(text, where).not.toMatch(/no [^.]*737-700[^.]* is connected yet/);
+    }
+    name(db, "N300AS", "Boeing 737-700");
+    for (const [where, text] of Object.entries(await surfaces(db)))
+      expect(text, where).not.toMatch(/We know of no Alaska 737-700/);
+  });
+
   test("a chart past its headline age says nothing of any type", async () => {
     const db = await fleet([12, 4, 0, 0, 0]);
     db.run(
@@ -497,7 +514,10 @@ describe("the rollout note's 'none connected yet' follows the stored chart", () 
     );
     expect(storedMainlineEvidence(db, "AS").chart).toBe("refused");
     const all = await surfaces(db);
-    for (const [where, text] of Object.entries(all)) expect(text, where).not.toMatch(NONE_YET);
+    for (const [where, text] of Object.entries(all)) {
+      expect(text, where).not.toMatch(NONE_YET);
+      expect(text, where).not.toMatch(LEFT_OUT);
+    }
   });
 
   test("outside a request nothing is checked, so no type is named", () => {

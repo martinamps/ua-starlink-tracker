@@ -16,7 +16,7 @@ import { utcDay } from "../src/database/chart-bounds";
 import { routeHasData, updateFlights } from "../src/database/database";
 import { createReaderFactory } from "../src/database/reader";
 import { createApp } from "../src/server/app";
-import { addFleet, addPlane, makeSyntheticDb, readableText, req } from "./helpers";
+import { addFleet, addPlane, makeSyntheticDb, readableText, req, withDay } from "./helpers";
 
 const NOON = Date.parse(`${utcDay()}T12:00:00Z`);
 const now = NOON / 1000;
@@ -119,7 +119,7 @@ describe("a Hawaiian plane on an Alaska number", () => {
         expect(page).not.toContain("No Starlink");
       }
       const flight = await pageText(AS_HOST, `/check-flight/AS810/${DAY}`);
-      expect(flight).toMatch(/Yes — AS810 on [A-Z][a-z]{2} [0-9]+ has Starlink \(N380HA/);
+      expect(flight).toMatch(withDay(/Yes — AS810 on <day> has Starlink \(N380HA/, DAY));
       const hub = await get(HUB, `/api/check-any-flight?flight_number=AS810&date=${DAY}`);
       expect(await hub.json()).toMatchObject({ hasStarlink: true });
     });

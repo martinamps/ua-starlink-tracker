@@ -23,6 +23,9 @@ describe("Alaska's finish date reads one stored fact", () => {
     expect(entry?.summary).toContain(`"${words}"`);
     const said = entry?.facts.filter((f) => f.fact.includes(words)) ?? [];
     expect(said.map((f) => [f.asOf, f.source.url])).toEqual([[statedOn, url]]);
+    // The announcement it replaced stays as the record, marked replaced.
+    const first = entry?.facts.find((f) => f.fact.includes("connected by 2027"));
+    expect([first?.superseded, first?.replacedBy?.asOf]).toEqual([true, statedOn]);
   });
 
   test("no current Alaska or Hawaiian fact names another finish date", () => {
@@ -34,20 +37,19 @@ describe("Alaska's finish date reads one stored fact", () => {
       ];
       for (const t of texts) {
         expect(t, code).not.toContain("early 2027");
-        expect(t, code).not.toContain("end of 2027");
+        expect(t.replaceAll(words, ""), code).not.toContain("end of 2027");
       }
     }
   });
 
   for (const host of [SITES.alaska.canonicalHost, SITES.airline.canonicalHost]) {
-    test(`${host}/install-rate gives Alaska's words, not a due day of ours`, async () => {
+    test(`${host}/install-rate gives Alaska's words and the day they name`, async () => {
       const { status, text } = await bodyOf(createApp(openSnapshot()), "/install-rate", host);
       expect(status).toBe(200);
       const page = readableText(text);
       expect(page).toContain(`"${words}"`);
-      expect(page).toContain("Due by 2027 (read as Dec 31, 2027)");
-      // The hub's page also carries United, whose own words name that day.
-      if (host === SITES.alaska.canonicalHost) expect(page).not.toContain("Due Dec 31, 2027");
+      expect(page).toContain("Due Dec 31, 2027");
+      expect(page).not.toContain("read as");
     });
   }
 });

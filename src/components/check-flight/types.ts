@@ -1,6 +1,6 @@
 import type { AheadNote } from "../../airlines/ahead-shares";
 import type { StarlinkBasis } from "../../airlines/starlink-basis";
-import type { LatestFlight } from "../../api/latest-flights";
+import type { CoveredFlight, LatestFlight } from "../../api/latest-flights";
 import type { OddsNote } from "../../api/odds-note";
 import type {
   AssignedLeg,
@@ -17,10 +17,15 @@ import type { UnseenFlight } from "./unseen";
 export interface FlightRouteFact {
   departure_airport: string;
   arrival_airport: string;
+  /** 0 where the count is unknown or behind: the row then says no number. */
   times: number;
   dur_sec: number | null;
   /** Newest evidence for this leg (unix seconds); null when the row carries none. */
   last_seen_at: number | null;
+  /** The same as YYYY-MM-DD at the departure airport, the day the latest flights
+   * give a departure. Only on a row `routesFlown` dates by a departure;
+   * the list works out the others' (lastSeenDay). */
+  last_seen_on?: string | null;
   /** Whether /route-planner/{dep}/{arr} serves; false renders the pair unlinked. */
   linkable: boolean;
 }
@@ -46,6 +51,11 @@ export interface FlightUpcomingDeparture {
   /** It passes on our list alone, at an airline whose yes says so (yesBasis). */
   likely?: boolean;
   wifiLabel: string;
+  /** Its label is "Not confirmed" because we hold neither its type nor a
+   * settled reading of its Wi-Fi (getUnreadUntypedTails), not because a list names it. */
+  unread?: boolean;
+  /** When the schedule row that names the plane was read; absent on a stored no. */
+  last_updated?: number;
 }
 
 /** The next departure our own rows name an aircraft for, with that aircraft's
@@ -194,10 +204,14 @@ export interface FlightFacts {
   prediction?: {
     probability: number;
     n_observations: number;
+    /** Those of them still to leave, on the plane down to fly them. */
+    n_planned?: number;
     confidence: "high" | "medium" | "low";
     /** Where the figure came from; a fleet_prior_* method with no
      * observations is the estimate for a new number. */
     method?: string;
+    /** For a route the number has just got: how few flights the odds rest on. */
+    fewNote?: string;
   } | null;
   /** For carriers whose flight-number band fixes the aircraft type (AS800–999
    * on Hawaiian widebodies): that band's Starlink share, the API's "type" answer. */
@@ -241,6 +255,10 @@ export interface FlightFacts {
   /** Newest check that found Starlink on this number: a check time, not a departure. */
   lastStarlink: { tail: string; checked_at: number } | null;
   routes: FlightRouteFact[];
+  /** Set on a page opened for one leg alone: that leg as the page may name it,
+   * null where the number isn't seen to fly it (askedLegFlown), or has left the
+   * route the page would be named for. */
+  askedLeg?: { origin?: string; destination?: string } | null;
   upcoming: FlightUpcomingDeparture[];
   /** The soonest departure whose aircraft's status is settled: the first
    * slot's, or a logged lookup's where that departs sooner. */
@@ -271,11 +289,22 @@ export interface FlightFacts {
   /** The number's latest departures, newest first, with the plane last seen
    * on each: the departures its odds rest on. Page only, history model only. */
   latestFlights?: LatestFlight[];
+  /** The flights the number covers now, whichever one was asked about. */
+  covers?: CoveredFlight[];
+  /** Those of them the page was asked about: all, but for ?origin=&destination=. */
+  coversAsked?: CoveredFlight[];
+  /** `routes`, the first few of the route cache, with the flights of `covers`
+   * they lack: what the page lists. */
+  routesFlown?: FlightRouteFact[];
   /** The odds are priced from one leg's departures, those latestFlights lists. */
   oddsFromLatest?: boolean;
-  /** The leg the undated page was asked about (?origin=&destination=), set
-   * only where that leg priced the odds: the opening then names it. */
+  /** The leg the undated page was asked about (?origin=&destination=), or the
+   * one the number still flies of several this week, set only where that leg
+   * priced the odds: the opening then names it. */
   oddsLeg?: { origin: string; destination: string };
+  /** That the number has left that leg with a move of many numbers, or got it
+   * with one and the odds rest on few flights there (prediction.fewNote). */
+  leftNote?: string;
   /** Said beside the undated odds where they rest mostly on other planes than
    * one now flying the route (src/api/odds-note.ts). */
   oddsNote?: OddsNote;
@@ -367,6 +396,10 @@ export interface DatedAnswer {
   /** Said under odds that rest mostly on other planes than one now flying the
    * route (src/api/odds-note.ts); never beside a plane's own answer. */
   oddsNote?: OddsNote;
+  /** Said under odds that may be for a route the number has left, or rest on few
+   * flights of one it got: the airline just moved many numbers to other routes
+   * (src/outlook/renumbering.ts). */
+  movedNote?: string;
   /** The type rule's yes, or the estimate for a new number, is for one we
    * never saw fly, or not lately. */
   unseen?: UnseenFlight;
@@ -393,8 +426,8 @@ export interface PlaneSwap {
   toStarlink: boolean;
   fromStarlink: boolean | null;
   change: SwapStarlinkChange;
-  /** One of the two counts on a listing our checks haven't verified. */
-  probably?: true;
+  /** Which of the two count on a listing our checks haven't verified. */
+  probably?: "from" | "to" | "both";
   /** `to` is on our list alone, at an airline whose yes says so (yesBasis). */
   likely?: true;
   /** The swapped leg's airports (IATA), set only when the flight flies more

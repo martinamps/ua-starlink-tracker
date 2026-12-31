@@ -40,6 +40,9 @@ beforeAll(async () => {
         stamp
       );
     }
+    // A count is dated by the day it last grew once none has joined for a while
+    // (count-date.ts), so the planes of this old copy join on the stamp's day.
+    db.query("UPDATE starlink_planes SET DateFound = ?").run(stamp.slice(0, 10));
     const app = createApp(db);
     const get = async (path: string, host: string) => {
       const res = await app.dispatch(req(path, host, { headers: { Accept: "text/html" } }));

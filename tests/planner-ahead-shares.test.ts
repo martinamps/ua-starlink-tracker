@@ -291,9 +291,9 @@ describe("a leg on a plane without Starlink", () => {
     const out = { innerHTML: "" };
     renderResults(out, trip(db) as never, false);
     expect(out.innerHTML).toMatch(
-      new RegExp(`Nonstop baseline: ~\\d+% Starlink .*on ${VIASAT}, no Starlink so far`)
+      new RegExp(`Nonstop: ~\\d+% Starlink .*on ${VIASAT}, no Starlink so far`)
     );
-    expect(out.innerHTML).toContain("#1</span>");
+    expect(out.innerHTML).toContain('class="itin-card');
   });
 
   test("and pushes no connection off the list, not even one with less of it", () => {
@@ -350,7 +350,7 @@ describe("the other leg of a trip, on a plane without Starlink", () => {
     renderResults(out, found as never, false);
     expect(out.innerHTML).toContain(`now, ${VIASAT}, has no Starlink`);
     // Its first leg reads "Yes", so it counts whole: 1.3 of 5.3 hours.
-    expect(out.innerHTML).toContain("~1.3h of ~5.3h flying expected on Starlink (25%)");
+    expect(out.innerHTML).toContain("~1.3h of ~5.3h flying expected on Starlink<");
   });
 
   test("takes no trip with Starlink on every leg off the list", () => {
@@ -390,7 +390,7 @@ describe("the other leg of a trip, on a plane without Starlink", () => {
 
     const out = { innerHTML: "" };
     renderResults(out, found as never, false);
-    expect(out.innerHTML).toMatch(/Nonstop baseline: ~\d+% Starlink · ~4\.0h flying/);
+    expect(out.innerHTML).toMatch(/Nonstop: ~\d+% Starlink · ~4\.0h flying/);
     expect(out.innerHTML).toContain("Starlink hours leave this flight out");
 
     const { text } = await mcpTool(

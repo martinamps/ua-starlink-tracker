@@ -4,9 +4,12 @@ import "dotenv/config";
 
 import { checkNewPlanes, startFlightUpdater } from "./src/api/flight-updater";
 import { closeFR24Transport } from "./src/api/fr24-browser-transport";
+import { admitBtsTails } from "./src/database/bts-tails";
 import {
   archivePastDepartures,
   expirePassengerDedupeKeys,
+  keepSideFiles,
+  keepSortsInMemory,
   metaJobStamps,
   migrate,
   openDatabase,
@@ -39,6 +42,7 @@ import { startFleetProgressJob } from "./src/scripts/fleet-progress";
 import { startFleetProgressTailsJob } from "./src/scripts/fleet-progress-tails";
 import { startFleetSync } from "./src/scripts/fleet-sync";
 import { ensureIndexNowKey, indexNowOn } from "./src/scripts/indexnow";
+import { startListNoticeJob } from "./src/scripts/list-notice";
 import { startOddsCalibrationJob } from "./src/scripts/odds-calibration";
 import { startQatarScheduleIngester } from "./src/scripts/qatar-schedule-ingester";
 import { startRouteBacktestJob } from "./src/scripts/route-backtest";
@@ -77,7 +81,9 @@ const JOBS_ENABLED = process.env.DISABLE_JOBS !== "1";
 
 // One handle for the server and every in-process job; migrations run once, here.
 const db = openDatabase();
+keepSideFiles(db);
 migrate(db);
+keepSortsInMemory(db);
 // After the open, so the database's side files exist; before any job launches a browser.
 prepareCheckingBrowser({
   dbPath: DB_PATH,
@@ -202,6 +208,8 @@ if (JOBS_ENABLED) {
   // one Slack notice when a source passes its quiet threshold, one when it
   // returns (the freshness gauges above have no memory and no voice).
   track(startSourceHealthJob(db));
+  // The same kind of notice when no plane has joined a list for too long.
+  track(startListNoticeJob(db));
 
   track(
     startJob({
@@ -227,12 +235,14 @@ if (JOBS_ENABLED) {
   // A tail our lookups saw on a United number gets a fleet row, so discovery
   // reads it before FR24's list or the sheet names it, and the row goes once
   // those sightings are a window old and nothing else holds it (sighted-tails.ts).
+  // So does a partner's plane that the government's flight file names (bts-tails.ts).
   track(
     startJob({
       name: "sighted_tails",
       intervalMs: 10 * 60 * 1000,
       run: () => {
         admitSightedTails(db, "UA");
+        admitBtsTails(db, "UA");
         retireStaleSightedTails(db, "UA");
       },
     })

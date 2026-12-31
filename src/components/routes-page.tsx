@@ -1,6 +1,8 @@
+import { noScheduleNote, oldListNote } from "../airlines/ahead-shares";
 import { AIRLINES, type SiteConfig } from "../airlines/registry";
 import type { AirportRanking } from "../api/airport-ranking";
 import type { PopularFlight } from "../database/database";
+import { unixNow } from "../database/sql/windows";
 import type { AirportDepartures, RouteSchedule, RouteScheduleRow } from "../types";
 import { routePlannerPath } from "../utils/airport-renames";
 import { airportTimezone } from "../utils/airport-tz";
@@ -150,8 +152,32 @@ function RoutesTable({ routes, linkable }: { routes: MergedRoute[]; linkable: bo
   );
 }
 
+/** The count of the window's departures, or that there are none; dated where
+ * the schedule was last read too long ago, and never "none" then. */
+export function routesDek(
+  schedule: RouteSchedule,
+  names: { airline: string; short: string | null },
+  oldRead: number | undefined,
+  nowSec: number
+): string {
+  const { totalDepartures: total, windowLabel, rows } = schedule;
+  const named = names.short ? `${names.short} ` : "";
+  if (total === 0) {
+    return oldRead
+      ? noScheduleNote(`${named}flights`, oldRead)
+      : `No ${names.airline} Starlink departures are assigned in the ${windowLabel} yet.`;
+  }
+  const count = `${fmt(total)} ${named}Starlink departures in the ${windowLabel}.`;
+  if (!oldRead) return count;
+  const next = Math.min(...rows.map((r) => r.next_departure));
+  // Part of the window lies past what an old read holds: a floor.
+  return `At least ${count} ${oldListNote(next, oldRead, nowSec)}`;
+}
+
 interface RoutesPageProps {
   schedule: RouteSchedule;
+  /** When the schedule was last read, where that is too long ago to count by. */
+  oldRead?: number;
   airports?: AirportDepartures;
   /** Per-day ranking of every airport; takes the place of the top-airport bars. */
   ranking?: AirportRanking;
@@ -170,6 +196,7 @@ interface RoutesPageProps {
 export default function RoutesPage({
   stamp,
   schedule,
+  oldRead,
   airports,
   ranking,
   site,
@@ -183,7 +210,6 @@ export default function RoutesPage({
   const scopeCode = site?.scope && site.scope !== "ALL" ? site.scope : null;
   const airlineName = scopeCode ? AIRLINES[scopeCode].name : "tracked airlines";
   const shortName = scopeCode ? AIRLINES[scopeCode].shortName : null;
-  const total = schedule.totalDepartures;
   const routes = mergeDirections(schedule.rows);
   const linkable = site.features.routePlannerPage;
 
@@ -191,11 +217,7 @@ export default function RoutesPage({
     <PageShell site={site} currentPath={currentPath} pageLinks={pageLinks}>
       <PageHeader
         title="Where Starlink is flying"
-        dek={
-          total > 0
-            ? `${fmt(total)} ${shortName ? `${shortName} ` : ""}Starlink departures in the ${schedule.windowLabel}.`
-            : `No ${airlineName} Starlink departures are assigned in the ${schedule.windowLabel} yet.`
-        }
+        dek={routesDek(schedule, { airline: airlineName, short: shortName }, oldRead, unixNow())}
       />
 
       {network && basemapHref && showRouteMap(network) && (
@@ -206,6 +228,7 @@ export default function RoutesPage({
           stamp={stamp}
           airportHref={airportHref}
           airlineLabel={shortName ? `${shortName} ` : ""}
+          runningOut={oldRead !== undefined}
         />
       )}
 

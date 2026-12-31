@@ -5,7 +5,7 @@ import { RolloutPanel } from "../../components/home/rollout";
 import { LINK, StatInline } from "../../components/layout";
 import { publishedSpeedsAnswer } from "../../components/published-speeds";
 import { statedTargetsAnswer } from "../../components/target-words";
-import { fmt, pct } from "../../components/ui/format";
+import { fmt, longDate, pct } from "../../components/ui/format";
 import { siteAirline } from "../registry";
 import { fleetTargetSentence } from "./fleet-target";
 import type { AirlineContent, ContentStats, HeroProps } from "./index";
@@ -24,6 +24,9 @@ const statedTargets = (s: ContentStats): string =>
   (s.targets && statedTargetsAnswer(s.targets, "United")) ??
   "United's stated targets are dated on the install pace page.";
 
+/** What a count in an answer opens with: "Today", or the day its list ends. */
+const dayOfCount = (s: ContentStats): string =>
+  s.listQuietSince ? `As of ${longDate(s.listQuietSince)},` : "Today";
 const express = (s: ContentStats) => s.fleetStats?.express ?? { starlink: 0, total: 0 };
 const mainline = (s: ContentStats) => s.fleetStats?.mainline ?? { starlink: 0, total: 0 };
 
@@ -89,13 +92,12 @@ const whichPlanes = (s: ContentStats): ReactNode => {
   );
 };
 
-const UAHero = ({ site, stats, fleetTypes }: HeroProps) => {
+const UAHero = ({ stats, fleetTypes }: HeroProps) => {
   const types = fleetTypes?.();
   return (
     <RolloutPanel
       stats={stats}
       noun="United aircraft in the rollout"
-      countInTitle={homeHeadline(siteAirline(site), stats.starlinkCount, stats.totalCount) !== null}
       segments={[
         { label: "United Express", n: express(stats).starlink, total: express(stats).total },
         { label: "Mainline", n: mainline(stats).starlink, total: mainline(stats).total },
@@ -125,7 +127,8 @@ export const content: AirlineContent = {
     ...(s.asOf ? [<span key="updated">Updated {s.asOf}</span>] : []),
   ],
 
-  // The H1's count and share, dated, in the hero's own words for what it counts.
+  // The H1's count with its total and share, dated, in the hero's own words for
+  // what it counts.
   opening: (s, site) => {
     const headline = homeHeadline(siteAirline(site), s.starlinkCount, s.totalCount);
     if (!headline || !s.asOf) return null;
@@ -205,8 +208,9 @@ export const content: AirlineContent = {
           <a href="/check-flight" className={LINK}>
             flight check
           </a>
-          . About two days before departure United assigns the aircraft and you get a yes or no.
-          Further out you get the odds, based on the planes that flight has used recently. The{" "}
+          . About two days before departure United assigns the aircraft and the answer is about that
+          plane. Further out you get the odds, based on the planes that flight has used recently.
+          The{" "}
           <a href="/chrome" className={LINK}>
             Chrome extension
           </a>{" "}
@@ -251,7 +255,7 @@ export const content: AirlineContent = {
               <a href="/route-planner" className={LINK}>
                 route planner
               </a>
-              . It ranks nonstop flights and one-stop connections by their chance of Starlink.
+              . It lists nonstops first, then connections by Starlink odds, stops and trip length.
               Express jets are far likelier to have it than mainline, so a connection on two Express
               jets can beat a mainline nonstop. Denver to Chicago nonstop is mainline, for example,
               while Denver to Aspen to Chicago is Express on both legs.
@@ -266,12 +270,13 @@ export const content: AirlineContent = {
               {s.widebody && s.widebody.total > 0 && (
                 <>
                   {" "}
-                  Today <StatInline n={s.widebody.starlink} /> of {fmt(s.widebody.total)} United
+                  {`${dayOfCount(s)} `}
+                  <StatInline n={s.widebody.starlink} /> of {fmt(s.widebody.total)} United
                   widebodies have it.
                 </>
               )}{" "}
-              Widebody installs began with UA14, Newark to London on a Boeing 777-200, on June 22,
-              2026. In{" "}
+              The first widebody customer flight with it was UA14, Newark to London on a Boeing
+              777-200, on June 22, 2026. In{" "}
               <a
                 href={UA_WIDEBODY_RELEASE}
                 target="_blank"
@@ -300,7 +305,8 @@ export const content: AirlineContent = {
             <p>
               {installsPerMonth(s) && <>About {installsPerMonth(s)} aircraft a month. </>}
               United's first Starlink install was in March 2025, and{" "}
-              <StatInline n={s.starlinkCount} /> aircraft have it today. The{" "}
+              <StatInline n={s.starlinkCount} />
+              {` aircraft ${s.listQuietSince ? `had it on ${longDate(s.listQuietSince)}` : "have it today"}. The`}{" "}
               <a href="/install-rate" className={LINK}>
                 install pace page
               </a>{" "}
@@ -312,7 +318,8 @@ export const content: AirlineContent = {
           q: "When will all United flights have Starlink?",
           a: (s) => (
             <p>
-              {statedTargets(s)} Reports say the ERJ-145s are not part of that plan. Today{" "}
+              {statedTargets(s)}
+              {` Reports say the ERJ-145s are not part of that plan. ${dayOfCount(s)}`}{" "}
               {pct(s.starlinkCount, s.totalCount)} of the {fmt(s.totalCount)} aircraft in the
               rollout have it. The{" "}
               <a href="/timeline" className={LINK}>
@@ -329,12 +336,7 @@ export const content: AirlineContent = {
       items: [
         {
           q: "Is United Starlink Wi-Fi free?",
-          a: () => (
-            <p>
-              Yes. It's free for MileagePlus members, and MileagePlus is free to join. There are no
-              tiers or data caps.
-            </p>
-          ),
+          a: () => <p>Yes. It's free for MileagePlus members, and MileagePlus is free to join.</p>,
         },
         {
           q: "How fast is Starlink Wi-Fi on United?",
@@ -369,9 +371,8 @@ export const content: AirlineContent = {
             <>
               <p>
                 We combine fleet data from aviation data providers with flight schedules. For an
-                aircraft's Wi-Fi we go by our last check of it on united.com and by a community
-                fleet sheet. An aircraft we count before our checks have settled it is marked
-                "Probably". The{" "}
+                aircraft's Wi-Fi we go by our checks of united.com and by a community fleet sheet.
+                An aircraft we count before our checks have settled it is marked "Probably". The{" "}
                 <a href="/methodology" className={LINK}>
                   methodology page
                 </a>{" "}

@@ -15,7 +15,7 @@
  * flag).
  *
  * The row is never itself a reason to read united.com. Discovery's queue
- * leaves it out (heldOnFutureTabSql) until a listing names the tail or our
+ * leaves it out (heldUnsightedSql) until a listing names the tail or our
  * lookups see it on a United number, the sighting that would have made a row
  * without the tab; from then on it is read as that listed or sighted row
  * would be. Whether our reads of united.com may grow is the owner's call, and
