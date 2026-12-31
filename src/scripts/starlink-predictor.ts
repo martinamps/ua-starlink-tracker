@@ -8177,10 +8177,17 @@ export function legsFlownNow(
 
 /**
  * The legs an ask is priced on. Both ends name their pair. No end, the legs
- * the number flies now (currentLegs). One end, those of them it starts or
- * ends: UA123 asked from LHR is its LHR-EWR leg, the same flight the bare
- * page prices, not the number's whole history. An end none of them has
- * narrows nothing, so the ask reads as the bare page does.
+ * the number flies now, those its page names (legsFlownNow). One end, those of
+ * them it starts or ends: UA123 asked from LHR is its LHR-EWR leg, the same
+ * flight the bare page prices, not the number's whole history. An end none of
+ * them has narrows nothing, so the ask reads as the bare page does.
+ *
+ * A leg the number has left counts only where nothing else is held, or where
+ * the end asked is that leg's alone. Beside the new one it made the figure one
+ * for neither: replayed over fourteen moves of October 2025 to October 2026
+ * against the government's files, the new leg's own odds were the nearer to
+ * what flew in every one (Brier 0.099 against 0.123), also with one or two
+ * departures on it, where they are the share of its aircraft type.
  */
 export function askedLegs(
   reader: ScopedReader,
@@ -8190,17 +8197,20 @@ export function askedLegs(
   nowSec?: number
 ): Array<{ origin: string; destination: string }> {
   if (origin && destination) return [{ origin, destination }];
-  const legs = currentLegs(reader, flightNumber, nowSec);
-  if (!origin && !destination) return legs;
-  const onEnd = legs.filter((l) => (origin ? l.origin === origin : l.destination === destination));
-  return onEnd.length > 0 ? onEnd : legs;
+  const flown = legsFlownNow(reader, flightNumber, nowSec);
+  const held = currentLegs(reader, flightNumber, nowSec);
+  const onEnd = (legs: Leg[]) =>
+    legs.filter(
+      (l) => (!origin || l.origin === origin) && (!destination || l.destination === destination)
+    );
+  return [onEnd(flown), onEnd(held), flown].find((legs) => legs.length > 0) ?? held;
 }
 
 /**
  * The one leg an ask is priced on (askedLegs), where every end it names is
  * that leg's: both ends; one end only one leg the number flies now starts or
- * ends; no end, a number that flew one pair this week. Null otherwise: a
- * through flight, or an end that narrowed nothing.
+ * ends; no end, a number that flies one pair now. Null otherwise: a through
+ * flight, or an end that narrowed nothing.
  */
 export function soleLeg(
   reader: ScopedReader,
@@ -8217,14 +8227,23 @@ export function soleLeg(
   return onLeg ? leg : null;
 }
 
+/** Whether the log's week also holds a leg the number no longer flies, beside
+ * those it does. */
+function hasLeftOneOfItsLegs(reader: ScopedReader, flightNumber: string, nowSec: number): boolean {
+  const flown = legsFlownNow(reader, flightNumber, nowSec).length;
+  return flown > 0 && flown < currentLegs(reader, flightNumber, nowSec).length;
+}
+
 /**
  * Odds from a set of legs a number flies. One leg is priced as predictLeg
  * prices it. Several (a through flight) are priced from their departures
  * together, the same weighting over the planes the number flies this week,
  * rather than from its checks, which reach back to routes it has left. Null,
  * so the number's own history answers as before, when there is no leg, or
- * the legs together hold too few departures to stand alone (a partner's
- * number without checks is priced from them all the same).
+ * the legs together hold too few departures to stand alone. Priced from them
+ * all the same: a partner's number without checks, and a number that has left
+ * a route, whose history is of that one (over the moves askedLegs names, Brier
+ * 0.098 from the few, 0.153 from the history).
  */
 function legsPrediction(
   reader: ScopedReader,
@@ -8252,7 +8271,8 @@ function legsPrediction(
   // A charter's number flies another route each time, and has no checks to
   // fall back on: its few departures together are all its odds can rest on.
   const alone =
-    isPartnerNumber(flightNumber) && predictFlight(reader, flightNumber).n_observations === 0;
+    (isPartnerNumber(flightNumber) && predictFlight(reader, flightNumber).n_observations === 0) ||
+    hasLeftOneOfItsLegs(reader, flightNumber, nowSec);
   const answer = pooled?.basis === "leg_history" || alone ? pooled : null;
   index.answers.set(key, answer);
   return answer;
@@ -8654,7 +8674,9 @@ export interface OddsReplay {
    * from checks and ADS-B draws made before then and the legs the assignment
    * log held then. `equippedAt` says whether a tail had Starlink at `asOf`;
    * without it each tail keeps its status now, so a replay at now prices what
-   * the pages print.
+   * the pages print. Except for a number that left a route in the log's week:
+   * the replay counts that route's departures too, and the pages don't
+   * (askedLegs).
    */
   at(asOf: number, equippedAt?: (tail: string) => boolean): (flightNumber: string) => ReplayedOdds;
   /** Whether the kept log reaches back over the whole week the log held at
