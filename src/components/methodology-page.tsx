@@ -361,7 +361,7 @@ export function aheadPassage(nowSec: number): string[] {
     yes &&
       `For a flight planned on a plane with Starlink 12 hours or more ahead, the page says how many such flights, on that type of plane, left with Starlink. We measured this from ${yes}: once a day we noted the planes on the schedule, and public ADS-B data then showed which plane left. A flight counts if that plane was on our Starlink list, even if it wasn't the one planned.`,
     no &&
-      `For a ${types} planned without Starlink, ${noHours.from} to ${noHours.to} hours ahead, the page says how many leave with it after all. This is an estimate: the middle one of three counts from the schedule and the flights of ${no}.`,
+      `For a flight planned ${noHours.from} to ${noHours.to} hours ahead on a ${types} without Starlink, the page says how many such flights, on that type of plane, leave with Starlink after all. This is an estimate: the middle one of three counts from the schedule and the flights of ${no}.`,
   ].filter((s): s is string => !!s);
   return said.length > 0
     ? [...said, `We quote these figures for ${maxAgeDays} days after the last day they cover.`]

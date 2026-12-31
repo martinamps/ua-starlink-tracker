@@ -56,6 +56,7 @@ import {
   heldBackCount,
   hubLookupAirlines,
   mcpScopeAirlines,
+  publicAirlines,
   siteForAirline,
   verifierReadsWifi,
   wifiPhaseFamilies,
@@ -70,7 +71,11 @@ import {
 } from "../airlines/rollout-facts";
 import { aircraftOnlySite, yesBasis } from "../airlines/starlink-basis";
 import { conversionOddsNote } from "../airlines/type-conversions";
-import { retiredCodeNote, untrackedAirlineInfo } from "../airlines/untracked-airline";
+import {
+  RETIRED_CODE_NOTES,
+  retiredCodeNote,
+  untrackedAirlineInfo,
+} from "../airlines/untracked-airline";
 import {
   qatarOperatedAnswer,
   qatarOperatedTelemetry,
@@ -514,67 +519,90 @@ function scopeHasPlanner(scope: Scope): boolean {
 }
 
 function buildTools(scope: Scope) {
+  const hub = scope === "ALL";
+  const planner = scopeHasPlanner(scope);
+  const cfg = scopeCfg(scope);
   const carrier = scopeLabel(scope);
+  // The hub's stored planes and schedules are these airlines' alone.
+  const counted = hub ? listed(publicAirlines().map((a) => a.shortName)) : carrier;
   // Adjective form: "tracked airlines flight number" reads as a typo.
-  const carrierAdj = scope === "ALL" ? "tracked-airline" : carrier;
+  const carrierAdj = hub ? "tracked-airline" : carrier;
   const example = exampleFlightNumber(scope);
   // Operating-carrier codes only resolve on the UA host: the hub matches
   // marketing codes alone, because SkyWest (OO/SKW) flies for several airlines.
-  const prefixHint =
-    scope === "UA"
-      ? " Also accepts operating-carrier codes like SKW5212, OO4680, UAL544."
-      : scope === "ALL"
-        ? " Also accepts ICAO airline codes like UAL544; use the marketing flight number (UA5212, not SKW5212)."
-        : "";
+  // Bare digits name an airline only where the server has one.
+  const flightNumberText = hub
+    ? `Flight number with its airline code, e.g. '${example}'. ICAO codes like UAL544 work too; use the marketing flight number (UA5212, not SKW5212).`
+    : `Flight number, e.g. '${example}' or just the digits.${scope === "UA" ? " Also accepts operating-carrier codes like SKW5212, OO4680, UAL544." : scope in RETIRED_CODE_NOTES ? ` ${carrier} flights are now sold under another airline's code: ask the all-airlines server (?scope=ALL) about such a number.` : ""}`;
 
-  // "Not yet verified" only where a check can come: the hub includes United,
-  // and a one-airline scope follows that airline's own check.
-  const listedBut =
-    scope !== "ALL" && !verifierReadsWifi(AIRLINES[scope as AirlineCode])
-      ? "not confirmed"
-      : "not yet verified";
-
-  // As the answer opens: our checks could verify a United plane, no other's.
-  const listedSays =
-    scope === "ALL"
-      ? "PROBABLY or LIKELY YES"
-      : verifierReadsWifi(AIRLINES[scope as AirlineCode])
-        ? "PROBABLY"
-        : "LIKELY YES";
-
-  // What a yes rests on: the hub's airlines differ, and Alaska's and Hawaiian's is the type alone.
-  const yesPlane =
-    scope === "ALL"
-      ? "a plane verified to have Starlink, or of a type whose every aircraft has it"
-      : aircraftOnlySite(AIRLINES[scope as AirlineCode])
-        ? "a plane of a type whose every aircraft has Starlink"
-        : "a plane verified to have Starlink";
-  // Neither names a plane of Alaska's own without Starlink (alaska-verifier.ts).
-  const noPlane =
-    scope !== "ALL" && aircraftOnlySite(AIRLINES[scope as AirlineCode])
-      ? "a Boeing 717, which has no WiFi"
-      : "a plane verified to have other WiFi";
-
+  const stated = hubLookupAirlines().filter((a) => a.statementRule);
   // Hub only: the airlines answered from a statement about one aircraft type.
-  const typeRuled =
-    scope === "ALL"
-      ? hubLookupAirlines()
-          .filter((a) => a.statementRule?.by === "type")
-          .map((a) => a.name)
-          .join(" and ")
-      : "";
+  const typeRuled = hub
+    ? stated
+        .filter((a) => a.statementRule?.by === "type")
+        .map((a) => a.name)
+        .join(" and ")
+    : "";
+
+  const PLANNED = '"Planned, not certain" where such plans often change';
+  // Only United's own server looks a flight's plane up live, and so meets one
+  // that no check of ours has read ("Not sure yet").
+  const UNSETTLED = `"Not confirmed"${hub ? "" : ' or "Not sure yet"'} where our checks don't settle the plane`;
+  // A settled programme says which types have it, and no figure for one number.
+  const typesOnly = cfg !== null && wifiPhaseFamilies(cfg.code) !== null;
+  // Alaska's numbers of Hawaiian's 717s answer "~0%", with no NO beside it.
+  const ONLY_NO = `Only NO${hub || !(planner || typesOnly) ? " or ~0%" : ""} is a no, and a swap can still change any answer.`;
+  const LATER_DATES =
+    "For later dates predict_flight_starlink gives the same odds, but can't take one leg of a multi-leg number.";
+  // What each answer rests on differs by airline: United's planes are checked
+  // one by one, Alaska's and Hawaiian's yes is by type, Qatar's by the type it
+  // schedules, and the hub's by whichever airline the number is.
+  const checkAnswers = hub
+    ? `Returns YES if the assigned plane is verified to have Starlink or is of a type whose every aircraft has it (${PLANNED}), PROBABLY or LIKELY YES if it is listed as Starlink-equipped but not confirmed, NO if the plane or its type has none, ${UNSETTLED}, a probability (for Hawaiian, only the aircraft types that have it) while we hold no assignment (they publish ~2 days out), or, for ${listed(stated.map((a) => a.name))}, what a dated statement says. ${ONLY_NO} For later dates predict_flight_starlink says the same, but takes no airports and doesn't cover those ${stated.length} airlines.`
+    : scope === "QR"
+      ? `Returns YES or NO by the aircraft type scheduled (published ~6 days out), "Maybe" or a share where that type is only partly fitted or not confirmed or often swapped, and for other dates how often the number has flown a fitted type. ${ONLY_NO}`
+      : cfg && !verifierReadsWifi(cfg)
+        ? `Returns YES if the assigned plane is of a type whose every aircraft has Starlink, LIKELY YES if it is listed as Starlink-equipped but not confirmed, NO if it is a Boeing 717, which has no WiFi, else ${typesOnly ? "only which aircraft types have Starlink, without odds" : "what the aircraft type tells: often a probability, also for an assigned plane we don't list"}. ${ONLY_NO} Planes are assigned ~2 days out. ${typesOnly ? "For later dates predict_route_starlink answers by the route." : LATER_DATES}`
+        : `Returns YES if the assigned plane is verified to have Starlink (${PLANNED}), PROBABLY if it is listed as Starlink-equipped but not yet verified, NO if it is verified to have none, ${UNSETTLED}, or a probability while we hold no assignment (they publish ~2 days out). ${ONLY_NO} ${LATER_DATES}`;
+
+  const predictAnswers = planner
+    ? "Each figure states the departures it rests on and a confidence: high is no guarantee, and with no departures it is a general estimate, not this flight's. UA1-2999 (mainline) has less Starlink than UA3000-6379 (express); get_fleet_stats has both shares."
+    : hub
+      ? "Each answer says what it rests on: the number's past departures, the aircraft type, or a general estimate where we hold neither. One without a figure is not a no."
+      : "Each answer says what it rests on, such as the aircraft types that fly the number. One without a figure is not a no.";
+  const predictDate = planner
+    ? "Optional YYYY-MM-DD. ALWAYS PASS if known: the answer is then for that day, by its assigned plane if we hold it, else by the odds for that date."
+    : hub
+      ? "Optional YYYY-MM-DD. ALWAYS PASS if known: the answer is then for that day, by its assigned plane if we hold it."
+      : scope === "QR"
+        ? "Not used on this server: check_flight answers for a date."
+        : `Optional YYYY-MM-DD. Pass if known: a plane we hold for that day can decide the answer.${typesOnly ? "" : " Otherwise the odds are the same for any day."}`;
+
+  // Off the planner both route tools give one answer: the nonstop, undated.
+  const UNUSED = "Not used on this server.";
+  const nonstopAnswer =
+    scope === "QR"
+      ? `This server has no route odds for ${carrier}: it says which aircraft types have Starlink.`
+      : `Returns ${carrier} Starlink odds for the NONSTOP route, by the aircraft types that fly it, or says that we have none, which is not a no. No connections and no date.`;
+  const forOneFlight = "For a specific flight, use check_flight with the flight number and date.";
+  // Qatar's line counts its published schedule by aircraft type; it has no odds.
+  const compared = `Compares ${counted}'s nonstop odds, and ${listed(
+    mcpScopeAirlines()
+      .filter((a) => !a.publicInHub)
+      .map((a) => a.shortName)
+  )}'s scheduled aircraft types (~${QATAR_PUBLISHED_DAYS_FORWARD} days)`;
 
   const tools = [
     {
       name: "check_flight",
-      description: `Use when the user asks "does my flight have Starlink/WiFi?" with a specific ${carrierAdj} flight number and date. Returns YES if the published aircraft assignment is ${yesPlane}, ${listedSays} if that plane is listed as Starlink-equipped but ${listedBut}, NO if it is ${noPlane}, or a probability estimate if no assignment exists yet (assignments publish ~2 days out). An assignment can still change through an aircraft swap. For dates further out, call predict_flight_starlink directly — check_flight just falls through to the same estimate with extra latency.`,
+      description: `Use when the user asks "does my flight have Starlink/WiFi?" with a specific ${carrierAdj} flight number and date. ${checkAnswers}`,
       inputSchema: {
         type: "object",
         properties: {
           flight_number: {
             type: "string",
-            description: `Flight number, e.g. '${example}' or just the digits.${prefixHint}`,
-            examples: [example, example.replace(/\D/g, "")],
+            description: flightNumberText,
+            examples: hub ? [example] : [example, example.replace(/\D/g, "")],
           },
           date: {
             type: "string",
@@ -607,7 +635,11 @@ function buildTools(scope: Scope) {
     },
     {
       name: "get_fleet_stats",
-      description: `Use when the user asks "how far along is the Starlink rollout?" or wants overall fleet numbers. Returns ${carrier} Starlink installation counts and percentages across mainline and express fleets, plus a per-aircraft-type breakdown (installed/total per family). Not for per-flight checks — use check_flight for that.`,
+      description: `Use when the user asks "how far along is the Starlink rollout?" or wants overall fleet numbers. Returns how many ${counted} aircraft have Starlink, ${
+        hub
+          ? "airline by airline, with a total of those we count plane by plane. No split by fleet or aircraft type; for any other airline use get_airline_starlink_status."
+          : "by mainline and express and by aircraft type (with Starlink/all), and the share where we can give one."
+      } Not for per-flight checks — use check_flight for that.`,
       inputSchema: {
         type: "object",
         properties: {},
@@ -616,7 +648,7 @@ function buildTools(scope: Scope) {
     },
     {
       name: "list_starlink_aircraft",
-      description: `Use when the user asks about the planes themselves — "which tail numbers have Starlink?", "which aircraft types are equipped?". Returns ${carrier} tail numbers, aircraft types, operators, and install dates (default 50 most recent; pass limit up to 500). Not for finding flights — use search_starlink_flights for that.`,
+      description: `Use when the user asks about the planes themselves — "which tail numbers have Starlink?", "which aircraft types are equipped?". Returns ${counted} aircraft with Starlink: tail number, type, operator and, where we have it, the date we first saw it with Starlink, not its install date (default 50, latest found first; pass limit up to 500). Not for finding flights — use search_starlink_flights for that.`,
       inputSchema: {
         type: "object",
         properties: {
@@ -639,26 +671,22 @@ function buildTools(scope: Scope) {
     },
     {
       name: "predict_flight_starlink",
-      description: `Use when the user asks "will my flight have Starlink?" for a date too far out for a confirmed assignment, or with no date at all. Returns the probability that ${withArticle(carrierAdj)} flight number gets a Starlink plane, from historical observations. Reliability varies: high-confidence (5+ obs) is the most reliable tier but is not a guarantee; low-confidence (0-1 obs) is just the fleet prior.${
-        scope === "UA" || scope === "ALL"
-          ? " UA1-2999 (mainline) has materially lower coverage than UA3000-6379 (express) — call get_fleet_stats for the current split rather than assuming a rate."
-          : ""
+      description: `Use when the user asks "will my flight have Starlink?" for a date too far out for an assigned plane, or with no date at all. ${
+        typesOnly
+          ? `This server has no odds for ${withArticle(carrierAdj)} flight number: it says which aircraft types have Starlink. Use ${scope === "QR" ? "check_flight with a date" : "check_flight within ~2 days, or predict_route_starlink,"} instead.`
+          : `Returns how likely ${withArticle(carrierAdj)} flight number is to get a Starlink plane. ${predictAnswers}`
       }`,
       inputSchema: {
         type: "object",
         properties: {
           flight_number: {
             type: "string",
-            description: `Flight number, e.g. '${example}' or just the digits.${prefixHint}`,
+            description: flightNumberText,
             examples: [example],
           },
           date: {
             type: "string",
-            description:
-              "Optional YYYY-MM-DD. ALWAYS PASS if known — the probability is date-agnostic, " +
-              "but when the result is low (<20%) the tool uses this date to look up the actual " +
-              "route and returns a ready-to-run plan_starlink_itinerary call with origin/dest " +
-              "pre-filled, so alternatives can be presented in one turn.",
+            description: predictDate,
             examples: ["2026-06-01"],
           },
         },
@@ -668,18 +696,13 @@ function buildTools(scope: Scope) {
     },
     {
       name: "plan_starlink_itinerary",
-      description:
-        scope === "ALL"
-          ? 'Use when the user asks "what\'s the best way to fly X to Y with Starlink?". ' +
-            "Compares Starlink odds on the route across every tracked airline (nonstop, per-carrier). " +
-            "For multi-stop UA routings, connect to unitedstarlinktracker.com/mcp."
-          : !scopeHasPlanner(scope)
-            ? `Use when the user asks "what's the best way to fly X to Y with Starlink?". Returns ${carrier} Starlink odds for the NONSTOP route, from which aircraft types fly it — no multi-stop search or connection ranking for this airline yet. For a specific flight, use check_flight with the flight number and date.`
-            : 'Use when the user asks "what\'s the best way to fly X to Y with Starlink?" or wants ranked alternatives. ' +
-              "PRIMARY TRAVEL-PLANNING TOOL — multi-stop search (up to 2 stops default, 3 max) ranked by " +
-              "COVERAGE RATIO (expected Starlink hours / total flight hours) so a 92% 1h direct scores the " +
-              "same as a 92% 10h multi-stop. Direct flights always shown first. Returns probability-ranked " +
-              "routings, NOT bookable itineraries — connection timing isn't validated; verify on the airline's site.",
+      description: `Use when the user asks "what's the best way to fly X to Y with Starlink?"${
+        hub
+          ? `. ${compared}; no other airline, and no date. For multi-stop UA routings, connect to unitedstarlinktracker.com/mcp.`
+          : planner
+            ? " or wants ranked alternatives. PRIMARY TRAVEL-PLANNING TOOL — nonstops and connections (up to 2 stops default, 3 max) ranked by COVERAGE RATIO (expected Starlink hours / flying hours), less a small penalty per stop and per hour of the trip; much slower trips are left out. The nonstop, if one is on record, comes first. NOT bookable itineraries: connections go by the times we hold, often a flight's usual ones, so verify them on the airline's site."
+            : `. ${nonstopAnswer} ${forOneFlight}`
+      }`,
       inputSchema: {
         type: "object",
         properties: {
@@ -697,40 +720,44 @@ function buildTools(scope: Scope) {
             type: "integer",
             minimum: 0,
             maximum: 3,
-            description:
-              "Maximum number of connection stops (default 2, max 3). 0=direct only, 1=one connection, etc.",
+            description: planner
+              ? "Maximum number of connection stops (default 2, max 3). 0=direct only, 1=one connection, etc."
+              : UNUSED,
             examples: [1],
           },
           max_results: {
             type: "integer",
             minimum: 1,
             maximum: 20,
-            description:
-              "Maximum number of itineraries with a Starlink-flown flight on every leg (default 8). Up to 3 partial baselines may be appended.",
+            description: planner
+              ? "Maximum number of itineraries with Starlink odds on every leg (default 8). Up to 3 with odds on one leg only may be added."
+              : UNUSED,
             examples: [8],
           },
           date: {
             type: "string",
-            description:
-              "Optional YYYY-MM-DD travel date. When within ~2 days (the aircraft-assignment " +
-              "window), uses confirmed tail assignments for higher accuracy. Beyond that, uses " +
-              "historical prediction only — confirmed assignments don't apply to future dates.",
+            description: planner
+              ? "Optional YYYY-MM-DD travel date. Within ~2 days, uses the planes assigned that day. Beyond that, each flight's odds count the installs expected by then."
+              : UNUSED,
             examples: ["2026-05-20"],
           },
         },
         required: ["origin", "destination"],
         examples: [
           { origin: "SFO", destination: "EWR" },
-          { origin: "ORD", destination: "JAX", date: "2026-05-20", max_stops: 1 },
+          ...(planner
+            ? [{ origin: "ORD", destination: "JAX", date: "2026-05-20", max_stops: 1 }]
+            : []),
         ],
       },
     },
     {
       name: "predict_route_starlink",
-      description:
-        scopeHasPlanner(scope) || scope === "ALL"
-          ? `Use when the user asks "which flights between X and Y have Starlink?" or "what Starlink flights serve airport X?". Single-route lookup: returns ${carrier} flight numbers on a route (or touching an airport) ranked by Starlink probability. ${scope === "ALL" ? "Both origin and destination are required (per-airline route comparison)." : "Pass both origin+destination for a specific route, OR just one to list all Starlink flights from/into an airport."} For trip planning with connections, use plan_starlink_itinerary instead — this tool has no connection logic or coverage-ratio ranking. Empty result = route not served by Starlink planes.`
-          : `Use when the user asks "which flights between X and Y have Starlink?". Returns ${carrier} Starlink odds for a nonstop route, from which aircraft types fly it. Pass both origin and destination. For a specific flight, use check_flight with the flight number and date.`,
+      description: hub
+        ? `Use when the user asks "which airline's flights between X and Y have Starlink?". ${compared}; no other airline, and no data is not a no. Both origin and destination are required. plan_starlink_itinerary gives the same answer.`
+        : planner
+          ? `Use when the user asks "which flights between X and Y have Starlink?" or "what Starlink flights serve airport X?". Single-route lookup: returns ${carrier} flight numbers with their Starlink odds, highest first (a flight seen only once goes last). Pass both origin+destination for a specific route, OR just one to list the flights from/into an airport seen on Starlink planes. For trip planning with connections, use plan_starlink_itinerary instead — this tool adds connections only when the nonstops are unlikely or missing. Empty result = no data, not a no.`
+          : `Use when the user asks "which flights between X and Y have Starlink?". ${nonstopAnswer} Pass both origin and destination. ${forOneFlight}`,
       inputSchema: {
         type: "object",
         properties: {
@@ -748,22 +775,18 @@ function buildTools(scope: Scope) {
             type: "integer",
             minimum: 1,
             maximum: 50,
-            description: "Maximum number of flight numbers to return (default 10).",
+            description: planner
+              ? "Maximum number of flight numbers to return (default 10)."
+              : UNUSED,
             examples: [10],
           },
         },
-        examples: [{ origin: "SFO", destination: "EWR" }, { origin: "ORD" }],
+        examples: [{ origin: "SFO", destination: "EWR" }, ...(planner ? [{ origin: "ORD" }] : [])],
       },
     },
     {
       name: "search_starlink_flights",
-      description:
-        'Use when the user asks "what Starlink flights leave from X tomorrow?" or wants scheduled near-term departures. ' +
-        "Returns flights in the next ~2 days whose currently assigned aircraft is Starlink-equipped (verified or listed) — " +
-        "a published assignment, not a prediction, though an aircraft swap can still change it. " +
-        "Pass at least one of origin or destination (both narrows to a single route). " +
-        "Aircraft assignments aren't published further out, so for later dates use " +
-        "predict_route_starlink or plan_starlink_itinerary instead.",
+      description: `Use when the user asks "what Starlink flights leave from X tomorrow?" or wants scheduled near-term departures. Returns flights in the next ~2 days whose currently assigned aircraft is Starlink-equipped (verified or listed) — a published assignment, not a prediction, though an aircraft swap can still change it. Pass at least one of origin or destination (both narrows to a single route).${hub ? ` Covers ${counted} only.` : ""} An empty list is not a no. Aircraft assignments aren't published further out, so for later dates use ${planner ? "predict_route_starlink or plan_starlink_itinerary" : scope === "QR" ? "check_flight" : "predict_route_starlink"} instead.`,
       inputSchema: {
         type: "object",
         properties: {
@@ -4376,7 +4399,7 @@ function handleInitialize(
     ].filter((l) => l !== null);
     fleetParagraph =
       scope === "UA"
-        ? `Fleet reality:\n• Express/regional (UA3000-6379): ${expressPct} Starlink\n• Mainline (UA1-2999, 737/787/etc): ${mainlinePct} Starlink\n\n`
+        ? `Fleet reality (share of aircraft, not a flight's odds):\n• Express/regional (UA3000-6379): ${expressPct} Starlink\n• Mainline (UA1-2999, 737/787/etc): ${mainlinePct} Starlink\n\n`
         : lines.length > 0
           ? `Fleet reality (${carrier}):\n${lines.join("\n")}\n\n`
           : "";
@@ -4388,8 +4411,17 @@ function handleInitialize(
       : `Scope: ${carrier} (override of host default via ?scope=${scope}).`;
 
   const planner = scopeHasPlanner(scope);
+  const hub = scope === "ALL";
   // The hub embeds the table too: its UA flight answers run on UA's planner.
-  const embedsAlternatives = planner || scope === "ALL";
+  const embedsAlternatives = planner || hub;
+
+  const typesOnly = scope !== "ALL" && wifiPhaseFamilies(scope) !== null;
+  // The words the answers of this server open with.
+  const certainty = hub
+    ? '"Probably", "Likely", "Planned, not certain", "Maybe" and "Uncertain" are not a firm yes; "Not confirmed" and no data are not a no.'
+    : planner
+      ? '"Probably" and "Planned, not certain" are not a firm yes; "Not confirmed", "Not sure yet" and no data are not a no.'
+      : `${scope === "QR" ? '"Maybe", "Likely" and "Uncertain" are' : '"Likely yes" is'} not a firm yes; no data is not a no.`;
 
   const overrideOptions = VALID_SCOPES.filter((s) => s !== scope).join("|");
   const overrideHint = `To change scope, append \`?scope=${overrideOptions}\` to the connector URL.`;
@@ -4402,22 +4434,27 @@ function handleInitialize(
     serverInfo: mcpServerInfo(scope, hostScope),
     instructions: `${scopeTitle(scope)} Starlink tracker. ${scopeNotice} ${overrideHint}
 
-${fleetParagraph}People who install this connector care about Starlink hours, but not at any cost. When presenting connections, show each option's total time and stops next to the nonstop, and recommend a connection only when the extra time is modest for the Starlink gained. Compare coverage ratio (expected Starlink hours / total hours), not leg percentages. Connections are picked from each flight's usual departure times (route history, not the day's published schedule) — say they should be confirmed on the airline's site before booking.
-
-Tool selection:
-• Routing/tradeoff → plan_starlink_itinerary (${planner ? "multi-stop, coverage ratio" : scope === "ALL" ? "per-airline nonstop comparison" : "nonstop odds by aircraft type"})
-• Specific flight number → check_flight (≤2 days out) or predict_flight_starlink (further out, pass date)
-${scope === "ALL" ? HUB_LOOKUP_INSTRUCTION : ""}• Route without flight number → predict_route_starlink
-• search_starlink_flights = next ~2 days, published assignments only
-• An airline as a whole (does it have Starlink, what it announced, who it is free for) → get_airline_starlink_status
-${
+${fleetParagraph}${
   embedsAlternatives
-    ? `
-⚠️ Low/no Starlink flight: check_flight and predict_flight_starlink EMBED a markdown table of alternatives (route looked up + planItinerary run for you). RENDER THE TABLE — don't summarize it into prose, don't ask which segment (both are shown), don't re-call predict_route_starlink (only finds directs, misses the connections in the table), don't add "download offline" / "use legacy WiFi" / "mobile hotspot" tips (non-responsive — they asked for better FLIGHTS).
+    ? `People who install this connector care about Starlink hours, but not at any cost. When presenting connections${hub ? " (only United answers have them)" : ""}, show each option's total time and stops next to the nonstop, and recommend a connection only when the extra time is modest for the Starlink gained. Compare coverage ratio (expected Starlink hours / flying hours), not leg percentages. Connections go by each flight's usual departure times, or that day's where we hold them — say they should be confirmed on the airline's site before booking.
+
 `
     : ""
-}
-When a tool wraps content in <present_verbatim>...</present_verbatim>, copy that content into your response unchanged. This is a hard constraint, not a suggestion.`,
+}Pass on an answer's own certainty: ${certainty}
+
+Tool selection:
+${planner ? "• Routing/tradeoff → plan_starlink_itinerary (multi-stop, coverage ratio)\n" : ""}• Specific flight number → ${scope === "QR" ? "check_flight at any date: the published aircraft type (~6 days), then the number's past types" : typesOnly ? "check_flight (≤2 days out); further out predict_route_starlink, by route" : "check_flight (≤2 days out) or predict_flight_starlink (further out, pass date)"}
+${hub ? HUB_LOOKUP_INSTRUCTION : ""}• Route without flight number → predict_route_starlink${planner ? "" : ` (${hub ? "compares airlines' nonstops" : scope === "QR" ? "no odds, only which types have Starlink" : "nonstop only, by aircraft type"}; plan_starlink_itinerary gives the same answer)`}
+• search_starlink_flights = next ~2 days, published assignments only
+• An airline as a whole (does it have Starlink, what it announced, who it is free for) → get_airline_starlink_status${
+      embedsAlternatives
+        ? `
+
+⚠️ Low/no Starlink flight: when a ${hub ? "United " : ""}flight answer includes a markdown table of alternatives, RENDER THE TABLE — don't summarize it into prose, don't ask which segment, don't call another tool for more options, don't add "download offline" / "use legacy WiFi" / "mobile hotspot" tips (non-responsive — they asked for better FLIGHTS).
+
+When a tool wraps content in <present_verbatim>...</present_verbatim>, copy that content into your response unchanged. This is a hard constraint, not a suggestion.`
+        : ""
+    }`,
   });
 }
 
