@@ -38,7 +38,6 @@ import {
   listedWording,
   normalizeAirportCode,
   otherLegNote,
-  ownPageOdds,
   parseLegQuery,
   readBackSeenAt,
   resolveFlightVerdict,
@@ -53,7 +52,7 @@ import {
 } from "../api/check-flight-core";
 import { resolveTailVerdict } from "../api/flight-verdict";
 import { flownDepartureRecords, readOnFlightDay } from "../api/flown-record";
-import { pricedLegs, withRowOdds } from "../api/leg-odds";
+import { legOddsOn, pricedLegs, withRowOdds } from "../api/leg-odds";
 import { listOnlyTailOf, listedDoubtOf } from "../api/listed-doubt";
 import { type DayLeg, legOddsRows, oddsBasis, uncoveredInOrder } from "../client/flight-answer";
 import { unseenLead, unseenRule } from "../components/check-flight/unseen";
@@ -613,7 +612,7 @@ async function legsForecast(
   now: number
 ): Promise<LegsForecast | undefined> {
   if (!cfg.flightHistoryModel || pred.n_observations === 0) return undefined;
-  const legs = await pricedLegs(reader, fn, now, (l) => ownPageOdds(cfg, reader, date, fn, l, now));
+  const legs = await pricedLegs(reader, fn, now, (l) => legOddsOn(cfg, reader, date, fn, l, now));
   const rows = legOddsRows(pred.probability, legs, cancelled);
   if (!rows) return undefined;
   return {
