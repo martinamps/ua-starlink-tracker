@@ -254,7 +254,7 @@ import {
   withLeg,
   withLegNote,
 } from "../api/check-flight-core";
-import { askedLegFlown, routesFlown } from "../api/flight-legs";
+import { askedLegFlown, pairOf, routesFlown } from "../api/flight-legs";
 import {
   buildHubRouteBoard,
   compareRouteByFlights,
@@ -280,7 +280,13 @@ import {
   routeOdds,
   unseenAirports,
 } from "../api/mcp-server";
-import { baselineNonstop, moveBegun, plannedMoveNote, unassignedNonstops } from "../api/moved-plan";
+import {
+  baselineNonstop,
+  legLeftWithMove,
+  moveBegun,
+  plannedMoveNote,
+  unassignedNonstops,
+} from "../api/moved-plan";
 import { type OddsNote, flightOddsNote } from "../api/odds-note";
 import { OPENAPI_PATH, openApiDocument } from "../api/openapi";
 import { PLAN_MAX_STOPS, planStops } from "../api/plan-stops";
@@ -543,6 +549,7 @@ import {
   isBandShare,
   isPartnerAnswer,
   joinSentences,
+  leftSinceListed,
   legsFlownNow,
   oddsConversion,
   partnerInPlaceOfOdds,
@@ -5653,6 +5660,7 @@ function buildFlightFacts(
   opts: FlightFactsOptions = {}
 ): FlightFacts {
   const history = reader.getFlightHistorySummary(variants);
+  const now = unixNow();
   // Airport codes feed markup and JSON-LD; only use rows that look like real
   // IATA/ICAO codes. Each row also renders a /route-planner/{from}/{to} link,
   // which parseRoutePath rejects when the two match, so a same-airport row would
@@ -5669,9 +5677,13 @@ function buildFlightFacts(
     // The route page has its own gate (routeHasData); a pair it would 404
     // renders as text rather than a link to a dead page.
     .map((r) => ({ ...r, linkable: reader.routeHasData(r.departure_airport, r.arrival_airport) }))
-    // The traveller's leg leads: it names the page and sets the clock its date is read on.
-    .sort((a, b) => Number(onLeg(b, leg)) - Number(onLeg(a, leg)));
-  const now = unixNow();
+    // The traveller's leg leads: it names the page and sets the clock its date
+    // is read on. One the number has left never leads another.
+    .map((r) => ({ r, left: legLeftWithMove(reader, flightNumber, pairOf(r), now) }))
+    .sort(
+      (a, b) => Number(onLeg(b.r, leg)) - Number(onLeg(a.r, leg)) || Number(a.left) - Number(b.left)
+    )
+    .map(({ r }) => r);
   // One row per physical departure, newest assignment first, then the same
   // equipped test the date lookup answers with: a swap onto a non-Starlink
   // tail replaces the stale Starlink row instead of listing both.
@@ -5884,7 +5896,9 @@ function buildFlightFacts(
     };
     routes.sort((a, b) => rank(a) - rank(b));
   }
-  const askedLeg = leg
+  // With none asked the page is named for its first route, unless the number
+  // has left that one too (the cache may not have the new one yet).
+  const flownLeg = leg
     ? askedLegFlown(
         reader,
         flightNumber,
@@ -5901,6 +5915,8 @@ function buildFlightFacts(
         now
       )
     : undefined;
+  const named = flownLeg ?? (leg || !routes[0] ? null : pairOf(routes[0]));
+  const askedLeg = named && legLeftWithMove(reader, flightNumber, named, now) ? null : flownLeg;
   const primary = pageRoute({ routes, askedLeg });
   const aircraftSite = aircraftOnlySite(cfg);
   const siblings = primary
@@ -6037,6 +6053,23 @@ const withUnseen = (unseen: UnseenFlight | null) => (unseen ? { unseen } : {});
 
 const withOddsNote = (note: OddsNote | null) => (note ? { oddsNote: note } : {});
 
+/** renumberedNote under odds for a leg the number has left by `date` (null:
+ * today), as the plans and the route's list say of it (leftSinceListed). */
+function leftLegNote(
+  cfg: AirlineConfig,
+  reader: ScopedReader,
+  flightNumber: string,
+  leg: { origin: string; destination: string } | null | undefined,
+  date: string | null
+): string | null {
+  const nowSec = unixNow();
+  const day =
+    leg && leftSinceListed(reader, flightNumber, `${leg.origin}-${leg.destination}`, date, nowSec);
+  if (!day) return null;
+  const moved = { day, since: "seen" as const };
+  return renumberedNote(moved, flightNumber, cfg.shortName, moveBegun(day, nowSec), nowSec);
+}
+
 /** The sentence under odds for a number that a move of many numbers to other
  * routes may have changed. A number priced as a new one has no old route. */
 function withMovedNote(
@@ -6047,6 +6080,9 @@ function withMovedNote(
 ): { movedNote?: string } {
   if (verdict.kind !== "prediction" || verdict.pred.n_observations === 0) return {};
   const nowSec = unixNow();
+  // On the leg that priced the odds, the number may have flown since on another.
+  const left = leftLegNote(cfg, reader, verdict.normalized, verdict.leg?.pricedLeg, date);
+  if (left) return { movedNote: left };
   const moved = renumberedSince(reader, verdict.normalized, date, nowSec);
   if (!moved) return {};
   const begun = moveBegun(moved.day, nowSec);
@@ -7645,7 +7681,13 @@ const checkFlightPage: Handler = async (ctx) => {
     // page that gains its own evidence indexes on this read, not the next
     // hourly pass. A dated page answers for its date and keeps its rule.
     const thin = !date && answersNothingOwn(facts) && reader.isThinFlightPage(fn);
-    const priced = { ...facts, ...withOddsLeg(oddsLeg(reader, cfg, fn, legParse.leg)) };
+    const pricedOn = oddsLeg(reader, cfg, fn, legParse.leg);
+    const leftNote = leftLegNote(cfg, reader, fn, pricedOn, null);
+    const priced = {
+      ...facts,
+      ...withOddsLeg(pricedOn),
+      ...(leftNote ? { leftNote } : {}),
+    };
     const one = shown
       ? shown.verdict.kind === "prediction" && !flown
         ? { ...shown.verdict.pred, usual: shown.verdict.unassigned?.usual }

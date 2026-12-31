@@ -252,7 +252,8 @@ export interface FlightFacts {
   lastStarlink: { tail: string; checked_at: number } | null;
   routes: FlightRouteFact[];
   /** Set on a page opened for one leg alone: that leg as the page may name it,
-   * null where the number isn't seen to fly it (askedLegFlown). */
+   * null where the number isn't seen to fly it (askedLegFlown), or has left the
+   * route the page would be named for. */
   askedLeg?: { origin?: string; destination?: string } | null;
   upcoming: FlightUpcomingDeparture[];
   /** The soonest departure whose aircraft's status is settled: the first
@@ -296,6 +297,8 @@ export interface FlightFacts {
   /** The leg the undated page was asked about (?origin=&destination=), set
    * only where that leg priced the odds: the opening then names it. */
   oddsLeg?: { origin: string; destination: string };
+  /** That the number has left that leg with a move of many numbers. */
+  leftNote?: string;
   /** Said beside the undated odds where they rest mostly on other planes than
    * one now flying the route (src/api/odds-note.ts). */
   oddsNote?: OddsNote;

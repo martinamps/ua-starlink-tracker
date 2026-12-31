@@ -11,6 +11,7 @@ import type { Database } from "bun:sqlite";
 import { afterAll, beforeEach, describe, expect, setSystemTime, test } from "bun:test";
 import { AIRLINES, SITES } from "../src/airlines/registry";
 import { setAssignmentFetcher } from "../src/api/flight-verdict";
+import { flightsCovered } from "../src/api/latest-flights";
 import { buildRouteFlightBoard } from "../src/api/route-flights";
 import { ensureAdsbFlightDrawsTable } from "../src/database/adsb-flight-draws";
 import { departureLocalDate } from "../src/database/assignment-log";
@@ -319,5 +320,67 @@ describe("the route's list", () => {
       "We don't expect these flight numbers on this route on Jan 7. Others may fly it."
     );
     expect(text).not.toContain("We haven't seen");
+  });
+});
+
+describe("the flight's own page, beside the plans and the route's list", () => {
+  const MOVED = "UA2220 looks like one of them. These odds may be for its old route.";
+  const read = async (path: string) => {
+    const html = (await bodyOf(createApp(db), `/check-flight/UA2220${path}`, UA)).text;
+    return { title: html.match(/<title>(.*?)<\/title>/)?.[1] ?? "", text: readableText(html) };
+  };
+  const covers = () =>
+    flightsCovered(reader(), "UA2220", reader().getFlightRoutePairs(["UA2220"]), NOW).map(
+      (l) => `${l.origin}-${l.destination}`
+    );
+
+  test("doesn't count the route its number has left among those it flies", async () => {
+    network(0);
+    expect(covers()).toEqual(["SFO-ORD"]);
+    log("UA2220", "PHX-DFW", at(0, 13), 2.5);
+    expect(left("UA2220", null)).toBe(date(0));
+    expect(covers()).toEqual(["PHX-DFW"]);
+    expect((await read("")).text).not.toContain("UA2220 covers two flights");
+    // A route that connects can be the other half of one flight.
+    log("UA2220", "ORD-BOS", at(0, 12), 2);
+    expect(covers()).toContain("SFO-ORD");
+  });
+
+  test("says it has moved where it is opened for that route, on any date", async () => {
+    network(0);
+    expect((await read("?origin=SFO&destination=ORD")).title).toContain("SFO → ORD");
+    log("UA2220", "PHX-DFW", at(0, 13), 2.5);
+    for (const path of ["", `/${date(5)}`]) {
+      const page = await read(`${path}?origin=SFO&destination=ORD`);
+      expect(page.text).toContain(MOVED);
+      expect(page.title).not.toContain("SFO → ORD");
+    }
+    // On the new one it is where we hold it.
+    expect((await read("?origin=PHX&destination=DFW")).text).not.toContain(MOVED);
+  });
+
+  test("leads with the new route where only a sighting shows it", async () => {
+    network(0);
+    seen("UA2220", 0, "PHX", "DFW");
+    expect(covers()).toEqual([]);
+    // The route cache follows the Starlink planes, and may not have it yet.
+    for (const path of ["", "?origin=SFO&destination=ORD", "?origin=SFO"])
+      expect((await read(path)).title).toBe("Does UA2220 Have Starlink Wi-Fi?");
+    db.query("DELETE FROM flight_assignment_log WHERE flight_number = 'UA2220'").run();
+    expect(left("UA2220", null)).toBe(date(0));
+    expect(covers()).toEqual([]);
+    db.query(
+      `INSERT INTO flight_routes (flight_number, origin, destination, duration_sec, first_seen_at, last_seen_at, seen_count)
+       VALUES ('UA2220', 'PHX', 'DFW', 9000, ?, ?, 1)`
+    ).run(NOW, NOW);
+    expect((await read("")).title).toContain("PHX → DFW");
+  });
+
+  test("still names both before the day", async () => {
+    network(2);
+    log("UA2220", "PHX-DFW", at(2, 18), 2.5);
+    expect(covers()).toEqual(["SFO-ORD"]);
+    expect((await read("?origin=SFO&destination=ORD")).text).not.toContain(MOVED);
+    expect((await read(`/${date(5)}?origin=SFO&destination=ORD`)).text).toContain(MOVED);
   });
 });

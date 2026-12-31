@@ -17,6 +17,7 @@ import { legsFlownNow, predictLeg, predictLegDraws, soleLeg } from "../scripts/s
 import { toIata } from "../utils/airport-code";
 import { airportLocalDate } from "../utils/airport-tz";
 import { resolveTailVerdict } from "./flight-verdict";
+import { legLeftWithMove } from "./moved-plan";
 
 /** Rows a page lists: enough to count at a glance, few enough to read on a phone. */
 export const LATEST_FLIGHTS_SHOWN = 8;
@@ -81,6 +82,7 @@ export function flightsCovered(
     const seen = r.last_seen_at ?? 0;
     // Seen once, it may be a diversion; a time ahead of now is a corrupt row.
     if (r.times < 2 || seen > nowSec || seen < nowSec - ROUTE_CURRENT_SEC) continue;
+    if (legLeftWithMove(reader, flightNumber, leg, nowSec)) continue;
     if (covered.some((c) => samePair(c, leg))) continue;
     // Held, and still not among the legs flown now: the number has left it, or
     // it is a one-off, or a flight of one weekday beside the everyday one.

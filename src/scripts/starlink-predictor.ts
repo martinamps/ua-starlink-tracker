@@ -8066,6 +8066,9 @@ function currentLegs(
  *   own (establishedOnLeg), from or to an airport of a leg that has one. A leg
  *   the log caught once that shares no end with another stays: it is how the
  *   log holds the long-haul half of a number (UA143 DEN-NRT).
+ * Nor a leg the number has left with the airline's move of many of them
+ * (leftSinceListed), which the plans and the route's list say too: that may
+ * leave none, where only sightings hold the new one.
  * In the order they left on the last day it holds them all: nothing else says
  * which half of an out-and-back number (ORD-DEN-ORD) is flown first.
  */
@@ -8074,7 +8077,9 @@ export function legsFlownNow(
   flightNumber: string,
   nowSec = Math.floor(Date.now() / 1000)
 ): Leg[] {
-  const current = currentLegs(reader, flightNumber, nowSec);
+  const current = currentLegs(reader, flightNumber, nowSec).filter(
+    (l) => !leftSinceListed(reader, flightNumber, `${l.origin}-${l.destination}`, null, nowSec)
+  );
   if (current.length < 2) return current;
   const rows = legIndex(reader).legs.get(flightNumber) ?? [];
   const planned = new Set(
