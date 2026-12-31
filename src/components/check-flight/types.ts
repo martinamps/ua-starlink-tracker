@@ -51,6 +51,9 @@ export interface FlightUpcomingDeparture {
   /** It passes on our list alone, at an airline whose yes says so (yesBasis). */
   likely?: boolean;
   wifiLabel: string;
+  /** Its label is "Not confirmed" because we hold neither its type nor a
+   * settled reading of its Wi-Fi (getUnreadUntypedTails), not because a list names it. */
+  unread?: boolean;
   /** When the schedule row that names the plane was read; absent on a stored no. */
   last_updated?: number;
 }
@@ -384,6 +387,9 @@ export interface DatedAnswer {
   /** Said under odds that rest mostly on other planes than one now flying the
    * route (src/api/odds-note.ts); never beside a plane's own answer. */
   oddsNote?: OddsNote;
+  /** Said under odds that may be for a route the number has left: the airline
+   * just moved many numbers to other routes (src/outlook/renumbering.ts). */
+  movedNote?: string;
   /** The type rule's yes, or the estimate for a new number, is for one we
    * never saw fly, or not lately. */
   unseen?: UnseenFlight;

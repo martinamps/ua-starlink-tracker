@@ -31,8 +31,9 @@ import { type SubfleetOnRoute, subfleetOnRoutes } from "../airlines/announced-su
 import {
   buildAirlineFlightNumberVariants,
   canonicalPermalinkFor,
-  ensureAirlinePrefix,
   inferSubfleet,
+  isOperatorsOwnFlight,
+  rowFlightNumber,
   slotFlightKey,
 } from "../airlines/flight-number";
 import { isPartnerNumber, partnerWifiUnknown } from "../airlines/partner-numbers";
@@ -60,6 +61,7 @@ import {
   conversionsFor,
   onConversionRoute,
 } from "../airlines/type-conversions";
+import { STORED_SIGHTING_MAX_AGE_SEC } from "../api/flight-verdict";
 import { type UnseenFlight, unseenLead, unseenRule } from "../components/check-flight/unseen";
 import { SURE_FROM } from "../components/ui/format";
 import {
@@ -106,6 +108,7 @@ import {
   isoDateDaysAgo,
   unixNow,
 } from "../database/sql/windows";
+import { GAUGES, metrics, normalizeAirlineTag } from "../observability/metrics";
 import {
   type PoolAhead,
   daysToProject,
@@ -113,6 +116,13 @@ import {
   typeInstallChance,
 } from "../outlook/odds-ahead";
 import { PROJECTION_WINDOW_DAYS } from "../outlook/pace";
+import {
+  type RenumberingRead,
+  type SinceMove,
+  leanWeight,
+  readRenumbering,
+  stillUnsettled,
+} from "../outlook/renumbering";
 import { scheduleHeld } from "../outlook/schedule-held";
 import {
   SETTLED_SEC,
@@ -141,6 +151,7 @@ import {
 } from "../utils/airport-tz";
 import { type Found, bestStates } from "../utils/best-states";
 import { seenNearDeparture } from "../utils/ics";
+import { info } from "../utils/logger";
 import { plainTypeName } from "../utils/outside-text";
 import { memo, perOwner } from "../utils/ttl-cache";
 import {
@@ -165,7 +176,7 @@ import {
 // observations — its fleet split and priors are UA-bound by design.
 const UA_CFG = AIRLINES.UA;
 const uaSubfleet = (fn: string) => inferSubfleet(UA_CFG, fn) as "express" | "mainline" | "unknown";
-const uaPrefix = (fn: string) => ensureAirlinePrefix(UA_CFG, fn);
+const uaPrefix = (fn: string) => rowFlightNumber(UA_CFG, fn);
 
 /** A family's swap pool: the share of its body class's recent departures
  * flown on Starlink (withSwapPool). Undefined leaves the family out. */
@@ -210,7 +221,9 @@ function adsbPools(
   for (const d of draws) {
     if (d.first_seen < since || d.first_seen > nowSec) continue;
     const tail = tailOf(d.tail_number);
-    if (!tail) continue;
+    // A plane of unknown type is a partner's regional jet far more often than
+    // United's own, and bodyClassOf would put it among the narrowbodies.
+    if (!tail || tail.family === "unknown") continue;
     const body = bodyClassOf(tail.family);
     departures.push({ t: d.first_seen, body, equipped: tail.equipped });
     if (tail.equipped) continue;
@@ -1261,7 +1274,7 @@ const modelMemo = perOwner<ScopedReader, ReturnType<typeof memo<ProductionModel>
  */
 function censusRoster(reader: ScopedReader): FleetRosterEntry[] {
   if (reader.scope === "ALL") return [];
-  const roster = reader.getFleetRoster();
+  const roster = reader.getOddsRoster();
   return roster.length >= AIRLINES[reader.scope].minFleetSanity ? roster : [];
 }
 
@@ -1433,7 +1446,8 @@ export interface RouteCompareResult {
   canonicalHost: string;
   routePlannerBase: string | null;
   kind: RouteCompareKind;
-  /** Point value (or midpoint of [lo,hi] for observed_mixed) — sort key only. */
+  /** Point value (or midpoint of [lo,hi] for observed_mixed) — sort key only,
+   * and only where flightsAverage is absent. */
   probability: number;
   lo?: number;
   hi?: number;
@@ -1452,6 +1466,13 @@ export interface RouteCompareResult {
    * a fleet none of whose Starlink planes flies the pair is no odds for it.
    */
   starlinkUnseen?: true;
+  /**
+   * The average odds of the airline's regular flights on the pair, in the
+   * asked direction, and the sentence that says it (compareRouteByFlights).
+   * Absent where a type rule answers, or where we know no regular flight.
+   */
+  flightsAverage?: number;
+  flightsSummary?: string;
 }
 
 const fmt = (n: number) => n.toLocaleString("en-US");
@@ -3414,7 +3435,7 @@ export function compareRouteForAirline(
   }
   // flight_routes has no airline column, so the prefix glob would attribute
   // shared-regional rows (OO/SKW for SkyWest, ENY/PDT etc.) to UA. flight_routes
-  // is written via ensureAirlinePrefix → marketing IATA, so iata+icao is enough.
+  // is written via rowFlightNumber → marketing IATA, so iata+icao is enough.
   const prefixes = [cfg.iata, cfg.icao];
 
   // ---- 1. Type-deterministic carriers (HA today) ----
@@ -3545,9 +3566,18 @@ export function compareRoute(
   // flown, keep the no_data rows for symmetry.
   if (out.every((r) => r.kind === "no_data" && !r.starlinkUnseen)) return [];
 
-  // Sort: by upper bound desc, no_data last.
+  return rankCompared(out);
+}
+
+/**
+ * Best first, no_data last: by the average of the airline's flights, else the
+ * middle of its range. Never by the range's upper end: one Alaska E175 among
+ * 537 flights put Alaska (100%) above United on Los Angeles-Seattle.
+ */
+export function rankCompared(results: RouteCompareResult[]): RouteCompareResult[] {
   const rank = (r: RouteCompareResult) => (r.kind !== "no_data" ? 2 : r.starlinkUnseen ? 1 : 0);
-  return out.sort((a, b) => rank(b) - rank(a) || (b.hi ?? b.probability) - (a.hi ?? a.probability));
+  const share = (r: RouteCompareResult) => r.flightsAverage ?? r.probability;
+  return [...results].sort((a, b) => rank(b) - rank(a) || share(b) - share(a));
 }
 
 /**
@@ -4805,7 +4835,9 @@ function searchRoute(
       planesOn(date).planned
     );
     if (day.unassigned) return { ...day, basis: "unassigned" };
-    return { pred, basis: pred === hist ? null : "projected" };
+    // An Express figure counts no installs: only a move of numbers changes it.
+    const counted = pred !== hist && projectsOnDate(reader.scope, pred.flight_number);
+    return { pred, basis: counted ? "projected" : null };
   };
   const nonstopOnDay: NonstopOnDay = (slotFlight, flight, hist, date) =>
     legOnDay(slotFlight, flight, hist, orig, dest, date);
@@ -5962,7 +5994,7 @@ interface LoggedPair {
 
 type LoggedDeparture = Pick<
   RouteFlightLeg,
-  "departure_time" | "arrival_time" | "equipped" | "withdrawn"
+  "departure_time" | "arrival_time" | "equipped" | "settled_negative" | "last_seen" | "withdrawn"
 >;
 
 interface LoggedSchedule {
@@ -5991,7 +6023,8 @@ const NO_SCHEDULE: LoggedSchedule = { pairs: new Map(), starlinkDepartures: [], 
  * 15 minutes), so the planner can time each leg it prices without a query.
  */
 function loggedSchedule(reader: ScopedReader): LoggedSchedule {
-  if (reader.scope === "ALL" || !AIRLINES[reader.scope]?.flightHistoryModel) return NO_SCHEDULE;
+  const cfg = reader.scope === "ALL" ? undefined : AIRLINES[reader.scope];
+  if (!cfg?.flightHistoryModel) return NO_SCHEDULE;
   const index = legIndex(reader);
   if (index.schedule) return index.schedule;
   const perDay = new Map<string, RouteFlightLeg>();
@@ -6012,6 +6045,8 @@ function loggedSchedule(reader: ScopedReader): LoggedSchedule {
   type PairSoFar = { blocks: number[]; departures: LoggedPair["departures"] };
   const acc = new Map<string, PairSoFar>();
   for (const l of perDay.values()) {
+    // An operator's own flight (SKW644) is no nonstop that anybody can book.
+    if (isOperatorsOwnFlight(cfg, l.flight_number)) continue;
     const pair = pairOf(l);
     const a: PairSoFar = acc.get(pair) ?? { blocks: [], departures: new Map() };
     const byDate = a.departures.get(l.flight_number) ?? new Map<string, LoggedDeparture>();
@@ -6124,12 +6159,24 @@ export function oddsWithoutPlane<P extends BasePrediction>(
 }
 
 /**
+ * A plane without Starlink that storedTailSightings no longer answers "No" by:
+ * taken off the flight, or seen too long ago. The flight is then no likelier to
+ * have Starlink than one nobody looked up. Of 68 flights we had answered "No",
+ * and saw no Starlink plane on later (24-28 Dec 2026), nine flew with it: the
+ * lowered odds expected eight, the usual ones about 29.
+ */
+const isDroppedNo = (d: LoggedDeparture, nowSec: number): boolean =>
+  !d.equipped &&
+  d.settled_negative &&
+  (d.withdrawn || nowSec - d.last_seen > STORED_SIGHTING_MAX_AGE_SEC);
+
+/**
  * Whether a leg has no Starlink plane down for it on `date`, why, and the time
  * from our last read to its departure. Null wherever the schedule can't tell:
  * a departure whose hours we haven't read (heldAround), a flight with no time
- * on record for the leg, a day that is over, one another plane was found on, and
- * one still on the log with a Starlink plane, whose missing schedule row may be
- * a short read.
+ * on record for the leg, a day that is over, one another plane was found on
+ * (until isDroppedNo), and one still on the log with a Starlink plane, whose
+ * missing schedule row may be a short read.
  */
 function legWithoutPlane(
   reader: ScopedReader,
@@ -6141,7 +6188,7 @@ function legWithoutPlane(
 ): { why: UnassignedWhy; lead: number } | null {
   const slot = slotFlightKey(flightNumber, reader.scope) ?? flightNumber;
   const own = loggedPair(reader, origin, destination)?.departures.get(slot)?.get(date);
-  if (own && !(own.equipped && own.withdrawn)) return null;
+  if (own && !(own.equipped && own.withdrawn) && !isDroppedNo(own, nowSec)) return null;
   const departs = departureOn(reader, flightNumber, origin, destination, date);
   if (departs === null || !heldAround(reader, departs)) return null;
   // Listed times only: on a stormy day one flight in four leaves over an hour
@@ -6152,7 +6199,14 @@ function legWithoutPlane(
     ? planned.has(edgeKey(slot, origin, destination))
     : starlinkPlanePlanned(reader, flightNumber, origin, destination, date);
   if (isPlanned) return null;
-  return { why: own ? "removed" : "never", lead: departs - loggedSchedule(reader).readAt };
+  // Also where a plane without Starlink was seen on it since.
+  const hadStarlink = legIndex(reader)
+    .legs.get(slot)
+    ?.some((l) => l.equipped && l.dep_date === date && pairOf(l) === `${origin}-${destination}`);
+  return {
+    why: hadStarlink ? "removed" : "never",
+    lead: departs - loggedSchedule(reader).readAt,
+  };
 }
 
 /** Does a Starlink plane's schedule, or a lookup since it was read, hold the leg on `date`? */
@@ -6607,6 +6661,12 @@ interface LegIndex {
   schedule: LoggedSchedule | null;
   /** Mainline swap pools from `adsb`, and the moment they were read at. */
   pools: { at: number; pools: SwapPools } | null;
+  /** The day many of the airline's numbers moved to other routes, read once a
+   * build; null for an airline it isn't read for (RENUMBERED_AIRLINE). */
+  renumbering: RenumberingRead | null;
+  /** The last week's share of sightings on Starlink planes, by number band
+   * (recentShare), built on first ask. */
+  recentShares?: Map<LegClass, number>;
   /** Departures in `adsb` by hour (sweepUp), built on first ask. */
   hourly?: Map<number, number>;
   /** legWeekdays, by leg. */
@@ -6779,11 +6839,146 @@ function buildLegIndex(reader: ScopedReader): LegIndex {
     draws: new Map(),
     schedule: null,
     pools: null,
+    renumbering: legsRenumbering(reader, legs),
     weekdays: new Map(),
     onward,
     recurs,
     oldRoute,
   };
+}
+
+/** Whose log is read for a day of renumbering: the moves were measured on
+ * United's flights alone, and its log holds enough of a day to judge one. */
+const RENUMBERED_AIRLINE = "UA";
+let loggedRenumbering: string | null | undefined;
+
+/** readRenumbering over a fresh build's legs, with what it found gauged each
+ * build and logged when it changes. */
+function legsRenumbering(
+  reader: ScopedReader,
+  legs: ReadonlyMap<string, readonly RouteFlightLeg[]>
+): RenumberingRead | null {
+  if (reader.scope !== RENUMBERED_AIRLINE) return null;
+  const read = readRenumbering([...legs.values()].flat());
+  const tags = { airline: normalizeAirlineTag(reader.scope) };
+  metrics.gauge(GAUGES.RENUMBERING_JUDGED_DAYS, read.judged, tags);
+  if (read.kept !== null) metrics.gauge(GAUGES.RENUMBERING_KEPT_SHARE, read.kept, tags);
+  if (read.day) {
+    const since = (unixNow() - Date.parse(`${read.day}T00:00:00Z`) / 1000) / DAY_SEC;
+    metrics.gauge(GAUGES.RENUMBERING_DAYS_SINCE, Math.floor(since), tags);
+  }
+  if (read.day !== loggedRenumbering) {
+    loggedRenumbering = read.day;
+    info(
+      `renumbering ${reader.scope} day=${read.day ?? "none"} kept=${read.kept?.toFixed(3) ?? "n/a"} judged=${read.judged}`
+    );
+  }
+  return read;
+}
+
+/** Sightings of a band in a week before its share of them says anything. */
+const RECENT_SHARE_MIN = 300;
+
+/** The share of the last week's sightings of the number's band, mainline or
+ * Express, on planes with Starlink; null where too few were seen. */
+function recentShare(reader: ScopedReader, band: LegClass, nowSec: number): number | null {
+  const index = legIndex(reader);
+  if (!index.recentShares) {
+    const fleet = legFleet(reader);
+    const seen = new Map<LegClass, { on: number; n: number }>();
+    for (const [fn, draws] of index.adsb) {
+      const of = fleet.band(fn);
+      const tally = seen.get(of) ?? { on: 0, n: 0 };
+      seen.set(of, tally);
+      for (const d of draws) {
+        const tail = fleet.tails.get(d.tail_number);
+        if (!tail || d.first_seen > nowSec || d.first_seen < nowSec - WEEK_SEC) continue;
+        tally.n += 1;
+        if (tail.equipped) tally.on += 1;
+      }
+    }
+    index.recentShares = new Map(
+      [...seen].filter(([, t]) => t.n >= RECENT_SHARE_MIN).map(([b, t]) => [b, t.on / t.n])
+    );
+  }
+  return index.recentShares.get(band) ?? null;
+}
+
+/** A sighting that names no origin counts as flown on a date from this many
+ * hours into it, UTC: midnight in Honolulu, the last of the airline's cities. */
+const DAY_BEGUN_EVERYWHERE_SEC = 10 * 3600;
+
+/** Whether a sighting's airports, each where it names one, are a route's. */
+const seenOnRoute = (d: AdsbFlightDraw, pair: string): boolean => {
+  const [origin, destination] = pair.split("-");
+  return (!d.origin || d.origin === origin) && (!d.destination || d.destination === destination);
+};
+
+/**
+ * The day the airline moved many numbers to other routes, and what we hold of
+ * this one since, for a flight on `date`: its odds may be for a route it has
+ * left. Null without such a day, for a date before it, once a logged flight
+ * of the number has left since, and for a number that kept its route: down to
+ * fly it again, or seen since at an airport of it.
+ */
+export function renumberedSince(
+  reader: ScopedReader,
+  flightNumber: string,
+  date: string,
+  nowSec: number = unixNow()
+): { day: string; since: SinceMove } | null {
+  if (reader.scope !== RENUMBERED_AIRLINE) return null;
+  const index = legIndex(reader);
+  const day = index.renumbering?.day;
+  if (!day || date < day || !stillUnsettled(day, nowSec)) return null;
+  const legs = (index.legs.get(flightNumber) ?? []).filter((l) => !l.withdrawn);
+  const after = legs.filter((l) => l.dep_date >= day);
+  if (after.some((l) => l.departure_time <= nowSec)) return null;
+  const old = new Set(legs.filter((l) => l.dep_date < day).map(pairOf));
+  const placed = (index.adsb.get(flightNumber) ?? []).filter(
+    (d) => d.first_seen <= nowSec && (d.origin || d.destination)
+  );
+  const dayStart = Date.parse(`${day}T00:00:00Z`) / 1000;
+  const flewSince = (d: AdsbFlightDraw) =>
+    d.origin
+      ? departureLocalDate(d.origin, d.first_seen) >= day
+      : d.first_seen >= dayStart + DAY_BEGUN_EVERYWHERE_SEC;
+  if (after.length > 0) {
+    // One that skipped the log's week, as a Saturday flight can, is known by
+    // its older sightings.
+    const had = (pair: string) =>
+      old.size > 0
+        ? old.has(pair)
+        : placed.some((d) => d.origin && d.destination && !flewSince(d) && seenOnRoute(d, pair));
+    const moved = after.filter((l) => !had(pairOf(l)));
+    if (moved.length === 0) return null;
+    // A look-up logs whatever flies the number. A new route on a plane without
+    // Starlink speaks against it, as a sighting there does.
+    return { day, since: moved.some((l) => l.equipped) ? "planned" : "seen" };
+  }
+  const seen = placed.filter(flewSince);
+  if (seen.some((d) => [...old].some((pair) => seenOnRoute(d, pair)))) return null;
+  return { day, since: seen.length > 0 && old.size > 0 ? "seen" : "unknown" };
+}
+
+/** `pred` for a flight `daysOut` days ahead, leaned to its band's average
+ * where the number may have moved to another route by then (renumberedSince). */
+function leanedAfterMove(
+  reader: ScopedReader,
+  pred: Prediction,
+  daysOut: number,
+  nowSec: number
+): Prediction {
+  if (daysToProject(daysOut) === 0 || pred.n_observations === 0) return pred;
+  const date = isoDateDaysAgo(-daysOut, nowSec);
+  const moved = renumberedSince(reader, pred.flight_number, date, nowSec);
+  if (!moved) return pred;
+  const band = legFleet(reader).band(pred.flight_number);
+  const average = band && recentShare(reader, band, nowSec);
+  if (!band || average === null) return pred;
+  const weight = leanWeight(moved.since, average > pred.probability);
+  if (weight === 0) return pred;
+  return { ...pred, probability: pred.probability + weight * (average - pred.probability) };
 }
 
 /** The swap pools a United mainline leg is priced against, from the same
@@ -6815,7 +7010,7 @@ function buildLegFleet(reader: ScopedReader): LegFleet {
     ["mainline", "express"].every((k) => cfg.subfleets.some((sf) => sf.key === k));
   const tails = new Map<string, LegTail>();
   const agg = new Map<string, { s: number; n: number }>();
-  for (const r of reader.getFleetRoster()) {
+  for (const r of reader.getOddsRoster()) {
     const family = normalizeAircraftType(r.aircraft_type);
     const on = equipped.has(r.tail_number);
     const fleet = split ? legClass(cfg?.classifyFleet?.(r.aircraft_type)) : null;
@@ -8051,8 +8246,10 @@ function adsbDrawFamilies(
  * leans on the pool more (projectedOdds, swapPoolWeight); one priced from the
  * number's own history leans on it less a few days out (numberPoolWeight). A
  * flight today or tomorrow, a figure priced from no draw, a United Express
- * number, and any other scope keep `pred` itself (projectsOnDate). Only the
- * probability moves.
+ * number, and any other scope keep `pred` itself (projectsOnDate). Then, in
+ * the days around a move of many numbers to other routes, a number that may be
+ * one of them is leaned to the average (leanedAfterMove), Express too. Only
+ * the probability moves.
  */
 export function oddsOnDate(
   reader: ScopedReader,
@@ -8060,6 +8257,18 @@ export function oddsOnDate(
   families: ReadonlyMap<string, number>,
   daysOut: number,
   nowSec = Math.floor(Date.now() / 1000),
+  projections?: DateProjections
+): Prediction {
+  const projected = projectedOnDate(reader, pred, families, daysOut, nowSec, projections);
+  return leanedAfterMove(reader, projected, daysOut, nowSec);
+}
+
+function projectedOnDate(
+  reader: ScopedReader,
+  pred: Prediction,
+  families: ReadonlyMap<string, number>,
+  daysOut: number,
+  nowSec: number,
   projections?: DateProjections
 ): Prediction {
   const days = daysToProject(daysOut);
@@ -8120,10 +8329,10 @@ export function legOddsOnDate<P extends Prediction>(
   nowSec = Math.floor(Date.now() / 1000),
   projections?: DateProjections
 ): P {
-  if (daysToProject(daysOut) === 0 || !projectsOnDate(reader.scope, pred.flight_number)) {
-    return pred;
-  }
-  const families = oddsFamilies(reader, flightNumber, origin, destination, nowSec);
+  if (daysToProject(daysOut) === 0) return pred;
+  const families = projectsOnDate(reader.scope, pred.flight_number)
+    ? oddsFamilies(reader, flightNumber, origin, destination, nowSec)
+    : new Map<string, number>();
   return oddsOnDate(reader, pred, families, daysOut, nowSec, projections) as P;
 }
 
@@ -8367,6 +8576,7 @@ export function oddsReplay(
         answers: new Map(),
         draws: new Map(),
         schedule: null,
+        renumbering: null,
         pools: null,
         weekdays: new Map(),
       };

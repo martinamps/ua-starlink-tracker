@@ -237,6 +237,7 @@ export function answerContext(
     ...(dated.routeUnread ? { routeUnread: dated.routeUnread } : {}),
     ...(dated.oddsNote ? { oddsNote: dated.oddsNote } : {}),
     ...(dated.lowOddsNote ? { lowOddsNote: dated.lowOddsNote } : {}),
+    ...(dated.movedNote ? { movedNote: dated.movedNote } : {}),
     ...(dated.unseen ? { unseen: dated.unseen } : {}),
   };
 }

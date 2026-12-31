@@ -143,9 +143,12 @@ const DEFS: readonly FreeTermsDef[] = [
     freeFor:
       "members of The British Airways Club or a partner airline's frequent flyer programme, in every cabin",
     need: "A British Airways Club account, which is free to join, or a partner programme's, with its number on the booking before you fly, by a report citing its Wi-Fi pages, checked November 9, 2026. Its own release of March 2026 said free for all customers and named no account",
+    limit:
+      "Only on aircraft with Starlink, and not over countries including China, Russia, India and North Korea, where British Airways says there is no service, as reported on December 27, 2026",
     facts: [
       "https://rewardflightfinder.com/news-and-advice/british-airways-to-roll-out-free-wifi-on-all-flights-with-space-x-s-starlink",
       "https://mediacentre.britishairways.com/news/19032026/british-airways-first-starlink-flight-takes-off-making-the-airline-the-first-in-the-uk-to-launch-the-fastest-wi-fi-in-the-sky",
+      "https://www.aviationwire.jp/archives/357420",
     ],
   },
   {
@@ -202,10 +205,11 @@ const DEFS: readonly FreeTermsDef[] = [
     access: "account",
     freeFor: "Flying Club members",
     need: "A Flying Club account, in any cabin, by its announcement of July 2025",
-    limit: "Only on aircraft with Starlink: one third of the fleet on June 17, 2026, it said",
+    limit:
+      "Only on aircraft with Starlink: all 12 A350s by June 2, 2026, and its other aircraft as they are fitted",
     facts: [
       "https://www.virginatlantic.com/corporate/media/press-releases/wi-fly-virgin-atlantic-becomes-the-first-uk-airline-to-announce-free-fleet-wide-starlink",
-      "https://www.virginatlantic.com/corporate/media/press-releases/game-on-virgin-atlantic-partners-with-sport-24",
+      "https://www.headforpoints.com/2026/06/02/virgin-atlantic-completes-a350-starlink-rollout/",
     ],
   },
   {
@@ -239,7 +243,8 @@ const DEFS: readonly FreeTermsDef[] = [
     slug: "airbaltic",
     access: "no-login",
     freeFor: "passengers, from boarding through the flight",
-    need: "Nothing: no login, by its announcement of February 2025",
+    need: "Nothing: no login required, its page says",
+    limit: "Only on aircraft with Starlink; its page says to check with the crew",
     facts: [
       "https://www.airbaltic.com/en/extra-services/fast-and-free-internet-on-board",
       "https://careers.airbaltic.com/en/news/articles/airbaltic-makes-history-as-the-first-european-airline-to-launch-spacex-s-starlink-in-flight-connectivity",

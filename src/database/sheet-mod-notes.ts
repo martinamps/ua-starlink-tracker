@@ -44,7 +44,9 @@ export function replaceSheetModNotes(
   onlyTails?: ReadonlySet<string>,
   /** Tails whose row in this read lists Starlink. Omitted, no stored
    * induction note outlives its cell. */
-  listedStarlink?: ReadonlySet<string>
+  listedStarlink?: ReadonlySet<string>,
+  /** Tails with no row in this read whose listings stand: so do their notes. */
+  standing: ReadonlySet<string> = new Set()
 ): void {
   const noted = new Set(notes.map((n) => n.tail));
   const today = utcToday(nowSec * 1000);
@@ -67,7 +69,10 @@ export function replaceSheetModNotes(
     for (const tail of new Set([...onlyTails, ...notes.map((n) => n.tail)]))
       drop.run(airline, tail);
   } else {
-    db.query("DELETE FROM sheet_mod_notes WHERE airline = ?").run(airline);
+    db.query(
+      `DELETE FROM sheet_mod_notes
+       WHERE airline = ? AND tail_number NOT IN (SELECT value FROM json_each(?))`
+    ).run(airline, JSON.stringify([...standing]));
   }
   const insert = db.query(
     `INSERT OR IGNORE INTO sheet_mod_notes

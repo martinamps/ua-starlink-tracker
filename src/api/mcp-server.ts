@@ -20,7 +20,7 @@
  *     from registry type rules / subfleet penetration — never UA priors.
  */
 
-import type { AheadNote } from "../airlines/ahead-shares";
+import { type AheadNote, datedCount, noScheduleNote } from "../airlines/ahead-shares";
 import { aircraftName } from "../airlines/aircraft-families";
 import { chartLedTypeSum } from "../airlines/chart-fact";
 import {
@@ -29,6 +29,7 @@ import {
   detectAirline,
   ensureAirlinePrefix,
   inferSubfleet,
+  isOperatorsOwnFlight,
   marketingFlightNumber,
   normalizeAirlineFlightNumber,
   toolFlightInput,
@@ -42,6 +43,7 @@ import {
   listed,
   ownCountAsOf,
   programmePartsText,
+  rowLead,
   splitByMethod,
   trackingMethod,
 } from "../airlines/published-count";
@@ -85,8 +87,10 @@ import {
 } from "../client/flight-answer";
 import { countSplit, homeHeadline } from "../components/home/headline";
 import { everyLegReadsYes, legReadsYes, shownJoint } from "../components/itinerary-odds";
+import { KINDS_LEAD, aboutEven, kindShares } from "../components/route-compare-copy";
 import { speedAnswer } from "../components/speed-answer";
 import {
+  approxFleetPct,
   approxProb,
   approxShare as approxShareLabel,
   bandLabel,
@@ -131,7 +135,6 @@ import {
   carrierPrediction,
   carrierPredictionTelemetry,
   carrierRouteAnswer,
-  compareRoute,
   describeCarrierPrediction,
   emptyPlanMessage,
   isPartnerAnswer,
@@ -157,6 +160,7 @@ import { aircraftTypeText } from "../server/community-wire";
 import { isPassengerVerifyAudience } from "../server/passenger-detect";
 import { jsonRpc, mcpMethodNotAllowed } from "../server/respond";
 import type { SpeedFigures } from "../server/speed-check";
+import type { PerAirlineStat } from "../types";
 import { toIata } from "../utils/airport-code";
 import { AIRPORT_COORDS } from "../utils/airport-geo";
 import {
@@ -232,6 +236,7 @@ import {
   lookupAnswerBehind,
   lookupFlightTailVerdict,
 } from "./flight-verdict";
+import { compareRouteByFlights } from "./hub-route-board";
 import {
   type PartNotes,
   noteAnswer,
@@ -934,7 +939,7 @@ function suggestTool(unknown: string): string | null {
 // Airline scopes use their own config — never United's config against another
 // airline's reader. The hub has NO single config: flight-taking tools resolve
 // the carrier from the flight number (resolveFlightToolCarrier), route tools
-// answer per-airline via compareRoute, and search normalizes per row.
+// answer per-airline via compareRouteByFlights, and search normalizes per row.
 function scopeCfg(scope: Scope): AirlineConfig | null {
   return scope === "ALL" ? null : (AIRLINES[scope] ?? null);
 }
@@ -2795,7 +2800,7 @@ function formatCarrierRoute(
   return textResult(text);
 }
 
-// Hub lookup-only carriers (QR): answered per flight, absent from compareRoute's
+// Hub lookup-only carriers (QR): answered per flight, absent from the comparison's
 // public panel, so the route tools would otherwise report "no route data".
 const HUB_LOOKUP_ONLY = hubLookupAirlines().filter((a) => !a.publicInHub);
 
@@ -2824,8 +2829,21 @@ function hubLookupRouteLines(getReader: GetReader, origin: string, destination: 
   ];
 }
 
+/** One airline's line in the route comparison: what to expect of its own
+ * flights first, then the kinds of plane behind it. */
+function comparedLine(r: RouteCompareResult): string {
+  const lead = `- **${r.name}**: `;
+  if (r.starlinkUnseen) return `${lead}${r.reason}`;
+  if (r.kind === "no_data") return `${lead}no route data yet`;
+  if (!r.flightsSummary) {
+    return `${lead}${routeOdds(r)} Starlink${r.reason ? ` — ${r.reason}` : ""}`;
+  }
+  if (r.oneKindSeen) return lead + joinSentences(r.flightsSummary, r.reason);
+  return lead + joinSentences(r.flightsSummary, `${KINDS_LEAD}: ${kindShares(r.breakdown)}`);
+}
+
 /**
- * Hub route answer: per-airline nonstop odds from the registry/penetration
+ * Hub route answer: each airline's nonstops on the pair, best first
  * (same engine as the hub's /api/compare-route). The itinerary planner and
  * predictRoute run the UA-trained model — on the ALL-scope reader they would
  * score other airlines' flights with United's priors.
@@ -2841,7 +2859,7 @@ function formatHubRouteComparison(
       "missing_argument"
     );
   }
-  const results = compareRoute(getReader, origin, destination);
+  const results = compareRouteByFlights((code) => getReader(code as Scope), origin, destination);
   const lookupLines = hubLookupRouteLines(getReader, origin, destination);
   const answered = results.some((r) => r.kind !== "no_data") || lookupLines.length > 0;
   recordFlightLookup("mcp", answered ? "predicted" : "no_data", answered ? "low" : "none", "ALL");
@@ -2853,14 +2871,10 @@ function formatHubRouteComparison(
         : `No route data for ${origin}→${destination} on any tracked airline yet. For a specific flight, use check_flight with the flight number and date${lookupNames ? ` — ${lookupNames} ${HUB_LOOKUP_ONLY.length === 1 ? "answers" : "answer"} per flight there` : ""}.`
     );
   }
-  const lines = results.map((r) => {
-    if (r.starlinkUnseen) return `- **${r.name}**: ${r.reason}`;
-    if (r.kind === "no_data") return `- **${r.name}**: no route data yet`;
-    return `- **${r.name}**: ${routeOdds(r)} Starlink${r.reason ? ` — ${r.reason}` : ""}`;
-  });
-  lines.push(...lookupLines);
+  const lines = [...results.map(comparedLine), ...lookupLines];
+  const body = [lines.join("\n"), ...aboutEven(results)].join("\n\n");
   return textResult(
-    `**${origin}→${destination} — Starlink odds by airline (nonstop)**\n\n${lines.join("\n")}\n\nFor itinerary planning or flight-level detail, use an airline-specific scope (e.g. \`?scope=UA\`) or check_flight with a flight number and date.`
+    `**${origin}→${destination} — Starlink odds by airline (nonstop)**\n\n${body}\n\nFor itinerary planning or flight-level detail, use an airline-specific scope (e.g. \`?scope=UA\`) or check_flight with a flight number and date.`
   );
 }
 
@@ -3257,7 +3271,10 @@ function toolPlanStarlinkItinerary(
   // not score the multi-airline reader's edges.
   if (reader.scope === "ALL") {
     noteDateLine(unused);
-    return formatHubRouteComparison(getReader, origin.toUpperCase(), destination.toUpperCase());
+    // As predict_route_starlink's: an MCP call is a POST, which gets no memo from the app.
+    return withRequestMemo(() =>
+      formatHubRouteComparison(getReader, origin.toUpperCase(), destination.toUpperCase())
+    );
   }
   noteDateLine([dated?.line, unused].filter(Boolean).join(" ") || null);
   const dateStr = (!unused && dated?.date) || "";
@@ -3743,6 +3760,39 @@ function aircraftShare(starlink: number, total: number, rosterIsProgramScope: bo
     : `${starlink} aircraft`;
 }
 
+/** The line under an airline's own while its chart leads its row on the
+ * comparison site (rowLead): that figure, whose it is, and why it differs from
+ * ours above. It names the host, since other hosts' servers answer for every
+ * airline too, and says "24 more of type 737 MAX 9", since "24 737 MAX 9s"
+ * reads as 24,737 where nothing but text is heard. Fleet sizes stand in a
+ * sentence of their own that says so: beside the Starlink counts, "5 of type
+ * 787" read as five with Starlink. Null where our count leads. */
+function chartLedLine(stat: PerAirlineStat): string | null {
+  const { own } = rowLead(stat);
+  const cfg = AIRLINES[stat.code];
+  if (!own || !cfg) return null;
+  const share = aircraftShare(own.connected, own.total, cfg.rollout.rosterIsProgramScope);
+  const partners = cfg.programmePartners?.partners.map((p) => p.label) ?? [];
+  const more = own.unnamed.map((u) => `${u.count} more of type ${aircraftName(u.family)}`);
+  const sizes = own.rosterDiff.map((d) => {
+    const type = `of type ${aircraftName(d.family)}`;
+    return d.chart === null
+      ? `leaves out our ${d.ours} ${type}`
+      : `lists ${d.chart} ${type} where we list ${d.ours}`;
+  });
+  return [
+    `**${cfg.name}, by ${cfg.shortName}'s own chart**: ${share} ${ownCountAsOf(own)}, the figure our comparison site, ${SITES.airline.canonicalHost}, leads with.`,
+    `Both numbers are our sums of the chart's counts${partners.length > 0 ? `, leaving out ${listed(partners)}` : ""}.`,
+    `This and the ${stat.starlink} of ${stat.total} above are two counts of one airline's aircraft, so never add them: the ${stat.starlink}, used in the total at the top, are the aircraft we can identify by tail number.`,
+    more.length > 0 ? `The chart shows Starlink on ${listed(more)} than we can identify.` : null,
+    sizes.length > 0
+      ? `The fleet sizes, ${own.total} and ${stat.total}, count every aircraft, with Starlink or not: the chart ${listed(sizes)}.`
+      : null,
+  ]
+    .filter(Boolean)
+    .join(" ");
+}
+
 /** An airline known by aircraft type has no count of its own here: the sum of
  * its finished types is labelled as that, never as "N aircraft have Starlink",
  * and the airline's own figure rides beside it with its date. "Whole fleet"
@@ -3822,7 +3872,9 @@ function toolGetFleetStats(
       const count = byType(a)
         ? `${byTypeCount(a.starlink, heldBackCount(a.code))}${sourced ? `; ${sourced}` : ""}`
         : `${floor(a) ? "at least " : ""}${aircraftShare(a.starlink, a.total, inScope(a))}`;
-      return `**${a.name}**: ${count}${a.phaseNote ? ` — ${a.phaseNote}` : ""}`;
+      const line = `**${a.name}**: ${count}${a.phaseNote ? ` — ${a.phaseNote}` : ""}`;
+      const chartLed = chartLedLine(a);
+      return chartLed ? `${line}\n${chartLed}` : line;
     });
     // The total adds up only airlines counted on this site: one known by
     // aircraft type has a fleet-list sum, which is no count of installs.
@@ -4021,12 +4073,6 @@ export function approxPct(p: number): string {
   return n === 0 ? "0%" : `~${n}%`;
 }
 
-/** approxPct for a share of aircraft: rounded down like the fleet pages, so a
- * route or flight answered by its subfleet never says more than /fleet does. */
-export function approxFleetPct(p: number): string {
-  return p > 0 ? approxShareLabel(p) : "0%";
-}
-
 /** A flight's number: odds once it has history, its fleet's share until then.
  * Odds take listedPct's edges, so the page's ">99%" is never a "~100%" here. */
 const flightPct = (p: number, tracked: number) => (tracked > 0 ? approxProb(p) : approxFleetPct(p));
@@ -4102,7 +4148,10 @@ function toolSearchStarlinkFlights(
     .untilWrite("searchSlots", () =>
       reader
         .getDepartureSlots({ from: now + 1, to: now + SEARCH_HORIZON_SEC, partners: true })
-        .filter((f) => f.equipped === 1)
+        .filter((f) => {
+          const cfg = AIRLINES[f.airline];
+          return f.equipped === 1 && !(cfg && isOperatorsOwnFlight(cfg, f.flight_number));
+        })
     )
     .filter((f) => f.departure_time > now);
 
@@ -4138,6 +4187,9 @@ function toolSearchStarlinkFlights(
   const shown = flights.slice(0, limit);
 
   noteAnswer(total === 0 ? "empty" : "firm");
+  // From an old schedule a count is a floor and an empty list says nothing:
+  // the airport and route pages say when it was read, and so does this.
+  const oldRead = reader.getOldScheduleRead(now);
   if (total === 0) {
     const when = dated ? `on ${dated.date}` : "in the next ~2 days";
     const routeDesc = origin && destination ? `${origin}→${destination}` : origin || destination;
@@ -4157,6 +4209,11 @@ function toolSearchStarlinkFlights(
     if (unfilled) {
       return textResult(
         `No scheduled Starlink flights found yet for ${routeDesc} ${when}.\n\nNote: planes are assigned to flights only about two days ahead, so the list for ${dated.date} is incomplete or not published yet. For that day, use predict_route_starlink or plan_starlink_itinerary for probability-based planning instead — absence from this tool does NOT mean no Starlink.`
+      );
+    }
+    if (oldRead) {
+      return textResult(
+        `${noScheduleNote(`${routeDesc} flights`, oldRead)} So this tool can't say whether any Starlink flights are scheduled ${when}. Use predict_route_starlink or plan_starlink_itinerary for the odds instead.`
       );
     }
     return textResult(
@@ -4196,7 +4253,7 @@ function toolSearchStarlinkFlights(
     ? `Planes are assigned to flights only about two days ahead, so the list for ${dated.date} is still incomplete. For that day's odds, use predict_route_starlink or plan_starlink_itinerary.`
     : `Schedule data extends through ~${dataHorizon}. For dates beyond that, use predict_route_starlink or plan_starlink_itinerary.`;
   return textResult(
-    `Found ${total} scheduled Starlink flight${total === 1 ? "" : "s"} for ${routeDesc}${unfilled ? " so far" : ""} (showing ${shown.length}):\n\n${lines.join("\n")}${cut}\n\nScheduled = the currently assigned aircraft is Starlink-equipped (verified or listed); an aircraft swap can still change it. ${reach}`
+    `Found ${total} scheduled Starlink flight${total === 1 ? "" : "s"} for ${routeDesc}${unfilled ? " so far" : ""} (showing ${shown.length}):\n\n${lines.join("\n")}${cut}\n\nScheduled = the currently assigned aircraft is Starlink-equipped (verified or listed); an aircraft swap can still change it. ${oldRead ? `${datedCount("This list may be incomplete", oldRead)} ` : ""}${reach}`
   );
 }
 

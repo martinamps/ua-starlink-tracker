@@ -544,8 +544,13 @@ describe("a count the airline published, with none we can name", () => {
     expect(page.airlineDay).toBe(formatFactDate(figure.asOf));
     expect(page.opening).toBe(page.airlineDay);
     const long = (page.structured as string).replace(/ See every tail and where they fly\.$/, "");
-    expect(long).toMatch(/ connected\. We can name none of them\.$/);
-    expect(page.description).toBe(`As of ${page.opening}, ${long}`);
+    expect(long).toContain(`${figure.count} of its ${figure.total} 737 MAX 9s connected.`);
+    // How many we list, beside the airline's own total, is what a description
+    // has no room for.
+    const whole = long.replace(` We list ${total} 737 MAX 9s.`, "");
+    expect(whole).not.toBe(long);
+    expect(whole).toEndWith(" We can name none of them.");
+    expect(page.description).toBe(`As of ${page.opening}, ${whole}`);
     expect(page.description.length).toBeLessThanOrEqual(DESCRIPTION_MAX);
     db.close();
   });

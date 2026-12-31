@@ -64,6 +64,22 @@ function refusedSince(db: Database, nowMs: number): void {
   failChecks(db, 100, nowMs - MIN_MS, 10 * MIN_MS);
 }
 
+/** What emitDataFreshness sends for the verifier: airline to hours of age. */
+function verifierAges(db: Database): Record<string, number> {
+  const sent: Record<string, number> = {};
+  const spy = spyOn(metrics, "gauge").mockImplementation((name, value, tags) => {
+    if (name === "data.freshness_seconds" && tags?.job === "verifier") {
+      sent[String(tags.airline)] = value / HOUR;
+    }
+  });
+  try {
+    emitDataFreshness(db);
+  } finally {
+    spy.mockRestore();
+  }
+  return sent;
+}
+
 describe("telling a steady refusal from a short fault", () => {
   const NOW = T0 * 1000;
 
@@ -158,6 +174,7 @@ describe("both jobs together", () => {
         noFlightEvery: 0,
       });
       const { site, verifier, discovery } = siteFor(fleet);
+      const ages: number[] = [];
       // `slower` stretches both beats, for the days on which next to nothing happens.
       const run = async (fromSec: number, toSec: number, restartEverySec: number, slower = 1) => {
         for (let at = fromSec; at < toSec; at += restartEverySec) {
@@ -174,6 +191,7 @@ describe("both jobs together", () => {
           db.close();
           db = openFileDb(path);
           fleet.reopen(db);
+          ages.push(verifierAges(db).united);
         }
       };
 
@@ -194,6 +212,13 @@ describe("both jobs together", () => {
       expect(later.length).toBeGreaterThanOrEqual(2);
       expect(busiestDay(later)).toBe(1);
       expect(verdicts(db)).toEqual(before);
+
+      // The daily pace itself never makes the verifier look stopped. Both jobs
+      // stopped for a day and a half do.
+      expect(ages.length).toBeGreaterThan(90);
+      expect(Math.max(...ages)).toBeLessThan(1);
+      setSystemTime(new Date((later[later.length - 1] + 36 * HOUR) * 1000));
+      expect(verifierAges(db).united).toBeGreaterThan(11);
 
       // The site answers again: the next daily try finds out by itself.
       site.refuses = false;
@@ -227,6 +252,37 @@ describe("both jobs together", () => {
       rmSync(dir, { recursive: true, force: true });
     }
   }, 60_000);
+
+  test("a disputed tail does not take the daily check day after day", async () => {
+    const db = makeFreshDb();
+    setSystemTime(new Date(T0 * 1000));
+    const fleet = seedFleet(db, T0, {
+      equipped: 20,
+      unequipped: 0,
+      noFlightEvery: 0,
+      lastReadHoursAgo: [100, 160],
+    });
+    const disputed = fleet.equipped[7];
+    db.query("UPDATE starlink_planes SET verified_wifi = 'Viasat' WHERE TailNumber = ?").run(
+      disputed
+    );
+    const { site, verifier } = siteFor(fleet);
+    site.refuses = true;
+    refusedSince(db, T0 * 1000);
+    await runClock({
+      db,
+      fleet,
+      fromSec: T0,
+      toSec: T0 + 5 * DAY,
+      verifierEverySec: 10 * 60,
+      discoveryEverySec: DAY,
+      verifierTick: () => runVerifierTick(db, verifier),
+      discoveryTick: async () => {},
+    });
+    const asked = fleet.checks.map((c) => c.tail);
+    expect(asked.length).toBeGreaterThanOrEqual(4);
+    expect(new Set(asked).size).toBe(asked.length);
+  }, 30_000);
 
   test("a fault of a few hours slows nothing", async () => {
     const runs: number[][] = [];
@@ -416,30 +472,23 @@ describe("what goes on without a check", () => {
     expect(row(db).next_check_after).toBe(T0);
   });
 
-  test("the verifier's freshness gauge is not sent for United, and is for the others", () => {
+  test("the verifier's age counts from when the daily check is due, for United alone", () => {
     const db = makeFreshDb();
-    const now = Date.now();
-    for (const airline of ["UA", "AS"]) {
-      db.query(
-        `INSERT INTO starlink_verification_log (tail_number, source, checked_at, error, airline)
-         VALUES ('N1', 'test', ?, 'x', ?)`
-      ).run(Math.floor(now / 1000) - 60, airline);
-    }
-    const sent = () => {
-      const airlines: unknown[] = [];
-      const spy = spyOn(metrics, "gauge").mockImplementation((name, _value, tags) => {
-        if (name === "data.freshness_seconds" && tags?.job === "verifier")
-          airlines.push(tags.airline);
-      });
-      try {
-        emitDataFreshness(db);
-      } finally {
-        spy.mockRestore();
+    setSystemTime(new Date(T0 * 1000));
+    const checkedAgo = (hours: number) => {
+      db.query("DELETE FROM starlink_verification_log").run();
+      for (const airline of ["UA", "AS"]) {
+        db.query(
+          `INSERT INTO starlink_verification_log (tail_number, source, checked_at, error, airline)
+           VALUES ('N1', 'test', ?, 'x', ?)`
+        ).run(T0 - hours * HOUR, airline);
       }
-      return airlines.sort();
+      return verifierAges(db);
     };
-    expect(sent()).toEqual(["alaska", "united"]);
-    refusedSince(db, now);
-    expect(sent()).toEqual(["alaska"]);
+    expect(checkedAgo(23)).toEqual({ alaska: 23, united: 23 });
+    refusedSince(db, T0 * 1000);
+    expect(checkedAgo(0)).toEqual({ alaska: 0, united: 0 });
+    expect(checkedAgo(23)).toEqual({ alaska: 23, united: 0 });
+    expect(checkedAgo(31)).toEqual({ alaska: 31, united: 7 });
   });
 });

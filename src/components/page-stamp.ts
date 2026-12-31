@@ -12,11 +12,16 @@ export interface PageStamp {
 }
 
 /** The schedule's time when flights are held, else the data stamp, else none.
- * Never request time. */
-export function pageStamp(reader: {
-  getScheduleUpdatedRaw(): string | null;
-  getLastUpdatedRaw(): string | null;
-}): PageStamp | null {
+ * Never request time. `oldRead`, where the page dates its flights by it: the
+ * first planes read after a silence are newer. */
+export function pageStamp(
+  reader: {
+    getScheduleUpdatedRaw(): string | null;
+    getLastUpdatedRaw(): string | null;
+  },
+  oldRead?: number
+): PageStamp | null {
+  if (oldRead) return { at: new Date(oldRead * 1000).toISOString(), of: "schedule" };
   const schedule = reader.getScheduleUpdatedRaw();
   if (schedule) return { at: schedule, of: "schedule" };
   const data = reader.getLastUpdatedRaw();

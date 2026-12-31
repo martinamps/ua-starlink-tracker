@@ -1705,9 +1705,11 @@ const CHART_REJECT_REASONS: ReadonlySet<string> = new Set([
   "date_invalid",
   "date_future",
   "date_old",
+  "date_backwards",
   "count_invalid",
   "type_size",
   "types_left_out",
+  "connected_jump",
 ]);
 
 export function normalizeChartRejectReason(raw: string | null | undefined): string {
@@ -1791,9 +1793,10 @@ export const COUNTERS = {
   // tags: source (FleetSource), reason (invalid_registration|non_airliner), airline
   FLEET_ROW_REJECTED: "fleet.row_rejected",
   // An airline's own chart failed its bounds (database/chart-bounds.ts), so
-  // it was not stored (parse), cannot stand in a headline (sync, read), or
-  // had a complete type's tails left unsettled (settle) —
-  // tags: stage (parse|sync|settle|read), reason (normalizeChartRejectReason), airline
+  // it was not stored (parse; store, where the good one stays instead), cannot
+  // stand in a headline (sync, read), or had a complete type's tails left
+  // unsettled (settle) —
+  // tags: stage (parse|store|sync|settle|read), reason (normalizeChartRejectReason), airline
   CHART_REJECTED: "fleet_progress.chart_rejected",
   // Sheet tab list drifted from the gids we know (utils.ts reconcileSheetTabs) —
   // tags: state (vanished_empty|vanished_listed|new), airline
@@ -2269,6 +2272,19 @@ export const GAUGES = {
   PRECISION_SWAP_SHARE: "precision.swap_share",
   PRECISION_SWAP_N: "precision.swap.n",
   PRECISION_SWAP_CHECKS: "precision.swap.checks",
+
+  // The day United moves many of its flight numbers to other routes, read from
+  // the assignment log at each build of the leg index, about every 15 minutes
+  // (outlook/renumbering.ts); the log line "renumbering" names it when it
+  // changes. tags: airline
+  //   kept_share: the smallest share of a judged day's legs on routes their
+  //     numbers had in the days before, about 0.99 normally; under 0.83 is a move
+  //   judged_days: days the log held enough to judge, 0 where it is too thin
+  //   days_since: whole days from that day to now, -2 or -1 while it is still
+  //     to come; sent only while the log shows one
+  RENUMBERING_KEPT_SHARE: "renumbering.kept_share",
+  RENUMBERING_JUDGED_DAYS: "renumbering.judged_days",
+  RENUMBERING_DAYS_SINCE: "renumbering.days_since",
 
   // Headline equipped count (equippedSql over the listings) — tags: airline
   FLEET_EQUIPPED: "fleet.equipped",

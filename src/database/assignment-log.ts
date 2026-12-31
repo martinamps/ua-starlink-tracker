@@ -29,7 +29,9 @@ import {
   buildAirlineFlightNumberVariants,
   detectAirline,
   ensureAirlinePrefix,
+  isOperatorsOwnFlight,
   normalizeAirlineFlightNumber,
+  rowFlightNumber,
   slotFlightKey,
 } from "../airlines/flight-number";
 import { AIRLINES, type AirlineConfig } from "../airlines/registry";
@@ -316,7 +318,7 @@ export function logFlightAssignments(
   for (const f of flights) {
     if (!f.flight_number || !f.departure_airport) continue;
     const flightNumber = cfg
-      ? ensureAirlinePrefix(cfg, f.flight_number)
+      ? rowFlightNumber(cfg, f.flight_number)
       : f.flight_number.trim().toUpperCase();
     const depDate = departureLocalDate(f.departure_airport, f.departure_time);
     written.push({ flight_number: flightNumber, dep_date: depDate });
@@ -1558,6 +1560,7 @@ export function getSameDayStarlinkAlternatives(
     if (r.non_starlink) continue;
     if (departureLocalDate(q.origin, r.departure_time) !== q.dateLocal) continue;
     const cfg = AIRLINES[r.airline];
+    if (cfg && isOperatorsOwnFlight(cfg, r.flight_number)) continue;
     const flightNumber = cfg ? normalizeAirlineFlightNumber(cfg, r.flight_number) : r.flight_number;
     if (exclude.has(flightNumber) || exclude.has(r.flight_number)) continue;
     out.push({

@@ -57,7 +57,7 @@ const same = (a: Pair, b: Pair) =>
 function upcomingWord(u: FlightUpcomingDeparture, nowSec: number): string | null {
   // Its answer is worded as a count or not at all: the leg's own page has it.
   if (u.wifiLabel === "Not known") return null;
-  const unconfirmed = u.wifiLabel === "Not confirmed";
+  const unconfirmed = u.wifiLabel === "Not confirmed" && !u.unread;
   // Scheduled on a plane of no type we know: it is on no list of ours, and its
   // day's page doesn't call it a no either.
   if (!u.starlink && !unconfirmed && u.airline && !u.aircraft_type) return null;

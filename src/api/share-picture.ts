@@ -236,10 +236,11 @@ export function tailShareAnswer(m: TailPageModel): ShareAnswer | null {
   };
 }
 
-/** The page's first stat: Starlink departures assigned in the window. */
+/** The page's first stat: Starlink departures assigned in the window. None
+ * with an old schedule: the figure alone would be neither dated nor whole. */
 export function airportShareAnswer(board: AirportBoard): ShareAnswer | null {
   const n = board.departures.length;
-  if (!board.indexable || (n === 0 && board.history.starlink === 0)) return null;
+  if (!board.indexable || board.old || (n === 0 && board.history.starlink === 0)) return null;
   return {
     subject: board.airport,
     context: `${board.airline} departures`,

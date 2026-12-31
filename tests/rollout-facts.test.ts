@@ -108,6 +108,8 @@ describe("rollout-facts structure", () => {
     "https://www.ana.co.jp/group/en/pr/202612/20261225-2.pdf",
     // Paddle Your Own Kanoo's report of British Airways' fitted tails, December 12, 2026, added the same day.
     "https://www.paddleyourownkanoo.com/2026/12/12/british-airways-has-now-installed-superfast-starlink-wi-fi-on-its-entire-boeing-787-8-dreamliner-fleet/",
+    // BNN on airBaltic's court papers: published December 30, 2026, 08:32 UTC.
+    "https://bnn-news.com/money/from-54-to-32-aircraft-court-documents-reveal-how-significantly-airbaltic-s-fleet-could-shrink-r5bf9gf",
     // flydubai's review of its year, December 29, 2026, added the same day.
     "https://news.flydubai.com/flydubai-closes-2026-with-a-100-aircraft-fleet-and-629-new-colleagues-as-its-network-expands",
   ]);

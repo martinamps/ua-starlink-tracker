@@ -1125,13 +1125,13 @@ const AIRLINE_DEFS = {
       // Same page: "While it lands across more of our planes, availability
       // may vary depending on your aircraft and route."
       beyond:
-        "Of its other aircraft the page says that more get Starlink over time until rollout completes in 2027, and that availability may vary depending on your aircraft and route",
+        "Of its other aircraft the page says that more get Starlink over time until rollout completes in 2027, and that availability may vary depending on your aircraft and route. Its Boeing 787 page, checked Dec 30, 2026, says that installs on its 787s began in November 2026 and that some 787 flights already have Starlink",
       typeName: "an A350",
       matchType: virginAtlanticA350,
       caution: "The same page says that availability may vary depending on your aircraft and route",
       // Our own choice, as for Aer Lingus: the page is undated and promises
       // change ("more aircraft … over time"), so it is read again before the
-      // summer schedule (from March 28, 2027). Read again on Dec 18, 2026:
+      // summer schedule (from March 28, 2027). Read again on Dec 30, 2026:
       // the same sentence. `asOf` keeps the first reading: moving it would
       // drop flights between the two reads, and the season is the same.
       validThrough: "2027-03-27",

@@ -195,7 +195,7 @@ export const NO_NOTE_FROM_HOURS = 12;
 
 /** Far past a read's usual age. An answer resting on an older one is as sure as
  * it was when we read it, not as one given now. */
-const OLD_READ_HOURS = 12;
+export const OLD_READ_HOURS = 12;
 
 /** From this share of noes that turned, a no isn't worded as final. */
 const TURNS_FROM = 1 / 3;
@@ -268,11 +268,28 @@ export function oldestRead(legs: readonly NamedLeg[], nowSec: number): number | 
   return reads.length > 0 ? Math.min(...reads) : undefined;
 }
 
+/** The same rule for a list of flights still to come, or for having none to
+ * list: when its schedule was read, if too long ago to speak of now. */
+export const oldScheduleRead = (readAt: number | null, nowSec: number): number | undefined =>
+  oldestRead([{ departure_time: nowSec + 1, last_updated: readAt }], nowSec);
+
 /** Hours from when we knew a leg's plane to its departure: now, or an old read. */
 export const hoursAhead = (leg: NamedLeg, nowSec: number): number =>
   leg.departure_time ? (leg.departure_time - (oldReadOf(leg, nowSec) ?? nowSec)) / HOUR : 0;
 
-const readClause = (oldRead: number) => `our last look at the schedule was ${utcDayTime(oldRead)}`;
+/** Planes are read one at a time, so a flight's own read is hours from the
+ * airline's last. A page can link to the other's, so each says whose it is. */
+const readClause = (oldRead: number, of: "the" | "this flight's" = "this flight's") =>
+  `our last look at ${of} schedule was ${utcDayTime(oldRead)}`;
+
+/** For a page with flights to count but no schedule younger than `oldRead` to
+ * count them in: what it says in place of a "none". */
+export const noScheduleNote = (flights: string, oldRead: number): string =>
+  `We have no fresh schedule for ${flights}: ${readClause(oldRead, "the")}.`;
+
+/** A count from an old read, dated in one short sentence. */
+export const datedCount = (sentence: string, oldRead: number): string =>
+  `${sentence.replace(/\.$/, "")}; ${readClause(oldRead, "the")}.`;
 
 const BEFORE_LEAVING = "before you leave for the airport";
 const THAT_DAY = "on the day you fly";
@@ -282,13 +299,23 @@ const againBy = (legs: readonly NamedLeg[], nowSec: number) =>
   legs.some((l) => (l.departure_time ?? 0) - nowSec < 24 * HOUR) ? BEFORE_LEAVING : THAT_DAY;
 
 /** What an answer resting on an old read says where no share goes with it, for
- * any airline; null where no read is old. */
-export function oldReadNote(legs: readonly NamedLeg[], nowSec: number): AheadNote | null {
-  const oldRead = oldestRead(legs, nowSec);
-  if (oldRead === undefined) return null;
+ * any airline; null where no read is old. It names `seenAt` instead, where the
+ * answer is dated from an earlier sighting, so that it gives one time. */
+export function oldReadNote(
+  legs: readonly NamedLeg[],
+  nowSec: number,
+  seenAt = Number.POSITIVE_INFINITY
+): AheadNote | null {
+  const oldest = oldestRead(legs, nowSec);
+  if (oldest === undefined) return null;
+  const oldRead = Math.min(oldest, seenAt);
   const said = `${CHANGES}: ${readClause(oldRead)}. Check again ${againBy(legs, nowSec)}.`;
   return { note: said, brief: said, unsure: false, oldRead };
 }
+
+/** The same note for a list of flights, by when the first of them leaves. */
+export const oldListNote = (firstLeaves: number, oldRead: number, nowSec: number): string =>
+  `${CHANGES}: ${readClause(oldRead, "the")}. Check again ${againBy([{ departure_time: firstLeaves }], nowSec)}.`;
 
 /**
  * How far to trust a yes for the legs it names, or null when none leaves
@@ -296,7 +323,11 @@ export function oldReadNote(legs: readonly NamedLeg[], nowSec: number): AheadNot
  * several legs the least certain one speaks for the answer. Only for
  * AHEAD_SHARES.airline's flights.
  */
-export function yesAhead(legs: readonly NamedLeg[], nowSec: number): AheadNote | null {
+export function yesAhead(
+  legs: readonly NamedLeg[],
+  nowSec: number,
+  seenAt?: number
+): AheadNote | null {
   const ahead = legs.flatMap((l) => {
     const hours = hoursAhead(l, nowSec);
     return hours >= NOTE_FROM_HOURS
@@ -312,7 +343,7 @@ export function yesAhead(legs: readonly NamedLeg[], nowSec: number): AheadNote |
     const cell = row?.yes[band];
     return cell && hours <= MEASURED_TO_HOURS ? [{ name: row.name, band, share: ratio(cell) }] : [];
   });
-  const old = oldReadNote(legs, nowSec);
+  const old = oldReadNote(legs, nowSec, seenAt);
   if (scored.length === 0 || !quotable(AHEAD_SHARES.yes, nowSec))
     return { note: SWAP_CAVEAT_ON_DAY, brief: SWAP_CAVEAT_ON_DAY, ...old, unsure };
   const least = scored.reduce((a, b) => (b.share < a.share ? b : a));
@@ -333,7 +364,11 @@ export function yesAhead(legs: readonly NamedLeg[], nowSec: number): AheadNote |
  * several legs the likeliest to turn speaks for the answer. One resting on an
  * old read is dated on every type. Only for AHEAD_SHARES.airline's flights.
  */
-export function noAhead(legs: readonly NamedLeg[], nowSec: number): AheadNote | null {
+export function noAhead(
+  legs: readonly NamedLeg[],
+  nowSec: number,
+  seenAt?: number
+): AheadNote | null {
   const ahead = legs.flatMap((l) => {
     const hours = hoursAhead(l, nowSec);
     const row = rowOf(l.aircraft_type);
@@ -341,7 +376,7 @@ export function noAhead(legs: readonly NamedLeg[], nowSec: number): AheadNote | 
     const band = bandOf(hours);
     return [{ row, band, share: row.no[Math.min(band, 2)] ?? 0 }];
   });
-  const old = oldReadNote(legs, nowSec);
+  const old = oldReadNote(legs, nowSec, seenAt);
   if (ahead.length === 0) return old;
   const { row, band, share } = ahead.reduce((a, b) => (b.share > a.share ? b : a));
   const turn = band < 3 && quotable(AHEAD_SHARES.no, nowSec) ? row.noWords?.[band - 1] : undefined;

@@ -36,6 +36,8 @@ export function familyLabel(family: string, typeLinks?: Map<string, FleetTypeLin
  */
 export interface AirlineTypeCount {
   count: number;
+  /** What the page says it is out of: the airline's own count of the type. */
+  total: number;
   /** The airline, as the page attributes the figure: "Alaska". */
   owner: string;
   /** The figure's own date, YYYY-MM-DD. */
@@ -49,9 +51,11 @@ export interface AirlineTypeCount {
 export function typeRowFigure(
   fam: Pick<FleetFamily, "family" | "starlink" | "total">,
   airlineCounts?: ReadonlyMap<string, AirlineTypeCount>
-): { n: number; per: AirlineTypeCount | null } {
+): { n: number; total: number; per: AirlineTypeCount | null } {
   const own = airlineCounts?.get(fam.family) ?? null;
-  return own ? { n: Math.min(own.count, fam.total), per: own } : { n: fam.starlink, per: null };
+  return own
+    ? { n: Math.min(own.count, own.total), total: own.total, per: own }
+    : { n: fam.starlink, total: fam.total, per: null };
 }
 
 /** "Alaska's own count, Dec 1, 2026": what a row's figure is, where it is the airline's. */
@@ -222,11 +226,11 @@ export function TypeBarsSection({
 }) {
   const known = families.filter((f) => f.family !== "unknown");
   const unlisted = families.find((f) => f.family === "unknown");
-  const shown = (f: FleetFamily) => typeRowFigure(f, airlineCounts).n;
+  const shown = (f: FleetFamily) => typeRowFigure(f, airlineCounts);
   const byShare = (a: FleetFamily, b: FleetFamily) =>
-    shown(b) / b.total - shown(a) / a.total || b.total - a.total;
+    shown(b).n / shown(b).total - shown(a).n / shown(a).total || b.total - a.total;
   const perRows = known.flatMap((f) => {
-    const { per } = typeRowFigure(f, airlineCounts);
+    const { per } = shown(f);
     return per && !f.outsideProgramme ? [{ label: familyLabel(f.family, typeLinks), per }] : [];
   });
   const note = airlineRowsNote(perRows);
@@ -269,8 +273,8 @@ export function TypeBarsSection({
       <div className="grid grid-cols-1 gap-x-8 gap-y-6 lg:grid-cols-3">
         {groups.map((g) => {
           const live = g.families.filter((f) => !f.outsideProgramme);
-          const total = live.reduce((s, f) => s + f.total, 0);
-          const starlink = live.reduce((s, f) => s + shown(f), 0);
+          const total = live.reduce((s, f) => s + shown(f).total, 0);
+          const starlink = live.reduce((s, f) => s + shown(f).n, 0);
           return (
             <div key={g.key}>
               <h3
@@ -286,14 +290,14 @@ export function TypeBarsSection({
               <ul className="mt-1">
                 {g.families.map((f) => {
                   const link = typeLinks.get(f.family);
-                  const { n, per } = typeRowFigure(f, airlineCounts);
+                  const { n, total, per } = shown(f);
                   return (
                     <ShareBarRow
                       key={f.family}
                       label={familyLabel(f.family, typeLinks)}
                       href={link ? `/fleet/${link.slug}` : undefined}
                       n={n}
-                      total={f.total}
+                      total={total}
                       counts={providerCounts(f.tails)}
                       unsettled={unsettledCount(f.tails)}
                       labels={labels}
@@ -369,12 +373,12 @@ export function TypeShareList({
   chart?: { owner: string; connected: ReadonlyMap<string, number> } | null;
 }) {
   const shown = families.filter((f) => f.family !== "unknown" && !f.outsideProgramme);
-  const n = (f: FleetFamily) => typeRowFigure(f, airlineCounts).n;
+  const fig = (f: FleetFamily) => typeRowFigure(f, airlineCounts);
   const lit = shown
-    .filter((f) => n(f) > 0)
-    .sort((a, b) => n(b) / b.total - n(a) / a.total || b.total - a.total);
+    .filter((f) => fig(f).n > 0)
+    .sort((a, b) => fig(b).n / fig(b).total - fig(a).n / fig(a).total || b.total - a.total);
   if (lit.length === 0) return null;
-  const notYet = shown.filter((f) => n(f) === 0);
+  const notYet = shown.filter((f) => fig(f).n === 0);
   const charted = (f: FleetFamily) => chart?.connected.get(f.family);
   const label = (f: FleetFamily) => familyLabel(f.family, typeLinks);
   const names = (fs: FleetFamily[]) =>
@@ -428,15 +432,15 @@ export function TypeShareList({
       <ul className="grid gap-x-8 sm:grid-cols-2">
         {lit.map((f) => {
           const link = typeLinks.get(f.family);
-          const fig = typeRowFigure(f, airlineCounts);
+          const { n, total, per } = fig(f);
           return (
             <ShareBarRow
               key={f.family}
               label={familyLabel(f.family, typeLinks)}
               href={link ? `/fleet/${link.slug}` : undefined}
-              n={fig.n}
-              total={f.total}
-              per={fig.per}
+              n={n}
+              total={total}
+              per={per}
             />
           );
         })}

@@ -11,6 +11,7 @@ import {
   canonicalFlightFor,
   canonicalFlightInput,
   detectMarketingCarrier,
+  ensureAirlinePrefix,
   flightInputRules,
   icaoCallsignToIata,
   isFlightZero,
@@ -199,7 +200,8 @@ export function operatorFlight(
     (o) => o.iata === code || o.icao === code
   );
   if (!operator && !pinned.carrierPrefixes.includes(code)) return null;
-  const flight = slotFlightKey(typed, pinned.code);
+  // Typed, so read as United's even outside the numbers it sells (G7 9999).
+  const flight = slotFlightKey(ensureAirlinePrefix(pinned, typed), pinned.code);
   if (!flight?.startsWith(pinned.iata)) return null;
   const sole = !Object.values(AIRLINES).some((a) => a.code !== pinned.code && fliesUnder(a, code));
   const codes = operator ? [operator.iata, operator.icao] : [code];
