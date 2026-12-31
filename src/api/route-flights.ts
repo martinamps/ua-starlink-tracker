@@ -10,7 +10,7 @@
  * board's one-line note says so once, not every row.
  */
 
-import { AHEAD_SHARES, oldestRead, yesAhead } from "../airlines/ahead-shares";
+import { oldestRead, yesAhead } from "../airlines/ahead-shares";
 import { aircraftName, normalizeAircraftType } from "../airlines/aircraft-families";
 import { buildAirlineFlightNumberVariants, slotFlightKey } from "../airlines/flight-number";
 import { type AirlineConfig, verifierReadsWifi } from "../airlines/registry";
@@ -65,9 +65,11 @@ import {
   flownPairs,
   isBandShare,
   legAsPrediction,
+  legLeftAt,
   legOddsOnDate,
   legStoppedAt,
   legWeekdays,
+  newRouteFields,
   oddsConversion,
   oddsWithoutPlane,
   partnerInPlaceOfOdds,
@@ -83,6 +85,7 @@ import { routeBoardDateOk } from "../utils/board-date";
 import { seenNearDeparture } from "../utils/ics";
 import { normalizeAirportCode, verdictSummary } from "./check-flight-core";
 import { resolveTailVerdict } from "./flight-verdict";
+import { likelyDoubt } from "./listed-doubt";
 import { type OddsNote, routeOddsNote } from "./odds-note";
 
 /** Below this many draws on the leg, its odds are the share of its aircraft types. */
@@ -112,6 +115,9 @@ export interface RouteFlightAssignment {
   /** With "listed", where our list alone counts the plane and no check can
    * confirm it: the flight page's "Likely yes" (yesBasis). */
   likely?: true;
+  /** Beside "likely", on a flight too far ahead for its own page to say that:
+   * it says a Starlink plane is planned (yesAhead). */
+  planned?: true;
   /** Without a Starlink answer: the community sheet lists the plane with it,
    * and our checks don't confirm it. The board then says "Not confirmed", as
    * the plane's own page does. */
@@ -146,7 +152,8 @@ export interface RouteFlightHistory {
     starlink: boolean;
     /** Counted on a listing our checks haven't verified. */
     probably?: true;
-    /** We hold neither its type nor a reading of its Wi-Fi. */
+    /** We hold neither its type nor a reading of its Wi-Fi, or its own page
+     * says neither yes nor no (reader.getUnconfirmedListing). */
     unconfirmed?: true;
     /** Last seen on it too long before departure to say it flew, as an
      * assignment's label tells it (seenNearDeparture). */
@@ -175,15 +182,23 @@ export interface RouteFlightRow {
   /** Logged on this leg on two or more days; one-offs are listed last. */
   established: boolean;
   /** Set when the number has stopped flying this leg, for good or for a pause
-   * (legStoppedAt): the origin-local date it last did. Listed after everything
+   * (legStoppedAt), or is on another route by the board's day (legLeftAt): the
+   * origin-local date it last did. Listed after everything
    * else. */
   not_seen_since: string | null;
+  /** Beside it: the day the airline moved the number to another route, where
+   * that is why (legLeftAt). It can be ahead. */
+  on_another_route_since?: string;
   /** With a date: seen on that weekday (true), never on it while our records
    * would show it (false, listed last), unknown or no longer flown (null). */
   operates_on_date: boolean | null;
   probability: number | null;
   /** Departures behind the odds, counted plainly. */
   n_observations: number | null;
+  /** Those of them still to leave, and the day the number got the route
+   * (Prediction); absent but for a route it has just got. */
+  n_planned?: number;
+  new_route_since?: string;
   /** The same departures as an effective count, recent ones weighing most. */
   n_effective: number | null;
   /** The last two weeks running 15+ points above or below the whole history. */
@@ -303,7 +318,7 @@ function assignmentOf(
     ...(starlink === "listed" && verifierReadsWifi(cfg) ? { probably: true as const } : {}),
     ...(starlink === "listed" &&
     yesBasis(cfg, [leg.aircraft_type], reader.getUnfinishedTypes())?.by === "list"
-      ? { likely: true as const }
+      ? likelyDoubt(cfg.code, { ...leg, last_updated: leg.last_seen }, nowSec)
       : {}),
     ...(unconfirmed ? { unconfirmed: true as const } : {}),
     past,
@@ -380,6 +395,8 @@ interface Odds {
   flown_share: RouteFlightRow["flown_share"];
   /** Set where the odds are lower than usual on the board's day. */
   lowered?: { usual_probability: number; odds_note: string };
+  /** newRouteFields. */
+  since_move?: { n_planned?: number; new_route_since?: string };
 }
 
 const NO_HISTORY: Odds = {
@@ -476,6 +493,7 @@ function legOdds(
       aircraft: leg.aircraft,
       fleet_share: null,
       flown_share: null,
+      since_move: newRouteFields(leg),
       ...(unassigned
         ? {
             lowered: {
@@ -618,7 +636,7 @@ export function legHistory(
   zone: string | undefined,
   nowSec: number,
   unverified: ReadonlySet<string> = new Set(),
-  unread: ReadonlySet<string> = new Set()
+  isOpen: (tail: string) => boolean = () => false
 ): RouteFlightHistory {
   const localDate = (t: number) => (zone ? zonedIsoDate(t, zone) : isoDateDaysAgo(0, t));
   const from = nowSec - HISTORY_WEEKS * WEEK_SEC;
@@ -645,7 +663,7 @@ export function legHistory(
         type: d.type ? aircraftName(d.type) : null,
         starlink: d.equipped,
         ...(d.equipped && unverified.has(d.tail) ? { probably: true as const } : {}),
-        ...(!d.equipped && unread.has(d.tail) ? { unconfirmed: true as const } : {}),
+        ...(!d.equipped && isOpen(d.tail) ? { unconfirmed: true as const } : {}),
         ...(d.assigned ? { assigned: true as const } : {}),
       })),
     last_14_days: tally(past.filter((d) => d.t > nowSec - TREND_RECENT_DAYS * DAY_SEC)),
@@ -692,7 +710,7 @@ export function planeDoubt(airline: string, r: RouteFlightRow, nowSec: number): 
   if (!a || !onStarlinkPlane(r)) return 3;
   if (a.probably || a.likely) return 2;
   const read = { ...a, last_updated: a.schedule_read_at };
-  return airline === AHEAD_SHARES.airline && yesAhead([read], nowSec)?.unsure ? 1 : 0;
+  return yesAhead(airline, [read], nowSec)?.unsure ? 1 : 0;
 }
 
 function summaryOf(r: Omit<RouteFlightRow, "summary">): string {
@@ -765,6 +783,8 @@ export function buildRouteFlightBoard(
   const today = localDate(nowSec);
   const unverified = reader.getUnverifiedTails();
   const unread = reader.getUnreadUntypedTails();
+  const isOpen = (tail: string) =>
+    unread.has(tail) || reader.getUnconfirmedListing(tail, nowSec) !== null;
   const rebuilt =
     conversionsFor(cfg.code).find((c) => onConversionRoute(c, origin, destination)) ?? null;
   let chartDate: string | null = null;
@@ -779,16 +799,22 @@ export function buildRouteFlightBoard(
         ? legStoppedAt(reader, fn, origin, destination, nowSec)
         : null;
     const notSeenSince = stopped && localDate(stopped.last);
-    const departureLabel = !newest
-      ? null
-      : notSeenSince
-        ? `${stopped?.mayReturn ? "last seen" : "not seen since"} ${monthDay(notSeenSince)}`
+    const departureLabel = notSeenSince
+      ? `${stopped?.mayReturn ? "last seen" : "not seen since"} ${monthDay(notSeenSince)}`
+      : !newest
+        ? null
         : days.length >= USUAL_TIME_DAYS
           ? `usually ${clock}`
           : newest.departure_time > nowSec
             ? `next ${clock}`
             : `last seen ${clock}`;
-    const lands = newest && zone && !notSeenSince ? landing(newest, landingZone) : undefined;
+    // Before the day of a move it may still have a departure planned here.
+    const left =
+      cfg.flightHistoryModel && !stopped
+        ? legLeftAt(reader, fn, origin, destination, date, nowSec)
+        : null;
+    const goneSince = left ? localDate(left.last) : notSeenSince;
+    const lands = newest && zone && !goneSince ? landing(newest, landingZone) : undefined;
     const past = legWeekdays(reader, fn, origin, destination, nowSec);
     const weekdays = [
       ...new Set([
@@ -798,7 +824,7 @@ export function buildRouteFlightBoard(
     ];
     // Last week's weekdays promise nothing of a number that no longer flies.
     const operates =
-      weekday === null || days.length === 0 || notSeenSince
+      weekday === null || days.length === 0 || goneSince
         ? null
         : weekdays.includes(weekday) || (past.get(weekday) ?? null);
 
@@ -824,7 +850,9 @@ export function buildRouteFlightBoard(
     const row: Omit<RouteFlightRow, "summary"> = {
       flight_number: fn,
       typical_departure: clock,
-      departure_label: departureLabel,
+      departure_label: left
+        ? `on another route ${left.day > today ? "from" : "since"} ${monthDay(left.day)}`
+        : departureLabel,
       ...(lands ? { arrival_label: lands } : {}),
       weekdays,
       departures_logged: days.length,
@@ -834,13 +862,15 @@ export function buildRouteFlightBoard(
       established:
         establishedOnLeg(reader, fn, origin, destination, days.length, nowSec) ||
         (days.length === 0 && (sightings.get(fn) ?? 0) >= 2),
-      not_seen_since: notSeenSince,
+      not_seen_since: goneSince,
+      ...(left ? { on_another_route_since: left.day } : {}),
       operates_on_date: operates,
       probability: odds.probability,
       n_observations: odds.n_observations,
+      ...odds.since_move,
       n_effective: odds.n_effective,
       trend: odds.trend,
-      history: odds.draws?.length ? legHistory(odds.draws, zone, nowSec, unverified, unread) : null,
+      history: odds.draws?.length ? legHistory(odds.draws, zone, nowSec, unverified, isOpen) : null,
       confidence: odds.confidence,
       basis: odds.basis,
       enough_history: odds.enough_history,
@@ -893,7 +923,9 @@ export function buildRouteFlightBoard(
     bases.size === 2
       ? `${recent}, and aircraft type`
       : bases.has("aircraft_type")
-        ? "aircraft type"
+        ? rows.some((r) => r.flown_share)
+          ? "aircraft type and the flights' own recent departures"
+          : "aircraft type"
         : recent;
   return {
     origin,

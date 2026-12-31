@@ -11,6 +11,7 @@ import type {
   RouteFlightRow,
 } from "../api/route-flights";
 import { flightLabel, fmt, noStarlinkPlaneSeen, probTier, weekdayName } from "./ui/format";
+import { LIKELY_LABEL, type ListedDoubt } from "./ui/listed-doubt";
 import { PROB_TIER_TONE, type Tone } from "./ui/tone-classes";
 
 /** The assigned plane's answer in words, where it isn't Starlink. */
@@ -24,7 +25,8 @@ const UNCONFIRMED = "Not confirmed";
 
 export function assignedWords(a: RouteFlightAssignment): string {
   if (a.probably) return "Probably Starlink (listed, not yet verified)";
-  if (a.likely) return "Likely Starlink (listed, not confirmed)";
+  if (a.planned) return "Starlink planned (listed, not confirmed)";
+  if (a.likely) return LIKELY_LABEL;
   if (a.unconfirmed) return "Not confirmed to have Starlink";
   return NOT_STARLINK[a.starlink] ?? "Starlink";
 }
@@ -47,6 +49,7 @@ export function rankGroup(r: RouteFlightRow): number {
 export function oddsCell(row: RouteFlightRow): string {
   const a = row.assignment;
   if (a?.probably) return "Probably";
+  if (a?.planned) return "Planned";
   if (a?.likely) return "Likely";
   if (a?.unconfirmed) return UNCONFIRMED;
   if (a) return NOT_STARLINK[a.starlink] ?? "Starlink";
@@ -69,10 +72,17 @@ export function oddsTone(row: RouteFlightRow): Tone {
  * "no flights logged": a departure can be logged on the route and still leave
  * nothing to weigh (DEN-COS UA6038 read "last seen 7:11 PM" with one departure
  * logged). */
-export function recentFlights(r: Pick<RouteFlightRow, "n_observations">): string {
+export function recentFlights(r: Pick<RouteFlightRow, "n_observations" | "n_planned">): string {
   const n = r.n_observations ?? 0;
   if (n === 0) return "too few flights on this route yet";
-  return `${fmt(n)}\u00a0recent\u00a0flight${n === 1 ? "" : "s"}`;
+  return flightsWeighed(n, r.n_planned).replaceAll(" ", "\u00a0");
+}
+
+/** "3 recent flights", or "1 recent flight and 2 assigned" where `planned` of
+ * the `n` are still to leave with a plane down to fly them. */
+export function flightsWeighed(n: number, planned = 0): string {
+  const flown = n - planned;
+  return `${fmt(flown)} recent flight${flown === 1 ? "" : "s"}${planned ? ` and ${fmt(planned)} assigned` : ""}`;
 }
 
 /** "mainline 737/787 fleet, per Alaska": a band's share, and whose count it is. */
@@ -152,7 +162,7 @@ export const stillFlying = (board: RouteFlightBoard): RouteFlightBoard => ({
  * we haven't checked is none of them. */
 export function upcomingStarlink(
   board: RouteFlightBoard
-): { fn: string; t: number; probably: boolean }[] {
+): ({ fn: string; t: number } & ListedDoubt)[] {
   return board.flights
     .flatMap((f) =>
       f.assignment && !f.assignment.past && !(f.assignment.starlink in NOT_STARLINK)
@@ -160,7 +170,9 @@ export function upcomingStarlink(
             {
               fn: f.flight_number,
               t: f.assignment.departure_time,
-              probably: f.assignment.probably === true,
+              ...(f.assignment.probably ? { probably: true as const } : {}),
+              ...(f.assignment.likely ? { likely: true as const } : {}),
+              ...(f.assignment.planned ? { planned: true as const } : {}),
             },
           ]
         : []

@@ -15,6 +15,7 @@ import {
 } from "bun:test";
 import { renderToStaticMarkup } from "react-dom/server";
 import { SHEET_CODE_TO_FAMILY, newestOfficial } from "../src/airlines/aircraft-pages";
+import { CHART_NAMES } from "../src/airlines/chart-fact";
 import {
   leadCount,
   ownCountAsOf,
@@ -49,6 +50,7 @@ import {
 import { programmeHeadline, programmeRoster, tenantProgrammeRoster } from "../src/database/roster";
 import { COUNTERS, metrics } from "../src/observability";
 import {
+  FAMILY_CODE,
   parseAlaskaTracker,
   parseNewsroomDate,
   runAlaskaTrackerSync,
@@ -182,6 +184,13 @@ describe("trackerProgressRows", () => {
     const partner = rows.filter((r) => r.segment === "partner" && r.type_code !== "Totals");
     expect(partner.length).toBeGreaterThan(0);
     for (const r of partner) expect(SHEET_CODE_TO_FAMILY[r.type_code]).toMatch(/^A3/);
+  });
+
+  test("every type the reader takes is one the pages can read back and name", () => {
+    for (const [family, { code }] of Object.entries(FAMILY_CODE)) {
+      expect(SHEET_CODE_TO_FAMILY[code], family).toBe(family);
+      expect(CHART_NAMES[family], family).toBeDefined();
+    }
   });
 });
 
@@ -481,10 +490,10 @@ describe("Alaska's own chart beside the named tails", () => {
       expect(stat).toMatch(/We can name/);
       expect(html).toContain("Named by tail:");
       expect(unnamedSentence(AIRLINES.AS, chart)).toMatch(
-        /^Alaska counts \d+ 737 MAX 9s? that we don't name/
+        /^Alaska counts \d+ Boeing 737 MAX 9s? that we don't name/
       );
       expect(rosterDiffSentence(AIRLINES.AS, chart)).toMatch(
-        /leaves out the \d+ 737-700s on our fleet list/
+        /leaves out the \d+ Boeing 737-700s on our fleet list/
       );
     }
     // No chart, no second figure: the panel is the named count alone.
@@ -968,7 +977,7 @@ describe("a chart that must not replace the good one", () => {
       expect(type).toContain("Alaska 737 MAX 8 Starlink: 12 of 20, per Alaska");
       expect(type).toContain("12 of 20 (60%), per Alaska.");
       expect(type).toContain(
-        `Alaska reports 12 of its 20 737 MAX 8s connected. We can name ${named ? 12 : word} of them. We list 24 737 MAX 8s.`
+        `Alaska reports 12 of 20 Boeing 737 MAX 8s connected. We can name ${named ? 12 : word} of them. We list 24 Boeing 737 MAX 8s.`
       );
       // The row and the chip that lead to that page say what it says.
       for (const path of ["/", "/fleet", "/fleet/737-max-8", "/fleet/737-max-9"]) {
@@ -1173,6 +1182,11 @@ describe("a hostile chart never leads", () => {
       "refused",
     ],
     ["a row given twice", trackerHtml([...GOOD, GOOD[2]], dated(day(-2))), "refused"],
+    [
+      "a type we can't place",
+      trackerHtml([...GOOD, ["Boeing 747 Jumbo", "500", "0"]], dated(day(-2))),
+      "refused",
+    ],
   ];
 
   test.each(PAGES)("%s: the good chart before it stays and leads", async (_name, html) => {
@@ -1203,18 +1217,6 @@ describe("a hostile chart never leads", () => {
     } else {
       expectChartAbsent(s);
     }
-  });
-
-  test("an unmapped type with a large count changes nothing", async () => {
-    const db = await site();
-    const good = programmeHeadlineWithChart(db, "AS")?.airlineCount;
-    await runAlaskaTrackerSync(db, async () =>
-      trackerHtml([...GOOD, ["Boeing 747 Jumbo", "500", "0"]])
-    );
-    const chart = programmeHeadlineWithChart(db, "AS")?.airlineCount;
-    expect(chart?.connected).toBe(good?.connected ?? -1);
-    expect(chart?.total).toBe(good?.total ?? -1);
-    expectOursWhereNoRoom(await surfaces(db), db);
   });
 
   // Stored rows gone wrong after the write: the read holds the same bounds.

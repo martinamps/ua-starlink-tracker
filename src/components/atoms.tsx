@@ -251,7 +251,7 @@ export function factsStage(
   return { stage, label: scope ? `${stage} (${scope})` : stage };
 }
 
-/** "first 8 787s" from a facts label "Complete (first 8 787s)". */
+/** "first eight 787s" from a facts label "Complete (first eight 787s)". */
 export function factsCompleteScope(statusLabel: string): string | undefined {
   return statusLabel.match(/^Complete \((.+)\)$/)?.[1];
 }

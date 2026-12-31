@@ -93,7 +93,7 @@ const share = (name: string, band: number) => {
 
 describe("what is said of a yes ahead", () => {
   const at = (type: string | null, hours: number, now = NOW) =>
-    yesAhead([{ aircraft_type: type, departure_time: now + hours * HOUR }], now);
+    yesAhead("UA", [{ aircraft_type: type, departure_time: now + hours * HOUR }], now);
 
   test("names the type, the hours, the share and its dates", () => {
     expect(at(MAX9, 30)?.note).toBe(
@@ -166,12 +166,12 @@ describe("what is said of a yes ahead", () => {
       { aircraft_type: MAX8, departure_time: NOW + 30 * HOUR },
     ];
     for (const l of [legs, [...legs].reverse()]) {
-      expect(yesAhead(l, NOW)?.note).toContain("a 737 MAX 8 with Starlink");
-      expect(yesAhead(l, NOW)?.unsure).toBe(true);
+      expect(yesAhead("UA", l, NOW)?.note).toContain("a 737 MAX 8 with Starlink");
+      expect(yesAhead("UA", l, NOW)?.unsure).toBe(true);
     }
     // A leg about to leave is past this question.
     expect(
-      yesAhead([{ aircraft_type: MAX8, departure_time: NOW + HOUR }, legs[0]], NOW)?.unsure
+      yesAhead("UA", [{ aircraft_type: MAX8, departure_time: NOW + HOUR }, legs[0]], NOW)?.unsure
     ).toBe(false);
   });
 });

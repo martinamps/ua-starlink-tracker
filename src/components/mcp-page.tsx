@@ -30,9 +30,10 @@ interface McpPageProps {
 const SCREENSHOT_AIRLINE = "UA";
 
 const EITHER = new Intl.ListFormat("en-GB", { style: "long", type: "disjunction" });
+const EVERY = new Intl.ListFormat("en-GB", { style: "long", type: "conjunction" });
 
 /** What the connector on this host answers, in the words of its own tools:
- * the hub looks up every hub-lookup airline and compares them on a route, a
+ * the hub looks up every hub-lookup airline and compares some on a route, a
  * planner airline also builds connections, any other airline answers per
  * flight and per aircraft type. */
 export function mcpPageCopy(site: SiteConfig): {
@@ -44,9 +45,10 @@ export function mcpPageCopy(site: SiteConfig): {
 } {
   if (site.scope === "ALL") {
     const airlines = hubLookupAirlines();
+    const compared = mcpScopeAirlines();
     return {
-      dek: `Ask Claude whether your ${EITHER.format(airlines.map((a) => a.shortName))} flight has Starlink, and compare airlines on a route.`,
-      metaDek: `Ask Claude whether your flight has Starlink on ${airlines.length} airlines, and compare airlines on a route.`,
+      dek: `Ask Claude whether your ${EITHER.format(airlines.map((a) => a.shortName))} flight has Starlink, and compare ${EVERY.format(compared.map((a) => a.shortName))} on a route.`,
+      metaDek: `Ask Claude whether your flight has Starlink on ${airlines.length} airlines, and compare ${compared.length} of them on a route.`,
       prompts: [
         `Does ${airlines[0].iata}544 tomorrow have Starlink?`,
         "Which airline has the best Starlink odds from Seattle to San Francisco?",

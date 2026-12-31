@@ -38,7 +38,6 @@ function pulse(): FleetPulse {
     sparkline: [ALOFT],
     through: NOW,
     peak: ALOFT,
-    trough: ALOFT,
     totalHours: ALOFT * 3,
     asOf: NOW,
     until: NOW + H,

@@ -145,5 +145,14 @@ describe("airlineRowsNote", () => {
     ).toBe(
       "The 737 MAX 9 and 737-800 rows give Alaska's own counts (Dec 1, 2026), as their type pages do. Alaska doesn't say which aircraft, so the squares further down light only those we name by tail."
     );
+    // The pages are named only where every row has one to agree with.
+    expect(
+      airlineRowsNote([
+        { label: "737 MAX 9", per },
+        { label: "737-700", per, noPage: true },
+      ])
+    ).toBe(
+      "The 737 MAX 9 and 737-700 rows give Alaska's own counts (Dec 1, 2026). Alaska doesn't say which aircraft, so the squares further down light only those we name by tail."
+    );
   });
 });

@@ -138,7 +138,7 @@ browserDescribe(import.meta.path, NO_CHROMIUM, "the chips in a browser", () => {
     await closeBrowser(browser);
     for (const s of servers) s.stop(true);
     db?.close();
-  });
+  }, 40_000);
 
   async function open(site: string, path: string, javaScriptEnabled = true) {
     const context = await browser.newContext({

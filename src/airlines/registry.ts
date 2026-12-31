@@ -1367,6 +1367,17 @@ export function withOperatingPartners(codes: readonly AirlineCode[]): readonly A
   return [...new Set(codes.flatMap((c) => [c, ...(AIRLINES[c]?.operatingPartners ?? [])]))];
 }
 
+/** The numbers another airline sells this airline's own flights under: with the
+ * HA code retired, Hawaiian's are Alaska's AS800-999 and AS1000-1299. Null for
+ * an airline that sells its own. No other number of the seller's belongs here. */
+export function soldUnder(
+  code: AirlineCode
+): { seller: AirlineConfig; bands: readonly SubfleetDef[] } | null {
+  const seller = Object.values(AIRLINES).find((a) => a.operatingPartners?.includes(code));
+  const bands = seller?.subfleets.filter((sf) => sf.flownBy === code || sf.routeScoped) ?? [];
+  return seller && bands.length > 0 ? { seller, bands } : null;
+}
+
 // ── Canonical type→Starlink program state ────────────────────────────────────
 // One phase table per type-deterministic airline, keyed by the families that
 // normalizeAircraftType (the single free-text matcher) produces. Keyspace
@@ -1423,7 +1434,7 @@ const EX_CATHAY: HeldBackTail = {
   evidence: "passenger_reports",
   asOf: "2026-07-15",
   reason:
-    "Second-hand from Cathay Pacific. Qatar called 54 777s the whole 777 programme (The Peninsula, 2025-07-10) while flying 64; passengers on the ex-Cathay aircraft report paid Wi-Fi and no Starlink (One Mile at a Time reader comments, 2026-01-07 to 2026-07-15).",
+    "Second-hand from Cathay Pacific. Qatar called 54 Boeing 777s the whole 777 programme (The Peninsula, 2025-07-10) while flying 64; passengers on the ex-Cathay aircraft report paid Wi-Fi and no Starlink (One Mile at a Time reader comments, 2026-01-07 to 2026-07-15).",
 };
 const EX_VIRGIN_AUSTRALIA: HeldBackTail = {
   equipment: "77W",

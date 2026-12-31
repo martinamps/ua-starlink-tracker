@@ -41,7 +41,7 @@ const complete = (g: { starlink: number; total: number }) => g.total > 0 && g.st
  * How far the mainline jets are, by the larger of the tails named here and
  * Alaska's chart: the chart names no aircraft, so it passes half long before
  * the named count does. Over our own fleet list, which is the larger total
- * (it keeps the 737-700s the chart leaves out), with a band around half so
+ * (it keeps any type the chart leaves out), with a band around half so
  * neither "most" is said on a margin the two totals disagree over.
  *
  * "unknown" is said where no share can be: no mainline jet is on the fleet
@@ -370,8 +370,9 @@ export const content: AirlineContent = {
           </a>
           . Once we see the aircraft on your flight, usually a day or two out, the answer is for
           that plane: yes for a regional E175, and likely yes for a mainline plane on our Starlink
-          list. Alaska doesn't say which of its other planes have it, so for those you get its count
-          for the type.
+          list. That plane is only planned while the flight is 12 hours or more away, because Alaska
+          often swaps it. Alaska doesn't say which of its other planes have it, so for those you get
+          its count for the type.
         </p>
       ),
     },
@@ -440,14 +441,16 @@ export const content: AirlineContent = {
       items: [
         {
           q: "Why can this count differ from Alaska's own percentage?",
-          a: () => (
+          a: (s) => (
             <p>
               Alaska counts by aircraft type and names no aircraft; we count the tails we can name.
               So Alaska's figure runs ahead of ours whenever it connects an aircraft that we haven't
               named yet. Both count the same fleets, Hawaiian's A321neos and A330s included, and
-              both count those by aircraft type. Alaska's list leaves out the 737-700s, which stay
-              on our fleet list as not having Starlink. Our list can also differ from Alaska's by an
-              aircraft or two in a type, and we round shares down. The{" "}
+              both count those by aircraft type.{" "}
+              {s.chartTypes?.types.every((t) => t.family !== "B737-700") &&
+                "Alaska's list leaves out the 737-700s, which stay on our fleet list as not having Starlink. "}
+              Our list can also differ from Alaska's by an aircraft or two in a type, and we round
+              shares down. The{" "}
               <a href="/fleet" className={LINK}>
                 fleet page
               </a>{" "}

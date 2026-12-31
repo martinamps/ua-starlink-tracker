@@ -8540,11 +8540,21 @@ export function upsertFleetAircraft(
   if (existing) {
     const keep = keepsRebuiltType(existing.aircraft_type, feedType);
     const keptType = keep ? null : safeType;
+    // A row stored without a type was filed by a default or a flight number, so
+    // its first type refiles it. Once typed it stays: one odd reading must not
+    // move a plane between fleets. Another airline's list never refiles it: its
+    // fleet names are its own, and a SkyWest jet can stand on two lists.
+    const refile =
+      existing.fleet === "unknown" ||
+      (safeType !== null &&
+        fleet !== "unknown" &&
+        existing.airline === airline &&
+        normalizeAircraftType(existing.aircraft_type) === "unknown");
     db.query(`
       UPDATE united_fleet
       SET aircraft_type = COALESCE(?, aircraft_type),
           last_seen_at = ?,
-          fleet = CASE WHEN fleet = 'unknown' THEN ? ELSE fleet END,
+          fleet = CASE WHEN ? THEN ? ELSE fleet END,
           operated_by = COALESCE(?, operated_by),
           discovery_priority = ?,
           sighting_only = CASE WHEN ? THEN sighting_only END
@@ -8552,6 +8562,7 @@ export function upsertFleetAircraft(
     `).run(
       keptType,
       now,
+      refile ? 1 : 0,
       fleet,
       operatedBy,
       calculateDiscoveryPriority(
@@ -11468,8 +11479,8 @@ export function computePulse(
   nowSec = unixNow()
 ): FleetPageData["pulse"] {
   // Rows reach six hours back, so a schedule that ended this evening still
-  // reads as data ("none in the air"), not as no data. The line, its peak and
-  // its low start at now and run three days on: the caption's own words.
+  // reads as data ("none in the air"), not as no data. The line and its peak
+  // start at now and run three days on: the caption's own words.
   const winStart = nowSec - 6 * 3600;
   const winCap = nowSec + PULSE_SPAN_SEC;
 
@@ -11511,7 +11522,6 @@ export function computePulse(
       sparkline: [],
       through: nowSec,
       peak: 0,
-      trough: 0,
       totalHours: 0,
       asOf: nowSec,
       until: nowSec + PULSE_LEAD_SEC,
@@ -11521,8 +11531,8 @@ export function computePulse(
 
   const events: Array<[number, number]> = [];
   let totalSec = 0;
-  // The last second any stored leg is off the ground: the line ends there, so
-  // its low is a real one and not the end of the schedule.
+  // The last second any stored leg is off the ground: the line ends there, not
+  // at a promised three days.
   let lastAloft = 0;
   for (const f of rows) {
     const { liftoff, landing } = airborneWindow(f.d, f.a);
@@ -11538,7 +11548,6 @@ export function computePulse(
   let airborne = 0;
   let ei = 0;
   let peak = 0;
-  let trough = Number.POSITIVE_INFINITY;
 
   for (let t = nowSec; t <= Math.max(winEnd, nowSec); t += step) {
     while (ei < events.length && events[ei][0] <= t) {
@@ -11547,7 +11556,6 @@ export function computePulse(
     }
     sparkline.push(airborne);
     if (airborne > peak) peak = airborne;
-    if (airborne < trough) trough = airborne;
   }
 
   return {
@@ -11556,7 +11564,6 @@ export function computePulse(
     through: nowSec + Math.max(0, sparkline.length - 1) * step,
     // The buckets sample every half hour; the exact count can sit above them.
     peak: Math.max(peak, airborneNow),
-    trough: Math.min(trough, airborneNow),
     totalHours: totalSec / 3600,
     asOf: nowSec,
     until: nowSec + PULSE_LEAD_SEC,

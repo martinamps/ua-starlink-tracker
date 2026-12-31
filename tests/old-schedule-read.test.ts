@@ -187,17 +187,17 @@ describe("the notes themselves", () => {
   ];
 
   test("a flight that has left is past changing", () => {
-    expect(yesAhead(at(MAX9, NOW - HOUR, OLD), NOW)).toBeNull();
-    expect(noAhead(at("Boeing 737-824", NOW - HOUR, OLD), NOW)).toBeNull();
+    expect(yesAhead("UA", at(MAX9, NOW - HOUR, OLD), NOW)).toBeNull();
+    expect(noAhead("UA", at("Boeing 737-824", NOW - HOUR, OLD), NOW)).toBeNull();
   });
 
   test("a no takes the hours of its read, and is dated on a type that never turns", () => {
-    const turns = noAhead(at("Boeing 737-824", DEPARTS, OLD), NOW);
+    const turns = noAhead("UA", at("Boeing 737-824", DEPARTS, OLD), NOW);
     expect(turns).toMatchObject({ unsure: true, oldRead: OLD });
     expect(turns?.brief).toContain(`${READ}, and of 737-800 flights planned without Starlink`);
-    expect(noAhead(at("Boeing 757-224", DEPARTS, OLD), NOW)?.brief).toBe(
+    expect(noAhead("UA", at("Boeing 757-224", DEPARTS, OLD), NOW)?.brief).toBe(
       `This can still change: ${READ}. Check again before you leave for the airport.`
     );
-    expect(noAhead(at("Boeing 737-824", DEPARTS, FRESH), NOW)).toBeNull();
+    expect(noAhead("UA", at("Boeing 737-824", DEPARTS, FRESH), NOW)).toBeNull();
   });
 });

@@ -76,6 +76,7 @@ import {
   endUnitedCheck,
   gateOf,
   recordUnitedCheckHeld,
+  recordUnitedCheckRefused,
   startReadingTail,
   unitedBudgetState,
 } from "./united-check-budget";
@@ -86,6 +87,7 @@ import {
   type UnitedCheckCategory,
   applyUnitedObservation,
   classifyUnitedCheck,
+  isKnownRefusal,
   logUnitedCheckFailure,
 } from "./united-verdict";
 
@@ -563,6 +565,7 @@ export async function verifyPlane(
         // attribute it.
         const verdict = classifyUnitedCheck(db, result, plane.tail_number, verdictLog);
         const { tailMismatch, resolvedTail } = verdict;
+        const knownRefusal = isKnownRefusal(db, verdict);
         const leg = checkedLeg(forVerification, allFlights);
 
         // Discovery mode settles united_fleet.starlink_status from the same
@@ -642,7 +645,11 @@ export async function verifyPlane(
         };
 
         const resultTag = DISCOVERY_RESULT_TAG[verdict.category];
-        metrics.increment(COUNTERS.VERIFICATION_CHECK, { result: resultTag, ...checkTags });
+        if (knownRefusal) {
+          recordUnitedCheckRefused("discovery");
+        } else {
+          metrics.increment(COUNTERS.VERIFICATION_CHECK, { result: resultTag, ...checkTags });
+        }
         if (!verdict.trusted) {
           span.setTag("result", resultTag);
         } else if (result.hasStarlink) {

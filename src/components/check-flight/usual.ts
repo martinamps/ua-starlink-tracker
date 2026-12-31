@@ -231,6 +231,10 @@ export const otherDatesLine = (flight: FlightFacts, names: readonly string[]): s
     ? joined(`On other dates: ${midLine(usualSummary(flight), names)}`, oddsPartnerNote(flight))
     : null;
 
+/** A sentence of the undated odds, with what a move of many numbers did to them. */
+export const withLeftNote = (flight: FlightFacts, sentence: string | null) =>
+  sentence && joined(sentence, flight.leftNote ?? null);
+
 /** " from DEN to ORD", or nothing: the leg that priced the odds. */
 const legWords = (leg: FlightFacts["oddsLeg"]) =>
   leg ? ` from ${leg.origin} to ${leg.destination}` : "";
@@ -250,7 +254,7 @@ export function undatedOpening(flight: FlightFacts, nowSec: number): string {
   const pred = flight.prediction;
   const day = longDate(nowSec);
   if (usual.basis !== "flight_history" || !pred || !day) return usual.sentence;
-  return `As of ${day}, ${flight.airlineName} flight ${flight.flightNumber}${legWords(flight.oddsLeg)} has ${flightShare(pred.probability, flight.flightNumber)}.`;
+  return `As of ${day}, ${flight.airlineName} flight ${flight.flightNumber}${legWords(flight.oddsLeg)} has ${flightShare(pred.probability, flight.flightNumber)}.${flight.leftNote ? ` ${flight.leftNote}` : ""}`;
 }
 
 /**

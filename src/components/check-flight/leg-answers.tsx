@@ -6,7 +6,7 @@
  * departure and of the number's one figure, which a traveller on another leg
  * would take as theirs.
  */
-import { AHEAD_SHARES, noAhead, oldReadNote, yesAhead } from "../../airlines/ahead-shares";
+import { AHEAD_SHARES, noAhead, yesAhead } from "../../airlines/ahead-shares";
 import { normalizeAirportCode } from "../../api/check-flight-core";
 import { answerPath } from "../../client/answer-path";
 import {
@@ -62,11 +62,11 @@ function upcomingWord(u: FlightUpcomingDeparture, nowSec: number): string | null
   // day's page doesn't call it a no either.
   if (!u.starlink && !unconfirmed && u.airline && !u.aircraft_type) return null;
   // A stored no names no airline: it is the number's own.
-  const measured = (u.airline ?? AHEAD_SHARES.airline) === AHEAD_SHARES.airline;
-  const ahead = (!measured ? oldReadNote : u.starlink ? yesAhead : noAhead)([u], nowSec);
+  const ahead = (u.starlink ? yesAhead : noAhead)(u.airline ?? AHEAD_SHARES.airline, [u], nowSec);
   return dayWord({
     hasStarlink: u.starlink,
-    verified: !u.probably,
+    verified: !u.probably && !u.likely,
+    ...(u.likely ? { basis: { by: "list" as const } } : {}),
     ...(unconfirmed ? { unconfirmed: u.wifiLabel } : {}),
     tail: u.tail_number,
     aircraft: u.aircraft_type,
@@ -294,6 +294,7 @@ function LegRow({
           {odds ? `${capitalize(odds)} chance` : "Not known"}
         </strong>
       </div>
+      {l.fewNote ? <p className="mt-1 text-sm text-muted text-pretty">{` ${l.fewNote}`}</p> : null}
     </li>
   );
 }

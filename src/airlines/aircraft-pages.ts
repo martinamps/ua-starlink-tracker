@@ -18,6 +18,7 @@ import type {
 } from "../types";
 import { article } from "../utils/grammar";
 import { sheetDated } from "../utils/sheet-stamp";
+import { afterCount } from "./aircraft-families";
 import { passedGoalSuffix } from "./fact-goal";
 import { type RolloutFact, factsForCode, formatFactDate } from "./rollout-facts";
 import { conversionFrom, reportedWords } from "./type-conversions";
@@ -495,6 +496,11 @@ export function tenantCopy(code: string): TenantCopy {
   return TENANT_COPY[code as AircraftPageTenant] ?? TENANT_COPY.UA;
 }
 
+/** "United's 104 CRJ550s", and "193 United 737 MAX 9s": "193 737 MAX 9s" reads
+ * as 193,737. Shorter than afterCount's "Boeing": search snippets carry these. */
+const allOf = (copy: TenantCopy, n: number, shorts: string) =>
+  /^\d/.test(shorts) ? `${n} ${copy.airline} ${shorts}` : `${copy.possessive} ${n} ${shorts}`;
+
 export const PROVIDER_NAMES: Record<WifiProvider, string> = {
   starlink: "Starlink",
   starlink_listed: "probably Starlink, not yet verified",
@@ -682,6 +688,9 @@ export function answerFor(
   const share = pct(E, outOf);
   const short = def.short;
   const shorts = `${short}s`;
+  const counted = afterCount(shorts);
+  const ourList = allOf(copy, T, shorts);
+  const noneOfThem = `None of ${/^\d/.test(ourList) ? "the " : ""}${ourList}`;
   const oDate = O ? formatFactDate(O.asOf) : "";
   const listedTail =
     L > 0
@@ -733,7 +742,7 @@ export function answerFor(
   // whether a list or the type rule names them. No check of ours stands behind
   // either, so it is never "confirmed".
   const byTail = `We can name ${data.equipped || "none"} of them.`;
-  const listedToo = outOf === T ? "" : ` We list ${T} ${shorts}.`;
+  const listedToo = outOf === T ? "" : ` We list ${T} ${counted}.`;
 
   if (data.outsideProgramme) {
     return build(
@@ -741,12 +750,12 @@ export function answerFor(
       "Not in the Starlink rollout.",
       // Attributed on purpose: the exclusion rests on press reports, not on
       // the airline's own statement (registry programExclusions).
-      `${copy.possessive} ${T} ${shorts} are not expected to get Starlink: reports say the type is not part of the rollout.`
+      `${ourList} are not expected to get Starlink: reports say the type is not part of the rollout.`
     );
   }
 
   if (O && rosterShort) {
-    const connected = `${O.count} ${plural(O.count, short, shorts)} connected`;
+    const connected = `${O.count} ${plural(O.count, afterCount(short), counted)} connected`;
     return build(
       "most",
       `${O.count} do, per ${copy.airline}.`,
@@ -756,7 +765,7 @@ export function answerFor(
   }
 
   const attributedShare = () =>
-    `${copy.airline} reports ${O?.count} of its ${outOf} ${shorts} connected (${oDate}), about ${share}. ${byTail} ${copy.swapNote}`;
+    `${copy.airline} reports ${O?.count} of ${outOf} ${counted} connected (${oDate}), about ${share}. ${byTail} ${copy.swapNote}`;
 
   const everyTail = copy.checksEveryTail ? K === 0 && U === 0 : s === T || O?.all === true;
   if (E > 0 && E === outOf && E >= T && everyTail) {
@@ -811,7 +820,7 @@ export function answerFor(
       return build(
         kind,
         `${E} of ${outOf} (${share}), per ${copy.airline}.`,
-        `${copy.airline} reports ${O?.count} of its ${outOf} ${shorts} connected. ${byTail}${listedToo}`,
+        `${copy.airline} reports ${O?.count} of ${outOf} ${counted} connected. ${byTail}${listedToo}`,
         attributedShare()
       );
     }
@@ -850,8 +859,8 @@ export function answerFor(
       R > 0 ? "Not settled yet." : "Not checked yet.",
       `${
         R > 0
-          ? `None of ${copy.possessive} ${T} ${shorts} has a settled reading on united.com yet: ${uncheckedWords(U, R)}.`
-          : `None of ${copy.possessive} ${T} ${shorts} has been checked on united.com yet.`
+          ? `${noneOfThem} has a settled reading on united.com yet: ${uncheckedWords(U, R)}.`
+          : `${noneOfThem} has been checked on united.com yet.`
       }${inMod > 0 ? ` ${install}` : ""}`,
       null,
       [],
@@ -884,18 +893,14 @@ export function answerFor(
     return build(
       "installing",
       `Not yet: 0 of ${T}.`,
-      `None of ${copy.possessive} ${T} ${shorts} has Starlink yet (${checked}). ${install}`,
+      `${noneOfThem} has Starlink yet (${checked}). ${install}`,
       null,
       [],
       { sentence: install, inMod, day: sheetDay }
     );
   }
 
-  return build(
-    "none",
-    `Not yet: 0 of ${T}.`,
-    `None of ${copy.possessive} ${T} ${shorts} has Starlink yet (${checked}).`
-  );
+  return build("none", `Not yet: 0 of ${T}.`, `${noneOfThem} has Starlink yet (${checked}).`);
 }
 
 /** The verdict as one self-contained sentence, for the FAQ and the meta
@@ -914,7 +919,7 @@ export function answerSummary(
   const copy = tenantCopy(data.airline);
   const { effective: E, outOf } = answer;
   const per = answer.headline.endsWith(`per ${copy.airline}.`) ? `, per ${copy.airline}` : "";
-  const count = `${E} of ${copy.possessive} ${outOf} ${def.short}s ${plural(E, "has", "have")} Starlink (${pct(E, outOf)})${per}.`;
+  const count = `${E} of ${allOf(copy, outOf, `${def.short}s`)} ${plural(E, "has", "have")} Starlink (${pct(E, outOf)})${per}.`;
   return `${count} ${answer.sentence}`.trim();
 }
 

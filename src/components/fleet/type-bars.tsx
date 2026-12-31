@@ -195,9 +195,10 @@ const BODY_GROUPS: Array<{ key: BodyClass; label: string }> = [
 
 /** "The 737 MAX 9 row gives Alaska's own count (Dec 1, 2026), as its page
  * does": said once under the rows whose figure is the airline's, since the
- * squares further down light only the tails named here. */
+ * squares further down light only the tails named here. The pages are left out
+ * of it where one of the types has none. */
 export function airlineRowsNote(
-  rows: Array<{ label: string; per: AirlineTypeCount }>
+  rows: Array<{ label: string; per: AirlineTypeCount; noPage?: boolean }>
 ): string | null {
   if (rows.length === 0) return null;
   const names = rows.map((r) => r.label);
@@ -208,7 +209,10 @@ export function airlineRowsNote(
   const owners = [...new Set(rows.map((r) => r.per.owner))];
   const days = [...new Set(rows.map((r) => formatFactDate(r.per.asOf)))];
   const one = rows.length === 1;
-  return `The ${list} ${one ? "row gives" : "rows give"} ${owners.join(" and ")}'s own ${one ? "count" : "counts"} (${days.join(", ")}), as ${one ? "its type page does" : "their type pages do"}. ${owners.join(" and ")} ${owners.length === 1 ? "doesn't" : "don't"} say which aircraft, so the squares further down light only those we name by tail.`;
+  const pages = rows.some((r) => r.noPage)
+    ? ""
+    : `, as ${one ? "its type page does" : "their type pages do"}`;
+  return `The ${list} ${one ? "row gives" : "rows give"} ${owners.join(" and ")}'s own ${one ? "count" : "counts"} (${days.join(", ")})${pages}. ${owners.join(" and ")} ${owners.length === 1 ? "doesn't" : "don't"} say which aircraft, so the squares further down light only those we name by tail.`;
 }
 
 export function TypeBarsSection({
@@ -221,7 +225,7 @@ export function TypeBarsSection({
   typeLinks: Map<string, FleetTypeLink>;
   /** The squares' words on this host, so a row and its squares agree. */
   labels?: Record<WifiProvider, string>;
-  /** Types whose page leads with the airline's own figure. */
+  /** Types whose page, where they have one, leads with the airline's own figure. */
   airlineCounts?: ReadonlyMap<string, AirlineTypeCount>;
 }) {
   const known = families.filter((f) => f.family !== "unknown");
@@ -231,7 +235,9 @@ export function TypeBarsSection({
     shown(b).n / shown(b).total - shown(a).n / shown(a).total || b.total - a.total;
   const perRows = known.flatMap((f) => {
     const { per } = shown(f);
-    return per && !f.outsideProgramme ? [{ label: familyLabel(f.family, typeLinks), per }] : [];
+    return per && !f.outsideProgramme
+      ? [{ label: familyLabel(f.family, typeLinks), per, noPage: !typeLinks.has(f.family) }]
+      : [];
   });
   const note = airlineRowsNote(perRows);
   const unknownLabel = labels.unknown.toLowerCase();
@@ -365,7 +371,7 @@ export function TypeShareList({
   notYetLabel?: string;
   /** Link each of those types to its page, where it has one. */
   linkNotYet?: boolean;
-  /** /fleet's rows that give the airline's own count, as their type pages do. */
+  /** /fleet's rows that give the airline's own count. */
   airlineCounts?: ReadonlyMap<string, AirlineTypeCount>;
   /** The airline's own chart: connected aircraft per type it has a line for.
    * A type with a line at 0 is then "none yet" by its count, and one without

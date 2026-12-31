@@ -10,6 +10,7 @@ import { AIRLINES, SITES } from "../src/airlines/registry";
 import { yesBasis } from "../src/airlines/starlink-basis";
 import { everyPlaneHasIt, resolveFlightVerdict } from "../src/api/check-flight-core";
 import { setAssignmentFetcher, setRouteFetcher } from "../src/api/flight-verdict";
+import { airPlanesSvg, expandAir } from "../src/client/air-board";
 import { type CheckAnyBody, checkAnyLead } from "../src/client/flight-search";
 import { logFlightAssignments } from "../src/database/assignment-log";
 import { utcDay } from "../src/database/chart-bounds";
@@ -44,6 +45,7 @@ const LISTED = "N512AS";
 const LISTED_TOO = "N801AK";
 const UNLISTED = "N900AS";
 const A330 = "N380HA";
+const OTHER_WIFI = "N901AS";
 
 let db: Database;
 let app: ReturnType<typeof createApp>;
@@ -81,17 +83,33 @@ beforeAll(() => {
     addFleet(db, tail, listed ? "confirmed" : "unknown", { airline, aircraftType });
     if (listed) addPlane(db, tail, null, { airline, aircraft: aircraftType });
   }
+  addFleet(db, OTHER_WIFI, "negative", {
+    airline: "AS",
+    aircraftType: "Boeing 737-990ER",
+    verifiedWifi: "Intelsat",
+  });
   assign("AS2106", E175, "SEA", "SFO");
   assign("AS672", LISTED, "SEA", "SFO");
   assign("AS3301", LISTED, "SEA", "BOI");
   assign("AS3301", UNLISTED, "BOI", "LAX", 4);
   assign("AS3302", E175, "BOI", "SEA");
   assign("AS3302", A330, "SEA", "HNL", 4);
-  const inTheAir = (now - 600 - DEPARTS) / HOUR;
+  const inTheAir = (now - HOUR / 2 - DEPARTS) / HOUR;
   assign("AS2108", E175, "PDX", "BOI", inTheAir);
   assign("AS676", LISTED, "PDX", "SFO", inTheAir);
   assign("AS674", LISTED, "SEA", "SFO", 0, now - DAY);
   assign("AS674", LISTED_TOO, "SEA", "SFO");
+  // Each leg's plane changed: one without Starlink for a listed one, then a listed one for an E175.
+  assign("AS679", OTHER_WIFI, "SEA", "BOI", 0, now - DAY);
+  assign("AS679", LISTED, "SEA", "BOI");
+  assign("AS679", LISTED_TOO, "BOI", "LAX", 4, now - DAY);
+  assign("AS679", E175, "BOI", "LAX", 4);
+  assign("AS681", E175, "SEA", "SFO", 0, now - DAY);
+  assign("AS681", LISTED_TOO, "SEA", "SFO");
+  assign("AS682", LISTED, "SEA", "BOI", 0, now - DAY);
+  assign("AS682", E175, "SEA", "BOI");
+  assign("AS682", OTHER_WIFI, "BOI", "LAX", 4, now - DAY);
+  assign("AS682", LISTED_TOO, "BOI", "LAX", 4);
   const left = Math.floor(Date.parse(`${FLOWN}T16:00:00Z`) / 1000);
   for (const [fn, tail, from, to, hours] of [
     ["AS675", LISTED, "SEA", "BOI", 0],
@@ -104,6 +122,10 @@ beforeAll(() => {
     const row = { flight_number: fn, ...leg, departure_time: at, arrival_time: at + HOUR };
     logFlightAssignments(db, "AS", tail, [row], at - HOUR, at - HOUR, "poll");
   }
+  const early = left - 3 * HOUR;
+  const leg = { departure_airport: "SEA", arrival_airport: "GEG" };
+  const row = { flight_number: "AS683", ...leg, departure_time: left, arrival_time: left + HOUR };
+  logFlightAssignments(db, "AS", LISTED, [row], early, early, "poll");
   for (const fn of ["AS678", "AS2109"]) {
     db.query(
       `INSERT INTO flight_routes (flight_number, origin, destination, duration_sec, first_seen_at, last_seen_at, seen_count)
@@ -157,6 +179,18 @@ describe("the lists of flights", () => {
     expect(marks).toBe(2);
     const after = text.slice(text.indexOf(E175), text.indexOf(E175) + 60);
     expect(after).not.toContain("Listed, not confirmed");
+  });
+
+  test.each([AS, HUB])("the newly equipped page, on %s", async (host) => {
+    const { text: html } = await bodyOf(app, "/newly-equipped", host);
+    const row = (tail: string) => html.split(`id="${tail}"`)[1]?.split('id="N')[0] ?? "";
+    for (const tail of [LISTED, LISTED_TOO])
+      expect(row(tail)).toContain("Likely Starlink (listed, not confirmed)");
+    expect(row(E175)).toContain(E175);
+    expect(row(E175)).not.toContain("Likely Starlink");
+    expect(await page("/newly-equipped", host)).toContain(
+      "marks an aircraft that is on our list and that we can't confirm: alaskaair.com shows which aircraft flies a flight, not its Wi-Fi."
+    );
   });
 
   test.each([AS, HUB])("the assistants' list of planes, on %s", async (host) => {
@@ -222,18 +256,52 @@ describe("a day of several legs", () => {
     expect(event).not.toContain("Starlink ✅");
     expect(await calendar("AS677", FLOWN)).toContain("Not the whole flight: this ");
   });
+
+  test("nor is one last seen on a listed plane hours before it left", async () => {
+    expect(await calendar("AS683", FLOWN)).toContain(
+      `SEA→GEG · likely was assigned a Starlink plane: ${LISTED}`
+    );
+  });
 });
 
-test("a plane that changed is likely in the note and in the notice", async () => {
+test("a plane that changed is likely in the note, and planned in a notice a day ahead", async () => {
   expect(await page(`/check-flight/AS674/${TOMORROW}`)).toContain(
     `Both ${LISTED} and ${LISTED_TOO} likely have Starlink.`
   );
   const verdict = await resolveFlightVerdict(AIRLINES.AS, reader(), "AS674", TOMORROW);
-  const legs = shownNoticeLegs(verdict as Parameters<typeof shownNoticeLegs>[0], {}, null);
+  const legs = shownNoticeLegs("AS", verdict as Parameters<typeof shownNoticeLegs>[0], {}, null);
   const sub = { flight_number: "AS674", dep_date: TOMORROW, origin: null };
   const told = { SEA: { tail: LISTED, starlink: true } };
   expect(noticeFor(sub, told, legs)?.body).toEndWith(
-    "It likely has Starlink: it is listed, not confirmed."
+    "A Starlink plane is planned (listed, not confirmed), but this can still change."
+  );
+});
+
+test("a change between a listed plane and another says which of them is likely", async () => {
+  const text = await page(`/check-flight/AS681/${TOMORROW}`);
+  expect(text).toContain(`${E175} has Starlink, and ${LISTED_TOO} likely does.`);
+  const fromListed = await page(`/check-flight/AS679/${TOMORROW}`);
+  expect(fromListed).toContain("Starlink gained, likely");
+  expect(fromListed).toContain(`${E175} has Starlink, and ${LISTED_TOO} likely does.`);
+  // The leg the answer isn't about says it too.
+  const otherLeg = await page(`/check-flight/AS682/${TOMORROW}`);
+  expect(otherLeg).toContain(`${E175} has Starlink, and ${LISTED} likely does.`);
+  expect(otherLeg).toContain("Starlink gained, likely");
+});
+
+test("the board of planes in the air marks the listed one and says why", async () => {
+  for (const host of [AS, HUB]) {
+    const text = await page("/fleet", host);
+    const board = text.slice(text.indexOf("Landing soonest first"));
+    expect(board).toContain(`${LISTED} · 737-800 · likely left`);
+    expect(board).toContain(`${E175} · E175 left`);
+    expect(board).toContain("Likely: the plane is listed with Starlink, not confirmed.");
+  }
+  const { text } = await bodyOf(app, "/fleet", AS);
+  const data = JSON.parse(text.match(/id="in-the-air-data">(.*?)<\/script>/)?.[1] ?? "{}");
+  expect(data.doubts).toEqual({ [LISTED]: { likely: true } });
+  expect(airPlanesSvg(expandAir(data), data.asOf)).toContain(
+    `${LISTED}, likely: listed, not confirmed`
   );
 });
 

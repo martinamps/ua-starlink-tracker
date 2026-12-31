@@ -1494,17 +1494,21 @@ export interface SameDayAlternative {
   aircraft_type: string | null;
 }
 
+/** With when its schedule row was read, which the wire row leaves out. */
+export type SameDayAlternativeRow = SameDayAlternative & { last_updated: number };
+
 export interface SameDayAlternativesQuery {
   origin: string;
   destination: string;
   /** Departure-airport local date the traveler is flying. */
   dateLocal: string;
-  /** Center of the window — the original flight's departure. */
+  /** The original flight's departure: the window's center, and what "nearest" is measured from. */
   aroundUnix: number;
   windowH?: number;
   /** Marketing numbers to leave out (the flight being asked about). */
   exclude?: readonly string[];
   now?: number;
+  /** How many to keep, the nearest first; listed in order of departure. */
   limit?: number;
 }
 
@@ -1518,19 +1522,23 @@ const CALLSIGN_SHAPED = /^[A-Z]{2,3}\d{1,4}[A-Z]$/;
  * flown for another tenant (OO/SKW numbers under AS) never leak across.
  * Same-slot duplicates (a stale row left on the pre-swap tail) collapse to the
  * most recently refreshed row.
+ *
+ * Someone who can change a ticket wants the smallest change, so where the day
+ * has more than fit, those nearest to their own departure stay, by time alone:
+ * a doubted plane carries its word (src/api/listed-doubt.ts) and keeps its place.
  */
 export function getSameDayStarlinkAlternatives(
   db: Database,
   airlines: readonly string[],
   q: SameDayAlternativesQuery
-): SameDayAlternative[] {
+): SameDayAlternativeRow[] {
   const now = q.now ?? Math.floor(Date.now() / 1000);
   const windowSec = (q.windowH ?? 10) * 3600;
   const a = airlineIn(airlines, "uf.airline");
   const rows = db
     .query(
       `SELECT uf.flight_number, uf.departure_time, uf.tail_number, uf.airline,
-              sp.Aircraft AS aircraft_type,
+              uf.last_updated, sp.Aircraft AS aircraft_type,
               CASE WHEN ${equippedSql("sp")} THEN 0 ELSE 1 END AS non_starlink
        FROM upcoming_flights uf
        INNER JOIN starlink_planes sp ON sp.TailNumber = uf.tail_number
@@ -1546,11 +1554,11 @@ export function getSameDayStarlinkAlternatives(
       now,
       q.aroundUnix - windowSec,
       q.aroundUnix + windowSec
-    ) as (SameDayAlternative & { airline: string; non_starlink: number })[];
+    ) as (SameDayAlternativeRow & { airline: string; non_starlink: number })[];
 
   const exclude = new Set(q.exclude ?? []);
   const seenSlots = new Set<number>();
-  const out: SameDayAlternative[] = [];
+  const out: SameDayAlternativeRow[] = [];
   for (const r of rows) {
     if (!r.flight_number || CALLSIGN_SHAPED.test(r.flight_number)) continue;
     if (seenSlots.has(r.departure_time)) continue;
@@ -1568,8 +1576,15 @@ export function getSameDayStarlinkAlternatives(
       departure_time: r.departure_time,
       tail_number: r.tail_number,
       aircraft_type: r.aircraft_type ?? null,
+      last_updated: r.last_updated,
     });
-    if (out.length >= (q.limit ?? 3)) break;
   }
-  return out;
+  const gap = (x: SameDayAlternative) => Math.abs(x.departure_time - q.aroundUnix);
+  return (
+    out
+      // Of two equally near, the later: it is still there when the earlier has left.
+      .sort((x, y) => gap(x) - gap(y) || y.departure_time - x.departure_time)
+      .slice(0, q.limit ?? 3)
+      .sort((x, y) => x.departure_time - y.departure_time)
+  );
 }

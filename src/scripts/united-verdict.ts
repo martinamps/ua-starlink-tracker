@@ -30,7 +30,12 @@ import {
 import { reconcileFitLineListings } from "../database/fit-line-listing";
 import { settleListings } from "../database/listing-rule";
 import { type CheckedLeg, placeSiteAircraft } from "../database/site-swap";
-import { failureKindOf, recordSourceFailure, recordSourceSuccess } from "../database/source-health";
+import {
+  failureKindOf,
+  recordSourceFailure,
+  recordSourceSuccess,
+  unitedRefusesUs,
+} from "../database/source-health";
 import { unixNow } from "../database/sql/windows";
 import { debug, info, warn } from "../utils/logger";
 import { pingFirstRead } from "./indexnow";
@@ -190,6 +195,27 @@ export function classifyUnitedCheck(
     log.info(`Resolved ship #${result.shipNumber} → ${verdict.resolvedTail}`);
   }
   return verdict;
+}
+
+/** How the browser reports a page load that united.com turns away. */
+const TURNED_AWAY = "net::ERR_HTTP2_PROTOCOL_ERROR";
+
+/**
+ * united.com turned this check away, and was refusing us already, which
+ * source.quiet reports. Everything else is counted in verification.check as it
+ * always was, whatever the site's state: the first refusals after an answer, a
+ * page that loads and can't be read, a timeout, a fault of ours, and a refusal
+ * of another shape.
+ *
+ * Ask before the verdict is written. Writing it adds this check to the run of
+ * failures, and the one that completes the run would pass for known.
+ */
+export function isKnownRefusal(db: Database, verdict: UnitedVerdict): boolean {
+  return (
+    verdict.category === "error" &&
+    !!verdict.observation.error?.includes(TURNED_AWAY) &&
+    unitedRefusesUs(db)
+  );
 }
 
 /**

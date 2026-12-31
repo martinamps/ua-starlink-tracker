@@ -140,7 +140,7 @@ depends on the airline:
   depending on your aircraft and route"), taken from the tracker's answer. No
   other airline's request carries `aircraft_type`.
 - **Qatar** — no tail-level data, but Qatar publishes the scheduled aircraft
-  type about a week ahead (selected routes only). Inside that window an A350 or
+  type about 6 days ahead (selected routes only). Inside that window an A350 or
   777-200LR shows green "Starlink (installed)", because Qatar reports those
   fleets fully fitted. A 777-300ER or 787-8 shows a gray "Starlink ~NN%"
   instead: a few named aircraft of each type aren't confirmed fitted, Qatar

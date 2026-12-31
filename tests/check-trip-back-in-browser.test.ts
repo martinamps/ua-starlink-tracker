@@ -161,7 +161,7 @@ browserDescribe(import.meta.path, NO_CHROMIUM, "Back to a checked booking", () =
     await closeBrowser(browser);
     for (const s of servers) s.stop(true);
     db?.close();
-  });
+  }, 40_000);
 
   for (const viewport of [PHONE, DESKTOP]) {
     const size = viewport.width < 640 ? "a phone" : "a desktop";

@@ -1,4 +1,4 @@
-import { AHEAD_SHARES, aheadOn } from "../airlines/ahead-shares";
+import { aheadOn, hasAheadShares } from "../airlines/ahead-shares";
 import { answerFromLine, undatedLine } from "../airlines/aircraft-timing";
 import { ownPlanes, partnerWifiUnknown } from "../airlines/partner-numbers";
 import { AIRLINES, type AirlineConfig, type SiteConfig, siteAirline } from "../airlines/registry";
@@ -65,6 +65,7 @@ import {
   typeSettled,
   undatedOpening,
   usualAnswer,
+  withLeftNote,
 } from "./check-flight/usual";
 import { Faq, type FaqEntry, JsonLd, breadcrumbJsonLd, scriptSafeJson } from "./faq";
 import { FlightSearchForm } from "./flight-search-form";
@@ -185,7 +186,7 @@ export function nextFlightAsk(
     next,
     listedStatus: listedWording(cfg).status,
     ...(wholeTypes ? { wholeTypes } : {}),
-    ...(cfg.code === AHEAD_SHARES.airline ? { aheadShares: true as const } : {}),
+    ...(hasAheadShares(cfg.code) ? { aheadShares: cfg.code } : {}),
   };
 }
 
@@ -218,7 +219,7 @@ export function answerContext(
     listedStatus: listedWording(cfg).status,
     ...(wholeTypes ? { wholeTypes } : {}),
     aircraftTiming: aircraftTiming(cfg),
-    ...(cfg.code === AHEAD_SHARES.airline ? { aheadShares: true as const } : {}),
+    ...(hasAheadShares(cfg.code) ? { aheadShares: cfg.code } : {}),
     zoneFor: (code) => airportTimezone(code),
     liveTv: site.features.liveTvPage ? SEATBACK_LIVE_TV_COPY : null,
     watchEnabled: watchFeedEnabled(site),
@@ -537,7 +538,7 @@ export default function CheckFlightPage({
 
   const accuracyCopy =
     cfg.verifierBackend === "united"
-      ? "For an aircraft's Wi-Fi we go by our last check of it on united.com and by a community fleet sheet. We match aircraft to flights using flight schedule data."
+      ? "For an aircraft's Wi-Fi we go by our checks of united.com and by a community fleet sheet. We match aircraft to flights using flight schedule data."
       : cfg.verifierBackend === "alaska-json"
         ? `We combine ${shortName}'s own status data, public fleet data and the aircraft seen on each flight.`
         : "We combine public fleet data, rollout updates and the aircraft seen on each flight.";
@@ -608,7 +609,7 @@ export default function CheckFlightPage({
   const names = [cfg.shortName, cfg.name, airlineName];
   const otherDates =
     flight && (assigned || unheld)
-      ? (briefOtherDates(flight, names) ?? otherDatesLine(flight, names))
+      ? (briefOtherDates(flight, names) ?? withLeftNote(flight, otherDatesLine(flight, names)))
       : null;
   const opening = flight && briefOpening(flight, timing, airlineName, names);
   const lead = !flight
@@ -826,7 +827,8 @@ export default function CheckFlightPage({
   // inside the window; every listed row is one of them (oddsWeighAll).
   const earlierWeighed =
     latestUnderOdds &&
-    (flight?.prediction?.n_observations ?? 0) > (flight?.latestFlights?.length ?? 0);
+    (flight?.prediction?.n_observations ?? 0) - (flight?.prediction?.n_planned ?? 0) >
+      (flight?.latestFlights?.length ?? 0);
   // Beside a yes or no, never beside odds or a day we have no answer for: the score measures our reading of
   // the plane on the flight, which a forecast doesn't have yet. Nor beside an
   // answer that says how far to trust it hours ahead: the score compares two

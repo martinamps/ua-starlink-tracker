@@ -51,8 +51,9 @@ export interface RenumberingRead {
 const dayBefore = (date: string, days: number): string =>
   isoDateDaysAgo(days, Date.parse(`${date}T00:00:00Z`) / 1000);
 
-/** The first day in the log on which many numbers fly routes new to them. */
-export function readRenumbering(legs: Iterable<LoggedRoute>): RenumberingRead {
+/** Each day the legs hold enough to judge, oldest first, with the share of its
+ * legs on routes their numbers had in the days before. */
+function judgedDays(legs: Iterable<LoggedRoute>): Array<{ date: string; share: number }> {
   const days = new Map<string, Map<string, Set<string>>>();
   for (const l of legs) {
     let day = days.get(l.dep_date);
@@ -69,7 +70,7 @@ export function readRenumbering(legs: Iterable<LoggedRoute>): RenumberingRead {
   }
   const size = (day: Map<string, Set<string>> | undefined) =>
     [...(day?.values() ?? [])].reduce((sum, routes) => sum + routes.size, 0);
-  const read: RenumberingRead = { day: null, kept: null, judged: 0 };
+  const judged: Array<{ date: string; share: number }> = [];
   for (const [date, numbers] of [...days].sort(([a], [b]) => a.localeCompare(b))) {
     const before = Array.from({ length: HISTORY_DAYS }, (_, i) => days.get(dayBefore(date, i + 1)));
     if (before.some((day) => size(day) < HISTORY_FULL * size(numbers))) continue;
@@ -82,12 +83,45 @@ export function readRenumbering(legs: Iterable<LoggedRoute>): RenumberingRead {
       kept += [...routes].filter((r) => had.includes(r)).length;
     }
     if (known < MIN_LEGS) continue;
-    const share = kept / known;
-    read.judged += 1;
-    read.kept = Math.min(read.kept ?? 1, share);
-    if (share < MOVED_BELOW) read.day ??= date;
+    judged.push({ date, share: kept / known });
   }
-  return read;
+  return judged;
+}
+
+/** The first day in the log on which many numbers fly routes new to them. */
+export function readRenumbering(legs: Iterable<LoggedRoute>): RenumberingRead {
+  const judged = judgedDays(legs);
+  return {
+    day: judged.find((d) => d.share < MOVED_BELOW)?.date ?? null,
+    kept: judged.length > 0 ? Math.min(...judged.map((d) => d.share)) : null,
+    judged: judged.length,
+  };
+}
+
+/** Days after a move that a number it gave to another route is still priced on
+ * its flights since then. The usual rules never catch up: they go on counting
+ * sightings of the old route at the hour of the new one. Replayed over past
+ * moves, their squared error was 25% to 37% higher on each day tried, 5 to 28. */
+export const NEW_ROUTE_DAYS = 28;
+/** Days before a move in which a route flown is one its number had. */
+export const BEFORE_MOVE_DAYS = 7;
+
+/**
+ * The newest move of the last NEW_ROUTE_DAYS that has begun, from legs that reach
+ * BEFORE_MOVE_DAYS further back; null for none. The day after a move can still
+ * read as one (12 August 2026, at 81%): days so close are one move, and its
+ * first is the day.
+ */
+export function lastMove(legs: Iterable<LoggedRoute>, nowSec: number): string | null {
+  let day: string | null = null;
+  let low: string | null = null;
+  const today = isoDateDaysAgo(0, nowSec);
+  for (const { date, share } of judgedDays(legs)) {
+    if (share >= MOVED_BELOW || date > today) continue;
+    if (!low || low < dayBefore(date, HISTORY_DAYS)) day = date;
+    low = date;
+  }
+  return day && day >= isoDateDaysAgo(NEW_ROUTE_DAYS, nowSec) ? day : null;
 }
 
 /** Days after the day that its numbers are still treated as unsettled. Most
@@ -143,4 +177,46 @@ export function renumberedNote(
       ? `we don't know yet whether ${flightNumber} is one of them`
       : `${flightNumber} looks like one of them`;
   return `${airline} ${moves} many flight numbers to other routes on ${monthDay(day, nowSec)}, and ${ours}. These odds may be for its old route.`;
+}
+
+/**
+ * The sentence under the odds of a number on its new route, while they rest on
+ * fewer flights there than odds of its own take. `flights` counts all the odds
+ * weigh: those that have left since the move, and the `planned` ones to come.
+ * `leg`: their route, where they share one. The page may not list it yet.
+ */
+export function newRouteNote(
+  day: string,
+  flights: number,
+  planned: number,
+  leg: { origin: string; destination: string } | null,
+  flightNumber: string,
+  airline: string,
+  nowSec: number
+): string {
+  const known = flights === 1 ? "one flight" : `${flights} flights`;
+  const toCome =
+    planned === 0
+      ? ""
+      : planned === flights
+        ? ", still to come"
+        : `, ${planned} of them still to come`;
+  const on = leg ? ` from ${leg.origin} to ${leg.destination}` : "";
+  return `${airline} moved many flight numbers to other routes on ${monthDay(day, nowSec)}, and ${flightNumber} looks like one of them. These odds rest on the ${known}${on} we know of since then${toCome}.`;
+}
+
+/**
+ * The line above a plan that lists flights we know only from before the move.
+ * It stands there in place of what else is said of a day whose schedule isn't
+ * in, so it says what to do too. The airline announces no such day: the line
+ * says who saw it.
+ */
+export function movedPlanNote(
+  { shortName, verifySite }: { shortName: string; verifySite: string },
+  day: string,
+  begun: boolean,
+  nowSec: number
+): string {
+  const changes = begun ? "changed" : "is changing";
+  return `Our records show that ${shortName} ${changes} the routes of many flight numbers on ${monthDay(day, nowSec)}, so some flights here may not fly the route shown. Check yours on ${verifySite} before you book.`;
 }

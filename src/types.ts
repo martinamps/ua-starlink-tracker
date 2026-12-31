@@ -146,6 +146,16 @@ export interface ReportedInstall extends RecentInstall {
   workbook_read_at?: number | null;
 }
 
+/**
+ * What a flight says of its plane where the plane's own page gives neither a
+ * yes nor a no: the fleet sheet lists it and our check doesn't agree, or the
+ * progress sheet has it as fitted and awaiting verification (`awaiting`).
+ */
+export type UnconfirmedListing = Pick<
+  ReportedInstall,
+  "TailNumber" | "observed_wifi" | "settled_wifi" | "last_read_at" | "last_read_wifi"
+> & { awaiting?: true };
+
 /** A newly equipped tail's first observed revenue departure (first_flights). */
 export interface FirstFlight {
   tail_number: string;
@@ -312,7 +322,6 @@ export interface FleetPulse {
   /** The second of the line's last sample: asOf when there is no line. */
   through: number;
   peak: number;
-  trough: number;
   totalHours: number;
   /** The second the pulse was computed for. */
   asOf: number;

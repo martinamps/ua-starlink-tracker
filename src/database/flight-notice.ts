@@ -151,6 +151,8 @@ export interface NoticeLeg {
   probably?: true;
   /** The page answers "Likely yes": the plane is on our list alone. */
   likely?: true;
+  /** Beside `likely`: the page says no more than that a Starlink plane is planned. */
+  planned?: true;
   /** The page answers "Not confirmed": listed, and our checks read otherwise. */
   unconfirmed?: true;
   departure_time: number | null;
@@ -208,15 +210,17 @@ function expiresAt(depDate: string, legs: NoticeLeg[]): number {
 const toldOf = (legs: NoticeLeg[]): Told =>
   Object.fromEntries(legs.map((l) => [l.dep, { tail: l.tail, starlink: l.starlink }]));
 
-const starlinkWords = ({ starlink: s, probably, likely, unconfirmed }: NoticeLeg) =>
+const starlinkWords = ({ starlink: s, probably, likely, planned, unconfirmed }: NoticeLeg) =>
   unconfirmed
     ? "It is listed with Starlink but our checks don't confirm it, so don't count on it."
     : s === true
       ? probably
         ? "It probably has Starlink: it is listed, not yet verified."
-        : likely
-          ? "It likely has Starlink: it is listed, not confirmed."
-          : "It has Starlink."
+        : planned
+          ? "A Starlink plane is planned (listed, not confirmed), but this can still change."
+          : likely
+            ? "It likely has Starlink: it is listed, not confirmed."
+            : "It has Starlink."
       : s === false
         ? "It doesn't have Starlink."
         : "We don't know its Wi-Fi yet.";

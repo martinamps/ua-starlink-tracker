@@ -37,7 +37,7 @@ import {
   typeSumFigure,
   withPartnersSentence,
 } from "../published-count";
-import { AIRLINES, SITES, airlineHomeUrl, publicAirlines } from "../registry";
+import { AIRLINES, SITES, airlineHomeUrl, hubLookupAirlines, publicAirlines } from "../registry";
 import {
   AIRLINE_FACTS,
   type AirlineFactsEntry,
@@ -70,7 +70,7 @@ function namesAt(stage: Stage): string[] {
 /** "Planes done: JSX and Hawaiian's Airbus fleet. Mostly done: …": one line
  * over every airline's stage, so it moves with them. "Planes", since without
  * it "mostly done" read as either planes or flights. An airline that
- * finished only a dated set of aircraft, with more due ("first 8 787s"), or
+ * finished only a dated set of aircraft, with more due ("first eight 787s"), or
  * that has Starlink only on a partner's, fits no part of it and is left to the
  * list below. */
 export function stageLine(entries: readonly AirlineFactsEntry[] = AIRLINE_FACTS): string {
@@ -472,8 +472,8 @@ export const content: AirlineContent = {
       q: "How do I check if my flight has Starlink?",
       a: () => (
         <p>
-          Enter the flight number and date in the flight check at the top of this page; it covers
-          every airline we track. For United flights,{" "}
+          Enter the flight number and date in the flight check at the top of this page; it covers{" "}
+          {list(hubLookupAirlines().map((a) => a.shortName))}. For United flights,{" "}
           <a href={UNITED_URL} className={LINK}>
             {UNITED_HOST}
           </a>{" "}
@@ -527,10 +527,10 @@ export const content: AirlineContent = {
             <p>
               Fleet rosters and flight schedules come from public aviation data.{" "}
               {countingMethodSentences(publicAirlines(), "tracked")} A United aircraft's Wi-Fi comes
-              from our last check of it on united.com or from a community fleet sheet. Alaska's site
-              shows which aircraft flies, not its Wi-Fi, so the mainline jets we list there come
-              from community reports. Airlines that have finished whole types are tracked by
-              aircraft type (Hawaiian, Qatar). Other airlines get a status page with dated sources.
+              from our checks of united.com or from a community fleet sheet. Alaska's site shows
+              which aircraft flies, not its Wi-Fi, so the mainline jets we list there come from
+              community reports. Airlines that have finished whole types are tracked by aircraft
+              type (Hawaiian, Qatar). Other airlines get a status page with dated sources.
             </p>
           ),
         },
@@ -538,10 +538,9 @@ export const content: AirlineContent = {
           q: "How accurate is this?",
           a: () => (
             <p>
-              For United we go by our last check of each aircraft on united.com and by a community
-              fleet sheet. Type-based answers (Hawaiian, Qatar) are as good as the airline's own
-              type list. Aircraft swaps close to departure are the main source of error on any
-              airline.
+              For United we go by our checks of united.com and by a community fleet sheet.
+              Type-based answers (Hawaiian, Qatar) are as good as the airline's own type list.
+              Aircraft swaps close to departure are the main source of error on any airline.
             </p>
           ),
         },

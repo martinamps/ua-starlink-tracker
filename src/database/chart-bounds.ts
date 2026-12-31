@@ -65,6 +65,8 @@ export type ChartRejectReason =
   | "date_old"
   | "date_backwards"
   | "count_invalid"
+  | "type_unknown"
+  | "type_twice"
   | "type_size"
   | "types_left_out"
   | "connected_jump";
@@ -207,6 +209,33 @@ export function chartSuccessionProblem(
     ? {
         reason: "connected_jump",
         detail: `${gained} more connected than counted before (${gains.map((g) => `${g.family} +${g.n}`).join(", ")}), over the limit of ${limit} for ${days} days since the stored chart's ${storedAsOf}`,
+      }
+    : null;
+}
+
+/**
+ * A type the stored chart counts connected aircraft of, with no row on the
+ * next one while our fleet list still holds more of it than a row's tolerance.
+ * leftOutTolerance is for types no chart has counted: 20 aircraft of 390, room
+ * enough for the 18 A321neos, all connected, to leave the count unseen once the
+ * 737-700s have a row of their own.
+ */
+export function chartLostTypeProblem(
+  stored: readonly ChartTypeSize[],
+  next: readonly ChartTypeSize[],
+  listed: ReadonlyMap<string, { total: number }>
+): ChartProblem | null {
+  const ours = (family: string) => listed.get(family)?.total ?? 0;
+  const lost = stored.filter(
+    (t) =>
+      t.connected > 0 &&
+      ours(t.family) > typeSizeTolerance(0) &&
+      !next.some((n) => n.family === t.family)
+  );
+  return lost.length > 0
+    ? {
+        reason: "types_left_out",
+        detail: `no row for ${lost.map((t) => `${t.family} (stored chart ${t.connected} of ${t.total}, fleet list ${ours(t.family)})`).join(", ")}`,
       }
     : null;
 }

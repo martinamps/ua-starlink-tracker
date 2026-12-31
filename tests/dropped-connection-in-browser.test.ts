@@ -131,7 +131,7 @@ browserDescribe(import.meta.path, NO_CHROMIUM, "a connection that hangs", () => 
   afterAll(async () => {
     await closeBrowser(browser);
     db?.close();
-  });
+  }, 40_000);
 
   test("the hub's flight box says so and takes the same flight again", async () => {
     const { page, line } = await open(HUB, "/", /^\/api\/check-any-flight/);

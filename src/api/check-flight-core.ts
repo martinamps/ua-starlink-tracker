@@ -10,14 +10,7 @@
  * airport's local date; unmapped airports keep the strict UTC window.
  */
 
-import {
-  AHEAD_SHARES,
-  type AheadNote,
-  noAhead,
-  oldReadNote,
-  oldestRead,
-  yesAhead,
-} from "../airlines/ahead-shares";
+import { type AheadNote, noAhead, oldestRead, yesAhead } from "../airlines/ahead-shares";
 import { type AircraftTiming, SOURCE_ASSIGNMENT_DAYS } from "../airlines/aircraft-timing";
 import {
   CANONICAL_FLIGHT_PERMALINK,
@@ -396,9 +389,9 @@ export interface CancelledLeg {
   confirmed: boolean;
 }
 
-/** A plane that the community sheet lists with Starlink and our checks don't
- * confirm: its own page says "Not confirmed" (getUnconfirmedListing), so an
- * answer that names it says so too, never a bare no. */
+/** A plane that a community sheet lists with Starlink and our checks don't
+ * confirm: its own page says "Not confirmed" or "Not verified yet"
+ * (getUnconfirmedListing), so an answer that names it is never a bare no. */
 export interface UnconfirmedPlane {
   tail: string;
   /** Unix seconds of our newest reading of it; null without one. */
@@ -1322,16 +1315,16 @@ export function aheadOf(
   nowSec: number,
   seenAt?: number
 ): AheadNote | null {
-  if (cfg.code !== AHEAD_SHARES.airline) return oldReadNote(scheduleRows(verdict), nowSec, seenAt);
   switch (verdict.kind) {
     case "scheduled":
-      return yesAhead(scheduledFlights(verdict), nowSec, seenAt);
+      return yesAhead(cfg.code, scheduledFlights(verdict), nowSec, seenAt);
     case "fr24":
-      return yesAhead(lookedUpLegs(verdict.starlink), nowSec, seenAt);
+      return yesAhead(cfg.code, lookedUpLegs(verdict.starlink), nowSec, seenAt);
     case "scheduled_no":
-      return noAhead(verdict.flights, nowSec, seenAt);
+      return noAhead(cfg.code, verdict.flights, nowSec, seenAt);
     case "fr24_no":
       return noAhead(
+        cfg.code,
         lookedUpLegs(verdict.segments.filter((s) => s.hasStarlink === false)),
         nowSec,
         seenAt
@@ -1413,7 +1406,7 @@ export async function resolveFlightVerdict(
   // lowered odds expected two, the usual ones five.
   if (verdict.kind !== "prediction" || asked.predict || verdict.planeNamed) return verdict;
   const ask = verdict.leg?.match === "unscoped" ? undefined : asked.leg;
-  const legs = askedLegs(reader, verdict.normalized, ask?.origin, ask?.destination, now);
+  const legs = askedLegs(reader, verdict.normalized, ask?.origin, ask?.destination, now, date);
   return {
     ...verdict,
     ...oddsWithoutPlane(reader, verdict.pred, verdict.normalized, legs, date, now),
@@ -1852,7 +1845,7 @@ async function usualVerdict(
   // priced it. A stubbed predictor pins the per-number path in tests.
   const pricedLeg =
     verdict.kind === "prediction" && !deps.predict
-      ? soleLeg(reader, normalized, leg.origin, leg.destination, now)
+      ? soleLeg(reader, normalized, leg.origin, leg.destination, now, date)
       : null;
   const legPred = pricedLeg
     ? predictLeg(reader, normalized, pricedLeg.origin, pricedLeg.destination, now)
@@ -1912,7 +1905,8 @@ async function withLegsOfPart(
   return { ...verdict, day: priced };
 }
 
-/** `tail` as an answer names it where its own page says "Not confirmed"; else null. */
+/** `tail` as an answer names it where its own page gives neither a yes nor a no
+ * (reader.getUnconfirmedListing); else null. */
 export function unconfirmedPlane(
   cfg: Pick<AirlineConfig, "verifySite">,
   reader: ScopedReader,
@@ -3163,7 +3157,7 @@ async function verdictFromRows(
   const predict =
     deps.predict ??
     ((r: ScopedReader, fn: string) =>
-      predictLegOrFlight(r, fn, leg?.origin ?? null, leg?.destination ?? null, now));
+      predictLegOrFlight(r, fn, leg?.origin ?? null, leg?.destination ?? null, now, date));
   const pred = predict(reader, normalized);
   const partnerNote = ownLive ? null : partnerOddsNote(normalized);
   return {

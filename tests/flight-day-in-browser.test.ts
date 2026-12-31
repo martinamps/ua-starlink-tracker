@@ -122,7 +122,7 @@ browserDescribe(import.meta.path, NO_CHROMIUM, "a flight listed with its day", (
     await closeBrowser(browser);
     server?.stop(true);
     db?.close();
-  });
+  }, 40_000);
 
   test("a click opens its day, and Back returns to a list that still does", async () => {
     await at("/", DESKTOP, async (page) => {

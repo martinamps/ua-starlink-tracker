@@ -1,5 +1,5 @@
 import React from "react";
-import { aircraftName, aircraftVariantName } from "../airlines/aircraft-families";
+import { afterCount, aircraftName, aircraftVariantName } from "../airlines/aircraft-families";
 import { AIRLINES, type SiteConfig, siteAirline } from "../airlines/registry";
 import { formatFactDate } from "../airlines/rollout-facts";
 import { airportCityWithCode } from "../utils/airport-places";
@@ -224,7 +224,7 @@ export default function TimelineMonthPage({
                 {f.count > 1 && (
                   <>
                     {" "}
-                    <StatInline n={f.count} /> {f.name}s joined in {name}.
+                    <StatInline n={f.count} /> {afterCount(f.name)}s joined in {name}.
                   </>
                 )}
               </li>

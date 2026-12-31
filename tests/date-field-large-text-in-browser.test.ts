@@ -108,7 +108,7 @@ browserDescribe(import.meta.path, NO_CHROMIUM, "the flight form's date field at 
   afterAll(async () => {
     await closeBrowser(browser);
     db?.close();
-  });
+  }, 40_000);
 
   test.each(pages)(
     "%s%s: at 360 px and twice the text size the whole date fits",

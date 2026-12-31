@@ -15,8 +15,9 @@ import { aircraftName } from "../airlines/aircraft-families";
 import { TITLE_MAX } from "../airlines/aircraft-pages";
 import { listed, typeGapSentences } from "../airlines/published-count";
 import type { AirlineConfig } from "../airlines/registry";
-import { aircraftOnlySite, yesBasis } from "../airlines/starlink-basis";
+import { aircraftOnlySite } from "../airlines/starlink-basis";
 import { fmt, monthDay, zonedDeparture } from "../components/ui/format";
+import { doubtNote, partDoubt, sharedDoubt } from "../components/ui/listed-doubt";
 import { type AirportHistory, countOnLocalDay, nextLocalDay } from "../database/airports";
 import type { ScopedReader } from "../database/reader";
 import { DEPARTURE_WINDOW_HOURS, unixNow } from "../database/sql/windows";
@@ -25,6 +26,7 @@ import { isRetiredAirportCode } from "../utils/airport-renames";
 import { airportLocalDate, airportTimezone, isHandPlacedAirport } from "../utils/airport-tz";
 import { article } from "../utils/grammar";
 import { AIRPORT_RANK_MIN_DEPARTURES } from "./airport-ranking";
+import { listedDoubtOf } from "./listed-doubt";
 
 /**
  * An airport page indexes, and joins the sitemap, once Starlink planes have
@@ -53,6 +55,8 @@ export interface AirportBoardDeparture {
   probably?: true;
   /** Listed, where our list alone counts the plane and no check can confirm it. */
   likely?: true;
+  /** Beside `likely`: too far ahead for the flight's own page to say that. */
+  planned?: true;
   /** A partner flies it (Hawaiian, on an Alaska number): no page for the plane here. */
   partner?: true;
 }
@@ -137,8 +141,7 @@ export function buildAirportBoard(
   nowSec = unixNow()
 ): AirportBoard {
   const zone = airportTimezone(airport);
-  const unverified = reader.getUnverifiedTails();
-  const unfinished = reader.getUnfinishedTypes();
+  const doubtOf = listedDoubtOf(cfg, reader, nowSec);
   const departures: AirportBoardDeparture[] = reader
     .getAirportStarlinkDepartures(airport)
     .filter((d) => d.departure_time >= nowSec)
@@ -153,10 +156,7 @@ export function buildAirportBoard(
         tail_number: d.tail_number,
         aircraft: d.aircraft_type ? aircraftName(d.aircraft_type) : null,
         starlink: d.verified && !aircraftOnlySite(cfg) ? "verified" : "listed",
-        ...(unverified.has(d.tail_number) ? { probably: true as const } : {}),
-        ...(yesBasis(cfg, [d.aircraft_type], unfinished)?.by === "list"
-          ? { likely: true as const }
-          : {}),
+        ...doubtOf(d),
         ...(d.airline !== cfg.code ? { partner: true as const } : {}),
       };
     });
@@ -350,9 +350,9 @@ function windowSentence(board: AirportBoard, { destinations = true } = {}): stri
     // Planes the chart counts and we can't name may fly more, and an old
     // schedule holds only part of the window: a floor.
     const count = unnamed || board.old ? `At least ${fmt(n)}` : fmt(n);
-    const listed = board.departures.filter((d) => d.probably).length;
-    const sure = listed === n ? "probably " : "";
-    const some = listed > 0 && listed < n ? `, ${fmt(listed)} of them probably` : "";
+    const all = sharedDoubt(board.departures);
+    const sure = all ? `${all} ` : "";
+    const some = partDoubt(board.departures);
     return `${count} ${airline} ${plural(n, "departure")} from ${place} in ${window} ${n === 1 ? `is ${sure}on a Starlink plane` : `are ${sure}on Starlink planes`}${some}${to}.`;
   }
   // A "none" can only speak for the planes we know have it, the route
@@ -417,14 +417,18 @@ export function airportMetaDescription(board: AirportBoard, max: number): string
     return dated.find((t) => t.length <= max) ?? unknown;
   }
   if (!next) return lead;
-  const sentence = (opening: string, to: string) =>
-    `${opening} The next is ${next.flight_number} to ${to} on ${next.day} at ${next.time}${next.probably ? " (not yet verified)" : ""}.`;
+  const sentence = (opening: string, to: string, note = doubtNote(next)) =>
+    `${opening} The next is ${next.flight_number} to ${to} on ${next.day} at ${next.time}${note}.`;
+  // Where the count itself says "likely" or "planned", the next flight's own
+  // note repeats it, and goes before the sentence does.
+  const said = /likely|planned/.test(sharedDoubt(board.departures) ?? "");
   return (
     [
       sentence(lead, airportWithCode(next.destination)),
       sentence(lead, next.destination),
       sentence(short, airportWithCode(next.destination)),
       sentence(short, next.destination),
+      ...(said ? [sentence(short, next.destination, "")] : []),
     ].find((t) => t.length <= max) ?? lead
   );
 }

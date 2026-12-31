@@ -189,7 +189,7 @@ describe("Alaska /routes/{airport}", () => {
     const text = strip(await (await get("/routes/SEA")).text());
     expect(text).toContain("Why a flight may be missing");
     expect(text).toMatch(
-      /Alaska counts \d+ of its \d+ 737 MAX 9s with Starlink \(its chart of [A-Z][a-z]{2} \d{1,2}, \d{4}\)\. It doesn't say which aircraft, so we list none by tail yet\./
+      /Alaska counts \d+ of its \d+ Boeing 737 MAX 9s with Starlink \(its chart of [A-Z][a-z]{2} \d{1,2}, \d{4}\)\. It doesn't say which aircraft, so we list none by tail yet\./
     );
     expect(text).toContain(
       "so an Alaska 737 MAX 9 flight from SEA that isn't on this page may still have Starlink."
