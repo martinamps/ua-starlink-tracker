@@ -8380,6 +8380,9 @@ function newLegs(
 ): Leg[] {
   if (reader.scope === "ALL") return [];
   const pairs = new Set(newPairs(reader, flightNumber, nowSec));
+  // Seen there only on a plane its odds don't count, such as a big jet ferried
+  // under an Express number, it keeps the odds of the route it had.
+  if (!drawsSinceMove(reader, flightNumber, [...pairs], nowSec)) return [];
   const held = flown.filter((l) => pairs.delete(`${l.origin}-${l.destination}`));
   return [
     ...held,

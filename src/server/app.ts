@@ -6090,15 +6090,10 @@ function fewFlightsNote(
   if (!restsOnFew(pred)) return null;
   const { flight_number: fn, new_route_since: day, n_observations: n, n_planned = 0 } = pred;
   const legs = askedLegs(reader, fn, leg?.origin, leg?.destination);
-  return newRouteNote(
-    day,
-    n,
-    n_planned,
-    legs.length === 1 ? legs[0] : null,
-    fn,
-    cfg.shortName,
-    unixNow()
-  );
+  // An ask for a pair it doesn't fly is answered for the whole number: name none.
+  const one = legs.length === 1 ? legs[0] : null;
+  const priced = one && predictLeg(reader, fn, one.origin, one.destination)?.new_route_since;
+  return newRouteNote(day, n, n_planned, priced ? one : null, fn, cfg.shortName, unixNow());
 }
 
 /** The sentence under odds for a number that a move of many numbers to other
@@ -6219,6 +6214,7 @@ async function pageLegOdds(
         probability: own?.probability ?? null,
         n_observations: own?.n_observations ?? 0,
         ...(own && "usual" in own ? { usual: own.usual } : {}),
+        ...(own && "fewNote" in own ? { fewNote: own.fewNote } : {}),
       });
     }
     return !date ||

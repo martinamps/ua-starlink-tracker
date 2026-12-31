@@ -283,6 +283,20 @@ describe("a number that has left every route we hold", () => {
     expect((await get(`/check-flight/${FN}?origin=SFO&destination=ORD`)).text).toContain(MOVED);
   });
 
+  test("on two new routes, its page says under each how few flights the odds rest on", async () => {
+    goneSinceYesterday();
+    log(FN, NEW, at(0, 8), WITHOUT[0]);
+    log(FN, "DFW-MCI", at(0, 14), STARLINK);
+    const { text } = await get(`/check-flight/${FN}`);
+    expect(text).toContain("covers two flights");
+    expect(text).toContain(
+      "These odds rest on the one flight from PHX to DFW we know of since then."
+    );
+    expect(text).toContain(
+      "These odds rest on the one flight from DFW to MCI we know of since then."
+    );
+  });
+
   test("counts the planes down to fly it there, and every answer says how many", async () => {
     goneSinceYesterday();
     log(FN, NEW, at(0, 14), WITHOUT[0]);
@@ -396,6 +410,26 @@ describe("a number that has left every route we hold", () => {
     log(FN, NEW, at(1, 14), WITHOUT[0]);
     expect(now0()).toMatchObject({ probability: kept.probability, n_observations: 8 });
     expect(now0().new_route_since).toBeUndefined();
+  });
+
+  test("seen elsewhere only on a plane its odds don't count, keeps its odds", async () => {
+    goneSinceYesterday();
+    const before = now0();
+    sighted(NEW, at(0, 14), "N999ZZ");
+    expect(now0()).toMatchObject({ probability: before.probability, n_observations: 6 });
+    // A small plane under a mainline number is a ferry, not its flight.
+    sighted(NEW, at(0, 18), "N333UA");
+    expect(now0().n_observations).toBe(6);
+    const page = await get(`/check-flight/${FN}/${date(5)}`);
+    expect(page.text).not.toContain("We haven't seen");
+    expect(page.text).toContain(MOVED);
+  });
+
+  test("asked for a pair it doesn't fly, the sentence names no such route", async () => {
+    goneSinceYesterday();
+    sighted(NEW, at(0, 14), WITHOUT[0]);
+    const { text } = await get(`/check-flight/${FN}/${date(5)}?origin=SFO&destination=SFO`);
+    expect(text).toContain("These odds rest on the one flight we know of since then.");
   });
 
   test("one seen since at an airport of its old route alone has not left it", () => {

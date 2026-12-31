@@ -294,6 +294,7 @@ function LegRow({
           {odds ? `${capitalize(odds)} chance` : "Not known"}
         </strong>
       </div>
+      {l.fewNote ? <p className="mt-1 text-sm text-muted text-pretty">{` ${l.fewNote}`}</p> : null}
     </li>
   );
 }
