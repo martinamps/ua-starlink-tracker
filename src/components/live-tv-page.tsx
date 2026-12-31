@@ -188,15 +188,6 @@ export default function LiveTvPage({
               target="_blank"
             >
               United release, PR Newswire, Oct 9, 2026
-            </a>{" "}
-            ·{" "}
-            <a
-              href={DARK_SCREENS_REPORT}
-              className="text-accent hover:underline"
-              rel="noopener noreferrer"
-              target="_blank"
-            >
-              Live and Let's Fly, Nov 5, 2026
             </a>
           </p>
         </div>
@@ -215,7 +206,17 @@ export default function LiveTvPage({
             </>
           )}
           . <StatInline n={likely} /> are types with seatback screens. <StatInline n={possible} />{" "}
-          are types where some cabins have no working screen.
+          are types where some cabins have no working screen.{" "}
+          <a
+            href={DARK_SCREENS_REPORT}
+            className="text-accent hover:underline"
+            rel="noopener noreferrer"
+            target="_blank"
+          >
+            Live and Let's Fly
+          </a>{" "}
+          reported on November 5, 2026 that installing Starlink had left a small number of Boeing
+          737-900s with dark seatback screens.
         </p>
         {byType.length > 0 && (
           <DataTable className="mt-4">

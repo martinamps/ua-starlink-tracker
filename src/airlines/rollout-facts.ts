@@ -1306,7 +1306,7 @@ export const AIRLINE_FACTS: AirlineFactsEntry[] = [
       {
         // Internal letter, not a company announcement; Lufthansa declined to add
         // anything. It doesn't say how access will be charged, so neither do we.
-        fact: "An internal Lufthansa Airlines board letter reported on November 20, 2026 says ten more aircraft a month are to get Starlink, and that the airline wants to earn revenue from Wi-Fi access. The letter doesn't say how; access is free with a Travel ID or Miles & More account for now.",
+        fact: "An internal Lufthansa Airlines board letter reported on November 20, 2026 says ten more aircraft a month are to get Starlink, and that the airline wants to earn revenue from Wi-Fi access. The letter doesn't say how; the report says access was planned to be free for status customers and Travel ID users.",
         asOf: "2026-11-20",
         brands: ["LH"],
         source: {
@@ -1693,7 +1693,7 @@ export const AIRLINE_FACTS: AirlineFactsEntry[] = [
         },
       },
       {
-        fact: "All eight of Iberia's Airbus A321XLRs have Starlink; the last, EC-OIL, left the La Muñoza maintenance base on November 12, 2026. The service is free for all passengers regardless of cabin or fare type, available from boarding; to log in, passengers connect to the Iberia network and enter their email address or their frequent flyer number. It is already installed on several of Iberia's A350s and A330s.",
+        fact: "All eight of Iberia's Airbus A321XLRs have Starlink; Iberia reported on November 12, 2026 that the last, EC-OIL, had left its La Muñoza maintenance base. The service is free for all passengers regardless of cabin or fare type, available from boarding; to log in, passengers connect to the Iberia network and enter their email address or their frequent flyer number. It is already installed on several of Iberia's A350s and A330s.",
         asOf: "2026-11-12",
         source: {
           label: "Aviacionline",
@@ -1894,14 +1894,42 @@ export const AIRLINE_FACTS: AirlineFactsEntry[] = [
       "WestJet says its Wi-Fi presented by TELUS is on 100-plus 737s (help page, read December 29, 2026); its October 9, 2025 release called it powered by Starlink. Its 737-8 MAX and 737-800 come in layouts with and without it; its 737-700 and 787-9 pages list only Wi-Fi for a fee, and the Dash 8-400 has none. Free for WestJet Rewards members.",
     facts: [
       {
-        // WestJet's own type pages, read one by one. A type with two layouts
-        // gives no yes for a flight, and these say "presented by TELUS", not
-        // Starlink, so they stay a dated fact and build no statement rule.
-        fact: "WestJet's pages for the 737-8 MAX and the 737-800 each show two cabin layouts, one with free high-speed Wi-Fi presented by TELUS for WestJet Rewards members and one with Wi-Fi for a fee. Its 737-700 and 787-9 pages list only Wi-Fi for a fee, and its Dash 8-400 page says that aircraft has no in-flight Wi-Fi.",
+        // WestJet's own type pages, one fact for each: its overview of the
+        // fleet says none of this. A type with two layouts gives no yes for a
+        // flight, and these say "presented by TELUS", not Starlink, so they
+        // stay read facts and build no statement rule.
+        fact: "WestJet's page for the 737-8 MAX shows two cabin layouts, one with free high-speed Wi-Fi presented by TELUS for WestJet Rewards members and one with Wi-Fi for a fee.",
         accessed: "2026-11-27",
         source: {
-          label: "WestJet (aircraft pages)",
-          url: "https://www.westjet.com/en-ca/aircraft",
+          label: "WestJet (737-8 MAX page)",
+          url: "https://www.westjet.com/en-ca/aircraft/boeing-737-8-max",
+          by: "airline",
+        },
+      },
+      {
+        fact: "WestJet's page for the 737-800 shows two cabin layouts, one with free high-speed Wi-Fi presented by TELUS for WestJet Rewards members and one with Wi-Fi for a fee.",
+        accessed: "2026-11-27",
+        source: {
+          label: "WestJet (737-800 page)",
+          url: "https://www.westjet.com/en-ca/aircraft/boeing-737-800-next-generation",
+          by: "airline",
+        },
+      },
+      {
+        fact: "WestJet's page for the 737-700 lists only Wi-Fi for a fee.",
+        accessed: "2026-11-27",
+        source: {
+          label: "WestJet (737-700 page)",
+          url: "https://www.westjet.com/en-ca/aircraft/boeing-737-700-next-generation",
+          by: "airline",
+        },
+      },
+      {
+        fact: "WestJet's page for the Dash 8-400 says that aircraft has no in-flight Wi-Fi.",
+        accessed: "2026-11-27",
+        source: {
+          label: "WestJet (Dash 8-400 page)",
+          url: "https://www.westjet.com/en-ca/aircraft/dehavilland-dash-8-400",
           by: "airline",
         },
       },
@@ -2443,8 +2471,9 @@ export const AIRLINE_FACTS: AirlineFactsEntry[] = [
       {
         // Kept for /timeline. Korean Air's own release of September 11 says
         // "most" of its own aircraft and names some short-haul routes.
-        fact: "Korean Air turned on free Starlink Wi-Fi as of September 15, 2026, initially on four widebody aircraft (three Airbus A350-900s and one Boeing 777-300ER) deployed on medium and long haul routes across the Americas, Europe, and Southeast Asia, with all Korean Air and ex-Asiana planes planned to have the service by the end of 2027.",
-        asOf: "2026-09-15",
+        // Written the day before the start, so it can say only what was planned.
+        fact: "Korean Air was to turn on free Starlink Wi-Fi as of September 15, 2026, initially on four widebody aircraft (three Airbus A350-900s and one Boeing 777-300ER) deployed on medium and long haul routes across the Americas, Europe, and Southeast Asia, with all Korean Air and ex-Asiana planes planned to have the service by the end of 2027.",
+        asOf: "2026-09-14",
         brands: ["KE"],
         source: {
           label: "One Mile at a Time",
@@ -2980,7 +3009,7 @@ export const AIRLINE_FACTS: AirlineFactsEntry[] = [
       "Singapore Airlines confirmed on May 4, 2026 that it had chosen Starlink for its A350-900 long-haul/ULR and A380 fleets (roughly 53 aircraft), with the rollout to run from Q1 2027 through 2029. The 737/777/787 fleets are not included. Mainly Miles reported on October 22, 2026 that the A350s were expected to get Starlink with their cabin retrofit; the airline said on November 6, 2026 that the new cabins would be introduced from the second half of 2027. Mainly Miles also reported Starlink as free and unlimited in Suites, First and Business, for PPS Club members, and for KrisFlyer members in Premium Economy and Economy.",
     facts: [
       {
-        fact: "Singapore Airlines selected Starlink for its A350-900 long-haul, A350-900 ULR, and A380 aircraft, with progressive rollout beginning in the first quarter of 2027 and completing by the end of 2029.",
+        fact: "Singapore Airlines selected Starlink for its A350-900 long-haul, A350-900 ULR, and A380 aircraft, with progressive rollout beginning in the first quarter of 2027 and expected to be completed by the end of 2029.",
         asOf: "2026-05-04",
         goals: [{ by: "2027-03-31" }, { by: "2029-12-31" }],
         source: {
@@ -3834,7 +3863,7 @@ export const AIRLINE_FACTS: AirlineFactsEntry[] = [
         },
       },
       {
-        fact: "KLM enabled the complimentary Viasat Ka-band service on half the European fleet as of January 22, 2026, with the remaining planes then due to roll out in the months ahead. KLM's decision to extend its Viasat partnership came 15 months after Air France chose Starlink.",
+        fact: "KLM was to enable the complimentary Viasat Ka-band service on half the European fleet as of January 22, 2026, with the remaining planes then due to roll out in the months ahead. KLM's decision to extend its Viasat partnership came 15 months after Air France chose Starlink.",
         asOf: "2026-01-21",
         goals: [
           {
@@ -4032,8 +4061,9 @@ export const AIRLINE_FACTS: AirlineFactsEntry[] = [
         },
       },
       {
-        fact: "Qantas says its Wi-Fi is free across all cabins on Wi-Fi-connected aircraft. Those include the A321XLR, A220-300, A330-200, 787 and selected 737-800, A330-300 and A330-300Y aircraft; the A380, E190, Dash 8, F100, A319, A320 and the other 737-800, A330-300 and A330-300Y aircraft are not connected.",
-        accessed: "2026-11-30",
+        fact: "Qantas says its Wi-Fi is free across all cabins on Wi-Fi-connected aircraft. Its page lists all its A320s, A321XLRs, A220-300s, A330-200s and 787s as connected, and the majority of its A330-300s and 737-800s. It says A380 installation is in progress and the A319 follows from early 2027.",
+        accessed: "2026-12-31",
+        goals: [{ by: "2027-04-30" }],
         source: {
           label: "Qantas Wi-Fi page",
           url: "https://www.qantas.com/en-au/onboard/entertainment/wifi",
@@ -4312,12 +4342,12 @@ export const AIRLINE_FACTS: AirlineFactsEntry[] = [
     statusLabel: "No Starlink deal announced",
     insteadOf: "LotusConnect Wi-Fi on select A350s, with 15 minutes of free messaging",
     summary:
-      "Vietnam Airlines offers LotusConnect Wi-Fi on select Airbus A350s, with 15 minutes of free messaging for every passenger. Paid plans add full-flight messaging and internet.",
+      "Vietnam Airlines offers LotusConnect Wi-Fi on select Airbus A350s, with 15 minutes of free messaging for every passenger. Paid plans, except on domestic routes, add full-flight messaging and internet.",
     facts: [
       {
         // The page names no supplier.
-        fact: "Vietnam Airlines says passengers can use its in-flight internet on select Airbus A350 aircraft, on a network called LotusConnect. Every passenger gets 15 minutes of free messaging on domestic and international flights, with paid plans for messaging for the entire flight and for internet access by the hour or for the full flight.",
-        accessed: "2026-11-30",
+        fact: "Vietnam Airlines says passengers can use its in-flight internet on select Airbus A350 aircraft, on a network called LotusConnect. Every passenger gets 15 minutes of free messaging on domestic and international flights, with paid plans, except on domestic routes, for messaging for the entire flight and for internet access by the hour or for the full flight.",
+        accessed: "2026-12-31",
         source: {
           label: "Vietnam Airlines Wi-Fi page",
           url: "https://www.vietnamairlines.com/us/en/experience/wifi-onboard",
@@ -4755,9 +4785,9 @@ const UA_TIMELINE_SOURCES = {
     published: "2025-09-26",
   },
   firstMainlineFlight: {
-    label: "United",
-    url: "https://www.prnewswire.com/news-releases/united-schedules-first-starlink-equipped-mainline-flight-for-take-off-302582565.html",
-    published: "2025-10-14",
+    label: "Aerospace Global News",
+    url: "https://aerospaceglobalnews.com/news/united-starlink-wifi-first-mainline-flight/",
+    published: "2025-10-16",
   },
   regional300: {
     label: "United",
@@ -4840,7 +4870,7 @@ export const ROLLOUT_TIMELINES: Partial<Record<KnownAirlineCode, RolloutTimeline
       {
         date: "2025-10-15",
         title: "First mainline flight",
-        fact: "United flight 2940, a Boeing 737-800 from Newark/New York to Houston, was the first mainline flight with Starlink.",
+        fact: "United flight 2940, a Boeing 737-800 from Newark/New York to Houston, was United's first mainline flight with Starlink.",
         source: UA_TIMELINE_SOURCES.firstMainlineFlight,
       },
       {

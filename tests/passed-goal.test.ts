@@ -208,7 +208,7 @@ describe("a typed sentence names its year", () => {
     ],
     klm: [
       {
-        opens: "KLM enabled the complimentary",
+        opens: "KLM was to enable the complimentary",
         why: "'then due … in the months ahead' follows its own day, 22 January 2026, in the same clause",
         said: ["months ahead"],
         by: ["2026-12-31"],
