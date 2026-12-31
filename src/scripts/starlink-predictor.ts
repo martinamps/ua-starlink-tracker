@@ -7348,7 +7348,13 @@ function pairsAround(
   const fresh = priced ? newLegs(reader, flightNumber, [], nowSec).map(pairOfLeg) : [];
   if (fresh.length > 0) {
     const flown = held.filter((pair) => fresh.includes(pair));
-    return [...flown, ...fresh.filter((pair) => !flown.includes(pair))];
+    // Beside one held for the week, a route flown only on the day of the move,
+    // as some are, isn't one the number still flies.
+    const around = legsAroundMove(legIndex(reader), move, flightNumber);
+    const lately = isoDateDaysAgo(7, nowSec);
+    const known = placedPairs(routesSince(reader, flightNumber, lately, around, nowSec));
+    const more = fresh.filter((pair) => !flown.includes(pair));
+    return [...flown, ...(flown.length > 0 ? more.filter((pair) => known.includes(pair)) : more)];
   }
   const legs = legsAroundMove(legIndex(reader), move, flightNumber);
   const since = placedPairs(routesSince(reader, flightNumber, day, legs, nowSec));
@@ -7360,16 +7366,21 @@ function pairsAround(
       : !onlyBefore(reader, flightNumber, pair, date, move, nowSec) ||
         !fliesElsewhere(reader, flightNumber, pair, day, since.map(pairLeg), nowSec)
   );
-  return kept.length > 0 ? kept : [...(ahead || held.some(early) ? had : new Set(since))];
+  if (kept.length > 0) return kept;
+  const flies = [...(ahead || held.some(early) ? had : new Set(since))];
+  return flies.length > 0 ? flies : held;
 }
 
 const NO_PAIRS: ReadonlySet<string> = new Set();
 
-/** The pairs `d` names both ends of. */
+/** The pairs `draws` name both ends of. A plane that turned back landed where it
+ * left, which is no route. */
 const placedPairs = (
   draws: ReadonlyArray<Pick<AdsbFlightDraw, "origin" | "destination">>
 ): string[] =>
-  draws.filter((d) => d.origin && d.destination).map((d) => `${d.origin}-${d.destination}`);
+  draws
+    .filter((d) => d.origin && d.destination && d.origin !== d.destination)
+    .map((d) => `${d.origin}-${d.destination}`);
 
 /** The pairs a number had in the weeks before the move: logged, sighted at both
  * ends, or held by the route cache. */
