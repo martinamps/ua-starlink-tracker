@@ -16,6 +16,7 @@
  */
 
 import type { Database } from "bun:sqlite";
+import { OLD_READ_HOURS } from "../airlines/ahead-shares";
 import { AIRLINES, enabledAirlines } from "../airlines/registry";
 import { COUNTERS, GAUGES, metrics, normalizeScopeTag } from "../observability/metrics";
 import { type JobHandle, startJob } from "../utils/job-runner";
@@ -243,7 +244,13 @@ export interface SourceState {
   quietSince: number | null;
   /** The notice for this episode reached Slack, so an all-clear is owed. */
   alarmSent: boolean;
+  /** The latest long quiet spells that ended, oldest first: each one's last
+   * good read before it, and the first after (ms). */
+  quietSpells: { from: number; to: number }[];
 }
+
+/** Enough to cover the week the airport pages look back over. */
+const QUIET_SPELLS_KEPT = 5;
 
 const metaKey = (id: SourceId, scope: string) => `${scope}:source_health.${id}`;
 
@@ -266,6 +273,7 @@ function parseSourceState(value: string): SourceState | null {
       failuresSinceSuccess: parsed.failuresSinceSuccess ?? 0,
       quietSince: parsed.quietSince ?? null,
       alarmSent: parsed.alarmSent ?? false,
+      quietSpells: parsed.quietSpells ?? [],
     };
   } catch {
     return null;
@@ -289,6 +297,7 @@ function updateSourceState(
     failuresSinceSuccess: 0,
     quietSince: null,
     alarmSent: false,
+    quietSpells: [],
   };
   change(state);
   db.query("INSERT OR REPLACE INTO meta (key, value) VALUES (?, ?)").run(
@@ -340,6 +349,14 @@ export function recordSourceSuccess(
 ): void {
   guarded(`success report for ${id}`, () => {
     updateSourceState(db, id, scope, now, (s) => {
+      const from = s.lastSuccessAt;
+      const longMs = Math.max(OLD_READ_HOURS, SOURCES[id].quietAfterHours) * HOUR_MS;
+      if (from !== null && now - from >= longMs) {
+        const last = s.quietSpells.at(-1);
+        // A few stray answers inside a quiet spell don't split it.
+        if (last && from - last.to < longMs) last.to = now;
+        else s.quietSpells = [...s.quietSpells, { from, to: now }].slice(-QUIET_SPELLS_KEPT);
+      }
       s.lastSuccessAt = now;
       s.failuresSinceSuccess = 0;
     });
@@ -472,20 +489,64 @@ export function watchedSources(db: Database): Array<{ id: SourceId; scope: strin
   return out;
 }
 
+/** What is stored of a silence, a source's or a list's (scripts/list-notice.ts). */
+export type QuietEpisode = Pick<SourceState, "quietSince" | "alarmSent">;
+
+interface QuietWatch {
+  /** For the log. */
+  name: string;
+  /** As stored before this pass. */
+  episode: QuietEpisode;
+  /** Since when it is quiet now (ms); null while it is not. */
+  quietFrom: number | null;
+  save: (episode: QuietEpisode) => void;
+  /** `mention` is left out for Slack, which gets the usual one. */
+  quietNotice: (quietFrom: number, mention?: string) => string;
+  backNotice: (quietSince: number) => string;
+  notify: (text: string) => Promise<boolean>;
+}
+
 /**
- * One pass over every watched source: emit its gauges, open a quiet episode
- * when it passes its threshold, close it when a success lands. One notice per
- * episode each way. Without SLACK_WEBHOOK_URL nothing is sent; the episode is
- * still tracked and logged once, and a notice goes out if the webhook is set
- * while the source is still quiet.
+ * Open a quiet episode when a silence begins and close it when it ends, with
+ * one notice each way however many passes see it. Without SLACK_WEBHOOK_URL
+ * nothing is sent; the episode is still tracked and logged once, and a notice
+ * goes out if the webhook is set while the silence lasts.
  */
+export async function announceQuiet(watch: QuietWatch): Promise<void> {
+  const { name, episode, quietFrom, save, quietNotice, backNotice, notify } = watch;
+  const webhookSet = Boolean(process.env.SLACK_WEBHOOK_URL);
+  if (quietFrom !== null) {
+    let { quietSince, alarmSent } = episode;
+    if (quietSince === null) {
+      quietSince = quietFrom;
+      alarmSent = false;
+      save({ quietSince, alarmSent });
+      logError(`source-health: ${quietNotice(quietFrom, "")}`);
+    }
+    if (!alarmSent && webhookSet && (await notify(quietNotice(quietFrom)))) {
+      save({ quietSince, alarmSent: true });
+    }
+  } else if (episode.quietSince !== null) {
+    const text = backNotice(episode.quietSince);
+    // An all-clear is owed only for an alarm that went out. If it can't be
+    // delivered, keep the episode open and try again next pass.
+    if (episode.alarmSent && webhookSet && !(await notify(text))) {
+      warn(`source-health: all-clear for ${name} not delivered; will retry`);
+      return;
+    }
+    save({ quietSince: null, alarmSent: false });
+    info(`source-health: ${text}`);
+  }
+}
+
+/** One pass over every watched source: emit its gauges, then open or close its
+ * quiet episode by its own threshold. */
 export async function checkSourceHealth(
   db: Database,
   deps: SourceHealthDeps = {}
 ): Promise<SourceHealthRow[]> {
   const now = deps.now ?? Date.now();
   const notify = deps.notify ?? notifySlack;
-  const webhookSet = Boolean(process.env.SLACK_WEBHOOK_URL);
   const rows: SourceHealthRow[] = [];
 
   guarded("reader holds", () => emitReaderHolds(db));
@@ -510,37 +571,19 @@ export async function checkSourceHealth(
       metrics.gauge(GAUGES.SOURCE_QUIET, quiet ? 1 : 0, tags);
       rows.push({ id, scope, hoursSinceSuccess: quietMs / HOUR_MS, quiet });
 
-      if (quiet) {
-        if (state.quietSince === null) {
-          state = updateSourceState(db, id, scope, now, (s) => {
-            s.quietSince = since;
-            s.alarmSent = false;
-          });
-          logError(`source-health: ${formatQuietNotice(id, scope, state, now, "")}`);
-        }
-        if (
-          !state.alarmSent &&
-          webhookSet &&
-          (await notify(formatQuietNotice(id, scope, state, now)))
-        ) {
+      const seen = state;
+      await announceQuiet({
+        name: id,
+        episode: state,
+        quietFrom: quiet ? since : null,
+        save: (episode) =>
           updateSourceState(db, id, scope, now, (s) => {
-            s.alarmSent = true;
-          });
-        }
-      } else if (state.quietSince !== null) {
-        const text = formatRecoveredNotice(id, scope, state, state.quietSince);
-        // An all-clear is owed only for an alarm that went out. If it can't
-        // be delivered, keep the episode open and try again next pass.
-        if (state.alarmSent && webhookSet && !(await notify(text))) {
-          warn(`source-health: all-clear for ${id} not delivered; will retry`);
-          continue;
-        }
-        updateSourceState(db, id, scope, now, (s) => {
-          s.quietSince = null;
-          s.alarmSent = false;
-        });
-        info(`source-health: ${text}`);
-      }
+            Object.assign(s, episode);
+          }),
+        quietNotice: (_from, mention) => formatQuietNotice(id, scope, seen, now, mention),
+        backNotice: (quietSince) => formatRecoveredNotice(id, scope, seen, quietSince),
+        notify,
+      });
     } catch (err) {
       logError(`source-health: check failed for ${id}/${scope}`, err);
     }

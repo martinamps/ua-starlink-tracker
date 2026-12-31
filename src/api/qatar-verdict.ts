@@ -42,6 +42,7 @@ import {
 } from "../observability";
 import {
   type FlightDateWindow,
+  airportLocalDate,
   iataSeasonIndex,
   iataSeasonKey,
   iataSeasonStart,
@@ -514,6 +515,26 @@ export function qatarSwapStats(
   return { observed, swapped };
 }
 
+/** The swap count of a number that Qatar moves off a fitted type too often for
+ * its published type to be a yes, else null. */
+function qatarSwapRisk(rows: readonly SwapInput[], nowSec: number) {
+  const swaps = qatarSwapStats(rows, nowSec);
+  return swaps.observed >= MIN_SUBSET_DAYS && swaps.swapped / swaps.observed > SWAP_RISK_SHARE
+    ? swaps
+    : null;
+}
+
+/** From this many days out such a number gets odds, where others get a yes. */
+const SWAP_RISK_DAYS_OUT = 2;
+
+/** The rows a number's swap risk and recent types are read from. */
+const recentHistory = (reader: ScopedReader, variants: readonly string[], today: string) =>
+  reader.getQatarEquipmentHistory(
+    variants,
+    addDaysISO(today, -QATAR_HISTORY_WINDOW_DAYS),
+    addDaysISO(today, QATAR_PUBLISHED_DAYS_FORWARD)
+  );
+
 /** "777-300ER ×6, A350-1000 ×4, 787-9 ×2" */
 export function qatarMixSentence(mix: readonly QatarMixEntry[]): string {
   return mix.map((m) => `${qatarShortTypeName(m.aircraft_type)} ×${m.count}`).join(", ");
@@ -742,6 +763,117 @@ function reportedA321Change(
   );
 }
 
+/** Longest list of flight numbers one group of the route line spells out. */
+const ROUTE_NUMBERS_SHOWN = 10;
+
+const typeNames = (codes: ReadonlyArray<string | null>): string =>
+  [...new Set(codes.map((c) => (c && qatarEquipment(c) ? shortType(c) : "unknown type")))].join(
+    " or "
+  );
+
+/** "787-9", or "787-9 on 2 of 6 departures" where the number's others differ. */
+const numberTypes = (codes: ReadonlyArray<string | null>, total: number): string =>
+  `${typeNames(codes)}${codes.length < total ? ` on ${codes.length} of ${total} departures` : ""}`;
+
+type RouteRow = Pick<
+  QatarScheduleRow,
+  "flight_number" | "equipment_code" | "departure_airport" | "departure_time"
+>;
+
+/** Numbers of `rows` that check_flight answers with odds for Qatar's habit of
+ * changing their aircraft, and how often it did. */
+export function qatarOftenSwapped(
+  reader: ScopedReader,
+  rows: readonly RouteRow[],
+  nowSec: number
+): ReadonlyMap<string, { observed: number; swapped: number }> {
+  const today = dohDateISO(nowSec);
+  const daysOut = (r: RouteRow) => {
+    const at = r.departure_time ?? nowSec;
+    const local = r.departure_airport && airportLocalDate(r.departure_airport, at);
+    return qatarDaysOut(local || dohDateISO(at), nowSec);
+  };
+  const asked = new Set(
+    rows
+      .filter(
+        (r) => qatarEquipmentClass(r.equipment_code) === "yes" && daysOut(r) >= SWAP_RISK_DAYS_OUT
+      )
+      .map((r) => r.flight_number)
+  );
+  return new Map(
+    [...asked].flatMap((number) => {
+      const risk = qatarSwapRisk(recentHistory(reader, qatarFlightVariants(number), today), nowSec);
+      return risk ? [[number, risk] as const] : [];
+    })
+  );
+}
+
+/**
+ * The flight numbers of the assistant's route line, grouped by what each one's
+ * own departures are scheduled on. Never one list behind the Starlink tally:
+ * assistants passed every number in it on as a Starlink flight, an A380's too.
+ * A fitted type with aircraft held back is named with its share, and a number
+ * whose aircraft Qatar often changes with how often, since check_flight gives
+ * odds for both and no yes.
+ */
+export function qatarRouteNumberWords(
+  rows: readonly RouteRow[],
+  shares: QatarFittedShares,
+  oftenSwapped: ReturnType<typeof qatarOftenSwapped>
+): string {
+  const codesByNumber = new Map<string, Array<string | null>>();
+  for (const r of rows) {
+    const codes = codesByNumber.get(r.flight_number);
+    if (codes) codes.push(r.equipment_code);
+    else codesByNumber.set(r.flight_number, [r.equipment_code]);
+  }
+  const shareOf = (code: string | null) => shares.get((code ?? "").toUpperCase());
+  const partlyFitted = new Set(rows.flatMap((r) => shareOf(r.equipment_code) ?? []));
+  const fitted: string[] = [];
+  const someDays: string[] = [];
+  const swapped: string[] = [];
+  const unconfirmed: string[] = [];
+  const without: string[] = [];
+  for (const [number, codes] of codesByNumber) {
+    const yes = codes.filter((c) => qatarEquipmentClass(c) === "yes");
+    const no = codes.filter((c) => qatarEquipmentClass(c) === "no");
+    const open = codes.filter((c) => !yes.includes(c) && !no.includes(c));
+    // What its other days fly: a day on a 787-9 is a maybe, on an A380 a no.
+    const others = [
+      ...(open.length > 0 ? [`${typeNames(open)}, not confirmed, on ${open.length}`] : []),
+      ...(no.length > 0 ? [`${typeNames(no)}, without Starlink, on ${no.length}`] : []),
+    ];
+    const swaps = oftenSwapped.get(number);
+    if (yes.length === 0) {
+      if (open.length > 0) unconfirmed.push(`${number} (${numberTypes(open, codes.length)})`);
+      else without.push(`${number} (${numberTypes(codes, codes.length)})`);
+    } else if (swaps) {
+      const changed = `changed on ${swaps.swapped} of its last ${swaps.observed} flown days`;
+      swapped.push(
+        `${number} (${[numberTypes(yes, codes.length), ...others, changed].join("; ")})`
+      );
+    } else if (others.length > 0) {
+      someDays.push(`${number} (${[numberTypes(yes, codes.length), ...others].join("; ")})`);
+    } else {
+      const partly = codes.filter((c) => shareOf(c));
+      fitted.push(partly.length > 0 ? `${number} (${numberTypes(partly, codes.length)})` : number);
+    }
+  }
+  const group = (lead: string, numbers: string[]) => {
+    if (numbers.length === 0) return "";
+    const more = numbers.length - ROUTE_NUMBERS_SHOWN;
+    return ` ${lead}: ${numbers.slice(0, ROUTE_NUMBERS_SHOWN).join(", ")}${more > 0 ? ` and ${more} more` : ""}.`;
+  };
+  return [
+    group("Flights on a fitted type", fitted),
+    group("On a fitted type only some days", someDays),
+    group("Scheduled on a fitted type that Qatar often changes before departure", swapped),
+    group("Not confirmed", unconfirmed),
+    group("Without Starlink", without),
+    ...[...partlyFitted].map((t) => ` ${qatarShareSentence(t)}`),
+  ].join("");
+}
+
 /** A route's departures on the 787-9, for the assistant's route line: `count`
  * closes the tally and `sentence` follows the line's flight numbers, where its
  * commas can't be read into the list. */
@@ -880,11 +1012,7 @@ export function resolveQatarVerdict(
 
   let recentRows: QatarHistoryRow[] | null = null;
   const recent = () => {
-    recentRows ??= reader.getQatarEquipmentHistory(
-      variants,
-      addDaysISO(today, -QATAR_HISTORY_WINDOW_DAYS),
-      addDaysISO(today, QATAR_PUBLISHED_DAYS_FORWARD)
-    );
+    recentRows ??= recentHistory(reader, variants, today);
     return recentRows;
   };
   let shareMap: QatarFittedShares | null = null;
@@ -899,9 +1027,9 @@ export function resolveQatarVerdict(
     const answer = scheduleAnswer(rows, normalized, date, window, shares());
     // Two or more days out, a fitted type on a number Qatar often swaps after
     // publishing is a probability, not a yes: 77W→388 and 788→789 swaps happen.
-    if ((answer.qclass === "yes" || answer.qclass === "partly") && daysOut >= 2) {
-      const swaps = qatarSwapStats(recent(), nowSec);
-      if (swaps.observed >= MIN_SUBSET_DAYS && swaps.swapped / swaps.observed > SWAP_RISK_SHARE) {
+    if ((answer.qclass === "yes" || answer.qclass === "partly") && daysOut >= SWAP_RISK_DAYS_OUT) {
+      const swaps = qatarSwapRisk(recent(), nowSec);
+      if (swaps) {
         return {
           kind: "qatar_history",
           window,

@@ -91,6 +91,25 @@ const CONVERSIONS: Readonly<Record<string, readonly TypeConversion[]>> = {
   UA: [UA_CRJ450],
 };
 
+/**
+ * Airframes an airline no longer flies as built, by family → the type every
+ * one of them is, or is being, rebuilt as. A CRJ550 is a CRJ700 cut to 50
+ * seats, and FR24, united.com and the FAA (CL-600-2C10) may all name it by the
+ * airframe, so none of them can tell the two apart. United had 10 CRJ700s
+ * flying at the end of 2025 and two more awaiting conversion (its 10-K); by 30
+ * Dec 2026 the community sheet lists none, and united.com last named one on 11
+ * September.
+ */
+const FULLY_REBUILT: Readonly<Record<string, Readonly<Record<string, string>>>> = {
+  UA: { "CRJ-700": "CRJ-550" },
+};
+
+/** The type a tail of this airline flies as, given the name a feed has for it. */
+export function flownType(code: string, type: string | null): string | null {
+  const rebuilt = Object.hasOwn(FULLY_REBUILT, code) ? FULLY_REBUILT[code] : null;
+  return rebuilt?.[normalizeAircraftType(type)] ?? type;
+}
+
 export function conversionsFor(code: string): readonly TypeConversion[] {
   return Object.hasOwn(CONVERSIONS, code) ? CONVERSIONS[code] : [];
 }

@@ -10,6 +10,7 @@ import {
   airRowHtml,
   expandAir,
 } from "../../client/air-board";
+import { HELD_SEC } from "../../outlook/schedule-held";
 import type { FleetPulse } from "../../types";
 import { EARLY_LANDING_MIN, TAXI_OUT_MIN } from "../../utils/airborne-window";
 import { airportTimezone } from "../../utils/airport-tz";
@@ -20,6 +21,7 @@ import { Eyebrow, Panel, Section, StatValue } from "../layout";
 import { airportPairCurve } from "../routes-map/network";
 import { tailHref } from "../tail-link";
 import { fmt, utcDayTime } from "../ui/format";
+import { type ListedDoubt, doubtLegend } from "../ui/listed-doubt";
 
 /** What the line covers, from now: "3 days" when it runs the whole way, else
  * the hours the stored schedule reaches, or its minutes under an hour, so the
@@ -63,7 +65,12 @@ const PLANE =
   "M10 0L6-1.3H1.6L-3-7.5H-5.3L-2.6-1.3H-7L-9-3.8H-10.6L-9.3 0-10.6 3.8H-9L-7 1.3H-2.6L-5.3 7.5H-3L1.6 1.3H6Z";
 
 /** The block's data, landing soonest first, in the compact form the page ships. */
-export function airData(pulse: FleetPulse, site: SiteConfig, withMap: boolean): AirData {
+export function airData(
+  pulse: FleetPulse,
+  site: SiteConfig,
+  withMap: boolean,
+  doubts: Record<string, ListedDoubt> = {}
+): AirData {
   const zones: Record<string, string> = {};
   const dots: Record<string, [number, number]> = {};
   const aircraftTypes: string[] = [];
@@ -125,6 +132,7 @@ export function airData(pulse: FleetPulse, site: SiteConfig, withMap: boolean): 
     dots,
     aircraftTypes,
     ...(sites.length > 0 ? { sites } : {}),
+    ...(Object.keys(doubts).length > 0 ? { doubts } : {}),
   };
 }
 
@@ -179,12 +187,15 @@ export function InTheAir({
   site,
   basemapHref,
   scheduleAt,
+  doubts,
 }: {
   pulse: FleetPulse;
   site: SiteConfig;
   basemapHref: string | null;
   /** The schedule's own newest write, epoch seconds; null while none is held. */
   scheduleAt: number | null;
+  /** The planes on it we aren't sure of, by tail (doubtsByTail). */
+  doubts?: Record<string, ListedDoubt>;
 }) {
   if (scheduleAt !== null && scheduleQuiet(pulse, scheduleAt)) {
     return (
@@ -203,7 +214,8 @@ export function InTheAir({
   const haveData = pulse.sparkline.length > 0 || pulse.legs.length > 0;
   const span = pulseSpan(pulse);
   const asOf = pulse.asOf;
-  const data = airData(pulse, site, Boolean(basemapHref));
+  const data = airData(pulse, site, Boolean(basemapHref), doubts);
+  const legend = doubtLegend(Object.values(doubts ?? {}));
   const legs = expandAir(data);
   const aloft = legs.filter((l) => airAloft(l, asOf));
   const onMap = aloft.filter((l) => l.curve).length;
@@ -275,7 +287,8 @@ export function InTheAir({
                 The rest of them
               </summary>
               <ul className="js-air-rest border-t border-subtle" />
-            </details>
+            </details>{" "}
+            {legend && <p className="mt-2 text-xs text-muted text-pretty">{legend}</p>}
           </div>
         )}{" "}
         {pulse.sparkline.length > 1 && pulse.peak > 0 && (
@@ -290,8 +303,9 @@ export function InTheAir({
               <span>Now</span> <span>{span.end}</span>
             </p>{" "}
             <p className="text-xs text-muted mt-2 tabular-nums">
-              From now through the next {span.next}: peak {fmt(pulse.peak)}, low {fmt(pulse.trough)}{" "}
-              in the air at once.
+              From now through the next {span.next}: peak {fmt(pulse.peak)} in the air at once.
+              {pulse.through - pulse.asOf > HELD_SEC &&
+                " The far end reads low: its schedule is still filling in."}
             </p>
           </div>
         )}

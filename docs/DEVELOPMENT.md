@@ -234,7 +234,7 @@ lists them by area). The ones most code touches:
 | `upcoming_flights` | Cached flight schedules |
 | `starlink_verification_log` | Audit trail of all verification attempts |
 | `departure_log` / `flight_assignment_log` | Past departures and tail assignments |
-| `flown_assignments` | Assignment rows over a week old, kept a year for past-dated calendar feeds |
+| `flown_assignments` | Assignment rows over a week old, kept a year for past-dated calendar feeds and, for four weeks after United moves its numbers, their odds |
 | `day_ahead_answers` | The yes that stood a day before each United departure and what then flew, kept 90 days; read by the answer record alone |
 | `flight_routes` | Accumulated flight-number → route pairs |
 | `meta` | Key-value store for stats (keys namespaced `AIRLINE:key`) |

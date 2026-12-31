@@ -161,7 +161,7 @@ function datedFlightShareAnswer(
   // An answer likely enough to change is no bare yes or no (ahead-shares.ts).
   const notFinal = answer.ahead?.unsure
     ? (
-        { yes: "Planned", probably: "Planned", no: "Not so far" } as Partial<
+        { yes: "Planned", probably: "Planned", likely_yes: "Planned", no: "Not so far" } as Partial<
           Record<typeof answer.tone, string>
         >
       )[answer.tone]
@@ -236,10 +236,11 @@ export function tailShareAnswer(m: TailPageModel): ShareAnswer | null {
   };
 }
 
-/** The page's first stat: Starlink departures assigned in the window. */
+/** The page's first stat: Starlink departures assigned in the window. None
+ * with an old schedule: the figure alone would be neither dated nor whole. */
 export function airportShareAnswer(board: AirportBoard): ShareAnswer | null {
   const n = board.departures.length;
-  if (!board.indexable || (n === 0 && board.history.starlink === 0)) return null;
+  if (!board.indexable || board.old || (n === 0 && board.history.starlink === 0)) return null;
   return {
     subject: board.airport,
     context: `${board.airline} departures`,

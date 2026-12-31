@@ -219,10 +219,18 @@ export function noneLikelySentence(board: RouteFlightBoard): string {
 }
 
 /** Every nonstop on the board has stopped flying the route, by the date of the
- * last one seen; null while any still flies, or with none listed. */
+ * last one seen, or its number is on another route by the board's day; null
+ * while any still flies, or with none listed. */
 export function allStoppedSentence(board: RouteFlightBoard): string | null {
   const last = board.flights.map((f) => f.not_seen_since ?? "").sort();
   if (!last[0]) return null;
+  // The move can be ahead, and one of them may have flown today.
+  if (board.flights.some((f) => f.on_another_route_since)) {
+    const on = board.date ? `on ${monthDay(board.date)}` : "now";
+    return last.length === 1
+      ? `We don't expect this flight number on this route ${on}. Another may fly it.`
+      : `We don't expect these flight numbers on this route ${on}. Others may fly it.`;
+  }
   const since = monthDay(last[last.length - 1]);
   return last.length === 1
     ? `We haven't seen this nonstop since ${since}.`

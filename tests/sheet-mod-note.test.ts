@@ -295,6 +295,28 @@ describe("hangar notes in the database", () => {
     db.close();
   });
 
+  test("a listing that stands without its row keeps its note, and stays out of the count", () => {
+    const db = makeSyntheticDb();
+    for (const t of ["N47524", "N47525"]) roster(db, t);
+    const rows = [listing("N47524"), listing("N47525")];
+    const held = {
+      tail: "N47524",
+      station: "RFD",
+      started: addDays(utcToday(), -10),
+      due_back: addDays(utcToday(), 30),
+      unsure: false,
+    };
+    updateDatabase(db, 3, rows, STATS, "UA", [held]);
+    const notes = getSheetModNotes(db, "UA");
+    expect(countStarlinkPlanes(db, "UA")).toBe(1);
+    const readTails = new Set(["N47525"]);
+    updateDatabase(db, 3, rows.slice(1), STATS, "UA", [], [], { tabs: [], readTails });
+    expect(countStarlinkPlanes(db, "UA")).toBe(1);
+    expect(getSheetModNotes(db, "UA")).toEqual(notes);
+    expect(getTailRecord(db, "UA", "N47524")?.fitting?.station).toBe("RFD");
+    db.close();
+  });
+
   test("a doubted or lapsed note holds nothing back", () => {
     const db = makeSyntheticDb();
     const today = utcToday();

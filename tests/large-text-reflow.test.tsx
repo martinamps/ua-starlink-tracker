@@ -35,7 +35,7 @@ describe("the route comparison's tooltips", () => {
 
   test("a row-anchored tooltip has a positioned row to anchor to", () => {
     expect(shell).toContain(".tip-row { position: static; }");
-    const rows = [...source.matchAll(/<div class="([^"]*)"><span>\$\{tip\("tip-row/g)];
+    const rows = [...source.matchAll(/<div class="([^"]*)">(?:<span>)?\$\{tip\("tip-row/g)];
     expect(rows.length).toBeGreaterThan(0);
     for (const [, cls] of rows) expect(cls).toMatch(/\brelative\b/);
   });

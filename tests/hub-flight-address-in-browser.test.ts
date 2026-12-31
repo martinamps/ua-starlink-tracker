@@ -97,7 +97,7 @@ browserDescribe(import.meta.path, NO_CHROMIUM, "the hub answer's address", () =>
   afterAll(async () => {
     await closeBrowser(browser);
     db?.close();
-  });
+  }, 40_000);
 
   test("a check on the home page names its answer's address, which serves the same words", async () => {
     const { page, context } = await open("/");

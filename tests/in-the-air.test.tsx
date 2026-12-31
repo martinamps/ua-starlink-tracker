@@ -1,6 +1,7 @@
 import { describe, expect, test } from "bun:test";
 import ReactDOMServer from "react-dom/server";
 import { SITES } from "../src/airlines/registry";
+import { doubtsByTail } from "../src/api/listed-doubt";
 import {
   AIR_DATA_ID,
   type AirData,
@@ -71,6 +72,7 @@ const row = (dep: number, arr: number, curve: AirLeg["curve"] = null): AirLeg =>
   departure: dep,
   arrival: arr,
   aircraftType: null,
+  doubt: {},
   curve,
 });
 
@@ -340,6 +342,26 @@ describe("the in-the-air words", () => {
     db.close();
   });
 
+  test("a plane we aren't sure of takes its airline's word, on the row and the map", () => {
+    const reader = { getUnverifiedTails: () => new Set(["N1"]), getUnfinishedTypes: () => [] };
+    const at = (tail: string, airline: string, aircraftType: string) => ({
+      tail,
+      airline,
+      aircraftType,
+    });
+    const doubts = doubtsByTail(reader, [
+      at("N1", "UA", "E175"),
+      at("N2", "UA", "E175"),
+      at("N3", "AS", "Boeing 737 MAX 8"),
+      at("N4", "AS", "Embraer E175LR"),
+    ]);
+    expect(doubts).toEqual({ N1: { probably: true }, N3: { likely: true } });
+    expect(airRowHtml({ ...row(0, 100), doubt: doubts.N1 }, {}, 50)).toContain(
+      "N1</a> · probably<"
+    );
+    expect(airRowHtml(row(0, 100), {}, 50)).toContain("N1</a><");
+  });
+
   test("the route stays on one line", () => {
     expect(airRowHtml(row(0, 100), {}, 50)).toContain(
       '<span class="whitespace-nowrap text-secondary">SFO → EWR</span>'
@@ -464,7 +486,7 @@ describe("scheduled airborne legs", () => {
 });
 
 describe("the in-the-air line", () => {
-  // Three planes up this morning, one now: the line, its peak and its low are
+  // Three planes up this morning, one now: the line, and its peak are
   // the hours ahead the caption names, never the hours already flown.
   function busyMorning(): Db {
     const db = makeSyntheticDb();
@@ -476,12 +498,11 @@ describe("the in-the-air line", () => {
     return db;
   }
 
-  test("starts at now, and its peak and low are from now on", () => {
+  test("starts at now, and its peak is from now on", () => {
     const db = busyMorning();
     const pulse = computePulse(db, "UA", NOW);
     expect(pulse.sparkline[0]).toBe(pulse.now);
     expect(pulse.peak).toBe(1);
-    expect(pulse.trough).toBe(1);
     // It ends with the last stored landing, not at a promised three days.
     expect(pulse.through).toBe(NOW + 2 * H);
     db.close();
@@ -500,7 +521,8 @@ describe("the in-the-air line", () => {
       />
     );
     expect(html).not.toContain("Next 3 days");
-    expect(html).toContain("From now through the next 2 hours: peak 1, low 1");
+    expect(html).toContain("From now through the next 2 hours: peak 1 in the air at once.");
+    expect(html).not.toContain("still filling in");
     expect(html).toContain(
       'aria-label="Starlink aircraft in the air from now through the next 2 hours.'
     );
@@ -522,7 +544,9 @@ describe("the in-the-air line", () => {
     const html = ReactDOMServer.renderToStaticMarkup(
       <InTheAir pulse={pulse} site={site} basemapHref={null} scheduleAt={NOW} />
     );
-    expect(html).toContain("From now through the next 3 days: peak 1, low 0");
+    expect(html).toContain("From now through the next 3 days: peak 1 in the air at once.");
+    // The day farthest off is not all on the schedule yet: its dip is no low.
+    expect(html).toContain("The far end reads low: its schedule is still filling in.");
     db.close();
   });
 });

@@ -72,7 +72,8 @@ describe("planner warm-up", () => {
     const pass = await warmPlanner(reader, async () => {
       pauses++;
     });
-    expect(pauses).toBe(pass.rebuilt.length + Math.floor(pass.priced / 200));
+    // And once after the index's read of the last move.
+    expect(pauses).toBe(pass.rebuilt.length + 1 + Math.floor(pass.priced / 200));
     expect(pauses).toBeGreaterThanOrEqual(4);
   });
 
@@ -107,7 +108,7 @@ describe("planner warm-up", () => {
     expect(pass.priced).toBe(edges.length);
     const batches = Math.floor(pass.priced / 200);
     expect(batches).toBeGreaterThanOrEqual(3);
-    expect(pauses).toBe(pass.rebuilt.length + batches);
+    expect(pauses).toBe(pass.rebuilt.length + 1 + batches);
   });
 
   test("the hub's all-airline reader has no planner and warms nothing", async () => {

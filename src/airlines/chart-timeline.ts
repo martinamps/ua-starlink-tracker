@@ -15,6 +15,7 @@
  * counts by type; none of them names a tail.
  */
 
+import { aircraftName } from "./aircraft-families";
 import { type AircraftPageDef, aircraftPagesFor } from "./aircraft-pages";
 import { type AirlineFactsEntry, factsForCode } from "./rollout-facts";
 
@@ -53,11 +54,16 @@ export interface ChartChange {
   by: string;
 }
 
+/** One of the airline's own types: its page's slug, null where no page is
+ * defined for it. */
+export type ChartedType = Pick<AircraftPageDef, "family" | "short"> & { slug: string | null };
+
 export interface ChartTimeline {
   /** Oldest first. */
   readings: ChartReading[];
-  /** The airline's own types, in the order its type pages list them. */
-  types: readonly AircraftPageDef[];
+  /** The airline's own types: those its type pages list, in their order, then
+   * any other that a kept chart counts. */
+  types: readonly ChartedType[];
   /** Newest first. */
   changes: ChartChange[];
 }
@@ -108,7 +114,7 @@ export function typedChartCounts(
 
 function keptReading(
   chart: KeptChart,
-  types: readonly AircraftPageDef[],
+  types: readonly ChartedType[],
   source: { label: string; url: string }
 ): ChartReading {
   const own = new Set(types.map((t) => t.family));
@@ -134,7 +140,7 @@ function keptReading(
 /** Moves between consecutive readings that both state the type, newest first. */
 export function chartChanges(
   readings: readonly ChartReading[],
-  types: readonly AircraftPageDef[]
+  types: readonly ChartedType[]
 ): ChartChange[] {
   const out: ChartChange[] = [];
   for (let i = 1; i < readings.length; i++) {
@@ -161,10 +167,18 @@ export function chartTimeline(
   tracker: { label: string; url: string } | null,
   entry: AirlineFactsEntry | null = factsForCode(code)
 ): ChartTimeline | null {
-  const types = aircraftPagesFor(code);
-  if (types.length === 0) return null;
+  const pages = aircraftPagesFor(code);
+  if (pages.length === 0) return null;
+  const others = new Set(
+    kept.flatMap((c) => c.types.filter((t) => t.segment !== "partner").map((t) => t.family))
+  );
+  for (const p of pages) others.delete(p.family);
+  const types: ChartedType[] = [
+    ...pages,
+    ...[...others].map((family) => ({ family, short: aircraftName(family), slug: null })),
+  ];
   const byDate = new Map<string, ChartReading>();
-  for (const r of entry ? typedReadings(entry, types) : []) byDate.set(r.asOf, r);
+  for (const r of entry ? typedReadings(entry, pages) : []) byDate.set(r.asOf, r);
   for (const c of tracker ? kept : []) {
     const k = keptReading(c, types, tracker as { label: string; url: string });
     const typed = byDate.get(c.asOf);

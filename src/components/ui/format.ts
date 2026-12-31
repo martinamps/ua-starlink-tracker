@@ -93,6 +93,13 @@ export function approxShare(p: number): string {
   return /^\d/.test(label) ? `~${label}` : label;
 }
 
+/** approxShare, but a plain "0%": a hedge on zero reads as a maybe on a no.
+ * Rounded down like the fleet pages, so a route or flight answered by its
+ * subfleet never says more than /fleet does. */
+export function approxFleetPct(p: number): string {
+  return p > 0 ? approxShare(p) : "0%";
+}
+
 /** A flight's own number. With history behind it (tracked > 0) it is odds, to
  * the nearest percent; with none it is the share of the aircraft that fly such
  * flights, and a share rounds down like every fleet percent on the site. */
@@ -138,9 +145,11 @@ export const probPhrase = (p: number) => inWords(probLabel(p), !(p > 0 && p < 1)
  * the card, the APIs and the calendar feed: "about 12% Starlink odds, weighted
  * to recent UA1932 flights (49 tracked)". Odds, not a share: the estimate is
  * recency-weighted and smoothed, so "12% of 49 had it" would be a count it
- * isn't. Lowercase, no period, so callers can lead with it. */
-export function flightShare(p: number, fn: string, n?: number): string {
-  return `${probPhrase(p)} Starlink odds, weighted to recent ${fn} flights${n ? ` (${fmt(n)} tracked)` : ""}`;
+ * isn't. Lowercase, no period, so callers can lead with it. Where all `n` are
+ * `planned`, still to leave with a plane assigned, none of them is recent. */
+export function flightShare(p: number, fn: string, n?: number, planned = 0): string {
+  const which = n && planned >= n ? "assigned" : "recent";
+  return `${probPhrase(p)} Starlink odds, weighted to ${which} ${fn} flights${n ? ` (${fmt(n)} tracked)` : ""}`;
 }
 
 /** The estimate for a flight number with no history, never called an install

@@ -26,6 +26,9 @@ const text = async (d: Database, path: string, host: string) => {
   expect(status, `${host}${path}`).toBe(200);
   return readableText(body);
 };
+/** The same page as its reader has it, with no tags between the words. */
+const words = async (d: Database, path: string, host: string) =>
+  (await text(d, path, host)).replace(/<[^>]+>/g, "").replace(/\s+/g, " ");
 
 const day = (offset: number) => utcDay(Date.now() + offset * 86400_000);
 const MONTH_NAMES = "Jan. Feb. March April May June July Aug. Sept. Oct. Nov. Dec.".split(" ");
@@ -134,16 +137,17 @@ describe("fleet groups: the compare pages and the route comparer", () => {
 });
 
 describe("the hub home's Alaska row", () => {
-  const OWN = "Alaska's own chart counts 7 of 17";
-
-  test("names Alaska's own count beside the aircraft it operates, dated", async () => {
-    const page = await text(db, "/", HUB);
-    expect(page).toContain(`${OWN} as of`);
-    expect(page).toContain("Hawaiian A321neo & A330 included");
+  test("leads with Alaska's own count, dated, with ours beneath", async () => {
+    const page = await words(db, "/", HUB);
+    expect(page).toContain("7 of 17 · 41%");
+    expect(page).toContain("Per Alaska's own chart, as of ");
+    expect(page).toMatch(/On our list: \d+ of 17\b/);
   });
 
   test("without a chart, only our count", async () => {
-    expect(await text(noChart, "/", HUB)).not.toContain("own chart counts");
+    const page = await words(noChart, "/", HUB);
+    expect(page).toContain("2 of 17 · 11%");
+    expect(page).not.toContain("Alaska's own chart");
   });
 });
 

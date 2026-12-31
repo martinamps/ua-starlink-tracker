@@ -84,7 +84,7 @@ browserDescribe(import.meta.path, NO_CHROMIUM, "the rollout charts on a phone", 
       `<!doctype html><style>${css}</style><body style="margin:0"><main style="max-width:50rem;margin:0 auto;padding:1rem 2.3rem"></main></body>`
     );
   }, 30_000);
-  afterAll(() => closeBrowser(browser));
+  afterAll(() => closeBrowser(browser), 40_000);
 
   const cases: Array<readonly [string, () => InstallRateStats]> = [
     ...CLOCK_DAYS.flatMap((day) =>

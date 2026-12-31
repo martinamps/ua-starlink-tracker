@@ -71,7 +71,9 @@ describe("the entry read with a stored chart", () => {
     expect(entry.summary).toContain(entry.chartClause as string);
     expect(entry.chartClause).toContain(longSourceDate(typed.asOf));
     expect(typed.source.url).toBe(AIRLINES.AS.officialTracker?.url as string);
-    for (const n of (entry.chartClause as string).match(/\b\d+(?= 737-\d MAX)/g) ?? []) {
+    const counts = (entry.chartClause as string).match(/\b\d+(?= Boeing 737-\d MAX)/g) ?? [];
+    expect(counts.length).toBeGreaterThan(0);
+    for (const n of counts) {
       expect(Object.values(typed.officialCounts ?? {}), n).toContain(Number(n));
     }
   });
@@ -110,7 +112,7 @@ describe("the entry read with a stored chart", () => {
     expect(led.summary).toBe(
       entry.summary.replace(
         entry.chartClause as string,
-        `On Alaska's ${longSourceDate(asOf)} tracker, 12 737-8 MAX and 24 737-9 MAX were connected and no 737-800, 737-900 or 787 yet`
+        `On Alaska's ${longSourceDate(asOf)} tracker, 12 Boeing 737-8 MAX and 24 Boeing 737-9 MAX were connected and no 737-800, 737-900 or 787 yet`
       )
     );
     expect(led.summary).not.toContain(longSourceDate(typed.asOf));
@@ -151,7 +153,7 @@ describe("the entry read with a stored chart", () => {
         ["B737-MAX8", "mainline_nb", 1, 20],
       ])
     );
-    expect(one.summary).toContain("tracker, 1 737-8 MAX was connected. On April 20, 2026");
+    expect(one.summary).toContain("tracker, 1 Boeing 737-8 MAX was connected. On April 20, 2026");
     expect(one.facts.at(-1)?.fact).toBe(
       "Alaska's Starlink installation tracker lists as connected: all 93 Embraer 175 and 1 Boeing 737-8 MAX (19 pending). Its rows add up to 94 of 113 aircraft."
     );
@@ -446,7 +448,7 @@ describe("the hub's Alaska page and the airline-status tool", () => {
     return strip(await r.text());
   };
 
-  const NEW_CLAUSE = `On Alaska's ${longSourceDate(CHART_DAY)} tracker, 12 737-8 MAX and 24 737-9 MAX were connected and no 737-800, 737-900 or 787 yet`;
+  const NEW_CLAUSE = `On Alaska's ${longSourceDate(CHART_DAY)} tracker, 12 Boeing 737-8 MAX and 24 Boeing 737-9 MAX were connected and no 737-800, 737-900 or 787 yet`;
   const NEW_FACT =
     "Alaska's Starlink installation tracker lists as connected: all 3 Embraer 175, 12 Boeing 737-8 MAX (8 pending) and 24 Boeing 737-9 MAX (6 pending). No Boeing 737-800, Boeing 737-900 or Boeing 787 is listed as connected. Its rows add up to 39 of 109 aircraft.";
 

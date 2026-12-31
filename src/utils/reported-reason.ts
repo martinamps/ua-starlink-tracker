@@ -8,7 +8,7 @@ import { longDate, zonedDeparture } from "../components/ui/format";
 import { firstReadTakenBackNote } from "../database/first-read";
 import { LISTING_WAIT_SECS } from "../database/listing-rule";
 import { shopExitTakenBackNote } from "../database/shop-exit";
-import type { ReportedInstall } from "../types";
+import type { ReportedInstall, UnconfirmedListing } from "../types";
 
 type Reported = Pick<
   ReportedInstall,
@@ -77,21 +77,21 @@ export function panelClause(
 /** One reading by whatever spelling a table holds it in. */
 const sameReading = (a: string, b: string) => wifiPhrase(a.trim()) === wifiPhrase(b.trim());
 
+/** What the progress sheet says of a plane it has as fitted, on the plane's page and its flights. */
+export const awaitingClause = (tail: string) =>
+  `The community progress sheet lists ${tail} as fitted with Starlink, awaiting verification`;
+
 /**
- * Why a flight on a plane its own page calls "Not confirmed" is no yes: what
- * the sheet lists, and what our check of `site` read last, with its day. One
- * sentence for the flight's pages, its calendar event and the tools, on the
+ * Why a flight on a plane its own page calls "Not confirmed" or "Not verified
+ * yet" is no yes: what the sheet lists, and what our check of `site` read last,
+ * with its day. One sentence for the flight's pages, its calendar event and the tools, on the
  * two facts the plane's page gives. Dated only where the newest check read
  * that system: a settled reading outlives a stray later one.
  */
-export function unconfirmedNote(
-  r: Pick<
-    ReportedInstall,
-    "TailNumber" | "observed_wifi" | "settled_wifi" | "last_read_at" | "last_read_wifi"
-  >,
-  site = "united.com"
-): string {
-  const listed = `The community fleet sheet lists ${r.TailNumber} with Starlink, but`;
+export function unconfirmedNote(r: UnconfirmedListing, site = "united.com"): string {
+  const listed = r.awaiting
+    ? `${awaitingClause(r.TailNumber)}, but`
+    : `The community fleet sheet lists ${r.TailNumber} with Starlink, but`;
   const wifi = r.observed_wifi ?? r.settled_wifi ?? r.last_read_wifi;
   if (!wifi || /^starlink$/i.test(wifi)) return `${listed} our own checks have not confirmed it.`;
   const day =

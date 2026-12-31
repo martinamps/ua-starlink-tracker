@@ -491,13 +491,13 @@ describe("the entries", () => {
     expect(lead?.asOf).toBe("2026-07-29");
   });
 
-  test("JSX's jets rest on a 2026 statement, and its summary no longer leads with 2023's 40", () => {
+  test("JSX's jets rest on 2026 statements, and its summary gives the newest count, not 2023's 40", () => {
     const entry = factsBySlug("jsx");
     const jan = entry?.facts.find((f) => f.asOf === "2026-01-13");
     expect(jan?.fact).toMatch(/51 Embraer jets/);
     expect(jan?.fact).toMatch(/all flights since May 2023/);
-    expect(entry?.summary).toMatch(/51 Embraer jets/);
-    expect(entry?.summary).not.toMatch(/40 Embraer jets/);
+    expect(entry?.summary).toMatch(/56 Embraer ERJ jets/);
+    expect(entry?.summary).not.toMatch(/\b40\b/);
     expect(entry?.facts.some((f) => f.statedCount)).toBe(false);
   });
 });

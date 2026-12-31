@@ -110,6 +110,27 @@ test("a one-off boot step waits for another process's write instead of failing",
     }
   ));
 
+test("a table that a release adds waits for another process's write", () =>
+  besideAnotherWriter(
+    (db) => db.exec("DROP TABLE pipeline_last_seen"),
+    async (db, hold) => {
+      await hold();
+      migrate(db);
+      expect(db.query("SELECT COUNT(*) AS n FROM pipeline_last_seen").get()).toEqual({ n: 0 });
+    }
+  ));
+
+test("a start with nothing to change leaves the tables alone", () =>
+  onFile(
+    () => {},
+    (db) => {
+      const version = () => db.query("PRAGMA schema_version").get();
+      const before = version();
+      migrate(db);
+      expect(version()).toEqual(before);
+    }
+  ));
+
 const TAIL = "N37536";
 const YEAR_END = Date.parse("2026-12-31T23:55:00Z");
 const STATS: FleetStats = {

@@ -215,9 +215,9 @@ describe("Alaska route board: odds by aircraft type from Alaska's chart", () => 
     expect(order.indexOf("AS300")).toBeLessThan(order.indexOf("AS200"));
   });
 
-  test("the note names the chart and its date; without one it is unchanged", () => {
+  test("the note names the chart, its date and the departures seen; without a chart, the type alone", () => {
     expect(board(db).note).toMatch(
-      /^Odds come from aircraft type; by type, from Alaska's own chart \([A-Z][a-z]+ \d{1,2}, \d{4}\)\. Planes can be swapped before departure\.$/
+      /^Odds come from aircraft type and the flights' own recent departures; by type, from Alaska's own chart \([A-Z][a-z]+ \d{1,2}, \d{4}\)\. Planes can be swapped before departure\.$/
     );
     expect(board(noChart).note).toBe(
       "Odds come from aircraft type. Planes can be swapped before departure."
@@ -338,7 +338,7 @@ describe("Alaska flight answers match the route board's odds", () => {
     expect(text).toContain(
       `The 737 MAX 9 is on all 3 departures since ${formatFactDate(day(-3))} whose aircraft type we know.`
     );
-    expect(text).toContain("counts 2 of its 5 737 MAX 9s as connected");
+    expect(text).toContain("counts 2 of its 5 Boeing 737 MAX 9s as connected");
   });
 });
 
@@ -446,7 +446,7 @@ describe("Alaska's mainline share comes from Alaska's own chart", () => {
     const scoped = await page(db, r.page);
     const whole = await page(db, "/check-flight/AS700");
     for (const text of [scoped, whole]) {
-      expect(text).toContain("counts 2 of its 4 737 MAX 8s as connected");
+      expect(text).toContain("counts 2 of its 4 Boeing 737 MAX 8s as connected");
       // Both connected MAX 8s are ones we name, and none of them flew it.
       expect(text).toContain("That leaves none connected among the 2 we don't name.");
     }

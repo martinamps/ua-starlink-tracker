@@ -153,7 +153,7 @@ test("the next leg's plane is not known: the yes is for the leg that left alone"
   expect(sentAnswerStands(config, { hasStarlink: true, flights: [] } as CheckFlightBody)).toBe(
     false
   );
-  expect(await calendar()).toMatch(/SUMMARY:.*Starlink ✅ MCO→EWR\\, EWR→LAX unknown/);
+  expect(await calendar()).toMatch(/SUMMARY:.*Starlink ✅ MCO→EWR\\, EWR→LAX \d+% chance/);
 });
 
 test("a page for the next leg says nothing of the one that left", async () => {
