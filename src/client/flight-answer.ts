@@ -324,6 +324,9 @@ export interface AnswerContext {
   /** Said under a forecast's basis where its odds rest mostly on other planes
    * than one now flying the route (src/api/odds-note.ts); absent elsewhere. */
   oddsNote?: OddsNote;
+  /** Said under a forecast's basis for a number the airline may just have moved
+   * to another route (src/outlook/renumbering.ts); absent elsewhere. */
+  movedNote?: string;
   /** The legs' own odds of a number asked with no airport, in place of a
    * forecast's one figure where they are far apart (legsApart); absent elsewhere. */
   legOdds?: LegOdds[];
@@ -2067,6 +2070,10 @@ function answerCard(body: CheckFlightBody, ctx: AnswerContext): FlightAnswer {
     ? ""
     : `${top ? "" : probabilityBar(pred.probability, tone, n)} <p class="mt-3 text-sm text-secondary">${basis ? `${esc(basis)} ` : ""}${esc(note)}</p>${partner}`;
   const next = typeRule ? null : routeLine(ctx, { odds: pred.probability });
+  const moved =
+    ctx.movedNote && byPlanes && !newNumber
+      ? `<p class="mt-3 text-sm text-secondary">${esc(ctx.movedNote)}</p>`
+      : "";
   const planes = byPlanes ? oddsNoteHtml(ctx.oddsNote, "mt-3 text-sm text-secondary") : "";
   // A yes for a type is said of any date; one nobody can book yet says so.
   const today =
@@ -2076,7 +2083,7 @@ function answerCard(body: CheckFlightBody, ctx: AnswerContext): FlightAnswer {
   const html = card(
     tone,
     headline,
-    `${detail}${today}${planes}${next?.html ?? ""}${watchRow(ctx, false)}`,
+    `${detail}${moved}${today}${planes}${next?.html ?? ""}${watchRow(ctx, false)}`,
     top?.html
   );
   return typeRule
