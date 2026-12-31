@@ -6,7 +6,7 @@
  */
 
 import { beforeAll, describe, expect, test } from "bun:test";
-import { SITES, hubLookupAirlines } from "../src/airlines/registry";
+import { SITES, hubLookupAirlines, mcpScopeAirlines } from "../src/airlines/registry";
 import { createApp } from "../src/server/app";
 import { openSnapshot, readableText, req } from "./helpers";
 
@@ -87,7 +87,7 @@ describe("the hub advertises its MCP setup page", () => {
     expect(start, "no MCP card on the hub's home page").toBeGreaterThanOrEqual(0);
     const card = home.slice(start, home.indexOf("</a>", start));
     expect(card).toContain(`${hubLookupAirlines().length} airlines`);
-    expect(card).toContain("compare airlines on a route");
+    expect(card).toContain(`compare ${mcpScopeAirlines().length} of them on a route`);
     expect(card).not.toContain("plan a route");
   });
 });
