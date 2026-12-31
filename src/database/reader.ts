@@ -247,6 +247,7 @@ import {
   getKeptFlightLegs,
   getRouteFlightLegs,
   getStarlinkPairDates,
+  getSupersededFutureLegs,
 } from "./route-flights";
 import { getRouteFlightLastSeen } from "./route-history";
 import { getOldScheduleRead, todayHasGap } from "./schedule-age";
@@ -522,6 +523,7 @@ export interface ScopedReader {
   getRouteFlightLegs(origin: string, destination: string, nowSec: number): RouteFlightLeg[];
   /** Every logged leg of the airline on every pair (the per-leg model's input). */
   getAllFlightLegs(): RouteFlightLeg[];
+  getSupersededFutureLegs(nowSec: number): ReturnType<typeof getSupersededFutureLegs>;
   /** Every leg the log still keeps from local date `fromDate` on,
    * flown_assignments' year included, with when the log first held it (the
    * odds replay's log as of a past ask). */
@@ -1073,6 +1075,7 @@ function buildReader(db: Database, scope: Scope): ScopedReader {
     getRouteFlightLastSeen: (o, d) => getRouteFlightLastSeen(db, o, d, soleAirline()),
     getRouteFlightLegs: (o, d, now) => getRouteFlightLegs(db, soleAirline(), o, d, now),
     getAllFlightLegs: () => getAllFlightLegs(db, soleAirline()),
+    getSupersededFutureLegs: (nowSec) => getSupersededFutureLegs(db, soleAirline(), nowSec),
     getKeptFlightLegs: (from) => getKeptFlightLegs(db, soleAirline(), from),
     getPastFlightLeg: (fn, o, d, from) =>
       getFlightLegsOn(db, soleAirline(), fn, o, d, from, "past")[0] ?? null,

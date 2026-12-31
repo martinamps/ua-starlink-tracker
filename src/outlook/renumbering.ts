@@ -146,6 +146,32 @@ export function renumberedNote(
 }
 
 /**
+ * The sentence under the odds of a number on its new route, while they rest on
+ * fewer flights there than odds of its own take. `flights` counts all the odds
+ * weigh: those that have left since the move, and the `planned` ones to come.
+ * `leg`: their route, where they share one. The page may not list it yet.
+ */
+export function newRouteNote(
+  day: string,
+  flights: number,
+  planned: number,
+  leg: { origin: string; destination: string } | null,
+  flightNumber: string,
+  airline: string,
+  nowSec: number
+): string {
+  const known = flights === 1 ? "one flight" : `${flights} flights`;
+  const toCome =
+    planned === 0
+      ? ""
+      : planned === flights
+        ? ", still to come"
+        : `, ${planned} of them still to come`;
+  const on = leg ? ` from ${leg.origin} to ${leg.destination}` : "";
+  return `${airline} moved many flight numbers to other routes on ${monthDay(day, nowSec)}, and ${flightNumber} looks like one of them. These odds rest on the ${known}${on} we know of since then${toCome}.`;
+}
+
+/**
  * The line above a plan that lists flights we know only from before the move.
  * It stands there in place of what else is said of a day whose schedule isn't
  * in, so it says what to do too. The airline announces no such day: the line

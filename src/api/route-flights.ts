@@ -69,6 +69,7 @@ import {
   legOddsOnDate,
   legStoppedAt,
   legWeekdays,
+  newRouteFields,
   oddsConversion,
   oddsWithoutPlane,
   partnerInPlaceOfOdds,
@@ -189,6 +190,10 @@ export interface RouteFlightRow {
   probability: number | null;
   /** Departures behind the odds, counted plainly. */
   n_observations: number | null;
+  /** Those of them still to leave, and the day the number got the route
+   * (Prediction); absent but for a route it has just got. */
+  n_planned?: number;
+  new_route_since?: string;
   /** The same departures as an effective count, recent ones weighing most. */
   n_effective: number | null;
   /** The last two weeks running 15+ points above or below the whole history. */
@@ -385,6 +390,8 @@ interface Odds {
   flown_share: RouteFlightRow["flown_share"];
   /** Set where the odds are lower than usual on the board's day. */
   lowered?: { usual_probability: number; odds_note: string };
+  /** newRouteFields. */
+  since_move?: { n_planned?: number; new_route_since?: string };
 }
 
 const NO_HISTORY: Odds = {
@@ -481,6 +488,7 @@ function legOdds(
       aircraft: leg.aircraft,
       fleet_share: null,
       flown_share: null,
+      since_move: newRouteFields(leg),
       ...(unassigned
         ? {
             lowered: {
@@ -852,6 +860,7 @@ export function buildRouteFlightBoard(
       operates_on_date: operates,
       probability: odds.probability,
       n_observations: odds.n_observations,
+      ...odds.since_move,
       n_effective: odds.n_effective,
       trend: odds.trend,
       history: odds.draws?.length ? legHistory(odds.draws, zone, nowSec, unverified, unread) : null,

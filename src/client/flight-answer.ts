@@ -120,7 +120,13 @@ export interface CheckFlightBody {
   message?: string;
   reason?: string;
   error?: string;
-  prediction?: { probability: number; confidence?: string; n_observations?: number };
+  prediction?: {
+    probability: number;
+    confidence?: string;
+    n_observations?: number;
+    /** Those of them still to leave, on the plane down to fly them. */
+    n_planned?: number;
+  };
   /** Whose planes the odds are about, on a number partners may fly too. */
   partner_note?: string;
   flights?: WireFlight[];
@@ -187,6 +193,17 @@ export function cancelledDoubt(legs: readonly MaybeCancelled[], past = false): s
   return past
     ? "One plane's schedule said so, but another plane may have flown it."
     : "One plane's schedule says so, but another plane may fly it.";
+}
+
+/** The planes a forecast rests on: "the aircraft on 5 recent UA100 flights". Of
+ * the `n` flights, `planned` are still to leave with a plane down to fly them. */
+function aircraftOn(n: number, planned: number, fn: string): string {
+  const flights = (k: number) => `flight${k === 1 ? "" : "s"}`;
+  const flown = n - planned;
+  if (planned === 0) return `the aircraft on ${fmt(n)} recent ${fn} ${flights(n)}`;
+  return flown === 0
+    ? `the aircraft assigned to ${fmt(planned)} upcoming ${fn} ${flights(planned)}`
+    : `the aircraft on ${fmt(flown)} recent ${fn} ${flights(flown)} and ${fmt(planned)} upcoming`;
 }
 
 export const ANSWER_TONES = [
@@ -324,8 +341,8 @@ export interface AnswerContext {
   /** Said under a forecast's basis where its odds rest mostly on other planes
    * than one now flying the route (src/api/odds-note.ts); absent elsewhere. */
   oddsNote?: OddsNote;
-  /** Said under a forecast's basis for a number the airline may just have moved
-   * to another route (src/outlook/renumbering.ts); absent elsewhere. */
+  /** Said under a forecast's basis for a number the airline has just moved, or
+   * may have, to another route (src/outlook/renumbering.ts); absent elsewhere. */
   movedNote?: string;
   /** The legs' own odds of a number asked with no airport, in place of a
    * forecast's one figure where they are far apart (legsApart); absent elsewhere. */
@@ -2056,7 +2073,7 @@ function answerCard(body: CheckFlightBody, ctx: AnswerContext): FlightAnswer {
     ? ""
     : body.confidence === "predicted"
       ? n > 0
-        ? `Based on the aircraft on ${fmt(n)} recent ${fn} flight${n === 1 ? "" : "s"}${top ? ", every route together" : ""}.`
+        ? `Based on ${aircraftOn(n, pred.n_planned ?? 0, fn)}${top ? ", every route together" : ""}.`
         : unseen
           ? `We haven't seen ${fn} yet. ${BOOKING_CHECK} The odds are our estimate for flights like it.`
           : `We haven't seen ${fn} yet, so this is our estimate for flights like it.`

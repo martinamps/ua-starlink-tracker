@@ -231,6 +231,10 @@ export const otherDatesLine = (flight: FlightFacts, names: readonly string[]): s
     ? joined(`On other dates: ${midLine(usualSummary(flight), names)}`, oddsPartnerNote(flight))
     : null;
 
+/** A sentence of the undated odds, with what a move of many numbers did to them. */
+export const withLeftNote = (flight: FlightFacts, sentence: string | null) =>
+  sentence && joined(sentence, flight.leftNote ?? null);
+
 /** " from DEN to ORD", or nothing: the leg that priced the odds. */
 const legWords = (leg: FlightFacts["oddsLeg"]) =>
   leg ? ` from ${leg.origin} to ${leg.destination}` : "";
