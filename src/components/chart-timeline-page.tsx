@@ -10,6 +10,7 @@
  */
 
 import React from "react";
+import { afterCount } from "../airlines/aircraft-families";
 import type { ChartReading, ChartTimeline } from "../airlines/chart-timeline";
 import type { SiteConfig } from "../airlines/registry";
 import { siteAirline } from "../airlines/registry";
@@ -115,15 +116,16 @@ export default function ChartTimelinePage({
   const newestFirst = [...readings].reverse();
   const shown = readings.slice(-TABLE_READINGS);
   const typeName = new Map(types.map((t) => [t.family, t]));
-  const TypeLabel = ({ family }: { family: string }) => {
+  const TypeLabel = ({ family, counted }: { family: string; counted?: boolean }) => {
     const def = typeName.get(family);
     if (!def) return <>{family}</>;
+    const name = counted ? afterCount(def.short) : def.short;
     return typePages.includes(def.slug) ? (
       <a href={`/fleet/${def.slug}`} className={LINK}>
-        {def.short}
+        {name}
       </a>
     ) : (
-      <>{def.short}</>
+      <>{name}</>
     );
   };
   const firstCounted = types.filter((t) => (first.connected.get(t.family) ?? 0) > 0);
@@ -317,7 +319,8 @@ export default function ChartTimelinePage({
                 {firstCounted.map((t, i) => (
                   <React.Fragment key={t.family}>
                     {i > 0 && (i === firstCounted.length - 1 ? " and " : ", ")}
-                    {fmt(first.connected.get(t.family) ?? 0)} <TypeLabel family={t.family} />
+                    {fmt(first.connected.get(t.family) ?? 0)}{" "}
+                    <TypeLabel family={t.family} counted />
                   </React.Fragment>
                 ))}{" "}
                 connected. We hold no earlier reading, so those have no date here beyond "by{" "}

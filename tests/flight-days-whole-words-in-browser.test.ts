@@ -70,7 +70,7 @@ browserDescribe(import.meta.path, NO_CHROMIUM, "the days on a flight page, in a 
     setAssignmentFetcher(null);
     await closeBrowser(browser);
     db?.close();
-  });
+  }, 40_000);
 
   const LISTS = [
     ["one flight", "UA5991", "#flight-days"],

@@ -348,7 +348,7 @@ describe("a known type gets the airline's own dated count", () => {
     // The zero is ours: no airline count is quoted for a type Alaska doesn't chart.
     expect(p.aircraft?.count).toBeNull();
     expect(p.aircraft?.sentence).toContain(
-      "has no line for the 737-700, and we hold none of Alaska's 5 737-700s as having Starlink"
+      "has no line for the 737-700, and we hold none of Alaska's 5 Boeing 737-700s as having Starlink"
     );
     expect(communityWireFields(v.answer)).toEqual({
       assignment: { tail_number: tail("b737", 0), aircraft_type: "Boeing 737-790" },
@@ -471,8 +471,8 @@ describe("where the aircraft comes from", () => {
     expect(mixed.aircraft?.count).toBeNull();
     const said = describeCarrierPrediction(AS, mixed);
     expect(said).toContain(": AS416 is on more than one aircraft type across the 2 departures");
-    expect(said).toContain("none of its 6 737-800s");
-    expect(said).toContain("4 of its 6 737 MAX 8s");
+    expect(said).toContain("none of its 6 Boeing 737-800s");
+    expect(said).toContain("4 of its 6 Boeing 737 MAX 8s");
     expect(said).toContain(
       "Each of those departures counts at its type's share among the aircraft we don't name"
     );
@@ -1801,7 +1801,7 @@ describe("without a chart, a type we name tails of still gets no blended number"
       logged(db, "AS848", UNLISTED.max8, 1, ["HNL", "LAX"]);
       const answer = noModel(undated(db, "AS848"));
       expect(answer.aircraft?.count).toBeNull();
-      expect(answer.reason).toContain(`We name ${TYPES.max8.listed} 737 MAX 8s by tail`);
+      expect(answer.reason).toContain(`We name ${TYPES.max8.listed} Boeing 737 MAX 8s by tail`);
       expect(answer.reason).toContain("depends on which aircraft");
       expect(answer.reason).not.toContain("own chart");
       expect(answer.reason).not.toMatch(/~\d+%|mainline/);

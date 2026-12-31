@@ -237,13 +237,13 @@ const SCHEMAS: Record<string, Schema> = {
     {
       hasStarlink: orNull(
         bool(
-          "`true`: a Starlink-equipped aircraft is assigned. `false`: the aircraft assigned is one we know has no Starlink. `null`: no assignment yet, so no yes or no; read `prediction` and `message`."
+          "`true`: a Starlink-equipped aircraft is assigned. `false`: the aircraft assigned is one we know has no Starlink. `null`: we can't say yes or no, so don't read it as a no; see `message` and, where there is one, `prediction`."
         )
       ),
       airline: str("The airline the number was read as. Hub host only."),
       confidence: orNull(
         str(
-          "What the answer rests on: `verified` for an aircraft our own checks read, `type` for one of a type whose every aircraft has Starlink, `likely` for one that is only listed with it, or another word such as `statement` or `predicted`. Absent beside `method` on a no from a live lookup. The model's own grade is in `prediction.confidence`."
+          "What the answer rests on: `verified` for an aircraft our own checks read, `type` for an answer by aircraft type, `likely` for an aircraft that is only listed with Starlink, or another word such as `statement` or `predicted`. Absent beside `method` on a no from a live lookup. The model's own grade is in `prediction.confidence`."
         )
       ),
       prediction: obj(
@@ -256,13 +256,13 @@ const SCHEMAS: Record<string, Schema> = {
           n_recent_observations: int(),
         },
         ["probability"],
-        "Odds from the flight's history, when no aircraft is assigned yet."
+        "Odds from the flight's history or its aircraft types, where there is no yes or no."
       ),
       last_seen: LAST_SEEN(),
       partner_note: PARTNER_NOTE(),
       message: str("The answer in one or two sentences."),
       method: str(
-        "`fr24_tail_lookup` when the aircraft came from a live lookup, or, with `read_back`, from an earlier one."
+        "`fr24_tail_lookup` when a lookup named the aircraft: a live one or, on the hub or beside `read_back`, an earlier one."
       ),
       read_back: obj(
         { seen_at: int(UNIX), lookup: str("`busy` or `failed`") },
@@ -448,9 +448,7 @@ const SCHEMAS: Record<string, Schema> = {
       expected_starlink_hours: orNull(
         num("Each leg's hours by its odds; none for a leg on a plane known to have no Starlink.")
       ),
-      coverage_ratio: orNull(
-        num("Expected Starlink hours over total flight hours: the ranking measure.")
-      ),
+      coverage_ratio: orNull(num("Expected Starlink hours over total flight hours.")),
       schedule: { type: "string", enum: ["same_day", "unknown"] },
       connection_minutes: arr(orNull(int())),
       elapsed_hours: orNull(num()),
@@ -472,7 +470,7 @@ const SCHEMAS: Record<string, Schema> = {
       destination: str(),
       itineraries: arr(
         ref("Itinerary"),
-        "The nonstop first when its Starlink odds are 30% or more, then connections by coverage ratio less a little per stop and per hour of the trip: up to 12 in all, then up to 3 with Starlink odds on one leg only (`coverage` `partial`). A leg with no connecting flight on record has the flight number `(any)` and is offered only when nothing else is."
+        "The nonstop first when our current schedule has a Starlink aircraft on it and its odds are 30% or more, then connections by coverage ratio less a little per stop and per hour of the trip: up to 12 in all, then up to 3 with Starlink odds on one leg only (`coverage` `partial`). A leg with no connecting flight on record has the flight number `(any)` and is offered only when nothing else is."
       ),
       baseline: orNull(
         obj(
@@ -491,7 +489,7 @@ const SCHEMAS: Record<string, Schema> = {
             ),
           },
           ["route", "probability", "duration_hours"],
-          "The nonstop every connection is measured against."
+          "The best nonstop, which connections are measured against. Where we saw none in the past week, `flight_number` is null and the odds are the mainline fleet's share."
         )
       ),
       message: str(
@@ -631,7 +629,7 @@ const SCHEMAS: Record<string, Schema> = {
             hi: num("The highest share in `breakdown`."),
             breakdown: arr(
               obj({}),
-              "The kinds of aircraft on the pair, each with the share of its whole fleet that has Starlink, not of this route's flights."
+              "The kinds of aircraft seen on the pair, or that may fly it, each with the share of its whole fleet that has Starlink, not of this route's flights."
             ),
             flightsAverage: num(
               "0 to 1: the average Starlink odds of the airline's regular flights from origin to destination, each weighted by the weekdays it flies. Absent with `type_rule` and `no_data`, and where we know no regular flight."
@@ -720,7 +718,7 @@ const SCHEMAS: Record<string, Schema> = {
   ),
   FleetData: obj(
     {
-      totalCount: int("Fleet size behind the headline percentage."),
+      totalCount: int("Fleet size, as we count it."),
       starlinkPlanes: arr(
         obj(
           {
@@ -736,10 +734,14 @@ const SCHEMAS: Record<string, Schema> = {
         "The Starlink aircraft we count."
       ),
       lastUpdated: orNull(
-        str("Held at the last good read of any source that has stopped answering us.")
+        str(
+          "Held at the last good read of any source that has stopped answering us; on the hub, the latest of its airlines' dates."
+        )
       ),
       countedAt: orNull(
-        str("The date of the counts: the newest day a source that decides them was read.")
+        str(
+          "The date of the counts: the newest day a source that decides them was read, or, once United's list has stood still for over a week, the last day it grew. On the hub, the latest of its airlines' dates."
+        )
       ),
       fleetStats: orNull(
         obj(
@@ -784,8 +786,8 @@ const SCHEMAS: Record<string, Schema> = {
 interface Op {
   path: string;
   operationId: string;
-  summary: string;
-  description: string;
+  summary: string | ((cfg: AirlineConfig | null) => string);
+  description: string | ((cfg: AirlineConfig | null) => string);
   /** Whether this host answers the path at all (else a 404 for every query). */
   on: (site: SiteConfig) => boolean;
   parameters: (cfg: AirlineConfig | null) => Schema[];
@@ -874,7 +876,7 @@ const OPS: Op[] = [
     operationId: "checkFlight",
     summary: "Does this flight have Starlink on this date?",
     description:
-      "One flight on one date. Answers from the aircraft assigned to it once one is known, else from the flight's history. Its keys only ever grow: a browser extension reads them.",
+      "One flight on one date. Answers from the aircraft assigned to it once one is known, else from the flight's history or its aircraft types. Its keys only ever grow: a browser extension reads them.",
     on: () => true,
     parameters: (cfg) => [
       flightNumberParam(cfg),
@@ -907,7 +909,7 @@ const OPS: Op[] = [
     operationId: "predictFlight",
     summary: "Starlink odds for a flight number, before an aircraft is assigned",
     description:
-      "The share of the flight's past departures that flew a Starlink aircraft, weighted toward recent ones. An airline without a flight-history model answers by aircraft type, in `message`. Takes no date.",
+      "Odds from the aircraft that have lately flown the number, by whether each has Starlink now, and from the fleet they are drawn from. An airline without a flight-history model answers in words, in `message`, with `probability` where there is a figure. Takes no date.",
     on: () => true,
     parameters: (cfg) => [flightNumberParam(cfg)],
     answer: () => "FlightPrediction",
@@ -916,9 +918,15 @@ const OPS: Op[] = [
   {
     path: "/api/plan-route",
     operationId: "planRoute",
-    summary: "Itineraries between two airports, ranked by Starlink coverage",
-    description:
-      "The nonstop first when its Starlink odds are 30% or more, then connections ranked by the expected share of flying time on Starlink, less a little for each stop and hour of the trip. Times are each flight's usual ones from its history, or the searched day's where it is on record: confirm them with the airline before booking.",
+    // Trips are planned on the flight-history model (planRouteAnswer).
+    summary: (cfg) =>
+      cfg?.flightHistoryModel
+        ? "Itineraries between two airports, ranked by Starlink coverage"
+        : "Starlink odds between two airports, in words",
+    description: (cfg) =>
+      cfg?.flightHistoryModel
+        ? "The nonstop first when our current schedule has a Starlink aircraft on it and its odds are 30% or more, then connections ranked by the expected share of flying time on Starlink, less a little for each stop and hour of the trip. Times are each flight's usual ones from its history, or the searched day's where it is on record: confirm them with the airline before booking."
+        : "Answers in words, in `message`: `itineraries` is always empty for this airline.",
     on: (site) => !isHub(site),
     parameters: () => [
       ...pairParams("Departure"),
@@ -928,12 +936,11 @@ const OPS: Op[] = [
         "Travel date, YYYY-MM-DD: lets aircraft already assigned that day count.",
         { type: "string", format: "date" }
       ),
-      query(
-        "max_stops",
-        false,
-        "Most connections, 0 to 3. Default 2; anything else is the default.",
-        { type: "integer", minimum: 0, maximum: 3 }
-      ),
+      query("max_stops", false, "Most connections, 0 to 3. Default 2; more than 3 counts as 3.", {
+        type: "integer",
+        minimum: 0,
+        maximum: 3,
+      }),
     ],
     answer: () => "PlanRouteAnswer",
     errors: [400],
@@ -941,7 +948,7 @@ const OPS: Op[] = [
   {
     path: "/api/route-flights",
     operationId: "routeFlights",
-    summary: "Every nonstop on an airport pair, with its Starlink odds",
+    summary: "The nonstops we have seen on an airport pair, with their Starlink odds",
     description:
       "Each flight number seen flying the pair: usual departure time, weekdays, aircraft types, odds, and the assigned aircraft where one is known.",
     on: (site) => !isHub(site) && site.features.routePlannerPage,
@@ -974,7 +981,7 @@ const OPS: Op[] = [
     path: "/api/routes",
     operationId: "listRoutes",
     summary: "Routes flown by Starlink aircraft in the current schedule window",
-    description: "Departures on Starlink-equipped aircraft, by route.",
+    description: "Departures on Starlink-equipped aircraft, for the routes with the most of them.",
     on: (site) => site.features.routesPage,
     parameters: () => [],
     answer: () => "RoutesAnswer",
@@ -985,7 +992,7 @@ const OPS: Op[] = [
     path: "/api/fleet-summary",
     operationId: "fleetSummary",
     summary: "Starlink installs and fleet totals, per airline and aircraft family",
-    description: "The counts every tracker page prints, for every tracked airline.",
+    description: `The counts our pages print, for ${hubAirlines("public")}.`,
     on: () => true,
     parameters: () => [],
     answer: () => "FleetSummary",
@@ -997,7 +1004,7 @@ const OPS: Op[] = [
     operationId: "fleetData",
     summary: "Every Starlink aircraft this site counts, with its upcoming flights",
     description:
-      "The equipped aircraft, the fleet totals behind the headline percentage, and each aircraft's upcoming flights. Read `countedAt` with the counts.",
+      "The equipped aircraft, the fleet totals, and each aircraft's upcoming flights. Read `countedAt` with the counts.",
     on: () => true,
     parameters: () => [],
     answer: () => "FleetData",
@@ -1006,16 +1013,18 @@ const OPS: Op[] = [
 ];
 
 const ERROR_WORDS: Record<number, string> = {
-  400: "A required parameter is missing or malformed.",
+  400: "A parameter is missing or can't be used.",
   404: "An airline this host does not answer.",
 };
 
 function operation(op: Op, site: SiteConfig): Schema {
   const cfg = airlineOf(site);
+  const words = (w: Op["summary"]) => (typeof w === "string" ? w : w(cfg));
+  const description = words(op.description);
   return {
     operationId: op.operationId,
-    summary: op.summary,
-    description: op.cache ? `${op.description} Cached for ${op.cache}.` : op.description,
+    summary: words(op.summary),
+    description: op.cache ? `${description} Cached for ${op.cache}.` : description,
     ...(op.parameters(cfg).length ? { parameters: op.parameters(cfg) } : {}),
     responses: {
       200: {

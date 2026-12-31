@@ -480,7 +480,7 @@ browserDescribe(import.meta.path, NO_CHROMIUM, "pages at twice the text size", (
   afterAll(async () => {
     await closeBrowser(browser);
     db?.close();
-  });
+  }, 40_000);
 
   test.each(
     cases.flatMap(([host, path, width]) =>

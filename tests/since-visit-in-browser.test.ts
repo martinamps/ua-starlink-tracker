@@ -123,7 +123,7 @@ browserDescribe(
       await closeBrowser(browser);
       server?.stop(true);
       db?.close();
-    });
+    }, 40_000);
 
     for (const viewport of [
       { width: 390, height: 844 },

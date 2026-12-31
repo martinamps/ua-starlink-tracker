@@ -102,7 +102,7 @@ browserDescribe(import.meta.path, NO_CHROMIUM, "the speed check in a browser", (
     await closeBrowser(browser);
     server?.stop(true);
     db?.close();
-  });
+  }, 40_000);
 
   test("nothing runs until the tap; then the result shows and one row is kept for the plane", async () => {
     const context = await browser.newContext({ serviceWorkers: "block" });

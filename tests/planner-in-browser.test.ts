@@ -139,7 +139,7 @@ browserDescribe(import.meta.path, NO_CHROMIUM, "the planner's form in a browser"
   afterAll(async () => {
     await closeBrowser(browser);
     db?.close();
-  });
+  }, 40_000);
 
   const flow = (name: string, body: () => Promise<void>) => test(name, body, 30_000);
 

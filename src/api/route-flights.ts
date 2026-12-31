@@ -784,10 +784,10 @@ export function buildRouteFlightBoard(
         ? legStoppedAt(reader, fn, origin, destination, nowSec)
         : null;
     const notSeenSince = stopped && localDate(stopped.last);
-    const departureLabel = !newest
-      ? null
-      : notSeenSince
-        ? `${stopped?.mayReturn ? "last seen" : "not seen since"} ${monthDay(notSeenSince)}`
+    const departureLabel = notSeenSince
+      ? `${stopped?.mayReturn ? "last seen" : "not seen since"} ${monthDay(notSeenSince)}`
+      : !newest
+        ? null
         : days.length >= USUAL_TIME_DAYS
           ? `usually ${clock}`
           : newest.departure_time > nowSec
@@ -907,7 +907,9 @@ export function buildRouteFlightBoard(
     bases.size === 2
       ? `${recent}, and aircraft type`
       : bases.has("aircraft_type")
-        ? "aircraft type"
+        ? rows.some((r) => r.flown_share)
+          ? "aircraft type and the flights' own recent departures"
+          : "aircraft type"
         : recent;
   return {
     origin,

@@ -10,7 +10,10 @@ import { beforeAll, describe, expect, test } from "bun:test";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { verificationWindowHours } from "../src/database/database";
-import { UNITED_DAILY_CHECK_BUDGET } from "../src/scripts/united-check-budget";
+import {
+  UNITED_CHECKS_WHILE_REFUSED,
+  UNITED_DAILY_CHECK_BUDGET,
+} from "../src/scripts/united-check-budget";
 import { createApp } from "../src/server/app";
 import { openSnapshot, readableText, req } from "./helpers";
 
@@ -43,6 +46,15 @@ describe("the stated rate of the united.com check", () => {
   test("the page gives the daily ceiling from the budget's constant", () => {
     expect(page).toContain(`at most ${UNITED_DAILY_CHECK_BUDGET} checks a day`);
     expect(page).toContain(`at most ${UNITED_DAILY_CHECK_BUDGET} in any 24 hours`);
+  });
+
+  test("both say how few checks run once the site has stopped answering", () => {
+    expect(page).toContain(
+      `and ${UNITED_CHECKS_WHILE_REFUSED} once the site has stopped answering us`
+    );
+    expect(readme).toContain(
+      `and ${UNITED_CHECKS_WHILE_REFUSED} once the site has stopped answering`
+    );
   });
 
   test("the page gives the re-check window the verifier uses", () => {

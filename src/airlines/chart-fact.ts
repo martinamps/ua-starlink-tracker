@@ -20,7 +20,7 @@
  */
 
 import { longSourceDate } from "../components/ui/format";
-import { aircraftName } from "./aircraft-families";
+import { afterCount, aircraftName } from "./aircraft-families";
 import { type MainlineEvidence, mainlineEvidence } from "./rollout-evidence";
 import type { AirlineFactsEntry, AirlineOwnTypeSum, RolloutFact } from "./rollout-facts";
 
@@ -77,7 +77,7 @@ function chartClause(asOf: string, types: readonly ChartType[]): string | null {
   const one = started.reduce((s, t) => s + t.connected, 0) === 1;
   const none = mainline.filter((t) => t.connected === 0).map(short);
   return `On Alaska's ${longSourceDate(asOf)} tracker, ${list(
-    started.map((t) => `${t.connected} ${short(t)}`),
+    started.map((t) => `${t.connected} ${afterCount(short(t))}`),
     "and"
   )} ${one ? "was" : "were"} connected${none.length > 0 ? ` and no ${list(none, "or")} yet` : ""}`;
 }

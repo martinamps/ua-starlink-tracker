@@ -63,9 +63,9 @@ export default function HowToCheckPage({ site, pageLinks, currentPath }: HowToCh
           body: (
             <>
               About 2 days before departure, {short} assigns the aircraft, and the answer comes from
-              our record of that aircraft: what {cfg.verifySite} listed when we last checked it, or
-              the community spreadsheet where our checks have not confirmed it. Earlier than that,
-              you get a probability based on the aircraft that recently flew that flight number.
+              our record of that aircraft: what our checks of {cfg.verifySite} read, or the
+              community spreadsheet where they have not confirmed it. Earlier than that, you get a
+              probability based on the aircraft that recently flew that flight number.
             </>
           ),
           text: "About 2 days before departure the answer comes from our record of the assigned aircraft. Earlier, it is a probability based on the aircraft that recently flew that flight number.",
@@ -166,8 +166,8 @@ export default function HowToCheckPage({ site, pageLinks, currentPath }: HowToCh
       <Section title="What the answer means">
         {readsWifi ? (
           <p className="text-sm leading-relaxed text-secondary">
-            A <span className="font-semibold text-primary">verified yes</span> means{" "}
-            {"we saw the assigned aircraft's Wi-Fi ourselves"}. A{" "}
+            A <span className="font-semibold text-primary">verified yes</span> means our checks of{" "}
+            {cfg.verifySite} read Starlink on the assigned aircraft. A{" "}
             <span className="font-semibold text-primary">probably</span> means that aircraft is in
             our count, but our checks have not confirmed it yet. A {probability} means we don't know
             the aircraft yet, so it's based on the flight's recent history. Some {short} aircraft

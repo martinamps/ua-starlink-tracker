@@ -26,7 +26,7 @@
 
 import { Database } from "bun:sqlite";
 import { AHEAD_SHARES, hoursAhead, noShare, yesShare } from "../airlines/ahead-shares";
-import { aircraftName, normalizeAircraftType } from "../airlines/aircraft-families";
+import { afterCount, aircraftName, normalizeAircraftType } from "../airlines/aircraft-families";
 import { type SubfleetOnRoute, subfleetOnRoutes } from "../airlines/announced-subfleets";
 import {
   buildAirlineFlightNumberVariants,
@@ -2505,7 +2505,7 @@ function chartDaysShare(
 const article = (label: string) => (/^[AE]/.test(label) ? "an" : "a");
 
 function chartCountClause(cfg: AirlineConfig, c: AirlineTypeCount): string {
-  const name = plural(aircraftName(c.family));
+  const name = afterCount(plural(aircraftName(c.family)));
   if (c.leftOut) {
     return `${cfg.shortName}'s own chart (${formatFactDate(c.asOf)}) has no line for the ${aircraftName(c.family)}, and we hold none of ${cfg.shortName}'s ${c.total} ${name} as having Starlink`;
   }
@@ -2513,7 +2513,7 @@ function chartCountClause(cfg: AirlineConfig, c: AirlineTypeCount): string {
     c.connected <= 0
       ? `none of its ${c.total} ${name}`
       : c.connected >= c.total
-        ? `all ${c.total} of its ${name}`
+        ? `all ${c.total} of its ${plural(aircraftName(c.family))}`
         : `${c.connected} of its ${c.total} ${name}`;
   return `${cfg.shortName}'s own chart (${formatFactDate(c.asOf)}) counts ${share} as connected`;
 }
@@ -2532,7 +2532,7 @@ function briefCount(cfg: AirlineConfig, c: AirlineTypeCount): string {
  * The chart can trail our list, so "of them" is said only when it doesn't. */
 function namedClause(c: AirlineTypeCount, tail: string | null): string | null {
   if (c.named <= 0) return null;
-  const name = plural(aircraftName(c.family));
+  const name = afterCount(plural(aircraftName(c.family)));
   const said =
     c.named > c.connected
       ? `We name ${c.named} ${name} by tail, more than that chart counts`
@@ -2699,7 +2699,7 @@ function aircraftAnswer(
   if (named > 0) {
     const sentence = joinSentences(
       capitalize(subject),
-      `We name ${named} ${plural(aircraftName(family))} by tail`,
+      `We name ${named} ${afterCount(plural(aircraftName(family)))} by tail`,
       "Starlink depends on which aircraft flies yours"
     );
     return { kind: "no_model", reason: sentence, aircraft: { ...base, sentence, count: null } };
@@ -6510,6 +6510,7 @@ interface BestNonstop {
  * diversion on its oldest day stays "seen once", while a daily flight the log
  * caught once reads regular, whether the feed saw it land (DEN-FRA UA182),
  * only leave (DEN-PVR UA2010) or neither (IAH-XPL UA518).
+ * It goes on reading so once that day has left the log's week (pastLeg).
  * The route board, route answers and the planner's baseline all ask here.
  */
 export function establishedOnLeg(
@@ -6521,8 +6522,7 @@ export function establishedOnLeg(
   nowSec?: number
 ): boolean {
   if (daysLogged >= 2) return true;
-  if (daysLogged === 0 || reader.scope === "ALL" || !AIRLINES[reader.scope]?.flightHistoryModel)
-    return false;
+  if (reader.scope === "ALL" || !AIRLINES[reader.scope]?.flightHistoryModel) return false;
   return predictLeg(reader, flightNumber, origin, destination, nowSec)?.basis === "leg_history";
 }
 
@@ -6714,6 +6714,11 @@ interface LegIndex {
     nowSec: number,
     seenAt: readonly number[]
   ) => ((s: OldRouteSighting) => boolean) | null;
+  /** The pairs the route cache saw the number on in the board's week. Absent
+   * in the odds replay, like `onward`, as is `past`. */
+  seenPairs?: (flightNumber: string) => string[];
+  /** The number's newest departure on such a pair that has left the log's week. */
+  past?: (flightNumber: string, pair: string) => RouteFlightLeg | null;
 }
 
 /** Every logged leg and ADS-B draw, by flight number, so the planner can price
@@ -6859,6 +6864,25 @@ function buildLegIndex(reader: ScopedReader): LegIndex {
     nowSec: number,
     seenAt: readonly number[]
   ) => oldRouteTest(cachedLegs(flightNumber), pair, nowSec, seenAt);
+  const recent = (reader.getObservationAnchor() || unixNow()) - ROUTE_RECENT_SEC;
+  const seenPairs = (flightNumber: string) =>
+    cachedLegs(flightNumber)
+      .filter((r) => r.last_seen_at >= recent)
+      .map((r) => `${r.origin}-${r.destination}`);
+  const pastFrom = isoDateDaysAgo(ADSB_DRAW_WINDOW_DAYS);
+  const pasts = new Map<string, RouteFlightLeg | null>();
+  const past = (flightNumber: string, pair: string) => {
+    const key = `${flightNumber}|${pair}`;
+    let leg = pasts.get(key);
+    if (leg === undefined) {
+      const [o, d] = pair.split("-");
+      leg = seenPairs(flightNumber).includes(pair)
+        ? reader.getPastFlightLeg(flightNumber, o, d, pastFrom)
+        : null;
+      pasts.set(key, leg);
+    }
+    return leg;
+  };
   return {
     legs,
     adsb,
@@ -6871,6 +6895,8 @@ function buildLegIndex(reader: ScopedReader): LegIndex {
     onward,
     recurs,
     oldRoute,
+    seenPairs,
+    past,
   };
 }
 
@@ -7094,6 +7120,39 @@ function leanedAfterMove(
   return { ...pred, probability: pred.probability + weight * (average - pred.probability) };
 }
 
+/**
+ * The number's newest departure on a pair the log's week holds none of, from
+ * the days before it, where the route cache still saw it fly the pair this
+ * week. The log follows Starlink planes, so a daily flight on others is in it
+ * only for days somebody looked it up. The last such day leaves at midnight
+ * UTC, and its odds went with it, every sighting they rest on still held: on
+ * 31 Dec 2026 SFO-EWR UA1149 fell from 20% to "Not enough history" on its
+ * route page. The sightings need only the leg's hour and length, which that
+ * departure gives. legSightings asks as much of them as of a pair logged on
+ * one day, a recent one included.
+ */
+function pastLeg(
+  index: LegIndex,
+  flightNumber: string,
+  pair: string,
+  nowSec: number
+): RouteFlightLeg | null {
+  const logged = index.legs.get(flightNumber) ?? [];
+  if (logged.some((l) => l.departure_time <= nowSec && pairOf(l) === pair)) return null;
+  return index.past?.(flightNumber, pair) ?? null;
+}
+
+/** The number's schedule for asks about one pair: the log's week, and pastLeg. */
+function scheduleFor(
+  index: LegIndex,
+  flightNumber: string,
+  pair: string,
+  nowSec: number
+): LegSchedule {
+  const past = pastLeg(index, flightNumber, pair, nowSec);
+  return legSchedule([...(index.legs.get(flightNumber) ?? []), ...(past ? [past] : [])]);
+}
+
 /** The swap pools a United mainline leg is priced against, from the same
  * build's ADS-B departures; read again past an hour from the last read. */
 function legPools(reader: ScopedReader, nowSec: number): SwapPools {
@@ -7152,7 +7211,7 @@ const clockDistance = (a: number, b: number) => {
  * whose time of day matches that leg's schedule and no other leg's. With
  * enough draws the leg's own rate, weighted toward recent ones and smoothed
  * toward its types' share (leg-estimate.ts); with fewer, the share itself.
- * Null when the leg was never logged.
+ * Null when neither the log's week nor pastLeg has a departure on it.
  */
 export function predictLeg(
   reader: ScopedReader,
@@ -7545,7 +7604,8 @@ export interface SightingTally {
 
 /**
  * One leg's draws: its logged departures and the ADS-B departures that fit it
- * (legSightings). Null when the leg was never logged as departed.
+ * (legSightings). Null when the leg wasn't logged as departed in the log's
+ * week, nor before it (pastLeg) with enough sightings for a history.
  */
 function computeLegDraws(
   index: LegIndex,
@@ -7569,7 +7629,7 @@ function legDrawsAndSightings(
   nowSec: number
 ): { draws: LegDraw[]; sightings: LegSighting[] } | null {
   const target = `${origin}-${destination}`;
-  const schedule = legSchedule(index.legs.get(flightNumber) ?? []);
+  const schedule = scheduleFor(index, flightNumber, target, nowSec);
   // Departed legs only: a coming assignment is the answer, not history.
   const onLeg = schedule.perDay.filter((l) => pairOf(l) === target && l.departure_time <= nowSec);
   if (onLeg.length === 0) return null;
@@ -7607,6 +7667,8 @@ function legDrawsAndSightings(
       draws[near] = seen;
     }
   }
+  // One plane from before the log's week says little of the next.
+  if (draws.length < LEG_MIN_DRAWS && pastLeg(index, flightNumber, target, nowSec)) return null;
   return { draws: draws.sort((a, b) => a.t - b.t), sightings };
 }
 
@@ -7668,7 +7730,7 @@ function maybeRetimed(
   when: (t: number) => boolean,
   nowSec: number
 ): boolean {
-  const schedule = legSchedule(index.legs.get(flightNumber) ?? []);
+  const schedule = scheduleFor(index, flightNumber, target, nowSec);
   const block = schedule.block.get(target);
   const [origin] = target.split("-");
   const onItsAirports = (d: AdsbFlightDraw, pair: string) => {
@@ -7831,11 +7893,12 @@ function computeLegWeekdays(
 ): ReadonlyMap<string, boolean> {
   const target = `${origin}-${destination}`;
   const zone = airportTimezone(origin);
-  const schedule = legSchedule(index.legs.get(flightNumber) ?? []);
+  const schedule = scheduleFor(index, flightNumber, target, nowSec);
   const clock = schedule.clock.get(target);
   if (!zone || clock === undefined) return NO_WEEKDAYS;
   const out = new Map<string, boolean>();
-  for (const l of schedule.perDay) if (pairOf(l) === target) out.set(weekdayOf(l.dep_date), true);
+  for (const l of index.legs.get(flightNumber) ?? [])
+    if (pairOf(l) === target) out.set(weekdayOf(l.dep_date), true);
   // Counted back in days from the leg's newest hour of departure, so a late
   // flight seen after midnight keeps the day it was due.
   const newest = nowSec - ((secOfDay(nowSec) - clock + 86400) % 86400);
@@ -7954,7 +8017,9 @@ function pricedLeg(
   return { leg, raw: est.probability };
 }
 
-/** The pairs ("ORD-IAD") a flight number departed on in the leg window. */
+/** The pairs ("ORD-IAD") a flight number departed on in the leg window: the
+ * log's week, or for a number it holds no departure of, those it was seen
+ * flying that week with a history of their own (pastLeg). */
 export function flownPairs(
   reader: ScopedReader,
   flightNumber: string,
@@ -7966,7 +8031,11 @@ export function flownPairs(
   for (const l of legIndex(reader).legs.get(flightNumber) ?? []) {
     if (l.departure_time <= nowSec && l.departure_time >= since) pairs.add(pairOf(l));
   }
-  return [...pairs];
+  if (pairs.size > 0) return [...pairs];
+  return (legIndex(reader).seenPairs?.(flightNumber) ?? []).filter((pair) => {
+    const [o, d] = pair.split("-");
+    return predictLeg(reader, flightNumber, o, d, nowSec) !== null;
+  });
 }
 
 /**
