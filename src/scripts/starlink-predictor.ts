@@ -7201,9 +7201,29 @@ export function leftSinceListed(
 const dayOver = (origin: string, day: string, nowSec: number): boolean =>
   departureLocalDate(origin, nowSec - DAY_SEC) >= day;
 
+/** Whether we have word of the number on `pair` from `day` on that names no
+ * route of its own: a plane that was down for it and was taken off again, or a
+ * sighting at no airport that the pair's odds and list count as its flight. */
+function heardOnPair(
+  reader: ScopedReader,
+  flightNumber: string,
+  pair: string,
+  day: string,
+  legs: readonly RouteFlightLeg[],
+  nowSec: number
+): boolean {
+  if (legs.some((l) => l.withdrawn && l.dep_date >= day && pairOf(l) === pair)) return true;
+  const { origin, destination } = pairLeg(pair);
+  return (predictLegDraws(reader, flightNumber, origin, destination, nowSec) ?? []).some(
+    (d) => departureLocalDate(origin, d.t) >= day
+  );
+}
+
 /** Whether the number is known from `day` on, or on one of the `more` legs, on
  * another route than `pair`, and holds no plane for the pair. One that connects
- * with it counts once `day` is over. */
+ * with it counts once `day` is over and nothing was heard of the pair since:
+ * the records often miss at which airports a daily flight was, Houston's above
+ * all. A plane that turned back landed where it left, which is no route. */
 function fliesElsewhere(
   reader: ScopedReader,
   flightNumber: string,
@@ -7215,9 +7235,14 @@ function fliesElsewhere(
   const { origin, destination } = pairLeg(pair);
   const legs = legIndex(reader).legs.get(flightNumber) ?? [];
   const elsewhere = [...more, ...routesSince(reader, flightNumber, day, legs, nowSec)];
-  const placed = elsewhere.some((r) => r.origin && r.destination);
+  const placed = elsewhere.some((r) => r.origin && r.destination && r.origin !== r.destination);
   const connects = elsewhere.some((r) => r.destination === origin || r.origin === destination);
-  if (!placed || (connects && !dayOver(origin, day, nowSec))) return false;
+  if (!placed) return false;
+  if (
+    connects &&
+    (!dayOver(origin, day, nowSec) || heardOnPair(reader, flightNumber, pair, day, legs, nowSec))
+  )
+    return false;
   // The live schedule can hold a plane for it here that the log hasn't yet.
   const edge = edgeKey(
     slotFlightKey(flightNumber, reader.scope) ?? flightNumber,

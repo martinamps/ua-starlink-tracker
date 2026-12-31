@@ -13,7 +13,7 @@ import { setAssignmentFetcher, setRouteFetcher } from "../src/api/flight-verdict
 import { ensureAdsbFlightDrawsTable } from "../src/database/adsb-flight-draws";
 import { departureLocalDate, pruneAssignmentLog } from "../src/database/assignment-log";
 import { createReaderFactory } from "../src/database/reader";
-import { predictLegOrFlight } from "../src/scripts/starlink-predictor";
+import { leftSinceListed, predictLegOrFlight } from "../src/scripts/starlink-predictor";
 import { createApp } from "../src/server/app";
 import { addFleet, addPlane, bodyOf, legRows, makeFreshDb, mcpTool, readableText } from "./helpers";
 
@@ -78,6 +78,17 @@ function flies(pair: string, tail: string, first: number, last: number) {
      VALUES (?, ?, ?, ?, ?, ?, 5)
      ON CONFLICT DO UPDATE SET last_seen_at = excluded.last_seen_at`
   ).run(FN, from, to, 2 * HOUR, at(-30, 12), at(last, LEAVES[pair]));
+}
+
+/** The sweep saw a plane under the number, at the airports it names, if any. */
+function seen(pair: string, day: number, from: string | null = null, to: string | null = null) {
+  const t = at(day, LEAVES[pair]);
+  const landed = t + 2 * HOUR;
+  db.query(
+    `INSERT INTO adsb_flight_draws
+       (flight_number, tail_number, first_seen, last_seen, origin, destination, landed_at)
+     VALUES (?, ?, ?, ?, ?, ?, ?)`
+  ).run(FN, PLAIN, t, landed, from, to, to && landed);
 }
 
 /** The log as it stands at `now`: 330 other numbers, a third of them on other
@@ -168,6 +179,24 @@ describe("a number that lost the first half of its flight", () => {
     await names(5, [FIRST, SECOND, THIRD]);
   });
 
+  test("still names it where a plane was seen at its hour since, at no airport", async () => {
+    until(1);
+    for (let d = -5; d <= 1; d++) seen(FIRST, d);
+    network(at(1, 21));
+    await names(5, [FIRST, SECOND, THIRD]);
+  });
+
+  test("and where the plane down for it since was taken off again", async () => {
+    until(1);
+    const dep = at(1, LEAVES[FIRST]);
+    log(FN, FIRST, dep, STARLINK);
+    db.query(
+      "UPDATE flight_assignment_log SET withdrawn_at = ? WHERE flight_number = ? AND departure_time = ?"
+    ).run(dep - HOUR, FN, dep);
+    network(at(1, 21));
+    await names(5, [FIRST, SECOND, THIRD]);
+  });
+
   test("names it where the airline moved no numbers", async () => {
     until(1);
     network(at(1, 21), false);
@@ -219,6 +248,15 @@ describe("asked the day before the move", () => {
     network(NOW);
     expect((await read(5)).legs).not.toContain(NEW);
   });
+});
+
+test("a plane that turned back says nothing of the number's routes", () => {
+  flies(FIRST, STARLINK, -7, -1);
+  flies(SECOND, PLAIN, -7, -1);
+  seen(FIRST, 0, "SFO", "SFO");
+  network(at(1, 21));
+  for (const pair of [FIRST, SECOND])
+    expect(leftSinceListed(reader(), FN, pair, null, at(1, 21))).toBeNull();
 });
 
 test("a leg from a renamed airport stays while the number flies it", async () => {
