@@ -565,6 +565,7 @@ import {
   planRoute,
   predictLeg,
   predictLegOrFlight,
+  pricedSinceMove,
   renumberedSince,
   restsOnFew,
   soleLeg,
@@ -6124,11 +6125,11 @@ function withMovedNote(
   date: string
 ): { movedNote?: string } {
   if (verdict.kind !== "prediction" || verdict.pred.n_observations === 0) return {};
-  if (verdict.pred.new_route_since) {
+  const nowSec = unixNow();
+  if (pricedSinceMove(reader, verdict.pred, date, nowSec)) {
     const few = fewFlightsNote(cfg, reader, verdict.pred, verdict.leg);
     return few ? { movedNote: few } : {};
   }
-  const nowSec = unixNow();
   // On the leg that priced the odds, the number may have flown since on another.
   const left = leftLegNote(cfg, reader, verdict.normalized, verdict.leg?.pricedLeg, date);
   if (left) return { movedNote: left };

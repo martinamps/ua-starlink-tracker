@@ -7165,12 +7165,15 @@ export function leftSinceListed(
   const [origin, destination] = pair.split("-");
   const by = date ?? departureLocalDate(origin, nowSec);
   const fresh = newPairs(reader, flightNumber, nowSec);
-  const move = fresh.size > 0 && !fresh.has(pair) ? moveToPrice(reader, nowSec)?.day : null;
-  const day = move && by >= move ? move : movedSinceListed(reader, flightNumber, pair, by, nowSec);
+  const last = fresh.size > 0 ? moveToPrice(reader, nowSec)?.day : null;
+  const leftLast = !!last && !fresh.has(pair) && by >= last;
+  // On its new route it stays until the next move, of which that route says nothing.
+  if (last && !leftLast && !nextMove(reader, last, by, nowSec)) return null;
+  const day = leftLast ? last : movedSinceListed(reader, flightNumber, pair, by, nowSec);
   if (!day) return null;
   const index = legIndex(reader);
   const elsewhere = [
-    ...[...fresh].map(pairLeg),
+    ...(leftLast ? [...fresh].map(pairLeg) : []),
     ...(index.legs.get(flightNumber) ?? [])
       .filter((l) => !l.withdrawn && l.dep_date >= day)
       .map((l) => ({ origin: l.departure_airport, destination: l.arrival_airport })),
@@ -7352,6 +7355,27 @@ function drawsSinceMove(
   return draws.length > 0 ? oncePerDeparture(draws.sort((a, b) => a.t - b.t)) : null;
 }
 
+/** The airline's next move, for a number priced since the last one, `last`, and
+ * a flight on `date`: null while the log shows none begun by then. Once a move
+ * begins it is the last one itself (lastMove), so a later day that has come is
+ * the second day of that one, not a move of its own. */
+function nextMove(reader: ScopedReader, last: string, date: string, nowSec: number): string | null {
+  const day = numbersMoved(reader, date, nowSec);
+  return day && day > last && day > isoDateDaysAgo(0, nowSec) ? day : null;
+}
+
+/** Whether `pred` rests on the number's flights since a move, and still does
+ * by `date`: with the next move, their route is one it may have left. */
+export function pricedSinceMove(
+  reader: ScopedReader,
+  pred: Pick<Prediction, "new_route_since">,
+  date: string,
+  nowSec: number
+): boolean {
+  const last = pred.new_route_since;
+  return !!last && !nextMove(reader, last, date, nowSec);
+}
+
 /** `pred` for a flight `daysOut` days ahead, leaned to its band's average
  * where the number may have moved to another route by then (renumberedSince). */
 function leanedAfterMove(
@@ -7360,10 +7384,9 @@ function leanedAfterMove(
   daysOut: number,
   nowSec: number
 ): Prediction {
-  // One priced on its flights since the move has nothing of the old route in it.
-  if (daysToProject(daysOut) === 0 || pred.n_observations === 0 || pred.new_route_since)
-    return pred;
+  if (daysToProject(daysOut) === 0 || pred.n_observations === 0) return pred;
   const date = isoDateDaysAgo(-daysOut, nowSec);
+  if (pricedSinceMove(reader, pred, date, nowSec)) return pred;
   const moved = renumberedSince(reader, pred.flight_number, date, nowSec);
   if (!moved) return pred;
   const band = legFleet(reader).band(pred.flight_number);
