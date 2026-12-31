@@ -7060,7 +7060,7 @@ function recentShare(reader: ScopedReader, band: LegClass, nowSec: number): numb
 const DAY_BEGUN_EVERYWHERE_SEC = 10 * 3600;
 
 /** Whether a sighting's airports, each where it names one, are a route's. */
-const seenOnRoute = (d: AdsbFlightDraw, pair: string): boolean => {
+const seenOnRoute = (d: Pick<AdsbFlightDraw, "origin" | "destination">, pair: string): boolean => {
   const [origin, destination] = pair.split("-");
   return (!d.origin || d.origin === origin) && (!d.destination || d.destination === destination);
 };
@@ -7176,36 +7176,59 @@ export function leftSinceListed(
   date: string | null,
   nowSec: number = unixNow()
 ): string | null {
-  const [origin, destination] = pair.split("-");
-  const by = date ?? departureLocalDate(origin, nowSec);
+  const by = date ?? departureLocalDate(pairLeg(pair).origin, nowSec);
   const fresh = newPairs(reader, flightNumber, nowSec);
   const last = fresh.size > 0 ? moveToPrice(reader, nowSec)?.day : null;
-  const leftLast = !!last && !fresh.has(pair) && by >= last;
-  // On its new route it stays until the next move, of which that route says nothing.
-  if (last && !leftLast && !nextMove(reader, last, by, nowSec)) return null;
+  // The next move can give it back a route the last one took, so from its day on
+  // the number is asked about as any other.
+  const settled = !!last && !nextMove(reader, last, by, nowSec);
+  const leftLast = settled && !fresh.has(pair) && by >= last;
+  if (settled && !leftLast) return null;
   const day = leftLast ? last : movedSinceListed(reader, flightNumber, pair, by, nowSec);
   if (!day) return null;
-  const index = legIndex(reader);
-  const elsewhere = [
-    ...(leftLast ? [...fresh].map(pairLeg) : []),
-    ...(index.legs.get(flightNumber) ?? [])
-      .filter((l) => !l.withdrawn && l.dep_date >= day)
-      .map((l) => ({ origin: l.departure_airport, destination: l.arrival_airport })),
-    ...placedSightings(index, flightNumber, nowSec).filter((d) => flewSince(d, day)),
-  ];
+  const flown = leftLast ? [...fresh].map(pairLeg) : [];
+  return fliesElsewhere(reader, flightNumber, pair, day, flown, nowSec) ? day : null;
+}
+
+/** Whether the number is known from `day` on, or on one of the `more` legs, on
+ * a route that doesn't connect with `pair`, and holds no plane for the pair. */
+function fliesElsewhere(
+  reader: ScopedReader,
+  flightNumber: string,
+  pair: string,
+  day: string,
+  more: readonly Leg[],
+  nowSec: number
+): boolean {
+  const { origin, destination } = pairLeg(pair);
+  const legs = legIndex(reader).legs.get(flightNumber) ?? [];
+  const elsewhere = [...more, ...routesSince(reader, flightNumber, day, legs, nowSec)];
   const placed = elsewhere.some((r) => r.origin && r.destination);
   const connects = elsewhere.some((r) => r.destination === origin || r.origin === destination);
-  if (!placed || connects) return null;
+  if (!placed || connects) return false;
   // The live schedule can hold a plane for it here that the log hasn't yet.
   const edge = edgeKey(
     slotFlightKey(flightNumber, reader.scope) ?? flightNumber,
     origin,
     destination
   );
-  return scheduledRows(reader).some((r) => r.edge === edge && (r.localDate ?? "") >= day)
-    ? null
-    : day;
+  return !scheduledRows(reader).some((r) => r.edge === edge && (r.localDate ?? "") >= day);
 }
+
+/** The routes the number is known on from `day` on: those of `legs`, flown or
+ * to come, and of its placed sightings, some of which name one end alone. */
+const routesSince = (
+  reader: ScopedReader,
+  flightNumber: string,
+  day: string,
+  legs: ReadonlyArray<PastLeg | RouteFlightLeg>,
+  nowSec: number
+): Array<Pick<AdsbFlightDraw, "origin" | "destination">> => [
+  ...legs
+    .filter((l) => !l.withdrawn && l.dep_date >= day)
+    .map((l) => ({ origin: l.departure_airport, destination: l.arrival_airport })),
+  ...placedSightings(legIndex(reader), flightNumber, nowSec).filter((d) => flewSince(d, day)),
+];
 
 /** A move whose numbers are priced on their flights since. */
 interface PricedMove {
@@ -7246,7 +7269,147 @@ const legsAroundMove = (
   ...(index.legs.get(flightNumber) ?? []),
 ];
 
+/**
+ * The airline's moves that the routes of a flight are read by, oldest first:
+ * the last one, for as long as its numbers are priced on their flights since
+ * (moveToPrice), and one that the log sees coming (nextMove).
+ */
+function movesInForce(reader: ScopedReader, nowSec: number): PricedMove[] {
+  const last = moveToPrice(reader, nowSec);
+  const coming = last
+    ? nextMove(reader, last.day, "9999-12-31", nowSec)
+    : numbersMoved(reader, "9999-12-31", nowSec);
+  return [...(last ? [last] : []), ...(coming ? [{ day: coming, past: new Map() }] : [])];
+}
+
+/** Whether we know the number on `pair` only from before the move, for a flight
+ * on `date` (null: today) that is on or after its day. */
+function onlyBefore(
+  reader: ScopedReader,
+  flightNumber: string,
+  pair: string,
+  date: string | null,
+  move: PricedMove,
+  nowSec: number
+): boolean {
+  if ((date ?? departureLocalDate(pairLeg(pair).origin, nowSec)) < move.day) return false;
+  const legs = legsAroundMove(legIndex(reader), move, flightNumber);
+  return !routesSince(reader, flightNumber, move.day, legs, nowSec).some((r) =>
+    seenOnRoute(r, pair)
+  );
+}
+
+/** onlyBefore, for any move in force. movedSinceListed, which the plans and
+ * lists ask, holds for the first days of a move. */
+export const onlyKnownBeforeMove = (
+  reader: ScopedReader,
+  flightNumber: string,
+  pair: string,
+  date: string | null,
+  nowSec: number
+): boolean =>
+  movesInForce(reader, nowSec).some((m) => onlyBefore(reader, flightNumber, pair, date, m, nowSec));
+
+/**
+ * The pairs a number flies on `date` (null: today), of the ones `held` for it,
+ * with the airline's moves of many numbers minded (movesInForce); as they came
+ * without one. The route cache holds a pair for a week after the number last
+ * flew it, and takes one two days before it first does.
+ * - Before the day of a move: without those it is known on only since.
+ * - From that day on: the ones its odds are for, where all are new to it
+ *   (newLegs); else without those it has left (as leftSinceListed says it).
+ * Where none of them is left, the ones we know it on for that side of the day.
+ */
+export function pairsOnDate(
+  reader: ScopedReader,
+  flightNumber: string,
+  held: readonly string[],
+  date: string | null,
+  nowSec: number = unixNow()
+): string[] {
+  return movesInForce(reader, nowSec).reduce(
+    (pairs, move) => pairsAround(reader, flightNumber, pairs, date, move, nowSec),
+    [...held]
+  );
+}
+
+function pairsAround(
+  reader: ScopedReader,
+  flightNumber: string,
+  held: string[],
+  date: string | null,
+  move: PricedMove,
+  nowSec: number
+): string[] {
+  const { day } = move;
+  const ahead = date !== null && date < day;
+  const priced = !ahead && move === moveToPrice(reader, nowSec);
+  const fresh = priced ? newLegs(reader, flightNumber, [], nowSec).map(pairOfLeg) : [];
+  if (fresh.length > 0) {
+    const flown = held.filter((pair) => fresh.includes(pair));
+    return [...flown, ...fresh.filter((pair) => !flown.includes(pair))];
+  }
+  const legs = legsAroundMove(legIndex(reader), move, flightNumber);
+  const since = placedPairs(routesSince(reader, flightNumber, day, legs, nowSec));
+  const had = pairsHad(reader, flightNumber, move, nowSec);
+  const early = (pair: string) => (date ?? departureLocalDate(pairLeg(pair).origin, nowSec)) < day;
+  const kept = held.filter((pair) =>
+    early(pair)
+      ? had.size === 0 || had.has(pair) || !since.includes(pair)
+      : !onlyBefore(reader, flightNumber, pair, date, move, nowSec) ||
+        !fliesElsewhere(reader, flightNumber, pair, day, since.map(pairLeg), nowSec)
+  );
+  return kept.length > 0 ? kept : [...(ahead || held.some(early) ? had : new Set(since))];
+}
+
 const NO_PAIRS: ReadonlySet<string> = new Set();
+
+/** The pairs `d` names both ends of. */
+const placedPairs = (
+  draws: ReadonlyArray<Pick<AdsbFlightDraw, "origin" | "destination">>
+): string[] =>
+  draws.filter((d) => d.origin && d.destination).map((d) => `${d.origin}-${d.destination}`);
+
+/** The pairs a number had in the weeks before the move: logged, sighted at both
+ * ends, or held by the route cache. */
+function pairsHad(
+  reader: ScopedReader,
+  flightNumber: string,
+  move: PricedMove,
+  nowSec: number
+): ReadonlySet<string> {
+  const index = legIndex(reader);
+  const { day } = move;
+  const lately = Date.parse(`${day}T00:00:00Z`) / 1000 - CACHE_RECURRING_FRESH_SEC;
+  return new Set([
+    ...legsAroundMove(index, move, flightNumber)
+      .filter((l) => !l.withdrawn && l.dep_date < day)
+      .map(pairOf),
+    ...placedPairs(
+      placedSightings(index, flightNumber, nowSec).filter(
+        (d) => d.first_seen >= lately && !flewSince(d, day)
+      )
+    ),
+    ...(index.heldBefore?.(flightNumber, day) ?? []),
+  ]);
+}
+
+/** pairsHad, for a flight on a `date` before the airline's last move of many
+ * numbers (moveToPrice). Null for any other flight, and for a number we know no
+ * earlier route of. Until a move has begun, the odds are still the old routes'. */
+function pairsBeforeMove(
+  reader: ScopedReader,
+  flightNumber: string,
+  date: string | null | undefined,
+  nowSec: number
+): ReadonlySet<string> | null {
+  const move = date ? moveToPrice(reader, nowSec) : null;
+  if (!move || !date || date >= move.day) return null;
+  const had = pairsHad(reader, flightNumber, move, nowSec);
+  return had.size > 0 ? had : null;
+}
+
+const pairOfLeg = (l: Leg) => `${l.origin}-${l.destination}`;
 
 const planeOnLeg = (
   l: Pick<RouteFlightLeg, "tail_number" | "departure_airport" | "departure_time">
@@ -7285,19 +7448,10 @@ function newPairs(reader: ScopedReader, flightNumber: string, nowSec: number): R
   const { day } = move;
   const known = index.newPairs.get(flightNumber);
   if (known) return known;
-  const legs = legsAroundMove(index, move, flightNumber).filter((l) => !l.withdrawn);
-  const sightings = placedSightings(index, flightNumber, nowSec);
   const logged = legsSinceMove(reader, flightNumber, move, nowSec);
-  const since = sightings.filter((d) => flewSince(d, day));
-  const placed = (of: readonly AdsbFlightDraw[]) =>
-    of.filter((d) => d.origin && d.destination).map((d) => `${d.origin}-${d.destination}`);
-  const lately = Date.parse(`${day}T00:00:00Z`) / 1000 - CACHE_RECURRING_FRESH_SEC;
-  const had = new Set([
-    ...legs.filter((l) => l.dep_date < day).map(pairOf),
-    ...placed(sightings.filter((d) => d.first_seen >= lately && !flewSince(d, day))),
-    ...(index.heldBefore?.(flightNumber, day) ?? []),
-  ]);
-  const flies = [...new Set([...logged.map(pairOf), ...placed(since)])];
+  const since = placedSightings(index, flightNumber, nowSec).filter((d) => flewSince(d, day));
+  const had = pairsHad(reader, flightNumber, move, nowSec);
+  const flies = [...new Set([...logged.map(pairOf), ...placedPairs(since)])];
   const fresh = flies.filter(
     (pair) => !had.has(pair) && departureLocalDate(pair.split("-")[0], nowSec) >= day
   );
@@ -8405,13 +8559,26 @@ function departedPairs(legs: readonly RouteFlightLeg[], nowSec: number): string[
  * assignment log, which keeps about a week, so a number that changed route
  * reads only its new one. One pair for most numbers, two or three for a
  * through flight; none for a number not flown that week.
+ *
+ * With `before` (pairsBeforeMove), the ones of those it had by then, or where
+ * the log's week holds only new ones, the older ones that have odds.
  */
 function currentLegs(
   reader: ScopedReader,
   flightNumber: string,
-  nowSec?: number
+  nowSec?: number,
+  before?: ReadonlySet<string> | null
 ): Array<{ origin: string; destination: string }> {
-  return flownPairs(reader, flightNumber, nowSec).map((p) => {
+  let pairs = flownPairs(reader, flightNumber, nowSec);
+  if (before) {
+    pairs = pairs.filter((pair) => before.has(pair));
+    if (pairs.length === 0)
+      pairs = [...before].filter((pair) => {
+        const [origin, destination] = pair.split("-");
+        return predictLeg(reader, flightNumber, origin, destination, nowSec) !== null;
+      });
+  }
+  return pairs.map((p) => {
     const [origin, destination] = p.split("-");
     return { origin, destination };
   });
@@ -8433,14 +8600,17 @@ function currentLegs(
  * leave none, where only sightings hold the new one.
  * In the order they left on the last day it holds them all: nothing else says
  * which half of an out-and-back number (ORD-DEN-ORD) is flown first.
+ * For a flight on a `date` before that move, the ones it flew until then.
  */
 export function legsFlownNow(
   reader: ScopedReader,
   flightNumber: string,
-  nowSec = Math.floor(Date.now() / 1000)
+  nowSec = Math.floor(Date.now() / 1000),
+  date?: string | null
 ): Leg[] {
-  const current = currentLegs(reader, flightNumber, nowSec).filter(
-    (l) => !leftSinceListed(reader, flightNumber, `${l.origin}-${l.destination}`, null, nowSec)
+  const before = pairsBeforeMove(reader, flightNumber, date, nowSec);
+  const current = currentLegs(reader, flightNumber, nowSec, before).filter(
+    (l) => before || !leftSinceListed(reader, flightNumber, pairOfLeg(l), null, nowSec)
   );
   if (current.length < 2) return current;
   const rows = legIndex(reader).legs.get(flightNumber) ?? [];
@@ -8522,18 +8692,24 @@ function newLegs(
  * those come first (newPairs): one of them may only be planned yet, or seen,
  * and an old one beside them can stay on the page, as the two connect
  * (leftSinceListed). It is flown again on 1 to 9 dates in 100.
+ *
+ * A flight on a `date` before the move is on one of the old routes, also when
+ * asked about after it (pairsBeforeMove). Past the log's week we may hold no
+ * odds of those: it then has no legs here, and gets the number's own odds.
  */
 export function askedLegs(
   reader: ScopedReader,
   flightNumber: string,
   origin: string | null | undefined,
   destination: string | null | undefined,
-  nowSec?: number
+  nowSec = unixNow(),
+  date?: string | null
 ): Array<{ origin: string; destination: string }> {
   if (origin && destination) return [{ origin, destination }];
-  const flown = legsFlownNow(reader, flightNumber, nowSec);
-  const held = currentLegs(reader, flightNumber, nowSec);
-  const since = newLegs(reader, flightNumber, flown, nowSec);
+  const before = pairsBeforeMove(reader, flightNumber, date, nowSec);
+  const flown = legsFlownNow(reader, flightNumber, nowSec, date);
+  const held = currentLegs(reader, flightNumber, nowSec, before);
+  const since = before ? [] : newLegs(reader, flightNumber, flown, nowSec);
   const onEnd = (legs: Leg[]) =>
     legs.filter(
       (l) => (!origin || l.origin === origin) && (!destination || l.destination === destination)
@@ -8554,9 +8730,10 @@ export function soleLeg(
   flightNumber: string,
   origin: string | null | undefined,
   destination: string | null | undefined,
-  nowSec?: number
+  nowSec?: number,
+  date?: string | null
 ): { origin: string; destination: string } | null {
-  const legs = askedLegs(reader, flightNumber, origin, destination, nowSec);
+  const legs = askedLegs(reader, flightNumber, origin, destination, nowSec, date);
   if (legs.length !== 1) return null;
   const [leg] = legs;
   const onLeg =
@@ -8669,15 +8846,17 @@ function oncePerDeparture(draws: readonly LegDraw[]): LegDraw[] {
  * history.
  * The flight page (dated and undated), /api/predict-flight, the planner's
  * edges and baseline, predict_route and MCP predict_flight all ask here.
+ * `date`: the flight's, where the ask names one (askedLegs).
  */
 export function predictLegOrFlight(
   reader: ScopedReader,
   flightNumber: string,
   origin?: string | null,
   destination?: string | null,
-  nowSec?: number
+  nowSec?: number,
+  date?: string | null
 ): Prediction {
-  const leg = oddsLeg(reader, flightNumber, origin, destination, nowSec);
+  const leg = oddsLeg(reader, flightNumber, origin, destination, nowSec, date);
   return leg ? legAsPrediction(leg) : predictFlight(reader, flightNumber);
 }
 
@@ -8691,9 +8870,10 @@ export function oddsLeg(
   flightNumber: string,
   origin?: string | null,
   destination?: string | null,
-  nowSec?: number
+  nowSec?: number,
+  date?: string | null
 ): LegPrediction | null {
-  const legs = askedLegs(reader, flightNumber, origin, destination, nowSec);
+  const legs = askedLegs(reader, flightNumber, origin, destination, nowSec, date);
   return legsPrediction(reader, flightNumber, legs, nowSec);
 }
 
@@ -8708,10 +8888,11 @@ export function oddsFamilies(
   destination?: string | null,
   nowSec = Math.floor(Date.now() / 1000),
   /** What a plane is summed under, where not its family. */
-  labelOf?: DrawLabel
+  labelOf?: DrawLabel,
+  date?: string | null
 ): Map<string, number> {
   if (reader.scope === "ALL") return new Map();
-  const legs = askedLegs(reader, flightNumber, origin, destination, nowSec);
+  const legs = askedLegs(reader, flightNumber, origin, destination, nowSec, date);
   if (!legsPrediction(reader, flightNumber, legs, nowSec)) {
     return numberFamilies(reader, flightNumber, nowSec, labelOf);
   }
@@ -8746,14 +8927,14 @@ export function oddsConversion(
   if (reader.scope === "ALL") return null;
   const convs = conversionsFor(reader.scope);
   if (convs.length === 0) return null;
-  const legs = askedLegs(reader, flightNumber, origin, destination, nowSec);
+  const legs = askedLegs(reader, flightNumber, origin, destination, nowSec, day);
   if (!convs.some((c) => legs.some((l) => onConversionRoute(c, l.origin, l.destination)))) {
     return null;
   }
   return conversionOnFlight(
     reader.scope,
     legs,
-    families ?? oddsFamilies(reader, flightNumber, origin, destination, nowSec),
+    families ?? oddsFamilies(reader, flightNumber, origin, destination, nowSec, undefined, day),
     day,
     new Date(nowSec * 1000).toISOString().slice(0, 10)
   );
@@ -8784,10 +8965,11 @@ export function oddsSubfleet(
   nowSec = Math.floor(Date.now() / 1000)
 ): SubfleetOnRoute | null {
   if (reader.scope === "ALL") return null;
-  const legs = askedLegs(reader, flightNumber, origin, destination, nowSec);
+  const legs = askedLegs(reader, flightNumber, origin, destination, nowSec, day);
   const on = subfleetOnRoutes(reader.scope, legs, day, (from) => departureLocalDate(from, nowSec));
   if (!on) return null;
-  const flown = currentLegs(reader, flightNumber, nowSec);
+  const before = pairsBeforeMove(reader, flightNumber, day, nowSec);
+  const flown = currentLegs(reader, flightNumber, nowSec, before);
   const flies = (l: { origin: string; destination: string }) =>
     l.origin === on.origin && l.destination === on.destination;
   if (flown.length > 0 && !flown.some(flies)) return null;
@@ -8809,9 +8991,9 @@ export function oddsSubfleet(
       );
     if (!seen) return null;
   }
-  const weights = oddsFamilies(reader, flightNumber, origin, destination, nowSec, (tail, family) =>
-    inSubfleet(tail, family) ? "subfleet" : tails.get(tail)?.equipped ? "equipped" : "unequipped"
-  );
+  const label = (tail: string, family: string) =>
+    inSubfleet(tail, family) ? "subfleet" : tails.get(tail)?.equipped ? "equipped" : "unequipped";
+  const weights = oddsFamilies(reader, flightNumber, origin, destination, nowSec, label, day);
   const all = [...weights.values()].reduce((sum, w) => sum + w, 0);
   if (all === 0) return on;
   const share = (label: string) => (weights.get(label) ?? 0) / all;

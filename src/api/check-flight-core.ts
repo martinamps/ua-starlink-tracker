@@ -1406,7 +1406,7 @@ export async function resolveFlightVerdict(
   // lowered odds expected two, the usual ones five.
   if (verdict.kind !== "prediction" || asked.predict || verdict.planeNamed) return verdict;
   const ask = verdict.leg?.match === "unscoped" ? undefined : asked.leg;
-  const legs = askedLegs(reader, verdict.normalized, ask?.origin, ask?.destination, now);
+  const legs = askedLegs(reader, verdict.normalized, ask?.origin, ask?.destination, now, date);
   return {
     ...verdict,
     ...oddsWithoutPlane(reader, verdict.pred, verdict.normalized, legs, date, now),
@@ -1845,7 +1845,7 @@ async function usualVerdict(
   // priced it. A stubbed predictor pins the per-number path in tests.
   const pricedLeg =
     verdict.kind === "prediction" && !deps.predict
-      ? soleLeg(reader, normalized, leg.origin, leg.destination, now)
+      ? soleLeg(reader, normalized, leg.origin, leg.destination, now, date)
       : null;
   const legPred = pricedLeg
     ? predictLeg(reader, normalized, pricedLeg.origin, pricedLeg.destination, now)
@@ -3157,7 +3157,7 @@ async function verdictFromRows(
   const predict =
     deps.predict ??
     ((r: ScopedReader, fn: string) =>
-      predictLegOrFlight(r, fn, leg?.origin ?? null, leg?.destination ?? null, now));
+      predictLegOrFlight(r, fn, leg?.origin ?? null, leg?.destination ?? null, now, date));
   const pred = predict(reader, normalized);
   const partnerNote = ownLive ? null : partnerOddsNote(normalized);
   return {
