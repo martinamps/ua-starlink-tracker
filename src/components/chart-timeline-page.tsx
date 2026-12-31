@@ -120,7 +120,7 @@ export default function ChartTimelinePage({
     const def = typeName.get(family);
     if (!def) return <>{family}</>;
     const name = counted ? afterCount(def.short) : def.short;
-    return typePages.includes(def.slug) ? (
+    return def.slug && typePages.includes(def.slug) ? (
       <a href={`/fleet/${def.slug}`} className={LINK}>
         {name}
       </a>

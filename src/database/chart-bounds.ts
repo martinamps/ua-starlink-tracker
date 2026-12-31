@@ -65,6 +65,8 @@ export type ChartRejectReason =
   | "date_old"
   | "date_backwards"
   | "count_invalid"
+  | "type_unknown"
+  | "type_twice"
   | "type_size"
   | "types_left_out"
   | "connected_jump";
