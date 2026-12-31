@@ -319,7 +319,7 @@ describe("the methodology page", () => {
     expect(text).toContain("How often a planned plane changes");
     expect(text).toContain("We measured this from Dec 13 to Dec 25, 2026:");
     expect(text).toContain(
-      "For a 737 MAX 8, 737 MAX 9, 737-800 or 737-900 planned without Starlink, 12 to 48 hours ahead,"
+      "For a flight planned 12 to 48 hours ahead on a 737 MAX 8, 737 MAX 9, 737-800 or 737-900 without Starlink,"
     );
     expect(text).toContain("the schedule and the flights of Dec 14 to Dec 25, 2026");
     expect(text).toContain("for 60 days after the last day they cover");

@@ -224,11 +224,11 @@ describe("tool descriptions per host", () => {
     expect(tool(as.tools, "plan_starlink_itinerary")).not.toContain("PRIMARY TRAVEL-PLANNING TOOL");
     expect(tool(as.tools, "predict_flight_starlink")).toContain("an Alaska Airlines flight number");
     const init = await rpc("AS", "initialize");
-    expect(init.instructions).not.toContain("EMBED a markdown table");
+    expect(init.instructions).not.toContain("RENDER THE TABLE");
     expect(init.instructions).not.toContain("multi-stop, coverage ratio");
 
     const ua = await rpc("UA", "initialize");
-    expect(ua.instructions).toContain("EMBED a markdown table");
+    expect(ua.instructions).toContain("RENDER THE TABLE");
     const hub = await rpc("ALL", "tools/list");
     expect(tool(hub.tools, "check_flight")).toContain("tracked-airline flight number");
     const fnHint = hub.tools.find((t: { name: string }) => t.name === "check_flight").inputSchema
