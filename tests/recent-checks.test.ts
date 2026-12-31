@@ -429,6 +429,32 @@ describe("the change note", () => {
     );
   });
 
+  test("a plane we called planned was no yes", () => {
+    const planned: Seen = { ...yes("N37529"), planned: true };
+    expect(changeNote(planned, no("N4VIA"), WHEN)).toBe(
+      "Changed since you checked on Nov 25: the plane was N37529, now N4VIA; a Starlink plane was planned."
+    );
+    expect(changeNote({ ...planned, tone: "partial" }, no("N37529"), WHEN)).toBe(
+      "Changed since you checked on Nov 25: a Starlink plane was planned for some of its legs."
+    );
+    // The same plane, close enough to its departure to be a yes, is no news.
+    expect(changeNote(planned, yes("N37529"), WHEN)).toBeNull();
+    // Alaska's listed planes keep the words that are true of both their answers.
+    const listed: Seen = { ...planned, tone: "likely_yes" };
+    expect(changeNote(listed, no("N37529"), WHEN)).toBe(
+      "Changed since you checked on Nov 25: a plane on our Starlink list was down to fly it."
+    );
+  });
+
+  test("a plan is kept as one, and a row from before plans were kept still reads", () => {
+    const store = memoryStore();
+    rememberCheck(store, check("UA1932", SOON, { seen: { ...yes(), planned: true } }), now);
+    rememberCheck(store, check("UA500"), now);
+    expect(readRecent(store).map((c) => c.seen)).toEqual([yes(), { ...yes(), planned: true }]);
+    const odd = { ...check("UA1932"), at: now, seen: { ...yes(), planned: "yes" } };
+    expect(readRecent(memoryStore(JSON.stringify([odd])))).toEqual([]);
+  });
+
   test("an aircraft unnamed on either side is never called a different one", () => {
     expect(changeNote({ ...no(), tails: [] }, no("N4VIA"), WHEN)).toBeNull();
     expect(changeNote(no("N4VIA"), { ...no(), tails: [] }, WHEN)).toBeNull();
@@ -932,7 +958,10 @@ describe("a row's answer", () => {
         firm: answer.firm,
         tails: answer.tails,
         headline: answer.headline,
+        ...(answer.planned ? { planned: true } : {}),
       });
+      // Kept as planned where the headline calls it so, and nowhere else.
+      expect(answer.planned === true).toBe(answer.headline.includes("a Starlink plane planned"));
     }
   );
 

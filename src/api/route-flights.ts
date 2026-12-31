@@ -152,7 +152,8 @@ export interface RouteFlightHistory {
     starlink: boolean;
     /** Counted on a listing our checks haven't verified. */
     probably?: true;
-    /** We hold neither its type nor a reading of its Wi-Fi. */
+    /** We hold neither its type nor a reading of its Wi-Fi, or its own page
+     * says neither yes nor no (reader.getUnconfirmedListing). */
     unconfirmed?: true;
     /** Last seen on it too long before departure to say it flew, as an
      * assignment's label tells it (seenNearDeparture). */
@@ -635,7 +636,7 @@ export function legHistory(
   zone: string | undefined,
   nowSec: number,
   unverified: ReadonlySet<string> = new Set(),
-  unread: ReadonlySet<string> = new Set()
+  isOpen: (tail: string) => boolean = () => false
 ): RouteFlightHistory {
   const localDate = (t: number) => (zone ? zonedIsoDate(t, zone) : isoDateDaysAgo(0, t));
   const from = nowSec - HISTORY_WEEKS * WEEK_SEC;
@@ -662,7 +663,7 @@ export function legHistory(
         type: d.type ? aircraftName(d.type) : null,
         starlink: d.equipped,
         ...(d.equipped && unverified.has(d.tail) ? { probably: true as const } : {}),
-        ...(!d.equipped && unread.has(d.tail) ? { unconfirmed: true as const } : {}),
+        ...(!d.equipped && isOpen(d.tail) ? { unconfirmed: true as const } : {}),
         ...(d.assigned ? { assigned: true as const } : {}),
       })),
     last_14_days: tally(past.filter((d) => d.t > nowSec - TREND_RECENT_DAYS * DAY_SEC)),
@@ -782,6 +783,8 @@ export function buildRouteFlightBoard(
   const today = localDate(nowSec);
   const unverified = reader.getUnverifiedTails();
   const unread = reader.getUnreadUntypedTails();
+  const isOpen = (tail: string) =>
+    unread.has(tail) || reader.getUnconfirmedListing(tail, nowSec) !== null;
   const rebuilt =
     conversionsFor(cfg.code).find((c) => onConversionRoute(c, origin, destination)) ?? null;
   let chartDate: string | null = null;
@@ -867,7 +870,7 @@ export function buildRouteFlightBoard(
       ...odds.since_move,
       n_effective: odds.n_effective,
       trend: odds.trend,
-      history: odds.draws?.length ? legHistory(odds.draws, zone, nowSec, unverified, unread) : null,
+      history: odds.draws?.length ? legHistory(odds.draws, zone, nowSec, unverified, isOpen) : null,
       confidence: odds.confidence,
       basis: odds.basis,
       enough_history: odds.enough_history,

@@ -401,6 +401,13 @@ describe("a flight on a plane whose page says neither yes nor no", () => {
     expect(event).not.toMatch(FLAT_NO);
   });
 
+  test.each(OPEN)("%s: the latest flights on the pair's page", async (_name, k) => {
+    const page = visible((await bodyOf(app, "/routes/SFO-DEN", HUB)).text);
+    const past = page.match(new RegExp(`${k.tail} 737-900 [?·] [^?·]{0,30}`, "g")) ?? [];
+    expect(past.length).toBeGreaterThan(0);
+    for (const row of past) expect(row).toContain("? Starlink not confirmed");
+  });
+
   test.each(OPEN)("%s: the assistants and the hub", async (_name, k) => {
     for (const name of ["check_flight", "predict_flight_starlink"]) {
       const said = await tool(name, { flight_number: k.flight, date: DATE });

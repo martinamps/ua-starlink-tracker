@@ -657,7 +657,10 @@ describe("feed agrees with check-flight without its own FR24 call (synthetic)", 
     updateFlights(db, "N64809", [leg("UA675", "ORD", "MSP", ordDep)]);
     const ics = await bodyOf(createApp(db), `/cal/UA675/${date}.ics`, UA_HOST);
     expectWellFormedIcs(ics.text);
-    expect(prop(ics.text, "SUMMARY")).toContain("Starlink ✅ ORD→MSP\\, DEN→ORD unknown · N64809");
+    // The page gives the open leg its odds, so the entry does too.
+    expect(prop(ics.text, "SUMMARY")).toMatch(
+      /Starlink ✅ ORD→MSP\\, DEN→ORD \d+% chance · N64809/
+    );
     expect(prop(ics.text, "DESCRIPTION")).toContain(
       "Not the whole flight: the yes is for ORD → MSP\\;"
     );
@@ -732,8 +735,8 @@ describe("feed agrees with check-flight without its own FR24 call (synthetic)", 
     updateFlights(db, "N64809", [leg("UA675", "ORD", "MSP", ordDep)]);
     const ics = await bodyOf(createApp(db), `/cal/UA675/${date}.ics`, UA_HOST);
     expectWellFormedIcs(ics.text);
-    expect(prop(ics.text, "SUMMARY")).toContain(
-      "Starlink ✅ ORD→MSP\\, DEN→ORD unknown if flown · N64809"
+    expect(prop(ics.text, "SUMMARY")).toMatch(
+      /Starlink ✅ ORD→MSP\\, DEN→ORD \d+% chance if flown · N64809/
     );
   });
 

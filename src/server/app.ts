@@ -213,7 +213,6 @@ import {
   legFilter,
   legNote,
   legOffRoute,
-  legPairKey,
   legPrefix,
   legSubject,
   legsHeldTogether,
@@ -263,6 +262,7 @@ import {
   oddsFromLatestFlights,
   samePair,
 } from "../api/latest-flights";
+import { pricedLegs } from "../api/leg-odds";
 import { doubtsByTail, likelyDoubt, listOnlyOf } from "../api/listed-doubt";
 import { type LookupAsker, asLookupAsker, lookupShareKey } from "../api/lookup-budget";
 import {
@@ -6241,41 +6241,17 @@ async function pageLegOdds(
   date: string | null
 ): Promise<LegOdds[]> {
   if (!cfg.flightHistoryModel || leg || !one?.n_observations) return [];
-  try {
-    const now = unixNow();
-    const flown = legsFlownNow(reader, flightNumber, now);
-    if (flown.length < 2) return [];
-    // By the codes its own page reads: a renamed airport's two are one.
-    const legs = flown
-      .map((l) => ({
-        origin: normalizeAirportCode(l.origin) ?? l.origin,
-        destination: normalizeAirportCode(l.destination) ?? l.destination,
-      }))
-      .filter((l, i, all) => all.findIndex((o) => legPairKey(o) === legPairKey(l)) === i);
-    if (legs.length < 2) return [];
-    const priced: LegOdds[] = [];
-    for (const l of legs) {
-      const own = date
-        ? await ownPageOdds(cfg, reader, date, flightNumber, l, now)
-        : permalinkPrediction(reader, cfg, flightNumber, l);
-      priced.push({
-        ...l,
-        probability: own?.probability ?? null,
-        n_observations: own?.n_observations ?? 0,
-        ...(own && "usual" in own ? { usual: own.usual } : {}),
-        ...(own && "fewNote" in own ? { fewNote: own.fewNote } : {}),
-      });
-    }
-    return !date ||
-      legsApart(one.probability, priced) ||
-      legsApart(one.usual ?? one.probability, usualLegOdds(priced))
-      ? inTravelOrder(priced)
-      : [];
-  } catch (err) {
-    // The odds stand without their legs'.
-    logError(`Leg odds failed for ${flightNumber}`, err);
-    return [];
-  }
+  const now = unixNow();
+  const priced = await pricedLegs(reader, flightNumber, now, (l) =>
+    date
+      ? ownPageOdds(cfg, reader, date, flightNumber, l, now)
+      : permalinkPrediction(reader, cfg, flightNumber, l)
+  );
+  return !date ||
+    legsApart(one.probability, priced) ||
+    legsApart(one.usual ?? one.probability, usualLegOdds(priced))
+    ? priced
+    : [];
 }
 
 /**

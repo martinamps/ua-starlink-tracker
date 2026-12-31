@@ -61,6 +61,9 @@ export interface Seen {
   firm: boolean;
   /** The aircraft it named, sorted; empty when it named none. */
   tails: string[];
+  /** A Starlink plane that the page called planned, no yes: such planes are
+   * often swapped. Absent in rows kept before it was. */
+  planned?: true;
   /** A forecast's figure as it was printed ("74%", "≥40%"); absent for a firm
    * answer, and in rows kept before figures were. */
   odds?: string;
@@ -137,6 +140,7 @@ const isSeen = (v: unknown): v is Seen => {
     Array.isArray(s.tails) &&
     s.tails.length <= MAX_TAILS &&
     s.tails.every((t) => typeof t === "string" && TAIL_RE.test(t)) &&
+    (s.planned === undefined || s.planned === true) &&
     (s.odds === undefined || (typeof s.odds === "string" && ODDS_RE.test(s.odds)))
   );
 };
@@ -145,6 +149,7 @@ const copySeen = (s: Seen): Seen => ({
   tone: s.tone,
   firm: s.firm,
   tails: [...s.tails],
+  ...(s.planned ? { planned: true as const } : {}),
   ...(s.odds ? { odds: s.odds } : {}),
 });
 
@@ -333,6 +338,13 @@ const WAS: Record<string, string> = {
   unknown: "we weren't sure yet",
 };
 
+/** What a firm answer said before; null for one with no word of its own. */
+function firmWas({ tone, planned }: Seen): string | null {
+  // On our list alone: WAS_LIKELY is true of a planned one too.
+  if (!planned || tone === "likely_yes") return WAS[tone] ?? null;
+  return `a Starlink plane was planned${tone === "partial" ? " for some of its legs" : ""}`;
+}
+
 /** A forecast's tier, for a row kept before figures were. */
 const WAS_FORECAST: Record<string, string> = {
   yes: "the answer was a yes",
@@ -393,13 +405,14 @@ export function changeNote(prev: Seen, now: Seen, when: string, hub = false): st
   // More or fewer aircraft named is a leg added, dropped or answered
   // differently, which is not a plane changed: only the names are certain.
   const sameCount = prev.tails.length === now.tails.length;
+  const was = moved ? firmWas(prev) : null;
   const said = [
     ...(swapped
       ? [
           `${sameCount ? "the plane was" : "the answer named"} ${planes(prev.tails)}, now ${planes(now.tails)}`,
         ]
       : []),
-    ...(moved && WAS[prev.tone] ? [WAS[prev.tone]] : []),
+    ...(was ? [was] : []),
   ];
   if (said.length === 0) return null;
   return `Changed since you checked ${when}: ${said.join("; ")}.`;
