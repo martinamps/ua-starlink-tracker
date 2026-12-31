@@ -574,7 +574,7 @@ function buildTools(scope: Scope) {
     : scope === "QR"
       ? `Returns YES or NO by the aircraft type scheduled (published ~6 days out), "Maybe" or a share where that type is only partly fitted or not confirmed or often swapped, and for other dates how often the number has flown a fitted type. ${ONLY_NO}`
       : cfg && !verifierReadsWifi(cfg)
-        ? `Returns YES if the assigned plane is of a type whose every aircraft has Starlink, LIKELY YES if it is listed as Starlink-equipped but not confirmed, NO if it is a Boeing 717, which has no WiFi, else ${sold ? "what the number tells: YES for AS800-999, the block of the A330s and A321neos, which all have it, ~0% for AS1000-1299, the block of the interisland 717s, or that we can't tell" : "what the aircraft type tells: often a probability, also for an assigned plane we don't list"}. ${ONLY_NO} Planes are assigned ~2 days out. ${LATER_DATES}`
+        ? `Returns YES if the assigned plane is of a type whose every aircraft has Starlink, LIKELY YES if it is listed as Starlink-equipped but not confirmed, NO if it is a Boeing 717, which has no WiFi, else ${sold ? "what the number tells: YES for AS800-999, the block of the A330s and A321neos, which all have it, unless we have seen another aircraft on that number, ~0% for AS1000-1299, the block of the interisland 717s, or that we can't tell" : "what the aircraft type tells: often a probability, also for an assigned plane we don't list"}. ${ONLY_NO} Planes are assigned ~2 days out. ${LATER_DATES}`
         : `Returns YES if the assigned plane is verified to have Starlink (${PLANNED}), PROBABLY if it is listed as Starlink-equipped but not yet verified, NO if it is verified to have none, ${UNSETTLED}, or a probability while we hold no assignment (they publish ~2 days out). ${ONLY_NO} ${LATER_DATES}`;
 
   const predictAnswers = planner
@@ -683,11 +683,9 @@ function buildTools(scope: Scope) {
     },
     {
       name: "predict_flight_starlink",
-      description: `Use when the user asks "will my flight have Starlink?" for a date too far out for an assigned plane, or with no date at all. ${
-        typesOnly
-          ? `This tool has no odds for ${withArticle(carrierAdj)} flight number: it says which aircraft types have Starlink. Use check_flight with the date instead. If the user gave no date, pass one about 10 days ahead: past the ~${QATAR_PUBLISHED_DAYS_FORWARD} published days it answers by the types the number usually flies.`
-          : `Returns how likely ${withArticle(carrierAdj)} flight number is to get a Starlink plane. ${predictAnswers}`
-      }`,
+      description: typesOnly
+        ? `Use check_flight instead, for any date: this tool has no odds for ${withArticle(carrierAdj)} flight number, and only says which aircraft types have Starlink. If the user gave no date, pass check_flight one about 10 days ahead: past the ~${QATAR_PUBLISHED_DAYS_FORWARD} published days it answers by the types the number usually flies.`
+        : `Use when the user asks "will my flight have Starlink?" for a date too far out for an assigned plane, or with no date at all. Returns how likely ${withArticle(carrierAdj)} flight number is to get a Starlink plane. ${predictAnswers}`,
       inputSchema: {
         type: "object",
         properties: {
@@ -1016,7 +1014,7 @@ function resolveFlightToolCarrier(
     // The trailing number, read in one pass: a match starts only where its digits do.
     const digits = flightNumber.match(/(?<!\d)\d+$/)?.[0];
     const text = sold
-      ? `This server covers ${pinnedCfg?.name} flights, which are sold as ${bandHints(sold)} (e.g. ${exampleFlightNumber(reader.scope)}). For any other flight, use that airline's tracker or airlinestarlinktracker.com.`
+      ? `This server covers ${pinnedCfg?.name} flights, which are sold as ${bandHints(sold)} (e.g. ${exampleFlightNumber(reader.scope)}), so it can't tell about any other. ${sold.seller.shortName}'s own flights are on ${siteForAirline(sold.seller.code)?.canonicalHost}; for another airline, use its tracker or airlinestarlinktracker.com.`
       : decision.pinnedCfg
         ? `This server covers ${decision.pinnedCfg.name} flights (${decision.pinnedCfg.iata} + flight number, e.g. ${decision.pinnedCfg.iata}123). For other carriers, use that airline's tracker or airlinestarlinktracker.com.`
         : operator && digits
@@ -4249,8 +4247,11 @@ function toolSearchStarlinkFlights(
   // answers by the type scheduled, or by the number's past types.
   const byNumber =
     reader.scope === "QR"
-      ? `use check_flight with the QR flight number and the date: it answers by the aircraft type Qatar schedules, published ~${QATAR_PUBLISHED_DAYS_FORWARD} days ahead, and further out by the types the number has flown. This server has no odds by route`
+      ? `use check_flight with the QR flight number and the date: it answers by the aircraft type Qatar schedules, published ~${QATAR_PUBLISHED_DAYS_FORWARD} days ahead, and further out by the types the number has flown. If you have no flight number, ask for it: this server has no list of a route's flights and no odds by route`
       : null;
+  const laterDays = byNumber
+    ? `${byNumber}. An empty list here does NOT mean no Starlink.`
+    : "use predict_route_starlink or plan_starlink_itinerary for probability-based planning instead — absence from this tool does NOT mean no Starlink.";
   // From an old schedule a count is a floor and an empty list says nothing:
   // the airport and route pages say when it was read, and so does this.
   const oldRead = reader.getOldScheduleRead(now);
@@ -4272,7 +4273,7 @@ function toolSearchStarlinkFlights(
     }
     if (unfilled) {
       return textResult(
-        `No scheduled Starlink flights found yet for ${routeDesc} ${when}.\n\nNote: planes are assigned to flights only about two days ahead, so the list for ${dated.date} is incomplete or not published yet. For that day, ${byNumber ?? "use predict_route_starlink or plan_starlink_itinerary for probability-based planning instead"} — absence from this tool does NOT mean no Starlink.`
+        `No scheduled Starlink flights found yet for ${routeDesc} ${when}.\n\nNote: planes are assigned to flights only about two days ahead, so the list for ${dated.date} is incomplete or not published yet. For that day, ${laterDays}`
       );
     }
     if (oldRead) {
@@ -4281,7 +4282,7 @@ function toolSearchStarlinkFlights(
       );
     }
     return textResult(
-      `No scheduled Starlink flights found for ${routeDesc} ${when}.\n\nNote: this tool only sees published aircraft assignments through ~${dataHorizon}. If you need dates beyond that, ${byNumber ?? "use predict_route_starlink or plan_starlink_itinerary for probability-based planning instead"} — absence from this tool does NOT mean no Starlink.`
+      `No scheduled Starlink flights found for ${routeDesc} ${when}.\n\nNote: this tool only sees published aircraft assignments through ~${dataHorizon}. If you need dates beyond that, ${laterDays}`
     );
   }
 

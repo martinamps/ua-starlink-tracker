@@ -138,6 +138,9 @@ describe("Hawaiian's server takes the AS numbers its flights are sold under", ()
         expect(isError, flight_number).toBe(true);
         expect(text, flight_number).not.toMatch(YES);
         expect(text, flight_number).toContain("AS800-999 and AS1000-1299");
+        expect(text, flight_number).toContain(
+          "Alaska's own flights are on alaskastarlinktracker.com"
+        );
       }
     }
   });
@@ -202,6 +205,7 @@ describe("Qatar's server names no route tool for odds that it doesn't have", () 
       expect(text).not.toMatch(/predict_route_starlink|plan_starlink_itinerary/);
       expect(text).toContain("check_flight");
       expect(text).toContain("no odds by route");
+      expect(text).toContain("If you have no flight number, ask for it");
     }
     // The route tools do have odds on other servers, and are still named there.
     for (const scope of ["UA", "AS", "ALL"] as const) {
