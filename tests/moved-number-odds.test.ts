@@ -26,6 +26,7 @@ import {
   addPlane,
   bodyOf,
   jsonOf,
+  legRows,
   makeFreshDb,
   mcpTool,
   readableText,
@@ -300,6 +301,20 @@ describe("a number that has left every route we hold", () => {
     expect(text).toContain(
       "These odds rest on the one flight from DFW to MCI we know of since then."
     );
+  });
+
+  test("on two new routes, its calendar entry has each one's odds, as its page does", async () => {
+    goneSinceYesterday();
+    log(FN, NEW, at(0, 8), WITHOUT[0]);
+    log(FN, "DFW-MCI", at(0, 14), STARLINK);
+    const path = `${FN}/${date(5)}`;
+    const app = createApp(db);
+    const rows = legRows((await bodyOf(app, `/check-flight/${path}`, UA)).text).map(
+      (row) => /(\w{3} → \w{3}) (.*)/.exec(row)?.slice(1) ?? []
+    );
+    expect(rows.map(([leg]) => leg)).toEqual(["PHX → DFW", "DFW → MCI"]);
+    const calendar = (await bodyOf(app, `/cal/${path}.ics`, UA)).text.replace(/\r?\n /g, "");
+    expect(calendar).toContain(rows.map(([leg, words]) => `${leg}: ${words}`).join("\\n"));
   });
 
   test("counts the planes down to fly it there, and every answer says how many", async () => {

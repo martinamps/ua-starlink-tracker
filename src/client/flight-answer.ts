@@ -212,6 +212,10 @@ function aircraftOn(n: number, planned: number, fn: string): string {
     : `the aircraft on ${fmt(flown)} recent ${fn} ${flights(flown)} and ${fmt(planned)} upcoming`;
 }
 
+/** What a forecast rests on; beside each leg's own odds, for them all `together`. */
+export const oddsBasis = (n: number, planned: number, fn: string, together: boolean): string =>
+  `Based on ${aircraftOn(n, planned, fn)}${together ? ", every route together" : ""}.`;
+
 export const ANSWER_TONES = [
   "yes",
   // Listed with Starlink and not verified: never in a yes's words or colours.
@@ -1490,21 +1494,21 @@ function dayLegsTop(
 const unknownLegs = (top: ReturnType<typeof dayLegsTop>) =>
   top?.unknown.length ? { unknownLegs: top.unknown } : {};
 
-/** The same for a forecast: each leg's own odds, where they are far apart. */
-function legOddsTop(
+/** A forecast's rows, each leg's own odds, where those are too far apart for
+ * the number's one `figure`; else null. The calendar entry says the same. */
+export function legOddsRows(
   figure: number,
-  body: CheckFlightBody,
-  ctx: AnswerContext
-): { html: string } | null {
-  const legs = ctx.legOdds ?? [];
-  if (!ctx.cities || legs.length < 2) return null;
+  legs: readonly LegOdds[],
+  cancelledLegs: readonly (Pair & { confirmed?: boolean })[] = []
+): LegAnswer[] | null {
+  if (legs.length < 2) return null;
   const off = (l: Pair) =>
-    body.cancelled_legs?.find((c) =>
+    cancelledLegs.find((c) =>
       samePair({ origin: toIata(c.origin), destination: toIata(c.destination) }, l)
     );
   const flying = legs.filter((l) => !off(l));
   if (!legsApart(figure, flying)) return null;
-  const rows = legs.map((l): LegAnswer => {
+  return legs.map((l): LegAnswer => {
     const pair = { origin: l.origin, destination: l.destination };
     const cancelled = off(l);
     if (cancelled) return { ...pair, word: cancelled.confirmed ? "Cancelled" : "May be cancelled" };
@@ -1512,6 +1516,16 @@ function legOddsTop(
     if (probability === null) return { ...pair, word: "Not known" };
     return { ...pair, ...oddsWord({ probability, n_observations }) };
   });
+}
+
+/** What the card opens with for them, in place of its headline. */
+function legOddsTop(
+  figure: number,
+  body: CheckFlightBody,
+  ctx: AnswerContext
+): { html: string } | null {
+  const rows = ctx.cities && legOddsRows(figure, ctx.legOdds ?? [], body.cancelled_legs);
+  if (!rows || !ctx.cities) return null;
   const day = monthDay(ctx.date, ctx.nowSec);
   return { html: legAnswersHtml(ctx.flightNumber, ctx.date, day, rows, ctx.cities) };
 }
@@ -2092,7 +2106,7 @@ function answerCard(body: CheckFlightBody, ctx: AnswerContext): FlightAnswer {
     ? ""
     : body.confidence === "predicted"
       ? n > 0
-        ? `Based on ${aircraftOn(n, pred.n_planned ?? 0, fn)}${top ? ", every route together" : ""}.`
+        ? oddsBasis(n, pred.n_planned ?? 0, fn, !!top)
         : unseen
           ? `We haven't seen ${fn} yet. ${BOOKING_CHECK} The odds are our estimate for flights like it.`
           : `We haven't seen ${fn} yet, so this is our estimate for flights like it.`

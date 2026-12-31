@@ -32,7 +32,16 @@ import {
 } from "../src/outlook/unassigned-odds";
 import { askedLegs, oddsWithoutPlane, predictLeg } from "../src/scripts/starlink-predictor";
 import { createApp } from "../src/server/app";
-import { addFleet, addPlane, jsonOf, makeFreshDb, mcpTool, readableText, req } from "./helpers";
+import {
+  addFleet,
+  addPlane,
+  jsonOf,
+  legRows,
+  makeFreshDb,
+  mcpTool,
+  readableText,
+  req,
+} from "./helpers";
 
 const UA = SITES.united.canonicalHost;
 const HUB = SITES.airline.canonicalHost;
@@ -710,5 +719,19 @@ describe.each([
     const ics = (await page(`/cal/${FLIGHT.fn}/${TOMORROW}.ics`)).replace(/\r\n /g, "");
     expect(ics).toContain(`${label} Starlink odds for ${FLIGHT.fn} that day`);
     expect(ics).toContain(`lower than its usual ${usualLabel()}`);
+  });
+
+  test("the calendar entry of two legs far apart: each leg's, and the page's reason", async () => {
+    const other: Flight = { fn: FLIGHT.fn, pair: ["SEA", "GEG"], hour: 22 };
+    for (let d = -10; d <= -1; d++) log(other, d, "N900UA");
+    const html = await page(DATED);
+    const rows = legRows(html).map((row) => /(\w{3} → \w{3}) (.*)/.exec(row)?.slice(1) ?? []);
+    expect(rows.map(([leg]) => leg)).toEqual(["SLC → SEA", "SEA → GEG"]);
+    const ics = (await page(`/cal/${FLIGHT.fn}/${TOMORROW}.ics`))
+      .replace(/\r\n /g, "")
+      .replaceAll("\\,", ",");
+    const why = readableText(cardOf(html)).match(/That's lower than .*? swapped\./)?.[0];
+    expect(why).toBeDefined();
+    expect(ics).toContain([...rows.map(([leg, words]) => `${leg}: ${words}`), why].join("\\n"));
   });
 });
