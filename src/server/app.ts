@@ -8123,10 +8123,12 @@ export function routeMetaDescription(
   const cities = from && to && from !== to ? `${from} to ${to}` : null;
   const told = (pair: string, nextFlight: boolean) =>
     routeDescription(cfg, board, flightNumbers, pair, nextFlight, oldRead);
+  // United's snippets stay as they are while its search titles are being tested.
+  const last = told(codes, true);
   return (
     [told(named, true), ...(cities ? [told(cities, true)] : []), told(named, false)].find(
       (t) => t.length <= max
-    ) ?? told(codes, true)
+    ) ?? (last.length > max && aircraftOnlySite(cfg) ? told(codes, false) : last)
   );
 }
 

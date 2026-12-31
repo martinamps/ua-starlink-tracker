@@ -457,7 +457,7 @@ describe("where the aircraft comes from", () => {
     expect(max8.pen.pct).toBeGreaterThan(4 / 6);
     expect(max8.pen.pct).toBeLessThan(1);
     expect(describeCarrierPrediction(AS, max8)).toContain(
-      "planes with Starlink flew 3 of its departures"
+      "planes that likely have Starlink flew 3 of its departures"
     );
 
     // Two types: each departure weighs its own type's share among the
@@ -693,7 +693,7 @@ describe("a type we name tails of is priced among the aircraft we don't name, as
     const lifted = penetration(undated(db, "AS432"));
     expect(lifted.pen.pct).toBeGreaterThan(UNNAMED_MAX8);
     expect(describeCarrierPrediction(AS, lifted)).toContain(
-      "a plane with Starlink flew 1 of its departures"
+      "a plane that likely has Starlink flew 1 of its departures"
     );
     db.close();
   });
@@ -739,7 +739,7 @@ describe("a type we name tails of is priced among the aircraft we don't name, as
     const answer = penetration(undated(db, "AS432"));
     expect(answer.pen.pct).toBeLessThan(1);
     const said = describeCarrierPrediction(AS, answer);
-    expect(said).toContain("planes with Starlink flew 2 of its departures");
+    expect(said).toContain("planes that likely have Starlink flew 2 of its departures");
     expect(said).toContain("Starlink depends on which aircraft flies yours");
     expect(said).not.toContain("not ours");
     db.close();

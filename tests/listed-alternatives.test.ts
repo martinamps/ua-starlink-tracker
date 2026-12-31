@@ -244,6 +244,10 @@ describe("Alaska's opening sentences say likely where its rows do", () => {
     expect(routeMetaDescription(AIRLINES.AS, board, ["AS202"], 400)).toContain(
       "hours, 1 of them likely. The next is AS2201 on "
     );
+    // Too long for the next flight even by codes: a whole sentence, never a cut one.
+    expect(routeMetaDescription(AIRLINES.AS, board, ["AS202"], 100)).toEndWith(
+      "hours, 1 of them likely."
+    );
 
     // All of one kind: the count needs no part of it.
     const sure = { ...board, flights: board.flights.filter((f) => f.flight_number === "AS2201") };
