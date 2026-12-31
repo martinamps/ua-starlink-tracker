@@ -192,7 +192,7 @@ for (const scope of ["UA", "ALL", "HA", "AS", "QR"] as const) {
 
 test("a server whose text says it has no odds for a number gives none", async () => {
   for (const [scope, flight_number] of [
-    ["HA", "HA902"],
+    ["HA", "AS1002"],
     ["QR", "QR902"],
     ["UA", "UA902"],
   ] as const) {
