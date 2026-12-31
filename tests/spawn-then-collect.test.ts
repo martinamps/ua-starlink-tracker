@@ -4,7 +4,8 @@
  * pipe descriptors twice, and the second close can land on a later file's
  * snapshot handle). On 4 Dec 2026 CI failed 14 integration tests with "disk I/O
  * error" once; the one spawn of the suite without the collect then was
- * outbound-url's. A browser launch is closed through closeBrowser too.
+ * outbound-url's. A browser launch is closed through closeBrowser too, in a hook
+ * with time enough for a slow close.
  *
  * Read from code alone: comments go with the transpiler, and the text of
  * strings, templates and regular expressions is blanked before the search.
@@ -209,6 +210,33 @@ function spawnReport(source: string, loader: "ts" | "tsx" = "ts"): SpawnReport {
   return { spawns, uncollected, browserUnclosed };
 }
 
+/** The shortest wait a hook that closes a browser may set, in ms. */
+const CLOSE_PATIENCE_MS = 30_000;
+/** Written before this rule, in a pull request not yet merged (#905). */
+const BEFORE_THE_RULE = new Set(["tests/typed-text-stays-out-in-browser.test.ts"]);
+
+/**
+ * The afterAll hooks that close a browser on less than CLOSE_PATIENCE_MS. With
+ * no wait of its own a hook gets Bun's 5 seconds, and on 31 Dec 2026 a slow
+ * close on CI failed a file whose every test had passed.
+ */
+function hurriedCloses(source: string, loader: "ts" | "tsx" = "ts"): number {
+  const code = codeOnly(transpilers[loader].transformSync(source));
+  let hurried = 0;
+  for (const m of code.matchAll(/\bafterAll\s*\(/g)) {
+    const from = m.index + m[0].length;
+    let to = from;
+    for (let d = 1; to < code.length; to++) {
+      if (code[to] === "(") d++;
+      else if (code[to] === ")" && --d === 0) break;
+    }
+    const hook = code.slice(from, to);
+    const wait = Number(/,\s*([\d.e]+)\s*,?\s*$/.exec(hook)?.[1] ?? 0);
+    if (/\bcloseBrowser\s*\(/.test(hook) && wait < CLOSE_PATIENCE_MS) hurried++;
+  }
+  return hurried;
+}
+
 describe("the rule's reader", () => {
   test("a spawn with no collect after it is caught", () => {
     const r = spawnReport(`
@@ -300,6 +328,19 @@ describe("the rule's reader", () => {
       afterAll(() => closeBrowser(browser));`);
     expect(closed.browserUnclosed).toBe(false);
   });
+
+  test("a hook that closes a browser on Bun's own 5 seconds is caught", () => {
+    const hook = (end: string) =>
+      hurriedCloses(`afterAll(async () => {
+        await closeBrowser(browser);
+        server?.stop(true);
+      }${end});`);
+    expect(hook("")).toBe(1);
+    expect(hook(", 5_000")).toBe(1);
+    expect(hook(", 40_000")).toBe(0);
+    expect(hurriedCloses("afterAll(() => closeBrowser(browser));")).toBe(1);
+    expect(hurriedCloses("afterAll(() => db.close());")).toBe(0);
+  });
 });
 
 describe("every test file that starts a child process collects after it", () => {
@@ -328,5 +369,15 @@ describe("every test file that starts a child process collects after it", () => 
       if (r.browserUnclosed) faults.push(`${file}: a browser launched, never closeBrowser'd`);
     }
     expect(faults).toEqual([]);
+  });
+
+  test("every hook that closes a browser gives it time to close", async () => {
+    const hurried: string[] = [];
+    for await (const file of new Glob("tests/**/*.{ts,tsx}").scan({ cwd: ROOT })) {
+      const source = readFileSync(join(ROOT, file), "utf8");
+      if (BEFORE_THE_RULE.has(file)) continue;
+      if (hurriedCloses(source, file.endsWith(".tsx") ? "tsx" : "ts") > 0) hurried.push(file);
+    }
+    expect(hurried.sort()).toEqual([]);
   });
 });

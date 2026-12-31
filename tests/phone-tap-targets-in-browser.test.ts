@@ -63,7 +63,7 @@ browserDescribe(import.meta.path, NO_CHROMIUM, "phone tap targets", () => {
     await closeBrowser(browser);
     server?.stop(true);
     db?.close();
-  });
+  }, 40_000);
 
   /** The boxes of every element each selector matches, in page coordinates. */
   async function boxes(

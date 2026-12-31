@@ -119,7 +119,7 @@ browserDescribe(import.meta.path, NO_CHROMIUM, "the likely list in a browser", (
     await closeBrowser(browser);
     server?.stop(true);
     db?.close();
-  });
+  }, 40_000);
 
   const flow = (name: string, body: () => Promise<void>) => test(name, body, 30_000);
 

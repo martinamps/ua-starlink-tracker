@@ -26,7 +26,7 @@
 
 import { Database } from "bun:sqlite";
 import { AHEAD_SHARES, hoursAhead, noShare, yesShare } from "../airlines/ahead-shares";
-import { aircraftName, normalizeAircraftType } from "../airlines/aircraft-families";
+import { afterCount, aircraftName, normalizeAircraftType } from "../airlines/aircraft-families";
 import { type SubfleetOnRoute, subfleetOnRoutes } from "../airlines/announced-subfleets";
 import {
   buildAirlineFlightNumberVariants,
@@ -2505,7 +2505,7 @@ function chartDaysShare(
 const article = (label: string) => (/^[AE]/.test(label) ? "an" : "a");
 
 function chartCountClause(cfg: AirlineConfig, c: AirlineTypeCount): string {
-  const name = plural(aircraftName(c.family));
+  const name = afterCount(plural(aircraftName(c.family)));
   if (c.leftOut) {
     return `${cfg.shortName}'s own chart (${formatFactDate(c.asOf)}) has no line for the ${aircraftName(c.family)}, and we hold none of ${cfg.shortName}'s ${c.total} ${name} as having Starlink`;
   }
@@ -2513,7 +2513,7 @@ function chartCountClause(cfg: AirlineConfig, c: AirlineTypeCount): string {
     c.connected <= 0
       ? `none of its ${c.total} ${name}`
       : c.connected >= c.total
-        ? `all ${c.total} of its ${name}`
+        ? `all ${c.total} of its ${plural(aircraftName(c.family))}`
         : `${c.connected} of its ${c.total} ${name}`;
   return `${cfg.shortName}'s own chart (${formatFactDate(c.asOf)}) counts ${share} as connected`;
 }
@@ -2532,7 +2532,7 @@ function briefCount(cfg: AirlineConfig, c: AirlineTypeCount): string {
  * The chart can trail our list, so "of them" is said only when it doesn't. */
 function namedClause(c: AirlineTypeCount, tail: string | null): string | null {
   if (c.named <= 0) return null;
-  const name = plural(aircraftName(c.family));
+  const name = afterCount(plural(aircraftName(c.family)));
   const said =
     c.named > c.connected
       ? `We name ${c.named} ${name} by tail, more than that chart counts`
@@ -2699,7 +2699,7 @@ function aircraftAnswer(
   if (named > 0) {
     const sentence = joinSentences(
       capitalize(subject),
-      `We name ${named} ${plural(aircraftName(family))} by tail`,
+      `We name ${named} ${afterCount(plural(aircraftName(family)))} by tail`,
       "Starlink depends on which aircraft flies yours"
     );
     return { kind: "no_model", reason: sentence, aircraft: { ...base, sentence, count: null } };

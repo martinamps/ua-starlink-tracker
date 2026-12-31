@@ -94,7 +94,7 @@ browserDescribe(import.meta.path, NO_CHROMIUM, "each leg's odds after the live l
     setAssignmentFetcher(null);
     await closeBrowser(browser);
     db?.close();
-  });
+  }, 40_000);
 
   /** The page at `path` as `sent`, its look-ups answered by `answer`; what `read` finds on it. */
   async function open<T>(

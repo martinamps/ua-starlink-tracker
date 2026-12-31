@@ -883,7 +883,7 @@ type StageInfo = ReturnType<typeof factsStage>;
 /** A stage pill in a roster. It may take two lines where its column is
  * narrow, but as one box (a wrapping inline pill drew each line as its own
  * strip of highlight) and, beside the name, only before its scope:
- * "Complete" over "(first 8 787s)", where free to wrap anywhere it took more
+ * "Complete" over "(first eight 787s)", where free to wrap anywhere it took more
  * lines. Under the name a stacked row at large text can be narrower than the
  * scope, so there it may wrap at any space. Its label as
  * one line was what set the roster wider than a 320px phone's panel, cutting

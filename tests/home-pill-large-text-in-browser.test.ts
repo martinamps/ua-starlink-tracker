@@ -47,7 +47,7 @@ browserDescribe(import.meta.path, NO_CHROMIUM, "a flight in the home page's list
     setSystemTime();
     await closeBrowser(browser);
     db?.close();
-  });
+  }, 40_000);
 
   for (const [name, site] of [
     ["United", SITES.united],
