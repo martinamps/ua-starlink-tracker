@@ -779,10 +779,10 @@ export function buildRouteFlightBoard(
         ? legStoppedAt(reader, fn, origin, destination, nowSec)
         : null;
     const notSeenSince = stopped && localDate(stopped.last);
-    const departureLabel = !newest
-      ? null
-      : notSeenSince
-        ? `${stopped?.mayReturn ? "last seen" : "not seen since"} ${monthDay(notSeenSince)}`
+    const departureLabel = notSeenSince
+      ? `${stopped?.mayReturn ? "last seen" : "not seen since"} ${monthDay(notSeenSince)}`
+      : !newest
+        ? null
         : days.length >= USUAL_TIME_DAYS
           ? `usually ${clock}`
           : newest.departure_time > nowSec
