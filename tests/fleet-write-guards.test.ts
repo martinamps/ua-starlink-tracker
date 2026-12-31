@@ -79,6 +79,16 @@ describe("parseFleetRows", () => {
     ]);
   });
 
+  test("text without a number in a type's place is no type", () => {
+    for (const later of ["-", "Loading...", "N/A"]) {
+      const reg = { text: "N475HA", href: ac("n475ha") };
+      const typeLink = { text: later, href: ac("b712") };
+      const bare = { registration: "N475HA", aircraftType: "" };
+      expect(parseFleetRows([{ links: [reg], cells: ["N475HA", later] }])).toEqual([bare]);
+      expect(parseFleetRows([{ links: [reg, typeLink], cells: [] }])).toEqual([bare]);
+    }
+  });
+
   test("fleet size header in both layouts", () => {
     expect(parseExpectedFleetSize("Number of aircraft in fleet: 1644")).toBe(1644);
     expect(parseExpectedFleetSize("Hawaiian FleetNumber of aircraft62Aircraft")).toBe(62);
