@@ -6687,8 +6687,7 @@ interface LegIndex {
     nowSec: number,
     seenAt: readonly number[]
   ) => ((s: OldRouteSighting) => boolean) | null;
-  /** The pairs the route cache saw the number on in the board's week. Absent
-   * in the odds replay, like `onward`, as is `past`. */
+  /** The pairs the route cache saw the number on in the board's week. */
   seenPairs?: (flightNumber: string) => string[];
   /** The number's newest departure on such a pair that has left the log's week. */
   past?: (flightNumber: string, pair: string) => RouteFlightLeg | null;
@@ -6838,24 +6837,7 @@ function buildLegIndex(reader: ScopedReader): LegIndex {
     seenAt: readonly number[]
   ) => oldRouteTest(cachedLegs(flightNumber), pair, nowSec, seenAt);
   const recent = (reader.getObservationAnchor() || unixNow()) - ROUTE_RECENT_SEC;
-  const seenPairs = (flightNumber: string) =>
-    cachedLegs(flightNumber)
-      .filter((r) => r.last_seen_at >= recent)
-      .map((r) => `${r.origin}-${r.destination}`);
   const pastFrom = isoDateDaysAgo(ADSB_DRAW_WINDOW_DAYS);
-  const pasts = new Map<string, RouteFlightLeg | null>();
-  const past = (flightNumber: string, pair: string) => {
-    const key = `${flightNumber}|${pair}`;
-    let leg = pasts.get(key);
-    if (leg === undefined) {
-      const [o, d] = pair.split("-");
-      leg = seenPairs(flightNumber).includes(pair)
-        ? reader.getPastFlightLeg(flightNumber, o, d, pastFrom)
-        : null;
-      pasts.set(key, leg);
-    }
-    return leg;
-  };
   return {
     legs,
     adsb,
@@ -6868,9 +6850,34 @@ function buildLegIndex(reader: ScopedReader): LegIndex {
     onward,
     recurs,
     oldRoute,
-    seenPairs,
-    past,
+    ...pastLegs(cachedLegs, recent, (fn, o, d) => reader.getPastFlightLeg(fn, o, d, pastFrom)),
   };
+}
+
+/** What pastLeg and flownPairs read, for the live index and the odds replay
+ * alike: the pairs `cached` has a number on since `recent`, and its `newest`
+ * departure on one of those from before the log's week. */
+function pastLegs(
+  cached: (flightNumber: string) => readonly RouteEntryRow[],
+  recent: number,
+  newest: (flightNumber: string, origin: string, destination: string) => RouteFlightLeg | null
+): Required<Pick<LegIndex, "seenPairs" | "past">> {
+  const seenPairs = (flightNumber: string) =>
+    cached(flightNumber)
+      .filter((r) => r.last_seen_at >= recent)
+      .map((r) => `${r.origin}-${r.destination}`);
+  const pasts = new Map<string, RouteFlightLeg | null>();
+  const past = (flightNumber: string, pair: string) => {
+    const key = `${flightNumber}|${pair}`;
+    let leg = pasts.get(key);
+    if (leg === undefined) {
+      const [o, d] = pair.split("-");
+      leg = seenPairs(flightNumber).includes(pair) ? newest(flightNumber, o, d) : null;
+      pasts.set(key, leg);
+    }
+    return leg;
+  };
+  return { seenPairs, past };
 }
 
 /** Whose log is read for a day of renumbering: the moves were measured on
@@ -7742,6 +7749,27 @@ export function legStoppedAt(
   return { last, mayReturn: inBreak || thinned };
 }
 
+/**
+ * Was a leg last flown before the day the airline moved many numbers to other
+ * routes, with that day now over where it leaves from? On 26 and 28 September
+ * and 28 October 2026, rebuilt from the government's files, 124 of 128 such
+ * legs weren't flown in the week after. A Saturday flight that goes on reads so
+ * too, until it is seen again.
+ */
+export function unseenSinceMove(
+  reader: ScopedReader,
+  origin: string,
+  last: number,
+  nowSec: number
+): boolean {
+  const day = legIndex(reader).renumbering?.day;
+  return (
+    !!day &&
+    departureLocalDate(origin, last) < day &&
+    departureLocalDate(origin, nowSec - DAY_SEC) >= day
+  );
+}
+
 const NO_WEEKDAYS: ReadonlyMap<string, boolean> = new Map();
 
 /**
@@ -7921,16 +7949,37 @@ export function flownPairs(
   nowSec = Math.floor(Date.now() / 1000)
 ): string[] {
   if (reader.scope === "ALL") return [];
+  return pairsFlown(
+    legIndex(reader),
+    flightNumber,
+    nowSec,
+    (o, d) => predictLeg(reader, flightNumber, o, d, nowSec) !== null
+  );
+}
+
+/** flownPairs on an index, whose own `priced` says if a leg has a history. */
+function pairsFlown(
+  index: LegIndex,
+  flightNumber: string,
+  nowSec: number,
+  priced: (origin: string, destination: string) => boolean
+): string[] {
+  const logged = departedPairs(index.legs.get(flightNumber) ?? [], nowSec);
+  if (logged.length > 0) return logged;
+  return (index.seenPairs?.(flightNumber) ?? []).filter((pair) => {
+    const [o, d] = pair.split("-");
+    return priced(o, d);
+  });
+}
+
+/** The pairs among `legs` departed in the leg window up to `nowSec`. */
+function departedPairs(legs: readonly RouteFlightLeg[], nowSec: number): string[] {
   const since = nowSec - LEG_WEIGHTING.windowDays * 86400;
   const pairs = new Set<string>();
-  for (const l of legIndex(reader).legs.get(flightNumber) ?? []) {
+  for (const l of legs) {
     if (l.departure_time <= nowSec && l.departure_time >= since) pairs.add(pairOf(l));
   }
-  if (pairs.size > 0) return [...pairs];
-  return (legIndex(reader).seenPairs?.(flightNumber) ?? []).filter((pair) => {
-    const [o, d] = pair.split("-");
-    return predictLeg(reader, flightNumber, o, d, nowSec) !== null;
-  });
+  return [...pairs];
 }
 
 /**
@@ -8548,22 +8597,6 @@ function logAsOf(legs: readonly KeptFlightLeg[], asOf: number): Map<string, Rout
   return byNumber;
 }
 
-/** The pairs among `legs` departed in the leg window up to `asOf` (flownPairs on a log as of then). */
-function departedPairs(
-  legs: readonly RouteFlightLeg[],
-  asOf: number
-): Array<{ origin: string; destination: string }> {
-  const since = asOf - LEG_WEIGHTING.windowDays * 86400;
-  const pairs = new Set<string>();
-  for (const l of legs) {
-    if (l.departure_time <= asOf && l.departure_time >= since) pairs.add(pairOf(l));
-  }
-  return [...pairs].map((p) => {
-    const [origin, destination] = p.split("-");
-    return { origin, destination };
-  });
-}
-
 /**
  * A number's own ADS-B departures before `asOf` (oldest first) as one leg's
  * draws, on any route: one per departure (the same plane within
@@ -8612,6 +8645,11 @@ function numberAsLegDraws(
  * before the ask alone. ADS-B draws older than their 90-day retention are
  * gone, so a replay far back prices from fewer. `since` is the earliest ask:
  * the kept log is read from its week on.
+ *
+ * A number with no leg in that week takes one from before it, as the pages do
+ * (pastLeg). The route cache keeps only when it first and last held a pair, so
+ * a pair first held by the ask and last held since the week before it counts
+ * as seen in that week, though the cache may have skipped it.
  */
 export function oddsReplay(
   reader: ScopedReader,
@@ -8649,6 +8687,24 @@ export function oddsReplay(
     }
     return log;
   };
+  // Asked of the numbers no week's log held, a query each for the whole replay.
+  const once = <T>(read: (key: string) => T) => {
+    const held = new Map<string, T>();
+    return (key: string): T => {
+      let value = held.get(key);
+      if (value === undefined) {
+        value = read(key);
+        held.set(key, value);
+      }
+      return value;
+    };
+  };
+  const cachedRoutes = once((fn) => reader.getCachedFlightRoutes(fn, since - ROUTE_RECENT_SEC));
+  const pastFrom = isoDateDaysAgo(ADSB_DRAW_WINDOW_DAYS, since);
+  const keptOn = once((leg) => {
+    const [fn, o, d] = leg.split("|");
+    return reader.getKeptLegsOn(fn, o, d, pastFrom);
+  });
 
   return {
     keptFrom,
@@ -8689,11 +8745,30 @@ export function oddsReplay(
         renumbering: null,
         pools: null,
         weekdays: new Map(),
+        ...pastLegs(
+          (fn) => cachedRoutes(fn).filter((r) => r.first_seen_at <= asOf),
+          asOf - ROUTE_RECENT_SEC,
+          (fn, o, d) =>
+            keptOn(`${fn}|${o}|${d}`).find(
+              (l) =>
+                l.first_seen <= asOf &&
+                l.dep_date < isoDateDaysAgo(ASSIGNMENT_LOG_RETENTION_DAYS, asOf) &&
+                l.dep_date >= isoDateDaysAgo(ADSB_DRAW_WINDOW_DAYS, asOf)
+            ) ?? null
+        ),
       };
 
       return (flightNumber) => {
         const pools = swapPooled(reader.scope, flightNumber) ? poolsThen() : null;
-        const legs = departedPairs(logThen.get(flightNumber) ?? [], asOf);
+        const legs = pairsFlown(
+          indexThen,
+          flightNumber,
+          asOf,
+          (o, d) => computeLegDraws(indexThen, fleet, flightNumber, o, d, asOf) !== null
+        ).map((pair) => {
+          const [origin, destination] = pair.split("-");
+          return { origin, destination };
+        });
         const legDraws = legs.length
           ? pooledLegDraws(indexThen, fleet, flightNumber, legs, asOf)
               ?.filter((d) => d.t < asOf)
