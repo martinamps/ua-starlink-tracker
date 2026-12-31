@@ -139,7 +139,9 @@ describe("a flight Qatar schedules on the A321neo", () => {
       destination: "VIE",
     });
     expect(text).toContain("0 of 2 scheduled departures");
-    expect(text).toContain(", 1 more on the A321neo (");
+    expect(text).toContain(
+      ", 1 more on the A321neo. Not confirmed: QR189 (A321neo). Without Starlink: QR183 (A320)."
+    );
     expect(text).toContain(QATAR_A321_NOTE);
     expect(qatarA321RouteWords(["320", "789", null])).toEqual({ count: "", sentence: "" });
   });
