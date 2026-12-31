@@ -13,10 +13,12 @@ import { legQuery } from "../client/answer-path";
 import {
   type DayLeg,
   UNCONFIRMED_ADVICE,
+  alternativesTitle,
   cancelledClause,
   otherLegsClauses,
 } from "../client/flight-answer";
 import { capitalize, coldShare, flightLabel, flightShare } from "../components/ui/format";
+import { type ListedDoubt, doubtClause } from "../components/ui/listed-doubt";
 import type { AssignmentLogRow, SameDayAlternative } from "../database/assignment-log";
 import { toIata } from "./airport-code";
 import { airportClock } from "./airport-tz";
@@ -118,6 +120,9 @@ export interface EntryLeg {
   dayLog: readonly AssignmentLogRow[];
 }
 
+/** Another flight of the day on a plane we count, with the doubt it takes. */
+export type ListedAlternative = SameDayAlternative & ListedDoubt;
+
 export interface WatchIcsInput {
   canonicalHost: string;
   fn: string;
@@ -125,7 +130,7 @@ export interface WatchIcsInput {
   date: string;
   verdict: WatchVerdict;
   history: readonly AssignmentLogRow[];
-  alternatives: readonly SameDayAlternative[];
+  alternatives: readonly ListedAlternative[];
   /** A yes for some of the date's legs, or for legs on different planes: the
    * ones it covers, and the rest. */
   partial?: {
@@ -489,10 +494,10 @@ export function watchDescription(input: WatchIcsInput): string[] {
   }
 
   if (verdict.state === "no" && alternatives.length > 0) {
-    lines.push("", "Starlink flights on this route that day:");
+    lines.push("", `${alternativesTitle(alternatives)}:`);
     for (const a of alternatives) {
       lines.push(
-        `${a.flight_number} ${formatLocalTime(a.departure_time, dep)} (${a.tail_number}${a.aircraft_type ? `, ${a.aircraft_type}` : ""})`
+        `${a.flight_number} ${formatLocalTime(a.departure_time, dep)} (${a.tail_number}${a.aircraft_type ? `, ${a.aircraft_type}` : ""}${doubtClause(a)})`
       );
     }
   }
