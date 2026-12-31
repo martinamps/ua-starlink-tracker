@@ -285,6 +285,19 @@ describe("where nothing is said", () => {
     expect(await page(date(1), "SFO", "ORD")).not.toContain(MOVED);
   });
 
+  test("an answer to an assistant whose one flight has its plane, where another nonstop hasn't", async () => {
+    network(2);
+    // UA2220 is the pair's usual nonstop; only UA2222 is on the day's schedule.
+    addFlight(db, PLANE, "UA2222", "SFO", at(2, 20), { arrivalAirport: "ORD", lastUpdated: NOW });
+    log("UA2222", "SFO-ORD", at(2, 20), 4);
+    const said = await tool(date(2), "SFO", "ORD");
+    expect(said).toContain("UA2222");
+    expect(said).not.toContain("UA2220");
+    expect(said).not.toContain(MOVED);
+    // The page lists both, and says so.
+    expect(await page(date(2), "SFO", "ORD")).toContain(NOTE("Dec 25"));
+  });
+
   test("a plane down for the day is enough, should the log miss it", async () => {
     network(1);
     for (const fn of [...TRIP, "UA2220"]) upcoming(fn, 1);

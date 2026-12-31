@@ -424,8 +424,8 @@ export function scheduleNote(
       rows.some((r) => !part || (waits(r) && !rankGroup(r))) &&
       date) ||
     legs
-      .filter((l) => !part || waits(l))
-      .map((l) => l.date)
+      // A leg after the date line can leave on the day before the searched one.
+      .flatMap((l) => (!part || waits(l) ? (l.date! < date ? date : l.date) : []))
       .sort()[0];
   if (!day) return null;
   const only = part || !isAfter(day, 1);

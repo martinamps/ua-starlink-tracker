@@ -268,6 +268,14 @@ describe("the rule", () => {
     expect(note(eve, board(day(1), bare), day(1))).toBe(IN_PART(day(2)));
   });
 
+  test("a leg after the date line leaves on the day before, and the searched day is named", () => {
+    // Guam to San Francisco: UA200 lands in Honolulu on the day before.
+    const guam = trip({ date: day(5) }, { date: day(4) });
+    expect(note(guam, null, day(5))).toContain(`the ${monthDay(day(5))} schedule`);
+    const held = trip({ date: day(5), seen_on_date: true }, { date: day(4) });
+    expect(note(held, null, day(5))).toBe(IN_PART(day(5)));
+  });
+
   test("today's and tomorrow's schedule is in for some of the day's hours", () => {
     for (const near of [0, 1])
       expect(note(trip({ date: day(near) }), null, day(near))).toBe(IN_PART(day(near)));

@@ -3359,8 +3359,11 @@ function toolPlanStarlinkItinerary(
     .filter(Boolean)
     .join("\n\n");
 
-  // Said before the flights it is about.
+  // Said before the flights it is about. With a direct trip listed, the
+  // baseline's own flight isn't named, so it is no reason for the line.
+  const hasDirect = itineraries.some((it) => it.via.length === 0);
   const moved = plannedMoveNote(cfg, reader, dateStr || null, itineraries, () =>
+    !hasDirect &&
     baseline?.flight_number &&
     !baseline.departed &&
     planned !== "starlink" &&
@@ -3567,7 +3570,6 @@ ${fullItins.map(renderItin).join("\n\n")}`);
     ? "; connections with a flight no Starlink aircraft is assigned to that day come last"
     : "";
 
-  const hasDirect = itineraries.some((it) => it.via.length === 0);
   const aboveList = [moved, hasDirect ? nonstopNote : baselineLine].filter(Boolean).join("\n\n");
   const baselineSection = aboveList ? `${aboveList}\n\n` : "";
 
