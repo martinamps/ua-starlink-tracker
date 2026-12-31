@@ -42,6 +42,12 @@ import {
   zonedDeparture,
   zonedIsoDate,
 } from "../components/ui/format";
+import {
+  type ListedDoubt,
+  doubtLegend,
+  doubtWord,
+  sharedDoubt,
+} from "../components/ui/listed-doubt";
 import { TONE_TEXT, type Tone, toneColor } from "../components/ui/tone-classes";
 import type { RouteDropReason, RouteLineMiss, RouteUnread } from "../observability/view-words";
 import { type SeatbackLiveTv, seatbackLiveTv } from "../utils/aircraft-specs";
@@ -85,7 +91,7 @@ interface WireSegment {
   verified_at?: number | null;
 }
 
-interface WireAlternative {
+interface WireAlternative extends ListedDoubt {
   flight_number: string;
   departure_time: number;
   tail_number: string;
@@ -1074,19 +1080,29 @@ function flightAwareLink(f: WireFlight, ctx: AnswerContext): string {
   return ` <p class="mt-3 text-sm"><a href="${esc(url)}" target="_blank" rel="nofollow noopener noreferrer" class="text-accent hover:underline">View on FlightAware</a></p>`;
 }
 
+/** What the day's other flights are called, here and in the calendar entry: a
+ * plain "Starlink flights" only while we are sure of one of them. */
+export function alternativesTitle(list: readonly ListedDoubt[]): string {
+  const doubt = sharedDoubt(list);
+  return doubt
+    ? `${capitalize(doubt)} Starlink on this route that day`
+    : "Starlink flights on this route that day";
+}
+
 function alternativesHtml(
   list: WireAlternative[] | undefined,
   ctx: AnswerContext,
   origin?: string | null
 ) {
   if (!list?.length) return "";
+  const legend = doubtLegend(list);
   const items = list
     .map(
       (a) =>
-        `<li><a href="/check-flight/${encodeURIComponent(a.flight_number)}/${encodeURIComponent(ctx.date)}" class="text-accent hover:underline">${esc(a.flight_number)}</a> at ${esc(departs(a.departure_time, origin, ctx).time)} · ${listedTail(a.tail_number, ctx)}${typeName(a.aircraft_type)}</li> `
+        `<li><a href="/check-flight/${encodeURIComponent(a.flight_number)}/${encodeURIComponent(ctx.date)}" class="text-accent hover:underline">${esc(a.flight_number)}</a> at ${esc(departs(a.departure_time, origin, ctx).time)} · ${listedTail(a.tail_number, ctx)}${doubtWord(a) ? ` ${doubtWord(a)}` : ""}${typeName(a.aircraft_type)}</li> `
     )
     .join("");
-  return ` <div class="mt-4"><h3 class="text-sm font-semibold text-primary">Starlink flights on this route that day</h3> <ul class="mt-1 space-y-1 text-sm text-secondary">${items}</ul></div>`;
+  return ` <div class="mt-4"><h3 class="text-sm font-semibold text-primary">${alternativesTitle(list)}</h3> <ul class="mt-1 space-y-1 text-sm text-secondary">${items}</ul>${legend ? ` <p class="mt-1 text-xs text-muted">${legend}</p>` : ""}</div>`;
 }
 
 type RouteLineFor =

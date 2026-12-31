@@ -500,6 +500,7 @@ import {
   zonedDeparture,
   zonedShortDate,
 } from "../components/ui/format";
+import { doubtNote, sharedDoubt } from "../components/ui/listed-doubt";
 import {
   DEPARTURE_WINDOW_HOURS,
   type DepartureSlot,
@@ -1918,7 +1919,7 @@ function checkFlightBody(
         ...notConfirmedField(verdict),
         ...scheduleReadField(verdict, unixNow()),
         flights: [],
-        ...sameDayAlternatives(reader, verdict, date),
+        ...sameDayAlternatives(cfg, reader, verdict, date),
       };
     }
     case "fr24": {
@@ -1965,7 +1966,7 @@ function checkFlightBody(
         ...readBackField(verdict),
         flights: [],
         fallback: { segments: verdict.segments },
-        ...sameDayAlternatives(reader, verdict, date),
+        ...sameDayAlternatives(cfg, reader, verdict, date),
       };
     }
     case "no_model": {
@@ -2062,11 +2063,12 @@ function checkFlightBody(
 }
 
 function sameDayAlternatives(
+  cfg: AirlineConfig,
   reader: ScopedReader,
-  verdict: Parameters<typeof sameDayAlternativesField>[1] & { leg?: LegResolution },
+  verdict: Parameters<typeof sameDayAlternativesField>[2] & { leg?: LegResolution },
   date: string
 ): ReturnType<typeof sameDayAlternativesField> {
-  return answersOtherLeg(verdict.leg) ? {} : sameDayAlternativesField(reader, verdict, date);
+  return answersOtherLeg(verdict.leg) ? {} : sameDayAlternativesField(cfg, reader, verdict, date);
 }
 
 /** The plane a no names, with its leg and the day's other legs where the no
@@ -2239,7 +2241,7 @@ async function checkAnyFlight(
         ...notConfirmedField(verdict),
         ...scheduleReadField(verdict, unixNow()),
         flights: [],
-        ...sameDayAlternatives(carrier.reader, verdict, date),
+        ...sameDayAlternatives(cfg, carrier.reader, verdict, date),
       });
     }
     case "no_model": {
@@ -8092,9 +8094,6 @@ export function routeMetaDescription(
 const chartHedged = (board: RouteFlightBoard): boolean =>
   board.flights.some((f) => f.fleet_share || f.flown_share);
 
-/** After the flight a route's lead names next, where its plane is only listed. */
-const unverifiedPlane = (a: { probably: boolean }) => (a.probably ? " (not yet verified)" : "");
-
 function routeDescription(
   cfg: AirlineConfig,
   board: RouteFlightBoard,
@@ -8129,8 +8128,9 @@ function routeDescription(
   }
   const at = zonedDeparture(assigned[0].t, airportTimezone(board.origin));
   const window = `in the next ${DEPARTURE_WINDOW_HOURS} hours`;
-  const next = `${assigned[0].fn} on ${at.date} at ${at.time}${unverifiedPlane(assigned[0])}`;
-  const probably = assigned.every((a) => a.probably) ? "probably " : "";
+  const next = `${assigned[0].fn} on ${at.date} at ${at.time}${doubtNote(assigned[0])}`;
+  const all = sharedDoubt(assigned);
+  const doubt = all ? `${all} ` : "";
   // The answer sentence's words: "all 9" and "both", never "9 of 9"; a lone
   // nonstop names its flight after a colon, as the lead does. The count is the
   // board's, nonstops seen in the past week, and says so (the page lists more
@@ -8138,7 +8138,7 @@ function routeDescription(
   // pushed even Chicago (ORD) to Denver (DEN) past the limit, codes and all.
   const week = "the past week's";
   if (n === 1) {
-    const only = `The past week's only ${cfg.shortName} ${pair} nonstop ${probably}has a Starlink plane assigned ${window}`;
+    const only = `The past week's only ${cfg.shortName} ${pair} nonstop ${doubt}has a Starlink plane assigned ${window}`;
     return nextFlight ? `${only}: ${next}.` : `${only}.`;
   }
   const k = assigned.length;
@@ -8148,7 +8148,7 @@ function routeDescription(
       : n === 2
         ? `Both of ${week}`
         : `All ${fmt(n)} of ${week}`;
-  const count = `${which} ${cfg.shortName} ${pair} nonstops ${probably}${k === 1 ? "has" : "have"} a Starlink plane assigned ${window}.`;
+  const count = `${which} ${cfg.shortName} ${pair} nonstops ${doubt}${k === 1 ? "has" : "have"} a Starlink plane assigned ${window}.`;
   return nextFlight ? `${count} The next is ${next}.` : count;
 }
 
@@ -8186,11 +8186,12 @@ export function routeLead(
       assigned[0].t,
       board.utc_times ? null : airportTimezone(board.origin)
     );
-    const next = `${assigned[0].fn} on ${at.date} at ${at.time}${unverifiedPlane(assigned[0])}`;
-    const probably = assigned.every((a) => a.probably) ? "probably " : "";
+    const next = `${assigned[0].fn} on ${at.date} at ${at.time}${doubtNote(assigned[0])}`;
+    const all = sharedDoubt(assigned);
+    const doubt = all ? `${all} ` : "";
     const dated = oldRead ? ` ${oldListNote(assigned[0].t, oldRead, nowSec)}` : "";
     if (n === 1)
-      return `${asOf}, the only ${nonstops} ${probably}has a Starlink plane assigned ${window}: ${next}.${dated}`;
+      return `${asOf}, the only ${nonstops} ${doubt}has a Starlink plane assigned ${window}: ${next}.${dated}`;
     const k = assigned.length;
     const which =
       k < n
@@ -8198,7 +8199,7 @@ export function routeLead(
         : n === 2
           ? "both"
           : `all ${fmt(n)}`;
-    return `${asOf}, ${which} ${nonstops} ${probably}${k === 1 ? "has" : "have"} a Starlink plane assigned ${window}. The next is ${next}.${dated}`;
+    return `${asOf}, ${which} ${nonstops} ${doubt}${k === 1 ? "has" : "have"} a Starlink plane assigned ${window}. The next is ${next}.${dated}`;
   }
   const plane = chartHedged(board) ? "known Starlink plane" : "Starlink plane";
   const none = oldRead

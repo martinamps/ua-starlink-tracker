@@ -53,13 +53,13 @@ import {
 } from "../api/check-flight-core";
 import { resolveTailVerdict } from "../api/flight-verdict";
 import { flownDepartureRecords, readOnFlightDay } from "../api/flown-record";
+import { listedDoubtOf } from "../api/listed-doubt";
 import { type DayLeg, uncoveredInOrder } from "../client/flight-answer";
 import { unseenLead, unseenRule } from "../components/check-flight/unseen";
 import { monthDay } from "../components/ui/format";
 import {
   type AssignmentLogRow,
   FLOWN_RETENTION_DAYS,
-  type SameDayAlternative,
   departureLocalDate,
 } from "../database/assignment-log";
 import { hasLeft } from "../database/left-departures";
@@ -76,6 +76,7 @@ import {
 } from "../utils/airport-tz";
 import {
   type EntryLeg,
+  type ListedAlternative,
   type WatchIcsInput,
   type WatchVerdict,
   buildFlownWatchIcs,
@@ -342,10 +343,11 @@ const NONE: WatchVerdict = { state: "none", message: null };
  * the field"; [] means "we looked and found none".
  */
 export function sameDayAlternativesFor(
+  cfg: AirlineConfig,
   reader: ScopedReader,
   verdict: VerdictWithWindow,
   date: string
-): SameDayAlternative[] | null {
+): ListedAlternative[] | null {
   if (verdict.kind !== "scheduled_no" && verdict.kind !== "fr24_no") return null;
   const { daysOut } = verdict.window;
   if (daysOut < -1 || daysOut > ALTERNATIVES_MAX_DAYS_OUT) return null;
@@ -362,13 +364,16 @@ export function sameDayAlternativesFor(
           at: verdict.segments[0].departure_time,
         };
   if (!leg.origin || !leg.destination) return [];
-  return reader.getSameDayStarlinkAlternatives({
-    origin: leg.origin,
-    destination: leg.destination,
-    dateLocal: date,
-    aroundUnix: leg.at,
-    exclude: [verdict.normalized],
-  });
+  const doubtOf = listedDoubtOf(cfg, reader);
+  return reader
+    .getSameDayStarlinkAlternatives({
+      origin: leg.origin,
+      destination: leg.destination,
+      dateLocal: date,
+      aroundUnix: leg.at,
+      exclude: [verdict.normalized],
+    })
+    .map((a) => ({ ...a, ...doubtOf(a) }));
 }
 
 /** What a yes rests on, for an airline whose yes says it (withBasis). */
@@ -380,11 +385,12 @@ function yesBasisWords(verdict: VerdictWithWindow): { typed?: string; likely?: t
 
 /** Spread into a check-flight response body; adds nothing unless populated. */
 export function sameDayAlternativesField(
+  cfg: AirlineConfig,
   reader: ScopedReader,
   verdict: VerdictWithWindow,
   date: string
-): { sameDayAlternatives?: SameDayAlternative[] } {
-  const alternatives = sameDayAlternativesFor(reader, verdict, date);
+): { sameDayAlternatives?: ListedAlternative[] } {
+  const alternatives = sameDayAlternativesFor(cfg, reader, verdict, date);
   return alternatives === null ? {} : { sameDayAlternatives: alternatives };
 }
 
@@ -784,7 +790,7 @@ export async function watchFeed(ctx: RequestContext): Promise<Response> {
           : seen;
   const alternatives = answersOtherLeg(answer.leg)
     ? []
-    : (sameDayAlternativesFor(ctx.reader, verdict, parsed.date) ?? []);
+    : (sameDayAlternativesFor(cfg, ctx.reader, verdict, parsed.date) ?? []);
 
   metrics.increment(COUNTERS.WATCH_FEED_FETCH, {
     airline: normalizeAirlineTag(cfg.code),
