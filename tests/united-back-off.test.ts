@@ -373,6 +373,140 @@ describe("the budget while united.com refuses us", () => {
   });
 });
 
+describe("what a failed check counts as", () => {
+  const NOW = T0 * 1000;
+  // How a refused page load is reported, but for the flight and the call log.
+  const TURNED_AWAY =
+    "goto: net::ERR_HTTP2_PROTOCOL_ERROR at https://www.united.com/en/us/flightstatus/details/1/2026-12-01/IAH/DEN/UA";
+  const JOBS = ["verifier", "discovery"] as const;
+
+  type Answer = Partial<Awaited<ReturnType<Required<VerifyPlaneDeps>["checker"]>>>;
+
+  /** One check by `job` of a site that answers `answer`, and every counter it sent. */
+  async function oneCheck(db: Database, job: (typeof JOBS)[number], answer: Answer | Error) {
+    setSystemTime(new Date(NOW));
+    const fleet = seedFleet(db, T0, {
+      equipped: job === "verifier" ? 5 : 0,
+      unequipped: job === "discovery" ? 5 : 0,
+      noFlightEvery: 0,
+      lastReadHoursAgo: [100, 160],
+    });
+    db.query("UPDATE united_fleet SET next_check_after = ?").run(T0 - 60);
+    let asked = 0;
+    const deps: Required<VerifyPlaneDeps> = {
+      ...fleet[job],
+      checker: async (flightNumber, date, origin, destination) => {
+        asked++;
+        if (answer instanceof Error) throw answer;
+        return {
+          hasStarlink: null,
+          tailNumber: null,
+          shipNumber: null,
+          aircraftType: null,
+          wifiProvider: null,
+          flightNumber,
+          date,
+          origin,
+          destination,
+          ...answer,
+        };
+      },
+    };
+    const sent: Array<{ name: string; tags: Record<string, unknown> }> = [];
+    const spy = spyOn(metrics, "increment").mockImplementation((name, tags) => {
+      sent.push({ name, tags: { ...tags } });
+    });
+    try {
+      if (job === "verifier") await runVerifierTick(db, deps);
+      else await runDiscoveryBatch(db, 1, deps);
+    } finally {
+      spy.mockRestore();
+    }
+    expect(asked).toBe(1);
+    return {
+      checks: sent.filter((s) => s.name === "verification.check").map((s) => s.tags.result),
+      refused: sent.filter((s) => s.name === "united_check.refused").map((s) => s.tags),
+    };
+  }
+
+  /** Refused for a day and more, with the day's one check free again. */
+  function refusedForLong(): Database {
+    const db = makeFreshDb();
+    refusedSince(db, NOW);
+    return db;
+  }
+
+  for (const job of JOBS) {
+    describe(job, () => {
+      test("a refusal we know of is counted under its own name, and nowhere as a check", async () => {
+        const db = refusedForLong();
+        const before = readSourceState(db, "united_site", "UA");
+        const { checks, refused } = await oneCheck(db, job, { error: TURNED_AWAY });
+        expect(checks).toEqual([]);
+        expect(refused).toEqual([{ job, airline: "united" }]);
+
+        // To everything else it is the failed check it always was: the day's
+        // one try is spent, the run of failures grows, the log has its row.
+        expect(unitedBudgetState(db, NOW + 23 * HOUR_MS).open.settle).toBe(false);
+        expect(readSourceState(db, "united_site", "UA")).toMatchObject({
+          failuresSinceSuccess: (before?.failuresSinceSuccess ?? 0) + 1,
+          lastSuccessAt: before?.lastSuccessAt ?? null,
+          lastFailureAt: NOW,
+        });
+        expect(
+          db
+            .query(
+              "SELECT error, has_starlink FROM starlink_verification_log WHERE error IS NOT NULL"
+            )
+            .all()
+        ).toEqual([{ error: TURNED_AWAY, has_starlink: null }]);
+      });
+
+      test("the refusals that begin a spell are failed checks, to the last one", async () => {
+        const db = makeFreshDb();
+        recordSourceSuccess(db, "united_site", "UA", NOW - 7 * HOUR_MS);
+        failChecks(db, STEADY_REFUSAL_FAILURES - 1, NOW - MIN_MS, 20 * MIN_MS);
+        expect(await oneCheck(db, job, { error: TURNED_AWAY })).toEqual({
+          checks: ["error"],
+          refused: [],
+        });
+        expect(unitedRefusesUs(db, NOW)).toBe(true);
+      });
+
+      test("so is a refusal after an answer", async () => {
+        const db = refusedForLong();
+        recordSourceSuccess(db, "united_site", "UA", NOW - 10 * MIN_MS);
+        expect(await oneCheck(db, job, { error: TURNED_AWAY })).toEqual({
+          checks: ["error"],
+          refused: [],
+        });
+      });
+
+      const others: Array<[string, Answer | Error]> = [
+        ["a page that loads and is not the flight's", { error: "No upcoming flights available" }],
+        ["another network error", { error: "goto: net::ERR_NAME_NOT_RESOLVED at https://x" }],
+        ["a page load that never ends", { error: "goto: Timeout 30000ms exceeded." }],
+        ["a checker that does not come back", new Error("Timeout after 60s")],
+        ["a checker that cannot start", new Error(`Process exited with code 1: ${TURNED_AWAY}`)],
+      ];
+      for (const [what, answer] of others) {
+        test(`${what} is a failed check, also while the site refuses us`, async () => {
+          expect(await oneCheck(refusedForLong(), job, answer)).toEqual({
+            checks: ["error"],
+            refused: [],
+          });
+        });
+      }
+
+      test("a page that loads without what we read is counted as it was", async () => {
+        const { checks, refused } = await oneCheck(refusedForLong(), job, {});
+        expect(checks).toEqual([job === "verifier" ? "tail_unknown" : "error"]);
+        expect(refused).toEqual([]);
+      });
+    });
+  }
+});
+
 describe("what goes on without a check", () => {
   const TAIL = "N37201";
   const row = (db: Database) =>
