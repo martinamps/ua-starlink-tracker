@@ -5,6 +5,8 @@ import {
   siteAirline,
 } from "../airlines/registry";
 import { factsForCode } from "../airlines/rollout-facts";
+import { SERVER_CARD_PATH, servesDiscovery } from "../api/mcp-discovery";
+import { OPENAPI_PATH } from "../api/openapi";
 import { ClientScriptTag } from "./layout";
 import type { Link } from "./layout";
 import {
@@ -28,9 +30,10 @@ interface McpPageProps {
 const SCREENSHOT_AIRLINE = "UA";
 
 const EITHER = new Intl.ListFormat("en-GB", { style: "long", type: "disjunction" });
+const EVERY = new Intl.ListFormat("en-GB", { style: "long", type: "conjunction" });
 
 /** What the connector on this host answers, in the words of its own tools:
- * the hub looks up every hub-lookup airline and compares them on a route, a
+ * the hub looks up every hub-lookup airline and compares some on a route, a
  * planner airline also builds connections, any other airline answers per
  * flight and per aircraft type. */
 export function mcpPageCopy(site: SiteConfig): {
@@ -42,9 +45,10 @@ export function mcpPageCopy(site: SiteConfig): {
 } {
   if (site.scope === "ALL") {
     const airlines = hubLookupAirlines();
+    const compared = mcpScopeAirlines();
     return {
-      dek: `Ask Claude whether your ${EITHER.format(airlines.map((a) => a.shortName))} flight has Starlink, and compare airlines on a route.`,
-      metaDek: `Ask Claude whether your flight has Starlink on ${airlines.length} airlines, and compare airlines on a route.`,
+      dek: `Ask Claude whether your ${EITHER.format(airlines.map((a) => a.shortName))} flight has Starlink, and compare ${EVERY.format(compared.map((a) => a.shortName))} on a route.`,
+      metaDek: `Ask Claude whether your flight has Starlink on ${airlines.length} airlines, and compare ${compared.length} of them on a route.`,
       prompts: [
         `Does ${airlines[0].iata}544 tomorrow have Starlink?`,
         "Which airline has the best Starlink odds from Seattle to San Francisco?",
@@ -65,7 +69,7 @@ export function mcpPageCopy(site: SiteConfig): {
       prompts: [
         `Does ${cfg.iata}1 tomorrow have Starlink?`,
         `Which ${cfg.shortName} aircraft types have Starlink?`,
-        `What's the Starlink install rate on ${cfg.shortName}'s fleet?`,
+        `How much of ${cfg.shortName}'s fleet has Starlink?`,
         ...announced,
       ],
     };
@@ -73,10 +77,10 @@ export function mcpPageCopy(site: SiteConfig): {
   return {
     dek: `Ask Claude whether your ${cfg.shortName} flight has Starlink, and get alternatives if it doesn't.`,
     prompts: [
-      `I'm on ${cfg.iata}642 on 3/13 — does it have Starlink? If not, what are my options?`,
+      `I'm on ${cfg.iata}642 tomorrow — does it have Starlink? If not, what are my options?`,
       "Flying SFO to EWR next month — plan me the best Starlink routing",
       `Does ${cfg.iata}4680 tomorrow have Starlink?`,
-      `What's the Starlink install rate on ${cfg.shortName}'s fleet?`,
+      `How much of ${cfg.shortName}'s fleet has Starlink?`,
       ...announced,
     ],
   };
@@ -112,7 +116,7 @@ export default function McpPage({ site, pageLinks, currentPath }: McpPageProps) 
       <div className="relative max-w-2xl mx-auto w-full mb-8">
         <Panel pad="sm">
           <Eyebrow className="mb-2">Claude Desktop · Settings → Connectors → Add</Eyebrow>
-          <div className="flex items-center gap-2">
+          <div className="flex flex-wrap items-center gap-2">
             <code className="flex-1 font-mono text-sm text-accent break-all select-all bg-base rounded px-3 py-2 border border-subtle">
               {mcpUrl}
             </code>
@@ -126,7 +130,7 @@ export default function McpPage({ site, pageLinks, currentPath }: McpPageProps) 
             </button>
           </div>
           <div className="flex flex-wrap items-center gap-2 mt-3 pt-3 border-t border-subtle text-xs text-muted">
-            <span className="whitespace-nowrap">Using Claude.ai or mobile?</span>
+            <span>Using Claude.ai or mobile?</span>
             <ButtonLink
               href={claudeConnectorsUrl}
               target="_blank"
@@ -224,6 +228,16 @@ export default function McpPage({ site, pageLinks, currentPath }: McpPageProps) 
               >
                 MCP spec →
               </a>
+              {servesDiscovery(site) && (
+                <>
+                  {" "}
+                  Clients that discover servers can read its{" "}
+                  <a href={SERVER_CARD_PATH} className="text-accent hover:underline">
+                    Server Card
+                  </a>
+                  .
+                </>
+              )}
             </p>
             <div className="pt-2 border-t border-subtle space-y-2">
               <p>
@@ -232,7 +246,7 @@ export default function McpPage({ site, pageLinks, currentPath }: McpPageProps) 
               <code className="block font-mono text-xs text-accent break-all select-all bg-base rounded px-3 py-2 border border-subtle">
                 {claudeCodeCommand}
               </code>
-              <p className="flex items-center gap-2 pt-1">
+              <p className="flex flex-wrap items-center gap-2 pt-1">
                 <ButtonLink href={cursorInstallUrl} size="sm">
                   Add to Cursor
                 </ButtonLink>
@@ -244,6 +258,14 @@ export default function McpPage({ site, pageLinks, currentPath }: McpPageProps) 
           </div>
         </details>
       </div>
+
+      <p className="relative mx-auto mb-8 w-full max-w-2xl text-center text-sm text-muted">
+        Building a tool that doesn't speak MCP? The same data is open JSON, no key needed, and{" "}
+        <a href={OPENAPI_PATH} className="text-accent hover:underline">
+          described in OpenAPI 3.1
+        </a>{" "}
+        for custom GPT actions, agent frameworks and API clients.
+      </p>
 
       {(site.features.checkFlightPage || site.features.routePlannerPage) && (
         <p className="relative mx-auto mb-8 w-full max-w-2xl text-center text-sm text-secondary">

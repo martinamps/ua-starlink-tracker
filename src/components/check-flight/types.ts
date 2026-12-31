@@ -1,13 +1,31 @@
-import type { AssignedLeg, CheckFlightBody, DayLeg, RouteNext } from "../../client/flight-answer";
+import type { AheadNote } from "../../airlines/ahead-shares";
+import type { StarlinkBasis } from "../../airlines/starlink-basis";
+import type { CoveredFlight, LatestFlight } from "../../api/latest-flights";
+import type { OddsNote } from "../../api/odds-note";
+import type {
+  AssignedLeg,
+  CheckFlightBody,
+  DayLeg,
+  RouteDropped,
+  RouteNext,
+} from "../../client/flight-answer";
+import type { NextFlightAnswer } from "../../client/next-flight";
+import type { RouteUnread } from "../../observability/view-words";
 import type { TypeOutlookRef } from "../outlook-copy";
+import type { UnseenFlight } from "./unseen";
 
 export interface FlightRouteFact {
   departure_airport: string;
   arrival_airport: string;
+  /** 0 where the count is unknown or behind: the row then says no number. */
   times: number;
   dur_sec: number | null;
   /** Newest evidence for this leg (unix seconds); null when the row carries none. */
   last_seen_at: number | null;
+  /** The same as YYYY-MM-DD at the departure airport, the day the latest flights
+   * give a departure. Only on a row `routesFlown` dates by a departure;
+   * the list works out the others' (lastSeenDay). */
+  last_seen_on?: string | null;
   /** Whether /route-planner/{dep}/{arr} serves; false renders the pair unlinked. */
   linkable: boolean;
 }
@@ -24,21 +42,40 @@ export interface FlightUpcomingDeparture {
   tail_number: string;
   aircraft_type: string | null;
   /** The slot's operating airline: a partner's plane (Hawaiian's, on an
-   * Alaska number) has no page on this host. Absent on a stored sighting. */
+   * Alaska number) has no page on this host. Absent on a stored no. */
   airline?: string;
   /** The slot's current tail passes the equipped test the verdict uses. */
   starlink: boolean;
+  /** It passes on a listing our checks haven't verified. */
+  probably?: boolean;
+  /** It passes on our list alone, at an airline whose yes says so (yesBasis). */
+  likely?: boolean;
   wifiLabel: string;
+  /** Its label is "Not confirmed" because we hold neither its type nor a
+   * settled reading of its Wi-Fi (getUnreadUntypedTails), not because a list names it. */
+  unread?: boolean;
+  /** When the schedule row that names the plane was read; absent on a stored no. */
+  last_updated?: number;
 }
 
 /** The next departure our own rows name an aircraft for, with that aircraft's
  * settled answer: what the undated page opens with instead of odds. The rows
- * are the schedule's or, for a plane the schedule never holds, an earlier
- * lookup's log (always a no). */
+ * are the schedule's or, for a plane it doesn't hold (yet), an earlier
+ * lookup's log. */
 export interface AssignedDeparture {
   hasStarlink: boolean;
   /** Observed on Starlink, as against listed and not yet observed. Always true on a no. */
   verified: boolean;
+  /** What a yes rests on where the airline's site never shows Wi-Fi; absent
+   * on a no, and where our check reads the Wi-Fi (United). */
+  basis?: StarlinkBasis;
+  /** On a plane counted by the community sheet's listing alone: the sentence
+   * with the listing's day, and that we haven't verified it (listingNote). */
+  listing?: string;
+  /** On a no whose plane the community sheet lists with Starlink: its own page
+   * says "Not confirmed", and so does this answer. The sentence that says why
+   * (unconfirmedNote). */
+  unconfirmed?: string;
   tail: string;
   aircraft: string | null;
   /** The Wi-Fi a no names ("Panasonic", "no", "non-Starlink"); null on a yes. */
@@ -50,12 +87,36 @@ export interface AssignedDeparture {
   departureZone: string;
   /** When our data last showed this aircraft on the departure (unix seconds). */
   seenAt: number;
+  /** On an answer given hours ahead: how far to trust it (ahead-shares.ts). */
+  ahead?: AheadNote;
+  /** Set where no list of ours names the aircraft and the airline's own count
+   * for its type is the answer (an unlisted Alaska 737 or 787): then
+   * hasStarlink and verified are false and wifi is null, and the page words
+   * it as that count, never as a no of our own. */
+  byType?: {
+    /** The type's share, below 1: none connected is 0. */
+    probability: number;
+    /** What the count says of this aircraft, in sentences. */
+    counted: string;
+    /** The airline's own line for the type that `counted` quotes; null where
+     * its chart has no line for the type. For the search snippet, which has
+     * no room for `counted` whole. */
+    count: {
+      airline: string;
+      aircraft: string;
+      connected: number;
+      total: number;
+      /** Of the type, how many our list names. */
+      named: number;
+      asOf: string;
+    } | null;
+  };
 }
 
 /**
  * A departure the number's times on the days we hold put before the assigned
- * one, for which we have no answer: the flight a reader at the gate may be
- * on while the page's settled answer is a later departure's.
+ * one, for which we have no answer, or which is cancelled: the flight a reader
+ * at the gate may be on while the page's settled answer is a later departure's.
  */
 export interface UnheldDeparture {
   /** Both null when the days we know do not agree on the route this day
@@ -78,11 +139,48 @@ export interface UnheldDeparture {
    * page has no settled answer to open with; the dated page says what we
    * hold of that plane. Never set without `scheduled`. */
   named: boolean;
+  /** Listed as cancelled, as its dated page says; not `confirmed` where only
+   * one plane's schedule has it so. Never `named`. */
+  cancelled?: { confirmed: boolean };
   /** On a row with no route, on a date we hold another departure of the
    * number for: the leg its airport last flew, which our days no longer
    * settle. Its check asks about this leg, since the date alone answers the
    * held one and looks nothing up. */
   sameDayLeg?: { origin: string; destination: string };
+}
+
+/** One departure of a FlightDay: `unheld` or `cancelled` in place of an
+ * answer, or none of the three where our rows name a plane whose Wi-Fi we
+ * don't know. */
+export interface DayDeparture {
+  at: number;
+  /** Null where the day's route isn't settled (UnheldDeparture). */
+  origin: string | null;
+  destination: string | null;
+  answer?: AssignedDeparture | null;
+  unheld?: UnheldDeparture;
+  cancelled?: { confirmed: boolean };
+}
+
+/** A day the undated page answers for at its top (src/server/flight-days.ts). */
+export interface FlightDay {
+  /** YYYY-MM-DD at the departure airport. */
+  date: string;
+  /** IANA zone the date is read in. */
+  zone: string;
+  /** The leg the page was asked about, which its day's page is asked about too.
+   * Null where one airport was given and more than one leg, or none, has it. */
+  leg?: { origin: string; destination: string } | null;
+  /** Soonest first; empty for a day we hold nothing for. */
+  departures: DayDeparture[];
+}
+
+/** What a day's own page answers, worded for its line on the undated page. */
+export interface DaySaid {
+  word: string;
+  /** Set where that page's answer is settled without another look-up: a plane,
+   * every plane alike, or a cancelled flight. Absent beside odds. */
+  found?: NextFlightAnswer;
 }
 
 /** Server-assembled facts for a /check-flight/{fn} permalink — the page's
@@ -96,12 +194,24 @@ export interface FlightFacts {
   observedStarlink: number;
   /** Earliest check counted in observedTotal (unix seconds). */
   observedSince?: number | null;
+  /** The site read, set where those readings show which aircraft flies and never its Wi-Fi:
+   * observedStarlink then counts sightings of an aircraft whose type has Starlink
+   * and the rest sightings of one whose type doesn't. A type still being fitted is
+   * in neither, so the two never add up to "every time we looked". */
+  aircraftSite?: string;
   /** The per-flight model's answer: the same number /api/predict-flight and
    * MCP predict_flight_starlink give. Null for carriers without a model. */
   prediction?: {
     probability: number;
     n_observations: number;
+    /** Those of them still to leave, on the plane down to fly them. */
+    n_planned?: number;
     confidence: "high" | "medium" | "low";
+    /** Where the figure came from; a fleet_prior_* method with no
+     * observations is the estimate for a new number. */
+    method?: string;
+    /** For a route the number has just got: how few flights the odds rest on. */
+    fewNote?: string;
   } | null;
   /** For carriers whose flight-number band fixes the aircraft type (AS800–999
    * on Hawaiian widebodies): that band's Starlink share, the API's "type" answer. */
@@ -112,12 +222,24 @@ export interface FlightFacts {
     /** Set when the aircraft we know on this number, not the band alone,
      * decided the answer: the answer in prose. */
     aircraft?: string;
+    /** The one fact of `aircraft` for a traveller choosing a day
+     * (AircraftBasis.brief): the undated page's text opens with it, and keeps
+     * `aircraft` in its history. */
+    brief?: string;
     /** The airline's own count behind `probability`, with the chart's date. */
     count?: { connected: number; total: number; asOf: string };
+    /** Set when `aircraft` already says when to check again (the CRJ450
+     * route note), so the page adds no timing line of its own. */
+    saysWhen?: true;
+    /** Set when partners fly the number, or may, so `aircraft` is all there is
+     * to say of it, for any date (partner-numbers.ts). */
+    partner?: true;
     /** Set when `probability` is the band's own share, the same for every
      * number in the band: `per` names the airline whose chart counted it, on
      * `asOf`, or is null where the share is the tails we list. */
     fleetWide?: { per: string; asOf: string } | { per: null; asOf: null };
+    /** Set beside a yes for a number we haven't seen lately. */
+    unseen?: UnseenFlight;
   } | null;
   aircraftTypes: string[];
   /** Newest flown departure of the number on a plane we held as Starlink when
@@ -125,13 +247,20 @@ export interface FlightFacts {
    * Set only where the answer is priced by the airline's chart. */
   starlinkFlown?: {
     tail: string;
+    airline: string;
     aircraftType: string | null;
     flightNumber: string;
     depDate: string;
+    /** Our list alone counts the plane. */
+    likely?: true;
   } | null;
   /** Newest check that found Starlink on this number: a check time, not a departure. */
   lastStarlink: { tail: string; checked_at: number } | null;
   routes: FlightRouteFact[];
+  /** Set on a page opened for one leg alone: that leg as the page may name it,
+   * null where the number isn't seen to fly it (askedLegFlown), or has left the
+   * route the page would be named for. */
+  askedLeg?: { origin?: string; destination?: string } | null;
   upcoming: FlightUpcomingDeparture[];
   /** The soonest departure whose aircraft's status is settled: the first
    * slot's, or a logged lookup's where that departs sooner. */
@@ -139,6 +268,12 @@ export interface FlightFacts {
   /** Departures expected before nextAssigned's that we have no answer for,
    * soonest first. Set on the undated page only, and only beside nextAssigned. */
   unheld?: UnheldDeparture[];
+  /** The undated page's first lines, a day each: that of the departure it
+   * opens with, and the one after. Set on that page only. */
+  days?: FlightDay[];
+  /** What each day's own page says for the lines `days` holds no plane for, by
+   * that page's address (src/server/day-said.ts). */
+  daySaid?: Record<string, DaySaid>;
   /** Other marketing flight numbers on this flight's primary route — sibling
    * permalinks, so the corpus links laterally instead of only via /routes. */
   siblings: string[];
@@ -153,6 +288,30 @@ export interface FlightFacts {
   /** The rollout outlook of the type seen on this number most recently, where
    * that type is still being fitted and its pace was backtested. */
   typeOutlook?: TypeOutlookRef | null;
+  /** The number's latest departures, newest first, with the plane last seen
+   * on each: the departures its odds rest on. Page only, history model only. */
+  latestFlights?: LatestFlight[];
+  /** The flights the number covers now, whichever one was asked about. */
+  covers?: CoveredFlight[];
+  /** Those of them the page was asked about: all, but for ?origin=&destination=. */
+  coversAsked?: CoveredFlight[];
+  /** `routes`, the first few of the route cache, with the flights of `covers`
+   * they lack: what the page lists. */
+  routesFlown?: FlightRouteFact[];
+  /** The odds are priced from one leg's departures, those latestFlights lists. */
+  oddsFromLatest?: boolean;
+  /** The leg the undated page was asked about (?origin=&destination=), or the
+   * one the number still flies of several this week, set only where that leg
+   * priced the odds: the opening then names it. */
+  oddsLeg?: { origin: string; destination: string };
+  /** That the number has left that leg with a move of many numbers, or got it
+   * with one and the odds rest on few flights there (prediction.fewNote). */
+  leftNote?: string;
+  /** Said beside the undated odds where they rest mostly on other planes than
+   * one now flying the route (src/api/odds-note.ts). */
+  oddsNote?: OddsNote;
+  /** Beside `unheld`: as DatedAnswer's, for what the page's own look-up finds. */
+  unfinishedTypes?: string[];
 }
 
 /** A permalink segment that is not a flight number this site can answer for.
@@ -160,8 +319,25 @@ export interface FlightFacts {
  * trusted — React escapes it at render. */
 export interface InvalidFlightQuery {
   query: string | null;
-  /** "tail": a registration, and not one of this site's aircraft. */
-  reason: "not-a-flight-number" | "other-carrier" | "tail";
+  /** "tail": a registration, and not one of this site's aircraft. "place":
+   * a route or an airport, read, that this site has no flights on record for,
+   * or an airport whose board doesn't cover the typed day. "ship": a ship
+   * number no plane of ours carries. */
+  reason: "not-a-flight-number" | "other-carrier" | "tail" | "place" | "ship";
+  /** For "place": what the text was read as, and its codes (IATA); `board`,
+   * the airport's page, when it has one but not for the typed `date`. */
+  place?: {
+    kind: "route" | "airport";
+    codes: string[];
+    board?: { href: string; date: string };
+  };
+  /** For "ship": the digits read. */
+  ship?: string;
+  /** A regional airline's own code for this site's flight (G74174), with no
+   * stored flight under it: the site's number with the same digits and its
+   * page (the typed day kept), offered as a link. `sole` when no other airline
+   * we track flies under that code, so the number is surely the site's. */
+  operatedAs?: { flight: string; href: string; sole: boolean };
   airportHint: boolean;
   /** Another airline's flight: the page of ours that answers it or lists who we track. */
   elsewhere?: FlightElsewhere;
@@ -191,6 +367,9 @@ export interface DatedAnswer {
   flightNumber: string;
   date: string;
   daysOut: number;
+  /** Aircraft families that count by their type and are not whole today
+   * (getUnfinishedTypes), so the card never says "every one"; absent for none. */
+  unfinishedTypes?: string[];
   /** The leg the page was asked about (?origin=&destination=), when it parsed;
    * the browser re-check asks the API for the same leg. */
   leg?: { origin?: string; destination?: string };
@@ -207,9 +386,28 @@ export interface DatedAnswer {
   /** The body's aircraft is a logged sighting read back (storedTailSightings),
    * last seen then: the card dates it and the browser still re-checks it. */
   seenAt?: number;
+  /** The legs asked about that our log shows gone, with their planes (AnswerContext.leftOn). */
+  leftOn?: string[];
   /** Routes with flights likely to have Starlink, for the line under a no or
    * odds answer (src/api/route-next.ts); pages only, absent where none has one. */
   routeNext?: RouteNext[];
+  /** Routes read for that line and left out, with why; absent where none was. */
+  routeDropped?: RouteDropped[];
+  /** Why no route was read for the line; absent where they were read. */
+  routeUnread?: RouteUnread;
+  /** Said under odds that rest mostly on other planes than one now flying the
+   * route (src/api/odds-note.ts); never beside a plane's own answer. */
+  oddsNote?: OddsNote;
+  /** Said under odds that may be for a route the number has left, or rest on few
+   * flights of one it got: the airline just moved many numbers to other routes
+   * (src/outlook/renumbering.ts). */
+  movedNote?: string;
+  /** The type rule's yes, or the estimate for a new number, is for one we
+   * never saw fly, or not lately. */
+  unseen?: UnseenFlight;
+  /** Why the odds are lower than the flight's usual ones: no Starlink plane is
+   * down to fly it (src/outlook/unassigned-odds.ts). */
+  lowOddsNote?: string;
 }
 
 /** "gained"/"lost" when one side is known to have Starlink and the other known
@@ -230,6 +428,10 @@ export interface PlaneSwap {
   toStarlink: boolean;
   fromStarlink: boolean | null;
   change: SwapStarlinkChange;
+  /** Which of the two count on a listing our checks haven't verified. */
+  probably?: "from" | "to" | "both";
+  /** Which of the two our list alone counts, where no check can confirm it (yesBasis). */
+  likely?: "from" | "to" | "both";
   /** The swapped leg's airports (IATA), set only when the flight flies more
    * than one leg that day, so the note can say which one changed. */
   leg?: { dep: string; arr: string | null } | null;
@@ -265,6 +467,9 @@ export interface FlownDeparture {
    * starlink_taken_back): `starlink` is null, and the card says why. `on` is
    * the day the count ended, at the fit line's calendar. Absent otherwise. */
   starlinkTakenBack?: { on: string | null };
+  /** `starlink` is true for a plane that was listed and that no check of ours
+   * has verified since (AssignmentLogRow's starlink_unverified). */
+  probably?: true;
   /** When we last saw it assigned (unix seconds). */
   lastSeen: number;
   /** Still the assignment close to departure, by the calendar feed's rule,
@@ -273,6 +478,8 @@ export interface FlownDeparture {
   /** Confirmed, and last seen close enough to departure to say so in words:
    * inside the flight updater's own re-read interval, or after departure. */
   near: boolean;
+  /** We know that it left: a read showed it gone, or it is a day past due in. */
+  left: boolean;
   /** A later lookup returned the departure without this aircraft. */
   withdrawn: boolean;
   swap: PlaneSwap | null;
@@ -297,4 +504,7 @@ export interface FlownAnswer {
    * the date, in travel order. Absent on a page asked about one leg.
    */
   unheld?: { origin: string; destination: string }[];
+  /** Legs of the number that were listed as cancelled that date, beside these.
+   * Absent where there are none, and on a page asked about one leg. */
+  cancelled?: { origin: string; destination: string; confirmed: boolean }[];
 }

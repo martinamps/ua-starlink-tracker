@@ -3,12 +3,15 @@ import type { RouteFlightBoard, RouteFlightRow } from "../api/route-flights";
 import { FIELD_CLASS } from "./flight-search-form";
 import { ClientScriptTag, DataTable, LINK, Section, Td, Th, buttonClass } from "./layout";
 import { oddsCellHtml } from "./odds-history";
+import { OddsNoteLine } from "./odds-note";
 import {
   VERIFIED_LEGEND,
+  assignedTone,
   assignmentPill,
   boardDek,
   emptyBoardMessage,
   hasVerifiedRow,
+  rowAircraft,
   rowMarker,
 } from "./route-flights-copy";
 import { Pill } from "./ui/tone";
@@ -16,41 +19,50 @@ import { Pill } from "./ui/tone";
 function FlightCell({ row, board }: { row: RouteFlightRow; board: RouteFlightBoard }) {
   const pill = assignmentPill(row);
   const marker = rowMarker(row, board);
+  const [type] = rowAircraft(row);
   return (
     <Td className="pr-3">
       <a href={row.page} className="font-mono text-primary hover:text-accent transition-colors">
         {row.flight_number}
       </a>
       {row.departure_label && <span className="text-muted"> · {row.departure_label}</span>}
-      {row.aircraft_types[0] && (
-        <span className="text-muted sm:hidden"> · {row.aircraft_types[0]}</span>
-      )}
+      {type && <span className="text-muted sm:hidden"> · {type}</span>}
       {marker && <span className="text-xs text-muted"> · {marker}</span>}
       {pill && " "}
       {pill && (
         <div className="mt-1">
-          <Pill tone={row.assignment?.starlink === "none" ? "neutral" : "success"}>{pill}</Pill>
+          <Pill tone={assignedTone(row.assignment)}>{pill}</Pill>
         </div>
       )}
     </Td>
   );
 }
 
-/** The nonstop board: every flight on the pair, best Starlink odds first. */
+/** A date the board was asked for and leaves out, and why (unusedDateNote). */
+export interface UnusedDate {
+  /** YYYY-MM-DD for the date box, or "" where what was sent is no date. */
+  day: string;
+  note: string;
+}
+
+/** The nonstop board: every flight on the pair, in boardOrder. */
 export function RouteFlightsSection({
   board,
   path,
   plannerHref,
+  unusedDate,
   footerAction,
 }: {
   board: RouteFlightBoard;
   /** The page's own path, which the date form GETs. */
   path: string;
   plannerHref: string;
+  unusedDate?: UnusedDate | null;
   /** Rendered after the note: the slot for a per-route action (e.g. alerts). */
   footerAction?: React.ReactNode;
 }) {
   const empty = emptyBoardMessage(board);
+  const shownDate = board.date ?? (unusedDate?.day || undefined);
   const historySrc = `/api/route-flights?${new URLSearchParams({
     origin: board.origin,
     destination: board.destination,
@@ -66,25 +78,37 @@ export function RouteFlightsSection({
           className="mb-4 flex flex-wrap items-end gap-2"
           aria-label="Filter by date"
         >
-          <label className="text-xs text-muted" htmlFor="board-date">
+          <label className="min-w-0 text-xs text-muted" htmlFor="board-date">
             Date
             <input
               id="board-date"
               type="date"
               name="date"
-              defaultValue={board.date ?? undefined}
+              defaultValue={shownDate}
               className={`${FIELD_CLASS} mt-1 sm:w-auto`}
             />
           </label>{" "}
-          <button type="submit" className={buttonClass("secondary", "sm")}>
+          {/* On a phone the button is as tall as the 44px field beside it. */}
+          <button type="submit" className={`${buttonClass("secondary", "sm")} max-sm:min-h-11`}>
             Filter
           </button>{" "}
-          {board.date && (
+          {shownDate && (
             <a href={path} className={`text-xs ${LINK}`}>
               Clear
             </a>
           )}
         </form>
+      )}{" "}
+      {unusedDate && (
+        <>
+          <p className="mb-4 text-sm text-secondary text-pretty">{unusedDate.note}</p>{" "}
+        </>
+      )}
+      {board.odds_note && (
+        <OddsNoteLine
+          note={board.odds_note}
+          className="mb-4 max-w-2xl text-sm text-secondary text-pretty"
+        />
       )}{" "}
       {empty ? (
         <p className="text-sm text-secondary">
@@ -107,7 +131,7 @@ export function RouteFlightsSection({
               <tr key={row.flight_number} className="align-top">
                 <FlightCell row={row} board={board} />
                 <Td optional className="pr-3 text-secondary">
-                  {row.aircraft_types.length ? row.aircraft_types.join(", ") : "—"}
+                  {rowAircraft(row).join(", ") || "—"}
                 </Td>
                 <Td numeric>
                   <div

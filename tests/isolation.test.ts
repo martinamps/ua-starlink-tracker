@@ -124,6 +124,7 @@ const ENDPOINTS = [
   "/methodology",
   "/timeline",
   "/how-to-check",
+  "/check-trip",
   "/is-starlink-free",
   "/api/data",
   "/api/fleet-summary",
@@ -138,6 +139,8 @@ const ENDPOINTS = [
   "/.well-known/mcp-registry-auth",
   "/sitemap.xml",
   "/llms.txt",
+  "/opensearch.xml",
+  "/check-flight?q=HNL",
   "/newly-equipped",
   "/feed.xml",
   "/badge.svg",
@@ -308,6 +311,7 @@ describe("hub-only endpoints", () => {
       AS2100: [
         ["airline", "confidence", "flights", "hasStarlink", "reason"],
         ["airline", "confidence", "flights", "hasStarlink", "probability", "reason"],
+        ["airline", "confidence", "flights", "hasStarlink", "last_seen", "probability", "reason"],
         ["airline", "confidence", "flights", "hasStarlink", "reason", "sameDayAlternatives"],
       ],
       UA544: [
@@ -456,9 +460,10 @@ describe("write-path safety — UA scrape cannot wipe HA rows", () => {
     wdb.close();
 
     expect(haAfter).toBe(haBefore);
-    // UA scrape replaced spreadsheet rows with the fakes (+ any discovery rows)
+    // UA scrape added the fakes. The rows it no longer lists went, or stay held
+    // for a person where so many went at once (listing-rule.ts).
     expect(uaAfter).toBeGreaterThan(0);
-    expect(uaAfter).toBeLessThanOrEqual(uaBefore);
+    expect(uaAfter).toBeLessThanOrEqual(uaBefore + fakeRows.length);
     expect(fakePresent).toBe(1);
   });
 

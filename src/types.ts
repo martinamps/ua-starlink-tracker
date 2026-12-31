@@ -1,6 +1,7 @@
 // Shared types for the application
 
 import type { SUBFLEET_KEY_LIST } from "./airlines/registry";
+import type { FirstReadTakeBackReason } from "./database/first-read";
 import type { AirlineChartCount } from "./database/roster";
 import type { ShopExitColumns, ShopExitFacts, ShopExitTimelineColumns } from "./database/shop-exit";
 import type { EquippedTier } from "./database/sql/equipped";
@@ -23,6 +24,9 @@ export interface Aircraft {
   /** Sheet read only, never stored: the type a mainline row's tab names
    * (mainlineTabAircraft), the last fallback for a tail with no other type. */
   tab_aircraft?: string;
+  /** A mainline row's subfleet code ("21C"), stored as sheet_subfleet; "" on
+   * other rows (mainlineSubfleetCode). */
+  sheet_subfleet?: string;
 }
 
 export interface Flight {
@@ -66,6 +70,13 @@ export interface PerAirlineStat {
    * included (programmeHeadlineWithChart), where it counts more than the
    * tails named. Only the hub home sets it, to print beside the row's count. */
   airlineCount?: AirlineChartCount | null;
+  /** The airline's own chart over the aircraft it operates itself, the ones
+   * `starlink` and `total` count, where it counts more of them. While it is
+   * set it is the row's figure (rowLead) and `starlink` stands beneath it. */
+  operatedCount?: AirlineChartCount | null;
+  /** The date of `starlink` (getCountedAt): beside a figure of another day
+   * the two each say their own. */
+  countedAt?: string | null;
 }
 
 /** The shop-exit columns ride along (sql/equipped.ts shopExitColumnsSql) where
@@ -84,6 +95,12 @@ export interface RecentInstall extends Partial<ShopExitColumns>, ShopExitTimelin
   starlink_settled_at?: number | null;
   /** The tier the one rule gives the counted tail (sql/equipped.ts equippedTier). */
   tier?: EquippedTier;
+  /** Unix seconds since when the community sheet lists an unverified plane:
+   * listedSinceSql (sql/listed-not-counted.ts). */
+  listed_since?: number | null;
+  /** How many of our checks read Starlink on a plane they haven't settled on,
+   * as its own page counts them; null on a settled one. */
+  starlink_reads?: number | null;
 }
 
 /** A sheet listing our own check has not confirmed: shown apart, never counted. */
@@ -94,18 +111,39 @@ export interface ReportedInstall extends RecentInstall {
   observed_wifi: string | null;
   /** Unix seconds of that reading's last write; null without one, and on rows that predate the column. */
   observed_at: number | null;
+  /** Unix seconds of our newest clean read of the tail; null without one. */
+  last_read_at: number | null;
   /** Clean reads of ours since the day the listing was first seen. */
   checks_since_listed: number;
+  /** What that newest read showed. */
+  last_read_wifi: string | null;
+  /** Our checks' settled word that the plane has another system, whether or not
+   * that is why the listing isn't counted; null without one. */
+  settled_wifi: string | null;
+  /** How many of our checks read Starlink on it, as its own page counts them. */
+  starlink_reads: number;
+  /** Its own page says "Not confirmed", and so do its flights
+   * (getUnconfirmedListing); false where they say "No". */
+  unconfirmed: boolean;
   /** Unix seconds when a first-read count of this tail was taken back; null if none was. */
   first_read_taken_back_at?: number | null;
-  /** Why it was: our later read named another provider, or the sheet dropped the row. */
-  first_read_taken_back_reason?: "other_provider" | "sheet_delisted" | null;
+  /** Why it was: our later read named another provider, the sheet dropped the
+   * row, or our checks settled the tail on no Wi-Fi. */
+  first_read_taken_back_reason?: FirstReadTakeBackReason | null;
   /** The ferry out of a fit line a count of this tail stood on until its five
    * days ran out with no Starlink read (sql/equipped.ts, evidence 7); null if none did. */
   shop_exit_taken_back?: ShopExitFacts | null;
   /** DateFound is a bulk import's day, not a find, so the listing may be older
    * (TailListing.foundApprox's rule). Set only where asked for: the page panel. */
   found_approx?: boolean;
+  /** Unix seconds when the sheet's listing that stands was first read; null on
+   * one from before that was kept. Set only for the page panel, as are the next two. */
+  listed_at?: number | null;
+  /** On its first day on the sheet, never listed before (listingsOnFirstDay). */
+  first_day?: boolean;
+  /** Unix seconds of our copy of the progress workbook that has the plane in
+   * the shop or awaiting verification; null when our newest copy doesn't. */
+  workbook_read_at?: number | null;
 }
 
 /** A newly equipped tail's first observed revenue departure (first_flights). */
@@ -129,10 +167,16 @@ interface FleetMetrics {
 export interface ApiResponse {
   totalCount: number;
   starlinkPlanes: Aircraft[];
+  /** The site's stamp, held back while any source behind its pages is quiet. */
   lastUpdated: string;
+  /** The date of the counts (database/count-date.ts). */
+  countedAt: string | null;
   /** Per-airline subfleet split; null on the hub (no cross-airline aggregate). */
   fleetStats: FleetStats | null;
   flightsByTail: Record<string, Flight[]>;
+  /** Tails in `starlinkPlanes` counted on a listing our own checks could have
+   * verified and haven't; empty where no check of ours reads Wi-Fi. */
+  unverifiedTails: string[];
 }
 
 // Fleet discovery types
@@ -144,7 +188,14 @@ export type FleetSource =
   | "canary"
   | "flyertalk_qr"
   | "flyertalk_as"
-  | "flyertalk_af";
+  | "flyertalk_af"
+  // Our own flight data saw the tail flying a United number (sighted-tails.ts).
+  | "sighting"
+  // Only the community sheet's Future tab names it (future-tails.ts).
+  | "sheet_future"
+  // The government's monthly flight file names it on a partner's United flights
+  // (bts-tails.ts).
+  | "bts";
 export type StarlinkStatus = "confirmed" | "negative" | "unknown";
 
 export interface FleetAircraft {
@@ -174,6 +225,9 @@ export interface FleetAircraft {
   rts_until?: number | null;
   adsb_last_airborne?: number | null;
   gap_pulled_at?: number | null;
+  /** 1 while the row stands on our own sightings, the sheet's Future tab or the
+   * government's flight file alone (sighted-tails.ts, future-tails.ts, bts-tails.ts). */
+  sighting_only?: number | null;
 }
 
 // ============ /fleet page data ============
@@ -201,6 +255,10 @@ export interface FleetTail {
   /** The roster's airline, where it can differ from the page's: Alaska's
    * /fleet lists Hawaiian's partner jets, which have no page on its host. */
   airline?: string;
+  /** Only on an "unknown" tail our checks have read: the newest check's
+   * provider, how many checks, and whether any read Starlink. A label, never
+   * a bucket: the provider above is what every count reads. */
+  read?: { wifi: string; checks: number; starlink: boolean };
 }
 
 export interface FleetFamily {
@@ -224,7 +282,7 @@ export interface FleetCarrier {
 }
 
 /**
- * One Starlink leg the stored schedule puts in the air at the pulse's asOf, or
+ * One Starlink leg the stored schedule has under way at the pulse's asOf, or
  * leaving within the hour after it (so a cached page can bring it in on time).
  * Times are scheduled ones from the flight feed: no delay, diversion or
  * cancellation shows here, and any position drawn from them is an estimate.
@@ -246,14 +304,14 @@ export interface ScheduledAirborneLeg {
 }
 
 export interface FleetPulse {
-  /** Equipped tails the schedule has in the air at asOf, each counted once. */
+  /** Equipped tails the schedule has in the air at asOf, each counted once:
+   * off the ground by utils/airborne-window.ts, not merely past their gate time. */
   now: number;
   /** In the air every half hour from asOf to `through`. */
   sparkline: number[];
   /** The second of the line's last sample: asOf when there is no line. */
   through: number;
   peak: number;
-  trough: number;
   totalHours: number;
   /** The second the pulse was computed for. */
   asOf: number;
@@ -296,7 +354,7 @@ export interface FleetPageData {
   anchors: FleetAnchorRow[];
   /** Per-tail pipeline states (empty until the color-grid ingest has run and validated). */
   progressTails: FleetProgressTailRow[];
-  /** Recent pipeline transitions + confirmed-live installs, newest first. */
+  /** Recent pipeline transitions + newly counted planes, newest first. */
   movements: FleetMovement[];
   /** Sheet-listed tails no count includes, with the reason (United's page only). */
   sheetReported: ReportedInstall[];
@@ -389,13 +447,14 @@ export interface PipelineEventRow {
   observed_at: number;
 }
 
-/** One line of the movements feed: pipeline transitions merged with
- * confirmed-live installs from the roster data. */
+/** One line of the movements feed: pipeline transitions merged with newly
+ * counted planes, "confirmed" or "listed" by their tier (sql/equipped.ts
+ * equippedTier), so a line says what the plane's own page says. */
 export interface FleetMovement {
   date: string; // YYYY-MM-DD
   tail: string;
   type_code: string;
-  kind: PipelineEventKind | "confirmed";
+  kind: PipelineEventKind | "confirmed" | "listed";
   mod_location: string | null;
 }
 
@@ -568,7 +627,9 @@ export interface AircraftTypePipeline {
   starlink_complete: number;
   in_mod: number;
   verification_needed: number;
-  sheet_updated: string | null;
+  /** YYYY-MM-DD the sheet's own "Updated" stamp names, oldest of the type's
+   * columns (utils/sheet-stamp.ts); null when a stamp doesn't read. */
+  sheet_day: string | null;
   fetched_at: number;
   rows: AircraftTypePipelineRow[];
   tails: FleetProgressTailRow[];
@@ -606,6 +667,9 @@ export interface AircraftTypePageData {
   checked: number;
   knownOther: number;
   unchecked: number;
+  /** Of `unchecked`, the planes our checks have read but no reading settles
+   * (FleetTail.read): counted there, and worded apart from a plane never read. */
+  unsettled: number;
   tails: FleetTail[];
   starlinkTails: FleetTail[];
   variants: AircraftTypeVariant[] | null;
@@ -618,6 +682,8 @@ export interface AircraftTypePageData {
    * read daily; null where the airline publishes none. */
   officialTracker?: {
     count: number;
+    /** The airline's own count of the type, not our list's. */
+    total: number;
     all: boolean;
     asOf: string;
     sourceLabel: string;
@@ -629,13 +695,12 @@ export interface AircraftTypePageData {
   /** "starlink_only" where the verifier logs Starlink tails only (Alaska). */
   flightNumbersScope: "all" | "starlink_only";
   lastmodIso?: string;
-  /** The time the page states beside its count (unix sec): the airline's
-   * newest check its site answered, held back while a source behind the
-   * airline's pages is quiet. Null when no check has been answered yet. */
-  dataClock: number | null;
   /** Newest row in the airline's check log, failed checks included (unix
    * sec): the log's own "now", for rules that measure how old something is. */
   logClock: number | null;
   /** The type is outside the airline's Starlink programme. */
   outsideProgramme?: { label: string };
+  /** Each subfleet of this type the airline announced with Starlink
+   * (announced-subfleets.ts), with our tails the fleet sheet lists in it. */
+  subfleets?: Array<{ code: string; tails: string[] }>;
 }

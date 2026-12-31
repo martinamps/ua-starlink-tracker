@@ -6,6 +6,11 @@
 
 export const DAY_SEC = 86400;
 
+/** Two times this close, for one flight number from one airport, are one
+ * departure: retimed past midnight, a flight takes a new date and stays itself.
+ * Under a night's gap, as a last flight out and the next morning's first are two. */
+export const SAME_DEPARTURE_SEC = DAY_SEC / 3;
+
 export function unixNow(ms = Date.now()): number {
   return Math.floor(ms / 1000);
 }
@@ -42,6 +47,10 @@ export function lookupWindowPosition(
 export function inLookupWindow(start: number, end: number, now = unixNow()): boolean {
   return lookupWindowPosition(start, end, now) === "inside";
 }
+
+/** Past this long unseen, a flight number's type rule no longer says yes by
+ * itself (src/server/unseen-flight.ts). */
+export const FLIGHT_UNSEEN_DAYS = 14;
 
 /** "Recently" on a route: the assignment log's own retention. Numbers last
  * seen on a pair longer ago are mostly schedule changes now flying elsewhere. */

@@ -4,7 +4,7 @@
 // flight answer a row links to prices the number by the same rule.
 
 import type { Database } from "bun:sqlite";
-import { afterAll, beforeAll, describe, expect, test } from "bun:test";
+import { afterAll, beforeAll, describe, expect, setSystemTime, test } from "bun:test";
 import { AIRLINES, SITES } from "../src/airlines/registry";
 import { formatFactDate } from "../src/airlines/rollout-facts";
 import { resolveFlightVerdict, verdictSummary } from "../src/api/check-flight-core";
@@ -22,7 +22,10 @@ import { jsonOf, makeSyntheticDb, mcpTool, readableText, req } from "./helpers";
 
 const AS_HOST = SITES.alaska.canonicalHost;
 const HUB = SITES.airline.canonicalHost;
-const day = (offset: number) => utcDay(Date.now() + offset * 86400_000);
+// Held from here to the end: the rows are seeded on this day, and a file that
+// ran across midnight UTC asked for them on the next one.
+const now = unixNow();
+const day = (offset: number) => utcDay((now + offset * DAY_SEC) * 1000);
 const MONTH_NAMES = "Jan. Feb. March April May June July Aug. Sept. Oct. Nov. Dec.".split(" ");
 const newsroom = (iso: string) =>
   `${MONTH_NAMES[Number(iso.slice(5, 7)) - 1]} ${Number(iso.slice(8))}, ${iso.slice(0, 4)}`;
@@ -41,7 +44,6 @@ const chartHtml = () =>
 <table aria-label="Starlink tracker"><thead><tr><th>Aircraft type</th><th>Connected</th><th>Pending update</th></tr></thead>
 <tbody>${CHART.map((r) => `<tr>${r.map((c) => `<td>${c}</td>`).join("")}</tr>`).join("")}</tbody></table>`;
 
-const now = unixNow();
 const dayStart = Math.floor(now / DAY_SEC) * DAY_SEC;
 const at = (offsetDays: number, hourZ = 17) => dayStart + offsetDays * DAY_SEC + hourZ * 3600;
 
@@ -137,6 +139,7 @@ function seed(d: Database): void {
 }
 
 beforeAll(async () => {
+  setSystemTime(new Date(now * 1000));
   db = makeSyntheticDb();
   seed(db);
   await runAlaskaTrackerSync(db, async () => chartHtml());
@@ -147,6 +150,7 @@ beforeAll(async () => {
 afterAll(() => {
   db.close();
   noChart.close();
+  setSystemTime();
 });
 
 const board = (d: Database) =>
@@ -178,6 +182,8 @@ describe("Alaska route board: odds by aircraft type from Alaska's chart", () => 
     const r = row(board(db), "AS200");
     expect(r.probability).toBe(0);
     expect(r.odds_label).toBe("None");
+    // Not "None Starlink odds by aircraft type.", which read as a typo.
+    expect(r.summary).toBe("No Starlink from its flights and Alaska's chart.");
   });
 
   test("a 737-8 MAX leg reads a named tail's departure, and none for the MAX 8s we don't name", () => {
@@ -209,9 +215,9 @@ describe("Alaska route board: odds by aircraft type from Alaska's chart", () => 
     expect(order.indexOf("AS300")).toBeLessThan(order.indexOf("AS200"));
   });
 
-  test("the note names the chart and its date; without one it is unchanged", () => {
+  test("the note names the chart, its date and the departures seen; without a chart, the type alone", () => {
     expect(board(db).note).toMatch(
-      /^Odds come from aircraft type; by type, from Alaska's own chart \([A-Z][a-z]+ \d{1,2}, \d{4}\)\. Planes can be swapped before departure\.$/
+      /^Odds come from aircraft type and the flights' own recent departures; by type, from Alaska's own chart \([A-Z][a-z]+ \d{1,2}, \d{4}\)\. Planes can be swapped before departure\.$/
     );
     expect(board(noChart).note).toBe(
       "Odds come from aircraft type. Planes can be swapped before departure."
@@ -326,12 +332,13 @@ describe("Alaska flight answers match the route board's odds", () => {
     );
     expect(res.status).toBe(200);
     const html = await res.text();
-    expect(html).toContain("About 40% of the aircraft that fly it have Starlink.");
+    expect(html).toContain("The chance of Starlink on AS100 is about 40%.");
+    expect(html).not.toMatch(/of the aircraft that fly it/i);
     const text = readableText(html);
     expect(text).toContain(
-      `The 737 MAX 9 is on all 3 departures looked up since ${formatFactDate(day(-3))} whose aircraft type we know.`
+      `The 737 MAX 9 is on all 3 departures since ${formatFactDate(day(-3))} whose aircraft type we know.`
     );
-    expect(text).toContain("counts 2 of its 5 737 MAX 9s as connected");
+    expect(text).toContain("counts 2 of its 5 Boeing 737 MAX 9s as connected");
   });
 });
 
@@ -439,7 +446,7 @@ describe("Alaska's mainline share comes from Alaska's own chart", () => {
     const scoped = await page(db, r.page);
     const whole = await page(db, "/check-flight/AS700");
     for (const text of [scoped, whole]) {
-      expect(text).toContain("counts 2 of its 4 737 MAX 8s as connected");
+      expect(text).toContain("counts 2 of its 4 Boeing 737 MAX 8s as connected");
       // Both connected MAX 8s are ones we name, and none of them flew it.
       expect(text).toContain("That leaves none connected among the 2 we don't name.");
     }

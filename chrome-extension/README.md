@@ -28,11 +28,21 @@ all** rather than a guess:
 | **Starlink** (blue) | Verified — the assigned aircraft was confirmed Starlink against the airline's own site |
 | **Starlink (installed)** (green) | The assigned aircraft is Starlink-equipped per fleet data, not yet re-verified |
 | **Starlink (likely)** (gray) | No aircraft or schedule is held for the airline: the airline itself says Starlink is on this route (Aer Lingus, Ireland to North America) or on the aircraft type the card states (a Virgin Atlantic A350, an SAS A320neo). The tooltip quotes its sentence with the date |
-| **Starlink ~92%** (gray) | No aircraft assigned yet (airlines assign ~2 days out); the percentage is this flight number's historical rate (United), the equipped share of the subfleet that flies it (Alaska), or the fitted share of the scheduled aircraft type (a Qatar 777-300ER or 787-8). Shown only at ≥80% with non-low confidence |
+| **Starlink ~92%** (gray) | No aircraft assigned yet (airlines assign ~2 days out); the percentage is this flight number's historical rate (United), the equipped share of the subfleet that flies it (Alaska), or the fitted share of the scheduled aircraft type (a Qatar 777-300ER or 787-8). Shown at ≥80%, or from 60% for a trip of one United mainline flight (UA1-2999) priced from its own history, and never at low confidence |
 | *no badge* | Verified non-Starlink aircraft, a prediction below the bar or of low confidence, an answer that is type-determined with no aircraft assigned yet (see below), an untracked airline, or an API that couldn't answer — silence over invention |
 
 Hover a badge for the full explanation, including observation counts for
-predictions; screen readers get the same text from the badge's label. A
+predictions; screen readers get the same text from the badge's label.
+
+From 2.5.0 a United or Alaska badge is also a link: a click (or Enter) opens
+that flight's page on unitedstarlinktracker.com or alaskastarlinktracker.com
+in a new tab, for the leg's date and airports when the result shows them,
+with the aircraft, the odds and the flight's history. Nothing opens on hover
+or by itself, and the click never reaches Google's result row, so the row
+doesn't expand or get selected. The other airlines' badges stay plain: the
+tracker has no page per flight for them. The address carries
+`utm_source=chrome-extension`, which the site counts as an arrival from the
+badge (`visit_source:extension-link`). A
 percentage that is the equipped share of a subfleet or of a scheduled aircraft
 type (Alaska; a Qatar type with some aircraft not confirmed fitted) says so in
 its tooltip, and makes no claim about that flight's history or about when an
@@ -54,7 +64,7 @@ bottom right. It dims, and never hides, in three tiers:
 | Card | With "Starlink only" on |
 |---|---|
 | Has a badge | Unchanged |
-| No badge, but Starlink odds of 50% or more (a prediction under the 80% bar, or one of low confidence such as a Qatar date in the next schedule season) | Dimmed lightly |
+| No badge, but Starlink odds of 50% or more (a prediction under its bar, or one of low confidence such as a Qatar date in the next schedule season) | Dimmed lightly |
 | Verified non-Starlink, or odds under 50% | Dimmed |
 | No answer (untracked airline, mixed-carrier itinerary, outage) | Unchanged |
 
@@ -67,7 +77,16 @@ Aircraft assignments only exist ~2 days out, and what fills the gap before that
 depends on the airline:
 
 - **United** — a per-flight-number history model, so predicted badges show for
-  any date the search returns.
+  any date the search returns. On a card with one mainline flight (UA1-2999)
+  they show from 60%:
+  United's mainline odds stop near 78%, and in the daily replay
+  (`src/scripts/odds-calibration.ts`, 22 December 2026) flights given 60-80%
+  flew Starlink 60-68% of the time, 3 to 21 days ahead. A connection keeps the
+  80% bar, because its figure is only the weakest leg's. So does a flight
+  number read from the card's text when its itinerary data can't be read,
+  because that can be one leg of a connection, and so does United Express
+  (UA3000-6379), which flew Starlink only 52-63% of the time when given about
+  70%.
 - **Alaska** — no per-flight history, but the subfleet a flight number belongs
   to has one equipped share, so predicted badges show at any date for the
   fully equipped subfleets (AS800-999 on Hawaiian A330/A321neo metal, and the
@@ -121,17 +140,17 @@ depends on the airline:
   depending on your aircraft and route"), taken from the tracker's answer. No
   other airline's request carries `aircraft_type`.
 - **Qatar** — no tail-level data, but Qatar publishes the scheduled aircraft
-  type about a week ahead (selected routes only). Inside that window an A350 or
+  type about 6 days ahead (selected routes only). Inside that window an A350 or
   777-200LR shows green "Starlink (installed)", because Qatar reports those
   fleets fully fitted. A 777-300ER or 787-8 shows a gray "Starlink ~NN%"
   instead: a few named aircraft of each type aren't confirmed fitted, Qatar
   publishes the type and not the aircraft, so the badge gives the fitted share
   of that type, rounded down (~84% and ~93% when this was written). A 787-9
-  (installs under way), A380, A330 or narrowbody shows no badge. Further out,
-  a gray "Starlink ~NN%" appears only when the flight number flew a fitted
-  type on nearly all (~93%+) of its recent operating days; the number is a
-  conservative lower bound, rounded down, and a flight that often swaps
-  aircraft gets no badge.
+  (not confirmed finished), A321neo (not confirmed), A380, A330, A320 or 737 shows
+  no badge. Further out, a gray "Starlink ~NN%" appears only when the flight
+  number flew a fitted type on nearly all (~93%+) of its recent operating
+  days; the number is a conservative lower bound, rounded down, and a flight
+  that often swaps aircraft gets no badge.
 
 ## How it works
 
@@ -197,7 +216,7 @@ depends on the airline:
     your browser, never sent), and where results sit on screen, to place
     its badge.
 
-  Nothing it reads leaves your browser except what the next point lists.
+  Nothing it reads leaves your browser except what the next two points list.
 - For each flight it finds on an airline it covers, it sends **only the
   flight number, date, and each leg's departure/arrival airport codes** to
   unitedstarlinktracker.com or airlinestarlinktracker.com to ask "does this
@@ -206,6 +225,12 @@ depends on the airline:
   (`client=ext-<version>`, e.g. `client=ext-2.5.0`) so the site can count
   extension lookups separately from website visits.
   No account data, no other page contents, no URLs, no identifiers ride along.
+- Only when you click a United or Alaska badge (2.5.0), a new tab opens that
+  flight's page on unitedstarlinktracker.com or alaskastarlinktracker.com.
+  Its address holds the flight number, the date and the leg's airport codes,
+  plus `utm_source=chrome-extension` so the site can count visits from the
+  badge. The tab is opened with no referrer, so the site isn't told which
+  Google Flights page you were on. Without a click, nothing is sent.
 - It does not collect, store, or transmit any personal information.
 - It does not track your browsing history; it only runs on Google Flights.
 - Results are cached in memory in your browser for up to 30 minutes and vanish

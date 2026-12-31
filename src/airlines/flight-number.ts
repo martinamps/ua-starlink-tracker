@@ -3,12 +3,15 @@
  * the AirlineConfig — adding a carrier means adding a config, not editing here.
  */
 
+import { OWN_NUMBERS } from "../database/sql/sightings";
 import {
   type FlightInputRules,
   canonicalFlightFor,
   canonicalFlightInput,
+  designatorFlight,
   stripFlightNumberZeros,
 } from "./flight-input";
+import { CARD_AIRLINE_ICAO } from "./icao-designators";
 import { AIRLINES, type AirlineConfig, enabledAirlines, hubLookupAirlines } from "./registry";
 
 export { canonicalFlightFor, canonicalFlightInput, stripFlightNumberZeros };
@@ -95,18 +98,55 @@ export function normalizeAirlineFlightNumber(cfg: AirlineConfig, flightNumber: s
 }
 
 /**
+ * Does `airline` sell a regional operator's flight under these digits? United
+ * sells its operators' flights as UA3000-6379 only (OWN_NUMBERS). Outside that
+ * range the number is the operator's own: SkyWest flew a new E175 home from the
+ * factory as SKW644, and UA644 is United's own flight between other cities. True
+ * for an airline with no range on file.
+ */
+function soldForOperator(airline: string, digits: string): boolean {
+  const own = OWN_NUMBERS[airline];
+  if (!own) return true;
+  const n = Number.parseInt(digits, 10);
+  return n >= own.expressFirst && n <= own.last;
+}
+
+const isOwnCode = (cfg: AirlineConfig, prefix: string): boolean =>
+  prefix === cfg.iata || prefix === cfg.icao;
+
+/** An operator's flight that `cfg` doesn't sell (SKW644 on a United row). */
+export function isOperatorsOwnFlight(cfg: AirlineConfig, flightNumber: string): boolean {
+  return cfg.carrierPrefixes.some((prefix) => {
+    const digits = flightNumber.slice(prefix.length);
+    return (
+      !isOwnCode(cfg, prefix) &&
+      flightNumber.startsWith(prefix) &&
+      /^\d+$/.test(digits) &&
+      !soldForOperator(cfg.code, digits)
+    );
+  });
+}
+
+/**
  * The marketed number for a row already known to belong to `cfg`. Unlike
  * normalizeAirlineFlightNumber this also maps shared operators (SkyWest flies
  * for several carriers), which is only safe once the row's airline is settled —
- * never on user input.
+ * never on user input. A flight the airline's aircraft fly for another airline
+ * keeps that airline's number (VOZ22 on a Qatar row is VA22), and an operator's
+ * own flight keeps the operator's (isOperatorsOwnFlight).
  */
 export function marketedRowFlightNumber(cfg: AirlineConfig, flightNumber: string): string {
+  if (isOperatorsOwnFlight(cfg, flightNumber)) return flightNumber;
   const normalized = normalizeAirlineFlightNumber(cfg, flightNumber);
   if (normalized !== flightNumber) return normalized;
-  for (const op of cfg.sharedOperators ?? []) {
+  const soldUnder = [
+    ...(cfg.sharedOperators ?? []).map((op) => ({ op, iata: cfg.iata })),
+    ...(cfg.fliesFor ?? []).map((op) => ({ op, iata: op.iata })),
+  ];
+  for (const { op, iata } of soldUnder) {
     for (const prefix of [op.icao, op.iata]) {
       const digits = flightNumber.slice(prefix.length);
-      if (flightNumber.startsWith(prefix) && /^\d+$/.test(digits)) return `${cfg.iata}${digits}`;
+      if (flightNumber.startsWith(prefix) && /^\d+$/.test(digits)) return `${iata}${digits}`;
     }
   }
   return flightNumber;
@@ -128,6 +168,13 @@ export function ensureAirlinePrefix(cfg: AirlineConfig, flightNumber: string): s
   return normalized;
 }
 
+/** ensureAirlinePrefix for a row of the schedule, not a number somebody typed:
+ * an operator's own flight stays itself, as an ATC callsign does. */
+export function rowFlightNumber(cfg: AirlineConfig, flightNumber: string): string {
+  const fn = canonicalFlightInput(flightNumber);
+  return isOperatorsOwnFlight(cfg, fn) ? fn : ensureAirlinePrefix(cfg, fn);
+}
+
 /** UAL675 → UA675: people paste the callsign from FR24/FlightAware. Only a
  * carrier's own ICAO code maps — operating prefixes (SKW, OO) fly for several. */
 export function icaoCallsignToIata(fn: string): string {
@@ -137,6 +184,29 @@ export function icaoCallsignToIata(fn: string): string {
     }
   }
   return fn;
+}
+
+let hubDesignatorCache: Readonly<Record<string, string>> | null = null;
+
+/**
+ * ICAO designator → IATA code for every airline the hub knows: each enabled
+ * airline's own, and each airline it answers with a dated card. The hub's
+ * form carries this map, so the address it puts in the bar is the one
+ * hubFlightSpelling reads.
+ */
+export function hubDesignators(): Readonly<Record<string, string>> {
+  hubDesignatorCache ??= {
+    ...CARD_AIRLINE_ICAO,
+    ...Object.fromEntries(enabledAirlines().map((a) => [a.icao, a.iata])),
+  };
+  return hubDesignatorCache;
+}
+
+/** A flight typed on the hub with its airline's ICAO code, as that airline's
+ * IATA number: SWA123 → WN123, UAE215 → EK215, QTR1 → QR1. The airline
+ * sites keep icaoCallsignToIata, which reads only the registry's airlines. */
+export function hubFlightSpelling(input: string): string {
+  return designatorFlight(input, hubDesignators());
 }
 
 const lettersOnly = (s: string) => s.toUpperCase().replace(/[^A-Z]/g, "");
@@ -191,21 +261,20 @@ export function permalinkCarrier(
  * this form. Unlike marketingFlightNumber it never re-homes a foreign prefix.
  */
 export function permalinkFlightNumber(cfg: AirlineConfig, raw: string): string {
-  return stripFlightNumberZeros(ensureAirlinePrefix(cfg, raw));
+  return stripFlightNumberZeros(rowFlightNumber(cfg, raw));
 }
 
 /**
  * A stored row's number as the marketing number it's sold under: the row's own
  * carrier when its prefix maps there, else whichever tracked marketing carrier
- * owns the prefix, else the row carrier's IATA over the digits.
+ * owns the prefix. Any other airline's number stays that airline's: its digits
+ * under the row carrier's code would name a different flight.
  */
 export function marketingFlightNumber(rowCfg: AirlineConfig, raw: string): string {
-  const fn = normalizeAirlineFlightNumber(rowCfg, raw);
+  const fn = marketedRowFlightNumber(rowCfg, raw);
   if (iataExact(rowCfg).test(fn)) return fn;
   const marketing = detectMarketingCarrier(raw);
-  if (marketing) return normalizeAirlineFlightNumber(marketing, raw);
-  const digits = raw.match(/^[A-Z]{2,3}(\d{1,4})$/)?.[1];
-  return digits ? `${rowCfg.iata}${digits}` : raw;
+  return marketing ? normalizeAirlineFlightNumber(marketing, raw) : fn;
 }
 
 /**
@@ -220,10 +289,11 @@ export function buildAirlineFlightNumberVariants(
   if (!iataExact(cfg).test(flightNumber)) return [flightNumber];
   const num = flightNumber.slice(cfg.iata.length);
   const shared = (cfg.sharedOperators ?? []).flatMap((o) => [o.icao, o.iata]);
+  const codes = [...cfg.carrierPrefixes, ...shared].filter(
+    (p) => isOwnCode(cfg, p) || soldForOperator(cfg.code, num)
+  );
   // carrierPrefixes carries the IATA code too, which would repeat flightNumber.
-  return [
-    ...new Set([flightNumber, ...[...cfg.carrierPrefixes, ...shared].map((p) => `${p}${num}`)]),
-  ];
+  return [...new Set([flightNumber, ...codes.map((p) => `${p}${num}`)])];
 }
 
 export interface SlotFlightPrefix {
@@ -270,9 +340,10 @@ export function slotFlightPrefixes(): readonly SlotFlightPrefix[] {
  * The flight half of a physical departure slot, and the number it is sold
  * under. One departure is stored under several spellings (UAL1377 and UA1377,
  * SKW3440 and OO3440, HA0011): all of them collapse to one key. A spelling no
- * prefix explains, such as an ATC callsign (SKW302M), stays itself. `airline`
- * is the stored row's airline. Mirrored in SQL by slotFlightSql
- * (database.ts); tests pin the two together.
+ * prefix explains, such as an ATC callsign (SKW302M), stays itself, and so does
+ * an operator's flight the airline doesn't sell (soldForOperator). `airline` is
+ * the stored row's airline. Mirrored in SQL by slotFlightSql (database.ts);
+ * tests pin the two together.
  */
 export function slotFlightKey(flightNumber: string | null, airline?: string): string | null {
   if (!flightNumber) return flightNumber;
@@ -281,6 +352,7 @@ export function slotFlightKey(flightNumber: string | null, airline?: string): st
     const rest = flightNumber.slice(p.prefix.length);
     if (!/^\d+$/.test(rest)) continue;
     const iata = p.marketing ?? (airline ? AIRLINES[airline]?.iata : undefined) ?? p.fallback;
+    if (!p.marketing && !soldForOperator(iata, rest)) return flightNumber;
     return `${iata}${Number.parseInt(rest, 10)}`;
   }
   return flightNumber;

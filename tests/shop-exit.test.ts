@@ -10,7 +10,7 @@
  */
 
 import type { Database } from "bun:sqlite";
-import { afterAll, beforeAll, describe, expect, test } from "bun:test";
+import { afterAll, beforeAll, describe, expect, setSystemTime, test } from "bun:test";
 import { SITES } from "../src/airlines/registry";
 import { setAssignmentFetcher } from "../src/api/flight-verdict";
 import {
@@ -48,6 +48,9 @@ import { airportLocalDate } from "../src/utils/airport-tz";
 import { makeFreshDb, mcpReq, readableText, req, toolText } from "./helpers";
 
 const HOUR = 3600;
+// The counts and pages read SQLite's clock, which a faked Bun clock doesn't
+// move. Hold Bun's to the real one, so NOW is the same instant to both.
+setSystemTime();
 const NOW = unixNow();
 const HOST = SITES.united.canonicalHost;
 const day = (sec: number) => new Date(sec * 1000).toISOString().slice(0, 10);
@@ -156,7 +159,11 @@ describe("a ferry out of a fit line", () => {
     for (const fn of ["UA3850", "UA3875", "UAL3875", "ua3899", " UA3860 "]) {
       expect(isFerryNumber(fn), fn).toBe(true);
     }
-    for (const fn of ["UA3849", "UA3900", "UA875", "AA3875", "SKW3875", "", null]) {
+    // December's fits also left on the UA3900s: N37577 on UA3905, N37510 on UA3918.
+    for (const fn of ["UA3900", "UA3905", "UAL3910", "UA3918"]) {
+      expect(isFerryNumber(fn), fn).toBe(true);
+    }
+    for (const fn of ["UA3849", "UA3919", "UA3926", "UA875", "AA3875", "SKW3918", "", null]) {
       expect(isFerryNumber(fn), String(fn)).toBe(false);
     }
   });
@@ -265,6 +272,40 @@ describe("keeping an exit (noteShopExit)", () => {
     db.close();
   });
 
+  test("a UA3900s ferry out of a fit line is an exit; the same numbers anywhere else are not", () => {
+    const db = makeFreshDb();
+    listedJet(db, "N37521");
+    // N37510's shape: UA3918 MLB-IAD on 15 Dec.
+    ferry(db, "N37521", NOW + HOUR, { flight: "UA3918", to: "KIAD" });
+    expect(stamp(db, "N37521")).toMatchObject({
+      shop_exit_station: "MLB",
+      shop_exit_flight: "UA3918",
+    });
+    expect(counted(db, "N37521")).toBe(true);
+
+    // The block's ordinary repositions, seen on the same days: no fit line, no exit.
+    const repositions: Array<[tail: string, flight: string, from: string, to: string]> = [
+      ["N37522", "UA3907", "EGLL", "KEWR"],
+      ["N37523", "UA3912", "KSEA", "KSFO"],
+      ["N37524", "UA3918", "KLAX", "KDEN"],
+      // Past the block: a 3900s number from a fit line that no fit has flown.
+      ["N37525", "UA3926", "KMLB", "KIAH"],
+    ];
+    for (const [tail, flight, from, to] of repositions) {
+      listedJet(db, tail);
+      ferry(db, tail, NOW + HOUR, { flight, from, to });
+      expect(stamp(db, tail).shop_exit_at, tail).toBeNull();
+      expect(counted(db, tail), tail).toBe(false);
+    }
+
+    // Out of a fit line on a type it hasn't measured: kept to be measured, never counted.
+    listedJet(db, "N37526", { type: "Boeing 737-924ER" });
+    ferry(db, "N37526", NOW + HOUR, { flight: "UA3905", from: "KIAB", to: "KEWR" });
+    expect(stamp(db, "N37526").shop_exit_flight).toBe("UA3905");
+    expect(counted(db, "N37526")).toBe(false);
+    db.close();
+  });
+
   test("the flight updater keeps the exit while it stores the legs", () => {
     const db = makeFreshDb();
     listedJet(db, "N37503");
@@ -313,7 +354,8 @@ describe("the count stands for five days from the ferry's departure", () => {
     ]);
     const db = makeFreshDb();
     const cases: Array<[tail: string, type: string, from: string, counts: boolean]> = [
-      ["N37505", "Boeing 737-824", "KIAB", true],
+      // Wichita's 737-800s closed on 19 Dec 2026, after N12221's miss.
+      ["N37505", "Boeing 737-824", "KIAB", false],
       ["N37506", "Boeing 737 MAX 8", "KIAB", true],
       // Wichita's 737-900s went 1 of 2: N32404 still read Thales a week on.
       ["N37507", "Boeing 737-924ER", "KIAB", false],
@@ -397,7 +439,7 @@ describe("the count stands for five days from the ferry's departure", () => {
              departure_time, arrival_time, last_updated, airline)
            VALUES (?, ?, 'KIAH', 'KEWR', ?, ?, ?, 'UA')`
         )
-        .run(tail, fn, NOW - HOUR, NOW + 2 * HOUR, NOW - 2 * HOUR);
+        .run(tail, fn, NOW - HOUR, NOW + 2 * HOUR, NOW);
     // Listed yesterday; the ferry left the day before; a revenue leg has just flown.
     listedJet(db, "N37513", { listedAt: NOW - DAY_SEC });
     ferry(db, "N37513", NOW - 2 * DAY_SEC);
@@ -469,7 +511,7 @@ describe("what a visitor is told, and the take-back", () => {
 
     const page = await get(db, "/fleet/N37514");
     expect(page.status).toBe(200);
-    expect(page.body).toContain("Yes, not yet verified");
+    expect(page.body).toContain("probably has Starlink.");
     expect(page.body).toContain("Counted on two sources");
 
     const installs = getRecentInstalls(db, "UA");
@@ -479,7 +521,7 @@ describe("what a visitor is told, and the take-back", () => {
     );
     const entry =
       (await get(db, "/feed.xml")).body.split("<entry>").find((e) => e.includes("N37514")) ?? "";
-    expect(entry).toContain("listed with Starlink, not yet verified");
+    expect(entry).toContain("probably has Starlink (listed, not yet verified)");
     expect(entry).not.toContain("now has Starlink");
     expect(entry).toContain("Counted on two sources");
     expect((await get(db, "/data/starlink-tails.csv")).body).toContain("N37514");

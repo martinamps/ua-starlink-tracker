@@ -120,8 +120,8 @@ export function AirportRankingPanel({
       <SectionTitle>Airports with the most Starlink departures</SectionTitle>
       <p className="mt-1 text-sm text-secondary text-pretty">
         {ranking.airline} departures on Starlink planes today, {weekdayDate(date)}, each airport's
-        own local day: those already gone and those still to leave. Tomorrow's scheduled count is
-        beside it.
+        own local day: those past their listed time and those due later. Tomorrow's scheduled count
+        is beside it.
         {mixed && " An airport already past midnight shows its date."}
       </p>
       <Panel pad="sm" className="mt-4">
@@ -160,11 +160,11 @@ export function AirportRankingPanel({
         )}
         <p className="mt-4 text-xs text-muted text-pretty">
           A count of departures on planes we list as having Starlink
-          {stamp ? `, as we held the schedule at ${utcDateTime(stamp.at)}` : ""}. Today's adds those
-          that already left to those still scheduled. Tomorrow's is the schedule alone: it reaches
-          about two days ahead and is still being added to, so it can rise as the day nears, and
-          planes are swapped before departure. It is a count only: we hold no total of an airport's
-          departures to set it against.
+          {stamp ? `, as we held the schedule at ${utcDateTime(stamp.at)}` : ""}. Today's adds
+          flights whose listed time has passed, including any that run late, to those due later.
+          Tomorrow's is the schedule alone: it reaches about two days ahead and is still being added
+          to, so it can rise as the day nears, and planes are swapped before departure. It is a
+          count only: we hold no total of an airport's departures to set it against.
         </p>
       </Panel>
     </div>

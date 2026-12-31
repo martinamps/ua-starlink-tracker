@@ -7,9 +7,8 @@
     "allowImportingTsExtensions": true,
     "moduleDetection": "force",
     "noEmit": true,
-    "composite": true,
+    "incremental": true,
     "strict": true,
-    "downlevelIteration": true,
     "skipLibCheck": true,
     "jsx": "react-jsx",
     "allowSyntheticDefaultImports": true,
@@ -18,6 +17,6 @@
     "allowJs": true,
     "types": ["bun-types"]
   },
-  "include": ["src/**/*", "server.ts", "scrape.ts"],
+  "include": ["src/**/*", "scripts/**/*", "server.ts", "scrape.ts"],
   "exclude": ["node_modules", "dist"]
 }

@@ -13,6 +13,7 @@ import { canonicalPermalinkFor, slotFlightKey } from "../airlines/flight-number"
 import { AIRLINES } from "../airlines/registry";
 import { airportLocalDate } from "../utils/airport-tz";
 import { getDepartureSlots, getObservationAnchor, slotScope } from "./database";
+import { getOldScheduleRead, scheduleSilences } from "./schedule-age";
 import { tailEquippedSql } from "./sql/equipped";
 import {
   ROUTE_AIRPORT_RE,
@@ -21,7 +22,7 @@ import {
   isCleanAirportPair,
   prefixGlob,
 } from "./sql/fragments";
-import { DAY_SEC, DEPARTURE_WINDOW_SEC, unixNow } from "./sql/windows";
+import { DAY_SEC, DEPARTURE_WINDOW_SEC, isoDateDaysAgo, unixNow } from "./sql/windows";
 
 /**
  * The span the airport history counts over. Six days, not seven: the
@@ -133,7 +134,8 @@ const LEFT_LOOKBACK_SEC = 26 * 3600;
  * refreshed, so both tails can be archived for one flight. `newer` lists the
  * numbers other tails were seen on, for the same leg and time, after this
  * tail last was (the (airport, time) index finds them): the newest sighting
- * is the plane that flew it.
+ * is the plane that flew it. A tail taken off the leg (withdrawn_at) flew
+ * nothing, and is neither.
  */
 const starlinkFlownSql = (
   scope: string
@@ -143,16 +145,43 @@ const starlinkFlownSql = (
          WHERE fal2.departure_airport = fal.departure_airport
            AND fal2.departure_time = fal.departure_time
            AND fal2.arrival_airport = fal.arrival_airport AND fal2.airline = fal.airline
-           AND fal2.tail_number <> fal.tail_number AND fal2.last_seen > fal.last_seen) AS newer
+           AND fal2.tail_number <> fal.tail_number AND fal2.last_seen > fal.last_seen
+           AND fal2.withdrawn_at IS NULL) AS newer
   FROM departure_log dl
   CROSS JOIN flight_assignment_log fal
     ON fal.tail_number = dl.tail_number AND fal.departure_time = dl.departed_at
    AND fal.departure_airport = dl.airport AND fal.airline = dl.airline
+   AND fal.withdrawn_at IS NULL
   WHERE ${scope} AND dl.departed_at >= ? AND dl.departed_at < ?
     AND ${tailEquippedSql("dl.tail_number", "dl.airline")}`;
 
 /** The flown reader for an airline with no operating partner: its own rows. */
 export const STARLINK_FLOWN_SQL = starlinkFlownSql("dl.airline = ?");
+
+/**
+ * The same rows from the year-long record that the log's own are moved to a
+ * week on, for a window that ends in the past. Bound before the scope: the
+ * days to read. Driven from the record by its date index, as it has none on
+ * (tail, time).
+ */
+const starlinkRecordSql = (scope: string) => `WITH fal AS MATERIALIZED (
+    SELECT * FROM flown_assignments
+     WHERE dep_date >= ? AND dep_date <= ? AND withdrawn_at IS NULL)
+  SELECT dl.airport AS origin, dl.tail_number AS tail, dl.departed_at AS departure_time,
+         fal.flight_number AS flight_number, fal.arrival_airport AS destination,
+         group_concat(fal2.flight_number, ' ') AS newer
+  FROM fal
+  CROSS JOIN departure_log dl
+    ON dl.tail_number = fal.tail_number AND dl.departed_at = fal.departure_time
+   AND dl.airport = fal.departure_airport AND dl.airline = fal.airline
+  LEFT JOIN fal fal2
+    ON fal2.departure_airport = fal.departure_airport
+   AND fal2.departure_time = fal.departure_time
+   AND fal2.arrival_airport = fal.arrival_airport AND fal2.airline = fal.airline
+   AND fal2.tail_number <> fal.tail_number AND fal2.last_seen > fal.last_seen
+  WHERE ${scope} AND dl.departed_at >= ? AND dl.departed_at < ?
+    AND ${tailEquippedSql("dl.tail_number", "dl.airline")}
+  GROUP BY fal.airline, fal.flight_number, fal.dep_date, fal.departure_airport, fal.tail_number`;
 
 /**
  * Whose departures count as the airline's: the scope the schedule's slots use
@@ -161,19 +190,31 @@ export const STARLINK_FLOWN_SQL = starlinkFlownSql("dl.airline = ?");
  * stored under HA, and Alaska's board lists it, so Alaska's flown counts take
  * it too. Bound before the window's two times.
  */
-export function starlinkFlownQuery(airline: string): { sql: string; params: string[] } {
+export function starlinkFlownQuery(
+  airline: string,
+  sqlFor = starlinkFlownSql
+): { sql: string; params: string[] } {
   const cfg = AIRLINES[airline];
   const partners = cfg?.operatingPartners ?? [];
-  if (!cfg || partners.length === 0) return { sql: STARLINK_FLOWN_SQL, params: [airline] };
+  if (!cfg || partners.length === 0) return { sql: sqlFor("dl.airline = ?"), params: [airline] };
   const partner = airlineIn(partners, "dl.airline");
   const marketed = flightNumberGlob(
     [...new Set([cfg.iata, cfg.icao, ...cfg.carrierPrefixes])],
     "fal.flight_number"
   );
   return {
-    sql: starlinkFlownSql(`(dl.airline = ? OR (${partner.sql} AND (${marketed.clause})))`),
+    sql: sqlFor(`(dl.airline = ? OR (${partner.sql} AND (${marketed.clause})))`),
     params: [airline, ...partner.params, ...marketed.params],
   };
+}
+
+interface FlownRow {
+  origin: string;
+  tail: string;
+  departure_time: number;
+  flight_number: string;
+  destination: string | null;
+  newer: string | null;
 }
 
 export interface StarlinkDepartureFlown {
@@ -190,13 +231,14 @@ export interface StarlinkDepartureFlown {
  * positioning leg is left out here as it is there). A flight seen later on
  * another tail belongs to that tail: counted there if it has Starlink, not at
  * all if not. "Already left today" and the six-day figure both read this.
+ * `pastLog`: the window reaches back past the week the log keeps.
  */
 function getStarlinkDeparturesFlown(
   db: Database,
   airline: string,
   from: number,
   to: number,
-  origin?: string
+  { origin, pastLog = false }: { origin?: string; pastLog?: boolean } = {}
 ): StarlinkDepartureFlown[] {
   const cfg = AIRLINES[airline];
   if (!cfg) return [];
@@ -204,14 +246,13 @@ function getStarlinkDeparturesFlown(
   const scope = starlinkFlownQuery(airline);
   const rows = db
     .query(origin ? `${scope.sql} AND dl.airport = ?` : scope.sql)
-    .all(...scope.params, from, to, ...(origin ? [origin] : [])) as Array<{
-    origin: string;
-    tail: string;
-    departure_time: number;
-    flight_number: string;
-    destination: string | null;
-    newer: string | null;
-  }>;
+    .all(...scope.params, from, to, ...(origin ? [origin] : [])) as FlownRow[];
+  if (pastLog) {
+    const record = starlinkFlownQuery(airline, starlinkRecordSql);
+    // A day's slack each side: the record's dates are the airports' own.
+    const days = [isoDateDaysAgo(1, from), isoDateDaysAgo(-1, to)];
+    rows.push(...(db.query(record.sql).all(...days, ...record.params, from, to) as FlownRow[]));
+  }
   const tails = new Set<string>();
   const flown = new Map<string, StarlinkDepartureFlown>();
   for (const r of rows) {
@@ -239,7 +280,7 @@ export function getStarlinkDeparturesLeft(
   nowSec = unixNow(),
   origin?: string
 ): StarlinkDepartureFlown[] {
-  return getStarlinkDeparturesFlown(db, airline, nowSec - LEFT_LOOKBACK_SEC, nowSec, origin);
+  return getStarlinkDeparturesFlown(db, airline, nowSec - LEFT_LOOKBACK_SEC, nowSec, { origin });
 }
 
 export interface AirportDayCount {
@@ -325,10 +366,40 @@ export function airportHasData(db: Database, airport: string, airline: string): 
   if (live) return true;
   const cfg = AIRLINES[airline];
   if (!cfg) return false;
-  return Boolean(
+  const cached = db
+    .query("SELECT 1 FROM flight_routes WHERE origin = ? AND flight_number GLOB ? LIMIT 1")
+    .get(airport, prefixGlob(cfg.iata));
+  return Boolean(cached) || leftBeforeSilence(db, airport, airline);
+}
+
+/** The last read before each silence that a history span ending at `anchor`
+ * reaches, back from one to the one before it for as long as a span holds one. */
+function readsBeforeSilences(db: Database, anchor: number): number[] {
+  const reads: number[] = [];
+  for (const { from, to } of scheduleSilences(db)) {
+    // Pages still go by the read before it: it is after their span, not in it.
+    if (from >= anchor) continue;
+    if (to <= (reads.at(-1) ?? anchor) - AIRPORT_HISTORY_DAYS * DAY_SEC) break;
+    reads.push(from);
+  }
+  return reads;
+}
+
+/** While our schedule is silent, and until its gap has passed, an airport that
+ * runs out of stored flights is one we read before it: its page stays. */
+function leftBeforeSilence(db: Database, airport: string, airline: string): boolean {
+  const nowSec = unixNow();
+  const oldRead = getOldScheduleRead(db, [airline], nowSec);
+  const read = readsBeforeSilences(db, oldRead ?? nowSec).at(-1) ?? oldRead;
+  if (read === undefined) return false;
+  const scope = slotScope(airline, true);
+  return ["flight_assignment_log", "flown_assignments"].some((table) =>
     db
-      .query("SELECT 1 FROM flight_routes WHERE origin = ? AND flight_number GLOB ? LIMIT 1")
-      .get(airport, prefixGlob(cfg.iata))
+      .query(
+        `SELECT 1 FROM ${table} uf
+         WHERE uf.departure_airport = ? AND uf.departure_time > ? AND ${scope.sql} LIMIT 1`
+      )
+      .get(airport, read - AIRPORT_HISTORY_DAYS * DAY_SEC, ...scope.params)
   );
 }
 
@@ -345,25 +416,34 @@ export interface AirportHistory {
   from: number;
   to: number;
   airports: Map<string, AirportHistoryEntry>;
+  /** While that span holds days our schedule was silent, each airport's most
+   * departures over as long a span up to a silence: the index rule takes the
+   * better of the two, so a gap of ours drops no page from search. */
+  beforeSilence?: Map<string, number>;
 }
 
 /**
  * Starlink departures per airport and destination over the last
  * AIRPORT_HISTORY_DAYS, for every airport at once: the page, its index rule
  * and the sitemap all read this one pass. Measured back from the airline's
- * newest observation, so a stalled ingest ages nothing out.
+ * newest observation, so a stalled ingest ages nothing out, and from the last
+ * read of the schedule once that is old: what was planned then has not been
+ * seen to fly.
  */
 export function getAirportHistory(
   db: Database,
   airline: string,
   nowSec = unixNow()
 ): AirportHistory {
-  const anchor = Math.min(nowSec, getObservationAnchor(db, airline, nowSec) || nowSec);
+  const oldRead = getOldScheduleRead(db, [airline], nowSec);
+  const anchor = oldRead ?? Math.min(nowSec, getObservationAnchor(db, airline, nowSec) || nowSec);
   const from = anchor - AIRPORT_HISTORY_DAYS * DAY_SEC;
   // The window is (from, anchor]; the fold reads [from, to).
   const airports = new Map<string, AirportHistoryEntry>();
   const byPair = new Map<string, Map<string, number>>();
-  for (const d of getStarlinkDeparturesFlown(db, airline, from + 1, anchor + 1)) {
+  for (const d of getStarlinkDeparturesFlown(db, airline, from + 1, anchor + 1, {
+    pastLog: oldRead !== undefined,
+  })) {
     const pairs = byPair.get(d.origin) ?? new Map<string, number>();
     pairs.set(d.destination, (pairs.get(d.destination) ?? 0) + 1);
     byPair.set(d.origin, pairs);
@@ -380,5 +460,25 @@ export function getAirportHistory(
       (a, b) => b.starlink - a.starlink || a.destination.localeCompare(b.destination)
     );
   }
-  return { days: AIRPORT_HISTORY_DAYS, from, to: anchor, airports };
+  let beforeSilence: Map<string, number> | undefined;
+  for (const read of readsBeforeSilences(db, anchor)) {
+    const start = read - AIRPORT_HISTORY_DAYS * DAY_SEC;
+    const flown = new Map<string, number>();
+    for (const d of getStarlinkDeparturesFlown(db, airline, start + 1, read + 1, {
+      pastLog: true,
+    })) {
+      flown.set(d.origin, (flown.get(d.origin) ?? 0) + 1);
+    }
+    beforeSilence ??= new Map();
+    for (const [origin, n] of flown) {
+      beforeSilence.set(origin, Math.max(n, beforeSilence.get(origin) ?? 0));
+    }
+  }
+  return {
+    days: AIRPORT_HISTORY_DAYS,
+    from,
+    to: anchor,
+    airports,
+    ...(beforeSilence ? { beforeSilence } : {}),
+  };
 }

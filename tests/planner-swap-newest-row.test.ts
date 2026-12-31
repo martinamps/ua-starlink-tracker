@@ -9,6 +9,12 @@
  * confirmed Yes on the planner and No on the flight's own check. Found in the
  * review of the SkyWest planner fix on 2026-11-28.
  *
+ * Where the newest row is on a tail verified without Starlink, the check
+ * answers no, and a dated /api/plan-route leaves the nonstop out: its odds
+ * that day are only the chance of a swap, under the leg floor. The planner
+ * asked without the check's no (planItinerary alone) still lists it,
+ * unconfirmed.
+ *
  * Seeded on a fresh database: no outside request is made.
  */
 
@@ -33,7 +39,8 @@ let tails = 0;
 /** One stored row of the 15:00Z departure, written `writtenAfterSec` after the first. */
 function row(fn: string, dep: string, arr: string, wifi: string | null, writtenAfterSec: number) {
   const tail = `N6${String(++tails).padStart(3, "0")}`;
-  addPlane(db, tail, wifi);
+  // A regional type, as these numbers fly (planner-logged-sighting.test.ts).
+  addPlane(db, tail, wifi, { aircraft: "Embraer E175" });
   const t = utc(`${DATE}T15:00:00Z`);
   db.query(
     `INSERT INTO upcoming_flights (tail_number, flight_number, departure_airport, arrival_airport, departure_time, arrival_time, last_updated, airline)
@@ -156,7 +163,8 @@ describe("/api/plan-route agrees with /api/check-flight", () => {
       )
         .flatMap((it) => it.legs)
         .filter((l) => l.flight_number === c.flight);
-      expect(legs.length).toBeGreaterThan(0);
+      if (c.confirmed) expect(legs.length).toBeGreaterThan(0);
+      else expect(legs).toEqual([]);
 
       const check = await bodyOf(
         app,

@@ -203,6 +203,8 @@ describe("every surface states the rule's percent", () => {
       };
       const reality = init.result.instructions.match(/Fleet reality[\s\S]*?\n\n/)?.[0] ?? "";
       expect(reality).not.toMatch(/\d\.\d%|~/);
+      // A share is given, never judged: "only 37%" can't stand past half.
+      expect(reality).not.toMatch(/\bonly\b/i);
     }
     expect(seen).toBeGreaterThan(0);
   });
@@ -273,6 +275,7 @@ const OWN_ARITHMETIC: Record<string, string> = {
   "src/api/qatar-verdict.ts": "a schedule share as a lower bound, floored",
   "src/client/flight-search.ts": "flight odds as a lower bound, floored",
   "src/client/meter.ts": "a bar's CSS width",
+  "src/client/year-view.ts": "chart positions",
   "src/components/charts/cumulative-installs.tsx": "chart positions",
   "src/components/charts/rollout-math.ts": "chart positions",
   "src/database/database.ts": "the exact ratio stored in meta and FleetStats; a log line",
@@ -285,6 +288,8 @@ const OWN_ARITHMETIC: Record<string, string> = {
   "src/scripts/precision-backtest.ts": "backtest report",
   "src/scripts/outlook-backtest.ts": "backtest report",
   "src/scripts/route-backtest.ts": "backtest report",
+  "src/scripts/odds-calibration.ts": "backtest report",
+  "src/scripts/odds-ahead-backtest.ts": "backtest report",
 };
 
 const PERCENT_ARITHMETIC =

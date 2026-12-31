@@ -8,6 +8,7 @@
  */
 
 import { OBSERVED_WIFI_SOURCES } from "../airlines/registry";
+import type { AssignmentLogRow } from "../database/assignment-log";
 import type { ScopedReader } from "../database/reader";
 import { type ShopExitFacts, shopExitFactsOf } from "../database/shop-exit";
 import { inLookupWindow, unixNow } from "../database/sql/windows";
@@ -21,6 +22,7 @@ import {
   normalizeLookupShedReason,
 } from "../observability";
 import { icaoToIata, matchesLocalDate } from "../utils/airport-tz";
+import { flyingOrder } from "../utils/leg-order";
 import { warn } from "../utils/logger";
 import { isAirportCode, isRegistration, plainTypeName } from "../utils/outside-text";
 import { memoPromise } from "../utils/ttl-cache";
@@ -30,8 +32,12 @@ import {
   type FlightRoute,
   Fr24UnavailableError,
   MIN_REQUEST_INTERVAL,
+  dayGapOf,
   lastFr24SlotOwner,
+  resetFr24SlotClock,
+  setDayGap,
 } from "./flightradar24-api";
+import type { DayGap } from "./fr24-listing";
 import {
   LookupBudget,
   NO_STANDING,
@@ -48,29 +54,35 @@ type AssignmentFetcher = (
   flightNumber: string,
   targetDateUnix: number,
   /** How long this lookup may wait for a queue place (queueReachMs). */
-  maxWaitMs: number
+  maxWaitMs: number,
+  /** Set for a lookup that first waits its turn (claimFr24SlotInTurn): how long. */
+  turnMs?: number
 ) => Promise<Assignment>;
 
 // Request path: no inline retry, since a throttled FR24 answers again minutes
 // later, not after a 30s sleep the caller is stuck waiting on. Likewise no deep
 // queue: slots are 2s apart and the bucket admits a burst of 15, so uncapped the
 // last of a burst (plus any slots the background jobs hold) waits ~30s — past
-// the extension's 10s fetch timeout. Two slots of wait, because the extension
-// checks three cards at a time: the first goes now, the second waits 2s, the
-// third 4s. With one slot the third was shed (636 of 3,837 lookups, 18-24 Nov
-// 2026). The wait is longer; the slots stay 2s apart, so FR24 is asked no
-// more often.
+// the extension's 10s fetch timeout. Two slots of wait, for three flights asked
+// together: the first goes now, the second waits 2s, the third 4s. With one
+// slot the third was shed (636 of 3,837 lookups, 18-24 Nov 2026). The wait is
+// longer; the slots stay 2s apart, so FR24 is asked no more often. Our
+// extension keeps asking three together, and waits its turn instead
+// (lookup-budget.ts, EXTENSION_ALLOWANCE).
 export const FR24_REQUEST_MAX_QUEUE_MS = 2 * MIN_REQUEST_INTERVAL;
 // Wait and fetch together end inside this, so the answer still beats the
 // extension's 10s timeout (FETCH_TIMEOUT_MS, chrome-extension/background.js)
 // with 1s left for the trip there and back: a lookup that waited the full 4s
 // has 5s to fetch (FR24 answers in 2.1s at p99), one that waited nothing
-// keeps the usual 8s. tests/flight-verdict-budget.test.ts pins the sum.
+// keeps the usual 8s. An extension lookup that waited its whole turn (6s, then
+// 2s for its place) has 1s; FR24 answers at least 98% of the updater's
+// lookups within that. tests/flight-verdict-budget.test.ts pins the sums.
 export const FR24_REQUEST_DEADLINE_MS = 9000;
-const defaultFetcher: AssignmentFetcher = (flightNumber, targetDateUnix, maxWaitMs) =>
+const defaultFetcher: AssignmentFetcher = (flightNumber, targetDateUnix, maxWaitMs, turnMs) =>
   fr24.getFlightAssignments(flightNumber, targetDateUnix, {
     maxRetries: 0,
     maxWaitMs,
+    turnMs,
     deadlineMs: FR24_REQUEST_DEADLINE_MS,
   });
 let fetchAssignments: AssignmentFetcher = defaultFetcher;
@@ -86,12 +98,15 @@ export function setAssignmentFetcher(fetcher: AssignmentFetcher | null): void {
 
 const ASSIGNMENT_CACHE_TTL = 3600;
 const assignmentCache = memoPromise<Assignment>({ ttlSec: ASSIGNMENT_CACHE_TTL, maxEntries: 500 });
+// Lookups that wait their turn (LookupAllowance.turnMs) and may be refused after it.
+const inTurn = new WeakSet<Promise<Assignment>>();
 // During an outage, replay the rejection briefly instead of re-running the
 // full retry ladder on every request.
 export const ASSIGNMENT_FAILURE_TTL = 60;
 // FR24 publishes a tail close to departure, so an empty answer for a flight
-// hours away is re-polled; far out, a repeat asker gets the cached empty.
+// hours away is asked again after a minute; far out, it is kept for longer.
 export const ASSIGNMENT_EMPTY_TTL = 600;
+export const ASSIGNMENT_EMPTY_NEAR_TTL = 60;
 export const ASSIGNMENT_EMPTY_CACHE_MIN_LEAD = 6 * 3600;
 
 export function cachedFlightAssignments(
@@ -102,15 +117,23 @@ export function cachedFlightAssignments(
 ): Promise<Assignment> {
   const key = `${flightNumber}:${Math.floor(targetDateUnix / 86400)}`;
   const now = nowSec;
-  const cached = assignmentCache.get(key, now);
-  if (cached) return cached;
-
-  // Joining a lookup already under way (above) costs a caller nothing; only a
-  // lookup of its own counts against its share.
+  // Joining a lookup already under way costs a caller nothing; only a lookup
+  // of its own counts against its share.
   const asker = currentLookupAsker();
   const caller = callerOverride ?? asker?.caller ?? "other";
   const shareKey = asker?.key ?? null;
   const allowance = lookupAllowance(caller);
+  const cached = assignmentCache.get(key, now);
+  if (cached && (allowance.turnMs || !inTurn.has(cached))) return cached;
+  // A person goes before the extension's line, so one who joined a lookup in
+  // it is not refused with it: they ask for themselves.
+  if (cached) {
+    return cached.catch((err) => {
+      if (!isQueueShed(err)) throw err;
+      return cachedFlightAssignments(flightNumber, targetDateUnix, now, callerOverride);
+    });
+  }
+
   // Read before the claim: what this caller already holds and has taken,
   // and whether it is held for a refusal, decide how far into the queue this
   // lookup may reach.
@@ -146,7 +169,8 @@ export function cachedFlightAssignments(
 
   let promise: Promise<Assignment>;
   try {
-    promise = fetchAssignments(flightNumber, targetDateUnix, maxWaitMs).then((raw) => {
+    const { turnMs } = allowance;
+    promise = fetchAssignments(flightNumber, targetDateUnix, maxWaitMs, turnMs).then((raw) => {
       const legs = readableLegs(raw);
       fetchedAt.set(legs, now);
       return legs;
@@ -155,14 +179,17 @@ export function cachedFlightAssignments(
     settleShare(true);
     throw err;
   }
+  if (allowance.turnMs) inTurn.add(promise);
   // A failure replays briefly instead of re-running the retry ladder per
   // request. A queue shed never reached FR24, so there is no outage to replay:
   // the next ask may find a free slot. An empty answer near departure is
-  // re-polled, since FR24 publishes the tail close to it.
+  // kept for a minute only, since FR24 publishes the tail close to it.
   assignmentCache.set(key, promise, now, (s) => {
     if (!s.ok) return isQueueShed(s.error) ? 0 : ASSIGNMENT_FAILURE_TTL;
     if (s.value.length > 0) return ASSIGNMENT_CACHE_TTL;
-    return targetDateUnix - now > ASSIGNMENT_EMPTY_CACHE_MIN_LEAD ? ASSIGNMENT_EMPTY_TTL : 0;
+    return targetDateUnix - now > ASSIGNMENT_EMPTY_CACHE_MIN_LEAD
+      ? ASSIGNMENT_EMPTY_TTL
+      : ASSIGNMENT_EMPTY_NEAR_TTL;
   });
   // Counted once FR24 was actually asked: a queue shed refunds its token.
   const countLookup = () =>
@@ -225,6 +252,29 @@ export function lookupAnswerBehind(
   return segments ? answerBehind.get(segments) : undefined;
 }
 
+/** The segments but those `off` names, with what the lookup said beside them. */
+export function withoutSegments(
+  segments: FallbackSegment[],
+  off: (s: FallbackSegment) => boolean
+): FallbackSegment[] {
+  const kept = segments.filter((s) => !off(s));
+  unreadCounts.set(kept, unreadCounts.get(segments) ?? 0);
+  const answer = answerBehind.get(segments);
+  if (answer) answerBehind.set(kept, answer);
+  return kept;
+}
+
+/**
+ * The days the lookup behind these segments lists the number on, before and
+ * after the date asked, where its list passes that date and holds no flight on
+ * it. Undefined for every other lookup: one that failed, came back empty or
+ * stopped short says nothing of the kind.
+ */
+export function lookupDayGap(segments: FallbackSegment[] | null | undefined): DayGap | undefined {
+  const answer = lookupAnswerBehind(segments);
+  return answer && dayGapOf(answer);
+}
+
 const trimmed = (text: string | null | undefined): string | null =>
   typeof text === "string" ? text.trim() : null;
 
@@ -261,6 +311,7 @@ function readableLegs(raw: Assignment): Assignment {
     });
   }
   unreadLegs.set(legs, unread);
+  setDayGap(legs, dayGapOf(raw));
   return legs;
 }
 
@@ -304,7 +355,10 @@ function countShed(
   });
 }
 
+// The slot clock too: a stand-in that claimed slots on a faked clock left it
+// years ahead, and every real lookup after it was shed unseen as "queue".
 function resetFr24RequestGuards(): void {
+  resetFr24SlotClock();
   fr24Tokens = FR24_REQUEST_BUCKET_PER_MIN;
   fr24TokensAt = 0;
   fr24ThrottledUntil = 0;
@@ -496,6 +550,8 @@ export interface FallbackSegment {
   fleet_type?: string | null;
   /** A first-read count that waits for its next read (database/first-read.ts). */
   first_read_at?: number | null;
+  /** Since when the community sheet lists an unverified plane (listedSinceSql). */
+  listed_since?: number | null;
   /** The exit a shop-exit count stands on (sql/equipped.ts, evidence 7). */
   shop_exit?: ShopExitFacts | null;
 }
@@ -526,7 +582,10 @@ export function resolveTailVerdict(
     // sources (alaska-json/qatar equipment inference) may still settle the
     // verdict, but at the spreadsheet/'likely' tier — a type rule must never
     // wear the same label as a united.com-observed banner.
-    const observed = reader.computeWifiConsensus(tail, { sources: OBSERVED_WIFI_SOURCES });
+    const observed = reader.computeWifiConsensus(tail, {
+      sources: OBSERVED_WIFI_SOURCES,
+      asSwept: true,
+    });
     if (observed.verdict === "Starlink") {
       return { hasStarlink: true, confidence: "verified", ...base };
     }
@@ -534,7 +593,8 @@ export function resolveTailVerdict(
     // provider, and is never "verified".
     const exit = shopExitFactsOf(sp);
     if (exit) return { hasStarlink: true, confidence: "spreadsheet", shop_exit: exit, ...base };
-    const consensus = observed.verdict !== null ? observed : reader.computeWifiConsensus(tail);
+    const consensus =
+      observed.verdict !== null ? observed : reader.computeWifiConsensus(tail, { asSwept: true });
     if (consensus.verdict === "Starlink") {
       return { hasStarlink: true, confidence: "spreadsheet", ...base };
     }
@@ -547,10 +607,15 @@ export function resolveTailVerdict(
     if (uf?.starlink_status === "negative") {
       return negativeTailVerdict(reader, tail, uf, nowSec, "disputed", base);
     }
+    // The settle that stands, as the count and the plane's own page read it.
+    if (sp.verified === 1) return { hasStarlink: true, confidence: "verified", ...base };
+    // A listing that doesn't count yet says nothing of the plane either way.
+    if (sp.held === 1) return { hasStarlink: null, confidence: "unknown", ...base };
     return {
       hasStarlink: true,
       confidence: "spreadsheet",
       first_read_at: uf?.first_read_counted_at ?? null,
+      listed_since: sp.listed_since,
       ...base,
     };
   }
@@ -583,6 +648,7 @@ interface TailVerdict {
   verified_wifi?: string | null;
   verified_at?: number | null;
   first_read_at?: number | null;
+  listed_since?: number | null;
   shop_exit?: ShopExitFacts | null;
 }
 
@@ -640,6 +706,10 @@ export function storedSightingAsOf(segments: FallbackSegment[] | null | undefine
  * tail that would answer yes, and the answer is null: the caller says what it
  * said before this existed. A yes from a tail the updater does not track has
  * nothing to correct it between lookups, so it is never replayed.
+ *
+ * But a leg that left with a listed plane (leftOnListed) is why the schedule
+ * dropped it. That yes stands on its own, however long ago the plane was last
+ * read, and the date's other legs are told beside it.
  */
 export function storedTailSightings(
   reader: ScopedReader,
@@ -648,12 +718,11 @@ export function storedTailSightings(
   startOfDay: number,
   endOfDay: number,
   scheduled: ReadonlySet<string>,
-  nowSec = unixNow()
+  nowSec = unixNow(),
+  dayLog: () => readonly AssignmentLogRow[] = () => reader.getAssignmentHistory(variants, date)
 ): FallbackSegment[] | null {
   if (!inLookupWindow(startOfDay, endOfDay, nowSec)) return null;
-  const history = reader.getAssignmentHistory(variants, date) as Array<
-    ReturnType<ScopedReader["getAssignmentHistory"]>[number] & { withdrawn_at?: number | null }
-  >;
+  const history = dayLog();
   if (history.length === 0 || reader.hasUnreadAircraft(variants, date)) return null;
 
   const newest = new Map<string, (typeof history)[number]>();
@@ -671,22 +740,27 @@ export function storedTailSightings(
 
   const segments: FallbackSegment[] = [];
   let asOf = nowSec;
+  let open = false;
+  let flewWithStarlink = false;
   for (const [departure, r] of newest) {
-    if (reader.assignedTails.getStarlinkPlaneByTail(r.tail_number)) {
-      if (scheduled.has(storedSightingKey(departure, r.tail_number))) continue;
-      return null;
-    }
+    const listed = reader.assignedTails.getStarlinkPlaneByTail(r.tail_number) !== null;
+    if (listed && scheduled.has(storedSightingKey(departure, r.tail_number))) continue;
     if (
       r.withdrawn_at ||
       r.departure_time === null ||
       r.arrival_time === null ||
       !r.arrival_airport ||
-      nowSec - r.last_seen > STORED_SIGHTING_MAX_AGE_SEC
+      (!r.departed_at && nowSec - r.last_seen > STORED_SIGHTING_MAX_AGE_SEC)
     ) {
-      return null;
+      open = true;
+      continue;
     }
     const v = resolveTailVerdict(reader, r.tail_number, nowSec, false);
-    if (v.hasStarlink === true) return null;
+    if (listed ? !leftOnListed(r, v.hasStarlink) : v.hasStarlink === true) {
+      open = true;
+      continue;
+    }
+    if (v.hasStarlink === true) flewWithStarlink = true;
     segments.push({
       tail_number: r.tail_number,
       aircraft_model:
@@ -703,14 +777,27 @@ export function storedTailSightings(
       verified_at: v.verified_at,
       operated_by: v.operated_by,
       fleet_type: v.fleet_type,
+      ...(v.hasStarlink === true
+        ? { first_read_at: v.first_read_at, listed_since: v.listed_since, shop_exit: v.shop_exit }
+        : {}),
     });
-    asOf = Math.min(asOf, r.last_seen);
+    asOf = Math.min(asOf, Math.max(r.last_seen, r.departed_at ?? 0));
   }
-  if (segments.length === 0) return null;
-  segments.sort((a, b) => a.departure_time - b.departure_time);
+  if (segments.length === 0 || (open && !flewWithStarlink)) return null;
+  segments.sort(flyingOrder);
   storedAsOf.set(segments, asOf);
   return segments;
 }
+
+/**
+ * Did the leg leave on this listed plane, which is why the schedule dropped it?
+ * Only where we knew then what we say now: a plane fitted since turns no flight
+ * it flew into a yes.
+ */
+const leftOnListed = (
+  r: { departed_at?: number | null; starlink: number | null },
+  hasStarlink: boolean | null
+): boolean => Boolean(r.departed_at) && r.starlink !== null && (r.starlink === 1) === hasStarlink;
 
 /** A departure and the tail on it, spelled one way for the log and the schedule. */
 export const storedSightingKey = (departureAirport: string, tail: string) =>
@@ -777,6 +864,7 @@ export async function lookupFlightTailVerdict(
       operated_by: v.operated_by,
       fleet_type: v.fleet_type,
       ...(v.first_read_at ? { first_read_at: v.first_read_at } : {}),
+      ...(v.listed_since != null ? { listed_since: v.listed_since } : {}),
       ...(v.shop_exit ? { shop_exit: v.shop_exit } : {}),
     });
   }
@@ -784,6 +872,7 @@ export async function lookupFlightTailVerdict(
   // The log goes by when the lookup was fetched: replayed from the cache, it
   // must not outrank what a newer lookup of another date has since logged.
   const asOf = fetchedAt.get(assignments) ?? nowSec;
+  reader.noteLookupCancellations(normalizedFlightNumber, assignments, asOf);
   // Before the log: a tail the lookup still names is seen again just below.
   reader.withdrawUnreturnedSightings(
     normalizedFlightNumber,
@@ -807,6 +896,7 @@ export async function lookupFlightTailVerdict(
   if (segments.length > 0) {
     reader.logResolvedAssignments(normalizedFlightNumber, segments, asOf, nowSec);
   }
+  reader.noteLeftDepartures(normalizedFlightNumber, assignments);
   unreadCounts.set(segments, unread);
   answerBehind.set(segments, assignments);
   return segments;

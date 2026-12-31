@@ -123,7 +123,7 @@ describe("MCP check_flight, a listed Alaska mainline tail", () => {
       "is assigned to a tail tracked as Starlink in the fleet spreadsheet (not yet verified against united.com):"
     );
     expect(text).toContain(
-      "Spreadsheet data is usually accurate but unverified. Check united.com or the flight status 24h out to confirm."
+      "The community fleet sheet has listed this aircraft with Starlink since January 1, 2026. We haven't verified it on united.com yet. Check united.com or the flight status 24h out to confirm."
     );
     db.close();
   });

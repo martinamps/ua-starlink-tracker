@@ -8,6 +8,7 @@
 import type { Database } from "bun:sqlite";
 import { describe, expect, test } from "bun:test";
 import {
+  fitReturnTails,
   getNextPlanesToVerify,
   negativeRecheckPlan,
   recordAirborneSightings,
@@ -25,6 +26,7 @@ import {
   MIN_RECHECK_DAYS,
   SHEET_LISTING_BUMPS_PER_SYNC,
   baselineDailyChecks,
+  fitReturnReserve,
   gapChecksPerDay,
   plannedDailyChecks,
   solveRecheckDays,
@@ -626,6 +628,269 @@ describe("recordAirborneSightings", () => {
     const db = grounded(40);
     expect(recordAirborneSightings(db, "AS", [TAIL], NOW, SWEEP_SECS)).toEqual([]);
     expect(fleetRow(db, TAIL).adsb_last_airborne).toBe(NOW - 40 * 3600);
+    db.close();
+  });
+});
+
+describe("fit returns: tails the sheet doesn't list, in a Starlink fit by its note or United's", () => {
+  /** 420 negatives per family: six ground-gap checks a day, as United's roster affords. */
+  const PER_FAMILY = 420;
+  const TODAY = new Date(NOW * 1000).toISOString().slice(0, 10);
+  const daysFromToday = (d: number) =>
+    new Date((NOW + d * DAY_SEC) * 1000).toISOString().slice(0, 10);
+
+  function addSweeps(db: Database, from: number, to: number): void {
+    const stmt = db.query(
+      `INSERT INTO adsb_sweeps (swept_at, provider, requests, latency_ms, tails_queried, observed,
+         airborne, matched, mismatched, no_assignment, no_callsign)
+       VALUES (?, 'adsb.fi', 1, 100, 24, 10, 8, 0, 0, 8, 0)`
+    );
+    for (let t = from + SWEEP_SECS; t < to; t += SWEEP_SECS) stmt.run(t);
+  }
+
+  /** The sheet's note on the tail's row, as replaceSheetModNotes stores it. */
+  function note(
+    db: Database,
+    tail: string,
+    o: { started?: string; holdsUntil?: string; unsure?: boolean } = {}
+  ): void {
+    db.query(
+      `INSERT INTO sheet_mod_notes (airline, tail_number, station, started, due_back, unsure, holds_until, read_at, induction)
+       VALUES ('UA', ?, 'MIA', ?, NULL, ?, ?, ?, 0)`
+    ).run(
+      tail,
+      o.started ?? daysFromToday(-30),
+      o.unsure ? 1 : 0,
+      o.holdsUntil ?? daysFromToday(3),
+      NOW - 3600
+    );
+  }
+
+  /** Every tail last seen airborne 40 hours ago, regular checks due in 5 days. */
+  function grounded(): Database {
+    const db = builtFleet(PER_FAMILY);
+    db.query(
+      "UPDATE united_fleet SET adsb_last_airborne = ?, next_check_after = ? WHERE airline = 'UA'"
+    ).run(NOW - 40 * 3600, NOW + 5 * DAY_SEC);
+    addSweeps(db, NOW - 40 * DAY_SEC, NOW);
+    return db;
+  }
+
+  const hot = (from: number, n: number) => Array.from({ length: n }, (_, i) => `N${from + i}HT`);
+
+  test("United's roster affords six a day, two of them kept for fit returns", () => {
+    const db = builtFleet(PER_FAMILY);
+    const allowance = gapChecksPerDay(negativeRecheckPlan(db, "UA", NOW).negativeTails);
+    expect(allowance).toBe(6);
+    expect(fitReturnReserve(allowance)).toBe(2);
+    expect(fitReturnReserve(2)).toBe(0);
+    db.close();
+  });
+
+  test("other returns stop short of the reserve; a fit return later the same day still gets its check", () => {
+    const db = grounded();
+    note(db, "N300HT");
+    // A day of maintenance returns, one sweep after another, as 5 to 20 Dec 2026 ran.
+    let t = NOW;
+    const pulled: string[] = [];
+    for (const tail of hot(100, 8)) {
+      pulled.push(...recordAirborneSightings(db, "UA", [tail], t, SWEEP_SECS));
+      t += 2 * 3600;
+    }
+    expect(pulled).toEqual(hot(100, 4));
+    // The fit return flies that afternoon.
+    expect(recordAirborneSightings(db, "UA", ["N300HT"], t, SWEEP_SECS)).toEqual(["N300HT"]);
+    expect(fleetRow(db, "N300HT").next_check_after).toBe(t);
+    // So does another fit return, inside the allowance; a third finds it spent.
+    note(db, "N301HT");
+    note(db, "N302HT");
+    expect(recordAirborneSightings(db, "UA", ["N301HT"], t + 60, SWEEP_SECS)).toEqual(["N301HT"]);
+    expect(recordAirborneSightings(db, "UA", ["N302HT"], t + 120, SWEEP_SECS)).toEqual([]);
+    db.close();
+  });
+
+  test("fit returns go first in a sweep, ahead of longer silences", () => {
+    const db = grounded();
+    note(db, "N130HT");
+    db.query("UPDATE united_fleet SET adsb_last_airborne = ? WHERE tail_number = 'N100HT'").run(
+      NOW - 20 * DAY_SEC
+    );
+    const sweep = [...hot(100, 10), "N130HT"];
+    expect(recordAirborneSightings(db, "UA", sweep, NOW, SWEEP_SECS)).toEqual([
+      "N130HT",
+      "N100HT",
+      "N101HT",
+      "N102HT",
+    ]);
+    db.close();
+  });
+
+  test("N37257: in its fit before the first stamp, so its first sighting is its return", () => {
+    const db = grounded();
+    db.query(
+      "UPDATE united_fleet SET adsb_last_airborne = NULL WHERE tail_number IN ('N300HT', 'N301HT')"
+    ).run();
+    note(db, "N300HT");
+    expect(recordAirborneSightings(db, "UA", ["N300HT", "N301HT"], NOW, SWEEP_SECS)).toEqual([
+      "N300HT",
+    ]);
+    expect(fleetRow(db, "N300HT").gap_pulled_at).toBe(NOW);
+    // The tail with no note: its first sighting still only sets the stamp.
+    expect(fleetRow(db, "N301HT").gap_pulled_at).toBeNull();
+    expect(fleetRow(db, "N301HT").adsb_last_airborne).toBe(NOW);
+    db.close();
+  });
+
+  test("a fresh install's first sweep makes no unstamped tail a return", () => {
+    const db = builtFleet(PER_FAMILY);
+    db.query("UPDATE united_fleet SET next_check_after = ? WHERE airline = 'UA'").run(
+      NOW + 5 * DAY_SEC
+    );
+    note(db, "N300HT");
+    addSweeps(db, NOW - SWEEP_SECS, NOW + 1);
+    expect(recordAirborneSightings(db, "UA", ["N300HT"], NOW, SWEEP_SECS)).toEqual([]);
+    db.close();
+  });
+
+  test("United's progress sheet names a fit return too", () => {
+    const db = grounded();
+    db.query(
+      `INSERT INTO fleet_progress_tails (airline, segment, type_code, tail, state, mod_location, sheet_updated, fetched_at)
+       VALUES ('UA', 'mainline_nb', 'B737', 'N300HT', 'verification_needed', 'MLB', NULL, ?)`
+    ).run(NOW - 3600);
+    expect(fitReturnTails(db, "UA", NOW)).toEqual(new Set(["N300HT"]));
+    expect(recordAirborneSightings(db, "UA", hot(100, 4), NOW, SWEEP_SECS).length).toBe(4);
+    expect(recordAirborneSightings(db, "UA", ["N300HT"], NOW + 60, SWEEP_SECS)).toEqual(["N300HT"]);
+    db.close();
+  });
+
+  test("a sheet note alone makes a fit return of a family with no installs, a doubted one too", () => {
+    const db = grounded();
+    note(db, "N101QT", { unsure: true });
+    expect(negativeRecheckPlan(db, "UA", NOW).retrofitting("N101QT", TYPES.quiet)).toBe(false);
+    expect(fitReturnTails(db, "UA", NOW)).toEqual(new Set(["N101QT"]));
+    expect(recordAirborneSightings(db, "UA", ["N101QT", "N102QT"], NOW, SWEEP_SECS)).toEqual([
+      "N101QT",
+    ]);
+    db.close();
+  });
+
+  test.each<[string, (db: Database) => void]>([
+    [
+      "the sheet lists the tail: the listing times its reads",
+      (db) => {
+        note(db, "N300HT");
+        db.query(
+          `INSERT INTO starlink_planes (aircraft, wifi, sheet_gid, sheet_type, DateFound, TailNumber, OperatedBy, fleet, airline)
+           VALUES ('Boeing 737-824', 'Starlink', '100', 'B737', ?, 'N300HT', 'United Airlines', 'mainline', 'UA')`
+        ).run(TODAY);
+      },
+    ],
+    [
+      "our own fit-line listing counts it already, on its ferry out of the line",
+      (db) => {
+        note(db, "N300HT");
+        db.query(
+          `INSERT INTO starlink_planes (aircraft, wifi, sheet_gid, sheet_type, DateFound, TailNumber, OperatedBy, fleet, airline)
+           VALUES ('Boeing 737-824', 'StrLnk', 'fit_line', 'fit_line', ?, 'N300HT', 'United Airlines', 'mainline', 'UA')`
+        ).run(TODAY);
+      },
+    ],
+    ["its visit hasn't begun", (db) => note(db, "N300HT", { started: daysFromToday(2) })],
+    ["its note has lapsed", (db) => note(db, "N300HT", { holdsUntil: daysFromToday(-1) })],
+    [
+      "the tail is confirmed already",
+      (db) => {
+        note(db, "N300HT");
+        db.query(
+          "UPDATE united_fleet SET starlink_status = 'confirmed' WHERE tail_number = 'N300HT'"
+        ).run();
+      },
+    ],
+  ])("not a fit return: %s", (_name, arrange) => {
+    const db = grounded();
+    arrange(db);
+    expect(fitReturnTails(db, "UA", NOW).has("N300HT")).toBe(false);
+    db.close();
+  });
+});
+
+describe("an empty flight lookup after a ground-gap pull", () => {
+  function parked(): Database {
+    const db = builtFleet();
+    db.query("UPDATE united_fleet SET check_attempts = 25 WHERE tail_number = 'N100HT'").run();
+    return db;
+  }
+  const lookupFoundNothing = {
+    starlinkStatus: "negative" as const,
+    verifiedWifi: "Viasat",
+    error: "No upcoming flights",
+    noFlights: true,
+  };
+
+  test("a parked tail is looked up weekly", () => {
+    const db = parked();
+    updateFleetVerificationResult(db, "N100HT", lookupFoundNothing, NOW);
+    expect(Math.abs(nextCheckDays(db, "N100HT") - 7)).toBeLessThanOrEqual(7 * JITTER);
+    db.close();
+  });
+
+  test("for a day after it was seen flying again, it is looked up again in two hours", () => {
+    const db = parked();
+    db.query("UPDATE united_fleet SET gap_pulled_at = ? WHERE tail_number = 'N100HT'").run(
+      NOW - 3600
+    );
+    updateFleetVerificationResult(db, "N100HT", lookupFoundNothing, NOW);
+    const row = fleetRow(db, "N100HT");
+    expect(Math.abs(row.next_check_after - NOW - 2 * 3600)).toBeLessThanOrEqual(2 * 3600 * JITTER);
+    expect(row.check_attempts).toBe(25);
+
+    // A day on, the weekly pace again.
+    updateFleetVerificationResult(db, "N100HT", lookupFoundNothing, NOW + DAY_SEC);
+    expect(fleetRow(db, "N100HT").next_check_after - NOW - DAY_SEC).toBeGreaterThan(6 * DAY_SEC);
+    db.close();
+  });
+
+  test("a day of retries opens no return-to-service week for a tail that was flying all along", () => {
+    const db = builtFleet();
+    db.query("UPDATE united_fleet SET gap_pulled_at = ? WHERE tail_number = 'N100HT'").run(NOW);
+    let t = NOW;
+    let lookups = 0;
+    while (t - NOW < DAY_SEC) {
+      updateFleetVerificationResult(db, "N100HT", lookupFoundNothing, t);
+      const next = fleetRow(db, "N100HT").next_check_after;
+      expect(Math.abs(next - t - 2 * 3600)).toBeLessThanOrEqual(2 * 3600 * JITTER);
+      t = next;
+      lookups++;
+    }
+    expect(lookups).toBeLessThanOrEqual(13);
+    // Never 0: that says the last look worked, and the sheet's "SL unvrfd"
+    // label would then move the tail up at every hourly read (sheet-fit-labels.ts).
+    expect(fleetRow(db, "N100HT").check_attempts).toBe(1);
+    // Its flights show at last and it reads Viasat: back on the family's interval, not a daily week.
+    updateFleetVerificationResult(
+      db,
+      "N100HT",
+      { starlinkStatus: "negative", verifiedWifi: "Viasat" },
+      t
+    );
+    const days = negativeRecheckPlan(db, "UA", t).daysFor("N100HT", TYPES.hot);
+    expect((fleetRow(db, "N100HT").next_check_after - t) / DAY_SEC).toBeGreaterThan(days * 0.89);
+    db.close();
+  });
+
+  test("a failed check of united.com keeps its own backoff: only a lookup comes sooner", () => {
+    const db = parked();
+    db.query("UPDATE united_fleet SET gap_pulled_at = ? WHERE tail_number = 'N100HT'").run(
+      NOW - 3600
+    );
+    updateFleetVerificationResult(
+      db,
+      "N100HT",
+      { starlinkStatus: "negative", verifiedWifi: "Viasat", error: "Flight not found" },
+      NOW
+    );
+    expect(Math.abs(nextCheckDays(db, "N100HT") - 7)).toBeLessThanOrEqual(7 * JITTER);
     db.close();
   });
 });

@@ -175,7 +175,7 @@ describe("fleet pages read as plain text with every word apart", () => {
           "In the air now",
           "Install pipeline",
           "Queued for install",
-          "Last 14 days",
+          "Latest changes",
           "Reported in SEC filings",
           "Tail registry",
           'class="spec-card',

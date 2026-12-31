@@ -15,13 +15,14 @@ import type { Database } from "bun:sqlite";
 import { SHEET_CODE_TO_FAMILY } from "../airlines/aircraft-pages";
 import { AIRLINES } from "../airlines/registry";
 import type { MainlineEvidence } from "../airlines/rollout-evidence";
+import type { FleetProgressRow } from "../types";
 import { requestMemo } from "../utils/ttl-cache";
 import {
-  CHART_MAX_HEADLINE_AGE_DAYS,
   type ChartProblem,
   chartCountProblem,
-  chartDateProblem,
+  chartLostTypeProblem,
   chartRosterProblem,
+  chartSuccessionProblem,
   isCalendarDay,
   reportChartRejected,
   utcDay,
@@ -30,73 +31,41 @@ import { getChartHistory, getFleetProgress } from "./database";
 import {
   type AirlineChartCount,
   type AirlineChartGaps,
+  type AirlineChartTypes,
   type ProgrammeHeadline,
   countRoster,
   programmeHeadline,
   programmeRoster,
   tenantProgrammeRoster,
 } from "./roster";
+import { type ChartRead, type ChartType, type StoredChart, chartFromRows } from "./stored-chart";
 
-export interface ChartType {
-  family: string;
-  /** The tracker's own grouping: express, mainline_nb, mainline_wb, partner. */
-  segment: string;
-  connected: number;
-  total: number;
-}
-
-export interface StoredChart {
-  asOf: string;
-  types: ChartType[];
-}
-
-type ChartRead =
-  | { chart: StoredChart; problem: null }
-  | { chart: null; problem: ChartProblem | null };
-
-/**
- * The stored chart by family. `chart` is null without a tracker or rows
- * (nothing to report), and null with a `problem` when the stored rows carry
- * no date or fail the date or count bounds.
- */
+/** The stored chart by family (stored-chart.ts), for an airline that publishes one. */
 function storedChart(db: Database, code: string, today: string): ChartRead {
-  return requestMemo(db, `storedChart:${code}:${today}`, () => readStoredChart(db, code, today));
+  return requestMemo(db, `storedChart:${code}:${today}`, () =>
+    AIRLINES[code]?.officialTracker
+      ? chartFromRows(getFleetProgress(db, code), today)
+      : { chart: null, problem: null }
+  );
 }
 
-function readStoredChart(db: Database, code: string, today: string): ChartRead {
-  const none: ChartRead = { chart: null, problem: null };
-  if (!AIRLINES[code]?.officialTracker) return none;
-  const rows = getFleetProgress(db, code).filter((r) => r.type_code !== "Totals");
-  const asOf = rows.find((r) => r.sheet_updated)?.sheet_updated ?? null;
-  if (rows.length === 0) return none;
-  // A chart whose date line was missing or unreadable is stored undated.
-  if (!asOf) return { chart: null, problem: { reason: "date_invalid", detail: "no chart date" } };
-  const dated = chartDateProblem(asOf, today, CHART_MAX_HEADLINE_AGE_DAYS);
-  if (dated) return { chart: null, problem: dated };
-  const byFamily = new Map<string, ChartType>();
-  for (const r of rows) {
-    const family = SHEET_CODE_TO_FAMILY[r.type_code];
-    if (!family) continue;
-    // A null or negative stored count fails the row, never reads as zero.
-    const sized = { family, connected: r.starlink_complete ?? -1, total: r.total ?? -1 };
-    const bad = chartCountProblem([sized]);
-    if (bad) return { chart: null, problem: bad };
-    const t = byFamily.get(family) ?? { family, segment: r.segment, connected: 0, total: 0 };
-    t.connected += sized.connected;
-    t.total += sized.total;
-    byFamily.set(family, t);
-  }
-  return byFamily.size > 0
-    ? { chart: { asOf, types: [...byFamily.values()] }, problem: null }
-    : none;
-}
-
-/** The stored chart, checked against the calendar and the fleet list. */
+/** The stored chart, checked against the calendar and the fleet list, where
+ * the aircraft listed since the chart's date may or may not be on it. */
 function boundedChart(db: Database, code: string, today: string): ChartRead {
-  const read = storedChart(db, code, today);
+  return heldToRoster(db, code, storedChart(db, code, today));
+}
+
+function heldToRoster(db: Database, code: string, read: ChartRead): ChartRead {
   if (!read.chart) return read;
-  const listed = countRoster(tenantProgrammeRoster(db, code), (t) => t.family);
-  const problem = chartRosterProblem(read.chart.types, listed);
+  const { asOf, types } = read.chart;
+  const roster = tenantProgrammeRoster(db, code);
+  const drawnAt = Date.parse(`${asOf}T00:00:00Z`) / 1000;
+  const byFamily = (tails: typeof roster) => countRoster(tails, (t) => t.family);
+  const problem = chartRosterProblem(
+    types,
+    byFamily(roster),
+    byFamily(roster.filter((t) => t.first_seen_at >= drawnAt))
+  );
   return problem ? { chart: null, problem } : read;
 }
 
@@ -108,6 +77,49 @@ export function validateChartAgainstRoster(
   today = utcDay()
 ): ChartProblem | null {
   return boundedChart(db, code, today).problem;
+}
+
+/**
+ * Why a chart just read must not replace the stored one, if anything. While
+ * the stored chart can be shown, a chart the pages would refuse (undated, too
+ * old, far from the fleet list) or one that can't follow it
+ * (chartSuccessionProblem, chartLostTypeProblem) leaves it standing: Alaska's
+ * January chart typed with last year's date would otherwise take the count off
+ * every page until Alaska corrected it. Null once the stored chart can't be
+ * shown either, its 92 days over or its sizes off our list: then there is
+ * nothing to protect, and a wrong refusal here ends by itself.
+ */
+export function chartReplacementProblem(
+  db: Database,
+  code: string,
+  rows: ReadonlyArray<Omit<FleetProgressRow, "airline" | "fetched_at">>,
+  today = utcDay()
+): { problem: ChartProblem; kept: StoredChart } | null {
+  const kept = boundedChart(db, code, today).chart;
+  if (!kept) return null;
+  const next = heldToRoster(db, code, chartFromRows(rows, today));
+  const listed = countRoster(tenantProgrammeRoster(db, code), (t) => t.family);
+  const problem = next.chart
+    ? (chartSuccessionProblem(kept.asOf, mostCounted(db, code, today), next.chart) ??
+      chartLostTypeProblem(kept.types, next.chart.types, listed))
+    : next.problem;
+  return problem && { problem, kept };
+}
+
+/**
+ * The most aircraft of each type that any kept chart counted, or that we list
+ * as equipped: what a new chart's gains are measured from. Not from the stored
+ * chart alone, since after one that read too low (a type's two cells swapped)
+ * the right chart would look like a jump. Our list is there for a chart
+ * re-read too low under its own date, whose kept rows it replaces.
+ */
+function mostCounted(db: Database, code: string, today: string): Map<string, number> {
+  const most = new Map<string, number>();
+  for (const [family, n] of countRoster(tenantProgrammeRoster(db, code), (t) => t.family))
+    most.set(family, n.equipped);
+  for (const { types } of storedChartReadings(db, code, today))
+    for (const t of types) most.set(t.family, Math.max(most.get(t.family) ?? 0, t.connected));
+  return most;
 }
 
 /** One type's line on the airline's chart, beside the tails of that type this
@@ -184,18 +196,48 @@ export function airlineChartCount(
   headline: ProgrammeHeadline,
   today = utcDay()
 ): AirlineChartCount | null {
-  const cfg = AIRLINES[code];
   const { chart, problem } = boundedChart(db, code, today);
   if (problem) reportChartRejected(code, "read", problem);
-  if (!cfg?.officialTracker || !chart) return null;
-  const connected = chart.types.reduce((s, t) => s + t.connected, 0);
-  const total = chart.types.reduce((s, t) => s + t.total, 0);
-  if (connected <= headline.equipped || total === 0) return null;
+  if (!chart) return null;
+  return countOver(code, chart, chart.types, headline.equipped, tenantProgrammeRoster(db, code));
+}
 
-  const roster = tenantProgrammeRoster(db, code);
+/**
+ * airlineChartCount over the aircraft the airline operates itself: the chart's
+ * lines without a partner's (Hawaiian's Airbus jets on Alaska's chart), against
+ * the `named` ones the hub's row counts. By the same rule: null unless the
+ * chart passes its bounds and counts more, and where it is not null it leads.
+ * A chart refused here is reported by the whole-programme read.
+ */
+export function airlineOperatedChartCount(
+  db: Database,
+  code: string,
+  named: number,
+  today = utcDay()
+): AirlineChartCount | null {
+  const { chart } = boundedChart(db, code, today);
+  if (!chart) return null;
+  const own = chart.types.filter((t) => t.segment !== "partner");
+  return countOver(code, chart, own, named, programmeRoster(db, code));
+}
+
+/** What `types`, some or all of the chart's lines, add up to beside the same
+ * aircraft on our list; null where that is no more than the `named` count. */
+function countOver(
+  code: string,
+  chart: StoredChart,
+  types: readonly ChartType[],
+  named: number,
+  roster: ReturnType<typeof programmeRoster>
+): AirlineChartCount | null {
+  const tracker = AIRLINES[code]?.officialTracker;
+  const connected = types.reduce((s, t) => s + t.connected, 0);
+  const total = types.reduce((s, t) => s + t.total, 0);
+  if (!tracker || connected <= named || total === 0) return null;
+
   const ours = countRoster(roster, (t) => t.family);
-  const charted = new Map(chart.types.map((t) => [t.family, t]));
-  const unnamed = chart.types
+  const charted = new Map(types.map((t) => [t.family, t]));
+  const unnamed = types
     .map((t) => ({ family: t.family, count: t.connected - (ours.get(t.family)?.equipped ?? 0) }))
     .filter((t) => t.count > 0);
   const rosterDiff = [
@@ -204,7 +246,7 @@ export function airlineChartCount(
       ours: o.total,
       chart: charted.get(family)?.total ?? null,
     })),
-    ...chart.types
+    ...types
       .filter((t) => !ours.has(t.family))
       .map((t) => ({ family: t.family, ours: 0, chart: t.total as number | null })),
   ].filter((d) => d.ours !== d.chart);
@@ -213,8 +255,8 @@ export function airlineChartCount(
     connected,
     total,
     asOf: chart.asOf,
-    sourceLabel: cfg.officialTracker.label,
-    url: cfg.officialTracker.url,
+    sourceLabel: tracker.label,
+    url: tracker.url,
     unnamed,
     rosterDiff,
   };
@@ -255,6 +297,25 @@ export function airlineChartGaps(
   return { asOf: chart.asOf, types, mainline: mainlineGap };
 }
 
+/** Every line of the stored chart beside our fleet list, partner types
+ * included; null without a chart that passes its bounds. */
+export function airlineChartTypes(
+  db: Database,
+  code: string,
+  today = utcDay()
+): AirlineChartTypes | null {
+  const { chart } = boundedChart(db, code, today);
+  if (!chart) return null;
+  const listed = countRoster(tenantProgrammeRoster(db, code), (t) => t.family);
+  return {
+    asOf: chart.asOf,
+    types: chart.types.map((t) => ({
+      ...t,
+      ours: listed.get(t.family) ?? { total: 0, equipped: 0 },
+    })),
+  };
+}
+
 /**
  * The stored chart and the named tails by family, for the rollout sentence
  * that names the types with nothing connected (rollout-evidence.ts). Under
@@ -293,6 +354,7 @@ export function programmeHeadlineWithChart(
     ...headline,
     airlineCount: airlineChartCount(db, code, headline, today),
     chartGaps: airlineChartGaps(db, code, today),
+    chartTypes: airlineChartTypes(db, code, today),
     chartRefused: boundedChart(db, code, today).problem !== null,
   };
 }

@@ -21,6 +21,8 @@
     "predict-backtest": "bun run src/scripts/starlink-predictor.ts --backtest",
     "precision": "bun run src/scripts/precision-backtest.ts",
     "outlook-backtest": "bun run src/scripts/outlook-backtest.ts",
+    "odds-calibration": "bun run src/scripts/odds-calibration.ts",
+    "odds-ahead-backtest": "bun run src/scripts/odds-ahead-backtest.ts",
     "qatar-backtest": "bun run src/scripts/qatar-history-backtest.ts",
     "surface-sweep": "bun run src/scripts/surface-sweep.ts",
     "seed-hawaiian": "PLAYWRIGHT_BROWSERS_PATH=./do_not_commit/playwright-browsers bun run src/scripts/seed-hawaiian.ts",
@@ -35,6 +37,7 @@
     "knip": "bunx knip@5",
     "format": "biome format --write .",
     "lint:fix": "biome check --write .",
+    "typecheck": "tsc -p tsconfig.json",
     "prepare": "husky",
     "generate-og": "bun scripts/generate-og-images.ts",
     "build-favicons": "bun scripts/build-favicons.ts",
@@ -57,7 +60,8 @@
     "@types/react": "^19.1.13",
     "@types/react-dom": "^19.1.9",
     "husky": "^9.1.7",
-    "lint-staged": "^16.2.3"
+    "lint-staged": "^16.2.3",
+    "typescript": "6.0.3"
   },
   "lint-staged": {
     "*.{ts,tsx,js,jsx,json}": ["biome check --write"],

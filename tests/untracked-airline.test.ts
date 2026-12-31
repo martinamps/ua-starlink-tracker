@@ -4,7 +4,10 @@
  * An old Hawaiian HA number is told to use the AS number.
  */
 import { describe, expect, test } from "bun:test";
-import { hubLookupAirlines } from "../src/airlines/registry";
+import { designatorFlight } from "../src/airlines/flight-input";
+import { hubDesignators, hubFlightSpelling } from "../src/airlines/flight-number";
+import { CARD_AIRLINE_ICAO } from "../src/airlines/icao-designators";
+import { AIRLINES, enabledAirlines, hubLookupAirlines } from "../src/airlines/registry";
 import { AIRLINE_FACTS, contentOnlyFacts } from "../src/airlines/rollout-facts";
 import {
   RETIRED_CODE_NOTES,
@@ -49,7 +52,7 @@ describe("untrackedAirlineInfo", () => {
     (iata, entry) => {
       const info = untrackedAirlineInfo(`${iata}12`);
       if (!info) throw new Error(`no info for ${iata}`);
-      const current = entry.facts.filter((f) => !f.superseded);
+      const current = entry.facts.filter((f) => !f.superseded && !f.sideNote);
       const own = current.filter((f) => !f.brands || f.brands.includes(iata));
       const fact = current.find((f) => f.fact === info.fact);
       if (!fact) throw new Error(`${iata}: the fact printed is not a current fact of the entry`);
@@ -70,6 +73,43 @@ describe("untrackedAirlineInfo", () => {
       expect(info.summary).toContain(info.source.url);
     }
   );
+
+  test("a side note, however new, never leads an answer", () => {
+    const newerNotes = answered.filter((e) => {
+      const day = (f: (typeof e.facts)[number]) => f.asOf ?? f.accessed ?? "";
+      const answer = untrackedAirlineInfo(`${e.iata}12`);
+      const stamp = answer?.as_of ?? answer?.checked ?? "";
+      return e.facts.some((f) => f.sideNote && day(f) > stamp);
+    });
+    // British Airways' list of countries and JSX's plan for a second carrier.
+    expect(newerNotes.map((e) => e.iata)).toEqual(expect.arrayContaining(["BA", "XE"]));
+    for (const e of answered) {
+      const said = untrackedAirlineInfo(`${e.iata}12`)?.fact;
+      expect(e.facts.find((f) => f.fact === said)?.sideNote, e.slug).toBeUndefined();
+    }
+  });
+
+  // An answer prints the entry's summary and one fact, so a case in either
+  // would reach someone who asked about one flight's Wi-Fi.
+  test("an airline's court case is on its own page, and in no answer about a flight", async () => {
+    const CASE = /chapter 11|bankrupt|insolven|creditor|\bcourts?\b/i;
+    for (const e of answered) {
+      for (const code of new Set([e.iata, ...e.facts.flatMap((f) => f.brands ?? [])])) {
+        const info = untrackedAirlineInfo(`${code}12`);
+        expect(info?.summary ?? "", `${e.slug} ${code}`).not.toMatch(CASE);
+      }
+    }
+    const { text: page } = await bodyOf(app, `/check-flight/BT422/${DATE}`, HUB);
+    const { body } = await api(HUB, "/api/check-any-flight", "BT422");
+    const mcp = await mcpTool(app, HUB, "check_flight", { flight_number: "BT422", date: DATE });
+    for (const said of [page, JSON.stringify(body), mcp.text]) {
+      expect(said).toContain("airBaltic was the first European airline to launch Starlink");
+      expect(said).not.toMatch(CASE);
+    }
+    const { text: own } = await bodyOf(app, "/airlines/airbaltic", HUB);
+    expect(own).toMatch(/Chapter 11/);
+    expect(own).toContain("flights would continue as scheduled");
+  });
 
   test("a group entry answers a flight with its own brand's newest fact", () => {
     const group = AIRLINE_FACTS.find((e) => e.slug === "cebu-pacific-indigo");
@@ -94,7 +134,7 @@ describe("untrackedAirlineInfo", () => {
     );
     for (const [code, brand, entry] of brandCodes) {
       const pool = entry.facts.filter(
-        (f) => !f.superseded && (!f.brands || f.brands.includes(code))
+        (f) => !f.superseded && !f.sideNote && (!f.brands || f.brands.includes(code))
       );
       const info = untrackedAirlineInfo(`${code}12`);
       if (pool.length === 0) {
@@ -121,16 +161,18 @@ describe("untrackedAirlineInfo", () => {
       LX: "SWISS",
       OS: "Austrian Airlines",
       SN: "Brussels Airlines",
-      OZ: "Asiana offers Starlink",
+      OZ: "Korean Air has completed its integration with Asiana Airlines",
       VY: "Vueling",
     };
     for (const [code, words] of Object.entries(quotes)) {
       expect(untrackedAirlineInfo(`${code}100`)?.fact, code).toContain(words);
     }
-    // Same day, same kind: Asiana's own page beats the two airlines' joint count.
-    expect(untrackedAirlineInfo("OZ100")?.source.url).toContain("flyasiana.com");
+    // The merger is held for Asiana's code: a Korean Air number doesn't lead with it.
+    expect(untrackedAirlineInfo("KE100")?.source.url).not.toContain("apex.aero");
     // Lufthansa's own code still answers with its newest word.
-    expect(untrackedAirlineInfo("LH100")?.fact).toContain("Lufthansa said on December 4, 2026");
+    expect(untrackedAirlineInfo("LH100")?.fact).toContain(
+      "Lufthansa Group said on December 17, 2026"
+    );
   });
 
   test("a brand nothing reports flying reads as a dated not yet", () => {
@@ -148,14 +190,12 @@ describe("untrackedAirlineInfo", () => {
   });
 
   test("a brand its group only names gets the group's dated words about it, as a not yet", () => {
-    // Each of these is named in one release of its group and has no aircraft
-    // or date of its own there: the answer is that release, not the group's
-    // newest news about another airline.
+    // Each of these is answered by the newest release of its group that names
+    // it, not by the group's newest news about another airline.
     const named: Record<string, [string, string]> = {
-      AZ: ["ITA Airways", "lufthansa-group-launches-free-high-speed-internet"],
-      EW: ["Eurowings", "lufthansa-group-launches-free-high-speed-internet"],
-      WK: ["Edelweiss", "lufthansa-group-launches-free-high-speed-internet"],
-      "4Y": ["Discover Airlines", "lufthansa-group-launches-free-high-speed-internet"],
+      AZ: ["ITA Airways", "starlink-takes-off-on-long-haul-flights"],
+      WK: ["Edelweiss", "starlink-takes-off-on-long-haul-flights"],
+      "4Y": ["Discover Airlines", "starlink-takes-off-on-long-haul-flights"],
       EN: ["Air Dolomiti", "lufthansa-group-launches-free-high-speed-internet"],
       VL: ["Lufthansa City Airlines", "lufthansa-takes-off-with-starlink"],
       LL: ["LEVEL", "headforpoints.com"],
@@ -175,12 +215,24 @@ describe("untrackedAirlineInfo", () => {
       // No tail, flight number or count that belongs to a sister airline.
       expect(info.fact, code).not.toMatch(/D-A[A-Z]{3}|OE-|HB-|OO-|\b[A-Z]{2}\d{3,4}\b/);
     }
-    // Listed with no fact of their own, so their lookups stay unanswered.
-    for (const code of ["W6", "Y4", "JA"]) {
-      expect(untrackedAirlineInfo(`${code}100`), code).toBeNull();
+    // A brand with dated words of its own answers with them, as its own plan.
+    for (const [code, name, words] of [
+      ["W6", "Wizz Air", "February 2027"],
+      ["Y4", "Volaris", "earnings call"],
+      ["JA", "JetSMART", "to begin in 2027"],
+      ["EW", "Eurowings", "the end of 2027"],
+    ]) {
+      const info = untrackedAirlineInfo(`${code}100`);
+      expect(info?.airline, code).toBe(name);
+      expect(info?.fact, code).toContain(name);
+      expect(info?.fact, code).toContain(words);
+      expect(info?.lead, code).toStartWith("Not yet");
+      expect(info?.caveat, code).toBe("This is the airline's plan, not a check of this flight.");
     }
     // The group's own code and its flying brands answer as before.
-    expect(untrackedAirlineInfo("LH100")?.fact).toContain("Lufthansa said on December 4, 2026");
+    expect(untrackedAirlineInfo("LH100")?.fact).toContain(
+      "Lufthansa Group said on December 17, 2026"
+    );
     expect(untrackedAirlineInfo("VY100")?.fact).toContain("Vueling");
     expect(untrackedAirlineInfo("F9100")?.fact).toContain("earnings call");
     expect(untrackedAirlineInfo("5J100")?.fact).toContain("Cebu Pacific will be");
@@ -209,7 +261,7 @@ describe("untrackedAirlineInfo", () => {
   });
 
   test("an airline with nothing flying reads as a dated not yet", () => {
-    for (const e of announced.filter((e) => !e.saysUnderway)) {
+    for (const e of announced) {
       const info = untrackedAirlineInfo(`${e.iata}12`);
       expect(info?.lead.startsWith("Not yet")).toBe(true);
       expect(info?.dated).toMatch(/^(As of|Checked) /);
@@ -219,19 +271,15 @@ describe("untrackedAirlineInfo", () => {
     }
   });
 
-  // flydubai's own words are that its rollout is underway, with no aircraft
-  // named: "Not yet" would say less than the airline, and "flying" more.
-  test("an airline that says its rollout is underway gets neither a not yet nor a yes", () => {
-    const underway = announced.filter((e) => e.saysUnderway);
-    expect(underway.map((e) => e.slug)).toContain("flydubai");
-    for (const e of underway) {
-      const info = untrackedAirlineInfo(`${e.iata}12`);
-      expect(info?.flying).toBe(false);
-      expect(info?.lead).toContain("says its Starlink rollout is underway");
-      expect(info?.lead).toContain("we hold no report of an aircraft flying with it");
-      expect(info?.summary).not.toMatch(/Not yet|the airline's plan/);
-      expect(info?.dated).toMatch(/^As of /);
-    }
+  // flydubai speaks of passengers on equipped aircraft and says no more: the
+  // answer has to say whose word it is and that no count or aircraft is given.
+  test("a flydubai flight gets flydubai's own words, and no yes for the flight", () => {
+    const info = untrackedAirlineInfo("FZ12");
+    expect(info?.flying).toBe(true);
+    expect(info?.lead).toContain("flydubai said on");
+    expect(info?.lead).toContain("named no aircraft and gave no count");
+    expect(info?.summary).not.toMatch(/Not yet|the airline's plan|no report of an aircraft/);
+    expect(info?.caveat).toContain("not an answer for this flight");
   });
 
   // "We hold no report of an aircraft flying with it" would be false beside a
@@ -416,7 +464,17 @@ describe("untrackedAirlineInfo", () => {
     for (const e of AIRLINE_FACTS.filter((x) => x.trackedCode)) {
       expect(untrackedAirlineInfo(`${e.iata}12`)).toBeNull();
     }
-    for (const junk of ["", "hello", "1736", "ZZ12", "UAE123", "EK", "EK12345", "EK12A"]) {
+    for (const junk of [
+      "",
+      "hello",
+      "1736",
+      "ZZ12",
+      "XYZ123",
+      "UAE12345",
+      "EK",
+      "EK12345",
+      "EK12A",
+    ]) {
       expect(untrackedAirlineInfo(junk)).toBeNull();
     }
   });
@@ -663,5 +721,100 @@ describe("untracked demand tag", () => {
     for (const fn of ["ZZ1", "", "<b>1", "EIN105", "É1"]) {
       expect(normalizeCarrierPrefix(fn)).toBe("other");
     }
+  });
+});
+
+describe("a flight typed with its airline's ICAO code", () => {
+  // Every code a card answers: an entry's own, and each group brand's.
+  const cardCodes = new Set(
+    AIRLINE_FACTS.filter((e) => !e.trackedCode && e.flightFacts !== false).flatMap((e) => [
+      e.iata,
+      ...Object.keys(e.brandCodes ?? {}),
+    ])
+  );
+  const registryIatas = new Set(enabledAirlines().map((a) => a.iata));
+
+  test("every airline the hub's cards answer can be typed by its ICAO code", () => {
+    const typed = new Set(Object.values(hubDesignators()));
+    const missing = [...cardCodes].filter((code) => !typed.has(code));
+    expect(missing, "add the airline's ICAO designator to icao-designators.ts").toEqual([]);
+  });
+
+  test("the card table holds card airlines only, each once, none the registry holds", () => {
+    const registryCodes = new Set<string>();
+    for (const a of Object.values(AIRLINES)) {
+      for (const c of [a.iata, a.icao, ...a.carrierPrefixes]) registryCodes.add(c);
+      for (const o of [...a.operators, ...(a.sharedOperators ?? [])]) {
+        registryCodes.add(o.iata);
+        registryCodes.add(o.icao);
+      }
+    }
+    const values = Object.values(CARD_AIRLINE_ICAO);
+    expect(new Set(values).size).toBe(values.length);
+    for (const [icao, iata] of Object.entries(CARD_AIRLINE_ICAO)) {
+      expect(icao).toMatch(/^[A-Z]{3}$/);
+      expect(cardCodes.has(iata), `${icao} → ${iata} answers no card`).toBe(true);
+      expect(registryIatas.has(iata), `${iata} is the registry's`).toBe(false);
+      expect(registryCodes.has(icao), `${icao} is a registry code`).toBe(false);
+    }
+  });
+
+  test.each(Object.entries(CARD_AIRLINE_ICAO))("%s12 gets the card %s12 gets", (icao, iata) => {
+    expect(untrackedAirlineInfo(`${icao}12`)).toEqual(untrackedAirlineInfo(`${iata}12`));
+  });
+
+  test("every listed ICAO code typed gets a card", () => {
+    const carded = Object.keys(CARD_AIRLINE_ICAO).filter(
+      (icao) => untrackedAirlineInfo(`${icao}12`) !== null
+    );
+    expect(carded).toEqual(Object.keys(CARD_AIRLINE_ICAO));
+  });
+
+  test("typed as people type it", () => {
+    expect(hubFlightSpelling("swa 123")).toBe("WN123");
+    expect(hubFlightSpelling("UAE-0215")).toBe("EK0215");
+    expect(hubFlightSpelling("KLM641")).toBe("KL641");
+    expect(hubFlightSpelling("QTR1")).toBe("QR1");
+    expect(untrackedAirlineInfo("swa 123")?.airline).toBe("Southwest");
+    expect(untrackedAirlineInfo("UAE215")?.iata).toBe("EK");
+  });
+
+  test("an IATA spelling is never read as ICAO, and an unknown code stays as typed", () => {
+    for (const fn of ["WN123", "3K521", "B6100", "U2100", "5J100", "W61"]) {
+      expect(hubFlightSpelling(fn), fn).toBe(fn);
+    }
+    // Five digits is no flight number; SkyWest flies for several airlines;
+    // RYR (Ryanair) has no card.
+    for (const fn of ["SWA12345", "SKW5212", "RYR812", "SWA", "SWA12A"]) {
+      expect(hubFlightSpelling(fn), fn).toBe(fn);
+    }
+    expect(untrackedAirlineInfo("SWA12345")).toBeNull();
+    expect(designatorFlight("abc1", { ABC: "XY" })).toBe("XY1");
+    expect(designatorFlight("abc1", {})).toBe("ABC1");
+  });
+
+  test("the hub's REST answers carry the same card for SWA123 as for WN123", async () => {
+    for (const path of ["/api/check-any-flight", "/api/check-flight"]) {
+      const icao = await api(HUB, path, "SWA123");
+      const iata = await api(HUB, path, "WN123");
+      expect(icao.status, path).toBe(iata.status);
+      expect(icao.body, path).toEqual(iata.body);
+      expect(Object.keys(icao.body), path).toEqual(["error", "airline_info"]);
+    }
+  });
+
+  test("MCP check_flight on the hub follows the refusal with the same card", async () => {
+    const plain = await mcpTool(app, HUB, "check_flight", { flight_number: "ZZ123", date: DATE });
+    const icao = await mcpTool(app, HUB, "check_flight", { flight_number: "UAE215", date: DATE });
+    expect(icao.text).toBe(`${plain.text}\n\n${untrackedAirlineInfo("EK215")?.summary}`);
+  });
+
+  test("United's site and server read no other airline's ICAO code", async () => {
+    const r = await api(UA, "/api/check-flight", "SWA123");
+    expect(r.status).toBe(404);
+    expect(Object.keys(r.body)).toEqual(["error"]);
+    const a = await mcpTool(app, UA, "check_flight", { flight_number: "SWA123", date: DATE });
+    const b = await mcpTool(app, UA, "check_flight", { flight_number: "ZZ123", date: DATE });
+    expect(a.text).toBe(b.text);
   });
 });

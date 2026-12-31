@@ -204,17 +204,17 @@ describe("/routes/{airport}", () => {
       ["ORD", 2, AIRPORT_HISTORY_DAYS - 1],
       ["SFO", 1, AIRPORT_HISTORY_DAYS - 1],
       // Flown lately, nothing assigned yet: listed last. Only the log holds
-      // the pair, so its route page would 404 and it is not linked.
+      // the pair; its route page serves the log's board, so it is linked.
       ["YYZ", 0, AIRPORT_HISTORY_DAYS - 1],
     ]);
-    expect(board.destinations.map((d) => d.linkable)).toEqual([true, true, false]);
+    expect(board.destinations.map((d) => d.linkable)).toEqual([true, true, true]);
     // The swapped-away leg and the one older than the span are not counted.
     expect(board.history).toEqual({
       days: AIRPORT_HISTORY_DAYS,
       starlink: 3 * (AIRPORT_HISTORY_DAYS - 1),
     });
     expect(airportDek(board)).toBe(
-      "3 United departures from Denver (DEN) in the next 48 hours are on Starlink planes, to 2 destinations."
+      "3 United departures from Denver (DEN) in the next 48 hours are on Starlink planes, 1 of them probably, to 2 destinations."
     );
   });
 
@@ -277,8 +277,13 @@ describe("index rule", () => {
     expect(robots(body)).toBe("index, follow");
     expect(body).toContain('"@type":"ItemList"');
     expect(body).toContain(`"url":"https://${UA}/route-planner/DEN/ORD"`);
-    // Only pairs whose route page serves are listed.
-    expect(body).not.toContain("/route-planner/DEN/YYZ");
+    // Only pairs whose route page serves are listed: a pair only the log
+    // holds among them, since its page serves the log's board.
+    const listed = [
+      ...body.matchAll(/"url":"https:\/\/[^/"]+(\/route-planner\/DEN\/[A-Z]{3})"/g),
+    ].map((m) => m[1]);
+    expect(listed).toContain("/route-planner/DEN/YYZ");
+    for (const path of listed) expect((await get(path)).status, path).toBe(200);
   });
 
   test("an airport below it serves, follows links, and stays out of the index", async () => {

@@ -18,6 +18,7 @@ import {
   logResolvedAssignments,
   pruneAssignmentLog,
 } from "../src/database/assignment-log";
+import { noteLeftDepartures } from "../src/database/left-departures";
 import { createApp } from "../src/server/app";
 import { addFleet, addPlane, makeFreshDb, readableText, req } from "./helpers";
 
@@ -184,6 +185,11 @@ describe("a flag written after the flight's day", () => {
       "N902ZZ",
       [scheduled("UA4002", "LHR", "EWR", DEPARTED)],
       DEPARTED - HOUR
+    );
+    noteLeftDepartures(
+      db,
+      ["UA"],
+      [{ ...scheduled("UA4002", "LHR", "EWR", DEPARTED), departed_at: DEPARTED + 600 }]
     );
     expect((await flownPage("UA4002", YESTERDAY)).states).toEqual(["yes"]);
 

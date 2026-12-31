@@ -28,6 +28,9 @@ export interface TypeOutlookRef {
   outlook: TypeOutlook;
   /** The clock the outlook was computed at (unix seconds). */
   now: number;
+  /** The last day the list or the count grew, once it has gone quiet
+   * (getListQuietSince). */
+  quietSince?: string | null;
 }
 
 export interface RouteOutlookView {
@@ -121,7 +124,12 @@ export function forecastSentence(o: TypeOutlook, now: number): string | null {
 function bindingTarget(o: TypeOutlook): PublishedTargetPace | null {
   return (
     o.published
-      .filter((t) => t.says && t.requiredPerMonth !== null && Math.round(t.requiredPerMonth) >= 1)
+      .filter(
+        (t) =>
+          (t.says || t.statedWords) &&
+          t.requiredPerMonth !== null &&
+          Math.round(t.requiredPerMonth) >= 1
+      )
       .sort((a, b) => a.deadline.localeCompare(b.deadline))[0] ?? null
   );
 }
@@ -132,7 +140,12 @@ function bindingTarget(o: TypeOutlook): PublishedTargetPace | null {
 export function targetSentence(o: TypeOutlook, airline: string): string | null {
   const t = bindingTarget(o);
   if (!t || t.requiredPerMonth === null) return null;
-  return `${airline}'s target is ${t.says} (stated ${shortDate(t.statedOn)}); from here that needs about ${fmt(Math.round(t.requiredPerMonth))} a month.`;
+  const perMonth = fmt(Math.round(t.requiredPerMonth));
+  // The airline's own words, dated.
+  if (t.statedWords) {
+    return `On ${shortDate(t.statedOn)}, ${airline} said "${t.statedWords}"; that needs about ${perMonth} a month from here.`;
+  }
+  return `${airline}'s target is ${t.says} (stated ${shortDate(t.statedOn)}); from here that needs about ${perMonth} a month.`;
 }
 
 /** The second sentence beside a count: the forecast where there is one, else

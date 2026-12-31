@@ -122,6 +122,18 @@ export function gapChecksPerDay(negativeTails: number): number {
 }
 
 /**
+ * The part of the day's ground-gap checks only a fit return may take: a tail
+ * the sheet doesn't list, whose own sheet note or United's progress sheet
+ * puts it in a Starlink fit. Pulls are first come, first served across the
+ * day, so without it widebodies back from maintenance spent the allowance
+ * before the fit returns flew: 5 to 20 Dec 2026 it sat full about 59% of the
+ * time, and its one Starlink find in 84 pulls was a fit return (N37449).
+ */
+export function fitReturnReserve(gapChecks: number): number {
+  return Math.floor(gapChecks / 3);
+}
+
+/**
  * Whether enough sweeps ran during a silence to call it the aircraft's and
  * not ours. An aggregator outage or a stopped job makes the whole fleet
  * "return" at once; half the expected sweeps is the floor because any revenue
@@ -163,3 +175,29 @@ export const SHEET_LISTING_BUMPS_PER_DAY = 10;
  * and a moved tail has had its three readings well inside it.
  */
 export const SHEET_LISTING_NOTED_SECS = 7 * 24 * 3600;
+
+// ── The sheet's "SL MOD" and "SL unvrfd" labels ─────────────────────────────
+
+/**
+ * How soon a tail the sheet labels is looked at again (sheet-fit-labels.ts):
+ * the verifier's pace for a listing our reads dispute, which these tails were
+ * on until the sheet changed its words. It is outside the interval plan's
+ * budget, as that pace is, and inside the united.com ceiling.
+ */
+export const FIT_LABEL_RECHECK_SECS = 24 * 3600;
+
+/**
+ * The most labelled tails the daily pace is given to. The sheet had 34 on 23
+ * Dec 2026, 29 of them in the shop and so not looked at. Anyone can edit the
+ * sheet: past this the labels are ignored, and every tail keeps the pace it
+ * has without them.
+ */
+export const SHEET_FIT_LABELS_MAX = 60;
+
+/**
+ * The most tails a day whose turn a label may move up. The cap above is on one
+ * read: labels put on 60 other tails every hour would otherwise make them all
+ * due, and take the day's checks from every other tail. The sheet relabelled
+ * eight at once on 22 Dec 2026.
+ */
+export const FIT_LABEL_MOVES_PER_DAY = 10;

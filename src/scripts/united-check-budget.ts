@@ -19,8 +19,20 @@
  *    budget's own hourly pace. A rolling window repeats its own shape: a
  *    backlog cleared in one burst would come back as the same burst every day,
  *    with hours in between where no slot frees for a "settle" check to take.
+ * A check of a tail we hold only because our lookups saw it on a United
+ * number ("sighted", sighted-tails.ts) goes through the re-confirmation gate:
+ * it starts only while the budget is open to every check of a listed tail, so
+ * it never takes the reserve, nor a slot that frees while a listed tail is
+ * being refused one. The budget sits at the re-confirmation line most of the
+ * day (348 of 364, 4-11 Dec 2026), so as a "settle" check every such reading
+ * went ahead of the re-confirmations waiting there.
  * A run a person forces by hand ("manual") is counted and never refused; the
  * jobs then make room for it.
+ *
+ * While united.com refuses us (unitedRefusesUs) the whole budget is one check a
+ * day, whichever job makes it. That check is the one that finds out when the
+ * site answers again. For the day after it does, checks keep the budget's even
+ * pace instead of starting on everything that came due in the meantime at once.
  *
  * A refused claim is not queued: the job sits the tick out and asks again on
  * its next one. Nothing here can start a check, so the count can only fall.
@@ -34,6 +46,7 @@
 
 import type { Database } from "bun:sqlite";
 import { getMeta, getRecentUnitedCheckTimes, setMeta } from "../database/database";
+import { unitedRefusesUs } from "../database/source-health";
 import { COUNTERS, GAUGES, metrics, normalizeAirlineTag } from "../observability";
 
 /** Checks of united.com the two jobs may start in any rolling 24 hours. */
@@ -54,9 +67,16 @@ export const UNITED_RECONFIRM_HOURLY_PACE = Math.ceil(UNITED_DAILY_CHECK_BUDGET 
  */
 export const UNITED_SETTLE_RESERVE = Math.ceil(UNITED_DAILY_CHECK_BUDGET / 24);
 
+/** The most checks in any rolling 24 hours while united.com refuses us. */
+export const UNITED_CHECKS_WHILE_REFUSED = 1;
+
 const HOUR_MS = 3600 * 1000;
 const WINDOW_MS = 24 * HOUR_MS;
 const LEDGER_KEY = "united_check_budget";
+/** When the last check made while united.com refused us started. */
+const LAST_REFUSED_TRY_KEY = "united_check_refused_try";
+/** The daily budget spread evenly: the gap between two checks. */
+const EVEN_GAP_MS = WINDOW_MS / UNITED_DAILY_CHECK_BUDGET;
 /** Start times of claims whose check has not ended, kept beside the ledger. */
 const UNDER_WAY_KEY = "united_check_under_way";
 /**
@@ -75,8 +95,15 @@ const NO_ROW_KEY = "united_check_no_row";
  */
 const MAX_UNDER_WAY = 3;
 
-export type UnitedCheckClass = "settle" | "reconfirm" | "manual";
-export type GatedClass = Exclude<UnitedCheckClass, "manual">;
+export type UnitedCheckClass = "settle" | "reconfirm" | "sighted" | "manual";
+/** The two gates the budget keeps; every class but "manual" goes through one. */
+export type GatedClass = "settle" | "reconfirm";
+export type JobCheckClass = Exclude<UnitedCheckClass, "manual">;
+
+/** The gate a job's class of check goes through. */
+export function gateOf(cls: JobCheckClass): GatedClass {
+  return cls === "sighted" ? "reconfirm" : cls;
+}
 export type UnitedCheckJob = "verifier" | "discovery";
 
 export interface UnitedBudgetState {
@@ -189,8 +216,9 @@ function takeOverUnended(db: Database, ledger: readonly number[], now: number): 
 
 /**
  * Start times (ms) inside the window. With no ledger yet (the first run after
- * this shipped) or an unreadable one, the verification log stands in: it has a
- * row per check, and a few more for swap captures, so it can only overcount.
+ * this shipped) or an unreadable one, the verification log stands in: one
+ * time per check that wrote its row (getRecentUnitedCheckTimes reads a swap
+ * capture's second row as the check it is part of).
  * An empty start would let a full day's checks follow a full day's checks.
  */
 function loadStarts(db: Database, now: number): number[] {
@@ -214,30 +242,49 @@ function countedStarts(db: Database, starts: readonly number[], now: number): nu
   return extra.length > 0 ? [...starts, ...extra] : [...starts];
 }
 
-function stateOf(starts: readonly number[], now: number): UnitedBudgetState {
+/** Under a day since the last check made while united.com refused us: once it
+ * refuses us no more, that is the check it answered. */
+function inDayAfterRefusal(db: Database, now: number): boolean {
+  const at = Number(getMeta(db, LAST_REFUSED_TRY_KEY, "UA") ?? Number.NaN);
+  return now - at < WINDOW_MS;
+}
+
+function stateOf(db: Database, starts: readonly number[], now: number): UnitedBudgetState {
   const used = starts.length;
+  if (unitedRefusesUs(db, now)) {
+    const open = used < UNITED_CHECKS_WHILE_REFUSED;
+    return { used, open: { settle: open, reconfirm: open } };
+  }
+  // A re-confirmation waits twice the gap, so that the verifier, which ticks
+  // more often, leaves discovery's "settle" checks a turn. By the end of the
+  // day the checks behind us are spread evenly and the ordinary gates do.
+  const sinceLast = inDayAfterRefusal(db, now)
+    ? now - Math.max(...starts, Number.NEGATIVE_INFINITY)
+    : Number.POSITIVE_INFINITY;
   const lastHour = starts.filter((s) => s > now - HOUR_MS).length;
   return {
     used,
     open: {
-      settle: used < UNITED_DAILY_CHECK_BUDGET,
+      settle: used < UNITED_DAILY_CHECK_BUDGET && sinceLast >= EVEN_GAP_MS,
       reconfirm:
         used < UNITED_DAILY_CHECK_BUDGET - UNITED_SETTLE_RESERVE &&
-        lastHour < UNITED_RECONFIRM_HOURLY_PACE,
+        lastHour < UNITED_RECONFIRM_HOURLY_PACE &&
+        sinceLast >= 2 * EVEN_GAP_MS,
     },
   };
 }
 
-function emitUsed(used: number): void {
+function emitUsed(db: Database, used: number, now: number): void {
+  const limit = unitedRefusesUs(db, now) ? UNITED_CHECKS_WHILE_REFUSED : UNITED_DAILY_CHECK_BUDGET;
   const tags = { airline: normalizeAirlineTag("UA") };
   metrics.gauge(GAUGES.UNITED_CHECK_BUDGET_USED, used, tags);
-  metrics.gauge(GAUGES.UNITED_CHECK_BUDGET_LIMIT, UNITED_DAILY_CHECK_BUDGET, tags);
+  metrics.gauge(GAUGES.UNITED_CHECK_BUDGET_LIMIT, limit, tags);
 }
 
 /** What the budget would allow right now. Reads only; each job tick calls it, so it carries the gauge. */
 export function unitedBudgetState(db: Database, now = Date.now()): UnitedBudgetState {
-  const state = stateOf(countedStarts(db, loadStarts(db, now), now), now);
-  emitUsed(state.used);
+  const state = stateOf(db, countedStarts(db, loadStarts(db, now), now), now);
+  emitUsed(db, state.used, now);
   return state;
 }
 
@@ -249,15 +296,18 @@ export function unitedBudgetState(db: Database, now = Date.now()): UnitedBudgetS
 export function claimUnitedCheck(db: Database, cls: UnitedCheckClass, now = Date.now()): boolean {
   return db.transaction(() => {
     const starts = loadStarts(db, now);
-    if (cls !== "manual" && !stateOf(countedStarts(db, starts, now), now).open[cls]) return false;
+    if (cls !== "manual" && !stateOf(db, countedStarts(db, starts, now), now).open[gateOf(cls)]) {
+      return false;
+    }
     starts.push(now);
     setMeta(db, LEDGER_KEY, JSON.stringify(starts), "UA");
+    if (unitedRefusesUs(db, now)) setMeta(db, LAST_REFUSED_TRY_KEY, String(now), "UA");
     const open = (parseLedger(getMeta(db, UNDER_WAY_KEY, "UA")) ?? []).filter(
       (s) => s > now - WINDOW_MS
     );
     setMeta(db, UNDER_WAY_KEY, JSON.stringify([...open, now]), "UA");
     underWay.set(db, [...(underWay.get(db) ?? []), now]);
-    emitUsed(countedStarts(db, starts, now).length);
+    emitUsed(db, countedStarts(db, starts, now).length, now);
     return true;
   })();
 }
@@ -292,12 +342,17 @@ export function endUnitedCheck(db: Database): void {
 }
 
 /** A job had an aircraft due and the budget stopped it: one per tick sat out. */
-export function recordUnitedCheckHeld(job: UnitedCheckJob, cls: GatedClass): void {
+export function recordUnitedCheckHeld(job: UnitedCheckJob, cls: JobCheckClass): void {
   metrics.increment(COUNTERS.UNITED_CHECK_HELD, {
     job,
     class: cls,
     airline: normalizeAirlineTag("UA"),
   });
+}
+
+/** The check ended as a known refusal (isKnownRefusal in united-verdict.ts). */
+export function recordUnitedCheckRefused(job: UnitedCheckJob): void {
+  metrics.increment(COUNTERS.UNITED_CHECK_REFUSED, { job, airline: normalizeAirlineTag("UA") });
 }
 
 /**

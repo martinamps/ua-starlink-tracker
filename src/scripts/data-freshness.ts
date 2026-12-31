@@ -13,6 +13,10 @@ import {
   getFleetGuideTails,
 } from "../database/database";
 import { type DayCountState, dayCountStates, recordDayCounts } from "../database/day-counts";
+import { unitedRefusesUs } from "../database/source-health";
+import { scheduleReadRow } from "../database/sql/fragments";
+import { DAY_SEC } from "../database/sql/windows";
+import { recordYearClose } from "../database/year-close";
 import {
   GAUGES,
   metrics,
@@ -43,9 +47,11 @@ function sheetOwnedAirlines(): string[] {
 // disabled airline must go quiet, not page forever.
 export function buildFreshnessQueries(qrEnabled = AIRLINES.QR.enabled): Record<string, string> {
   const queries: Record<string, string> = {
+    // A row our check of an airline's site placed is no write of the updater's.
     flight_updater: `
     SELECT airline, MAX(last_updated) AS ts
     FROM upcoming_flights
+    WHERE ${scheduleReadRow()}
     GROUP BY airline`,
     // Any log row counts: the gauge answers "is the verifier checking?", not
     // "is it extracting wifi?". Filtering on has_starlink muted the gauge
@@ -185,7 +191,11 @@ export function emitDataFreshness(db: Database, queries = FRESHNESS_QUERIES): vo
           else if (job === "faa_registry" || job === "adsb_sweep" || job === "sheet_scrape") ts = 0;
           else continue;
         }
-        const ageSec = Math.max(0, now - ts);
+        // One check a day is the pace we chose while united.com refuses us, so
+        // the age then counts from when the next check is due: 0 until that
+        // moment, and rising like any other pipeline's if the check is late.
+        const daily = job === "verifier" && row.airline === "UA" && unitedRefusesUs(db);
+        const ageSec = Math.max(0, now - ts - (daily ? DAY_SEC : 0));
         // dataset mirrors job: DD monitors/dashboards group this gauge by
         // dataset, which read N/A while only job was emitted. job stays so
         // existing series and queries keep working.
@@ -377,7 +387,7 @@ export function cappedFutureShareByAirline(
        FROM (
          SELECT airline, tail_number, COUNT(*) AS n, MIN(departure_time) AS first_dep,
                 MAX(last_updated) AS refreshed
-         FROM upcoming_flights GROUP BY airline, tail_number
+         FROM upcoming_flights WHERE ${scheduleReadRow()} GROUP BY airline, tail_number
        ) GROUP BY airline`
     )
     .all(cap) as Array<{ airline: string; share: number }>;
@@ -509,6 +519,12 @@ export function startFreshnessEmitter(db: Database): JobHandle {
         recordDayCounts(db);
       } catch (err) {
         logError("Storing the day's counts failed", err);
+      }
+      // Apart from the count, so a year page's copy can never cost it.
+      try {
+        recordYearClose(db);
+      } catch (err) {
+        logError("Storing the year's closing list failed", err);
       }
       emitDataFreshness(db);
     },

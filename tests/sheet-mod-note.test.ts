@@ -45,8 +45,48 @@ describe("parseModNote", () => {
     // No return date given: a note without one, not a guess.
     expect(parse("MLB Mod SL 11/21/26 ERS ")?.due_back).toBeNull();
     expect(parse("MLB Mod SL 11/23/26")?.due_back).toBeNull();
+    // Wichita writes the return as "RTS", with or without its date.
+    expect(parse("IAB Mod SL 11/20/26 RTS 12/6")).toEqual({
+      station: "IAB",
+      started: "2026-11-20",
+      due_back: "2026-12-06",
+      unsure: false,
+    });
+    expect(parse("IAB Mod SL 11/11/26 RTS")).toEqual({
+      station: "IAB",
+      started: "2026-11-11",
+      due_back: null,
+      unsure: false,
+    });
+    expect(parse("IAB Mod SL? 11/11/26 RTS 12/1")?.unsure).toBe(true);
     // A start typed without its year takes the year nearest today.
     expect(parse("INT Mod NEXT/SL 10/17 ERS  12/27")?.started).toBe("2026-10-17");
+  });
+
+  test("reads a note that leaves out the word Mod, at a station we know", () => {
+    const today = "2026-12-23";
+    const read = (note: string) => parseModNote({ note }, today);
+    // As the sheet had them on 23 Dec 2026.
+    expect(read("MLB SL 12/21/26 ERS ")).toEqual({
+      station: "MLB",
+      started: "2026-12-21",
+      due_back: null,
+      unsure: false,
+    });
+    expect(read("IAB SL 12/19/26 ERS")?.station).toBe("IAB");
+    expect(read("GSO ModSL 12/16/26 ERS 1/6")?.due_back).toBe("2027-01-06");
+    expect(read("INT NEXT/SL? 12/18/26 ERS")?.unsure).toBe(true);
+    for (const cell of [
+      "MLB NEXT 12/21/26 ERS", // interior only
+      "MLB MOD 12/21/26 ERS", // no work named
+      "MLB 12/21/26 ERS",
+      "VCV Stored 12/1/26 ERS 12/31",
+      "Not SL 12/21/26",
+      "Mod SL 12/21/26",
+      "IAB SL 112/17/26 ERS", // mistyped start
+    ]) {
+      expect(read(cell), cell).toBeNull();
+    }
   });
 
   test("keeps the sheet's own doubt as doubt", () => {
@@ -65,7 +105,10 @@ describe("parseModNote", () => {
       "VCV Stored 3/1/26 ERS 12/31", // stored, not a mod
       "XMN Mod SL 11/1626 ERS 12/6", // mistyped start
       "MLB Mod SL 11/227/26 ERS", // mistyped start
-      "IAB Mod SL 11/11/26 RTS", // back in service, or due back? unclear
+      "IAB Mid SL 11/11/26 RTS", // mistyped "Mod"
+      "IABd SL 112/17/26", // mistyped station and start
+      "MIA Mod SL 12/926", // mistyped start
+      "IAB Mod SL 11/11/26 RTS ERS 12/6", // two returns
       "MIA Mod SL 13/2/26 ERS 12/17", // no month 13
       "MIA Mod SL 2/30/26", // no Feb 30
       "MIA Mod SL 11/2/19 ERS 12/17", // years away from today
@@ -173,7 +216,7 @@ describe("sheet read", () => {
       "37E,N68821,3821,Starlink,INT Mod NEXT 10/27 ERS 11/25,",
       "37E,not a tail,7999,ViaSatKA,MIA Mod SL 11/2/26 ERS 12/17,",
     ]);
-    expect(read.modNotes.map((n) => n.tail).sort()).toEqual(["N37257", "N47524"]);
+    expect(read.modNotes.map((n) => n.tail).sort()).toEqual(["N17301", "N37257", "N47524"]);
     expect(read.starlinkAircraft.map((a) => a.TailNumber).sort()).toEqual(["N47524", "N68821"]);
     expect(read.sheetOrder.length).toBe(4);
     for (const r of read.sheetOrder) {
@@ -249,6 +292,28 @@ describe("hangar notes in the database", () => {
     updateDatabase(db, 3, rows, STATS, "UA", [held]);
     updateDatabase(db, 3, rows, STATS, "UA");
     expect(getSheetModNotes(db, "UA").length).toBe(1);
+    db.close();
+  });
+
+  test("a listing that stands without its row keeps its note, and stays out of the count", () => {
+    const db = makeSyntheticDb();
+    for (const t of ["N47524", "N47525"]) roster(db, t);
+    const rows = [listing("N47524"), listing("N47525")];
+    const held = {
+      tail: "N47524",
+      station: "RFD",
+      started: addDays(utcToday(), -10),
+      due_back: addDays(utcToday(), 30),
+      unsure: false,
+    };
+    updateDatabase(db, 3, rows, STATS, "UA", [held]);
+    const notes = getSheetModNotes(db, "UA");
+    expect(countStarlinkPlanes(db, "UA")).toBe(1);
+    const readTails = new Set(["N47525"]);
+    updateDatabase(db, 3, rows.slice(1), STATS, "UA", [], [], { tabs: [], readTails });
+    expect(countStarlinkPlanes(db, "UA")).toBe(1);
+    expect(getSheetModNotes(db, "UA")).toEqual(notes);
+    expect(getTailRecord(db, "UA", "N47524")?.fitting?.station).toBe("RFD");
     db.close();
   });
 

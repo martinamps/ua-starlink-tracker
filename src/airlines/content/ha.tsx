@@ -1,7 +1,8 @@
 import { TypeBreakdownRow } from "../../components/atoms";
-import { Eyebrow, Panel, SECTION_WIDE, StatInline } from "../../components/layout";
+import { Eyebrow, LINK, Panel, SECTION_WIDE, StatInline } from "../../components/layout";
 import { fmt } from "../../components/ui/format";
 import { callPolicy } from "../call-policy";
+import { fleetTargetQuote } from "./fleet-target";
 import type { AirlineContent, HeroProps } from "./index";
 
 // Aircraft-type counts come from press-release figures (rollout is complete and
@@ -81,7 +82,8 @@ export const content: AirlineContent = {
           a: () => (
             <p>
               No. Interisland routes such as Honolulu to Maui, Kona and Kauai are flown on Boeing
-              717s, which have no Wi-Fi. Hawaiian has announced no plan to add it.
+              717s, which have no Wi-Fi. Alaska said on Jul 21, 2026 that Hawaiian-branded Boeing
+              737-800s with Starlink will replace them, a change it aims to begin in 2028.
             </p>
           ),
         },
@@ -89,8 +91,8 @@ export const content: AirlineContent = {
           q: "What about Hawaiian's 787 Dreamliners?",
           a: () => (
             <p>
-              The 787-9s are moving to Alaska Airlines after the merger and are due to get Starlink
-              under Alaska's rollout.
+              The 787-9s now fly for Alaska Airlines and are due to get Starlink under Alaska's
+              rollout.
             </p>
           ),
         },
@@ -119,12 +121,24 @@ export const content: AirlineContent = {
       items: [
         {
           q: "Does the Alaska Airlines merger change Hawaiian's Wi-Fi?",
-          a: () => (
-            <p>
-              No. Hawaiian's Airbus flights keep Starlink, now under Alaska (AS) flight numbers.
-              Alaska plans to finish its own fleet by the end of 2027.
-            </p>
-          ),
+          a: () => {
+            const quote = fleetTargetQuote("AS");
+            return (
+              <p>
+                No. Hawaiian's Airbus flights keep Starlink, now under Alaska (AS) flight numbers.
+                {quote && (
+                  <>
+                    {" "}
+                    On {quote.said}, Alaska said of Starlink: "{quote.words}" (
+                    <a href={quote.source.url} className={LINK}>
+                      its first-quarter results
+                    </a>
+                    ).
+                  </>
+                )}
+              </p>
+            );
+          },
         },
       ],
     },

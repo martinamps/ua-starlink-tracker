@@ -36,15 +36,15 @@ INSERT OR IGNORE INTO starlink_planes (aircraft, wifi, sheet_gid, sheet_type, Da
 INSERT OR IGNORE INTO upcoming_flights (tail_number, flight_number, departure_airport, arrival_airport, departure_time, arrival_time, last_updated, airline)
   VALUES ('N999HA', 'HA9999', 'HNL', 'LAX', 1774200000, 1774220000, 1774190000, 'HA'),
          -- Establish HA's network footprint so airlineServesAirports() gates the
-         -- routeTypeRule correctly (compare-route tests need SFO + interisland).
+         -- routeTypeRule's no correctly (compare-route tests need interisland).
          ('N999HA', 'HA0011', 'HNL', 'SFO', 1774200000, 1774220000, 1774190000, 'HA'),
          ('N999HA', 'HA0012', 'HNL', 'OGG', 1774200000, 1774206000, 1774190000, 'HA'),
          ('N999HA', 'HA0013', 'HNL', 'KOA', 1774200000, 1774206000, 1774190000, 'HA'),
          ('N644AS', 'AS118',  'SEA', 'SAN', 1774200000, 1774215000, 1774190000, 'AS'),
          ('A7-TST', 'QR9999', 'DOH', 'LHR', 1774200000, 1774230000, 1774190000, 'QR'),
-         -- compareRoute fixtures: UA must touch SEA + AUS (no direct SFO-AUS so
-         -- inferred_absent fires); SEA-SFO needs both mainline and express flight
-         -- numbers; ORD-LAX needs mainline only. AS needs SFO + AUS reach.
+         -- compareRoute fixtures: UA touches SFO + AUS but flies no SFO-AUS, so
+         -- that pair answers empty rather than a guessed share; SEA-SFO needs
+         -- both mainline and express flight numbers; ORD-LAX needs mainline only.
          ('N12345', 'UA499',  'SEA', 'SFO', 1774200000, 1774206000, 1774190000, 'UA'),
          ('N12345', 'UA5301', 'SEA', 'SFO', 1774200000, 1774206000, 1774190000, 'UA'),
          ('N12345', 'UA1967', 'ORD', 'LAX', 1774200000, 1774215000, 1774190000, 'UA'),
@@ -79,6 +79,15 @@ INSERT OR IGNORE INTO starlink_planes (aircraft, wifi, sheet_gid, sheet_type, Da
   ('Airbus A321-271N','Starlink','ha_seed','HA-mainline','2024-09-24','N202HA','Hawaiian Airlines','mainline','Starlink','HA'),
   ('Airbus A321-271N','Starlink','ha_seed','HA-mainline','2024-09-24','N205HA','Hawaiian Airlines','mainline','Starlink','HA'),
   ('Airbus A321-271N','Starlink','ha_seed','HA-mainline','2024-09-24','N215HA','Hawaiian Airlines','mainline','Starlink','HA');
+
+-- Hawaiian Airbuses seen on SFO-HNL and HNL-LAX on two days, under the Alaska
+-- numbers they fly: the routeTypeRule says yes only where one was seen.
+INSERT OR IGNORE INTO flight_assignment_log (airline, flight_number, dep_date, departure_airport, arrival_airport, tail_number, starlink, departure_time, arrival_time, first_seen, last_seen)
+  SELECT 'HA', fn, date('now', ago), o, d, tail, 1, strftime('%s', 'now', ago), strftime('%s', 'now', ago) + 19800, strftime('%s', 'now', ago), strftime('%s', 'now', ago)
+  FROM (SELECT 'AS812' AS fn, 'HNL' AS o, 'SFO' AS d, 'N380HA' AS tail, '-2 days' AS ago
+        UNION ALL SELECT 'AS811', 'SFO', 'HNL', 'N202HA', '-3 days'
+        UNION ALL SELECT 'AS810', 'HNL', 'LAX', 'N382HA', '-2 days'
+        UNION ALL SELECT 'AS809', 'LAX', 'HNL', 'N205HA', '-3 days');
 
 -- Seed flight_routes for UA100 so the predict test never needs live FR24;
 -- far-future last_seen_at keeps it inside the lookup's 7-day freshness window.

@@ -16,6 +16,7 @@ import {
   verdictConfidence,
 } from "../src/api/check-flight-core";
 import {
+  ASSIGNMENT_EMPTY_NEAR_TTL,
   ASSIGNMENT_FAILURE_TTL,
   type FallbackSegment,
   cachedFlightAssignments,
@@ -624,7 +625,7 @@ describe("cachedFlightAssignments negative cache", () => {
     }
   });
 
-  test("success is cached for the day key; empty results are not cached", async () => {
+  test("success is cached for the day key; an empty result only for a minute near departure", async () => {
     const responses: string[][] = [[], ["N100UA"]];
     let calls = 0;
     setAssignmentFetcher(() => {
@@ -642,17 +643,19 @@ describe("cachedFlightAssignments negative cache", () => {
       );
     });
     try {
-      // Inside ASSIGNMENT_EMPTY_CACHE_MIN_LEAD, where empties are re-polled.
+      // Inside ASSIGNMENT_EMPTY_CACHE_MIN_LEAD, where an empty is kept for a minute.
       const t0 = utc("2030-01-01T08:00:00Z");
       const target = utc("2030-01-01T12:00:00Z");
 
-      // Empty result: deleted from cache so the next call re-polls.
+      const later = t0 + ASSIGNMENT_EMPTY_NEAR_TTL;
       expect(await cachedFlightAssignments("UA9998", target, t0)).toEqual([]);
-      expect((await cachedFlightAssignments("UA9998", target, t0 + 1)).length).toBe(1);
+      expect(await cachedFlightAssignments("UA9998", target, later - 1)).toEqual([]);
+      expect(calls).toBe(1);
+      expect((await cachedFlightAssignments("UA9998", target, later)).length).toBe(1);
       expect(calls).toBe(2);
 
       // Non-empty result stays cached.
-      await cachedFlightAssignments("UA9998", target, t0 + 2);
+      await cachedFlightAssignments("UA9998", target, later + 60);
       expect(calls).toBe(2);
     } finally {
       setAssignmentFetcher(null);

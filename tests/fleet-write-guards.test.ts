@@ -5,9 +5,17 @@
  */
 
 import { describe, expect, test } from "bun:test";
-import { keepsCrj550, syncSpreadsheetToFleet, upsertFleetAircraft } from "../src/database/database";
+import { flownType } from "../src/airlines/type-conversions";
+import {
+  addDiscoveredStarlinkPlane,
+  backfillFlownTypes,
+  keepsRebuiltType,
+  syncSpreadsheetToFleet,
+  upsertFleetAircraft,
+} from "../src/database/database";
 import { fleetRejectReason, isAirlinerModel } from "../src/database/fleet-admission";
 import { parseExpectedFleetSize, parseFleetRows } from "../src/scripts/flightradar24-scraper";
+import { findInvalidFleetRows, pruneInvalidFleetRows } from "../src/scripts/prune-invalid-fleet";
 import {
   FLEET_SHEETS,
   type SheetTab,
@@ -16,7 +24,7 @@ import {
   reconcileSheetTabs,
   sheetTabKey,
 } from "../src/utils/utils";
-import { addPlane, makeSyntheticDb } from "./helpers";
+import { addFleet, addPlane, makeSyntheticDb } from "./helpers";
 
 const ac = (slug: string) => `https://www.flightradar24.com/data/aircraft/${slug}`;
 
@@ -69,6 +77,16 @@ describe("parseFleetRows", () => {
     expect(parseFleetRows(rows)).toEqual([
       { registration: "F-HPJA", aircraftType: "Airbus A380-861" },
     ]);
+  });
+
+  test("text without a number in a type's place is no type", () => {
+    for (const later of ["-", "Loading...", "N/A"]) {
+      const reg = { text: "N475HA", href: ac("n475ha") };
+      const typeLink = { text: later, href: ac("b712") };
+      const bare = { registration: "N475HA", aircraftType: "" };
+      expect(parseFleetRows([{ links: [reg], cells: ["N475HA", later] }])).toEqual([bare]);
+      expect(parseFleetRows([{ links: [reg, typeLink], cells: [] }])).toEqual([bare]);
+    }
   });
 
   test("fleet size header in both layouts", () => {
@@ -196,13 +214,65 @@ describe("FR24 does not undo a CRJ-550", () => {
     db.close();
   });
 
-  test("keepsCrj550 is the one narrow case", () => {
-    expect(keepsCrj550("CRJ-550", "Mitsubishi CRJ-701ER")).toBe(true);
-    expect(keepsCrj550("Bombardier CRJ-550", "CRJ-700")).toBe(true);
-    expect(keepsCrj550("Mitsubishi CRJ-701ER", "CRJ-550")).toBe(false);
-    expect(keepsCrj550(null, "Mitsubishi CRJ-701ER")).toBe(false);
-    expect(keepsCrj550("CRJ-550", "Mitsubishi CRJ-200")).toBe(false);
-    expect(keepsCrj550("CRJ-550", null)).toBe(false);
+  test("a tail FR24 first names by its airframe joins United as a CRJ-550", () => {
+    const db = makeSyntheticDb();
+    for (let pass = 0; pass < 2; pass++) {
+      upsertFleetAircraft(db, "N584GJ", "Mitsubishi CRJ-701ER", "fr24", "express", null, "UA");
+      expect(typeOf(db, "N584GJ")).toBe("CRJ-550");
+    }
+    db.close();
+  });
+
+  test("a find united.com names by its airframe is listed, and stays, a CRJ-550", () => {
+    const db = makeSyntheticDb();
+    upsertFleetAircraft(db, "N584GJ", "Mitsubishi CRJ-701ER", "fr24", "express", null, "UA");
+    addDiscoveredStarlinkPlane(
+      db,
+      "N584GJ",
+      "Bombardier CRJ-700",
+      "Starlink",
+      "GoJet dba UAX",
+      "express",
+      { airline: "UA", evidence: "observed" }
+    );
+    syncSpreadsheetToFleet(db, "UA");
+    expect(typeOf(db, "N584GJ")).toBe("CRJ-550");
+    db.close();
+  });
+
+  test("the backfill renames stored United CRJ-700s and nothing else", () => {
+    const db = makeSyntheticDb();
+    addFleet(db, "N517GJ", "unknown", { aircraftType: "Mitsubishi CRJ-701ER" });
+    addFleet(db, "N963SW", "unknown", { aircraftType: "Mitsubishi CRJ-200LR" });
+    addFleet(db, "N99978", "unknown", { aircraftType: "Boeing 737-724" });
+    expect(backfillFlownTypes(db)).toBe(1);
+    expect(typeOf(db, "N517GJ")).toBe("CRJ-550");
+    expect(typeOf(db, "N963SW")).toBe("Mitsubishi CRJ-200LR");
+    expect(typeOf(db, "N99978")).toBe("Boeing 737-724");
+    expect(backfillFlownTypes(db)).toBe(0);
+    db.close();
+  });
+
+  test("flownType renames only United's CRJ-700s", () => {
+    expect(flownType("UA", "Mitsubishi CRJ-701ER")).toBe("CRJ-550");
+    expect(flownType("UA", "Bombardier CRJ-550")).toBe("Bombardier CRJ-550");
+    expect(flownType("UA", "Mitsubishi CRJ-200LR")).toBe("Mitsubishi CRJ-200LR");
+    expect(flownType("UA", null)).toBeNull();
+    expect(flownType("AS", "CRJ-700")).toBe("CRJ-700");
+  });
+
+  test("keepsRebuiltType keeps only a rebuilt type over its airframe", () => {
+    expect(keepsRebuiltType("CRJ-550", "Mitsubishi CRJ-701ER")).toBe(true);
+    expect(keepsRebuiltType("Bombardier CRJ-550", "CRJ-700")).toBe(true);
+    expect(keepsRebuiltType("Mitsubishi CRJ-701ER", "CRJ-550")).toBe(false);
+    expect(keepsRebuiltType(null, "Mitsubishi CRJ-701ER")).toBe(false);
+    expect(keepsRebuiltType("CRJ-550", "Mitsubishi CRJ-200")).toBe(false);
+    expect(keepsRebuiltType("CRJ-550", null)).toBe(false);
+    // A CRJ450 is a rebuilt CRJ200: FR24's airframe name never undoes it.
+    expect(keepsRebuiltType("CRJ450", "Bombardier CRJ-200LR")).toBe(true);
+    expect(keepsRebuiltType("Mitsubishi CRJ-450", "CRJ2")).toBe(true);
+    expect(keepsRebuiltType("Bombardier CRJ-200LR", "CRJ450")).toBe(false);
+    expect(keepsRebuiltType("CRJ450", "Mitsubishi CRJ-701ER")).toBe(false);
   });
 });
 
@@ -305,5 +375,33 @@ describe("sheet tab reconciliation", () => {
     expect(result.held).toContainEqual({ gid: 13, fleet: "express", reason: "failed" });
     expect(result.held.every((h) => h.gid === 13 && h.reason === "failed")).toBe(true);
     expect(result.starlinkAircraft.length).toBeGreaterThan(0);
+  });
+});
+
+describe("prune-invalid-fleet", () => {
+  test("a refused row takes its held legs along, and another plane keeps its own", () => {
+    const db = makeSyntheticDb();
+    const bad = "Boeing 757-224";
+    const hold = db.query(
+      "INSERT INTO overlap_held_legs (tail_number, airline, departure_time, held_at) VALUES (?, 'UA', 1000, 900)"
+    );
+    for (const [tail, type] of [
+      [bad, null],
+      ["N17752", "Boeing 737-824"],
+    ] as const) {
+      db.query(
+        "INSERT INTO united_fleet (tail_number, airline, aircraft_type, first_seen_source, first_seen_at, last_seen_at) VALUES (?, 'UA', ?, 'fr24', 1, 1)"
+      ).run(tail, type);
+      hold.run(tail);
+    }
+    const found = findInvalidFleetRows(db);
+    expect(found.map((c) => c.tail)).toEqual([bad]);
+    expect(pruneInvalidFleetRows(db, found)).toMatchObject({
+      overlap_held_legs: 1,
+      united_fleet: 1,
+    });
+    expect(db.query("SELECT tail_number FROM overlap_held_legs").all()).toEqual([
+      { tail_number: "N17752" },
+    ]);
   });
 });

@@ -11,16 +11,19 @@
  */
 import path from "node:path";
 import { assetArchive } from "../server/asset-archive";
-import { codesOnRecordBeyondNames } from "../utils/airport-on-record";
+import { browserAirportCodes, codesOnRecordBeyondNames } from "../utils/airport-on-record";
 import { BASE_RESPONSE_HEADERS } from "../utils/constants";
 
 const ENTRIES = [
   "flight-search",
   "check-flight",
+  // The paste-a-booking page's: it reads the text here, never on the server.
+  "check-trip",
   "hub",
   "home",
   // Only on a homepage with the route search, so the others' markup is untouched.
   "home-route-search",
+  "flight-day",
   "route-planner",
   // Not a page's own script: the planner fetches it when a box is first touched.
   "airport-picker",
@@ -29,6 +32,10 @@ const ENTRIES = [
   "mcp",
   "fleet",
   "newly-equipped",
+  "year",
+  // The onboard banner's, loaded only by its markup: a visitor not on a
+  // Starlink address never fetches it.
+  "onboard",
   // The flight-change notice's service worker: also served at a stable path
   // (server/flight-notice.ts), since a worker's address is its identity.
   "notice-sw",
@@ -40,9 +47,11 @@ const codeByName = new Map<ClientScript, string>();
 const responses = new Map<string, Response>();
 
 async function buildAll(): Promise<void> {
-  // The picker's typed-code rule, as codes alone (entries/airport-picker.ts).
+  // The picker's typed-code rule, as codes alone (entries/airport-picker.ts),
+  // and the airports the hub's flight box knows (entries/hub.ts).
   const define = {
     AIRPORT_CODES_ON_RECORD: JSON.stringify(codesOnRecordBeyondNames().join(" ")),
+    HUB_AIRPORT_CODES: JSON.stringify(browserAirportCodes()),
   };
   for (const name of ENTRIES) {
     const result = await Bun.build({

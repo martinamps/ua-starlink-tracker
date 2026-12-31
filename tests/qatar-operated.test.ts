@@ -154,9 +154,14 @@ describe("the hub page", () => {
   test("Virgin Australia's page renders from its own dated words", async () => {
     const entry = AIRLINE_FACTS.find((e) => e.slug === "virgin-australia");
     expect(entry?.flightFacts).toBe(false);
+    // The one report is the press's, of the day the suspended routes flew again.
+    const reports = (entry?.facts ?? []).filter((f) => f.source.by !== "airline");
+    expect(reports.map((f) => f.source.url)).toEqual([
+      "https://australianaviation.com.au/2026/12/virgins-doha-flights-resume-to-brisbane-and-perth/",
+    ]);
     for (const f of entry?.facts ?? []) {
+      if (reports.includes(f)) continue;
       expect(f.source.url).toStartWith("https://www.virginaustralia.com/");
-      expect(f.source.by).toBe("airline");
     }
     const { status, text } = await bodyOf(app, "/airlines/virgin-australia", HUB);
     expect(status).toBe(200);
@@ -235,26 +240,43 @@ describe("leg scoping on VA1-VA29, as Qatar's answers do", () => {
   });
 });
 
-describe("Brisbane and Perth flights not resumed yet", () => {
-  test.each(["VA15", "VA16", "VA21", "VA22"])(
-    "%s before December 2026: not flying, no odds",
-    async (fn) => {
-      const { body } = await anyFlight(fn, "2026-11-30");
-      expect(body.hasStarlink).toBeNull();
-      expect("probability" in body).toBe(false);
-      expect(body.confidence).toBe("no_data");
-      expect(String(body.reason)).toContain("scheduled to resume in Dec 2026");
-      expect(String(body.reason)).toContain("isn't flying on this date");
-      const r = await mcpTool(app, HUB, "check_flight", { flight_number: fn, date: "2026-11-30" });
-      expect(r.text).toContain("not flying yet");
-      expect(r.text).not.toMatch(/Likely/);
-    }
-  );
+describe("Brisbane and Perth flights, suspended until December 2026", () => {
+  test.each([
+    ["VA15", "2026-12-07"],
+    ["VA16", "2026-12-07"],
+    ["VA21", "2026-12-08"],
+    ["VA22", "2026-12-08"],
+  ])("%s up to %s, the day before its route flew again: not flying, no odds", async (fn, last) => {
+    const { body } = await anyFlight(fn, last);
+    expect(body.hasStarlink).toBeNull();
+    expect("probability" in body).toBe(false);
+    expect(body.confidence).toBe("no_data");
+    expect(String(body.reason)).toContain("suspended in March 2026, resumed on Dec ");
+    expect(String(body.reason)).toContain("there is no flight to check");
+    const r = await mcpTool(app, HUB, "check_flight", { flight_number: fn, date: last });
+    expect(r.text).toContain("not flying yet");
+    expect(r.text).not.toMatch(/Likely/);
+  });
 
-  test("in December 2026 the share answers, and says resumption is unknown", async () => {
-    const { body } = await anyFlight("VA15", "2026-12-10");
+  // The answer dates its own words, so it reads the same on any later day.
+  test.each([
+    ["VA15", "2026-12-08", "resumed on Dec 8, 2026"],
+    ["VA22", "2026-12-09", "resumed on Dec 9, 2026"],
+    ["VA16", "2027-01-02", "resumed on Dec 8, 2026"],
+  ])("%s on %s: the share answers, with the day the route resumed", async (fn, date, words) => {
+    const { body } = await anyFlight(fn, date);
     expect(body.confidence).toBe("type");
-    expect(String(body.reason)).toContain("We can't tell whether it has resumed by this date");
+    expect(String(body.reason)).toContain(words);
+    expect(String(body.reason)).toContain("Australian Aviation reported on Dec 10, 2026");
+    expect(String(body.reason)).not.toMatch(
+      /scheduled to resume|can't tell whether it has resumed/
+    );
+  });
+
+  test("the month Virgin Australia's page gave carries what came of it", () => {
+    const facts = AIRLINE_FACTS.find((e) => e.slug === "virgin-australia")?.facts ?? [];
+    const since = facts.flatMap((f) => f.goals ?? []).map((g) => g.since ?? "");
+    expect(since.join()).toContain("Australian Aviation reported on December 10, 2026");
   });
 
   test("Sydney's VA1 on the same date answers by the share", async () => {

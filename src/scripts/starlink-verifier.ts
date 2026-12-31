@@ -18,6 +18,8 @@ import {
   takeListingTurnFromVerifier,
   verificationWindowHours,
 } from "../database/database";
+import { unitedRefusesUs } from "../database/source-health";
+import { FIT_LINE_GID } from "../database/sql/equipped";
 import {
   COUNTERS,
   GAUGES,
@@ -43,6 +45,7 @@ import {
   doneReadingTail,
   endUnitedCheck,
   recordUnitedCheckHeld,
+  recordUnitedCheckRefused,
   startReadingTail,
   unitedBudgetState,
 } from "./united-check-budget";
@@ -53,6 +56,7 @@ import {
   type UnitedCheckCategory,
   applyUnitedObservation,
   classifyUnitedCheck,
+  isKnownRefusal,
   logUnitedCheckFailure,
 } from "./united-verdict";
 
@@ -110,6 +114,8 @@ interface Plane {
   DateFound: string;
   OperatedBy: string;
   fleet: string;
+  sheet_gid?: string | null;
+  verified_wifi?: string | null;
 }
 
 // Tails where the sheet and the united.com consensus disagree are usually fresh
@@ -194,15 +200,22 @@ function getPlanesNeedingVerification(
   // Disputed tails (sheet vs verified_wifi mismatch) go first so they self-heal
   // ahead of routine re-checks; then due-time order (verifierOrder). A checked
   // tail's due moves a window on, so no fixed head of the list is re-read for ever.
+  // Not while united.com refuses us: the day's one check is there to find out
+  // when it answers again, and a lone disputed tail, due daily, would be that
+  // check every day, its flight's page found or not.
+  const disputedFirst = !unitedRefusesUs(db);
   const disputed = new Set(getWifiMismatches(db, "UA").map((m) => m.TailNumber));
   const lastCheck = getLastCheckTimes(db, UNITED_SOURCE, now - LAST_CHECK_LOOKBACK_SECS);
   const recheckOf = (tail: string) => (disputed.has(tail) ? DISPUTED_RECHECK_HOURS : undefined);
   const windowOf = (tail: string) => verificationWindowHours(tail, UNITED_SOURCE, recheckOf(tail));
+  // Our own fit-line listing moves no read of united.com: it counts on the
+  // sheet's note and the exit for five days, and the reads it waits on are
+  // the ones the jet would get without it (fit-line-listing.ts).
   const planes = order(
-    (getAllStarlinkPlanes(db, "UA") as Plane[]).map((plane) => ({
+    (getAllStarlinkPlanes(db, "UA") as Plane[]).filter(readsOwnPace).map((plane) => ({
       plane,
       tail: plane.TailNumber,
-      disputed: disputed.has(plane.TailNumber),
+      disputed: disputedFirst && disputed.has(plane.TailNumber),
       lastAt: lastCheck.get(plane.TailNumber) ?? 0,
       dueAt: dueAtOf(lastCheck.get(plane.TailNumber), windowOf(plane.TailNumber)),
     }))
@@ -287,6 +300,12 @@ function getPlanesNeedingVerification(
   return { toVerify: result, held, noFlight };
 }
 
+/** A listing the verifier reads on its own pace: any but our own fit-line
+ * listing that our checks have not settled on Starlink. */
+function readsOwnPace(plane: Pick<Plane, "sheet_gid" | "verified_wifi">): boolean {
+  return plane.sheet_gid !== FIT_LINE_GID || plane.verified_wifi === "Starlink";
+}
+
 /**
  * Verify a single plane's Starlink status via United.com
  */
@@ -364,12 +383,14 @@ async function readPlaneStarlink(
 
         const verdict = classifyUnitedCheck(db, result, tailNumber, verdictLog);
         const { tailMismatch, resolvedTail } = verdict;
+        const knownRefusal = isKnownRefusal(db, verdict);
 
         applyUnitedObservation(db, verdict, {
           flightNumber: `UA${flightNumber}`,
           route: `${origin}-${destination}`,
           aircraftType: result.aircraftType,
           log: verdictLog,
+          leg: flight,
         });
         // A discovery turn not taken because this job has just read the tail:
         // the same fact discovery counts as just_read.
@@ -393,7 +414,11 @@ async function readPlaneStarlink(
         span.setTag("wifi_provider", wifiProviderTag);
 
         const resultTag = VERIFIER_RESULT_TAG[verdict.category];
-        metrics.increment(COUNTERS.VERIFICATION_CHECK, { result: resultTag, ...checkTags });
+        if (knownRefusal) {
+          recordUnitedCheckRefused("verifier");
+        } else {
+          metrics.increment(COUNTERS.VERIFICATION_CHECK, { result: resultTag, ...checkTags });
+        }
         if (verdict.category === "mismatch") {
           span.setTag("result", "aircraft_mismatch");
           span.setTag("expected_tail", tailNumber);

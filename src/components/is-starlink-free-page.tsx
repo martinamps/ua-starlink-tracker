@@ -2,10 +2,13 @@ import type React from "react";
 import type { FreeTermsSource } from "../airlines/free-terms";
 import { type SiteConfig, siteAirline } from "../airlines/registry";
 import { formatFactDate } from "../airlines/rollout-facts";
+import { type SpeedFigure, speedMethodHref } from "../server/speed-check";
 import { FlightSearchForm } from "./flight-search-form";
 import { SourceLine } from "./free-terms-page";
 import type { Link } from "./layout";
 import { PageHeader, PageShell, Section, StatInline } from "./layout";
+import { PublishedSpeedsNote } from "./published-speeds";
+import { SpeedFigureLine } from "./speed-figure";
 import { longDate } from "./ui/format";
 
 /** The airline-specific access story. Kept per-airline (like methodology's
@@ -73,7 +76,7 @@ const ACCESS: Record<string, FreeAccess> = {
     program: "MileagePlus",
     // The ad step is not in United's own instructions, so it is said as what
     // a named review saw on its date, never as a standing fact of ours.
-    access: `On board, connect to the Wi-Fi network and sign in with your MileagePlus number, or join on the spot. You don't need to buy anything or have status. A TechRadar review dated ${formatFactDate("2026-03-25")} reports two short ads before the connection starts.`,
+    access: `On board, connect to the Wi-Fi network and sign in with your MileagePlus number, or join on the spot. You don't need to buy anything or have status. Air Canada Aeroplan members get it free too, Prince of Travel reported on ${formatFactDate("2026-04-08")}: add your Aeroplan number to the United booking before you board, then sign in with your date of birth and confirmation code. A TechRadar review dated ${formatFactDate("2026-03-25")} reports two short ads before the connection starts.`,
     limits: "Voice and video calls aren't allowed on United flights.",
   },
   // Every sentence restates Alaska's or Hawaiian's own words, opened and read
@@ -98,7 +101,7 @@ const ACCESS: Record<string, FreeAccess> = {
           sources: [ALASKA_ATMOS_RELEASE],
         },
         {
-          text: "Hawaiian's aircraft flying to and from North America, and on its international routes, have Starlink. Its neighbor island flights have no Wi-Fi on board.",
+          text: "Hawaiian's aircraft flying to and from North America, and on its international routes, have Starlink. Its neighbor island flights on Boeing 717s have no Wi-Fi on board.",
           sources: [ALASKA_ATMOS_RELEASE],
         },
         {
@@ -124,12 +127,17 @@ interface IsStarlinkFreePageProps {
   site: SiteConfig;
   starlinkCount: number;
   totalCount: number;
+  /** The last day the list or the count grew, once it has gone quiet
+   * (getListQuietSince). */
+  quietSince?: string | null;
   /** Earliest date a past flight's aircraft can be looked up from our stored
    * rows; absent where the host doesn't answer past flights or holds none. */
   flownSince?: string | null;
   /** The site's own sentence on which planes have it, in place of the
    * general count, where the airline's copy is all its own words. */
   planes?: React.ReactNode;
+  /** Passengers' onboard speed checks across the airline, once past their gate. */
+  speed?: SpeedFigure | null;
   pageLinks?: Link[];
   currentPath?: string;
 }
@@ -138,8 +146,10 @@ export default function IsStarlinkFreePage({
   site,
   starlinkCount,
   totalCount,
+  quietSince = null,
   flownSince,
   planes,
+  speed = null,
   pageLinks,
   currentPath,
 }: IsStarlinkFreePageProps) {
@@ -161,9 +171,10 @@ export default function IsStarlinkFreePage({
         {copy.sources && <SourceLine sources={copy.sources} />}
       </Section>
 
-      {/* Speed claims stay qualitative: nothing here is cited to a measured
-          figure, and published speed tests vary too much by flight to quote. */}
-      <Section title="What you get">
+      {/* Our own passengers' checks are the figure, with their count and
+          dates, once there are enough of them. Until then others' published
+          figures stand in, each credited, dated and linked as theirs. */}
+      <Section title="What you get" id="speed">
         {copy.gets ? (
           <>
             <p className="text-sm leading-relaxed text-secondary">{copy.gets.text}</p>
@@ -173,6 +184,16 @@ export default function IsStarlinkFreePage({
           <p className="text-sm leading-relaxed text-secondary">
             Fast enough to stream, with coverage over oceans.{copy.limits && ` ${copy.limits}`}
           </p>
+        )}
+        {speed ? (
+          <SpeedFigureLine
+            figure={speed}
+            subject={`${short} Starlink planes`}
+            methodHref={speedMethodHref(site)}
+            className="mt-3"
+          />
+        ) : (
+          <PublishedSpeedsNote code={cfg.code} className="mt-3" />
         )}
       </Section>
 
@@ -193,9 +214,8 @@ export default function IsStarlinkFreePage({
         <div className="space-y-3 text-sm leading-relaxed text-secondary">
           {planes ?? (
             <p>
-              <StatInline n={starlinkCount} /> of <StatInline n={totalCount} /> {cfg.name} aircraft
-              have Starlink today. Most of the rest have an older system, usually slower and often
-              paid, and a few have no Wi-Fi.
+              <StatInline n={starlinkCount} /> of <StatInline n={totalCount} /> {cfg.name}
+              {` aircraft ${quietSince ? `had Starlink on ${longDate(quietSince)}` : "have Starlink today"}. Most of the rest have an older system, usually slower and often paid, and a few have no Wi-Fi.`}
               {site.features.fleetPage && (
                 <>
                   {" "}

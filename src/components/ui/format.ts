@@ -20,6 +20,9 @@ export function fmt(n: number, maximumFractionDigits = 0): string {
   return nf.format(n);
 }
 
+/** A speed: "48 Mbps", with one decimal under 10. */
+export const mbps = (v: number) => `${fmt(v, v < 10 ? 1 : 0)} Mbps`;
+
 /**
  * The one rule that turns a count into a percent, on every page, feed, JSON
  * field and tool answer: the whole number below the share, so no surface says
@@ -90,6 +93,13 @@ export function approxShare(p: number): string {
   return /^\d/.test(label) ? `~${label}` : label;
 }
 
+/** approxShare, but a plain "0%": a hedge on zero reads as a maybe on a no.
+ * Rounded down like the fleet pages, so a route or flight answered by its
+ * subfleet never says more than /fleet does. */
+export function approxFleetPct(p: number): string {
+  return p > 0 ? approxShare(p) : "0%";
+}
+
 /** A flight's own number. With history behind it (tracked > 0) it is odds, to
  * the nearest percent; with none it is the share of the aircraft that fly such
  * flights, and a share rounds down like every fleet percent on the site. */
@@ -121,6 +131,13 @@ export function labelPhrase(label: string): string {
   return inWords(label, label === "100%" || label === "0%");
 }
 
+/** probLabel with the "~" an assistant's flight answer leads with: "~74%".
+ * ">99%" and "<1%" are bounds already, and "100%" and "0%" certain: none takes one. */
+export function approxProb(p: number): string {
+  const label = probLabel(p);
+  return /^\d/.test(label) && p > 0 && p < 1 ? `~${label}` : label;
+}
+
 /** probLabel in words, for prose: "about 74%", "over 99%", "under 1%". */
 export const probPhrase = (p: number) => inWords(probLabel(p), !(p > 0 && p < 1));
 
@@ -137,6 +154,19 @@ export function flightShare(p: number, fn: string, n?: number): string {
  * rate: the express prior sits far below express penetration on purpose. */
 export function coldShare(p: number, fn: string, group?: string): string {
   return `No history for ${fn} yet; ${sharePhrase(p)} is our estimate for new ${group ? `${group} ` : ""}flight numbers`;
+}
+
+/** coldShare for the model's cold-start answer, worded by the subfleet prior
+ * it came from: the one sentence the dated answer and the undated page give
+ * for a number with no history. `method` is the prediction's method. Never
+ * "fleet-wide install rate": the express cold prior is deliberately far below
+ * express penetration, because a flight number with no history is
+ * structurally a flight on unequipped regional jets. */
+export function coldEstimate(p: number, method: string | undefined, fn: string): string {
+  if (method === "fleet_prior_express") {
+    return `${coldShare(p, fn)}, which mostly fly older regional jets.`;
+  }
+  return `${coldShare(p, fn, method === "fleet_prior_mainline" ? "mainline" : undefined)}.`;
 }
 
 /** A subfleet label for prose: "Mainline (737/787)" → "mainline 737/787",
@@ -160,6 +190,11 @@ export function probTier(p: number): ProbTier {
   return n >= 70 ? "likely" : n >= 40 ? "maybe" : "unlikely";
 }
 
+/** Under this share a yes for an assigned plane is worded as a plan, not as a
+ * fact (src/airlines/ahead-shares.ts). Here, so that the planner's bundle has
+ * the cut without the table. */
+export const SURE_FROM = 0.8;
+
 // Built once per zone and shape: toLocale*String({timeZone}) constructs a
 // formatter per call, which dominated SSR time on pages with thousands of dates.
 const formatters = new Map<string, Intl.DateTimeFormat>();
@@ -172,6 +207,55 @@ function formatter(timeZone: string, options: Intl.DateTimeFormatOptions): Intl.
     formatters.set(key, f);
   }
   return f;
+}
+
+type ZoneOffset = (zone: string, epochSec: number) => number | null;
+let zoneOffset: ZoneOffset = () => null;
+
+/**
+ * Where a zone's offset comes from. The server hands in the operating
+ * system's table (utils/zone-table.ts), which is newer than Bun's; a browser
+ * has only its own, and leaves this alone.
+ */
+export function setZoneOffsets(source: ZoneOffset): void {
+  zoneOffset = source;
+}
+
+/** The zone as a fixed offset at an instant ("-07:00"), or its name where no table was handed in. */
+function zoneAt(zone: string, epochSec: number): string {
+  const offset = zone === "UTC" ? null : zoneOffset(zone, epochSec);
+  if (offset === null) return zone;
+  const minutes = Math.abs(Math.round(offset / 60));
+  const two = (n: number) => String(n).padStart(2, "0");
+  return `${offset < 0 ? "-" : "+"}${two(Math.floor(minutes / 60))}:${two(minutes % 60)}`;
+}
+
+/** A formatter for a zone as it stands at `epochSec`. */
+const zoned = (zone: string, epochSec: number, options: Intl.DateTimeFormatOptions) =>
+  formatter(zoneAt(zone, epochSec), options);
+
+const CLOCK = { hour: "numeric", minute: "2-digit" } as const;
+const HALF_YEAR_SEC = 182 * 86_400;
+
+/**
+ * "8:00 AM PDT". Only Intl knows a zone's short name, and only for the offset
+ * its own table gives. Where that table is behind, the name is the one it has
+ * half a year away for the offset now in force: Vancouver's in January is
+ * "PDT", as newer tables print it. Failing that, the offset names itself.
+ */
+function zonedTime(epochSec: number, zone: string): string {
+  const withName = { ...CLOCK, timeZoneName: "short" } as const;
+  const offset = zoneAt(zone, epochSec);
+  const now = new Date(epochSec * 1000);
+  for (const shift of [0, HALF_YEAR_SEC, -HALF_YEAR_SEC]) {
+    const at = new Date((epochSec + shift) * 1000);
+    const clock = formatter(offset, CLOCK).format(at);
+    const named = formatter(zone, withName).format(at);
+    if (named.startsWith(clock)) {
+      return formatter(offset, CLOCK).format(now) + named.slice(clock.length);
+    }
+  }
+  return formatter(offset, withName).format(now);
 }
 
 /** Unix seconds, an ISO timestamp, or a bare YYYY-MM-DD (read as that UTC day). */
@@ -199,6 +283,10 @@ export function longDate(input: DateInput | null | undefined): string | undefine
     : undefined;
 }
 
+/** "September 2026" for the month a date falls in: a figure that drifts over
+ * weeks, in copy read long after it was written. */
+export const longMonth = (input: DateInput) => utc(input, { month: "long", year: "numeric" });
+
 /** "Sep 21, 2026". */
 export const shortDate = (input: DateInput) =>
   utc(input, { month: "short", day: "numeric", year: "numeric" });
@@ -207,16 +295,22 @@ export const shortDate = (input: DateInput) =>
 export const weekdayDate = (input: DateInput) =>
   utc(input, { weekday: "long", month: "short", day: "numeric" });
 
-/** "Sep 21"; with `nowSec`, the year is added when it isn't the current one. */
+/**
+ * "Sep 21"; with `nowSec`, the year is added when it isn't the current one, or
+ * when the day is over half a year off: read on New Year's Eve, a bare "Jan 2"
+ * is the one two days on, not the one 363 days back.
+ */
 export function monthDay(input: DateInput, nowSec?: number): string {
   const d = toDate(input);
   if (!d) return String(input);
-  const otherYear =
-    nowSec !== undefined && d.getUTCFullYear() !== new Date(nowSec * 1000).getUTCFullYear();
+  const sec = +d / 1000;
+  const now = nowSec ?? sec;
+  const namesYear =
+    d.getUTCFullYear() !== toDate(now)?.getUTCFullYear() || Math.abs(sec - now) > HALF_YEAR_SEC;
   return formatter("UTC", {
     month: "short",
     day: "numeric",
-    ...(otherYear ? { year: "numeric" } : {}),
+    year: namesYear ? "numeric" : undefined,
   }).format(d);
 }
 
@@ -271,6 +365,12 @@ export const longSourceDate = (asOf: string) =>
     ? utc(`${asOf}-01`, { month: "long", year: "numeric" })
     : (longDate(asOf) ?? asOf);
 
+/** All the week says of a nonstop we have on record and saw no plane on: the
+ * route page, the planner, the comparison and the assistant tools give this
+ * one answer, so none says it isn't flown or gives it the whole fleet's share. */
+export const noStarlinkPlaneSeen = (airline: string) =>
+  `We saw none of ${airline}'s Starlink planes on this route in the past week. Its planes without Starlink may still fly it: we don't see all of those.`;
+
 /** "Sep 2026" for a YYYY-MM month key. */
 export const monthYear = (month: string) => utc(`${month}-01`, { month: "short", year: "numeric" });
 
@@ -279,11 +379,8 @@ export const monthYear = (month: string) => utc(`${month}-01`, { month: "short",
 export function formatPillTime(epochSec: number, zone: string | null | undefined): string {
   const tz = zone ?? "UTC";
   const d = new Date(epochSec * 1000);
-  const day = formatter(tz, { weekday: "short" }).format(d).toUpperCase();
-  const time = formatter(tz, { hour: "numeric", minute: "2-digit", timeZoneName: "short" }).format(
-    d
-  );
-  return `${day} ${time}`;
+  const day = zoned(tz, epochSec, { weekday: "short" }).format(d).toUpperCase();
+  return `${day} ${zonedTime(epochSec, tz)}`;
 }
 
 /**
@@ -297,12 +394,10 @@ export function zonedDeparture(
 ): { date: string; day: string; time: string; full: string } {
   const tz = zone ?? "UTC";
   const d = new Date(sec * 1000);
-  const day = formatter(tz, { weekday: "short", month: "short", day: "numeric" }).format(d);
-  const time = formatter(tz, { hour: "numeric", minute: "2-digit", timeZoneName: "short" }).format(
-    d
-  );
+  const day = zoned(tz, sec, { weekday: "short", month: "short", day: "numeric" }).format(d);
+  const time = zonedTime(sec, tz);
   return {
-    date: formatter(tz, { month: "short", day: "numeric" }).format(d),
+    date: zoned(tz, sec, { month: "short", day: "numeric" }).format(d),
     day,
     time,
     // Joined here, not by Intl: ICU versions differ on "at" vs ",".
@@ -313,7 +408,7 @@ export function zonedDeparture(
 /** "Thursday, November 26, 2026" at `zone`: a departure's date in a sentence
  * that has to stay true when quoted without the page around it. */
 export function zonedLongDate(sec: number, zone: string): string {
-  return formatter(zone, {
+  return zoned(zone, sec, {
     weekday: "long",
     month: "long",
     day: "numeric",
@@ -324,22 +419,34 @@ export function zonedLongDate(sec: number, zone: string): string {
 /** "Nov 26, 2026" at `zone`: the same day as zonedLongDate, for copy with a
  * length budget (a search description). */
 export function zonedShortDate(sec: number, zone: string): string {
-  return formatter(zone, { month: "short", day: "numeric", year: "numeric" }).format(
+  return zoned(zone, sec, { month: "short", day: "numeric", year: "numeric" }).format(
     new Date(sec * 1000)
   );
+}
+
+/** "Dec 12" at `zone`, with the year when it isn't `nowSec`'s there: a day a
+ * reader lived through, in their own clock (the since-your-last-visit line). */
+export function zonedMonthDay(sec: number, zone: string, nowSec?: number): string {
+  const otherYear =
+    nowSec !== undefined &&
+    zoned(zone, sec, { year: "numeric" }).format(new Date(sec * 1000)) !==
+      zoned(zone, nowSec, { year: "numeric" }).format(new Date(nowSec * 1000));
+  return zoned(zone, sec, {
+    month: "short",
+    day: "numeric",
+    ...(otherYear ? { year: "numeric" } : {}),
+  }).format(new Date(sec * 1000));
 }
 
 /** "8:15 AM" at `zone`, no zone name: for lists whose header names the zone
  * once, so a row never carries a daylight label from the wrong season. */
 export function zonedClock(sec: number, zone: string | null | undefined): string {
-  return formatter(zone ?? "UTC", { hour: "numeric", minute: "2-digit" }).format(
-    new Date(sec * 1000)
-  );
+  return zoned(zone ?? "UTC", sec, CLOCK).format(new Date(sec * 1000));
 }
 
 /** Minutes after local midnight at `zone`, for ordering by time of day. */
 export function zonedMinutes(sec: number, zone: string | null | undefined): number {
-  const parts = formatter(zone ?? "UTC", {
+  const parts = zoned(zone ?? "UTC", sec, {
     hour: "2-digit",
     minute: "2-digit",
     hourCycle: "h23",
@@ -348,14 +455,19 @@ export function zonedMinutes(sec: number, zone: string | null | undefined): numb
   return get("hour") * 60 + get("minute");
 }
 
+/** "Monday" at `zone`. */
+export function zonedWeekdayName(sec: number, zone: string): string {
+  return zoned(zone, sec, { weekday: "long" }).format(new Date(sec * 1000));
+}
+
 /** "Mon" at `zone`. */
 export function zonedWeekday(sec: number, zone: string | null | undefined): string {
-  return formatter(zone ?? "UTC", { weekday: "short" }).format(new Date(sec * 1000));
+  return zoned(zone ?? "UTC", sec, { weekday: "short" }).format(new Date(sec * 1000));
 }
 
 /** YYYY-MM-DD at `zone` for an epoch: the calendar day a traveller there is on. */
 export function zonedIsoDate(sec: number, zone: string): string {
-  const parts = formatter(zone, {
+  const parts = zoned(zone, sec, {
     year: "numeric",
     month: "2-digit",
     day: "2-digit",

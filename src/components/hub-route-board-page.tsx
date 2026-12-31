@@ -18,8 +18,11 @@ import {
 import { oddsCellHtml } from "./odds-history";
 import {
   VERIFIED_LEGEND,
+  assignedTone,
   assignmentPill,
+  boardOrder,
   emptyBoardMessage,
+  rowAircraft,
   rowMarker,
 } from "./route-flights-copy";
 import { fmt } from "./ui/format";
@@ -57,7 +60,7 @@ export function HubRouteSearchForm({
       id={id}
       method="get"
       action="/routes/"
-      className="grid grid-cols-1 gap-3 sm:grid-cols-[1fr_1fr_auto_auto] sm:items-end"
+      className="grid grid-cols-1 gap-3 sm:@min-[36rem]/main:grid-cols-[1fr_1fr_auto_auto] sm:items-end"
       aria-label="Flights between two airports"
     >
       <label className={LABEL} htmlFor={`${id}-from`}>
@@ -110,6 +113,7 @@ function FlightCell({ r, board }: { r: HubRouteRow; board: HubRouteBoard }) {
   const pill = assignmentPill(row);
   const own = board.airlines.find((a) => a.code === r.airline)?.board;
   const marker = own ? rowMarker(row, own) : null;
+  const [type] = rowAircraft(row);
   return (
     <Td className="pr-3">
       {r.page ? (
@@ -122,15 +126,13 @@ function FlightCell({ r, board }: { r: HubRouteRow; board: HubRouteBoard }) {
       {row.departure_label && <span className="text-muted"> · {row.departure_label}</span>}
       <span className="block text-xs text-secondary">
         {r.airlineName}
-        {row.aircraft_types[0] && (
-          <span className="text-muted sm:hidden"> · {row.aircraft_types[0]}</span>
-        )}
+        {type && <span className="text-muted sm:hidden"> · {type}</span>}
         {marker && <span className="text-muted"> · {marker}</span>}
       </span>
       {pill && " "}
       {pill && (
         <div className="mt-1">
-          <Pill tone={row.assignment?.starlink === "none" ? "neutral" : "success"}>{pill}</Pill>
+          <Pill tone={assignedTone(row.assignment)}>{pill}</Pill>
         </div>
       )}
     </Td>
@@ -143,16 +145,55 @@ function boardDek(board: HubRouteBoard, airlinesWithFlights: string[]): string {
     airlinesWithFlights.length === 1
       ? airlinesWithFlights[0]
       : `${airlinesWithFlights.slice(0, -1).join(", ")} and ${airlinesWithFlights.at(-1)}`;
-  const times = board.utc_times ? "Times in UTC" : `Times local to ${board.origin}`;
-  return `${fmt(n)} ${who} nonstop${n === 1 ? "" : "s"} seen on this route in the past week, best Starlink odds first. ${times}.`;
+  const times = board.utc_times
+    ? "Times in UTC"
+    : `Times local to ${airportCityWithCode(board.origin)}`;
+  return `${fmt(n)} ${who} nonstop${n === 1 ? "" : "s"} seen on this route in the past week${boardOrder(
+    board.rows.map((r) => r.row),
+    board.date
+  )}. ${times}.`;
+}
+
+export interface NoNonstop {
+  origin: string;
+  destination: string;
+  planners: Array<{ shortName: string; href: string }>;
+}
+
+function NoNonstopNote({ origin, destination, planners }: NoNonstop) {
+  return (
+    <p className="mt-3 text-sm text-secondary">
+      {`We have no nonstop on record from ${routePairLabel(origin, destination)} on the airlines we answer flight by flight.`}{" "}
+      {planners.length > 0 ? (
+        <>
+          {planners.length === 1
+            ? `${planners[0].shortName}'s route planner looks for connections: `
+            : "Their route planners look for connections: "}
+          {planners.map((p, i) => (
+            <span key={p.href}>
+              {i > 0 && " · "}
+              <a href={p.href} className={LINK}>
+                {`${p.shortName} connections →`}
+              </a>
+            </span>
+          ))}
+        </>
+      ) : (
+        "No route planner of ours that looks for connections has departures on record from both airports."
+      )}
+    </p>
+  );
 }
 
 export default function HubRouteBoardPage({
   site,
   board,
   values,
+  dateNote = null,
   choices = [],
   sameAirport,
+  noNonstop,
+  unread = false,
   reverseLinkable = false,
   pageLinks,
   currentPath,
@@ -161,9 +202,16 @@ export default function HubRouteBoardPage({
   /** Absent on the bare search, or when a typed airport needs choosing. */
   board?: HubRouteBoard;
   values: RouteSearchValues;
+  /** Why the board leaves out the date it was asked for (unusedDateNote). */
+  dateNote?: string | null;
   choices?: AirportChoice[];
   /** Both boxes settled to this one airport. */
   sameAirport?: string;
+  /** Two airports that no airline here has flown nonstop, with each
+   * airline's planner that can still search them for connections. */
+  noNonstop?: NoNonstop;
+  /** The address named no two airports the search could read. */
+  unread?: boolean;
   /** The way back has a page of its own. */
   reverseLinkable?: boolean;
   pageLinks?: Link[];
@@ -173,7 +221,8 @@ export default function HubRouteBoardPage({
     ? `Which ${routePairLabel(board.origin, board.destination).replaceAll(" (", " (")} flights have Starlink?`
     : "Starlink on every flight between two airports";
   const withFlights = board?.airlines.filter((a) => a.board.flights.length > 0) ?? [];
-  const without = board?.airlines.filter((a) => a.board.flights.length === 0) ?? [];
+  const unseen = board?.airlines.filter((a) => a.board.starlink_unseen) ?? [];
+  const without = board?.airlines.filter((a) => a.notSeen && !a.board.starlink_unseen) ?? [];
   const verified = board?.rows.some((r) => r.row.assignment?.starlink === "verified");
   return (
     <PageShell site={site} currentPath={currentPath} pageLinks={pageLinks}>
@@ -189,6 +238,14 @@ export default function HubRouteBoardPage({
             {`Both boxes name the same airport (${sameAirport}). Pick a different airport for one of them.`}
           </p>
         )}
+        {unread && (
+          <p className="mt-3 text-sm text-secondary">
+            {values.from
+              ? `That address names one airport, ${values.from}. Type the other in the box above.`
+              : "That address names no two airports we could read. Type them in the boxes above, by code or by city."}
+          </p>
+        )}
+        {noNonstop && <NoNonstopNote {...noNonstop} />}
         {choices.map((c) => (
           <p key={c.side} className="mt-3 text-sm text-secondary">
             {c.matches.length > 0 ? (
@@ -223,9 +280,14 @@ export default function HubRouteBoardPage({
               : undefined
           }
         >
+          {dateNote && (
+            <>
+              <p className="mb-4 text-sm text-secondary text-pretty">{dateNote}</p>{" "}
+            </>
+          )}
           {board.rows.length === 0 ? (
             <p className="text-sm text-secondary">
-              {board.airlines[0] ? emptyBoardMessage(board.airlines[0].board) : null}
+              {emptyBoardMessage((unseen[0] ?? board.airlines[0]).board)}
             </p>
           ) : (
             <DataTable>
@@ -241,7 +303,7 @@ export default function HubRouteBoardPage({
                   <tr key={r.row.flight_number} className="align-top">
                     <FlightCell r={r} board={board} />
                     <Td optional className="pr-3 text-secondary">
-                      {r.row.aircraft_types.length ? r.row.aircraft_types.join(", ") : "—"}
+                      {rowAircraft(r.row).join(", ") || "—"}
                     </Td>
                     <Td numeric>
                       <div
@@ -258,16 +320,18 @@ export default function HubRouteBoardPage({
             {withFlights.map((a) => (
               <p key={a.code}>
                 {a.shortName}: {sourceOf(a.board.note)}
-                {a.routePage && (
+                {a.connections && (
                   <>
                     {" "}
-                    <a href={a.routePage} className={LINK}>
+                    <a href={a.connections} className={LINK}>
                       {a.shortName} connections →
                     </a>
                   </>
                 )}
               </p>
             ))}
+            {withFlights.length > 0 &&
+              unseen.map((a) => <p key={a.code}>{emptyBoardMessage(a.board)}</p>)}
             {without.length > 0 && withFlights.length > 0 && (
               <p>
                 No {without.map((a) => a.shortName).join(" or ")} nonstop seen on this route this

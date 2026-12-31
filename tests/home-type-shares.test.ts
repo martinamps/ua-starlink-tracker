@@ -17,10 +17,12 @@ beforeAll(() => {
 const UNITED = SITES.united.canonicalHost;
 const ALASKA = SITES.alaska.canonicalHost;
 // Alaska's own chart counts aircraft of types we can't name a tail for, so
-// its home must not call those types "not yet".
-const DARK_LABEL: Record<string, string> = {
-  [UNITED]: "Not yet",
-  [ALASKA]: "None named by tail yet",
+// its home must not call those types "not yet". With a chart on file the line
+// says what the chart does of each type (alaska-opening-by-type.test.ts);
+// without one, that we can name none.
+const DARK_LABELS: Record<string, string[]> = {
+  [UNITED]: ["Not yet"],
+  [ALASKA]: ["None named by tail yet", "None yet, by Alaska's count"],
 };
 const BLOCK = 'id="home-type-shares"';
 
@@ -101,17 +103,19 @@ describe("home's by-type block", () => {
 
       // The rest of /fleet's counted types are named, once each, on one line
       // under this host's own label, and under no other host's.
-      const notYet = block.match(/<p[^>]*>(Not yet|None named by tail yet): (.+?)<\/p>/s);
+      const notYet = decode(block).match(/<p[^>]*>(No[^:<]* yet[^:<]*): (.+?)<\/p>/s);
       const dark = onFleet.filter((r) => !r.status && r.n === 0);
       if (dark.length === 0) {
         expect(notYet).toBeNull();
       } else {
         expect(notYet).not.toBeNull();
         const [, label, names] = notYet as RegExpMatchArray;
-        expect(label).toBe(DARK_LABEL[host]);
+        expect(DARK_LABELS[host]).toContain(label);
         expect(
-          decode(names.replace(/<[^>]+>/g, ""))
-            .split(", ")
+          names
+            .replace(/<[^>]+>/g, "")
+            .replace(/\.$/, "")
+            .split(/, |\. (?:None named by tail yet: |Alaska's count leaves out the )/)
             .sort()
         ).toEqual(dark.map((r) => r.label).sort());
         // A link on that line goes where /fleet's row for the type goes.

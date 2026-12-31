@@ -40,6 +40,39 @@ function regime(oldDays: number, oldStarlink: boolean, newDays: number, newStarl
 
 const EQUAL = { ...LEG_WEIGHTING, halfLifeDays: null, windowDays: 60 };
 
+describe("legEstimate, on a route new to its number", () => {
+  const AVERAGE = 0.6;
+  const on = (draws: LegDraw[], average: number | null | undefined) =>
+    legEstimate(draws, share, NOW, LEG_WEIGHTING, average);
+  const planned = (days: number, starlink: boolean): LegDraw => ({
+    ...draw(-days, starlink),
+    planned: true,
+  });
+
+  test("starts with half a flight at the average, so a few flights are no flat 0% or 100%", () => {
+    for (const n of [1, 2]) {
+      const none = Array.from({ length: n }, () => draw(0, false));
+      const all = Array.from({ length: n }, () => draw(0, true));
+      expect(on(none, undefined).probability).toBe(0);
+      expect(on(none, AVERAGE).probability).toBeCloseTo((0.5 * AVERAGE) / (n + 8.5), 9);
+      expect(on(all, AVERAGE).probability).toBeCloseTo(1 - (0.5 * (1 - AVERAGE)) / (n + 8.5), 9);
+    }
+  });
+
+  test("counts flights still to leave as today's, and asks for three that have left", () => {
+    const draws = [draw(0, false), planned(1, true), planned(2, true)];
+    const est = on(draws, null);
+    expect(est.count).toBe(3);
+    expect(est.enough).toBe(false);
+    expect(est.probability).toBeCloseTo(2 / 3, 9);
+    expect(on([draw(2, true), draw(1, true), draw(0, true)], null).enough).toBe(true);
+  });
+
+  test("no draw leaves no odds, whatever the average", () => {
+    expect(on([], AVERAGE)).toMatchObject({ probability: null, count: 0 });
+  });
+});
+
 describe("legEstimate", () => {
   test("0% for six weeks then 100% for two reads high, where equal weights read low", () => {
     const draws = regime(42, false, 14, true);
@@ -145,6 +178,17 @@ describe("legHistory", () => {
     expect(h.window).toEqual({ flights: 56, starlink: 14 });
   });
 
+  test("a plane last seen on it long before it left was assigned it, and counts as before", () => {
+    const last = draws.length - 1;
+    const some = draws.map((d, i) => (i === last ? { ...d, assigned: true as const } : d));
+    const told = legHistory(some, "America/Los_Angeles", NOW);
+    expect(told.recent.map((f) => f.assigned ?? false)).toEqual([true, ...Array(5).fill(false)]);
+    expect({ ...told, recent: [] }).toEqual({ ...h, recent: [] });
+    const row = { flight_number: "UA2278", probability: 0.75, n_observations: 56, history: told };
+    const html = oddsCellHtml(row as unknown as Parameters<typeof oddsCellHtml>[0]);
+    expect(html.match(/N14511<\/span><span class="truncate">was assigned</g)).toHaveLength(1);
+  });
+
   test("the odds cell wires its card through aria-describedby", () => {
     const row = {
       flight_number: "UA2278",
@@ -162,7 +206,7 @@ describe("legHistory", () => {
     expect(html).toContain('aria-describedby="odds-history-UA2278"');
     expect(html).toContain('id="odds-history-UA2278" role="tooltip" hidden');
     expect(html.match(/<rect class="oh-(track|none)"/g)?.length).toBe(8);
-    expect(html).toContain("56 flights, weighted to recent");
+    expect(html).toContain("56\u00a0recent\u00a0flights");
     expect(html).toContain("over 8 weeks");
     expect(html).toContain("↑");
     expect(html).toContain("Weighted toward recent flights.");

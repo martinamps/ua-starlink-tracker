@@ -10,7 +10,6 @@
 
 import { Fragment, type ReactNode } from "react";
 import { aircraftName } from "../airlines/aircraft-families";
-import { chartLedTypeSum } from "../airlines/chart-fact";
 import { passedGoalNote } from "../airlines/fact-goal";
 import { freeLineLimit, freeTermsFor, heldFact } from "../airlines/free-terms";
 import {
@@ -23,13 +22,17 @@ import {
   type LeadCount,
   checkedPlaneByPlane,
   countingMethodSentences,
+  figureDatesNote,
   leadCountAge,
   leadCountCredit,
   leadCountUnit,
   listedLead,
+  onOurList,
+  ourCountDate,
   ownCountAsOf,
   partlyByType,
   publishedCount,
+  rowLead,
   statedLead,
   trackedAirlineOrder,
   trackingMethod,
@@ -41,6 +44,7 @@ import {
   type WifiPhase,
   airlineHomeUrl,
   airlineSlug,
+  hubLookupAirlines,
 } from "../airlines/registry";
 import {
   type AirlineFactsEntry,
@@ -50,14 +54,17 @@ import {
   factStamp,
   factsStamp,
   formatFactDate,
+  rolloutTally,
 } from "../airlines/rollout-facts";
 import { siteShowsAircraftNotWifi } from "../api/check-flight-core";
+import { qatarOperatedNumbers } from "../api/qatar-operated";
 import type { PerAirlineStat } from "../types";
 import {
-  StagePill,
+  ChartLeadLine,
   completeScope,
   factsPageStage,
   factsStage,
+  recentInstallsText,
   shareIsPublishable,
   stageTone,
   trackedPageLabel,
@@ -67,9 +74,11 @@ import {
 import { StatedCountsSection } from "./charts/count-lines";
 import { FlightSearchForm } from "./flight-search-form";
 import {
+  AIRCRAFT_LIST_ANCHOR,
   ButtonLink,
   Chip,
   ClientScriptTag,
+  DataTable,
   Eyebrow,
   type Link,
   PageHeader,
@@ -102,10 +111,10 @@ export interface TrackedLink {
 }
 
 /** One row of a type-determined program's answer: the whole family is in, out,
- * or mid-install. */
+ * begun and not confirmed finished, or not confirmed either way. */
 export interface TypePhase {
   family: string;
-  /** The roster's name for the row ("787-8", "A320 and A321neo"); aircraftName(family) otherwise. */
+  /** The roster's name for the row ("787-8", "A321neo"); aircraftName(family) otherwise. */
   label?: string;
   phase: WifiPhase;
   /** Roster counts for the family, when known. */
@@ -118,7 +127,8 @@ export interface TypePhase {
 
 const PHASE_LABEL: Record<WifiPhase, { text: string; tone: Tone }> = {
   confirmed: { text: "Starlink on every one", tone: "success" },
-  rolling: { text: "Installing", tone: "warn" },
+  rolling: { text: "Not all confirmed", tone: "warn" },
+  unconfirmed: { text: "Not confirmed", tone: "warn" },
   // "No Starlink planned" claims the airline ruled the type out. For some of
   // these it did (HA's 717s); for others it has simply never said (QR's A380s
   // and A330s — the registry's own note is "no installation plan announced").
@@ -686,6 +696,7 @@ function FlightBoxPanel({ site, box }: { site: SiteConfig; box: FlightBox }) {
           prefillDate
           hideLabels
           withScript={false}
+          notePrinted={box.hint}
         />
         {/* Under the form: above it, five lines of method stood between a
             phone's reader and the field. */}
@@ -788,15 +799,13 @@ function TrackerCta({ overview }: { overview: AirlineOverview }) {
   // No live dedicated site and not on the hub homepage either (publicInHub
   // false) → nothing honest to funnel to yet.
   if (!trackerHost && !cfg.publicInHub) return null;
-  const href = trackerHost ? `https://${trackerHost}/` : airlineHomeUrl(cfg.code);
+  const href = trackerHost
+    ? `https://${trackerHost}/`
+    : `${airlineHomeUrl(cfg.code)}#${AIRCRAFT_LIST_ANCHOR}`;
   const label = trackerHost
     ? `${cfg.shortName} Starlink Tracker →`
     : `${cfg.shortName} flights on the homepage →`;
-  return (
-    <ButtonLink href={href} wrap>
-      {label}
-    </ButtonLink>
-  );
+  return <ButtonLink href={href}>{label}</ButtonLink>;
 }
 
 // Programmes first, in how far along they are; negatives get their own table
@@ -830,14 +839,82 @@ function Dated({ text }: { text: string }) {
   );
 }
 
-/** Below sm the stage sits under the airline's name. As a third column it left
- * the figures 79px on a 360px phone, and cut them off. Its words are real text:
- * drawn by the stylesheet, a phone's find-in-page could not find "Installing".
- * The status column that also prints them is display:none at that width. */
-function StageUnderName({ info }: { info: Parameters<typeof StagePill>[0]["info"] }) {
+/** The tables on this page set a column beside the airline only where the
+ * columns fit: from sm, in a table frame at least as wide as that table's
+ * columns need side by side. Elsewhere the stage and count sit under the
+ * name, and the rest of those columns is hidden. rem in a container query is
+ * the root's font size, so at a reader's larger text on a tablet they fold
+ * back under the name, as on a phone, instead of pushing the table past its
+ * panel; and below 15rem (a 320px phone at 150%) DataTable stacks each row.
+ * Each table has its own width, about 1.5rem over what its columns need at
+ * their narrowest: Tracked here 20.5rem, the roster with counts 30.5rem, the
+ * one without 21.4rem. One width for all hid Tracked here's method and
+ * 30-day columns on a tablet at 125% text, where they fit. At the default
+ * font a 640px screen's frame is over 34rem, so there nothing moves. */
+/** `oneLine`: from what frame the stage under the name keeps one line. The
+ * other two tables fit their labels in any frame too wide to stack. The
+ * roster with counts sets none: folded, its only other column is the date,
+ * which never wraps, so the name's column takes the rest of the frame and the
+ * pill wraps only where its line doesn't fit, in whatever font draws it. A cut
+ * at 17.75rem, measured in Inter, still held a label like "Complete (8 787s,
+ * May 2026)" to one line in DejaVu Sans, a fallback that is wider, and set that
+ * roster 3px past a 360px phone's frame. */
+const FIT = {
+  tracked: {
+    beside: "hidden sm:@min-[22rem]:table-cell",
+    under: "sm:@min-[22rem]:hidden",
+    oneLine: "@min-[15rem]:whitespace-nowrap",
+  },
+  counts: {
+    beside: "hidden sm:@min-[32rem]:table-cell",
+    under: "sm:@min-[32rem]:hidden",
+    oneLine: "",
+  },
+  plain: {
+    beside: "hidden sm:@min-[23rem]:table-cell",
+    under: "sm:@min-[23rem]:hidden",
+    oneLine: "@min-[15rem]:whitespace-nowrap",
+  },
+} as const;
+type Fit = (typeof FIT)[keyof typeof FIT];
+
+type StageInfo = ReturnType<typeof factsStage>;
+
+/** A stage pill in a roster. It may take two lines where its column is
+ * narrow, but as one box (a wrapping inline pill drew each line as its own
+ * strip of highlight) and, beside the name, only before its scope:
+ * "Complete" over "(first eight 787s)", where free to wrap anywhere it took more
+ * lines. Under the name a stacked row at large text can be narrower than the
+ * scope, so there it may wrap at any space. Its label as
+ * one line was what set the roster wider than a 320px phone's panel, cutting
+ * off the "As of" date. */
+function RosterStagePill({ info, beside = false }: { info: StageInfo; beside?: boolean }) {
+  const scoped = info.label.startsWith(`${info.stage} (`);
+  const label =
+    beside && scoped
+      ? `${keepTogether(info.stage)} ${keepTogether(info.label.slice(info.stage.length + 1))}`
+      : beside
+        ? keepTogether(info.label)
+        : info.label;
   return (
-    <span className="mt-1.5 block sm:hidden">
-      <StagePill info={info} />
+    <Pill tone={stageTone(info.stage)} wrap="box">
+      {label}
+    </Pill>
+  );
+}
+
+const keepTogether = (words: string) => words.replace(/ /g, "\u00a0");
+
+/** Where the status column is hidden the stage sits under the airline's name.
+ * As a third column it left the figures 79px on a 360px phone, and cut them
+ * off. Its words are real text: drawn by the stylesheet, a phone's
+ * find-in-page could not find "Installing". Where its table has room
+ * (FIT's oneLine) the pill keeps one line, as it always did; only narrower,
+ * or stacked at a large text size, does it wrap. */
+function StageUnderName({ info, fit }: { info: StageInfo; fit: Fit }) {
+  return (
+    <span className={`mt-1.5 block ${fit.oneLine} ${fit.under}`}>
+      <RosterStagePill info={info} />
     </span>
   );
 }
@@ -865,9 +942,7 @@ function EquippedCell({ o }: { o: AirlineOverview }) {
     );
   }
   if (published.basis === "type-sum") {
-    // The typed sum is of the chart as it stood when typed; this list prints
-    // the stored chart's, as the airline's own page does for the chart fact.
-    const sum = chartLedTypeSum(published);
+    const sum = published;
     return (
       <>
         {fmt(sum.count)}
@@ -881,17 +956,40 @@ function EquippedCell({ o }: { o: AirlineOverview }) {
       </>
     );
   }
+  const { n, total, own } = rowLead(stat);
+  const ourDate = ourCountDate(stat).replace(/^, /, "");
+  // Short lines, as the airline's own figures above and below it stack.
+  const credit = own && (
+    <>
+      <span className="block text-xs text-muted">per {cfg.shortName}</span>
+      <span className="block text-xs text-muted">
+        <Dated text={ownCountAsOf(own)} />
+      </span>
+      <span className="mt-1 block text-xs text-muted text-balance">{onOurList(stat)}</span>
+      {ourDate && (
+        <span className="block text-xs text-muted">
+          <Dated text={ourDate} />
+        </span>
+      )}
+    </>
+  );
   if (shareIsPublishable(cfg, stat)) {
     return (
       <>
         <span className="whitespace-nowrap">
-          {fmt(stat.starlink)} of {fmt(stat.total)}
+          {fmt(n)} of {fmt(total)}
         </span>{" "}
-        <span className="text-muted">({pct(stat.starlink, stat.total)})</span>
+        <span className="text-muted">({pct(n, total)})</span>
+        {credit}
       </>
     );
   }
-  return <>{fmt(stat.starlink)}</>;
+  return (
+    <>
+      {fmt(n)}
+      {credit}
+    </>
+  );
 }
 
 export function AirlinesIndexPage({
@@ -933,7 +1031,11 @@ export function AirlinesIndexPage({
   const summed = airlines
     .filter((o) => publishedCount(o.cfg, o.stat.starlink).basis === "type-sum")
     .map((o) => o.cfg.shortName);
-  const scopeNotes = airlines.flatMap((o) => (o.scopeNote ? [o.scopeNote] : []));
+  const datesNote = figureDatesNote(airlines);
+  const scopeNotes = [
+    ...(datesNote ? [datesNote] : []),
+    ...airlines.flatMap((o) => (o.scopeNote ? [o.scopeNote] : [])),
+  ];
   return (
     <PageShell site={site} pageLinks={pageLinks} currentPath={currentPath}>
       <PageHeader
@@ -941,58 +1043,59 @@ export function AirlinesIndexPage({
         dek={`From finished fleets to airlines that picked another system. ${countingMethodSentences(airlines.map((o) => o.cfg))}`}
       />
       <Section title="Tracked here" wide>
-        <div className="overflow-x-auto">
-          <table className="w-full text-sm">
-            <thead>
-              <tr>
-                <Th>Airline</Th>
-                <Th optional>Status</Th>
-                <Th optional>Method</Th>
-                <Th numeric>With Starlink</Th>
-                <Th numeric optional>
-                  Last 30 days
-                </Th>
-              </tr>
-            </thead>
-            <tbody>
-              {trackedAirlineOrder(airlines).map((o) => (
-                <tr key={o.cfg.code}>
-                  <Td>
+        <DataTable>
+          <thead>
+            <tr>
+              <Th>Airline</Th>
+              <Th className={FIT.tracked.beside}>Status</Th>
+              <Th className={FIT.tracked.beside}>Method</Th>
+              <Th numeric>With Starlink</Th>
+              <Th numeric className={FIT.tracked.beside}>
+                Last 30 days
+              </Th>
+            </tr>
+          </thead>
+          <tbody>
+            {trackedAirlineOrder(airlines).map((o) => (
+              <tr key={o.cfg.code}>
+                <Td className="wrap-break-word">
+                  <a
+                    href={`/airlines/${airlineSlug(o.cfg)}`}
+                    className="text-primary hover:text-accent transition-colors"
+                  >
+                    {o.cfg.name}
+                  </a>
+                  {o.trackerHost && (
                     <a
-                      href={`/airlines/${airlineSlug(o.cfg)}`}
-                      className="text-primary hover:text-accent transition-colors"
+                      href={`https://${o.trackerHost}/`}
+                      className="mt-1 block py-1 text-xs text-accent hover:underline"
                     >
-                      {o.cfg.name}
+                      {o.cfg.shortName} Starlink Tracker&nbsp;→
                     </a>
-                    {o.trackerHost && (
-                      <a
-                        href={`https://${o.trackerHost}/`}
-                        className="mt-1 block py-1 text-xs text-accent hover:underline"
-                      >
-                        {o.cfg.shortName} Starlink Tracker →
-                      </a>
-                    )}
-                    <StageUnderName info={trackedStage(o.cfg, o.stat)} />
-                  </Td>
-                  <Td optional>
-                    <StagePill info={trackedStage(o.cfg, o.stat)} />
-                  </Td>
-                  <Td optional className="text-secondary">
-                    {methodLabel(o.cfg)}
-                  </Td>
-                  {/* Wraps: a figure's source line alone is wider than a phone, and
+                  )}
+                  <StageUnderName info={trackedStage(o.cfg, o.stat)} fit={FIT.tracked} />
+                </Td>
+                {/* One line where the frame has room (24.2rem set so, against
+                    20.5rem split): this table has no summaries to give it to. */}
+                <Td className={`${FIT.tracked.beside} @min-[25.5rem]:whitespace-nowrap`}>
+                  <RosterStagePill info={trackedStage(o.cfg, o.stat)} beside />
+                </Td>
+                <Td className={`${FIT.tracked.beside} text-secondary`}>{methodLabel(o.cfg)}</Td>
+                {/* Wraps: a figure's source line alone is wider than a phone, and
                       a cell that could not wrap pushed the column off the panel. */}
-                  <Td numeric className="text-primary">
-                    <EquippedCell o={o} />
-                  </Td>
-                  <Td numeric optional className="text-secondary">
-                    {(o.stat.installs30d ?? 0) > 0 ? `+${fmt(o.stat.installs30d ?? 0)}` : "–"}
-                  </Td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
-        </div>
+                <Td numeric label="With Starlink" className="text-primary">
+                  <EquippedCell o={o} />
+                </Td>
+                <Td numeric className={`${FIT.tracked.beside} text-secondary`}>
+                  {(o.stat.installs30d ?? 0) > 0 ? `+${fmt(o.stat.installs30d ?? 0)}` : "–"}
+                  {(o.stat.installs30d ?? 0) > 0 && rowLead(o.stat).own && (
+                    <span className="block text-xs text-muted">on our list</span>
+                  )}
+                </Td>
+              </tr>
+            ))}
+          </tbody>
+        </DataTable>
         {(byType.length > 0 || scopeNotes.length > 0) && (
           <p className="mt-3 text-xs text-muted">
             {byType.length > 0 &&
@@ -1079,10 +1182,10 @@ function StatedCountCell({ entry }: { entry: AirlineFactsEntry }) {
   );
 }
 
-/** Below sm the count column is hidden, as the status column is, and the
- * figure sits under the airline's name: a third column left the summary a
+/** Where the count column is hidden, as the status column is (FIT),
+ * the figure sits under the airline's name: a third column left the summary a
  * few words wide on a phone. */
-function CountUnderName({ entry }: { entry: AirlineFactsEntry }) {
+function CountUnderName({ entry, fit }: { entry: AirlineFactsEntry; fit: Fit }) {
   const lead = listedLead(entry);
   if (!lead) return null;
   const credit = [
@@ -1095,7 +1198,7 @@ function CountUnderName({ entry }: { entry: AirlineFactsEntry }) {
     .filter(Boolean)
     .join(", ");
   return (
-    <span className="mt-1.5 block sm:hidden text-primary" data-roster-count="">
+    <span className={`mt-1.5 block ${fit.under} text-primary`} data-roster-count="">
       {fmt(lead.count)} {lead.counts}{" "}
       <span className="text-xs text-muted">
         <Dated text={said} />
@@ -1112,68 +1215,77 @@ function RosterTable({
   /** A "With Starlink" column, for the airlines that have a programme. */
   counts?: boolean;
 }) {
+  const fit = counts ? FIT.counts : FIT.plain;
   return (
-    <div className="overflow-x-auto">
-      <table className="w-full text-sm">
-        <thead>
-          <tr>
-            <Th>Airline</Th>
-            <Th optional>Status</Th>
-            {counts && (
-              <Th numeric optional>
-                With Starlink
-              </Th>
-            )}
-            <Th numeric>As of</Th>
-          </tr>
-        </thead>
-        <tbody>
-          {entries.map((e) => {
-            const stamp = factsStamp(e);
-            const lead = counts ? listedLead(e) : null;
-            return (
-              <tr key={e.slug}>
-                <Td className="align-top">
-                  <a
-                    href={`/airlines/${e.slug}`}
-                    className="text-primary hover:text-accent transition-colors"
-                  >
-                    {e.name}
-                  </a>
-                  <StageUnderName info={factsStage(e)} />
-                  {counts && <CountUnderName entry={e} />}
-                  {/* Under the name at every width: as its own column it was
+    <DataTable>
+      <thead>
+        <tr>
+          <Th>Airline</Th>
+          <Th className={fit.beside}>Status</Th>
+          {counts && (
+            <Th numeric className={fit.beside}>
+              With Starlink
+            </Th>
+          )}
+          <Th numeric>As of</Th>
+        </tr>
+      </thead>
+      <tbody>
+        {entries.map((e) => {
+          const stamp = factsStamp(e);
+          const lead = counts ? listedLead(e) : null;
+          const dateNamed = lead !== null && !countDatedAsRow(lead, e);
+          return (
+            <tr key={e.slug}>
+              {/* wrap-break-word: once the rows stack at large text on a
+                  phone, one long word in a summary ("ShebaSkyConnect") was
+                  wider than the row, and pushed the page sideways. */}
+              <Td className="align-top wrap-break-word">
+                <a
+                  href={`/airlines/${e.slug}`}
+                  className="text-primary hover:text-accent transition-colors"
+                >
+                  {e.name}
+                </a>
+                <StageUnderName info={factsStage(e)} fit={fit} />
+                {counts && <CountUnderName entry={e} fit={fit} />}
+                {/* Under the name at every width: as its own column it was
                       hidden on phones, so no phone row said whether Wi-Fi is free.
                       Whole, not clamped: most summaries end on the price. */}
-                  <span className="mt-1 block text-secondary" data-roster-summary="">
-                    {e.summary}
-                  </span>
+                <span className="mt-1 block text-secondary" data-roster-summary="">
+                  {e.summary}
+                </span>
+              </Td>
+              <Td className={`${fit.beside} align-top`}>
+                <RosterStagePill info={factsStage(e)} beside />
+              </Td>
+              {/* Padded: the cells have none, and a dash sat against the date. */}
+              {counts && (
+                <Td numeric className={`${fit.beside} align-top text-primary pl-3 pr-3`}>
+                  <StatedCountCell entry={e} />
                 </Td>
-                <Td optional className="align-top">
-                  <StagePill info={factsStage(e)} />
-                </Td>
-                {/* Padded: the cells have none, and a dash sat against the date. */}
-                {counts && (
-                  <Td numeric optional className="align-top text-primary pl-3 pr-3">
-                    <StatedCountCell entry={e} />
-                  </Td>
-                )}
-                <Td numeric className="align-top whitespace-nowrap text-muted">
-                  {/* Two dates in one row: the count's says "as of", so this
+              )}
+              {/* Stacked, the headings are hidden: a row that names its date
+                  ("updated") needs no "As of" over it. */}
+              <Td
+                numeric
+                label={dateNamed ? undefined : "As of"}
+                className="align-top whitespace-nowrap text-muted"
+              >
+                {/* Two dates in one row: the count's says "as of", so this
                       one says what it is, the entry's newest fact. */}
-                  {lead && !countDatedAsRow(lead, e) && (
-                    <span className="block text-xs" data-row-date-label="">
-                      {stamp.label}
-                    </span>
-                  )}
-                  {formatFactDate(stamp.date)}
-                </Td>
-              </tr>
-            );
-          })}
-        </tbody>
-      </table>
-    </div>
+                {dateNamed && (
+                  <span className="block text-xs" data-row-date-label="">
+                    {stamp.label}
+                  </span>
+                )}
+                {formatFactDate(stamp.date)}
+              </Td>
+            </tr>
+          );
+        })}
+      </tbody>
+    </DataTable>
   );
 }
 
@@ -1258,16 +1370,21 @@ function freeLine(entry: AirlineFactsEntry) {
 }
 
 /** Joins the airline's own count, quoted in the summary, to the count card's:
- * whose each figure is, of which date, and what the airline's counts. */
-function OwnFigureNote({ cfg, entry }: { cfg: AirlineConfig; entry: AirlineFactsEntry }) {
+ * whose each figure is, of which date, and what the airline's counts. Under a
+ * chart's figure the line above it (ChartLeadLine) has said whose that is. */
+function OwnFigureNote({
+  cfg,
+  entry,
+  ours,
+}: { cfg: AirlineConfig; entry: AirlineFactsEntry; ours: boolean }) {
   const own = entry.ownFigure;
   const fact = own ? heldFact(entry, own.source) : null;
   if (!own || !fact) return null;
   const stamp = factStamp(fact);
   return (
     <p className="text-sm text-secondary leading-relaxed mb-2" data-own-figure="">
-      This is our count today{checkedPlaneByPlane(cfg) ? ", checked plane by plane" : ""}. The “
-      {own.words}” above is {own.owner}'s own figure, {stamp.label}{" "}
+      {ours && <>This is our count today{checkedPlaneByPlane(cfg) ? ", plane by plane" : ""}. </>}
+      The “{own.words}” above is {own.owner}'s own figure, {stamp.label}{" "}
       <span className="whitespace-nowrap">{formatFactDate(stamp.date)}</span>
       {own.counts ? `, and counts ${own.counts}` : ""}.
     </p>
@@ -1304,6 +1421,7 @@ export function AirlineDetailPage({
   // counts only tails we hold rows for and would quote a higher share.
   const fleet = stat.total;
   const showBlended = fleet > 0 && !phases;
+  const lead = rowLead(stat);
   return (
     <PageShell site={site} pageLinks={pageLinks} currentPath={currentPath}>
       {/* The page opens with the answer, then what the airline has said, dated.
@@ -1333,25 +1451,30 @@ export function AirlineDetailPage({
           {showBlended && (
             <StatValue
               className="mb-2"
-              unit={`of ${fmt(fleet)} aircraft · ${pct(stat.starlink, fleet)}`}
+              unit={`of ${fmt(lead.total)} aircraft · ${pct(lead.n, lead.total)}`}
             >
-              {fmt(stat.starlink)}
+              {fmt(lead.n)}
             </StatValue>
           )}
-          {showBlended && facts && <OwnFigureNote cfg={cfg} entry={facts} />}
+          {showBlended && (
+            <ChartLeadLine
+              cfg={cfg}
+              stat={stat}
+              className="text-sm text-secondary leading-relaxed mb-2"
+            />
+          )}
+          {showBlended && facts && <OwnFigureNote cfg={cfg} entry={facts} ours={!lead.own} />}
           {showBlended && overview.scopeNote && (
             <p className="text-xs text-muted mb-2">{overview.scopeNote}</p>
           )}
           {fleet === 0 && <p className="text-sm text-muted">No per-aircraft data yet.</p>}
           {phases && <PhaseTable phases={phases} heading />}
           {showBlended && (stat.installs30d ?? 0) > 0 && (
-            <div className="text-xs text-secondary mb-1">
-              +{fmt(stat.installs30d ?? 0)} in the last 30 days
-            </div>
+            <div className="text-xs text-secondary mb-1">{recentInstallsText(stat)}</div>
           )}
           <p className="text-sm text-muted leading-relaxed mt-3">
             {checkedPlaneByPlane(cfg)
-              ? `Checked plane by plane against ${cfg.verifySite}.`
+              ? `Counted plane by plane, from our checks of ${cfg.verifySite} and a community fleet sheet.`
               : partlyByType(cfg)
                 ? `Part of the fleet follows aircraft type, per ${cfg.shortName}'s announcements. ${restOfFleetNote(cfg)}`
                 : `Status follows aircraft type, per ${cfg.shortName}'s announcements.`}
@@ -1443,6 +1566,26 @@ export function factsHeadline(entry: AirlineFactsEntry): string {
   }
 }
 
+/**
+ * "We can't check single Emirates flights.": under the summary of an airline
+ * that flies or installs Starlink and whose flights the hub's lookup doesn't
+ * answer, since the menu's "Check a flight" and the links below it read as if
+ * it did. Kept out of the summary, which search results show. Null where
+ * there is a check, and where nothing flies.
+ */
+export function noFlightCheckLine(entry: AirlineFactsEntry): string | null {
+  if (rolloutTally([entry]).flying === 0) return null;
+  if (hubLookupAirlines().some((a) => a.iata === entry.iata)) return null;
+  // A group's page speaks for each of its airlines, and none has a check.
+  const airline = entry.brandCodes
+    ? entry.name.replace(/ \(.*\)$/, "")
+    : (entry.titleName ?? entry.shortName);
+  const answered = qatarOperatedNumbers(entry.iata);
+  return answered
+    ? `We can check ${answered}, but no other ${airline} flight.`
+    : `We can't check single ${airline} flights.`;
+}
+
 export function AirlineFactsPage({
   site,
   entry,
@@ -1463,12 +1606,21 @@ export function AirlineFactsPage({
   currentPath?: string;
 }) {
   const rowIds = brandFactIds(entry);
+  const noCheck = noFlightCheckLine(entry);
   return (
     <PageShell site={site} pageLinks={pageLinks} currentPath={currentPath}>
       <PageHeader
         title={factsHeadline(entry)}
         figure={leadFigure(entry, today)}
-        dek={entry.summary}
+        dek={
+          noCheck ? (
+            <>
+              {entry.summary} {noCheck}
+            </>
+          ) : (
+            entry.summary
+          )
+        }
       />
       {flightBox && <FlightBoxPanel site={site} box={flightBox} />}
       <GroupBrandsPanel entry={entry} rowIds={rowIds} />

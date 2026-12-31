@@ -168,7 +168,9 @@ afterAll(() => {
 });
 
 type Answer = { hasStarlink: boolean | null; confidence?: string };
-const verified = (a: Answer) => a.hasStarlink === true && a.confidence === "verified";
+// Alaska's E175 is a yes by its type: every one has Starlink.
+const verified = (a: Answer) =>
+  a.hasStarlink === true && (a.confidence === "verified" || a.confidence === "type");
 
 describe("a sighting outranked by a newer tail under another spelling is no verified Yes", () => {
   for (const c of CASES) {
@@ -199,7 +201,15 @@ describe("a sighting outranked by a newer tail under another spelling is no veri
         date: DATE,
       });
       expect(isError).toBe(false);
-      expect(text.includes("verified Starlink aircraft")).toBe(c.verifiedYes);
+      // AS3444's tail read also holds its return leg on another plane, so the
+      // yes covers one leg, and opens as the page heads it.
+      const verifiedYes =
+        text.includes("verified Starlink aircraft") ||
+        text.includes("is assigned to an E175, and every Alaska E175 has Starlink") ||
+        /^⚠️ Starlink on some legs only — [^\n]* has Starlink on [^(\n]+\(\w+, every Alaska E175 has it\)/.test(
+          text
+        );
+      expect(verifiedYes).toBe(c.verifiedYes);
     });
   }
 });

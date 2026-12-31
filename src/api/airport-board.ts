@@ -10,12 +10,15 @@
  * which moves an airport's total by a quarter or more between seasons.
  */
 
+import { datedCount, noScheduleNote, oldListNote } from "../airlines/ahead-shares";
 import { aircraftName } from "../airlines/aircraft-families";
 import { TITLE_MAX } from "../airlines/aircraft-pages";
 import { listed, typeGapSentences } from "../airlines/published-count";
 import type { AirlineConfig } from "../airlines/registry";
-import { fmt, zonedDeparture } from "../components/ui/format";
-import { countOnLocalDay, nextLocalDay } from "../database/airports";
+import { aircraftOnlySite } from "../airlines/starlink-basis";
+import { fmt, monthDay, zonedDeparture } from "../components/ui/format";
+import { doubtNote, partDoubt, sharedDoubt } from "../components/ui/listed-doubt";
+import { type AirportHistory, countOnLocalDay, nextLocalDay } from "../database/airports";
 import type { ScopedReader } from "../database/reader";
 import { DEPARTURE_WINDOW_HOURS, unixNow } from "../database/sql/windows";
 import { airportWithCode } from "../utils/airport-places";
@@ -23,6 +26,7 @@ import { isRetiredAirportCode } from "../utils/airport-renames";
 import { airportLocalDate, airportTimezone, isHandPlacedAirport } from "../utils/airport-tz";
 import { article } from "../utils/grammar";
 import { AIRPORT_RANK_MIN_DEPARTURES } from "./airport-ranking";
+import { listedDoubtOf } from "./listed-doubt";
 
 /**
  * An airport page indexes, and joins the sitemap, once Starlink planes have
@@ -47,6 +51,10 @@ export interface AirportBoardDeparture {
   aircraft: string | null;
   /** "verified": Starlink confirmed on that plane; "listed": listed as installed. */
   starlink: "verified" | "listed";
+  /** Listed, where our own checks could have verified it and haven't. */
+  probably?: true;
+  /** Listed, where our list alone counts the plane and no check can confirm it. */
+  likely?: true;
   /** A partner flies it (Hawaiian, on an Alaska number): no page for the plane here. */
   partner?: true;
 }
@@ -76,13 +84,25 @@ export interface AirportBoard {
   departures: AirportBoardDeparture[];
   /** Most window departures first, then most flown lately. */
   destinations: AirportBoardDestination[];
-  /** Departures Starlink planes flew from here over the last `days` days. */
-  history: { days: number; starlink: number };
+  /** Departures Starlink planes flew from here over the last `days` days, or
+   * over the `days` up to `until` ("Dec 25") where the schedule is old. */
+  history: {
+    days: number;
+    starlink: number;
+    until?: string;
+    /** Our schedule was silent on some of those days: more may have flown. */
+    gap?: true;
+  };
+  /** Where the schedule was last read too long ago to count flights as of now:
+   * when, and the note its flights take. What is listed is what is left of it. */
+  old?: { read: number; note: string };
   /**
    * The airport's local today (YYYY-MM-DD): Starlink departures that already
    * left, those in `departures` still to leave on it, their sum, and where the
    * sum puts the airport among those ranked on /routes (null under the
-   * ranking's minimum). Null for an airport with no mapped timezone.
+   * ranking's minimum). Null for an airport with no mapped timezone, and where
+   * our schedule doesn't cover the whole day: an old one, or one back from a
+   * silence that day.
    */
   today: {
     date: string;
@@ -119,6 +139,7 @@ export function buildAirportBoard(
   nowSec = unixNow()
 ): AirportBoard {
   const zone = airportTimezone(airport);
+  const doubtOf = listedDoubtOf(cfg, reader);
   const departures: AirportBoardDeparture[] = reader
     .getAirportStarlinkDepartures(airport)
     .filter((d) => d.departure_time >= nowSec)
@@ -132,11 +153,13 @@ export function buildAirportBoard(
         time: at.time,
         tail_number: d.tail_number,
         aircraft: d.aircraft_type ? aircraftName(d.aircraft_type) : null,
-        starlink: d.verified ? "verified" : "listed",
+        starlink: d.verified && !aircraftOnlySite(cfg) ? "verified" : "listed",
+        ...doubtOf(d),
         ...(d.airline !== cfg.code ? { partner: true as const } : {}),
       };
     });
 
+  const oldRead = reader.getOldScheduleRead(nowSec);
   const history = reader.getAirportHistory();
   const flown = history.airports.get(airport);
   const recent = new Map((flown?.destinations ?? []).map((d) => [d.destination, d.starlink]));
@@ -167,8 +190,9 @@ export function buildAirportBoard(
         a.destination.localeCompare(b.destination)
     );
 
-  const todayDate = airportLocalDate(airport, nowSec);
-  const tomorrowDate = nextLocalDay(airport, nowSec);
+  const partDay = oldRead !== undefined || reader.todayHasGap(nowSec);
+  const todayDate = partDay ? null : airportLocalDate(airport, nowSec);
+  const tomorrowDate = partDay ? null : nextLocalDay(airport, nowSec);
 
   return {
     airport,
@@ -178,7 +202,20 @@ export function buildAirportBoard(
     windowHours: DEPARTURE_WINDOW_HOURS,
     departures,
     destinations,
-    history: { days: history.days, starlink: flown?.starlink ?? 0 },
+    history: {
+      days: history.days,
+      starlink: flown?.starlink ?? 0,
+      ...(oldRead ? { until: monthDay(new Date(history.to * 1000).toISOString()) } : {}),
+      ...(history.beforeSilence ? { gap: true as const } : {}),
+    },
+    ...(oldRead
+      ? {
+          old: {
+            read: oldRead,
+            note: oldListNote(departures[0]?.departure_time ?? nowSec, oldRead, nowSec),
+          },
+        }
+      : {}),
     today: todayDate
       ? todayStanding(reader, airport, todayDate, {
           left: countOnLocalDay(
@@ -193,7 +230,7 @@ export function buildAirportBoard(
       ? { date: tomorrowDate, departures: countOnLocalDay(airport, tomorrowDate, departures) }
       : null,
     unnamed: unnamedTypes(cfg, reader),
-    indexable: meetsIndexBar(airport, flown?.starlink ?? 0),
+    indexable: meetsIndexBar(airport, history),
   };
 }
 
@@ -228,26 +265,27 @@ function todayStanding(
  * a page titled with the register's unchecked name, or with a bare code, is
  * served but not offered to search (isHandPlacedAirport says why).
  */
-const meetsIndexBar = (airport: string, starlinkFlown: number) =>
+const meetsIndexBar = (airport: string, history: AirportHistory) =>
   isHandPlacedAirport(airport) &&
   // A retired code (PBI) has its page under the code now (DJT).
   !isRetiredAirportCode(airport) &&
-  starlinkFlown >= AIRPORT_INDEX_MIN_DEPARTURES;
+  Math.max(
+    history.airports.get(airport)?.starlink ?? 0,
+    history.beforeSilence?.get(airport) ?? 0
+  ) >= AIRPORT_INDEX_MIN_DEPARTURES;
 
 /**
  * Does this airport's page index? The page's own rule, read off the memoised
  * history first so a thin airport costs no query.
  */
 export function airportIndexes(reader: ScopedReader, airport: string): boolean {
-  return (
-    meetsIndexBar(airport, reader.getAirportHistory().airports.get(airport)?.starlink ?? 0) &&
-    reader.airportHasData(airport)
-  );
+  return meetsIndexBar(airport, reader.getAirportHistory()) && reader.airportHasData(airport);
 }
 
 /** Airports whose page indexes: the sitemap's list, by the page's own rule. */
 export function indexableAirports(reader: ScopedReader): string[] {
-  return [...reader.getAirportHistory().airports.keys()]
+  const { airports, beforeSilence } = reader.getAirportHistory();
+  return [...new Set([...airports.keys(), ...(beforeSilence?.keys() ?? [])])]
     .filter((airport) => airportIndexes(reader, airport))
     .sort();
 }
@@ -275,29 +313,55 @@ const plural = (n: number, one: string, many = `${one}s`) => (n === 1 ? one : ma
 /** A daily rate: whole above ten, one decimal below, so 0.5 a day is not "1". */
 export const perDayLabel = (n: number) => fmt(n, n >= 10 ? 0 : 1);
 
+/** The flown count, a floor where our schedule was silent on some of its days. */
+export const flownCount = (n: number, { gap }: AirportBoard["history"]): string =>
+  gap ? `at least ${fmt(n)}` : fmt(n);
+
+/** The span of the flown count, as a sentence ends on it. */
+export const flownSpan = ({ days, until }: AirportBoard["history"]): string =>
+  until ? `in the ${days} days to ${until}` : `in the last ${days} days`;
+
 /**
  * The page's lead: the window's count, or the plainest true thing without one.
+ * With an old schedule the count is dated, and none left is no "none".
  * `destinations: false` leaves the count of destinations out, for a line that
  * has to make room.
  */
-export function airportDek(board: AirportBoard, { destinations = true } = {}): string {
+export function airportDek(board: AirportBoard, room: { destinations?: boolean } = {}): string {
+  const { old, place, airline, history } = board;
+  if (!old) return windowSentence(board, room);
+  if (board.departures.length > 0) return `${windowSentence(board, room)} ${old.note}`;
+  const unknown = noScheduleNote(`${airline} flights from ${place}`, old.read);
+  return history.starlink > 0
+    ? `${unknown} Starlink planes flew ${flownCount(history.starlink, history)} from here ${flownSpan(history)}.`
+    : unknown;
+}
+
+/** The count of the window's departures, or that there are none. */
+function windowSentence(board: AirportBoard, { destinations = true } = {}): string {
   const { place, airline, windowHours, history, unnamed } = board;
   const n = board.departures.length;
   const window = `the next ${windowHours} hours`;
   if (n > 0) {
     const m = board.destinations.filter((d) => d.departures.length > 0).length;
     const to = destinations ? `, to ${fmt(m)} ${plural(m, "destination")}` : "";
-    // Planes the chart counts and we can't name may fly more: a floor.
-    const count = unnamed ? `At least ${fmt(n)}` : fmt(n);
-    return `${count} ${airline} ${plural(n, "departure")} from ${place} in ${window} ${n === 1 ? "is on a Starlink plane" : "are on Starlink planes"}${to}.`;
+    // Planes the chart counts and we can't name may fly more, and an old
+    // schedule holds only part of the window: a floor.
+    const count = unnamed || board.old ? `At least ${fmt(n)}` : fmt(n);
+    const all = sharedDoubt(board.departures);
+    const sure = all ? `${all} ` : "";
+    const some = partDoubt(board.departures);
+    return `${count} ${airline} ${plural(n, "departure")} from ${place} in ${window} ${n === 1 ? `is ${sure}on a Starlink plane` : `are ${sure}on Starlink planes`}${some}${to}.`;
   }
-  // A "none" can only speak for the planes we name.
-  const plane = unnamed ? "plane we can name as having Starlink" : "Starlink plane";
+  // A "none" can only speak for the planes we know have it, the route
+  // pages' wording: the chart's unnamed planes may still fly from here.
+  const plane = unnamed ? "known Starlink plane" : "Starlink plane";
   const none = `No ${plane} is assigned to ${article(airline)} ${airline} departure from ${place} in ${window}`;
   if (history.starlink > 0) {
-    return `${none}. Starlink planes flew ${fmt(history.starlink)} from here in the last ${history.days} days.`;
+    return `${none}. Starlink planes flew ${flownCount(history.starlink, history)} from here in the last ${history.days} days.`;
   }
-  return `${none}, and none${unnamed ? " we name" : ""} flew from here in the last ${history.days} days.`;
+  if (history.gap) return `${none}.`;
+  return `${none}, and none${unnamed ? " we know of" : ""} flew from here in the last ${history.days} days.`;
 }
 
 /**
@@ -339,18 +403,30 @@ export function airportQuestion(board: AirportBoard): string {
  * flight, and a snippet that ends mid-flight says less than the lead.
  */
 export function airportMetaDescription(board: AirportBoard, max: number): string {
-  const lead = airportDek(board);
+  const lead = windowSentence(board);
   const next = board.departures[0];
+  const short = windowSentence(board, { destinations: false });
+  if (board.old) {
+    const { read } = board.old;
+    const unknown = noScheduleNote(`${board.airline} flights from ${board.place}`, read);
+    if (!next) return unknown;
+    const dated = [datedCount(lead, read), datedCount(short, read)];
+    // Where a long place name leaves no room for the count, the date matters more.
+    return dated.find((t) => t.length <= max) ?? unknown;
+  }
   if (!next) return lead;
-  const short = airportDek(board, { destinations: false });
-  const sentence = (opening: string, to: string) =>
-    `${opening} The next is ${next.flight_number} to ${to} on ${next.day} at ${next.time}.`;
+  const sentence = (opening: string, to: string, note = doubtNote(next)) =>
+    `${opening} The next is ${next.flight_number} to ${to} on ${next.day} at ${next.time}${note}.`;
+  // Where the count itself says "likely", the next flight's own note repeats
+  // it, and goes before the sentence does.
+  const said = sharedDoubt(board.departures) === "likely";
   return (
     [
       sentence(lead, airportWithCode(next.destination)),
       sentence(lead, next.destination),
       sentence(short, airportWithCode(next.destination)),
       sentence(short, next.destination),
+      ...(said ? [sentence(short, next.destination, "")] : []),
     ].find((t) => t.length <= max) ?? lead
   );
 }

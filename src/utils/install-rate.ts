@@ -9,7 +9,7 @@
 import { formatFactDate } from "../airlines/rollout-facts";
 import type { RolloutTargetDef } from "../airlines/targets";
 import { type DayCount, closingCount, firstStoredDayAt } from "./day-counts";
-import { deadlinePassed } from "./deadline";
+import { MONTH_MS, deadlinePassed } from "./deadline";
 
 export interface DailyInstalls {
   /** YYYY-MM-DD */
@@ -125,6 +125,9 @@ export interface InstallRateStats {
   /** The clock these stats were computed against; the current month in
    * `months` is partial as of this instant. */
   asOfMs: number;
+  /** The last day the list or the count grew (YYYY-MM-DD), once no aircraft
+   * has joined for a while; null while they keep joining. */
+  quietSince: string | null;
   /** Average installs/month over the last complete months (up to PACE_WINDOW);
    * null when fewer than MIN_COMPLETE_MONTHS complete months exist. */
   paceMonthly: number | null;
@@ -181,6 +184,12 @@ const isCalendarDay = (day: unknown): day is string =>
   !Number.isNaN(Date.parse(`${day}T00:00:00Z`));
 
 const monthOf = (ms: number): string => new Date(ms).toISOString().slice(0, 7);
+
+/** The first month the list does not cover in full, which no pace may
+ * average: the current one, or the one it went quiet in. */
+export function openMonth(s: { asOfMs: number; quietSince: string | null }): string {
+  return s.quietSince?.slice(0, 7) ?? monthOf(s.asOfMs);
+}
 
 function addMonths(month: string, n: number): string {
   const [y, m] = month.split("-").map(Number);
@@ -446,6 +455,9 @@ export function computeInstallRate(opts: {
     asOf: string;
     pace: ChartPace | null;
   } | null;
+  /** The last day the list or the count grew, once it has gone quiet
+   * (getListQuietSince). */
+  quietSince?: string | null;
   nowMs: number;
 }): InstallRateStats {
   const { equipped, total, targets, nowMs } = opts;
@@ -456,8 +468,8 @@ export function computeInstallRate(opts: {
   const kept = [...split.kept, ...late];
   const months = zeroFillMonths(monthsFromDays(kept), nowMs);
 
-  const currentMonth = monthOf(nowMs);
-  const complete = months.filter((m) => m.month < currentMonth);
+  const quietSince = opts.quietSince ?? null;
+  const complete = months.filter((m) => m.month < openMonth({ asOfMs: nowMs, quietSince }));
   const window = complete.slice(-PACE_WINDOW);
   const paceMonthly = own
     ? (own.pace?.monthly ?? null)
@@ -537,10 +549,14 @@ export function computeInstallRate(opts: {
     if (monthsLeft > MAX_PROJECTION_MONTHS) {
       return { ...common, beyondHorizon: true, verdict: passed ?? "behind", projectedMonth: null };
     }
-    const projectedMonth = addMonths(currentMonth, Math.ceil(monthsLeft));
+    // Counted from today, in the mean months the chart's dashed line and the
+    // rate a target needs are counted in, so one page can't give two answers.
+    // Whole months added to the current one ran up to a month late: with 12
+    // months to go it called a pace above the needed rate "behind".
+    const reachedMs = nowMs + monthsLeft * MONTH_MS;
     const verdict: TargetVerdict =
-      passed ?? (projectedMonth <= target.deadline.slice(0, 7) ? "on_track" : "behind");
-    return { ...common, verdict, projectedMonth };
+      passed ?? (deadlinePassed(target.deadline, reachedMs) ? "behind" : "on_track");
+    return { ...common, verdict, projectedMonth: monthOf(reachedMs) };
   });
 
   return {
@@ -550,6 +566,7 @@ export function computeInstallRate(opts: {
     months,
     days: [...kept].sort((a, b) => a.day.localeCompare(b.day)),
     asOfMs: nowMs,
+    quietSince,
     paceMonthly,
     paceWindowMonths: paceMonthly === null || own ? 0 : window.length,
     paceBasis: own?.pace ? { ...own.pace, per: own.per } : null,

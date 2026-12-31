@@ -5,7 +5,9 @@
  * the airline's fleet-wide target only.
  */
 
+import { aircraftPageForFamily } from "../airlines/aircraft-pages";
 import { rolloutTargets } from "../airlines/targets";
+import { conversionFrom } from "../airlines/type-conversions";
 import { FLEET, type PublishedTarget } from "./pace";
 
 const UA_WIDEBODY_2026_06_22 = {
@@ -43,12 +45,26 @@ export function publishedTargets(airline: string, family: string): PublishedTarg
   const out: PublishedTarget[] = (FAMILY_TARGETS[airline] ?? [])
     .filter((e) => e.families.includes(family))
     .map((e) => e.target);
+  // A type being rebuilt as another gets no Starlink under its own name, so no
+  // pace of its own is owed to the fleet-wide date.
+  if (conversionFrom(airline, family)) return out;
+  // Nor for one it plans to retire: an aircraft that leaves needs no install,
+  // and the airline hasn't said how many of these will be left to fit.
+  if (aircraftPageForFamily(airline, family)?.retiring) return out;
   for (const t of rolloutTargets(airline)) {
     const base = { label: t.label, deadline: t.deadline, statedOn: t.statedOn, source: t.source };
-    // Only a year-end deadline has a plain reading to put in the airline's mouth.
+    // Only a year-end deadline has a plain reading to put in the airline's mouth,
+    // and none at all where the airline's own words are stored: those are
+    // quoted instead.
     const yearEnd = t.deadline.match(/^(\d{4})-12-31$/)?.[1];
     if (t.fractionOfTracked === 1 && !t.fractionSpans && !t.statedFleet)
-      out.push(yearEnd ? { ...base, says: `every aircraft by the end of ${yearEnd}` } : base);
+      out.push(
+        t.statedWords
+          ? { ...base, statedWords: t.statedWords }
+          : yearEnd
+            ? { ...base, says: `every aircraft by the end of ${yearEnd}` }
+            : base
+      );
     else if (family === FLEET && t.count !== undefined) out.push({ ...base, count: t.count });
   }
   return out;

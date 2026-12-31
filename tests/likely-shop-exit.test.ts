@@ -127,8 +127,11 @@ describe("which seen exits are likely", () => {
     // Lake City is a general maintenance shop.
     rosterJet(db, "N37706");
     exitSeen(db, "N37706", NOW - 10 * HOUR, NOW - 20 * HOUR, "KLCQ");
-    // A Wichita 737-800 is a measured pair.
-    rosterJet(db, "N37707", "Boeing 737-824");
+    // Wichita's 737-800s closed on 19 Dec 2026, after N12221's miss.
+    rosterJet(db, "N37704", "Boeing 737-824");
+    exitSeen(db, "N37704", NOW - 10 * HOUR, NOW - 20 * HOUR, "KIAB");
+    // A Wichita 737 MAX 8 is a measured pair.
+    rosterJet(db, "N37707", "Boeing 737 MAX 8");
     exitSeen(db, "N37707", NOW - 10 * HOUR, NOW - 20 * HOUR, "KIAB");
     expect(likelyTails(db)).toEqual(["N37707"]);
   });
@@ -309,8 +312,9 @@ describe("the words", () => {
   });
 
   test("the records name each line and type that makes a plane likely", () => {
+    // Not Wichita's 737-800s: that line closed on 19 Dec 2026.
     expect(shopExitRecordsPhrase()).toBe(
-      "737 MAX 9s from Melbourne, FL: 11 of 11; 737-800s from Wichita, KS: 3 of 3; 737 MAX 8s from Wichita, KS: 2 of 2"
+      "737 MAX 9s from Melbourne, FL: 11 of 11; 737 MAX 8s from Wichita, KS: 2 of 2"
     );
   });
 });

@@ -1,19 +1,27 @@
 import "dotenv/config";
 import { AIRLINES } from "../airlines/registry";
 import {
+  UNCONFIRMED_SCHEDULE_HOLD_SEC,
+  dropUnconfirmedSchedule,
   getAllStarlinkPlanes,
+  getMovedTailDue,
   getNextCommunityFleetTailNeedingFlights,
   getNextFleetTailNeedingFlights,
+  getRosterLapTailDue,
   getSlowLapTailDue,
   getStarlinkTailsByCheckAge,
   getTailAirline,
   initializeDatabase,
   needsFlightCheck,
+  noteCancelledLegs,
   type openDatabase,
   pruneStaleUpcomingFlights,
+  scheduleSourceBlank,
+  stampFlightsPolled,
   updateFlights,
   updateLastFlightCheck,
 } from "../database/database";
+import { logFlownDepartures, noteLeftDepartures } from "../database/left-departures";
 import { failureKindOf, recordSourceFailure, recordSourceSuccess } from "../database/source-health";
 import { unixNow } from "../database/sql/windows";
 import { DISTRIBUTIONS, metrics, normalizeAirlineTag, withSpan } from "../observability";
@@ -32,12 +40,17 @@ type Database = ReturnType<typeof openDatabase>;
 type FlightUpdate = Pick<
   Flight,
   "flight_number" | "departure_airport" | "arrival_airport" | "departure_time" | "arrival_time"
->;
+> & { departed_at?: number; cancelled?: true; landed?: true };
 
 interface FlightAPI {
   getUpcomingFlights(
     tailNumber: string,
-    opts?: { flightNumberSource?: FlightNumberSource; airlineCode?: string | null }
+    opts?: {
+      flightNumberSource?: FlightNumberSource;
+      airlineCode?: string | null;
+      withCancelled?: boolean;
+      withLanded?: boolean;
+    }
   ): Promise<FlightUpdate[]>;
 }
 
@@ -106,16 +119,32 @@ async function pollTailFlights(
         // starlink.data.freshness_seconds{job:flight_updater}.
         debug(`Fetching upcoming flights for ${tailNumber}`);
         const airline = getTailAirline(db, tailNumber);
-        const flights = await api.getUpcomingFlights(tailNumber, {
+        const read = await api.getUpcomingFlights(tailNumber, {
           flightNumberSource: (airline && AIRLINES[airline]?.flightNumberSource) || "callsign",
           airlineCode: airline,
+          withCancelled: true,
+          withLanded: true,
         });
+        const flights = read.filter((f) => !f.landed);
+        const now = unixNow();
+        // A list that is all cancelled legs still ahead is an answer: nothing
+        // else on it means nothing else is planned. One that only names legs
+        // cancelled earlier says as much of the days ahead as an empty one.
+        const ahead = flights.filter((f) => !f.cancelled || f.departure_time > now);
 
-        span.setTag("flights.count", flights.length);
+        span.setTag("flights.count", flights.filter((f) => !f.cancelled).length);
+        if (airline) logFlownDepartures(db, airline, tailNumber, read, now);
 
-        if (flights.length === 0) {
+        if (ahead.length === 0) {
+          noteCancelledLegs(db, tailNumber, flights);
+          const blank = scheduleSourceBlank(db, tailNumber);
+          const dropped = blank ? 0 : dropUnconfirmedSchedule(db, tailNumber);
+          span.setTag("flights.source_blank", blank);
+          span.setTag("flights.dropped_unconfirmed", dropped);
           info(
-            `No upcoming flights found for ${tailNumber}; preserving cache and engaging backoff`
+            dropped > 0
+              ? `No upcoming flights found for ${tailNumber} again; dropped ${dropped} legs no read has listed for ${UNCONFIRMED_SCHEDULE_HOLD_SEC / 3600}h+, engaging backoff`
+              : `No upcoming flights found for ${tailNumber}${blank ? ", nor for much of its airline" : ""}; preserving cache and engaging backoff`
           );
           updateLastFlightCheck(db, tailNumber, false);
           // A parked tail legitimately has no schedule, so one empty answer
@@ -125,12 +154,21 @@ async function pollTailFlights(
           outcome = "empty";
         } else {
           debug(`Found ${flights.length} upcoming flights for ${tailNumber}`);
-          updateFlights(db, tailNumber, flights);
+          const landed = read.filter((f) => f.landed);
+          const held = updateFlights(db, tailNumber, flights, landed);
+          span.setTag("flights.held_overlapping", held);
+          if (held > 0) {
+            metrics.distribution(DISTRIBUTIONS.UPCOMING_OVERLAP_HELD, held, {
+              airline: normalizeAirlineTag(airline),
+            });
+          }
           updateLastFlightCheck(db, tailNumber, true);
           debug(`Successfully updated ${flights.length} upcoming flights for ${tailNumber}`);
           recordSourceSuccess(db, "flight_schedule", "ALL");
           outcome = "updated";
         }
+        // After the log holds the legs of this read.
+        if (airline) noteLeftDepartures(db, [airline], read, now, tailNumber);
       } catch (err) {
         error(`Failed to update flights for ${tailNumber}`, err);
         span.setTag("error", true);
@@ -144,6 +182,11 @@ async function pollTailFlights(
         }
       }
 
+      try {
+        stampFlightsPolled(db, tailNumber);
+      } catch (stampError) {
+        error(`Failed to note the poll of ${tailNumber} on its roster row`, stampError);
+      }
       return outcome;
     },
     { tail_number: tailNumber }
@@ -344,7 +387,30 @@ export async function checkNewPlanes(db: Database): Promise<number> {
  * the running loop makes per tick. */
 export const FLIGHT_UPDATER_INTERVAL_MS = 22.5 * 1000;
 
-export type QueueTier = "starlink" | "slow_lap" | "fleet" | "community";
+export type QueueTier = "starlink" | "moved" | "slow_lap" | "roster_lap" | "fleet" | "community";
+
+/**
+ * At most one main-queue read in this many goes to a moved plane.
+ *
+ * A look-up is a visitor's to make, and a crawler's, so the share must hold
+ * whatever they ask for. One in five stretches everyone else's round by a
+ * quarter at worst, about two hours on the eight or so it takes, and only if
+ * finds keep coming for that whole round: otherwise their number sets the
+ * cost, not the share. At one in ten, some moved planes waited up to 40
+ * minutes (27 Dec 2026).
+ */
+export const MOVED_TAIL_ONE_IN = 5;
+
+/** Main-queue reads since the last moved plane's; none yet reads as enough. In
+ * memory: a restart lets one through early, and the finds are in the table. */
+const readsSinceMoved = new WeakMap<Database, number>();
+
+function movedTailInTurn(db: Database): string | null {
+  const since = readsSinceMoved.get(db) ?? MOVED_TAIL_ONE_IN - 1;
+  const moved = since >= MOVED_TAIL_ONE_IN - 1 ? getMovedTailDue(db) : null;
+  readsSinceMoved.set(db, moved ? 0 : since + 1);
+  return moved;
+}
 
 /**
  * The one tail this tick polls, or none.
@@ -352,20 +418,32 @@ export type QueueTier = "starlink" | "slow_lap" | "fleet" | "community";
  * 1. A slow-lap airline's tail when one is due: no public surface reads
  *    those flights, so the airline keeps a lap of its own
  *    (flightPollLapHours), spread evenly, and no place in the main queue.
- * 2. Otherwise the main queue, stalest first, so no airline starves behind
- *    the UA/AS DateFound-ordered block.
- * 3. The roster fallbacks, only when the main queue has nothing due. That is
- *    never while a lap outlasts needsFlightCheck's longest wait, and on
- *    purpose: the alaska-json verifier they would feed reads tail and type,
- *    not wifi, so a flight on record for an unlisted Alaska 737 settles
- *    nothing, and no surface reads an unlisted tail's flights.
+ * 2. A roster-lap airline's unlisted tail when one is due (rosterPollLap):
+ *    Alaska's mainline planes we don't list, once a day each, so their
+ *    flights get a dated answer from Alaska's count for their type. A fixed
+ *    share like the slow lap's, never a fallback: the main queue always has
+ *    a tail due, so a tier that waits for it to run dry never runs.
+ * 3. Otherwise the main queue, stalest first, so no airline starves behind
+ *    the UA/AS DateFound-ordered block. The two laps take only their own
+ *    tail counts a lap; every other tick is its. A plane that a look-up has
+ *    since found elsewhere (getMovedTailDue) goes ahead of the stalest, for
+ *    one read in MOVED_TAIL_ONE_IN. It only takes the place of a read that is
+ *    due, and the queue always has one due (see 4), so it changes whose turn
+ *    it is and not how many there are.
+ * 4. The roster fallbacks, only when the main queue has nothing due. That is
+ *    never while a lap outlasts needsFlightCheck's longest wait.
  */
 export function pickNextTail(db: Database): { tail: string | null; tier: QueueTier } {
-  const slow = getSlowLapTailDue(db, unixNow(), FLIGHT_UPDATER_INTERVAL_MS / 1000);
+  const tickSec = FLIGHT_UPDATER_INTERVAL_MS / 1000;
+  const slow = getSlowLapTailDue(db, unixNow(), tickSec);
   if (slow) return { tail: slow, tier: "slow_lap" };
+  const roster = getRosterLapTailDue(db, unixNow(), tickSec);
+  if (roster) return { tail: roster, tier: "roster_lap" };
 
   for (const tail of getStarlinkTailsByCheckAge(db)) {
-    if (needsFlightCheck(db, tail)) return { tail, tier: "starlink" };
+    if (!needsFlightCheck(db, tail)) continue;
+    const moved = movedTailInTurn(db);
+    return moved ? { tail: moved, tier: "moved" } : { tail, tier: "starlink" };
   }
 
   const recent = recentlyAttemptedFleetTails();

@@ -54,7 +54,7 @@ async function listRows(): Promise<Map<string, { label: string; style: string }>
   for (const row of body.split("<tr").slice(1)) {
     const slug = row.match(/href="\/airlines\/([^"/]+)"/)?.[1];
     const pill = row.match(
-      /<span class="shrink-0 whitespace-nowrap rounded-full[^"]*" style="([^"]+)">([^<]+)<\/span>/
+      /<span class="(?:shrink-0 whitespace-nowrap rounded-full|max-w-full shrink-0 rounded-2xl|inline-block max-w-full rounded-xl)[^"]*" style="([^"]+)">([^<]+)<\/span>/
     );
     if (slug && pill) rows.set(slug, { label: decodeHtml(pill[2]), style: pill[1] });
   }

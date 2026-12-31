@@ -17,7 +17,9 @@
 
 import { fmt } from "../components/ui/format";
 import type { AirlineChartCount, AirlineChartGaps, ProgrammeHeadline } from "../database/roster";
-import { aircraftName } from "./aircraft-families";
+import type { PerAirlineStat } from "../types";
+import { afterCount, aircraftName } from "./aircraft-families";
+import { chartLedTypeSum } from "./chart-fact";
 import { AIRLINES, type AirlineConfig, heldBackCount, wifiPhaseFamilies } from "./registry";
 import {
   type AirlineFactsEntry,
@@ -40,8 +42,9 @@ export function trackingMethod(cfg: AirlineConfig): "tail" | "type" | "community
 }
 
 export type PublishedCount =
-  /** Counted on this site, aircraft by aircraft. */
-  | { basis: "tracked"; count: number }
+  /** Counted on this site, aircraft by aircraft; with `own`, the count is the
+   * airline's chart over those same aircraft, which counts more (rowLead). */
+  | { basis: "tracked"; count: number; own?: AirlineChartCount }
   /** Known by type; the count is the airline's own dated figure. */
   | ({ basis: "airline" } & AirlineOwnCount)
   /** Known by type; the count is this site's sum of the counts a source gives
@@ -50,12 +53,21 @@ export type PublishedCount =
   /** Known by type, and neither figure is on file: no count. */
   | { basis: "type" };
 
-export function publishedCount(cfg: AirlineConfig, tracked: number): PublishedCount {
-  if (trackingMethod(cfg) !== "type") return { basis: "tracked", count: tracked };
+export function publishedCount(
+  cfg: AirlineConfig,
+  tracked: number,
+  chart?: AirlineChartCount | null
+): PublishedCount {
+  if (trackingMethod(cfg) !== "type") {
+    const { n, own } = leadCount({ starlinkCount: tracked, totalCount: 0, airlineCount: chart });
+    return { basis: "tracked", count: n, ...(own ? { own } : {}) };
+  }
   const own = airlineOwnCount(cfg.code);
   if (own) return { basis: "airline", ...own };
+  // Brought to the stored chart, so the hub home, its description and the
+  // /airlines list all print the same date.
   const sum = airlineOwnTypeSum(cfg.code);
-  return sum ? { basis: "type-sum", ...sum } : { basis: "type" };
+  return sum ? { basis: "type-sum", ...chartLedTypeSum(sum) } : { basis: "type" };
 }
 
 /** What a by-type airline's fleet-list sum is a sum of. A sentence that
@@ -293,11 +305,14 @@ export function byPublishedCount<T extends { published: PublishedCount }>(rows: 
 /** The one order the hub lists its tracked airlines in, the home page's rollout
  * list and /airlines' table alike: most aircraft fitted first, by the count
  * each publishes. Two lists once kept two orders. */
-export function trackedAirlineOrder<T extends { cfg: AirlineConfig; stat: { starlink: number } }>(
-  rows: T[]
-): (T & { published: PublishedCount })[] {
+export function trackedAirlineOrder<
+  T extends { cfg: AirlineConfig; stat: Pick<PerAirlineStat, "starlink" | "operatedCount"> },
+>(rows: T[]): (T & { published: PublishedCount })[] {
   return byPublishedCount(
-    rows.map((r) => ({ ...r, published: publishedCount(r.cfg, r.stat.starlink) }))
+    rows.map((r) => ({
+      ...r,
+      published: publishedCount(r.cfg, r.stat.starlink, r.stat.operatedCount),
+    }))
   );
 }
 
@@ -336,6 +351,14 @@ export function ownCountCredit(cfg: AirlineConfig, own: AirlineOwnCount): string
   return own.reportedBy
     ? `the airline's own figure ${ownCountAsOf(own)}, as reported by`
     : `per ${cfg.name} ${ownCountAsOf(own)}`;
+}
+
+/** ownCountCredit for a row that keeps its text short: the same date and the
+ * same publisher, "Qatar's own figure as of Nov 16, 2026, per", then the link. */
+export function ownCountCreditShort(cfg: AirlineConfig, own: AirlineOwnCount): string {
+  return own.reportedBy
+    ? `${cfg.shortName}'s own figure ${ownCountAsOf(own)}, per`
+    : ownCountCredit(cfg, own);
 }
 
 /** The one figure a hub airline page sets apart, and /airlines repeats: the
@@ -496,8 +519,9 @@ function factDay(asOf: string): number {
 
 /**
  * "6 weeks old", "3 months old": the age of a count on `today` (YYYY-MM-DD),
- * in whole weeks up to eight and whole 30-day months from there, rounded
- * down. Null under LEAD_AGE_SAID_FROM_DAYS, and for a count its fact calls
+ * in whole weeks up to eight and whole calendar months from there, rounded
+ * down: a count of Sep 3 is 2 months old on Dec 2 and 3 months old on Dec 3
+ * (30-day months said "3 months" a day early). Null under LEAD_AGE_SAID_FROM_DAYS, and for a count its fact calls
  * every aircraft of a kind (`whole`): a finished set is not a running total
  * that the next install overtakes.
  */
@@ -507,7 +531,12 @@ export function leadCountAge(lead: LeadCount, today: string): string | null {
   if (!(days >= LEAD_AGE_SAID_FROM_DAYS)) return null;
   const weeks = Math.floor(days / 7);
   if (weeks <= 8) return `${weeks} weeks old`;
-  const months = Math.floor(days / 30);
+  const from = new Date(factDay(lead.asOf));
+  const to = new Date(factDay(today));
+  const months =
+    (to.getUTCFullYear() - from.getUTCFullYear()) * 12 +
+    (to.getUTCMonth() - from.getUTCMonth()) -
+    (to.getUTCDate() < from.getUTCDate() ? 1 : 0);
   return `${months} months old`;
 }
 
@@ -515,7 +544,7 @@ export const listed = (parts: string[]) =>
   parts.length > 2 ? `${parts.slice(0, -1).join(", ")} and ${parts.at(-1)}` : parts.join(" and ");
 
 const typeCount = (n: number, family: string) =>
-  `${fmt(n)} ${aircraftName(family)}${n === 1 ? "" : "s"}`;
+  `${fmt(n)} ${afterCount(aircraftName(family))}${n === 1 ? "" : "s"}`;
 
 /** "18 A321neos and 24 A330s": the counts as the source gives them. */
 export function typeSumParts(sum: AirlineOwnTypeSum): string {
@@ -547,15 +576,81 @@ export function leadCount(c: {
     : { n: c.starlinkCount, total: c.totalCount, own: null };
 }
 
-/** "Alaska counts 4 737 MAX 9s that we don't name by tail yet." */
+/** leadCount for a hub row, which counts only the aircraft the airline
+ * operates itself. Every order, share, stage and sentence about the row reads
+ * this, so no two of them can rest on different counts. */
+export function rowLead(
+  stat: Pick<PerAirlineStat, "starlink" | "total" | "operatedCount">
+): ReturnType<typeof leadCount> {
+  return leadCount({
+    starlinkCount: stat.starlink,
+    totalCount: stat.total,
+    airlineCount: stat.operatedCount,
+  });
+}
+
+/** "On our list: 105 of 348": our own count, under a chart's that leads. */
+export function onOurList(stat: Pick<PerAirlineStat, "starlink" | "total">): string {
+  return `On our list: ${fmt(stat.starlink)} of ${fmt(stat.total)}`;
+}
+
+/** "With Hawaiian A321neo & A330, Alaska's chart counts 171 of 379.": the
+ * chart over the airline's whole programme, after its figure for the aircraft
+ * it operates. Null where the two are one figure. */
+export function withPartnersSentence(
+  cfg: AirlineConfig,
+  own: AirlineChartCount,
+  whole: AirlineChartCount | null | undefined
+): string | null {
+  const partners = cfg.programmePartners?.partners.map((p) => p.label) ?? [];
+  if (!whole || partners.length === 0 || whole.total === own.total) return null;
+  return `With ${listed(partners)}, ${cfg.shortName}'s chart counts ${fmt(whole.connected)} of ${fmt(whole.total)}.`;
+}
+
+/**
+ * Whose the figures side by side are and of which day, once a chart leads one
+ * of them: "Alaska's figure is our sum of its chart's counts of
+ * Alaska-operated aircraft, as of Dec 1, 2026. United's is our count, as of
+ * Dec 30, 2026." Null while none does: every figure is then ours,
+ * of the day the page carries. An airline known by type has no count of ours
+ * and its row dates its own figure.
+ */
+export function figureDatesNote(
+  rows: ReadonlyArray<{ cfg: AirlineConfig; stat: PerAirlineStat }>
+): string | null {
+  const counted = rows.filter((r) => trackingMethod(r.cfg) !== "type" && r.stat.total > 0);
+  const led = counted.flatMap(({ cfg, stat }) => {
+    const { own } = rowLead(stat);
+    return own
+      ? [
+          `${cfg.shortName}'s figure is our sum of its chart's counts of ${cfg.shortName}-operated aircraft, ${ownCountAsOf(own)}.`,
+        ]
+      : [];
+  });
+  if (led.length === 0) return null;
+  const ours = counted
+    .filter((r) => !rowLead(r.stat).own)
+    .map(({ cfg, stat }) => `${cfg.shortName}'s is our count${ourCountDate(stat)}.`);
+  return [...led, ...ours].join(" ");
+}
+
+/** ", as of Dec 30, 2026", or nothing where our count carries no date. */
+export function ourCountDate(stat: Pick<PerAirlineStat, "countedAt">): string {
+  const at = Date.parse(stat.countedAt ?? "");
+  return Number.isNaN(at)
+    ? ""
+    : `, as of ${formatFactDate(new Date(at).toISOString().slice(0, 10))}`;
+}
+
+/** "Alaska counts 4 Boeing 737 MAX 9s that we don't name by tail yet." */
 export function unnamedSentence(cfg: AirlineConfig, c: AirlineChartCount): string | null {
   if (c.unnamed.length === 0) return null;
   return `${cfg.shortName} counts ${listed(c.unnamed.map((u) => typeCount(u.count, u.family)))} that we don't name by tail yet.`;
 }
 
 /** Why the two denominators differ, from the two lists themselves: "Alaska's
- * chart leaves out the 11 737-700s on our fleet list and counts 5 787s where
- * we list 6." */
+ * chart leaves out the 11 Boeing 737-700s on our fleet list and counts 5 Boeing
+ * 787s where we list 6." */
 export function rosterDiffSentence(cfg: AirlineConfig, c: AirlineChartCount): string | null {
   const parts = c.rosterDiff.map((d) =>
     d.chart === null
@@ -567,9 +662,9 @@ export function rosterDiffSentence(cfg: AirlineConfig, c: AirlineChartCount): st
 
 /**
  * A type the airline's chart counts more of than this site names, said both
- * ways with the chart's owner and date: "Alaska counts 4 of its 80 737 MAX 9s
- * with Starlink (its chart of Oct 26, 2026). It doesn't say which aircraft,
- * so we list none by tail yet." Null once every type's figures meet.
+ * ways with the chart's owner and date: "Alaska counts 4 of its 80 Boeing 737
+ * MAX 9s with Starlink (its chart of Oct 26, 2026). It doesn't say which
+ * aircraft, so we list none by tail yet." Null once every type's figures meet.
  */
 export function typeGapSentences(cfg: AirlineConfig, gaps: AirlineChartGaps): string | null {
   const { types } = gaps;

@@ -37,6 +37,7 @@ import {
   upsertFleetAircraft,
   upsertQatarEquipmentHistory,
 } from "../src/database/database";
+import { SHEET_DAILY_LIMIT } from "../src/database/listing-rule";
 import { createReaderFactory } from "../src/database/reader";
 import { checkOne, makeAlaskaTick } from "../src/scripts/alaska-verifier";
 import { ingestQatarSchedule } from "../src/scripts/qatar-schedule-ingester";
@@ -44,7 +45,15 @@ import { runSheetScrape } from "../src/scripts/sheet-scrape";
 import type { FleetStats } from "../src/types";
 import { createOutageBreaker } from "../src/utils/job-runner";
 import type { fetchAllSheets } from "../src/utils/utils";
-import { addFleet, addFlight, addQatarRow, makeSyntheticDb, stubPredict, utc } from "./helpers";
+import {
+  addFleet,
+  addFlight,
+  addPlane,
+  addQatarRow,
+  makeSyntheticDb,
+  stubPredict,
+  utc,
+} from "./helpers";
 
 function fleetRow(db: Database, tail: string) {
   return db
@@ -64,7 +73,7 @@ const STATS: FleetStats = {
 };
 
 describe("qatarTypeToStarlink", () => {
-  test.each<[string, "confirmed" | "negative" | null]>([
+  test.each<[string, "confirmed" | "negative" | "unknown" | null]>([
     ["Boeing 777-3DZ(ER)", "confirmed"],
     ["Boeing 777-2DZ(LR)", "confirmed"],
     ["Boeing 777-367(ER)", "confirmed"],
@@ -73,7 +82,11 @@ describe("qatarTypeToStarlink", () => {
     ["Boeing 777-FDZ", "negative"],
     ["Boeing 777-F", "negative"],
     ["Airbus A320-232", "negative"],
-    ["Airbus A321-231", "negative"],
+    // The type is unconfirmed: "unknown", so a tail once settled "negative" by
+    // the rule that called every A321 a no is unsettled again.
+    ["Airbus A321-271NX", "unknown"],
+    ["Airbus A321-253NY(LR)", "unknown"],
+    ["Airbus A321neo", "unknown"],
     ["Airbus A330-202", "negative"], // covered by the canonical family table
     ["Airbus A380-861", "negative"],
     ["Boeing 737 MAX 8", "negative"], // QR's MAX fleet is real and non-Starlink
@@ -152,6 +165,9 @@ describe("alaska-verifier checkOne", () => {
 
   function setupTarget(db: Database, airline: "AS" | "HA", tail: string, type: string) {
     addFleet(db, tail, "unknown", { airline, aircraftType: type, verifiedAt: STALE_AT });
+    // Alaska's site check reads a mainline plane only where we list it: the
+    // roster lap's unlisted planes are left out of it.
+    if (airline === "AS") addPlane(db, tail, null, { airline, aircraft: type });
     addFlight(db, tail, `${airline}123`, "SEA", Math.floor(Date.now() / 1000) + 6 * 3600, {
       arrivalAirport: "PDX",
       airline,
@@ -751,7 +767,7 @@ describe("updateDatabase roster floor", () => {
   test.each<[number, number, boolean]>([
     [30, 0, false], // 200-with-HTML body parses to 0 rows
     [100, 49, false], // just under the 50% shrink rule
-    [100, 50, true], // exactly 50% passes
+    [100, 50, true], // exactly 50% passes the floor; so many drops wait for a person
     [15, 5, true], // small roster (≤20): relative rule off
     [0, 10, true], // bootstrap on an empty roster
     [0, 0, false], // non-empty floor still applies
@@ -763,7 +779,8 @@ describe("updateDatabase roster floor", () => {
     const refusal = updateDatabase(db, 900, parsedRows(parsed), STATS, "UA");
 
     expect(refusal === null).toBe(replaced);
-    expect(sheetCount(db)).toBe(replaced ? parsed : existing);
+    const held = existing > SHEET_DAILY_LIMIT ? existing : 0;
+    expect(sheetCount(db)).toBe(replaced ? parsed + held : existing);
     expect(getMeta(db, "lastUpdated", "UA") === "OLD").toBe(!replaced);
     db.close();
   });
@@ -1051,7 +1068,7 @@ describe("resolveFlightVerdict under FR24 failure", () => {
     const reader = createReaderFactory(db)("UA");
     const now = utc("2027-06-09T12:00:00Z");
 
-    const verdict = await resolveFlightVerdict(AIRLINES.UA, reader, "9999", "2027-06-09", {
+    const verdict = await resolveFlightVerdict(AIRLINES.UA, reader, "2999", "2027-06-09", {
       now,
       lookupTail: failingLookup,
       predict: stubPredict(0),
@@ -1068,7 +1085,7 @@ describe("resolveFlightVerdict under FR24 failure", () => {
     const reader = createReaderFactory(db)("UA");
     const now = utc("2027-06-09T12:00:00Z");
 
-    const verdict = await resolveFlightVerdict(AIRLINES.UA, reader, "9999", "2027-06-09", {
+    const verdict = await resolveFlightVerdict(AIRLINES.UA, reader, "2999", "2027-06-09", {
       now,
       lookupTail: () => Promise.resolve([]),
       predict: stubPredict(0),
@@ -1085,7 +1102,7 @@ describe("resolveFlightVerdict under FR24 failure", () => {
     const reader = createReaderFactory(db)("UA");
     const now = utc("2027-06-09T12:00:00Z");
 
-    const verdict = await resolveFlightVerdict(AIRLINES.UA, reader, "9999", "2027-06-09", {
+    const verdict = await resolveFlightVerdict(AIRLINES.UA, reader, "2999", "2027-06-09", {
       now,
       lookupTail: failingLookup,
       predict: stubPredict(12),
@@ -1102,7 +1119,7 @@ describe("resolveFlightVerdict under FR24 failure", () => {
     const now = utc("2027-06-09T12:00:00Z");
 
     await expect(
-      resolveFlightVerdict(AIRLINES.UA, reader, "9999", "2027-06-09", {
+      resolveFlightVerdict(AIRLINES.UA, reader, "2999", "2027-06-09", {
         now,
         lookupTail: () => Promise.reject(new Error("db broke")),
         predict: stubPredict(0),

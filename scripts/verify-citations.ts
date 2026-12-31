@@ -43,6 +43,7 @@ import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { AIRLINES } from "../src/airlines/registry";
 import { AIRLINE_FACTS, ROLLOUT_TIMELINES, type RolloutFact } from "../src/airlines/rollout-facts";
+import { citationUserAgent } from "./citations/agent";
 import { BLOCKED_HOSTS } from "./citations/allowlist";
 import { dateSkewDays, extractPublishedDates } from "./citations/pubdate";
 import {
@@ -61,10 +62,6 @@ const MAX_DATE_SKEW_DAYS = 31;
 const REQUEST_TIMEOUT_MS = 20_000;
 const PER_HOST_DELAY_MS = 1_000;
 const CACHE_DIR = join(import.meta.dir, "..", ".citation-cache");
-// A desktop UA, because the check is "would a reader see this claim on this
-// page" — not "does this host like robots".
-const UA =
-  "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36";
 
 interface Finding {
   slug: string;
@@ -101,7 +98,7 @@ async function politeFetch(
   const res = await fetch(url, {
     redirect: "follow",
     signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
-    headers: { "User-Agent": UA, Accept: "text/html,application/xhtml+xml" },
+    headers: { "User-Agent": citationUserAgent(url), Accept: "text/html,application/xhtml+xml" },
   });
   return { status: res.status, body: await res.text(), finalUrl: res.url || url };
 }

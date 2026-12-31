@@ -67,7 +67,7 @@ describe("leg-scoped flight page share picture", () => {
     expect(yes.path).toBe(`/static/share/flight/UA2305/${date}/SBA-SFO.png`);
     expect(no.path).toBe(`/static/share/flight/UA2305/${date}/SFO-IAH.png`);
     expect(yes.alt).toStartWith("Yes");
-    expect(no.alt).toStartWith("No");
+    expect(no.alt).toMatch(/^No — |has no Starlink plane planned so far$/);
 
     // The plain page answers for both legs, so it is neither leg's yes or no,
     // and its picture is neither leg's drawing.

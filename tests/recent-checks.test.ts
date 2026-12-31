@@ -42,6 +42,7 @@ import {
   forgetCheck,
   freshAnswer,
   hubAnswerHtml,
+  hubRowLink,
   hubSeen,
   hubWords,
   inShowOrder,
@@ -58,7 +59,7 @@ import { flightLabel, labelPhrase, probTier } from "../src/components/ui/format"
 import { COUNTERS, metrics, normalizeRecentAction } from "../src/observability/metrics";
 import { createApp } from "../src/server/app";
 import { RECENT_PREFIX, RECENT_TAP_PATH } from "../src/server/recent-checks";
-import { addFleet, addFlight, addPlane, makeFreshDb, req } from "./helpers";
+import { addFleet, addFlight, addPlane, cardHeadline, makeFreshDb, req } from "./helpers";
 
 const UA = SITES.united.canonicalHost;
 const AS = SITES.alaska.canonicalHost;
@@ -413,7 +414,7 @@ describe("the change note", () => {
   test("the same aircraft, a different answer", () => {
     const unchecked: Seen = { tone: "unknown", firm: true, tails: ["N55LST"] };
     expect(changeNote(unchecked, yes("N55LST"), WHEN)).toBe(
-      "Changed since you checked on Nov 25: the aircraft hadn't been checked."
+      "Changed since you checked on Nov 25: we weren't sure yet."
     );
     const partial: Seen = { tone: "partial", firm: true, tails: ["N37529"] };
     expect(changeNote(partial, yes("N37529"), WHEN)).toBe(
@@ -604,7 +605,7 @@ describe("the list's markup", () => {
     expect(recentRowHtml(rows[1], now, false)).toContain(`href="/check-flight/UA500/${SOON}"`);
   });
 
-  test("a hub row has no page of its own to link", () => {
+  test("a hub row is no link itself: its answer brings one", () => {
     expect(recentRowHtml(rows[0], now, true)).not.toContain("<a ");
   });
 
@@ -638,8 +639,28 @@ describe("the list's markup", () => {
     );
     expect(html).toContain('aria-label="Full answer for UA500 on ua.example"');
     expect(html).toContain(">Full answer →</a>");
-    // An airline the page has no site for holds no link, whatever the list says.
-    expect(recentRowHtml({ ...kept, k: "Nobody" }, now, true, pages)).not.toContain("<a ");
+    // An airline with no site of its own: the hub's own answer page, asked as the row was.
+    const hubs = recentRowHtml({ ...kept, k: "Nobody" }, now, true, pages);
+    expect(hubs).toContain(`<a href="/check-flight/UA500/${SOON}"`);
+    expect(hubs).toContain('aria-label="Full answer for UA500"');
+  });
+
+  test("a hub row's link to the hub's own page carries its leg and type, or is none", () => {
+    const leg = { ...check("QR701", SOON, { o: "DOH", a: "JFK" }), t: "A350-1000" };
+    expect(hubRowLink("Qatar Airways", {}, leg)).toContain(
+      `href="/check-flight/QR701/${SOON}?origin=DOH&amp;destination=JFK&amp;aircraft_type=A350-1000"`
+    );
+    expect(hubRowLink(undefined, {}, check("EK215"))).toContain(
+      `href="/check-flight/EK215/${SOON}"`
+    );
+    expect(hubRowLink(undefined, {}, check("EK215"), true)).toContain("<a data-recent-open href=");
+    // A one-ended leg is no leg, as the hub's form reads it.
+    expect(hubRowLink(undefined, {}, check("EK215", SOON, { o: "DXB" }))).toContain(
+      `href="/check-flight/EK215/${SOON}"`
+    );
+    // Flight 0 and a number the address can't hold have no page.
+    expect(hubRowLink(undefined, {}, check("QR0"))).toBe("");
+    expect(hubRowLink(undefined, {}, check("<b>1"))).toBe("");
   });
 
   test("the remove button names its flight for a screen reader", () => {
@@ -867,14 +888,6 @@ const pageHtml = async (host: string, path: string) => (await get(host, path, {}
 /** The local date at `zone` of a departure, by default one seeded at now + 2 days. */
 const dateAt = (zone: string, departure = now + 2 * DAY) =>
   new Intl.DateTimeFormat("en-CA", { timeZone: zone }).format(new Date(departure * 1000));
-const plain = (html: string) =>
-  html
-    .replace(/<[^>]+>/g, "")
-    .replaceAll(" ", " ")
-    .replaceAll("&#39;", "'")
-    .replaceAll("&amp;", "&");
-const cardHeadline = (html: string) =>
-  plain(html.match(/id="flight-answer"[^>]*>.*?<h2[^>]*>(.*?)<\/h2>/s)?.[1] ?? "");
 
 describe("a row's answer", () => {
   // Each test asks for a row's answer and then for the flight page, and
@@ -887,7 +900,7 @@ describe("a row's answer", () => {
     [UA, "UA500", "America/Chicago", "", "no", now + 2 * DAY],
     [UA, "UA403", "America/Los_Angeles", "", "partial", UA403_SFO],
     [UA, "UA403", "America/Chicago", "?origin=ORD&destination=FLL", "no", UA403_ORD],
-    [AS, "AS12", "America/Los_Angeles", "", "yes", now + 2 * DAY],
+    [AS, "AS12", "America/Los_Angeles", "", "likely_yes", now + 2 * DAY],
   ];
 
   test.each(flights)(

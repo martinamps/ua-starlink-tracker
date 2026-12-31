@@ -9,12 +9,19 @@ import type {
   SheetModNote,
   WifiProvider,
 } from "../../types";
-import { AIRCRAFT_SPECS, type AircraftSpec } from "../../utils/aircraft-specs";
+import { type AircraftSpec, aircraftSpecFor, rangeMiles } from "../../utils/aircraft-specs";
 import { reportedClause } from "../../utils/reported-reason";
 import { H2, SECTION_WIDE, SkipLink, SkipTarget, TextGap } from "../layout";
 import { fmt, pct } from "../ui/format";
 import { type PipelineMap, fittingPhrase, pipelinePhrase } from "./pipeline";
-import { PROVIDER_LABEL, PROVIDER_ORDER, ProviderLegend, WIFI_CLASS } from "./providers";
+import {
+  PROVIDER_LABEL,
+  PROVIDER_ORDER,
+  ProviderLegend,
+  WIFI_CLASS,
+  legendLabels,
+  tailLabel,
+} from "./providers";
 import { HangarReplayControl } from "./replay";
 import {
   type AirlineTypeCount,
@@ -49,7 +56,9 @@ function markNote(m: TailMarks, tail: string): string {
   const fitting = fittingNow(m, tail);
   if (fitting) return ` · ${fittingPhrase(fitting)}`;
   const reported = m.reported.get(tail);
-  if (reported) return ` · sheet lists Starlink, not counted: ${reportedClause(reported)}`;
+  // "Not confirmed" only for as long as the plane's own page answers so.
+  if (reported)
+    return `${reported.unconfirmed ? " · not confirmed" : ""} · sheet lists Starlink, not counted: ${reportedClause(reported)}`;
   const row = m.pipeline.get(tail);
   if (row) return ` · ${pipelinePhrase(row.state, row.mod_location)}`;
   const doubted = m.fitting.get(tail);
@@ -57,7 +66,7 @@ function markNote(m: TailMarks, tail: string): string {
 }
 
 function tailTitle(t: FleetTail, marks?: TailMarks, labels = PROVIDER_LABEL): string {
-  return `${t.tail} · ${labels[t.provider]}${marks ? markNote(marks, t.tail) : ""}`;
+  return `${t.tail} · ${tailLabel(t, labels)}${marks ? markNote(marks, t.tail) : ""}`;
 }
 
 /** A tail's title after the tail itself: its Wi-Fi system and any mark. */
@@ -139,6 +148,7 @@ function SpecCard({ id, name, spec }: { id: string; name: string; spec: Aircraft
       </div>{" "}
     </>
   );
+  const range = rangeMiles(spec);
   return (
     <span
       id={id}
@@ -160,8 +170,7 @@ function SpecCard({ id, name, spec }: { id: string; name: string; spec: Aircraft
         {row("Seats", spec.seats)}
         {row("Wingspan", spec.wingspan_ft, "ft")}
         {row("Length", spec.length_ft, "ft")}
-        {row("Range", fmt(spec.range_mi), "mi")}
-        {row("Cruise", spec.cruise_mph, "mph")}
+        {range && row("Max range", range.value, range.unit)}
         {row("First flight", spec.first_flight)}
         {row("Engines", spec.engines)}
       </dl>{" "}
@@ -177,6 +186,7 @@ function SpecCard({ id, name, spec }: { id: string; name: string; spec: Aircraft
 
 function FamilyBlock({
   fam,
+  airline,
   marks,
   typeLink,
   typeLinks,
@@ -185,6 +195,8 @@ function FamilyBlock({
   replayable = false,
 }: {
   fam: FleetFamily;
+  /** The site's airline, whose seats the spec card gives; null on the hub. */
+  airline: string | null;
   marks: TailMarks;
   typeLink?: FleetTypeLink;
   typeLinks: Map<string, FleetTypeLink>;
@@ -193,10 +205,10 @@ function FamilyBlock({
   /** The hangar has a replay: a slot for the block's running count beside its figure. */
   replayable?: boolean;
 }) {
-  const spec = AIRCRAFT_SPECS[fam.family];
+  const spec = aircraftSpecFor(fam.family, airline);
   // The type page's own figure, as /fleet's bars give it; the squares below
   // still light only the tails named here.
-  const { n, per } = typeRowFigure(fam, airlineCounts);
+  const { n, total, per } = typeRowFigure(fam, airlineCounts);
   const name = familyLabel(fam.family, typeLinks);
   const specId = `spec-${fam.family.toLowerCase().replace(/[^a-z0-9]+/g, "-")}`;
   // One link per block, placed by CSS: beside the name on a phone, under the
@@ -236,11 +248,11 @@ function FamilyBlock({
               </>
             ) : (
               <>
-                {fmt(n)}/{fmt(fam.total)}
+                {fmt(n)}/{fmt(total)}
                 {n > 0 && (
                   <>
                     <TextGap />
-                    <span className="text-accent ml-1.5">{pct(n, fam.total)}</span>
+                    <span className="text-accent ml-1.5">{pct(n, total)}</span>
                   </>
                 )}
                 {per && (
@@ -281,6 +293,7 @@ export function familyAnchor(family: string, typeLink?: FleetTypeLink): string {
 
 export function HangarFloor({
   families,
+  airline,
   marks,
   typeLinks,
   labels = PROVIDER_LABEL,
@@ -288,6 +301,7 @@ export function HangarFloor({
   replay,
 }: {
   families: FleetFamily[];
+  airline: string | null;
   marks: TailMarks;
   typeLinks: Map<string, FleetTypeLink>;
   labels?: Record<WifiProvider, string>;
@@ -297,7 +311,8 @@ export function HangarFloor({
   replay?: HangarReplayData | null;
 }) {
   const hangarFamilies = families.filter((f) => !f.outsideProgramme);
-  const counts = providerCounts(hangarFamilies.flatMap((f) => f.tails));
+  const hangarTails = hangarFamilies.flatMap((f) => f.tails);
+  const counts = providerCounts(hangarTails);
   const { pipeline, reported } = marks;
   const fitting = new Set([...marks.fitting.values()].filter((n) => !n.unsure).map((n) => n.tail));
   // A fitting tail wears the install mark, and a reported one the verification
@@ -318,7 +333,7 @@ export function HangarFloor({
       <ProviderLegend
         className="mb-4"
         providers={PROVIDER_ORDER.filter((p) => counts[p] > 0)}
-        labels={labels}
+        labels={legendLabels(hangarTails, labels)}
         after={
           <>
             {inMod > 0 && (
@@ -349,6 +364,7 @@ export function HangarFloor({
             <FamilyBlock
               labels={labels}
               fam={fam}
+              airline={airline}
               marks={marks}
               typeLink={typeLinks.get(fam.family)}
               typeLinks={typeLinks}
@@ -403,7 +419,8 @@ export function TailRegistry({
   tailHref?: (tail: string, airline?: string) => string | null;
 }) {
   const counts = providerCounts(allTails);
-  const ownPages = allTails.length > 0 && allTails.every((t) => tailHref?.(t.tail, t.airline));
+  const paged = allTails.filter((t) => tailHref?.(t.tail, t.airline)).length;
+  const ownPages = allTails.length > 0 && paged === allTails.length;
   return (
     <section className={SECTION_WIDE}>
       {allTails.length > 0 && <SkipLink to="tail-registry-end">Skip the tail registry</SkipLink>}{" "}
@@ -412,9 +429,11 @@ export function TailRegistry({
         All {fmt(allTails.length)} aircraft. Click one{" "}
         {ownPages
           ? "for its page: Starlink status, checks and flights."
-          : "to open it on FlightAware."}
+          : paged > 0
+            ? "for its page: Starlink status, checks and flights. One we have no page for opens on FlightAware."
+            : "to open it on FlightAware."}
       </p>{" "}
-      <ProviderLegend counts={counts} labels={labels} className="mb-4" />
+      <ProviderLegend counts={counts} labels={legendLabels(allTails, labels)} className="mb-4" />
       {/* Open in the HTML, as crawlers and a page with no script read it; on a
           phone the fleet bundle folds it shut, since 1.6k rows there run
           about 20,000px. A #t-{tail} jump or a find-in-page opens it again. */}
@@ -504,8 +523,8 @@ export function TypeTailList({
                     target: "_blank",
                     rel: "nofollow noreferrer noopener",
                   })}
-              title={labels[t.provider]}
-              aria-label={`${t.tail} · ${labels[t.provider]}`}
+              title={tailLabel(t, labels)}
+              aria-label={`${t.tail} · ${tailLabel(t, labels)}`}
               data-dot={lit ? (t.provider === "starlink" ? "◉" : "◍") : undefined}
               className={lit ? "tail-sl" : "tail-dim"}
             >

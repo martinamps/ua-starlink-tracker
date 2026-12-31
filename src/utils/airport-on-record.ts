@@ -16,10 +16,11 @@
  * only: it reads the register, which no browser bundle may carry; the picker
  * gets the codes alone.
  */
+import { airportCountry } from "./airport-geo";
 import { registerCodes } from "./airport-register";
 import { isRetiredAirportCode } from "./airport-renames";
 import { searchAirports } from "./airport-search";
-import { airportTimezone, isHandPlacedAirport } from "./airport-tz";
+import { AIRPORT_TZ, airportTimezone, isHandPlacedAirport } from "./airport-tz";
 
 /** Three letters, in either case, that a hand table or the register places. */
 export function isAirportOnRecord(code: string): boolean {
@@ -37,6 +38,27 @@ export function codesOnRecordBeyondNames(): string[] {
   return registerCodes()
     .filter((code) => !isHandPlacedAirport(code) && !isRetiredAirportCode(code))
     .sort();
+}
+
+/**
+ * Of the airports an airline flies, those only the register places, sorted
+ * and once each: what the hub's flight box needs beside the hand tables
+ * (browserAirportCodes) to read "SEA CDV" as a route. Only flown ones, so a
+ * word that is also a register code ("THE CAT") stays a word there.
+ */
+export function flownBeyondHandTables(flown: Iterable<string>): string[] {
+  const codes = new Set<string>();
+  for (const code of flown) {
+    if (
+      /^[A-Z]{3}$/.test(code) &&
+      !isHandPlacedAirport(code) &&
+      !isRetiredAirportCode(code) &&
+      airportTimezone(code) !== undefined
+    ) {
+      codes.add(code);
+    }
+  }
+  return [...codes].sort();
 }
 
 let rivals: ReadonlySet<string> | null = null;
@@ -57,4 +79,38 @@ export function typedCodeRivals(): ReadonlySet<string> {
   }
   rivals = found;
   return rivals;
+}
+
+/** US zones outside the contiguous states: their ICAO codes start P or T. */
+const NOT_CONTIGUOUS =
+  /^America\/(Anchorage|Juneau|Nome|Sitka|Yakutat|Adak|Metlakatla|Puerto_Rico)$/;
+
+/**
+ * A hand-placed airport of the contiguous US, whose ICAO code is K plus its
+ * IATA code (KSFO): the rule that lets a typed K code read as its airport
+ * (icaoAirport). The hand tables alone, as the API's legs read K codes: a
+ * small field the register places often has another ICAO code (Wiscasset,
+ * ISS, is KIWI), and KISS is a word.
+ */
+export function isContiguousUsAirport(iata: string): boolean {
+  const zone = AIRPORT_TZ[iata];
+  return (
+    isHandPlacedAirport(iata) &&
+    airportCountry(iata) === "US" &&
+    zone.startsWith("America/") &&
+    !NOT_CONTIGUOUS.test(zone)
+  );
+}
+
+/**
+ * The hand-placed airports as the hub's flight box reads them
+ * (airportReaderFrom): the contiguous US's codes, a "|", the rest; sorted,
+ * space-separated. About 2 KB, in that box's bundle alone.
+ */
+export function browserAirportCodes(): string {
+  const codes = Object.keys(AIRPORT_TZ)
+    .filter((c) => !isRetiredAirportCode(c))
+    .sort();
+  const us = codes.filter(isContiguousUsAirport);
+  return `${us.join(" ")}|${codes.filter((c) => !isContiguousUsAirport(c)).join(" ")}`;
 }

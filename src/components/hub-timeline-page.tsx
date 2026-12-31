@@ -192,9 +192,21 @@ export function FactEntry({ row, filtered }: { row: HubTimelineRow; filtered: bo
               {entry.name}
             </a>
           )}
-          {entry.status === "not_starlink" && <Pill tone="neutral">{stage}</Pill>}
-          {fact.topic && <Pill tone="neutral">{fact.topic}</Pill>}
-          {fact.superseded && <Pill tone="neutral">Replaced</Pill>}
+          {entry.status === "not_starlink" && (
+            <Pill tone="neutral" wrap>
+              {stage}
+            </Pill>
+          )}
+          {fact.topic && (
+            <Pill tone="neutral" wrap>
+              {fact.topic}
+            </Pill>
+          )}
+          {fact.superseded && (
+            <Pill tone="neutral" wrap>
+              Replaced
+            </Pill>
+          )}
         </p>
         <p className={`text-sm ${fact.superseded ? "text-muted" : "text-secondary"}`}>
           {fact.fact}

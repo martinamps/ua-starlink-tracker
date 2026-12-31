@@ -16,33 +16,51 @@ import { SITES } from "../src/airlines/registry";
 import { ANSWER_TONES } from "../src/client/flight-answer";
 import {
   answerKind,
+  answerViewLine,
   checkAnyKind,
+  hubAnswerViewLine,
+  installLogVia,
   planFound,
   rowKind,
   searchAnswered,
+  statementAskStep,
 } from "../src/client/view-count";
+import { LANDING_SOURCES, homeArrival, landingSource } from "../src/observability/landing";
 import {
   COUNTERS,
+  VISIT_SOURCES,
   metrics,
   normalizeAnswerKind,
   normalizeAnswerLine,
+  normalizeCheckTripStep,
   normalizeFleetPart,
+  normalizeHomeArrival,
+  normalizeHomeStepWord,
+  normalizeInstallLogVia,
   normalizePlanFound,
   normalizePlanVia,
   normalizeRouteLineAction,
   normalizeRouteLineAnswer,
+  normalizeRouteLineMiss,
   normalizeScreenWidth,
+  normalizeStatementAskStep,
 } from "../src/observability/metrics";
 import {
   ANSWER_KINDS,
   ANSWER_LINE_SURFACES,
+  CHECK_TRIP_STEPS,
   FLEET_PARTS,
+  HOME_ARRIVALS,
+  HOME_STEP_WORDS,
+  INSTALL_LOG_VIAS,
   ROUTE_LINE_ACTIONS,
   ROUTE_LINE_ANSWERS,
+  ROUTE_LINE_MISSES,
   SCREEN_WIDTHS,
+  STATEMENT_ASK_STEPS,
 } from "../src/observability/view-words";
 import { API_RATE_LIMIT, createApp } from "../src/server/app";
-import { VIEW_TAP_PATH, readViewLine } from "../src/server/view-count";
+import { MAX_VIEW_LINE, VIEW_TAP_PATH, readViewLine } from "../src/server/view-count";
 import {
   addFleet,
   addFlight,
@@ -59,7 +77,9 @@ const HUB = SITES.airline.canonicalHost;
 const DAY = 86400;
 const now = Math.floor(Date.now() / 1000);
 const isoDay = (sec: number) => new Date(sec * 1000).toISOString().slice(0, 10);
-const SOON = isoDay(now + 2 * DAY);
+// Three days, not two: from 18:00 UTC on, a departure two days out is under 48
+// hours away, and the undated page opens on it instead of on its estimate.
+const SOON = isoDay(now + 3 * DAY);
 const FAR = isoDay(now + 40 * DAY);
 const SOON_DEP = Date.parse(`${SOON}T18:00:00Z`) / 1000;
 const BROWSER =
@@ -168,6 +188,104 @@ describe("the words", () => {
     }
   });
 
+  test("a dated no or odds answer with no route line says why, as one of the reason words", () => {
+    for (const reason of ROUTE_LINE_MISSES) {
+      expect(normalizeRouteLineMiss(reason)).toBe(reason);
+      for (const answer of ["no", "likely"] as const) {
+        const line = answerViewLine(answer, reason);
+        expect(line).toBe(`answer ${answer} ${reason}`);
+        expect(readViewLine(line)).toEqual({
+          counter: COUNTERS.FLIGHT_ANSWER_VIEW,
+          tags: { answer, reason },
+        });
+      }
+    }
+    // A line drawn, or an answer of another kind, sends the two words it always did.
+    expect(answerViewLine("no")).toBe("answer no");
+    expect(answerViewLine("likely")).toBe("answer likely");
+    expect(answerViewLine("yes", "passed")).toBe("answer yes");
+    expect(answerViewLine("unknown", "passed")).toBe("answer unknown");
+    for (const bad of [
+      "answer yes passed",
+      "answer unknown passed",
+      "answer not_found far",
+      "nodate no passed",
+      "recent likely none_likely",
+      "answer no shown",
+      "answer no Passed",
+      "answer no constructor",
+      "answer no passed far",
+      "answer no  passed",
+    ]) {
+      expect(readViewLine(bad), bad).toBeNull();
+    }
+    for (const bad of [null, undefined, "", "Passed", "constructor", "passed ", "reason"]) {
+      expect(normalizeRouteLineMiss(bad)).toBeNull();
+    }
+  });
+
+  test("a hub answer at a statement's box says its step, on the dated view", () => {
+    for (const step of STATEMENT_ASK_STEPS) {
+      expect(normalizeStatementAskStep(step)).toBe(step);
+      // Its own word list: no step reads as a route line's reason.
+      expect(normalizeRouteLineMiss(step)).toBeNull();
+      for (const answer of ANSWER_KINDS) {
+        const line = hubAnswerViewLine(answer, step);
+        expect(line).toBe(`answer ${answer} ${step}`);
+        expect(Buffer.byteLength(line)).toBeLessThanOrEqual(MAX_VIEW_LINE);
+        expect(readViewLine(line)).toEqual({
+          counter: COUNTERS.FLIGHT_ANSWER_VIEW,
+          tags: { answer, action: step },
+        });
+      }
+    }
+    for (const reason of ROUTE_LINE_MISSES) expect(normalizeStatementAskStep(reason)).toBeNull();
+    // A hub answer with no box sends the two words it always did.
+    expect(hubAnswerViewLine("likely")).toBe("answer likely");
+    for (const bad of [
+      "nodate unknown type_asked",
+      "recent unknown route_asked",
+      "answer unknown type_asked passed",
+      "answer unknown Type_asked",
+      "answer unknown type_asked ",
+      "answer unknown  type_asked",
+      "answer unknown type",
+      "answer maybe type_entered",
+    ]) {
+      expect(readViewLine(bad), bad).toBeNull();
+    }
+    for (const bad of [null, undefined, "", "type", "asked", "constructor", "type_asked "]) {
+      expect(normalizeStatementAskStep(bad)).toBeNull();
+    }
+  });
+
+  test("a hub answer's step is read from its statement's `by` and the fields the search sent", () => {
+    const q = (fields: Record<string, string>) =>
+      new URLSearchParams({ flight_number: "VS3", date: "2026-12-21", ...fields });
+    const type = { airline_statement: { answer: "needs_type", by: "aircraft_type" } };
+    const route = { airline_statement: { answer: "needs_route" } };
+    expect(statementAskStep(q({}), type)).toBe("type_asked");
+    expect(statementAskStep(q({ aircraft_type: "  " }), type)).toBe("type_asked");
+    expect(statementAskStep(q({ aircraft_type: "A350" }), type)).toBe("type_entered");
+    expect(
+      statementAskStep(q({ aircraft_type: "A330" }), {
+        airline_statement: { answer: "other_type", by: "aircraft_type" },
+      })
+    ).toBe("type_entered");
+    expect(statementAskStep(q({}), route)).toBe("route_asked");
+    expect(statementAskStep(q({ origin: "DUB" }), route)).toBe("route_asked");
+    expect(statementAskStep(q({ origin: "DUB", destination: "JFK" }), route)).toBe("route_entered");
+    // A whole-fleet statement opens no box; an answer with none (a tracked
+    // airline's, or a community page's with its optional type) is no step.
+    expect(statementAskStep(q({}), { airline_statement: { answer: "likely", by: "fleet" } })).toBe(
+      undefined
+    );
+    expect(statementAskStep(q({ aircraft_type: "A350" }), { hasStarlink: null } as never)).toBe(
+      undefined
+    );
+    expect(statementAskStep(q({ origin: "SFO", destination: "ORD" }), {})).toBe(undefined);
+  });
+
   test("a fleet list and its hangar are a part and a screen width", () => {
     expect(readViewLine("fleet narrow")).toEqual({
       counter: COUNTERS.FLEET_PAGE_VIEW,
@@ -220,9 +338,191 @@ describe("the words", () => {
     }
   });
 
-  test("every line fits the beacon's sixteen bytes", () => {
+  test("a paste-a-booking check's step is 'trip' and one of three words, its action", () => {
+    for (const action of CHECK_TRIP_STEPS) {
+      expect(readViewLine(`trip ${action}`)).toEqual({
+        counter: COUNTERS.CHECK_TRIP_STEP,
+        tags: { action },
+      });
+      expect(`trip ${action}`.length).toBeLessThanOrEqual(16);
+    }
+    expect([...CHECK_TRIP_STEPS]).toEqual(["shown", "read", "answered"]);
+    for (const bad of [
+      "trip",
+      "trip ",
+      "trip sent",
+      "trip shown narrow",
+      "trip  shown",
+      "Trip shown",
+      "shown trip",
+      "trip UA1932",
+      "trip 2026-12-18",
+      "trip constructor",
+    ]) {
+      expect(readViewLine(bad), bad).toBeNull();
+    }
+    for (const bad of [null, undefined, "", "Shown", "constructor", "shown "]) {
+      expect(normalizeCheckTripStep(bad)).toBeNull();
+    }
+  });
+
+  test("the log's view through the since-your-last-visit line adds one word, its via", () => {
+    for (const screen of SCREEN_WIDTHS) {
+      for (const via of INSTALL_LOG_VIAS) {
+        expect(readViewLine(`installs ${screen} ${via}`)).toEqual({
+          counter: COUNTERS.NEWLY_EQUIPPED_VIEW,
+          tags: { screen, via },
+        });
+        expect(`installs ${screen} ${via}`.length).toBeLessThanOrEqual(MAX_VIEW_LINE);
+      }
+    }
+    expect([...INSTALL_LOG_VIAS]).toEqual(["since"]);
+    for (const bad of [
+      "installs narrow Since",
+      "installs since narrow",
+      "installs narrow since since",
+      "installs narrow  since",
+      "installs narrow link",
+      "installs narrow 2026-12-12",
+      "installs narrow 3",
+      "loglikely narrow since",
+      "installs tall since",
+    ]) {
+      expect(readViewLine(bad), bad).toBeNull();
+    }
+    for (const bad of [null, undefined, "", "Since", "#since", "since ", "constructor"]) {
+      expect(normalizeInstallLogVia(bad)).toBeNull();
+    }
+    expect(installLogVia("#since")).toBe("since");
+    for (const hash of ["", "#", "#Since", "#since2", "#N37529", "since", "#since?x"]) {
+      expect(installLogVia(hash), hash).toBeNull();
+    }
+  });
+
+  test("a homepage visit's steps are a word and a screen width, filed under their action", () => {
+    expect(readViewLine("homeview narrow")).toEqual({
+      counter: COUNTERS.HOME_PAGE_STEP,
+      tags: { action: "shown", screen: "narrow" },
+    });
+    expect(readViewLine("homefocus wide")).toEqual({
+      counter: COUNTERS.HOME_PAGE_STEP,
+      tags: { action: "focused", screen: "wide" },
+    });
+    expect(readViewLine("hometyped narrow")?.tags).toEqual({ action: "typed", screen: "narrow" });
+    expect(readViewLine("homesent wide")?.tags).toEqual({ action: "sent", screen: "wide" });
+    expect(readViewLine("homedown narrow")?.tags).toEqual({ action: "scrolled", screen: "narrow" });
+    for (const bad of [
+      "homeview",
+      "homeview tall",
+      "homeview narrow wide",
+      "homeview  narrow",
+      "Homeview narrow",
+      "narrow homeview",
+      "home narrow",
+      "typed narrow",
+      "shown narrow",
+      "constructor narrow",
+      "toString wide",
+    ]) {
+      expect(readViewLine(bad), bad).toBeNull();
+    }
+    for (const bad of [null, undefined, "", "shown", "constructor", "__proto__", "homeview "]) {
+      expect(normalizeHomeStepWord(bad)).toBeNull();
+    }
+  });
+
+  test("a homepage step carries how the visit arrived as its source, after the screen", () => {
+    expect(readViewLine("homeview narrow search")).toEqual({
+      counter: COUNTERS.HOME_PAGE_STEP,
+      tags: { action: "shown", screen: "narrow", source: "search" },
+    });
+    expect(readViewLine("homesent wide own")?.tags).toEqual({
+      action: "sent",
+      screen: "wide",
+      source: "own",
+    });
+    // A page served before the word was sends two words: counted, with no source.
+    expect(readViewLine("homeview wide")?.tags).toEqual({ action: "shown", screen: "wide" });
+    for (const source of HOME_ARRIVALS) {
+      expect(readViewLine(`homedown wide ${source}`)?.tags.source).toBe(source);
+    }
+    for (const bad of [
+      "homeview narrow google",
+      "homeview narrow Search",
+      "homeview narrow none",
+      "homeview narrow social-reddit",
+      "homeview narrow search x",
+      "homeview narrow  search",
+      "homeview search narrow",
+      "homeview narrow constructor",
+      "homeview narrow __proto__",
+    ]) {
+      expect(readViewLine(bad), bad).toBeNull();
+    }
+    for (const bad of [null, undefined, "", "constructor", "Search", " search"]) {
+      expect(normalizeHomeArrival(bad)).toBeNull();
+    }
+  });
+
+  test("the route search under the flight form has steps of its own", () => {
+    expect(readViewLine("routefocus narrow search")).toEqual({
+      counter: COUNTERS.HOME_PAGE_STEP,
+      tags: { action: "route_focused", screen: "narrow", source: "search" },
+    });
+    expect(readViewLine("routesent wide direct")?.tags).toEqual({
+      action: "route_sent",
+      screen: "wide",
+      source: "direct",
+    });
+    // A send with a day picked, beside route_sent, so the undated are the rest.
+    expect(readViewLine("routedated narrow opensearch")?.tags).toEqual({
+      action: "route_dated",
+      screen: "narrow",
+      source: "opensearch",
+    });
+    for (const bad of [
+      "route_sent wide",
+      "routesent",
+      "routesent tall own",
+      "route narrow",
+      "route_dated wide",
+      "routedated",
+      "routedated wide 2026-12-17",
+    ]) {
+      expect(readViewLine(bad), bad).toBeNull();
+    }
+  });
+
+  test("every visit source is one homepage arrival word, a landing's own where it has one", () => {
+    for (const visit of VISIT_SOURCES) {
+      const word = homeArrival(visit);
+      expect(HOME_ARRIVALS, visit).toContain(word);
+      const landing = landingSource(visit);
+      if (landing) expect(word, visit).toBe(landing);
+    }
+    for (const landing of LANDING_SOURCES) expect(HOME_ARRIVALS).toContain(landing);
+    expect(homeArrival("own")).toBe("own");
+    expect(homeArrival("direct")).toBe("direct");
+    expect(homeArrival("none")).toBe("direct");
+    expect(homeArrival("social-reddit")).toBe("social");
+    expect(homeArrival("sister")).toBe("other");
+    expect(homeArrival("calendar")).toBe("other");
+    expect(homeArrival("not-a-word")).toBe("other");
+  });
+
+  test("every line fits the beacon's sixteen bytes; a homepage step, with its arrival, the view beacon's 32", () => {
+    for (const word of Object.keys(HOME_STEP_WORDS)) {
+      for (const screen of SCREEN_WIDTHS) {
+        for (const source of HOME_ARRIVALS) {
+          expect(`${word} ${screen} ${source}`.length).toBeLessThanOrEqual(MAX_VIEW_LINE);
+        }
+      }
+    }
     for (const word of Object.keys(ANSWER_LINE_SURFACES)) {
       for (const kind of ANSWER_KINDS) expect(`${word} ${kind}`.length).toBeLessThanOrEqual(16);
+    }
+    for (const reason of ROUTE_LINE_MISSES) {
+      expect(answerViewLine("likely", reason).length).toBeLessThanOrEqual(MAX_VIEW_LINE);
     }
     for (const part of FLEET_PARTS) {
       for (const screen of SCREEN_WIDTHS) {
@@ -297,6 +597,18 @@ describe("the count", () => {
     ],
     [
       HUB,
+      "answer unknown type_asked",
+      COUNTERS.FLIGHT_ANSWER_VIEW,
+      { airline: "all", answer: "unknown", action: "type_asked" },
+    ],
+    [
+      HUB,
+      "answer likely route_entered",
+      COUNTERS.FLIGHT_ANSWER_VIEW,
+      { airline: "all", answer: "likely", action: "route_entered" },
+    ],
+    [
+      HUB,
       "recent not_found",
       COUNTERS.FLIGHT_ANSWER_VIEW,
       { airline: "all", answer: "not_found", surface: "recent" },
@@ -311,6 +623,41 @@ describe("the count", () => {
     expect(res.headers.get("Set-Cookie")).toBeNull();
     expect(counted(counter)).toEqual([tags]);
     expect(views()).toHaveLength(1);
+  });
+
+  test.each([
+    [UA, "trip shown", { airline: "united", action: "shown" }],
+    [AS, "trip read", { airline: "alaska", action: "read" }],
+    [HUB, "trip answered", { airline: "all", action: "answered" }],
+  ])(
+    "%s %s is a paste-a-booking step: the site and the word, no view",
+    async (host, body, tags) => {
+      const res = await tap(host, body);
+      expect(res.status).toBe(202);
+      expect(await res.text()).toBe("");
+      expect(counted(COUNTERS.CHECK_TRIP_STEP)).toEqual([tags]);
+      expect(views()).toEqual([]);
+    }
+  );
+
+  test("a homepage step's longest line is counted whole, and one past the limit is dropped", async () => {
+    const lines = Object.keys(HOME_STEP_WORDS).flatMap((word) =>
+      SCREEN_WIDTHS.flatMap((screen) =>
+        HOME_ARRIVALS.map((source) => `${word} ${screen} ${source}`)
+      )
+    );
+    const longest = lines.reduce((a, b) => (Buffer.byteLength(b) > Buffer.byteLength(a) ? b : a));
+    // The figures the docs and comments give: a longer word changes them here first.
+    expect(longest).toBe("routefocus narrow opensearch");
+    expect(Buffer.byteLength(longest)).toBe(28);
+    expect(MAX_VIEW_LINE).toBe(32);
+    expect((await tap(UA, longest)).status).toBe(202);
+    expect(counted(COUNTERS.HOME_PAGE_STEP)).toEqual([
+      { airline: "united", action: "route_focused", screen: "narrow", source: "opensearch" },
+    ]);
+    const past = `homeview narrow ${"x".repeat(MAX_VIEW_LINE)}`;
+    expect((await tap(UA, past)).status).toBe(202);
+    expect(counted(COUNTERS.HOME_PAGE_STEP)).toHaveLength(1);
   });
 
   test.each([
@@ -501,11 +848,12 @@ describe("what the pages carry for the script", () => {
   });
 
   test("an undated flight page names its verdict's word, and no other page does", async () => {
-    // Here UA1932 has no route or history the undated page reads: "No Starlink
-    // history yet" is its answer. The assigned verdict's words are pinned
-    // beside that page's own tests (tests/undated-lead-unheld.test.ts).
+    // Here UA1932 has no history the undated page reads, so the model's
+    // estimate for a new number is its answer, counted as odds, as the dated
+    // card is (tests/undated-new-number.test.ts). The assigned verdict's words
+    // are pinned beside that page's own tests (tests/undated-lead-unheld.test.ts).
     const undated = jsonIsland(await html(UA, "/check-flight/UA1932"), "check-flight-undated");
-    expect(undated).toEqual({ kind: "unknown" });
+    expect(undated).toEqual({ kind: "likely" });
     for (const path of [
       `/check-flight/UA1932/${SOON}`,
       `/check-flight/UA1932/${FAR}`,
@@ -515,6 +863,38 @@ describe("what the pages carry for the script", () => {
     ]) {
       expect(await html(UA, path), path).not.toContain('id="check-flight-undated"');
     }
+  });
+
+  test("an airline homepage carries the arrival word its own request was counted under", async () => {
+    const arrival = async (host: string, headers: Record<string, string>) =>
+      (
+        await (
+          await app.dispatch(req("/", host, { headers: { "user-agent": BROWSER, ...headers } }))
+        ).text()
+      ).match(/data-arrival="([^"]*)"/g) ?? [];
+    expect(
+      await arrival(UA, { referer: "https://www.google.com/", "sec-fetch-site": "cross-site" })
+    ).toEqual(['data-arrival="search"']);
+    expect(
+      await arrival(AS, {
+        referer: "https://www.reddit.com/r/flying/",
+        "sec-fetch-site": "cross-site",
+      })
+    ).toEqual(['data-arrival="social"']);
+    expect(await arrival(UA, { "sec-fetch-site": "same-origin" })).toEqual(['data-arrival="own"']);
+    expect(await arrival(UA, { "sec-fetch-site": "none" })).toEqual(['data-arrival="direct"']);
+    expect(await arrival(UA, {})).toEqual(['data-arrival="direct"']);
+    // The hub answers in place and counts no steps.
+    expect(await arrival(HUB, { referer: "https://www.google.com/" })).toEqual([]);
+    // Nothing of the referrer is written into the page beyond the word.
+    const page = await (
+      await app.dispatch(
+        req("/", UA, {
+          headers: { "user-agent": BROWSER, referer: "https://www.google.com/search?q=zz9-secret" },
+        })
+      )
+    ).text();
+    expect(page).not.toContain("zz9-secret");
   });
 
   test("the planner marks a drawn plan, and only a plan", async () => {
@@ -547,6 +927,9 @@ describe("the browser bundles", () => {
       await bundle(HUB, "/", "hub"),
       // The homepage's, for the answers "Your flights" draws.
       await bundle(UA, "/", "home"),
+      // The paste-a-booking page's, for its check_trip.step.
+      await bundle(UA, "/check-trip", "check-trip"),
+      await bundle(HUB, "/check-trip", "check-trip"),
     ]) {
       expect(code.includes('"seen"')).toBe(true);
       expect(code.includes("webdriver")).toBe(true);

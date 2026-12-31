@@ -91,6 +91,85 @@ const StarlinkTrackerLib = (() => {
       : `${API_BASES.hub}/api/check-any-flight?${query}`;
   }
 
+  // ── the badge's link ───────────────────────────────────────────────────────
+
+  // The sites with a page per flight (/check-flight/<flight>[/<date>]): an
+  // airline's own site, where it is live and has the flight check
+  // (src/airlines/registry.ts, SITES). Hawaiian's and Qatar's own sites are
+  // not live, so the other airlines' badges stay plain. The hub's
+  // /check-flight/<flight>/<date> pages show its answer, out of search, but
+  // no badge links them: that would be an extension change of its own.
+  const FLIGHT_PAGE_HOSTS = Object.freeze({
+    UA: "unitedstarlinktracker.com",
+    AS: "alaskastarlinktracker.com",
+  });
+
+  // The link's own mark. The site counts an arrival whose address carries it,
+  // spelled exactly so and once, as `extension-link`
+  // (src/observability/metrics.ts).
+  const LINK_UTM_SOURCE = "chrome-extension";
+
+  /**
+   * A flight number as the site's permalink spells it, or null: the site's
+   * own input rules (src/airlines/flight-input.ts), so the link lands on the
+   * page with no redirect. Separators go ("UA 544", "ua-544"), zero padding
+   * goes (UA0544 → UA544), and flight 0, which no page answers, is none.
+   */
+  function permalinkFlightNumber(flightNumber) {
+    if (typeof flightNumber !== "string") return null;
+    const fn = flightNumber
+      .trim()
+      .toUpperCase()
+      .replace(/[\s\-.]/g, "")
+      .replace(/^([A-Z]+)0+(?=\d)/, "$1");
+    if (!detectCarrier(fn) || /^[A-Z]+0$/.test(fn)) return null;
+    return fn;
+  }
+
+  function isRealDate(date) {
+    if (!isValidDate(date)) return false;
+    const [y, m, d] = date.split("-").map(Number);
+    const day = new Date(Date.UTC(y, m - 1, d));
+    return day.getUTCFullYear() === y && day.getUTCMonth() === m - 1 && day.getUTCDate() === d;
+  }
+
+  /**
+   * The badge's link: the flight's page on the site that answers that
+   * airline, for the leg's own date when the page showed one, else the
+   * undated page. A leg with both airports opens on that leg, so a number
+   * that flies two legs a day shows the one the card is for. Null for an
+   * airline with no flight pages: its badge is not a link.
+   */
+  function flightPageUrl(flightNumber, date, leg) {
+    const fn = permalinkFlightNumber(flightNumber);
+    const host = fn ? FLIGHT_PAGE_HOSTS[detectCarrier(fn)] : null;
+    if (!host) return null;
+    const dated = isRealDate(date) ? `/${date}` : "";
+    const params = new URLSearchParams();
+    const scoped = legOf(leg);
+    if (scoped?.destination) {
+      params.set("origin", scoped.origin);
+      params.set("destination", scoped.destination);
+    }
+    params.set("utm_source", LINK_UTM_SOURCE);
+    return `https://${host}/check-flight/${fn}${dated}?${params}`;
+  }
+
+  /** The host a badge link opens, for its tooltip, or null. */
+  function linkHost(url) {
+    try {
+      return typeof url === "string" ? new URL(url).hostname : null;
+    } catch {
+      return null;
+    }
+  }
+
+  /** The tooltip and screen-reader text of a badge that is a link. */
+  function linkTitle(title, url) {
+    const host = linkHost(url);
+    return host ? `${title}\n\nSee this flight on ${host} (opens in a new tab).` : title;
+  }
+
   // ── flight extraction ──────────────────────────────────────────────────────
 
   // Google's Travel Impact Model link data: itinerary segments of the form
@@ -623,6 +702,27 @@ const StarlinkTrackerLib = (() => {
   // "likely" badge beats silence, below it silence beats a coin-flip badge.
   const PREDICTION_BADGE_THRESHOLD = 0.8;
 
+  // A lower bar for one kind of answer only: a United mainline flight number's
+  // own history, on a card whose own itinerary data holds that one flight
+  // (`oneFlight`, set by content.js). United's mainline odds stop near 78%, so
+  // at 80% none of them showed, and they are the only odds replayed daily
+  // against the planes that flew (src/scripts/odds-calibration.ts): flights
+  // given 60-80% flew Starlink 60-68% of the time. A fleet's or a type's share
+  // has no such test, and on a connection the figure is only the weakest leg's,
+  // so both keep the 80% bar. So does a flight number read from the card's
+  // text, which can be one leg of a connection, and so does United Express
+  // (UA3000-6379, the site's own rule in src/airlines/registry.ts): given
+  // about 70%, it flew Starlink only 52% of the time three days ahead.
+  const FLIGHT_ODDS_BADGE_THRESHOLD = 0.6;
+  const UNITED_MAINLINE_RE = /^UA0*[12]?\d{1,3}$/;
+
+  function badgeBar(claim) {
+    const ownHistory = claim.nObservations > 0 && !claim.basis && !claim.typeShare;
+    return ownHistory && claim.oneFlight === true && UNITED_MAINLINE_RE.test(claim.flightNumber)
+      ? FLIGHT_ODDS_BADGE_THRESHOLD
+      : PREDICTION_BADGE_THRESHOLD;
+  }
+
   function shouldBadge(claim) {
     if (!claim) return false;
     if (claim.status === "verified" || claim.status === "installed") return true;
@@ -630,7 +730,7 @@ const StarlinkTrackerLib = (() => {
     return (
       claim.status === "predicted" &&
       typeof claim.probability === "number" &&
-      claim.probability >= PREDICTION_BADGE_THRESHOLD &&
+      claim.probability >= badgeBar(claim) &&
       claim.predictionConfidence !== "low"
     );
   }
@@ -792,7 +892,7 @@ const StarlinkTrackerLib = (() => {
       );
     }
     if (claim.status === "installed") {
-      return `Aircraft is Starlink-equipped per fleet data${airline} — not yet verified against the airline's site.`;
+      return `Aircraft is Starlink-equipped per fleet data${airline} — not confirmed on the airline's site.`;
     }
     return `Verified Starlink WiFi${airline}: the aircraft assigned to this flight was confirmed Starlink-equipped on the airline's own site. A last-minute swap can change this.`;
   }
@@ -1018,9 +1118,15 @@ const StarlinkTrackerLib = (() => {
     TRACKED_CARRIERS,
     CACHE_TTL,
     PREDICTION_BADGE_THRESHOLD,
+    FLIGHT_ODDS_BADGE_THRESHOLD,
     detectCarrier,
     isValidDate,
     endpointFor,
+    FLIGHT_PAGE_HOSTS,
+    LINK_UTM_SOURCE,
+    permalinkFlightNumber,
+    flightPageUrl,
+    linkTitle,
     parseTimSegments,
     timCardSegments,
     legOf,

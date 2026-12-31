@@ -23,6 +23,7 @@
  */
 
 import { error as logError } from "../utils/logger";
+import { ALASKA_FLEET_TARGET } from "./alaska-fleet-target";
 import type { KnownAirlineCode } from "./registry";
 
 export interface RolloutTargetDef {
@@ -53,6 +54,11 @@ export interface RolloutTargetDef {
    * source: a target is only as current as the statement behind it, and a
    * reader has no way to tell a fresh commitment from a stale one otherwise. */
   statedOn: string;
+  /** The statement's own words for the target, copied from `source`, for a
+   * sentence that quotes the airline rather than restating its deadline:
+   * `deadline` is the end of the stated period, which can say more than the
+   * airline did ("by 2027" is not "by the end of 2027"). */
+  statedWords?: string;
   source: { title: string; url: string };
 }
 
@@ -66,16 +72,16 @@ const UA_X_2026_10_03 = {
   title: "United Airlines (@united) on X",
   url: "https://x.com/united/status/2106516734148562984",
 };
-const UA_Q1_2026 = {
-  title: "United Airlines Q1 2026 earnings release (SEC Form 8-K, Ex-99.1)",
-  url: "https://www.sec.gov/Archives/edgar/data/100517/000010051726000089/ual_erx03312026xex991.htm",
+const UA_Q3_2026 = {
+  title: "United Airlines Q3 2026 earnings release (SEC Form 8-K, Ex-99.1)",
+  url: "https://www.sec.gov/Archives/edgar/data/100517/000010051726000184/ual_erx09302026xex991.htm",
 };
 
-const AS_LAUNCH = {
-  title: "Alaska Airlines newsroom: Starlink selection announcement",
-  url: "https://news.alaskaair.com/guest-experience/alaska-airlines-to-launch-new-era-of-inflight-connectivity/",
+const AS_Q1_2026 = {
+  title: ALASKA_FLEET_TARGET.title,
+  url: ALASKA_FLEET_TARGET.url,
 };
-// The half-by-end-2026 split is NOT in the Starlink announcement above, nor in
+// The half-by-end-2026 split is NOT in the Q1 release above, nor in
 // the Q4 2025 earnings press release — it lives in Air Group's quarterly
 // supplemental decks, which restate it each quarter against a current count.
 const AS_Q2_2026_SUPPLEMENTAL = {
@@ -99,12 +105,13 @@ const ROLLOUT_TARGETS: Record<KnownAirlineCode, RolloutTargetDef[]> = {
       source: UA_X_2026_10_03,
     },
     {
-      // "Starlink installations expected fleet-wide by the end of 2027."
+      // "… available fleet-wide by the end of 2027", first said in the Q1
+      // release of April 21, 2026.
       label: "Entire fleet equipped",
       deadline: "2027-12-31",
       fractionOfTracked: 1,
-      statedOn: "2026-04-21",
-      source: UA_Q1_2026,
+      statedOn: "2026-10-20",
+      source: UA_Q3_2026,
     },
   ],
   // Rollout complete since September 2024 — nothing left to project.
@@ -129,13 +136,13 @@ const ROLLOUT_TARGETS: Record<KnownAirlineCode, RolloutTargetDef[]> = {
       source: AS_Q2_2026_SUPPLEMENTAL,
     },
     {
-      // "Alaska will start offering Starlink in 2026 and bring the technology
-      // to its entire fleet by 2027."
+      // Alaska's own words, typed once in alaska-fleet-target.ts.
       label: "Entire fleet equipped",
-      deadline: "2027-12-31",
+      deadline: ALASKA_FLEET_TARGET.deadline,
       fractionOfTracked: 1,
-      statedOn: "2025-08-20",
-      source: AS_LAUNCH,
+      statedOn: ALASKA_FLEET_TARGET.statedOn,
+      statedWords: ALASKA_FLEET_TARGET.words,
+      source: AS_Q1_2026,
     },
   ],
   // Qatar Airways has stated a 787 completion target, but its only public

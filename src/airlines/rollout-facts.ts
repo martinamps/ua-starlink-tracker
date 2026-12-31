@@ -23,6 +23,8 @@
  */
 
 import { createHash } from "node:crypto";
+import { longDate } from "../components/ui/format";
+import { ALASKA_FLEET_TARGET } from "./alaska-fleet-target";
 import { READ_FACT_ENTERED } from "./read-fact-entries";
 import type { KnownAirlineCode } from "./registry";
 
@@ -73,6 +75,10 @@ interface RolloutFactBase {
    * dated figure is the best answer a type page has — 0 included, because
    * "none connected yet, per the airline" is a real answer, not missing data. */
   officialCounts?: Readonly<Record<string, number>>;
+  /** How many of a type the airline counts in all, by slug, where `fact` states
+   * it ("24 Boeing 737-9 MAX (56 pending)" is 80). A page says "N of its M"
+   * with this M, never with our own list's. */
+  officialTotals?: Readonly<Record<string, number>>;
   /** Slugs whose `officialCounts` figure `fact` states as the whole type
    * ("all 93 Embraer 175s"). A bare count has no denominator, so without this
    * a short roster would read the count as "every one". */
@@ -120,6 +126,12 @@ interface RolloutFactBase {
    * test holds that). Set on every superseded fact, so /timeline can say which
    * entry took its place rather than just that one did. */
   replacedBy?: { asOf: string; opens: string };
+  /** True and worth a row, but not where the airline's Starlink stands (a
+   * court case, a count of its fleet, a country it doesn't work over): a
+   * flight answer and a brand's line lead with the newest current fact, and
+   * never with this. A flight answer prints the entry's `summary` too, so a
+   * court case stays out of that as well. */
+  sideNote?: true;
   /** The fact is about another service of the same release (live TV), named
    * on the airline page so its figures are not read as Starlink counts. */
   topic?: "Live TV";
@@ -237,11 +249,6 @@ export interface AirlineFactsEntry {
   negative?: "chose" | "unannounced";
   /** not_starlink only: what the airline chose or runs instead. */
   insteadOf?: string;
-  /** announced only: the airline's newest statement says installs are underway
-   * and names no aircraft in passenger service. A flight lookup then opens
-   * with that, not with "Not yet", and does not call the fact a plan; nothing
-   * is said to fly. */
-  saysUnderway?: true;
   /** announced only, where a fact here reports a trial aircraft flying
    * Starlink: the words that bound "we hold no report of an aircraft flying
    * with it" so it stays true beside that fact ("beyond the trial it began in
@@ -442,15 +449,27 @@ export const AIRLINE_FACTS: AirlineFactsEntry[] = [
         // The same release's live-TV figures, kept apart from its aircraft
         // count: a later count replaces that one, and nothing has replaced these.
         // Worded from the release's highlights (220 mainline, the same count the
-        // /live-tv FAQ gives), not its body's rounder "more than 200 airplanes".
+        // /live-tv page gives), not its body's rounder "more than 200 airplanes".
+        // Its "up to 700 flights a day" is left out: the October 9 release
+        // below gives about 900.
         topic: "Live TV",
-        fact: "United says live TV streaming on seatback screens is on board more than 220 mainline aircraft for customers in every class of service, up to 700 flights a day, with plans to reach 700 mainline planes in early 2027.",
+        fact: "United says live TV streaming on seatback screens is on board more than 220 mainline aircraft for customers in every class of service, with plans to reach 700 mainline planes in early 2027.",
         asOf: "2026-09-17",
         // The release's "early next year", typed with its year.
         goals: [{ by: "2027-04-30" }],
         source: {
           label: "United press release (PR Newswire)",
           url: "https://www.prnewswire.com/news-releases/united-teams-up-with-dish-to-broadcast-professional-and-college-football-games-live-on-starlink-enabled-seatback-screens-302882330.html",
+          by: "airline",
+        },
+      },
+      {
+        topic: "Live TV",
+        fact: "United says it has added TBS to its live TV streaming from DISH, which is now available on about 900 flights a day.",
+        asOf: "2026-10-09",
+        source: {
+          label: "United press release (PR Newswire)",
+          url: "https://www.prnewswire.com/news-releases/united-and-dish-add-playoff-baseball-to-the-live-streaming-lineup-on-airplanes-with-starlink-equipped-seatback-screens-302903749.html",
           by: "airline",
         },
       },
@@ -515,6 +534,28 @@ export const AIRLINE_FACTS: AirlineFactsEntry[] = [
         },
       },
       {
+        // The report's reading of United's tracker, so not United's own words.
+        fact: 'United\'s own Starlink tracker, updated November 9, 2026, listed its Airbus A319 and A320 fleets as "Coming soon", Air Data News reported.',
+        asOf: "2026-11-12",
+        source: {
+          label: "Air Data News",
+          url: "https://www.airdatanews.com/united-brings-starlink-to-more-than-half-its-flights-but-long-haul-fleet-still-lags/",
+          by: "report",
+        },
+        aircraftPages: ["a319", "a320"],
+      },
+      {
+        fact: "United plans to retire its Airbus A319s and A320s by 2030, its chief commercial officer said on an earnings call, as AirlineGeeks reported on October 21, 2025.",
+        asOf: "2025-10-21",
+        goals: [{ by: "2030-12-31" }],
+        source: {
+          label: "AirlineGeeks",
+          url: "https://airlinegeeks.com/2025/10/21/united-plans-a319-a320-retirement/",
+          by: "report",
+        },
+        aircraftPages: ["a319", "a320"],
+      },
+      {
         // The September 17 release's sentence on who the service is free for, kept apart so the terms carry their own date.
         fact: "United says Starlink is free for MileagePlus members in every class of service.",
         asOf: "2026-09-17",
@@ -522,6 +563,85 @@ export const AIRLINE_FACTS: AirlineFactsEntry[] = [
           label: "United press release (PR Newswire)",
           url: "https://www.prnewswire.com/news-releases/united-teams-up-with-dish-to-broadcast-professional-and-college-football-games-live-on-starlink-enabled-seatback-screens-302882330.html",
           by: "airline",
+        },
+      },
+      {
+        // The CRJ450 release's sentence on the whole fleet, kept apart from
+        // the new type's own. "Planes", not flights: the November release's
+        // half is of daily flights.
+        fact: "United says more than half of its planes have Starlink, and that it expects to complete installations by the end of 2027.",
+        asOf: "2026-12-16",
+        goals: [
+          {
+            by: "2027-12-31",
+            since: "We hold no statement from United that its whole fleet has Starlink.",
+          },
+        ],
+        source: {
+          label: "United press release (PR Newswire)",
+          url: "https://www.prnewswire.com/news-releases/uniteds-most-premium-regional-jet-takes-flight-this-month-302969689.html",
+          by: "airline",
+        },
+      },
+      {
+        // The first flight is the report's, which cites United and FlightAware;
+        // the routes are the Dec 16 release's (type-conversions.ts).
+        fact: "United's new CRJ450, a redesigned CRJ200 with Starlink Wi-Fi free for MileagePlus members, first carried passengers on Dec 18, 2026, from Chicago O'Hare to South Bend, TravelHost reported.",
+        asOf: "2026-12-23",
+        source: {
+          label: "TravelHost (Yahoo Travel)",
+          url: "https://travel.yahoo.com/flights/articles/united-launches-41-seat-chicago-013300677.html",
+          by: "report",
+        },
+        aircraftPages: ["crj-200", "crj-450"],
+      },
+      {
+        // The CRJ450 release (type-conversions.ts holds its routes and day).
+        // It gives no count of aircraft, so neither does this.
+        fact: "United said its new CRJ450, a redesigned CRJ200 with Starlink Wi-Fi free for MileagePlus members, would first fly from Chicago to South Bend and Fort Wayne, with more routes to be announced in 2027.",
+        asOf: "2026-12-16",
+        goals: [{ by: "2027-12-31" }],
+        source: {
+          label: "United press release (PR Newswire)",
+          url: "https://www.prnewswire.com/news-releases/uniteds-most-premium-regional-jet-takes-flight-this-month-302969689.html",
+          by: "airline",
+        },
+        aircraftPages: ["crj-200", "crj-450"],
+      },
+      {
+        // The Coastliner release (announced-subfleets.ts holds its service
+        // start). It names no aircraft, and no flight numbers.
+        fact: "United said its new Coastliner, an Airbus A321 for flights between Newark/New York and Los Angeles or San Francisco, comes with fast, free Starlink Wi-Fi for all MileagePlus members. It said the Coastliner may be scheduled for a small number of initial flights in early January 2027 before it begins its full schedule on January 7, 2027, and that it expected seven Coastliners in its fleet at the start of 2027 and 50 by 2029.",
+        asOf: "2026-12-17",
+        goals: [
+          {
+            by: "2027-01-07",
+            since: "We hold no statement from United that the Coastliner's full schedule began.",
+          },
+          {
+            by: "2027-04-30",
+            since:
+              "We hold no statement from United of how many Coastliners it had at the start of 2027.",
+          },
+          {
+            by: "2029-12-31",
+            since: "We hold no statement from United of how many Coastliners it has.",
+          },
+        ],
+        source: {
+          label: "United press release (PR Newswire)",
+          url: "https://www.prnewswire.com/news-releases/uniteds-new-and-exclusive-transcontinental-aircraft-takes-off-january-7-tickets-for-coastliner-on-sale-today-302971103.html",
+          by: "airline",
+        },
+        aircraftPages: ["a321neo"],
+      },
+      {
+        fact: "Air Canada Aeroplan members also get Starlink Wi-Fi free on United's Starlink aircraft, Prince of Travel reported on April 8, 2026: they add their Aeroplan number to the United booking before boarding, then sign in on board with their date of birth and confirmation code.",
+        asOf: "2026-04-08",
+        source: {
+          label: "Prince of Travel",
+          url: "https://princeoftravel.com/news/aeroplan-united-mileageplus-free-wifi/",
+          by: "report",
         },
       },
     ],
@@ -535,10 +655,9 @@ export const AIRLINE_FACTS: AirlineFactsEntry[] = [
     trackedCode: "AS",
     status: "installing",
     statusLabel: "Installing (regional done)",
-    summary:
-      "More than 40% of the Alaska Air Group fleet had Starlink as of the September 29, 2026 investor day, including every Alaska regional aircraft and Hawaiian's long-haul fleet. On Alaska's October 26, 2026 tracker, 12 737-8 MAX and 4 737-9 MAX were connected and no 737-800, 737-900 or 787 yet. In mid-December 2025, Alaska's announced E175, 737 and 787 program was expected to be complete by early 2027. Free for Atmos Rewards members via T-Mobile.",
+    summary: `More than 40% of the Alaska Air Group fleet had Starlink as of the September 29, 2026 investor day, including every Alaska regional aircraft and Hawaiian's long-haul fleet. On Alaska's December 1, 2026 tracker, 12 Boeing 737-8 MAX and 24 Boeing 737-9 MAX were connected and no 737-800, 737-900 or 787 yet. On ${longDate(ALASKA_FLEET_TARGET.statedOn)}, Alaska said of Starlink: "${ALASKA_FLEET_TARGET.words}". Free for Atmos Rewards members via T-Mobile.`,
     chartClause:
-      "On Alaska's October 26, 2026 tracker, 12 737-8 MAX and 4 737-9 MAX were connected and no 737-800, 737-900 or 787 yet",
+      "On Alaska's December 1, 2026 tracker, 12 Boeing 737-8 MAX and 24 Boeing 737-9 MAX were connected and no 737-800, 737-900 or 787 yet",
     ownFigure: {
       words: "more than 40% of the Alaska Air Group fleet",
       source:
@@ -565,7 +684,7 @@ export const AIRLINE_FACTS: AirlineFactsEntry[] = [
         goals: [
           {
             by: "2026-12-20",
-            since: "Alaska's tracker of October 26, 2026 listed no Boeing 787 as connected.",
+            since: "Alaska's tracker of December 1, 2026 listed no Boeing 787 as connected.",
           },
         ],
         source: {
@@ -601,26 +720,55 @@ export const AIRLINE_FACTS: AirlineFactsEntry[] = [
         },
       },
       {
+        fact: "Alaska said it would bring Starlink to its entire fleet, with all aircraft – regional, narrowbody and widebody – connected by 2027.",
+        asOf: "2025-08-20",
+        superseded: true,
+        replacedBy: {
+          asOf: ALASKA_FLEET_TARGET.statedOn,
+          opens: "Alaska said of Starlink on its fleet",
+        },
+        source: {
+          label: "Alaska Airlines newsroom — Starlink selection announcement",
+          url: "https://news.alaskaair.com/guest-experience/alaska-airlines-to-launch-new-era-of-inflight-connectivity/",
+          by: "airline",
+        },
+      },
+      {
+        // Alaska's own finish date, in its own words (alaska-fleet-target.ts).
+        fact: `Alaska said of Starlink on its fleet: "${ALASKA_FLEET_TARGET.words}".`,
+        asOf: ALASKA_FLEET_TARGET.statedOn,
+        goals: [{ by: ALASKA_FLEET_TARGET.deadline }],
+        source: {
+          label: ALASKA_FLEET_TARGET.title,
+          url: ALASKA_FLEET_TARGET.url,
+          by: "airline",
+        },
+      },
+      {
         // "Now live" is all the source says about the start; the old wording's
         // December 2025 date was read off the article's own dateline, and its
         // past-tense narration of 2026 outran a source published in 2025.
-        fact: "Alaska's announced Starlink scope is its Boeing 787s, Boeing 737s, and Embraer E175s. In mid-December 2025 the service went live with the first four E175s flying, and Starlink was then expected to debut on the 737s in early 2026 and the 787s later in 2026, with the project complete by early 2027.",
+        // The 737/787 timing is the blog's own expectation ("we can
+        // expect"), quoting no one at Alaska, so the words name it. Its
+        // "complete by early 2027" is left out: a second finish date beside
+        // Alaska's own (alaska-fleet-target.ts), and no one's at Alaska.
+        fact: "Alaska's announced Starlink scope is its Boeing 787s, Boeing 737s, and Embraer E175s. In mid-December 2025 the service went live with the first four E175s flying, and One Mile at a Time then expected Starlink to debut on the 737s in early 2026 and the 787s later in 2026.",
         asOf: "2025-12-15",
         goals: [
           {
             by: "2026-04-30",
             since:
-              "Alaska's tracker of October 26, 2026 listed 12 Boeing 737-8 MAX and 4 Boeing 737-9 MAX as connected.",
+              "Alaska's tracker of December 1, 2026 listed 12 Boeing 737-8 MAX and 24 Boeing 737-9 MAX as connected.",
           },
           {
             by: "2026-12-31",
-            since: "Alaska's tracker of October 26, 2026 listed no Boeing 787 as connected.",
+            since: "Alaska's tracker of December 1, 2026 listed no Boeing 787 as connected.",
           },
-          { by: "2027-04-30" },
         ],
         source: {
           label: "One Mile at a Time",
           url: "https://onemileatatime.com/news/alaska-airlines-free-starlink-wi-fi/",
+          by: "report",
         },
         aircraftPages: ["787"],
       },
@@ -668,6 +816,33 @@ export const AIRLINE_FACTS: AirlineFactsEntry[] = [
           "787": 0,
         },
         officialAll: ["e175"],
+        superseded: true,
+        replacedBy: {
+          asOf: "2026-12-01",
+          opens: "Alaska's Starlink installation tracker shows 171",
+        },
+      },
+      {
+        // The December 1 chart, as the daily tracker job stored it and the
+        // hub's Alaska page already words it (chart-fact.ts). The chart's
+        // percentage is not stored, so the sum of its rows stands in.
+        fact: "Alaska's Starlink installation tracker shows 171 of 379 aircraft equipped when its rows are added up: all 93 Embraer 175s, all 18 Airbus A321-200neo and all 24 Airbus A330 aircraft, plus 12 Boeing 737-8 MAX (8 pending) and 24 Boeing 737-9 MAX (56 pending). No Boeing 737-800, 737-900 or Boeing 787 was connected yet.",
+        asOf: "2026-12-01",
+        source: {
+          label: "Alaska Airlines newsroom — Starlink tracker",
+          url: "https://news.alaskaair.com/alaska-airlines-wifi-connectivity/",
+        },
+        aircraftPages: ["e175", "737-max-8", "737-max-9", "737-800", "737-900", "787"],
+        officialCounts: {
+          e175: 93,
+          "737-max-8": 12,
+          "737-max-9": 24,
+          "737-800": 0,
+          "737-900": 0,
+          "787": 0,
+        },
+        officialTotals: { "737-max-8": 20, "737-max-9": 80 },
+        officialAll: ["e175"],
       },
     ],
   },
@@ -682,7 +857,7 @@ export const AIRLINE_FACTS: AirlineFactsEntry[] = [
     statusLabel: "Complete (Airbus fleet)",
     chartClause: "Alaska's tracker, December 1, 2026",
     summary:
-      "Every A330 and A321neo has Starlink (Alaska's tracker, December 1, 2026). Hawaiian does not plan to offer connectivity on its 717 interisland jets. It was the first major U.S. carrier to debut Starlink, and its September 2024 release called it the first major airline to offer Starlink at no cost.",
+      "Every A330 and A321neo has Starlink (Alaska's tracker, December 1, 2026). The 717 interisland jets have no Wi-Fi. Alaska said on July 21, 2026 that 737-800s with Starlink would replace them. It was the first major U.S. carrier to debut Starlink, and its September 2024 release called it the first major airline to offer Starlink at no cost.",
     facts: [
       {
         fact: "Hawaiian completed Starlink installation across its 24 A330s, having become the first major U.S. carrier to debut Starlink in February 2024 on its A321neos. Per the same release, it was also the first major airline to offer travelers Starlink at no cost.",
@@ -743,13 +918,23 @@ export const AIRLINE_FACTS: AirlineFactsEntry[] = [
           {
             by: "2026-12-20",
             since:
-              "Alaska's tracker of October 26, 2026 listed all 24 Airbus A330 aircraft as connected. For the Boeing 787s, see Alaska Airlines.",
+              "Alaska's tracker of December 1, 2026 listed all 24 Airbus A330 aircraft as connected. For the Boeing 787s, see Alaska Airlines.",
           },
         ],
         source: {
           label: "AirlineGeeks",
           url: "https://airlinegeeks.com/2026/06/25/alaska-hawaiian-expand-starlink-wifi-to-around-150-aircraft/",
           by: "report",
+        },
+      },
+      {
+        fact: "Alaska said Hawaiian-branded Boeing 737-800s with free Starlink Wi-Fi will replace Hawaiian's Boeing 717s on neighbor island flights, and that its goal is to begin the change in 2028.",
+        asOf: "2026-07-21",
+        goals: [{ by: "2028-12-31" }],
+        source: {
+          label: "Alaska Airlines press release (PR Newswire)",
+          url: "https://www.prnewswire.com/news-releases/alaska-airlines-inc-selects-737-800s-to-strengthen-hawaiian-airlines-neighbor-island-service-enhancing-the-guest-experience-and-increasing-capacity-302831270.html",
+          by: "airline",
         },
       },
       {
@@ -845,6 +1030,33 @@ export const AIRLINE_FACTS: AirlineFactsEntry[] = [
           by: "report",
         },
       },
+      {
+        fact: "All of Qatar Airways' Boeing 787s, the 787-8s and the 787-9s, have Starlink, One Mile at a Time reported on December 23, 2026. The article names no source, and we hold no word from Qatar that the 787-9s are finished.",
+        asOf: "2026-12-23",
+        source: {
+          label: "One Mile at a Time",
+          url: "https://onemileatatime.com/news/qatar-airways-free-starlink-wi-fi/",
+          by: "report",
+        },
+      },
+      {
+        fact: "Qatar Airways' first A321LR has Starlink installed ahead of entering service, One Mile at a Time reported on December 23, 2026. The article names no source, and we hold no word on it from Qatar.",
+        asOf: "2026-12-23",
+        source: {
+          label: "One Mile at a Time",
+          url: "https://onemileatatime.com/news/qatar-airways-free-starlink-wi-fi/",
+          by: "report",
+        },
+      },
+      {
+        fact: "Only Privilege Club members get Qatar Airways' free Starlink Wi-Fi for the entire flight, AwardWallet reported on August 6, 2026; other passengers get 45 minutes free. On flights to China, Hong Kong and Japan, it said, all passengers can use it without signing in.",
+        asOf: "2026-08-06",
+        source: {
+          label: "AwardWallet",
+          url: "https://awardwallet.com/airlines/qatar-airways-wifi/",
+          by: "report",
+        },
+      },
     ],
   },
 
@@ -856,11 +1068,13 @@ export const AIRLINE_FACTS: AirlineFactsEntry[] = [
     iata: "EK",
     status: "installing",
     statusLabel: "Installing",
+    // It opens the page, so it is short. The plan keeps its month and the past
+    // tense: a summary has no goal to hang a note on.
     summary:
-      "Emirates had Starlink on 84 Boeing 777s and A380s as at December 1, 2026, by its own count, which gave no split between the two types. The newest split we hold is 33 Boeing 777s and three A380s, reported on July 2, 2026. Installs began in November 2025, when Emirates said it would equip all 232 of its 777s and A380s by mid-2027. Free in every cabin, no login.",
+      "Emirates had Starlink on 84 Boeing 777s and A380s on December 1, 2026. On July 2 it was 33 Boeing 777s and three A380s. In November 2025 it planned all 232 jets by mid-2027. Free in every cabin, no login.",
     facts: [
       {
-        fact: "Emirates began Starlink installs on its Boeing 777s in November 2025, and said then that it would equip its entire in-service fleet of 232 777s and A380s by mid-2027, at roughly 14 aircraft per month, with installation on the A380 fleet commencing in February 2026. Access is free in all cabins with no payment or Skywards login required.",
+        fact: "Emirates began Starlink installs on its Boeing 777s in November 2025, and said then that it would equip its entire in-service fleet of 232 Boeing 777s and A380s by mid-2027, at roughly 14 aircraft per month, with installation on the A380 fleet commencing in February 2026. Access is free in all cabins with no payment or Skywards login required.",
         asOf: "2025-11",
         goals: [
           {
@@ -907,22 +1121,20 @@ export const AIRLINE_FACTS: AirlineFactsEntry[] = [
         superseded: true,
         replacedBy: {
           asOf: "2026-07-02",
-          opens: "Emirates' Starlink service was available on 33 Boeing 777",
+          opens: "Emirates said on July 2, 2026, that Starlink was on 33 Boeing 777s",
         },
       },
       {
-        // A Zawya item bylined "Staff Writer, WAM (Emirates News Agency)". Not
-        // shown to be the text of a release of Emirates' own, so it is worded
-        // as a report: emirates.com was not read. Current beside the December
-        // count because it is the newest split by type: no later source here
-        // gives one.
-        fact: "Emirates' Starlink service was available on 33 Boeing 777 aircraft and three Airbus A380s when it passed one million customer connections, with more aircraft with Starlink taking flight every week, Zawya reported in an item bylined to WAM, the Emirates News Agency.",
+        // Emirates' own release. Current beside the December count because it
+        // is the newest split by type: no later source here gives one.
+        fact: "Emirates said on July 2, 2026, that Starlink was on 33 Boeing 777s and three Airbus A380s, with more than 60 Starlink-equipped Emirates flights taking off every day, as customers passed one million connections.",
         asOf: "2026-07-02",
         source: {
-          label: "Zawya",
-          url: "https://www.zawya.com/en/business/aviation/emirates-records-1mln-starlink-wi-fi-connections-on-flights-dfvvx6ch",
-          by: "report",
-          secondHand: true,
+          label: "Emirates media centre",
+          url: "https://www.emirates.com/media-centre/one-million-connections-and-counting-emirates-customers-embrace-starlink-wi-fi/",
+          by: "airline",
+          mirror:
+            "https://web.archive.org/web/20260709082447/https://www.emirates.com/media-centre/one-million-connections-and-counting-emirates-customers-embrace-starlink-wi-fi/",
         },
       },
       {
@@ -937,11 +1149,11 @@ export const AIRLINE_FACTS: AirlineFactsEntry[] = [
         superseded: true,
         replacedBy: {
           asOf: "2026-10-26",
-          opens: "Emirates has introduced Starlink on 65 aircraft",
+          opens: "In October 2026, Emirates had Starlink on 65 aircraft",
         },
       },
       {
-        fact: "Emirates has introduced Starlink on 65 aircraft and plans to add the service to between 10 and 12 aircraft a month, Deputy President and Chief Commercial Officer Adnan Kazim told CNBC Arabia.",
+        fact: "In October 2026, Emirates had Starlink on 65 aircraft, Deputy President and Chief Commercial Officer Adnan Kazim told CNBC Arabia. The plan then was to add it to between 10 and 12 aircraft a month.",
         asOf: "2026-10-26",
         source: {
           label: "Gulf News",
@@ -1006,7 +1218,7 @@ export const AIRLINE_FACTS: AirlineFactsEntry[] = [
     // the derived "Yes — Rollout Under Way" would imply a fleet you can plan around.
     headline: "Does Lufthansa Have Starlink? Just Started — First Aircraft Flying",
     summary:
-      "Lufthansa flew its first Starlink flight on August 19, 2026 (A320neo D-AINM, Frankfurt–Rome), and said then that it planned a group-wide rollout to some 850 aircraft by 2029. First aircraft followed at Austrian (A320neo OE-LXF) in September 2026, SWISS (A320neo HB-JDM) on September 28, 2026 and Brussels Airlines (A320neo OO-SBA) on November 9, 2026. On November 11, 2026, Lufthansa said its A350-1000 D-AIFA would be the group's first long-haul aircraft with it, from its first scheduled flight on December 3, 2026. On December 4, 2026, Lufthansa said D-AIFA had flown its inaugural scheduled passenger flight, Munich to Tokyo, and that the aircraft features Lufthansa Group Wi-Fi powered by Starlink.",
+      "Lufthansa flew its first Starlink flight on August 19, 2026 (A320neo D-AINM, Frankfurt–Rome), and said then that it planned a group-wide rollout to some 850 aircraft by 2029. First aircraft followed at Austrian (A320neo OE-LXF) in September 2026, SWISS (A320neo HB-JDM) on September 28, 2026 and Brussels Airlines (A320neo OO-SBA) on November 9, 2026. Long-haul service started December 3, 2026 on Lufthansa A350-1000 D-AIFA; on December 17, 2026, Lufthansa Group said it expected more than 20 long-haul A350 and A330 aircraft in the first half of 2027, around 50 and more than a third of its roughly 850-aircraft fleet by the end of 2027, and A380 and 747-8 installs starting in the second half of 2027.",
     aliases: [
       "austrian",
       "swiss",
@@ -1020,7 +1232,8 @@ export const AIRLINE_FACTS: AirlineFactsEntry[] = [
     ],
     // The last six are named once by the group, in its August 10, 2026
     // release, as preparing to roll Starlink out; no page read reports an
-    // aircraft of theirs flying with it, so each stands as announced. Each
+    // aircraft of theirs flying with it, so each stands as announced. Eurowings
+    // has since spoken for itself, so its plan isn't called the group's. Each
     // code is the brand's own: flights another airline flies for one of them
     // under that code get the same airline-wide line, never a flight answer.
     brandCodes: {
@@ -1037,7 +1250,6 @@ export const AIRLINE_FACTS: AirlineFactsEntry[] = [
         name: "Eurowings",
         alias: "eurowings",
         standing: { status: "announced", statusLabel: "Announced" },
-        namedByGroup: true,
       },
       WK: {
         name: "Edelweiss",
@@ -1065,6 +1277,32 @@ export const AIRLINE_FACTS: AirlineFactsEntry[] = [
       },
     },
     facts: [
+      {
+        fact: "Lufthansa Group said on December 17, 2026 that it expected more than 20 long-haul Airbus A350 and A330 aircraft across Lufthansa, Edelweiss, Brussels Airlines and Discover Airlines to have Starlink in the first half of 2027 (including up to six A330s at Brussels Airlines and Discover Airlines, with SWISS A330s and ITA Airways A350s to follow). By the end of 2027, it said it expected around 50 A350 and A330 aircraft equipped, A380 and 747-8 installs starting in the second half of 2027, and more than one-third of its roughly 850-aircraft fleet connected, free for Miles & More members and Travel ID users.",
+        asOf: "2026-12-17",
+        goals: [{ by: "2027-06-30" }, { by: "2027-12-31" }],
+        // The newest word on Edelweiss, Discover and ITA too. Brussels
+        // Airlines has its own, with its count of aircraft.
+        brands: ["LH", "WK", "4Y", "AZ"],
+        source: {
+          label: "Lufthansa Group newsroom",
+          url: "https://newsroom.lufthansagroup.com/en/lufthansa-group-wi-fi-powered-by-starlink-takes-off-on-long-haul-flights/",
+          by: "airline",
+        },
+      },
+      {
+        // In German: "Es ist geplant, dass die Umrüstung der Eurowings-Flotte
+        // Ende 2027 startet, beginnend mit der neo-Flotte".
+        fact: "A Eurowings spokesperson told echo24, in a report of November 6, 2026, that fitting Starlink to the Eurowings fleet was planned to start at the end of 2027, beginning with its Airbus neo aircraft.",
+        asOf: "2026-11-06",
+        goals: [{ by: "2027-12-31" }],
+        brands: ["EW"],
+        source: {
+          label: "echo24 (in German)",
+          url: "https://www.echo24.de/verbraucher/ultraschnelles-internet-eurowings-verraet-wann-technik-zum-einsatz-kommt-stabile-verbindung-starlink-94577437.html",
+          by: "report",
+        },
+      },
       {
         // Internal letter, not a company announcement; Lufthansa declined to add
         // anything. It doesn't say how access will be charged, so neither do we.
@@ -1123,8 +1361,10 @@ export const AIRLINE_FACTS: AirlineFactsEntry[] = [
         goals: [
           {
             by: "2026-12-31",
+            // Dated, not "the newest word": Lufthansa's own December 4 release
+            // came after the letter (it speaks of D-AIFA, not of the pace).
             since:
-              "The newest word we hold is an internal Lufthansa Airlines board letter, reported on November 20, 2026, saying ten more aircraft a month were to get Starlink.",
+              "An internal Lufthansa Airlines board letter, reported on November 20, 2026, said ten more aircraft a month were to get Starlink.",
           },
           { by: "2029-12-31" },
         ],
@@ -1206,6 +1446,16 @@ export const AIRLINE_FACTS: AirlineFactsEntry[] = [
           url: "https://newsroom.lufthansagroup.com/en/new-lufthansa-group-collaboration-with-starlink-high-speed-internet-on-all-fleets-across-all-airlines/",
         },
       },
+      {
+        fact: "SWISS said on September 28, 2026 that its Starlink Wi-Fi is free for Miles & More members and Travel ID users, across all travel classes, from gate to gate.",
+        asOf: "2026-09-28",
+        brands: ["LX"],
+        source: {
+          label: "SWISS newsroom",
+          url: "https://newsroom.swiss.com/en/from-gate-to-gate-always-online-iseltwald-launches-with-high-speed-internet-powered-by-starlink/",
+          by: "airline",
+        },
+      },
     ],
   },
   {
@@ -1219,14 +1469,15 @@ export const AIRLINE_FACTS: AirlineFactsEntry[] = [
     shortName: "British Airways",
     iata: "BA",
     status: "installing",
-    statusLabel: "Installing; British Airways gives no count",
-    // British Airways' own words only, from its March 19, 2026 media centre
-    // release: it has published no count of equipped aircraft since,
-    // so neither a count nor a "Yes" can be printed. No year of ours either:
-    // "within the next two years" names no finish date.
+    statusLabel: "Installing; 787-8s and A350-1000s done",
+    // British Airways has published no count of equipped aircraft since its
+    // March 19, 2026 media centre release, and the press report below names
+    // tails but prints no total, so neither a count nor a "Yes" can be
+    // printed. No year of ours either: "within the next two years" names no
+    // finish date.
     headline: "Does British Airways Have Starlink? Installing Fleet-Wide",
     summary:
-      "British Airways said on March 19, 2026 that it was fitting Starlink to its 787-8 fleet and that its whole fleet of more than 300 aircraft, not BA Cityflyer, would have it within two years, free in every cabin. We hold no count of fitted aircraft from British Airways. The IAG deal (announced November 2025) covers 500+ aircraft, including Aer Lingus and Iberia.",
+      "British Airways said on March 19, 2026 that it was fitting Starlink to its 787-8 fleet and that its whole fleet of more than 300 aircraft, not BA Cityflyer, would have it within two years, free in every cabin. A report citing its Wi-Fi pages, checked November 9, 2026, says you log in with a British Airways Club or partner frequent flyer account. A press report of December 12, 2026 put it on all its 787-8s and A350-1000s and on 14 of its 16 Boeing 777-300s, naming each aircraft. The IAG deal (announced November 2025) covers 500+ aircraft, including Aer Lingus and Iberia.",
     aliases: ["british-airways", "vueling", "level"],
     ownBrand: { alias: "british-airways" },
     // IAG's deal is the one word held for Vueling and for LEVEL; nothing
@@ -1306,6 +1557,56 @@ export const AIRLINE_FACTS: AirlineFactsEntry[] = [
           by: "airline",
         },
       },
+      {
+        // British Airways itself still gives no count. This is a press report
+        // that names each fitted tail: 12 787-8s (G-ZBJA to G-ZBJM, no L), 14
+        // 777-300s (G-STBA to G-STBN) and 18 A350-1000s (G-XWBA to G-XWBS, no
+        // Q). It prints no total, and calls the 787-8 fleet both "eight" and
+        // the 12 it lists, so no count is held: 44 would be our arithmetic.
+        fact: "As of December 12, 2026, British Airways had Starlink on its entire Boeing 787-8 fleet, the last being G-ZBJE, on all 18 of its Airbus A350-1000s and on 14 of its 16 Boeing 777-300s, with the last two 777-300s expected within a week.",
+        asOf: "2026-12-12",
+        goals: [
+          {
+            by: "2026-12-19",
+            since: "We hold no later report that British Airways has fitted the last two.",
+          },
+        ],
+        brands: ["BA"],
+        source: {
+          label: "Paddle Your Own Kanoo",
+          url: "https://www.paddleyourownkanoo.com/2026/12/12/british-airways-has-now-installed-superfast-starlink-wi-fi-on-its-entire-boeing-787-8-dreamliner-fleet/",
+          by: "report",
+        },
+      },
+      {
+        // "Entire fleet" and "every cabin" say nothing of where it works, and
+        // British Airways flies to China and India.
+        fact: "British Airways says Starlink works over oceans and around the poles, but that it currently has no service over countries including China, Russia, India and North Korea, Aviation Wire reported.",
+        asOf: "2026-12-27",
+        sideNote: true,
+        brands: ["BA"],
+        source: {
+          label: "Aviation Wire (Japanese)",
+          url: "https://www.aviationwire.jp/archives/357420",
+          secondHand: true,
+          by: "report",
+        },
+      },
+      {
+        // The March 2026 release names no login, and Airliner World's review of
+        // September 26, 2026 met none. This report, Opodo (November 23) and
+        // others since describe one. British Airways' own page does not open
+        // for us, so the words stay the report's.
+        fact: "British Airways' Starlink Wi-Fi is free in every cabin for members of The British Airways Club or a partner airline's frequent flyer programme, Reward Flight Finder reported, citing British Airways' own Wi-Fi pages as checked on November 9, 2026. You log in with those details. Joining the Club is free, and members of a partner programme add their number to the booking before they fly.",
+        asOf: "2026-11-09",
+        brands: ["BA"],
+        source: {
+          label: "Reward Flight Finder",
+          url: "https://rewardflightfinder.com/news-and-advice/british-airways-to-roll-out-free-wifi-on-all-flights-with-space-x-s-starlink",
+          secondHand: true,
+          by: "report",
+        },
+      },
     ],
   },
   {
@@ -1383,8 +1684,9 @@ export const AIRLINE_FACTS: AirlineFactsEntry[] = [
       "Free Starlink in every cabin on all eight A321XLRs (completed November 12, 2026) and on several A350s and A330s. First flight June 23, 2026 (A330-300 EC-MAA, Madrid to Sao Paulo); part of IAG's 500+ aircraft Starlink deal.",
     facts: [
       {
-        fact: "Iberia Express starts installing Starlink on its first aircraft in the coming days and expects to equip 16 of its Airbus A321neo and A320ceo within two months, free for every passenger regardless of cabin, on routes linking Madrid with the Canary and Balearic Islands.",
+        fact: "Iberia Express said on November 18, 2026 that it was about to start installing Starlink on its first aircraft and expected to equip 16 of its Airbus A321neo and A320ceo within two months of that date, free for every passenger regardless of cabin, on routes linking Madrid with the Canary and Balearic Islands.",
         asOf: "2026-11-18",
+        goals: [{ by: "2027-01-18" }],
         source: {
           label: "Europa Press",
           url: "https://www.europapress.es/economia/noticia-iberia-express-inicia-instalacion-conexion-starlink-espera-transformar-16-aviones-dos-meses-20261118115042.html",
@@ -1416,8 +1718,15 @@ export const AIRLINE_FACTS: AirlineFactsEntry[] = [
         },
       },
       {
-        fact: "IAG announced a partnership to implement Starlink-enabled high-speed Wi-Fi on Aer Lingus, British Airways, Iberia, LEVEL and Vueling aircraft, more than 500 across the group, with the first aircraft due to go live in early 2026.",
+        fact: "On November 6, 2025 IAG announced a partnership to implement Starlink-enabled high-speed Wi-Fi on Aer Lingus, British Airways, Iberia, LEVEL and Vueling aircraft, more than 500 across the group, with the first aircraft then due to go live in early 2026.",
         asOf: "2025-11-06",
+        goals: [
+          {
+            by: "2026-04-30",
+            since:
+              "Iberia's first aircraft with Starlink, Airbus A330-300 EC-MAA, left Madrid for Sao Paulo on June 23, 2026.",
+          },
+        ],
         source: {
           label: "Head for Points (reporting IAG's 6 November 2025 release)",
           url: "https://www.headforpoints.com/2025/11/06/british-airways-starlink-wifi-deal/",
@@ -1493,17 +1802,35 @@ export const AIRLINE_FACTS: AirlineFactsEntry[] = [
     iata: "SK",
     status: "installing",
     // Still `installing`: the A320neos are done, the other types are not.
-    statusLabel: "A320neo fleet done",
+    statusLabel: "A320neo fleet done, first A350",
     summary:
-      "All 81 A320neos, around 70% of the SAS fleet, had Starlink as of September 1, 2026, when SAS said further installations, on the remaining aircraft types, were planned before the end of 2026. We hold no later statement from SAS that another type has it. Free gate-to-gate for EuroBonus members.",
+      "All 81 A320neos, around 70% of the SAS fleet, had Starlink as of September 1, 2026, when SAS said further installations, on the remaining aircraft types, were planned before the end of 2026. On December 8, 2026 SAS said its first A350 had completed its Starlink installation. Free gate-to-gate for EuroBonus members; SAS said in March 2026 that customers of the mobile operator 3 would get it free too.",
     facts: [
+      {
+        // SAS said it in a post on X, which turns automated readers away; its
+        // newsroom carries no release of it. Drive Tesla Canada quotes the
+        // post word for word: "Our first A350 has completed its Starlink
+        // installation and has landed safely in San Francisco. A major
+        // milestone as we bring fast, seamless connectivity to our long-haul
+        // fleet. Free WiFi for EuroBonus members, brought to you by 3." One
+        // aircraft, so the A350 is not called a Starlink type anywhere.
+        fact: "SAS said on December 8, 2026 that its first A350 had completed its Starlink installation and landed in San Francisco, a milestone as it brings connectivity to its long-haul fleet, with free Wi-Fi for EuroBonus members.",
+        asOf: "2026-12-08",
+        source: {
+          label: "Drive Tesla Canada",
+          url: "https://driveteslacanada.ca/news/sas-starlink-first-airbus-a350-long-haul/",
+          secondHand: true,
+          by: "report",
+        },
+      },
       {
         fact: "SAS went live with Starlink on March 24, 2026, the first airline in Europe to introduce it on an Airbus A320, rolling out across the A320 fleet first, with additional aircraft types then due to follow later in 2026, subject to regulatory approvals.",
         asOf: "2026-03-24",
         goals: [
           {
             by: "2026-12-31",
-            since: "We hold no later statement from SAS that another aircraft type has Starlink.",
+            since:
+              "SAS said on December 8, 2026 that its first A350 had completed its Starlink installation.",
           },
         ],
         source: {
@@ -1530,7 +1857,8 @@ export const AIRLINE_FACTS: AirlineFactsEntry[] = [
         goals: [
           {
             by: "2026-12-31",
-            since: "We hold no later statement from SAS that another aircraft type has Starlink.",
+            since:
+              "SAS said on December 8, 2026 that its first A350 had completed its Starlink installation.",
           },
         ],
         statedCount: {
@@ -1544,6 +1872,15 @@ export const AIRLINE_FACTS: AirlineFactsEntry[] = [
           url: "https://www.sasgroup.net/newsroom/press-releases/2026/sas-completes-starlink-installation-across-entire-airbus-a320neo-fleet-in-just-six-months/",
         },
       },
+      {
+        fact: "SAS said on March 20, 2026 that EuroBonus members, newly enrolled ones included, and customers of the mobile operator 3, its partner in Denmark and Sweden, would get free Wi-Fi on its aircraft with Starlink.",
+        asOf: "2026-03-20",
+        source: {
+          label: "SAS Group press release",
+          url: "https://www.sasgroup.net/newsroom/press-releases/2026/sas-enters-strategic-partnership-with-3/",
+          by: "airline",
+        },
+      },
     ],
   },
   {
@@ -1554,7 +1891,7 @@ export const AIRLINE_FACTS: AirlineFactsEntry[] = [
     status: "installing",
     statusLabel: "Installing",
     summary:
-      "WestJet says its Wi-Fi presented by TELUS is on over 100 737s (help page, read November 25, 2026); its October 9, 2025 release called it powered by Starlink. Its 737-8 MAX and 737-800 come in layouts with and without it; its 737-700 and 787-9 pages list only Wi-Fi for a fee, and the Dash 8-400 has none. Free for WestJet Rewards members.",
+      "WestJet says its Wi-Fi presented by TELUS is on 100-plus 737s (help page, read December 29, 2026); its October 9, 2025 release called it powered by Starlink. Its 737-8 MAX and 737-800 come in layouts with and without it; its 737-700 and 787-9 pages list only Wi-Fi for a fee, and the Dash 8-400 has none. Free for WestJet Rewards members.",
     facts: [
       {
         // WestJet's own type pages, read one by one. A type with two layouts
@@ -1591,11 +1928,12 @@ export const AIRLINE_FACTS: AirlineFactsEntry[] = [
         // WestJet has published no count newer than the October 2025 release
         // and no word that its end-of-2025 737 target was met; this undated
         // help page is its current wording, so the page says only that.
-        fact: "WestJet says WestJet Wi-Fi presented by TELUS is available in over 100 aircraft across its 737 fleet, and that travellers can look up their flight on the WestJet Flight Guide within 72 hours of departure to see whether it is available. On aircraft that offer WestJet Connect, Wi-Fi is for a fee.",
-        accessed: "2026-11-25",
+        fact: "WestJet says WestJet Wi-Fi presented by TELUS is available in over 100 aircraft across its 737 fleet, and that travellers can look up their flight on the WestJet Flight Guide within 72 hours of departure to see whether it is available. On aircraft that offer WestJet Connect, Wi-Fi is for a fee. Only WestJet Rewards members can use WestJet Wi-Fi: you can sign up free during the flight, and one account connects up to three devices.",
+        accessed: "2026-12-29",
         source: {
           label: "WestJet (Wi-Fi help page)",
           url: "https://www.westjet.com/en-ca/help/westjet-wifi",
+          by: "airline",
         },
       },
       {
@@ -1618,7 +1956,7 @@ export const AIRLINE_FACTS: AirlineFactsEntry[] = [
           {
             by: "2025-12-31",
             since:
-              "WestJet's Wi-Fi help page, read November 25, 2026, says the service is in over 100 aircraft across its 737 fleet, and gives no word that the narrowbody plan was met.",
+              "WestJet's Wi-Fi help page, read December 29, 2026, says the service is in over 100 aircraft across its 737 fleet, and gives no word that the narrowbody plan was met.",
           },
           {
             by: "2026-12-31",
@@ -1641,7 +1979,7 @@ export const AIRLINE_FACTS: AirlineFactsEntry[] = [
     status: "installing",
     statusLabel: "A350 fleet done",
     summary:
-      "All 12 A350s done June 2, 2026, five months early. 787 installs start in the second half of 2026 and A330neo installs in 2027, when Virgin plans to finish the fleet.",
+      "All 12 A350s done June 2, 2026, five months early. As reported that day, 787 installs were not expected to start until the second half of 2026, with A330neo installs to follow in 2027, when Virgin planned to finish the fleet.",
     facts: [
       {
         fact: "Virgin Atlantic completed Starlink across all 12 of its A350s, five months ahead of schedule; 75% of customers now connect during an A350 flight, compared with 10% across the rest of the fleet.",
@@ -1649,22 +1987,51 @@ export const AIRLINE_FACTS: AirlineFactsEntry[] = [
         source: {
           label: "Head for Points",
           url: "https://www.headforpoints.com/2026/06/02/virgin-atlantic-completes-a350-starlink-rollout/",
+          by: "report",
         },
       },
       {
         // The source says A330neo installs COMMENCE in 2027; the old wording
         // said they complete by then, inverting it.
-        fact: "Virgin Atlantic's Boeing 787 Starlink project is not expected to start until the second half of 2026, and A330neo installs are expected to commence at some point in 2027, after the 787 project completes. The airline says it plans to deliver 100% Starlink connectivity across its fleet in 2027.",
+        fact: "As reported on June 2, 2026, Virgin Atlantic's Boeing 787 Starlink project was not expected to start until the second half of 2026, with A330neo installs then expected to commence at some point in 2027, after the 787 project. The airline said it planned to deliver 100% Starlink connectivity across its fleet in 2027.",
         asOf: "2026-06-02",
+        goals: [
+          {
+            by: "2026-12-31",
+            since:
+              "That was the plan as of June 2, 2026; it doesn't say whether those installs have started.",
+          },
+          { by: "2027-12-31" },
+        ],
         source: {
           label: "One Mile at a Time",
           url: "https://onemileatatime.com/news/virgin-atlantic-free-starlink-wi-fi/",
         },
       },
+      {
+        fact: "Virgin Atlantic said on June 17, 2026 that its free Starlink Wi-Fi for Flying Club members was already on one third of its fleet, with the whole fleet planned for 2027.",
+        asOf: "2026-06-17",
+        goals: [{ by: "2027-12-31" }],
+        source: {
+          label: "Virgin Atlantic press release",
+          url: "https://www.virginatlantic.com/corporate/media/press-releases/game-on-virgin-atlantic-partners-with-sport-24",
+          by: "airline",
+        },
+      },
+      {
+        fact: "Announcing Starlink on July 8, 2025, Virgin Atlantic said it would be free for Flying Club members, gate to gate, in all cabins.",
+        asOf: "2025-07-08",
+        source: {
+          label: "Virgin Atlantic press release",
+          url: "https://www.virginatlantic.com/corporate/media/press-releases/wi-fly-virgin-atlantic-becomes-the-first-uk-airline-to-announce-free-fleet-wide-starlink",
+          by: "airline",
+        },
+      },
     ],
   },
   {
-    // Every sentence is Virgin Australia's own. Its Starlink is on the Doha
+    // Every sentence is Virgin Australia's own, but for a report of flights
+    // that resumed. Its Starlink is on the Doha
     // flights Qatar Airways flies for it (VA1-VA29), on Qatar's aircraft; the
     // flights it flies itself use Intelsat. Their flight answers are built in
     // qatar-operated.ts from Qatar's 777 rule, not from these facts.
@@ -1681,6 +2048,19 @@ export const AIRLINE_FACTS: AirlineFactsEntry[] = [
     summary:
       "Virgin Australia says Qatar Airways operates its Doha flights, VA1 to VA29, on Boeing 777 aircraft with complimentary Starlink Wi-Fi for all passengers, and that Starlink is available on the Boeing 777 now and other select aircraft. The flights it operates itself use Intelsat's Wi-Fi Onboard.",
     facts: [
+      {
+        // Only the part that opens without a membership is used: the services
+        // "suspended in March" saw their first flights "this week", with VA16
+        // leaving Doha "on Tuesday" and VA22 "on Wednesday night" (December 8
+        // and 9, 2026). qatar-operated.ts rests on it.
+        fact: "Virgin Australia's Doha flights to Brisbane and Perth, suspended in March 2026, resumed in the week of December 7, 2026: VA16 left Doha for Brisbane on December 8 and VA22 for Perth on December 9.",
+        asOf: "2026-12-10",
+        source: {
+          label: "Australian Aviation",
+          url: "https://australianaviation.com.au/2026/12/virgins-doha-flights-resume-to-brisbane-and-perth/",
+          by: "report",
+        },
+      },
       {
         fact: "Virgin Australia says passengers on its new Doha flights travel on Qatar Airways' Boeing 777 aircraft, with complimentary high-speed Starlink Wi-Fi available onboard for all passengers through the entire journey. The release names these flights VA1-29.",
         asOf: "2025-06-12",
@@ -1702,7 +2082,14 @@ export const AIRLINE_FACTS: AirlineFactsEntry[] = [
       {
         fact: "Virgin Australia says Qatar Airways operates its Australia-Doha routes on its behalf with VA flight numbers VA1 to VA29, with complimentary high-speed Starlink Wi-Fi for all passengers through the entire journey to Doha; terms apply, and Starlink is available on the Boeing 777 now and other select aircraft. Sydney and Melbourne services resumed on June 15, 2026, and Brisbane and Perth services are due to resume in December 2026.",
         accessed: "2026-11-30",
-        goals: [{ by: "2026-12-31" }],
+        // Met sooner, by the report below: its day is the goal's.
+        goals: [
+          {
+            by: "2026-12-10",
+            since:
+              "Australian Aviation reported on December 10, 2026 that the Brisbane and Perth services had resumed.",
+          },
+        ],
         source: {
           label: "Virgin Australia: Qatar Airways-operated flights",
           url: "https://www.virginaustralia.com/au/en/travel-info/flying-with-us/qatar-wetlease/",
@@ -1752,6 +2139,7 @@ export const AIRLINE_FACTS: AirlineFactsEntry[] = [
         // after launch, so November's "mid-2027" restates it.
         fact: "Reporting Copa Holdings' second-quarter 2026 results, Aviación al Día wrote that Copa operated its first Starlink-equipped flight on July 4, 2026 and projects completing fleet-wide installation by the first half of 2027.",
         asOf: "2026-08-06",
+        goals: [{ by: "2027-06-30" }],
         source: {
           label: "Aviación al Día",
           url: "https://aviacionaldia.com/en/2026/08/copa-holdings-reports-operating-profit-of-us-91-7-million-in-q2-2026.html",
@@ -1789,6 +2177,15 @@ export const AIRLINE_FACTS: AirlineFactsEntry[] = [
           by: "report",
         },
       },
+      {
+        fact: "Passengers without free access to Copa's Starlink buy it through Starlink's onboard portal at an introductory rate of US$2.50 per device, per flight, Aviación al Día reported on October 28, 2026.",
+        asOf: "2026-10-28",
+        source: {
+          label: "Aviación al Día",
+          url: "https://aviacionaldia.com/en/2026/10/how-starlink-works-on-copa-airlines-everything-you-need-to-know-about-the-new-inflight-wi-fi-service.html",
+          by: "report",
+        },
+      },
     ],
   },
   {
@@ -1799,24 +2196,70 @@ export const AIRLINE_FACTS: AirlineFactsEntry[] = [
     status: "installing",
     statusLabel: "Installing",
     summary:
-      "airBaltic was the first European airline to launch Starlink, on an A220-300 in February 2025, with installation then continuing across the fleet. Its page, read August 29, 2026, advertised it as free from boarding through the flight and gave no count of finished aircraft.",
+      "airBaltic was the first European airline to launch Starlink, in February 2025, and says it is still being installed across its A220-300 fleet. Its page, read December 30, 2026, calls it free from boarding through the flight and says to check with the crew whether your flight has it. The airline said in March 2026 that 28 aircraft had been equipped.",
     facts: [
+      {
+        // Slide 12: "Until March 2026 28 aircraft have been equipped with
+        // Starlink". No statedCount: the airline has been in Chapter 11 since
+        // September 2026 and is returning aircraft, so it is no figure for now.
+        fact: "airBaltic's 2025 results presentation, dated March 11, 2026, says 28 aircraft had been equipped with Starlink by March 2026.",
+        asOf: "2026-03-11",
+        source: {
+          label: "airBaltic 2025 results presentation",
+          url: "https://assets.airbaltic.com/f/236210/x/c7cc9c2b25/air-baltic-corporation-as-2025-annual-results-presentation.pdf",
+          by: "airline",
+        },
+      },
       {
         fact: "airBaltic became the first European airline to launch Starlink, with its first equipped A220-300 flying in February 2025 and installation continuing across the fleet.",
         asOf: "2025-02-21",
         source: {
           label: "airBaltic",
           url: "https://careers.airbaltic.com/en/news/articles/airbaltic-makes-history-as-the-first-european-airline-to-launch-spacex-s-starlink-in-flight-connectivity",
+          by: "airline",
         },
       },
       {
-        fact: "airBaltic advertises free Starlink internet from boarding through the flight, but publishes no count of how much of the A220 fleet is finished.",
+        fact: "airBaltic advertises free Starlink internet from boarding through the flight, with no login required. It says Starlink is being gradually installed across its Airbus A220-300 fleet, that the rollout will continue through 2026, and to check with the crew whether it is available on your flight. The page gives no count of finished aircraft.",
         // airBaltic's product page carries no date of its own; this is when we
         // last read it, and it deliberately does not move the page's lastmod.
-        accessed: "2026-08-29",
+        accessed: "2026-12-30",
+        goals: [{ by: "2026-12-31" }],
         source: {
           label: "airBaltic — internet on board",
           url: "https://www.airbaltic.com/en/extra-services/fast-and-free-internet-on-board",
+          by: "airline",
+        },
+      },
+      {
+        // From court papers. No report says which of the aircraft that leave
+        // have Starlink, so neither does this.
+        fact: "airBaltic is handing aircraft back in its Chapter 11 case. If the court approves every request still open, the airline would keep 32 of the 54 Airbus A220-300s it had when the case began, BNN reported from court papers. We hold no word on how many of the aircraft that stay have Starlink.",
+        asOf: "2026-12-30",
+        sideNote: true,
+        source: {
+          label: "BNN (Baltic News Network)",
+          url: "https://bnn-news.com/money/from-54-to-32-aircraft-court-documents-reveal-how-significantly-airbaltic-s-fleet-could-shrink-r5bf9gf",
+          by: "report",
+        },
+      },
+      {
+        fact: "airBaltic filed for Chapter 11 bankruptcy protection in the United States on September 14, 2026. It said flights would continue as scheduled throughout the process, which it expected to take until around June 2027, Skift reported.",
+        asOf: "2026-09-14",
+        sideNote: true,
+        goals: [{ by: "2027-06-30" }],
+        source: {
+          label: "Skift",
+          url: "https://skift.com/2026/09/14/airbaltic-files-for-chapter-11-bankruptcy-protection-as-financial-pressures-mount/",
+          by: "report",
+        },
+      },
+      {
+        fact: "Announcing its first Starlink flights in February 2025, airBaltic described free internet from boarding to landing, with no login required.",
+        asOf: "2025-02-21",
+        source: {
+          label: "airBaltic",
+          url: "https://careers.airbaltic.com/en/news/articles/airbaltic-makes-history-as-the-first-european-airline-to-launch-spacex-s-starlink-in-flight-connectivity",
           by: "airline",
         },
       },
@@ -1832,8 +2275,12 @@ export const AIRLINE_FACTS: AirlineFactsEntry[] = [
     statusLabel: "Installing",
     // 100 of ~800 aircraft at the last count: an unqualified "Yes" would be the
     // wrong answer for most Southwest passengers. The headline carries the
-    // dated plan rather than the count, which goes stale at the next install.
-    headline: "Does Southwest Have Starlink? Rolling Out — Whole Fleet Announced for Fall 2027",
+    // dated plan rather than the count, which goes stale at the next install,
+    // in Southwest's own words (its Q3 2026 results): installation "expected to
+    // be complete in fall 2027". It once read "Whole Fleet Announced for Fall
+    // 2027", which said as set what Southwest said it expected.
+    headline:
+      "Does Southwest Have Starlink? Rolling Out — Southwest Announced Fleet-Wide Completion Expected in Fall 2027",
     summary:
       "Southwest said on December 2, 2026 that 100 of its aircraft had Starlink. On October 15, 2026 it had 47 and expected more than 200 by the end of 2026, with every aircraft, including the older 737-700s, by fall 2027. Free for Rapid Rewards members via T-Mobile.",
     facts: [
@@ -1957,7 +2404,7 @@ export const AIRLINE_FACTS: AirlineFactsEntry[] = [
     // Asiana only: Jin Air, Air Busan and Air Seoul have their own entry
     // (jin-air), dated by Korean Air's December 5, 2025 release.
     summary:
-      "Korean Air began free Starlink on September 15, 2026 with three Airbus A350-900s and one Boeing 777-300ER, and said on October 26, 2026 that 15 aircraft were fitted and that its goal was to finish fitting most aircraft, Asiana's included, by the first half of 2027. A press report read November 17, 2026 put Korean Air and Asiana together at 42 aircraft, about 20% of their combined fleet of 208. Asiana's page lists 14 A350s and 7 A330s with it.",
+      "Korean Air began free Starlink on September 15, 2026 with three Airbus A350-900s and one Boeing 777-300ER, and said on October 26, 2026 that 15 aircraft were fitted and that its goal was to finish fitting most aircraft, Asiana's included, by the first half of 2027. A press report read November 17, 2026 put Korean Air and Asiana together at 42 aircraft, about 20% of their combined fleet of 208. Asiana's page, read November 17, 2026, listed 14 A350s and 7 A330s with it.",
     // Korean Air's own words only: nothing held says how Asiana's portal works.
     flyerCheck: {
       text: "On a Korean Air aircraft with Starlink, you join the cabin network (wifi.koreanair.com) and the Korean Air Wi-Fi portal lets you on once you enter the name and seat number on your boarding pass and watch an advert. A Korean Air aircraft not yet converted keeps the airline's older paid Wi-Fi for the time being.",
@@ -2023,9 +2470,8 @@ export const AIRLINE_FACTS: AirlineFactsEntry[] = [
       {
         // The last sentence is the writer's own advice, attributed to nobody:
         // "expect the LEO-class speeds [...] with the usual onboard portal flow
-        // rather than a separate membership signup." Held as the writer's, so
-        // the free-terms row for Asiana can say what the report says and no
-        // more. Nothing held gives Asiana's own words on joining.
+        // rather than a separate membership signup." Held as the writer's.
+        // Nothing held gives Asiana's own words on joining.
         fact: "Asiana's day-one Starlink fleet is nine Airbus A350-900s and one A330-300, mainly on medium- and long-haul routes to the Americas, Europe, and Southeast Asia, with free access across all cabin classes. The report's writer tells travellers to expect the usual onboard portal flow rather than a separate membership signup, and does not say that Asiana said so.",
         asOf: "2026-09-15",
         brands: ["OZ"],
@@ -2090,6 +2536,17 @@ export const AIRLINE_FACTS: AirlineFactsEntry[] = [
           url: "https://flyasiana.com/C/US/EN/contents/inflight-wi-fi",
         },
       },
+      {
+        // Held for Asiana's code: it is what a lookup under OZ needs first.
+        fact: "Korean Air has completed its integration with Asiana Airlines, APEX reported on December 18, 2026. Both began free Starlink Wi-Fi in September 2026, it said, and aircraft still waiting for it keep their existing paid Wi-Fi for now, where they have it. Former Asiana flights will use Korean Air's KE code instead of OZ.",
+        asOf: "2026-12-18",
+        brands: ["OZ"],
+        source: {
+          label: "APEX",
+          url: "https://apex.aero/articles/korean-air-to-unify-passenger-experience-following-asiana-integration/",
+          by: "report",
+        },
+      },
     ],
   },
   {
@@ -2107,7 +2564,7 @@ export const AIRLINE_FACTS: AirlineFactsEntry[] = [
     // with its date and source. The page's <title> was already cut there.
     headline: "Does Gulf Air Have Starlink? Rolling Out",
     summary:
-      "Six Starlink aircraft as of September 3, 2026, as reported by TradeArabia after five more Airbus A320neo family aircraft were fitted; the first entered service on May 12, 2026, free in all cabins. In an interview reported in July 2026 its chief executive expected 16 aircraft before the end of 2026, with the Boeing 787 fleet to follow pending certification in 2027. We hold no later count. Gulf Air plans Starlink across its entire fleet of roughly 45 aircraft.",
+      "Six Starlink aircraft as of September 3, 2026, as reported by TradeArabia after five more Airbus A320neo family aircraft were fitted; the first entered service on May 12, 2026, free in all cabins. In an interview reported in July 2026 its chief executive expected 16 aircraft before the end of 2026, with the Boeing 787 fleet to follow pending certification in 2027. Gulf Air plans Starlink across its entire fleet of roughly 45 aircraft.",
     facts: [
       {
         fact: "Gulf Air plans to introduce free Starlink Wi-Fi across its entire fleet, gate to gate and regardless of cabin or ticket type. The first Airbus A320-family aircraft was then expected to get the service as of mid-2026, and it was not then known how long fitting the entire fleet would take; the airline has roughly 45 aircraft, including Airbus A320-family and Boeing 787 planes.",
@@ -2141,8 +2598,7 @@ export const AIRLINE_FACTS: AirlineFactsEntry[] = [
         goals: [
           {
             by: "2026-12-31",
-            since:
-              "TradeArabia reported six Starlink-equipped aircraft on September 3, 2026, and we hold no later count.",
+            since: "TradeArabia reported six Starlink-equipped aircraft on September 3, 2026.",
           },
           { by: "2027-12-31" },
         ],
@@ -2180,9 +2636,15 @@ export const AIRLINE_FACTS: AirlineFactsEntry[] = [
     shortName: "ZIPAIR",
     iata: "ZG",
     status: "complete",
-    statusLabel: "Complete",
+    // Finished for the eight 787s it flew in May 2026, and only for them: a
+    // newer one, JA852J, went into service in November with its Starlink
+    // waiting for a certification (the two newest facts below). Not
+    // "Installing": nothing is reported as being fitted, and new aircraft are
+    // handed over with the system on board (Aviation Wire, October 12, 2026).
+    statusLabel: "Complete (first eight 787s)",
+    headline: "Does ZIPAIR Have Starlink? Yes, on Most of Its 787s",
     summary:
-      "ZIPAIR's chief executive said it finished installing Starlink on its entire fleet of eight Boeing 787s (reported July 29, 2026). Free in every cabin.",
+      "ZIPAIR's first eight Boeing 787s have Starlink, by its May 2026 announcement; a newer one, JA852J, may not. ZIPAIR said on November 5, 2026 that it expected no in-flight internet on JA852J until a delayed Starlink certification was granted, and the aircraft began flying on November 27, 2026. Free in every cabin.",
     facts: [
       {
         // The March source is a forecast ("will be completed"), so it cannot
@@ -2217,15 +2679,46 @@ export const AIRLINE_FACTS: AirlineFactsEntry[] = [
       {
         fact: "ZIPAIR CEO Yasuhiro Fukada said the airline completed Starlink installation across its entire fleet of eight Boeing 787s, giving passengers in all cabin classes free high-speed Wi-Fi.",
         asOf: "2026-07-29",
+        // No `whole`: "its entire fleet" was so in July, and a newer aircraft
+        // has joined since.
         statedCount: {
           count: 8,
           counts: "Boeing 787s",
-          whole: "its entire fleet",
           by: "report",
         },
         source: {
           label: "CAPA — Centre for Aviation",
           url: "https://centreforaviation.com/news/zipair-ceo-we-completed-installation-of-starlink-inflight-connectivity-on-entire-fleet-1367868",
+          by: "report",
+        },
+      },
+      {
+        // zipair.net refuses automated readers, so ZIPAIR's notice is held as
+        // reported the same day (in Japanese: "認証取得までの間は機内インター
+        // ネットサービスが利用できない見込み", and no effect on "現在運用中の
+        // 既存機").
+        fact: "ZIPAIR said that a new Boeing 787, registered JA852J and planned for extra Tokyo Narita–Seoul Incheon flights from November 27, 2026, was expected to have no in-flight internet until a Starlink certification, delayed on the manufacturer's side, was granted. In-flight internet on the aircraft it already flew was not affected.",
+        asOf: "2026-11-05",
+        goals: [
+          {
+            by: "2026-11-27",
+            since: "Aviation Wire reported that JA852J has flown since November 27, 2026.",
+          },
+        ],
+        source: {
+          label: "Sky-budget (Japanese)",
+          url: "https://sky-budget.com/2026/11/05/zipair-increase-nrt-icn-nov2026/",
+          by: "report",
+        },
+      },
+      {
+        // The page says "within this fiscal year"; Japan's ends on March 31.
+        fact: "ZIPAIR's new Boeing 787-8, JA852J, was handed over on November 17, 2026 and has flown extra Narita–Seoul flights since November 27, 2026. The certification of its Starlink system was running late, and ZIPAIR had said on November 5 that it expected no service on it until that was granted. ZIPAIR planned to receive two new 787-8s by the end of March 2027, which would make a fleet of ten.",
+        asOf: "2026-12-12",
+        goals: [{ by: "2027-03-31" }],
+        source: {
+          label: "Aviation Wire (Japanese)",
+          url: "https://www.aviationwire.jp/archives/356319",
           by: "report",
         },
       },
@@ -2239,14 +2732,15 @@ export const AIRLINE_FACTS: AirlineFactsEntry[] = [
     status: "complete",
     statusLabel: "Complete",
     summary:
-      "JSX said in January 2026, when it flew 51 Embraer jets, that it had offered Starlink free on all flights since May 2023. Its ATR 42-600 turboprops had Starlink on all their flights by April 2026. It became the first air carrier to adopt Starlink in April 2022. Free with no login.",
+      "JSX said in January 2026 that it had offered Starlink free on all flights since May 2023. Its ATR 42-600 turboprops had it on all their flights by April 2026. The Points Guy put its fleet at 56 Embraer ERJ jets and 4 ATRs in November 2026. In April 2022 it was the first air carrier to choose Starlink. Free with no login.",
     facts: [
       {
         // Was "first airline in the world to COMPLETE a Starlink rollout",
         // sourced to a Runway Girl page no client can open. No reachable source
-        // states that; the joint JSX/SpaceX release says "first air carrier to
-        // adopt", which is what this now says.
-        fact: "JSX became the first air carrier to adopt Starlink, with the service offered to all JSX customers at no charge and with no login required.",
+        // states that. The joint JSX/SpaceX release's headline says "first air
+        // carrier to adopt", but its text announces a selection: no JSX
+        // aircraft flew with Starlink that day.
+        fact: "JSX announced that it had selected Starlink for its Wi-Fi, the first air carrier to do so, with the service to be offered to all JSX customers at no charge and with no login required.",
         asOf: "2022-04-25",
         source: {
           label: "SpaceNews (JSX/SpaceX release)",
@@ -2274,9 +2768,33 @@ export const AIRLINE_FACTS: AirlineFactsEntry[] = [
         },
       },
       {
+        // JSX's certificate for more seats, not its Starlink: kept because
+        // these flights would be the first that "all flights" was not said of.
+        fact: "JSX bought New Pacific Airlines out of bankruptcy in August 2026, FlightGlobal reported. It plans to restart the airline to fly charters for JSX. That could allow 42 seats on Embraer ERJ-145s, which JSX flies with 30, and New Pacific plans to lease six in its first year. The report doesn't say whether those aircraft would have Wi-Fi.",
+        asOf: "2026-11-23",
+        sideNote: true,
+        source: {
+          label: "FlightGlobal",
+          url: "https://www.flightglobal.com/airlines/2026/11/jsx-plans-to-restart-bankrupt-new-pacific-airlines/",
+          by: "report",
+        },
+      },
+      {
+        // The report's own count, credited to no one. JSX's president told
+        // AirlineGeeks (August 4, 2026) to expect 64 aircraft by the end of
+        // 2026, four of them ATRs; no report says that it got there.
+        fact: "JSX has a fleet of 56 ERJ-family jets and 4 ATR 42-600 turboprops, The Points Guy reported, naming Starlink Wi-Fi as part of the flight.",
+        asOf: "2026-11-18",
+        sideNote: true,
+        source: {
+          label: "The Points Guy",
+          url: "https://thepointsguy.com/news/jsx-new-york-dallas-love-field",
+          by: "report",
+        },
+      },
+      {
         // jsx.com answers 503 to automated clients; this page carries the
-        // announcement, CEO quote included. It names no fleet size, and no
-        // readable JSX page gives one newer than the 40 jets of 2023.
+        // announcement, CEO quote included. It names no fleet size.
         fact: "JSX rolled out Starlink across its fleet of ATR 42-600 turboprops, now available on all of their flights at no extra charge: customers connect by selecting the network name, without entering credit card details.",
         asOf: "2026-04-27",
         source: {
@@ -2303,39 +2821,74 @@ export const AIRLINE_FACTS: AirlineFactsEntry[] = [
     name: "flydubai",
     shortName: "flydubai",
     iata: "FZ",
-    // Still `announced`: flydubai's November 2026 release says the rollout is
-    // underway and stops there. It names no equipped aircraft and does not say
-    // one carries passengers, so `installing` would answer the page's own
-    // question ("does flydubai have Starlink?") with a Yes no source supports.
-    // The headline is set by hand because the derived one ("Not Yet") would
-    // say less than the airline now does.
-    status: "announced",
-    statusLabel: "Rollout underway, per flydubai",
-    saysUnderway: true,
-    headline: "Does flydubai Have Starlink? Rollout Underway, flydubai Says — No Count Yet",
+    // `installing` since flydubai's December 22, 2026 release, the first to
+    // speak of passengers with Starlink on "equipped aircraft". No source gives
+    // a count or names an aircraft, so the headline, set by hand, says whose
+    // word it is: the derived "Yes — Rollout Under Way" would say more.
+    status: "installing",
+    statusLabel: "On some aircraft, no count",
+    headline: "Does flydubai Have Starlink? On Some Aircraft, flydubai Says — No Count Given",
     summary:
-      "flydubai said on November 20, 2026 that the rollout of Starlink across its fleet was underway, with complimentary Wi-Fi for customers; it gave no count of fitted aircraft. On November 18, 2025 it had said Starlink would go on 100 Boeing 737s during 2026.",
+      "flydubai said on December 22, 2026 that its Starlink rollout was bringing free Wi-Fi to passengers on equipped aircraft; it named no aircraft and gave no count. On November 10, 2026 Emarat Al Youm reported that flydubai then expected nearly half its fleet of about 100 Boeing 737s to be fitted by the end of 2026, and the rest gradually after that.",
     facts: [
       {
-        fact: "flydubai announced Starlink as its inflight connectivity partner at the Dubai Airshow on November 18, 2025, and said then that installation across 100 Boeing 737s would be rolled out during 2026.",
-        asOf: "2025-11-18",
+        // One line of flydubai's review of its year: "Starlink Wi-Fi
+        // progressively rolled out across the fleet, providing customers with
+        // free, fast, and unlimited connectivity throughout their journey."
+        fact: "Looking back on the year, flydubai said on December 29, 2026 that Starlink Wi-Fi had progressively rolled out across the fleet, free and unlimited for customers. It put its fleet at 100 Boeing 737s and gave no count of those with Starlink.",
+        asOf: "2026-12-29",
+        source: {
+          label: "flydubai newsroom",
+          url: "https://news.flydubai.com/flydubai-closes-2026-with-a-100-aircraft-fleet-and-629-new-colleagues-as-its-network-expands",
+          by: "airline",
+        },
+      },
+      {
+        // "... with the rollout of Starlink across the flydubai fleet bringing
+        // complimentary high-speed Wi-Fi to passengers travelling on equipped
+        // aircraft."
+        fact: "flydubai said on December 22, 2026 that the rollout of Starlink across its fleet is bringing complimentary high-speed Wi-Fi to passengers travelling on equipped aircraft. The release names no aircraft and gives no count.",
+        asOf: "2026-12-22",
+        source: {
+          label: "flydubai newsroom",
+          url: "https://news.flydubai.com/flydubai-spreads-festive-cheer-across-the-customer-journey",
+          by: "airline",
+        },
+      },
+      {
+        // A spokesperson to the paper, in Arabic. Its headline makes the half
+        // "50 aircraft"; the quoted words are "nearly half its fleet".
+        fact: "A flydubai spokesperson told Emarat Al Youm, in a report of November 10, 2026, that fitting Starlink to its aircraft had begun, that the airline expected nearly half its fleet to have it by the end of 2026, and that the rest would follow gradually.",
+        asOf: "2026-11-10",
         goals: [
           {
             by: "2026-12-31",
             since:
-              "flydubai said on November 20, 2026 that the rollout was underway and gave no count of fitted aircraft.",
+              "On December 29, 2026 flydubai said the rollout had progressed, and gave no count of aircraft with Starlink.",
           },
         ],
+        source: {
+          label: "Emarat Al Youm (in Arabic)",
+          url: "https://www.emaratalyoum.com/business/local/2026-11-10-1.2101307",
+          by: "report",
+        },
+      },
+      {
+        fact: "flydubai announced Starlink as its inflight connectivity partner at the Dubai Airshow on November 18, 2025, and said then that installation across 100 Boeing 737s would be rolled out during 2026.",
+        asOf: "2025-11-18",
+        superseded: true,
+        replacedBy: { asOf: "2026-11-10", opens: "A flydubai spokesperson told Emarat Al Youm" },
         source: {
           label: "flydubai newsroom",
           url: "https://news.flydubai.com/flydubai-announces-starlink-as-its-inflight-connectivity-partner",
         },
       },
       {
-        // One sentence in a release about new routes; flydubai's newsroom has
-        // no Starlink release of its own after the 2025 announcement.
+        // One sentence in a release about new routes.
         fact: "flydubai said on November 20, 2026 that the rollout of Starlink across its fleet is underway, bringing complimentary high-speed Wi-Fi to customers. It gave no count of fitted aircraft.",
         asOf: "2026-11-20",
+        superseded: true,
+        replacedBy: { asOf: "2026-12-22", opens: "flydubai said on December 22, 2026" },
         source: {
           label: "flydubai newsroom",
           url: "https://news.flydubai.com/flydubai-adds-five-destinations-to-its-network-from-december",
@@ -2372,6 +2925,8 @@ export const AIRLINE_FACTS: AirlineFactsEntry[] = [
         // neither does this fact — the "not yet" answer is the Q1 2027 start.
         fact: "American announced the installation of Starlink on more than 500 narrowbody aircraft beginning in Q1 2027, updating the Wi-Fi offering on its fleet of more than 500 Airbus aircraft including new A321XLR and A321neo deliveries.",
         asOf: "2026-05-26",
+        // Installs "beginning in Q1 2027".
+        goals: [{ by: "2027-03-31" }],
         source: {
           label: "American Airlines newsroom",
           url: "https://news.aa.com/news/news-details/2026/American-to-install-Starlink-the-fastest-Wi-Fi-in-the-sky-MKG-OB-05/default.aspx",
@@ -2414,6 +2969,16 @@ export const AIRLINE_FACTS: AirlineFactsEntry[] = [
           by: "report",
         },
       },
+      {
+        fact: "Royal Air Maroc's Wi-Fi page says Starlink will come to 41 of its aircraft progressively, with the first installations in early 2027. It will be free for Safar Flyer members, with no time or data limit. Other passengers get no access, but joining is free, also from the on-board portal.",
+        accessed: "2026-12-29",
+        goals: [{ by: "2027-04-30" }],
+        source: {
+          label: "Royal Air Maroc",
+          url: "https://www.royalairmaroc.com/connectivity",
+          by: "airline",
+        },
+      },
     ],
   },
   {
@@ -2425,11 +2990,12 @@ export const AIRLINE_FACTS: AirlineFactsEntry[] = [
     status: "announced",
     statusLabel: "Announced, rollout from Q1 2027",
     summary:
-      "Singapore Airlines confirmed on May 4, 2026 that it had chosen Starlink for its A350-900 long-haul/ULR and A380 fleets (roughly 53 aircraft), with the rollout to run from Q1 2027 through 2029. The 737/777/787 fleets are not included.",
+      "Singapore Airlines confirmed on May 4, 2026 that it had chosen Starlink for its A350-900 long-haul/ULR and A380 fleets (roughly 53 aircraft), with the rollout to run from Q1 2027 through 2029. The 737/777/787 fleets are not included. Mainly Miles reported on October 22, 2026 that the A350s were expected to get Starlink with their cabin retrofit; the airline said on November 6, 2026 that the new cabins would be introduced from the second half of 2027. Mainly Miles also reported Starlink as free and unlimited in Suites, First and Business, for PPS Club members, and for KrisFlyer members in Premium Economy and Economy.",
     facts: [
       {
         fact: "Singapore Airlines selected Starlink for its A350-900 long-haul, A350-900 ULR, and A380 aircraft, with progressive rollout beginning in the first quarter of 2027 and completing by the end of 2029.",
         asOf: "2026-05-04",
+        goals: [{ by: "2027-03-31" }, { by: "2029-12-31" }],
         source: {
           label: "Singapore Airlines press release",
           url: "https://www.singaporeair.com/en_UK/sg/corporate/newsroom/press-release/2026/april---june-2026/sia_starlink/",
@@ -2443,6 +3009,30 @@ export const AIRLINE_FACTS: AirlineFactsEntry[] = [
           url: "https://mainlymiles.com/2026/05/04/singapore-airlines-confirms-starlink-as-its-new-wi-fi-provider/",
         },
       },
+      {
+        // The expectation is Mainly Miles' reading of the airline's KrisWorld
+        // reveal, not a date the airline gave for Starlink on the A350s.
+        fact: "Mainly Miles reported on October 22, 2026 that on Singapore Airlines' A350s, Starlink is expected to be installed alongside the cabin retrofit, so the first refitted aircraft should arrive with both the new KrisWorld system and the faster Wi-Fi; the A380, which gets no cabin retrofit, gets Starlink Wi-Fi from early 2027. It gave Starlink's pricing as free and unlimited for Suites, First and Business Class passengers and PPS Club members, with Premium Economy and Economy passengers needing to be KrisFlyer members.",
+        asOf: "2026-10-22",
+        goals: [{ by: "2027-04-30" }],
+        source: {
+          label: "Mainly Miles",
+          url: "https://mainlymiles.com/2026/10/22/singapore-airlines-reveals-next-gen-krisworld-with-new-cabin-glimpses/",
+          by: "report",
+        },
+      },
+      {
+        // The cabins' date, not Starlink's: the release names Starlink among
+        // the upgrades and gives it no date of its own.
+        fact: "Singapore Airlines said on November 6, 2026 that its new long-haul cabin products will be progressively introduced from the second half of 2027 on its 41 retrofitted Airbus A350-900 long-haul and ultra-long-range aircraft and its new Boeing 777-9s, as part of an upgrade that also includes Starlink high-speed connectivity.",
+        asOf: "2026-11-06",
+        goals: [{ by: "2027-12-31" }],
+        source: {
+          label: "Future Travel Experience",
+          url: "https://www.futuretravelexperience.com/2026/11/singapore-airlines-unveils-major-investment-in-next-generation-passenger-experience/",
+          by: "report",
+        },
+      },
     ],
   },
   {
@@ -2453,8 +3043,21 @@ export const AIRLINE_FACTS: AirlineFactsEntry[] = [
     status: "announced",
     statusLabel: "Announced, installs from 2027",
     summary:
-      "El Al announced a Starlink agreement on June 15, 2026: installs were to start in 2027 on the 32 Boeing 737s, followed by six 777s and 17 787s, with the rollout then due to be completed by 2029.",
+      "El Al announced a Starlink agreement on June 15, 2026: installs were to start in 2027 on the 32 Boeing 737s, followed by six 777s and 17 Boeing 787s, with the rollout then due to be completed by 2029. Geektime reported on October 21, 2026 that El Al planned to fit the first aircraft in February 2027 and every aircraft then without internet by the end of 2027.",
     facts: [
+      {
+        // Efi Gotsman, El Al's head of innovation and marketing data, to the
+        // site, in Hebrew. "This coming February" is 2027's; the year ends and
+        // the middle of 2028 are named with their years.
+        fact: "El Al's head of innovation and marketing data told Geektime that the airline would fit Starlink to its first aircraft in February 2027 and planned to have it on every aircraft then without internet by the end of 2027. The aircraft that carry Viasat today would be switched to Starlink between the start and the middle of 2028.",
+        asOf: "2026-10-21",
+        goals: [{ by: "2027-02-28" }, { by: "2027-12-31" }, { by: "2028-08-31" }],
+        source: {
+          label: "Geektime (in Hebrew)",
+          url: "https://www.geektime.co.il/el-al-starlink-explained/",
+          by: "report",
+        },
+      },
       {
         fact: "El Al signed an agreement with Starlink to introduce free onboard connectivity in phases rather than through a rapid fleetwide installation: it plans to begin with its fleet of 32 Boeing 737s in 2027, followed by its six Boeing 777s and 17 Boeing 787s, and expects the retrofit program to be completed by 2029.",
         asOf: "2026-06-15",
@@ -2465,22 +3068,42 @@ export const AIRLINE_FACTS: AirlineFactsEntry[] = [
           url: "https://www.airdatanews.com/el-al-signs-starlink-agreement-to-introduce-onboard-internet/",
         },
       },
+      {
+        fact: "El Al's report for the second quarter of 2026 says its agreement with Starlink is to provide internet to its customers free of charge, subject to terms and conditions, with installation to begin gradually in 2027.",
+        asOf: "2026-08-05",
+        goals: [{ by: "2027-12-31" }],
+        source: {
+          label: "El Al (Q2 2026 report)",
+          url: "https://ir.elal.com/media/jkwb4iwj/financial-statements-q2-2026-en.pdf",
+          by: "airline",
+        },
+      },
     ],
   },
   {
     // Vietjet's own newsroom page is a script app; its text is the airline's
     // CMS post for the same slug, read on November 30, 2026. The release
-    // names no date for the first installation, so neither does this entry.
+    // names no date for the first installation; the airline gave one in October.
     slug: "vietjet",
     name: "Vietjet",
     shortName: "Vietjet",
     iata: "VJ",
     status: "announced",
-    statusLabel: "Agreement signed",
+    statusLabel: "Announced, aiming for early 2027",
     summary:
-      "Vietjet signed an agreement with Starlink on September 23, 2026 for free Wi-Fi on Vietjet flights, installed first on 120 aircraft (100 Airbus A321s and Boeing 737s, 20 Airbus A330s), and plans to equip all future deliveries. It named no start date.",
+      "Vietjet signed an agreement with Starlink on September 23, 2026 for free Wi-Fi on Vietjet flights, installed first on 120 aircraft (100 Airbus A321s and Boeing 737s, 20 Airbus A330s), and said it planned to equip all future deliveries. In a report of October 14, 2026, it said that none of its aircraft had the service yet and that it was aiming for a launch in early 2027.",
     aliases: ["vietjet-air"],
     facts: [
+      {
+        fact: "A Vietjet representative said, in a DTiNews report of October 14, 2026, that satellite internet had not yet been introduced on any of its aircraft: the airline was completing legal and technical procedures, with a launch targeted for early 2027.",
+        asOf: "2026-10-14",
+        goals: [{ by: "2027-04-30" }],
+        source: {
+          label: "DTiNews (Dân trí)",
+          url: "https://dtinews.dantri.com.vn/vietnam-today/vietnamese-airlines-cite-hurdles-to-satellite-internet-on-flights-20261014200104987.htm",
+          by: "report",
+        },
+      },
       {
         fact: "Vietjet signed a strategic partnership agreement with Starlink on September 23, 2026 to provide passengers with free, high-speed Wi-Fi on Vietjet flights. In the initial phase Starlink will be installed on 120 Vietjet aircraft, including 100 Airbus A321/Boeing 737 aircraft and 20 Airbus A330 aircraft, and Vietjet plans to equip all future aircraft deliveries. The release gives no date for the first installation.",
         asOf: "2026-09-23",
@@ -2495,18 +3118,20 @@ export const AIRLINE_FACTS: AirlineFactsEntry[] = [
   {
     // Hanjin Group's three low-cost airlines. Korean Air's own release names
     // all three, so they are held here and not left to the single report the
-    // korean-air entry once had. No page read names an aircraft of theirs
-    // fitted or flying, and Jin Air has given no service date: a plan. The
-    // release's end-of-2027 finish is said of Korean Air and Asiana ("양사"),
-    // so it is not repeated for these three.
+    // korean-air entry once had. Jin Air started free Starlink on December 2,
+    // 2026, as Korean papers report its statement of that day (jinair.com
+    // turns automated readers away, so its own release is not cited). Nothing
+    // read names an aircraft of Air Busan or Air Seoul fitted or flying. The
+    // Korean Air release's end-of-2027 finish is said of Korean Air and Asiana
+    // ("양사"); Jin Air's own end-of-2027 is its December 2 statement's.
     slug: "jin-air",
     name: "Jin Air, Air Busan & Air Seoul",
     shortName: "Jin Air",
     iata: "LJ",
-    status: "announced",
-    statusLabel: "Announced, no start date",
+    status: "installing",
+    statusLabel: "Flying at Jin Air",
     summary:
-      "Korean Air said on December 5, 2025 that Starlink would be fitted to all aircraft of its Hanjin Group sister airlines Jin Air, Air Busan and Air Seoul, at Jin Air first on the Boeing 737-8. In a report of November 16, 2026 a Jin Air official said fitting within the year was still the plan; Jin Air had given no service start date.",
+      "Jin Air said on December 2, 2026 that it was starting free Starlink Wi-Fi on seven Boeing 737-8s and plans to have it on its whole fleet by the end of 2027. Korean Air said on December 5, 2025 that its sister airlines Air Busan and Air Seoul would get Starlink too; we hold no report of either flying with it.",
     aliases: ["air-busan", "air-seoul"],
     // Neither has announced anything itself: the words held for both are
     // Korean Air's release and a newspaper's report, so the plan is called
@@ -2515,20 +3140,41 @@ export const AIRLINE_FACTS: AirlineFactsEntry[] = [
       BX: {
         name: "Air Busan",
         alias: "air-busan",
+        standing: { status: "announced", statusLabel: "Announced" },
         namedByGroup: true,
         groupFact: HANJIN_GROUP_RELEASE,
       },
       RS: {
         name: "Air Seoul",
         alias: "air-seoul",
+        standing: { status: "announced", statusLabel: "Announced" },
         namedByGroup: true,
         groupFact: HANJIN_GROUP_RELEASE,
       },
     },
     facts: [
       {
+        // The report's: "진에어는 B737-8 기종 7대를 대상으로 스타링크 무료 기내
+        // 와이파이 서비스를 시작한다고 2일 밝혔다. 이후 서비스 제공 항공기를
+        // 순차적으로 확대해 2027년 말까지 전 기재에 적용할 방침이다." and
+        // "인터넷을 활용한 음성·영상 통화는 제한된다."
+        fact: "Jin Air said on December 2, 2026 that it was starting free Starlink in-flight Wi-Fi on seven Boeing 737-8 aircraft, the first Korean low-cost airline to offer it, and that it plans to add aircraft in sequence until the whole fleet has it by the end of 2027. Voice and video calls over the internet are restricted.",
+        asOf: "2026-12-02",
+        goals: [{ by: "2027-12-31" }],
+        brands: ["LJ"],
+        statedCount: { count: 7, counts: "Boeing 737-8s", by: "report", of: "LJ" },
+        source: {
+          label: "Economist Korea (Korean)",
+          url: "https://economist.co.kr/article/view/ecn202612020039",
+          secondHand: true,
+          by: "report",
+        },
+      },
+      {
         fact: "A Jin Air official said the plan to fit Starlink to its aircraft in sequence within 2026 was unchanged, that the service would launch on the aircraft fitted by then, and that Jin Air plans to go through various tests for a stable introduction. Jin Air had not given a service start date.",
         asOf: "2026-11-16",
+        superseded: true,
+        replacedBy: { asOf: "2026-12-02", opens: "Jin Air said on December 2, 2026" },
         brands: ["LJ"],
         source: {
           label: "EconomyTalk News (Korean)",
@@ -2558,6 +3204,27 @@ export const AIRLINE_FACTS: AirlineFactsEntry[] = [
           label: "Korean Air newsroom (Korean)",
           url: HANJIN_GROUP_RELEASE,
           by: "airline",
+        },
+      },
+      {
+        // "별도의 이용료나 회원가입 없이 모든 탑승객이"
+        fact: "Jin Air's Starlink Wi-Fi is free for all passengers, with no membership sign-up, Travel Times reported on December 7, 2026.",
+        asOf: "2026-12-07",
+        brands: ["LJ"],
+        source: {
+          label: "Travel Times (Korean)",
+          url: "https://www.traveltimes.co.kr/news/articleView.html?idxno=500872",
+          by: "report",
+        },
+      },
+      {
+        fact: "On a Jin Air flight of December 5, 2026, a Hankyung reporter got online by agreeing to the rules of use, entering a name and seat number and watching two 30-second adverts.",
+        asOf: "2026-12-07",
+        brands: ["LJ"],
+        source: {
+          label: "Hankyung (Korean)",
+          url: "https://www.hankyung.com/article/202612072695i",
+          by: "report",
         },
       },
     ],
@@ -2603,8 +3270,19 @@ export const AIRLINE_FACTS: AirlineFactsEntry[] = [
     status: "announced",
     statusLabel: "Announced, installs from 2027",
     summary:
-      "easyJet announced on October 26, 2026 that Starlink would come to its A320, A320neo and A321neo fleet from the first half of 2027, with the rollout then expected to be completed by early 2028. Not planned for the A319s.",
+      "easyJet announced on October 26, 2026 that Starlink would come to its A320, A320neo and A321neo fleet from the first half of 2027, with the rollout then expected to be completed by early 2028. Its results of November 25, 2026 said installation was scheduled to start in spring 2027. Not planned for the A319s.",
     facts: [
+      {
+        fact: "easyJet's results for its 2026 financial year, published on November 25, 2026, say Starlink installation is scheduled to start in spring 2027.",
+        asOf: "2026-11-25",
+        // Spring, read to its last day.
+        goals: [{ by: "2027-06-20" }],
+        source: {
+          label: "easyJet final results",
+          url: "https://mfn.se/a/easyjet/final-results",
+          by: "airline",
+        },
+      },
       {
         fact: "easyJet will offer Wi-Fi onboard for the first time, with Starlink deployed from the first half of 2027 across its A320, A320neo and A321neo fleet. The rollout is expected to be completed by early 2028.",
         asOf: "2026-10-26",
@@ -2636,12 +3314,10 @@ export const AIRLINE_FACTS: AirlineFactsEntry[] = [
     iata: "5J",
     status: "announced",
     statusLabel: "Announced for 2027",
-    // The year is said of the two airlines whose own release gives one. The
-    // other three are named in those releases with no date of their own. All
-    // five are asked about: the page answers for each, and naming three read
-    // as if the group were those three.
+    // The year is said of all five: each has a dated fact of its own below
+    // that gives it.
     headline:
-      "Do Frontier, Wizz Air, Volaris, JetSMART & Cebu Pacific Have Starlink? Not Yet — Frontier & Cebu Pacific Announced for 2027",
+      "Do Frontier, Wizz Air, Volaris, JetSMART & Cebu Pacific Have Starlink? Not Yet — Announced for 2027",
     // Five names and the answer don't fit in 60 characters; the count of the
     // rest says there are five.
     title: "Frontier, Wizz Air, Cebu Pacific & 2 More: Starlink? Not Yet",
@@ -2649,16 +3325,14 @@ export const AIRLINE_FACTS: AirlineFactsEntry[] = [
     // so "Frontier says its installs start in the first quarter of 2027"
     // would call that quarter the future for good.
     summary:
-      "A Starlink deal for the Indigo Partners airlines (Frontier, Wizz Air, Volaris, JetSMART and Cebu Pacific), covering more than 1,000 aircraft, was announced on July 14, 2026, when Cebu Pacific said it expected its rollout to begin in 2027; Frontier said on October 28, 2026 that its installs would start in the first quarter of 2027.",
+      "A Starlink deal for the Indigo Partners airlines (Frontier, Wizz Air, Volaris, JetSMART and Cebu Pacific), covering more than 1,000 aircraft, was announced on July 14, 2026, when Cebu Pacific, Volaris and JetSMART said they expected their rollouts to begin in 2027; Frontier said on October 28, 2026 that its installs would start in the first quarter of 2027.",
     aliases: ["cebu-pacific", "frontier", "wizz-air", "volaris", "jetsmart"],
-    // Wizz Air, Volaris and JetSMART have no fact of their own here yet: only
-    // Cebu Pacific's release names them, so their lookups stay unanswered.
     ownBrand: { name: "Cebu Pacific", alias: "cebu-pacific", starts: "Announced for 2027" },
     brandCodes: {
       F9: { name: "Frontier", alias: "frontier", starts: "Announced for 2027" },
-      W6: { name: "Wizz Air", alias: "wizz-air" },
-      Y4: { name: "Volaris", alias: "volaris" },
-      JA: { name: "JetSMART", alias: "jetsmart" },
+      W6: { name: "Wizz Air", alias: "wizz-air", starts: "Announced for 2027" },
+      Y4: { name: "Volaris", alias: "volaris", starts: "Announced for 2027" },
+      JA: { name: "JetSMART", alias: "jetsmart", starts: "Announced for 2027" },
     },
     facts: [
       {
@@ -2704,6 +3378,88 @@ export const AIRLINE_FACTS: AirlineFactsEntry[] = [
           label: "Motley Fool (Frontier Q3 2026 earnings call transcript)",
           url: "https://www.fool.com/earnings/call-transcripts/2026/10/28/frontier-ulcc-q3-2026-earnings-call-transcript/",
           secondHand: true,
+          by: "report",
+        },
+      },
+      {
+        // Holger Blankenstein's prepared remarks: "We will extend this
+        // engagement strategy through Starlink high-speed Wi-Fi, expected next
+        // year." The call was in October 2026.
+        fact: "On Volaris's October 27, 2026 earnings call, its executive vice president said the airline expected Starlink high-speed Wi-Fi in 2027.",
+        asOf: "2026-10-27",
+        goals: [{ by: "2027-12-31" }],
+        brands: ["Y4"],
+        source: {
+          label: "Stock Analysis (Volaris Q3 2026 earnings call transcript)",
+          url: "https://stockanalysis.com/quote/bmv/VOLAR.A/transcripts/712646-q3-2026/",
+          secondHand: true,
+          by: "report",
+        },
+      },
+      {
+        // In Spanish: "La instalación comenzará a partir de 2027 y abarcará
+        // más de 150 aeronaves".
+        fact: "Volaris announced Starlink for its whole fleet of Airbus A320 and A321 aircraft on July 14, 2026: more than 150 aircraft, with installation to begin from 2027, EnElAire reported.",
+        asOf: "2026-07-19",
+        goals: [{ by: "2027-12-31" }],
+        brands: ["Y4"],
+        source: {
+          label: "EnElAire (in Spanish)",
+          url: "https://enelaire.mx/2026/07/19/volaris-incorporara-internet-de-starlink-en-toda-su-flota-a-partir-de-2027/",
+          by: "report",
+        },
+      },
+      {
+        // In Spanish: "La implementación comenzará en 2027 y alcanzará toda la
+        // flota Airbus A320 y A321 de la compañía".
+        fact: "JetSMART announced Starlink for its whole fleet of Airbus A320 and A321 aircraft, with the rollout to begin in 2027, ArTrip Journal reported on July 14, 2026.",
+        asOf: "2026-07-14",
+        goals: [{ by: "2027-12-31" }],
+        brands: ["JA"],
+        source: {
+          label: "ArTrip Journal (in Spanish)",
+          url: "https://www.artripjournal.com/jetsmart-llevara-internet-de-alta-velocidad-a-bordo-con-starlink-desde-2027/",
+          by: "report",
+        },
+      },
+      {
+        fact: "Wizz Air said Starlink installs across its fleet begin in 2027, and that every new-generation Wizz Air aircraft is expected to have it.",
+        asOf: "2026-06-08",
+        // Installs "begin in 2027".
+        goals: [{ by: "2027-12-31" }],
+        brands: ["W6"],
+        source: {
+          label: "Wizz Air newsroom",
+          url: "https://www.wizzair.com/en-gb/information-and-services/about-us/news/2026/06/08/wizz-air-declares-the-beginning-of-the-end-for-airplane-mode",
+        },
+      },
+      {
+        // dpa, from a press briefing. In German: "2027 sollen rund 100
+        // Flugzeuge ausgerüstet werden, den Anfang machten die neueren
+        // Maschinen", "Der Einbau solle Anfang 2027 beginnen", "Für die
+        // Passagiere wird das Bordinternet kostenpflichtig sein".
+        fact: "Wizz Air's head of communications said about 100 aircraft are to get Starlink in 2027, the newer ones first, with installs starting early that year. Passengers will pay for access; he said the price will be very low.",
+        asOf: "2026-12-03",
+        // About 100 aircraft "in 2027"; installs "starting early" that year,
+        // read to the end of April, as the file reads "early".
+        goals: [{ by: "2027-12-31" }, { by: "2027-04-30" }],
+        brands: ["W6"],
+        source: {
+          label: "airliners.de",
+          url: "https://www.airliners.de/starlink-deal-kostet-wizz-air-nichts/91879",
+          by: "report",
+        },
+      },
+      {
+        // Airliner World, from the CAPA Airline Leader Summit in Milan.
+        fact: "Wizz Air's chief commercial officer Ian Malin said passengers will pay dynamically priced charges for inflight internet, with Starlink setting prices within limits imposed by the airline and pricing influenced by uptake; he said: \"It's going to be very affordable.\" The Wizz Air app will be accessible free of charge. Wizz Air is targeting February 2027 for its first installation, subject to maintenance slot and equipment availability, and he expects the rollout across the carrier's fleet of 273 aircraft to take at least a year, with installations done during maintenance.",
+        asOf: "2026-12-10",
+        // The first installation, "targeting February 2027".
+        goals: [{ by: "2027-02-28" }],
+        brands: ["W6"],
+        source: {
+          label: "Airliner World",
+          url: "https://airlinerworld.com/wizz-air-starlink-dynamic-pricing/",
           by: "report",
         },
       },
@@ -2810,7 +3566,7 @@ export const AIRLINE_FACTS: AirlineFactsEntry[] = [
     statusLabel: "Announced, domestic jets from early 2027",
     trialAside: "beyond the trial it began in June 2025",
     summary:
-      "Air New Zealand said on November 30, 2026 that free Starlink Wi-Fi would come to its domestic jets from early 2027, and that installs on international jets were expected to begin from mid-2027; its ATR and Q300 turboprops are not included. It had trialled Starlink since June 2025.",
+      "Air New Zealand said on November 30, 2026 that free Starlink Wi-Fi would come to its domestic jets from early 2027, and that installs on international jets were expected to begin from mid-2027; its ATR and Q300 turboprops are not included. Its Starlink page, read December 20, 2026, said all domestic and international jets would be completed by the end of 2028. It had trialled Starlink since June 2025.",
     facts: [
       {
         fact: "Air New Zealand is bringing free Starlink Wi-Fi to its domestic jets from early 2027, operating across the airline's main trunk routes. Installation on international jet aircraft is expected to begin from mid-2027. The rollout does not include the airline's ATR or Q300 turboprop aircraft, and access to Starlink will be free to customers on equipped aircraft.",
@@ -2820,6 +3576,19 @@ export const AIRLINE_FACTS: AirlineFactsEntry[] = [
         source: {
           label: "Air New Zealand newsroom",
           url: "https://www.airnewzealandnewsroom.com/press-release-2026-air-new-zealand-takes-customer-experience-to-new-heights-with-starlink-wi-fi-new-cabins-and-more-choice",
+          by: "airline",
+        },
+      },
+      {
+        // The release cited above gives only start dates; the airline's own
+        // Starlink page adds the finish.
+        fact: "Air New Zealand says its Starlink Wi-Fi will roll out progressively across its domestic and international jet fleets from early 2027, with all domestic and international jets completed by the end of 2028.",
+        accessed: "2026-12-20",
+        // Domestic rollout "from early 2027"; all jets by "the end of 2028".
+        goals: [{ by: "2027-04-30" }, { by: "2028-12-31" }],
+        source: {
+          label: "Air New Zealand Starlink Wi-Fi page",
+          url: "https://www.airnewzealand.com/starlink-wi-fi",
           by: "airline",
         },
       },
@@ -2856,6 +3625,8 @@ export const AIRLINE_FACTS: AirlineFactsEntry[] = [
       {
         fact: "Delta signed with Amazon Leo (Amazon's low-Earth-orbit constellation, formerly Project Kuiper) rather than Starlink, with an initial installation on 500 aircraft beginning in 2028.",
         asOf: "2026-03-31",
+        // Installs "beginning in 2028".
+        goals: [{ by: "2028-12-31" }],
         source: {
           label: "Delta News Hub",
           url: "https://news.delta.com/delta-amazon-leo-sign-agreement-deliver-next-era-connected-travel-and-digital-experiences",
@@ -3057,8 +3828,10 @@ export const AIRLINE_FACTS: AirlineFactsEntry[] = [
       "KLM said on October 8, 2026 that it had chosen Starlink for free Wi-Fi on intercontinental flights for Flying Blue members, to start in mid-2027 and be rolled out in phases. Its European fleet keeps Viasat, free for Flying Blue members on 68 narrowbody and regional aircraft.",
     facts: [
       {
-        fact: "KLM has chosen Starlink for free high-speed Wi-Fi on its intercontinental flights, starting in mid-2027. The service will be rolled out in phases, available in all cabin classes, and free for Flying Blue members.",
+        fact: "KLM has chosen Starlink for free high-speed Wi-Fi on its intercontinental flights, starting in mid-2027. The service will be rolled out in phases, available in all cabin classes, and free for Flying Blue members; other passengers can sign up before or during the flight.",
         asOf: "2026-10-08",
+        // "Mid-2027", read to the end of August.
+        goals: [{ by: "2027-08-31" }],
         source: {
           label: "KLM newsroom",
           url: "https://news.klm.com/free-high-speed-wi-fi-on-klm-intercontinental-flights/",
@@ -3074,7 +3847,7 @@ export const AIRLINE_FACTS: AirlineFactsEntry[] = [
         },
       },
       {
-        fact: "KLM enabled the complimentary Viasat Ka-band service on half the European fleet as of 22 January 2026, with the remaining planes then due to roll out in the months ahead. KLM's decision to extend its Viasat partnership came 15 months after Air France chose Starlink.",
+        fact: "KLM enabled the complimentary Viasat Ka-band service on half the European fleet as of January 22, 2026, with the remaining planes then due to roll out in the months ahead. KLM's decision to extend its Viasat partnership came 15 months after Air France chose Starlink.",
         asOf: "2026-01-21",
         goals: [
           {
@@ -3201,7 +3974,7 @@ export const AIRLINE_FACTS: AirlineFactsEntry[] = [
     insteadOf:
       "Wi-Fi across its entire passenger fleet since August 2025; its A350s use a different supplier from its 777s, A330s and A321neos, and Cathay names neither",
     summary:
-      "Cathay Pacific says it reached 100 per cent connectivity across its entire passenger fleet in August 2025, its A350s on a different supplier from its 777s, A330s and A321neos. Wi-Fi is complimentary in First and Business, for Diamond and Gold members, and for members in Premium Economy.",
+      "Cathay Pacific said on December 10, 2026 that next-generation high-speed Wi-Fi with global coverage, the polar region included, would come from late 2027, starting with its A350s and new deliveries; it named no supplier. It says it reached 100 per cent connectivity across its entire passenger fleet in August 2025, its A350s on a different supplier from its 777s, A330s and A321neos. Wi-Fi is complimentary in First and Business, for Diamond and Gold members, and for members in Premium Economy.",
     facts: [
       {
         // The story names no supplier for either system, and no Starlink.
@@ -3222,6 +3995,18 @@ export const AIRLINE_FACTS: AirlineFactsEntry[] = [
           by: "airline",
         },
       },
+      {
+        // A line in the Aria Studio cabin release. It names no supplier, so
+        // nothing here says Starlink.
+        fact: "Cathay Pacific said on December 10, 2026 that next-generation high-speed Wi-Fi with global coverage, including the Chinese Mainland and the polar region, will be available from late 2027, starting with its Airbus A350 fleet and new aircraft deliveries. The release names no supplier.",
+        asOf: "2026-12-10",
+        goals: [{ by: "2027-12-31" }],
+        source: {
+          label: "Cathay Pacific newsroom",
+          url: "https://news.cathaypacific.com/cathay-unveils-aria-studio-redefining-the-customer-experience-as-part-of-its-continued-investment-in-the-future-mahc6z",
+          by: "airline",
+        },
+      },
     ],
   },
   {
@@ -3239,7 +4024,7 @@ export const AIRLINE_FACTS: AirlineFactsEntry[] = [
       "At its August 2026 results Qantas had Wi-Fi on all its 787-9s and 22 A330s, with an A380 program underway. Jetstar's April 2026 release names Viasat as the provider on Qantas flights, and Qantas Wi-Fi is free in all cabins on connected aircraft.",
     facts: [
       {
-        fact: "In its FY26 results presentation of 27 August 2026, the Qantas Group reported Wi-Fi activated across all of Qantas International's 787-9 fleet and 22 A330 aircraft, with an A380 program underway, and an A320 family Wi-Fi program underway at Qantas Domestic.",
+        fact: "In its FY26 results presentation of August 27, 2026, the Qantas Group reported Wi-Fi activated across all of Qantas International's 787-9 fleet and 22 A330 aircraft, with an A380 program underway, and an A320 family Wi-Fi program underway at Qantas Domestic.",
         asOf: "2026-08-27",
         source: {
           label: "Qantas Group FY26 investor presentation",
@@ -3251,7 +4036,7 @@ export const AIRLINE_FACTS: AirlineFactsEntry[] = [
         // Jetstar is the Qantas Group's own airline (the group's FY26 results
         // report it), and its release is the one group page we could read that
         // names the Qantas supplier.
-        fact: "Jetstar said on 7 April 2026 that Viasat, its partner for Wi-Fi on its refreshed 787s, is the same provider used on Qantas flights.",
+        fact: "Jetstar said on April 7, 2026 that Viasat, its partner for Wi-Fi on its refreshed 787s, is the same provider used on Qantas flights.",
         asOf: "2026-04-07",
         source: {
           label: "Jetstar newsroom",
@@ -3280,10 +4065,10 @@ export const AIRLINE_FACTS: AirlineFactsEntry[] = [
     statusLabel: "Chose Viasat",
     insteadOf: "Viasat satellite Wi-Fi on its refreshed 787 Dreamliners",
     summary:
-      "Jetstar chose Viasat for Wi-Fi on its 11 refreshed 787 Dreamliners, whose refit it said on 7 April 2026 would continue through to late-2027: complimentary in Business Class, paid in Economy. Jetstar Wi-Fi can be bought only on refurbished 787s.",
+      "Jetstar chose Viasat for Wi-Fi on its 11 refreshed 787 Dreamliners, whose refit it said on April 7, 2026 would continue through to late-2027: complimentary in Business Class, paid in Economy. Jetstar Wi-Fi can be bought only on refurbished 787s.",
     facts: [
       {
-        fact: "Jetstar's first revamped Boeing 787 Dreamliner flew from Melbourne to Phuket on 7 April 2026, and all 11 of its 787 Dreamliners will get the same refit, continuing through to late-2027. Jetstar has partnered with Viasat, the same provider used on Qantas flights, to deliver satellite-enabled Wi-Fi across the refreshed fleet: Business Class passengers get complimentary Streaming-Plus, and Economy customers can buy Wi-Fi on board.",
+        fact: "Jetstar's first revamped Boeing 787 Dreamliner flew from Melbourne to Phuket on April 7, 2026, and all 11 of its 787 Dreamliners will get the same refit, continuing through to late-2027. Jetstar has partnered with Viasat, the same provider used on Qantas flights, to deliver satellite-enabled Wi-Fi across the refreshed fleet: Business Class passengers get complimentary Streaming-Plus, and Economy customers can buy Wi-Fi on board.",
         asOf: "2026-04-07",
         goals: [{ by: "2027-12-31" }],
         source: {
@@ -3293,7 +4078,7 @@ export const AIRLINE_FACTS: AirlineFactsEntry[] = [
         },
       },
       {
-        fact: "In its FY26 results presentation of 27 August 2026, the Qantas Group reported 2 of Jetstar's 11 787s reconfigured with new seats, crew rest and Wi-Fi.",
+        fact: "In its FY26 results presentation of August 27, 2026, the Qantas Group reported 2 of Jetstar's 11 Boeing 787s reconfigured with new seats, crew rest and Wi-Fi.",
         asOf: "2026-08-27",
         source: {
           label: "Qantas Group FY26 investor presentation",
@@ -3365,10 +4150,10 @@ export const AIRLINE_FACTS: AirlineFactsEntry[] = [
     insteadOf:
       "MHconnect Wi-Fi, free for messaging and social media apps, on all A350-900s, A330-900s and Boeing 737-8s and selected A330s",
     summary:
-      "Malaysia Airlines gives unlimited complimentary MHconnect Wi-Fi for messaging and social media apps on all its A350-900s, A330-900s and Boeing 737-8s and selected A330s. Free Wi-Fi for every cabin began on 1 November 2023.",
+      "Malaysia Airlines gives unlimited complimentary MHconnect Wi-Fi for messaging and social media apps on all its A350-900s, A330-900s and Boeing 737-8s and selected A330s. Free Wi-Fi for every cabin began on November 1, 2023.",
     facts: [
       {
-        fact: "Malaysia Airlines said it would provide unlimited complimentary Wi-Fi to all passengers on selected widebody aircraft from 1 November 2023, regardless of cabin class or loyalty tier, starting with 20 aircraft (six A350-900s, nine A330-300s and five A330-200s) and then selected narrowbody aircraft in phases.",
+        fact: "Malaysia Airlines said it would provide unlimited complimentary Wi-Fi to all passengers on selected widebody aircraft from November 1, 2023, regardless of cabin class or loyalty tier, starting with 20 aircraft (six A350-900s, nine A330-300s and five A330-200s) and then selected narrowbody aircraft in phases.",
         asOf: "2023-10-31",
         source: {
           label: "Malaysia Airlines news release",
@@ -3992,6 +4777,13 @@ const UA_TIMELINE_SOURCES = {
     url: "https://united.mediaroom.com/2026-02-02-United-Spotlights-Starlink-Wi-Fi-in-New-Big-Game-Ad-as-Airline-Completes-Installation-on-300-Regional-Aircraft",
     published: "2026-02-02",
   },
+  // The article embeds United's X post of May 28: "By the end of this year, we
+  // expect that 880+…".
+  mediasat880: {
+    label: "@united on X, quoted by Mediasat (in Ukrainian)",
+    url: "https://mediasat.info/uk/2026/05/29/united-airlines-do-kinczya-2026-roku-vstanovyt-starlink-na-880-litakiv/",
+    published: "2026-05-29",
+  },
   firstWidebodyFlight: {
     label: "United",
     url: "https://www.prnewswire.com/news-releases/united-accelerates-starlink-wi-fi-rollout-with-first-widebody-transatlantic-flight-302806746.html",
@@ -4017,6 +4809,16 @@ const UA_TIMELINE_SOURCES = {
     label: "United",
     url: "https://www.prnewswire.com/news-releases/more-than-half-of-uniteds-daily-flights-now-have-starlink-in-time-for-thanksgiving-travel-302937787.html",
     published: "2026-11-12",
+  },
+  halfOfPlanes: {
+    label: "United",
+    url: "https://www.prnewswire.com/news-releases/uniteds-most-premium-regional-jet-takes-flight-this-month-302969689.html",
+    published: "2026-12-16",
+  },
+  firstCrj450Flight: {
+    label: "TravelHost (Yahoo Travel)",
+    url: "https://travel.yahoo.com/flights/articles/united-launches-41-seat-chicago-013300677.html",
+    published: "2026-12-23",
   },
   q2y2026: {
     label: "United Q2 2026 results",
@@ -4061,6 +4863,18 @@ export const ROLLOUT_TIMELINES: Partial<Record<KnownAirlineCode, RolloutTimeline
         source: UA_TIMELINE_SOURCES.regional300,
       },
       {
+        date: "2026-02-02",
+        title: "End-of-2026 target: more than 800 aircraft",
+        fact: "United said it expected to equip more than 500 mainline aircraft by the end of 2026, bringing its total with Starlink to more than 800.",
+        source: UA_TIMELINE_SOURCES.regional300,
+      },
+      {
+        date: "2026-05-28",
+        title: "End-of-2026 target: 880+ aircraft",
+        fact: "United said on X that it expected 880+ aircraft to have Starlink by the end of 2026.",
+        source: UA_TIMELINE_SOURCES.mediasat880,
+      },
+      {
         date: "2026-06-22",
         title: "First widebody flight",
         fact: "United flight 14, a Boeing 777-200 from Newark/New York to London, was the first widebody customer flight with Starlink.",
@@ -4095,6 +4909,18 @@ export const ROLLOUT_TIMELINES: Partial<Record<KnownAirlineCode, RolloutTimeline
         title: "More than half of daily flights",
         fact: "United said Starlink was available on more than half of its daily flights.",
         source: UA_TIMELINE_SOURCES.dailyFlights,
+      },
+      {
+        date: "2026-12-16",
+        title: "More than half of its planes",
+        fact: "United said more than half of its planes had Starlink.",
+        source: UA_TIMELINE_SOURCES.halfOfPlanes,
+      },
+      {
+        date: "2026-12-18",
+        title: "First CRJ450 flight",
+        fact: "United's CRJ450, a CRJ200 rebuilt with Starlink, first carried passengers, from Chicago O'Hare to South Bend.",
+        source: UA_TIMELINE_SOURCES.firstCrj450Flight,
       },
     ],
     targets: [

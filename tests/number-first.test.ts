@@ -468,21 +468,35 @@ describe("the hub's airline pages", () => {
   });
 
   test("name the newest source once where the figure's own line already names it", async () => {
-    let dropped = 0;
-    for (const entry of withCount.filter((e) => e.trackedCode)) {
+    /** Whether the header leaves the line out, checked against the facts. */
+    const dropsLine = async (entry: AirlineFactsEntry, on: typeof app) => {
       const lead = statedLead(entry);
       if (!lead) throw new Error(`${entry.slug}: no lead`);
-      const header = headerOf(await page(`/airlines/${entry.slug}`));
-      if (!leadBlock(header)) continue;
+      const header = headerOf((await bodyOf(on, `/airlines/${entry.slug}`, HUB)).text);
+      if (!leadBlock(header)) return false;
       const line = header.match(/<p[^>]*>Newest dated source:[\s\S]*?<\/p>/)?.[0];
       const [newest] = currentFacts(entry.facts);
       const sameFact =
         lead.source.url === newest.source.url && lead.asOf === factStamp(newest).date;
       if (sameFact) {
-        dropped++;
         expect(line, entry.slug).toBeUndefined();
         expect(header.split(escapeHtml(lead.source.url)).length - 1, entry.slug).toBe(1);
       } else expect(line, entry.slug).toBeDefined();
+      return sameFact;
+    };
+    let dropped = 0;
+    for (const entry of withCount.filter((e) => e.trackedCode)) {
+      await dropsLine(entry, app);
+      // Whichever fact is newest today, the count's own fact is once the later
+      // ones are set aside, so the line's absence is always put to the test.
+      const lead = statedLead(entry);
+      const held = entry.facts;
+      entry.facts = held.filter((f) => !lead || factStamp(f).date <= lead.asOf);
+      try {
+        if (await dropsLine(entry, createApp(db))) dropped++;
+      } finally {
+        entry.facts = held;
+      }
     }
     expect(dropped).toBeGreaterThan(0);
   });
@@ -682,18 +696,26 @@ describe("a count's age in words", () => {
     expect(leadCountAge(lead, "")).toBeNull();
   });
 
-  test("is whole weeks up to eight, then whole months, always rounded down", () => {
+  test("is whole weeks up to eight, then whole calendar months, always rounded down", () => {
     expect(leadCountAge(lead, daysOn(28))).toBe("4 weeks old");
     expect(leadCountAge(lead, daysOn(34))).toBe("4 weeks old");
     expect(leadCountAge(lead, daysOn(48))).toBe("6 weeks old");
     expect(leadCountAge(lead, daysOn(62))).toBe("8 weeks old");
     expect(leadCountAge(lead, daysOn(63))).toBe("2 months old");
     expect(leadCountAge(lead, daysOn(89))).toBe("2 months old");
-    expect(leadCountAge(lead, daysOn(90))).toBe("3 months old");
+    // Oct 15 to Jan 13 is 90 days but not yet three calendar months.
+    expect(leadCountAge(lead, daysOn(90))).toBe("2 months old");
+    expect(leadCountAge(lead, daysOn(92))).toBe("3 months old");
     expect(leadCountAge(lead, daysOn(400))).toBe("13 months old");
     for (let n = 28; n < 800; n++) {
       expect(leadCountAge(lead, daysOn(n)), String(n)).toMatch(/^([4-8] weeks|\d+ months) old$/);
     }
+  });
+
+  test("says a month only once the calendar month is complete (Sep 3 to Dec 2 is 2 months)", () => {
+    const sep3: LeadCount = { ...lead, asOf: "2026-09-03" };
+    expect(leadCountAge(sep3, "2026-12-02")).toBe("2 months old");
+    expect(leadCountAge(sep3, "2026-12-03")).toBe("3 months old");
   });
 
   test("counts a month-precision date from the month's last day, so no age is overstated", () => {

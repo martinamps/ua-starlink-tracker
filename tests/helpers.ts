@@ -10,7 +10,7 @@ import { join } from "node:path";
 import { AIRPORT_INDEX_MIN_DEPARTURES } from "../src/api/airport-board";
 import { handleMcpRequest } from "../src/api/mcp-server";
 import { logFlightAssignments } from "../src/database/assignment-log";
-import { migrate, setupTables } from "../src/database/database";
+import { migrate, openDatabase, setupTables } from "../src/database/database";
 import type { Scope, ScopedReader } from "../src/database/reader";
 import type { predictFlight } from "../src/scripts/starlink-predictor";
 import { sleep } from "../src/utils/sleep";
@@ -45,14 +45,15 @@ export function snapshotInMemory(file = TEST_DB): Database {
 }
 
 /**
- * Closes a Playwright browser, then makes Bun collect at once. Bun 1.3.13 (the
- * pin) closes a spawned child's pipe descriptors when the child exits and a
- * second time when the collector reaches its handle, seconds later. By then
- * the kernel may have given the same numbers to a later test file's snapshot
- * handle: every lock on it then fails EBADF, SQLite reports "disk I/O error"
- * and the pages that read it answer 500, at random. Collecting here lands the
- * second close while the numbers are still nobody's. The pause between the
- * two passes lets the finalizers queued by the first one run.
+ * Closes a Playwright browser, then makes Bun collect at once. Bun 1.3.13, on
+ * which GitHub's check ran until Dec 2026, closes a spawned child's pipe
+ * descriptors when the child exits and a second time when the collector
+ * reaches its handle, seconds later. By then the kernel may have given the same
+ * numbers to a later test file's snapshot handle: every lock on it then fails
+ * EBADF, SQLite reports "disk I/O error" and the pages that read it answer 500,
+ * at random. Collecting here lands the second close while the numbers are still
+ * nobody's. The pause between the two passes lets the finalizers queued by the
+ * first one run.
  */
 export async function closeBrowser(browser: { close(): Promise<void> } | undefined): Promise<void> {
   await browser?.close();
@@ -88,9 +89,12 @@ export function makeSyntheticDb(): Database {
 }
 
 /** An empty database built by the real migration alone: no snapshot, no
- * test:setup, so a test that seeds everything itself stays hermetic. */
+ * test:setup, so a test that seeds everything itself stays hermetic. Opened
+ * as the server opens its own: on a bare handle Bun 1.3 keeps only the first
+ * 20 statements prepared, migrate() uses those up, and every query after it is
+ * prepared again on each call. */
 export function makeFreshDb(): Database {
-  const db = new Database(":memory:");
+  const db = openDatabase(":memory:");
   migrate(db);
   return db;
 }
@@ -162,6 +166,41 @@ export function jsonIsland<T = Record<string, unknown>>(html: string, id: string
   if (body === undefined) throw new Error(`no JSON island with id="${id}"`);
   return JSON.parse(body) as T;
 }
+
+/**
+ * A dated answer's own sentence: the card's heading. Where the card opens on
+ * each flight of the number instead, the one the page keeps for its preview
+ * and for the homepage's "Your flights".
+ */
+export function cardHeadline(html: string): string {
+  const card = html.split('id="flight-answer"')[1] ?? html;
+  const heading = card.match(/<h2 class="font-display[^>]*>(.*?)<\/h2>/s)?.[1] ?? "";
+  const said = card.match(/<div data-legs/)
+    ? jsonIsland<{ seen: { headline: string } }>(html, "check-flight-config").seen.headline
+    : heading
+        .replace(/<[^>]+>/g, "")
+        .replace(/&quot;/g, '"')
+        .replace(/&#x27;|&#39;/g, "'")
+        .replace(/&lt;/g, "<")
+        .replace(/&gt;/g, ">")
+        .replace(/&amp;/g, "&");
+  return said.replace(/\u00a0/g, " ");
+}
+
+/** The rows a card or the undated page opens with where its number covers
+ * several flights: "Denver → Fort Lauderdale DEN → FLL · no plane yet About 2% chance". */
+export const legRows = (html: string): string[] =>
+  [...(html.match(/<div data-legs[\s\S]*?<\/ul>/)?.[0] ?? "").matchAll(/<li [\s\S]*?<\/li>/g)].map(
+    ([li]) =>
+      li
+        .replace(/<[^>]+>/g, " ")
+        .replace(/&lt;/g, "<")
+        .replace(/&gt;/g, ">")
+        .replace(/&#x27;|&#39;/g, "'")
+        .replace(/&amp;/g, "&")
+        .replace(/\s+/g, " ")
+        .trim()
+  );
 
 export const utc = (iso: string) => Math.floor(Date.parse(iso) / 1000);
 
@@ -273,6 +312,12 @@ export const stubPredict = (n = 0) =>
  * value, which is what updateDatabase and addDiscoveredStarlinkPlane write
  * (the snapshot also carries 'Starlink' from non-sheet seed rows).
  */
+/** When a fixture's reading of another system was made, unless it says. A check
+ * as old as its listing leaves the plane "Not confirmed" (getListedNotCounted);
+ * a fixture that wants a plain no has one made since. */
+const lately = () => Math.floor(Date.now() / 1000) - 3600;
+const otherReadAt = (wifi: string | null) => (wifi && wifi !== "Starlink" ? lately() : null);
+
 export function addPlane(
   db: Database,
   tail: string,
@@ -281,9 +326,9 @@ export function addPlane(
 ): void {
   const { airline = "UA", aircraft = "Boeing 737-900" } = opts;
   db.query(
-    `INSERT INTO starlink_planes (aircraft, wifi, DateFound, TailNumber, OperatedBy, fleet, verified_wifi, airline)
-     VALUES (?, 'StrLnk', '2026-01-01', ?, 'United Airlines', 'mainline', ?, ?)`
-  ).run(aircraft, tail, verifiedWifi, airline);
+    `INSERT INTO starlink_planes (aircraft, wifi, DateFound, TailNumber, OperatedBy, fleet, verified_wifi, verified_at, airline)
+     VALUES (?, 'StrLnk', '2026-01-01', ?, 'United Airlines', 'mainline', ?, ?, ?)`
+  ).run(aircraft, tail, verifiedWifi, otherReadAt(verifiedWifi), airline);
 }
 
 export function addFleet(
@@ -301,11 +346,14 @@ export function addFleet(
     airline = "UA",
     aircraftType = "Boeing 737-900",
     verifiedWifi = null,
-    verifiedAt = 1,
+    verifiedAt = status === "negative" ? lately() : 1,
   } = opts;
+  // Seen with the airline's newest planes, as one still in its fleet is: a plane
+  // two weeks behind them has left the roster (roster.ts, LEFT_FLEET_AFTER_SEC).
   db.query(
     `INSERT INTO united_fleet (tail_number, aircraft_type, first_seen_source, first_seen_at, last_seen_at, starlink_status, verified_wifi, verified_at, airline)
-     VALUES (?, ?, 'test', 1, 1, ?, ?, ?, ?)`
+     VALUES (?1, ?2, 'test', 1,
+       (SELECT COALESCE(MAX(last_seen_at), 1) FROM united_fleet WHERE airline = ?6), ?3, ?4, ?5, ?6)`
   ).run(tail, aircraftType, status, verifiedWifi, verifiedAt, airline);
 }
 

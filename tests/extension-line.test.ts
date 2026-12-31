@@ -1,13 +1,13 @@
 /**
- * The Chrome extension line beside a United flight answer: where the page
- * draws it, what it claims, and the two words its count takes. What a real
+ * The Chrome extension offer beside a United flight answer: where the page
+ * draws it, what it claims, and the words its count takes. What a real
  * browser shows and sends is in tests/view-counts-in-browser.test.ts.
  *
- * Pinned here: the line is page HTML on United's dated answer alone, never in
- * an API or MCP answer; it links the store listing from the repository's one
- * constant; it claims United flights only, no odds and no other airline,
- * since the published extension answers no more; and it is drawn hidden,
- * shown only on a desktop screen.
+ * Pinned here: the offer is page HTML on United's dated answer alone, never
+ * in an API or MCP answer; its button links the store listing from the
+ * repository's one constant; it claims United flights only, no odds and no
+ * other airline, since the published extension answers no more; and it is
+ * drawn hidden, shown only on a desktop screen.
  */
 
 import type { Database } from "bun:sqlite";
@@ -16,6 +16,7 @@ import React from "react";
 import ReactDOMServer from "react-dom/server";
 import { SITES } from "../src/airlines/registry";
 import CheckFlightPage from "../src/components/check-flight-page";
+import { ExtensionLine, extensionTimingWords } from "../src/components/check-flight/extension-line";
 import { COUNTERS, metrics, normalizeExtensionLineAction } from "../src/observability/metrics";
 import { EXTENSION_LINE_ACTIONS } from "../src/observability/view-words";
 import { createApp } from "../src/server/app";
@@ -63,11 +64,25 @@ const get = (host: string, path: string) =>
   app.dispatch(req(path, host, { headers: { "user-agent": BROWSER } }));
 const html = async (host: string, path: string) => (await get(host, path)).text();
 
-/** The line's own markup, or null where the page has none. */
+/** The offer's own markup, its div and all it holds, or null where the page has none. */
 function lineOf(page: string): string | null {
-  const m = page.match(/<p id="extension-line"[^>]*>[\s\S]*?<\/p>/);
-  return m ? m[0] : null;
+  const start = page.indexOf('<div id="extension-line"');
+  if (start < 0) return null;
+  const tags = /<(\/?)div\b[^>]*>/g;
+  tags.lastIndex = start;
+  let depth = 0;
+  for (let m = tags.exec(page); m; m = tags.exec(page)) {
+    depth += m[1] ? -1 : 1;
+    if (depth === 0) return page.slice(start, m.index + m[0].length);
+  }
+  return null;
 }
+
+/** The value of `attr` on the offer's first element matching `tag` and `has`. */
+const attrOf = (markup: string, tag: string, has: string, attr: string) =>
+  markup
+    .match(new RegExp(`<${tag}\\b[^>]*${has}[^>]*>`))?.[0]
+    .match(new RegExp(`\\b${attr}="([^"]*)"`))?.[1];
 
 const text = (markup: string) =>
   markup
@@ -76,7 +91,7 @@ const text = (markup: string) =>
     .replace(/\s+/g, " ")
     .trim();
 
-describe("where the line is drawn", () => {
+describe("where the offer is drawn", () => {
   test("beside United's dated answer, a yes and an estimate alike", async () => {
     for (const date of [SOON, FAR]) {
       const page = await html(UA, `/check-flight/UA1932/${date}`);
@@ -142,33 +157,73 @@ describe("where the line is drawn", () => {
   });
 });
 
-describe("what the line says", () => {
-  test("links the store listing, in a new tab, from the repository's one constant", async () => {
-    const line = lineOf(await html(UA, `/check-flight/UA1932/${SOON}`)) ?? "";
-    const href = line.match(/href="([^"]+)"/)?.[1];
-    expect(href).toBe(CHROME_EXTENSION_URL);
-    expect(line).toContain('target="_blank"');
-    expect(line).toContain('rel="noopener noreferrer"');
+describe("what the offer says", () => {
+  const offer = async () => lineOf(await html(UA, `/check-flight/UA1932/${SOON}`)) ?? "";
+
+  test("its button opens the store listing, in a new tab, from the repository's one constant", async () => {
+    const line = await offer();
+    expect(attrOf(line, "a", 'data-ext="opened"', "href")).toBe(CHROME_EXTENSION_URL);
+    expect(attrOf(line, "a", 'data-ext="opened"', "target")).toBe("_blank");
+    expect(attrOf(line, "a", 'data-ext="opened"', "rel")).toBe("noopener noreferrer");
+    expect(text(line)).toContain("Add to Chrome — free");
+    // The store is linked once: a second store link would split the count.
+    expect(line.match(/chromewebstore/g)).toHaveLength(1);
+  });
+
+  test("its second link is the site's own page on the extension", async () => {
+    const line = await offer();
+    expect(attrOf(line, "a", 'data-ext="about"', "href")).toBe("/chrome");
+    expect(line.match(/<a\b/g)).toHaveLength(2);
   });
 
   test("claims United flights and a mark in Google Flights, no odds, no other airline", async () => {
-    const said = text(lineOf(await html(UA, `/check-flight/UA1932/${SOON}`)) ?? "");
+    const said = text(await offer());
     expect(said).toContain("Google Flights");
-    expect(said).toContain("free Chrome extension");
-    expect(said).toContain("United flights");
+    expect(said).toContain("Free Chrome extension");
+    expect(said).toContain("United result whose assigned aircraft has Starlink");
+    expect(said).toContain("United flights only");
+    expect(said).toContain("Chrome on a computer");
     expect(said).not.toMatch(/%|odds|chance|likel|Alaska|Hawaiian|Qatar|new version|update/i);
-    // One plain sentence pair, not a pitch.
-    expect(said.length).toBeLessThan(160);
+    // No count of users or installs, and no clock: the offer can show neither.
+    expect(said).not.toMatch(/\b\d[\d,]*\s*(users|people|installs|travellers|travelers)\b/i);
+    expect(said).not.toMatch(/today only|limited|hurry|now\b/i);
+    // A short offer, not a pitch.
+    expect(said.split(/\s+/).length).toBeLessThan(75);
+  });
+
+  test("says why a flight further out shows no badge while the published build shows no odds", () => {
+    const said = (live: boolean) =>
+      text(ReactDOMServer.renderToString(React.createElement(ExtensionLine, { live })));
+    const timing = extensionTimingWords(false) ?? "";
+    expect(timing).toContain("about 2 days before departure");
+    expect(said(false)).toContain(timing);
+    // A build that shows odds before an aircraft is assigned drops the sentence.
+    expect(extensionTimingWords(true)).toBeNull();
+    expect(said(true)).not.toContain("no badge yet");
+  });
+
+  test("its picture is the store build's own badges, described, and loaded only when shown", async () => {
+    const line = await offer();
+    expect(attrOf(line, "img", "", "src")).toBe("/static/chrome-badges-united.webp");
+    expect(attrOf(line, "img", "", "loading")).toBe("lazy");
+    const alt = attrOf(line, "img", "", "alt") ?? "";
+    expect(alt).toContain("Google Flights");
+    expect(alt).toContain("Starlink badge");
+    expect(alt).toContain("has none");
   });
 
   test("is drawn hidden, and shown only on a wide screen with a fine pointer", async () => {
-    const line = lineOf(await html(UA, `/check-flight/UA1932/${SOON}`)) ?? "";
+    const line = await offer();
     const cls = line.match(/class="([^"]+)"/)?.[1].split(" ") ?? [];
     expect(cls).toContain("hidden");
     expect(cls).toContain("lg:pointer-fine:block");
   });
 
-  test("the lower mention of the extension steps aside where the line shows, and only there", async () => {
+  test("is kept out of search snippets, on a div, where Google honours it", async () => {
+    expect(await offer()).toStartWith('<div id="extension-line" data-nosnippet=""');
+  });
+
+  test("the lower mention of the extension steps aside where the offer shows, and only there", async () => {
     // The "Other ways to check" item, not the site menu's link.
     const lower = (page: string) =>
       page
@@ -200,7 +255,7 @@ describe("the count", () => {
       })
     );
 
-  test("takes two words, each within the beacon's sixteen bytes", () => {
+  test("takes three words, each within the beacon's sixteen bytes", () => {
     for (const action of EXTENSION_LINE_ACTIONS) {
       expect(readViewLine(`ext ${action}`)).toEqual({
         counter: COUNTERS.FLIGHT_ANSWER_EXTENSION_LINE,
@@ -208,6 +263,7 @@ describe("the count", () => {
       });
       expect(`ext ${action}`.length).toBeLessThanOrEqual(16);
     }
+    expect(EXTENSION_LINE_ACTIONS).toEqual(["shown", "opened", "about"]);
     for (const bad of ["ext", "ext clicked", "ext shown no", "ext  shown", "Ext shown", "ext "]) {
       expect(readViewLine(bad), bad).toBeNull();
     }
@@ -219,9 +275,11 @@ describe("the count", () => {
   test("is the site and the word, from our own page in a browser alone", async () => {
     expect((await tap(UA, "ext shown")).status).toBe(202);
     expect((await tap(UA, "ext opened")).status).toBe(202);
+    expect((await tap(UA, "ext about")).status).toBe(202);
     expect(counted()).toEqual([
       { airline: "united", action: "shown" },
       { airline: "united", action: "opened" },
+      { airline: "united", action: "about" },
     ]);
     spy.mockClear();
     const refused = await tap(UA, "ext opened", { "sec-fetch-site": "cross-site" });

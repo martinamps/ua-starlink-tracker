@@ -120,12 +120,13 @@ describe("predictor with ADS-B draws", () => {
     expect(asAdsb.predict("UA30").probability).toBeLessThan(asLog.predict("UA30").probability);
   });
 
-  test("a flight with no ADS-B draws predicts exactly as the log-only model", () => {
+  test("a flight with no ADS-B draws keeps the log-only model's own figure", () => {
     const hist = [obs("UA40", "N7380", 1, 100), obs("UA40", "NMAX3", 0, 5)];
     const off = buildModel(hist, CONFIG, r, null).predict("UA40");
-    const on = buildModel(hist, CONFIG, r, adsb).predict("UA40");
-    expect(on.probability).toBe(off.probability);
-    expect(on.confidence).toBe(off.confidence);
+    const on = buildModel(hist, CONFIG, r, adsb);
+    // Other numbers' departures set only its swap pool (tests/swap-pool.test.ts).
+    expect(on.raw("UA40")).toBe(off.probability);
+    expect(on.predict("UA40").confidence).toBe(off.confidence);
   });
 });
 

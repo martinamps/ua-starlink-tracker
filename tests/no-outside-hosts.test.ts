@@ -6,26 +6,16 @@
  * transport's browser was installed, as CI's is.
  */
 
-import { afterAll, describe, expect, test } from "bun:test";
+import { afterAll, expect } from "bun:test";
 import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { Glob } from "bun";
 import { chromium } from "playwright";
+import { CHROMIUM, NO_CHROMIUM, browserDescribe, describe, rejection, test } from "./browser";
 import { closeBrowser } from "./helpers";
 import { OutsideHostRefused, isThisMachine, takeRefusals } from "./no-outside-hosts";
 
 const ROOT = join(import.meta.dir, "..");
-
-function chromiumPath(): string | null {
-  const named = process.env.EXTENSION_TEST_CHROMIUM;
-  if (named) return named;
-  try {
-    const own = chromium.executablePath();
-    return existsSync(own) ? own : null;
-  } catch {
-    return null;
-  }
-}
 
 /** The transport launches Playwright's own browser, never one named by the environment. */
 function transportCanLaunch(): boolean {
@@ -34,16 +24,6 @@ function transportCanLaunch(): boolean {
   } catch {
     return false;
   }
-}
-
-const CHROMIUM = chromiumPath();
-if (!CHROMIUM) {
-  if (process.env.CI) {
-    throw new Error("no Chromium for tests/no-outside-hosts.test.ts: install Playwright's browser");
-  }
-  console.warn(
-    "SKIPPED the browser half of tests/no-outside-hosts.test.ts: no Chromium. Run `bun run install-browser`, or set EXTENSION_TEST_CHROMIUM."
-  );
 }
 
 describe("which hosts are this machine", () => {
@@ -98,7 +78,7 @@ describe("fetch", () => {
       ["http://vendor.example/c", new Request("http://vendor.example/c", { method: "POST" })],
     ];
     for (const [, input] of forms) {
-      await expect(fetch(input)).rejects.toBeInstanceOf(OutsideHostRefused);
+      expect(await rejection(fetch(input))).toBeInstanceOf(OutsideHostRefused);
     }
     expect(takeRefusals()).toEqual(forms.map(([url]) => ({ way: "fetch", url })));
     expect(takeRefusals()).toEqual([]);
@@ -165,13 +145,13 @@ describe("a test run that reaches out", () => {
   }, 100_000);
 });
 
-describe.skipIf(!CHROMIUM)("a browser Playwright launches", () => {
+browserDescribe(import.meta.path, NO_CHROMIUM, "a browser Playwright launches", () => {
   let browser: Awaited<ReturnType<typeof chromium.launch>> | undefined;
   const launched = async () => {
     browser ??= await chromium.launch({ executablePath: CHROMIUM ?? undefined, timeout: 30_000 });
     return browser;
   };
-  afterAll(() => closeBrowser(browser));
+  afterAll(() => closeBrowser(browser), 40_000);
 
   test("a page's navigation and its own fetch are both refused", async () => {
     const context = await (await launched()).newContext();
@@ -187,7 +167,9 @@ describe.skipIf(!CHROMIUM)("a browser Playwright launches", () => {
         )
       );
       expect(fetched).toBe("refused");
-      await expect(page.goto("https://vendor.example/page", { timeout: 10_000 })).rejects.toThrow();
+      expect(
+        await rejection(page.goto("https://vendor.example/page", { timeout: 10_000 }))
+      ).toBeInstanceOf(Error);
       expect(takeRefusals()).toEqual([
         { way: "browser", url: "https://vendor.example/data" },
         { way: "browser", url: "https://vendor.example/page" },
@@ -200,7 +182,9 @@ describe.skipIf(!CHROMIUM)("a browser Playwright launches", () => {
   test("a page made without a context of its own is held to the same rule", async () => {
     const page = await (await launched()).newPage();
     try {
-      await expect(page.goto("http://vendor.example/", { timeout: 10_000 })).rejects.toThrow();
+      expect(
+        await rejection(page.goto("http://vendor.example/", { timeout: 10_000 }))
+      ).toBeInstanceOf(Error);
       expect(takeRefusals()).toEqual([{ way: "browser", url: "http://vendor.example/" }]);
     } finally {
       await page.close();
@@ -238,10 +222,10 @@ describe.skipIf(!CHROMIUM)("a browser Playwright launches", () => {
   }, 40_000);
 
   test("attaching to a browser that is already running is refused", async () => {
-    await expect(chromium.connectOverCDP("http://vendor.example:9222")).rejects.toBeInstanceOf(
+    expect(await rejection(chromium.connectOverCDP("http://vendor.example:9222"))).toBeInstanceOf(
       OutsideHostRefused
     );
-    await expect(chromium.connect("ws://vendor.example/")).rejects.toBeInstanceOf(
+    expect(await rejection(chromium.connect("ws://vendor.example/"))).toBeInstanceOf(
       OutsideHostRefused
     );
     expect(takeRefusals().map((r) => r.url)).toEqual(["connectOverCDP()", "connect()"]);

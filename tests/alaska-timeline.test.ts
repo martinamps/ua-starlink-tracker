@@ -77,7 +77,10 @@ describe("chart readings", () => {
   });
 
   test("a kept chart adds its counts, fleet sizes and rows' share; partners only in the share", () => {
-    const [last] = typedCharts().slice(-1);
+    // The newest typed chart whose percentage was printed and typed.
+    const [last] = typedCharts()
+      .filter((f) => f.officialShare !== undefined)
+      .slice(-1);
     const later = "2099-01-01";
     const kept = [
       {
@@ -104,11 +107,12 @@ describe("chart readings", () => {
     const same = t.readings.find((r) => r.asOf === last.asOf);
     expect(same?.share).toEqual({ kind: "stated", percent: last.officialShare as number });
     expect(same?.total.get("B737-MAX9")).toBe(80);
+    const newestTyped = typedCharts().at(-1);
     expect(t.changes[0]).toEqual({
       family: "B737-MAX9",
-      from: 4,
+      from: newestTyped?.officialCounts?.["737-max-9"] as number,
       to: 30,
-      after: last.asOf as string,
+      after: newestTyped?.asOf as string,
       by: later,
     });
     // A type one reading doesn't state is no change.
@@ -241,8 +245,13 @@ describe("the tracker job keeps each dated chart", () => {
     expect(changes).toMatch(/737 MAX 9\s*:\s*4 to 24 connected \(\+20\)\./);
     expect(changes).toContain("We hold no earlier reading");
     const named = plain(sectionOf(html, "Planes we name by tail"));
-    expect(named).toContain("1 plane, 737 MAX 8: N800AS");
+    // Our list alone names it: likely, and not one that "had Starlink by then".
+    expect(named).toMatch(/1 plane, 737 MAX 8, likely\s?: N800AS/);
     expect(named).toContain("it is not the day it was fitted");
+    expect(named).toContain(
+      '"Likely" marks a plane that is on our list and that we can\'t confirm.'
+    );
+    expect(named).not.toContain("had Starlink by");
     // The chart's 36 mainline jets beside the one tail we name.
     // The sentence counts the planes the list shows, a tail off the roster included.
     expect(named).toMatch(/counts 36 mainline jets connected; we name 2 by tail/);

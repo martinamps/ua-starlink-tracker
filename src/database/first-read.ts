@@ -27,13 +27,16 @@
  * as listed, not verified, and nothing that protects an established tail
  * from a stray read is earned by one read.
  *
- * A count ends in one of three ways and no other: the ordinary rule settles
+ * A count ends in one of four ways and no other: the ordinary rule settles
  * the tail Starlink; a later read names another provider; the sheet drops
- * the row. A read of "no Wi-Fi" does none of them: united.com shows it on
- * jets that carry Starlink (database.ts DISCOUNT_UNITED_NONE_AFTER_STARLINK:
- * every one of 34 runs of three or more such reads after a Starlink read
- * went back to Starlink), so the settle drops it before this rule sees it,
- * and the count stands, unconfirmed, until a read names a provider.
+ * the row; the ordinary rule settles the tail on "no Wi-Fi". A single read of
+ * "no Wi-Fi" ends nothing: united.com shows it on jets that carry Starlink
+ * (database.ts DISCOUNT_UNITED_NONE_AFTER_STARLINK: every one of 34 runs of
+ * three or more such reads after a Starlink read went back to Starlink), so
+ * the settle drops it before this rule sees it, and the count stands,
+ * unconfirmed. Only where the settle no longer drops those reads and they
+ * settle the tail on "no Wi-Fi" is the count taken back (applyFirstRead),
+ * so the stamp never outlives the count it dates.
  */
 
 /**
@@ -56,7 +59,7 @@ export interface FirstReadObservation {
 }
 
 /** Why a first-read count was taken back; a reader is told which. */
-export type FirstReadTakeBackReason = "other_provider" | "sheet_delisted";
+export type FirstReadTakeBackReason = "other_provider" | "sheet_delisted" | "no_wifi";
 
 export type FirstReadRule = "first_read" | "first_read_taken_back";
 
@@ -165,6 +168,8 @@ export function firstReadTakenBackNote(
       ? "A later check read another provider, so the count was taken back."
       : reason === "sheet_delisted"
         ? "The community fleet sheet then dropped its listing before our checks settled it, so the count was taken back."
-        : "The count was taken back before our checks settled it.";
+        : reason === "no_wifi"
+          ? `Our later checks of ${site} then settled on no Wi-Fi, so the count was taken back.`
+          : "The count was taken back before our checks settled it.";
   return `Correction (${day}): we counted this aircraft on one ${site} check that read Starlink. ${why}`;
 }

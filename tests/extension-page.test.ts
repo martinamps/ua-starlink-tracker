@@ -18,13 +18,14 @@
  */
 
 import type { Database } from "bun:sqlite";
-import { afterAll, beforeAll, describe, expect, setSystemTime, test } from "bun:test";
-import { existsSync, readFileSync } from "node:fs";
+import { afterAll, beforeAll, expect, setSystemTime } from "bun:test";
+import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { type Browser, type Page, chromium } from "playwright";
 import { AIRLINES } from "../src/airlines/registry";
 import { setAssignmentFetcher } from "../src/api/flight-verdict";
 import { createApp } from "../src/server/app";
+import { CHROMIUM, NO_CHROMIUM, browserDescribe, test } from "./browser";
 import { addFlight, addPlane, closeBrowser, makeFreshDb } from "./helpers";
 
 const extLib = require("../chrome-extension/lib.js");
@@ -39,35 +40,25 @@ const CLOCK = new Date("2026-12-01T12:00:00Z");
 const DAY = "20261202";
 const DEPARTS = Date.parse("2026-12-02T18:00:00Z") / 1000;
 
-function chromiumPath(): string | null {
-  const named = process.env.EXTENSION_TEST_CHROMIUM;
-  if (named) return named;
-  try {
-    const own = chromium.executablePath();
-    return existsSync(own) ? own : null;
-  } catch {
-    return null;
-  }
-}
-
-const CHROMIUM = chromiumPath();
-if (!CHROMIUM) {
-  if (process.env.CI) {
-    throw new Error("no Chromium for tests/extension-page.test.ts: install Playwright's browser");
-  }
-  console.warn(
-    "SKIPPED tests/extension-page.test.ts: no Chromium. Run `bun run install-browser`, or set EXTENSION_TEST_CHROMIUM."
-  );
-}
-
 type Ask = { flightNumber: string; aircraftType?: string; origin?: string; destination?: string };
 
 let browser: Browser;
 let db: Database;
 let app: ReturnType<typeof createApp>;
 
+/** Flight numbers answered with set odds, for cards where only the bar matters. */
+const SET_ODDS: Record<string, number> = { UA2901: 0.64, UA2902: 0.7, UA2903: 0.85, UA5901: 0.7 };
+
 /** What background.js does with a message, against the handlers in-process. */
 async function serverAnswer(message: Record<string, string | undefined>) {
+  const probability = SET_ODDS[message.flightNumber ?? ""];
+  if (probability) {
+    const prediction = { probability, confidence: "high", n_observations: 20 };
+    return {
+      success: true,
+      data: { hasStarlink: null, confidence: "predicted", prediction, flights: [] },
+    };
+  }
   const url = extLib.endpointFor(
     message.flightNumber,
     message.date,
@@ -113,14 +104,18 @@ interface Run {
   /** Every time one of our badges went into ("+") or out of ("-") the page. */
   badgeMoves(): Promise<string[]>;
   refused: string[];
+  /** The headers each refused request was sent with, in the same order. */
+  refusedHeaders: Record<string, string>[];
   close(): Promise<void>;
 }
 
 async function openPage(cards: string, lang = "en"): Promise<Run> {
   const context = await browser.newContext({ viewport: { width: 800, height: 900 } });
   const refused: string[] = [];
+  const refusedHeaders: Record<string, string>[] = [];
   await context.route("**/*", (route) => {
     refused.push(route.request().url());
+    refusedHeaders.push(route.request().headers());
     return route.abort();
   });
   const page = await context.newPage();
@@ -181,6 +176,7 @@ async function openPage(cards: string, lang = "en"): Promise<Run> {
     page,
     asks,
     refused,
+    refusedHeaders,
     advance,
     append: async (id, html) => {
       await page.evaluate(
@@ -218,7 +214,7 @@ async function openPage(cards: string, lang = "en"): Promise<Run> {
 const typesAsked = (run: Run, flightNumber: string) =>
   run.asks.filter((a) => a.flightNumber === flightNumber).map((a) => a.aircraftType ?? null);
 
-describe.skipIf(!CHROMIUM)("content.js in a page", () => {
+browserDescribe(import.meta.path, NO_CHROMIUM, "content.js in a page", () => {
   beforeAll(async () => {
     setAssignmentFetcher(() => Promise.resolve([]));
     db = makeFreshDb();
@@ -233,7 +229,7 @@ describe.skipIf(!CHROMIUM)("content.js in a page", () => {
     setAssignmentFetcher(null);
     await closeBrowser(browser);
     db?.close();
-  });
+  }, 40_000);
 
   const inPage = (name: string, cards: string, body: (run: Run) => Promise<void>, lang = "en") =>
     test(name, async () => {
@@ -281,6 +277,24 @@ describe.skipIf(!CHROMIUM)("content.js in a page", () => {
       expect((await run.badge("vs"))?.text).toBe("Starlink (likely)");
       // Both answers were already held: opening it twice asks nothing new.
       expect(typesAsked(run, "VS3")).toEqual([null, "Airbus A350"]);
+    }
+  );
+
+  // A flight number found in the card's text can be one leg of a connection,
+  // so only the card's own itinerary data can say that a card is one flight.
+  inPage(
+    "odds from 60% badge one United mainline flight, and nothing the card doesn't show to be one",
+    closedCard("nonstop", "United", tim(`ORD-EWR-UA-2901-${DAY}`)) +
+      closedCard("express", "United", tim(`ORD-CID-UA-5901-${DAY}`)) +
+      closedCard("connection", "United", tim(`ORD-DEN-UA-2901-${DAY}`, `DEN-LAX-UA-2902-${DAY}`)) +
+      closedCard("text", "United", `<div class="pIav2d">UA 2902</div>`) +
+      closedCard("textHigh", "United", `<div class="pIav2d">UA 2903</div>`),
+    async (run) => {
+      expect((await run.badge("nonstop"))?.text).toBe("Starlink ~64%");
+      expect(await run.badge("express")).toBeNull();
+      expect(await run.badge("connection")).toBeNull();
+      expect(await run.badge("text")).toBeNull();
+      expect((await run.badge("textHigh"))?.text).toBe("Starlink ~85%");
     }
   );
 
@@ -424,4 +438,93 @@ describe.skipIf(!CHROMIUM)("content.js in a page", () => {
       ]);
     }
   );
+
+  // The badge sits inside Google's own clickable result row. A click on it
+  // opens the flight's page in a new tab and never reaches the row: neither
+  // the row's own listeners nor one the page set to capture on the document.
+  test("the badge links the flight's page in a new tab, and the row never sees the click", async () => {
+    const run = await openPage(
+      closedCard("ua", "United", tim(UA544)) +
+        closedCard("vs", "Virgin Atlantic", VS_OPEN + tim(VS3))
+    );
+    try {
+      await run.page.evaluate(() => {
+        const w = window as unknown as { __rowSaw: string[] };
+        w.__rowSaw = [];
+        const types = ["click", "auxclick", "mousedown", "mouseup", "pointerdown", "pointerup"];
+        const row = document.getElementById("ua");
+        for (const type of [...types, "keydown", "keyup"]) {
+          row?.addEventListener(type, () => w.__rowSaw.push(`row:${type}`));
+          document.addEventListener(
+            type,
+            (e) => {
+              if (row?.contains(e.target as Node)) w.__rowSaw.push(`document:${type}`);
+            },
+            true
+          );
+        }
+      });
+      const rowSaw = () =>
+        run.page.evaluate(() => (window as unknown as { __rowSaw: string[] }).__rowSaw);
+      const want =
+        "https://unitedstarlinktracker.com/check-flight/UA544/2026-12-02?origin=ORD&destination=DEN&utm_source=chrome-extension";
+
+      const link = run.page.locator("#ua a.starlink-wifi-badge");
+      expect(await link.count()).toBe(1);
+      expect(await link.textContent()).toBe("Starlink");
+      expect(await link.getAttribute("href")).toBe(want);
+      expect(await link.getAttribute("target")).toBe("_blank");
+      expect(await link.getAttribute("rel")).toBe("noopener noreferrer");
+      expect(await link.getAttribute("role")).toBeNull();
+      expect(await link.getAttribute("title")).toEndWith(
+        "See this flight on unitedstarlinktracker.com (opens in a new tab)."
+      );
+      expect(await link.getAttribute("aria-label")).toContain(
+        "See this flight on unitedstarlinktracker.com"
+      );
+      const look = await link.evaluate((el) => {
+        const style = getComputedStyle(el);
+        return { line: style.textDecorationLine, cursor: style.cursor };
+      });
+      expect(look).toEqual({ line: "none", cursor: "pointer" });
+
+      // A badge for an airline with no flight pages stays plain.
+      expect(await run.page.locator("#vs a.starlink-wifi-badge").count()).toBe(0);
+      expect(await run.page.locator("#vs span.starlink-wifi-badge").getAttribute("role")).toBe(
+        "img"
+      );
+
+      // Hovering opens nothing.
+      await link.hover();
+      await run.advance(1000);
+      expect(run.refused).toEqual([]);
+
+      // A click: one new tab, at the link, with no referrer; the row saw nothing.
+      const [popup] = await Promise.all([run.page.waitForEvent("popup"), link.click()]);
+      await popup.waitForLoadState().catch(() => {});
+      expect(run.refused).toEqual([want]);
+      expect(Object.keys(run.refusedHeaders[0]).map((h) => h.toLowerCase())).not.toContain(
+        "referer"
+      );
+      expect(await rowSaw()).toEqual([]);
+
+      // Keyboard: the link is in the tab order, Enter opens it, the row sees no key.
+      expect(await link.evaluate((el) => (el as HTMLElement).tabIndex)).toBe(0);
+      await link.focus();
+      const [second] = await Promise.all([
+        run.page.waitForEvent("popup"),
+        run.page.keyboard.press("Enter"),
+      ]);
+      await second.waitForLoadState().catch(() => {});
+      expect(run.refused).toEqual([want, want]);
+      expect(await rowSaw()).toEqual([]);
+
+      // Outside the badge the row hears its clicks as before.
+      await run.page.locator("#ua div").first().click();
+      expect(await rowSaw()).toContain("row:click");
+      expect(run.refused).toEqual([want, want]);
+    } finally {
+      await run.close();
+    }
+  }, 30_000);
 });

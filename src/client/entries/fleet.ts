@@ -11,8 +11,10 @@ import {
   airRowHtml,
   expandAir,
 } from "../air-board";
+import { watchFleetSteps } from "../fleet-steps";
 import { initHangarReplay } from "../hangar-replay";
 import { onReady } from "../ready";
+import { wireSinceVisit } from "../since-visit";
 import { HANGAR_ID, LIKELY_ID, watchFleetViews } from "../view-count";
 
 /**
@@ -36,11 +38,23 @@ function hashTarget(hash: string): HTMLElement | null {
 
 const targets = (fold: HTMLDetailsElement, el: HTMLElement | null) => !!el && fold.contains(el);
 
+onReady(wireSinceVisit);
+
 onReady(() => {
   watchFleetViews(
     document.querySelector(`#${HANGAR_ID} .fam-container`),
     () => window.matchMedia(NARROW).matches,
     document.getElementById(LIKELY_ID)
+  );
+  watchFleetSteps(
+    {
+      chips: document.getElementById("fleet-types"),
+      check: document.getElementById("fleet-check-link"),
+      free: document.getElementById("fleet-free-link"),
+      find: document.querySelector<HTMLFormElement>("#find form"),
+      missed: !!document.querySelector("#fleet-search-result[data-miss]"),
+    },
+    () => window.matchMedia(NARROW).matches
   );
 });
 

@@ -71,11 +71,25 @@ describe("no-JS form submit", () => {
   }
 
   test("a query that is not a flight number goes to the router's notice", async () => {
-    expect(await location("/check-flight?flight_number=SFO", UA)).toEqual({
+    expect(await location("/check-flight?flight_number=QQZ", UA)).toEqual({
       status: 302,
-      location: "/check-flight/SFO",
+      location: "/check-flight/QQZ",
     });
-    expect((await location("/check-flight/SFO", UA)).status).toBe(404);
+    expect((await location("/check-flight/QQZ", UA)).status).toBe(404);
+  });
+
+  test("a route typed with its codes apart reaches the router as a route", async () => {
+    for (const [typed, path] of [
+      ["ord to lax", "/check-flight/ORD-LAX"],
+      ["ORD - LAX", "/check-flight/ORD-LAX"],
+      ["KORD KLAX", "/check-flight/KORD-KLAX"],
+    ]) {
+      const query = new URLSearchParams({ flight_number: typed });
+      expect(await location(`/check-flight?${query}`, UA), typed).toEqual({
+        status: 302,
+        location: path,
+      });
+    }
   });
 });
 

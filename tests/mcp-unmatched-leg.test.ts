@@ -151,7 +151,7 @@ describe("MCP check_flight on an unmatched leg", () => {
       destination: "PNI",
     });
     expect(text).not.toMatch(LEAD);
-    expect(text).toContain("Yes!");
+    expect(text).toContain("scheduled on a verified Starlink aircraft");
   });
 
   test("hostile leg input never errors and never prints the estimate for this flight", async () => {
@@ -171,7 +171,7 @@ describe("MCP check_flight on an unmatched leg", () => {
 
   test("a number we hold nothing for keeps the estimate", async () => {
     const text = await mcpText(UA, {
-      flight_number: "UA9876",
+      flight_number: "UA2876",
       date: NEXT,
       origin: "SFO",
       destination: "DEN",

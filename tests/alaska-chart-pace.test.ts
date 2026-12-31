@@ -12,7 +12,7 @@ import { renderToStaticMarkup } from "react-dom/server";
 import { typedChartCounts } from "../src/airlines/chart-timeline";
 import { SITES } from "../src/airlines/registry";
 import { rolloutTargets } from "../src/airlines/targets";
-import { chartModel } from "../src/components/charts/rollout-math";
+import { chartModel, monthKey } from "../src/components/charts/rollout-math";
 import InstallRatePage from "../src/components/install-rate-page";
 import { refreshFleetMeta } from "../src/database/database";
 import { runAlaskaTrackerSync } from "../src/scripts/alaska-tracker";
@@ -199,18 +199,12 @@ describe("the pace graph on Alaska's chart", () => {
     expect(fromValue).toBe(171);
     expect(endValue).toBeLessThanOrEqual(379);
     expect(model.chartNow?.point).toEqual([fromMs, 171]);
-    // The dashed line crosses each target in the month the bullets give, to
-    // within the month's rounding.
-    for (const p of s.projections) {
-      if (!p.projectedMonth) continue;
-      const crossMs = fromMs + ((p.targetCount - fromValue) / 10.9) * MONTH_MS;
-      const crossMonth = new Date(crossMs).toISOString().slice(0, 7);
-      const gap =
-        (Number(p.projectedMonth.slice(0, 4)) - Number(crossMonth.slice(0, 4))) * 12 +
-        Number(p.projectedMonth.slice(5)) -
-        Number(crossMonth.slice(5));
-      expect(Math.abs(gap), p.target.deadline).toBeLessThanOrEqual(1);
-    }
+    // The dashed line crosses each target in the month its row gives.
+    const months = s.projections.map((p) => p.projectedMonth);
+    expect(months).not.toContain(null);
+    expect(months).toEqual(
+      s.projections.map((p) => monthKey(fromMs + ((p.targetCount - fromValue) / 10.9) * MONTH_MS))
+    );
   });
 
   test("the page says what the graph starts from", async () => {
@@ -224,12 +218,16 @@ describe("the pace graph on Alaska's chart", () => {
 });
 
 describe("the hub home's Alaska line follows the same lead rule", () => {
+  const LINE = "Per Alaska's own chart, as of Dec 1, 2026.";
+  const home = async (d: Database) =>
+    (await text(d, "/", HUB)).replace(/<[^>]+>/g, "").replace(/\s+/g, " ");
+
   test("while the chart leads, the line gives it", async () => {
-    expect(await text(db, "/", HUB)).toContain("Alaska's own chart counts");
+    expect(await home(db)).toContain(LINE);
   });
 
   test("a tail named after the chart's date leaves the line in place", async () => {
-    expect(await text(later, "/", HUB)).toContain("Alaska's own chart counts");
+    expect(await home(later)).toContain(LINE);
   });
 });
 

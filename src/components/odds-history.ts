@@ -12,6 +12,7 @@
 import type { RouteFlightHistory, RouteFlightRow } from "../api/route-flights";
 import { esc } from "../client/esc";
 import { oddsBasis, oddsCell, oddsTone } from "./route-flights-copy";
+import { EYEBROW_TEXT } from "./ui/box-classes";
 import { monthDay } from "./ui/format";
 import { TONE_TEXT } from "./ui/tone-classes";
 
@@ -21,7 +22,8 @@ const TREND = {
 } as const;
 
 function trendHtml(row: RouteFlightRow): string {
-  if (!row.trend) return "";
+  // A trend is the usual odds': none beside odds lowered for one day.
+  if (!row.trend || row.usual_probability !== undefined) return "";
   const t = TREND[row.trend];
   return `<span class="ml-0.5" aria-hidden="true">${t.arrow}</span><span class="sr-only">, ${t.words}</span>`;
 }
@@ -65,10 +67,10 @@ function recentList(h: RouteFlightHistory): string {
   const rows = h.recent
     .map(
       (f) =>
-        `<li class="oh-row"><span class="text-muted">${esc(monthDay(f.date))}</span><span class="font-mono">${esc(f.tail)}</span><span class="truncate">${esc(f.type ?? "—")}</span>${f.starlink ? '<span class="text-success">✓<span class="sr-only"> plane now has Starlink</span></span>' : '<span class="text-muted">·<span class="sr-only"> plane without Starlink</span></span>'}</li>`
+        `<li class="oh-row"><span class="text-muted">${esc(monthDay(f.date))}</span><span class="font-mono">${esc(f.tail)}</span><span class="truncate">${f.assigned ? "was assigned" : esc(f.type ?? "—")}</span>${f.probably ? '<span class="text-secondary">probably<span class="sr-only"> has Starlink, not yet verified</span></span>' : f.starlink ? '<span class="text-success">✓<span class="sr-only"> plane now has Starlink</span></span>' : f.unconfirmed ? '<span class="text-muted">?<span class="sr-only"> Starlink not confirmed</span></span>' : '<span class="text-muted">·<span class="sr-only"> plane without Starlink</span></span>'}</li>`
     )
     .join("");
-  return `<div class="mt-3 font-mono text-xs uppercase tracking-wider text-muted">Latest flights</div><ul class="mt-1.5 space-y-1 text-xs text-secondary tabular-nums">${rows}</ul>`;
+  return `<div class="mt-3 ${EYEBROW_TEXT}">Latest flights</div><ul class="mt-1.5 space-y-1 text-xs text-secondary tabular-nums">${rows}</ul>`;
 }
 
 /** How the number is made, in a line, and what the arrow compares when there is one. */
@@ -76,6 +78,7 @@ function methodLine(row: RouteFlightRow, h: RouteFlightHistory): string {
   if (row.basis === "aircraft_type") {
     return "Few flights seen; odds follow its aircraft types.";
   }
+  if (row.odds_note) return row.odds_note;
   const base = "Weighted toward recent flights.";
   if (!row.trend) return base;
   const r = h.last_14_days;
@@ -93,16 +96,17 @@ export function oddsCardShell(id: string, body: string): string {
 }
 
 export function oddsCardBody(row: RouteFlightRow, h: RouteFlightHistory): string {
-  return `<div class="font-mono text-xs uppercase tracking-wider text-muted">On Starlink planes, by week</div>${weeksChart(h)}${recentList(h)}<p class="mt-3 border-t border-subtle pt-2 text-xs text-secondary text-pretty">${esc(methodLine(row, h))}</p>`;
+  return `<div class="${EYEBROW_TEXT}">On Starlink planes, by week</div>${weeksChart(h)}${recentList(h)}<p class="mt-3 border-t border-subtle pt-2 text-xs text-secondary text-pretty">${esc(methodLine(row, h))}</p>`;
 }
 
-/** The basis line, after the odds when an assigned plane's answer is the big text. */
+/** The basis line. Under an assigned plane's answer it gives the flight's odds
+ * on every other day, and says so: a bare "66%" under "Starlink" read as the
+ * chance of that plane. */
 function detailHtml(row: RouteFlightRow): string {
   const basis = esc(oddsBasis(row));
-  if (row.assignment && row.probability !== null) {
-    return `${esc(row.odds_label)}${trendHtml(row)} · ${basis}`;
-  }
-  return basis;
+  if (!row.assignment || row.probability === null) return basis;
+  const own = row.basis === "flight_history" && !row.fleet_share && !row.flown_share;
+  return `other\u00a0days\u00a0${esc(row.odds_label)}${own ? "" : ` · ${basis}`}`;
 }
 
 /** The odds cell's inner markup; with a history, a button that opens its card.

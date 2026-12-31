@@ -15,10 +15,38 @@ export function canonicalFlightInput(s: string): string {
   return s.trim().toUpperCase().replace(FLIGHT_INPUT_SEPARATORS, "");
 }
 
+/** The most of an entry a permalink carries: more than any flight, tail or place
+ * it can name, and the page that answers any other quotes only its start. */
+const PERMALINK_ENTRY_MAX = 120;
+
+/** What was typed, as the segment of a permalink. Cut between whole
+ * characters: half of one can't be encoded. */
+export function permalinkSegment(entry: string): string {
+  return encodeURIComponent([...entry].slice(0, PERMALINK_ENTRY_MAX).join(""));
+}
+
 /** Strip zero-padding so each flight has exactly one spelling (HA0011 → HA11).
  * Permalinks 301 to this form and the sitemap advertises it. */
 export function stripFlightNumberZeros(flightNumber: string): string {
   return flightNumber.replace(/^([A-Z]+)0+(?=\d)/, "$1");
+}
+
+/**
+ * A flight typed with its airline's three-letter ICAO code, spelled with the
+ * IATA code: SWA123 → WN123 when `designators` (ICAO → IATA) holds SWA.
+ * Separators go as canonicalFlightInput takes them; zero-padding stays. Three
+ * letters then a digit can't be an IATA code's number, whose third character
+ * is a digit, so no IATA spelling is read as ICAO. Anything else comes back
+ * as canonicalFlightInput gave it.
+ */
+export function designatorFlight(
+  input: string,
+  designators: Readonly<Record<string, string>>
+): string {
+  const fn = canonicalFlightInput(input);
+  const m = fn.match(/^([A-Z]{3})(\d{1,4})$/);
+  const iata = m && Object.hasOwn(designators, m[1]) ? designators[m[1]] : undefined;
+  return iata && m ? `${iata}${m[2]}` : fn;
 }
 
 /** One carrier's permalink rules as plain data (flightInputRules builds it). */

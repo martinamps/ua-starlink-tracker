@@ -126,3 +126,39 @@ export function firstReadStampSql(sp: string): string {
   return `(SELECT _fr.first_read_counted_at FROM united_fleet _fr
            WHERE _fr.tail_number = ${sp}.TailNumber AND _fr.airline = ${sp}.airline)`;
 }
+
+/**
+ * An upcoming_flights row from a read of its own tail's schedule, not one a
+ * check of the airline's site put on a departure (database/site-swap.ts). A
+ * tail's last read, and the updater's, are dated by these rows alone: a
+ * placed row is news of one departure, not a read of its plane's schedule.
+ * `alias` is the table's alias, "" for none.
+ */
+export function scheduleReadRow(alias = ""): string {
+  return `${alias ? `${alias}.` : ""}placed_by IS NULL`;
+}
+
+/**
+ * A future leg the log still holds after its tail's schedule was refreshed
+ * without it: the plane was swapped off. The updater only follows equipped
+ * tails, so nothing newer replaces the row, and the board kept showing the
+ * Starlink plane (about one future UA slot in nine on prod data). So is one
+ * a later lookup returned without its tail (withdrawUnreturnedSightings).
+ * The tail alone joins the two: a look-up of AS810 logs a Hawaiian plane under
+ * AS, and its schedule is stored under HA.
+ * Alias the log `uf`; the one param is now. The route board and routeHasData
+ * both skip such legs, so a pair they alone held has no board and no page.
+ */
+export const SUPERSEDED_FUTURE_LEG = `uf.departure_time > ?
+  AND (uf.withdrawn_at IS NOT NULL OR (
+    EXISTS (
+      SELECT 1 FROM upcoming_flights r
+      WHERE r.tail_number = uf.tail_number
+        AND r.last_updated > uf.last_seen AND ${scheduleReadRow("r")}
+    )
+    AND NOT EXISTS (
+      SELECT 1 FROM upcoming_flights m
+      WHERE m.tail_number = uf.tail_number
+        AND m.departure_airport = uf.departure_airport AND m.departure_time = uf.departure_time
+    )
+  ))`;

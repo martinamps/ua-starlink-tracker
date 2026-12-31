@@ -8,7 +8,7 @@ import { deadlinePassed } from "../utils/deadline";
 import { Faq } from "./faq";
 import { FlightSearchForm } from "./flight-search-form";
 import type { Link } from "./layout";
-import { PageHeader, PageShell, Section, StatInline, Td, Th } from "./layout";
+import { DataTable, PageHeader, PageShell, Section, StatInline, Td, Th } from "./layout";
 import { fmt, pct } from "./ui/format";
 import { TONE_TEXT, type Tone } from "./ui/tone";
 
@@ -31,6 +31,10 @@ const DISH_RELEASE =
   "https://www.globenewswire.com/news-release/2026/09/17/3364268/0/en/dish-teams-up-with-united-airlines-to-provide-live-football-at-35-000-feet.html";
 const UNITED_RELEASE =
   "https://www.prnewswire.com/news-releases/united-teams-up-with-dish-to-broadcast-professional-and-college-football-games-live-on-starlink-enabled-seatback-screens-302882330.html";
+const UNITED_TBS_RELEASE =
+  "https://www.prnewswire.com/news-releases/united-and-dish-add-playoff-baseball-to-the-live-streaming-lineup-on-airplanes-with-starlink-equipped-seatback-screens-302903749.html";
+const DARK_SCREENS_REPORT =
+  "https://liveandletsfly.com/united-airlines-seatback-screens-dark-starlink/";
 
 /** The live-TV fleet target, as cited on /airlines/united — never a figure
  * typed into this page, which drifted from the rollout facts once already. */
@@ -108,7 +112,7 @@ export function liveTvTypeRows(planes: Aircraft[]): LiveTvTypeRow[] {
  * markup can never describe answers the page does not show. */
 export function liveTvFaq(nowMs: number = Date.now()): Array<{ q: string; a: string }> {
   const said =
-    "DISH and United said on September 17, 2026 that DISH would stream nine live channels (ABC, CBS, FOX, NBC, ESPN, ESPN2, FS1, NFL Network and TNF on Prime Video) to seatback screens on Starlink aircraft, starting on more than 220 mainline aircraft, on domestic flights through Super Bowl LXI in February 2027.";
+    "DISH and United said on September 17, 2026 that DISH would stream live TV to seatback screens on Starlink aircraft on domestic flights through Super Bowl LXI in February 2027. United said on October 9, 2026 that the service runs on about 900 flights a day, with ABC, CBS, NBC, FOX, FS1, ESPN, ESPN2, NFL Network, TNF on Prime Video and, newly added, TBS.";
   return [
     {
       q: "Can I watch live football on my United flight?",
@@ -124,7 +128,7 @@ export function liveTvFaq(nowMs: number = Date.now()): Array<{ q: string; a: str
     },
     {
       q: "How do I know if my flight has live TV?",
-      a: "Check your flight number and date. If the assigned aircraft has Starlink and is a mainline jet, live TV on the seatback is likely. Aircraft are assigned about two days before departure.",
+      a: "Check your flight number and date. For a mainline jet with Starlink, the answer says likely or possible, by aircraft type. United announced it for domestic flights, and a small number of 737-900s with Starlink have screens that no longer work, Live and Let's Fly reported on November 5, 2026. Aircraft are assigned about two days before departure.",
     },
     {
       q: "Is the Starlink Wi-Fi free?",
@@ -151,7 +155,7 @@ export default function LiveTvPage({
     <PageShell site={site} currentPath={currentPath} pageLinks={pageLinks}>
       <PageHeader
         title={`Which ${cfg.shortName} planes have live TV?`}
-        dek={`You need a ${cfg.shortName} mainline jet with Starlink and a seatback screen. United Express jets have Starlink but no seatback screens, so stream on your own device.`}
+        dek={`You need a ${cfg.shortName} mainline jet with Starlink and a seatback screen, on a domestic flight. United Express jets have Starlink but no seatback screens, so stream on your own device.`}
       />
 
       <Section title="What's on">
@@ -175,6 +179,24 @@ export default function LiveTvPage({
               target="_blank"
             >
               United release, PR Newswire
+            </a>{" "}
+            ·{" "}
+            <a
+              href={UNITED_TBS_RELEASE}
+              className="text-accent hover:underline"
+              rel="noopener noreferrer"
+              target="_blank"
+            >
+              United release, PR Newswire, Oct 9, 2026
+            </a>{" "}
+            ·{" "}
+            <a
+              href={DARK_SCREENS_REPORT}
+              className="text-accent hover:underline"
+              rel="noopener noreferrer"
+              target="_blank"
+            >
+              Live and Let's Fly, Nov 5, 2026
             </a>
           </p>
         </div>
@@ -193,10 +215,10 @@ export default function LiveTvPage({
             </>
           )}
           . <StatInline n={likely} /> are types with seatback screens. <StatInline n={possible} />{" "}
-          are types where some cabins have no screen.
+          are types where some cabins have no working screen.
         </p>
         {byType.length > 0 && (
-          <table className="mt-4 w-full text-sm">
+          <DataTable className="mt-4">
             <thead>
               <tr>
                 <Th>Aircraft type</Th>
@@ -208,16 +230,16 @@ export default function LiveTvPage({
               {byType.map((row) => (
                 <tr key={row.label}>
                   <Td className="text-secondary">{row.label}</Td>
-                  <Td numeric className="text-secondary">
+                  <Td numeric label="With Starlink" className="pr-3 text-secondary">
                     {fmt(row.starlink)}
                   </Td>
-                  <Td numeric className={TONE_TEXT[TIER_TONE[row.tier]]}>
+                  <Td numeric label="Live TV" className={TONE_TEXT[TIER_TONE[row.tier]]}>
                     {TIER_LABEL[row.tier]}
                   </Td>
                 </tr>
               ))}
             </tbody>
-          </table>
+          </DataTable>
         )}
         {(LIVE_TV_TARGET_FACT || site.features.fleetPage) && (
           <p className="mt-4 text-sm leading-relaxed text-muted">

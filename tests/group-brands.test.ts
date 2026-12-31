@@ -535,6 +535,11 @@ describe("the dated rows read on a phone", () => {
       const linked = brandFactIds(entry);
       const open = facts.filter((f, i) => i < 3 || linked.has(f));
       if (linked.size > 0) kept += open.length - 3;
+      // The panel can link to every older row: then there is nothing to fold.
+      if (open.length === facts.length) {
+        expect(fold, entry.slug).toBeNull();
+        continue;
+      }
       folded++;
       if (!fold) throw new Error(`${entry.slug}: ${facts.length} rows and no fold`);
       expect(fold[0], entry.slug).not.toMatch(/<details[^>]* open/);
@@ -602,14 +607,14 @@ describe("the dated rows read on a phone", () => {
 });
 
 describe("Air Busan and Air Seoul", () => {
-  test("their plan is called their group's, on the page and in a lookup; Jin Air's stays its own", () => {
+  test("their plan is called their group's, on the page and in a lookup; Jin Air, flying, answers as itself", () => {
     for (const code of ["BX", "RS"]) {
       expect(untrackedAirlineInfo(`${code}100`)?.caveat, code).toBe(
         "This is its group's plan, not a check of this flight."
       );
     }
     expect(untrackedAirlineInfo("LJ100")?.caveat).toBe(
-      "This is the airline's plan, not a check of this flight."
+      "This is the airline-wide picture, not an answer for this flight: nothing we hold names the aircraft on it."
     );
     const jin = AIRLINE_FACTS.find((e) => e.slug === "jin-air");
     if (!jin) throw new Error("no jin-air entry");
@@ -710,37 +715,24 @@ describe("the panel says one state for one airline, in a reader's words", () => 
     expect(lists).toBeGreaterThan(3);
   });
 
-  test("the Indigo panel gives a year only to the airlines whose own fact gives it, and says in plain words that three have announced nothing themselves", async () => {
+  test("the Indigo panel gives its year to every airline, each on a dated fact of its own", async () => {
     const indigo = AIRLINE_FACTS.find((e) => e.slug === "cebu-pacific-indigo");
     if (!indigo) throw new Error("no cebu-pacific-indigo entry");
-    // Every held fact that names 2027 speaks for one airline alone, Frontier
-    // or Cebu Pacific, so only their row of the panel may give the year.
+    // Every held fact that names 2027 speaks for one airline alone.
     const dated = currentFacts(indigo.facts).filter((f) => /2027/.test(f.fact));
-    expect(dated.length).toBeGreaterThan(1);
-    for (const f of dated) expect([["F9"], ["5J"]]).toContainEqual(f.brands as string[]);
-    expect(new Set(dated.flatMap((f) => f.brands))).toEqual(new Set(["F9", "5J"]));
-    const body = await page(indigo.slug);
-    const panel = (panelOf(body) as string).replace(
-      /<li id="[^"]*" data-brand-own=""[\s\S]*?<\/li>/g,
-      ""
+    for (const f of dated) expect(f.brands?.length, f.fact).toBe(1);
+    expect(new Set(dated.flatMap((f) => f.brands))).toEqual(
+      new Set(["F9", "W6", "5J", "Y4", "JA"])
     );
-    const announced = words(groupRowOf(panel, "Frontier"));
+    const announced = words(groupRowOf(panelOf(await page(indigo.slug)) as string, "Frontier"));
     expect(announced).toContain("Announced for 2027");
-    expect(announced).toContain("Cebu Pacific, Frontier");
-    const named = words(groupRowOf(panel, "Wizz Air"));
-    expect(named).not.toMatch(/\b20(2[7-9]|3\d)\b/);
-    expect(named).toContain("Named only");
-    expect(named).toContain(
-      "We hold no Starlink announcement from any of these airlines themselves. Cebu Pacific&#x27;s announcement of Jul 14, 2026 names each of them, and is linked below."
-    );
-    const group = brandGroups(indigo).find((g) => g.kind === "named");
-    expect(group?.brands.map((b) => b.name)).toEqual(["Wizz Air", "Volaris", "JetSMART"]);
-    for (const code of ["W6", "Y4", "JA"]) expect(untrackedAirlineInfo(`${code}100`)).toBeNull();
+    expect(announced).toContain("Cebu Pacific, Frontier, Wizz Air, Volaris, JetSMART");
+    expect(brandGroups(indigo).map((g) => g.kind)).toEqual(["announced"]);
   });
 
   // The page's headline and pill name a year. They may, only for the brands
   // whose own dated fact names it, and the panel says which those are.
-  test("a brand's start is a year its own fact gives, and the headline names only those brands beside it", () => {
+  test("a brand's start is a year its own fact gives, and the headline gives it only when every brand has one", () => {
     let held = 0;
     for (const entry of AIRLINE_FACTS) {
       const brands = [
@@ -767,9 +759,10 @@ describe("the panel says one state for one airline, in a reader's words", () => 
 
     const indigo = AIRLINE_FACTS.find((e) => e.slug === "cebu-pacific-indigo");
     if (!indigo) throw new Error("no cebu-pacific-indigo entry");
+    for (const b of [indigo.ownBrand, ...Object.values(indigo.brandCodes ?? {})])
+      expect(b?.starts, b?.name).toContain("2027");
     const [, tail] = (indigo.headline as string).split(" — ");
-    expect(tail).toBe("Frontier & Cebu Pacific Announced for 2027");
-    for (const name of ["Wizz Air", "Volaris", "JetSMART"]) expect(tail).not.toContain(name);
+    expect(tail).toBe("Announced for 2027");
     // The entry's own code answers under its one airline's name, not the page's.
     expect(untrackedAirlineInfo("5J100")?.airline).toBe("Cebu Pacific");
     expect(untrackedAirlineInfo("5J100")?.lead).not.toContain("Frontier");

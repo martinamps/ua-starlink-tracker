@@ -17,18 +17,23 @@ import { usualAnswer } from "./usual";
 
 /** Figures that are themselves the answer; any other figure is a count or a
  * percent, whose band the tone already carries. */
-const ANSWER_FIGURES = new Set(["Yes", "No", "Depends", "No history yet"]);
+const ANSWER_FIGURES = new Set(["Yes", "No", "Depends", "Not sure yet", "No history yet"]);
 
 export function flightAnswerKey(facts: FlightFacts): string {
   const a = facts.nextAssigned;
-  const firm = a
-    ? [
-        a.hasStarlink ? (a.verified ? "yes" : "likely") : "no",
-        a.wifi ?? "",
-        a.origin,
-        a.destination,
-      ]
-    : null;
+  // A lead priced by its type's count is the count, not a plane's answer: it
+  // keys as no lead, as it did before the roster lap held its flights, so a
+  // number whose legs rotate between a listed plane and an unlisted one
+  // moves no sitemap date and sends no IndexNow flip.
+  const firm =
+    a && !a.byType
+      ? [
+          a.hasStarlink ? (a.verified ? "yes" : "likely") : "no",
+          a.wifi ?? "",
+          a.origin,
+          a.destination,
+        ]
+      : null;
   const usual = usualAnswer(facts);
   const pred = facts.prediction;
   const band = pred && pred.n_observations > 0 ? probTier(pred.probability) : null;

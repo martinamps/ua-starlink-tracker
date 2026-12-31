@@ -781,3 +781,21 @@ export function hubAllowedForTrip(origin: string, destination: string, hub: stri
   const h = airportCountry(hub);
   return h === null || h === "US";
 }
+
+/** Where US officers clear a passenger before the flight, so it lands as a
+ * domestic one (cbp.gov/travel/preclearance, read 28 Dec 2026). */
+const US_PRECLEARANCE = new Set(
+  "YYC YEG YHZ YUL YOW YYZ YTZ YVR YWG NAS BDA AUA DUB SNN AUH".split(" ")
+);
+/** US islands outside its customs territory, whose passengers clear on landing
+ * on the mainland or in Hawaii (Guam's collect their bags in Honolulu). Those
+ * of the US Virgin Islands clear before they leave, and Puerto Rico is inside. */
+const OUTSIDE_US_CUSTOMS = new Set(["GUM", "SPN", "PPG"]);
+
+/** Does a passenger off a flight from `from` clear US customs on landing at `at`? */
+export function clearsUsCustoms(from: string, at: string): boolean {
+  if (airportCountry(at) !== "US") return false;
+  if (OUTSIDE_US_CUSTOMS.has(from)) return true;
+  const country = airportCountry(from);
+  return country !== null && country !== "US" && !US_PRECLEARANCE.has(from);
+}

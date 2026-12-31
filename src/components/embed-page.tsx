@@ -106,7 +106,7 @@ export default function EmbedPage({
                 <a href="/feed.xml" className="text-accent hover:underline">
                   Atom feed
                 </a>{" "}
-                lists each aircraft as it gets Starlink.
+                lists the newest aircraft on our list.
               </p>
             )}
           </div>

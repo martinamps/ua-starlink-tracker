@@ -640,7 +640,7 @@ describe("with the switch on", () => {
     const page = await pageSays();
     expect(page.tone).toBe("yes");
     expect(page.tails).toEqual(["N37502"]);
-    expect(page.headline).toContain("has Starlink (N37502, verified)");
+    expect(page.headline).toContain("Starlink plane planned (N37502, verified)");
     // Decided from that page: nothing it says has changed, so nothing goes.
     expect(service.calls.length).toBe(1);
     expect(subs()[0].pending).toBeNull();
@@ -661,11 +661,11 @@ describe("with the switch on", () => {
 
     // Our check reads N37502 again and finds no Starlink.
     db.query(
-      "UPDATE united_fleet SET starlink_status = 'negative', verified_wifi = 'Panasonic' WHERE tail_number = 'N37502'"
-    ).run();
+      "UPDATE united_fleet SET starlink_status = 'negative', verified_wifi = 'Panasonic', verified_at = ? WHERE tail_number = 'N37502'"
+    ).run(now);
     db.query(
-      "UPDATE starlink_planes SET verified_wifi = 'Panasonic' WHERE TailNumber = 'N37502'"
-    ).run();
+      "UPDATE starlink_planes SET verified_wifi = 'Panasonic', verified_at = ? WHERE TailNumber = 'N37502'"
+    ).run(now);
     db.query(
       `INSERT INTO starlink_verification_log (tail_number, source, checked_at, has_starlink, wifi_provider)
        VALUES ('N37502', 'united', ?, 0, 'Panasonic')`
@@ -690,11 +690,11 @@ describe("with the switch on", () => {
     expect(service.calls.length).toBe(1);
     // A fleet change with no log write and no check row (a sheet sync, say).
     db.query(
-      "UPDATE united_fleet SET starlink_status = 'negative', verified_wifi = 'Panasonic' WHERE tail_number = 'N37502'"
-    ).run();
+      "UPDATE united_fleet SET starlink_status = 'negative', verified_wifi = 'Panasonic', verified_at = ? WHERE tail_number = 'N37502'"
+    ).run(now);
     db.query(
-      "UPDATE starlink_planes SET verified_wifi = 'Panasonic' WHERE TailNumber = 'N37502'"
-    ).run();
+      "UPDATE starlink_planes SET verified_wifi = 'Panasonic', verified_at = ? WHERE TailNumber = 'N37502'"
+    ).run(now);
     await sendFlightNotices(db, { fetch: service.fetch, decide: app.noticeAnswer, nowSec: now });
     expect(service.calls.length).toBe(1);
     await sendFlightNotices(db, {

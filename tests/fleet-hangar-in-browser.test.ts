@@ -9,38 +9,15 @@
  */
 
 import type { Database } from "bun:sqlite";
-import { afterAll, afterEach, beforeAll, describe, expect, spyOn, test } from "bun:test";
-import { existsSync } from "node:fs";
+import { afterAll, afterEach, beforeAll, expect, spyOn } from "bun:test";
 import { type Browser, type Page, chromium } from "playwright";
 import { SITES } from "../src/airlines/registry";
 import { HANGAR_ID } from "../src/client/view-count";
 import { COUNTERS, metrics } from "../src/observability/metrics";
 import { createApp } from "../src/server/app";
+import { CHROMIUM, NO_CHROMIUM, browserDescribe, test } from "./browser";
 import { seedFullFleet } from "./fixtures/full-fleet";
 import { closeBrowser, makeFreshDb } from "./helpers";
-
-function chromiumPath(): string | null {
-  const named = process.env.EXTENSION_TEST_CHROMIUM;
-  if (named) return named;
-  try {
-    const own = chromium.executablePath();
-    return existsSync(own) ? own : null;
-  } catch {
-    return null;
-  }
-}
-
-const CHROMIUM = chromiumPath();
-if (!CHROMIUM) {
-  if (process.env.CI) {
-    throw new Error(
-      "no Chromium for tests/fleet-hangar-in-browser.test.ts: install Playwright's browser"
-    );
-  }
-  console.warn(
-    "SKIPPED tests/fleet-hangar-in-browser.test.ts: no Chromium. Run `bun run install-browser`, or set EXTENSION_TEST_CHROMIUM."
-  );
-}
 
 /** A person's browser: the headless build's own agent names itself, and is a robot to the server. */
 const PERSON =
@@ -109,7 +86,7 @@ const layout = (page: Page) =>
 const scrollToHangar = (page: Page) =>
   page.evaluate((id) => document.getElementById(id)?.scrollIntoView(), HANGAR_ID);
 
-describe.skipIf(!CHROMIUM)("the fleet list in a browser", () => {
+browserDescribe(import.meta.path, NO_CHROMIUM, "the fleet list in a browser", () => {
   beforeAll(async () => {
     db = makeFreshDb();
     seedFullFleet(db);
@@ -142,7 +119,7 @@ describe.skipIf(!CHROMIUM)("the fleet list in a browser", () => {
     await closeBrowser(browser);
     server?.stop(true);
     db?.close();
-  });
+  }, 40_000);
 
   const flow = (name: string, body: () => Promise<void>) => test(name, body, 30_000);
 
@@ -157,7 +134,7 @@ describe.skipIf(!CHROMIUM)("the fleet list in a browser", () => {
       expect(l.folds.map((f) => f.open)).toEqual([false, false, false]);
       expect(l.folds.every((f) => f.rows > 0)).toBe(true);
       expect(l.folds.some((f) => f.title.startsWith("In the hangar"))).toBe(true);
-      expect(l.folds.some((f) => f.title.startsWith("Last 14 days"))).toBe(true);
+      expect(l.folds.some((f) => f.title.startsWith("Latest changes"))).toBe(true);
     } finally {
       await t.close();
     }
@@ -193,7 +170,7 @@ describe.skipIf(!CHROMIUM)("the fleet list in a browser", () => {
    * (the browser's own triangle, or the drawn plus) that says it opens.
    *
    * The count is read from its own element, never from the heading as a
-   * whole: "Last 14 days" carries digits in its title, so a heading-wide
+   * whole: "Left the fit line, last 14 days" carries digits in its title, so a heading-wide
    * search passed with the count itself hidden (#573). A panel heading's
    * count is the `.tabular-nums` span beside the plus; the registry's heading
    * is one line of text with its number inside, so that text is its count. */
@@ -242,7 +219,7 @@ describe.skipIf(!CHROMIUM)("the fleet list in a browser", () => {
           }
           const after = await headingCues(t.page);
           // The pipeline's two lists keep their count in its own span.
-          for (const t of ["In the hangar", "Last 14 days"]) {
+          for (const t of ["In the hangar", "Latest changes"]) {
             expect(before.find((f) => f.title.startsWith(t))?.countFrom).toBe("span");
           }
           // Every heading changed state, and both states show the cue.

@@ -60,6 +60,7 @@ const ROW_KEYS = [
   "weekdays",
   "departures_logged",
   "established",
+  "not_seen_since",
   "operates_on_date",
   "probability",
   "n_observations",
@@ -230,12 +231,12 @@ describe("route page", () => {
   });
 
   test("airline homepages lead into the planner; the hub does not", async () => {
-    // United's has the route search (tests/home-route-search.test.ts); the others the link.
+    // United's and Alaska's have the route search (tests/home-route-search.test.ts).
     const home = await (await page("/")).text();
     expect(home).toContain('id="home-route-search"');
     const alaska = await (await page("/", AS_HOST)).text();
-    expect(alaska).toContain('id="home-route-board-link"');
-    expect(alaska).toContain("Or see which flights on a route have Starlink →");
+    expect(alaska).toContain('id="home-route-search"');
+    expect(alaska).not.toContain('id="home-route-board-link"');
     const hub = await (await page("/", HUB)).text();
     expect(hub).not.toContain('id="home-route-board-link"');
     expect(hub).not.toContain('id="home-route-search"');
@@ -483,13 +484,14 @@ describe("board behavior (synthetic)", () => {
       "UA530",
     ]);
 
-    // Behind a positioning leg, the first real flight is a later leg too.
-    const behindPositioning = (await itinerariesOf(`origin=SFO&destination=IAD&date=${date}`)).find(
-      (it) => it.legs[0].flight_number === "(any)"
+    // A leg without Starlink odds is a flight on record too, and links its page.
+    const viaOrd = (await itinerariesOf(`origin=SFO&destination=IAD&date=${date}`)).find(
+      (it) => it.legs[0].route === "SFO-ORD"
     );
-    expect(behindPositioning?.legs.map((l) => l.page)).toEqual([
-      undefined,
-      behindPositioning ? datedPage(behindPositioning.legs[1], 1) : undefined,
+    expect(viaOrd?.legs[0].flight_number).toMatch(/^UA\d+$/);
+    expect(viaOrd?.legs.map((l) => l.page)).toEqual([
+      `/check-flight/${viaOrd?.legs[0].flight_number}/${date}${onLeg("SFO-ORD")}`,
+      viaOrd ? datedPage(viaOrd.legs[1], 1) : undefined,
     ]);
 
     for (const query of [
@@ -518,7 +520,7 @@ describe("board behavior (synthetic)", () => {
     expect(r.probability).toBeGreaterThan(0.7);
     expect(r.trend).toBe("up");
     expect(r.n_effective).toBeLessThan(r.n_observations ?? 0);
-    expect(r.summary).toMatch(/from \d+ flights, weighted to recent\./);
+    expect(r.summary).toMatch(/from \d+ recent flights\./);
     const last = r.history?.weeks.at(-1);
     expect(last?.flights).toBeGreaterThanOrEqual(6);
     expect(last?.starlink).toBe(last?.flights ?? -1);
@@ -605,14 +607,18 @@ describe("board behavior (synthetic)", () => {
     expect(r.assignment?.label).toContain("flew on N222UA");
   });
 
-  test("a weekday missing from the log is listed last, never dropped", () => {
-    const unseen = departureLocalDate("SFO", at(6));
-    const b = board(unseen);
+  // tests/planner-weekdays.test.ts has the weekday that our records do rule out.
+  test("a weekday missing from the log alone is unknown, and drops or sinks nothing", () => {
+    const b = board(departureLocalDate("SFO", at(6)));
     const r = row(b, "UA100");
-    expect(r.operates_on_date).toBe(false);
-    const seenOrUnknown = b.flights.filter((f) => f.established && f.operates_on_date !== false);
-    const idx = b.flights.indexOf(r);
-    for (const f of seenOrUnknown) expect(b.flights.indexOf(f)).toBeLessThan(idx);
+    expect(r.weekdays.length).toBeLessThan(7);
+    expect(r.operates_on_date).toBeNull();
+    expect(b.flights.map((f) => f.flight_number).sort()).toEqual(
+      board()
+        .flights.map((f) => f.flight_number)
+        .sort()
+    );
+    expect(b.flights.indexOf(r)).toBeLessThan(b.flights.indexOf(row(b, "UA777")));
   });
 
   test("a one-off sighting is marked and listed last", () => {
@@ -694,7 +700,7 @@ describe("board behavior (synthetic)", () => {
     expect(assigned.map((f) => f.flight_number)).toEqual(["UA100"]);
     expect(desc).toMatch(
       new RegExp(
-        `^1 of ${board().flights.length} United San Francisco \\(SFO\\) to Chicago \\(ORD\\) nonstops has a Starlink plane assigned in the next 48 hours\\.( The next is UA100 on .*)?$`
+        `^1 of the past week's ${board().flights.length} United San Francisco \\(SFO\\) to Chicago \\(ORD\\) nonstops has a Starlink plane assigned in the next 48 hours\\.( The next is UA100 on .*)?$`
       )
     );
     // The next flight is in the sentence wherever the whole of it fits.

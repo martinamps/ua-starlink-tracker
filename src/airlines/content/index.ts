@@ -2,7 +2,7 @@ import type { ReactNode } from "react";
 import type { Stage } from "../../components/atoms";
 import type { AirlineTypeCount, FleetTypeLink } from "../../components/fleet/type-bars";
 import type { Link } from "../../components/layout";
-import type { AirlineChartCount, AirlineChartGaps } from "../../database/roster";
+import type { AirlineChartCount, AirlineChartGaps, AirlineChartTypes } from "../../database/roster";
 import type { Aircraft, FleetFamily, FleetStats, PerAirlineStat, RecentInstall } from "../../types";
 import type { TargetProjection } from "../../utils/install-rate";
 import type { AirlineCode, RosterAirlineCode, SiteConfig, Tenant } from "../registry";
@@ -17,6 +17,11 @@ export interface ContentStats {
   starlinkCount: number;
   totalCount: number;
   fleetStats?: FleetStats | null;
+  /** What starlinkCount is made of, where part of it is only probable (countSplit). */
+  split?: string | null;
+  /** Widebody types summed from /fleet's type rows; absent where no page
+   * hands them over. */
+  widebody?: { starlink: number; total: number };
   /** The /install-rate page's measured pace (installs/month); null or absent
    * when there isn't enough organic history to state one. */
   installsPerMonth?: number | null;
@@ -26,6 +31,9 @@ export interface ContentStats {
   installs30d?: number;
   /** Installs per calendar week, oldest first (homepage sparkline). */
   weeklyInstalls?: number[];
+  /** The last day the list or the count grew, once no plane has joined for a
+   * while (getListQuietSince); null or absent while they keep joining. */
+  listQuietSince?: string | null;
   /** The data's own "as of" date, e.g. "September 20, 2026"; never the request clock. */
   asOf?: string;
   /** Hub only: one row per tracked airline. */
@@ -40,6 +48,8 @@ export interface ContentStats {
   airlineCount?: AirlineChartCount | null;
   /** Types and mainline jets that chart counts beyond the named tails. */
   chartGaps?: AirlineChartGaps | null;
+  /** Every line of that chart beside our fleet list, whichever is ahead. */
+  chartTypes?: AirlineChartTypes | null;
   /** Each stated target as the install pace page reads it today: whether its
    * day is over, and our count on that day. Absent where no page handed it. */
   targets?: TargetProjection[];
@@ -87,6 +97,12 @@ export interface HeroProps {
   recentInstalls?: RecentInstall[];
   /** Hub only: server-rendered inlinks to every sitemapped airline and compare page. */
   hubLinks?: HubHomeLinks;
+  /** Hub only: the flight form's number, as typed, and its day. */
+  typedFlightNumber?: string;
+  typedDate?: string;
+  /** Hub only: register-placed airports an airline we track flies, which
+   * the flight form reads as airports (FlightSearchForm's flownAirports). */
+  flownAirports?: readonly string[];
   /** Airline sites: the dated, citable stat sentence, placed by the hero. */
   statSentence?: ReactNode;
   /** /fleet's own type rows and type-page links, where the host serves /fleet;
@@ -94,19 +110,22 @@ export interface HeroProps {
   fleetTypes?: () => {
     families: FleetFamily[];
     typeLinks: FleetTypeLink[];
-    /** /fleet's rows that give the airline's own count, as their type pages do. */
+    /** /fleet's rows that give the airline's own count. */
     airlineCounts?: ReadonlyMap<string, AirlineTypeCount>;
   };
 }
 
 export interface AirlineContent {
-  /** The page's first line under the H1: one dated sentence that answers the
-   * site's question by itself, so it can be quoted whole; llms.txt states the
-   * same sentence. Null where the figures or their date aren't there to state. */
+  /** The page's first line under the H1: a dated answer to the site's question
+   * that stands by itself, so it can be quoted whole; llms.txt states the
+   * same words. Null where the figures or their date aren't there to state. */
   opening?: (s: ContentStats, site: SiteConfig) => string | null;
+  /** The site's counts, dated, where the opening answers without them: the
+   * page gives them in its H1 and panel, and llms.txt after the opening. */
+  openingCounts?: (s: ContentStats, site: SiteConfig) => string | null;
   /** One short line under the opening, above a phone's flight form: what a
    * search reader asks next, each part linked to the page that answers it.
-   * Not part of the opening, which stays one sentence. */
+   * Not part of the opening, which is quoted by itself. */
   openingNote?: (s: ContentStats, site: SiteConfig) => ReactNode;
   /** Header dek under the H1: inline content, one or two sentences. */
   intro: (s: ContentStats) => ReactNode;
@@ -116,8 +135,9 @@ export interface AirlineContent {
    * guess about which numbers it takes. */
   flightFormNote?: ReactNode;
   /** A From/To search under the homepage's flight form, opening the planner
-   * with the search run. Without it the form ends in a link to the planner. */
-  homeRouteSearch?: boolean;
+   * with the search run, its boxes' placeholders two airports the airline
+   * flies. Without it the form ends in a link to the planner. */
+  homeRouteSearch?: { origin: string; destination: string };
   /** A line under the header with /fleet's count of Starlink planes in the
    * air now, linked to its map. Only where that count is the site's own. */
   inAirLine?: boolean;

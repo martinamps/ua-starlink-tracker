@@ -10,6 +10,7 @@ import type { Database } from "bun:sqlite";
 import { beforeAll, describe, expect, test } from "bun:test";
 import { aircraftPagesFor } from "../src/airlines/aircraft-pages";
 import { AIRLINES, SITES } from "../src/airlines/registry";
+import { conversionsFor } from "../src/airlines/type-conversions";
 import { createApp } from "../src/server/app";
 import {
   FLEET_QUERY_MAX,
@@ -240,10 +241,6 @@ describe("resolveFleetQuery: types", () => {
     });
     for (const q of [
       "7378",
-      "a350",
-      "AA777",
-      "AA 777",
-      "DL787",
       "B6 1717",
       "B6717",
       "N717JL",
@@ -258,6 +255,21 @@ describe("resolveFleetQuery: types", () => {
     ]) {
       expect(resolveFleetQuery(q, wide), q).toMatchObject({ kind: "none", reason: "no_match" });
     }
+    // On the hub any airline's flight is a flight (its own check answers
+    // every airline's), never the type its digits spell.
+    for (const [q, fn] of [
+      ["AA777", "AA777"],
+      ["AA 777", "AA777"],
+      ["DL787", "DL787"],
+    ]) {
+      expect(resolveFleetQuery(q, wide), q).toEqual({ kind: "go", href: `/check-flight/${fn}` });
+    }
+    // A type the hub's list holds no row of is said to be that, by family.
+    expect(resolveFleetQuery("a350", wide)).toMatchObject({
+      kind: "none",
+      reason: "unlisted_type",
+      family: "A350",
+    });
     // While a variant's own marks still find its row, with or without a
     // hyphen before the series.
     for (const [q, row] of [
@@ -577,6 +589,30 @@ describe("/fleet?q= on the live router", () => {
     }
   });
 
+  // An airline's announced type (United's CRJ450) has a page before its tails
+  // reach us, and keeps that address once they do: the box sends it there
+  // whichever page it is today, on every site whose airline announced one.
+  test("an announced type's page is reached from the box, however it is spelled", async () => {
+    let checked = 0;
+    for (const site of Object.values(SITES).filter((s) => s.features.fleetPage)) {
+      const host = site.canonicalHost;
+      for (const conv of conversionsFor(site.scope)) {
+        const page = await app.dispatch(req(`/fleet/${conv.slug}`, host));
+        if (page.status !== 200) continue;
+        const spaced = conv.short.replace(/^([A-Za-z]+)(\d)/, "$1 $2");
+        for (const q of [conv.short, conv.short.toLowerCase(), conv.slug, spaced]) {
+          const res = await get(q, host);
+          expect(res.status, `${host} ${q}`).toBe(302);
+          expect(res.headers.get("location"), `${host} ${q}`).toBe(
+            `https://${host}/fleet/${conv.slug}`
+          );
+        }
+        checked++;
+      }
+    }
+    expect(checked).toBeGreaterThan(0);
+  });
+
   test("a variant spelling of a bar's type finds the bar on every site", async () => {
     for (const site of Object.values(SITES).filter((s) => s.features.fleetPage)) {
       const host = site.canonicalHost;
@@ -645,6 +681,9 @@ describe("/fleet?q= on the live router", () => {
   });
 
   test("the search adds no route tag", () => {
-    expect(app.routeTags.filter((t) => /search|\?q/.test(t))).toEqual([]);
+    // /opensearch.xml is the address-bar search's description (opensearch.test.ts), not this search.
+    expect(app.routeTags.filter((t) => t !== "/opensearch.xml" && /search|\?q/.test(t))).toEqual(
+      []
+    );
   });
 });

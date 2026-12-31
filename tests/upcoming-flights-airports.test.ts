@@ -63,7 +63,7 @@ describe("upcoming_flights stores only airport codes", () => {
     addPlane(db, "N11111", "Starlink");
     updateFlights(db, "N11111", [
       leg("UA200", at("15:00"), " SFO ", "EWR\t"),
-      leg("UA201", at("19:00"), "KSFO", "PHNL"),
+      leg("UA201", at("21:00"), "KSFO", "PHNL"),
     ]);
     const stored = db
       .query(

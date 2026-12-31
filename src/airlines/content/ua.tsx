@@ -1,9 +1,11 @@
+import type { ReactNode } from "react";
 import { TypeShareList } from "../../components/fleet/type-bars";
 import { homeHeadline } from "../../components/home/headline";
 import { RolloutPanel } from "../../components/home/rollout";
 import { LINK, StatInline } from "../../components/layout";
+import { publishedSpeedsAnswer } from "../../components/published-speeds";
 import { statedTargetsAnswer } from "../../components/target-words";
-import { fmt, pct } from "../../components/ui/format";
+import { fmt, longDate, pct } from "../../components/ui/format";
 import { siteAirline } from "../registry";
 import { fleetTargetSentence } from "./fleet-target";
 import type { AirlineContent, ContentStats, HeroProps } from "./index";
@@ -22,12 +24,26 @@ const statedTargets = (s: ContentStats): string =>
   (s.targets && statedTargetsAnswer(s.targets, "United")) ??
   "United's stated targets are dated on the install pace page.";
 
+/** What a count in an answer opens with: "Today", or the day its list ends. */
+const dayOfCount = (s: ContentStats): string =>
+  s.listQuietSince ? `As of ${longDate(s.listQuietSince)},` : "Today";
 const express = (s: ContentStats) => s.fleetStats?.express ?? { starlink: 0, total: 0 };
 const mainline = (s: ContentStats) => s.fleetStats?.mainline ?? { starlink: 0, total: 0 };
+
+const OTHERS_FIGURES = "These are others' figures, not our measurements.";
 
 // United's Nov. 12, 2026 release: Starlink on more than half of daily flights.
 const UA_DAILY_FLIGHTS_RELEASE =
   "https://www.united.com/en/us/newsroom/announcements/cision-125497";
+
+// United's Dec. 16, 2026 release (the CRJ450's), as PR Newswire carries it:
+// "More than half of United planes currently have Starlink". United's own
+// fleet table (Q3 2026 investor update: 1,575 at end of September, 1,607
+// planned for year-end) is smaller than our roster, so the FAQ names both.
+// It never says whose share is higher: "more than half" can't be ranked
+// against ours once ours is past half too.
+const UA_PLANES_RELEASE =
+  "https://www.prnewswire.com/news-releases/uniteds-most-premium-regional-jet-takes-flight-this-month-302969689.html";
 
 // United's June 22, 2026 release, the source of the widebody figures.
 const UA_WIDEBODY_RELEASE =
@@ -36,13 +52,52 @@ const UA_WIDEBODY_RELEASE =
 // The address United's 2026-10-15 release links for its own tracker.
 const UA_OWN_TRACKER = "https://starlinktracker.united.com/program/starlink";
 
-const UAHero = ({ site, stats, fleetTypes }: HeroProps) => {
+// United's Starlink Wi-Fi page, which explains its booking-time availability
+// labels ("Starlink available" and percent chance, based on scheduled aircraft
+// type and departure date).
+const UA_STARLINK_WIFI_PAGE = "https://www.united.com/en/us/fly/travel/inflight/starlink-wifi.html";
+
+/** Which planes, from the two counts as they stand. "Mostly United Express"
+ * stood here as a fixed lead and went false in November 2026, once mainline
+ * passed Express in number while Express stayed the likelier by share. */
+const whichPlanes = (s: ContentStats): ReactNode => {
+  const e = express(s);
+  const m = mainline(s);
+  const share = (n: number, total: number) => (total > 0 ? n / total : 0);
+  const expressLikelier = share(e.starlink, e.total) >= share(m.starlink, m.total);
+  const mostlyExpress = expressLikelier && e.starlink >= m.starlink;
+  const lead = mostlyExpress
+    ? "Mostly United Express regional jets:"
+    : `${expressLikelier ? "United Express regional jets" : "Mainline aircraft"} are the likeliest to have it:`;
+  const more = m.starlink > e.starlink ? "mainline" : "United Express";
+  return (
+    <>
+      {lead} <StatInline n={e.starlink} /> of {fmt(e.total)}
+      {mostlyExpress ? "" : " Express jets"} ({pct(e.starlink, e.total)}) have it, against{" "}
+      <StatInline n={m.starlink} /> of {fmt(m.total)} mainline aircraft ({pct(m.starlink, m.total)}
+      ).
+      {!mostlyExpress && (
+        <>
+          {" "}
+          More of the Starlink planes are {more} jets
+          {expressLikelier && more === "mainline" ? ", because the mainline fleet is larger" : ""}.
+        </>
+      )}{" "}
+      The{" "}
+      <a href="/fleet" className={LINK}>
+        fleet page
+      </a>{" "}
+      lists every plane.
+    </>
+  );
+};
+
+const UAHero = ({ stats, fleetTypes }: HeroProps) => {
   const types = fleetTypes?.();
   return (
     <RolloutPanel
       stats={stats}
       noun="United aircraft in the rollout"
-      countInTitle={homeHeadline(siteAirline(site), stats.starlinkCount, stats.totalCount) !== null}
       segments={[
         { label: "United Express", n: express(stats).starlink, total: express(stats).total },
         { label: "Mainline", n: mainline(stats).starlink, total: mainline(stats).total },
@@ -72,7 +127,8 @@ export const content: AirlineContent = {
     ...(s.asOf ? [<span key="updated">Updated {s.asOf}</span>] : []),
   ],
 
-  // The H1's count and share, dated, in the hero's own words for what it counts.
+  // The H1's count with its total and share, dated, in the hero's own words for
+  // what it counts.
   opening: (s, site) => {
     const headline = homeHeadline(siteAirline(site), s.starlinkCount, s.totalCount);
     if (!headline || !s.asOf) return null;
@@ -90,7 +146,7 @@ export const content: AirlineContent = {
   ),
 
   inAirLine: true,
-  homeRouteSearch: true,
+  homeRouteSearch: { origin: "SFO", destination: "EWR" },
 
   Hero: UAHero,
 
@@ -101,43 +157,47 @@ export const content: AirlineContent = {
         <p>
           Yes. <StatInline n={s.starlinkCount} /> of {fmt(s.totalCount)} United aircraft (
           {pct(s.starlinkCount, s.totalCount)}) have Starlink Wi-Fi
-          {s.asOf ? <> as of {s.asOf}</> : null}. {fleetTargetSentence("UA", "United")} The count
-          leaves them out.
+          {s.asOf ? <> as of {s.asOf}</> : null}
+          {s.split ? `: ${s.split}` : ""}. {fleetTargetSentence("UA", "United")} The count leaves
+          them out.
         </p>
       ),
     },
     {
       q: "Which United planes have Starlink?",
-      a: (s) => (
-        <p>
-          Mostly United Express regional jets: <StatInline n={express(s).starlink} /> of{" "}
-          {fmt(express(s).total)} ({pct(express(s).starlink, express(s).total)}) have it, against{" "}
-          <StatInline n={mainline(s).starlink} /> of {fmt(mainline(s).total)} mainline aircraft (
-          {pct(mainline(s).starlink, mainline(s).total)}). The{" "}
-          <a href="/fleet" className={LINK}>
-            fleet page
-          </a>{" "}
-          lists every plane.
-        </p>
-      ),
+      a: (s) => <p>{whichPlanes(s)}</p>,
     },
     {
       q: "Do all United flights have Starlink?",
       a: (s) => (
-        <p>
-          No, not yet. {pct(s.starlinkCount, s.totalCount)} of the fleet has it, so it depends on
-          the plane assigned to your flight. United's own figure is higher:{" "}
-          <a
-            href={UA_DAILY_FLIGHTS_RELEASE}
-            target="_blank"
-            rel="noopener noreferrer"
-            className={LINK}
-          >
-            more than half of daily flights
-          </a>{" "}
-          as of November 12, 2026, because its regional jets, most of which have Starlink, fly more
-          trips a day. United Express flights (UA3000 to UA6999) are the likeliest to have it.
-        </p>
+        <>
+          <p>
+            No, not yet. {pct(s.starlinkCount, s.totalCount)} of the {fmt(s.totalCount)} planes we
+            count have it, so it depends on the plane assigned to your flight. United Express
+            flights (UA3000 to UA6379) are the likeliest to have it.
+          </p>{" "}
+          <p className="mt-2">
+            United's figures and ours can differ, and both can be true: we don't count the same
+            planes. In a{" "}
+            <a href={UA_PLANES_RELEASE} target="_blank" rel="noopener noreferrer" className={LINK}>
+              December 16, 2026 release
+            </a>
+            , United said more than half of its planes have Starlink, and on{" "}
+            <a
+              href={UA_DAILY_FLIGHTS_RELEASE}
+              target="_blank"
+              rel="noopener noreferrer"
+              className={LINK}
+            >
+              November 12
+            </a>{" "}
+            more than half of its daily flights, since its regional jets, most of which have
+            Starlink, fly more trips a day. United's own fleet is about 1,600 planes in its
+            third-quarter 2026 investor update. Our total holds planes United's count doesn't,
+            mostly CRJ-200s without Starlink, many of them parked. It leaves out the ERJ-145s, which
+            are in United's fleet but aren't expected to get Starlink.
+          </p>
+        </>
       ),
     },
     {
@@ -148,17 +208,29 @@ export const content: AirlineContent = {
           <a href="/check-flight" className={LINK}>
             flight check
           </a>
-          . About two days before departure United assigns the aircraft and you get a firm yes or
-          no. Further out you get the odds, based on the planes that flight has used recently. The{" "}
+          . About two days before departure United assigns the aircraft and the answer is about that
+          plane. Further out you get the odds, based on the planes that flight has used recently.
+          The{" "}
           <a href="/chrome" className={LINK}>
             Chrome extension
           </a>{" "}
-          marks flights whose assigned aircraft has Starlink on Google Flights. United also has its
-          own{" "}
+          marks flights whose assigned aircraft has Starlink on Google Flights. United also shows
+          Starlink availability when you book on united.com and in the United app, based on the
+          scheduled aircraft type and departure date (per{" "}
+          <a
+            href={UA_STARLINK_WIFI_PAGE}
+            className={LINK}
+            target="_blank"
+            rel="noopener noreferrer"
+          >
+            United's Starlink page
+          </a>
+          ), and has its own{" "}
           <a href={UA_OWN_TRACKER} className={LINK} target="_blank" rel="noopener noreferrer">
             Starlink tracker
-          </a>
-          , for flights "within three days of departure", in United's words.
+          </a>{" "}
+          for flights "within three days of departure", in United's words. Neither guarantees
+          Starlink if the aircraft is swapped.
         </p>
       ),
     },
@@ -183,7 +255,7 @@ export const content: AirlineContent = {
               <a href="/route-planner" className={LINK}>
                 route planner
               </a>
-              . It ranks nonstop flights and one-stop connections by their chance of Starlink.
+              . It lists nonstops first, then connections by Starlink odds, stops and trip length.
               Express jets are far likelier to have it than mainline, so a connection on two Express
               jets can beat a mainline nonstop. Denver to Chicago nonstop is mainline, for example,
               while Denver to Aspen to Chicago is Express on both legs.
@@ -192,10 +264,19 @@ export const content: AirlineContent = {
         },
         {
           q: "Does United have Starlink on international flights?",
-          a: () => (
+          a: (s) => (
             <p>
-              On some. Widebody installs began with UA14, Newark to London on a Boeing 777-200, on
-              June 22, 2026. In{" "}
+              On some.
+              {s.widebody && s.widebody.total > 0 && (
+                <>
+                  {" "}
+                  {`${dayOfCount(s)} `}
+                  <StatInline n={s.widebody.starlink} /> of {fmt(s.widebody.total)} United
+                  widebodies have it.
+                </>
+              )}{" "}
+              The first widebody customer flight with it was UA14, Newark to London on a Boeing
+              777-200, on June 22, 2026. In{" "}
               <a
                 href={UA_WIDEBODY_RELEASE}
                 target="_blank"
@@ -224,7 +305,8 @@ export const content: AirlineContent = {
             <p>
               {installsPerMonth(s) && <>About {installsPerMonth(s)} aircraft a month. </>}
               United's first Starlink install was in March 2025, and{" "}
-              <StatInline n={s.starlinkCount} /> aircraft have it today. The{" "}
+              <StatInline n={s.starlinkCount} />
+              {` aircraft ${s.listQuietSince ? `had it on ${longDate(s.listQuietSince)}` : "have it today"}. The`}{" "}
               <a href="/install-rate" className={LINK}>
                 install pace page
               </a>{" "}
@@ -236,7 +318,8 @@ export const content: AirlineContent = {
           q: "When will all United flights have Starlink?",
           a: (s) => (
             <p>
-              {statedTargets(s)} Reports say the ERJ-145s are not part of that plan. Today{" "}
+              {statedTargets(s)}
+              {` Reports say the ERJ-145s are not part of that plan. ${dayOfCount(s)}`}{" "}
               {pct(s.starlinkCount, s.totalCount)} of the {fmt(s.totalCount)} aircraft in the
               rollout have it. The{" "}
               <a href="/timeline" className={LINK}>
@@ -253,12 +336,20 @@ export const content: AirlineContent = {
       items: [
         {
           q: "Is United Starlink Wi-Fi free?",
+          a: () => <p>Yes. It's free for MileagePlus members, and MileagePlus is free to join.</p>,
+        },
+        {
+          q: "How fast is Starlink Wi-Fi on United?",
           a: () => (
             <p>
-              Yes. It's free for MileagePlus members, and MileagePlus is free to join. There are no
-              tiers or data caps.
+              {publishedSpeedsAnswer("UA")} {OTHERS_FIGURES} Our{" "}
+              <a href="/is-starlink-free#speed" className={LINK}>
+                Wi-Fi page
+              </a>{" "}
+              has the details.
             </p>
           ),
+          ld: () => `${publishedSpeedsAnswer("UA")} ${OTHERS_FIGURES}`,
         },
         {
           q: "What can I do with Starlink Wi-Fi?",
@@ -279,9 +370,9 @@ export const content: AirlineContent = {
           a: () => (
             <>
               <p>
-                We combine fleet data from aviation data providers with flight schedules, then check
-                aircraft against the Wi-Fi united.com lists for their flights. An aircraft we count
-                before our checks have settled it is marked "not yet verified". The{" "}
+                We combine fleet data from aviation data providers with flight schedules. For an
+                aircraft's Wi-Fi we go by our checks of united.com and by a community fleet sheet.
+                An aircraft we count before our checks have settled it is marked "Probably". The{" "}
                 <a href="/methodology" className={LINK}>
                   methodology page
                 </a>{" "}
@@ -290,7 +381,7 @@ export const content: AirlineContent = {
               <p className="mt-2">
                 Thanks to the{" "}
                 <a
-                  href="https://sites.google.com/site/unitedfleetsite/"
+                  href="https://unitedfleetsite.com/"
                   target="_blank"
                   rel="noopener noreferrer"
                   className={LINK}

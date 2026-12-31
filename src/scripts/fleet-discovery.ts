@@ -16,9 +16,13 @@ import {
 import { AIRLINES } from "../airlines/registry";
 import { FlightRadar24API } from "../api/flightradar24-api";
 import {
+  type AwaitedSecondRead,
+  SAME_LOOK_SECS,
   type SameLookFind,
   type WifiConsensus,
   addDiscoveredStarlinkPlane,
+  awaitingSecondRead,
+  bringDiscoveryCheckForward,
   cascadeSubfleetDiscovery,
   deferConfirmedRecheck,
   dueSameLookFinds,
@@ -27,10 +31,14 @@ import {
   getFleetEntryByTail,
   getMeta,
   getNextPlanesToVerify,
+  holdDiscoveryCheckUntil,
   initializeDatabase,
   isSettledStarlink,
+  knowsDeparture,
   lastCheckConfirmedStarlink,
+  makeUnreadTurnsDue,
   needsVerification,
+  passUnreadTurn,
   postponeDiscoveryCheck,
   recordDiscoveryLag,
   setMeta,
@@ -40,6 +48,8 @@ import {
   updateFlights,
 } from "../database/database";
 import { noteShopExit } from "../database/shop-exit";
+import { unitedRefusesUs } from "../database/source-health";
+import { FIT_LINE_GID } from "../database/sql/equipped";
 import {
   COUNTERS,
   DISTRIBUTIONS,
@@ -60,11 +70,13 @@ import { debug, info, error as logError, warn } from "../utils/logger";
 import { notifyNewStarlinkPlane } from "../utils/notify";
 import { pingIndexNow } from "./indexnow";
 import {
-  type UnitedCheckClass,
+  type JobCheckClass,
   claimUnitedCheck,
   doneReadingTail,
   endUnitedCheck,
+  gateOf,
   recordUnitedCheckHeld,
+  recordUnitedCheckRefused,
   startReadingTail,
   unitedBudgetState,
 } from "./united-check-budget";
@@ -75,6 +87,7 @@ import {
   type UnitedCheckCategory,
   applyUnitedObservation,
   classifyUnitedCheck,
+  isKnownRefusal,
   logUnitedCheckFailure,
 } from "./united-verdict";
 
@@ -145,6 +158,7 @@ interface FlightInfo {
     arrival_airport: string;
     departure_time: number;
     arrival_time: number;
+    departed_at?: number;
   };
 }
 
@@ -161,7 +175,7 @@ async function getUpcomingFlightsForPlane(
   allFlights: FlightInfo["raw"][];
 } | null> {
   try {
-    const flights = await fr24Api.getUpcomingFlights(tailNumber, "callsign", "UA");
+    const flights = await fr24Api.getUpcomingFlights(tailNumber, { airlineCode: "UA" });
 
     if (flights.length === 0) {
       return null;
@@ -187,18 +201,47 @@ async function getUpcomingFlightsForPlane(
         origin: icaoToIata(verifiable.departure_airport),
         destination: icaoToIata(verifiable.arrival_airport),
       },
-      allFlights: flights.map((f) => ({
-        flight_number: f.flight_number,
-        departure_airport: f.departure_airport,
-        arrival_airport: f.arrival_airport,
-        departure_time: f.departure_time,
-        arrival_time: f.arrival_time,
-      })),
+      allFlights: flights,
     };
   } catch (err) {
     logError(`Error getting flights for ${tailNumber}`, err);
     return null;
   }
+}
+
+/**
+ * When a reading can look at the tail's next flight after `read`, the flight
+ * a reading looked at: once `read` has landed, and no sooner than the hour
+ * after `since` that makes two readings one look (SAME_LOOK_SECS). Until it
+ * lands the lookup still lists it first, airborne, and the pick would read
+ * that departure again. Null when the lookup holds no later flight united.com
+ * could look up by then, or does not hold `read` at all.
+ */
+export function nextFlightTurn(
+  since: number,
+  read: { flightNumber: string; origin: string },
+  flights: readonly FlightInfo["raw"][]
+): number | null {
+  const at = flights.findIndex(
+    (f) =>
+      extractFlightNumber(f.flight_number) === read.flightNumber &&
+      icaoToIata(f.departure_airport) === read.origin
+  );
+  if (at < 0) return null;
+  const turn = Math.max(since + SAME_LOOK_SECS, flights[at].arrival_time);
+  return pickVerifiableFlight(flights.slice(at + 1), turn) ? turn : null;
+}
+
+/** The pick is the departure the newest reading of an awaited tail looked at. */
+function isAwaitedDeparture(
+  awaited: AwaitedSecondRead,
+  flight: { flightNumber: string; origin: string; destination: string }
+): boolean {
+  return (
+    knowsDeparture(awaited) &&
+    awaited.flightNumber === `UA${flight.flightNumber}` &&
+    awaited.route === `${flight.origin}-${flight.destination}`
+  );
 }
 
 /**
@@ -268,10 +311,12 @@ function announceSettled(
 
   // Sheet-independence KPI: flag whenever the crawler's consensus
   // disagrees with what the Google Sheet claims. Exclude rows we added
-  // ourselves via discovery — those aren't sheet claims.
+  // ourselves, via discovery or a fit-line exit — those aren't sheet claims.
   if (consensus?.verdict) {
     const sheetClaim = db
-      .query("SELECT wifi FROM starlink_planes WHERE TailNumber = ? AND sheet_gid != 'discovery'")
+      .query(
+        `SELECT wifi FROM starlink_planes WHERE TailNumber = ? AND sheet_gid NOT IN ('discovery', '${FIT_LINE_GID}')`
+      )
       .get(plane.tail_number) as { wifi: string } | null;
     if (sheetClaim) {
       const sheetSaysStarlink = sheetClaim.wifi === "StrLnk" || sheetClaim.wifi === "Starlink";
@@ -300,7 +345,7 @@ function announceSettled(
     // sheet's find, and its lag was emitted when the sheet listed it.
     const sheetListed = db
       .query(
-        "SELECT 1 FROM starlink_planes WHERE TailNumber = ? AND airline = 'UA' AND sheet_gid != 'discovery'"
+        `SELECT 1 FROM starlink_planes WHERE TailNumber = ? AND airline = 'UA' AND sheet_gid NOT IN ('discovery', '${FIT_LINE_GID}')`
       )
       .get(plane.tail_number);
     if (!sheetListed) recordDiscoveryLag(db, plane.tail_number, "UA", "own", plane.fleet);
@@ -338,14 +383,38 @@ function announceSameLookFind(db: Database, plane: FleetAircraft, find: SameLook
   });
 }
 
+/** The leg a check looked at, as the lookup returned it. */
+function checkedLeg(
+  read: { flightNumber: string; date: string; origin: string; destination: string },
+  flights: readonly FlightInfo["raw"][]
+): FlightInfo["raw"] | null {
+  return (
+    flights.find(
+      (f) =>
+        extractFlightNumber(f.flight_number) === read.flightNumber &&
+        icaoToIata(f.departure_airport) === read.origin &&
+        icaoToIata(f.arrival_airport) === read.destination &&
+        unitedLookupDate(f.departure_time, f.departure_airport) === read.date
+    ) ?? null
+  );
+}
+
 export interface VerifyPlaneDeps {
   checker?: typeof checkStarlinkStatusSubprocess;
   getFlights?: typeof getUpcomingFlightsForPlane;
 }
 
-/** A settled-Starlink tail is re-confirmed; any other tail is one a check could settle. */
-function budgetClassOf(db: Database, plane: FleetAircraft): Exclude<UnitedCheckClass, "manual"> {
-  return isSettledStarlink(db, plane.tail_number, "UA") ? "reconfirm" : "settle";
+/**
+ * A settled-Starlink tail is re-confirmed, sighting-only or not: a sighted
+ * tail discovery has equipped keeps its flag until FR24's list or the sheet
+ * names it, and its re-checks must still yield to a fresh verifier read
+ * (alreadyRead). A tail no list names yet, held on our own sightings alone,
+ * waits behind every listed tail (united-check-budget.ts); any other tail is
+ * one a check could settle.
+ */
+function budgetClassOf(db: Database, plane: FleetAircraft): JobCheckClass {
+  if (isSettledStarlink(db, plane.tail_number, "UA")) return "reconfirm";
+  return plane.sighting_only === 1 ? "sighted" : "settle";
 }
 
 /**
@@ -425,6 +494,7 @@ export async function verifyPlane(
           starlinkStatus: plane.starlink_status as StarlinkStatus,
           verifiedWifi: plane.verified_wifi,
           error: "No upcoming flights",
+          noFlights: true,
         });
         return null;
       }
@@ -433,12 +503,46 @@ export async function verifyPlane(
       span.setTag("flight_number", `UA${forVerification.flightNumber}`);
       span.setTag("route", `${forVerification.origin}-${forVerification.destination}`);
 
+      // The next reading the settling rule waits on is taken on the tail's
+      // next flight. A pick that is still the departure the newest reading
+      // looked at is put off until that flight has landed, with no check and
+      // no slot claimed; past the daily pace it is read as it always was.
+      const awaited = awaitingSecondRead(db, plane.tail_number);
+      const nowSec = Math.floor(Date.now() / 1000);
+      if (awaited && nowSec < awaited.dailyTurn && isAwaitedDeparture(awaited, forVerification)) {
+        const turn = Math.min(
+          awaited.dailyTurn,
+          nextFlightTurn(nowSec, forVerification, allFlights) ?? awaited.dailyTurn
+        );
+        postponeDiscoveryCheck(db, plane.tail_number, turn);
+        span.setTag("result", "same_departure");
+        metrics.increment(COUNTERS.FLEET_CHECK_SKIPPED, {
+          reason: "same_departure",
+          fleet: fleetTag,
+          airline: normalizeAirlineTag("UA"),
+        });
+        debug(
+          `${plane.tail_number}: UA${forVerification.flightNumber} is the departure its first Starlink reading looked at, next reading put off to its next flight`
+        );
+        return null;
+      }
+
       // The claim is the last thing before the check. runDiscoveryBatch asked
       // the budget before picking this plane, but the verifier can take the
       // last slot while the flight lookup above is awaited. Nothing is written:
       // the plane stays due and the next tick asks again.
       const budgetClass = budgetClassOf(db, plane);
       if (!claimUnitedCheck(db, budgetClass)) {
+        if (unitedRefusesUs(db)) {
+          passUnreadTurn(db, plane, { awaitingSettle: awaited !== null });
+          span.setTag("result", "site_refuses");
+          metrics.increment(COUNTERS.FLEET_CHECK_SKIPPED, {
+            reason: "site_refuses",
+            fleet: fleetTag,
+            airline: normalizeAirlineTag("UA"),
+          });
+          return null;
+        }
         span.setTag("result", "budget_held");
         recordUnitedCheckHeld("discovery", budgetClass);
         return null;
@@ -461,6 +565,8 @@ export async function verifyPlane(
         // attribute it.
         const verdict = classifyUnitedCheck(db, result, plane.tail_number, verdictLog);
         const { tailMismatch, resolvedTail } = verdict;
+        const knownRefusal = isKnownRefusal(db, verdict);
+        const leg = checkedLeg(forVerification, allFlights);
 
         // Discovery mode settles united_fleet.starlink_status from the same
         // consensus the shared writer computes; one transaction over the log
@@ -476,6 +582,7 @@ export async function verifyPlane(
             route: `${forVerification.origin}-${forVerification.destination}`,
             aircraftType: result.aircraftType || plane.aircraft_type,
             log: verdictLog,
+            leg,
           });
 
           if (verdict.trusted) {
@@ -508,7 +615,25 @@ export async function verifyPlane(
             awaitingSettle:
               verdict.trusted && result.hasStarlink === true && starlinkStatus !== "confirmed",
           });
-        })();
+
+          // A Starlink reading of a tail the sheet does not list, not yet
+          // settled: the next reading the settling rule waits on (the second
+          // of two, or of three in a row after another provider's) goes on
+          // the next flight rather than a day later. The same check, sooner.
+          if (verdict.trusted && result.hasStarlink === true && starlinkStatus !== "confirmed") {
+            const first = awaitingSecondRead(db, plane.tail_number);
+            const turn =
+              first && isAwaitedDeparture(first, forVerification)
+                ? nextFlightTurn(first.readAt, forVerification, allFlights)
+                : null;
+            if (first && turn !== null && turn < first.dailyTurn) {
+              bringDiscoveryCheckForward(db, plane.tail_number, turn);
+              info(
+                `${plane.tail_number}: Starlink read, the next on its next flight at ${new Date(turn * 1000).toISOString()}`
+              );
+            }
+          }
+        }).immediate();
 
         const wifiProviderTag = normalizeWifiProvider(result.wifiProvider);
         const checkTags = {
@@ -520,7 +645,11 @@ export async function verifyPlane(
         };
 
         const resultTag = DISCOVERY_RESULT_TAG[verdict.category];
-        metrics.increment(COUNTERS.VERIFICATION_CHECK, { result: resultTag, ...checkTags });
+        if (knownRefusal) {
+          recordUnitedCheckRefused("discovery");
+        } else {
+          metrics.increment(COUNTERS.VERIFICATION_CHECK, { result: resultTag, ...checkTags });
+        }
         if (!verdict.trusted) {
           span.setTag("result", resultTag);
         } else if (result.hasStarlink) {
@@ -548,6 +677,12 @@ export async function verifyPlane(
           },
           allFlights,
         });
+
+        // United has another plane on the departure the lookup gave this tail,
+        // and the lookup can go on listing it there until it flies: on the
+        // error backoff alone, UA929 on 20 Dec 2026 was checked three times
+        // in three hours. The next check waits for it to land.
+        if (tailMismatch && leg) holdDiscoveryCheckUntil(db, plane.tail_number, leg.arrival_time);
 
         if (result.error) {
           warn(`${plane.tail_number} error: ${result.error}`);
@@ -611,7 +746,7 @@ export async function runDiscoveryBatch(
   /** Turns put off unspent: a settled tail the verifier had just confirmed, or a tail read within the last half day. */
   deferred: number;
   /** The class the check budget refused, when this batch checked nothing because of it. */
-  held: "settle" | "reconfirm" | null;
+  held: JobCheckClass | null;
 }> {
   const stats = {
     checked: 0,
@@ -620,7 +755,7 @@ export async function runDiscoveryBatch(
     errors: 0,
     noFlights: 0,
     deferred: 0,
-    held: null as "settle" | "reconfirm" | null,
+    held: null as JobCheckClass | null,
   };
   const verify = async (plane: FleetAircraft) => {
     const result = await verifyPlane(db, plane, deps);
@@ -652,7 +787,7 @@ export async function runDiscoveryBatch(
    * batch: the tick that would have checked it checks nothing, so no other
    * plane is reached sooner for it.
    */
-  const alreadyRead = (plane: FleetAircraft, budgetClass: "settle" | "reconfirm"): boolean => {
+  const alreadyRead = (plane: FleetAircraft, budgetClass: JobCheckClass): boolean => {
     if (budgetClass === "reconfirm" && verifierHasItCovered(db, plane)) {
       deferConfirmedRecheck(db, plane.tail_number);
       skipped("verifier_fresh", plane);
@@ -667,7 +802,7 @@ export async function runDiscoveryBatch(
       return true;
     }
     const notBefore =
-      budgetClass === "settle"
+      budgetClass !== "reconfirm"
         ? settleReadNotBefore(db, plane, UNITED_SOURCE, JUST_READ_SECS)
         : null;
     if (notBefore !== null) {
@@ -681,9 +816,9 @@ export async function runDiscoveryBatch(
     return false;
   };
 
-  // A due find is announced ahead of the queue, the budget and the checking
-  // browser: it costs no check. It takes the tick, as a deferral does, so no
-  // check comes sooner.
+  // A find a reading already made is announced ahead of the queue, the budget
+  // and the checking browser: it costs no check. It takes the tick, as a
+  // deferral does, so no check comes sooner.
   for (const plane of dueSameLookFinds(db)) {
     if (!startReadingTail(plane.tail_number)) continue;
     try {
@@ -694,20 +829,26 @@ export async function runDiscoveryBatch(
   }
 
   if (checkingBrowserRefused()) return stats;
-  const planes = getNextPlanesToVerify(db, limit, "UA");
+  // While united.com refuses us, tails still being settled keep their turns
+  // though no check follows: the flight lookup a turn begins with is the one
+  // that sees a jet leave its fit line (noteShopExit). A settled tail's turn
+  // has no other use, so it waits.
+  const refused = unitedRefusesUs(db);
+  if (!refused) makeUnreadTurnsDue(db);
+  const planes = getNextPlanesToVerify(db, limit, "UA", undefined, { unsettledOnly: refused });
   if (planes.length === 0) {
     debug("No planes need verification at this time");
     return stats;
   }
 
-  let held: "settle" | "reconfirm" | null = null;
+  let held: JobCheckClass | null = null;
   for (const plane of planes) {
     // The verifier is reading it this moment: its row decides the next tick.
     if (!startReadingTail(plane.tail_number)) continue;
     try {
       const budgetClass = budgetClassOf(db, plane);
       if (alreadyRead(plane, budgetClass)) continue;
-      if (!unitedBudgetState(db).open[budgetClass]) {
+      if (!unitedBudgetState(db).open[gateOf(budgetClass)] && !refused) {
         held ??= budgetClass;
         continue;
       }
@@ -718,11 +859,15 @@ export async function runDiscoveryBatch(
   }
 
   // The queue puts unknown and negative tails first, but a confirmed tail that
-  // is not settled sorts among the settled ones. When re-confirmations were
-  // all this batch found and the budget is closed to them, the first tail a
-  // check could still settle goes in their place.
-  if (held === "reconfirm" && stats.checked === 0 && stats.deferred === 0) {
-    const [unsettled] = getNextPlanesToVerify(db, 1, "UA", undefined, { unsettledOnly: true });
+  // is not settled sorts among the settled ones, and a sighted tail ahead of
+  // listed negatives. When such turns were all this batch found and the
+  // budget is closed to them, the first listed tail a check could still
+  // settle goes in their place.
+  if (held !== null && held !== "settle" && stats.checked === 0 && stats.deferred === 0) {
+    const [unsettled] = getNextPlanesToVerify(db, 1, "UA", undefined, {
+      unsettledOnly: true,
+      listedOnly: true,
+    });
     if (unsettled && unitedBudgetState(db).open.settle && startReadingTail(unsettled.tail_number)) {
       try {
         if (!alreadyRead(unsettled, "settle")) {

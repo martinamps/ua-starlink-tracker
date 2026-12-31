@@ -564,6 +564,21 @@ describe("the verifier's tick and the feed agree", () => {
         }
         expect(f.fleet.checks.map((c) => `${c.by} ${c.tail}`)).toEqual([`${job} ${f.flying}`]);
 
+        if (job === "verifier") {
+          // The page's aircraft goes on the flight it was met on (site-swap.ts),
+          // so until that flight leaves the parked tail has one to look up. The
+          // discovery stand-in dates its look-up a day off the leg it lists, so
+          // it places nothing here; site-swap.test.ts covers discovery placing.
+          const placed = await feed(f.db);
+          expect(placed.row(f.parked)).toMatchObject({ has_flight_to_check: true });
+          expect(placed.row(f.flying)).toMatchObject({
+            has_flight_to_check: false,
+            no_flight_to_check_reason: "no_coming_flight",
+          });
+        }
+
+        // Once every flight here has landed, the fresh attempt sits beside false.
+        setSystemTime(new Date((T0 + 13 * HOUR) * 1000));
         const after = await feed(f.db);
         expect(after.row(f.parked)).toMatchObject({
           has_flight_to_check: false,
@@ -571,7 +586,6 @@ describe("the verifier's tick and the feed agree", () => {
           last_attempt_result: "read",
         });
         expect(after.row(f.flying)).toMatchObject({
-          has_flight_to_check: true,
           last_attempt_at: iso(T0),
           last_attempt_result: "other_aircraft",
         });
@@ -888,12 +902,14 @@ describe("/api/fleet-discovery splits pending tails by the same rule", () => {
   test("the keys it had keep their names and order", async () => {
     const f = pendingFleet();
     const body = await jsonOf(createApp(f.db), "/api/fleet-discovery", UA);
+    // New keys go after them.
     expect(Object.keys(body)).toEqual([
       "discovered_not_in_spreadsheet",
       "spreadsheet_cache",
       "verification",
       "pending_checkable_sample",
       "pending_no_flights_sample",
+      "pending_sighted_sample",
     ]);
     f.db.close();
   });

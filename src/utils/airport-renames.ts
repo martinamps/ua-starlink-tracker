@@ -32,3 +32,16 @@ export function formerAirportCodes(code: string): string[] {
 export function routePlannerPath(origin: string, destination: string): string {
   return `/route-planner/${currentAirportCode(origin)}/${currentAirportCode(destination)}`;
 }
+
+/** A link to `href` that carries on the day the reader asked about, so the next
+ * page answers for it too; `href` alone where there is no such day. A crawler
+ * isn't led from one day's page to every other page of that day (nofollow, as
+ * on the flight pages' other dated links). */
+export function onDay(
+  href: string,
+  date: string | null | undefined
+): { href: string; rel?: "nofollow" } {
+  if (!date) return { href };
+  const joint = href.includes("?") ? "&" : "?";
+  return { href: `${href}${joint}date=${encodeURIComponent(date)}`, rel: "nofollow" };
+}

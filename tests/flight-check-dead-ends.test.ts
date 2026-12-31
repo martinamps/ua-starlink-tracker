@@ -17,7 +17,7 @@ import { AIRLINES, SITES, hubLookupAirlines } from "../src/airlines/registry";
 import { RETIRED_CODE_NOTES } from "../src/airlines/untracked-airline";
 import { createApp } from "../src/server/app";
 import { typedFlight, typedTail } from "../src/server/typed-dead-ends";
-import { addFleet, addPlane, makeFreshDb, req } from "./helpers";
+import { addFleet, addFlight, addPlane, makeFreshDb, req } from "./helpers";
 
 const UA = SITES.united.canonicalHost;
 const AS = SITES.alaska.canonicalHost;
@@ -65,6 +65,9 @@ beforeAll(() => {
     aircraftType: "Boeing 737 MAX 9",
     verifiedWifi: "Starlink",
   });
+  const soon = Math.floor(Date.now() / 1000) + 6 * 3600;
+  addFlight(db, "N1UA", "UA46", "IAH", soon, { arrivalAirport: "FRA" });
+  addFlight(db, "N7AS", "AS99", "SEA", soon, { arrivalAirport: "ANC", airline: "AS" });
   addFleet(db, "N2HA", "confirmed", { airline: "HA", aircraftType: "Airbus A330-200" });
   app = createApp(db);
 });
@@ -271,12 +274,73 @@ describe("a flight of an airline this site does not check", () => {
     }
   });
 
+  // LH7600 is a seat on United's UA46. No list says which partner numbers are
+  // whose, so the page tells the rule by the words on the booking.
+  test("a number a partner may have sold: what the booking says, and two airports to type", async () => {
+    for (const [host, name, route, planner] of [
+      [UA, "a United", "IAH-FRA", "/route-planner/IAH/FRA"],
+      [AS, "an Alaska", "SEA-ANC", "/route-planner/SEA/ANC"],
+    ] as const) {
+      const short = name.split(" ")[1];
+      const rule = `If your booking says “operated by ${short}”, the same flight has ${name} number too.`;
+      for (const path of ["/check-flight/LH7600", "/check-flight/AC3900/2026-12-01"]) {
+        const { res, body } = await page(path, host);
+        expectDeadEnd(res, body, `${host} ${path}`);
+        expect(noticeOf(body), path).toContain(rule);
+        expect(noticeOf(body), path).toContain(`>${route}</span>`);
+      }
+      // The words hold: the typed pair reaches the flights between the two.
+      const typed = await get(`/check-flight?flight_number=${route}`, host);
+      const next = await get(typed.headers.get("location") ?? "", host);
+      expect(next.headers.get("location"), host).toBe(`https://${host}${planner}`);
+    }
+    // Where the page knows better, it says only that.
+    for (const [path, host] of [
+      ["/check-flight/AS102", UA],
+      ["/check-flight/US852", UA],
+      ["/check-flight/G74174", UA],
+      ["/check-flight/HA50", AS],
+      ["/check-flight/banana", UA],
+    ] as const) {
+      expect(noticeOf((await page(path, host)).body), path).not.toContain("operated by");
+    }
+  });
+
+  // The notice sends the traveller back to the box: without the day they asked
+  // about, the route it finds would answer for today.
+  test("the form under the notice keeps the day that was asked about", async () => {
+    const day = new Date(Date.now() + 17 * 86_400_000).toISOString().slice(0, 10);
+    for (const host of [UA, AS]) {
+      const dated = await page(`/check-flight/LH7600/${day}`, host);
+      expect(dated.body, host).toMatch(new RegExp(`name="date"[^>]*value="${day}"`));
+      const undated = await page("/check-flight/LH7600", host);
+      expect(undated.body, host).not.toMatch(/name="date"[^>]*value="\d/);
+    }
+  });
+
+  test("the address bar calls another airline's number a flight number", async () => {
+    for (const { host, cfg } of SITES_WITH_FLIGHT_PAGES) {
+      for (const typed of ["LH7600", "lh 7600", "LH07600", "B6123"]) {
+        const { res, body } = await page(`/check-flight?q=${encodeURIComponent(typed)}`, host);
+        expect(res.status, typed).toBe(200);
+        const notice = noticeOf(body);
+        expect(notice, typed).toContain(`${cfg.shortName} flight number. This site checks`);
+        expect(notice, typed).toContain("operated by");
+        expect(body, typed).not.toContain("isn&#x27;t a flight number");
+      }
+      for (const typed of ["LH0", "hello", "LH76000"]) {
+        const { body } = await page(`/check-flight?q=${typed}`, host);
+        expect(noticeOf(body), typed).not.toContain("operated by");
+      }
+    }
+  });
+
   test("an airline without a live site of its own is pointed at the hub's check, unnamed", async () => {
     for (const seg of ["QR1", "HA50", "QATAR1"]) {
       const { res, body } = await page(`/check-flight/${seg}`, UA);
       expectDeadEnd(res, body, seg);
       const notice = noticeOf(body);
-      expect(notice, seg).toContain(`href="https://${HUB}/"`);
+      expect(notice, seg).toMatch(new RegExp(`href="https://${HUB}/check-flight/[A-Z]{2}\\d+"`));
       expect(notice, seg).not.toMatch(/Qatar|Hawaiian|qatarstarlink|hawaiianstarlink/);
     }
     // An airline in the registry that is not published gets the generic answer.
@@ -321,20 +385,21 @@ describe("a flight of an airline this site does not check", () => {
     expect(ua.body).not.toMatch(/retired|AS number|Hawaiian/);
   });
 
-  test("the hub has no flight pages: a 404 that says where its check is", async () => {
-    const plain = await page("/check-flight/DL649", HUB);
-    expectDeadEnd(plain.res, plain.body, "hub DL649");
+  test("the hub's address that holds no flight number: a 404 that says where its check is", async () => {
+    const plain = await page("/check-flight/banana", HUB);
+    expectDeadEnd(plain.res, plain.body, "hub banana");
     expect(plain.body).toContain("No flight page here");
     // It names each airline the homepage's form answers: "the airlines we
-    // track" told the reader of /check-flight/ZG24 or /check-flight/EI105
-    // nothing about ZIPAIR or Aer Lingus.
+    // track" told the reader nothing about ZIPAIR or Aer Lingus.
     const dek = plain.body.match(/<h1[\s\S]*?<\/h1>\s*<p[^>]*>([\s\S]*?)<\/p>/)?.[1] ?? "";
-    expect(dek).toContain("This site has no page for a single flight.");
+    expect(dek).toContain("That address holds no flight number.");
     expect(dek).not.toContain("the airlines we track");
     const answered = hubLookupAirlines().map((a) => a.shortName);
     expect(answered.length).toBeGreaterThan(1);
     for (const name of answered) expect(dek, name).toContain(name);
-    expect(dek).toContain("flights: enter the flight number and its date there.");
+    expect(dek).toContain(
+      "flights: enter the flight number, with its airline code, and its date there."
+    );
     // The hub's form does give a listed, untracked airline a dated fact, so
     // the page may not say it answers no others.
     expect(dek).toContain("a dated, sourced note on where Starlink stands at that airline");
@@ -352,19 +417,18 @@ describe("a flight of an airline this site does not check", () => {
     expect(other.body).toContain("Go to the homepage");
     expect(other.body).not.toContain("Check a flight on the homepage");
     // Static per host: nothing typed reaches the page.
-    for (const seg of [
-      "DELTA649",
-      "HA50",
-      "QR1",
-      "ZG24",
-      "EI105",
-      "null",
-      "banana",
-      "%3Cscript%3E",
-    ]) {
+    for (const seg of ["DELTA649", "null", "banana", "%3Cscript%3E"]) {
       const { res, body } = await page(`/check-flight/${seg}`, HUB);
       expect(res.status, seg).toBe(404);
       expect(body, seg).toBe(plain.body);
+    }
+    // A flight number is the hub's own answer page (hub-flight-address.test.ts),
+    // out of search.
+    for (const seg of ["DL649", "HA50", "QR1", "ZG24", "EI105"]) {
+      const { res, body } = await page(`/check-flight/${seg}`, HUB);
+      expect(res.status, seg).toBe(200);
+      expect(robotsOf(body), seg).toBe("noindex, follow");
+      expect(body, seg).not.toContain("No flight page here");
     }
   });
 });
@@ -451,10 +515,11 @@ describe("nothing here is a new page", () => {
     }
   });
 
-  test("an airport code or a typo keeps the notice it had", async () => {
+  test("an airport code with no departures here, or a typo, keeps a notice", async () => {
+    // An airport with departures goes to its page (typed-place.test.ts).
     const airport = await page("/check-flight/PHX", UA);
     expect(airport.res.status).toBe(404);
-    expect(airport.body).toContain("Looking for an airport or a route?");
+    expect(noticeOf(airport.body)).toContain("reads as an airport code");
     const typo = await page("/check-flight/UA123X", UA);
     expect(typo.res.status).toBe(404);
     expect(noticeOf(typo.body)).toContain("Try something like");

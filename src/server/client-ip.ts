@@ -152,6 +152,16 @@ export function capBucket(ip: string): string {
   return `v6:${(parsed.value >> 64n).toString(16)}`;
 }
 
+/** One key per network, for what callers of one network share: an IPv4 address,
+ * or an IPv6 /48, the largest block one subscriber is usually handed. A phone
+ * carrier's /48 holds many people, so this never stands for a person. */
+export function capNetwork(ip: string): string {
+  const bucket = capBucket(ip);
+  if (!bucket.startsWith("v6:") || bucket.endsWith("/128")) return bucket;
+  const parsed = ipToBigint(bareAddress(ip));
+  return parsed ? `v6-48:${(parsed.value >> 80n).toString(16)}` : bucket;
+}
+
 /**
  * Which kind of key capBucket gave a caller, for the limiter's metrics: an
  * IPv4 address, an IPv6 /64, an IPv6 address kept whole (a shared /64), or

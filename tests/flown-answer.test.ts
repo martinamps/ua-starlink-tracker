@@ -181,8 +181,14 @@ describe("a past flight on United's dated page", () => {
     expect(text).toContain(steps);
     expect(readableText(free)).toContain(steps);
     expect(note).toContain('href="/is-starlink-free"');
+    // The page's words, not its markup: the stylesheet's content-hashed name
+    // ("tailwind.3sp22bymdvpnj.css") once matched /VPN/i.
+    const words = readableText(
+      p.html.replace(/<(script|style)\b[\s\S]*?<\/\1>/g, " ").replace(/<[^>]+>/g, " ")
+    );
+    expect(words).toContain(steps);
     for (const advice of [/VPN/i, /Mbps/i, /restart/i, /airplane mode/i]) {
-      expect(p.text).not.toMatch(advice);
+      expect(words).not.toMatch(advice);
     }
   });
 
@@ -272,6 +278,19 @@ describe("the stored rows behind it", () => {
     expect(departures).toHaveLength(1);
     expect(departures[0]).toMatchObject({ tail: "N1AA", starlink: true, confirmed: true });
     expect(departures[0].swap).toMatchObject({ from: "N2BB", to: "N1AA", change: "gained" });
+  });
+
+  test("a change to or from a plane we never verified says which one that is", () => {
+    const swapOf = (to: Partial<AssignmentLogRow>, from: Partial<AssignmentLogRow>) =>
+      flownDepartures(
+        [row(to), row({ tail_number: "N2BB", first_seen: 800_000, last_seen: 850_000, ...from })],
+        describeTail
+      ).departures[0].swap;
+    const unverified = { starlink_unverified: true as const };
+    expect(swapOf(unverified, { starlink: 0 })).toMatchObject({ change: "gained", probably: "to" });
+    expect(swapOf({}, unverified)).toMatchObject({ change: "same", probably: "from" });
+    expect(swapOf(unverified, unverified)).toMatchObject({ change: "same", probably: "both" });
+    expect(swapOf({}, {})).not.toHaveProperty("probably");
   });
 
   test("an ICAO and an IATA spelling of one airport are one departure", () => {

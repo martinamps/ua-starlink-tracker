@@ -21,6 +21,7 @@ const DEPENDENT_TABLES: Array<{ table: string; column: string }> = [
   { table: "upcoming_flights", column: "tail_number" },
   { table: "starlink_verification_log", column: "tail_number" },
   { table: "departure_log", column: "tail_number" },
+  { table: "overlap_held_legs", column: "tail_number" },
   { table: "first_flights", column: "tail_number" },
   { table: "flight_assignment_log", column: "tail_number" },
   { table: "flown_assignments", column: "tail_number" },

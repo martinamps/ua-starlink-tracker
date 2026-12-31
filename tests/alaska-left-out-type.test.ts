@@ -137,11 +137,11 @@ describe("a number flown only on a type the chart leaves out, and we name none o
 
   test("says what each list holds, and never that Alaska's chart counts the type", () => {
     const said = share(db, "AS710").aircraft?.sentence ?? "";
-    expect(said).toContain("The 737-700 is on all 3 departures looked up since");
+    expect(said).toContain("The 737-700 is on all 3 departures since");
     expect(said).toContain(
-      `Alaska's own chart (${formatFactDate(day(-2))}) has no line for the 737-700, and we hold none of Alaska's 3 737-700s as having Starlink`
+      `Alaska's own chart (${formatFactDate(day(-2))}) has no line for the 737-700, and we hold none of Alaska's 3 Boeing 737-700s as having Starlink`
     );
-    expect(said).not.toMatch(/counts none of its \d+ 737-700s/);
+    expect(said).not.toMatch(/counts none of its \d+ Boeing 737-700s/);
   });
 
   test("quotes no airline count: the zero is ours, not Alaska's", () => {
@@ -168,7 +168,7 @@ describe("a number flown only on a type the chart leaves out, and we name none o
     );
     const text = readableText(await page.text()).replace(/<[^>]+>/g, "");
     expect(text).toContain("has no line for the 737-700");
-    expect(text).not.toMatch(/counts none of its \d+ 737-700s/);
+    expect(text).not.toMatch(/counts none of its \d+ Boeing 737-700s/);
 
     const mcp = await mcpTool(app, AS_HOST, "check_flight", {
       flight_number: "AS710",
@@ -184,7 +184,7 @@ describe("a mix of types prices only the left-out type at none", () => {
     expect(answer.pen.pct).toBeCloseTo((0 + 0 + MAX9_UNNAMED + MAX9_UNNAMED) / 4, 6);
     const said = answer.aircraft?.sentence ?? "";
     expect(said).toContain("has no line for the 737-700");
-    expect(said).toContain("counts 2 of its 5 737 MAX 9s as connected");
+    expect(said).toContain("counts 2 of its 5 Boeing 737 MAX 9s as connected");
   });
 
   test("the route board agrees", () => {

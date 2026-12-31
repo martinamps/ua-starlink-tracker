@@ -11,6 +11,7 @@ import { readFileSync } from "node:fs";
 import net from "node:net";
 import { join } from "node:path";
 import { SITES } from "../src/airlines/registry";
+import { FR24_REQUEST_DEADLINE_MS } from "../src/api/flight-verdict";
 import { COUNTERS, metrics } from "../src/observability";
 import { createApp } from "../src/server/app";
 import { arrivalPath } from "../src/server/client-ip";
@@ -46,6 +47,20 @@ const POST_ADDRESSES = [
   `${NOTICE_PREFIX}subscribe`,
   `${NOTICE_PREFIX}unsubscribe`,
 ];
+/**
+ * The latest time this file has set the clock to. A refusal's minute runs from
+ * the time it was logged, so a test that needs a fresh one moves the clock past
+ * every earlier test's, never back: setSystemTime() with no date returns to the
+ * real time, and a run whose clock starts faked ahead would land before them.
+ */
+let fileClock = Date.now();
+/** Sets (and holds) the clock `ms` past the latest this file has set or read. */
+function clockAhead(ms: number): number {
+  fileClock = Math.max(fileClock, Date.now()) + ms;
+  setSystemTime(new Date(fileClock));
+  return fileClock;
+}
+
 const OTHER_ADDRESSES = ["/", "/api/check-flight?flight_number=UA1&date=2026-11-25"];
 
 let server: ReturnType<typeof Bun.serve>;
@@ -198,14 +213,22 @@ describe("the server's options", () => {
     );
     expect(serve).toContain("...SERVE_OPTIONS,");
     expect(serve).toMatch(/fetch: sizedBodies\(\(req, srv\) => lifecycle\.health\(req\) \?\? /);
-    // Nothing after the spread may set either option back.
-    expect(serve.split("...SERVE_OPTIONS,")[1]).not.toMatch(/maxRequestBodySize|development/);
+    // Nothing after the spread may set an option back.
+    expect(serve.split("...SERVE_OPTIONS,")[1]).not.toMatch(
+      /maxRequestBodySize|development|idleTimeout/
+    );
   });
 
   test("a 64 KB body limit, and Bun's development mode off whatever NODE_ENV says", () => {
     expect(SERVE_OPTIONS.maxRequestBodySize).toBe(64 * 1024);
     expect(MAX_REQUEST_BODY_BYTES).toBe(64 * 1024);
     expect(SERVE_OPTIONS.development).toBe(false);
+  });
+
+  test("a connection outlives the longest wait for a live lookup", () => {
+    // Bun may close up to four seconds early, on 1.3.13 and 1.4.5 alike.
+    const surelyOpenMs = (SERVE_OPTIONS.idleTimeout - 4) * 1000;
+    expect(surelyOpenMs).toBeGreaterThan(FR24_REQUEST_DEADLINE_MS + 5000);
   });
 
   test("an error no handler caught is answered without its text, stack or source", async () => {
@@ -708,14 +731,13 @@ describe("what the guard writes to the log", () => {
       ).status;
     try {
       // Clear of any refusal an earlier test in this file logged.
-      const start = Date.now() + 10 * 60_000;
-      setSystemTime(new Date(start));
+      clockAhead(10 * 60_000);
       for (let i = 0; i < 25; i++) expect(await refused()).toBe(411);
       expect(lines).toHaveLength(1);
-      setSystemTime(new Date(start + 59_000));
+      clockAhead(59_000);
       expect(await refused()).toBe(411);
       expect(lines).toHaveLength(1);
-      setSystemTime(new Date(start + 61_000));
+      clockAhead(2_000);
       expect(await refused()).toBe(411);
       expect(lines).toHaveLength(2);
       expect(lines[1]).toEqual({
@@ -1135,7 +1157,7 @@ describe("what the guard counts", () => {
       if (String(line).includes("request body refused")) lines.push(String(line));
     });
     try {
-      setSystemTime(new Date(Date.now() + 30 * 60_000));
+      clockAhead(30 * 60_000);
       const guarded = sizedBodies(() => new Response("app"), {
         max: 1024,
         scope: appScope,

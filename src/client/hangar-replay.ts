@@ -10,13 +10,34 @@
  * With reduced motion asked for, Play steps a month at a time with no pop on
  * the squares, and the slider still reaches any day.
  *
+ * On /fleet the replay also starts once on its own, so a reader who never
+ * presses Play still sees the rollout move: when the hangar's squares have
+ * been on the screen (HANGAR_SEEN_PX of them) for AUTO_DWELL_MS, and only where
+ * reduced motion is not asked for, the page did not open at the replay's
+ * own address (which waits for Play, as its link preview promises), nothing
+ * on the bar has been touched, and this browser has not played it in the
+ * last AUTO_AGAIN_MS. Pause and the slider stop it like any play, and so
+ * does keyboard focus arriving anywhere in the bar, as a carousel stops: a
+ * reader at the controls never has one change under them, and focus there
+ * before the start means it never begins. It says nothing to a screen reader
+ * while it runs, and, untouched, it holds on today's frame for
+ * AUTO_SETTLE_MS and hands the hangar back as it was, with Replay on the
+ * button. It is counted apart from a pressed Play.
+ *
+ * Unasked, it moves nothing on the page: the bar keeps the lines it has at
+ * rest, and each type's heading keeps today's figure, so the squares under
+ * them hold still. Done, the import line and the headings' running counts,
+ * which at large text can each add a line, wait until the reader takes the
+ * replay over; an import's day is named on the date's own line instead, in
+ * fewer words where the full ones would be cut off.
+ *
  * A data import (the days /install-rate draws as one) is marked, not played
  * as a day's installs: Play holds on its frame with a label saying what it
  * is, its squares light without the pop, and every frame before it says one
  * is still to come, since those counts are short by the aircraft it adds.
  */
-import { fmt, shortDate } from "../components/ui/format";
-import { HANGAR_ID, countHangarReplay } from "./view-count";
+import { fmt, monthDay, shortDate } from "../components/ui/format";
+import { HANGAR_ID, HANGAR_SEEN_PX, countHangarReplay } from "./view-count";
 
 /** The page's data block for the replay. */
 export const HANGAR_REPLAY_DATA_ID = "hangar-replay-data";
@@ -59,6 +80,19 @@ export const QUIET_OVER = 24;
 /** Play stands this long on an import's frame, so its label can be read. */
 export const IMPORT_HOLD_MS = 2_400;
 
+/** The squares stand in view this long before the replay starts on its own,
+ * so a page scrolled past them doesn't set it off. */
+export const AUTO_DWELL_MS = 700;
+/** A replay that began on its own stands on today's frame this long before
+ * the hangar is handed back. */
+export const AUTO_SETTLE_MS = 1_800;
+/** A browser that played the replay, by Play or on its own, isn't shown it
+ * unasked again for this long: a regular reader comes for today's hangar. */
+export const AUTO_AGAIN_MS = 30 * 86_400_000;
+/** Where this browser keeps when it last played the replay: a time, kept on
+ * this device only and never sent. */
+export const AUTO_SEEN_KEY = "hangar-replay-played";
+
 const DAY_MS = 86_400_000;
 const dayMs = (iso: string) => Date.parse(`${iso}T00:00:00Z`);
 
@@ -69,6 +103,14 @@ export const spanDays = (from: string, to: string) =>
 /** The date `offset` days after `from`, as the page writes a date. */
 export const replayDate = (from: string, offset: number) =>
   shortDate((dayMs(from) + offset * DAY_MS) / 1000);
+
+/** An import's day on the date's own line, longest first: the bar writes the
+ * first that fits on one line. */
+export const importDateLines = (from: string, offset: number): string[] => [
+  `${replayDate(from, offset)} · data import`,
+  `${replayDate(from, offset)} · import`,
+  `${monthDay((dayMs(from) + offset * DAY_MS) / 1000)} · import`,
+];
 
 /** How many of the ascending `dayAt` fall on or before `day`. */
 export function litThrough(dayAt: readonly number[], day: number): number {
@@ -122,6 +164,48 @@ export function playEnd(data: HangarReplayData): number {
   return typeof stop === "number" && Number.isInteger(stop) && stop > 0 && stop < last
     ? stop
     : last;
+}
+
+/**
+ * Whether the replay may start on its own on this page: never with reduced
+ * motion, on the replay's own address (a cue), or in a browser that played it
+ * less than AUTO_AGAIN_MS ago. `lastPlayed` is the stored time, or null.
+ */
+export function mayStartOnItsOwn(o: {
+  reducedMotion: boolean;
+  cue: number | null;
+  lastPlayed: number | null;
+  now: number;
+}): boolean {
+  if (o.reducedMotion || o.cue !== null) return false;
+  if (o.lastPlayed === null || !Number.isFinite(o.lastPlayed)) return true;
+  // A time ahead of the clock (a clock set back) is no reason to hold off forever.
+  return o.lastPlayed > o.now || o.now - o.lastPlayed >= AUTO_AGAIN_MS;
+}
+
+function store(): Storage | null {
+  try {
+    return window.localStorage ?? null;
+  } catch {
+    return null;
+  }
+}
+
+function lastPlayed(): number | null {
+  try {
+    const raw = store()?.getItem(AUTO_SEEN_KEY);
+    return raw ? Number(raw) : null;
+  } catch {
+    return null;
+  }
+}
+
+function notePlayed(): void {
+  try {
+    store()?.setItem(AUTO_SEEN_KEY, String(Date.now()));
+  } catch {
+    // A browser that can't keep it shows the replay unasked again next time.
+  }
 }
 
 function readData(): HangarReplayData | null {
@@ -203,11 +287,30 @@ export function initHangarReplay(): void {
   let frame: number | undefined;
   let started = false;
   let finished = false;
+  // The replay that is running began on its own and nobody has touched it.
+  let auto = false;
+  let autoEnded = false;
+  let autoStopped = false;
+  // Anything done to the bar: after that the replay never starts on its own.
+  let touched = false;
+  let settle: number | undefined;
 
   const dateText = (d: number) => (d >= last ? "Today" : replayDate(data.from, d));
   // Today's figure is the hangar's; a past frame's is what was listed by then.
   const nounText = (d: number) => (d >= last ? "with Starlink" : "listed");
   const noteText = (d: number) => (d >= last ? "" : importNote(data.from, data.imports, d));
+  // Unasked, the import's day is named where the date is, not on a line of
+  // its own, in the most words that fit: a cut-off label explains nothing.
+  const writeDate = (d: number) => {
+    if (!(auto && importDays.has(d) && d < last)) {
+      date.textContent = dateText(d);
+      return;
+    }
+    for (const line of importDateLines(data.from, d)) {
+      date.textContent = line;
+      if (date.scrollWidth <= date.clientWidth) return;
+    }
+  };
   const say = () => {
     const d = Math.floor(day);
     const note = noteText(d);
@@ -237,12 +340,12 @@ export function initHangarReplay(): void {
     for (const f of moved) famFigure(f);
     const at = Math.floor(day);
     count.textContent = fmt(shown);
-    date.textContent = dateText(at);
+    writeDate(at);
     if (noun) noun.textContent = nounText(at);
     const note = noteText(at);
     if (flag) {
       flag.textContent = note;
-      flag.hidden = note === "";
+      flag.hidden = note === "" || auto;
       flag.classList.toggle("is-import", importDays.has(at));
     }
     scrub.value = String(at);
@@ -255,8 +358,10 @@ export function initHangarReplay(): void {
   const stop = () => {
     if (frame !== undefined) cancelAnimationFrame(frame);
     if (timer !== undefined) clearInterval(timer);
+    if (settle !== undefined) clearTimeout(settle);
     frame = undefined;
     timer = undefined;
+    settle = undefined;
   };
   const playing = () => frame !== undefined || timer !== undefined;
 
@@ -270,10 +375,43 @@ export function initHangarReplay(): void {
     done.hidden = false;
   };
 
+  // A visitor's own act on the bar: an unasked replay that was running is
+  // theirs from here on, and counted as stopped.
+  const takeOver = () => {
+    touched = true;
+    if (!auto) return;
+    auto = false;
+    grid.classList.remove("replay-unasked");
+    if (!autoStopped) {
+      autoStopped = true;
+      countHangarReplay("autostop");
+    }
+    // Theirs now, so the bar shows all it shows a pressed Play.
+    done.hidden = false;
+    draw(day);
+  };
+
   const reachedEnd = () => {
     stop();
     draw(end);
     setButton("replay");
+    if (auto) {
+      auto = false;
+      if (!autoEnded) {
+        autoEnded = true;
+        countHangarReplay("autoend");
+      }
+      // Today's frame, held a moment, then the hangar as the page drew it.
+      // Keyboard focus stops the run and Done waits for a reader's act, so
+      // focus should never be on Done here; were it, it goes to Play rather
+      // than falling to the page as Done is hidden.
+      settle = window.setTimeout(() => {
+        settle = undefined;
+        exit(document.activeElement === done);
+        setButton("replay");
+      }, AUTO_SETTLE_MS);
+      return;
+    }
     say();
     if (!finished) {
       finished = true;
@@ -289,13 +427,19 @@ export function initHangarReplay(): void {
   // address plays one year, so a second run tells the same Jan 1 → end story
   // as the first and as the link preview. The slider still reaches back.
   const restart = cue ?? 0;
-  const start = () => {
+  const start = (unasked = false) => {
+    stop();
     enter();
+    auto = unasked;
+    grid.classList.toggle("replay-unasked", unasked);
+    done.hidden = unasked;
     if (day >= end) draw(restart);
-    if (!started && (day === 0 || (cue !== null && day === cue))) {
+    if (unasked) countHangarReplay("auto");
+    else if (!started && (day === 0 || (cue !== null && day === cue))) {
       started = true;
       countHangarReplay(cue !== null ? "linked" : "started");
     }
+    notePlayed();
     setButton("pause");
     if (calm()) {
       // The first day's frame stands a step before the first month moves; an
@@ -327,7 +471,7 @@ export function initHangarReplay(): void {
         next = held;
         holdUntil = now + IMPORT_HOLD_MS;
         draw(next);
-        say();
+        if (!auto) say();
         frame = requestAnimationFrame(tick);
         return;
       }
@@ -347,10 +491,10 @@ export function initHangarReplay(): void {
     say();
   };
 
-  const exit = () => {
+  const exit = (focus = true) => {
     stop();
     for (const el of order) el.classList.remove("replay-lit");
-    grid.classList.remove("replaying");
+    grid.classList.remove("replaying", "replay-unasked");
     replaying = false;
     shown = order.length;
     day = last;
@@ -361,12 +505,20 @@ export function initHangarReplay(): void {
     scrub.value = String(last);
     done.hidden = true;
     setButton("play");
-    play.focus();
+    if (focus) play.focus();
   };
 
-  play.addEventListener("click", () => (playing() ? pause() : start()));
-  done.addEventListener("click", exit);
+  play.addEventListener("click", () => {
+    takeOver();
+    if (playing()) pause();
+    else start();
+  });
+  done.addEventListener("click", () => {
+    takeOver();
+    exit();
+  });
   scrub.addEventListener("input", () => {
+    takeOver();
     stop();
     enter();
     draw(Number(scrub.value));
@@ -387,5 +539,76 @@ export function initHangarReplay(): void {
     setButton("play");
     say();
     document.getElementById(HANGAR_ID)?.scrollIntoView({ block: "start" });
+  }
+
+  if (
+    typeof IntersectionObserver === "undefined" ||
+    !mayStartOnItsOwn({ reducedMotion: calm(), cue, lastPlayed: lastPlayed(), now: Date.now() })
+  ) {
+    return;
+  }
+  // Started once the squares have stood in view for AUTO_DWELL_MS on a
+  // visible tab; a tab in the background waits until it is brought forward.
+  let inView = false;
+  let wait: number | undefined;
+  const arm = () => {
+    if (wait !== undefined || !inView) return;
+    wait = window.setTimeout(() => {
+      wait = undefined;
+      if (touched || calm() || root.contains(document.activeElement)) {
+        seen.disconnect();
+        return;
+      }
+      if (!inView) return;
+      if (document.visibilityState !== "visible") {
+        document.addEventListener("visibilitychange", arm, { once: true });
+        return;
+      }
+      seen.disconnect();
+      start(true);
+    }, AUTO_DWELL_MS);
+  };
+  const seen = new IntersectionObserver(
+    (entries) => {
+      inView = entries.some((e) => e.isIntersecting);
+      if (touched) seen.disconnect();
+      else if (inView) arm();
+      else if (wait !== undefined) {
+        clearTimeout(wait);
+        wait = undefined;
+      }
+    },
+    // In view by the rule that counts the hangar as on a screen, so a start
+    // on its own and fleet_page.view's part:hangar count the same readers.
+    { rootMargin: `0px 0px -${HANGAR_SEEN_PX}px 0px` }
+  );
+  seen.observe(grid);
+
+  // Focus in the bar is a reader at the controls. Before the start, any
+  // focus is a touch. During an unasked run, keyboard focus stops it where
+  // it is, counted as stopped; a press or a tap focuses too, but its own
+  // click or input already takes the run over, and pausing here first would
+  // turn that press of Pause into one of Play.
+  root.addEventListener("focusin", (e) => {
+    if (auto) {
+      if (keyboardFocus(e.target)) {
+        takeOver();
+        pause();
+      }
+      return;
+    }
+    touched = true;
+    if (wait !== undefined) clearTimeout(wait);
+    wait = undefined;
+    seen.disconnect();
+  });
+}
+
+function keyboardFocus(el: EventTarget | null): boolean {
+  try {
+    return el instanceof Element && el.matches(":focus-visible");
+  } catch {
+    // A browser without :focus-visible keeps the run going, as it did.
+    return false;
   }
 }

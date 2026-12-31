@@ -62,12 +62,13 @@ export default function HowToCheckPage({ site, pageLinks, currentPath }: HowToCh
           name: "Read the answer",
           body: (
             <>
-              About 2 days before departure, {short} assigns the aircraft, and the answer comes from{" "}
-              {`the Wi-Fi ${cfg.verifySite} lists for it`}. Earlier than that, you get a probability
-              based on the aircraft that recently flew that flight number.
+              About 2 days before departure, {short} assigns the aircraft, and the answer comes from
+              our record of that aircraft: what our checks of {cfg.verifySite} read, or the
+              community spreadsheet where they have not confirmed it. Earlier than that, you get a
+              probability based on the aircraft that recently flew that flight number.
             </>
           ),
-          text: "About 2 days before departure the answer comes from the assigned aircraft. Earlier, it is a probability based on the aircraft that recently flew that flight number.",
+          text: "About 2 days before departure the answer comes from our record of the assigned aircraft. Earlier, it is a probability based on the aircraft that recently flew that flight number.",
         }
       : {
           name: "Read the answer",
@@ -82,9 +83,9 @@ export default function HowToCheckPage({ site, pageLinks, currentPath }: HowToCh
           text: `Once flight-tracking data names the aircraft flying the flight on that date, the answer is whether that aircraft is on the list of ${short} planes with Starlink. Before then, it is a probability based on the aircraft that recently flew that flight number.`,
         },
     {
-      name: "Check again the day before",
+      name: "Check again on the day you fly",
       body: <>Aircraft can change up to departure. The answer updates as assignments change.</>,
-      text: "Aircraft can change up to departure, so check again the day before you fly.",
+      text: "Aircraft can change up to departure, so check again on the day you fly.",
     },
   ];
 
@@ -106,7 +107,7 @@ export default function HowToCheckPage({ site, pageLinks, currentPath }: HowToCh
               <span className="w-5 shrink-0 text-right font-semibold text-accent tabular-nums">
                 {i + 1}.
               </span>
-              <div>
+              <div className="min-w-0">
                 <div className="font-semibold text-primary">{s.name}</div>
                 <p className="mt-1 text-sm leading-relaxed text-secondary">{s.body}</p>
               </div>
@@ -165,10 +166,12 @@ export default function HowToCheckPage({ site, pageLinks, currentPath }: HowToCh
       <Section title="What the answer means">
         {readsWifi ? (
           <p className="text-sm leading-relaxed text-secondary">
-            A <span className="font-semibold text-primary">verified yes</span> means{" "}
-            {"we saw the assigned aircraft's Wi-Fi ourselves"}. A {probability} means no aircraft is
-            assigned yet, so it's based on the flight's recent history. Some {short} aircraft still
-            have older Wi-Fi while the{" "}
+            A <span className="font-semibold text-primary">verified yes</span> means our checks of{" "}
+            {cfg.verifySite} read Starlink on the assigned aircraft. A{" "}
+            <span className="font-semibold text-primary">probably</span> means that aircraft is in
+            our count, but our checks have not confirmed it yet. A {probability} means we don't know
+            the aircraft yet, so it's based on the flight's recent history. Some {short} aircraft
+            still have older Wi-Fi while the{" "}
             <a href="/fleet" className="text-accent hover:underline">
               rollout
             </a>{" "}
@@ -186,13 +189,11 @@ export default function HowToCheckPage({ site, pageLinks, currentPath }: HowToCh
           </p>
         ) : (
           <p className="text-sm leading-relaxed text-secondary">
-            A <span className="font-semibold text-primary">verified yes</span> means{" "}
-            {cfg.verifySite} showed that aircraft on a flight and it is of a type where every
-            aircraft has Starlink. A <span className="font-semibold text-primary">listed yes</span>{" "}
-            means a source names that aircraft with Starlink, but {siteShowsAircraftNotWifi(cfg)},
-            so we can't confirm it there. A{" "}
-            <span className="font-semibold text-primary">probability</span> means no aircraft is
-            known for that flight and date yet, so it's based on the flight's recent history.{" "}
+            A <span className="font-semibold text-primary">likely yes</span> means the aircraft on
+            that flight is on our list: a source names it with Starlink, or it is of a type where
+            every aircraft has it. But {siteShowsAircraftNotWifi(cfg)}, so we can't confirm it
+            there. A {probability} means we don't know the aircraft yet, or don't know whether it
+            has Starlink, so it's based on the types of aircraft that fly that flight number.{" "}
             {short}'s own tracker lists aircraft still waiting for the update, so having Wi-Fi isn't
             the same as having Starlink. The{" "}
             <a href="/methodology" className="text-accent hover:underline">
@@ -218,7 +219,7 @@ export default function HowToCheckPage({ site, pageLinks, currentPath }: HowToCh
           "@context": "https://schema.org",
           "@type": "HowTo",
           name: `How to check if ${article(cfg.name)} ${cfg.name} flight has Starlink Wi-Fi`,
-          description: `Check any ${cfg.name} flight for free Starlink Wi-Fi by flight number and date: ${readsWifi ? "verified near departure" : "an answer about the aircraft once it is known"}, a labeled probability before that.`,
+          description: `Check any ${cfg.name} flight for free Starlink Wi-Fi by flight number and date: an answer about the aircraft once it is known, a labeled probability before that.`,
           totalTime: "PT1M",
           step: steps.map((s, i) => ({
             "@type": "HowToStep",

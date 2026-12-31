@@ -10,6 +10,7 @@
 
 import { passedGoalNote } from "./fact-goal";
 import { canonicalFlightInput } from "./flight-input";
+import { hubFlightSpelling } from "./flight-number";
 import { SITES } from "./registry";
 import {
   AIRLINE_FACTS,
@@ -117,16 +118,17 @@ export interface UntrackedAirlineInfo {
 
 /** The current fact with the latest date, a source-dated one before a merely
  * checked one of the same day, and the brand's own words before the group's of
- * the same day and kind. In a group entry only facts that speak for the brand
- * whose code the flight carries, or for the whole group, compete; under the
- * entry's own code the group's newest fact answers where that brand has none,
- * and under another brand's code nothing does. */
+ * the same day and kind. A `sideNote` never competes. In a group entry only
+ * facts that speak for the brand whose code the flight carries, or for the
+ * whole group, compete; under the entry's own code the group's newest fact
+ * answers where that brand has none, and under another brand's code nothing
+ * does. */
 function newestCurrentFact(
   entry: AirlineFactsEntry,
   iata: string,
   ownOnly: boolean
 ): RolloutFact | null {
-  const current = entry.facts.filter((f) => !f.superseded);
+  const current = entry.facts.filter((f) => !f.superseded && !f.sideNote);
   const ownBrand = current.filter((f) => !f.brands || f.brands.includes(iata));
   const pool = ownBrand.length > 0 || ownOnly ? ownBrand : current;
   const rank = (f: RolloutFact) =>
@@ -171,9 +173,7 @@ function leadWords(entry: Standing, airline: string, standingSummary?: string): 
     return standingSummary ? `${opens}: ${standingSummary.replace(/\.$/, "")}` : opens;
   }
   const noReport = `we hold no report of an aircraft flying with it${entry.trialAside ? ` ${entry.trialAside}` : ""}`;
-  return entry.saysUnderway
-    ? `${airline} says its Starlink rollout is underway, and ${noReport}`
-    : `Not yet: Starlink is announced for ${airline}, and ${noReport}`;
+  return `Not yet: Starlink is announced for ${airline}, and ${noReport}`;
 }
 
 /**
@@ -191,7 +191,7 @@ function standingSummaryOf(entry: AirlineFactsEntry, brand: GroupBrand | undefin
 
 /** What the lead and caveat are worded from: the entry's own, or a group
  * brand's where it has a standing of its own. */
-type Standing = Pick<AirlineFactsEntry, "status" | "negative" | "saysUnderway" | "trialAside"> & {
+type Standing = Pick<AirlineFactsEntry, "status" | "negative" | "trialAside"> & {
   statusLabel?: string;
 };
 
@@ -211,7 +211,7 @@ function caveatFor(entry: Standing, brand?: GroupBrand): string {
   if (entry.status === "not_starlink") {
     return entry.negative === "chose" ? CHOICE_NOTE : SILENCE_NOTE;
   }
-  if (entry.status !== "announced" || entry.saysUnderway) return SCOPE_NOTE;
+  if (entry.status !== "announced") return SCOPE_NOTE;
   return brand?.namedByGroup ? GROUP_PLAN_NOTE : PLAN_NOTE;
 }
 
@@ -224,15 +224,16 @@ function summaryOf(info: Omit<UntrackedAirlineInfo, "summary">): string {
 }
 
 /**
- * The dated fact for the airline a flight number names, or null: a number
- * that isn't code-plus-digits, an airline with no entry, or one answered by
- * flight elsewhere on this site.
+ * The dated fact for the airline a flight number names, by its IATA code or
+ * its ICAO one (SWA123 is Southwest's), or null: a number that isn't
+ * code-plus-digits, an airline with no entry, or one answered by flight
+ * elsewhere on this site.
  */
 export function untrackedAirlineInfo(
   flightNumber: string,
   nowMs: number = Date.now()
 ): UntrackedAirlineInfo | null {
-  const iata = iataPrefix(flightNumber);
+  const iata = iataPrefix(hubFlightSpelling(flightNumber));
   const found = iata ? byIata.get(iata) : undefined;
   if (!found || !iata) return null;
   const { entry, brand } = found;

@@ -11,7 +11,7 @@
  */
 
 import { Database } from "bun:sqlite";
-import { afterAll, afterEach, beforeAll, describe, expect, spyOn, test } from "bun:test";
+import { afterAll, afterEach, beforeAll, expect, spyOn } from "bun:test";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
@@ -50,6 +50,7 @@ import {
   readHostFacts,
   useHostFacts,
 } from "../src/utils/checking-browser";
+import { type WhyNot, browserDescribe, describe, rejection, test } from "./browser";
 import { closeBrowser, makeFreshDb } from "./helpers";
 
 chromium.use(StealthPlugin());
@@ -524,8 +525,9 @@ describe("a refused plan starts nothing, says so, and is worked out again later"
       },
     };
     const launched = launchCheckingBrowser(launcher);
-    await expect(launched).rejects.toBeInstanceOf(CheckingBrowserRefused);
-    await expect(launched).rejects.toMatchObject({ reason: "preflight_failed" });
+    const refused = await rejection(launched);
+    expect(refused).toBeInstanceOf(CheckingBrowserRefused);
+    expect(refused).toMatchObject({ reason: "preflight_failed" });
     expect(asked).toEqual([]);
   });
 
@@ -545,7 +547,7 @@ describe("a refused plan starts nothing, says so, and is worked out again later"
         "DEN",
         "http://127.0.0.1:9"
       );
-      await expect(check).rejects.toBeInstanceOf(CheckingBrowserRefused);
+      expect(await rejection(check)).toBeInstanceOf(CheckingBrowserRefused);
     } finally {
       spy.mockRestore();
     }
@@ -586,9 +588,9 @@ describe("a refused plan starts nothing, says so, and is worked out again later"
     now = { passwd: "root:x:0:0:root:/root:/bin/bash\n" };
     await errorLines(() => checkingBrowserPlan(t0 + REFUSED_RECHECK_MS));
     expect(checkingBrowserPlan(t0 + REFUSED_RECHECK_MS)).toEqual(REFUSED);
-    await expect(
-      launchCheckingBrowser({ launch: async () => ({}) as Browser })
-    ).rejects.toBeInstanceOf(CheckingBrowserRefused);
+    expect(
+      await rejection(launchCheckingBrowser({ launch: async () => ({}) as Browser }))
+    ).toBeInstanceOf(CheckingBrowserRefused);
     expect(() => asBrowserUser(["true"])).toThrow(CheckingBrowserRefused);
 
     // The recheck is out of file descriptors as it reads the user list.
@@ -720,14 +722,20 @@ function headlessShell(): string | null {
 }
 
 const SHELL = headlessShell();
-if (!SHELL) {
-  if (process.env.CI) {
-    throw new Error("no Chromium for tests/checking-browser.test.ts: install Playwright's browser");
-  }
-  console.warn(
-    "SKIPPED the browser half of tests/checking-browser.test.ts: no Chromium. Run `bun run install-browser`."
-  );
-}
+
+/** Why the launcher's browser blocks can't run here, or null when they can. */
+const NO_LAUNCH: WhyNot = !LINUX
+  ? `not Linux (${process.platform}): the launcher drops to the browser user through Linux-only calls`
+  : SHELL
+    ? null
+    : "no headless shell at the revision Playwright pins under PLAYWRIGHT_BROWSERS_PATH (the launcher runs only that build)";
+
+/** The block that plants a browser under another user needs to be someone other than that user. */
+const NO_OTHER_USER: WhyNot =
+  NO_LAUNCH ??
+  (process.getuid?.() === BROWSER_USER.uid
+    ? `running as the browser's own user (uid ${BROWSER_USER.uid}), so no other user to plant a browser under`
+    : null);
 
 interface Proc {
   pid: number;
@@ -874,8 +882,10 @@ function holdOpen(): { dir: string; release: () => void } {
   };
 }
 
-// The checker's own options. Made anew for each launch, as the checker does:
-// the stealth plug-in edits the argument list it is handed.
+// A stealth launch's options: the United check's until it began naming itself
+// and dropped the plug-in; the FlightRadar24 transport still launches through
+// it. Made anew for each launch: the stealth plug-in edits the argument list
+// it is handed.
 const checkerOptions = () => ({
   headless: true,
   handleSIGINT: false,
@@ -900,7 +910,7 @@ const dropStandIns = () => {
   delete process.env[STAND_IN_SETTING];
 };
 
-describe.skipIf(!SHELL || !LINUX)("a browser started through the launcher", () => {
+browserDescribe(import.meta.path, NO_LAUNCH, "a browser started through the launcher", () => {
   let site: ReturnType<typeof Bun.serve>;
   let browser: Browser | undefined;
   let held: ReturnType<typeof holdOpen>;
@@ -924,7 +934,7 @@ describe.skipIf(!SHELL || !LINUX)("a browser started through the launcher", () =
     await closeBrowser(browser);
     site?.stop(true);
     held?.release();
-  });
+  }, 40_000);
 
   test("reads a page", async () => {
     const page = await browser!.newPage();
@@ -964,7 +974,7 @@ describe.skipIf(!SHELL || !LINUX)("a browser started through the launcher", () =
   }, 30_000);
 });
 
-describe.skipIf(!SHELL || !LINUX)("the United check against a stand-in page", () => {
+browserDescribe(import.meta.path, NO_LAUNCH, "the United check against a stand-in page", () => {
   const equipment = {
     Amenities: { WifiPrvdr: "Starlink" },
     TailNumber: "N12345",
@@ -1096,7 +1106,9 @@ function brokenSwitch(): { dir: string; facts: () => HostFacts } {
 
 const RUNS_AS_ANOTHER = /^Checking browser: (.+) runs as uid (\d+), not as the browser user/;
 
-describe.skipIf(!SHELL || !LINUX || process.getuid?.() === BROWSER_USER.uid)(
+browserDescribe(
+  import.meta.path,
+  NO_OTHER_USER,
   "a browser or helper found under another user",
   () => {
     let broken: ReturnType<typeof brokenSwitch>;
@@ -1114,7 +1126,7 @@ describe.skipIf(!SHELL || !LINUX || process.getuid?.() === BROWSER_USER.uid)(
         launched = launchCheckingBrowser(chromium, checkerOptions());
         await launched.catch(() => {});
       });
-      await expect(launched!).rejects.toMatchObject({
+      expect(await rejection(launched!)).toMatchObject({
         name: "CheckingBrowserRefused",
         reason: "not_taken",
       });
@@ -1137,7 +1149,9 @@ describe.skipIf(!SHELL || !LINUX || process.getuid?.() === BROWSER_USER.uid)(
           return {} as Browser;
         },
       };
-      await expect(launchCheckingBrowser(counting)).rejects.toMatchObject({ reason: "not_taken" });
+      expect(await rejection(launchCheckingBrowser(counting))).toMatchObject({
+        reason: "not_taken",
+      });
       expect(asked).toEqual([]);
       expect(() => asBrowserUser(["true"])).toThrow(CheckingBrowserRefused);
     }, 40_000);
@@ -1167,7 +1181,7 @@ describe.skipIf(!SHELL || !LINUX || process.getuid?.() === BROWSER_USER.uid)(
           );
           await check.catch(() => {});
         });
-        await expect(check!).rejects.toMatchObject({
+        expect(await rejection(check!)).toMatchObject({
           name: "CheckingBrowserRefused",
           reason: "not_taken",
         });

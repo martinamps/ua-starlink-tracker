@@ -15,6 +15,7 @@ import {
 } from "../src/airlines/aircraft-families";
 import {
   AIRCRAFT_PAGES,
+  type AircraftAnswer,
   type AircraftPageDef,
   MIN_TYPE_TAILS,
   type OfficialCount,
@@ -25,6 +26,7 @@ import {
   aircraftPagesFor,
   aircraftTypeFaq,
   aircraftTypeTitle,
+  answerChipFigure,
   answerFor,
   answerSummary,
   countDay,
@@ -32,11 +34,14 @@ import {
   officialCountFor,
   pipelineClauseForms,
   resolveAircraftSlug,
+  shareCardText,
+  sheetUndatedOn,
   shortFormsFor,
   typeFactsFor,
 } from "../src/airlines/aircraft-pages";
 import { AIRLINES, SITES } from "../src/airlines/registry";
 import { formatFactDate } from "../src/airlines/rollout-facts";
+import { conversionForSlug } from "../src/airlines/type-conversions";
 import { lowerFirst, pct, shortDate } from "../src/components/ui/format";
 import {
   bodyClassOf,
@@ -95,6 +100,11 @@ async function sitemapPaths(host: string): Promise<Map<string, string | undefine
 async function servedDefs(code: "UA" | "AS", host: string): Promise<AircraftPageDef[]> {
   const out: AircraftPageDef[] = [];
   for (const def of aircraftPagesFor(code)) {
+    // An announced type with too few tails answers from the airline's words
+    // (announced-type-page.test.ts), not as an ordinary type page.
+    if (conversionForSlug(code, def.slug) && !getAircraftTypePageData(snap, code, def.slug)) {
+      continue;
+    }
     if ((await get(`/fleet/${def.slug}`, host)).status === 200) out.push(def);
   }
   return out;
@@ -154,10 +164,11 @@ describe("page registry", () => {
 // ── 2. sheet codes ──────────────────────────────────────────────────────────
 
 // Every column the United fleet progress sheet carried on the Aug 2026 prod
-// snapshot, plus the fleet-progress test fixtures. A new column must be mapped
-// (or it silently drops out of its type's pipeline).
+// snapshot, plus the fleet-progress test fixtures and "Cstlnr" (its "XLR/
+// Cstlnr" column, Dec 2026). A new column must be mapped (or it silently drops
+// out of its type's pipeline).
 const OBSERVED_SHEET_CODES = [
-  ["319", "320", "73G", "738", "739", "38M", "39M", "753", "321", "321XLR", "752"],
+  ["319", "320", "73G", "738", "739", "38M", "39M", "753", "321", "321XLR", "Cstlnr", "752"],
   ["763A/Q", "763L", "764S/U", "788", "78X", "789", "789L", "772A/E", "PW", "GE", "77W"],
   ["E175", "E175SC", "E170", "CRJ7", "CRJ550", "E145X", "CRJ2"],
 ].flat();
@@ -294,6 +305,7 @@ function input(over: Partial<AircraftTypePageData> = {}): AircraftTypePageData {
     checked: 10,
     knownOther: 0,
     unchecked: 0,
+    unsettled: 0,
     tails: [],
     starlinkTails: [],
     variants: null,
@@ -305,14 +317,19 @@ function input(over: Partial<AircraftTypePageData> = {}): AircraftTypePageData {
     routeTotals: { departures: 0, pairs: 0 },
     flightNumbers: [],
     flightNumbersScope: "all",
-    dataClock: CLOCK,
     logClock: CLOCK,
     ...over,
   };
 }
 
-const official = (count: number, asOf = "2026-08-28", all = false): OfficialCount => ({
+const official = (
+  count: number,
+  asOf = "2026-08-28",
+  all = false,
+  total: number | null = all ? count : null
+): OfficialCount => ({
   count,
+  total,
   all,
   asOf,
   sourceLabel: "Alaska Airlines newsroom — Starlink tracker",
@@ -324,7 +341,7 @@ const pipeline = (over: Partial<NonNullable<AircraftTypePageData["pipeline"]>> =
   starlink_complete: 0,
   in_mod: 1,
   verification_needed: 0,
-  sheet_updated: "8/29 1am",
+  sheet_day: null,
   fetched_at: CLOCK - 86400,
   rows: [],
   tails: [],
@@ -687,12 +704,11 @@ describe("answerFor edge verdicts", () => {
       expect(snippets).toBeGreaterThan(200);
     });
 
-    // Live on 4 Dec 2026: 24 of 80, Alaska's chart of Dec 1. Dated, the
-    // answer is two characters over the limit. A count of ours behind
-    // Alaska's earlier date is left off whole, as it has no short form.
+    // How many we can name has no short form: behind Alaska's date, where it
+    // runs past the limit, it is left off whole.
     test("Alaska's own count just over the limit ends on its last whole sentence", () => {
-      const data = input({ airline: "AS", total: 80, starlink: 3, checked: 3, unchecked: 77 });
-      const a = answerFor(data, AS_MAX9, official(24, "2026-12-01"));
+      const data = input({ airline: "AS", total: 180, equipped: 100, checked: 0, unchecked: 180 });
+      const a = answerFor(data, AS_MAX9, official(100, "2026-12-01"));
       const summary = answerSummary(data, AS_MAX9, a);
       const day = countDay(a, DAY) as string;
       const dated = `As of ${day}, ${summary}`;
@@ -706,10 +722,10 @@ describe("answerFor edge verdicts", () => {
 
     test("an install-sheet clause that cannot fit whole is left off whole", () => {
       const answer =
-        "72 of United's 193 737 MAX 9s have Starlink (37%). 12 more being installed and 10 awaiting verification per the United fleet progress sheet.";
+        "72 of 193 United 737 MAX 9s have Starlink (37%). 112 more being installed and 100 awaiting verification per the United fleet progress sheet.";
       expect(`${opening}${answer}`.length).toBeGreaterThan(MAX);
       expect(datedSnippet(answer, DAY, MAX, "737 MAX 9")).toBe(
-        `${opening}72 of United's 193 737 MAX 9s have Starlink (37%).${TYPE_INVITATION}`
+        `${opening}72 of 193 United 737 MAX 9s have Starlink (37%).${TYPE_INVITATION}`
       );
     });
 
@@ -743,9 +759,9 @@ describe("answerFor edge verdicts", () => {
      * sheet's clause, and every short form either has. */
     const worded = (data: AircraftTypePageData, def: AircraftPageDef, o: OfficialCount | null) => {
       const a = answerFor(data, def, o);
-      const clause = pipelineClauseForms(data.pipeline, a.kind);
-      const text = `${answerSummary(data, def, a)}${clause ? ` ${clause[0]}` : ""}`;
       const day = countDay(a, DAY) as string;
+      const clause = pipelineClauseForms(data.pipeline, a.kind, day);
+      const text = `${answerSummary(data, def, a)}${clause ? ` ${clause[0]}` : ""}`;
       const forms = [...shortFormsFor(a, day), ...(clause ? [clause] : [])];
       return { a, text, forms, day, snippet: datedSnippet(text, day, MAX, def.short, forms) };
     };
@@ -947,22 +963,15 @@ describe("answerFor edge verdicts", () => {
           starlink: 72,
           unchecked: 2,
           knownOther: 119,
-          pipeline: pipeline({ in_mod: 5, verification_needed: 2, starlink_complete: 74 }),
+          pipeline: pipeline({
+            in_mod: 5,
+            verification_needed: 2,
+            starlink_complete: 74,
+            fetched_at: FETCHED_THAT_DAY,
+          }),
         }),
         UA("737-max-9"),
         null,
-      ],
-      [
-        "Alaska's count with none confirmed by us",
-        input({ airline: "AS", total: 80, checked: 0, unchecked: 80 }),
-        AS_MAX9,
-        official(24, "2026-12-01"),
-      ],
-      [
-        "Alaska's count over a short roster, none confirmed by us",
-        input({ airline: "AS", total: 20, checked: 0, unchecked: 20 }),
-        AS_MAX9,
-        official(24, "2026-12-01"),
       ],
     ];
 
@@ -994,11 +1003,9 @@ describe("answerFor edge verdicts", () => {
               fetched === undefined || fetched === DAY ? undefined : fetched
             );
             expect(short, short).not.toMatch(/ on [A-Z][a-z]{2} \d/);
-            // The same figures, bar that day; "none" is the long form's 0.
+            // The same figures, bar that day.
             const dateless = (t: string) => (fetched ? t.replace(fetched, "") : t);
-            expect(numbers(dateless(short).replace(/\bnone\b/, "0")), short).toEqual(
-              numbers(dateless(long))
-            );
+            expect(numbers(dateless(short)), short).toEqual(numbers(dateless(long)));
             // A source it names is the long form's own, by words of its name,
             // and it never names the airline or the airline's site.
             const source =
@@ -1015,8 +1022,10 @@ describe("answerFor edge verdicts", () => {
 
     test.each(carriers)("%s: squeezed, the snippet uses the short form", (_what, data, def, o) => {
       const { text, forms, day } = worded(data, def, o);
-      const dated = `As of ${day}, ${text}`.length;
-      const [long, ...shorter] = forms.at(-1) as SentenceForms;
+      // Behind its own day the sheet goes undated (sheetUndatedOn).
+      const undated = sheetUndatedOn(text, day);
+      const dated = `As of ${day}, ${undated}`.length;
+      const [long, ...shorter] = (forms.at(-1) as SentenceForms).map((f) => sheetUndatedOn(f, day));
       // One character short of the whole answer: the last sentence that has
       // a short form is the one that gives.
       const snippet = datedSnippet(text, day, dated - 1, def.short, forms) ?? "";
@@ -1025,7 +1034,7 @@ describe("answerFor edge verdicts", () => {
       expect(snippet.length).toBeLessThan(dated);
       // With room for all of it, every sentence is the long one.
       expect(datedSnippet(text, day, dated, def.short, forms)).toBe(
-        `As of ${day}, ${lowerFirst(text)}`
+        `As of ${day}, ${lowerFirst(undated)}`
       );
     });
 
@@ -1072,15 +1081,124 @@ describe("answerFor edge verdicts", () => {
           "One is being installed.",
         ],
       ]);
-      expect(pipelineClauseForms(pipeline({ in_mod: 5, verification_needed: 2 }), "some")).toEqual([
-        "5 more being installed and 2 awaiting verification per the United fleet progress sheet.",
+      const busy = pipeline({ in_mod: 5, verification_needed: 2, fetched_at: FETCHED_THAT_DAY });
+      expect(pipelineClauseForms(busy, "some", DAY)).toEqual([
+        "5 more being installed and 2 awaiting verification per the United fleet progress sheet (fetched Dec 4, 2026).",
         "5 more being installed and 2 awaiting verification per the progress sheet.",
         "Progress sheet: 5 more being installed, 2 awaiting verification.",
         "5 more being installed and 2 awaiting verification.",
       ]);
       expect(
-        pipelineClauseForms(pipeline({ in_mod: 0, verification_needed: 4 }), "most")?.slice(2)
+        pipelineClauseForms(
+          pipeline({ in_mod: 0, verification_needed: 4, fetched_at: FETCHED_THAT_DAY }),
+          "most",
+          DAY
+        )?.slice(2)
       ).toEqual(["Progress sheet: 4 awaiting verification.", "4 awaiting verification."]);
+    });
+
+    test("the sheet's figures behind another day say the sheet's own day", () => {
+      // 19 Dec 2026: the widebody tab still read "Updated 12/10 1am", and the
+      // 787's snippet put its "2 more being installed" behind "As of Dec 19,
+      // 2026". Every shorter form names the tab's day; the long one names it
+      // as the page's sheet line does.
+      const stale = pipeline({
+        in_mod: 5,
+        verification_needed: 2,
+        sheet_day: "2026-11-30",
+        fetched_at: FETCHED_THAT_DAY,
+      });
+      expect(pipelineClauseForms(stale, "some", DAY)).toEqual([
+        "5 more being installed and 2 awaiting verification per the United fleet progress sheet (updated Nov 30, 2026).",
+        "5 more being installed and 2 awaiting verification as of Nov 30, 2026 per the progress sheet.",
+        "Progress sheet: 5 more being installed, 2 awaiting verification as of Nov 30, 2026.",
+        "5 more being installed and 2 awaiting verification as of Nov 30, 2026.",
+      ]);
+      // Behind the stamp's own day, the snippet's day stands in for it.
+      expect(pipelineClauseForms(stale, "some", "Nov 30, 2026")?.slice(1)).toEqual([
+        "5 more being installed and 2 awaiting verification per the progress sheet.",
+        "Progress sheet: 5 more being installed, 2 awaiting verification.",
+        "5 more being installed and 2 awaiting verification.",
+      ]);
+      // A tab with no stamp that reads, fetched before the snippet's day, says
+      // when we read it.
+      const unstamped = pipeline({ in_mod: 2, fetched_at: FETCHED_BEFORE });
+      expect(pipelineClauseForms(unstamped, "some", DAY)).toEqual([
+        "2 more being installed per the United fleet progress sheet (fetched Nov 30, 2026).",
+        "2 more being installed as of Nov 30, 2026 per the progress sheet.",
+        "Progress sheet: 2 more being installed as of Nov 30, 2026.",
+        "2 more being installed as of Nov 30, 2026.",
+      ]);
+      // A description with no day of its own has only the long form to match.
+      expect(pipelineClauseForms(stale, "some", null)?.[0]).toContain("(updated Nov 30, 2026)");
+
+      // The 787's page as it read on 19 Dec 2026, nine days past its tab's
+      // stamp, moved to this block's day: the tab's own day follows the page's.
+      const live = united("B787", {
+        total: 98,
+        starlink: 4,
+        knownOther: 94,
+        pipeline: pipeline({ in_mod: 2, sheet_day: "2026-11-25", fetched_at: FETCHED_THAT_DAY }),
+      });
+      expect(worded(live, UA_787, null).snippet).toBe(
+        "As of Dec 4, 2026, 4 of 98 United 787s have Starlink (4%). 2 more being installed per the United fleet progress sheet (updated Nov 25, 2026)."
+      );
+    });
+
+    test("a tab stamped on the snippet's own day says that day once", () => {
+      // The 787 as it read on 19 Dec 2026, its tab stamped that same day:
+      // "As of Dec 19, 2026, … (updated Dec 19, 2026)" said the day twice and
+      // cost the invitation, which fits once the second day is gone.
+      const today = united("B787", {
+        total: 98,
+        starlink: 4,
+        knownOther: 94,
+        pipeline: pipeline({ in_mod: 2, sheet_day: "2026-12-04", fetched_at: FETCHED_THAT_DAY }),
+      });
+      const { text, snippet } = worded(today, UA_787, null);
+      expect(text).toContain("(updated Dec 4, 2026)");
+      expect(snippet).toBe(
+        `As of Dec 4, 2026, 4 of 98 United 787s have Starlink (4%). 2 more being installed per the United fleet progress sheet.${TYPE_INVITATION}`
+      );
+      // Unstamped and fetched that day: the same, never "(fetched Dec 4, 2026)".
+      const fetched = united("B787", {
+        total: 98,
+        starlink: 4,
+        knownOther: 94,
+        pipeline: pipeline({ in_mod: 2, fetched_at: FETCHED_THAT_DAY }),
+      });
+      expect(worded(fetched, UA_787, null).snippet).toBe(snippet);
+      // Another day stays: it is the figure's own.
+      expect(sheetUndatedOn(text, "Dec 5, 2026")).toBe(text);
+    });
+
+    test("the share card is cut by the sentence, never inside the sheet's day", () => {
+      // A summary of 73-87 characters put a cut at a word inside "(updated
+      // Dec 10, 2026)". Every length in and around that span: the card keeps
+      // whole sentences, and its sheet clause names the tab's day.
+      const clause = pipelineClauseForms(
+        pipeline({ in_mod: 2, sheet_day: "2026-11-25", fetched_at: FETCHED_THAT_DAY }),
+        "some",
+        null
+      ) as SentenceForms;
+      expect(clause[0]).toContain("(updated Nov 25, 2026)");
+      for (let n = 40; n <= 120; n++) {
+        const summary = `${"7".repeat(n - 1)}.`;
+        const answer = `${summary} ${clause[0]}`;
+        const card = shareCardText(answer, MAX, [clause]) as string;
+        expect(card.length, `${n}`).toBeLessThanOrEqual(MAX);
+        expect(card, `${n}`).not.toContain("…");
+        expect(card, `${n}`).toMatch(/\.$/);
+        expect(card.startsWith(summary), `${n}`).toBe(true);
+        const kept = card.slice(summary.length).replace(TYPE_INVITATION, "").trim();
+        if (kept) {
+          expect(clause, `${n}`).toContain(kept);
+          expect(kept, `${n}`).toContain("Nov 25, 2026");
+        }
+        // What fits whole is the description as it was.
+        if (answer.length + TYPE_INVITATION.length <= MAX)
+          expect(card).toBe(`${answer}${TYPE_INVITATION}`);
+      }
     });
 
     test("install news from a sheet fetched on another day says that day, never the snippet's", () => {
@@ -1092,7 +1210,7 @@ describe("answerFor edge verdicts", () => {
       );
       const long =
         "The first 3 installs are under way per the United fleet progress sheet (fetched Nov 30, 2026).";
-      expect(three.installNews).toEqual({ sentence: long, inMod: 3, fetched: "Nov 30, 2026" });
+      expect(three.installNews).toEqual({ sentence: long, inMod: 3, day: "Nov 30, 2026" });
       expect(shortFormsFor(three, DAY)).toEqual([
         [
           long,
@@ -1123,7 +1241,7 @@ describe("answerFor edge verdicts", () => {
       // form has no verb and is one shorter than "One was being installed on
       // Nov 30, 2026." was, so a description that fitted then keeps its news.
       const withWas =
-        "As of Dec 4, 2026, not yet: 0 of 61. None of United's 61 757s has Starlink yet (each checked on united.com). One was being installed as of Nov 30, 2026.";
+        "As of Dec 4, 2026, not yet: 0 of 61. None of the 61 United 757s has Starlink yet (each checked on united.com). One was being installed as of Nov 30, 2026.";
       const wasOn = withWas.replace("as of Nov 30", "on Nov 30");
       expect(wasOn.length).toBe(withWas.length - 3);
       for (const room of [withWas.length - 1, wasOn.length, wasOn.length - 1]) {
@@ -1142,7 +1260,7 @@ describe("answerFor edge verdicts", () => {
       // The 757's page of 4 Dec 2026, had its sheet last been read on 30 Nov.
       const summary = answerSummary(data, def, one);
       expect(datedSnippet(summary, DAY, MAX, def.short, shortFormsFor(one, DAY))).toBe(
-        "As of Dec 4, 2026, not yet: 0 of 61. None of United's 61 757s has Starlink yet (each checked on united.com). One was being installed as of Nov 30, 2026."
+        "As of Dec 4, 2026, not yet: 0 of 61. None of the 61 United 757s has Starlink yet (each checked on united.com). One was being installed as of Nov 30, 2026."
       );
       // The day a short form is matched against is the day the page prints.
       for (const iso of ["2026-01-01", "2026-05-05", "2026-11-30", "2027-02-28"]) {
@@ -1159,8 +1277,8 @@ describe("answerFor edge verdicts", () => {
     });
 
     test("the install sheet adds a clause only to a count, and only when it has news", () => {
-      expect(pipelineClauseForms(null, "some")).toBeNull();
-      expect(pipelineClauseForms(pipeline({ in_mod: 0 }), "some")).toBeNull();
+      expect(pipelineClauseForms(null, "some", DAY)).toBeNull();
+      expect(pipelineClauseForms(pipeline({ in_mod: 0 }), "some", DAY)).toBeNull();
       for (const kind of [
         "installing",
         "verifying",
@@ -1168,22 +1286,23 @@ describe("answerFor edge verdicts", () => {
         "unknown",
         "not_in_programme",
       ] as const) {
-        expect(pipelineClauseForms(pipeline({ in_mod: 3 }), kind), kind).toBeNull();
+        expect(pipelineClauseForms(pipeline({ in_mod: 3 }), kind, DAY), kind).toBeNull();
       }
     });
 
-    test("a count of ours behind the airline's earlier date has no short form", () => {
+    test("how many we can name, behind the airline's earlier date, has no short form", () => {
       for (const starlink of [1, 3, 12]) {
         const data = input({
           airline: "AS",
           total: 80,
           starlink,
+          equipped: starlink,
           checked: starlink,
           unchecked: 80 - starlink,
         });
         const a = answerFor(data, AS_MAX9, official(24, "2026-12-01"));
         expect(a.perAirline).toBe(true);
-        expect(a.sentence).toContain(`We've confirmed ${starlink} on flights.`);
+        expect(a.sentence).toContain(`We can name ${starlink} of them.`);
         expect(shortFormsFor(a, DAY)).toEqual([]);
       }
     });
@@ -1199,13 +1318,13 @@ describe("answerFor edge verdicts", () => {
       }
     });
 
-    // The six live pages of 4 Dec 2026 that left a sentence off behind their
+    // The live pages of 4 Dec 2026 that left a sentence off behind their
     // day, by their real wording.
     test.each<[string, number, string]>([
       [
         "United's 737 MAX 8: the caveat short, the install news still left off",
         0,
-        "As of Dec 4, 2026, 19 of United's 123 737 MAX 8s have Starlink (15%). 17 of them are verified against united.com. 2 more are listed, not yet verified.",
+        "As of Dec 4, 2026, 19 of 123 United 737 MAX 8s have Starlink (15%). 17 of them are verified against united.com. 2 more are listed, not yet verified.",
       ],
       [
         "United's E175: both caveats, the first short",
@@ -1215,17 +1334,12 @@ describe("answerFor edge verdicts", () => {
       [
         "United's 757: the install, by the sheet's word",
         3,
-        "As of Dec 4, 2026, not yet: 0 of 61. None of United's 61 757s has Starlink yet (each checked on united.com). One is being installed per the progress sheet.",
+        "As of Dec 4, 2026, not yet: 0 of 61. None of the 61 United 757s has Starlink yet (each checked on united.com). One is being installed per the progress sheet.",
       ],
       [
-        "United's 737 MAX 9: the install news whole, without the sheet's name",
+        "United's 737 MAX 9: the install news whole, its sheet named in a label",
         6,
-        "As of Dec 4, 2026, 72 of United's 193 737 MAX 9s have Starlink (37%). 2 tails not checked yet. 5 more being installed and 2 awaiting verification.",
-      ],
-      [
-        "Alaska's 737 MAX 9: none confirmed by us, behind Alaska's date",
-        7,
-        "As of Dec 1, 2026, 24 of Alaska's 80 737 MAX 9s have Starlink (30%), per Alaska. Alaska reports 24 of its 80 737 MAX 9s connected. We've confirmed none.",
+        "As of Dec 4, 2026, 72 of 193 United 737 MAX 9s have Starlink (37%). 2 tails not checked yet. Progress sheet: 5 more being installed, 2 awaiting verification.",
       ],
     ])("%s", (_what, at, expected) => {
       const [, data, def, o] = carriers[at];
@@ -1235,20 +1349,24 @@ describe("answerFor edge verdicts", () => {
       expect((snippet as string).length).toBeLessThanOrEqual(MAX);
     });
 
-    test("the sheet's figures take its name back in a label when a character is freed", () => {
-      // The 737 MAX 9 as it stood later on 4 Dec 2026, with one tail not
-      // checked where the line above has two. "Per the progress sheet" is ten
-      // characters past the limit; the label fits it to the character.
+    test("the sheet's figures lose its name when the characters run out", () => {
+      // The 737 MAX 9 of the line above, with ten tails not checked where it has
+      // two: the label fits the sheet's name to the character. With a hundred
+      // there is no room for it.
       const [, two, def] = carriers[6];
-      const one = { ...two, unchecked: 1, knownOther: two.knownOther + 1 };
-      const { snippet, forms } = worded(one, def, null);
+      const unread = (n: number) => ({ ...two, unchecked: n, knownOther: two.knownOther + 2 - n });
+      const [ten, hundred] = [unread(10), unread(100)];
+      const { snippet, forms } = worded(ten, def, null);
       expect(snippet).toBe(
-        "As of Dec 4, 2026, 72 of United's 193 737 MAX 9s have Starlink (37%). 1 tail not checked yet. Progress sheet: 5 more being installed, 2 awaiting verification."
+        "As of Dec 4, 2026, 72 of 193 United 737 MAX 9s have Starlink (37%). 10 tails not checked yet. Progress sheet: 5 more being installed, 2 awaiting verification."
       );
       expect(snippet).toHaveLength(MAX);
-      // The caveat before it is whole in both: the sheet's name never costs one.
+      expect(worded(hundred, def, null).snippet).toBe(
+        "As of Dec 4, 2026, 72 of 193 United 737 MAX 9s have Starlink (37%). 100 tails not checked yet. 5 more being installed and 2 awaiting verification."
+      );
+      // The caveat before it is whole in each: the sheet's name never costs one.
       const clause = forms.at(-1) as SentenceForms;
-      for (const data of [one, two]) {
+      for (const data of [two, ten, hundred]) {
         const cut = worded(data, def, null).snippet as string;
         expect(cut).toContain(" not checked yet. ");
         expect(clause.slice(2).some((form) => cut.endsWith(` ${form}`))).toBe(true);
@@ -1271,35 +1389,60 @@ describe("answerFor edge verdicts", () => {
       // The grid's sheet was fetched on 31 Aug 2026: one day is that day.
       const days = ["May 5, 2026", "Aug 31, 2026", "Dec 14, 2026"];
       const seen = { dated: 0, undated: 0, short: 0, leftOff: 0, invited: 0 };
+      // The figures a sentence gives, read once for each of the grid's sentences.
+      const read = new Map<string, Set<string>>();
+      const figures = (t: string) => {
+        const known = read.get(t);
+        if (known) return known;
+        const found = new Set(
+          t
+            .replace(/\b[Oo]ne\b|\bfirst install\b/g, "1")
+            .replace(/\bnone\b/, "0")
+            .match(/\d+/g)
+        );
+        read.set(t, found);
+        return found;
+      };
+      // Over a million checks: an expect() costs more than what it checks here,
+      // so one is made only for a check that failed, to print it.
+      const holds = (ok: boolean, rule: string, where: string) => {
+        if (!ok) expect(ok, `${rule}: ${where}`).toBe(true);
+      };
       const check = (
         data: AircraftTypePageData,
         def: AircraftPageDef,
-        o: OfficialCount | null,
+        a: AircraftAnswer,
         pageDay: string
       ) => {
-        const a = answerFor(data, def, o);
-        const clause = pipelineClauseForms(data.pipeline, a.kind);
-        const text = `${answerSummary(data, def, a)}${clause ? ` ${clause[0]}` : ""}`;
         const day = countDay(a, pageDay) as string;
+        const clause = pipelineClauseForms(data.pipeline, a.kind, day);
+        const text = `${answerSummary(data, def, a)}${clause ? ` ${clause[0]}` : ""}`;
         const forms = [...shortFormsFor(a, day), ...(clause ? [clause] : [])];
         const lead = `As of ${day}, `;
-        const ladder = new Map(forms.map((f) => [f[0], f]));
-        const all = `${lead}${lowerFirst(text)}`.split(breaks).map((x) => ladder.get(x) ?? [x]);
+        // Behind its own day the sheet goes undated (sheetUndatedOn).
+        const ladder = new Map(
+          forms.map((f) => f.map((x) => sheetUndatedOn(x, day))).map((f) => [f[0], f])
+        );
+        const all = `${lead}${lowerFirst(sheetUndatedOn(text, day))}`
+          .split(breaks)
+          .map((x) => ladder.get(x) ?? [x]);
         const snippet = datedSnippet(text, day, MAX, def.short, forms);
         const where = `${data.airline} ${def.slug}: ${text}`;
 
         // Dated exactly when the sentence that names the type can follow the day.
         const naming = all.findIndex((f) => f[0].includes(def.short));
         const throughNaming = all.slice(0, naming + 1).reduce((n, f) => n + f[0].length + 1, -1);
-        expect(snippet !== null, where).toBe(naming >= 0 && throughNaming <= MAX);
+        const canDate = naming >= 0 && throughNaming <= MAX;
+        holds((snippet !== null) === canDate, "dated when the type's name fits", where);
         if (snippet === null) {
           seen.undated++;
           return;
         }
         seen.dated++;
-        expect(snippet.length, where).toBeLessThanOrEqual(MAX);
-        expect(snippet, where).toMatch(/\.$/);
-        expect(snippet, where).toContain(def.short);
+        const shown = `${where} -> ${snippet}`;
+        holds(snippet.length <= MAX, "within the limit", shown);
+        holds(snippet.endsWith("."), "ends on a full stop", shown);
+        holds(snippet.includes(def.short), "names the type", shown);
         const invited = snippet.endsWith(TYPE_INVITATION);
         const body = invited ? snippet.slice(0, -TYPE_INVITATION.length) : snippet;
         // The answer's sentences in order, each in one of its own forms.
@@ -1311,19 +1454,17 @@ describe("answerFor edge verdicts", () => {
           kept.push(form);
           rest = rest.slice(form.length).trimStart();
         }
-        expect(rest, where).toBe("");
+        holds(rest === "", "only the answer's sentences, in order", shown);
         // The opening sentence, which carries the count or the verdict, whole.
-        expect(kept[0], where).toBe(all[0][0]);
+        holds(kept[0] === all[0][0], "opens on the whole first sentence", shown);
         const length = (sentences: string[]) => sentences.reduce((n, x) => n + x.length + 1, -1);
         const shortest = (f: SentenceForms) => f[f.length - 1];
         // A sentence is left off only when no form of it fits behind the
         // others at their shortest.
         if (kept.length < all.length) {
           seen.leftOff++;
-          expect(
-            length(all.slice(0, kept.length + 1).map(shortest)),
-            `${where} -> ${snippet}`
-          ).toBeGreaterThan(MAX);
+          const withNext = length(all.slice(0, kept.length + 1).map(shortest));
+          holds(withNext > MAX, "left off only what can't fit", shown);
         }
         // A sentence is short only when its next longer form would not fit
         // with those after it at their shortest.
@@ -1336,22 +1477,16 @@ describe("answerFor edge verdicts", () => {
             all[i][at - 1],
             ...all.slice(i + 1, kept.length).map(shortest),
           ];
-          expect(length(longer), `${where} -> ${snippet}`).toBeGreaterThan(MAX);
+          holds(length(longer) > MAX, "short only where the longer form can't fit", shown);
         });
         // The invitation whenever it fits behind them, and only then.
-        expect(invited, where).toBe(body.length + TYPE_INVITATION.length <= MAX);
+        const roomToInvite = body.length + TYPE_INVITATION.length <= MAX;
+        holds(invited === roomToInvite, "invites whenever it fits", shown);
         if (invited) seen.invited++;
         // A short form gives no figure its own long sentence doesn't.
-        const figures = (t: string) =>
-          new Set(
-            t
-              .replace(/\b[Oo]ne\b|\bfirst install\b/g, "1")
-              .replace(/\bnone\b/, "0")
-              .match(/\d+/g)
-          );
         kept.forEach((form, i) => {
           const given = figures(all[i][0]);
-          for (const n of figures(form)) expect(given.has(n), `${n} in ${form}`).toBe(true);
+          for (const n of figures(form)) holds(given.has(n), `${n} is in the long form`, shown);
         });
       };
 
@@ -1391,7 +1526,8 @@ describe("answerFor edge verdicts", () => {
                     listedAwaitingVerification: tails(listed),
                     pipeline: sheet,
                   });
-                  for (const day of days) check(data, def, null, day);
+                  const a = answerFor(data, def, null);
+                  for (const day of days) check(data, def, a, day);
                 }
               }
             }
@@ -1416,7 +1552,8 @@ describe("answerFor edge verdicts", () => {
                 // The airline's own date leads its figure: a short day and a long one.
                 for (const asOf of count === null ? [null] : ["2026-12-01", "2026-10-26"]) {
                   const o = asOf === null ? null : official(count as number, asOf, all);
-                  for (const day of days) check(data, def, o, day);
+                  const a = answerFor(data, def, o);
+                  for (const day of days) check(data, def, a, day);
                 }
               }
             }
@@ -1431,7 +1568,7 @@ describe("answerFor edge verdicts", () => {
       const [, data, def, o] = carriers[0];
       const { text, day } = worded(data, def, o);
       expect(datedSnippet(text, day, MAX, def.short)).toBe(
-        `As of Dec 4, 2026, 19 of United's 123 737 MAX 8s have Starlink (15%). 17 of them are verified against united.com.${TYPE_INVITATION}`
+        `As of Dec 4, 2026, 19 of 123 United 737 MAX 8s have Starlink (15%). 17 of them are verified against united.com.${TYPE_INVITATION}`
       );
     });
   });
@@ -1441,8 +1578,52 @@ describe("answerFor edge verdicts", () => {
     const a = answerFor(data, AS_MAX8, official(12));
     expect(a.rosterShort).toBe(false);
     expect(answerSummary(data, AS_MAX8, a)).toMatch(
-      /^12 of Alaska's 20 737 MAX 8s have Starlink \(60%\), per Alaska\./
+      /^12 of 20 Alaska 737 MAX 8s have Starlink \(60%\), per Alaska\./
     );
+  });
+
+  test("a plane that joins our list never enters the airline's own figure", () => {
+    const theirs = official(12, "2026-12-01", false, 20);
+    const on = (total: number, starlink = 7) => {
+      const data = input({ airline: "AS", total, starlink, checked: 7, unchecked: total - 7 });
+      const a = answerFor(data, AS_MAX8, theirs);
+      const faq = aircraftTypeFaq(data, AS_MAX8, [], theirs)[0].a;
+      const texts = [answerSummary(data, AS_MAX8, a), aircraftTypeTitle(data, AS_MAX8, a), faq];
+      return { a, texts: [...texts, a.headline, a.sentence, a.shareLine ?? ""] };
+    };
+    const before = on(20);
+    const after = on(24);
+    expect(after.a.headline).toBe("12 of 20 (60%), per Alaska.");
+    expect(after.a.sentence).toContain("Alaska reports 12 of 20 Boeing 737 MAX 8s connected.");
+    expect(after.a.shareLine).toBe(before.a.shareLine);
+    expect(answerChipFigure(after.a)).toEqual({ figure: "60%", share: 0.6 });
+    for (const text of after.texts) expect(text).not.toMatch(/of (its |Alaska's )?24\b|50%/);
+    // Our own list is said as ours, and only where the two differ.
+    expect(after.a.sentence).toContain("We list 24 Boeing 737 MAX 8s.");
+    expect(before.texts.join(" ")).not.toContain("We list");
+    // Once we name more than the airline counts, the figure and its base are ours.
+    expect(on(24, 13).a.headline).toBe("13 of 24 (54%).");
+  });
+
+  test("a complete type: a new plane of ours leaves the airline's figure, a missing one changes nothing", () => {
+    const theirs = official(20, "2026-12-01", true, 20);
+    const on = (total: number) =>
+      answerFor(input({ airline: "AS", total, starlink: 0, checked: 0 }), AS_MAX8, theirs);
+    expect(on(21).headline).toBe("20 of 20 (100%), per Alaska.");
+    expect(on(21).sentence).toContain("We list 21 Boeing 737 MAX 8s.");
+    for (const total of [20, 19]) {
+      expect(on(total)).toMatchObject({ kind: "all", effective: total, outOf: total });
+    }
+  });
+
+  test("a typed count of the airline's carries the airline's own total", () => {
+    for (const [code, defs] of Object.entries(AIRCRAFT_PAGES)) {
+      for (const def of defs) {
+        const typed = officialCountFor(code, def.slug);
+        if (!typed || typed.count === 0) continue;
+        expect(typed.total ?? 0, def.slug).toBeGreaterThanOrEqual(typed.count);
+      }
+    }
   });
 
   test("an official count without 'all' never becomes 'every one' on a short roster", () => {
@@ -1486,7 +1667,7 @@ describe("answerFor edge verdicts", () => {
     });
     const a = answerFor(data, UA_787, null);
     expect(a.headline).toBe("1 of 173 (<1%).");
-    expect(answerSummary(data, UA_787, a)).toMatch(/^1 of United's 173 787s has Starlink/);
+    expect(answerSummary(data, UA_787, a)).toMatch(/^1 of 173 United 787s has Starlink/);
     const faq = aircraftTypeFaq(data, UA_787, [], null, { freeAccess: "Yes, free for all." });
     const text = faq.map((f) => f.a).join(" ");
     expect(text).toContain("the one equipped United 787:");
@@ -1641,7 +1822,13 @@ describe("tenant isolation", () => {
   test("the hub serves, links and advertises no type pages", async () => {
     expect((await get("/fleet/737-800", HUB)).status).toBe(404);
     for (const p of ["/sitemap.xml", "/llms.txt", "/fleet"]) {
-      expect(await (await get(p, HUB)).text(), p).not.toContain("/fleet/");
+      // The registry's rows may link a tail to its page on the airline's own
+      // site; no other path under /fleet/ belongs on the hub.
+      const body = (await (await get(p, HUB)).text()).replace(
+        new RegExp(`https://(${UA}|${AS})/fleet/N[A-Z0-9]+"`, "g"),
+        ""
+      );
+      expect(body, p).not.toContain("/fleet/");
     }
   });
 
