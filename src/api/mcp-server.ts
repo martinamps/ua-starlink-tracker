@@ -111,6 +111,7 @@ import {
   weekdayName,
 } from "../components/ui/format";
 import { doubtClause } from "../components/ui/listed-doubt";
+import { departureLocalDate } from "../database/assignment-log";
 import type { FlightAssignmentRow } from "../database/database";
 import { type Scope, type ScopedReader, aggregatePenetration } from "../database/reader";
 import { inLookupWindow, lookupWindowPosition, unixNow } from "../database/sql/windows";
@@ -156,6 +157,8 @@ import {
   oddsLeg,
   oddsOnDate,
   oddsWithoutPlane,
+  onlyKnownBeforeMove,
+  pairsOnDate,
   partnerInPlaceOfOdds,
   planRoute,
   predictLegOrFlight,
@@ -2168,7 +2171,13 @@ export async function renderCheckFlightVerdict(
         // legs are known, and a route lookup would be a second outside read.
         const legsKnown = !!opts.lookedUp && (verdict.unassigned?.usual ?? 0) >= 0.2;
         const routes: RouteEntry[] = legsKnown
-          ? askedLegs(reader, normalized, from, to)
+          ? routesThatDay(
+              reader,
+              normalized,
+              askedLegs(reader, normalized, from, to, now, date),
+              date,
+              now
+            )
           : await lookupFlightRoutes(cfg, reader, normalized, mid, {
               liveAssignments: opts.liveLookup !== false,
               lookedUp: lookupAnswerBehind(opts.lookedUp),
@@ -2180,7 +2189,7 @@ export async function renderCheckFlightVerdict(
           ? [
               routes.find(
                 (r) => r.origin === priced.origin && r.destination === priced.destination
-              ) ?? priced,
+              ) ?? withMoveMinded(reader, normalized, priced, date, now),
             ]
           : routes;
         routeFound = legRoutes.length > 0;
@@ -2369,8 +2378,11 @@ type RouteEntry = {
   origin: string;
   destination: string;
   duration_hours?: number;
-  /** From route history older than the L1 freshness window — may have changed. */
+  /** From route history older than the L1 freshness window, or than a move of
+   * the airline's numbers — may have changed. */
   stale?: boolean;
+  /** FR24 lists a departure on it for the very date asked: so it stands. */
+  listed?: boolean;
 };
 
 // Concurrent requests for the same key await the in-flight fetch instead of
@@ -2435,6 +2447,42 @@ async function datedAssignmentRoutes(
   return out;
 }
 
+/** The route, `stale` where we know the number on it only from before the
+ * airline's move of many numbers. */
+function withMoveMinded(
+  reader: ScopedReader,
+  flightNumber: string,
+  route: RouteEntry,
+  date: string | null,
+  now: number
+): RouteEntry {
+  const pair = `${route.origin}-${route.destination}`;
+  return onlyKnownBeforeMove(reader, flightNumber, pair, date, now)
+    ? { ...route, stale: true }
+    : route;
+}
+
+/** The routes found for a number, as far as it flies them on `date` (null:
+ * today; pairsOnDate). Those listed for that date stand as they are. */
+function routesThatDay(
+  reader: ScopedReader,
+  flightNumber: string,
+  found: readonly RouteEntry[],
+  date: string | null,
+  now: number
+): RouteEntry[] {
+  const byPair = new Map(found.map((r) => [`${r.origin}-${r.destination}`, r]));
+  const flown = pairsOnDate(reader, flightNumber, [...byPair.keys()], date, now);
+  const pairs = found.some((r) => r.listed)
+    ? [...byPair].filter(([pair, r]) => r.listed || flown.includes(pair)).map(([pair]) => pair)
+    : flown;
+  return pairs.map((pair) => {
+    const [origin, destination] = pair.split("-");
+    const route = byPair.get(pair) ?? { origin, destination };
+    return route.listed ? route : withMoveMinded(reader, flightNumber, route, date, now);
+  });
+}
+
 async function lookupFlightRoutes(
   cfg: AirlineConfig,
   reader: ScopedReader,
@@ -2448,10 +2496,18 @@ async function lookupFlightRoutes(
 ): Promise<RouteEntry[]> {
   const cacheKey = `${uaFlightNumber}:${targetDateUnix ? Math.floor(targetDateUnix / 86400) : "any"}:${opts.liveAssignments ? "live" : "db"}`;
   const now = unixNow();
+  const date =
+    targetDateUnix === undefined
+      ? null
+      : new Date(targetDateUnix * 1000).toISOString().slice(0, 10);
+  // Read against the airline's moves on each ask: what we know of one changes
+  // within the hour an answer is kept.
+  const onDate = (routes: RouteEntry[]) =>
+    routes.length === 0 ? routes : routesThatDay(reader, uaFlightNumber, routes, date, now);
   const cached = routeCache.get(cacheKey, now);
   if (cached) {
     recordRouteLookup(reader.scope, "memory");
-    return cached;
+    return onDate(await cached);
   }
   const variants = buildAirlineFlightNumberVariants(cfg, uaFlightNumber);
   // Set when a guard kept L2 from asking FR24: whatever answers instead is
@@ -2467,7 +2523,7 @@ async function lookupFlightRoutes(
       const dated = await datedAssignmentRoutes(uaFlightNumber, targetDateUnix, now, opts.lookedUp);
       if (dated.length > 0) {
         recordRouteLookup(reader.scope, "assignment");
-        return dated;
+        return dated.map((r) => ({ ...r, listed: true }));
       }
     }
 
@@ -2501,10 +2557,14 @@ async function lookupFlightRoutes(
             );
           }
           recordRouteLookup(reader.scope, "fr24");
+          // It answers with the days around the date too.
           return found.map((r) => ({
             origin: r.origin,
             destination: r.destination,
             duration_hours: r.duration_sec > 0 ? r.duration_sec / 3600 : undefined,
+            listed:
+              departureLocalDate(r.origin, r.departure_time) ===
+              (date ?? departureLocalDate(r.origin, now)),
           }));
         }
       } catch {
@@ -2551,7 +2611,7 @@ async function lookupFlightRoutes(
   routeCache.set(cacheKey, promise, now, (s) =>
     !s.ok ? 0 : s.value.length === 0 || shed ? ROUTE_NEGATIVE_CACHE_TTL : ROUTE_CACHE_TTL
   );
-  return promise;
+  return onDate(await promise);
 }
 
 /**
@@ -3105,13 +3165,13 @@ async function toolPredictFlightStarlink(
     noteAnswer("unknown");
     return withLivePageNoted(textResult(`**${forPredict}**: ${noOdds}`), livePage);
   }
-  const undated = predictLegOrFlight(reader, forPredict);
+  const undated = predictLegOrFlight(reader, forPredict, null, null, undefined, givenDate);
   const expected =
     daysOut === undefined || daysToProject(daysOut) === 0
       ? undated
       : oddsOnDate(reader, undated, oddsFamilies(reader, forPredict), daysOut);
   // No Starlink aircraft down to fly it that day: lower odds, and why.
-  const legs = givenDate ? askedLegs(reader, forPredict, null, null) : [];
+  const legs = givenDate ? askedLegs(reader, forPredict, null, null, undefined, givenDate) : [];
   const { pred, unassigned }: LegDayOdds<Prediction> = givenDate
     ? oddsWithoutPlane(reader, expected, forPredict, legs, givenDate)
     : { pred: expected };
@@ -3128,7 +3188,7 @@ async function toolPredictFlightStarlink(
   if (pred.method !== "flight_history_smoothed") {
     details = neverSeenNote(cfg, forPredict);
   } else {
-    details = sampleLine(pred, oddsLeg(reader, forPredict));
+    details = sampleLine(pred, oddsLeg(reader, forPredict, null, null, undefined, givenDate));
   }
 
   const lowered = unassigned
@@ -3149,7 +3209,7 @@ async function toolPredictFlightStarlink(
     const dateUnix = window ? window.mid : undefined;
     // Lowered odds are for legs we know: nothing to look up.
     const routes = unassigned
-      ? legs
+      ? routesThatDay(reader, forPredict, legs, givenDate, unixNow())
       : await lookupFlightRoutes(cfg, reader, forPredict, dateUnix, {
           liveAssignments: hostReader.scope !== "ALL",
         });
