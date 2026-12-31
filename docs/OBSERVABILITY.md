@@ -1429,7 +1429,7 @@ Background job spans:
 - `starlink_verifier.run` - Verification batch cycle
 - `starlink_verifier.verify_plane` - Single plane verification
 - `fleet_sync.run` - FR24 fleet sync cycle (daily)
-- `fleet_sync.fr24` - FR24 scrape operation
+- `fleet_sync.fr24` - FR24 scrape operation. "FR24 <slug>: whole list, N aircraft (…), 1.1s after the page loaded" says when the list was read. "FR24 <slug> page 21.3s after the page loaded (<the wait that ran out>): page …s old, busy …" says what the page was doing when it didn't answer in time: `script` near its age is its own script, "another page on its way" with little of it is a page being replaced, "gave no numbers" is layout or a synchronous request
 - `fleet_discovery.run` - Discovery batch cycle
 - `fleet_discovery.verify_plane` - Single plane discovery check
 
