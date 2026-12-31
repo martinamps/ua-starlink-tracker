@@ -298,7 +298,7 @@ const SCHEMAS: Record<string, Schema> = {
           },
           ["flight_number", "departure_time", "tail_number", "aircraft_type"]
         ),
-        "Other flights on the same route that day with a Starlink aircraft, beside a no."
+        "Other flights on the same route that day with a Starlink aircraft, beside a no: up to three that haven't left, those nearest in time to the flight asked about, in order of departure."
       ),
       cancelled: bool(
         "`true`: the flight, or the leg asked for, is listed as cancelled that date; no aircraft and no odds apply. Absent otherwise."
