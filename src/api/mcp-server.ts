@@ -265,6 +265,7 @@ import {
   routeLivePage,
 } from "./mcp-live-page";
 import { type ProbeKind, createSweepWatch, isProbeToolName, sweepCallerKey } from "./mcp-probe";
+import { plannedMoveNote } from "./moved-plan";
 import { type OddsNote, flightOddsNote, routeOddsNote } from "./odds-note";
 import { planStops } from "./plan-stops";
 import {
@@ -3358,6 +3359,17 @@ function toolPlanStarlinkItinerary(
     .filter(Boolean)
     .join("\n\n");
 
+  // Said before the flights it is about.
+  const moved = plannedMoveNote(cfg, reader, dateStr || null, itineraries, () =>
+    baseline?.flight_number &&
+    !baseline.departed &&
+    planned !== "starlink" &&
+    planned !== "no_starlink"
+      ? [{ flight_number: baseline.flight_number, route: `${orig}-${dest}` }]
+      : []
+  );
+  const nonstopLines = [moved, baselineLine].filter(Boolean).join("\n\n");
+
   // The planner searched nonstops alone for such a trip: say connections went
   // unchecked, never that no routing exists or that the nonstop is the answer.
   const unplaced = unplacedTripEnds(orig, dest);
@@ -3367,7 +3379,7 @@ function toolPlanStarlinkItinerary(
   if (itineraries.length === 0 && unplaced.length > 0) {
     const noNonstop = emptyPlanMessage({ kind: "no_route", max_stops: 0 }, dest);
     return textResult(
-      `${unplacedNote}${baselineLine ? `\n\n${baselineLine}` : ""}\n\n${noNonstop}\n\n**Fallbacks**: (1) \`search_starlink_flights\` with just \`destination="${dest}"\` or \`origin="${orig}"\` — near-term assignments to Starlink aircraft may exist even when historical probability is low; (2) if the user has a specific flight, \`predict_flight_starlink\` for a per-flight estimate; (3) for a connection the user is weighing, \`predict_route_starlink\` on each leg — do not tell them that no connection has Starlink, since none was checked.`
+      `${unplacedNote}${nonstopLines ? `\n\n${nonstopLines}` : ""}\n\n${noNonstop}\n\n**Fallbacks**: (1) \`search_starlink_flights\` with just \`destination="${dest}"\` or \`origin="${orig}"\` — near-term assignments to Starlink aircraft may exist even when historical probability is low; (2) if the user has a specific flight, \`predict_flight_starlink\` for a per-flight estimate; (3) for a connection the user is weighing, \`predict_route_starlink\` on each leg — do not tell them that no connection has Starlink, since none was checked.`
     );
   }
 
@@ -3384,7 +3396,7 @@ function toolPlanStarlinkItinerary(
           ? `Its odds come from the days it has been logged, with the Starlink installs expected by ${dateStr}. ${readsDay} once one is published.`
           : `Its odds come from the days it has been logged. For one date, ${readsDay}.`;
     return textResult(
-      `**Book the ${empty.flight_number} nonstop** from ${orig} to ${dest}: no Starlink connection is worth taking over it.${baselineLine ? `\n\n${baselineLine}` : ""}\n\n${emptyPlanMessage(empty, dest)}\n\n${odds}`
+      `**Book the ${empty.flight_number} nonstop** from ${orig} to ${dest}: no Starlink connection is worth taking over it.${nonstopLines ? `\n\n${nonstopLines}` : ""}\n\n${emptyPlanMessage(empty, dest)}\n\n${odds}`
     );
   }
 
@@ -3400,7 +3412,7 @@ function toolPlanStarlinkItinerary(
         : `otherwise advise the fastest United connection — ${baseline?.departed ? "today's nonstops on record were due to leave already" : "there is no nonstop to fall back on"}`;
     const why = empty ? `\n\n${emptyPlanMessage(empty, dest)}` : "";
     return textResult(
-      `${headline}${baselineLine ? `\n\n${baselineLine}` : ""}${why}\n\nNo reasonable path through the Starlink route graph connects these airports.${unseenLine ? "" : " This may be a mainline-only route, where fleet-wide coverage is much lower than on express."}\n\n**Fallbacks**: (1) \`search_starlink_flights\` with just \`destination="${dest}"\` or \`origin="${orig}"\` — near-term assignments to Starlink aircraft may exist even when historical probability is low; (2) if the user has a specific flight, \`predict_flight_starlink\` for a per-flight estimate; (3) ${unseenLine ? "otherwise advise checking with United whether its nonstop runs on the date, else the fastest United connection" : lastResort}.`
+      `${headline}${nonstopLines ? `\n\n${nonstopLines}` : ""}${why}\n\nNo reasonable path through the Starlink route graph connects these airports.${unseenLine ? "" : " This may be a mainline-only route, where fleet-wide coverage is much lower than on express."}\n\n**Fallbacks**: (1) \`search_starlink_flights\` with just \`destination="${dest}"\` or \`origin="${orig}"\` — near-term assignments to Starlink aircraft may exist even when historical probability is low; (2) if the user has a specific flight, \`predict_flight_starlink\` for a per-flight estimate; (3) ${unseenLine ? "otherwise advise checking with United whether its nonstop runs on the date, else the fastest United connection" : lastResort}.`
     );
   }
 
@@ -3556,7 +3568,7 @@ ${fullItins.map(renderItin).join("\n\n")}`);
     : "";
 
   const hasDirect = itineraries.some((it) => it.via.length === 0);
-  const aboveList = hasDirect ? nonstopNote : baselineLine;
+  const aboveList = [moved, hasDirect ? nonstopNote : baselineLine].filter(Boolean).join("\n\n");
   const baselineSection = aboveList ? `${aboveList}\n\n` : "";
 
   const text = `**Starlink routings: ${origin.toUpperCase()} → ${destination.toUpperCase()}**

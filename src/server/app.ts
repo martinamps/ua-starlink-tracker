@@ -280,6 +280,7 @@ import {
   routeOdds,
   unseenAirports,
 } from "../api/mcp-server";
+import { moveBegun, plannedMoveNote, unassignedNonstops } from "../api/moved-plan";
 import { type OddsNote, flightOddsNote } from "../api/odds-note";
 import { OPENAPI_PATH, openApiDocument } from "../api/openapi";
 import { PLAN_MAX_STOPS, planStops } from "../api/plan-stops";
@@ -493,7 +494,6 @@ import {
   zonedDeparture,
   zonedShortDate,
 } from "../components/ui/format";
-import { departureLocalDate } from "../database/assignment-log";
 import {
   DEPARTURE_WINDOW_HOURS,
   type DepartureSlot,
@@ -2677,13 +2677,34 @@ function planRouteAnswer(
   // pair's duration is unknowable, i.e. an airport outside the coordinate table),
   // as the plan itself read it.
   const baseline = plan.baseline;
+  // Additive: that flight numbers have moved by the date, where a flight shown
+  // may be one of them. The page lists the pair's nonstops above the plan.
+  const moved = plannedMoveNote(cfg, reader, day, plan.itineraries, () =>
+    unassignedNonstops(
+      airportTimezone(from) && airportTimezone(to)
+        ? buildRouteFlightBoard(cfg, reader, from, to, { date: day })
+        : null
+    )
+  );
+  const movedNote = moved ? { moved_note: moved } : {};
   if (itineraries.length > 0) {
-    return { body: { origin, destination, itineraries, baseline }, settled: true, page };
+    return {
+      body: { origin, destination, itineraries, baseline, ...movedNote },
+      settled: true,
+      page,
+    };
   }
   // Additive: why nothing is offered.
   const message = plan.empty ? emptyPlanMessage(plan.empty, to) : undefined;
   return {
-    body: { origin, destination, itineraries, baseline, ...(message ? { message } : {}) },
+    body: {
+      origin,
+      destination,
+      itineraries,
+      baseline,
+      ...(message ? { message } : {}),
+      ...movedNote,
+    },
     settled: true,
     page,
   };
@@ -6024,7 +6045,7 @@ function withMovedNote(
   const nowSec = unixNow();
   const moved = renumberedSince(reader, verdict.normalized, date, nowSec);
   if (!moved) return {};
-  const begun = departureLocalDate("ORD", nowSec) >= moved.day;
+  const begun = moveBegun(moved.day, nowSec);
   return { movedNote: renumberedNote(moved, verdict.normalized, cfg.shortName, begun, nowSec) };
 }
 

@@ -500,6 +500,9 @@ const SCHEMAS: Record<string, Schema> = {
       date_note: str(
         "Set where the date asked is not used, as it is too far ahead, over or unreadable: why, in a sentence. The plan is then for flights around now."
       ),
+      moved_note: str(
+        "Set where the airline has moved many of its flight numbers to other routes by the date asked, and a flight of the plan, or a nonstop on the pair, is known on its route only from before that: a sentence that says so. Our records show such a day about two days ahead."
+      ),
       page: orNull(str("This host's route planner, searching the same trip.")),
     },
     ["origin", "destination", "itineraries"]

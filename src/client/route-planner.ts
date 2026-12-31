@@ -119,11 +119,14 @@ export interface PlanBody {
   message?: string;
   /** The API's refusal of the search itself (an airport it does not know). */
   error?: string;
+  /** The airline has moved many flight numbers to other routes by the searched
+   * day, and a flight listed may be one of them: said in place of scheduleNote. */
+  moved_note?: string;
   /** Sent, null included, once both airports are on record and the trip was planned. */
   page?: unknown;
 }
 
-/** Said above the whole answer, the nonstop list included (unusedDateNote, scheduleNote). */
+/** Said above the whole answer, the nonstop list included (unusedDateNote, moved_note, scheduleNote). */
 export const dateNoteHtml = (note: string | null | undefined): string =>
   note ? `<p class="mb-6 text-sm text-secondary text-pretty">${esc(note)}</p>` : "";
 
@@ -132,7 +135,6 @@ const TIER_COLOR = {
   maybe: "var(--color-warn)",
   unlikely: "var(--color-neutral)",
 } as const;
-const LIKELY = TIER_COLOR.likely;
 const probColor = (p: number) => TIER_COLOR[probTier(p)];
 const isLikely = (p: number) => probTier(p) === "likely";
 
@@ -255,8 +257,8 @@ function flightPath(legs: Leg[]): string {
     const end = !next
       ? color
       : live && isLikely(shownLegProbability(next))
-        ? LIKELY
-        : "var(--color-neutral)";
+        ? TIER_COLOR.likely
+        : TIER_COLOR.unlikely;
     return `${i ? "" : node(true, color)}<span class="flight-path__line${live ? " flight-path__line--live" : ""}" style="color:${color}"></span>${node(!next, end)}`;
   });
   return `<div class="flight-path">${path.join("")}</div>`;
@@ -855,6 +857,7 @@ export function wireRoutePlanner(): void {
             : [
                 nonstops === "lost" && plan.itineraries?.length ? NONSTOPS_LOST : null,
                 (plan.page !== undefined ? dateNote : null) ??
+                  plan.moved_note ??
                   scheduleNote(plan.itineraries ?? [], b, date),
               ]
                 .filter(Boolean)
