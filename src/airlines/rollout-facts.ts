@@ -3856,7 +3856,7 @@ export const AIRLINE_FACTS: AirlineFactsEntry[] = [
     insteadOf:
       "Its free Fly-Fi Wi-Fi, with Amazon Leo (LEO satellites) announced for select aircraft from 2027",
     summary:
-      "JetBlue said on September 4, 2025 that it had chosen Amazon Leo, then called Project Kuiper, to improve its free Fly-Fi Wi-Fi on select aircraft beginning in 2027.",
+      "JetBlue said on September 4, 2025 that it had chosen Amazon Leo (then called Project Kuiper) to improve its free Fly-Fi Wi-Fi on select aircraft beginning in 2027.",
     facts: [
       {
         fact: "JetBlue was announced as the first airline to use Amazon's low-Earth-orbit satellites (then called Project Kuiper), on select aircraft beginning in 2027, with its onboard Wi-Fi to stay free for all customers.",
