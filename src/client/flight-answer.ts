@@ -1673,6 +1673,7 @@ export function answerShown(answer: FlightAnswer, body: CheckFlightBody) {
     firm: answer.firm,
     tails: answerTails(body),
     headline: answer.headline,
+    ...(body.hasStarlink === true && answer.ahead?.unsure ? { planned: true as const } : {}),
     ...(answer.odds ? { odds: answer.odds } : {}),
   };
 }
