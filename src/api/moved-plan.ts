@@ -12,7 +12,13 @@ import { departureLocalDate } from "../database/assignment-log";
 import type { ScopedReader } from "../database/reader";
 import { unixNow } from "../database/sql/windows";
 import { movedPlanNote } from "../outlook/renumbering";
-import { type Itinerary, movedSinceListed, numbersMoved } from "../scripts/starlink-predictor";
+import {
+  type Itinerary,
+  type RouteBaseline,
+  leftSinceListed,
+  movedSinceListed,
+  numbersMoved,
+} from "../scripts/starlink-predictor";
 import type { RouteFlightBoard } from "./route-flights";
 
 /** Whether `day` has come where most of United's flights leave. */
@@ -37,6 +43,28 @@ export const unassignedNonstops = (
       flight_number: r.flight_number,
       route: `${board?.origin}-${board?.destination}`,
     }));
+
+/** Whether a number has left a leg with the move by now: what the plans leave
+ * out, its own page doesn't name as a flight of it. */
+export const legLeftWithMove = (
+  reader: ScopedReader,
+  flightNumber: string,
+  leg: { origin?: string | null; destination?: string | null },
+  nowSec: number
+): boolean =>
+  !!leg.origin &&
+  !!leg.destination &&
+  leftSinceListed(reader, flightNumber, `${leg.origin}-${leg.destination}`, null, nowSec) !== null;
+
+/** The nonstop a plan is measured against, where no plane read for its day
+ * answers for it: named even where the board says it has left the route. */
+export const baselineNonstop = (baseline: RouteBaseline | null): PlanFlight[] =>
+  baseline?.flight_number &&
+  !baseline.departed &&
+  baseline.on_date?.basis !== "starlink" &&
+  baseline.on_date?.basis !== "no_starlink"
+    ? [{ flight_number: baseline.flight_number, route: baseline.route }]
+    : [];
 
 /**
  * The sentence, where the plan names a flight we know on its route only from

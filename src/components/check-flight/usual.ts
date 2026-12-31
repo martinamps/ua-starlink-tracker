@@ -250,7 +250,7 @@ export function undatedOpening(flight: FlightFacts, nowSec: number): string {
   const pred = flight.prediction;
   const day = longDate(nowSec);
   if (usual.basis !== "flight_history" || !pred || !day) return usual.sentence;
-  return `As of ${day}, ${flight.airlineName} flight ${flight.flightNumber}${legWords(flight.oddsLeg)} has ${flightShare(pred.probability, flight.flightNumber)}.`;
+  return `As of ${day}, ${flight.airlineName} flight ${flight.flightNumber}${legWords(flight.oddsLeg)} has ${flightShare(pred.probability, flight.flightNumber)}.${flight.leftNote ? ` ${flight.leftNote}` : ""}`;
 }
 
 /**

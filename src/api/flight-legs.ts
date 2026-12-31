@@ -23,7 +23,9 @@ type CachedRoute = Pick<
   "departure_airport" | "arrival_airport" | "times" | "last_seen_at"
 >;
 
-const pairOf = (r: Pick<CachedRoute, "departure_airport" | "arrival_airport">): CoveredFlight => ({
+export const pairOf = (
+  r: Pick<CachedRoute, "departure_airport" | "arrival_airport">
+): CoveredFlight => ({
   origin: toIata(r.departure_airport),
   destination: toIata(r.arrival_airport),
 });
