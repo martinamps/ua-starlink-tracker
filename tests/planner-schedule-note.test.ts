@@ -256,6 +256,18 @@ describe("the rule", () => {
     expect(note(trip(held, { date: day(3) }), null, day(2))).toBe(IN_PART(day(3)));
   });
 
+  test("the searched day is named where a flight of its own waits too, wherever it is listed", () => {
+    const night = trip({ date: day(2), seen_on_date: true }, { date: day(3) });
+    const waiting = { date: day(2) };
+    expect(note([...night, ...trip(waiting)], null, day(2))).toBe(IN_PART(day(2)));
+    expect(note([...night, ...trip({}, waiting)], null, day(2))).toBe(IN_PART(day(2)));
+    expect(note(night, board(day(2), bare), day(2))).toBe(IN_PART(day(2)));
+    // A nonstop with a plane doesn't wait, and none of tomorrow's says that it does.
+    expect(note(night, board(day(2), plane), day(2))).toBe(IN_PART(day(3)));
+    const eve = trip({ date: day(1), seen_on_date: true }, { date: day(2) });
+    expect(note(eve, board(day(1), bare), day(1))).toBe(IN_PART(day(2)));
+  });
+
   test("today's and tomorrow's schedule is in for some of the day's hours", () => {
     for (const near of [0, 1])
       expect(note(trip({ date: day(near) }), null, day(near))).toBe(IN_PART(day(near)));

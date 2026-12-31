@@ -394,10 +394,10 @@ const waits = (f: Listed): boolean => !isIn(f) && (f.probability ?? 0) >= SELDOM
  * A day comes in plane by plane and hour by hour. Once any flight listed is on
  * it, the note says that we have part of it, for as long as another waits. One
  * that waits is enough: a trip needs each of its flights. The day named is the
- * waiting leg's own, since a later leg can fly the day after. For today and
- * tomorrow, some of whose hours are always in, the note never says that we
- * have none, and a nonstop without a plane is no sign of a gap: on most, no
- * Starlink plane is assigned.
+ * searched one where a flight of it waits, else the day after, on which a
+ * later leg can fly. For today and tomorrow, some of whose hours are always
+ * in, the note never says that we have none, and a nonstop without a plane is
+ * no sign of a gap: on most, no Starlink plane is assigned.
  *
  * An answer of nonstops alone has no legs to tell by, and Alaska's have no
  * day: with no plane on any of them, the note waits for a day beyond any
@@ -414,16 +414,19 @@ export function scheduleNote(
   date: string,
   nowSec = unixNow()
 ): string | null {
-  if (!date) return itins.length || board?.flights.length ? NO_DATE : null;
-  const legs = itins.flatMap((it) => it.legs);
   const rows = board?.flights ?? [];
+  if (!date) return itins.length || rows.length ? NO_DATE : null;
+  const legs = itins.flatMap((it) => it.legs);
   const part = [...legs, ...rows].some(isIn);
   const isAfter = (day: string, days: number) => day > isoDateDaysAgo(US_WEST - days, nowSec);
   const day =
-    legs.find((l) => l.date && (!part || waits(l)))?.date ??
     (isAfter(date, part ? 1 : SCHEDULE_DAYS) &&
       rows.some((r) => !part || (waits(r) && !rankGroup(r))) &&
-      date);
+      date) ||
+    legs
+      .filter((l) => !part || waits(l))
+      .map((l) => l.date)
+      .sort()[0];
   if (!day) return null;
   const only = part || !isAfter(day, 1);
   return `We ${only ? "have only part of" : "don't have"} the ${monthDay(day)} schedule ${
