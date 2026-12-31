@@ -53,7 +53,8 @@
  *   job, class:      united_check.held only: verifier | discovery, and
  *                    settle | reconfirm | sighted (closed unions in
  *                    united-check-budget.ts; sighted is discovery's alone) (2, 3);
- *                    united_check.due_no_flight carries class alone
+ *                    united_check.due_no_flight carries class alone,
+ *                    united_check.refused job alone
  *   bucket:          api | mcp | page — http.rate_limited only (the limiter's meter) (3)
  *   key_kind:        v4 | v6_64 | v6_addr | other — http.rate_limited and
  *                    http.rate_limit_exempt only: what one limiter count
@@ -1966,6 +1967,12 @@ export const COUNTERS = {
   // means even new and unsettled tails are waiting.
   // tags: job (verifier|discovery), class (settle|reconfirm), airline
   UNITED_CHECK_HELD: "united_check.held",
+  // A check united.com turned away while it is known to refuse us. Counted
+  // here and not in verification.check, not even as another result: the
+  // failed-checks alarm divides by every result, so a refusal there would
+  // either set it off or hide a failure of the few Alaska and Hawaiian checks.
+  // tags: job (verifier|discovery), airline
+  UNITED_CHECK_REFUSED: "united_check.refused",
 
   // User-facing flight lookup outcome — how often we actually answer the question.
   // tags: endpoint (api_check|api_predict|mcp), outcome (verified_yes|verified_no|type_yes|type_no|
