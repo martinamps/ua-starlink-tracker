@@ -202,9 +202,10 @@ const TURNED_AWAY = "net::ERR_HTTP2_PROTOCOL_ERROR";
 
 /**
  * united.com turned this check away, and was refusing us already, which
- * source.quiet reports. Every other failure stays a failed check, whatever the
- * site's state: the first refusals after an answer, a page that loads and
- * can't be read, a timeout, a fault of ours, and a refusal of another shape.
+ * source.quiet reports. Everything else is counted in verification.check as it
+ * always was, whatever the site's state: the first refusals after an answer, a
+ * page that loads and can't be read, a timeout, a fault of ours, and a refusal
+ * of another shape.
  *
  * Ask before the verdict is written. Writing it adds this check to the run of
  * failures, and the one that completes the run would pass for known.
