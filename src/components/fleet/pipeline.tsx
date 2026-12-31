@@ -392,7 +392,7 @@ export function ShopExitPanel({
         ))}
       </ul>{" "}
       <p className="text-xs text-muted mt-2 text-pretty">
-        Each is in our count on the fleet sheet's listing and its ferry out of the line, seen in our
+        Each is in our count on the fleet sheet's word and its ferry out of the line, seen in our
         flight data. Dates are the fit line's local day. The last is the day our own check first
         read Starlink, which can be days after the airline's site first showed it.
       </p>

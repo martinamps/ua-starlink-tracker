@@ -9,6 +9,7 @@ import {
   factText,
   fleetTargetNotes,
   sheetComparison,
+  targetFact,
   tenantCopy,
   typeTargetFact,
 } from "../airlines/aircraft-pages";
@@ -30,7 +31,7 @@ import { isStarlinkProvider } from "../database/sql/equipped";
 import { MIN_INSTALLS_FOR_PACE } from "../outlook/pace";
 import { type SpeedFigure, speedMethodHref } from "../server/speed-check";
 import type { AircraftTypePageData, AircraftVerdictKind, FleetTail, WifiProvider } from "../types";
-import type { AircraftSpec } from "../utils/aircraft-specs";
+import { type AircraftSpec, rangeMiles } from "../utils/aircraft-specs";
 import { article } from "../utils/grammar";
 import { Faq } from "./faq";
 import { FleetAnswerNote, hasFleetAnswerNote } from "./fleet/answer-note";
@@ -231,6 +232,7 @@ function Header({
           {airline}'s stated target ({formatFactDate(target.asOf)}): {factText(target)}
           {passedGoalSuffix(target)}
           {fleetTargetNotes(target, def.slug, targetNotes)}
+          {def.retiring && ` ${def.retiring}`}
         </p>
       )}{" "}
       <TailMatrix def={def} data={data} airline={airline} official={official} />
@@ -717,10 +719,10 @@ function FactsSection({
 
 function SpecsSection({ def, spec }: { def: AircraftPageDef; spec: AircraftSpec | null }) {
   if (!spec) return null;
+  const range = rangeMiles(spec);
   const rows: Array<[string, string]> = [
     ["Seats", String(spec.seats)],
-    ["Range", `${fmt(spec.range_mi)} mi`],
-    ["Cruise", `${fmt(spec.cruise_mph)} mph`],
+    ...(range ? [["Max range", `${range.value} ${range.unit}`] as [string, string]] : []),
     ["First flight", String(spec.first_flight)],
     ["Engines", spec.engines],
   ];
@@ -794,6 +796,11 @@ export default function AircraftTypePage({
   // Above the fold only where the answer is "not yet"; it then leaves the
   // facts list so the page states it once besides the FAQ.
   const headerTarget = target?.asOf && TARGET_IN_HEADER.has(answer.kind) ? target : null;
+  // A rebuilt type has no date of its own, so the fleet-wide one isn't listed
+  // beside the number to be rebuilt.
+  const setAside = conversionFrom(data.airline, def.family)
+    ? targetFact(facts, def.slug)
+    : headerTarget;
   // The flight form's card, as the answer's line jumps to it.
   const flightCardId =
     answer.shareLine && checkFlight && hasFleetAnswerNote(site) ? FLIGHT_CARD_ID : null;
@@ -876,7 +883,7 @@ export default function AircraftTypePage({
         <RecentSection site={site} def={def} data={data} /> <RoutesSection def={def} data={data} />{" "}
         <FlightsSection def={def} data={data} answer={answer} />{" "}
         <FactsSection
-          facts={facts.filter((f) => f !== headerTarget && !subfleets.some((a) => a.fact === f))}
+          facts={facts.filter((f) => f !== setAside && !subfleets.some((a) => a.fact === f))}
           airline={airline}
           caveat={
             answer.kind === "not_in_programme"

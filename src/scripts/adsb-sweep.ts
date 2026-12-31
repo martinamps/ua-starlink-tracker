@@ -9,6 +9,7 @@
  */
 
 import type { Database } from "bun:sqlite";
+import { slotFlightKey } from "../airlines/flight-number";
 import { looksLikeValidTailNumber, operatorStoragePrefixes } from "../airlines/registry";
 import {
   type AdsbFlightSighting,
@@ -807,8 +808,11 @@ export function flightSightingFromObservation(o: SightingSource): AdsbFlightSigh
   const derived = deriveCallsignFlight(o.callsign);
   if (!derived || DRAW_EXCLUDED_PREFIXES.has(derived.prefix)) return null;
   if (derived.num <= 0 || derived.num >= NON_REVENUE_MIN_NUM) return null;
+  const flight = `UA${derived.num}`;
+  // An operator's own flight (SKW644) is no draw of the United flight with its digits.
+  if (slotFlightKey(`${derived.prefix}${derived.num}`, "UA") !== flight) return null;
   return {
-    flight_number: `UA${derived.num}`,
+    flight_number: flight,
     tail_number: o.tail_number,
     observed_at: o.observed_at,
   };

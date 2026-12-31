@@ -10,14 +10,7 @@
  * airport's local date; unmapped airports keep the strict UTC window.
  */
 
-import {
-  AHEAD_SHARES,
-  type AheadNote,
-  noAhead,
-  oldReadNote,
-  oldestRead,
-  yesAhead,
-} from "../airlines/ahead-shares";
+import { type AheadNote, noAhead, oldestRead, yesAhead } from "../airlines/ahead-shares";
 import { type AircraftTiming, SOURCE_ASSIGNMENT_DAYS } from "../airlines/aircraft-timing";
 import {
   CANONICAL_FLIGHT_PERMALINK,
@@ -1311,25 +1304,31 @@ export function scheduleReadField(
 }
 
 /** How far to trust a yes or a no given hours ahead, by the shares of the
- * airline measured; for any airline, that the schedule was read long ago. */
+ * airline measured; for any airline, that the schedule was read long ago, or
+ * that its planes were last seen at `seenAt`, where the answer says that too. */
 export function aheadOf(
   cfg: AirlineConfig,
   verdict: Extract<
     FlightVerdict,
     { kind: "scheduled" } | { kind: "scheduled_no" } | { kind: "fr24" } | { kind: "fr24_no" }
   >,
-  nowSec: number
+  nowSec: number,
+  seenAt?: number
 ): AheadNote | null {
-  if (cfg.code !== AHEAD_SHARES.airline) return oldReadNote(scheduleRows(verdict), nowSec);
   switch (verdict.kind) {
     case "scheduled":
-      return yesAhead(scheduledFlights(verdict), nowSec);
+      return yesAhead(cfg.code, scheduledFlights(verdict), nowSec, seenAt);
     case "fr24":
-      return yesAhead(lookedUpLegs(verdict.starlink), nowSec);
+      return yesAhead(cfg.code, lookedUpLegs(verdict.starlink), nowSec, seenAt);
     case "scheduled_no":
-      return noAhead(verdict.flights, nowSec);
+      return noAhead(cfg.code, verdict.flights, nowSec, seenAt);
     case "fr24_no":
-      return noAhead(lookedUpLegs(verdict.segments.filter((s) => s.hasStarlink === false)), nowSec);
+      return noAhead(
+        cfg.code,
+        lookedUpLegs(verdict.segments.filter((s) => s.hasStarlink === false)),
+        nowSec,
+        seenAt
+      );
   }
 }
 

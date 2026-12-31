@@ -13,10 +13,19 @@ import type { AirlineConfig } from "../airlines/registry";
 import { inTravelOrder } from "../client/flight-answer";
 import type { ScopedReader } from "../database/reader";
 import { DAY_SEC } from "../database/sql/windows";
-import { legsFlownNow, predictLeg, predictLegDraws, soleLeg } from "../scripts/starlink-predictor";
+import {
+  flownPairs,
+  legStoppedAt,
+  legsFlownNow,
+  predictLeg,
+  predictLegDraws,
+  soleLeg,
+  unseenSinceMove,
+} from "../scripts/starlink-predictor";
 import { toIata } from "../utils/airport-code";
 import { airportLocalDate } from "../utils/airport-tz";
 import { resolveTailVerdict } from "./flight-verdict";
+import { legLeftWithMove } from "./moved-plan";
 
 /** Rows a page lists: enough to count at a glance, few enough to read on a phone. */
 export const LATEST_FLIGHTS_SHOWN = 8;
@@ -38,9 +47,13 @@ export interface LatestFlight {
   /** We last saw it on the flight too long before departure to say it flew
    * (seenNearDeparture, where the dated page says "was assigned" at most). */
   assigned?: true;
-  /** It is on the sheet's list and doesn't count, and its own page says "Not
-   * confirmed": neither a yes nor a no, as among the next departures. */
+  /** Neither a yes nor a no: it is on the sheet's list and doesn't count, and
+   * its own page says "Not confirmed", as among the next departures; or we hold
+   * neither its type nor a reading of its Wi-Fi. */
   unconfirmed?: true;
+  /** With `unconfirmed`, for a plane that no list names: whether a check of
+   * ours has read it, without settling. Its words must not hint at Starlink. */
+  reads?: "none" | "unsettled";
 }
 
 /** One flight ("leg") of a number that may cover several. */
@@ -58,9 +71,34 @@ export const samePair = (a: CoveredFlight, b: CoveredFlight) =>
   a.origin === b.origin && a.destination === b.destination;
 
 /**
+ * Whether a number has left a flight it was last seen on at `last`: it stopped
+ * for good (legStoppedAt), or one of the number's `others` took its place. That
+ * one began after it, and doesn't carry on from it or into it.
+ */
+export function legLeft(
+  reader: ScopedReader,
+  flightNumber: string,
+  leg: CoveredFlight,
+  last: number,
+  others: readonly CoveredFlight[],
+  nowSec: number
+): boolean {
+  const { origin, destination } = leg;
+  if (legStoppedAt(reader, flightNumber, origin, destination, nowSec)?.mayReturn === false)
+    return true;
+  return others.some(
+    (o) =>
+      (predictLegDraws(reader, flightNumber, o.origin, o.destination, nowSec)?.[0]?.t ?? 0) >
+        last &&
+      o.origin !== destination &&
+      o.destination !== origin
+  );
+}
+
+/**
  * The flights a number covers now, in flying order: the legs its page opens
- * on (legsFlownNow), then a route seen this week that the log never held. A
- * count of the number's past flights has to say which of them it is of.
+ * on (legsFlownNow), then a route seen this week that the log's week doesn't
+ * hold. A count of the number's past flights has to say which of them it is of.
  */
 export function flightsCovered(
   reader: ScopedReader,
@@ -72,15 +110,27 @@ export function flightsCovered(
     origin: toIata(l.origin),
     destination: toIata(l.destination),
   }));
+  const flown = [...covered];
+  const logged = new Set(flownPairs(reader, flightNumber, nowSec));
   for (const r of routes) {
     const leg = { origin: toIata(r.departure_airport), destination: toIata(r.arrival_airport) };
     const seen = r.last_seen_at ?? 0;
     // Seen once, it may be a diversion; a time ahead of now is a corrupt row.
     if (r.times < 2 || seen > nowSec || seen < nowSec - ROUTE_CURRENT_SEC) continue;
+    if (legLeftWithMove(reader, flightNumber, leg, nowSec)) continue;
     if (covered.some((c) => samePair(c, leg))) continue;
     // Held, and still not among the legs flown now: the number has left it, or
     // it is a one-off, or a flight of one weekday beside the everyday one.
-    if (predictLegDraws(reader, flightNumber, leg.origin, leg.destination, nowSec)) continue;
+    if (logged.has(`${leg.origin}-${leg.destination}`)) continue;
+    // Known from days before the log's week alone, which says no more than that
+    // nobody looked it up since.
+    const last = predictLegDraws(reader, flightNumber, leg.origin, leg.destination, nowSec)?.at(-1);
+    if (
+      last &&
+      (unseenSinceMove(reader, leg.origin, last.t, nowSec) ||
+        legLeft(reader, flightNumber, leg, last.t, flown, nowSec))
+    )
+      continue;
     covered.push(leg);
   }
   return inTravelOrder(covered);
@@ -108,6 +158,7 @@ export function latestFlights(
   if (!cfg.flightHistoryModel) return [];
   const seen = new Set<string>();
   const unverified = reader.getUnverifiedTails();
+  const unread = reader.getUnreadUntypedTails();
   const rows: Array<LatestFlight & { t: number }> = [];
   const pairs = [
     ...legs.slice(0, LEGS_READ).map((l) => ({
@@ -139,12 +190,18 @@ export function latestFlights(
   // Each flight's newest departure first of all: eight of one flown twice a
   // day would leave no row for another flown on some days.
   const newest = new Set(covered.map((c) => rows.find((r) => samePair(r, c))));
-  return [...rows.filter((r) => newest.has(r)), ...rows.filter((r) => !newest.has(r))]
+  const shown = [...rows.filter((r) => newest.has(r)), ...rows.filter((r) => !newest.has(r))]
     .slice(0, LATEST_FLIGHTS_SHOWN)
-    .sort((a, b) => b.t - a.t)
-    .map(({ t: _, ...row }) =>
-      !row.starlink && listingWaits(reader, row.tail, nowSec) ? { ...row, unconfirmed: true } : row
-    );
+    .sort((a, b) => b.t - a.t);
+  const checked = reader.getLastCheckTimes(
+    shown.filter((r) => unread.has(r.tail)).map((r) => r.tail)
+  );
+  return shown.map(({ t: _, ...row }) => {
+    if (row.starlink) return row;
+    if (listingWaits(reader, row.tail, nowSec)) return { ...row, unconfirmed: true };
+    if (!unread.has(row.tail)) return row;
+    return { ...row, unconfirmed: true, reads: checked.has(row.tail) ? "unsettled" : "none" };
+  });
 }
 
 /**

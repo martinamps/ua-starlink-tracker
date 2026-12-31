@@ -13,10 +13,12 @@ import { legQuery } from "../client/answer-path";
 import {
   type DayLeg,
   UNCONFIRMED_ADVICE,
+  alternativesTitle,
   cancelledClause,
   otherLegsClauses,
 } from "../client/flight-answer";
 import { capitalize, coldShare, flightLabel, flightShare } from "../components/ui/format";
+import { type ListedDoubt, doubtClause } from "../components/ui/listed-doubt";
 import type { AssignmentLogRow, SameDayAlternative } from "../database/assignment-log";
 import { toIata } from "./airport-code";
 import { airportClock } from "./airport-tz";
@@ -118,6 +120,9 @@ export interface EntryLeg {
   dayLog: readonly AssignmentLogRow[];
 }
 
+/** Another flight of the day on a plane we count, with the doubt it takes. */
+export type ListedAlternative = SameDayAlternative & ListedDoubt;
+
 export interface WatchIcsInput {
   canonicalHost: string;
   fn: string;
@@ -125,7 +130,7 @@ export interface WatchIcsInput {
   date: string;
   verdict: WatchVerdict;
   history: readonly AssignmentLogRow[];
-  alternatives: readonly SameDayAlternative[];
+  alternatives: readonly ListedAlternative[];
   /** A yes for some of the date's legs, or for legs on different planes: the
    * ones it covers, and the rest. */
   partial?: {
@@ -148,11 +153,13 @@ export interface WatchIcsInput {
   arr: string | null;
   depUnix: number | null;
   arrUnix: number | null;
+  /** When we last saw the planes the answer rests on (oldestSighting): the entry
+   * dates from then, not from its writing. */
+  seenAt?: number;
   now: number;
 }
 
-const REFRESH_NOTE = "Google Calendar refreshes every 8–24h, Apple ~hourly.";
-export const WATCH_REFRESH_NOTE = `Aircraft usually assigned ~2 days out; ${REFRESH_NOTE}`;
+const ASSIGNED_NOTE = "Aircraft usually assigned ~2 days out.";
 
 /** 'None' is the verifier's spelling of "no WiFi installed", never a provider name. */
 function isNoWifi(wifi: string | null | undefined): boolean {
@@ -382,6 +389,34 @@ function notWholeFlight(partial: PartialYes, now: number, subject = "the yes"): 
   return `Not the whole flight: ${subject} is for ${coveredLegs(partial, " → ")}${others}.`;
 }
 
+/**
+ * The entry's last lines: when its answer dates from, and where to look again.
+ * The app decides when to fetch it anew, a downloaded copy never is, and a plane
+ * can change until the flight leaves, so the answer above holds for that
+ * moment alone. It gives the time alone where a note above already asks to check
+ * again, and where no later look helps: a partner's Wi-Fi, a flight due to have left.
+ */
+function closingLines(input: WatchIcsInput): string[] {
+  const { verdict, depUnix, now } = input;
+  const timeAlone =
+    (verdict.state === "yes" && (verdict.planned || verdict.oldRead)) ||
+    (verdict.state === "no" && (verdict.soFar || verdict.oldRead)) ||
+    (verdict.state === "none" && verdict.partner) ||
+    (depUnix !== null && depUnix <= now);
+  const awaited =
+    (verdict.state === "prediction" || (verdict.state === "none" && !verdict.partner)) &&
+    legRows(input.history, input.dep).length === 0;
+  const asOf = `As of ${formatLocal(input.seenAt ?? now, input.dep)}.`;
+  return [
+    "",
+    ...(awaited ? [ASSIGNED_NOTE] : []),
+    timeAlone
+      ? asOf
+      : `${asOf} This can change until departure, so look again shortly before you leave:`,
+    watchPermalink(input.canonicalHost, input.fn, input.date, input.leg),
+  ];
+}
+
 export function watchDescription(input: WatchIcsInput): string[] {
   const { fn, verdict, history, alternatives, dep } = input;
   if (verdict.state === "cancelled") {
@@ -392,8 +427,7 @@ export function watchDescription(input: WatchIcsInput): string[] {
         : "If we see another aircraft on it, this event shows it.",
       // A cancelled answer without a leg names every cancelled leg already.
       ...(input.leg && input.legNote ? [input.legNote] : []),
-      "",
-      watchPermalink(input.canonicalHost, fn, input.date, input.leg),
+      ...closingLines(input),
     ];
   }
   const lines: string[] = [];
@@ -460,21 +494,15 @@ export function watchDescription(input: WatchIcsInput): string[] {
   }
 
   if (verdict.state === "no" && alternatives.length > 0) {
-    lines.push("", "Starlink flights on this route that day:");
+    lines.push("", `${alternativesTitle(alternatives)}:`);
     for (const a of alternatives) {
       lines.push(
-        `${a.flight_number} ${formatLocalTime(a.departure_time, dep)} (${a.tail_number}${a.aircraft_type ? `, ${a.aircraft_type}` : ""})`
+        `${a.flight_number} ${formatLocalTime(a.departure_time, dep)} (${a.tail_number}${a.aircraft_type ? `, ${a.aircraft_type}` : ""}${doubtClause(a)})`
       );
     }
   }
 
-  // The aircraft assigned to a partner's flight tells us nothing.
-  const partner = input.verdict.state === "none" && input.verdict.partner;
-  lines.push(
-    "",
-    partner ? REFRESH_NOTE : WATCH_REFRESH_NOTE,
-    watchPermalink(input.canonicalHost, input.fn, input.date, input.leg)
-  );
+  lines.push(...closingLines(input));
   return lines;
 }
 
@@ -587,9 +615,10 @@ export function buildWatchIcs(input: WatchIcsInput): string {
     arrUnix,
     lastModified:
       Math.max(input.cancellation?.changedAt ?? 0, ...history.map((h) => h.first_seen)) || now,
-    sequence:
-      (leg ? dayTailCount(history) : legTails(history, input.dep).length) +
-      cancellationSequence(input.cancellation),
+    // The whole day's planes, not the answered leg's: once a first leg has left,
+    // the answer moves to the next, whose fewer planes would lower the number,
+    // and a client keeps the higher one it holds (RFC 5546 §2.1.5).
+    sequence: dayTailCount(history) + cancellationSequence(input.cancellation),
     summary: watchSummary(input),
     description: watchDescription(input),
     url: watchPermalink(canonicalHost, fn, date, leg),
@@ -733,16 +762,16 @@ export function seenNearDeparture(record: Parameters<typeof flownConfirmed>[0]):
 /** A flown yes in the title: as sure as the least sure plane it names. */
 function flownMark(records: readonly AssignmentLogRow[]): string {
   const yes = records.filter((r) => r.starlink === 1 && flownConfirmed(r));
-  const probably = yes.some((r) => r.starlink_unverified);
+  const word = yes.some((r) => r.starlink_unverified)
+    ? "probably"
+    : yes.some((r) => r.starlink_listed)
+      ? "likely"
+      : null;
   // Last seen on the flight hours before it left: the page says no more either.
   if (!yes.every(seenNearDeparture)) {
-    return `${probably ? "probably " : ""}was assigned a Starlink plane:`;
+    return `${word ? `${word} ` : ""}was assigned a Starlink plane:`;
   }
-  return probably
-    ? "probably Starlink"
-    : yes.some((r) => r.starlink_listed)
-      ? "likely Starlink"
-      : "Starlink ✅";
+  return word ? `${word} Starlink` : "Starlink ✅";
 }
 
 export function flownSummary(

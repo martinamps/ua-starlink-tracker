@@ -43,7 +43,6 @@ const pulse = (legs: Leg[]): FleetPulse =>
     sparkline: [legs.length],
     through: NOW,
     peak: legs.length,
-    trough: legs.length,
     asOf: NOW,
     until: NOW + 3600,
     legs,

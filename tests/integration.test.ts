@@ -976,7 +976,6 @@ describe("getFleetPageData", () => {
       expect(Number.isNaN(sum)).toBe(false);
     }
 
-    expect(d.pulse.peak).toBeGreaterThanOrEqual(d.pulse.trough);
     expect(d.pulse.sparkline.length).toBeLessThanOrEqual(200);
   });
 

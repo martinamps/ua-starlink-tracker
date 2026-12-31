@@ -135,6 +135,46 @@ describe("flights with a Starlink plane on the chosen day", () => {
     expect(numbers(list(TODAY))).toEqual(["UA601", "UA603", "UA3604", "UA602"]);
   });
 
+  test("a plane read long ago is as sure as it was then, as on the flight's own page", async () => {
+    // Told now, a MAX 8 leaving today is as good as there; told a day ago it was not.
+    const day = `/api/route-flights?origin=SFO&destination=SEA&date=${TODAY}`;
+    const sent = async () =>
+      JSON.parse((await bodyOf(createApp(db), day, SITES.united.canonicalHost)).text)
+        .flights as RouteFlightBoard["flights"];
+    expect((await sent()).some((f) => f.assignment && "schedule_read_at" in f.assignment)).toBe(
+      false
+    );
+    const read = NOW - 26 * 3600;
+    db.query("UPDATE upcoming_flights SET last_updated = ? WHERE tail_number = 'N37601'").run(read);
+    db.query(
+      "UPDATE flight_assignment_log SET last_seen = ? WHERE tail_number = 'N37601' AND departure_time > ?"
+    ).run(read, NOW);
+    try {
+      const flights = await sent();
+      expect(flights.map((f) => f.flight_number)).toEqual(["UA603", "UA3604", "UA601", "UA602"]);
+      expect(flights.map((f) => f.assignment?.schedule_read_at)).toEqual([
+        undefined,
+        undefined,
+        read,
+        undefined,
+      ]);
+      const hub = buildHubRouteBoard(createReaderFactory(db), "SFO", "SEA", {
+        date: TODAY,
+        nowSec: NOW,
+      });
+      expect(hub.rows.map((r) => r.row.flight_number)).toEqual(
+        numbers({ flights } as RouteFlightBoard)
+      );
+    } finally {
+      db.query("UPDATE upcoming_flights SET last_updated = ? WHERE tail_number = 'N37601'").run(
+        NOW
+      );
+      db.query(
+        "UPDATE flight_assignment_log SET last_seen = ? WHERE tail_number = 'N37601' AND departure_time > ?"
+      ).run(NOW, NOW);
+    }
+  });
+
   test("with no day chosen each plane is for its own day, so the list keeps to the time", () => {
     const byTime = FLIGHTS.map((f) => f.fn);
     expect(numbers(list())).toEqual(byTime);

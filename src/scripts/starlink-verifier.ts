@@ -18,6 +18,7 @@ import {
   takeListingTurnFromVerifier,
   verificationWindowHours,
 } from "../database/database";
+import { unitedRefusesUs } from "../database/source-health";
 import { FIT_LINE_GID } from "../database/sql/equipped";
 import {
   COUNTERS,
@@ -44,6 +45,7 @@ import {
   doneReadingTail,
   endUnitedCheck,
   recordUnitedCheckHeld,
+  recordUnitedCheckRefused,
   startReadingTail,
   unitedBudgetState,
 } from "./united-check-budget";
@@ -54,6 +56,7 @@ import {
   type UnitedCheckCategory,
   applyUnitedObservation,
   classifyUnitedCheck,
+  isKnownRefusal,
   logUnitedCheckFailure,
 } from "./united-verdict";
 
@@ -197,6 +200,10 @@ function getPlanesNeedingVerification(
   // Disputed tails (sheet vs verified_wifi mismatch) go first so they self-heal
   // ahead of routine re-checks; then due-time order (verifierOrder). A checked
   // tail's due moves a window on, so no fixed head of the list is re-read for ever.
+  // Not while united.com refuses us: the day's one check is there to find out
+  // when it answers again, and a lone disputed tail, due daily, would be that
+  // check every day, its flight's page found or not.
+  const disputedFirst = !unitedRefusesUs(db);
   const disputed = new Set(getWifiMismatches(db, "UA").map((m) => m.TailNumber));
   const lastCheck = getLastCheckTimes(db, UNITED_SOURCE, now - LAST_CHECK_LOOKBACK_SECS);
   const recheckOf = (tail: string) => (disputed.has(tail) ? DISPUTED_RECHECK_HOURS : undefined);
@@ -208,7 +215,7 @@ function getPlanesNeedingVerification(
     (getAllStarlinkPlanes(db, "UA") as Plane[]).filter(readsOwnPace).map((plane) => ({
       plane,
       tail: plane.TailNumber,
-      disputed: disputed.has(plane.TailNumber),
+      disputed: disputedFirst && disputed.has(plane.TailNumber),
       lastAt: lastCheck.get(plane.TailNumber) ?? 0,
       dueAt: dueAtOf(lastCheck.get(plane.TailNumber), windowOf(plane.TailNumber)),
     }))
@@ -376,6 +383,7 @@ async function readPlaneStarlink(
 
         const verdict = classifyUnitedCheck(db, result, tailNumber, verdictLog);
         const { tailMismatch, resolvedTail } = verdict;
+        const knownRefusal = isKnownRefusal(db, verdict);
 
         applyUnitedObservation(db, verdict, {
           flightNumber: `UA${flightNumber}`,
@@ -406,7 +414,11 @@ async function readPlaneStarlink(
         span.setTag("wifi_provider", wifiProviderTag);
 
         const resultTag = VERIFIER_RESULT_TAG[verdict.category];
-        metrics.increment(COUNTERS.VERIFICATION_CHECK, { result: resultTag, ...checkTags });
+        if (knownRefusal) {
+          recordUnitedCheckRefused("verifier");
+        } else {
+          metrics.increment(COUNTERS.VERIFICATION_CHECK, { result: resultTag, ...checkTags });
+        }
         if (verdict.category === "mismatch") {
           span.setTag("result", "aircraft_mismatch");
           span.setTag("expected_tail", tailNumber);

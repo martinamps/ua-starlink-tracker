@@ -127,6 +127,10 @@ export function aircraftName(raw: string | null | undefined): string {
   return FAMILY_DISPLAY[family] ?? family;
 }
 
+/** An aircraft's name right after a count: "24 Boeing 737 MAX 9s", since "24
+ * 737 MAX 9s" reads as 24,737. A name that opens with a letter stays as it is. */
+export const afterCount = (name: string): string => (/^7\d7/.test(name) ? `Boeing ${name}` : name);
+
 /**
  * The sub-variant a raw type string names, where a programme told the two
  * apart and the string itself says which: "777-300ER" and "777-200" (United's

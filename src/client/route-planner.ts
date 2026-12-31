@@ -13,7 +13,7 @@ import {
   shownJoint,
   shownLegProbability,
 } from "../components/itinerary-odds";
-import { onStarlinkPlane } from "../components/route-flights-copy";
+import { onStarlinkPlane, rankGroup } from "../components/route-flights-copy";
 import {
   flightLabel,
   formatDuration,
@@ -65,6 +65,8 @@ interface Leg {
   probability: number;
   confidence: string;
   n_observations: number;
+  /** Those of them still to leave, on the plane down to fly them. */
+  n_planned?: number;
   /** Flying time; null when unknown, so the itinerary's totals are null too. */
   duration_hours?: number | null;
   /** On a dated search: the leg's plane is assigned and verified Starlink. */
@@ -119,11 +121,14 @@ export interface PlanBody {
   message?: string;
   /** The API's refusal of the search itself (an airport it does not know). */
   error?: string;
+  /** The airline has moved many flight numbers to other routes by the searched
+   * day, and a flight listed may be one of them: said in place of scheduleNote. */
+  moved_note?: string;
   /** Sent, null included, once both airports are on record and the trip was planned. */
   page?: unknown;
 }
 
-/** Said above the whole answer, the nonstop list included (unusedDateNote, scheduleNote). */
+/** Said above the whole answer, the nonstop list included (unusedDateNote, moved_note, scheduleNote). */
 export const dateNoteHtml = (note: string | null | undefined): string =>
   note ? `<p class="mb-6 text-sm text-secondary text-pretty">${esc(note)}</p>` : "";
 
@@ -132,7 +137,6 @@ const TIER_COLOR = {
   maybe: "var(--color-warn)",
   unlikely: "var(--color-neutral)",
 } as const;
-const LIKELY = TIER_COLOR.likely;
 const probColor = (p: number) => TIER_COLOR[probTier(p)];
 const isLikely = (p: number) => probTier(p) === "likely";
 
@@ -168,7 +172,9 @@ function renderLeg(leg: Leg): string {
   // An assigned verified plane reads as its flight page reads it.
   const label = legReadsYes(leg) ? "Yes" : flightLabel(leg.probability, leg.n_observations);
   const any = leg.flight_number === "(any)";
-  const checks = `${leg.n_observations} check${leg.n_observations === 1 ? "" : "s"}${leg.confidence === "low" ? " · low confidence" : ""}`;
+  const planned = leg.n_planned ?? 0;
+  const seen = leg.n_observations - planned;
+  const checks = `${seen} check${seen === 1 ? "" : "s"}${planned ? `, ${planned} assigned` : ""}${leg.confidence === "low" ? " · low confidence" : ""}`;
   const basis = any
     ? "We know no flight here that connects. Find one before you count on this trip."
     : leg.confirmed
@@ -255,8 +261,8 @@ function flightPath(legs: Leg[]): string {
     const end = !next
       ? color
       : live && isLikely(shownLegProbability(next))
-        ? LIKELY
-        : "var(--color-neutral)";
+        ? TIER_COLOR.likely
+        : TIER_COLOR.unlikely;
     return `${i ? "" : node(true, color)}<span class="flight-path__line${live ? " flight-path__line--live" : ""}" style="color:${color}"></span>${node(!next, end)}`;
   });
   return `<div class="flight-path">${path.join("")}</div>`;
@@ -357,47 +363,81 @@ function baselineDay(b: Baseline): string {
 }
 
 /** Said where the schedule's line stands: four of four readers of a plan with
- * no date took the list for their own day until a second look. */
+ * no date took the list for their own day until a second look, and about one
+ * trip with a stop in four can't be flown on a given day. */
 const NO_DATE =
-  "No date chosen, so these are each flight's usual odds. Add your date above for that day's odds.";
+  "No date chosen, so these are usual times and odds, and a flight may not run every day. Add your date above for that day's flights.";
 
 /** Rows of a day this close may lack a plane because the airline runs none
  * with Starlink there, not because its schedule is still to come. */
 const SCHEDULE_DAYS = 2;
 
+/** Days are counted as in the western US, a third of a day behind UTC: in its
+ * evening, when UTC is a day on, the readers' tomorrow is still tomorrow. */
+const US_WEST = 0.33;
+
+/** A flight with a Starlink plane this seldom (the planner's own floor,
+ * MIN_LEG_PROBABILITY) shows none on most days, whatever has come in. */
+const SELDOM = 0.3;
+
+/** A leg of a trip, or a nonstop's row. */
+type Listed = Pick<Leg, "seen_on_date" | "usual_probability"> &
+  Partial<Pick<RouteFlightRow, "assignment">> & { probability: number | null };
+
+/** On the day's schedule, or known to be missing from it. */
+const isIn = (f: Listed): boolean =>
+  (f.assignment ?? f.seen_on_date ?? f.usual_probability) !== undefined;
+
+/** Its hours of the day aren't in: it shows its usual time, and may not fly. */
+const waits = (f: Listed): boolean => !isIn(f) && (f.probability ?? 0) >= SELDOM;
+
 /**
  * Said above the whole answer while the searched day's schedule is still to
- * come: its times and odds are what each flight usually has. Any leg on that
- * day's schedule, or known to be missing from it, says that we hold it.
+ * come: its times and odds are what each flight usually has.
  *
- * The nonstops are listed first and can name that day's planes before the
- * connections do, so with one of them the note says that the day is in part.
- * So it does for today and tomorrow, whose schedule comes in hour by hour.
+ * A day comes in plane by plane and hour by hour. Once any flight listed is on
+ * it, the note says that we have part of it, for as long as another waits. One
+ * that waits is enough: a trip needs each of its flights. The day named is the
+ * searched one where a flight of it waits, else the day after, on which a
+ * later leg can fly. For today and tomorrow, some of whose hours are always
+ * in, the note never says that we have none, and a nonstop without a plane is
+ * no sign of a gap: on most, no Starlink plane is assigned.
+ *
  * An answer of nonstops alone has no legs to tell by, and Alaska's have no
- * day: there the note waits for a day beyond any schedule.
+ * day: with no plane on any of them, the note waits for a day beyond any
+ * schedule.
+ *
+ * `date` is the day searched for, "" for none. It is asked for because the
+ * answer can't always tell: the board is null when its request fails or an
+ * airport's time zone isn't known, and a leg without a known time has no day
+ * on a dated search either.
  */
 export function scheduleNote(
   itins: Itinerary[],
   board: Pick<RouteFlightBoard, "date" | "flights"> | null,
+  date: string,
   nowSec = unixNow()
 ): string | null {
-  if (board?.date === null) return board.flights.length ? NO_DATE : null;
+  const rows = board?.flights ?? [];
+  if (!date) return itins.length || rows.length ? NO_DATE : null;
   const legs = itins.flatMap((it) => it.legs);
-  if (legs.some((l) => l.seen_on_date !== undefined)) return null;
-  const rows = board?.date ? board.flights : [];
-  const planes = rows.some((r) => r.assignment || r.usual_probability !== undefined);
-  const legDay = legs.find((l) => l.date)?.date;
-  const beyond =
-    board?.date && rows.length > 0 && board.date > isoDateDaysAgo(-SCHEDULE_DAYS, nowSec);
-  const day = legDay ?? (beyond && !planes ? board.date : null);
+  const part = [...legs, ...rows].some(isIn);
+  const isAfter = (day: string, days: number) => day > isoDateDaysAgo(US_WEST - days, nowSec);
+  const day =
+    (isAfter(date, part ? 1 : SCHEDULE_DAYS) &&
+      rows.some((r) => !part || (waits(r) && !rankGroup(r))) &&
+      date) ||
+    legs
+      // A leg after the date line can leave on the day before the searched one.
+      .flatMap((l) => (!part || waits(l) ? (l.date! < date ? date : l.date) : []))
+      .sort()[0];
   if (!day) return null;
-  const schedule = `the ${monthDay(day)} schedule`;
-  // Some of tomorrow's hours are always in; these legs leave in the others.
-  const said =
-    planes || day <= isoDateDaysAgo(-1, nowSec)
-      ? `We have only part of ${schedule} so far. A flight listed with no plane has its usual time and odds`
-      : `We don't have ${schedule} yet. Times and odds are what each flight usually has`;
-  return `${said}, so check that it flies that day before you book.`;
+  const only = part || !isAfter(day, 1);
+  return `We ${only ? "have only part of" : "don't have"} the ${monthDay(day)} schedule ${
+    only
+      ? "so far. A flight with no plane assigned shows its usual time"
+      : "yet. Times and odds are what each flight usually has"
+  }, so check that it flies that day before you book.`;
 }
 
 /**
@@ -779,9 +819,13 @@ export function wireRoutePlanner(): void {
     const ctrl = new AbortController();
     inFlight = ctrl;
     const date = dateInput?.value ?? "";
+    // The box reads empty with a half-typed date in it, and after a link whose
+    // date is none. Either way a day was chosen, and we couldn't read it.
+    const asked =
+      date || (via === "link" && params.get("date")) || (dateInput?.validity?.badInput ? "?" : "");
     // A date the planner leaves out stays in the box and the address, so the
     // link starts to use it once its day is near enough.
-    const dateNote = unusedDateNote(date);
+    const dateNote = unusedDateNote(asked);
     const pair = `origin=${encodeURIComponent(origin)}&destination=${encodeURIComponent(dest)}`;
     const dated = date ? `${pair}&date=${encodeURIComponent(date)}` : pair;
     const query = dateNote ? pair : dated;
@@ -820,7 +864,8 @@ export function wireRoutePlanner(): void {
             : [
                 nonstops === "lost" && plan.itineraries?.length ? NONSTOPS_LOST : null,
                 (plan.page !== undefined ? dateNote : null) ??
-                  scheduleNote(plan.itineraries ?? [], b),
+                  plan.moved_note ??
+                  scheduleNote(plan.itineraries ?? [], b, date),
               ]
                 .filter(Boolean)
                 .join(" ");

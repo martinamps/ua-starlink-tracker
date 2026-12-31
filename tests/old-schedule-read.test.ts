@@ -35,7 +35,7 @@ const TAIL = "N27419";
 const DEPARTS = NOW + 3 * HOUR;
 const OLD = NOW - 26 * HOUR;
 const FRESH = NOW - 4 * HOUR;
-const READ = `our last look at the schedule was ${utcDayTime(OLD)}`;
+const READ = `our last look at this flight's schedule was ${utcDayTime(OLD)}`;
 
 let db: Database;
 beforeEach(() => {
@@ -124,7 +124,9 @@ describe("a plane read 26 hours ago, on a flight leaving in three", () => {
     const any = await checkAny();
     expect(any).toMatchObject({ hasStarlink: true, schedule_read_at: OLD });
     expect(checkAnyLead(any, false)?.label).toBe("Starlink planned");
-    expect(checkAnyHtml(any, false)).toContain("our last look at the schedule was");
+    expect(checkAnyHtml(any, false).replaceAll("&#39;", "'")).toContain(
+      "our last look at this flight's schedule was"
+    );
   });
 
   test("an assistant is told it is a plan, and how old", async () => {
@@ -185,17 +187,17 @@ describe("the notes themselves", () => {
   ];
 
   test("a flight that has left is past changing", () => {
-    expect(yesAhead(at(MAX9, NOW - HOUR, OLD), NOW)).toBeNull();
-    expect(noAhead(at("Boeing 737-824", NOW - HOUR, OLD), NOW)).toBeNull();
+    expect(yesAhead("UA", at(MAX9, NOW - HOUR, OLD), NOW)).toBeNull();
+    expect(noAhead("UA", at("Boeing 737-824", NOW - HOUR, OLD), NOW)).toBeNull();
   });
 
   test("a no takes the hours of its read, and is dated on a type that never turns", () => {
-    const turns = noAhead(at("Boeing 737-824", DEPARTS, OLD), NOW);
+    const turns = noAhead("UA", at("Boeing 737-824", DEPARTS, OLD), NOW);
     expect(turns).toMatchObject({ unsure: true, oldRead: OLD });
     expect(turns?.brief).toContain(`${READ}, and of 737-800 flights planned without Starlink`);
-    expect(noAhead(at("Boeing 757-224", DEPARTS, OLD), NOW)?.brief).toBe(
+    expect(noAhead("UA", at("Boeing 757-224", DEPARTS, OLD), NOW)?.brief).toBe(
       `This can still change: ${READ}. Check again before you leave for the airport.`
     );
-    expect(noAhead(at("Boeing 737-824", DEPARTS, FRESH), NOW)).toBeNull();
+    expect(noAhead("UA", at("Boeing 737-824", DEPARTS, FRESH), NOW)).toBeNull();
   });
 });

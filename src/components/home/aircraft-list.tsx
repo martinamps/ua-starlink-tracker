@@ -7,10 +7,10 @@ import { Fragment } from "react";
 import { aircraftName } from "../../airlines/aircraft-families";
 import type { AirlineContent } from "../../airlines/content";
 import {
-  ensureAirlinePrefix,
   icaoCallsignToIata,
   isFlightZero,
   marketedRowFlightNumber,
+  rowFlightNumber,
 } from "../../airlines/flight-number";
 import {
   BY_TYPE_METHOD,
@@ -36,6 +36,7 @@ import {
   SkipTarget,
 } from "../layout";
 import { fmt, formatPillTime } from "../ui/format";
+import { LIKELY_LABEL } from "../ui/listed-doubt";
 import { Pill } from "../ui/tone";
 
 // SSR'ing every fleet row made the homepage a ~5 MB document with thousands of
@@ -69,7 +70,7 @@ export function operatorName(raw: string | null | undefined): string {
  *
  * The pill carries the OPERATING carrier's callsign (OO4757, SKW5366) but the
  * permalink is minted under the marketing code, so this goes through
- * ensureAirlinePrefix — never a bare prefix strip, which turns G74561 into
+ * rowFlightNumber — never a bare prefix strip, which turns G74561 into
  * UA74561 instead of UA4561. The row is already the site's own airline, so a
  * shared operator's callsign (OO3053 on an Alaska row) maps too, the same
  * number the pill prints. Non-numeric callsigns (SKW394Y) normalize to
@@ -82,7 +83,7 @@ function permalinker(airline: AirlineConfig | null, airlineByTail: Record<string
   return (tailNumber: string, flightNumber: string): string | null => {
     if (!airline || !pattern) return null;
     if ((airlineByTail[tailNumber] || airline.code) !== airline.code) return null;
-    const fn = ensureAirlinePrefix(airline, marketedRowFlightNumber(airline, flightNumber));
+    const fn = rowFlightNumber(airline, marketedRowFlightNumber(airline, flightNumber));
     return pattern.test(fn) && !isFlightZero(fn) ? `/check-flight/${fn}` : null;
   };
 }
@@ -97,7 +98,7 @@ function permalinker(airline: AirlineConfig | null, airlineByTail: Record<string
  */
 function rowMarketingNumber(rowAirline: AirlineConfig | undefined, flightNumber: string): string {
   const own = rowAirline
-    ? ensureAirlinePrefix(rowAirline, marketedRowFlightNumber(rowAirline, flightNumber))
+    ? rowFlightNumber(rowAirline, marketedRowFlightNumber(rowAirline, flightNumber))
     : flightNumber;
   return own === flightNumber ? icaoCallsignToIata(flightNumber) : own;
 }
@@ -265,11 +266,15 @@ export function AircraftList({
   tailPages = false,
   title = "Aircraft with Starlink",
   listedTails,
+  likelyTails,
 }: {
   /** Counted tails the tier rule calls "listed" (getListedTierTails): each
    * such row carries /fleet's own label, where its airline's check reads
    * Wi-Fi. Absent where no check does. */
   listedTails?: readonly string[];
+  /** Tails that our list alone counts, at an airline whose site never shows
+   * Wi-Fi (listOnlyOf). */
+  likelyTails?: readonly string[];
   /** Every equipped tail, freshest flight data first. */
   aircraft: Aircraft[];
   content: AirlineContent;
@@ -287,6 +292,7 @@ export function AircraftList({
 }) {
   const airlineOf = (p: Aircraft) => airlineByTail[p.TailNumber] || "UA";
   const listedTier = new Set(listedTails);
+  const likely = new Set(likelyTails);
   const readsWifi = (code: string) => !!AIRLINES[code] && verifierReadsWifi(AIRLINES[code]);
   const permalink = permalinker(permalinkAirline, airlineByTail);
   const shown = aircraft.slice(0, AIRCRAFT_LIST_CAP);
@@ -429,6 +435,12 @@ export function AircraftList({
             {shown.map((plane, idx) => {
               const airline = airlineOf(plane);
               const badge = content.rowBadge(plane, airline);
+              const mark =
+                listedTier.has(plane.TailNumber) && readsWifi(airline)
+                  ? PROVIDER_LABEL.starlink_listed
+                  : likely.has(plane.TailNumber)
+                    ? LIKELY_LABEL
+                    : null;
               const flights = flightsByTail[plane.TailNumber] || [];
               const index = searchIndex(flights, AIRLINES[airline]);
               return (
@@ -482,12 +494,12 @@ export function AircraftList({
                       <div className="md:col-span-2 text-xs md:text-sm text-muted mb-3 md:mb-0 pl-5 md:pl-0">
                         {badge && plane.OperatedBy === AIRLINES[airline]?.name
                           ? null
-                          : operatorName(plane.OperatedBy) || "—"}
-                        {listedTier.has(plane.TailNumber) && readsWifi(airline) && (
+                          : operatorName(plane.OperatedBy) || "—"}{" "}
+                        {mark && (
                           // A flex item, so the wrapping pill stays one rounded box.
                           <div className="mt-1 flex">
                             <Pill tone="neutral" wrap>
-                              {PROVIDER_LABEL.starlink_listed}
+                              {mark}
                             </Pill>
                           </div>
                         )}

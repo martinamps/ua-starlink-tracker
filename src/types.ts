@@ -70,6 +70,13 @@ export interface PerAirlineStat {
    * included (programmeHeadlineWithChart), where it counts more than the
    * tails named. Only the hub home sets it, to print beside the row's count. */
   airlineCount?: AirlineChartCount | null;
+  /** The airline's own chart over the aircraft it operates itself, the ones
+   * `starlink` and `total` count, where it counts more of them. While it is
+   * set it is the row's figure (rowLead) and `starlink` stands beneath it. */
+  operatedCount?: AirlineChartCount | null;
+  /** The date of `starlink` (getCountedAt): beside a figure of another day
+   * the two each say their own. */
+  countedAt?: string | null;
 }
 
 /** The shop-exit columns ride along (sql/equipped.ts shopExitColumnsSql) where
@@ -185,7 +192,10 @@ export type FleetSource =
   // Our own flight data saw the tail flying a United number (sighted-tails.ts).
   | "sighting"
   // Only the community sheet's Future tab names it (future-tails.ts).
-  | "sheet_future";
+  | "sheet_future"
+  // The government's monthly flight file names it on a partner's United flights
+  // (bts-tails.ts).
+  | "bts";
 export type StarlinkStatus = "confirmed" | "negative" | "unknown";
 
 export interface FleetAircraft {
@@ -215,8 +225,8 @@ export interface FleetAircraft {
   rts_until?: number | null;
   adsb_last_airborne?: number | null;
   gap_pulled_at?: number | null;
-  /** 1 while the row stands on our own sightings, or the sheet's Future tab,
-   * alone (sighted-tails.ts, future-tails.ts). */
+  /** 1 while the row stands on our own sightings, the sheet's Future tab or the
+   * government's flight file alone (sighted-tails.ts, future-tails.ts, bts-tails.ts). */
   sighting_only?: number | null;
 }
 
@@ -302,7 +312,6 @@ export interface FleetPulse {
   /** The second of the line's last sample: asOf when there is no line. */
   through: number;
   peak: number;
-  trough: number;
   totalHours: number;
   /** The second the pulse was computed for. */
   asOf: number;
@@ -673,6 +682,8 @@ export interface AircraftTypePageData {
    * read daily; null where the airline publishes none. */
   officialTracker?: {
     count: number;
+    /** The airline's own count of the type, not our list's. */
+    total: number;
     all: boolean;
     asOf: string;
     sourceLabel: string;

@@ -93,6 +93,13 @@ export function approxShare(p: number): string {
   return /^\d/.test(label) ? `~${label}` : label;
 }
 
+/** approxShare, but a plain "0%": a hedge on zero reads as a maybe on a no.
+ * Rounded down like the fleet pages, so a route or flight answered by its
+ * subfleet never says more than /fleet does. */
+export function approxFleetPct(p: number): string {
+  return p > 0 ? approxShare(p) : "0%";
+}
+
 /** A flight's own number. With history behind it (tracked > 0) it is odds, to
  * the nearest percent; with none it is the share of the aircraft that fly such
  * flights, and a share rounds down like every fleet percent on the site. */

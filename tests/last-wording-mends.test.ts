@@ -109,8 +109,8 @@ describe("hub facts", () => {
 
   test("ZIPAIR is not called complete without the aircraft it is true of", () => {
     const zipair = entry("zipair");
-    expect(factsStage(zipair).label).toBe("Complete (first 8 787s)");
-    expect(factsPageStage(zipair).label).toBe("Complete (first 8 787s)");
+    expect(factsStage(zipair).label).toBe("Complete (first eight 787s)");
+    expect(factsPageStage(zipair).label).toBe("Complete (first eight 787s)");
     expect(factsHeadline(zipair)).not.toMatch(/Rollout Complete|Whole Fleet/);
     expect(factsHeadline(zipair)).toContain("Most of Its 787s");
     expect(zipair.summary).toContain("May 2026 announcement");
@@ -144,7 +144,14 @@ describe("hub pages", () => {
   test("ZIPAIR's row on /airlines and its hub page name the scope of its complete", async () => {
     for (const path of ["/airlines", "/airlines/zipair"]) {
       const { text } = await bodyOf(app, path, HUB);
-      expect(readableText(text), path).toContain("Complete (first 8 787s)");
+      expect(readableText(text), path).toContain("Complete (first eight 787s)");
     }
+  });
+
+  test("WestJet's description in search is whole: it holds what the airline called its Wi-Fi", async () => {
+    const { text } = await bodyOf(app, "/airlines/westjet", HUB);
+    const description = text.match(/<meta name="description" content="([^"]*)"/)?.[1] ?? "";
+    expect(description).toMatch(/^WestJet says its Wi-Fi presented by TELUS is on 100-plus 737s /);
+    expect(description).toMatch(/its October 9, 2025 release called it powered by Starlink\.$/);
   });
 });

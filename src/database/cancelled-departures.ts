@@ -26,7 +26,8 @@ import type { Database } from "bun:sqlite";
 import {
   buildAirlineFlightNumberVariants,
   detectAirline,
-  ensureAirlinePrefix,
+  isOperatorsOwnFlight,
+  rowFlightNumber,
 } from "../airlines/flight-number";
 import { AIRLINES, type AirlineConfig, withOperatingPartners } from "../airlines/registry";
 import type { Flight } from "../types";
@@ -100,12 +101,13 @@ export function departureOf(scope: readonly string[], leg: ScheduledLeg): Depart
   const cfg = detectAirline(leg.flight_number, configs) ?? configs[0];
   const airline = cfg?.code ?? scope[0];
   const number = cfg
-    ? ensureAirlinePrefix(cfg, leg.flight_number)
+    ? rowFlightNumber(cfg, leg.flight_number)
     : leg.flight_number.trim().toUpperCase();
   // By the digits, as a shared operator's flight is stored under its own code
   // (SKW3442) by one read of the feed and under the airline's by the other.
   const digits = number.match(/^[A-Z0-9]{2}[A-Z]?(\d{1,4})$/)?.[1];
-  const sold = cfg && digits ? `${cfg.iata}${digits}` : number;
+  const sold =
+    cfg && digits && !isOperatorsOwnFlight(cfg, number) ? `${cfg.iata}${digits}` : number;
   return {
     airline,
     airlines,

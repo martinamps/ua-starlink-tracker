@@ -450,7 +450,7 @@ describe("a long answer", () => {
     );
     expect(page.structured.length).toBeGreaterThan(DESCRIPTION_MAX);
     expect(page.social).toBe(
-      `Not yet: 0 of 61. None of United's 61 757s has Starlink yet (each checked on united.com). One was being installed as of ${updated} per the progress sheet.`
+      `Not yet: 0 of 61. None of the 61 United 757s has Starlink yet (each checked on united.com). One was being installed as of ${updated} per the progress sheet.`
     );
     expect(page.social.length).toBeLessThanOrEqual(DESCRIPTION_MAX);
     db.close();
@@ -544,8 +544,13 @@ describe("a count the airline published, with none we can name", () => {
     expect(page.airlineDay).toBe(formatFactDate(figure.asOf));
     expect(page.opening).toBe(page.airlineDay);
     const long = (page.structured as string).replace(/ See every tail and where they fly\.$/, "");
-    expect(long).toMatch(/ connected\. We can name none of them\.$/);
-    expect(page.description).toBe(`As of ${page.opening}, ${long}`);
+    expect(long).toContain(`${figure.count} of ${figure.total} Boeing 737 MAX 9s connected.`);
+    // How many we list, beside the airline's own total, is what a description
+    // has no room for.
+    const whole = long.replace(` We list ${total} Boeing 737 MAX 9s.`, "");
+    expect(whole).not.toBe(long);
+    expect(whole).toEndWith(" We can name none of them.");
+    expect(page.description).toBe(`As of ${page.opening}, ${whole}`);
     expect(page.description.length).toBeLessThanOrEqual(DESCRIPTION_MAX);
     db.close();
   });

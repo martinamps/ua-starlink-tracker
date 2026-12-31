@@ -89,7 +89,7 @@ browserDescribe(import.meta.path, NO_CHROMIUM, "the newly-equipped log in a brow
     await closeBrowser(browser);
     server?.stop(true);
     db?.close();
-  });
+  }, 40_000);
 
   flow("a phone's arrival is one narrow view", async () => {
     const t = await open({ width: 375, height: 548 });

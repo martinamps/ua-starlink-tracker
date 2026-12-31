@@ -5,6 +5,7 @@
  * the airline's fleet-wide target only.
  */
 
+import { aircraftPageForFamily } from "../airlines/aircraft-pages";
 import { rolloutTargets } from "../airlines/targets";
 import { conversionFrom } from "../airlines/type-conversions";
 import { FLEET, type PublishedTarget } from "./pace";
@@ -47,6 +48,9 @@ export function publishedTargets(airline: string, family: string): PublishedTarg
   // A type being rebuilt as another gets no Starlink under its own name, so no
   // pace of its own is owed to the fleet-wide date.
   if (conversionFrom(airline, family)) return out;
+  // Nor for one it plans to retire: an aircraft that leaves needs no install,
+  // and the airline hasn't said how many of these will be left to fit.
+  if (aircraftPageForFamily(airline, family)?.retiring) return out;
   for (const t of rolloutTargets(airline)) {
     const base = { label: t.label, deadline: t.deadline, statedOn: t.statedOn, source: t.source };
     // Only a year-end deadline has a plain reading to put in the airline's mouth,

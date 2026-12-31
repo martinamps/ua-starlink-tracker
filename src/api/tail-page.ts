@@ -737,7 +737,7 @@ function siteOnlyEvidence(r: TailRecord, s: SiteOnly): TailFact[] {
   }
   if (r.firstFlight) {
     facts.push({
-      label: "First seen flying Starlink",
+      label: s.byType ? "First seen flying Starlink" : "First flight we saw since listing",
       value: `${firstFlightLabel(r.firstFlight)}, ${shortDate(r.firstFlight.departed_at)}`,
     });
   }
@@ -755,8 +755,8 @@ function siteOnlyDated(r: TailRecord, s: SiteOnly): string | null {
   return parts.length > 0 ? `${capitalize(parts.join(", "))}.` : null;
 }
 
-/** The chart's sentence for one type: "Alaska counts 24 of its 79 737 MAX 9s
- * with Starlink (…). It doesn't say which aircraft, so we list none by tail
+/** The chart's sentence for one type: "Alaska counts 24 of its 79 Boeing
+ * 737 MAX 9s with Starlink (…). It doesn't say which aircraft, so we list none by tail
  * yet." Null where the chart names no more of the type than we do. */
 function typeGap(cfg: AirlineConfig, reader: ScopedReader, raw: string | null): string | null {
   if (!raw) return null;

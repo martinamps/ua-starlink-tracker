@@ -124,7 +124,7 @@ describe("what the page asks", () => {
   test("the day and the leg its own link opens", async () => {
     tomorrowHeld();
     const ask = await asks();
-    expect(ask).toMatchObject({ flightNumber: FN, daysOut: 0, aheadShares: true });
+    expect(ask).toMatchObject({ flightNumber: FN, daysOut: 0, aheadShares: "UA" });
     expect(nextFlightUrl(ask)).toBe(
       "/api/check-flight?flight_number=UA5763&date=2026-12-04&origin=DEN&destination=EWR"
     );
@@ -676,7 +676,7 @@ describe("the days and airports around it", () => {
     });
     const ask = await asks("/check-flight/AS304", AS);
     expect(ask).toMatchObject({ flightNumber: "AS304", airlineName: "Alaska Airlines" });
-    expect(ask.aheadShares).toBeUndefined();
+    expect(ask.aheadShares).toBe("AS");
     expect(ask.wholeTypes).toBeDefined();
     const found = nextFlightAnswer(
       ask,

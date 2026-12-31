@@ -13,7 +13,11 @@
 import type { Database } from "bun:sqlite";
 import { afterAll, beforeAll, beforeEach, describe, expect, setSystemTime, test } from "bun:test";
 import { SITES } from "../src/airlines/registry";
-import { setAssignmentFetcher, setRouteFetcher } from "../src/api/flight-verdict";
+import {
+  STORED_SIGHTING_MAX_AGE_SEC,
+  setAssignmentFetcher,
+  setRouteFetcher,
+} from "../src/api/flight-verdict";
 import { Fr24UnavailableError } from "../src/api/flightradar24-api";
 import { esc } from "../src/client/esc";
 import { renderResults } from "../src/client/route-planner";
@@ -129,6 +133,14 @@ function plan(f: Flight, offset: number, tail = "N111UA") {
      VALUES (?, ?, ?, ?, ?, ?, ?, 'UA')`
   ).run(tail, f.fn, ...f.pair, dep, dep + 2 * HOUR, NOW - HOUR);
   log(f, offset, tail);
+}
+
+/** What an earlier look-up found on the day, `age` seconds ago: a plane without Starlink. */
+function lookedUp(age: number, { tail = "N900UA", withdrawn = false, f = FLIGHT } = {}) {
+  log(f, 1, tail);
+  db.query(
+    "UPDATE flight_assignment_log SET first_seen = ?1, last_seen = ?1, withdrawn_at = ?2 WHERE flight_number = ?3 AND tail_number = ?4 AND departure_time > ?5"
+  ).run(NOW - age, withdrawn ? NOW : null, f.fn, tail, NOW);
 }
 
 /** Flown the last ten days, on a Starlink plane on all but three. */
@@ -327,6 +339,12 @@ describe("the one place that lowers them", () => {
       expect(number().unassigned).toBeUndefined();
       expect(onDay().unassigned).toBeDefined();
     });
+
+    test("and lowers them again once that find is over a day old", () => {
+      const before = number();
+      lookedUp(DAY + HOUR, { f: ON });
+      expect(number()).toEqual(before);
+    });
   });
 
   test("and one another plane was found on", () => {
@@ -334,9 +352,54 @@ describe("the one place that lowers them", () => {
     log(FLIGHT, 1, "N900UA");
     expect(onDay().unassigned).toBeUndefined();
   });
+
+  describe("a plane without Starlink, once the page no longer says No by it", () => {
+    let never: ReturnType<typeof onDay>;
+    beforeEach(() => {
+      busy(WEEK);
+      never = onDay();
+      expect(never.unassigned?.why).toBe("never");
+    });
+
+    test("seen over a day ago: the odds of a flight nobody looked up", () => {
+      lookedUp(STORED_SIGHTING_MAX_AGE_SEC + 1);
+      expect(onDay()).toEqual(never);
+    });
+
+    test("seen a day ago or less: the page still says No, and nothing is lowered", () => {
+      lookedUp(STORED_SIGHTING_MAX_AGE_SEC);
+      expect(onDay().unassigned).toBeUndefined();
+    });
+
+    test("taken off since: the same odds, however lately it was seen", () => {
+      lookedUp(HOUR, { withdrawn: true });
+      expect(onDay()).toEqual(never);
+    });
+
+    test("one whose Wi-Fi we never settled keeps the usual odds: it may have Starlink", () => {
+      addFleet(db, "N555UA", "unknown", { aircraftType: "Airbus A321neo" });
+      lookedUp(2 * DAY, { tail: "N555UA" });
+      expect(onDay().unassigned).toBeUndefined();
+    });
+
+    test("seen after a Starlink plane was taken off: the odds of any flight that lost one", () => {
+      takenOff();
+      const inside18 = readAgain();
+      const without = onDay(FLIGHT, TOMORROW, inside18);
+      expect(without.unassigned?.why).toBe("removed");
+      lookedUp(-1);
+      expect(onDay(FLIGHT, TOMORROW, inside18).unassigned).toBeUndefined();
+      expect(onDay(FLIGHT, TOMORROW, NOW + DAY + 2)).toEqual(
+        expect.objectContaining({ unassigned: without.unassigned })
+      );
+    });
+  });
 });
 
-describe("every surface gives the one figure and the one reason", () => {
+describe.each([
+  ["nobody looked it up", false],
+  ["a look-up found a plane without Starlink over a day ago", true],
+])("every surface gives the one figure and the one reason: %s", (_when, oldNo) => {
   let app: ReturnType<typeof createApp>;
   let label: string;
   let note: string;
@@ -348,6 +411,7 @@ describe("every surface gives the one figure and the one reason", () => {
     // On a later day's schedule, as the planner's legs are.
     plan(FLIGHT, 3);
     busy([-7, -6, -5, -4, -3, -2, -1, 0, 1]);
+    if (oldNo) lookedUp(DAY + HOUR);
     const { pred, unassigned } = onDay();
     if (!unassigned) throw new Error("the fixture's flight isn't lowered");
     label = `${Math.round(pred.probability * 100)}%`;
@@ -379,11 +443,13 @@ describe("every surface gives the one figure and the one reason", () => {
       setSystemTime(new Date(now * 1000));
       return readableText(cardOf(await page(DATED)));
     };
-    const chance = /About \d+% chance/;
+    const chance = (said: string) => Number(/About (\d+)% chance/.exec(said)?.[1]);
     const before = await card(due - 60);
     expect(before).toContain("lower than its usual");
     const after = await card(due + 2 * HOUR);
-    expect(after.match(chance)).toEqual(before.match(chance));
+    // From then on the usual odds count an old sighting as the plane that flew.
+    if (oldNo) expect(chance(after)).toBeLessThan(chance(before));
+    else expect(chance(after)).toBe(chance(before));
     expect(after).toContain("lower than its usual");
     expect(after).not.toContain("Check again closer to departure");
   });

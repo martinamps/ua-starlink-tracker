@@ -110,7 +110,7 @@ export interface HeroProps {
   fleetTypes?: () => {
     families: FleetFamily[];
     typeLinks: FleetTypeLink[];
-    /** /fleet's rows that give the airline's own count, as their type pages do. */
+    /** /fleet's rows that give the airline's own count. */
     airlineCounts?: ReadonlyMap<string, AirlineTypeCount>;
   };
 }

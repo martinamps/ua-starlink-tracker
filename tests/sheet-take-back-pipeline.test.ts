@@ -11,6 +11,7 @@ import { AIRLINES } from "../src/airlines/registry";
 import { buildTailPage } from "../src/api/tail-page";
 import {
   getFleetProgressTails,
+  insertPipelineEvents,
   replaceFleetProgressTails,
   updateDatabase,
 } from "../src/database/database";
@@ -42,6 +43,7 @@ const sheetRow = (tail: string) => ({
   OperatedBy: "United Airlines",
 });
 
+/** A row that isn't among `tails` is there, and names another system. */
 const sheetOf = (tails: string[]) =>
   (async () => ({
     totalAircraftCount: 900,
@@ -49,6 +51,7 @@ const sheetOf = (tails: string[]) =>
     fleetStats: STATS,
     modNotes: [],
     sheetOrder: null,
+    readTails: new Set([...KEPT, TAKEN_BACK]),
   })) as unknown as typeof fetchAllSheets;
 
 const pipelineRow = (tail: string) => ({
@@ -130,6 +133,17 @@ describe("a tail the sheet took back", () => {
     );
     expect(pipelineTails(db).sort()).toEqual([BYSTANDER, TAKEN_BACK].sort());
     expect(tailPage(db, TAKEN_BACK).installStatus).not.toBeNull();
+  });
+
+  test("is not told as new when a later read marks it again", async () => {
+    const db = listedAndInPipeline();
+    await runSheetScrape(db, sheetOf(KEPT), undefined, (d, tails) =>
+      refreshPipelineAfterTakeBack(d, tails, async () => {})
+    );
+    expect(pipelineTails(db)).toEqual([BYSTANDER]);
+    const back = { tail: TAKEN_BACK, type_code: "738", segment: "mainline_nb", mod_location: null };
+    expect(insertPipelineEvents(db, "UA", [{ ...back, event: "to_verification" }])).toBe(0);
+    expect(insertPipelineEvents(db, "UA", [{ ...back, event: "entered_mod" }])).toBe(1);
   });
 
   test("a failed re-read drops the row and does not fail the scrape", async () => {
