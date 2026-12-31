@@ -16,6 +16,7 @@ import { monthDay } from "../src/components/ui/format";
 import { departureLocalDate } from "../src/database/assignment-log";
 import { DAY_SEC, isoDateDaysAgo } from "../src/database/sql/windows";
 import { createApp } from "../src/server/app";
+import { isRealIsoDate } from "../src/utils/board-date";
 import { addFleet, addFlight, addPlane, bodyOf, makeFreshDb, readableText, req } from "./helpers";
 
 const UA = SITES.united.canonicalHost;
@@ -29,10 +30,11 @@ const day = (ahead: number) => isoDateDaysAgo(-ahead, now);
 const NOT_YET = (date: string) =>
   `We don't have the ${monthDay(date)} schedule yet. Times and odds are what each flight usually has, so check that it flies that day before you book.`;
 const IN_PART = (date: string) =>
-  `We have only part of the ${monthDay(date)} schedule so far. A flight listed with no plane has its usual time and odds, so check that it flies that day before you book.`;
+  `We have only part of the ${monthDay(date)} schedule so far. A flight with no plane assigned shows its usual time, so check that it flies that day before you book.`;
 const ANY = /schedule (yet|so far)/;
 const NO_DATE =
   "No date chosen, so these are usual times and odds, and a flight may not run every day. Add your date above for that day's flights.";
+const UNREAD = "We couldn't read the date, so this answer is for flights around now.";
 /** Where the first connection is drawn. */
 const CARD = 'class="itin-card';
 
@@ -88,10 +90,13 @@ beforeAll(() => {
        VALUES (?, ?, ?, ?, ?, ?, 20)`
     ).run(fn, o, d, Math.round(hours * 3600), now - 30 * DAY_SEC, now);
   }
-  // Tomorrow is in, on every flight; of the day in part, the nonstop alone.
+  // Tomorrow is in, on every flight; of the fifth day, the nonstop alone, and
+  // of the fourth the first leg of both connections.
   addFlight(db, "N101UA", "UA210", "LAX", at(1, 15), { arrivalAirport: "SFO", lastUpdated: now });
   addFlight(db, "N102UA", "UA220", "SFO", at(1, 17.5), { arrivalAirport: "ORD", lastUpdated: now });
+  addFlight(db, "N102UA", "UA230", "SFO", at(1, 22), { arrivalAirport: "IAD", lastUpdated: now });
   logged("UA600", "N201UA", at(5, 18), ["LAX", "ORD"], 4.2);
+  addFlight(db, "N101UA", "UA210", "LAX", at(4, 15), { arrivalAirport: "SFO", lastUpdated: now });
   addFlight(db, "N5AS", "AS340", "SEA", now + 8 * 3600, {
     arrivalAirport: "PDX",
     airline: "AS",
@@ -148,10 +153,24 @@ describe("the page the server draws", () => {
     expect(text).not.toContain(NOT_YET(day(5)));
   });
 
+  test("a day in part, one leg of a trip on it and the next not: said once, above both", async () => {
+    for (const to of ["ORD", "IAD"]) {
+      const text = await planner("LAX", to, day(4));
+      expectAbove(text, IN_PART(day(4)), [CARD, "Starlink plane assigned", "Usually leaves"]);
+      expect(text).not.toContain(NOT_YET(day(4)));
+    }
+    // The other leg alone, as a nonstop: none of its flights is on the day yet.
+    expectAbove(await planner("SFO", "ORD", day(4)), NOT_YET(day(4)), ["UA220"]);
+  });
+
   test("a day whose schedule is in, and no day at all: no note", async () => {
-    const text = await planner("LAX", "ORD", day(1));
-    expect(text).toContain(CARD);
-    expect(text).not.toMatch(ANY);
+    for (const to of ["ORD", "IAD"]) {
+      const text = await planner("LAX", to, day(1));
+      expect(text).toContain(CARD);
+      expect(text).toContain("Starlink plane assigned");
+      expect(text).not.toContain("Usually leaves");
+      expect(text).not.toMatch(ANY);
+    }
     expect(await planner("LAX", "ORD", "")).not.toMatch(ANY);
   });
 
@@ -193,57 +212,121 @@ describe("the page the server draws", () => {
 
 describe("the rule", () => {
   type Itins = Parameters<typeof scheduleNote>[0];
-  const trip = (...legs: Array<Record<string, unknown>>) => [{ legs }] as unknown as Itins;
+  /** A leg that usually has Starlink, unless it says otherwise. */
+  const trip = (...legs: Array<Record<string, unknown>>) =>
+    [{ legs: legs.map((l) => ({ probability: 0.8, ...l })) }] as unknown as Itins;
   const board = (date: string | null, ...flights: Array<Record<string, unknown>>) =>
     ({ date, flights }) as unknown as RouteFlightBoard;
-  const bare = { assignment: null };
+  const bare = { assignment: null, established: true, probability: 0.8 };
+  const plane = { ...bare, assignment: {} };
+  // Midday in the western US, so that its day and the UTC one are the same.
+  const noon = at(0, 20);
+  const note = (itins: Itins, b: RouteFlightBoard | null, date: string, nowSec = noon) =>
+    scheduleNote(itins, b, date, nowSec);
 
-  test("a leg on the schedule, or known to be missing from it, means that we hold the day", () => {
+  test("every leg on the schedule, or known to be missing from it: we hold the day", () => {
     const date = day(2);
     for (const seen_on_date of [true, false]) {
-      expect(scheduleNote(trip({ date }, { date, seen_on_date }), null, date, now)).toBeNull();
+      expect(note(trip({ date, seen_on_date }), null, date)).toBeNull();
+      expect(
+        note(trip({ date, seen_on_date }, { date, seen_on_date: true }), null, date)
+      ).toBeNull();
     }
-    expect(scheduleNote(trip({ date }, { date }), null, date, now)).toBe(NOT_YET(date));
+    expect(note(trip({ date }, { date }), null, date)).toBe(NOT_YET(date));
+  });
+
+  test("one leg that waits is enough, on any day, whichever trip it is in", () => {
+    for (const ahead of [0, 1, 2, 3, 9]) {
+      const date = day(ahead);
+      const held = { date, seen_on_date: true };
+      expect(note(trip(held, { date }), null, date)).toBe(IN_PART(date));
+      expect(note([...trip(held, held), ...trip({ date }, held)], null, date)).toBe(IN_PART(date));
+    }
+  });
+
+  test("a leg that seldom has Starlink, or has no known time, is no sign of a gap", () => {
+    const date = day(2);
+    const held = { date, seen_on_date: true };
+    expect(note(trip(held, { date, probability: 0.1 }), null, date)).toBeNull();
+    expect(note(trip(held, { probability: 0.8 }), null, date)).toBeNull();
+  });
+
+  test("a waiting leg of the next day names its own day", () => {
+    const held = { date: day(2), seen_on_date: true };
+    expect(note(trip(held, { date: day(3) }), null, day(2))).toBe(IN_PART(day(3)));
   });
 
   test("today's and tomorrow's schedule is in for some of the day's hours", () => {
     for (const near of [0, 1])
-      expect(scheduleNote(trip({ date: day(near) }), null, day(near), now)).toBe(
-        IN_PART(day(near))
-      );
+      expect(note(trip({ date: day(near) }), null, day(near))).toBe(IN_PART(day(near)));
   });
 
-  test("nonstops alone wait for a day beyond any schedule, and a plane on one is part of it", () => {
-    for (const near of [0, 1, 2])
-      expect(scheduleNote([], board(day(near), bare), day(near), now)).toBeNull();
-    expect(scheduleNote([], board(day(3), bare), day(3), now)).toBe(NOT_YET(day(3)));
-    expect(scheduleNote([], board(day(3), bare, { assignment: {} }), day(3), now)).toBeNull();
-    expect(
-      scheduleNote([], board(day(3), { ...bare, usual_probability: 0.9 }), day(3), now)
-    ).toBeNull();
+  test("nonstops alone, none with a plane, wait for a day beyond any schedule", () => {
+    for (const near of [0, 1, 2]) expect(note([], board(day(near), bare), day(near))).toBeNull();
+    expect(note([], board(day(3), bare), day(3))).toBe(NOT_YET(day(3)));
+    // However seldom they have Starlink.
+    expect(note([], board(day(3), { ...bare, probability: 0 }), day(3))).toBe(NOT_YET(day(3)));
+  });
+
+  test("a plane on one nonstop and none on another: in part, from the day after tomorrow", () => {
+    const lowered = { ...bare, usual_probability: 0.9 };
+    for (const known of [plane, lowered]) {
+      for (const near of [0, 1])
+        expect(note([], board(day(near), known, bare), day(near))).toBeNull();
+      for (const far of [2, 3])
+        expect(note([], board(day(far), known, bare), day(far))).toBe(IN_PART(day(far)));
+      expect(note([], board(day(3), known), day(3))).toBeNull();
+    }
+    // Flights that wait for nothing: seldom with Starlink, no odds, seen once,
+    // not on this weekday, no longer flying.
+    for (const other of [
+      { probability: 0.1 },
+      { probability: null },
+      { established: false },
+      { operates_on_date: false },
+      { not_seen_since: day(-5) },
+    ])
+      expect(note([], board(day(3), plane, { ...bare, ...other }), day(3))).toBeNull();
+  });
+
+  test("in the evening of the western US, tomorrow is still tomorrow", () => {
+    // 02:00 UTC: there the day before, so day(1) is the day after tomorrow.
+    const evening = at(0, 2);
+    expect(note([], board(day(0), plane, bare), day(0), evening)).toBeNull();
+    expect(note([], board(day(1), plane, bare), day(1), evening)).toBe(IN_PART(day(1)));
+    expect(note(trip({ date: day(0) }), null, day(0), evening)).toBe(IN_PART(day(0)));
+    expect(note(trip({ date: day(1) }), null, day(1), evening)).toBe(NOT_YET(day(1)));
   });
 
   test("a list for no day says so, whatever it lists; nothing listed has no note", () => {
     for (const b of [null, board(null)]) {
-      expect(scheduleNote([], b, "", now)).toBeNull();
-      expect(scheduleNote(trip({}), b, "", now)).toBe(NO_DATE);
+      expect(note([], b, "")).toBeNull();
+      expect(note(trip({}), b, "")).toBe(NO_DATE);
     }
     for (const trips of [[], trip({})]) {
-      expect(scheduleNote(trips, board(null, bare), "", now)).toBe(NO_DATE);
+      expect(note(trips, board(null, bare), "")).toBe(NO_DATE);
     }
   });
 
   test("a searched day is never called no day, where neither the board nor a leg names it", () => {
-    expect(scheduleNote([], null, day(9), now)).toBeNull();
-    expect(scheduleNote([], board(day(9)), day(9), now)).toBeNull();
-    expect(scheduleNote(trip({}), null, day(9), now)).toBeNull();
+    expect(note([], null, day(9))).toBeNull();
+    expect(note([], board(day(9)), day(9))).toBeNull();
+    expect(note(trip({}), null, day(9))).toBeNull();
   });
 });
 
 /** The browser's own search, against a stand-in for the few DOM calls it makes. */
 describe("a search sent from the form", () => {
-  async function send(o: string, d: string, date: string, lost?: string) {
+  /** `lost`: an address whose request fails. `link`: the page's own address,
+   * searched on arrival where the server drew no answer; else the form is sent. */
+  async function send(
+    o: string,
+    d: string,
+    date: string,
+    { lost, badInput = false, link }: { lost?: string; badInput?: boolean; link?: string } = {}
+  ) {
     let submit: ((e: { preventDefault(): void }) => void) | undefined;
+    let boxed = date;
     const el = (id: string, value = "") => ({
       id,
       dataset: {} as Record<string, string>,
@@ -260,30 +343,45 @@ describe("a search sent from the form", () => {
       scrollIntoView() {},
     });
     const els: Record<string, ReturnType<typeof el>> = {
-      "route-form": { ...el("route-form"), dataset: { drawn: "" } },
+      "route-form": { ...el("route-form"), dataset: link ? {} : { drawn: "" } },
       "route-results": el("route-results"),
       "route-flights": el("route-flights"),
       "airport-status": el("airport-status"),
       origin: el("origin", o),
       destination: el("destination", d),
-      "travel-date": el("travel-date", date),
+      // As a browser keeps it: a value that is no date is dropped.
+      "travel-date": Object.defineProperty(
+        { ...el("travel-date", date), validity: { badInput } },
+        "value",
+        {
+          get: () => boxed,
+          set: (v: string) => {
+            boxed = isRealIsoDate(v) ? v : "";
+          },
+        }
+      ),
     };
     const g = globalThis as Record<string, unknown>;
     const before = { document: g.document, window: g.window, fetch: g.fetch, history: g.history };
     g.document = { getElementById: (id: string) => els[id] ?? null };
     g.window = {
-      location: { search: "" },
+      location: { search: link ?? "" },
       innerHeight: 844,
       matchMedia: () => ({ matches: false }),
     };
-    g.history = { replaceState() {} };
+    let address = "";
+    g.history = {
+      replaceState: (_state: unknown, _title: string, to: string) => {
+        address = to;
+      },
+    };
     g.fetch = async (url: string) => {
       if (lost && url.startsWith(lost)) throw new TypeError("Failed to fetch");
       return app.dispatch(req(url, UA));
     };
     try {
       wireRoutePlanner();
-      submit?.({ preventDefault() {} });
+      if (!link) submit?.({ preventDefault() {} });
       for (let i = 0; i < 200 && !els["airport-status"].textContent; i++) await Bun.sleep(10);
     } finally {
       Object.assign(g, before);
@@ -292,6 +390,7 @@ describe("a search sent from the form", () => {
       board: readableText(els["route-flights"].innerHTML),
       plan: readableText(els["route-results"].innerHTML),
       said: els["airport-status"].textContent,
+      address,
     };
   }
 
@@ -310,6 +409,11 @@ describe("a search sent from the form", () => {
 
   test("a day in part, and one that is in", async () => {
     expectAbove((await send("LAX", "ORD", day(5))).board, IN_PART(day(5)), ["Nonstop flights"]);
+    const trips = await send("LAX", "IAD", day(4));
+    expect(trips.board).toBe(dateNoteHtml(IN_PART(day(4))));
+    expect(trips.plan).toContain("Starlink plane assigned");
+    expect(trips.plan).toContain("Usually leaves");
+    expect(trips.said).toStartWith(IN_PART(day(4)));
     const near = await send("LAX", "ORD", day(1));
     expect(near.plan).toContain(CARD);
     expect(`${near.board} ${near.plan} ${near.said}`).not.toMatch(ANY);
@@ -333,13 +437,38 @@ describe("a search sent from the form", () => {
 
   test("the list of nonstops lost: the line stands on the trips alone, and only without a date", async () => {
     const board = "/api/route-flights";
-    const undated = await send("LAX", "IAD", "", board);
+    const undated = await send("LAX", "IAD", "", { lost: board });
     expect(undated.plan).toContain(CARD);
     expect(undated.board).toContain("We couldn't get the list of nonstops");
     expectAbove(undated.board, NO_DATE, []);
-    const dated = await send("LAX", "IAD", day(1), board);
+    const dated = await send("LAX", "IAD", day(1), { lost: board });
     expect(dated.plan).toContain(CARD);
     expect(dated.board).toContain("We couldn't get the list of nonstops");
     expect(`${dated.board} ${dated.said}`).not.toContain("No date chosen");
+  });
+
+  test("a date that can't be read is said to be unread, never not chosen", async () => {
+    const half = await send("LAX", "ORD", "", { badInput: true });
+    expectAbove(half.board, UNREAD, ["Nonstop flights", "UA600"]);
+    expect(half.said).toStartWith(UNREAD);
+    const trips = await send("LAX", "IAD", "", {
+      link: "?origin=LAX&destination=IAD&date=2027-02-30",
+    });
+    expect(trips.board).toBe(dateNoteHtml(UNREAD).replace("&#39;", "'"));
+    expect(trips.plan).toContain(CARD);
+    for (const a of [half, trips]) {
+      expect(`${a.board} ${a.plan} ${a.said}`).not.toContain("No date chosen");
+      expect(a.address).not.toContain("date=");
+    }
+  });
+
+  test("a link with no date, and one with a date that is used, keep their own words", async () => {
+    const none = await send("LAX", "IAD", "", { link: "?origin=LAX&destination=IAD" });
+    expect(none.board).toBe(dateNoteHtml(NO_DATE).replace("&#39;", "'"));
+    const dated = await send("LAX", "IAD", "", {
+      link: `?origin=LAX&destination=IAD&date=${day(4)}`,
+    });
+    expect(dated.board).toBe(dateNoteHtml(IN_PART(day(4))));
+    expect(dated.address).toContain(`date=${day(4)}`);
   });
 });
