@@ -147,4 +147,11 @@ describe("hub pages", () => {
       expect(readableText(text), path).toContain("Complete (first eight 787s)");
     }
   });
+
+  test("WestJet's description in search is whole: it holds what the airline called its Wi-Fi", async () => {
+    const { text } = await bodyOf(app, "/airlines/westjet", HUB);
+    const description = text.match(/<meta name="description" content="([^"]*)"/)?.[1] ?? "";
+    expect(description).toMatch(/^WestJet says its Wi-Fi presented by TELUS is on 100-plus 737s /);
+    expect(description).toMatch(/its October 9, 2025 release called it powered by Starlink\.$/);
+  });
 });

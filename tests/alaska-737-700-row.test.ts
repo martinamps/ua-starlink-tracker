@@ -1,0 +1,307 @@
+// Alaska's charts to Dec 1, 2026 had no row for its 737-700s. The reader
+// skipped a row it didn't know with a log line alone, so a chart that gained
+// one would have left every total short while the pages went on saying that
+// Alaska's chart leaves the type out. The row is now read, and a row for a
+// type we can't place keeps the last good chart instead.
+
+import type { Database } from "bun:sqlite";
+import { afterAll, describe, expect, setSystemTime, test } from "bun:test";
+import { SITES } from "../src/airlines/registry";
+import { programmeHeadlineWithChart } from "../src/database/airline-count";
+import { logResolvedAssignments } from "../src/database/assignment-log";
+import { CHART_MAX_MONTHLY_GAIN } from "../src/database/chart-bounds";
+import { getChartHistory, getFleetProgress, refreshFleetMeta } from "../src/database/database";
+import { runAlaskaTrackerSync } from "../src/scripts/alaska-tracker";
+import { createApp } from "../src/server/app";
+import { makeSyntheticDb, mcpTool, readableText, req } from "./helpers";
+
+const AS_HOST = SITES.alaska.canonicalHost;
+const HUB_HOST = SITES.airline.canonicalHost;
+afterAll(() => setSystemTime());
+
+type Rows = Array<[type: string, connected: string, pending: string]>;
+// Alaska's chart of Dec 1, 2026, beside the fleet list of that month.
+const DEC: Rows = [
+  ["Embraer 175", "93", "Update complete"],
+  ["Boeing 737-800", "-", "59"],
+  ["Boeing 737-8 MAX", "12", "8"],
+  ["Boeing 737-900 ER", "-", "79"],
+  ["Boeing 737-9 MAX", "24", "56"],
+  ["Airbus A321-200neo", "18", "Update complete"],
+  ["Airbus A330", "24", "Update complete"],
+  ["Boeing 787 Dreamliner", "-", "6"],
+];
+const max9 = (connected: number): Rows =>
+  DEC.map((r) => (r[0].includes("9 MAX") ? [r[0], `${connected}`, `${80 - connected}`] : r));
+const JAN = max9(36);
+const ROSTER: Array<[string, number, string, "AS" | "HA" | "UA", string]> = [
+  ["Embraer E175LR", 93, "6", "AS", "horizon"],
+  ["Boeing 737-800", 59, "5", "AS", "mainline"],
+  ["Boeing 737 MAX 8", 20, "8", "AS", "mainline"],
+  ["Boeing 737-990ER", 79, "4", "AS", "mainline"],
+  ["Boeing 737 MAX 9", 80, "9", "AS", "mainline"],
+  ["Boeing 737-790", 11, "7", "AS", "mainline"],
+  ["Boeing 787-9 Dreamliner", 6, "1", "AS", "mainline"],
+  ["Airbus A321-271N", 18, "2", "HA", "mainline"],
+  ["Airbus A330-243", 24, "3", "HA", "mainline"],
+  // For the page that sets Alaska beside United.
+  ["Boeing 737-824", 12, "10", "UA", "mainline"],
+];
+
+const chartHtml = (rows: Rows, asOf: string) =>
+  `<p>This chart was last updated on ${asOf}.</p>
+<table aria-label="Starlink tracker"><thead><tr><th>Aircraft type</th><th>Connected</th><th>Pending update</th></tr></thead>
+<tbody>${rows.map((r) => `<tr>${r.map((c) => `<td>${c}</td>`).join("")}</tr>`).join("")}</tbody></table>`;
+
+const at = (iso: string) => setSystemTime(new Date(iso));
+const nowSec = () => Math.floor(Date.now() / 1000);
+
+/** The database on the day December's chart was read. */
+async function december(): Promise<Database> {
+  at("2026-12-02T12:00:00Z");
+  const db = makeSyntheticDb();
+  const seen = Date.parse("2026-06-01T12:00:00Z") / 1000;
+  const q = db.query(
+    `INSERT INTO united_fleet (tail_number, aircraft_type, first_seen_source, first_seen_at, last_seen_at, fleet, starlink_status, airline)
+     VALUES (?, ?, 'fr24', ?, ?, ?, 'unknown', ?)`
+  );
+  for (const [type, n, prefix, airline, fleet] of ROSTER)
+    for (let i = 0; i < n; i++)
+      q.run(
+        `N${prefix}${String(i).padStart(2, "0")}${airline}`,
+        type,
+        seen,
+        nowSec(),
+        fleet,
+        airline
+      );
+  expect(await readChart(db, DEC, "December 1, 2026")).toMatchObject({ outcome: "success" });
+  return db;
+}
+
+const readChart = (db: Database, rows: Rows, asOf: string) =>
+  runAlaskaTrackerSync(db, async () => chartHtml(rows, asOf));
+
+/** December's database after January's chart was read on Jan 6, 2027. */
+async function january(rows: Rows) {
+  const db = await december();
+  at("2027-01-06T12:00:00Z");
+  const result = await readChart(db, rows, "January 5, 2027");
+  refreshFleetMeta(db, "AS");
+  // AS710: three lookups, a 737-700 each time.
+  for (const [i, days] of [9, 5, 2].entries()) {
+    const dep = nowSec() - days * 86400;
+    const leg = { origin: "SEA", destination: "LAX", departure_time: dep };
+    logResolvedAssignments(
+      db,
+      ["AS"],
+      "AS710",
+      [{ tail_number: `N70${i}AS`, arrival_time: dep + 3 * 3600, ...leg }],
+      nowSec()
+    );
+  }
+  db.query(
+    `INSERT INTO flight_routes (flight_number, origin, destination, duration_sec, first_seen_at, last_seen_at, seen_count)
+     VALUES ('AS710', 'SEA', 'LAX', 10800, ?, ?, 3)`
+  ).run(nowSec() - 9 * 86400, nowSec() - 2 * 86400);
+  return { db, result };
+}
+
+const lead = (db: Database) => {
+  const c = programmeHeadlineWithChart(db, "AS")?.airlineCount;
+  return c ? `${c.connected} of ${c.total}, ${c.asOf}` : null;
+};
+
+/** What each surface says, by name: Alaska's site, the hub, and assistants. */
+async function surfaces(db: Database): Promise<Record<string, string>> {
+  const app = createApp(db);
+  const out: Record<string, string> = {};
+  const pages: Array<[string, string]> = [
+    [AS_HOST, "/"],
+    [AS_HOST, "/fleet"],
+    [AS_HOST, "/timeline"],
+    [AS_HOST, "/llms.txt"],
+    [AS_HOST, "/check-flight/AS710"],
+    [HUB_HOST, "/"],
+    [HUB_HOST, "/airlines"],
+    [HUB_HOST, "/airlines/alaska"],
+    [HUB_HOST, "/compare/alaska-vs-united"],
+    [HUB_HOST, "/llms.txt"],
+  ];
+  const site = (host: string) => (host === AS_HOST ? "alaska" : "hub");
+  for (const [host, path] of pages) {
+    const r = await app.dispatch(req(path, host, { headers: { Accept: "text/html" } }));
+    expect(r.status, path).toBe(200);
+    out[`${site(host)} ${path}`] = readableText(
+      (await r.text()).replace(/<style[\s\S]*?<\/style>/g, " ")
+    )
+      .replace(/<[^>]+>/g, " ")
+      .replace(/\s+/g, " ")
+      .replace(/ (?=['.,:])/g, "");
+  }
+  for (const host of [AS_HOST, HUB_HOST]) {
+    for (const [tool, args] of [
+      ["get_fleet_stats", {}],
+      ["get_airline_starlink_status", { airline: "Alaska" }],
+      ["check_flight", { flight_number: "AS710", date: "2027-01-26" }],
+      ["predict_flight_starlink", { flight_number: "AS710" }],
+    ] as Array<[string, Record<string, unknown>]>) {
+      out[`${site(host)} ${tool}`] = (await mcpTool(app, host, tool, args)).text;
+    }
+  }
+  return out;
+}
+
+const LEFT_OUT =
+  /leaves that type out|leaves out (?:the|our)(?: \d+)?(?: of type)?(?: Boeing)? 737-700|no line for the 737-700/;
+const WHERE_LEFT_OUT = [
+  "alaska /",
+  "alaska /llms.txt",
+  "alaska /check-flight/AS710",
+  "hub /airlines",
+  "hub /airlines/alaska",
+  "hub /compare/alaska-vs-united",
+  "hub /llms.txt",
+  "alaska get_fleet_stats",
+  "hub get_fleet_stats",
+  "alaska check_flight",
+  "hub check_flight",
+];
+
+describe("a chart with a row for the 737-700", () => {
+  test("without the row, the pages go on saying that the chart leaves the type out", async () => {
+    const { db, result } = await january(JAN);
+    expect(result).toMatchObject({ outcome: "success", rejected: null });
+    expect(lead(db)).toBe("183 of 379, 2027-01-05");
+    const said = await surfaces(db);
+    for (const where of WHERE_LEFT_OUT) expect(said[where], where).toMatch(LEFT_OUT);
+    // The answer on why the two counts differ, typed once for good before.
+    expect(said["alaska /"]).toContain(
+      "Alaska's list leaves out the 737-700s, which stay on our fleet list as not having Starlink. Our list can also differ"
+    );
+    expect(said["alaska /llms.txt"]).toContain(
+      "no 737-800, 737-900 or 787 is connected yet. We know of no Alaska 737-700 with Starlink; Alaska's chart leaves that type out."
+    );
+    expect(said["alaska /timeline"]).not.toContain("737-700");
+    db.close();
+  });
+
+  // [the row, the whole count, Alaska's own aircraft alone, tails settled]
+  test.each<[string, string, number, number, number]>([
+    ["-", "11", 0, 11, 0],
+    ["2", "9", 2, 11, 0],
+    ["11", "Update complete", 11, 11, 11],
+  ])(
+    "%s connected, %s pending: counted, and nothing says it is left out",
+    async (connected, pending, n, total, settled) => {
+      const { db, result } = await january([...JAN, ["Boeing 737-700", connected, pending]]);
+      expect(result).toMatchObject({ outcome: "success", rejected: null, settled });
+      expect(lead(db)).toBe(`${183 + n} of 390, 2027-01-05`);
+      expect(getFleetProgress(db, "AS").find((r) => r.type_code === "73G")).toMatchObject({
+        segment: "mainline_nb",
+        total,
+        starlink_complete: n,
+      });
+
+      const said = await surfaces(db);
+      for (const [where, text] of Object.entries(said)) {
+        expect(text, where).not.toMatch(LEFT_OUT);
+        expect(text, where).not.toContain("We know of no Alaska 737-700");
+        // December's total stands only where it is dated as December's.
+        if (where !== "alaska /timeline")
+          expect(text, where).not.toMatch(/\b379\b(?! aircraft equipped when)/);
+      }
+      for (const where of ["alaska /", "alaska /fleet", "alaska /timeline", "alaska /llms.txt"])
+        expect(said[where], where).toMatch(new RegExp(`${183 + n} of (the )?390`));
+      for (const where of ["hub /airlines", "hub /airlines/alaska", "hub get_fleet_stats"])
+        expect(said[where], where).toContain(`${141 + n} of 348`);
+
+      // The line on Alaska's rollout calls the type unconnected only at 0.
+      for (const where of ["alaska /llms.txt", "hub /llms.txt", "hub get_fleet_stats"])
+        expect(said[where], where).toContain(
+          n === 0
+            ? "no 737-700, 737-800, 737-900 or 787 is connected yet."
+            : "no 737-800, 737-900 or 787 is connected yet."
+        );
+      // Alaska's own facts are led by this chart, not by December's typed one.
+      for (const where of ["hub /airlines/alaska", "hub get_airline_starlink_status"]) {
+        expect(said[where], where).toContain("On Alaska's January 5, 2027 tracker, ");
+        expect(said[where], where).toContain(`Its rows add up to ${183 + n} of 390 aircraft.`);
+      }
+      // By type: the fleet page's row, and the timeline's.
+      expect(said["alaska /fleet"]).toContain(`737-700 ${n} / ${total}`);
+      expect(said["alaska /timeline"]).toContain(
+        `737-700 not stated not stated not stated ${n} of ${total}`
+      );
+      if (n < total) {
+        for (const where of ["alaska check_flight", "hub predict_flight_starlink"])
+          expect(said[where], where).toContain(
+            `counts ${n || "none"} of its 11 Boeing 737-700s as connected`
+          );
+      }
+      db.close();
+    }
+  );
+
+  test("where Alaska counts more than we name, the type's row is Alaska's count, on home too", async () => {
+    const { db } = await january([...JAN, ["Boeing 737-700", "2", "9"]]);
+    const said = await surfaces(db);
+    for (const where of ["alaska /", "alaska /fleet"])
+      expect(said[where], where).toContain("737-700 2 / 11 · 18% per Alaska");
+    expect(said["alaska /"]).not.toContain("None named by tail yet: 737-700");
+    // It has no page of its own to agree with.
+    expect(said["alaska /fleet"]).toContain(
+      "The 737 MAX 9, 737 MAX 8 and 737-700 rows give Alaska's own counts (Jan 5, 2027). Alaska doesn't say"
+    );
+    db.close();
+  });
+
+  test("the whole type done at once, in a month of twice the fastest pace, is no jump", async () => {
+    const db = await december();
+    at("2027-01-06T12:00:00Z");
+    const limit = Math.floor((CHART_MAX_MONTHLY_GAIN * 35) / 31);
+    const rest = limit - 11;
+    // 20 connected in the 36 days to Dec 1 is the fastest Alaska has gone.
+    expect(rest).toBeGreaterThan((1.7 * 20 * 35) / 36);
+    const rows: Rows = [...max9(24 + rest), ["Boeing 737-700", "11", "Update complete"]];
+    expect((await readChart(db, rows, "January 5, 2027")).rejected).toBeNull();
+    expect(lead(db)).toBe(`${171 + limit} of 390, 2027-01-05`);
+    db.close();
+  });
+});
+
+describe("a chart with a row for a type we can't place", () => {
+  const MAX10: Rows[number] = ["Boeing 737-10 MAX", "1", "4"];
+
+  test("keeps the last good chart, dated, and every page as it was", async () => {
+    const db = await december();
+    at("2027-01-06T12:00:00Z");
+    refreshFleetMeta(db, "AS");
+    const before = { rows: getFleetProgress(db, "AS"), said: await surfaces(db) };
+    const result = await readChart(db, [...JAN, MAX10], "January 5, 2027");
+    expect(result).toMatchObject({ outcome: "error", rejected: "type_unknown", settled: 0 });
+    expect(getFleetProgress(db, "AS")).toEqual(before.rows);
+    expect(lead(db)).toBe("171 of 379, 2026-12-01");
+    expect(await surfaces(db)).toEqual(before.said);
+    db.close();
+  });
+
+  test("is never stored half read, not even where no good chart is left to keep", async () => {
+    const db = await december();
+    db.run("DELETE FROM fleet_progress WHERE airline = 'AS'");
+    at("2027-01-06T12:00:00Z");
+    expect((await readChart(db, [...JAN, MAX10], "January 5, 2027")).rejected).toBe("type_unknown");
+    expect(getFleetProgress(db, "AS")).toEqual([]);
+    expect(getChartHistory(db, "AS").map((r) => r.chart_date)).not.toContain("2027-01-05");
+    for (const [where, text] of Object.entries(await surfaces(db)))
+      expect(text, where).not.toMatch(LEFT_OUT);
+    db.close();
+  });
+
+  test("a row that adds up the others is no type, and stops nothing", async () => {
+    const { db, result } = await january([...JAN, ["Total", "183", "196"]]);
+    expect(result).toMatchObject({ outcome: "success", rejected: null });
+    expect(lead(db)).toBe("183 of 379, 2027-01-05");
+    db.close();
+  });
+});

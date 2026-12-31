@@ -492,7 +492,8 @@ describe("the rollout note's 'none connected yet' follows the stored chart", () 
 
   // Alaska's chart has no row for its 737-700s, so "none is connected yet" isn't
   // its word on them: the line gives ours, that we know of none, and the reason.
-  const LEFT_OUT = /We know of no 737-700 with Starlink; Alaska's chart leaves that type out\./;
+  const LEFT_OUT =
+    /We know of no Alaska 737-700 with Starlink; Alaska's chart leaves that type out\./;
 
   test("the 737-700, which the chart leaves out, is said to be unknown to us, on every surface", async () => {
     const db = await fleet([12, 4, 0, 0, 0]);
@@ -503,7 +504,7 @@ describe("the rollout note's 'none connected yet' follows the stored chart", () 
     }
     name(db, "N300AS", "Boeing 737-700");
     for (const [where, text] of Object.entries(await surfaces(db)))
-      expect(text, where).not.toMatch(/We know of no 737-700/);
+      expect(text, where).not.toMatch(/We know of no Alaska 737-700/);
   });
 
   test("a chart past its headline age says nothing of any type", async () => {

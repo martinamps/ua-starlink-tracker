@@ -3389,7 +3389,7 @@ const LISTED_BY_TYPE = /_seed$|^type_deterministic$/;
 function namedTailDays(ctx: RequestContext): ChartTimelineNamed {
   const cfg = siteAirline(ctx.site);
   const short = new Map(aircraftPagesFor(cfg.code).map((d) => [d.family, d.short]));
-  const typeOf = (raw: string) => short.get(normalizeAircraftType(raw)) ?? raw;
+  const typeOf = (raw: string) => short.get(normalizeAircraftType(raw)) ?? aircraftName(raw);
   const byDay = new Map<string, Array<{ tail: string; type: string }>>();
   const byType: string[] = [];
   const planes = ctx.reader.getStarlinkPlanes();
@@ -9062,9 +9062,11 @@ function servedAircraftAnswers(
  * here, so the row and the page give one number: /fleet's bars, its chips,
  * its cards and its ItemList, home's by-type block, and each type page's list
  * of the others. Elsewhere a row's count is the page's too: the tails named
- * here. /fleet passes the answers its chips already read, so chips and rows
- * share one pass; other callers read only for an airline that publishes
- * figures of its own.
+ * here. A type the airline charts and we have no page for (Alaska's 737-700)
+ * reads the chart's line wherever that counts more than we name, so its row
+ * agrees with the rows beside it and the sentences above them. /fleet passes
+ * the answers its chips already read, so chips and rows share one pass; other
+ * callers read only for an airline that publishes figures of its own.
  */
 function typeAirlineCounts(
   ctx: RequestContext,
@@ -9093,6 +9095,18 @@ function typeAirlineCounts(
       owner,
       asOf: answer.official.asOf,
       rosterShort: answer.rosterShort,
+    });
+  }
+  const charted = ctx.reader.getProgrammeHeadline()?.chartTypes;
+  for (const t of charted?.types ?? []) {
+    if (t.segment === "partner" || aircraftPageForFamily(cfg.code, t.family)) continue;
+    if (!charted || t.connected <= t.ours.equipped) continue;
+    out.set(t.family, {
+      count: t.connected,
+      total: t.total,
+      owner,
+      asOf: charted.asOf,
+      rosterShort: t.connected > t.ours.total,
     });
   }
   return out;
