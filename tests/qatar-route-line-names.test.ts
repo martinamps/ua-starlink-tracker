@@ -6,7 +6,7 @@
 import { afterEach, describe, expect, setSystemTime, test } from "bun:test";
 import { SITES } from "../src/airlines/registry";
 import { qatarEquipmentToWifi } from "../src/api/qatar-status";
-import { upsertQatarSchedule } from "../src/database/database";
+import { upsertQatarEquipmentHistory, upsertQatarSchedule } from "../src/database/database";
 import { createApp } from "../src/server/app";
 import { makeFreshDb, mcpTool, utc } from "./helpers";
 
@@ -17,7 +17,8 @@ const NOW = "2026-12-31T18:00:00Z";
 async function routeLine(
   flights: Record<string, ReadonlyArray<string | null>>,
   tool = "predict_route_starlink",
-  status: (flight: string, day: number) => string = () => "SCHEDULED"
+  status: (flight: string, day: number) => string = () => "SCHEDULED",
+  { to = "LHR", flown = {} }: { to?: string; flown?: Record<string, ReadonlyArray<string>> } = {}
 ): Promise<string> {
   setSystemTime(new Date(NOW));
   const db = makeFreshDb();
@@ -29,7 +30,7 @@ async function routeLine(
         flight_number: flight,
         scheduled_date: date,
         departure_airport: "DOH",
-        arrival_airport: "LHR",
+        arrival_airport: to,
         departure_time: dep,
         arrival_time: dep + 7 * 3600,
         equipment_code: code,
@@ -39,7 +40,31 @@ async function routeLine(
       });
     }
   }
-  const { text } = await mcpTool(createApp(db), HUB, tool, { origin: "DOH", destination: "LHR" });
+  // Past days, each first published on an A350-900 four days ahead, and flown
+  // on the code given.
+  for (const [flight, codes] of Object.entries(flown)) {
+    for (const [i, code] of codes.entries()) {
+      const dep = utc("2026-12-30T06:00:00Z") - i * 86400;
+      const date = new Date(dep * 1000).toISOString().slice(0, 10);
+      const leg = {
+        flight_number: flight,
+        departure_airport: "DOH",
+        service_date: date,
+        arrival_airport: to,
+        departure_time: dep,
+        arrival_time: dep + 7 * 3600,
+        equipment_code: "359",
+        flight_status: "SCHEDULED",
+        fetch_origin: "DOH",
+        fetch_destination: to,
+        fetch_date: date,
+      };
+      upsertQatarEquipmentHistory(db, leg, dep - 4 * 86400);
+      const landed = { ...leg, equipment_code: code, flight_status: "ARRIVED" };
+      upsertQatarEquipmentHistory(db, landed, dep + 8 * 3600);
+    }
+  }
+  const { text } = await mcpTool(createApp(db), HUB, tool, { origin: "DOH", destination: to });
   return text.split("\n").find((l) => l.startsWith("- **Qatar Airways**")) ?? "";
 }
 
@@ -73,10 +98,10 @@ describe("the flight numbers in the assistants' Qatar route line", () => {
     );
   });
 
-  test("a number fitted on some days says on how many", async () => {
+  test("a number fitted on some days says what its other days fly", async () => {
     const line = await routeLine({ QR5: ["359", "388", "359"], QR9: ["359", "789", null] });
     expect(names(line)).toStartWith(
-      "On a fitted type only some days: QR5 (2 of 3 departures), QR9 (1 of 3 departures)."
+      "On a fitted type only some days: QR5 (A350-900 on 2 of 3 departures; A380-800, without Starlink, on 1), QR9 (A350-900 on 1 of 3 departures; 787-9 or unknown type, not confirmed, on 2)."
     );
     expect(line).not.toContain("Flights on a fitted type:");
   });
@@ -109,6 +134,36 @@ describe("the flight numbers in the assistants' Qatar route line", () => {
     );
     expect(line).toContain("1 of 1 scheduled departures");
     expect(names(line)).toBe("Flights on a fitted type: QR1.");
+  });
+
+  test("a number whose aircraft Qatar often changes is never in the fitted list", async () => {
+    const often = ["388", "388", "359", "359", "359", "359", "359", "359"];
+    const line = await routeLine(
+      { QR1: ["359", "359"], QR7: ["359", "359"], QR9: ["789", "359"] },
+      undefined,
+      undefined,
+      { flown: { QR1: often.map(() => "359"), QR7: often, QR9: often } }
+    );
+    expect(names(line)).toStartWith(
+      "Flights on a fitted type: QR1. Scheduled on a fitted type that Qatar often changes before departure: QR7 (A350-900; changed on 2 of its last 8 flown days), QR9 (A350-900 on 1 of 2 departures; 787-9, not confirmed, on 1; changed on 2 of its last 8 flown days)."
+    );
+  });
+
+  test("such a number is a plain one where check_flight still says yes, a day ahead", async () => {
+    const flown = { QR7: ["388", "388", "359", "359", "359", "359", "359", "359"] };
+    // January 1 is tomorrow in Doha: two days out begins on the second.
+    const line = await routeLine({ QR7: ["359"] }, undefined, undefined, { flown });
+    expect(names(line)).toBe("Flights on a fitted type: QR7.");
+  });
+
+  test("a route to India says Starlink doesn't work there, unless no plane has it", async () => {
+    const india = "Starlink doesn't work over India";
+    const to = { to: "DEL" };
+    for (const codes of [["359"], ["789"], ["388", "359"]]) {
+      expect(await routeLine({ QR570: codes }, undefined, undefined, to)).toContain(india);
+    }
+    expect(await routeLine({ QR570: ["388"] }, undefined, undefined, to)).not.toContain(india);
+    expect(await routeLine({ QR1: ["359"] })).not.toContain("Starlink doesn't work");
   });
 
   test("a long list says how many numbers it leaves out", async () => {
