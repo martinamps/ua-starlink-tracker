@@ -269,6 +269,18 @@ describe("the assistants' table for a number that moved", () => {
     expect(text).not.toContain("based on last seen route");
   });
 
+  test("a plane that turned back names no route", async () => {
+    network();
+    flownOnOld(PLAIN);
+    db.query(
+      `INSERT INTO adsb_flight_draws (flight_number, tail_number, first_seen, last_seen, origin, destination)
+       VALUES (?, ?, ?, ?, 'SFO', 'SFO')`
+    ).run(FN, PLAIN, at(0, 17), at(0, 18));
+    const text = await predict({ date: date(4) });
+    expect(ownRoutes(text)).toEqual([OLD]);
+    expect(text).toContain(unsure(OLD));
+  });
+
   test("changes nothing where the airline moved no numbers", async () => {
     network(false);
     flownOnOld(PLAIN);
@@ -320,6 +332,20 @@ describe("once the log's week no longer shows the move", () => {
     const text = await predict({ date: date(9) });
     expect(ownRoutes(text)).toEqual([OLD]);
     expect(text).toContain(unsure(OLD));
+  });
+
+  test("of its new routes, leaves out one it flew only on the day of the move", () => {
+    network();
+    flownOnOld(PLAIN);
+    log(FN, "DEN-JAX", at(0, 14), PLAIN);
+    for (let d = 1; d <= 12; d++) log(FN, NEW, at(d, 14), PLAIN);
+    const on = (held: string[]) => pairsOnDate(reader(), FN, held, date(15), now);
+    daysAfter(3);
+    expect(on([NEW])).toEqual([NEW, "DEN-JAX"]);
+    daysAfter(12);
+    expect(on([NEW])).toEqual([NEW]);
+    // Where none of them is held, all the ones known since the move.
+    expect(on([OLD]).toSorted()).toEqual(["DEN-JAX", NEW]);
   });
 
   test("a flight from before it is still on the old route, one since on the new", () => {

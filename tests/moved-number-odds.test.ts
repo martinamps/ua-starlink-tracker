@@ -427,6 +427,46 @@ describe("a number that has left every route we hold", () => {
     expect(now0().new_route_since).toBeUndefined();
   });
 
+  test("a route it flew in an older timetable and got back is new again", async () => {
+    goneSinceYesterday();
+    // First held in summer; the flight since the move stamps the same row.
+    cached(NEW, at(-150, 14), at(0, 14));
+    log(FN, NEW, at(0, 14), WITHOUT[0]);
+    expect(now0()).toMatchObject({ n_observations: 1, new_route_since: date(-1) });
+    expect((await get(`/check-flight/${FN}`)).text).toContain(
+      `These odds rest on the one flight ${onLeg}.`
+    );
+    // Back on the route that the move took from it, it is priced as any other.
+    log(FN, OLD, at(1, 17), STARLINK);
+    expect(now0().new_route_since).toBeUndefined();
+  });
+
+  test("a route it was seen on just before the move is not, though only the cache names it", () => {
+    goneSinceYesterday();
+    cached(NEW, at(-150, 14), at(0, 14));
+    log(FN, NEW, at(0, 14), WITHOUT[0]);
+    // At an airport that its other route doesn't have.
+    sighted("-DFW", at(-4, 14), WITHOUT[1]);
+    expect(now0().new_route_since).toBeUndefined();
+  });
+
+  test("a sighting that fits its other route too is no word of this one", () => {
+    goneSinceYesterday();
+    const sameOrigin = "SFO-DFW";
+    cached(sameOrigin, at(-150, 14), at(0, 14));
+    log(FN, sameOrigin, at(0, 14), WITHOUT[0]);
+    sighted("SFO-", at(-4, 17), STARLINK);
+    expect(now0().new_route_since).toBe(date(-1));
+  });
+
+  test("with no flight known from just before, the cache's routes stand", () => {
+    network(-1);
+    cached(OLD, at(-150, 17), at(-4, 17));
+    cached(NEW, at(-150, 14), at(0, 14));
+    log(FN, NEW, at(0, 14), WITHOUT[0]);
+    expect(now0().new_route_since).toBeUndefined();
+  });
+
   test("a number that kept its route keeps its odds, whatever else it flew", () => {
     network(-1);
     for (let d = -7; d <= 0; d++) log(FN, OLD, at(d, 17), STARLINK);
