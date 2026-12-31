@@ -391,6 +391,90 @@ describe("a row without a count of its own", () => {
   });
 });
 
+describe("a type with connected aircraft whose row is gone", () => {
+  const G: Rows[number] = ["Boeing 737-700", "2", "9"];
+  const without = (part: string) => [...JAN.filter((r) => !r[0].includes(part)), G];
+
+  test.each([
+    ["A321", "A321 (stored chart 18 of 18, fleet list 18)"],
+    ["8 MAX", "B737-MAX8 (stored chart 12 of 20, fleet list 20)"],
+  ])(
+    "%s: the last good chart stays beside a 737-700 row, the type is named and the failed read counted",
+    async (part, named) => {
+      const db = await december();
+      at("2027-01-06T12:00:00Z");
+      const before = getFleetProgress(db, "AS");
+      const counted: string[] = [];
+      const said: string[] = [];
+      const count = spyOn(metrics, "increment").mockImplementation((name, tags) => {
+        counted.push(`${name} ${tags?.stage ?? tags?.status} ${tags?.reason ?? ""}`.trim());
+      });
+      const log = spyOn(console, "error").mockImplementation((...a) => {
+        said.push(a.join(" "));
+      });
+      const result = await readChart(db, without(part), "January 5, 2027");
+      count.mockRestore();
+      log.mockRestore();
+      expect(result).toMatchObject({ outcome: "error", rejected: "types_left_out", settled: 0 });
+      expect(counted).toContain(`${COUNTERS.CHART_REJECTED} store types_left_out`);
+      expect(counted).toContain(`${COUNTERS.SCRAPER_SYNC} error`);
+      expect(said.join("\n")).toContain(`no row for ${named}; keeping the chart of 2026-12-01`);
+      expect(getFleetProgress(db, "AS")).toEqual(before);
+      expect(lead(db)).toBe("171 of 379, 2026-12-01");
+      db.close();
+    }
+  );
+
+  test("the 737-700, once connected, is held to that too", async () => {
+    const { db } = await january([...JAN, G]);
+    at("2027-02-06T12:00:00Z");
+    const next = await readChart(db, JAN, "February 5, 2027");
+    expect(next).toMatchObject({ outcome: "error", rejected: "types_left_out" });
+    expect(lead(db)).toBe("185 of 390, 2027-01-05");
+    db.close();
+  });
+
+  test("a type with none connected may still leave the chart", async () => {
+    const { db, result } = await january(without("787"));
+    expect(result).toMatchObject({ outcome: "success", rejected: null });
+    expect(lead(db)).toBe("185 of 384, 2027-01-05");
+    db.close();
+  });
+
+  // Three aircraft are what a row's size may be off by.
+  test.each<[number, string | null, string]>([
+    [4, "types_left_out", "185 of 385, 2027-01-05"],
+    [3, null, "183 of 379, 2027-02-05"],
+  ])(
+    "a type leaving our fleet list, down to %i aircraft there: rejected %p",
+    async (left, rejected, leads) => {
+      const { db } = await january([...JAN, G]);
+      // A kept chart of six, near enough to what is left of the eleven.
+      db.run("UPDATE fleet_progress SET total = 6 WHERE airline = 'AS' AND type_code = '73G'");
+      db.query(
+        "DELETE FROM united_fleet WHERE airline = 'AS' AND tail_number LIKE 'N7%' AND tail_number >= ?"
+      ).run(`N70${left}`);
+      at("2027-02-06T12:00:00Z");
+      const next = await readChart(db, JAN, "February 5, 2027");
+      expect(next).toMatchObject({ rejected });
+      expect(lead(db)).toBe(leads);
+      db.close();
+    }
+  );
+
+  test("once the kept chart is too old to show, a chart without the row is taken", async () => {
+    const db = await december();
+    at("2027-03-03T12:00:00Z");
+    const refused = await readChart(db, without("A321"), "March 2, 2027");
+    expect(refused.rejected).toBe("types_left_out");
+    at("2027-03-04T12:00:00Z");
+    const taken = await readChart(db, without("A321"), "March 2, 2027");
+    expect(taken).toMatchObject({ outcome: "success", rejected: null });
+    expect(lead(db)).toBe("167 of 372, 2027-03-02");
+    db.close();
+  });
+});
+
 describe("two rows that count one type", () => {
   test.each<[string, Rows]>([
     [
