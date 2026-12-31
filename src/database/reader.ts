@@ -70,7 +70,7 @@ import {
   type LoggedLeaving,
   type ResolvedLeg,
   type ReturnedDeparture,
-  type SameDayAlternative,
+  type SameDayAlternativeRow,
   type SameDayAlternativesQuery,
   type SightedAircraft,
   getAssignmentHistory,
@@ -715,7 +715,7 @@ export interface ScopedReader {
   /** When any stored record last showed the number (unix sec; 0 with no time),
    * null when none ever did; spans operatingPartners. */
   lastFlightNumberRecord(variants: readonly string[], now?: number): number | null;
-  getSameDayStarlinkAlternatives(q: SameDayAlternativesQuery): SameDayAlternative[];
+  getSameDayStarlinkAlternatives(q: SameDayAlternativesQuery): SameDayAlternativeRow[];
   logResolvedAssignments(
     flightNumber: string,
     legs: readonly ResolvedLeg[],

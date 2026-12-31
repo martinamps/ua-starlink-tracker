@@ -161,7 +161,7 @@ function datedFlightShareAnswer(
   // An answer likely enough to change is no bare yes or no (ahead-shares.ts).
   const notFinal = answer.ahead?.unsure
     ? (
-        { yes: "Planned", probably: "Planned", no: "Not so far" } as Partial<
+        { yes: "Planned", probably: "Planned", likely_yes: "Planned", no: "Not so far" } as Partial<
           Record<typeof answer.tone, string>
         >
       )[answer.tone]

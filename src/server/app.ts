@@ -173,14 +173,7 @@ import { storedMainlineEvidence } from "../database/airline-count";
 import { nextLocalDay } from "../database/airports";
 import { utcDay } from "../database/chart-bounds";
 
-import {
-  AHEAD_SHARES,
-  noAhead,
-  noScheduleNote,
-  oldListNote,
-  oldReadNote,
-  yesAhead,
-} from "../airlines/ahead-shares";
+import { noAhead, noScheduleNote, oldListNote, yesAhead } from "../airlines/ahead-shares";
 import {
   RETIRED_CODE_NOTES,
   retiredCodeNote,
@@ -265,7 +258,7 @@ import {
   hubRouteHasData,
 } from "../api/hub-route-board";
 import { flightsCovered, latestFlights, oddsFromLatestFlights } from "../api/latest-flights";
-import { doubtsByTail, listOnlyOf } from "../api/listed-doubt";
+import { doubtsByTail, likelyDoubt, listOnlyOf } from "../api/listed-doubt";
 import { type LookupAsker, asLookupAsker, lookupShareKey } from "../api/lookup-budget";
 import {
   AI_CATALOG_PATH,
@@ -502,7 +495,7 @@ import {
   zonedDeparture,
   zonedShortDate,
 } from "../components/ui/format";
-import { doubtNote, partDoubt, sharedDoubt } from "../components/ui/listed-doubt";
+import { doubtNote, partDoubt, planeAssigned } from "../components/ui/listed-doubt";
 import {
   DEPARTURE_WINDOW_HOURS,
   type DepartureSlot,
@@ -5421,8 +5414,8 @@ function aheadField(
   now: number,
   readAt?: number
 ): Pick<AssignedDeparture, "ahead"> {
-  const told = cfg.code !== AHEAD_SHARES.airline ? oldReadNote : hasStarlink ? yesAhead : noAhead;
-  const ahead = told(
+  const ahead = (hasStarlink ? yesAhead : noAhead)(
+    cfg.code,
     [{ aircraft_type: aircraft, departure_time: departure, last_updated: readAt }],
     now
   );
@@ -5742,6 +5735,14 @@ function buildFlightFacts(
   const unfinished = reader.getUnfinishedTypes();
   const likelyOnly = (type: string | null | undefined) =>
     yesBasis(cfg, [type], unfinished)?.by === "list";
+  // The word of the flight's own page: a likely plane is only planned this far ahead.
+  const likelyLabel = (
+    plane: { aircraft_type: string | null; departure_time: number },
+    last_updated: number
+  ) =>
+    likelyDoubt(cfg.code, { ...plane, last_updated }, now).planned
+      ? "Starlink planned"
+      : "Likely Starlink";
   // A listing we don't count: neither a yes nor "Not Starlink", but what the
   // plane's own page says. A plane being fitted is told so there; here it
   // reads "Not confirmed" until a reading of ours speaks against it.
@@ -5786,7 +5787,7 @@ function buildFlightFacts(
           ? probably
             ? "Probably Starlink"
             : likely
-              ? "Likely Starlink"
+              ? likelyLabel(f, f.last_updated)
               : "Starlink"
           : lapped
             ? share !== null && share < 1
@@ -5809,12 +5810,12 @@ function buildFlightFacts(
       airline: d.airline,
       starlink: d.hasStarlink,
       ...(d.hasStarlink && unverified.has(d.tail) ? { probably: true } : {}),
-      ...(d.hasStarlink && likelyOnly(d.aircraft) ? { likely: true } : {}),
+      ...(d.hasStarlink && likelyOnly(d.aircraft) ? { likely: true, last_updated: d.seenAt } : {}),
       wifiLabel: d.hasStarlink
         ? unverified.has(d.tail)
           ? "Probably Starlink"
           : likelyOnly(d.aircraft)
-            ? "Likely Starlink"
+            ? likelyLabel({ aircraft_type: d.aircraft, departure_time: d.departure }, d.seenAt)
             : "Starlink"
         : d.unconfirmed
           ? "Not confirmed"
@@ -6951,9 +6952,11 @@ const unverifiedSegment = (
  * (database/flight-notice.ts), so a notice can say nothing the page doesn't.
  */
 export function shownNoticeLegs(
+  airline: string,
   verdict: ShownVerdict,
   dated: Pick<DatedAnswer, "dayLegs">,
-  origin: string | null
+  origin: string | null,
+  now = unixNow()
 ): NoticeLeg[] {
   const legs = new Map<string, NoticeLeg>();
   const open = new Set([
@@ -6967,7 +6970,8 @@ export function shownNoticeLegs(
     aircraft: string | null | undefined,
     starlink: boolean | null | undefined,
     departure: number | null | undefined,
-    probably = false
+    probably = false,
+    last_updated?: number
   ) => {
     const likely = "restsOn" in verdict && verdict.restsOn?.by === "list";
     const at = dep ? toIata(dep) : "";
@@ -6979,7 +6983,13 @@ export function shownNoticeLegs(
       aircraft: aircraft ?? null,
       starlink: starlink ?? null,
       ...(starlink && probably ? { probably: true as const } : {}),
-      ...(starlink && likely ? { likely: true as const } : {}),
+      ...(starlink && likely
+        ? likelyDoubt(
+            airline,
+            { aircraft_type: aircraft, departure_time: departure ?? 0, last_updated },
+            now
+          )
+        : {}),
       ...(!starlink && open.has(tail) ? { unconfirmed: true as const } : {}),
       departure_time: departure ?? null,
     });
@@ -6994,7 +7004,8 @@ export function shownNoticeLegs(
           r.aircraft_type,
           true,
           r.departure_time,
-          r.airline === "UA" && verdict.unverified.includes(r)
+          r.airline === "UA" && verdict.unverified.includes(r),
+          r.last_updated
         );
       break;
     case "scheduled_no":
@@ -7017,7 +7028,8 @@ export function shownNoticeLegs(
           s.aircraft_model,
           s.hasStarlink,
           s.departure_time,
-          unverifiedSegment(s)
+          unverifiedSegment(s),
+          verdict.storedAsOf
         );
       break;
     case "fr24_no":
@@ -7925,7 +7937,7 @@ function pageReportLegs(
             answer: FLOWN_OUR_ANSWER[flownVerdict(d)],
           }))
         : []
-      : shownNoticeLegs(verdict, dated, dated.leg?.origin ?? null).map((l) => ({
+      : shownNoticeLegs(cfg.code, verdict, dated, dated.leg?.origin ?? null).map((l) => ({
           origin: l.dep,
           destination: l.arr,
           tail: l.tail,
@@ -8158,8 +8170,6 @@ function routeDescription(
   const at = zonedDeparture(assigned[0].t, airportTimezone(board.origin));
   const window = `in the next ${DEPARTURE_WINDOW_HOURS} hours`;
   const next = `${assigned[0].fn} on ${at.date} at ${at.time}${doubtNote(assigned[0])}`;
-  const all = sharedDoubt(assigned);
-  const doubt = all ? `${all} ` : "";
   // United's snippets keep their words while its search titles are being
   // tested; its page's first sentence says how many are "probably".
   const some = partDoubt(assigned.filter((a) => !a.probably));
@@ -8170,7 +8180,7 @@ function routeDescription(
   // pushed even Chicago (ORD) to Denver (DEN) past the limit, codes and all.
   const week = "the past week's";
   if (n === 1) {
-    const only = `The past week's only ${cfg.shortName} ${pair} nonstop ${doubt}has a Starlink plane assigned ${window}`;
+    const only = `The past week's only ${cfg.shortName} ${pair} nonstop ${planeAssigned(assigned, "has")} ${window}`;
     return nextFlight ? `${only}: ${next}.` : `${only}.`;
   }
   const k = assigned.length;
@@ -8180,7 +8190,7 @@ function routeDescription(
       : n === 2
         ? `Both of ${week}`
         : `All ${fmt(n)} of ${week}`;
-  const count = `${which} ${cfg.shortName} ${pair} nonstops ${doubt}${k === 1 ? "has" : "have"} a Starlink plane assigned ${window}${some}.`;
+  const count = `${which} ${cfg.shortName} ${pair} nonstops ${planeAssigned(assigned, k === 1 ? "has" : "have")} ${window}${some}.`;
   return nextFlight ? `${count} The next is ${next}.` : count;
 }
 
@@ -8219,11 +8229,9 @@ export function routeLead(
       board.utc_times ? null : airportTimezone(board.origin)
     );
     const next = `${assigned[0].fn} on ${at.date} at ${at.time}${doubtNote(assigned[0])}`;
-    const all = sharedDoubt(assigned);
-    const doubt = all ? `${all} ` : "";
     const dated = oldRead ? ` ${oldListNote(assigned[0].t, oldRead, nowSec)}` : "";
     if (n === 1)
-      return `${asOf}, the only ${nonstops} ${doubt}has a Starlink plane assigned ${window}: ${next}.${dated}`;
+      return `${asOf}, the only ${nonstops} ${planeAssigned(assigned, "has")} ${window}: ${next}.${dated}`;
     const k = assigned.length;
     const which =
       k < n
@@ -8231,7 +8239,7 @@ export function routeLead(
         : n === 2
           ? "both"
           : `all ${fmt(n)}`;
-    return `${asOf}, ${which} ${nonstops} ${doubt}${k === 1 ? "has" : "have"} a Starlink plane assigned ${window}${partDoubt(assigned)}. The next is ${next}.${dated}`;
+    return `${asOf}, ${which} ${nonstops} ${planeAssigned(assigned, k === 1 ? "has" : "have")} ${window}${partDoubt(assigned)}. The next is ${next}.${dated}`;
   }
   const plane = chartHedged(board) ? "known Starlink plane" : "Starlink plane";
   const none = oldRead
@@ -12229,7 +12237,7 @@ export function createApp(
       q.depDate,
       parseLegQuery(q.origin, null)
     );
-    return shown ? shownNoticeLegs(shown.verdict, shown.dated, q.origin) : null;
+    return shown ? shownNoticeLegs(cfg.code, shown.verdict, shown.dated, q.origin) : null;
   };
   const notices = noticeStore(db, noticeAnswer, {
     ...opts.noticePush,

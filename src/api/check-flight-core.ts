@@ -10,14 +10,7 @@
  * airport's local date; unmapped airports keep the strict UTC window.
  */
 
-import {
-  AHEAD_SHARES,
-  type AheadNote,
-  noAhead,
-  oldReadNote,
-  oldestRead,
-  yesAhead,
-} from "../airlines/ahead-shares";
+import { type AheadNote, noAhead, oldestRead, yesAhead } from "../airlines/ahead-shares";
 import { type AircraftTiming, SOURCE_ASSIGNMENT_DAYS } from "../airlines/aircraft-timing";
 import {
   CANONICAL_FLIGHT_PERMALINK,
@@ -1322,16 +1315,16 @@ export function aheadOf(
   nowSec: number,
   seenAt?: number
 ): AheadNote | null {
-  if (cfg.code !== AHEAD_SHARES.airline) return oldReadNote(scheduleRows(verdict), nowSec, seenAt);
   switch (verdict.kind) {
     case "scheduled":
-      return yesAhead(scheduledFlights(verdict), nowSec, seenAt);
+      return yesAhead(cfg.code, scheduledFlights(verdict), nowSec, seenAt);
     case "fr24":
-      return yesAhead(lookedUpLegs(verdict.starlink), nowSec, seenAt);
+      return yesAhead(cfg.code, lookedUpLegs(verdict.starlink), nowSec, seenAt);
     case "scheduled_no":
-      return noAhead(verdict.flights, nowSec, seenAt);
+      return noAhead(cfg.code, verdict.flights, nowSec, seenAt);
     case "fr24_no":
       return noAhead(
+        cfg.code,
         lookedUpLegs(verdict.segments.filter((s) => s.hasStarlink === false)),
         nowSec,
         seenAt

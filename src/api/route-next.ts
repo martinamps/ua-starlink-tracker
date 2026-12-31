@@ -38,7 +38,8 @@ function boardCache(reader: ScopedReader) {
 /**
  * The flights on one pair that the route page lists among its regulars,
  * flying that weekday where a date is given, at a likely chance: the
- * assigned plane's answer where one is assigned, else the odds.
+ * assigned plane's answer where one is assigned, else the odds. Not one its
+ * own page only calls planned.
  */
 function likelyOnRoute(
   cfg: AirlineConfig,
@@ -56,7 +57,13 @@ function likelyOnRoute(
     nowSec,
   });
   const likely = board.flights
-    .filter((r) => rankGroup(r) === 0 && rankOdds(r) >= 0 && probTier(rankOdds(r)) === "likely")
+    .filter(
+      (r) =>
+        rankGroup(r) === 0 &&
+        !r.assignment?.planned &&
+        rankOdds(r) >= 0 &&
+        probTier(rankOdds(r)) === "likely"
+    )
     .map((r) => ({ fn: r.flight_number, p: rankOdds(r) }));
   cache.set(key, likely, nowSec);
   return likely;

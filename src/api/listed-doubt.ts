@@ -4,21 +4,44 @@
  * on this plane (evidence 5 and 7 of sql/equipped.ts), "likely" where our
  * list alone counts it and no check can confirm it (yesBasis). None for a
  * plane our checks settled, or one of a type every one of which has Starlink.
+ * A likely plane down for a flight hours ahead is "planned" as well, wherever
+ * the flight's own page says no more than that.
  */
+import { yesAhead } from "../airlines/ahead-shares";
 import { AIRLINES, type AirlineCode, type AirlineConfig } from "../airlines/registry";
 import { aircraftOnlySite, yesBasis } from "../airlines/starlink-basis";
 import type { ListedDoubt } from "../components/ui/listed-doubt";
 import type { ScopedReader } from "../database/reader";
 
+/** A plane down for a departure; `last_updated` as yesAhead reads it. */
+interface PlannedPlane {
+  aircraft_type?: string | null;
+  departure_time: number;
+  last_updated?: number | null;
+}
+
+/** The doubt of a plane our list alone counts, on one departure of its airline. */
+export const likelyDoubt = (
+  airline: string,
+  plane: PlannedPlane,
+  nowSec: number
+): Pick<ListedDoubt, "likely" | "planned"> => ({
+  likely: true,
+  ...(yesAhead(airline, [plane], nowSec)?.unsure ? { planned: true as const } : {}),
+});
+
 export function listedDoubtOf(
   cfg: AirlineConfig,
-  reader: Pick<ScopedReader, "getUnverifiedTails" | "getUnfinishedTypes">
-): (plane: { tail_number: string; aircraft_type: string | null }) => ListedDoubt {
+  reader: Pick<ScopedReader, "getUnverifiedTails" | "getUnfinishedTypes">,
+  nowSec: number
+): (plane: PlannedPlane & { tail_number: string; aircraft_type: string | null }) => ListedDoubt {
   const unverified = reader.getUnverifiedTails();
   const unfinished = reader.getUnfinishedTypes();
-  return ({ tail_number, aircraft_type }) => {
-    if (unverified.has(tail_number)) return { probably: true };
-    return yesBasis(cfg, [aircraft_type], unfinished)?.by === "list" ? { likely: true } : {};
+  return (plane) => {
+    if (unverified.has(plane.tail_number)) return { probably: true };
+    return yesBasis(cfg, [plane.aircraft_type], unfinished)?.by === "list"
+      ? likelyDoubt(cfg.code, plane, nowSec)
+      : {};
   };
 }
 

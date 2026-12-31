@@ -370,8 +370,9 @@ export const content: AirlineContent = {
           </a>
           . Once we see the aircraft on your flight, usually a day or two out, the answer is for
           that plane: yes for a regional E175, and likely yes for a mainline plane on our Starlink
-          list. Alaska doesn't say which of its other planes have it, so for those you get its count
-          for the type.
+          list. That plane is only planned while the flight is 12 hours or more away, because Alaska
+          often swaps it. Alaska doesn't say which of its other planes have it, so for those you get
+          its count for the type.
         </p>
       ),
     },

@@ -264,16 +264,16 @@ describe("a day of several legs", () => {
   });
 });
 
-test("a plane that changed is likely in the note and in the notice", async () => {
+test("a plane that changed is likely in the note, and planned in a notice a day ahead", async () => {
   expect(await page(`/check-flight/AS674/${TOMORROW}`)).toContain(
     `Both ${LISTED} and ${LISTED_TOO} likely have Starlink.`
   );
   const verdict = await resolveFlightVerdict(AIRLINES.AS, reader(), "AS674", TOMORROW);
-  const legs = shownNoticeLegs(verdict as Parameters<typeof shownNoticeLegs>[0], {}, null);
+  const legs = shownNoticeLegs("AS", verdict as Parameters<typeof shownNoticeLegs>[0], {}, null);
   const sub = { flight_number: "AS674", dep_date: TOMORROW, origin: null };
   const told = { SEA: { tail: LISTED, starlink: true } };
   expect(noticeFor(sub, told, legs)?.body).toEndWith(
-    "It likely has Starlink: it is listed, not confirmed."
+    "A Starlink plane is planned (listed, not confirmed), but this can still change."
   );
 });
 

@@ -1,4 +1,4 @@
-import { type AheadNote, oldReadNote, yesAhead } from "../airlines/ahead-shares";
+import { type AheadNote, yesAhead } from "../airlines/ahead-shares";
 /**
  * Browser behavior for every FlightSearchForm (see its header for the modes).
  * Permalink forms normalize the typed number with the router's own rules and
@@ -269,13 +269,15 @@ export interface AnswerLead {
   odds?: string;
 }
 
-/** How far to trust a yes given hours ahead, for the airline measured, or from
+/** The airlines with figures of their own (hasAheadShares), as the API names them. */
+const AHEAD_CODES: Record<string, string> = { "United Airlines": "UA", "Alaska Airlines": "AS" };
+
+/** How far to trust a yes given hours ahead, for the airlines measured, or from
  * a schedule read long ago, for any. */
 function hubYesAhead(d: CheckAnyBody): AheadNote | null {
   if (d.hasStarlink !== true || !Array.isArray(d.flights)) return null;
   const flights = d.flights.map((f) => ({ ...f, last_updated: d.schedule_read_at }));
-  const told = d.airline === "United Airlines" ? yesAhead : oldReadNote;
-  return told(flights, Math.floor(Date.now() / 1000));
+  return yesAhead(AHEAD_CODES[d.airline ?? ""], flights, Math.floor(Date.now() / 1000));
 }
 
 function verdictLabel(d: CheckAnyBody): AnswerLead {
@@ -308,10 +310,10 @@ function verdictLabel(d: CheckAnyBody): AnswerLead {
       d.confidence === "likely";
     const yes = probably
       ? "Probably Starlink"
-      : likely
-        ? "Likely Starlink"
-        : hubYesAhead(d)?.unsure
-          ? "Starlink planned"
+      : hubYesAhead(d)?.unsure
+        ? "Starlink planned"
+        : likely
+          ? "Likely Starlink"
           : "Starlink";
     return d.hasStarlink
       ? on.length > 0

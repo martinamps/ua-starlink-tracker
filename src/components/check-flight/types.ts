@@ -54,7 +54,8 @@ export interface FlightUpcomingDeparture {
   /** Its label is "Not confirmed" because we hold neither its type nor a
    * settled reading of its Wi-Fi (getUnreadUntypedTails), not because a list names it. */
   unread?: boolean;
-  /** When the schedule row that names the plane was read; absent on a stored no. */
+  /** When the schedule row that names the plane was read; absent on a
+   * stored answer but for a `likely` one, which its age may turn to "planned". */
   last_updated?: number;
 }
 

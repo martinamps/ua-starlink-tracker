@@ -363,7 +363,7 @@ export function sameDayAlternativesFor(
           at: verdict.segments[0].departure_time,
         };
   if (!leg.origin || !leg.destination) return [];
-  const doubtOf = listedDoubtOf(cfg, reader);
+  const doubtOf = listedDoubtOf(cfg, reader, unixNow());
   return reader
     .getSameDayStarlinkAlternatives({
       origin: leg.origin,
@@ -372,7 +372,7 @@ export function sameDayAlternativesFor(
       aroundUnix: leg.at,
       exclude: [verdict.normalized],
     })
-    .map((a) => ({ ...a, ...doubtOf(a) }));
+    .map(({ last_updated, ...a }) => ({ ...a, ...doubtOf({ ...a, last_updated }) }));
 }
 
 /** What a yes rests on, for an airline whose yes says it (withBasis). */

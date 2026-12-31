@@ -9,7 +9,7 @@
  */
 
 import type { Database } from "bun:sqlite";
-import { afterAll, beforeAll, describe, expect, test } from "bun:test";
+import { afterAll, beforeAll, describe, expect, setSystemTime, test } from "bun:test";
 import { AIRLINES, SITES } from "../src/airlines/registry";
 import { airportDek, airportMetaDescription, buildAirportBoard } from "../src/api/airport-board";
 import { setAssignmentFetcher } from "../src/api/flight-verdict";
@@ -30,6 +30,9 @@ const E175 = "Embraer E175LR";
 // Tomorrow at SFO, late enough in the UTC day that every departure is ahead.
 const date = departureLocalDate("SFO", Math.floor(Date.now() / 1000) + 86400);
 const at = (hhmmZ: string) => Math.floor(Date.parse(`${date}T${hhmmZ}:00Z`) / 1000);
+
+/** The morning of that day: 8 to 10 hours ahead, a listed 737 MAX 8 is "likely". */
+const SOON = at("11:00");
 
 type Alternative = { flight_number: string; probably?: true; likely?: true };
 
@@ -95,13 +98,17 @@ let asDb: Database;
 let uaDb: Database;
 
 beforeAll(() => {
+  setSystemTime(new Date(SOON * 1000));
   setAssignmentFetcher(async () => []);
   uaDb = united();
   ua = createApp(uaDb);
   asDb = alaska();
   as = createApp(asDb);
 });
-afterAll(() => setAssignmentFetcher(null));
+afterAll(() => {
+  setAssignmentFetcher(null);
+  setSystemTime();
+});
 
 const alternatives = async (
   app: ReturnType<typeof createApp>,
