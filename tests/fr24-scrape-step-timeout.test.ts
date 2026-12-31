@@ -5,9 +5,13 @@
  * No network: a fake browser stands in for Playwright and FR24.
  */
 
-import { describe, expect, test } from "bun:test";
+import { afterEach, beforeEach, describe, expect, spyOn, test } from "bun:test";
 import type { Browser } from "playwright";
-import { scrapeFlightRadar24Fleet } from "../src/scripts/flightradar24-scraper";
+import {
+  type FleetPageRow,
+  readFleetPage,
+  scrapeFlightRadar24Fleet,
+} from "../src/scripts/flightradar24-scraper";
 import { StepTimeoutError, withTimeout } from "../src/utils/sleep";
 
 interface FakeRow {
@@ -22,12 +26,26 @@ interface FakeOpts {
   /** Old-layout header rows for the expand loop. */
   tableRows?: FakeRow[];
   textContent?: (row: FakeRow) => Promise<string>;
+  /** Answers the reads of the whole list, by number; [] rows when left out. */
+  list?: (n: number) => Promise<{ text: string; rows: FleetPageRow[] }>;
 }
+
+const realNow = Date.now.bind(Date);
+/** The fake page's waits return at once and move the clock on by this instead. */
+let skipped = 0;
+let clock: { mockRestore(): void };
+beforeEach(() => {
+  skipped = 0;
+  clock = spyOn(Date, "now").mockImplementation(() => realNow() + skipped);
+});
+afterEach(() => clock.mockRestore());
 
 function fakeBrowser(evaluate: (n: number) => Promise<unknown>, opts: FakeOpts = {}) {
   const closed: string[] = [];
   const clicked: string[] = [];
   let evaluations = 0;
+  let listReads = 0;
+  const frame = {};
   const handle = (row: FakeRow) => ({
     $$: async () =>
       row.cells.map((text) => ({
@@ -37,17 +55,27 @@ function fakeBrowser(evaluate: (n: number) => Promise<unknown>, opts: FakeOpts =
       clicked.push(row.cells[0]);
     },
   });
-  const page = {
+  const page: Record<string, unknown> = {
     goto: async () => ({ status: () => 200, headers: () => ({}) }),
     title: async () => "Hawaiian Airlines (HA) (HAL) fleet | Flightradar24",
-    waitForTimeout: async () => {},
+    waitForTimeout: async (ms: number) => {
+      skipped += ms;
+    },
     locator: () => ({
       isVisible: opts.isVisible ?? (async () => false),
       count: opts.count ?? (async () => 0),
     }),
     keyboard: { press: async () => {} },
     waitForFunction: async () => {},
-    evaluate: () => evaluate(++evaluations),
+    // The last read of the rows runs the same function as the reads of the
+    // whole list: it is the one that comes after the scroll and the page text.
+    evaluate: async (fn: unknown) => {
+      if (fn !== readFleetPage) return evaluate(++evaluations);
+      if (evaluations >= 2) return { text: "", rows: await evaluate(++evaluations) };
+      return (opts.list ?? (async () => ({ text: "", rows: [] })))(++listReads);
+    },
+    mainFrame: () => frame,
+    on: () => page,
     $$: async () => (opts.tableRows ?? []).map(handle),
     close: async () => {
       closed.push("page");
@@ -60,7 +88,7 @@ function fakeBrowser(evaluate: (n: number) => Promise<unknown>, opts: FakeOpts =
     },
   };
   const browser = { newContext: opts.newContext ?? (async () => context) } as unknown as Browser;
-  return { browser, closed, clicked };
+  return { browser, closed, clicked, listReads: () => listReads, scrolled: () => evaluations > 0 };
 }
 
 const never = () => new Promise<never>(() => {});
@@ -78,9 +106,9 @@ const HA_ROWS = [
 describe("FR24 fleet scrape step timeout", () => {
   test("a page.evaluate that never returns fails the scrape by step name, and closes the page", async () => {
     const { browser, closed } = fakeBrowser(() => new Promise(() => {}));
-    const started = Date.now();
+    const started = realNow();
     const result = await scrapeFlightRadar24Fleet("ha-hal", browser, { stepTimeoutMs: 50 });
-    expect(Date.now() - started).toBeLessThan(2000);
+    expect(realNow() - started).toBeLessThan(2000);
     expect(result.success).toBe(false);
     expect(result.error).toBe("FR24 ha-hal scroll did not return in 0.05s");
     expect(closed).toEqual(["page", "context"]);
@@ -160,11 +188,74 @@ describe("FR24 fleet scrape: steps with no timeout of their own", () => {
         isVisible: never,
       }
     );
-    const started = Date.now();
+    const started = realNow();
     const result = await scrapeFlightRadar24Fleet("ha-hal", browser, { stepTimeoutMs: 50 });
-    expect(Date.now() - started).toBeLessThan(2000);
+    expect(realNow() - started).toBeLessThan(2000);
     expect(result.success).toBe(true);
     expect(result.aircraft).toHaveLength(1);
+  });
+});
+
+describe("FR24 fleet scrape: the whole list, read early", () => {
+  const whole = { text: "Number of aircraft1", rows: HA_ROWS };
+  const untouched = () => Promise.reject(new Error("the slower steps were run"));
+
+  test("a list that is there at once ends the scrape before the consent check and the scroll", async () => {
+    let consentChecks = 0;
+    const { browser, closed, listReads } = fakeBrowser(untouched, {
+      isVisible: async () => {
+        consentChecks++;
+        return false;
+      },
+      list: async () => whole,
+    });
+    const result = await scrapeFlightRadar24Fleet("ha-hal", browser, { stepTimeoutMs: 50 });
+    expect(result.success).toBe(true);
+    expect(result.aircraft).toEqual([{ registration: "N202HA", aircraftType: "Airbus A321-271N" }]);
+    expect(listReads()).toBe(1);
+    expect(consentChecks).toBe(0);
+    expect(closed).toEqual(["page", "context"]);
+  });
+
+  test("a list shorter than the page's own count is not taken; the next, whole one is", async () => {
+    const { browser, listReads } = fakeBrowser(untouched, {
+      list: async (n) => (n < 3 ? { ...whole, text: "Number of aircraft2" } : whole),
+    });
+    const result = await scrapeFlightRadar24Fleet("ha-hal", browser, { stepTimeoutMs: 50 });
+    expect(result.aircraft).toHaveLength(1);
+    expect(listReads()).toBe(3);
+  });
+
+  test("a whole list with a type missing waits for the type, and is used if the page then stalls", async () => {
+    const [row] = HA_ROWS;
+    const untyped = { ...whole, rows: [{ links: row.links.slice(0, 1), cells: ["N202HA", ""] }] };
+    const typed = fakeBrowser(untouched, { list: async (n) => (n === 1 ? untyped : whole) });
+    const a = await scrapeFlightRadar24Fleet("ha-hal", typed.browser, { stepTimeoutMs: 50 });
+    expect(a.aircraft[0].aircraftType).toBe("Airbus A321-271N");
+
+    const stalls = fakeBrowser(untouched, {
+      list: (n) => (n === 1 ? Promise.resolve(untyped) : never()),
+    });
+    const b = await scrapeFlightRadar24Fleet("ha-hal", stalls.browser, { stepTimeoutMs: 50 });
+    expect(b).toMatchObject({ success: true, aircraft: [{ registration: "N202HA" }] });
+  });
+
+  test("a stall that ends still gets its list from the slower steps", async () => {
+    const { browser, listReads, scrolled } = fakeBrowser(untouched, {
+      list: (n) => (n === 1 ? never() : Promise.resolve(whole)),
+    });
+    const result = await scrapeFlightRadar24Fleet("ha-hal", browser, { stepTimeoutMs: 50 });
+    expect(result.success).toBe(true);
+    expect(listReads()).toBe(2);
+    expect(scrolled()).toBe(false);
+  });
+
+  test("a fleet the page counts as none is still a success, by the slower steps", async () => {
+    const { browser } = fakeBrowser(async (n) => [undefined, "Number of aircraft0", []][n - 1], {
+      list: async () => ({ text: "Number of aircraft0", rows: [] }),
+    });
+    const result = await scrapeFlightRadar24Fleet("ha-hal", browser, { stepTimeoutMs: 50 });
+    expect(result).toMatchObject({ success: true, aircraft: [] });
   });
 });
 
