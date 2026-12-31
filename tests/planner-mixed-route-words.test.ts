@@ -183,10 +183,14 @@ describe("the hub's route comparison and the assistants, by the same rule", () =
     ]);
   });
 
-  test("both kinds seen: the range, and that it depends on the flight number", async () => {
+  test("both kinds seen: Alaska's own tool gives the range, the hub its flights' average", async () => {
     expect(await asked(AS, "SEA", "PDX")).toContain("16%–100% Starlink — depends on flight number");
-    expect(await asked(HUB, "SEA", "PDX")).toContain(
-      "- **Alaska Airlines**: 16%–100% Starlink — Depends on flight number"
+    const hub = await asked(HUB, "SEA", "PDX");
+    // One daily flight of each kind: 100% and 1 of 6.
+    expect(hub).toContain(
+      "- **Alaska Airlines**: Expect Starlink on about 58% of Alaska's flights here. " +
+        "Fleet-wide, by kind of plane: Regional E175 (AS2000-2599 and AS3000-3499): ~100%; " +
+        "Mainline (737/787, AS1-799 and AS1300-1999): ~16%."
     );
     expect((await compared("SEA", "PDX")).reason).toBe("Depends on flight number");
   });

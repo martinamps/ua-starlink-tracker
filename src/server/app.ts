@@ -257,6 +257,7 @@ import {
 import { askedLegFlown, routesFlown } from "../api/flight-legs";
 import {
   buildHubRouteBoard,
+  compareRouteByFlights,
   hubPlannerSearches,
   hubRouteAirlines,
   hubRouteBoardIndexable,
@@ -274,7 +275,6 @@ import {
 } from "../api/mcp-discovery";
 import {
   VALID_SCOPES,
-  approxFleetPct,
   handleMcpRequest,
   mcpToolIndex,
   routeOdds,
@@ -457,6 +457,7 @@ import {
 import Page, { buildContentStats, widebodyCount } from "../components/page";
 import { pageStamp } from "../components/page-stamp";
 import { PassengerBanner } from "../components/passenger-banner";
+import { kindShares } from "../components/route-compare-copy";
 import { bestOddsRow, stillFlying, upcomingStarlink } from "../components/route-flights-copy";
 import RoutePage, { type RouteTypeCount, noLikelyNonstop } from "../components/route-page";
 import RoutePlannerPage, { type PlannerSearch } from "../components/route-planner-page";
@@ -531,11 +532,9 @@ import { unassignedAnswer, unassignedNote } from "../outlook/unassigned-odds";
 import { indexNowKeyFile, readIndexNowKey } from "../scripts/indexnow";
 import {
   type RouteCompareResult,
-  type SubfleetBreakdown,
   carrierPrediction,
   carrierPredictionTelemetry,
   carrierRouteAnswer,
-  compareRoute,
   describeCarrierPrediction,
   emptyPlanMessage,
   flownPairs,
@@ -2351,11 +2350,13 @@ const apiCompareRoute: Handler = ({ url, getReader, tenant, site }) => {
       ? `/routes/${origin}-${destination}`
       : null;
   // Additive `page` on each airline: the pair's route page on its own site.
-  const results = compareRoute(getReader, origin, destination).map(({ oneKindSeen: _, ...r }) => {
-    const cfg = AIRLINES[r.airline as AirlineCode];
-    const page = cfg ? routeAnswerPage(cfg, getReader(cfg.code), origin, destination) : null;
-    return { ...r, page: apiPageField(site, page) };
-  });
+  const results = compareRouteByFlights(getReader, origin, destination).map(
+    ({ oneKindSeen: _, ...r }) => {
+      const cfg = AIRLINES[r.airline as AirlineCode];
+      const page = cfg ? routeAnswerPage(cfg, getReader(cfg.code), origin, destination) : null;
+      return { ...r, page: apiPageField(site, page) };
+    }
+  );
   return json({
     origin,
     destination,
@@ -2555,13 +2556,6 @@ interface PlanRouteAsk {
   maxStops: number;
 }
 
-/** "Mainline (737/787, AS1-799 and AS1300-1999)": the kind and its numbers in one bracket. */
-function kindWithNumbers({ label, hint }: SubfleetBreakdown): string {
-  if (!hint) return label;
-  const numbers = hint.replace(/, (?=[^,]*$)/, " and ");
-  return label.endsWith(")") ? `${label.slice(0, -1)}, ${numbers})` : `${label} (${numbers})`;
-}
-
 /**
  * The planner's sentence for an airline answered by aircraft type. A route
  * where more than one kind was seen gives the range and each kind's own share,
@@ -2571,11 +2565,8 @@ function kindWithNumbers({ label, hint }: SubfleetBreakdown): string {
  * LAX-HNL read "~57%" under a list of flights at ~100%.
  */
 function routeAnswerSentence(r: RouteCompareResult): string {
-  const kinds =
-    r.kind === "observed_mixed" && !r.oneKindSeen
-      ? r.breakdown.map((b) => `${kindWithNumbers(b)}: ${approxFleetPct(b.pct)}`)
-      : [];
-  return joinSentences(`${routeOdds(r)} Starlink — ${r.reason}`, kinds.join("; "));
+  const kinds = r.kind === "observed_mixed" && !r.oneKindSeen ? kindShares(r.breakdown) : "";
+  return joinSentences(`${routeOdds(r)} Starlink — ${r.reason}`, kinds);
 }
 
 function planRouteAnswer(
@@ -4007,7 +3998,7 @@ ${hubLlmsMcpSection(site)}
 
 For one-off lookups without MCP, the JSON API is open (no auth, CORS enabled, ${API_RATE_LIMIT} req/min/IP):
 - \`GET https://${host}/api/check-any-flight?flight_number=UA4680&date=${exampleDate}\` → \`{ hasStarlink, airline, confidence, flights: [...] }\` for any airline listed above with a flight lookup
-- \`GET https://${host}/api/compare-route?origin=SEA&destination=SFO\` → each airline's Starlink odds on the nonstop
+- \`GET https://${host}/api/compare-route?origin=SEA&destination=SFO\` → the share of each airline's flights on the nonstop to expect Starlink on, best first
 - ${llmsOpenApiLine(host)}
 
 ${llmsChromeSection(host, true)}${llmsPagesSection(ctx)}

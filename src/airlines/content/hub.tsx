@@ -215,7 +215,8 @@ function RouteComparePanel() {
     <Panel>
       <Eyebrow className="mb-1">Starlink odds by airline</Eyebrow>
       <div className="text-xs font-mono text-muted leading-relaxed mb-3">
-        Share of each airline's planes on this nonstop route that have Starlink today.
+        Share of each airline's nonstops on a route to expect Starlink on, averaged from each
+        flight's odds.
       </div>{" "}
       <form id={HUB_COMPARE_ANCHOR} className="flex flex-col sm:flex-row gap-2">
         <input

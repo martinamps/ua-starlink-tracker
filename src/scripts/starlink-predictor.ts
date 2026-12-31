@@ -1437,7 +1437,8 @@ export interface RouteCompareResult {
   canonicalHost: string;
   routePlannerBase: string | null;
   kind: RouteCompareKind;
-  /** Point value (or midpoint of [lo,hi] for observed_mixed) — sort key only. */
+  /** Point value (or midpoint of [lo,hi] for observed_mixed) — sort key only,
+   * and only where flightsAverage is absent. */
   probability: number;
   lo?: number;
   hi?: number;
@@ -1456,6 +1457,13 @@ export interface RouteCompareResult {
    * a fleet none of whose Starlink planes flies the pair is no odds for it.
    */
   starlinkUnseen?: true;
+  /**
+   * The average odds of the airline's regular flights on the pair, in the
+   * asked direction, and the sentence that says it (compareRouteByFlights).
+   * Absent where a type rule answers, or where we know no regular flight.
+   */
+  flightsAverage?: number;
+  flightsSummary?: string;
 }
 
 const fmt = (n: number) => n.toLocaleString("en-US");
@@ -3549,9 +3557,18 @@ export function compareRoute(
   // flown, keep the no_data rows for symmetry.
   if (out.every((r) => r.kind === "no_data" && !r.starlinkUnseen)) return [];
 
-  // Sort: by upper bound desc, no_data last.
+  return rankCompared(out);
+}
+
+/**
+ * Best first, no_data last: by the average of the airline's flights, else the
+ * middle of its range. Never by the range's upper end: one Alaska E175 among
+ * 537 flights put Alaska (100%) above United on Los Angeles-Seattle.
+ */
+export function rankCompared(results: RouteCompareResult[]): RouteCompareResult[] {
   const rank = (r: RouteCompareResult) => (r.kind !== "no_data" ? 2 : r.starlinkUnseen ? 1 : 0);
-  return out.sort((a, b) => rank(b) - rank(a) || (b.hi ?? b.probability) - (a.hi ?? a.probability));
+  const share = (r: RouteCompareResult) => r.flightsAverage ?? r.probability;
+  return [...results].sort((a, b) => rank(b) - rank(a) || share(b) - share(a));
 }
 
 /**
