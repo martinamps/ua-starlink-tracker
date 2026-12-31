@@ -265,7 +265,7 @@ import {
   hubRouteHasData,
 } from "../api/hub-route-board";
 import { flightsCovered, latestFlights, oddsFromLatestFlights } from "../api/latest-flights";
-import { listOnlyOf } from "../api/listed-doubt";
+import { doubtsByTail, listOnlyOf } from "../api/listed-doubt";
 import { type LookupAsker, asLookupAsker, lookupShareKey } from "../api/lookup-budget";
 import {
   AI_CATALOG_PATH,
@@ -6832,7 +6832,7 @@ async function datedShown(
         : reader.getAssignmentHistory(buildAirlineFlightNumberVariants(cfg, flightNumber), date);
     const body = checkFlightBody(cfg, reader, verdict, date, {}) as DatedAnswer["body"];
     const dayLegs = datedDayLegs(cfg, reader, flightNumber, date, body, legParse);
-    const legSwaps = otherLegSwaps(reader, verdict, history, shownLegs(body, dayLegs));
+    const legSwaps = otherLegSwaps(cfg, reader, verdict, history, shownLegs(body, dayLegs));
     const assigned = assignedNoLeg(verdict, body);
     const unfinished = aircraftOnlySite(cfg) ? reader.getUnfinishedTypes() : [];
     const flying = history.filter((h) => !h.withdrawn_at && onLeg(h, legParse.leg));
@@ -6856,6 +6856,7 @@ async function datedShown(
         : {}),
       ...(leftOn.length > 0 ? { leftOn } : {}),
       swap: planeSwapFor(
+        cfg,
         reader,
         verdict,
         history,
@@ -9093,6 +9094,7 @@ function renderFleet(
       hangarReplay: replayLink ? replayLink.replay : fleetHangarReplay(ctx, data),
       basemapHref: ROUTES_BASEMAP_HREF,
       scheduleAt: ctx.reader.getNewestScheduleWrite(),
+      airDoubts: doubtsByTail(ctx.reader, data.pulse.legs),
       search,
       searchValue: rawQuery?.replace(/\s+/g, " ").trim().slice(0, FLEET_QUERY_MAX),
       asOf,

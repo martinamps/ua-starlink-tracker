@@ -415,7 +415,7 @@ function StarlinkFlownLine({
       ) : (
         tail
       )}
-      {`, ${what} with Starlink, flew ${flown.flightNumber} on ${shortDate(flown.depDate)}.`}
+      {`, ${what} ${flown.likely ? "that likely has Starlink (listed, not confirmed)" : "with Starlink"}, flew ${flown.flightNumber} on ${shortDate(flown.depDate)}.`}
     </p>
   );
 }

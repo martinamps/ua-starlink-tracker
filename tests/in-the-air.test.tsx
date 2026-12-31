@@ -1,6 +1,7 @@
 import { describe, expect, test } from "bun:test";
 import ReactDOMServer from "react-dom/server";
 import { SITES } from "../src/airlines/registry";
+import { doubtsByTail } from "../src/api/listed-doubt";
 import {
   AIR_DATA_ID,
   type AirData,
@@ -71,6 +72,7 @@ const row = (dep: number, arr: number, curve: AirLeg["curve"] = null): AirLeg =>
   departure: dep,
   arrival: arr,
   aircraftType: null,
+  doubt: {},
   curve,
 });
 
@@ -338,6 +340,26 @@ describe("the in-the-air words", () => {
     expect(rows[1]).toContain(" · CRJ700<");
     expect(rows[2]).not.toContain(" · ");
     db.close();
+  });
+
+  test("a plane we aren't sure of takes its airline's word, on the row and the map", () => {
+    const reader = { getUnverifiedTails: () => new Set(["N1"]), getUnfinishedTypes: () => [] };
+    const at = (tail: string, airline: string, aircraftType: string) => ({
+      tail,
+      airline,
+      aircraftType,
+    });
+    const doubts = doubtsByTail(reader, [
+      at("N1", "UA", "E175"),
+      at("N2", "UA", "E175"),
+      at("N3", "AS", "Boeing 737 MAX 8"),
+      at("N4", "AS", "Embraer E175LR"),
+    ]);
+    expect(doubts).toEqual({ N1: { probably: true }, N3: { likely: true } });
+    expect(airRowHtml({ ...row(0, 100), doubt: doubts.N1 }, {}, 50)).toContain(
+      "N1</a> · probably<"
+    );
+    expect(airRowHtml(row(0, 100), {}, 50)).toContain("N1</a><");
   });
 
   test("the route stays on one line", () => {
