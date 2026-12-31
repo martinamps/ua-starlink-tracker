@@ -30,6 +30,7 @@ import type {
   RecentInstall,
   ReportedInstall,
   RouteSchedule,
+  UnconfirmedListing,
 } from "../types";
 import type { DayCount } from "../utils/day-counts";
 import { lruCache, memo } from "../utils/ttl-cache";
@@ -259,6 +260,7 @@ import {
   type TailFlight,
   type TailIndexEntry,
   type TailRecord,
+  getAwaitingVerification,
   getLastAttempts,
   getLastCheckTimes,
   getListedCheckFlightStates,
@@ -332,9 +334,10 @@ export interface ScopedReader {
   getReportedInstalls(limit?: number): ReportedInstall[];
   /** Every sheet-listed tail no count includes, with its reason; no log window. */
   getListedNotCounted(): ReportedInstall[];
-  /** The sheet's listing of `tail` where the plane's own page says "Not
-   * confirmed", as a flight assigned it then does; else null. */
-  getUnconfirmedListing(tail: string, now?: number): ReportedInstall | null;
+  /** What the sheets say of `tail` where the plane's own page says "Not
+   * confirmed" or "Not verified yet"; a flight assigned it then says "Not
+   * confirmed". Else null. */
+  getUnconfirmedListing(tail: string, now?: number): UnconfirmedListing | null;
   /** getListedNotCounted for /newly-equipped: the planes on their first day first. */
   getReportedPanel(): ReportedInstall[];
   /** United planes seen leaving a fit line that no list names yet; never counted. */
@@ -905,7 +908,8 @@ function buildReader(db: Database, scope: Scope): ScopedReader {
     getInstallsBetween: (fromDay, toDay) => getInstallsBetween(db, airlines, fromDay, toDay),
     getReportedInstalls: (limit) => getReportedInstalls(db, airlines, limit),
     getListedNotCounted: () => getListedNotCounted(db, airlines),
-    getUnconfirmedListing: (tail, now) => getUnconfirmedListing(db, flown, tail, now),
+    getUnconfirmedListing: (tail, now) =>
+      getUnconfirmedListing(db, flown, tail, now) ?? getAwaitingVerification(db, flown, tail, now),
     getReportedPanel: () => getReportedPanel(db, airlines),
     getLikelyShopExits: () => (airlines.length === 1 ? getLikelyShopExits(db, airlines[0]) : []),
     getFirstFlights: (tails) => getFirstFlights(db, tails, airlines),

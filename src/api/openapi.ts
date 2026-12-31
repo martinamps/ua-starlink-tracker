@@ -84,7 +84,7 @@ const NOT_CONFIRMED = (): Schema =>
       },
       ["tail_number", "last_read_at", "note"]
     ),
-    "The aircraft in the answer, on any of its legs, that the community fleet sheet lists with Starlink and our own checks don't confirm. `hasStarlink` stays `false` for them: don't count on Starlink there. Absent when there are none."
+    "The aircraft in the answer, on any of its legs, that a community sheet lists with Starlink, or as fitted and awaiting verification, and our own checks don't confirm. `hasStarlink` stays `false` for them: don't count on Starlink there. Absent when there are none."
   );
 
 const ODDS_FLIGHTS =
@@ -579,7 +579,7 @@ const SCHEMAS: Record<string, Schema> = {
             aircraft_name: orNull(str("`aircraft_type` as the board names it, such as `CRJ450`.")),
             starlink: str(),
             unconfirmed: bool(
-              "Only true: the community fleet sheet lists the aircraft with Starlink, and our own checks don't confirm it. Absent otherwise."
+              "Only true: a community sheet lists the aircraft with Starlink, or as fitted and awaiting verification, and our own checks don't confirm it. Absent otherwise."
             ),
             past: bool(),
             schedule_read_at: int(

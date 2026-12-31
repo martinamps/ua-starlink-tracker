@@ -33,13 +33,13 @@ import type {
   TailListingOrigin,
   TailRecord,
 } from "../database/tails";
-import { TAIL_RECENT_DAYS, tailFlightPair } from "../database/tails";
+import { TAIL_RECENT_DAYS, pipelineLead, tailFlightPair } from "../database/tails";
 import type { FleetProgressTailRow } from "../types";
 import { routePlannerPath } from "../utils/airport-renames";
 import { airportTimezone } from "../utils/airport-tz";
 import { article } from "../utils/grammar";
 import { stationPhrase } from "../utils/mod-stations";
-import { unconfirmedNote, wifiPhrase } from "../utils/reported-reason";
+import { awaitingClause, unconfirmedNote, wifiPhrase } from "../utils/reported-reason";
 import { utcToday } from "../utils/sheet-mod-note";
 import { sheetRowDated } from "../utils/sheet-stamp";
 import { siteShowsAircraftNotWifi } from "./check-flight-core";
@@ -245,8 +245,7 @@ const PIPELINE_ANSWER: Record<
   verification_needed: {
     verdict: "Not verified yet",
     tone: "warn",
-    lead: (tail) =>
-      `The community progress sheet lists ${tail} as fitted with Starlink, awaiting verification.`,
+    lead: (tail) => `${awaitingClause(tail)}.`,
     note: "An airline's site can take several days to show a new install; this page changes when the community fleet sheet lists the plane with Starlink, or our own check reads it.",
   },
   scheduled: {
@@ -260,9 +259,8 @@ const PIPELINE_ANSWER: Record<
 /** The pipeline's answer applies where the page would otherwise say "No" or
  * "Not checked yet"; a reported or observed tail keeps its own wording. */
 function pipelineAnswer(r: TailRecord) {
-  return r.pipeline && (r.kind === "other" || r.kind === "unchecked")
-    ? PIPELINE_ANSWER[r.pipeline.state]
-    : null;
+  const state = pipelineLead(r);
+  return state && PIPELINE_ANSWER[state];
 }
 
 /** A hangar note the sheet is sure of leads the answer the same way, wherever

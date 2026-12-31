@@ -45,7 +45,7 @@ const DEPARTS = utc("2027-01-11T20:00:00Z");
 const DAY = 86_400;
 const day = (ago: number) => new Date((NOW - ago * DAY) * 1000).toISOString().slice(0, 10);
 
-type Word = "Not confirmed" | "No" | "Not yet";
+type Word = "Not confirmed" | "Not verified yet" | "No" | "Not yet";
 interface Kind {
   tail: string;
   flight: string;
@@ -59,6 +59,8 @@ interface Kind {
   reads: Array<[number, string]>;
   hold?: "new";
   fitting?: true;
+  /** Where the community progress sheet has it. */
+  progress?: "verification_needed" | "in_mod";
 }
 
 const KINDS: Record<string, Kind> = {
@@ -144,6 +146,42 @@ const KINDS: Record<string, Kind> = {
     reads: [[1, "Viasat"]],
     fitting: true,
   },
+  "fitted by the progress sheet and awaiting verification, on no other list": {
+    tail: "N510NC",
+    flight: "UA1510",
+    word: "Not verified yet",
+    read: "our last united.com check of it, on December 21, 2026, read Viasat Wi-Fi.",
+    foundDaysAgo: null,
+    settled: "Viasat",
+    reads: [
+      [22, "Viasat"],
+      [20, "Viasat"],
+    ],
+    progress: "verification_needed",
+  },
+  "the same, listed too, past the list's window": {
+    tail: "N511NC",
+    flight: "UA1511",
+    word: "Not verified yet",
+    read: "our last united.com check of it, on January 9, 2027, read Viasat Wi-Fi.",
+    foundDaysAgo: 45,
+    settled: "Viasat",
+    reads: [
+      [2, "Viasat"],
+      [1, "Viasat"],
+    ],
+    progress: "verification_needed",
+  },
+  "in the shop, by the progress sheet": {
+    tail: "N512NC",
+    flight: "UA1512",
+    word: "Not yet",
+    read: "",
+    foundDaysAgo: null,
+    settled: "Viasat",
+    reads: [[1, "Viasat"]],
+    progress: "in_mod",
+  },
   "never listed": {
     tail: "N508NC",
     flight: "UA1508",
@@ -158,8 +196,10 @@ const KINDS: Record<string, Kind> = {
   },
 };
 const kinds = Object.entries(KINDS);
-const OPEN = kinds.filter(([, k]) => k.word === "Not confirmed");
-const NOT_OPEN = kinds.filter(([, k]) => k.word !== "Not confirmed");
+/** Its page says neither yes nor no, and its flights say "Not confirmed". */
+const isOpen = (k: Kind) => k.word === "Not confirmed" || k.word === "Not verified yet";
+const OPEN = kinds.filter(([, k]) => isOpen(k));
+const NOT_OPEN = kinds.filter(([, k]) => !isOpen(k));
 const LISTED = kinds.filter(([, k]) => k.foundDaysAgo !== null);
 const CONTRADICTED = KINDS["read as another system after the listing"];
 const PLAIN = KINDS["never listed"];
@@ -228,6 +268,12 @@ function seed(db: Database, k: Kind) {
        VALUES ('UA', ?, 'TPA', ?, 0, ?, ?)`
     ).run(k.tail, day(2), day(-7), NOW - 3600);
   }
+  if (k.progress) {
+    db.query(
+      `INSERT INTO fleet_progress_tails (airline, segment, type_code, tail, state, mod_location, fetched_at)
+       VALUES ('UA', 'mainline', '737-900', ?, ?, NULL, ?)`
+    ).run(k.tail, k.progress, NOW - 3600);
+  }
   fly(db, k.tail, k.flight, "SFO", "DEN", DEPARTS);
   for (let d = 1; d <= 4; d++) fly(db, k.tail, k.flight, "SFO", "DEN", DEPARTS - d * DAY);
 }
@@ -237,7 +283,18 @@ let app: ReturnType<typeof createApp>;
 
 beforeEach(() => {
   setSystemTime(new Date(NOW * 1000));
-  setAssignmentFetcher(async () => []);
+  setAssignmentFetcher(async (flight, at) =>
+    Object.values(KINDS)
+      .filter((k) => lookedUp(k) && k.flight === flight)
+      .map((k) => ({
+        origin: "SFO",
+        destination: "DEN",
+        departure_time: at - (at % DAY) + (DEPARTS % DAY),
+        arrival_time: at - (at % DAY) + (DEPARTS % DAY) + 3 * 3600,
+        tail_number: k.tail,
+        aircraft_model: "Boeing 737-900",
+      }))
+  );
   setRouteFetcher(async () => []);
   db = makeFreshDb();
   for (const k of Object.values(KINDS)) seed(db, k);
@@ -271,9 +328,18 @@ const calendar = async (flight: string) =>
   (await html(`/cal/${flight}/${DATE}.ics`)).replace(/\r\n /g, "").replace(/\\([,;])/g, "$1");
 const tool = async (name: string, args: Record<string, unknown>) =>
   (await mcpTool(app, UA, name, args)).text;
-const note = (k: Kind) => `The community fleet sheet lists ${k.tail} with Starlink, but ${k.read}`;
+/** The progress sheet's sentence as the plane's own page has it. */
+const awaiting = (k: Kind) =>
+  `The community progress sheet lists ${k.tail} as fitted with Starlink, awaiting verification`;
+const note = (k: Kind) =>
+  k.word === "Not verified yet"
+    ? `${awaiting(k)}, but ${k.read}`
+    : `The community fleet sheet lists ${k.tail} with Starlink, but ${k.read}`;
 const row = (page: string, tail: string) =>
   visible(`<main${page.slice(page.indexOf(`id="${tail}"`)).split(/<div id="N/)[0]}`);
+
+/** On no list, so no schedule of ours holds its flights: a look-up names it. */
+const lookedUp = (k: Kind) => k.foundDaysAgo === null && k.progress === "verification_needed";
 
 /** What follows a dated answer's card. */
 const CARD_END = "Add this flight to your calendar";
@@ -286,10 +352,11 @@ test.each(kinds)("a plane %s: its own page", async (_name, k) => {
   expect(visible(page)).toContain(`Does ${k.tail} have Starlink? ${k.word} `);
   // The very sentence its flights give.
   if (k.word === "Not confirmed" && k.hold !== "new") expect(visible(page)).toContain(note(k));
-  if (k.word !== "Not yet") expect(meta(page)).toStartWith(`${k.word}. `);
+  if (k.word === "Not verified yet") expect(visible(page)).toContain(`${awaiting(k)}.`);
+  if (k.word === "No" || k.word === "Not confirmed") expect(meta(page)).toStartWith(`${k.word}. `);
 });
 
-describe("a flight on a plane whose page says Not confirmed", () => {
+describe("a flight on a plane whose page says neither yes nor no", () => {
   test.each(OPEN)("%s: the undated page", async (_name, k) => {
     const page = await html(`/check-flight/${k.flight}`);
     expect(shared(page)).toStartWith("Not confirmed: ");
@@ -308,7 +375,10 @@ describe("a flight on a plane whose page says Not confirmed", () => {
   test.each(OPEN)("%s: the dated page", async (_name, k) => {
     const page = await html(`/check-flight/${k.flight}/${DATE}`);
     const headline = `Not confirmed — don't count on Starlink for ${k.flight} on Jan 11`;
-    expect(readableText(meta(page))).toStartWith(headline);
+    // A looked-up answer's description opens with the time it is as of.
+    const said = readableText(meta(page));
+    if (lookedUp(k)) expect(said).toContain(`UTC. ${headline}`);
+    else expect(said).toStartWith(headline);
     const card = visible(page).split(CARD_END)[0];
     expect(card).toContain(headline);
     expect(card).toContain(note(k));
@@ -348,9 +418,15 @@ describe("a flight on a plane whose page says Not confirmed", () => {
   test.each(OPEN)("%s: the public answers stay a no, with one key more", async (_name, k) => {
     for (const body of [await api(k.flight), await hub(k.flight)]) {
       const { not_confirmed, ...rest } = body;
-      expect(rest).toMatchObject({ hasStarlink: false, confidence: "verified", flights: [] });
-      expect(rest.message ?? rest.reason).toContain(`${k.tail}`);
-      expect(rest.message ?? rest.reason).toContain("not Starlink.");
+      expect(rest).toMatchObject({ hasStarlink: false, flights: [] });
+      if (rest.fallback) {
+        const plane = { tail_number: k.tail, hasStarlink: false, verified_wifi: k.settled };
+        expect(rest.fallback.segments).toMatchObject([plane]);
+      } else {
+        expect(rest.confidence).toBe("verified");
+        expect(rest.message ?? rest.reason).toContain(`${k.tail}`);
+        expect(rest.message ?? rest.reason).toContain("not Starlink.");
+      }
       expect(rest).not.toHaveProperty("listing");
       const last = NOW - (k.reads.at(-1)?.[0] ?? 0) * DAY;
       expect(not_confirmed).toEqual([{ tail_number: k.tail, last_read_at: last, note: note(k) }]);
@@ -416,9 +492,11 @@ describe("with the clock moved forward and no check since", () => {
       UA
     );
     return {
-      plane: meta(await html(`/fleet/${k.tail}`)).split(".")[0],
+      plane: visible(await html(`/fleet/${k.tail}`)).match(
+        / have Starlink\? (Not verified yet|Not confirmed|Not yet|No)\b/
+      )?.[1],
       flight: shared(await html(`/check-flight/${k.flight}`)).split(":")[0],
-      day: readableText(meta(dated)).startsWith("Not confirmed — ") ? "Not confirmed" : "No",
+      day: readableText(meta(dated)).includes("Not confirmed — ") ? "Not confirmed" : "No",
       api: not_confirmed ? "Not confirmed" : "No",
       calendar: (await html(`/cal/${k.flight}/${date}.ics`)).includes("Starlink not confirmed")
         ? "Not confirmed"
@@ -441,7 +519,7 @@ describe("with the clock moved forward and no check since", () => {
 
   // Listings that a check of ours has contradicted. The two on their first days
   // on the sheet have none since, and count as "Probably" once a day has passed.
-  const READ_SINCE = OPEN.filter(([, k]) => k.hold !== "new");
+  const READ_SINCE = OPEN.filter(([, k]) => k.hold !== "new" && !k.progress);
   test.each(READ_SINCE)("%s: still Not confirmed, on every surface", async (_name, k) => {
     for (const days of [9, 24, 45, 120]) {
       const { date } = later(days);
@@ -450,6 +528,19 @@ describe("with the clock moved forward and no check since", () => {
     // The first check that reads it the same, past the window, is what says No.
     const { now, date } = later(125);
     read(db, k.tail, (NOW - now) / DAY, k.settled);
+    app = createApp(db);
+    expect(await words(k, date)).toEqual(all("No"));
+  });
+
+  const AWAITING = OPEN.filter(([, k]) => k.progress);
+  test.each(AWAITING)("%s: until the progress sheet drops it", async (_name, k) => {
+    for (const days of [9, 45]) {
+      const { date } = later(days);
+      const said = { ...all("Not confirmed"), plane: "Not verified yet" };
+      expect({ days, ...(await words(k, date)) }).toEqual({ days, ...said });
+    }
+    const { date } = later(46);
+    db.query("DELETE FROM fleet_progress_tails WHERE tail = ?").run(k.tail);
     app = createApp(db);
     expect(await words(k, date)).toEqual(all("No"));
   });
