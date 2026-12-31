@@ -47,6 +47,7 @@ import { SinceVisitLine } from "./since-visit";
 import { tailAnswerHref } from "./tail-link";
 import { TrackerLinks } from "./tracker-links";
 import { fmt, pct, shortDate } from "./ui/format";
+import type { ListedDoubt } from "./ui/listed-doubt";
 
 export type { FleetTypeLink };
 
@@ -189,6 +190,8 @@ interface FleetPageProps {
   basemapHref?: string | null;
   /** The schedule's own newest write (epoch seconds), for the in-the-air block. */
   scheduleAt: number | null;
+  /** Planes in the air we are not sure of, by tail (doubtsByTail). */
+  airDoubts?: Record<string, ListedDoubt>;
   /** The answer to /fleet?q=, when the visit carried one. */
   search?: FleetSearchResult | null;
   /** The query as typed, refilled into the box. */
@@ -239,6 +242,7 @@ export default function FleetPage({
   hangarReplay = null,
   basemapHref = null,
   scheduleAt,
+  airDoubts,
   search = null,
   searchValue,
   asOf,
@@ -419,7 +423,13 @@ export default function FleetPage({
         airlineCounts={airlineCounts}
         replay={hangarReplay}
       />{" "}
-      <InTheAir pulse={data.pulse} site={site} basemapHref={basemapHref} scheduleAt={scheduleAt} />{" "}
+      <InTheAir
+        pulse={data.pulse}
+        site={site}
+        basemapHref={basemapHref}
+        scheduleAt={scheduleAt}
+        doubts={airDoubts}
+      />{" "}
       <InstallPaceSection
         pace={data.installPace}
         projectionHref={installRateHref}

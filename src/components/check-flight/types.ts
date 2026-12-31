@@ -251,6 +251,8 @@ export interface FlightFacts {
     aircraftType: string | null;
     flightNumber: string;
     depDate: string;
+    /** Our list alone counts the plane. */
+    likely?: true;
   } | null;
   /** Newest check that found Starlink on this number: a check time, not a departure. */
   lastStarlink: { tail: string; checked_at: number } | null;
@@ -428,8 +430,8 @@ export interface PlaneSwap {
   change: SwapStarlinkChange;
   /** Which of the two count on a listing our checks haven't verified. */
   probably?: "from" | "to" | "both";
-  /** `to` is on our list alone, at an airline whose yes says so (yesBasis). */
-  likely?: true;
+  /** Which of the two our list alone counts, where no check can confirm it (yesBasis). */
+  likely?: "from" | "to" | "both";
   /** The swapped leg's airports (IATA), set only when the flight flies more
    * than one leg that day, so the note can say which one changed. */
   leg?: { dep: string; arr: string | null } | null;

@@ -62,6 +62,7 @@ import {
   onConversionRoute,
 } from "../airlines/type-conversions";
 import { STORED_SIGHTING_MAX_AGE_SEC } from "../api/flight-verdict";
+import { listOnlyOf } from "../api/listed-doubt";
 import { type UnseenFlight, unseenLead, unseenRule } from "../components/check-flight/unseen";
 import { SURE_FROM } from "../components/ui/format";
 import {
@@ -2423,6 +2424,8 @@ export interface StarlinkFlown {
   flightNumber: string;
   /** The departure's local date. */
   depDate: string;
+  /** Our list alone counts the plane (listOnlyOf). */
+  likely?: true;
 }
 
 /**
@@ -2455,6 +2458,7 @@ export function starlinkFlown(
         aircraftType: plainTypeName(hit.aircraft_type),
         flightNumber,
         depDate: hit.dep_date,
+        ...(listOnlyOf(reader)(hit.airline, hit.aircraft_type) ? { likely: true as const } : {}),
       }
     : null;
 }

@@ -84,6 +84,8 @@ beforeAll(async () => {
   await runAlaskaTrackerSync(db, async () => chartHtml());
   nameFromList(db, "N801AK", "Boeing 737 MAX 8");
   nameFromList(db, "N802AK", "Boeing 737 MAX 8");
+  // Found on its own rather than on the forum's list, whose dates open no first flight.
+  db.query("UPDATE starlink_planes SET sheet_gid = 'discovery' WHERE TailNumber = 'N802AK'").run();
   // What the Alaska verifier writes for an E175 it saw on a flight: the
   // aircraft matched, and the type's rule as the Wi-Fi.
   logVerification(db, {
@@ -114,6 +116,12 @@ beforeAll(async () => {
   // own leg, so the list is drawn and the Hawaiian leg is a row in it.
   addFlight(db, "N662QX", "AS813", "PDX", now + 4 * HOUR, { arrivalAirport: "SEA", airline: "AS" });
   addFlight(db, "N205HA", "AS813", "SEA", HNL_DEPARTS, { arrivalAirport: "HNL", airline: "HA" });
+  for (const tail of ["N661QX", "N802AK"]) {
+    db.query(
+      `INSERT INTO first_flights (tail_number, airline, flight_number, origin, destination, departed_at, recorded_at)
+       VALUES (?1, 'AS', 'ASA100', 'SEA', 'SFO', ?2, ?2)`
+    ).run(tail, now - 20 * 24 * HOUR);
+  }
   db.query("INSERT OR REPLACE INTO meta (key, value) VALUES ('AS:lastUpdated', ?)").run(
     new Date((now - HOUR) * 1000).toISOString()
   );
@@ -146,6 +154,7 @@ describe("an Alaska plane's page", () => {
     expect(html).not.toMatch(READ_CLAIM);
     expect(html).toContain("Last seen on alaskaair.com");
     expect(html).toContain("AS2238");
+    expect(html).toContain("First seen flying Starlink");
     expect(robots(html)).not.toBe("noindex, follow");
   });
 
@@ -166,6 +175,14 @@ describe("an Alaska plane's page", () => {
     const html = await page("/fleet/N801AK");
     expect(html).not.toMatch(READ_CLAIM);
     expect(robots(html)).not.toBe("noindex, follow");
+  });
+
+  test("a listed jet's first flight is one since the listing, not one seen flying Starlink", () => {
+    const m = model("N802AK");
+    expect(m?.verdict).toBe("Likely yes");
+    const labels = m?.evidence.map((f) => f.label);
+    expect(labels).toContain("First flight we saw since listing");
+    expect(labels).not.toContain("First seen flying Starlink");
   });
 
   test("a plane of a type the chart counts without names can't be told, and stays out of search", async () => {

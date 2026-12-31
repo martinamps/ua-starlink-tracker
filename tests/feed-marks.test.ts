@@ -13,12 +13,14 @@
 import type { Database } from "bun:sqlite";
 import { afterAll, afterEach, describe, expect, setSystemTime, test } from "bun:test";
 import { AIRLINES, verifierReadsWifi } from "../src/airlines/registry";
+import { yesBasis } from "../src/airlines/starlink-basis";
 import { PROVIDER_LABEL } from "../src/components/fleet/providers";
 import { listedNotYetVerified } from "../src/components/newly-equipped-page";
+import { LIKELY_LABEL } from "../src/components/ui/listed-doubt";
 import { countStarlinkPlanes, getRecentInstalls, updateDatabase } from "../src/database/database";
 import { equippedTier } from "../src/database/sql/equipped";
 import { applyUnitedObservation, classifyCheckResult } from "../src/scripts/united-verdict";
-import { FEED_LISTED_TITLE, createApp, feedListedNote } from "../src/server/app";
+import { FEED_LIKELY_TITLE, FEED_LISTED_TITLE, createApp, feedListedNote } from "../src/server/app";
 import {
   addFleet,
   addPlane,
@@ -57,6 +59,14 @@ function tierOf(db: Database, tail: string, airline = "UA") {
 /** What the rule and the registry together say: counted, and not yet verified by us. */
 const unverified = (db: Database, tail: string, airline: string) =>
   tierOf(db, tail, airline) === "listed" && verifierReadsWifi(AIRLINES[airline]);
+
+/** Our list alone counts it, at an airline whose site never shows Wi-Fi. */
+const listOnly = (db: Database, tail: string, airline: string) => {
+  const row = db
+    .query("SELECT Aircraft AS type FROM starlink_planes WHERE TailNumber = ? AND airline = ?")
+    .get(tail, airline) as { type: string };
+  return yesBasis(AIRLINES[airline], [row.type], [])?.by === "list";
+};
 
 function listedTail(db: Database, tail: string): void {
   addPlane(db, tail, null);
@@ -114,8 +124,20 @@ async function feed(db: Database, host: string) {
 }
 
 /** Holds one entry to the rule's answer for its tail. */
-function expectKind(e: Entry, host: string, notVerified: boolean) {
+function expectKind(e: Entry, host: string, notVerified: boolean, likely = false) {
   const what = `${e.tail}: ${e.title}`;
+  if (likely) {
+    expect(e.title, what).toEndWith(FEED_LIKELY_TITLE);
+    expect(e.category, what).toBe("listed");
+    // The id it had as "now has Starlink", so no reader's app gets it twice.
+    expect(e.id, what).toBe(`https://${host}/newly-equipped#${e.tail}`);
+    expect(e.summary, what).toContain("likely has Starlink: it joined this tracker&apos;s list");
+    expect(e.summary, what).toContain("alaskaair.com shows which aircraft flies a flight");
+    expect(`${e.title} ${e.summary}`, what).not.toMatch(
+      /now has Starlink|not yet|First seen flying Starlink/
+    );
+    return;
+  }
   if (notVerified) {
     expect(e.title, what).toEndWith(FEED_LISTED_TITLE);
     expect(e.category, what).toBe("listed");
@@ -202,16 +224,41 @@ describe("/feed.xml: an entry says what the tier rule says of its aircraft", () 
     expect(after.subtitle).not.toContain("not yet verified");
   });
 
-  test("an airline whose check reads no Wi-Fi keeps its entries as they were", async () => {
+  test("an airline whose check reads no Wi-Fi says likely, under the id and date it had", async () => {
     const db = seeded();
     expect(tierOf(db, "N555AS", "AS")).toBe("listed");
     for (const host of [AS_HOST, HUB_HOST]) {
-      const { entries, xml } = await feed(db, host);
+      const { entries, xml, subtitle } = await feed(db, host);
       const e = entries.find((x) => x.tail === "N555AS") as Entry;
       expect(e, host).toBeDefined();
-      expectKind(e, host, false);
+      expectKind(e, host, false, true);
+      expect(e.updated).toBe("2026-01-01T12:00:00Z");
+      expect(subtitle).toContain(FEED_LIKELY_TITLE);
       if (host === AS_HOST) expect(xml).not.toContain("not yet verified");
     }
+    expect((await feed(db, UA_HOST)).subtitle).not.toContain("likely");
+  });
+
+  test("a plane of a type that all has it keeps its plain entry", async () => {
+    const db = makeSyntheticDb();
+    addPlane(db, "N640QX", null, { airline: "AS", aircraft: "Embraer E175LR" });
+    for (const host of [AS_HOST, HUB_HOST]) {
+      const { entries, subtitle } = await feed(db, host);
+      expect(entries).toHaveLength(1);
+      expectKind(entries[0], host, false);
+      expect(subtitle).not.toContain("likely");
+    }
+  });
+
+  test("a likely plane's first flight is one since the listing", async () => {
+    const db = seeded();
+    db.query(
+      `INSERT INTO first_flights (airline, tail_number, flight_number, origin, destination, departed_at, recorded_at)
+       VALUES ('AS', 'N555AS', 'ASA100', 'SEA', 'SFO', ?1, ?1)`
+    ).run(utc("2026-02-01T00:00:00Z"));
+    const e = (await feed(db, AS_HOST)).entries.find((x) => x.tail === "N555AS") as Entry;
+    expect(e.summary).toContain("First flight seen since the listing: AS100");
+    expectKind(e, AS_HOST, false, true);
   });
 
   test("the hub's feed, read through the per-airline cap, carries the same kinds", async () => {
@@ -226,9 +273,9 @@ describe("/feed.xml: an entry says what the tier rule says of its aircraft", () 
     ]);
     for (const e of entries) {
       const airline = e.tail === "N555AS" ? "AS" : "UA";
-      expectKind(e, HUB_HOST, unverified(db, e.tail, airline));
+      expectKind(e, HUB_HOST, unverified(db, e.tail, airline), listOnly(db, e.tail, airline));
     }
-    expect(entries.filter((e) => e.category === "listed").length).toBe(2);
+    expect(entries.filter((e) => e.category === "listed").length).toBe(3);
   });
 
   test("on the snapshot every entry's kind is the rule's", async () => {
@@ -241,7 +288,7 @@ describe("/feed.xml: an entry says what the tier rule says of its aircraft", () 
         const row = log.get(e.tail);
         expect(row, e.tail).toBeDefined();
         const airline = row?.airline ?? "UA";
-        expectKind(e, host, unverified(db, e.tail, airline));
+        expectKind(e, host, unverified(db, e.tail, airline), listOnly(db, e.tail, airline));
       }
     }
   });
@@ -493,6 +540,8 @@ describe("the hub's home: its lists carry the mark", () => {
       expect(`${tail} ${row.includes(MARK)}`).toBe(`${tail} ${want}`);
     }
     expect(rows.get("N555AS")).not.toContain("not yet verified");
+    const likely = [...rows].filter(([, row]) => row.includes(LIKELY_LABEL)).map(([t]) => t);
+    expect(likely).toEqual(["N555AS"]);
   });
 
   test("on the snapshot both lists mark exactly the rows the rule calls listed", async () => {
@@ -505,10 +554,19 @@ describe("the hub's home: its lists carry the mark", () => {
         expect(`${tail} ${row.includes(MARK)}`).toBe(`${tail} ${want}`);
       }
     }
+    for (const [tail, row] of table(html)) {
+      const want = listOnly(db, tail, airlineOf(db, tail));
+      expect(`${tail} ${row.includes(LIKELY_LABEL)}`).toBe(`${tail} ${want}`);
+    }
   });
 
   test("Alaska's home says 'not yet verified' of no aircraft", async () => {
     const db = seeded();
-    expect(await home(db, AS_HOST)).not.toContain("not yet verified");
+    addPlane(db, "N640QX", null, { airline: "AS", aircraft: "Embraer E175LR" });
+    const html = await home(db, AS_HOST);
+    expect(html).not.toContain("not yet verified");
+    const rows = table(html);
+    expect(rows.get("N555AS")).toContain(LIKELY_LABEL);
+    expect(rows.get("N640QX")).not.toContain(LIKELY_LABEL);
   });
 });

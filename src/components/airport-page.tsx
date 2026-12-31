@@ -31,7 +31,7 @@ import {
 import { type PageStamp, stampSentence } from "./page-stamp";
 import { VERIFIED_LEGEND, VERIFIED_MARK } from "./route-flights-copy";
 import { fmt, weekdayDate } from "./ui/format";
-import { doubtLegend, doubtWord } from "./ui/listed-doubt";
+import { doubtLegend, doubtWord, thatHasStarlink } from "./ui/listed-doubt";
 import { Meter } from "./ui/meter";
 
 interface AirportPageProps {
@@ -323,7 +323,7 @@ export default function AirportPage({
         <Section
           id="destinations"
           title={`Starlink flights from ${airport}, by destination`}
-          dek={`${board.old && departures.length === 0 ? `Flown by Starlink planes ${flownSpan(history)}` : `Departures in the next ${board.windowHours} hours on a plane that has Starlink`}. Each route's page has the odds for every flight on it.`}
+          dek={`${board.old && departures.length === 0 ? `Flown by Starlink planes ${flownSpan(history)}` : `Departures in the next ${board.windowHours} hours on a plane ${thatHasStarlink(departures)}`}. Each route's page has the odds for every flight on it.`}
         >
           <ul>
             {destinations.map((row) => (

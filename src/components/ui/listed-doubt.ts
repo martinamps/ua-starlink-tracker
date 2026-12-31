@@ -4,7 +4,7 @@
  * Browser bundles import it.
  */
 
-import { capitalize } from "./format";
+import { capitalize, fmt } from "./format";
 
 /** One key at most, and none on a plane we are sure of. */
 export interface ListedDoubt {
@@ -15,6 +15,10 @@ export interface ListedDoubt {
 }
 
 type DoubtWord = "probably" | "likely";
+
+/** A plane's own label where our list alone counts it, beside PROVIDER_LABEL's
+ * "Probably Starlink (listed, not yet verified)". */
+export const LIKELY_LABEL = "Likely Starlink (listed, not confirmed)";
 
 const WHY: Record<DoubtWord, string> = {
   probably: "not yet verified",
@@ -27,6 +31,22 @@ export const doubtWord = (d: ListedDoubt): DoubtWord | null =>
 /** The word a sentence about all of these takes: none while we are sure of one. */
 export const sharedDoubt = (list: readonly ListedDoubt[]): DoubtWord | null =>
   list.every((d) => doubtWord(d) !== null) && list.length > 0 ? doubtWord(list[0]) : null;
+
+/** After a count of these where the doubt is only some's: ", 2 of them likely". */
+export function partDoubt(list: readonly ListedDoubt[]): string {
+  const doubts = list.flatMap((d) => doubtWord(d) ?? []);
+  return doubts.length > 0 && doubts.length < list.length
+    ? `, ${fmt(doubts.length)} of them ${doubts[0]}`
+    : "";
+}
+
+/** What a list of these planes is of: "that has Starlink", in doubt or in part. */
+export function thatHasStarlink(list: readonly ListedDoubt[]): string {
+  const all = sharedDoubt(list);
+  if (all) return `that ${all} has Starlink`;
+  const some = list.map(doubtWord).find((word) => word !== null);
+  return some ? `that has, or ${some} has, Starlink` : "that has Starlink";
+}
 
 /** After a flight a sentence names: " (not yet verified)", "" for a sure one. */
 export function doubtNote(d: ListedDoubt): string {

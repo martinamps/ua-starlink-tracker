@@ -74,6 +74,7 @@ import {
 import { aircraftOnlySite, yesBasis } from "../airlines/starlink-basis";
 import { conversionOddsNote } from "../airlines/type-conversions";
 import { retiredCodeNote, untrackedAirlineInfo } from "../airlines/untracked-airline";
+import { listOnlyOf } from "./listed-doubt";
 import {
   qatarOperatedAnswer,
   qatarOperatedTelemetry,
@@ -4033,17 +4034,6 @@ ${lines.join("\n")}`;
     .join("\n\n");
 
   return textResult(text);
-}
-
-/** Whether a listed plane of an airline counts on our list alone (yesBasis). */
-function listOnlyOf(
-  reader: ScopedReader
-): (airline: string | null | undefined, aircraftType: string | null | undefined) => boolean {
-  const unfinished = reader.getUnfinishedTypes();
-  return (airline, aircraftType) => {
-    const cfg = airline ? AIRLINES[airline as AirlineCode] : undefined;
-    return !!cfg && yesBasis(cfg, [aircraftType], unfinished)?.by === "list";
-  };
 }
 
 function toolListStarlinkAircraft(

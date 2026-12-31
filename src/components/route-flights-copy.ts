@@ -11,7 +11,7 @@ import type {
   RouteFlightRow,
 } from "../api/route-flights";
 import { flightLabel, fmt, noStarlinkPlaneSeen, probTier, weekdayName } from "./ui/format";
-import type { ListedDoubt } from "./ui/listed-doubt";
+import { LIKELY_LABEL, type ListedDoubt } from "./ui/listed-doubt";
 import { PROB_TIER_TONE, type Tone } from "./ui/tone-classes";
 
 /** The assigned plane's answer in words, where it isn't Starlink. */
@@ -25,7 +25,7 @@ const UNCONFIRMED = "Not confirmed";
 
 export function assignedWords(a: RouteFlightAssignment): string {
   if (a.probably) return "Probably Starlink (listed, not yet verified)";
-  if (a.likely) return "Likely Starlink (listed, not confirmed)";
+  if (a.likely) return LIKELY_LABEL;
   if (a.unconfirmed) return "Not confirmed to have Starlink";
   return NOT_STARLINK[a.starlink] ?? "Starlink";
 }

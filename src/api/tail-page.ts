@@ -737,7 +737,7 @@ function siteOnlyEvidence(r: TailRecord, s: SiteOnly): TailFact[] {
   }
   if (r.firstFlight) {
     facts.push({
-      label: "First seen flying Starlink",
+      label: s.byType ? "First seen flying Starlink" : "First flight we saw since listing",
       value: `${firstFlightLabel(r.firstFlight)}, ${shortDate(r.firstFlight.departed_at)}`,
     });
   }
