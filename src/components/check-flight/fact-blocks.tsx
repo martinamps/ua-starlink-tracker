@@ -136,7 +136,8 @@ export function FlightFactBlocks({
                       flightsWeighed(pred.n_observations, pred.n_planned)
                     ) : (
                       <>
-                        <StatInline n={pred.n_observations} /> recent flight
+                        <StatInline n={pred.n_observations} /> {pred.old ? "older" : "recent"}{" "}
+                        flight
                         {pred.n_observations === 1 ? "" : "s"}
                       </>
                     )}

@@ -152,6 +152,11 @@ export function flightShare(p: number, fn: string, n?: number, planned = 0): str
   return `${probPhrase(p)} Starlink odds, weighted to ${which} ${fn} flights${n ? ` (${fmt(n)} tracked)` : ""}`;
 }
 
+/** A number's odds and what they rest on (src/api/odds-rest.ts), in place of
+ * flightShare where its flights aren't recent. */
+export const oddsWithRest = (p: number, fn: string, rest: string): string =>
+  `${capitalize(probPhrase(p))} Starlink odds for ${fn}. ${rest}`;
+
 /** The estimate for a flight number with no history, never called an install
  * rate: the express prior sits far below express penetration on purpose. */
 export function coldShare(p: number, fn: string, group?: string): string {

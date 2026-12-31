@@ -238,6 +238,7 @@ import {
   listingTimes,
   routeOutlookFor,
 } from "./outlook";
+import { type OutsideOperator, getOutsideOperators } from "./outside-operators";
 import type { ProgrammeHeadline } from "./roster";
 import {
   type KeptFlightLeg,
@@ -365,6 +366,8 @@ export interface ScopedReader {
   getOddsRoster(): FleetRosterEntry[];
   /** Tails with no type held and no reading of their Wi-Fi: "Not confirmed". */
   getUnreadUntypedTails(): ReadonlySet<string>;
+  /** Numbers that only an operator outside the programme flies; empty on the hub. */
+  getOutsideOperators(): ReadonlyMap<string, OutsideOperator>;
   getTotalCount(): number;
   getLastUpdated(): string;
   /** Raw lastUpdated stamp — null when never stamped. getLastUpdated's now()
@@ -930,6 +933,7 @@ function buildReader(db: Database, scope: Scope): ScopedReader {
       scope === "ALL" ? null : kept("fleetStats", () => getFleetStats(db, scope)),
     getFleetRoster: () => (scope === "ALL" ? [] : getFleetRoster(db, scope)),
     getOddsRoster: () => (scope === "ALL" ? [] : getOddsRoster(db, scope)),
+    getOutsideOperators: () => (scope === "ALL" ? new Map() : getOutsideOperators(db, scope)),
     getUnreadUntypedTails: () =>
       kept("unreadUntypedTails", () => getUnreadUntypedTails(db, airlines)),
     getTotalCount: () =>

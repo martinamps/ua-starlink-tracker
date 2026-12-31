@@ -55,6 +55,7 @@ import { resolveTailVerdict } from "../api/flight-verdict";
 import { flownDepartureRecords, readOnFlightDay } from "../api/flown-record";
 import { pricedLegs, withRowOdds } from "../api/leg-odds";
 import { listOnlyTailOf, listedDoubtOf } from "../api/listed-doubt";
+import { oddsRest } from "../api/odds-rest";
 import { type DayLeg, legOddsRows, oddsBasis, uncoveredInOrder } from "../client/flight-answer";
 import { unseenLead, unseenRule } from "../components/check-flight/unseen";
 import { flightLabel, lowerFirst, monthDay } from "../components/ui/format";
@@ -610,7 +611,8 @@ async function legsForecast(
   { normalized: fn, pred, unassigned }: Extract<FlightVerdict, { kind: "prediction" }>,
   date: string,
   cancelled: readonly CancelledLeg[],
-  now: number
+  now: number,
+  rest: string | null
 ): Promise<LegsForecast | undefined> {
   if (!cfg.flightHistoryModel || pred.n_observations === 0) return undefined;
   const legs = await pricedLegs(reader, fn, now, (l) => ownPageOdds(cfg, reader, date, fn, l, now));
@@ -627,7 +629,7 @@ async function legsForecast(
     }),
     basis: unassigned
       ? unassignedNote(unassigned, cfg.shortName)
-      : oddsBasis(pred.n_observations, pred.n_planned ?? 0, fn, true),
+      : (rest ?? oddsBasis(pred.n_observations, pred.n_planned ?? 0, fn, true)),
   };
 }
 
@@ -797,10 +799,11 @@ export async function watchFeed(ctx: RequestContext): Promise<Response> {
       : null;
   const unsure = ahead?.unsure ? ahead.note : undefined;
   const oldRead = !unsure && ahead?.oldRead ? { oldRead: ahead.note } : {};
+  const rest = verdict.kind === "prediction" ? oddsRest(cfg, ctx.reader, verdict.pred, now) : null;
   // Asked for no leg, as the page draws them; the entry of one leg has its own.
   const byLeg =
     !asked.leg && verdict.kind === "prediction"
-      ? await legsForecast(cfg, ctx.reader, verdict, parsed.date, dayCancelled, now)
+      ? await legsForecast(cfg, ctx.reader, verdict, parsed.date, dayCancelled, now, rest)
       : undefined;
   const watch: WatchVerdict =
     seen.state === "yes"
@@ -831,7 +834,9 @@ export async function watchFeed(ctx: RequestContext): Promise<Response> {
             }
           : seen.state === "no" && !seen.unconfirmed
             ? { ...seen, ...(unsure ? { soFar: unsure } : {}), ...oldRead }
-            : seen;
+            : seen.state === "prediction" && rest
+              ? { ...seen, rest }
+              : seen;
   const alternatives = answersOtherLeg(answer.leg)
     ? []
     : (sameDayAlternativesFor(cfg, ctx.reader, verdict, parsed.date) ?? []);
