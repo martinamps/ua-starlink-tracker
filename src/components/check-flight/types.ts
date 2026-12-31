@@ -294,8 +294,9 @@ export interface FlightFacts {
   routesFlown?: FlightRouteFact[];
   /** The odds are priced from one leg's departures, those latestFlights lists. */
   oddsFromLatest?: boolean;
-  /** The leg the undated page was asked about (?origin=&destination=), set
-   * only where that leg priced the odds: the opening then names it. */
+  /** The leg the undated page was asked about (?origin=&destination=), or the
+   * one the number still flies of several this week, set only where that leg
+   * priced the odds: the opening then names it. */
   oddsLeg?: { origin: string; destination: string };
   /** That the number has left that leg with a move of many numbers. */
   leftNote?: string;

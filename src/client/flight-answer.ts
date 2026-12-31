@@ -2072,7 +2072,7 @@ function answerCard(body: CheckFlightBody, ctx: AnswerContext): FlightAnswer {
     ? ""
     : body.confidence === "predicted"
       ? n > 0
-        ? `Based on the aircraft on ${fmt(n)} recent ${fn} flights${top ? ", every route together" : ""}.`
+        ? `Based on the aircraft on ${fmt(n)} recent ${fn} flight${n === 1 ? "" : "s"}${top ? ", every route together" : ""}.`
         : unseen
           ? `We haven't seen ${fn} yet. ${BOOKING_CHECK} The odds are our estimate for flights like it.`
           : `We haven't seen ${fn} yet, so this is our estimate for flights like it.`

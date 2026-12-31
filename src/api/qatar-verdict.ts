@@ -711,6 +711,63 @@ function reportedA321Change(
   );
 }
 
+/** Longest list of flight numbers one group of the route line spells out. */
+const ROUTE_NUMBERS_SHOWN = 10;
+
+/** "787-9", or "787-9 on 2 of 6 departures" where the number's others differ. */
+function numberTypes(codes: ReadonlyArray<string | null>, total: number): string {
+  const types = new Set(codes.map((c) => (c && qatarEquipment(c) ? shortType(c) : "unknown type")));
+  const names = [...types].join(" or ");
+  return codes.length < total ? `${names} on ${codes.length} of ${total} departures` : names;
+}
+
+/**
+ * The flight numbers of the assistant's route line, grouped by what each one's
+ * own departures are scheduled on. Never one list behind the Starlink tally:
+ * assistants passed every number in it on as a Starlink flight, an A380's too.
+ * A fitted type with aircraft held back is named with its share, since
+ * check_flight gives odds for it and no yes.
+ */
+export function qatarRouteNumberWords(
+  rows: ReadonlyArray<Pick<QatarScheduleRow, "flight_number" | "equipment_code">>,
+  shares: QatarFittedShares
+): string {
+  const codesByNumber = new Map<string, Array<string | null>>();
+  for (const r of rows) {
+    const codes = codesByNumber.get(r.flight_number);
+    if (codes) codes.push(r.equipment_code);
+    else codesByNumber.set(r.flight_number, [r.equipment_code]);
+  }
+  const shareOf = (code: string | null) => shares.get((code ?? "").toUpperCase());
+  const partlyFitted = new Set(rows.flatMap((r) => shareOf(r.equipment_code) ?? []));
+  const fitted: string[] = [];
+  const someDays: string[] = [];
+  const unconfirmed: string[] = [];
+  const without: string[] = [];
+  for (const [number, codes] of codesByNumber) {
+    const yes = codes.filter((c) => qatarEquipmentClass(c) === "yes").length;
+    const open = codes.filter((c) => qatarEquipmentClass(c) !== "no");
+    const partly = codes.filter((c) => shareOf(c));
+    if (yes === codes.length)
+      fitted.push(partly.length > 0 ? `${number} (${numberTypes(partly, codes.length)})` : number);
+    else if (yes > 0) someDays.push(`${number} (${yes} of ${codes.length} departures)`);
+    else if (open.length > 0) unconfirmed.push(`${number} (${numberTypes(open, codes.length)})`);
+    else without.push(`${number} (${numberTypes(codes, codes.length)})`);
+  }
+  const group = (lead: string, numbers: string[]) => {
+    if (numbers.length === 0) return "";
+    const more = numbers.length - ROUTE_NUMBERS_SHOWN;
+    return ` ${lead}: ${numbers.slice(0, ROUTE_NUMBERS_SHOWN).join(", ")}${more > 0 ? ` and ${more} more` : ""}.`;
+  };
+  return [
+    group("Flights on a fitted type", fitted),
+    group("On a fitted type only some days", someDays),
+    group("Not confirmed", unconfirmed),
+    group("Without Starlink", without),
+    ...[...partlyFitted].map((t) => ` ${qatarShareSentence(t)}`),
+  ].join("");
+}
+
 /** A route's departures on the 787-9, for the assistant's route line: `count`
  * closes the tally and `sentence` follows the line's flight numbers, where its
  * commas can't be read into the list. */
