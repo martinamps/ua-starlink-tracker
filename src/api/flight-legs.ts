@@ -9,11 +9,11 @@ import type { FlightRouteFact } from "../components/check-flight/types";
 import type { FlightRoutePair } from "../database/database";
 import type { ScopedReader } from "../database/reader";
 import { DAY_SEC } from "../database/sql/windows";
-import { legStoppedAt, predictLegDraws } from "../scripts/starlink-predictor";
+import { predictLegDraws } from "../scripts/starlink-predictor";
 import { toIata } from "../utils/airport-code";
 import { airportLocalDate } from "../utils/airport-tz";
 import type { LegQuery } from "./check-flight-core";
-import { type CoveredFlight, flightsCovered, samePair } from "./latest-flights";
+import { type CoveredFlight, flightsCovered, legLeft, samePair } from "./latest-flights";
 
 /** A leg last seen longer ago than this isn't named on that sighting. */
 const LEG_RECENT_SEC = 30 * DAY_SEC;
@@ -77,18 +77,7 @@ export function askedLegFlown(
       drawsOf(leg)?.at(-1)?.t ??
       Math.max(0, ...seen.filter((s) => samePair(s, leg)).map((s) => s.at));
     if (last === 0) return false;
-    if (
-      legStoppedAt(reader, flightNumber, leg.origin, leg.destination, nowSec)?.mayReturn === false
-    )
-      return false;
-    // A flight that began after this one's last departure, and doesn't carry
-    // on from it or into it, took its place.
-    return !covered.some(
-      (c) =>
-        (drawsOf(c)?.[0]?.t ?? 0) > last &&
-        c.origin !== leg.destination &&
-        c.destination !== leg.origin
-    );
+    return !legLeft(reader, flightNumber, leg, last, covered, nowSec);
   });
   return lately.length > 0 ? (oneLeg(lately) ?? asked) : null;
 }

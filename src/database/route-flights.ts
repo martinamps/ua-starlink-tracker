@@ -112,9 +112,11 @@ function loggedLegs(
   const scope = slotScope(airline, true);
   const where = filter
     ? {
-        sql: `uf.departure_airport = ? AND uf.arrival_airport = ?${
-          filter.numbers ? ` AND uf.flight_number IN (${placeholders(filter.numbers)})` : ""
-        }`,
+        // The unary plus keeps SQLite off the route's index: a number's own rows
+        // are a few hundred a year, a busy route's many thousands.
+        sql: filter.numbers
+          ? `+uf.departure_airport = ? AND +uf.arrival_airport = ? AND uf.flight_number IN (${placeholders(filter.numbers)})`
+          : "uf.departure_airport = ? AND uf.arrival_airport = ?",
         params: [filter.origin, filter.destination, ...(filter.numbers ?? [])],
       }
     : { sql: "1=1", params: [] as string[] };
@@ -369,26 +371,26 @@ export function getAllFlightLegs(db: Database, airline: string): RouteFlightLeg[
 }
 
 /**
- * A number's newest departure on a pair among the rows that left the log's
- * week, from local date `fromDate` on: the plane seen on it last, as outranks
- * has it. Null when none is kept.
+ * A number's departures on a pair from local date `fromDate` on, newest first,
+ * of one day the plane seen on it last, as outranks has it: the rows that left
+ * the log's week ("past"), or those and the week's, each with when the log
+ * first held it ("kept").
  */
-export function getPastFlightLeg(
+export function getFlightLegsOn(
   db: Database,
   airline: string,
   flightNumber: string,
   origin: string,
   destination: string,
-  fromDate: string
-): RouteFlightLeg | null {
+  fromDate: string,
+  source: "past" | "kept"
+): Array<RouteFlightLeg & { first_seen?: number }> {
   const cfg = AIRLINES[airline];
-  if (!cfg) return null;
+  if (!cfg) return [];
   const numbers = buildAirlineFlightNumberVariants(cfg, flightNumber);
-  return (
-    loggedLegs(db, airline, { origin, destination, numbers }, null, "past", fromDate)
-      .filter((l) => l.flight_number === flightNumber)
-      .sort((a, b) => b.dep_date.localeCompare(a.dep_date) || b.last_seen - a.last_seen)[0] ?? null
-  );
+  return loggedLegs(db, airline, { origin, destination, numbers }, null, source, fromDate)
+    .filter((l) => l.flight_number === flightNumber)
+    .sort((a, b) => b.dep_date.localeCompare(a.dep_date) || b.last_seen - a.last_seen);
 }
 
 /**

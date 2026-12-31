@@ -242,9 +242,9 @@ import {
   type KeptFlightLeg,
   type RouteFlightLeg,
   getAllFlightLegs,
+  getFlightLegsOn,
   getFlownRouteNumbers,
   getKeptFlightLegs,
-  getPastFlightLeg,
   getRouteFlightLegs,
   getStarlinkPairDates,
 } from "./route-flights";
@@ -534,6 +534,14 @@ export interface ScopedReader {
     destination: string,
     fromDate: string
   ): RouteFlightLeg | null;
+  /** A number's logged departures on a pair, its own week and the kept year
+   * alike, newest first (the odds replay's past legs as of an ask). */
+  getKeptLegsOn(
+    flightNumber: string,
+    origin: string,
+    destination: string,
+    fromDate: string
+  ): KeptFlightLeg[];
   /** Marketed numbers the log's week and the flown record's year hold on a pair, one way round, on two days or more. */
   getFlownRouteNumbers(origin: string, destination: string): string[];
   /** Local dates from `fromDate` on when the airline's own Starlink planes flew
@@ -1066,7 +1074,10 @@ function buildReader(db: Database, scope: Scope): ScopedReader {
     getRouteFlightLegs: (o, d, now) => getRouteFlightLegs(db, soleAirline(), o, d, now),
     getAllFlightLegs: () => getAllFlightLegs(db, soleAirline()),
     getKeptFlightLegs: (from) => getKeptFlightLegs(db, soleAirline(), from),
-    getPastFlightLeg: (fn, o, d, from) => getPastFlightLeg(db, soleAirline(), fn, o, d, from),
+    getPastFlightLeg: (fn, o, d, from) =>
+      getFlightLegsOn(db, soleAirline(), fn, o, d, from, "past")[0] ?? null,
+    getKeptLegsOn: (fn, o, d, from) =>
+      getFlightLegsOn(db, soleAirline(), fn, o, d, from, "kept") as KeptFlightLeg[],
     getFlownRouteNumbers: (o, d) => getFlownRouteNumbers(db, soleAirline(), o, d),
     getStarlinkPairDates: (o, d, from, now) =>
       getStarlinkPairDates(db, soleAirline(), o, d, from, now),
