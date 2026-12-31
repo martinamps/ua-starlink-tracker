@@ -5,7 +5,7 @@
  * list alone counts it and no check can confirm it (yesBasis). None for a
  * plane our checks settled, or one of a type every one of which has Starlink.
  */
-import type { AirlineConfig } from "../airlines/registry";
+import { AIRLINES, type AirlineCode, type AirlineConfig } from "../airlines/registry";
 import { yesBasis } from "../airlines/starlink-basis";
 import type { ListedDoubt } from "../components/ui/listed-doubt";
 import type { ScopedReader } from "../database/reader";
@@ -19,5 +19,17 @@ export function listedDoubtOf(
   return ({ tail_number, aircraft_type }) => {
     if (unverified.has(tail_number)) return { probably: true };
     return yesBasis(cfg, [aircraft_type], unfinished)?.by === "list" ? { likely: true } : {};
+  };
+}
+
+/** Whether a listed plane of an airline counts on our list alone (yesBasis):
+ * the "likely" half of the above, for a list that names each plane's airline. */
+export function listOnlyOf(
+  reader: Pick<ScopedReader, "getUnfinishedTypes">
+): (airline: string | null | undefined, aircraftType: string | null | undefined) => boolean {
+  const unfinished = reader.getUnfinishedTypes();
+  return (airline, aircraftType) => {
+    const cfg = airline ? AIRLINES[airline as AirlineCode] : undefined;
+    return !!cfg && yesBasis(cfg, [aircraftType], unfinished)?.by === "list";
   };
 }

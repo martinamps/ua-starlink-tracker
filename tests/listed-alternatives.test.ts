@@ -14,6 +14,7 @@ import { AIRLINES, SITES } from "../src/airlines/registry";
 import { airportDek, airportMetaDescription, buildAirportBoard } from "../src/api/airport-board";
 import { setAssignmentFetcher } from "../src/api/flight-verdict";
 import { buildRouteFlightBoard } from "../src/api/route-flights";
+import { thatHasStarlink } from "../src/components/ui/listed-doubt";
 import { departureLocalDate } from "../src/database/assignment-log";
 import { updateFlights } from "../src/database/database";
 import { createReaderFactory } from "../src/database/reader";
@@ -91,10 +92,12 @@ const doubts = (list: Alternative[]) =>
 let ua: ReturnType<typeof createApp>;
 let as: ReturnType<typeof createApp>;
 let asDb: Database;
+let uaDb: Database;
 
 beforeAll(() => {
   setAssignmentFetcher(async () => []);
-  ua = createApp(united());
+  uaDb = united();
+  ua = createApp(uaDb);
   asDb = alaska();
   as = createApp(asDb);
 });
@@ -202,9 +205,22 @@ describe("Alaska's opening sentences say likely where its rows do", () => {
     const only = { ...board, departures: board.departures.filter((d) => d.likely) };
     expect(airportDek(only)).toContain("are likely on Starlink planes, to ");
     expect(airportMetaDescription(only, 400)).toMatch(/The next is .* \(not confirmed\)\.$/);
+    // At the length of a real snippet the note goes before the next flight does.
+    const snippet = airportMetaDescription(only, 158);
+    expect(snippet).toContain("are likely on Starlink planes. The next is AS301 to ");
+    expect(snippet).not.toContain("not confirmed");
   });
 
-  test("a route's lead and snippet do too, and stay plain on an E175", () => {
+  test("the line over its destinations promises no more than its rows", async () => {
+    const dek = async (app: ReturnType<typeof createApp>, host: string) =>
+      readableText((await bodyOf(app, "/routes/SFO", host)).text);
+    expect(await dek(as, AS)).toContain("on a plane that has, or likely has, Starlink.");
+    expect(await dek(ua, UA)).toContain("on a plane that has, or probably has, Starlink.");
+    expect(thatHasStarlink([{}, {}])).toBe("that has Starlink");
+    expect(thatHasStarlink([{ likely: true }])).toBe("that likely has Starlink");
+  });
+
+  test("a route's lead and snippet do too, and count the likely among sure ones", () => {
     const listed = buildRouteFlightBoard(AIRLINES.AS, reader(), "SFO", "PDX");
     const lead = routeLead(AIRLINES.AS, listed);
     expect(lead).toContain("likely has a Starlink plane assigned");
@@ -213,12 +229,27 @@ describe("Alaska's opening sentences say likely where its rows do", () => {
     expect(snippet).toContain("likely has a Starlink plane assigned");
     expect(snippet).toMatch(/\(not confirmed\)\.$/);
 
-    // The E175 is the next one out, and a sure one: no word on the count.
-    const mixed = routeLead(
-      AIRLINES.AS,
-      buildRouteFlightBoard(AIRLINES.AS, reader(), "SFO", "SEA")
+    // The E175 is the next one out, and a sure one: its own mention is plain.
+    const board = buildRouteFlightBoard(AIRLINES.AS, reader(), "SFO", "SEA");
+    const mixed = routeLead(AIRLINES.AS, board);
+    expect(mixed).toContain("hours, 1 of them likely. The next is AS2201 on ");
+    expect(mixed).not.toContain("not confirmed");
+    expect(routeMetaDescription(AIRLINES.AS, board, ["AS202"], 400)).toContain(
+      "hours, 1 of them likely. The next is AS2201 on "
     );
-    expect(mixed).toMatch(/AS2201 on /);
-    expect(mixed).not.toMatch(/likely|not confirmed/);
+
+    // All of one kind: the count needs no part of it.
+    const sure = { ...board, flights: board.flights.filter((f) => f.flight_number === "AS2201") };
+    expect(routeLead(AIRLINES.AS, sure)).not.toMatch(/likely|not confirmed/);
+  });
+
+  test("United's route page says it in the page and leaves its search snippet as it was", () => {
+    const board = buildRouteFlightBoard(AIRLINES.UA, createReaderFactory(uaDb)("UA"), "SFO", "EWR");
+    expect(routeLead(AIRLINES.UA, board)).toContain(
+      "hours, 1 of them probably. The next is UA201 on "
+    );
+    const snippet = routeMetaDescription(AIRLINES.UA, board, ["UA201"], 400);
+    expect(snippet).toContain("hours. The next is UA201 on ");
+    expect(snippet).not.toContain("probably");
   });
 });

@@ -159,6 +159,18 @@ describe("the lists of flights", () => {
     expect(after).not.toContain("Listed, not confirmed");
   });
 
+  test.each([AS, HUB])("the newly equipped page, on %s", async (host) => {
+    const { text: html } = await bodyOf(app, "/newly-equipped", host);
+    const row = (tail: string) => html.split(`id="${tail}"`)[1]?.split('id="N')[0] ?? "";
+    for (const tail of [LISTED, LISTED_TOO])
+      expect(row(tail)).toContain("Likely Starlink (listed, not confirmed)");
+    expect(row(E175)).toContain(E175);
+    expect(row(E175)).not.toContain("Likely Starlink");
+    expect(await page("/newly-equipped", host)).toContain(
+      "marks an aircraft that is on our list and that we can't confirm: alaskaair.com shows which aircraft flies a flight, not its Wi-Fi."
+    );
+  });
+
   test.each([AS, HUB])("the assistants' list of planes, on %s", async (host) => {
     const { text } = await mcpTool(app, host, "list_starlink_aircraft", {});
     expect(text).toContain(`Likely (listed, not confirmed): ${LISTED}`);

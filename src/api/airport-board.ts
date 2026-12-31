@@ -17,7 +17,7 @@ import { listed, typeGapSentences } from "../airlines/published-count";
 import type { AirlineConfig } from "../airlines/registry";
 import { aircraftOnlySite } from "../airlines/starlink-basis";
 import { fmt, monthDay, zonedDeparture } from "../components/ui/format";
-import { doubtNote, doubtWord } from "../components/ui/listed-doubt";
+import { doubtNote, partDoubt, sharedDoubt } from "../components/ui/listed-doubt";
 import { type AirportHistory, countOnLocalDay, nextLocalDay } from "../database/airports";
 import type { ScopedReader } from "../database/reader";
 import { DEPARTURE_WINDOW_HOURS, unixNow } from "../database/sql/windows";
@@ -348,10 +348,9 @@ function windowSentence(board: AirportBoard, { destinations = true } = {}): stri
     // Planes the chart counts and we can't name may fly more, and an old
     // schedule holds only part of the window: a floor.
     const count = unnamed || board.old ? `At least ${fmt(n)}` : fmt(n);
-    const doubts = board.departures.flatMap((d) => doubtWord(d) ?? []);
-    const listed = doubts.length;
-    const sure = listed === n ? `${doubts[0]} ` : "";
-    const some = listed > 0 && listed < n ? `, ${fmt(listed)} of them ${doubts[0]}` : "";
+    const all = sharedDoubt(board.departures);
+    const sure = all ? `${all} ` : "";
+    const some = partDoubt(board.departures);
     return `${count} ${airline} ${plural(n, "departure")} from ${place} in ${window} ${n === 1 ? `is ${sure}on a Starlink plane` : `are ${sure}on Starlink planes`}${some}${to}.`;
   }
   // A "none" can only speak for the planes we know have it, the route
@@ -416,14 +415,18 @@ export function airportMetaDescription(board: AirportBoard, max: number): string
     return dated.find((t) => t.length <= max) ?? unknown;
   }
   if (!next) return lead;
-  const sentence = (opening: string, to: string) =>
-    `${opening} The next is ${next.flight_number} to ${to} on ${next.day} at ${next.time}${doubtNote(next)}.`;
+  const sentence = (opening: string, to: string, note = doubtNote(next)) =>
+    `${opening} The next is ${next.flight_number} to ${to} on ${next.day} at ${next.time}${note}.`;
+  // Where the count itself says "likely", the next flight's own note repeats
+  // it, and goes before the sentence does.
+  const said = sharedDoubt(board.departures) === "likely";
   return (
     [
       sentence(lead, airportWithCode(next.destination)),
       sentence(lead, next.destination),
       sentence(short, airportWithCode(next.destination)),
       sentence(short, next.destination),
+      ...(said ? [sentence(short, next.destination, "")] : []),
     ].find((t) => t.length <= max) ?? lead
   );
 }
