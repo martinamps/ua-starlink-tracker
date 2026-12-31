@@ -210,19 +210,21 @@ export function latestFlights(
  * choice predictLegOrFlight makes). Otherwise (a through flight, priced from
  * all its legs together; an end on none of its legs, or on several; a leg
  * with too few departures) the list, read from the number's most-seen
- * routes, may not be what the odds weigh.
+ * routes, may not be what the odds weigh. Nor where it reaches back past the
+ * move that gave the number its route: those odds start there.
  */
 export function oddsFromLatestFlights(
   reader: ScopedReader,
   cfg: AirlineConfig,
   flightNumber: string,
   leg: { origin?: string; destination?: string } | undefined,
-  nowSec: number
+  nowSec: number,
+  listed: readonly LatestFlight[] = []
 ): boolean {
   if (!cfg.flightHistoryModel) return false;
   const pair = soleLeg(reader, flightNumber, leg?.origin, leg?.destination, nowSec);
   if (!pair) return false;
-  return (
-    predictLeg(reader, flightNumber, pair.origin, pair.destination, nowSec)?.basis === "leg_history"
-  );
+  const odds = predictLeg(reader, flightNumber, pair.origin, pair.destination, nowSec);
+  const since = odds?.new_route_since;
+  return odds?.basis === "leg_history" && (!since || listed.every((f) => f.date >= since));
 }

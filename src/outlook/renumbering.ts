@@ -51,8 +51,9 @@ export interface RenumberingRead {
 const dayBefore = (date: string, days: number): string =>
   isoDateDaysAgo(days, Date.parse(`${date}T00:00:00Z`) / 1000);
 
-/** The first day in the log on which many numbers fly routes new to them. */
-export function readRenumbering(legs: Iterable<LoggedRoute>): RenumberingRead {
+/** Each day the legs hold enough to judge, oldest first, with the share of its
+ * legs on routes their numbers had in the days before. */
+function judgedDays(legs: Iterable<LoggedRoute>): Array<{ date: string; share: number }> {
   const days = new Map<string, Map<string, Set<string>>>();
   for (const l of legs) {
     let day = days.get(l.dep_date);
@@ -69,7 +70,7 @@ export function readRenumbering(legs: Iterable<LoggedRoute>): RenumberingRead {
   }
   const size = (day: Map<string, Set<string>> | undefined) =>
     [...(day?.values() ?? [])].reduce((sum, routes) => sum + routes.size, 0);
-  const read: RenumberingRead = { day: null, kept: null, judged: 0 };
+  const judged: Array<{ date: string; share: number }> = [];
   for (const [date, numbers] of [...days].sort(([a], [b]) => a.localeCompare(b))) {
     const before = Array.from({ length: HISTORY_DAYS }, (_, i) => days.get(dayBefore(date, i + 1)));
     if (before.some((day) => size(day) < HISTORY_FULL * size(numbers))) continue;
@@ -82,12 +83,45 @@ export function readRenumbering(legs: Iterable<LoggedRoute>): RenumberingRead {
       kept += [...routes].filter((r) => had.includes(r)).length;
     }
     if (known < MIN_LEGS) continue;
-    const share = kept / known;
-    read.judged += 1;
-    read.kept = Math.min(read.kept ?? 1, share);
-    if (share < MOVED_BELOW) read.day ??= date;
+    judged.push({ date, share: kept / known });
   }
-  return read;
+  return judged;
+}
+
+/** The first day in the log on which many numbers fly routes new to them. */
+export function readRenumbering(legs: Iterable<LoggedRoute>): RenumberingRead {
+  const judged = judgedDays(legs);
+  return {
+    day: judged.find((d) => d.share < MOVED_BELOW)?.date ?? null,
+    kept: judged.length > 0 ? Math.min(...judged.map((d) => d.share)) : null,
+    judged: judged.length,
+  };
+}
+
+/** Days after a move that a number it gave to another route is still priced on
+ * its flights since then. The usual rules never catch up: they go on counting
+ * sightings of the old route at the hour of the new one. Replayed over past
+ * moves, their squared error was 25% to 37% higher on each day tried, 5 to 28. */
+export const NEW_ROUTE_DAYS = 28;
+/** Days before a move in which a route flown is one its number had. */
+export const BEFORE_MOVE_DAYS = 7;
+
+/**
+ * The newest move of the last NEW_ROUTE_DAYS that has begun, from legs that reach
+ * BEFORE_MOVE_DAYS further back; null for none. The day after a move can still
+ * read as one (12 August 2026, at 81%): days so close are one move, and its
+ * first is the day.
+ */
+export function lastMove(legs: Iterable<LoggedRoute>, nowSec: number): string | null {
+  let day: string | null = null;
+  let low: string | null = null;
+  const today = isoDateDaysAgo(0, nowSec);
+  for (const { date, share } of judgedDays(legs)) {
+    if (share >= MOVED_BELOW || date > today) continue;
+    if (!low || low < dayBefore(date, HISTORY_DAYS)) day = date;
+    low = date;
+  }
+  return day && day >= isoDateDaysAgo(NEW_ROUTE_DAYS, nowSec) ? day : null;
 }
 
 /** Days after the day that its numbers are still treated as unsettled. Most

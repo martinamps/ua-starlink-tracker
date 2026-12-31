@@ -20,6 +20,8 @@ import { createReaderFactory } from "../src/database/reader";
 import { metrics } from "../src/observability/metrics";
 import {
   type LoggedRoute,
+  NEW_ROUTE_DAYS,
+  lastMove,
   leanWeight,
   newRouteNote,
   readRenumbering,
@@ -134,6 +136,40 @@ describe("the day, read from the log", () => {
     expect(read.judged).toBe(6);
     const few = week().filter((l, i) => l.dep_date !== date(2) || i % 11 !== 0);
     expect(readRenumbering(few)).toEqual({ day: null, kept: 1, judged: 7 });
+  });
+
+  test("in a longer record, the newest move of the last four weeks", () => {
+    const read = (move?: number) => lastMove(week({ from: -NEW_ROUTE_DAYS - 7, move }), NOW);
+    expect(read()).toBeNull();
+    for (const move of [0, -5, -NEW_ROUTE_DAYS]) expect(read(move)).toBe(date(move));
+    for (const move of [1, -NEW_ROUTE_DAYS - 1]) expect(read(move)).toBeNull();
+    // A second one takes over on its day, not when the log first shows it.
+    const again = week({ from: 1, move: 1, share: 0.4 }).map((l) => ({
+      ...l,
+      arrival_airport: l.departure_airport === "DEN" ? "SFO" : "DEN",
+    }));
+    const both = [...week({ from: -21, to: 0, move: -12 }), ...again];
+    expect(lastMove(both, NOW)).toBe(date(-12));
+    expect(lastMove(both, NOW + DAY)).toBe(date(1));
+  });
+
+  test("a move that goes on the next day is one, from its first day", () => {
+    // A fifth of the numbers move a day after the others, as on 12 August 2026.
+    const legs = Array.from({ length: 24 }, (_, i) => i - 21).flatMap((d) =>
+      Array.from({ length: 1000 }, (_, n) => {
+        const moved = (n < 400 && d >= -6) || (n >= 400 && n < 600 && d >= -5);
+        const [departure_airport, arrival_airport] = routeOf(n, moved).split("-");
+        return {
+          flight_number: `UA${n + 1}`,
+          departure_airport,
+          arrival_airport,
+          dep_date: date(d),
+        };
+      })
+    );
+    expect(lastMove(legs, NOW)).toBe(date(-6));
+    // Gone from reach, its second day doesn't stand for it.
+    expect(lastMove(legs, NOW + (NEW_ROUTE_DAYS - 6 + 1) * DAY)).toBeNull();
   });
 
   test("too few flights say nothing", () => {
