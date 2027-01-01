@@ -701,7 +701,7 @@ export const AIRLINE_FACTS: AirlineFactsEntry[] = [
           {
             by: "2026-12-20",
             since:
-              'That time has passed. In a report of October 7, 2026, Alaska said Starlink on its 787s would be completed "soon". Its tracker of December 1, 2026 listed no Boeing 787 as connected.',
+              'That time has passed. In a report of October 7, 2026, Alaska said Starlink on its 787s would be completed "soon".',
           },
         ],
         source: {
@@ -791,7 +791,11 @@ export const AIRLINE_FACTS: AirlineFactsEntry[] = [
           },
           {
             by: "2026-12-31",
-            since: "Alaska's tracker of December 1, 2026 listed no Boeing 787 as connected.",
+            // No count from the tracker here: the 787 page leads with the newest
+            // stored one, and a count typed beside it is a month behind at the
+            // next refresh.
+            since:
+              'In a report of October 7, 2026, Alaska said Starlink on its 787s would be completed "soon".',
           },
         ],
         source: {
@@ -3054,7 +3058,7 @@ export const AIRLINE_FACTS: AirlineFactsEntry[] = [
     status: "announced",
     statusLabel: "Announced, installs from early 2027",
     summary:
-      "American announced on October 8, 2026 that it would bring Starlink to every mainline jet, more than 1,000 Airbus and Boeing aircraft, with installs to begin in early 2027. Its release gave no completion date, didn't mention regional jets, and didn't say whether AAdvantage members' free Wi-Fi carries over to Starlink, Tesla North reported. In May 2026, American was reported as saying that Starlink would be free for them. Their free Wi-Fi today, sponsored by AT&T, is Viasat or Intelsat, on more than 900 aircraft.",
+      "American announced on October 8, 2026 that it would bring Starlink to every mainline jet, more than 1,000 Airbus and Boeing aircraft, with installs to begin in early 2027. On October 22, 2026, its chief executive said it would move as fast as it could to get Starlink on its entire fleet of narrowbody and widebody aircraft \"over the next year or so\". The October 8 release didn't mention regional jets, and didn't say whether AAdvantage members' free Wi-Fi carries over to Starlink, Tesla North reported. In May 2026, American was reported as saying that Starlink would be free for them. Their free Wi-Fi today, sponsored by AT&T, is Viasat or Intelsat, on more than 900 aircraft.",
     facts: [
       {
         fact: "American will bring Starlink to all mainline aircraft, including Airbus narrowbodies and Boeing narrowbodies and widebodies, with installations beginning in early 2027. It plans to equip more than 1,000 mainline aircraft with Starlink's Performance Aero Terminal, which can deliver speeds of up to 1 Gbps per terminal.",
@@ -3064,6 +3068,22 @@ export const AIRLINE_FACTS: AirlineFactsEntry[] = [
         source: {
           label: "American Airlines newsroom",
           url: "https://news.aa.com/news/news-details/2026/Full-fleet-full-speed-full-connection-American-Airlines-will-bring-Starlink-to-every-mainline-jet-MKG-OB-10/default.aspx",
+        },
+      },
+      {
+        // Robert Isom, answering an analyst. The quoted words name no year, so
+        // the sentence carries the day they were said on, and they are read late,
+        // to the end of 2027. No start date and nothing on price, so the plan
+        // above still leads a flight answer.
+        fact: 'On American\'s October 22, 2026 earnings call, its chief executive said it would move as fast as it could to get Starlink installed on its entire fleet of narrowbody and widebody aircraft "over the next year or so".',
+        asOf: "2026-10-22",
+        sideNote: true,
+        goals: [{ by: "2027-12-31" }],
+        source: {
+          label: "Stock Analysis (Q3 2026 earnings call transcript)",
+          url: "https://stockanalysis.com/stocks/aal/transcripts/713928-q3-2026/",
+          secondHand: true,
+          by: "report",
         },
       },
       {
