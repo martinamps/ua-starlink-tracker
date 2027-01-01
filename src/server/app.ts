@@ -376,7 +376,7 @@ import { openLines } from "../components/check-flight/open-lines";
 import { legLabel, pageLeg, pageLegPair, pageRoute } from "../components/check-flight/page-leg";
 import { sightingsShort } from "../components/check-flight/sightings";
 import type { FlightDay, FlownAnswer } from "../components/check-flight/types";
-import { type UnseenFlight, unseenLead } from "../components/check-flight/unseen";
+import { type UnseenFlight, unseenLead, unseenRouteLead } from "../components/check-flight/unseen";
 import { aircraftChance, otherDatesLine, usualDescription } from "../components/check-flight/usual";
 import CheckTripPage from "../components/check-trip-page";
 import ChromePage, {
@@ -511,7 +511,7 @@ import {
 } from "../database/database";
 import { type InstallDays, installDaysOnPage } from "../database/install-days";
 import { contradictingWifi, foundDay } from "../database/sql/equipped";
-import { isoDateDaysAgo, unixNow } from "../database/sql/windows";
+import { FLIGHT_UNSEEN_DAYS, isoDateDaysAgo, unixNow } from "../database/sql/windows";
 import { programmeFamilies } from "../database/year-close";
 import {
   COUNTERS,
@@ -778,6 +778,7 @@ import {
   tailPageTitle,
   tailWord,
 } from "../api/tail-page";
+import { unseenRoute } from "../api/unseen-route";
 import {
   type CheckAnyBody,
   type CheckAnyPrint,
@@ -5987,9 +5988,14 @@ function buildFlightFacts(
   const askedLeg = named && legLeftWithMove(reader, flightNumber, named, now) ? null : flownLeg;
   const primary = pageRoute({ routes, askedLeg });
   const aircraftSite = aircraftOnlySite(cfg);
+  const gone = unseenRoute(cfg, reader, flightNumber, leg, null, now);
+  // The route cache keeps a number long after it left: on 230 pages of one day,
+  // 48 in 100 of these links led to one that flew the route that week, and 98
+  // with this. Only United's moves were counted.
+  const flownSince = cfg.flightHistoryModel ? now - FLIGHT_UNSEEN_DAYS * 86400 : 0;
   const siblings = primary
     ? reader
-        .getRouteFlightNumbers(primary.origin, primary.destination)
+        .getRouteFlightNumbers(primary.origin, primary.destination, flownSince)
         .flightNumbers.map((f) => f.flight_number)
         .filter((f) => f !== flightNumber)
         .slice(0, 8)
@@ -6001,7 +6007,8 @@ function buildFlightFacts(
     observedStarlink: history.starlink,
     observedSince: history.first_checked_at,
     ...(aircraftSite ? { aircraftSite } : {}),
-    prediction: permalinkPrediction(reader, cfg, flightNumber, leg),
+    prediction: gone ? null : permalinkPrediction(reader, cfg, flightNumber, leg),
+    ...(gone ? { unseenRoute: gone } : {}),
     typeRule: permalinkTypeRule(reader, cfg, flightNumber, leg),
     ...withStarlinkFlown(permalinkStarlinkFlown(reader, cfg, flightNumber, leg)),
     aircraftTypes: history.aircraft_types,
@@ -6474,6 +6481,7 @@ function flightMetaAnswer(
     return ` ${cfg.shortName} named its route for the new ${rebuilt.short}, a ${rebuilt.fromShort} rebuilt with Starlink, so we give no odds yet.`;
   }
   if (facts.typeRule?.partner) return ` ${partnerWifi(flightNumber)}`;
+  if (facts.unseenRoute) return ` ${unseenRouteLead(flightNumber, facts.unseenRoute, unixNow())}.`;
   // The model's figure first, so meta, page and APIs quote one number; the
   // raw check tally is checks, not departures.
   const modelled = facts.prediction;
@@ -7658,7 +7666,8 @@ async function hubFlightAnswerPage(ctx: RequestContext): Promise<Response> {
     ownAddress ? `https://${ctx.site.canonicalHost}${ownAddress}` : null
   );
   const said = answerText(
-    checkAnyHtml(body, false, print.tracked) + (body.error ? "" : numberNoteHtml(print.notes, fn))
+    checkAnyHtml(body, false, print.tracked, false, date) +
+      (body.error ? "" : numberNoteHtml(print.notes, fn))
   );
   // A refusal that names no airline, and a question the API turned away (a
   // malformed number or date), is no answer of ours: a 404, as before.

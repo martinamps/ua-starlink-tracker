@@ -169,6 +169,7 @@ function datedFlightShareAnswer(
   const figure =
     notFinal ??
     (answer.noLegs ? null : shape.figure) ??
+    (dated.body.leg?.not_seen_since ? "Not sure yet" : null) ??
     (legs.length > 0
       ? legs.length === 1
         ? legs[0]

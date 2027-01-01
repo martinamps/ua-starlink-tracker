@@ -351,7 +351,7 @@ Two endpoints power the [Chrome extension](https://chromewebstore.google.com/det
 `/api/check-flight` (per-airline hosts) — United lookups:
 
 - Accept `flight_number` and `date` query parameters
-- Optionally accept `origin` / `destination` (IATA; K/P ICAO accepted) to scope the answer to one leg — also on `/api/check-any-flight` and MCP `check_flight`. The response then gains `leg: { origin, destination, match, reason?, otherLegs }`; bad input answers unscoped with `match: "unscoped"`, never an error
+- Optionally accept `origin` / `destination` (IATA; K/P ICAO accepted) to scope the answer to one leg — also on `/api/check-any-flight` and MCP `check_flight`. The response then gains `leg: { origin, destination, match, reason?, otherLegs, not_seen_since?, flies_now? }` (the last two beside odds that are not for the asked route, as the number was last seen on it that day and flies others now); bad input answers unscoped with `match: "unscoped"`, never an error
 - Return `hasStarlink` (boolean) and `flights` (array)
 - Include CORS headers for Google Flights domains
 

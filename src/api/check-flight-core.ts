@@ -48,7 +48,7 @@ import {
   restOfDaySentences,
   unansweredLegs,
 } from "../client/flight-answer";
-import type { UnseenFlight } from "../components/check-flight/unseen";
+import type { UnseenFlight, UnseenRoute } from "../components/check-flight/unseen";
 import {
   type AssignmentLogRow,
   type HeldFlightNumbers,
@@ -154,6 +154,7 @@ import {
   qatarNotOnLeg,
   resolveQatarVerdict,
 } from "./qatar-verdict";
+import { unseenRoute } from "./unseen-route";
 
 // flightDateWindow lives in airport-tz next to its partner matchesLocalDate;
 // re-exported here so check-flight surfaces keep one import site.
@@ -1851,6 +1852,11 @@ async function usualVerdict(
     ? predictLeg(reader, normalized, pricedLeg.origin, pricedLeg.destination, now)
     : null;
   if (pricedLeg && legPred) resolution.pricedLeg = pricedLeg;
+  const gone =
+    verdict.kind === "prediction" && !deps.predict && !legPred
+      ? unseenRoute(cfg, reader, normalized, leg, date, now)
+      : null;
+  if (gone) resolution.unseenRoute = gone;
   // Otherwise the history model is per flight number, so on a through flight
   // whose legs change aircraft it says nothing firm about one leg we couldn't find.
   if (
@@ -3453,6 +3459,9 @@ export interface LegResolution {
   multiRoute?: boolean;
   /** The one leg whose own departures priced a prediction (soleLeg), where one did. */
   pricedLeg?: { origin: string; destination: string };
+  /** Set beside a prediction for a route the number hasn't been seen on for a
+   * while: its odds are for the number's other routes, and none of this one's. */
+  unseenRoute?: UnseenRoute;
   /** The (origin, destination) the answer is about. */
   answered: { origin: string | null; destination: string | null } | null;
   /** What the unscoped engine would have said — telemetry only, never serialized. */
@@ -3740,10 +3749,13 @@ export function legField(verdict: { leg?: LegResolution }): {
     match: LegMatch;
     reason?: UnscopedReason;
     otherLegs: OtherLeg[];
+    not_seen_since?: string;
+    flies_now?: UnseenRoute["flies"];
   };
 } {
   const l = verdict.leg;
   if (!l) return {};
+  const gone = l.unseenRoute;
   return {
     leg: {
       origin: l.origin,
@@ -3751,6 +3763,7 @@ export function legField(verdict: { leg?: LegResolution }): {
       match: l.match,
       ...(l.reason ? { reason: l.reason } : {}),
       otherLegs: l.otherLegs,
+      ...(gone ? { not_seen_since: gone.lastSeen, flies_now: gone.flies } : {}),
     },
   };
 }

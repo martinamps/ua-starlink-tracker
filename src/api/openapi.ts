@@ -152,6 +152,13 @@ const SCHEMAS: Record<string, Schema> = {
         ref("OtherLeg"),
         "Other legs of the number that we hold assignments for. Not a complete itinerary."
       ),
+      not_seen_since: str(
+        "YYYY-MM-DD, the day we last saw the number fly the leg asked for. Present only beside odds, where that is at least two weeks ago, or before the airline last moved many numbers to other routes, and the number flies other routes now. The odds are then not about this leg."
+      ),
+      flies_now: arr(
+        obj({ origin: str(), destination: str() }, ["origin", "destination"]),
+        "Beside `not_seen_since`: the routes our latest records have the number on, flown in the past week or, shortly before the airline moves many numbers, planned from then."
+      ),
     },
     ["origin", "destination", "match", "otherLegs"],
     "Present only when `origin` or `destination` was sent."

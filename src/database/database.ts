@@ -4947,11 +4947,14 @@ export interface RouteFlightNumbers {
   durationSec: number | null;
 }
 
+/** `seenSince` (unix seconds) leaves out the numbers the route cache last saw on
+ * the pair before then: it keeps one long after its airline moved it elsewhere. */
 export function getRouteFlightNumbers(
   db: Database,
   origin: string,
   destination: string,
-  airline: string
+  airline: string,
+  seenSince = 0
 ): RouteFlightNumbers {
   const cfg = AIRLINES[airline];
   const stored = cfg
@@ -4969,7 +4972,9 @@ export function getRouteFlightNumbers(
         last_seen_at: number;
       }>)
     : [];
-  const cached = withoutOneOffFlights(db, airline, origin, destination, stored);
+  const cached = withoutOneOffFlights(db, airline, origin, destination, stored).filter(
+    (r) => r.last_seen_at >= seenSince
+  );
   // Partners included: AS832 on a Hawaiian A330 is stored on an HA row and is
   // still an Alaska departure on this pair, as departure slots count it.
   const scope = slotScope(airline, true);

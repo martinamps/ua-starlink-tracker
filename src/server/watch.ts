@@ -29,6 +29,7 @@ import {
   ambiguousLeg,
   answersOtherLeg,
   basisSentence,
+  cancelledLegsNote,
   cancelledLegsOn,
   cancelledText,
   countNoteSentence,
@@ -56,7 +57,13 @@ import { legOddsOn, pricedLegs, withRowOdds } from "../api/leg-odds";
 import { listOnlyTailOf, listedDoubtOf } from "../api/listed-doubt";
 import { oddsRest } from "../api/odds-rest";
 import { type DayLeg, legOddsRows, oddsBasis, uncoveredInOrder } from "../client/flight-answer";
-import { unseenLead, unseenRule } from "../components/check-flight/unseen";
+import {
+  oddsIfRight,
+  unseenLead,
+  unseenRouteLead,
+  unseenRouteRest,
+  unseenRule,
+} from "../components/check-flight/unseen";
 import { flightLabel, lowerFirst, monthDay } from "../components/ui/format";
 import {
   type AssignmentLogRow,
@@ -296,7 +303,7 @@ export function watchVerdictFrom(
     };
   }
   if (s.probability !== null && s.observations !== null) {
-    const said = saidOfNumber(verdict.normalized, s);
+    const said = saidOfRoute(verdict, s.probability) ?? saidOfNumber(verdict.normalized, s);
     return {
       verdict: {
         state: "prediction",
@@ -317,11 +324,24 @@ export function watchVerdictFrom(
   return { verdict: NONE, leg };
 }
 
+type SaidInstead = Extract<WatchVerdict, { state: "prediction" }>["said"];
+
+/** What the flight page says of a route the number hasn't been seen on for a while. */
+function saidOfRoute(
+  { normalized: fn, leg, window }: VerdictWithWindow,
+  probability: number
+): SaidInstead {
+  const gone = leg?.unseenRoute;
+  if (!gone) return undefined;
+  const now = unixNow();
+  return {
+    title: `not seen since ${monthDay(gone.lastSeen, now)}`,
+    line: `${unseenRouteLead(fn, gone, now)}. ${unseenRouteRest(gone, oddsIfRight(window.daysOut, probability))}`,
+  };
+}
+
 /** What the number alone answers, in the flight page's words, where that is no odds. */
-function saidOfNumber(
-  fn: string,
-  s: VerdictSummary
-): Extract<WatchVerdict, { state: "prediction" }>["said"] {
+function saidOfNumber(fn: string, s: VerdictSummary): SaidInstead {
   if (s.unseen) {
     const { lastSeen } = s.unseen;
     const now = unixNow();
@@ -854,7 +874,8 @@ export async function watchFeed(ctx: RequestContext): Promise<Response> {
     history,
     alternatives,
     leg: entryLeg(asked, answer.leg?.answered, whole, dayLog),
-    legNote: legNote(answer),
+    // The leg's own sentence says whose odds the entry gives: here `said` does.
+    legNote: verdict.leg?.unseenRoute ? cancelledLegsNote(verdict) : legNote(answer),
     cancellation: ctx.reader.getCancellationChanges(
       buildAirlineFlightNumberVariants(cfg, parsed.fn),
       parsed.date

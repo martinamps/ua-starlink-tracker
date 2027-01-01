@@ -12,7 +12,7 @@ import type {
 import type { NextFlightAnswer } from "../../client/next-flight";
 import type { RouteUnread } from "../../observability/view-words";
 import type { TypeOutlookRef } from "../outlook-copy";
-import type { UnseenFlight } from "./unseen";
+import type { UnseenFlight, UnseenRoute } from "./unseen";
 
 export interface FlightRouteFact {
   departure_airport: string;
@@ -246,6 +246,9 @@ export interface FlightFacts {
     /** Set beside a yes for a number we haven't seen lately. */
     unseen?: UnseenFlight;
   } | null;
+  /** On a page opened for one route the number hasn't been seen on for a while:
+   * in place of odds, which would be those of the routes it flies now. */
+  unseenRoute?: UnseenRoute;
   aircraftTypes: string[];
   /** Newest flown departure of the number on a plane we held as Starlink when
    * it was logged (often our own poll of that plane): a dated fact, not odds.
