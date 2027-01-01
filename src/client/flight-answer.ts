@@ -371,9 +371,6 @@ export interface AnswerContext {
   /** Said under a forecast's basis for a number the airline has just moved, or
    * may have, to another route (src/outlook/renumbering.ts); absent elsewhere. */
   movedNote?: string;
-  /** Said on any answer for a date: the numbers that now fly routes this one has
-   * left (newNumbersOn); absent elsewhere. */
-  newNumbers?: NewNumberLine[];
   /** The legs' own odds of a number asked with no airport, in place of a
    * forecast's one figure where they are far apart (legsApart); absent elsewhere. */
   legOdds?: LegOdds[];
@@ -391,6 +388,9 @@ export interface AnswerContext {
   /** In place of a forecast's basis where that is no recent flights: what its
    * odds rest on (src/api/odds-rest.ts). */
   oddsRest?: string;
+  /** Said on any answer for a date: the numbers that now fly routes this one has
+   * left (newNumbersOn); absent elsewhere. */
+  newNumbers?: NewNumberLine[];
   /** The airline's code where an answer hours ahead says how often such an
    * answer lasted (hasAheadShares); absent for the others. */
   aheadShares?: string;
