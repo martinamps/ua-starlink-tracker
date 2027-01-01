@@ -1,5 +1,5 @@
 import { Fragment } from "react";
-import type { SiteConfig } from "../airlines/registry";
+import { type SiteConfig, siteAirline } from "../airlines/registry";
 import type { RouteFlightBoard } from "../api/route-flights";
 import { airportWithCode, routePairLabel } from "../utils/airport-places";
 import { onDay, routePlannerPath } from "../utils/airport-renames";
@@ -249,9 +249,15 @@ export function allStoppedSentence(board: RouteFlightBoard): string | null {
  * legs have known odds. A board with both says each part, and so does one
  * whose nonstops have all stopped; the other answers speak only of those that
  * still fly. It keeps the board's day, which the planner reads. From `sm` up
- * the page is drawn as before.
+ * the page is drawn as before. With no `href` the answer stands alone.
  */
-function PhoneConnections({ board: listed, href }: { board: RouteFlightBoard; href: string }) {
+function PhoneConnections({
+  board: listed,
+  href,
+}: {
+  board: RouteFlightBoard;
+  href: string | null;
+}) {
   const board = stillFlying(listed);
   const noneLikely = noLikelyNonstop(board);
   // Odds too low for a plane now flying the route say nothing of "none".
@@ -263,15 +269,23 @@ function PhoneConnections({ board: listed, href }: { board: RouteFlightBoard; hr
       : nonstopOddsUnknown(board)
         ? unknownOddsSentence(board)
         : allStoppedSentence(listed);
-  if (!answer && !lagging) return null;
+  if (!answer && !(lagging && href)) return null;
   return (
     <div id="phone-connections" className="mx-auto mb-6 w-full max-w-3xl text-center sm:hidden">
       <p className="text-sm text-secondary text-pretty">
-        {`${answer ? `${answer} ` : ""}The planner ranks connections by how much of the trip is on Starlink.`}
+        {[answer, href && "The planner ranks connections by how much of the trip is on Starlink."]
+          .filter(Boolean)
+          .join(" ")}
       </p>{" "}
-      <ButtonLink {...onDay(href, board.date)} variant="secondary" className="mt-2 min-h-11 w-full">
-        Compare connections
-      </ButtonLink>
+      {href && (
+        <ButtonLink
+          {...onDay(href, board.date)}
+          variant="secondary"
+          className="mt-2 min-h-11 w-full"
+        >
+          Compare connections
+        </ButtonLink>
+      )}
     </div>
   );
 }
@@ -366,7 +380,10 @@ export default function RoutePage({
 }: RoutePageProps) {
   // A code stays on its city's line: "Denver (DEN)" never breaks before the bracket.
   const pair = routePairLabel(origin, destination).replaceAll(" (", "\u00a0(");
-  const plannerHref = `/route-planner?origin=${origin}&destination=${destination}`;
+  // Where an airline is answered by aircraft type, the planner lists nonstops alone.
+  const plannerHref = siteAirline(site).flightHistoryModel
+    ? `/route-planner?origin=${origin}&destination=${destination}`
+    : null;
   return (
     <PageShell site={site} currentPath={currentPath} pageLinks={pageLinks}>
       <PageHeader title={`Which ${pair} flights have Starlink?`} dek={lead ?? undefined} />
@@ -387,19 +404,21 @@ export default function RoutePage({
       <section className="relative mx-auto mb-8 w-full max-w-3xl text-center">
         <p className="text-sm text-secondary">
           {reverseLinkable && (
+            <a {...onDay(routePlannerPath(destination, origin), board.date)} className={LINK}>
+              {destination} to {origin}
+            </a>
+          )}
+          {plannerHref && (
             <>
-              <a {...onDay(routePlannerPath(destination, origin), board.date)} className={LINK}>
-                {destination} to {origin}
+              {reverseLinkable && " · "}
+              <a {...onDay(plannerHref, board.date)} className={LINK}>
+                Connections
               </a>
-              {" · "}
             </>
           )}
-          <a {...onDay(plannerHref, board.date)} className={LINK}>
-            Connections
-          </a>
-          {airportLinks.map((airport) => (
+          {airportLinks.map((airport, i) => (
             <span key={airport}>
-              {" · "}
+              {(i > 0 || reverseLinkable || plannerHref) && " · "}
               <a href={`/routes/${airport}`} className={LINK}>
                 Starlink flights from {airportWithCode(airport)}
               </a>

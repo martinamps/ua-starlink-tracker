@@ -104,6 +104,7 @@ import {
   oddsFamilies,
   oddsOnDate,
   oddsWithoutPlane,
+  offLegOn,
   partnerInPlaceOfOdds,
   type predictFlight,
   predictLeg,
@@ -2739,6 +2740,10 @@ export interface CompanionLeg {
  * date with a leg of the answer raised that to 59% and took 9% of dated yes
  * pages out of a partial answer they had not earned, for 1% more that read a
  * plain yes with another leg flying.
+ *
+ * Nor one the number is off by the date (offLegOn), as the page's odds leg by
+ * leg say too: a leg left with a move of many numbers was held for weeks
+ * beside one that is still flown.
  */
 export function legsHeldTogether(
   cfg: AirlineConfig,
@@ -2750,8 +2755,11 @@ export function legsHeldTogether(
   const day = Date.parse(`${date}T00:00:00Z`);
   if (Number.isNaN(day) || cfg.code === "QR" || cfg.statementRule) return [];
   const iso = (ms: number) => new Date(ms).toISOString().slice(0, 10);
-  const variants = buildAirlineFlightNumberVariants(cfg, ensureAirlinePrefix(cfg, flightNumber));
+  const number = ensureAirlinePrefix(cfg, flightNumber);
+  const variants = buildAirlineFlightNumberVariants(cfg, number);
   const byDate = new Map<string, Map<string, { origin: string; destination: string }>>();
+  // Each leg as the records spell it: a renamed airport has two codes.
+  const logged = new Map<string, Set<string>>();
   for (const r of reader.getHeldLegDays(
     variants,
     iso(Math.min(day, now * 1000) - TRAILING_WINDOW_DAYS * DAY_MS),
@@ -2760,10 +2768,15 @@ export function legsHeldTogether(
     const origin = normalizeAirportCode(r.departure_airport);
     const destination = normalizeAirportCode(r.arrival_airport);
     if (!origin || !destination || origin === destination) continue;
+    const key = legPairKey({ origin, destination });
     const legs = byDate.get(r.dep_date) ?? new Map();
-    legs.set(legPairKey({ origin, destination }), { origin, destination });
+    legs.set(key, { origin, destination });
     byDate.set(r.dep_date, legs);
+    const pairs = logged.get(key) ?? new Set();
+    logged.set(key, pairs.add(`${r.departure_airport}-${r.arrival_airport}`));
   }
+  const offLeg = (key: string) =>
+    [...(logged.get(key) ?? [])].every((pair) => offLegOn(reader, number, pair, date, now));
   const out = new Map<string, CompanionLeg & { days: number; last: string }>();
   for (const [depDate, legs] of byDate) {
     if (legs.size < 2) continue;
@@ -2779,7 +2792,9 @@ export function legsHeldTogether(
   }
   // Two routings into one airport stand for one leg, and the reader takes the
   // first: the one held beside others on more dates, then the later.
-  return [...out.values()]
+  return [...out.entries()]
+    .filter(([key]) => !offLeg(key))
+    .map(([, leg]) => leg)
     .sort((a, b) => b.days - a.days || b.last.localeCompare(a.last))
     .map(({ origin, destination, heldWith }) => ({ origin, destination, heldWith }));
 }

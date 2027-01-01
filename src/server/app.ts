@@ -550,7 +550,6 @@ import {
   carrierRouteAnswer,
   describeCarrierPrediction,
   emptyPlanMessage,
-  fliesInstead,
   flownPairs,
   isBandShare,
   isPartnerAnswer,
@@ -560,6 +559,7 @@ import {
   movedSinceListed,
   newRouteFields,
   oddsConversion,
+  offLegOn,
   outsideType,
   partnerInPlaceOfOdds,
   planRoute,
@@ -2680,6 +2680,10 @@ function planRouteAnswer(
     const message = r
       ? routeAnswerSentence(r)
       : joinSentences(
+          // Said first, or the types below read as an answer about this trip.
+          reader.routeHasData(from, to)
+            ? ""
+            : `We know of no ${cfg.shortName} nonstop from ${from} to ${to}, and this planner doesn't look for connections on ${cfg.shortName}`,
           `Route predictions for ${cfg.name} are determined by aircraft type`,
           cfg.rollout.phaseNote
         );
@@ -5957,11 +5961,12 @@ function buildFlightFacts(
     };
     routes.sort((a, b) => rank(a) - rank(b));
   } else if (!leg && opts.date) {
-    // Nor does a route it flies another in place of on that weekday lead.
+    // Nor does a route it has left by then lead, or flies another in place of
+    // on that weekday.
     const day = opts.date;
     const away = (r: (typeof routes)[number]) => {
       const { origin, destination } = pairOf(r);
-      return Number(fliesInstead(reader, flightNumber, `${origin}-${destination}`, day, now));
+      return Number(offLegOn(reader, flightNumber, `${origin}-${destination}`, day, now));
     };
     routes.sort((a, b) => away(a) - away(b));
   }
@@ -6832,10 +6837,9 @@ function assignedNoLeg(verdict: ShownVerdict, body: DatedAnswer["body"]): Assign
   };
 }
 
-/** Whether a number has left a route by `date` (leftSinceListed), flies another
- * in its place that weekday (fliesInstead), or looks to be leaving it, as the
- * note under its odds says (renumberedNote): it is known on a new one from the
- * move on, and on this one from before it alone. */
+/** Whether a number is off a route on `date` (offLegOn), or looks to be leaving
+ * it, as the note under its odds says (renumberedNote): it is known on a new
+ * one from the move on, and on this one from before it alone. */
 function leavesRoute(
   reader: ScopedReader,
   flightNumber: string,
@@ -6844,12 +6848,7 @@ function leavesRoute(
 ): boolean {
   const route = `${origin}-${destination}`;
   const nowSec = unixNow();
-  if (
-    leftSinceListed(reader, flightNumber, route, date, nowSec) ||
-    fliesInstead(reader, flightNumber, route, date, nowSec)
-  ) {
-    return true;
-  }
+  if (offLegOn(reader, flightNumber, route, date, nowSec)) return true;
   const since = renumberedSince(reader, flightNumber, date, nowSec)?.since;
   return (
     !!since && since !== "unknown" && !!movedSinceListed(reader, flightNumber, route, date, nowSec)
@@ -8647,8 +8646,10 @@ const MAX_ROUTE_TYPE_COUNTS = 4;
 /**
  * Where no nonstop on a board is likely to have Starlink, the types they fly,
  * in the board's order, each with its type page's count: the reason the
- * answer is "none" (757 0 of 61, 777 8 of 96). A type with no page here, or
- * whose page gives no count of ours, is left out.
+ * answer is "none" (757 0 of 61, 777 8 of 96). A type with no page here is
+ * left out. Where one's count is the airline's own figure, which stays on its
+ * page beside its source, no type is named: the 737-800's 0 of 59 alone would
+ * answer for the nonstop on a 737 MAX 9, 24 of whose 80 have it.
  */
 function routeTypeCounts(ctx: RequestContext, listed: RouteFlightBoard): RouteTypeCount[] {
   const board = stillFlying(listed);
@@ -8658,24 +8659,20 @@ function routeTypeCounts(ctx: RequestContext, listed: RouteFlightBoard): RouteTy
     ...new Set(board.flights.flatMap((f) => f.aircraft_types.map(normalizeAircraftType))),
   ];
   const answers = servedAircraftAnswers(ctx, (def) => families.includes(def.family));
-  return families
-    .flatMap((family) => {
-      const served = answers.find((a) => a.def.family === family);
-      // A count that is the airline's own figure stays on its page, beside its source.
-      const starlink =
-        served && !served.answer.perAirline ? answerStarlinkCount(served.answer) : null;
-      return served && starlink !== null && served.data.total > 0
-        ? [
-            {
-              short: served.def.short,
-              href: `/fleet/${served.def.slug}`,
-              starlink,
-              total: served.data.total,
-            },
-          ]
-        : [];
-    })
-    .slice(0, MAX_ROUTE_TYPE_COUNTS);
+  const counts: RouteTypeCount[] = [];
+  for (const family of families) {
+    const served = answers.find((a) => a.def.family === family);
+    if (!served || served.data.total === 0) continue;
+    const starlink = served.answer.perAirline ? null : answerStarlinkCount(served.answer);
+    if (starlink === null) return [];
+    counts.push({
+      short: served.def.short,
+      href: `/fleet/${served.def.slug}`,
+      starlink,
+      total: served.data.total,
+    });
+  }
+  return counts.slice(0, MAX_ROUTE_TYPE_COUNTS);
 }
 
 const PLANNER_CHOICE: PageLink[] = [{ href: "/route-planner", label: "Open the route planner" }];

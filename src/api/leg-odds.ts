@@ -8,7 +8,7 @@ import type { AirlineConfig } from "../airlines/registry";
 import { type DayLeg, inTravelOrder } from "../client/flight-answer";
 import type { LegOdds } from "../client/leg-odds";
 import type { ScopedReader } from "../database/reader";
-import { fliesInstead, leftSinceListed, legsFlownNow } from "../scripts/starlink-predictor";
+import { legsFlownNow, offLegOn } from "../scripts/starlink-predictor";
 import { error as logError } from "../utils/logger";
 import { legPairKey, normalizeAirportCode, ownPageOdds } from "./check-flight-core";
 
@@ -31,8 +31,7 @@ export function legOddsOn(
   now: number
 ): ReturnType<typeof ownPageOdds> | undefined {
   const pair = `${logged.origin}-${logged.destination}`;
-  if (leftSinceListed(reader, flightNumber, pair, date, now)) return undefined;
-  if (fliesInstead(reader, flightNumber, pair, date, now)) return undefined;
+  if (offLegOn(reader, flightNumber, pair, date, now)) return undefined;
   return ownPageOdds(cfg, reader, date, flightNumber, leg, now);
 }
 
