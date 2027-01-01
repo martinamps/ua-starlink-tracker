@@ -610,8 +610,16 @@ export function setupTables(db: Database) {
   addColumn(db, "united_fleet", "flights_polled_at", "INTEGER");
   // 1 while a row stands only on our own sightings of the tail flying a United
   // number (sighted-tails.ts) or on the sheet's Future tab (future-tails.ts);
-  // the first roster or sheet write clears it.
+  // the first write from FR24's list or the sheet's Starlink rows clears it.
   addColumn(db, "united_fleet", "sighting_only", "INTEGER");
+  // The other two signs that a plane flies for the airline, beside its fleet
+  // list's last_seen_at: the newest whole sheet read that had the tail on a
+  // working tab, and the newest time we saw it fly for the airline, by a logged
+  // departure or on a page of the airline's site (fleet-standing.ts, which moves them across a source's quiet spells). The
+  // roster counts on two of the three (roster.ts).
+  addColumn(db, "united_fleet", "sheet_tab_at", "INTEGER");
+  addColumn(db, "united_fleet", "flown_at", "INTEGER");
+  addColumn(db, "united_fleet", "page_at", "INTEGER");
 
   if (!tableExists(db, "upcoming_flights")) {
     db.query(
@@ -9877,7 +9885,7 @@ export function getConfirmedFleetTails(
  * programme roster. The rest are a sighting-only row off the roster, or a
  * tail outside the programme, so a caller that splits the counted ones adds
  * back up to that total. A row only the government's flight file holds up
- * (bts-tails.ts) is left out: no read is due for it.
+ * (bts-tails.ts) is left out unless it counts: no read is due for it.
  */
 export function getPendingFleetTails(
   db: Database,
@@ -9896,17 +9904,19 @@ export function getPendingFleetTails(
       .map((t) => t.tail_number)
   );
   const q = withAirline(
-    `SELECT tail_number, aircraft_type, verified_at, last_check_error, sighting_only
+    `SELECT tail_number, aircraft_type, verified_at, last_check_error, sighting_only,
+            ${heldUnsightedSql("united_fleet", "UA", "CAST(strftime('%s', 'now') AS INTEGER)", ["bts"])} AS held
      FROM united_fleet
-     WHERE starlink_status = 'unknown'
-       AND NOT ${heldUnsightedSql("united_fleet", "UA", "CAST(strftime('%s', 'now') AS INTEGER)", ["bts"])}`,
+     WHERE starlink_status = 'unknown'`,
     airline
   );
-  const rows = db.query(`${q.sql} ORDER BY verified_at ASC NULLS FIRST`).all(...q.params) as Omit<
-    ReturnType<typeof getPendingFleetTails>[number],
-    "counted"
-  >[];
-  return rows.map((r) => ({ ...r, counted: counted.has(r.tail_number) }));
+  const rows = db.query(`${q.sql} ORDER BY verified_at ASC NULLS FIRST`).all(...q.params) as Array<
+    Omit<ReturnType<typeof getPendingFleetTails>[number], "counted"> & { held: number }
+  >;
+  return rows
+    .map(({ held, ...r }) => ({ ...r, counted: counted.has(r.tail_number), held }))
+    .filter((r) => r.counted || r.held !== 1)
+    .map(({ held: _, ...r }) => r);
 }
 
 /**

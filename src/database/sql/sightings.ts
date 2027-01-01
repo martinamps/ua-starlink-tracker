@@ -34,6 +34,18 @@ export function sightingWindow(now: number): { since: number; sinceDate: string 
   return { since, sinceDate };
 }
 
+/** SQL: true when `alias`'s flight_number is one of `airline`'s own numbers
+ * (OWN_NUMBERS), "0" for an airline that has none here. */
+export function ownNumberSql(alias: string, airline: string): string {
+  const own = OWN_NUMBERS[airline];
+  const iata = AIRLINES[airline]?.iata;
+  if (!own || !iata || !/^[A-Z0-9]{2}$/.test(iata)) return "0";
+  const digits = `substr(${alias}.flight_number, ${iata.length + 1})`;
+  return `(${alias}.flight_number GLOB '${iata}[0-9]*' AND length(${alias}.flight_number) <= ${iata.length + 4}
+        AND ${digits} NOT GLOB '*[^0-9]*'
+        AND CAST(${digits} AS INTEGER) BETWEEN 1 AND ${own.last})`;
+}
+
 /**
  * SQL: true when our lookups saw `tailExpr` on one of `airline`'s own numbers
  * inside the window, withdrawn assignments aside: getSightedTailsWithoutRow's
@@ -44,20 +56,15 @@ export function sightingWindow(now: number): { since: number; sinceDate: string 
  * discovery tick would push the hot ones out to be compiled again.
  */
 export function sightedSql(tailExpr: string, airline: string, nowParam: string): string {
-  const own = OWN_NUMBERS[airline];
-  const iata = AIRLINES[airline]?.iata;
-  if (!own || !iata || !/^[A-Z0-9]{2}$/.test(iata)) return "0";
+  const ownNumber = ownNumberSql("s", airline);
+  if (ownNumber === "0") return "0";
   const since = `(${nowParam} - ${SIGHTING_WINDOW_DAYS * DAY_SEC})`;
   const sinceDate = `date(${since} - ${DAY_SEC}, 'unixepoch')`;
-  const digits = `substr(s.flight_number, ${iata.length + 1})`;
   const seen = (table: string) => `EXISTS (
       SELECT 1 FROM ${table} s
       WHERE s.tail_number = ${tailExpr} AND s.airline = '${airline}'
         AND s.dep_date >= ${sinceDate} AND s.departure_time >= ${since}
-        AND s.withdrawn_at IS NULL
-        AND s.flight_number GLOB '${iata}[0-9]*' AND length(s.flight_number) <= ${iata.length + 4}
-        AND ${digits} NOT GLOB '*[^0-9]*'
-        AND CAST(${digits} AS INTEGER) BETWEEN 1 AND ${own.last})`;
+        AND s.withdrawn_at IS NULL AND ${ownNumber})`;
   return `(${seen("flight_assignment_log")} OR ${seen("flown_assignments")})`;
 }
 

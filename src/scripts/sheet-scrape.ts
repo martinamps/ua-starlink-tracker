@@ -18,6 +18,7 @@ import {
   syncSpreadsheetToFleet,
   updateDatabase,
 } from "../database/database";
+import { recordFleetStanding } from "../database/fleet-standing";
 import { admitFutureTabTails } from "../database/future-tails";
 import { SHEET_DAILY_LIMIT } from "../database/listing-rule";
 import { applySheetFitLabels } from "../database/sheet-fit-labels";
@@ -140,6 +141,7 @@ export async function runSheetScrape(
           held = [],
           readTails = new Set<string>(),
           futureTails = null,
+          roll = [],
         } = await fetchSheets({
           listedTabs: new Set(
             listed.map((r) => sheetTabKey(r.fleet ?? "express", r.sheet_gid as string))
@@ -203,6 +205,13 @@ export async function runSheetScrape(
         if (!refusal && futureTails) {
           const joined = admitFutureTabTails(db, "UA", futureTails, FUTURE_SHEET_TAB.fleet);
           span.setTag("future_tab_joined", joined.length);
+        }
+
+        // After every writer of rows above, so a new row is stamped the same hour.
+        if (!refusal) {
+          const moved = recordFleetStanding(db, "UA", roll, { whole: held.length === 0 });
+          span.setTag("roster_joined", moved.joined.length);
+          span.setTag("roster_left", moved.left.length);
         }
 
         // Check order only, from this read's own rows: a refused read's rows
