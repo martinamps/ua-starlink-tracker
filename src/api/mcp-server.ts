@@ -230,6 +230,7 @@ import {
   negativeWifi,
   normalizeAirportCode,
   notListedText,
+  offRouteNote,
   otherLegNote,
   parseLegQuery,
   plannerStoredNo,
@@ -1683,7 +1684,7 @@ async function unmatchedLegText(
   const estimate = leg.unseenRoute
     ? unseenRouteText(fn, leg.unseenRoute, oddsIfRight(verdict.window.daysOut, pred.probability))
     : pred.n_observations > 0
-      ? `For your ${asked} departing on ${date} we hold nothing to answer from; ${source} puts it at ${flightPct(pred.probability, pred.n_observations)} Starlink probability (${obsCount(pred)}).${loweredNote(cfg, verdict)}${verdict.partnerNote ? ` ${verdict.partnerNote}` : ""}`
+      ? `For your ${asked} departing on ${date} we hold nothing to answer from; ${source} puts it at ${flightPct(pred.probability, pred.n_observations)} Starlink probability (${obsCount(pred)}).${loweredNote(cfg, verdict)}${verdict.partnerNote ? ` ${verdict.partnerNote}` : ""}${leg.offRoute ? ` ${offRouteNote(fn, leg)}` : ""}`
       : `For your ${asked} departing on ${date} we hold nothing to answer from and no flight history, so we can't say whether it has Starlink.`;
   return [
     `**${fn} on ${date}**: leg unmatched. We hold no ${asked} for ${fn} departing on ${date}.`,

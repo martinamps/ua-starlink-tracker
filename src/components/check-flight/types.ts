@@ -313,7 +313,8 @@ export interface FlightFacts {
    * priced the odds: the opening then names it. */
   oddsLeg?: { origin: string; destination: string };
   /** That the number has left that leg with a move of many numbers, or got it
-   * with one and the odds rest on few flights there (prediction.fewNote). */
+   * with one and the odds rest on few flights there (prediction.fewNote), or
+   * that the odds go by its other routes alone (offRouteNote). */
   leftNote?: string;
   /** Said beside the undated odds where they rest mostly on other planes than
    * one now flying the route (src/api/odds-note.ts). */
@@ -408,7 +409,8 @@ export interface DatedAnswer {
   oddsNote?: OddsNote;
   /** Said under odds that may be for a route the number has left, or rest on few
    * flights of one it got: the airline just moved many numbers to other routes
-   * (src/outlook/renumbering.ts). */
+   * (src/outlook/renumbering.ts). Or under odds from the number's other routes
+   * alone (offRouteNote). */
   movedNote?: string;
   /** What the odds rest on, where that is no recent flights (src/api/odds-rest.ts). */
   oddsRest?: string;

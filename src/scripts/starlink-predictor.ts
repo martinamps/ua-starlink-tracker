@@ -4944,7 +4944,15 @@ function searchRoute(
     const pred = datedOdds(hist, flight, from, to, date);
     const plane = planesOn(date).verified.get(edgeKey(slotFlight, from, to));
     if (plane) {
-      return { pred: confirmedOdds(reader.scope, pred, plane, nowSec), basis: "starlink" };
+      const sure = confirmedOdds(reader.scope, pred, plane, nowSec);
+      // The plane, not the route's history, answers for a leg it is down for.
+      return {
+        pred:
+          sure === pred && pricedOffRoute(reader, flight, from, to, nowSec)
+            ? { ...pred, confidence: predictFlight(reader, flight).confidence }
+            : sure,
+        basis: "starlink",
+      };
     }
     if (floor !== undefined && pred.probability < floor) return { pred, basis: null };
     // A no only where the flight check for that number and day answers one on
@@ -9196,6 +9204,8 @@ function oncePerDeparture(draws: readonly LegDraw[]): LegDraw[] {
  * history.
  * The flight page (dated and undated), /api/predict-flight, the planner's
  * edges and baseline, predict_route and MCP predict_flight all ask here.
+ * A United mainline number's own history on a route it has no odds of its own
+ * on is graded low (pricedOffRoute).
  * `date`: the flight's, where the ask names one (askedLegs).
  */
 export function predictLegOrFlight(
@@ -9207,8 +9217,35 @@ export function predictLegOrFlight(
   date?: string | null
 ): Prediction {
   const leg = oddsLeg(reader, flightNumber, origin, destination, nowSec, date);
-  return leg ? legAsPrediction(leg) : predictFlight(reader, flightNumber);
+  if (leg) return legAsPrediction(leg);
+  const pred = predictFlight(reader, flightNumber);
+  if (!origin || !destination || !unsureOffRoute(reader.scope, flightNumber)) return pred;
+  const unsure: Prediction = { ...pred, confidence: "low" };
+  // For a date ahead, the figure still leans as the number's own does.
+  if (numberPriced.has(pred)) numberPriced.add(unsure);
+  return unsure;
 }
+
+/** Whether a number's odds from its other routes are unsure on one it has none
+ * of its own on. Replayed over three of United's number changes, 40 in 100 such
+ * mainline flights had Starlink where those odds said 60% or more, and 70 in
+ * 100 on a route with odds of its own. Express held up at 83 on a new route. */
+const unsureOffRoute = (scope: string, flightNumber: string) =>
+  scope === "UA" && uaSubfleet(flightNumber) === "mainline";
+
+/** Whether predictLegOrFlight prices this route by the number's other ones, and
+ * so grades it low: every surface that gives the figure then says why. */
+export const pricedOffRoute = (
+  reader: ScopedReader,
+  flightNumber: string,
+  origin: string | null | undefined,
+  destination: string | null | undefined,
+  nowSec?: number
+): boolean =>
+  !!origin &&
+  !!destination &&
+  unsureOffRoute(reader.scope, flightNumber) &&
+  !oddsLeg(reader, flightNumber, origin, destination, nowSec);
 
 /**
  * The leg answer predictLegOrFlight's figure is, with what graded it (its
