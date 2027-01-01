@@ -2077,8 +2077,8 @@ function answerCard(body: CheckFlightBody, ctx: AnswerContext): FlightAnswer {
   const counted = countedAnswer(body, ctx, on, hasPred && pred ? pred.probability : null);
   if (counted) return counted;
 
-  // The figure is for the routes the number flies now, so it only follows "if
-  // your booking says so", and not for the next two days. Nor does a calendar
+  // The figure is for the routes the number flies now, so it only follows
+  // "if your booking does", and not for today or tomorrow. Nor does a calendar
   // offer then: its event would only repeat this.
   const gone = unseenRouteOf(body.leg);
   if (gone) {

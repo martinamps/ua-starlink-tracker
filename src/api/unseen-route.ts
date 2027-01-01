@@ -30,6 +30,8 @@ import {
   plannedDays,
   predictLeg,
   predictLegDraws,
+  renumberedSince,
+  seenAtEndOf,
 } from "../scripts/starlink-predictor";
 import { toIata } from "../utils/airport-code";
 import { currentAirportCode } from "../utils/airport-renames";
@@ -63,8 +65,7 @@ function lastSeenOn(
  * on it. Null for a route with odds of its own, which the note under them
  * speaks for (leftLegNote), and for one we never saw it on. Null too for the
  * next two days from a move of many numbers on that is still to come: it gives
- * 1 flight in 12 an older route of its number back, and those dates carry no
- * odds (oddsIfRight).
+ * 1 flight in 12 an older route of its number back.
  */
 export function unseenRoute(
   cfg: AirlineConfig,
@@ -87,10 +88,18 @@ export function unseenRoute(
   const last = lastSeenOn(cfg, reader, flightNumber, origin, destination, now);
   if (last === 0) return null;
   if (!leftSinceListed(reader, flightNumber, pair, date, now)) {
-    if (last > now - FLIGHT_UNSEEN_DAYS * DAY_SEC) return null;
+    const since = now - FLIGHT_UNSEEN_DAYS * DAY_SEC;
+    if (last > since) return null;
+    // The cache's stamp moves only on a sighting placed at both ends, and our
+    // sightings never name Houston: UA577 left Boston for it daily with its
+    // stamp three months old.
+    if (seenAtEndOf(reader, flightNumber, pair, flies, since, now)) return null;
     const move = numbersMoved(reader, date ?? today, now);
     const soon = !date || (flightDateWindow(date, now)?.daysOut ?? 0) <= SOURCE_ASSIGNMENT_DAYS;
-    if (soon && move && move > today) return null;
+    // On the day itself a number with no word since may have been given this
+    // route: what it flew last week no longer says where it is.
+    const word = soon && move ? renumberedSince(reader, flightNumber, date ?? today, now) : null;
+    if (soon && move && (move > today || word?.since === "unknown")) return null;
   }
   return { origin, destination, lastSeen: isoDateDaysAgo(0, last), flies };
 }

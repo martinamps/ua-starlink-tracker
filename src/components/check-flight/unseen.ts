@@ -37,7 +37,8 @@ export interface UnseenRoute {
   destination: string;
   /** The day we last saw the number there, YYYY-MM-DD. */
   lastSeen: string;
-  /** The routes it flew in the past week, in the order it flies them. */
+  /** The routes it flew in the past week, in the order it flies them; before a
+   * move that our records show, the ones a plane is down to fly from then. */
   flies: ReadonlyArray<{ origin: string; destination: string }>;
 }
 
@@ -69,13 +70,16 @@ const MOST_ROUTES_NAMED = 3;
 
 /**
  * The number's own odds, for a date by which it may have the route back. Of the
- * flights United flew within two days, 1 in 400 were on a route we would have
- * said this of. A later date can lie past a move we can't see yet, and then up
- * to 1 in 10 were. Their numbers' odds held up, so a passenger with the right
- * number gets them: of those put at 55%, 48% had Starlink, and of 45%, 42%.
+ * flights United flew a day ahead, at most 1 in 150 were on a route we would
+ * have said this of. A later date can lie past a move we can't see yet, and then
+ * up to 1 in 10 were. So can the second day: dates count by UTC, and our records
+ * show a move only 48 hours before its flights, so through the American evening
+ * and night before that they don't yet. Their numbers' odds held up, so a
+ * passenger with the right number gets them: of those put at 55%, 48% had
+ * Starlink, and of 45%, 42%.
  */
 export const oddsIfRight = (daysOut: number, probability: number | undefined): number | null =>
-  daysOut > SOURCE_ASSIGNMENT_DAYS ? (probability ?? null) : null;
+  daysOut >= SOURCE_ASSIGNMENT_DAYS ? (probability ?? null) : null;
 
 /** Where it flies now and what to do about it, with the odds if the booking
  * does say so (oddsIfRight), or that we give none. */
@@ -84,11 +88,11 @@ export function unseenRouteRest(r: UnseenRoute, ifRight: number | null): string 
   const last = names.pop();
   const more = r.flies.length > MOST_ROUTES_NAMED ? ", among others" : "";
   const flew = last
-    ? `In the past week it flew ${names.length > 0 ? `${names.join(", ")} and ` : ""}${last}${more}`
+    ? `Our latest records have it on ${names.length > 0 ? `${names.join(", ")} and ` : ""}${last}${more}`
     : "";
   const none = `we give no Starlink odds for ${r.origin} → ${r.destination}`;
-  const check = "Flight numbers often move to other routes, so check the one on your booking.";
+  const check = `Flight numbers often move to other routes, so check that your booking shows ${r.origin} → ${r.destination}.`;
   if (ifRight === null)
     return `${flew ? `${flew}, so ${none}` : none.replace("we", "We")}. ${check}`;
-  return `${flew ? `${flew}. ` : ""}${check} If it's right, we put the chance of Starlink at ${probPhrase(ifRight)}, from the number's other flights. Check again about ${SOURCE_ASSIGNMENT_DAYS} days before departure, once the aircraft is assigned.`;
+  return `${flew ? `${flew}. ` : ""}${check} If it does, we put the chance of Starlink at ${probPhrase(ifRight)}, from the number's other flights. Check again closer to departure, once the aircraft is assigned.`;
 }

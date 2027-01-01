@@ -43,7 +43,7 @@ const FN = "UA575";
 const OLD = { origin: "LGA", destination: "IAH" };
 const ON_OLD = "origin=LGA&destination=IAH";
 const LEAD = "We haven't seen UA575 fly LGA → IAH since Nov 30, 2026";
-const NOW_FLIES = "In the past week it flew CLT → IAH and IAH → LAS";
+const NOW_FLIES = "Our latest records have it on CLT → IAH and IAH → LAS";
 
 let db: Database;
 
@@ -118,12 +118,12 @@ afterAll(() => {
 describe("a route the number was last seen on a month ago", () => {
   beforeEach(() => seed());
 
-  test("its page for the next two days says so in place of odds, and where the number flies", async () => {
-    const { text } = await bodyOf(createApp(db), `/check-flight/${FN}/${date(2)}?${ON_OLD}`, UA);
+  test("its page for tomorrow says so in place of odds, and where the number flies", async () => {
+    const { text } = await bodyOf(createApp(db), `/check-flight/${FN}/${date(1)}?${ON_OLD}`, UA);
     expect(cardHeadline(text)).toBe(LEAD);
     const said = readableText(text);
     expect(said).toContain(`${NOW_FLIES}, so we give no Starlink odds for LGA → IAH.`);
-    expect(said).toContain("check the one on your booking.");
+    expect(said).toContain("check that your booking shows LGA → IAH.");
     expect(said).not.toMatch(/\d% chance|Starlink odds, weighted|chance of Starlink/);
     expect(said).not.toContain("Add this flight to your calendar");
     expect(text).toMatch(
@@ -134,11 +134,11 @@ describe("a route the number was last seen on a month ago", () => {
   });
 
   test("for a later date, when it may have the route back, its odds follow the check", async () => {
-    const { text } = await bodyOf(createApp(db), `/check-flight/${FN}/${date(3)}?${ON_OLD}`, UA);
+    const { text } = await bodyOf(createApp(db), `/check-flight/${FN}/${date(2)}?${ON_OLD}`, UA);
     expect(cardHeadline(text)).toBe(LEAD);
     const said = readableText(text);
     expect(said).toMatch(
-      /flew CLT → IAH and IAH → LAS\. Flight numbers often move to other routes, so check the one on your booking\. If it's right, we put the chance of Starlink at about \d+%, from the number's other flights\./
+      /have it on CLT → IAH and IAH → LAS\. Flight numbers often move to other routes, so check that your booking shows LGA → IAH\. If it does, we put the chance of Starlink at about \d+%, from the number's other flights\./
     );
     expect(said).toContain("Add this flight to your calendar");
   });
@@ -163,7 +163,7 @@ describe("a route the number was last seen on a month ago", () => {
     expect(entry).not.toMatch(/\d%/);
     const later = await entryOn(4);
     expect(later).toContain("SUMMARY:UA575 LGA→IAH · not seen since Nov 30\\, 2026");
-    expect(later).toMatch(/If it's right\\, we put the chance of Starlink at about \d+%/);
+    expect(later).toMatch(/If it does\\, we put the chance of Starlink at about \d+%/);
     expect(later).not.toContain("this estimate is for");
   });
 
@@ -182,7 +182,7 @@ describe("a route the number was last seen on a month ago", () => {
     expect(text).not.toMatch(/\d%/);
     const later = await said(4);
     expect(later).toContain(`${LEAD}. ${NOW_FLIES}`);
-    expect(later).toMatch(/If it's right, we put the chance of Starlink at about \d+%/);
+    expect(later).toMatch(/If it does, we put the chance of Starlink at about \d+%/);
   });
 
   test("the API adds two keys to `leg` and changes nothing else", async () => {
@@ -220,7 +220,7 @@ describe("a route the number was last seen on a month ago", () => {
       expect(line(day)).toContain("LGA → IAH since Nov 30, 2026");
     }
     expect(line(1)).not.toMatch(/\d%/);
-    expect(line(4)).toMatch(/If it&#39;s right, we put the chance of Starlink at about \d+%/);
+    expect(line(4)).toMatch(/If it does, we put the chance of Starlink at about \d+%/);
   });
 
   test("the browser's second look prints what the page did", async () => {
@@ -232,25 +232,40 @@ describe("a route the number was last seen on a month ago", () => {
       zoneFor: () => undefined,
     });
     expect(again.headline).toBe(LEAD);
-    expect(text).toContain(again.html.match(/<p[^>]*>In the past week[^<]*<\/p>/)?.[0] ?? "none");
+    expect(text).toContain(again.html.match(/<p[^>]*>Our latest records[^<]*<\/p>/)?.[0] ?? "none");
   });
 });
 
-test("before a move of many numbers, for dates past the next two days alone", () => {
-  seed();
+/** Every third of 330 numbers flies another route from `day` days ahead on. */
+function moveOfMany(day: number) {
   const pairs = ["DEN-SFO", "ORD-BOS", "EWR-MIA", "IAD-LAX"];
-  const move = 2;
   db.transaction(() => {
-    for (let d = -6; d <= move; d++)
+    for (let d = -6; d <= day; d++)
       for (let n = 0; n < 330; n++) {
-        const moved = d === move && n % 3 === 0;
+        const moved = d === day && n % 3 === 0;
         const [from, to] = pairs[(n + (moved ? 1 : 0)) % pairs.length].split("-");
         log(from, to, ago(-d), "N222UA", `UA${3300 + n}`);
       }
   })();
-  expect(found(1)).not.toBeNull();
+}
+
+test("before a move of many numbers, for dates past the next two days alone", () => {
+  seed();
+  moveOfMany(1);
+  expect(found(0)).not.toBeNull();
+  expect(found(1)).toBeNull();
   expect(found(2)).toBeNull();
   expect(found(3)).not.toBeNull();
+});
+
+test("on the day of a move, past the next two days alone until the number is seen again", () => {
+  seed();
+  moveOfMany(0);
+  expect(found(0)).toBeNull();
+  expect(found(2)).toBeNull();
+  expect(found(3)).not.toBeNull();
+  log("CLT", "IAH", NOW - 2 * HOUR);
+  expect(found(1)).not.toBeNull();
 });
 
 describe("silent", () => {
@@ -263,6 +278,20 @@ describe("silent", () => {
     seed();
     expect(found(4, { origin: "JFK", destination: "SEA" })).toBeNull();
     expect(found(4, { origin: "CLT", destination: "IAH" })).toBeNull();
+  });
+
+  // Our sightings never name Houston, so nothing re-stamps the cached route.
+  test("while planes of the number are seen leaving its origin, not landing", () => {
+    seed();
+    const seen = (from: string | null, to: string | null, left: number) =>
+      db
+        .query("INSERT INTO adsb_flight_draws VALUES (?, 'N222UA', ?, ?, ?, ?, ?)")
+        .run(FN, left, left + 3 * HOUR, from, to, left + 3 * HOUR);
+    seen("CLT", null, ago(2));
+    seen("LGA", null, ago(20));
+    expect(found()).not.toBeNull();
+    seen("LGA", null, ago(3));
+    expect(found()).toBeNull();
   });
 
   test("once a plane is down to fly it there", () => {
@@ -306,6 +335,6 @@ test("a charter's number names three of its routes", () => {
     return { origin, destination };
   });
   expect(unseenRouteRest({ ...OLD, lastSeen: "2026-11-30", flies }, null)).toContain(
-    "it flew DEN → SMF, SMF → LAX and LAX → TUS, among others, so"
+    "have it on DEN → SMF, SMF → LAX and LAX → TUS, among others, so"
   );
 });

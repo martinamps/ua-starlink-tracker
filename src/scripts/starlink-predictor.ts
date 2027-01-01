@@ -7153,6 +7153,24 @@ const placedSightings = (index: LegIndex, flightNumber: string, nowSec: number):
     (d) => d.first_seen <= nowSec && (d.origin || d.destination)
   );
 
+/** Whether a sighting since `sinceSec` fits `pair` by the airports it names, and
+ * none of the number's `others`: as of a plane that left Boston, on a number whose
+ * flights on to Houston are never seen landing there. */
+export const seenAtEndOf = (
+  reader: ScopedReader,
+  flightNumber: string,
+  pair: string,
+  others: readonly Leg[],
+  sinceSec: number,
+  nowSec: number
+): boolean =>
+  placedSightings(legIndex(reader), flightNumber, nowSec).some(
+    (d) =>
+      d.first_seen >= sinceSec &&
+      seenOnRoute(d, pair) &&
+      !others.some((o) => seenOnRoute(d, pairOfLeg(o)))
+  );
+
 /** Whether a sighting that names an airport left on `day` or later. */
 const flewSince = (d: AdsbFlightDraw, day: string): boolean =>
   d.origin
