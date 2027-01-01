@@ -8,7 +8,7 @@ import type { AirlineConfig } from "../airlines/registry";
 import { type DayLeg, inTravelOrder } from "../client/flight-answer";
 import type { LegOdds } from "../client/leg-odds";
 import type { ScopedReader } from "../database/reader";
-import { leftSinceListed, legsFlownNow } from "../scripts/starlink-predictor";
+import { fliesInstead, leftSinceListed, legsFlownNow } from "../scripts/starlink-predictor";
 import { error as logError } from "../utils/logger";
 import { legPairKey, normalizeAirportCode, ownPageOdds } from "./check-flight-core";
 
@@ -20,7 +20,8 @@ type OwnOdds = Pick<LegOdds, "n_observations" | "usual" | "fewNote"> & { probabi
 type FlownLeg = Pair & { logged: Pair };
 
 /** A leg's odds for a date, as its own page gives them. Undefined where the
- * number has left the leg by then with the airline's move of many of them. */
+ * number has left the leg by then with the airline's move of many of them, or
+ * flies another route in its place on that weekday. */
 export function legOddsOn(
   cfg: AirlineConfig,
   reader: ScopedReader,
@@ -31,6 +32,7 @@ export function legOddsOn(
 ): ReturnType<typeof ownPageOdds> | undefined {
   const pair = `${logged.origin}-${logged.destination}`;
   if (leftSinceListed(reader, flightNumber, pair, date, now)) return undefined;
+  if (fliesInstead(reader, flightNumber, pair, date, now)) return undefined;
   return ownPageOdds(cfg, reader, date, flightNumber, leg, now);
 }
 

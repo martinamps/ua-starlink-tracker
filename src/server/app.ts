@@ -550,6 +550,7 @@ import {
   carrierRouteAnswer,
   describeCarrierPrediction,
   emptyPlanMessage,
+  fliesInstead,
   flownPairs,
   isBandShare,
   isPartnerAnswer,
@@ -5685,6 +5686,8 @@ interface FlightFactsOptions {
    * opening. Off elsewhere: the answer key leaves a departure's date out on
    * purpose, and a dated page answers for its own date. */
   unheldDepartures?: boolean;
+  /** The date the page is for. */
+  date?: string | null;
 }
 
 /** The one leg that a page was asked about, by both its airports or by one. */
@@ -5952,6 +5955,14 @@ function buildFlightFacts(
       return i < 0 ? dateLegs.length : i;
     };
     routes.sort((a, b) => rank(a) - rank(b));
+  } else if (!leg && opts.date) {
+    // Nor does a route it flies another in place of on that weekday lead.
+    const day = opts.date;
+    const away = (r: (typeof routes)[number]) => {
+      const { origin, destination } = pairOf(r);
+      return Number(fliesInstead(reader, flightNumber, `${origin}-${destination}`, day, now));
+    };
+    routes.sort((a, b) => away(a) - away(b));
   }
   // With none asked the page is named for its first route, unless the number
   // has left that one too (the cache may not have the new one yet).
@@ -6133,25 +6144,35 @@ function leftLegNote(
 function newRouteUnlisted(
   reader: ScopedReader,
   pred: Prediction,
-  leg: { origin?: string | null; destination?: string | null } | null | undefined
+  leg: { origin?: string | null; destination?: string | null } | null | undefined,
+  date?: string
 ): pred is Prediction & { new_route_since: string } {
   if (!pred.new_route_since) return false;
-  const legs = askedLegs(reader, pred.flight_number, leg?.origin, leg?.destination);
+  const legs = askedLegs(
+    reader,
+    pred.flight_number,
+    leg?.origin,
+    leg?.destination,
+    undefined,
+    date
+  );
   return !legsFlownNow(reader, pred.flight_number).some((l) => legs.some((a) => samePair(a, l)));
 }
 
 /** newRouteNote under odds for a route new to the number, while few flights
- * of it are known (restsOnFew) or the page can list none. `leg` is the ask
- * the odds are for. */
+ * of it are known (restsOnFew) or the page can list none. `leg` and `date` are
+ * the ask the odds are for: a number that flies another route on other weekdays
+ * has more flights since the move than these, so the note names the route. */
 function fewFlightsNote(
   cfg: AirlineConfig,
   reader: ScopedReader,
   pred: Prediction,
-  leg: { origin?: string | null; destination?: string | null } | null | undefined
+  leg: { origin?: string | null; destination?: string | null } | null | undefined,
+  date?: string
 ): string | null {
-  if (!restsOnFew(pred) && !newRouteUnlisted(reader, pred, leg)) return null;
+  if (!restsOnFew(pred) && !newRouteUnlisted(reader, pred, leg, date)) return null;
   const { flight_number: fn, new_route_since: day, n_observations: n, n_planned = 0 } = pred;
-  const legs = askedLegs(reader, fn, leg?.origin, leg?.destination);
+  const legs = askedLegs(reader, fn, leg?.origin, leg?.destination, undefined, date);
   // An ask for a pair it doesn't fly is answered for the whole number: name none.
   const one = legs.length === 1 ? legs[0] : null;
   const priced = one && predictLeg(reader, fn, one.origin, one.destination)?.new_route_since;
@@ -6171,7 +6192,7 @@ function withMovedNote(
   if (verdict.pred.probability === 0 && outsideType(reader, verdict.normalized)) return {};
   const nowSec = unixNow();
   if (pricedSinceMove(reader, verdict.pred, date, nowSec)) {
-    const few = fewFlightsNote(cfg, reader, verdict.pred, verdict.leg);
+    const few = fewFlightsNote(cfg, reader, verdict.pred, verdict.leg, date);
     return few ? { movedNote: few } : {};
   }
   // On the leg that priced the odds, the number may have flown since on another.
@@ -6793,9 +6814,10 @@ function assignedNoLeg(verdict: ShownVerdict, body: DatedAnswer["body"]): Assign
   };
 }
 
-/** Whether a number has left a route by `date` (leftSinceListed), or looks to
- * be leaving it, as the note under its odds says (renumberedNote): it is known
- * on a new one from the move on, and on this one from before it alone. */
+/** Whether a number has left a route by `date` (leftSinceListed), flies another
+ * in its place that weekday (fliesInstead), or looks to be leaving it, as the
+ * note under its odds says (renumberedNote): it is known on a new one from the
+ * move on, and on this one from before it alone. */
 function leavesRoute(
   reader: ScopedReader,
   flightNumber: string,
@@ -6804,7 +6826,12 @@ function leavesRoute(
 ): boolean {
   const route = `${origin}-${destination}`;
   const nowSec = unixNow();
-  if (leftSinceListed(reader, flightNumber, route, date, nowSec)) return true;
+  if (
+    leftSinceListed(reader, flightNumber, route, date, nowSec) ||
+    fliesInstead(reader, flightNumber, route, date, nowSec)
+  ) {
+    return true;
+  }
   const since = renumberedSince(reader, flightNumber, date, nowSec)?.since;
   return (
     !!since && since !== "unknown" && !!movedSinceListed(reader, flightNumber, route, date, nowSec)
@@ -6848,11 +6875,12 @@ function withRouteNext(
     ? pair(first.origin, first.destination)
     : pair(dated.leg?.origin, dated.leg?.destination);
   // Asked for no route, a number that has left the page's is priced on its new
-  // one. Before the move its odds are still the old route's: no flights on that
-  // are offered beside them, as readers then doubt that the page is for theirs.
+  // one, and one that flies another in its place that weekday on that one.
+  // Before the move its odds are still the old route's: no flights on that are
+  // offered beside them, as readers then doubt that the page is for theirs.
   const fn = dated.flightNumber;
   if (lead && !dated.leg && leavesRoute(reader, fn, lead, dated.date)) {
-    const legs = askedLegs(reader, fn, null, null);
+    const legs = askedLegs(reader, fn, null, null, undefined, dated.date);
     lead = legs.length === 1 ? pair(legs[0].origin, legs[0].destination) : null;
     if (lead && leavesRoute(reader, fn, lead, dated.date)) lead = null;
   }
@@ -7799,6 +7827,7 @@ const checkFlightPage: Handler = async (ctx) => {
       {
         storedSightings: true,
         unheldDepartures: !shown?.dated,
+        date,
       }
     );
     const dated = withRouteNext(ctx, cfg, reader, shown?.dated, facts);

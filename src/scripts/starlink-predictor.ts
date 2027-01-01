@@ -164,6 +164,7 @@ import { type Found, bestStates } from "../utils/best-states";
 import { seenNearDeparture } from "../utils/ics";
 import { info } from "../utils/logger";
 import { plainTypeName } from "../utils/outside-text";
+import { addDays } from "../utils/sheet-mod-note";
 import { memo, perOwner } from "../utils/ttl-cache";
 import {
   LEG_MIN_DRAWS,
@@ -7324,13 +7325,102 @@ function fliesElsewhere(
   )
     return false;
   // The live schedule can hold a plane for it here that the log hasn't yet.
-  const edge = edgeKey(
-    slotFlightKey(flightNumber, reader.scope) ?? flightNumber,
-    origin,
-    destination
-  );
-  return !scheduledRows(reader).some((r) => r.edge === edge && (r.localDate ?? "") >= day);
+  return !scheduledDays(reader, flightNumber, pair).some((d) => d >= day);
 }
+
+/** The dates the live schedule has a listed plane down to fly the leg. */
+function scheduledDays(reader: ScopedReader, flightNumber: string, pair: string): string[] {
+  const { origin, destination } = pairLeg(pair);
+  const edge = slotEdgeKey(reader, flightNumber, origin, destination);
+  return scheduledRows(reader).flatMap((r) => (r.edge === edge && r.localDate ? r.localDate : []));
+}
+
+/** How far ahead a leg's weekdays say anything (fliesInstead). */
+const INSTEAD_DAYS_AHEAD = 14;
+
+/**
+ * Whether the number flies another route in place of this one on the weekday of
+ * `date`: UA1012 flies Newark-Atlanta, but San Francisco-Albuquerque on
+ * Saturdays. True where, on the last such weekday, we saw it on another of its
+ * routes, one that doesn't connect with this one and that it never flew on the
+ * same day, and it flew this one neither then nor a week earlier, nor today
+ * where that is such a weekday too. That it wasn't seen here proves nothing by itself, as the records miss flights: the
+ * other route does. A number that switched for good looks the same for its
+ * first week, so it must also have flown this route in the week before that
+ * day, or the other one since it was back on this one.
+ *
+ * For United alone, whose flights it was counted on. Silent across its moves of
+ * many numbers, for a flight the log or the live schedule holds on this route,
+ * and past INSTEAD_DAYS_AHEAD. It never takes all the legs of a
+ * number: the one flown instead was flown on that weekday.
+ *
+ * Counted against the government's files, asked on ten days of November 2025 to
+ * October 2026 for the week ahead: of 8,135 legs this is true of, 44 were flown
+ * on the date. From Thanksgiving to mid-January it was 2 in 100, and past two
+ * weeks ahead 4 to 6.
+ */
+export function fliesInstead(
+  reader: ScopedReader,
+  flightNumber: string,
+  pair: string,
+  date: string,
+  nowSec: number = unixNow()
+): boolean {
+  if (reader.scope !== RENUMBERED_AIRLINE) return false;
+  const leg = pairLeg(pair);
+  const today = departureLocalDate(leg.origin, nowSec);
+  if (date > addDays(today, INSTEAD_DAYS_AHEAD)) return false;
+  let last = addDays(date, -7);
+  while (last >= today) last = addDays(last, -7);
+  const weekBefore = addDays(last, -7);
+  const moved = (day: string) => last < day !== date < day;
+  if (movesInForce(reader, nowSec).some((m) => moved(m.day))) return false;
+  const flown = daysOnLeg(reader, flightNumber, pair, nowSec);
+  if (flown.length === 0) return false;
+  if ([weekBefore, last, addDays(last, 7)].some((day) => flown.includes(day))) return false;
+  if (plannedDays(reader, flightNumber, pair, nowSec).includes(date)) return false;
+  const flewBefore = flown.some((day) => day > weekBefore && day < last);
+  const back = flown.filter((day) => day > last).sort()[0];
+  return legsFlownNow(reader, flightNumber, nowSec).some((other) => {
+    if (pairOfLeg(other) === pair || connects(other, leg)) return false;
+    const elsewhere = daysOnLeg(reader, flightNumber, pairOfLeg(other), nowSec);
+    if (!elsewhere.includes(last) || elsewhere.some((day) => flown.includes(day))) return false;
+    if (flewBefore) return true;
+    const later = [...elsewhere, ...plannedDays(reader, flightNumber, pairOfLeg(other), nowSec)];
+    return !!back && later.some((day) => day > back);
+  });
+}
+
+/** Whether one leg leaves from where the other lands. */
+const connects = (a: Leg, b: Leg): boolean =>
+  a.destination === b.origin || b.destination === a.origin;
+
+/** The local days the number left on a leg by now (departuresOnLeg). */
+function daysOnLeg(
+  reader: ScopedReader,
+  flightNumber: string,
+  pair: string,
+  nowSec: number
+): string[] {
+  const { origin, destination } = pairLeg(pair);
+  const draws = predictLegDraws(reader, flightNumber, origin, destination, nowSec) ?? [];
+  const left = departuresOnLeg(legIndex(reader), draws, flightNumber, pair, nowSec);
+  return left.map((t) => departureLocalDate(origin, t));
+}
+
+/** The local days the number is to fly a leg, by the log, also where the plane
+ * was since taken off it, or by the live schedule. */
+const plannedDays = (
+  reader: ScopedReader,
+  flightNumber: string,
+  pair: string,
+  nowSec: number
+): string[] => [
+  ...(legIndex(reader).legs.get(flightNumber) ?? [])
+    .filter((l) => l.departure_time > nowSec && pairOf(l) === pair)
+    .map((l) => l.dep_date),
+  ...scheduledDays(reader, flightNumber, pair),
+];
 
 /** The routes the number is known on from `day` on: those of `legs`, flown or
  * to come, and of its placed sightings, some of which name one end alone. */
@@ -7436,6 +7526,8 @@ export const onlyKnownBeforeMove = (
  * - From that day on: the ones its odds are for, where all are new to it
  *   (newLegs); else without those it has left (as leftSinceListed says it).
  * Where none of them is left, the ones we know it on for that side of the day.
+ * Then, move or none, without those it flies another in place of on that
+ * weekday (fliesInstead). Where only those are held, the ones it flies then.
  */
 export function pairsOnDate(
   reader: ScopedReader,
@@ -7444,10 +7536,17 @@ export function pairsOnDate(
   date: string | null,
   nowSec: number = unixNow()
 ): string[] {
-  return movesInForce(reader, nowSec).reduce(
+  const flown = movesInForce(reader, nowSec).reduce(
     (pairs, move) => pairsAround(reader, flightNumber, pairs, date, move, nowSec),
     [...held]
   );
+  if (!date) return flown;
+  const flying = (pairs: string[]) =>
+    pairs.filter((pair) => !fliesInstead(reader, flightNumber, pair, date, nowSec));
+  const flies = flying(flown);
+  if (flies.length > 0 || flown.length === 0) return flies;
+  const known = flying(legsFlownNow(reader, flightNumber, nowSec, date).map(pairOfLeg));
+  return known.length > 0 ? known : flown;
 }
 
 function pairsAround(
@@ -8770,7 +8869,6 @@ export function legsFlownNow(
       regular: establishedOnLeg(reader, flightNumber, origin, destination, days.size, nowSec),
     };
   });
-  const connect = (a: Leg, b: Leg) => a.destination === b.origin || b.destination === a.origin;
   const shareEnd = (a: Leg, b: Leg) => a.origin === b.origin || a.destination === b.destination;
   const flying = legs.filter(
     (l) =>
@@ -8781,7 +8879,8 @@ export function legsFlownNow(
           (o) =>
             o !== l &&
             o.regular &&
-            ((l.last < o.first && !connect(l.leg, o.leg)) || (!l.regular && shareEnd(l.leg, o.leg)))
+            ((l.last < o.first && !connects(l.leg, o.leg)) ||
+              (!l.regular && shareEnd(l.leg, o.leg)))
         ))
   );
   const lastDay = [...(flying[0]?.days.keys() ?? [])]
@@ -8830,6 +8929,9 @@ function newLegs(
  * A flight on a `date` before the move is on one of the old routes, also when
  * asked about after it (pairsBeforeMove). Past the log's week we may hold no
  * odds of those: it then has no legs here, and gets the number's own odds.
+ *
+ * For a `date`, without the legs it flies another route in place of on that
+ * weekday (fliesInstead), unless the end asked is only theirs.
  */
 export function askedLegs(
   reader: ScopedReader,
@@ -8848,9 +8950,11 @@ export function askedLegs(
     legs.filter(
       (l) => (!origin || l.origin === origin) && (!destination || l.destination === destination)
     );
-  return (
-    [onEnd(since), onEnd(flown), onEnd(held), since, flown].find((legs) => legs.length > 0) ?? held
-  );
+  const legs =
+    [onEnd(since), onEnd(flown), onEnd(held), since, flown].find((some) => some.length > 0) ?? held;
+  if (!date) return legs;
+  const flies = legs.filter((l) => !fliesInstead(reader, flightNumber, pairOfLeg(l), date, nowSec));
+  return flies.length > 0 ? flies : legs;
 }
 
 /**
