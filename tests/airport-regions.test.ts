@@ -53,6 +53,13 @@ describe("a city with its state or country", () => {
       "Jackson, WY": "JAC",
       "Bend, OR": "RDM",
       "Dulles, VA": "IAD",
+      // The airport's own code is a word of the city's name.
+      "San Diego, CA": "NZY SAN",
+      "San Diego (SAN), CA": "SAN",
+      "Las Vegas, NV": "LAS",
+      "Eau Claire, WI": "EAU",
+      "Sun Valley, ID": "SUN",
+      "Dar es Salaam, Tanzania": "DAR",
       "La Guardia, NY": "LGA",
       "Honolulu, HI": "HNL",
       "San Juan, PR": "SJU",

@@ -351,20 +351,21 @@ function splitRegion(query: string): { place: string; airports: Set<string> } | 
  * has typed the place to its end.
  */
 function isPlace(row: Row, place: string): boolean {
-  const code = row.code.toLowerCase();
-  // "Denver (DEN), CO": the code beside its place.
-  const typed = foldPlace(place)
-    .split(" ")
-    .filter((word) => word !== code)
-    .join(" ");
-  const letters = lettersOf(typed);
+  const typed = foldPlace(place);
+  const words = typed.split(" ");
+  const at = words.lastIndexOf(row.code.toLowerCase());
+  // "Denver (DEN), CO": the code beside its place. "San Diego" and "Las Vegas"
+  // hold theirs as a word of the name, so the text counts as typed too.
+  const beside = words.filter((_, i) => i !== at).join(" ");
   const airport = AIRPORT_NAMES[row.code]?.[1];
   const parts = nameOf(row.code)
     .split(/[,/]/)
     .flatMap((part) => spellings(foldPlace(part)));
   if (airport) parts.push(foldPlace(airport));
-  return [...row.phrases, ...parts].some(
-    (name) => name.startsWith(`${typed} `) || lettersOf(name) === letters
+  return [typed, beside].some((text) =>
+    [...row.phrases, ...parts].some(
+      (name) => name.startsWith(`${text} `) || lettersOf(name) === lettersOf(text)
+    )
   );
 }
 
