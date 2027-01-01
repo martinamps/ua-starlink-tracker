@@ -1185,9 +1185,12 @@ the top of the next sweep (and at boot), before any read that could fail, so
 it is gone within the promised two days, and the row stays without a plane.
 It feeds `speed.settle` (tags: `airline`, `outcome`
 placed|placed_counts|full|lapsed|failed; failed: a read for one hold threw,
-and the pass went on to the next). Pages show medians only for an aircraft type with 20 tied Starlink
-checks from at least five planes on at least three days in the last 30 days
-(its type page) and for the airline with 100 (`/is-starlink-free`); never a
+and the pass went on to the next). No page, feed or answer shows a figure from
+these results: 4 MiB is over before a satellite link is up to speed, so they
+read far too low (`SPEED_FIGURES_FROM`, null until a longer check sets its
+start). From then on pages show medians only for an aircraft type with 20 tied
+Starlink checks from at least five planes on at least three days in the last 30
+days (its type page) and for the airline with 100 (`/is-starlink-free`); never a
 plane's. Nothing proves a check ran on board, since home dishes share
 Starlink's list and the flight is typed, and nothing tells senders apart, so a
 few senders could sway or make up a figure; the pages say both.

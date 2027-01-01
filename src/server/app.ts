@@ -12316,6 +12316,8 @@ export function createApp(
     noticePush?: { fetch?: typeof fetch; retryMs?: number };
     /** The speed check's clock, in ms, so a test can age its tokens and limits. */
     speedClock?: () => number;
+    /** SPEED_FIGURES_FROM, so a test can show figures before a check gives them. */
+    speedFiguresFrom?: number;
   } = {}
 ): App {
   const archive = opts.assetArchive === undefined ? assetArchive : opts.assetArchive;
@@ -12357,7 +12359,7 @@ export function createApp(
   };
   // The onboard speed check rides the family like the taps beside it.
   const speedCheck = createSpeedCheckHandler(db, opts.speedClock);
-  const speedFigures = createSpeedFigures(db);
+  const speedFigures = createSpeedFigures(db, undefined, opts.speedFiguresFrom);
   const staticFamily: Handler = (ctx) =>
     notice(ctx) ??
     speedCheck(ctx) ??

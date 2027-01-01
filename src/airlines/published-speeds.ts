@@ -2,7 +2,7 @@
  * Wi-Fi speeds others have published for an airline's Starlink service: an
  * independent tester's median, a reporter's test on a named flight, the
  * airline's own stated figure. Shown, labelled as theirs, only while our own
- * passengers' speed checks (server/speed-check.ts) are below their gates.
+ * passengers' speed checks (server/speed-check.ts) give no figure.
  *
  * Held to rollout-facts.ts's rule: an entry says only what the page at
  * `source.url` says, read on that page, never from memory or a search
