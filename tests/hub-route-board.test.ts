@@ -398,6 +398,19 @@ describe("hub route search", () => {
     }
   });
 
+  test("a city typed with its state goes to the pair's page, and a wrong state to none", async () => {
+    const r = await page(
+      `/routes/?${new URLSearchParams({ from: "San Francisco, CA", to: "Chicago O'Hare, IL" })}`
+    );
+    expect(r.status).toBe(302);
+    expect(r.headers.get("location")).toBe("/routes/SFO-ORD");
+    const wrong = await page(
+      `/routes/?${new URLSearchParams({ from: "Columbus, GA", to: "SFO" })}`
+    );
+    expect(wrong.status).toBe(200);
+    expect(readableText(await wrong.text())).toContain("No airport matches");
+  });
+
   test("a name that fits several airports offers them, unindexed", async () => {
     const r = await page("/routes/?from=london&to=SFO");
     expect(r.status).toBe(200);

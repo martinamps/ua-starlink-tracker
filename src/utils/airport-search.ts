@@ -4,6 +4,8 @@
  * (airport-aliases.ts) adds city codes and the like for places it holds. From
  * four letters on, airport-other-names.ts adds what else people call a place
  * ("cabo", "oahu") and the airports our airlines fly to that the table lacks.
+ * A text that finds nothing is read once more as a place with its state or
+ * country ("Denver, CO"), which airport-regions.ts checks.
  * A city none of them has is not found, and the box says so.
  *
  * Pure and DOM-free: the browser's picker runs it (src/client/airport-picker)
@@ -12,6 +14,7 @@
 import { PLACE_ALIASES } from "./airport-aliases";
 import { AIRPORT_NAMES, airportPlaceName } from "./airport-names";
 import { NAMES_BEYOND_TABLE, OTHER_NAMES } from "./airport-other-names";
+import { REGIONS } from "./airport-regions";
 import { currentAirportCode, formerAirportCodes, isRetiredAirportCode } from "./airport-renames";
 
 export interface AirportMatch {
@@ -291,8 +294,104 @@ interface Ranked {
   own: number;
 }
 
-/** The rows that match the text, best first, each with its rank. */
+/**
+ * The rows that match the text, best first, each with its rank: the text as it
+ * stands, or else as a place with its state or country.
+ */
 function rankedRows(query: string, prefer: readonly string[]): Ranked[] {
+  const found = rowsAsTyped(query, prefer);
+  return found.length > 0 ? found : rowsInRegion(query, prefer);
+}
+
+/** A name's letters alone, in one spelling: "N.Y." is "ny", "Saint Lucia" "stlucia". */
+const lettersOf = (text: string) => respell(foldPlace(text), SHORT_FORM).replace(/ /g, "");
+
+/**
+ * The airports of the state or country this text names, or null when it names
+ * none. With `started`, two letters or more that begin a name will do
+ * ("Denver, Colo"), unless they are a name themselves: "MI" is Michigan, not
+ * also the start of Minnesota.
+ */
+function regionAirports(text: string, started: boolean): Set<string> | null {
+  const q = lettersOf(text);
+  if (q.length < 2) return null;
+  const named = (fits: (name: string) => boolean) =>
+    REGIONS.filter(({ names }) => names.some((n) => fits(n.replace(/ /g, ""))));
+  let regions = named((name) => name === q);
+  if (regions.length === 0 && started) regions = named((name) => name.startsWith(q));
+  return regions.length > 0 ? new Set(regions.flatMap(({ airports }) => airports)) : null;
+}
+
+/** "united states of america", the longest name of a region in words. */
+const REGION_WORDS_MAX = 4;
+
+/**
+ * A text read as a place and the state or country it lies in: what follows the
+ * last comma ("Paris, France"), else the last words that are a region's whole
+ * name, the most words first, so "Roswell New Mexico" is not in Mexico.
+ */
+function splitRegion(query: string): { place: string; airports: Set<string> } | null {
+  const comma = query.lastIndexOf(",");
+  if (comma > 0) {
+    const airports = regionAirports(query.slice(comma + 1), true);
+    if (airports) return { place: query.slice(0, comma), airports };
+  }
+  const words = query.trim().split(/\s+/);
+  for (let n = Math.min(REGION_WORDS_MAX, words.length - 1); n > 0; n--) {
+    const airports = regionAirports(words.slice(-n).join(" "), false);
+    if (airports) return { place: words.slice(0, -n).join(" "), airports };
+  }
+  return null;
+}
+
+/**
+ * Whether a row's name, or a part of it, is this place or opens with it in
+ * whole words: "Jackson" is Jackson Hole and "Bend" Redmond/Bend, but "Kent"
+ * is not Kentucky, nor "York" New York. Someone who has gone on to the state
+ * has typed the place to its end.
+ */
+function isPlace(row: Row, place: string): boolean {
+  const typed = foldPlace(place);
+  const words = typed.split(" ");
+  const at = words.lastIndexOf(row.code.toLowerCase());
+  // "Denver (DEN), CO": the code beside its place. "San Diego" and "Las Vegas"
+  // hold theirs as a word of the name, so the text counts as typed too.
+  const beside = words.filter((_, i) => i !== at).join(" ");
+  const airport = AIRPORT_NAMES[row.code]?.[1];
+  const parts = nameOf(row.code)
+    .split(/[,/]/)
+    .flatMap((part) => spellings(foldPlace(part)));
+  if (airport) parts.push(foldPlace(airport));
+  return [typed, beside].some((text) =>
+    [...row.phrases, ...parts].some(
+      (name) => name.startsWith(`${text} `) || lettersOf(name) === lettersOf(text)
+    )
+  );
+}
+
+/**
+ * The rows of a place written with its state or country. The region only ever
+ * takes rows away: the place is searched alone, as if typed so, and a row
+ * stays when its name is that place and its airport lies there. A place's
+ * other name typed whole stands or falls as one, since its airports are one
+ * place's: "New York, NY" keeps Newark, across the river.
+ */
+function rowsInRegion(query: string, prefer: readonly string[]): Ranked[] {
+  const split = splitRegion(query);
+  if (!split) return [];
+  const place = withoutAirport(split.place);
+  const named = rowsAsTyped(place, prefer).filter(
+    ({ rank, row }) => rank === CODE || rank === WHOLE || isPlace(row, place)
+  );
+  // "San Jose, CA, USA": the place has its own state.
+  const found = named.length > 0 ? named : rowsInRegion(place, prefer);
+  const there = ({ row }: Ranked) => split.airports.has(row.code);
+  const asOne = found.some((m) => m.rank === WHOLE && there(m));
+  return found.filter((m) => there(m) || (asOne && m.rank === WHOLE));
+}
+
+/** The rows that match the text as it stands, best first. */
+function rowsAsTyped(query: string, prefer: readonly string[]): Ranked[] {
   const q = foldPlace(query);
   if (!q) return [];
   const tokens = q.split(" ");
