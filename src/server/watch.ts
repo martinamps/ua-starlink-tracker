@@ -53,10 +53,11 @@ import {
 } from "../api/check-flight-core";
 import { resolveTailVerdict } from "../api/flight-verdict";
 import { flownDepartureRecords, readOnFlightDay } from "../api/flown-record";
-import { legOddsOn, pricedLegs, withRowOdds } from "../api/leg-odds";
+import { legsForecast, withRowOdds } from "../api/leg-odds";
 import { listOnlyTailOf, listedDoubtOf } from "../api/listed-doubt";
+import { movedNote } from "../api/moved-note";
 import { oddsRest } from "../api/odds-rest";
-import { type DayLeg, legOddsRows, oddsBasis, uncoveredInOrder } from "../client/flight-answer";
+import { type DayLeg, uncoveredInOrder } from "../client/flight-answer";
 import {
   oddsIfRight,
   unseenLead,
@@ -64,7 +65,7 @@ import {
   unseenRouteRest,
   unseenRule,
 } from "../components/check-flight/unseen";
-import { flightLabel, lowerFirst, monthDay } from "../components/ui/format";
+import { monthDay } from "../components/ui/format";
 import {
   type AssignmentLogRow,
   FLOWN_RETENTION_DAYS,
@@ -73,7 +74,7 @@ import {
 import { hasLeft } from "../database/left-departures";
 import { unixNow } from "../database/sql/windows";
 import { COUNTERS, metrics, normalizeAirlineTag } from "../observability/metrics";
-import { unassignedAnswer, unassignedNote } from "../outlook/unassigned-odds";
+import { unassignedAnswer } from "../outlook/unassigned-odds";
 import { isPartnerAnswer } from "../scripts/starlink-predictor";
 import { toIata } from "../utils/airport-code";
 import {
@@ -84,7 +85,6 @@ import {
 } from "../utils/airport-tz";
 import {
   type EntryLeg,
-  type LegsForecast,
   type ListedAlternative,
   type WatchIcsInput,
   type WatchVerdict,
@@ -619,39 +619,6 @@ function requeueNamedTails(
   }
 }
 
-/**
- * The odds leg by leg, on a number whose page gives them so: the same rows, in
- * place of a figure that is true of none of its legs. Undefined where the page
- * gives the one figure.
- */
-async function legsForecast(
-  cfg: AirlineConfig,
-  reader: ScopedReader,
-  { normalized: fn, pred, unassigned }: Extract<FlightVerdict, { kind: "prediction" }>,
-  date: string,
-  cancelled: readonly CancelledLeg[],
-  now: number,
-  rest: string | null
-): Promise<LegsForecast | undefined> {
-  if (!cfg.flightHistoryModel || pred.n_observations === 0) return undefined;
-  const legs = await pricedLegs(reader, fn, now, (l) => legOddsOn(cfg, reader, date, fn, l, now));
-  const rows = legOddsRows(pred.probability, legs, cancelled);
-  if (!rows) return undefined;
-  return {
-    rows: rows.map((row, i) => {
-      const { probability, n_observations } = legs[i];
-      const odds = row.note === "chance" && probability !== null;
-      return {
-        ...row,
-        brief: odds ? flightLabel(probability, n_observations) : lowerFirst(row.word),
-      };
-    }),
-    basis: unassigned
-      ? unassignedNote(unassigned, cfg.shortName)
-      : (rest ?? oddsBasis(pred.n_observations, pred.n_planned ?? 0, fn, true)),
-  };
-}
-
 /** The legs a yes or no holds a plane for; none for any other answer. */
 function answeredLegs(verdict: FlightVerdict): AnsweredLeg[] {
   switch (verdict.kind) {
@@ -824,7 +791,9 @@ export async function watchFeed(ctx: RequestContext): Promise<Response> {
     !asked.leg && verdict.kind === "prediction"
       ? await legsForecast(cfg, ctx.reader, verdict, parsed.date, dayCancelled, now, rest)
       : undefined;
-  const watch: WatchVerdict =
+  const moved =
+    verdict.kind === "prediction" ? movedNote(cfg, ctx.reader, verdict, parsed.date) : null;
+  const told: WatchVerdict =
     seen.state === "yes"
       ? {
           ...seen,
@@ -856,6 +825,8 @@ export async function watchFeed(ctx: RequestContext): Promise<Response> {
             : seen.state === "prediction" && rest
               ? { ...seen, rest }
               : seen;
+  const watch: WatchVerdict =
+    told.state === "prediction" && moved ? { ...told, movedNote: moved } : told;
   const alternatives = answersOtherLeg(answer.leg)
     ? []
     : (sameDayAlternativesFor(cfg, ctx.reader, verdict, parsed.date) ?? []);

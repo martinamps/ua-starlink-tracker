@@ -392,6 +392,12 @@ const SCHEMAS: Record<string, Schema> = {
       probability: num("0 to 1, when the answer is odds rather than an assignment."),
       last_seen: LAST_SEEN(),
       partner_note: PARTNER_NOTE(),
+      legs_note: str(
+        "The odds of each of the number's legs, in one sentence, where `probability` is far from them. Absent otherwise."
+      ),
+      moved_note: str(
+        "That the airline moved many flight numbers to other routes, and what it means for these odds, in one or two sentences. Absent where it means nothing for them."
+      ),
       basis: str(
         "What an answer by type or odds rests on, such as `schedule` or `history` for Qatar Airways, or `airline_statement` for a Virgin Australia number Qatar Airways flies."
       ),

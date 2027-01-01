@@ -27,6 +27,7 @@ import {
   noScheduleNote,
 } from "../airlines/ahead-shares";
 import { aircraftName } from "../airlines/aircraft-families";
+import { SOURCE_ASSIGNMENT_DAYS } from "../airlines/aircraft-timing";
 import { chartLedTypeSum } from "../airlines/chart-fact";
 import {
   buildAirlineFlightNumberVariants,
@@ -120,7 +121,12 @@ import { doubtClause } from "../components/ui/listed-doubt";
 import { departureLocalDate } from "../database/assignment-log";
 import type { FlightAssignmentRow } from "../database/database";
 import { type Scope, type ScopedReader, aggregatePenetration } from "../database/reader";
-import { inLookupWindow, lookupWindowPosition, unixNow } from "../database/sql/windows";
+import {
+  inLookupWindow,
+  isoDateDaysAgo,
+  lookupWindowPosition,
+  unixNow,
+} from "../database/sql/windows";
 import {
   COUNTERS,
   DISTRIBUTIONS,
@@ -258,6 +264,7 @@ import {
   lookupFlightTailVerdict,
 } from "./flight-verdict";
 import { compareRouteByFlights } from "./hub-route-board";
+import { legsForecast, legsSentence } from "./leg-odds";
 import {
   type PartNotes,
   noteAnswer,
@@ -287,6 +294,7 @@ import {
   routeLivePage,
 } from "./mcp-live-page";
 import { type ProbeKind, createSweepWatch, isProbeToolName, sweepCallerKey } from "./mcp-probe";
+import { movedNote } from "./moved-note";
 import { baselineNonstop, plannedMoveNote } from "./moved-plan";
 import { type OddsNote, flightOddsNote, routeOddsNote } from "./odds-note";
 import { oddsRest } from "./odds-rest";
@@ -310,6 +318,7 @@ import {
   qatarRouteNumberWords,
   qatarShortTypeName,
 } from "./qatar-verdict";
+import { type GoneFromLeg, goneFromPair } from "./route-flights";
 
 // Protocol versions we support (newest first)
 export const SUPPORTED_PROTOCOL_VERSIONS = ["2025-06-18", "2025-03-26"];
@@ -2179,7 +2188,7 @@ export async function renderCheckFlightVerdict(
           ? ""
           : isPast
             ? "This date is in the past; we don't retain historical assignments."
-            : position === "future"
+            : position === "future" || verdict.window.daysOut >= SOURCE_ASSIGNMENT_DAYS
               ? "Aircraft assignment not yet published — that happens ~2 days out. Check again 1-2 days before departure for a firm answer."
               : opts.liveLookup === false
                 ? `No assignment on file — this multi-airline server only sees Starlink-tracked aircraft and doesn't run a live tail lookup.${liveSite ? ` For a live check, use ${liveSite}/mcp.` : ""}`
@@ -2255,7 +2264,13 @@ export async function renderCheckFlightVerdict(
                 "tool"
               )
             );
-      return textResult(`${probLine}${planes}${altBlock}`);
+      const told = isPast || legOffRoute(verdict);
+      const moved = told ? null : movedNote(cfg, reader, verdict, date);
+      const legs =
+        told || (verdict.leg && verdict.leg.match !== "unscoped")
+          ? ""
+          : await legsParagraph(cfg, reader, verdict, date, now);
+      return textResult(`${probLine}${legs}${moved ? `\n\n${moved}` : ""}${planes}${altBlock}`);
     }
 
     case "cancelled":
@@ -3260,7 +3275,14 @@ async function toolPredictFlightStarlink(
   const planes = noteBlock(
     flightOddsNote(cfg, reader, forPredict, null, givenDate || null, "tool")
   );
-  return withLivePageNoted(textResult(`${probLine}${planes}${altBlock}`), livePage);
+  const nowSec = unixNow();
+  const priced = { normalized: forPredict, pred, unassigned };
+  const moved = movedNote(cfg, reader, priced, givenDate || isoDateDaysAgo(0, nowSec));
+  const byLeg = givenDate ? await legsParagraph(cfg, reader, priced, givenDate, nowSec) : "";
+  return withLivePageNoted(
+    textResult(`${probLine}${byLeg}${moved ? `\n\n${moved}` : ""}${planes}${altBlock}`),
+    livePage
+  );
 }
 
 /** Five flights grade high; until twice that, one more can still move the
@@ -3746,6 +3768,22 @@ ${baselineSection}${sections.join("\n\n---\n\n")}${timingNote}${unplacedNote ? `
   return textResult(text);
 }
 
+/** The odds of each of the number's legs, as its page lists them, where the one
+ * figure above is true of none; "" elsewhere. */
+async function legsParagraph(
+  cfg: AirlineConfig,
+  reader: ScopedReader,
+  priced: Parameters<typeof legsForecast>[2],
+  date: string,
+  nowSec: number
+): Promise<string> {
+  const cancelled = cancelledLegsOn(cfg, reader, priced.normalized, date);
+  const legs = await legsForecast(cfg, reader, priced, date, cancelled, nowSec, null);
+  return legs
+    ? `\n\n${legsSentence(priced.normalized, legs)} Give the traveller the odds of the one they fly, not the figure above.`
+    : "";
+}
+
 /** The note beside odds that rest mostly on other planes, as its own paragraph; "" for none. */
 const noteBlock = (note: OddsNote | null): string => (note ? `\n\n${note.text}` : "");
 
@@ -3757,7 +3795,8 @@ const ROUTE_ROWS = 10;
 function routeFlightLine(
   cfg: AirlineConfig,
   reader: ScopedReader,
-  f: RouteFlightPrediction
+  f: RouteFlightPrediction,
+  gone?: GoneFromLeg
 ): string {
   const pct = listedPct(f.probability, f.n_observations);
   const fleet = inferSubfleet(cfg, f.flight_number);
@@ -3770,9 +3809,40 @@ function routeFlightLine(
       ? "(unobserved — fleet prior)"
       : confidenceTag(f.n_observations, f.confidence, f.n_planned);
   // The route board's "seen once": a diversion or one-off, listed after the regulars.
-  const once =
-    f.established === false ? "  [seen once this week — may not be a regular nonstop]" : "";
+  const once = gone
+    ? `  [${gone.label}${gone.movedOn ? "" : " — may no longer fly this route"}]`
+    : f.established === false
+      ? "  [seen once this week — may not be a regular nonstop]"
+      : "";
   return `  ${f.flight_number.padEnd(8)} ${fleetTag} (${f.route})  ${pct.padStart(4)}  ${obsNote}${once}`;
+}
+
+/**
+ * The list with the numbers that have gone from their route after the rest, as
+ * the route's page has them: the log keeps a leg for a week, so after a move of
+ * many numbers the best odds on a route are often those of a flight that has
+ * left it. Read down to the first `limit` that still fly: a list from one
+ * airport can hold hundreds.
+ */
+function goneLast(
+  cfg: AirlineConfig,
+  reader: ScopedReader,
+  flights: readonly RouteFlightPrediction[],
+  limit: number
+): { flights: RouteFlightPrediction[]; gone: Map<RouteFlightPrediction, GoneFromLeg> } {
+  const gone = new Map<RouteFlightPrediction, GoneFromLeg>();
+  const flying: RouteFlightPrediction[] = [];
+  const routes = new Map<string, ReturnType<typeof goneFromPair>>();
+  for (const f of flights) {
+    if (flying.length >= limit) break;
+    const [from, to] = f.route.split("-");
+    const goneOn = routes.get(f.route) ?? goneFromPair(cfg, reader, from, to);
+    routes.set(f.route, goneOn);
+    const why = goneOn(f.flight_number);
+    if (why) gone.set(f, why);
+    else flying.push(f);
+  }
+  return { flights: [...flying, ...gone.keys()], gone };
 }
 
 function toolPredictRouteStarlink(
@@ -3831,12 +3901,13 @@ function toolPredictRouteStarlink(
     );
   }
 
-  const shown = result.flights.slice(0, limit);
+  const { flights, gone } = goneLast(cfg, reader, result.flights, limit);
+  const shown = flights.slice(0, limit);
   // Top-ranked flight is the headline answer; per-flight points feed the
   // probability distribution so MCP-served route predictions are visible.
   recordFlightLookup("mcp", "predicted", shown[0].confidence, reader.scope);
   for (const f of shown) recordPrediction(f, reader.scope);
-  const lines = shown.map((f) => routeFlightLine(cfg, reader, f));
+  const lines = shown.map((f) => routeFlightLine(cfg, reader, f, gone.get(f)));
 
   const routeDesc =
     result.origin && result.destination
@@ -3845,10 +3916,10 @@ function toolPredictRouteStarlink(
         ? `from ${result.origin}`
         : `to ${result.destination}`;
 
-  // Every nonstop unlikely (the threshold the flight answers embed theirs at):
+  // Every nonstop gone or unlikely (the threshold the flight answers embed theirs at):
   // the connections are the answer, as they were when no nonstop was listed.
   const alternatives =
-    origin && destination && shown[0].probability < 0.2
+    origin && destination && (shown[0].probability < 0.2 || gone.has(shown[0]))
       ? `\n\n${buildAlternativesBlock(cfg, reader, [
           { origin: origin.toUpperCase(), destination: destination.toUpperCase() },
         ])}`
@@ -3860,9 +3931,21 @@ function toolPredictRouteStarlink(
     return noteBlock(routeOddsNote(cfg, reader, numbers, from, to, null));
   });
 
-  const text = `**Starlink probability ${routeDesc}** (ranked highest-first):
+  // The list has no date. A move the records show for the next days is said now:
+  // the trip asked about is likely one after it.
+  const nowSec = unixNow();
+  const moved = plannedMoveNote(
+    cfg,
+    reader,
+    isoDateDaysAgo(-SOURCE_ASSIGNMENT_DAYS, nowSec),
+    [],
+    () => shown.filter((f) => !gone.has(f)),
+    nowSec
+  );
 
-${lines.join("\n")}${notes.join("")}
+  const text = `**Starlink probability ${routeDesc}** (ranked highest-first${shown.some((f) => gone.has(f)) ? ", those that have left the route last" : ""}):
+
+${lines.join("\n")}${notes.join("")}${moved ? `\n\n${moved}` : ""}
 
 ${result.coverage_note}
 

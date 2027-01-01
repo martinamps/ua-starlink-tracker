@@ -317,6 +317,31 @@ describe("a number that has left every route we hold", () => {
     expect(calendar).toContain(rows.map(([leg, words]) => `${leg}: ${words}`).join("\\n"));
   });
 
+  test("on two new routes, an assistant and the hub get each one's odds beside the figure", async () => {
+    goneSinceYesterday();
+    log(FN, NEW, at(0, 8), WITHOUT[0]);
+    const app = createApp(db);
+    const day = { flight_number: FN, date: date(5) };
+    log(FN, "DFW-MCI", at(0, 14), STARLINK);
+    const rows = legRows((await bodyOf(app, `/check-flight/${FN}/${day.date}`, UA)).text).map(
+      (row) => /(\w{3} → \w{3}) .*?(\d+%)/.exec(row)?.slice(1) ?? []
+    );
+    expect(rows.map(([leg]) => leg)).toEqual(["PHX → DFW", "DFW → MCI"]);
+    const said = `${FN} covers two flights. Each has its own odds: ${rows.map((r) => r.join(" ")).join(", ")}.`;
+    const hub = `/api/check-any-flight?flight_number=${FN}&date=${day.date}`;
+    const answer = await jsonOf(app, hub, HUB);
+    expect(answer.legs_note).toBe(said);
+    expect(answer.moved_note).toContain("flight numbers to other routes");
+    for (const name of ["check_flight", "predict_flight_starlink"])
+      expect((await mcpTool(app, UA, name, day)).text).toContain(said);
+    // Asked for one leg, the figure is that leg's.
+    const leg = { ...day, origin: "DFW", destination: "MCI" };
+    expect((await mcpTool(app, UA, "check_flight", leg)).text).not.toContain("its own odds");
+    expect(await jsonOf(app, `${hub}&origin=DFW&destination=MCI`, HUB)).not.toHaveProperty(
+      "legs_note"
+    );
+  });
+
   test("counts the planes down to fly it there, and every answer says how many", async () => {
     goneSinceYesterday();
     log(FN, NEW, at(0, 14), WITHOUT[0]);
@@ -543,6 +568,15 @@ describe("before a move, with odds that are still the old route's", () => {
     const text = await answer("?origin=SFO&destination=ORD");
     expect(text).toContain(MOVED);
     expect(text).toContain(better(OLD));
+  });
+
+  test("who asks for a route we don't hold it on gets that route's, not the old one's", async () => {
+    comingMove();
+    const text = await answer("?origin=PHX&destination=DFW");
+    expect(text).toContain(better(NEW));
+    expect(text).not.toContain(better(OLD));
+    // With nothing to offer there, nothing is offered elsewhere.
+    expect(await answer("?origin=MSY&destination=DEN")).not.toContain("better Starlink odds");
   });
 
   test("a number we have no word of, or that keeps its route, still gets them", async () => {

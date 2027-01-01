@@ -631,6 +631,35 @@ describe("what a reader sees", () => {
       expect(await html(path)).not.toContain("flight numbers to other routes");
   });
 
+  test("every other answer that gives the odds says it too, and none before the day", async () => {
+    seed(1);
+    const app = createApp(db);
+    const calendar = async (day: string) =>
+      (await html(`/cal/${MAIN}/${day}.ics`)).replace(/\r?\n /g, "").replaceAll("\\,", ",");
+    const tool = async (name: string, args: Record<string, string> = {}) =>
+      (await mcpTool(app, UA, name, { flight_number: MAIN, ...args })).text;
+    const any = (day: string) =>
+      jsonOf(app, `/api/check-any-flight?flight_number=${MAIN}&date=${day}`, HUB);
+    const SAID = `United is moving many flight numbers to other routes on Dec 24, and we don't know yet whether ${NOTE}`;
+    for (const day of [date(1), date(9)]) {
+      expect((await any(day)).moved_note).toBe(SAID);
+      expect(await calendar(day)).toContain(SAID);
+      expect(await tool("check_flight", { date: day })).toContain(`\n\n${SAID}`);
+      expect(await tool("predict_flight_starlink", { date: day })).toContain(`\n\n${SAID}`);
+    }
+    const silent = [
+      JSON.stringify(await any(date(0))),
+      await calendar(date(0)),
+      await tool("check_flight", { date: date(0) }),
+      await tool("predict_flight_starlink", { date: date(0) }),
+      await tool("predict_flight_starlink"),
+    ];
+    for (const text of silent) {
+      expect(text).toContain(MAIN);
+      expect(text).not.toContain("flight numbers to other routes");
+    }
+  });
+
   test("past tense on the day, and for today's own flight", async () => {
     seed(0);
     const page = readableText(await html(`/check-flight/${MAIN}/${date(0)}`));

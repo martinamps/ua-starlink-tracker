@@ -141,6 +141,15 @@ describe("check_flight", () => {
     expect(text).not.toContain("not yet published");
   });
 
+  test("on a day before planes are published, a missing one isn't called unusual", async () => {
+    for (const days of [3, 5]) {
+      const date = isoDate(now() + days * DAY);
+      const { text } = await call("UA", "check_flight", { flight_number: FN, date });
+      expect(text).toContain("not yet published");
+      expect(text).not.toContain("unusual");
+    }
+  });
+
   test("impossible calendar dates are errors on every dated tool", async () => {
     const cases: Array<[string, Record<string, unknown>]> = [
       ["check_flight", { flight_number: FN, date: "2026-02-30" }],

@@ -266,6 +266,56 @@ describe("the route's list", () => {
     expect(later.flights.at(-1)?.departure_label).toBe("on another route since Jan 6");
   });
 
+  test("as the assistants get it, has the numbers that have gone last, each with the reason", async () => {
+    // The nonstop that stays is on a plane without Starlink, so the odds alone would put it last.
+    addFleet(db, "N900UA", "negative", { aircraftType: "Airbus A319-131" });
+    db.query(
+      "UPDATE flight_assignment_log SET tail_number = 'N900UA', starlink = 0 WHERE flight_number = 'UA2222'"
+    ).run();
+    const told = async (args: Record<string, unknown> = {}) => {
+      const { text } = await mcpTool(createApp(db), UA, "predict_route_starlink", {
+        origin: "SFO",
+        destination: "ORD",
+        ...args,
+      });
+      return { text, rows: text.split("\n").filter((l) => /^ {2}UA\d/.test(l)) };
+    };
+    network(0);
+    const before = await told();
+    expect(before.rows.map((r) => r.slice(2, 8))).toEqual(["UA2220", "UA2222"]);
+    expect(before.text).toContain("(ranked highest-first):");
+
+    log("UA2220", "PHX-DFW", at(0, 13), 2.5);
+    const after = await told();
+    expect(after.rows.map((r) => r.slice(2, 8))).toEqual(["UA2222", "UA2220"]);
+    expect(after.rows[0]).not.toContain("another route");
+    expect(after.rows[1]).toEndWith("[on another route since Jan 4]");
+    expect(after.text).toContain("those that have left the route last");
+    expect((await told({ limit: 1 })).rows.map((r) => r.slice(2, 8))).toEqual(["UA2222"]);
+    // With one airport alone, each is held against its own route.
+    expect((await told({ destination: undefined })).text).toContain(after.rows[1]);
+
+    log("UA2222", "PHX-DFW", at(0, 23), 2.5);
+    const none = await told();
+    for (const row of none.rows) expect(row).toContain("[on another route since Jan 4]");
+  });
+
+  test("which has no date, tells an assistant of a move its records already show", async () => {
+    const told = async () =>
+      (
+        await mcpTool(createApp(db), UA, "predict_route_starlink", {
+          origin: "SFO",
+          destination: "ORD",
+        })
+      ).text;
+    const SAID = "the routes of many flight numbers on Jan 6, so some flights here";
+    network(2);
+    expect(await told()).toContain(`United is changing ${SAID}`);
+    // Both are down to fly it after the move too: there is nothing to check.
+    for (const fn of ["UA2220", "UA2222"]) log(fn, "SFO-ORD", at(2, FLIGHTS[fn][1]), 4);
+    expect(await told()).not.toContain(SAID);
+  });
+
   test("a flight still down to fly before the day is marked for a date after it", () => {
     network(2);
     log("UA2220", "PHX-DFW", at(2, 18), 2.5);
@@ -308,6 +358,26 @@ describe("the route's list", () => {
       ["UA2280", "UA2290"],
     ]);
     expect(left.message ?? "").not.toContain("is the better trip");
+  });
+
+  test("its page for a date says what a plan for it does, while a listed number may have moved", async () => {
+    network(2);
+    const page = async (day: string | null) =>
+      readableText(
+        (await bodyOf(createApp(db), `/route-planner/SFO/ORD${day ? `?date=${day}` : ""}`, UA)).text
+      );
+    const plan = await jsonOf(
+      createApp(db),
+      `/api/plan-route?origin=SFO&destination=ORD&date=${date(3)}`,
+      UA
+    );
+    expect(plan.moved_note).toContain("the routes of many flight numbers on Jan 6");
+    expect(await page(date(3))).toContain(plan.moved_note);
+    for (const day of [null, date(1)])
+      expect(await page(day)).not.toContain("the routes of many flight numbers");
+    // Both are down to fly it after the move too: there is nothing to check.
+    for (const fn of ["UA2220", "UA2222"]) log(fn, "SFO-ORD", at(2, FLIGHTS[fn][1]), 4);
+    expect(await page(date(3))).not.toContain("the routes of many flight numbers");
   });
 
   test("the page says so where every nonstop's number has moved", async () => {
