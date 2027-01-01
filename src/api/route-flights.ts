@@ -809,10 +809,7 @@ export function buildRouteFlightBoard(
             ? `next ${clock}`
             : `last seen ${clock}`;
     // Before the day of a move it may still have a departure planned here.
-    const left =
-      cfg.flightHistoryModel && !stopped
-        ? legLeftAt(reader, fn, origin, destination, date, nowSec)
-        : null;
+    const left = stopped ? null : legLeftAt(reader, fn, origin, destination, date, nowSec);
     const goneSince = left ? localDate(left.last) : notSeenSince;
     const lands = newest && zone && !goneSince ? landing(newest, landingZone) : undefined;
     const past = legWeekdays(reader, fn, origin, destination, nowSec);

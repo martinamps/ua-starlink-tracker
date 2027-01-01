@@ -6826,7 +6826,7 @@ interface LegIndex {
   /** Mainline swap pools from `adsb`, and the moment they were read at. */
   pools: { at: number; pools: SwapPools } | null;
   /** The day many of the airline's numbers moved to other routes, read once a
-   * build; null for an airline it isn't read for (RENUMBERED_AIRLINE). */
+   * build; null for an airline it isn't read for (readsMoves). */
   renumbering: RenumberingRead | null;
   /** moveToPrice, read on first ask. */
   pricedMove?: PricedMove | null;
@@ -7080,10 +7080,39 @@ function pastLegs(
   return { seenPairs, past };
 }
 
-/** Whose log is read for a day of renumbering: the moves were measured on
- * United's flights alone, and its log holds enough of a day to judge one. */
-const RENUMBERED_AIRLINE = "UA";
-let loggedRenumbering: string | null | undefined;
+/**
+ * The airlines whose log is read for a day of renumbering, and whose numbers
+ * are then followed to their new routes. Each one's moves were counted on the
+ * government's files, and its log holds enough of a day to judge one. Of
+ * Alaska's eleven from November 2025 to October 2026 the test finds nine, all
+ * but the two smallest, and no day that wasn't one. Hawaiian isn't here: its
+ * own log is thin, and its numbers hardly move.
+ *
+ * `manyStops`: until the day of the move is over, a number seen since only on
+ * routes it had before hasn't left its others. AS65 makes four stops on its
+ * way to Anchorage, and the log can hold the first legs alone. Around seven
+ * of Alaska's moves, 20 of 39 such flights still flew. Of United's it was 17 of
+ * 250, around two.
+ */
+const RENUMBERED_AIRLINES: ReadonlyMap<string, { manyStops: boolean }> = new Map([
+  ["UA", { manyStops: false }],
+  ["AS", { manyStops: true }],
+]);
+const readsMoves = (reader: ScopedReader): boolean => RENUMBERED_AIRLINES.has(reader.scope);
+/** The day last logged, by airline. */
+const loggedRenumbering = new Map<string, string | null>();
+
+/** The legs a day of renumbering is judged by: without the bands a partner
+ * flies. Hawaiian's numbers stay on their routes when Alaska's move, and
+ * counted with them two of those nine moves read as ordinary days. */
+function movableLegs<L extends { flight_number: string }>(
+  reader: ScopedReader,
+  legs: readonly L[]
+): readonly L[] {
+  const bands = AIRLINES[reader.scope].subfleets.filter((sf) => sf.flownBy || sf.routeScoped);
+  if (bands.length === 0) return legs;
+  return legs.filter((l) => !bands.some((sf) => sf.match(l.flight_number)));
+}
 
 /** readRenumbering over a fresh build's legs, with what it found gauged each
  * build and logged when it changes. */
@@ -7091,8 +7120,8 @@ function legsRenumbering(
   reader: ScopedReader,
   legs: ReadonlyMap<string, readonly RouteFlightLeg[]>
 ): RenumberingRead | null {
-  if (reader.scope !== RENUMBERED_AIRLINE) return null;
-  const read = readRenumbering([...legs.values()].flat());
+  if (!readsMoves(reader)) return null;
+  const read = readRenumbering(movableLegs(reader, [...legs.values()].flat()));
   const tags = { airline: normalizeAirlineTag(reader.scope) };
   metrics.gauge(GAUGES.RENUMBERING_JUDGED_DAYS, read.judged, tags);
   if (read.kept !== null) metrics.gauge(GAUGES.RENUMBERING_KEPT_SHARE, read.kept, tags);
@@ -7100,8 +7129,8 @@ function legsRenumbering(
     const since = (unixNow() - Date.parse(`${read.day}T00:00:00Z`) / 1000) / DAY_SEC;
     metrics.gauge(GAUGES.RENUMBERING_DAYS_SINCE, Math.floor(since), tags);
   }
-  if (read.day !== loggedRenumbering) {
-    loggedRenumbering = read.day;
+  if (read.day !== loggedRenumbering.get(reader.scope)) {
+    loggedRenumbering.set(reader.scope, read.day);
     info(
       `renumbering ${reader.scope} day=${read.day ?? "none"} kept=${read.kept?.toFixed(3) ?? "n/a"} judged=${read.judged}`
     );
@@ -7221,7 +7250,7 @@ export function renumberedSince(
 /** The day the airline moved many numbers to other routes, for a flight on
  * `date`: null without one, before it, and once it is some days past. */
 export function numbersMoved(reader: ScopedReader, date: string, nowSec: number): string | null {
-  if (reader.scope !== RENUMBERED_AIRLINE) return null;
+  if (!readsMoves(reader)) return null;
   const day = legIndex(reader).renumbering?.day;
   return day && date >= day && stillUnsettled(day, nowSec) ? day : null;
 }
@@ -7322,7 +7351,8 @@ function heardOnPair(
  * another route than `pair`, and holds no plane for the pair. One that connects
  * with it counts once `day` is over and nothing was heard of the pair since:
  * the records often miss at which airports a daily flight was, Houston's above
- * all. A plane that turned back landed where it left, which is no route. */
+ * all. A plane that turned back landed where it left, which is no route. Where
+ * numbers make many stops, a route the number had before waits for that too. */
 function fliesElsewhere(
   reader: ScopedReader,
   flightNumber: string,
@@ -7337,6 +7367,10 @@ function fliesElsewhere(
   const placed = elsewhere.some((r) => r.origin && r.destination && r.origin !== r.destination);
   const connects = elsewhere.some((r) => r.destination === origin || r.origin === destination);
   if (!placed) return false;
+  if (RENUMBERED_AIRLINES.get(reader.scope)?.manyStops && !dayOver(origin, day, nowSec)) {
+    const had = new Set(legs.filter((l) => l.dep_date < day).map(pairOf));
+    if (placedPairs(elsewhere).every((p) => had.has(p))) return false;
+  }
   if (
     connects &&
     (!dayOver(origin, day, nowSec) || heardOnPair(reader, flightNumber, pair, day, legs, nowSec))
@@ -7384,7 +7418,7 @@ export function fliesInstead(
   date: string,
   nowSec: number = unixNow()
 ): boolean {
-  if (reader.scope !== RENUMBERED_AIRLINE) return false;
+  if (reader.scope !== "UA") return false;
   const leg = pairLeg(pair);
   const today = departureLocalDate(leg.origin, nowSec);
   if (date > addDays(today, INSTEAD_DAYS_AHEAD)) return false;
@@ -7469,13 +7503,14 @@ interface PricedMove {
  * it, and a restart forgets nothing.
  */
 function moveToPrice(reader: ScopedReader, nowSec: number): PricedMove | null {
-  if (reader.scope !== RENUMBERED_AIRLINE) return null;
+  if (!readsMoves(reader)) return null;
   const index = legIndex(reader);
   if (!index.renumbering) return null;
   if (index.pricedMove === undefined) {
     const from = isoDateDaysAgo(NEW_ROUTE_DAYS + BEFORE_MOVE_DAYS, nowSec);
     const left = ownLegs(reader, reader.getPastFlightLegs(from));
-    const day = lastMove([...left, ...[...index.legs.values()].flat()], nowSec);
+    const logged = [...left, ...[...index.legs.values()].flat()];
+    const day = lastMove(movableLegs(reader, logged), nowSec);
     const since = day && isoDateDaysAgo(BEFORE_MOVE_DAYS, Date.parse(`${day}T00:00:00Z`) / 1000);
     index.pricedMove = since
       ? { day, past: legsByNumber(left.filter((l) => l.dep_date >= since)) }

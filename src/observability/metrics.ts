@@ -2282,8 +2282,8 @@ export const GAUGES = {
   PRECISION_SWAP_N: "precision.swap.n",
   PRECISION_SWAP_CHECKS: "precision.swap.checks",
 
-  // The day United moves many of its flight numbers to other routes, read from
-  // the assignment log at each build of the leg index, about every 15 minutes
+  // The day United or Alaska moves many of its flight numbers to other routes,
+  // read from the assignment log at each build of the leg index, about every 15 minutes
   // (outlook/renumbering.ts); the log line "renumbering" names it when it
   // changes. tags: airline
   //   kept_share: the smallest share of a judged day's legs on routes their
