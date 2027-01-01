@@ -77,4 +77,11 @@ export const READ_FACT_ENTERED: Record<string, Record<string, string>> = {
   "royal-air-maroc": {
     a792ef079c493549: "2026-12-29",
   },
+  aero: {
+    b1b2774deeae30f3: "2027-01-01",
+    "1d318bd6fce7d052": "2027-01-01",
+  },
+  "air-inuit": {
+    "29945a097c96180a": "2027-01-01",
+  },
 };

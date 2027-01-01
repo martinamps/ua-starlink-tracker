@@ -2659,6 +2659,50 @@ export const AIRLINE_FACTS: AirlineFactsEntry[] = [
       },
     ],
   },
+  {
+    // Small on purpose: nobody reports how many of its aircraft have Starlink
+    // today, so the entry names the one aircraft type and route Air Inuit does.
+    slug: "air-inuit",
+    name: "Air Inuit",
+    shortName: "Air Inuit",
+    iata: "3H",
+    status: "installing",
+    statusLabel: "On its 737-800 combi, Montréal–Kuujjuaq",
+    headline: "Does Air Inuit Have Starlink? On Its 737-800 Combi, Montréal to Kuujjuaq",
+    title: "Does Air Inuit Have Starlink? On Its 737-800 Combi",
+    summary:
+      "Air Inuit offers free Starlink Wi-Fi on its Boeing 737-800 combi, which carries passengers and freight, between Montréal and Kuujjuaq. The airline said on January 21, 2026 that it was on no other aircraft type yet. It hasn't said how many of its aircraft have it now.",
+    facts: [
+      {
+        // "currently available exclusively on the 737-800NG combi".
+        fact: "Air Inuit said passengers between Montréal and Kuujjuaq on its newest aircraft, a Boeing 737-800NG combi with a Starlink antenna, could now use free high-speed Wi-Fi during the flight. It was then only on the 737-800NG combi.",
+        asOf: "2026-01-21",
+        source: {
+          label: "Air Inuit",
+          url: "https://www.airinuit.com/en/news/air-inuit-introduces-free-high-speed-wi-fi-onboard-its-737-800ng-combi",
+          by: "airline",
+        },
+      },
+      {
+        fact: "Air Inuit, owned by the Inuit of Nunavik, said Transport Canada had certified its first 737-800NG combi, for its Montréal–Kuujjuaq route. The aircraft has 90 passenger seats behind a forward cargo compartment, and in-flight Wi-Fi powered by Starlink.",
+        asOf: "2026-01-12",
+        source: {
+          label: "Air Inuit press release",
+          url: "https://www.airinuit.com/en/press/world-s-first-737-800ng-combi-goes-into-service-for-air-inuit",
+          by: "airline",
+        },
+      },
+      {
+        fact: "Air Inuit's in-flight entertainment page offers passengers a free high-speed internet connection on its 737-800NG flights on the Montréal–Kuujjuaq route. The page doesn't name Starlink.",
+        accessed: "2027-01-01",
+        source: {
+          label: "Air Inuit (in-flight entertainment page)",
+          url: "https://www.airinuit.com/en/manage/on-board/in-flight-entertainment",
+          by: "airline",
+        },
+      },
+    ],
+  },
 
   // ── Complete (content-level) ───────────────────────────────────────────────
   {
@@ -2840,6 +2884,49 @@ export const AIRLINE_FACTS: AirlineFactsEntry[] = [
         source: {
           label: "Private Jet Card Comparisons",
           url: "https://privatejetcardcomparisons.com/2023/05/08/by-the-seat-private-jet-jsx-completes-starlink-wifi-installation/",
+          by: "report",
+        },
+      },
+    ],
+  },
+  {
+    // Named with its city wherever a page names it alone: Aero K (RF) is a
+    // Korean airline with no part in this.
+    slug: "aero",
+    name: "Aero (Los Angeles)",
+    shortName: "Aero",
+    iata: "5E",
+    status: "complete",
+    statusLabel: "Complete",
+    headline: "Does Aero, the Los Angeles Jet Airline, Have Starlink? Yes, on All Flights",
+    title: "Does Aero (Los Angeles) Have Starlink? Yes, on All Flights",
+    summary:
+      "Aero says free Starlink Wi-Fi is on all its flights. It sells private jet flights by the seat between Los Angeles and places such as New York, Aspen and Maui, and announced Starlink in November 2023.",
+    facts: [
+      {
+        fact: "Aero says complimentary Starlink Wi-Fi is on all its flights, from the moment passengers step on board until they arrive.",
+        accessed: "2027-01-01",
+        source: {
+          label: "Aero (Starlink page)",
+          url: "https://aero.com/starlink",
+          by: "airline",
+        },
+      },
+      {
+        fact: "Aero says it flies between private terminals in Los Angeles and destinations including New York City, Aspen and Maui. Its fleet page lists complimentary Starlink Wi-Fi, domestic and international, on its Gulfstream IV, ERJ 135 and Legacy 600 jets.",
+        accessed: "2027-01-01",
+        source: {
+          label: "Aero (fleet page)",
+          url: "https://aero.com/fleet",
+          by: "airline",
+        },
+      },
+      {
+        fact: "Aero, which sells its flights by the seat, announced free Starlink Wi-Fi on all of them. Its chief executive spoke of equipping all of its ERJ-135s.",
+        asOf: "2023-11-09",
+        source: {
+          label: "Private Jet Card Comparisons",
+          url: "https://privatejetcardcomparisons.com/2023/11/09/by-the-seat-aero-adds-complimentary-starlink-wifi/",
           by: "report",
         },
       },
@@ -3509,12 +3596,12 @@ export const AIRLINE_FACTS: AirlineFactsEntry[] = [
     // sourced to a Runway Girl article no automated client can open. That
     // citation is gone; what follows is what readable sources actually say.
     status: "installing",
-    statusLabel: "On four charter A320s",
+    statusLabel: "On four charter A320s; some Jazz Dash 8-400s reported",
     headline:
-      "Does Air Canada Have Starlink? On Four Charter A320s — It Doesn't Call Its Dash 8-400 Wi-Fi Starlink",
-    title: "Does Air Canada Have Starlink? On Four Charter A320s",
+      "Does Air Canada Have Starlink? On Four Charter A320s and, as Reported, Some Jazz Dash 8-400s",
+    title: "Does Air Canada Have Starlink? Some Dash 8s, Reports Say",
     summary:
-      "Starlink is on Air Canada's four Jetz charter A320s, installed over summer 2025; we have found no report of it on the mainline fleet. On September 17, 2025, the day De Havilland Canada announced Starlink for the Dash 8-400, Air Canada said free Wi-Fi sponsored by Bell would begin that October on select Jazz-operated Dash 8-400s flying from Billy Bishop. Its connectivity page now lists that Wi-Fi; neither it nor the release names Starlink.",
+      "Three outlets report Starlink on some Dash 8 turboprops that Jazz flies for Air Canada, which itself doesn't name it. None says how many. Engadget puts them on short flights from Toronto's Billy Bishop airport to Montreal and Ottawa; Air Canada lists free Wi-Fi, sponsored by Bell, on flights at that airport. Starlink is also on its four Jetz charter A320s, installed over summer 2025. We have found no report of it on the mainline fleet.",
     facts: [
       {
         // Air Canada's own page, which carries no date, so the date is the
@@ -3578,6 +3665,36 @@ export const AIRLINE_FACTS: AirlineFactsEntry[] = [
         source: {
           label: "PaxEx.Aero",
           url: "https://paxex.aero/air-canada-q400-starlink/",
+        },
+      },
+      // Three outlets' own lists of who flies Starlink. None says how it knows
+      // or how many aircraft, and Air Canada names no supplier, so the words
+      // stay "reported" in every line above.
+      {
+        fact: "Air Canada has added Starlink to some of its Air Canada Jazz Dash 8-400s, on short flights from Toronto's Billy Bishop airport to Montreal and Ottawa, Engadget reported. It said it was unclear whether a broader rollout is planned, and gave no number of aircraft.",
+        asOf: "2026-11-01",
+        source: {
+          label: "Engadget",
+          url: "https://www.engadget.com/2300275/starlink-wifi-how-to-check-upcoming-flight/",
+          by: "report",
+        },
+      },
+      {
+        fact: "Jazz Aviation, which operates regional flights on behalf of Air Canada, has equipped select Dash 8 turboprops with Starlink, Business Insider reported. It gave no number of aircraft.",
+        asOf: "2026-10-05",
+        source: {
+          label: "Business Insider (on AOL)",
+          url: "https://www.aol.com/articles/elon-musks-starlink-dominating-flight-193830000.html",
+          by: "report",
+        },
+      },
+      {
+        fact: "Aerospace Global News listed Air Canada as live with Starlink on selected Jazz Dash 8-400s, and said Starlink is not the system used on Air Canada's mainline fleet. It gave no number of aircraft.",
+        asOf: "2026-09-17",
+        source: {
+          label: "Aerospace Global News",
+          url: "https://aerospaceglobalnews.com/news/airlines-starlink-wifi-full-list-2026/",
+          by: "report",
         },
       },
     ],
