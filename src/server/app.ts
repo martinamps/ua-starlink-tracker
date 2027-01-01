@@ -6162,7 +6162,7 @@ function newRouteUnlisted(
 /** newRouteNote under odds for a route new to the number, while few flights
  * of it are known (restsOnFew) or the page can list none. `leg` and `date` are
  * the ask the odds are for: a number that flies another route on other weekdays
- * has more flights since the move than these, so the note names the route. */
+ * has more flights since the move than these, so the note names their routes. */
 function fewFlightsNote(
   cfg: AirlineConfig,
   reader: ScopedReader,
@@ -6172,11 +6172,19 @@ function fewFlightsNote(
 ): string | null {
   if (!restsOnFew(pred) && !newRouteUnlisted(reader, pred, leg, date)) return null;
   const { flight_number: fn, new_route_since: day, n_observations: n, n_planned = 0 } = pred;
-  const legs = askedLegs(reader, fn, leg?.origin, leg?.destination, undefined, date);
-  // An ask for a pair it doesn't fly is answered for the whole number: name none.
-  const one = legs.length === 1 ? legs[0] : null;
-  const priced = one && predictLeg(reader, fn, one.origin, one.destination)?.new_route_since;
-  return newRouteNote(day, n, n_planned, priced ? one : null, fn, cfg.shortName, unixNow());
+  const asked = askedLegs(reader, fn, leg?.origin, leg?.destination, undefined, date);
+  const since = (l: { origin: string; destination: string }) => {
+    const p = predictLeg(reader, fn, l.origin, l.destination);
+    return p?.new_route_since ? p.n_observations : 0;
+  };
+  const own = asked.length > 1 || asked.some((l) => since(l) > 0);
+  // An ask for a pair it doesn't fly is answered for the number's own routes that day.
+  const legs = own ? asked : askedLegs(reader, fn, null, null, undefined, date);
+  const some = legs.length < askedLegs(reader, fn, null, null).length;
+  const named = some || (own && legs.length === 1) ? legs : [];
+  // The odds weigh a plane once that flew two of these routes in a day.
+  const more = legs.length > 1 && legs.reduce((sum, l) => sum + since(l), 0) > n;
+  return newRouteNote(day, n, n_planned, named, fn, cfg.shortName, unixNow(), more);
 }
 
 /** The sentence under odds for a number that a move of many numbers to other
