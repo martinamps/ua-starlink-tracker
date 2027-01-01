@@ -324,15 +324,21 @@ describe("pages and answers for a register-placed airport", () => {
     const day = (sec: number) => new Date(sec * 1000).toISOString().slice(0, 10);
     const own = makeFreshDb();
     addPlane(own, "N3VER", "Starlink");
-    addFlight(own, "N3VER", "UA3397", "RDB", midnight + 4.5 * HOUR, { arrivalAirport: "ANC" });
+    // One on each of two evenings: a day with no flight would be looked up outside.
+    const first = midnight + 4.5 * HOUR;
+    for (const at of [first, first + 24 * HOUR]) {
+      addFlight(own, "N3VER", "UA3397", "RDB", at, { arrivalAirport: "ANC" });
+    }
     const answers = createApp(own);
     const flightsOn = async (date: string) => {
       const path = `/api/check-flight?flight_number=UA3397&date=${date}`;
       const body = await (await answers.dispatch(req(path, UA))).json();
-      return (body as { flights: unknown[] }).flights.length;
+      return (body as { flights: { departure_time: number }[] }).flights.map(
+        (f) => f.departure_time
+      );
     };
-    expect(await flightsOn(day(midnight - HOUR))).toBe(1);
-    expect(await flightsOn(day(midnight))).toBe(0);
+    expect(await flightsOn(day(midnight - HOUR))).toEqual([first]);
+    expect(await flightsOn(day(midnight))).toEqual([first + 24 * HOUR]);
     const doc = await (await answers.dispatch(req("/routes/RDB", UA))).text();
     expect(doc).toContain("Red Dog, Alaska");
     expect(robots(doc)).toBe("noindex, follow");

@@ -10230,7 +10230,10 @@ function hubRouteSearch(ctx: RequestContext): Response | Promise<Response> {
   const sides = (["from", "to"] as const).map((side) => ({
     side,
     typed: values[side].trim(),
-    found: resolveAirport(values[side]),
+    // A choice's link sends the code back as if typed, so the airports beyond
+    // the names table are read by the picker's rule: DOM is the Dominica just
+    // offered, not a word of "Santo Domingo".
+    found: resolveAirport(values[side], [], (code) => Object.hasOwn(NAMES_BEYOND_TABLE, code)),
   }));
   // The box keeps a typed ICAO spelling (KSFO) for the plan address, but the
   // board's path is IATA only.
