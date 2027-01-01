@@ -164,6 +164,7 @@ import { type Found, bestStates } from "../utils/best-states";
 import { seenNearDeparture } from "../utils/ics";
 import { info } from "../utils/logger";
 import { plainTypeName } from "../utils/outside-text";
+import { shareText } from "../utils/share-text";
 import { memo, perOwner } from "../utils/ttl-cache";
 import {
   LEG_MIN_DRAWS,
@@ -727,17 +728,22 @@ function keptAdsbDraws(
 ): Map<string, KeptDraw[]> {
   const kept = new Map<string, KeptDraw[]>();
   if (adsbDraws.length === 0) return kept;
-  const logTimes = new Map<string, number[]>();
+  // By number, then tail: a joined key would be a new string for every draw.
+  const logTimes = new Map<string, Map<string, number[]>>();
   for (const obs of trainObs) {
-    const key = `${obs.flight_number}|${obs.tail_number}`;
-    const list = logTimes.get(key);
+    let byTail = logTimes.get(obs.flight_number);
+    if (!byTail) {
+      byTail = new Map();
+      logTimes.set(obs.flight_number, byTail);
+    }
+    const list = byTail.get(obs.tail_number);
     if (list) list.push(obs.checked_at);
-    else logTimes.set(key, [obs.checked_at]);
+    else byTail.set(obs.tail_number, [obs.checked_at]);
   }
   for (const d of adsbDraws) {
     const tail = tails.get(d.tail_number);
     if (!tail) continue;
-    const logged = logTimes.get(`${d.flight_number}|${d.tail_number}`);
+    const logged = logTimes.get(d.flight_number)?.get(d.tail_number);
     const alreadyLogged = logged?.some(
       (t) => t >= d.first_seen - ADSB_LOG_DEDUP_SEC && t <= d.last_seen + ADSB_LOG_DEDUP_SEC
     );
@@ -9302,6 +9308,9 @@ export interface ReplayedOdds {
 }
 
 export interface OddsReplay {
+  /** The checks and the kept log it read, so its caller needn't hold them twice. */
+  checks: readonly Observation[];
+  kept: readonly KeptFlightLeg[];
   /**
    * What predictLegOrFlight(reader, number) would have printed at `asOf`,
    * from checks and ADS-B draws made before then and the legs the assignment
@@ -9422,14 +9431,33 @@ export function oddsReplay(
   now: number,
   since = now - ADSB_DRAW_WINDOW_DAYS * 86400
 ): OddsReplay {
-  const allObs = reader.getVerificationObservations();
+  const steps = oddsReplaySteps(reader, now, since);
+  let step = steps.next();
+  while (!step.done) step = steps.next();
+  return step.value;
+}
+
+/** oddsReplay in steps, for a caller that pauses between its reads. */
+export function* oddsReplaySteps(
+  reader: ScopedReader,
+  now: number,
+  since: number
+): Generator<void, OddsReplay> {
+  const allObs = shareText(reader.getVerificationObservations(), ["flight_number", "tail_number"]);
+  yield;
   const census = censusRoster(reader);
   const familyOf = new Map(
     census.map((r) => [r.tail_number, normalizeAircraftType(r.aircraft_type)])
   );
   const adsb = adsbDrawsEnabled()
-    ? reader.getAdsbFlightDraws(now - 2 * ADSB_DRAW_WINDOW_DAYS * 86400)
+    ? shareText(reader.getAdsbFlightDraws(now - 2 * ADSB_DRAW_WINDOW_DAYS * 86400), [
+        "flight_number",
+        "tail_number",
+        "origin",
+        "destination",
+      ])
     : null;
+  yield;
   const adsbByFlight = new Map<string, AdsbFlightDraw[]>();
   for (const d of adsb ?? []) {
     const list = adsbByFlight.get(d.flight_number);
@@ -9437,12 +9465,24 @@ export function oddsReplay(
     else adsbByFlight.set(d.flight_number, [d]);
   }
   for (const list of adsbByFlight.values()) list.sort((a, b) => a.first_seen - b.first_seen);
+  yield;
   const starlinkNow = census.filter((r) => r.verified_wifi === "Starlink").length;
   const fleetNow = legFleet(reader);
   const kept =
     reader.scope === "ALL"
       ? []
-      : reader.getKeptFlightLegs(isoDateDaysAgo(ASSIGNMENT_LOG_RETENTION_DAYS + 1, since));
+      : shareText(
+          reader.getKeptFlightLegs(isoDateDaysAgo(ASSIGNMENT_LOG_RETENTION_DAYS + 1, since)),
+          [
+            "flight_number",
+            "departure_airport",
+            "arrival_airport",
+            "dep_date",
+            "tail_number",
+            "aircraft_type",
+          ]
+        );
+  yield;
   const keptFrom = keptStart(kept);
   const logs = new Map<number, Map<string, RouteFlightLeg[]>>();
   const logAt = (asOf: number) => {
@@ -9473,6 +9513,8 @@ export function oddsReplay(
   });
 
   return {
+    checks: allObs,
+    kept,
     keptFrom,
     rebuilds: (asOf) =>
       keptFrom === null || isoDateDaysAgo(ASSIGNMENT_LOG_RETENTION_DAYS, asOf) >= keptFrom,

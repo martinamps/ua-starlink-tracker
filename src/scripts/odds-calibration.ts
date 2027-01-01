@@ -110,7 +110,7 @@ import {
   type OneDayPair,
   type ReplayedOdds,
   type SwapPools,
-  oddsReplay,
+  oddsReplaySteps,
   projectedOdds,
   projectsOnDate,
   sightingTallySteps,
@@ -1109,6 +1109,16 @@ export function labelCheck(
 /** Ferry and repositioning numbers (five digits) are no traveller's flight. */
 const isRevenueNumber = (fn: string) => /^UA\d{1,4}$/.test(fn);
 
+/** Runs `steps` to its end, with a pause after each, and returns what it returns. */
+async function inSteps<T>(steps: Generator<void, T>, pause: () => Promise<void>): Promise<T> {
+  let step = steps.next();
+  while (!step.done) {
+    await pause();
+    step = steps.next();
+  }
+  return step.value;
+}
+
 export async function replayOdds(
   db: Database,
   airline = "UA",
@@ -1166,14 +1176,13 @@ export async function replayOdds(
   // requests get through between them.
   const pause = () => sleep(opts.yieldMs ?? 0);
   await pause();
-  const replay = oddsReplay(reader, now, asOfs[0] ?? now);
+  const replay = await inSteps(oddsReplaySteps(reader, now, asOfs[0] ?? now), pause);
   await pause();
   // The rows oddsReplay rebuilds each ask's log from, by number, to tell a
   // pair the ask held from one a later revision may have made.
   const keptBy = new Map<string, KeptFlightLeg[]>();
   if (asOfs.length) {
-    const from = isoDateDaysAgo(ASSIGNMENT_LOG_RETENTION_DAYS + 1, asOfs[0]);
-    for (const l of reader.getKeptFlightLegs(from)) {
+    for (const l of replay.kept) {
       const list = keptBy.get(l.flight_number);
       if (list) list.push(l);
       else keptBy.set(l.flight_number, [l]);
@@ -1182,10 +1191,9 @@ export async function replayOdds(
   }
 
   const departures: Scored[] = [];
-  const observations = asOfs.length ? reader.getVerificationObservations() : [];
   const labels = [...new Set([asOfs[0], asOfs.at(-1)])]
     .filter((at): at is number => at !== undefined)
-    .map((at) => labelCheck(observations, equippedSince.keys(), equippedBy, at));
+    .map((at) => labelCheck(replay.checks, equippedSince.keys(), equippedBy, at));
   const scored = (d: (typeof tests)[number]) => {
     const subfleet = inferSubfleet(cfg, d.flight_number);
     return subfleet === "mainline" || subfleet === "express" ? subfleet : null;
@@ -1387,12 +1395,7 @@ export async function runOddsCalibration(
   try {
     const oneDay: OneDayPair[] = [];
     const steps = sightingTallySteps(createReaderFactory(db)(airline), now, oneDay);
-    let step = steps.next();
-    while (!step.done) {
-      await sleep(0);
-      step = steps.next();
-    }
-    const sightings = step.value;
+    const sightings = await inSteps(steps, () => sleep(0));
     info(`odds calibration ${airline}: leg sightings ${JSON.stringify(sightings)}`);
     for (const line of formatOneDayLines(airline, oneDay)) info(line);
     for (const [outcome, value] of Object.entries(sightings)) {

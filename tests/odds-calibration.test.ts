@@ -692,6 +692,40 @@ describe("odds calibration: the replay", () => {
     ]);
   });
 
+  test("the replay reads the checks and the kept log once, with a pause after each table", async () => {
+    const { db, now, today } = seeded();
+    for (let d = 1; d <= 45; d++) logLeg(db, "flown_assignments", today, d);
+    const tables = {
+      checks: /has_starlink, checked_at\s+FROM starlink_verification_log/,
+      draws: /landed_at\s+FROM adsb_flight_draws WHERE first_seen >= \?$/,
+      kept: /FROM flown_assignments/,
+    };
+    const readTogether: string[][] = [];
+    let since: string[] = [];
+    let running = true;
+    const eachTurn = () => {
+      if (since.length) readTogether.push(since);
+      since = [];
+      if (running) setImmediate(eachTurn);
+    };
+    setImmediate(eachTurn);
+    const query = db.query.bind(db);
+    const spy = spyOn(db, "query").mockImplementation(((sql: string) => {
+      const of = Object.entries(tables).find(([, read]) => read.test(sql.trim()));
+      if (of) since.push(of[0]);
+      return query(sql);
+    }) as typeof db.query);
+    try {
+      expect((await replayOdds(db, "UA", now)).departures.length).toBeGreaterThan(0);
+      await new Promise((done) => setTimeout(done, 5));
+    } finally {
+      running = false;
+      spy.mockRestore();
+    }
+    // The first read of the draws is the departures to score.
+    expect(readTogether).toEqual([["draws"], ["checks"], ["draws"], ["kept"]]);
+  });
+
   test("no replay outside United, whose sweep and model it reads", async () => {
     const { db, now } = seeded();
     expect(await replayOdds(db, "AS", now)).toEqual({ departures: [], rows: [], types: [] });
