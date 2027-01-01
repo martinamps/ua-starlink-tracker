@@ -369,9 +369,11 @@ function UnheldRow({
             <div className="text-primary">
               {d.origin} → {d.destination}
               <span className="text-secondary">
-                {" · "}
-                <span id={next ? "next-flight-time" : undefined}>
-                  {d.scheduled ? when.full : `${when.day}, about ${when.time}`}
+                {` · ${when.day}, `}
+                {/* One box in the line: its look-up changes the words and not where
+                    the line breaks. */}
+                <span id={next ? "next-flight-time" : undefined} className="inline-block">
+                  {d.scheduled ? when.time : `about ${when.time}`}
                 </span>
               </span>
             </div>
