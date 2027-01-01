@@ -12,7 +12,8 @@
  *  - the community sheet has it on a working tab (sheet_tab_at),
  *  - we saw it fly for the airline: a departure our lookups logged on one of
  *    the airline's own numbers (flown_at), or a united.com page that named it
- *    on a flight (page_at).
+ *    on a flight (page_at). For a plane outside the programme, which no total
+ *    holds, the government's flight file will do (stampOutsideFlights).
  * This job writes the last two signs, after each accepted hourly sheet read. It
  * asks nobody anything: all of it comes from what the site already reads.
  *
@@ -29,6 +30,7 @@ import type { Database } from "bun:sqlite";
 import { normalizeAircraftType } from "../observability/metrics";
 import { info, warn } from "../utils/logger";
 import type { SheetRollRow } from "../utils/utils";
+import { stampOutsideFlights } from "./bts-tails";
 import { TAIL_CHECK_WHERE, refreshFleetMeta } from "./database";
 import { expressCarrierLabel } from "./operator-evidence";
 import { FLOWN_STANDS_SEC, listMinusRoll, programmeRoster } from "./roster";
@@ -201,4 +203,5 @@ function stampFlown(db: Database, airline: string, now: number): void {
     )
   ).run(airline, since(lastPage), now);
   skipQuietSpell(db, airline, "page_at", lastPage);
+  stampOutsideFlights(db, airline, now);
 }
