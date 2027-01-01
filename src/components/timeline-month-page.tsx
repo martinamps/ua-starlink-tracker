@@ -61,17 +61,22 @@ function monthResult(p: MonthPace, a: MonthAccount, shortName: string): string {
 
 /** The sentence a reader, a forum post or an assistant takes away: also the
  * page's meta description, so the quote and the page say one thing. It names
- * one figure and its basis (listed in the month, counted today). No stored row
- * gives the count as it stood on the month's last day, so the lead states no
- * month-end total: a sum by listing date quoted bare reads as one, and runs
- * above it by every plane listed late and counted after the month ended. */
+ * one figure and its basis (listed in the month, counted today or as the
+ * month's year closed). No stored row gives the count as it stood on the
+ * month's last day, so the lead states no month-end total: a sum by listing
+ * date quoted bare reads as one, and runs above it by every plane listed late
+ * and counted after the month ended. */
 export function monthLead(a: MonthAccount, airlineName: string): string {
   const name = monthTitle(a.month);
   const listed = a.listings.length;
   const prev = a.previous
     ? `, against ${fmt(a.previous.listed)} in ${monthTitle(a.previous.month)}`
     : "";
-  return `${fmt(listed)} ${airlineName} aircraft we listed with Starlink in ${name} are in our count today${prev}. Each is dated by the day we listed it.`;
+  const counted =
+    a.closedYear === null
+      ? "are in our count today"
+      : `were in our count when ${a.closedYear} closed`;
+  return `${fmt(listed)} ${airlineName} aircraft we listed with Starlink in ${name} ${counted}${prev}. Each is dated by the day we listed it.`;
 }
 
 /** The <title>: the month's figure with its basis in the words, never "added",
@@ -108,6 +113,38 @@ function TailCell({ site, tail, airline }: { site: SiteConfig; tail: string; air
     </a>
   ) : (
     <span className="font-mono">{tail}</span>
+  );
+}
+
+/** The first month whose planes are dated by the day they joined our count
+ * where that came late (database/counted-dates.ts). */
+const DATED_BY_JOINING_FROM = "2027-01";
+
+/** The planes that missed the close of the year they are dated in. */
+function LateSentence({
+  site,
+  account: a,
+  airline,
+}: { site: SiteConfig; account: MonthAccount; airline: string }) {
+  const n = a.late.length;
+  if (n === 0) return null;
+  const closed = a.closedYear ?? Number(a.month.slice(0, 4)) - 1;
+  const tails = a.late.map((tail, i) => (
+    <React.Fragment key={tail}>
+      {i === 0 ? "" : i === n - 1 ? " and " : ", "}
+      <TailCell site={site} tail={tail} airline={airline} />
+    </React.Fragment>
+  ));
+  return a.closedYear === null ? (
+    <>
+      {tails} {n === 1 ? "was" : "were"} listed before {closed} closed but not in our count then, so{" "}
+      {n === 1 ? "it is" : "they are"} dated {dayOf(a.fromDay)} here.{" "}
+    </>
+  ) : (
+    <>
+      Not in the figures: {tails}, listed in {monthTitle(a.month)} but not in our count when{" "}
+      {closed} closed.{" "}
+    </>
   );
 }
 
@@ -151,9 +188,10 @@ export default function TimelineMonthPage({
   const cfg = siteAirline(site);
   const name = monthTitle(a.month);
   const listed = a.listings.length;
-  const listedTier = listed - a.verified;
+  const listedTier = listed - a.verified - a.left.length;
   const verifySite = AIRLINES[cfg.code]?.verifySite;
   const batch = a.batchDays.reduce((n, d) => n + d.installs, 0);
+  const left = new Set(a.left);
 
   return (
     <PageShell site={site} currentPath={currentPath} pageLinks={pageLinks}>
@@ -183,15 +221,28 @@ export default function TimelineMonthPage({
           )}
         </div>
         <p className="mt-4 text-sm text-secondary leading-relaxed text-pretty">
-          Every figure here counts the aircraft in our count today, each dated by the day we listed
-          it with Starlink, not the day its antenna went on. That is not always the count shown on
-          the day: a plane listed late in a month can enter the count a day later or more, and a
-          plane taken out of the count leaves these figures.{" "}
+          Every figure here counts the aircraft in our count{" "}
+          {a.closedYear === null ? "today" : `when ${a.closedYear} closed`}, each dated by the day
+          we listed it with Starlink, which can be before or after the day its antenna went on. That
+          is not always the count shown on the day: a plane listed late in a month can enter the
+          count a day later or more
+          {a.month >= DATED_BY_JOINING_FROM
+            ? " (after more than three days, it is dated by the day it entered)"
+            : ""}
+          {a.closedYear === null ? ", and a plane taken out of the count leaves these figures" : ""}
+          . <LateSentence site={site} account={a} airline={cfg.code} />
           {verifySite && listedTier > 0 && (
             <>
               Our own check of {verifySite} had read Starlink on <StatInline n={a.verified} /> of
-              the {fmt(listed)} by {asOf}; the other <StatInline n={listedTier} /> are counted on
-              their listing and marked below.{" "}
+              the {fmt(listed)} by {asOf}; the other <StatInline n={listedTier} />{" "}
+              {listedTier === 1 ? "is counted on its" : "are counted on their"} listing and marked
+              below.{" "}
+            </>
+          )}
+          {a.left.length > 0 && (
+            <>
+              <StatInline n={a.left.length} /> of the {fmt(listed)}{" "}
+              {a.left.length === 1 ? "has" : "have"} left our count since, marked below.{" "}
             </>
           )}
           {batch > 0 &&
@@ -268,7 +319,10 @@ export default function TimelineMonthPage({
                           {fmt(p.monthsLeft)} month{p.monthsLeft === 1 ? "" : "s"}.
                         </>
                       )}{" "}
-                      Of the aircraft listed in {name}, <StatInline n={listed} /> are in our count
+                      Of the aircraft listed in {name}, <StatInline n={listed} />{" "}
+                      {a.closedYear === null
+                        ? "are in our count"
+                        : `were in our count when ${a.closedYear} closed`}
                       {batch > 0 && (
                         // No verdict word: a batch day holds installs from
                         // earlier months, so the month's count against a
@@ -409,12 +463,15 @@ export default function TimelineMonthPage({
                         {PROVIDER_LABEL.starlink_listed}
                       </span>
                     )}
+                    {left.has(l.TailNumber) && (
+                      <span className="ml-2 text-xs text-secondary">Left our count since</span>
+                    )}
                   </Td>
                   <Td className="text-secondary">
                     {aircraftVariantName(l.Aircraft) ?? aircraftName(l.Aircraft)}
                   </Td>
                   <Td optional className="text-muted">
-                    {operator ?? cfg.name}
+                    {left.has(l.TailNumber) ? null : (operator ?? cfg.name)}
                   </Td>
                 </tr>
               );
@@ -425,8 +482,10 @@ export default function TimelineMonthPage({
 
       <section className="relative mx-auto mb-8 w-full max-w-3xl text-sm text-secondary leading-relaxed text-pretty">
         <p>
-          Figures as our records stood on {asOf}. Planes listed after {dayOf(a.toDay)} never enter
-          this page; a plane later taken out of the count leaves it. How we count is on the{" "}
+          {a.closedYear === null
+            ? `Figures as our records stood on ${asOf}. Planes listed after ${dayOf(a.toDay)} never enter this page; a plane later taken out of the count leaves it.`
+            : `Figures from the copy of our list we stored as ${a.closedYear} closed, like those of the year's own page: planes that join or leave our count later don't change them.`}{" "}
+          How we count is on the{" "}
           <a href="/methodology" className={LINK}>
             methodology page
           </a>

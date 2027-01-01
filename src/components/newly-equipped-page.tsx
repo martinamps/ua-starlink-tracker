@@ -130,7 +130,8 @@ export const SHOP_EXIT_DATE_NOTE =
 
 /** What a row's date is, for every row: the listing's day, whichever source
  * listed it, and often days before our own check read Starlink on it. */
-export const FOUND_DATE_NOTE = "Dates are the day each aircraft joined our list.";
+export const FOUND_DATE_NOTE =
+  "Dates are the day each aircraft joined our list, which can be before or after its antenna went on.";
 
 function InstallRow({
   site,

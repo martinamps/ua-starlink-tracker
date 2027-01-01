@@ -32,6 +32,7 @@ import type {
   RouteSchedule,
   UnconfirmedListing,
 } from "../types";
+import type { ClosedYear } from "../utils/closed-years";
 import type { DayCount } from "../utils/day-counts";
 import { lruCache, memo } from "../utils/ttl-cache";
 import type { YearClose, YearPlane } from "../utils/year-account";
@@ -165,7 +166,6 @@ import {
   getFlightRoutePairs,
   getHubStats,
   getInstallDayCounts,
-  getInstallsBetween,
   getLastUpdated,
   getLikelyShopExits,
   getListedNotCounted,
@@ -276,7 +276,14 @@ import {
   resolveTail,
 } from "./tails";
 import { untilWrite } from "./until-write";
-import { getYearClose, yearPlanes } from "./year-close";
+import {
+  type MonthListings,
+  closedYears,
+  dailyInstalls,
+  getYearClose,
+  monthListings,
+  yearPlanes,
+} from "./year-close";
 
 export type { Database };
 
@@ -331,8 +338,10 @@ export interface ScopedReader {
   getRecentInstalls(limit?: number, perAirlineCap?: number, settlesFrom?: number): RecentInstall[];
   /** getRecentInstalls' rows counted per airline and found day (install-days.ts). */
   getInstallDayCounts(): InstallDayCount[];
-  /** The install log's rows dated fromDay..toDay (YYYY-MM-DD, inclusive), oldest first. */
-  getInstallsBetween(fromDay: string, toDay: string): RecentInstall[];
+  /** What a month's account (YYYY-MM) is read from: a closed year's own copy, or today's list. */
+  getMonthListings(month: string): MonthListings;
+  /** The years that are over and read from their copy, oldest first (utils/closed-years.ts). */
+  getClosedYears(): ClosedYear[];
   /** Sheet listings our check has not confirmed; disjoint from getRecentInstalls. */
   getReportedInstalls(limit?: number): ReportedInstall[];
   /** Every sheet-listed tail no count includes, with its reason; no log window. */
@@ -347,7 +356,8 @@ export interface ScopedReader {
   getLikelyShopExits(): LikelyShopExitRow[];
   /** First observed post-install revenue departures for the given tails (sparse). */
   getFirstFlights(tails: readonly string[]): FirstFlight[];
-  /** Organic installs per calendar day (labelled bulk seeds excluded); ascending. */
+  /** Organic installs per calendar day (labelled bulk seeds excluded), ascending;
+   * a closed year's days are its copy's. */
   getDailyInstalls(): { day: string; installs: number }[];
   /** This airline's stored count for each UTC day (equipped_by_day), oldest
    * first; empty on the hub, where no one count is stored. */
@@ -912,7 +922,8 @@ function buildReader(db: Database, scope: Scope): ScopedReader {
     getRecentInstalls: (limit, perAirlineCap, settlesFrom) =>
       getRecentInstalls(db, airlines, limit, perAirlineCap, settlesFrom),
     getInstallDayCounts: () => getInstallDayCounts(db, airlines),
-    getInstallsBetween: (fromDay, toDay) => getInstallsBetween(db, airlines, fromDay, toDay),
+    getMonthListings: (month) => monthListings(db, scope, month),
+    getClosedYears: () => (scope === "ALL" ? [] : closedYears(db, scope)),
     getReportedInstalls: (limit) => getReportedInstalls(db, airlines, limit),
     getListedNotCounted: () => getListedNotCounted(db, airlines),
     getUnconfirmedListing: (tail, now) =>
@@ -920,7 +931,8 @@ function buildReader(db: Database, scope: Scope): ScopedReader {
     getReportedPanel: () => getReportedPanel(db, airlines),
     getLikelyShopExits: () => (airlines.length === 1 ? getLikelyShopExits(db, airlines[0]) : []),
     getFirstFlights: (tails) => getFirstFlights(db, tails, airlines),
-    getDailyInstalls: () => getDailyInstalls(db, airlines),
+    getDailyInstalls: () =>
+      scope === "ALL" ? getDailyInstalls(db, airlines) : dailyInstalls(db, scope),
     getDayCounts: () => (scope === "ALL" ? [] : getDayCounts(db, scope)),
     getYearPlanes: () => (scope === "ALL" ? [] : yearPlanes(db, scope)),
     getYearClose: (year) => (scope === "ALL" ? null : getYearClose(db, scope, year)),

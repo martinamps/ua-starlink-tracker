@@ -247,7 +247,7 @@ describe("the tracker job keeps each dated chart", () => {
     const named = plain(sectionOf(html, "Planes we name by tail"));
     // Our list alone names it: likely, and not one that "had Starlink by then".
     expect(named).toMatch(/1 plane, 737 MAX 8, likely\s?: N800AS/);
-    expect(named).toContain("it is not the day it was fitted");
+    expect(named).toContain("which can be before or after the day it was fitted");
     expect(named).toContain(
       '"Likely" marks a plane that is on our list and that we can\'t confirm.'
     );

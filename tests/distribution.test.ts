@@ -87,16 +87,18 @@ describe("newly-equipped Atom feed", () => {
     expect(res.status).toBe(404);
   });
 
-  test("entries date the find, not the install", async () => {
-    // DateFound is when this tracker saw the tail. The page carries that caveat
+  test("entries date the listing, not the install", async () => {
+    // DateFound is when the tail joined our list. The page carries that caveat
     // in its footer; a syndicated entry reaches press without the footer, so
     // the wording has to travel with it.
     const { text } = await bodyOf(app, "/feed.xml", UA);
-    expect(text).toContain("was first observed with Starlink on");
-    expect(text).toContain("not necessarily the install date");
+    expect(text).toContain("joined this tracker&apos;s list of Starlink aircraft on");
+    expect(text).toContain("which can be before or after the day its antenna went on");
+    // A plane can be listed before any check of ours has read Starlink on it.
+    expect(text).not.toContain("first observed with Starlink");
     expect(text).not.toContain("joined the Starlink-equipped fleet on");
     // …and the feed-level description says the same thing.
-    expect(text).toMatch(/<subtitle>[^<]*not when the antenna went on/);
+    expect(text).toMatch(/<subtitle>[^<]*No date here is the day the antenna went on/);
   });
 
   test("every entry's permalink anchor exists on the page it links to", async () => {
