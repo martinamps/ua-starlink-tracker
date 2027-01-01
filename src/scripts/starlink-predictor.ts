@@ -7470,6 +7470,19 @@ export function fliesInstead(
   });
 }
 
+/** Whether the number is off a leg on `date`: it has left it by then with the
+ * airline's move of many numbers, or flies another route in its place on that
+ * weekday. What no answer for the date names as a leg of it. */
+export const offLegOn = (
+  reader: ScopedReader,
+  flightNumber: string,
+  pair: string,
+  date: string,
+  nowSec: number = unixNow()
+): boolean =>
+  leftSinceListed(reader, flightNumber, pair, date, nowSec) !== null ||
+  fliesInstead(reader, flightNumber, pair, date, nowSec);
+
 /** Whether one leg leaves from where the other lands. */
 const connects = (a: Leg, b: Leg): boolean =>
   a.destination === b.origin || b.destination === a.origin;

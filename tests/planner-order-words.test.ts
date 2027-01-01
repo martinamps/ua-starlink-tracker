@@ -21,8 +21,8 @@ beforeAll(() => {
 });
 afterAll(() => db.close());
 
-const read = async (path: string) => {
-  const res = await app.dispatch(req(path, "unitedstarlinktracker.com"));
+const read = async (path: string, host = "unitedstarlinktracker.com") => {
+  const res = await app.dispatch(req(path, host));
   expect(res.status).toBe(200);
   return res.text();
 };
@@ -65,5 +65,38 @@ describe("the planner's order in words", () => {
     expect(guide).toContain(words);
     const api = JSON.parse(await read(OPENAPI_PATH));
     expect(api.paths["/api/plan-route"].get.description).toContain(words);
+  });
+});
+
+// Alaska is answered by aircraft type and its planner lists nonstops alone. Its
+// pages promised connections, and "Compare connections" opened the same nonstops.
+describe("an airline whose planner lists no connections", () => {
+  const ALASKA = "alaskastarlinktracker.com";
+  beforeAll(() => {
+    db.query(
+      `INSERT INTO flight_routes (flight_number, origin, destination, duration_sec, first_seen_at, last_seen_at, seen_count)
+       VALUES ('AS348', 'ATL', 'SEA', 20520, ?1, ?1, 9)`
+    ).run(Math.floor(Date.now() / 1000) - 3600);
+  });
+
+  test("offers none on its planner or a route's page", async () => {
+    const words = async (path: string) =>
+      readableText(await read(path, ALASKA)).replace(/<!-- -->|<[^>]+>/g, "");
+    const planner = await words("/route-planner");
+    expect(planner).toContain("Search Alaska Airlines nonstops between any two");
+    const route = await words("/route-planner/ATL/SEA");
+    expect(route).toContain("AS348");
+    for (const page of [planner, route]) expect(page).not.toMatch(/connections/i);
+  });
+
+  test("says so where it knows no nonstop, before the types", async () => {
+    const message = async (from: string, to: string) => {
+      const body = await read(`/api/plan-route?origin=${from}&destination=${to}`, ALASKA);
+      return (JSON.parse(body) as { message: string }).message;
+    };
+    expect(await message("SEA", "ATL")).toMatch(
+      /^We know of no Alaska nonstop from SEA to ATL, and this planner doesn't look for connections on Alaska\. ./
+    );
+    expect(await message("ATL", "SEA")).not.toContain("We know of no Alaska nonstop");
   });
 });

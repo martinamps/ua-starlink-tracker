@@ -56,7 +56,8 @@ export function RouteFlightsSection({
   board: RouteFlightBoard;
   /** The page's own path, which the date form GETs. */
   path: string;
-  plannerHref: string;
+  /** The planner's connections for the pair; null where it lists none. */
+  plannerHref: string | null;
   unusedDate?: UnusedDate | null;
   /** Rendered after the note: the slot for a per-route action (e.g. alerts). */
   footerAction?: React.ReactNode;
@@ -112,10 +113,13 @@ export function RouteFlightsSection({
       )}{" "}
       {empty ? (
         <p className="text-sm text-secondary">
-          {empty}{" "}
-          <a href={plannerHref} className={LINK}>
-            Compare connections
-          </a>
+          {empty}
+          {plannerHref && " "}
+          {plannerHref && (
+            <a href={plannerHref} className={LINK}>
+              Compare connections
+            </a>
+          )}
         </p>
       ) : (
         <DataTable stackEarly data-history-src={historySrc}>

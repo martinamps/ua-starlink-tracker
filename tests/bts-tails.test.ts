@@ -231,6 +231,34 @@ describe("a plane outside the programme that only the file and the sheet name", 
     db.close();
   });
 
+  test("nor does the file speak for a counted type, whoever flew it that month", () => {
+    const db = withRoster();
+    filed(db, month(2), [CRJ, "C5"]);
+    admitBtsTails(db, "UA", NOW);
+    read(db, SHEET.slice(2));
+    const before = getTotalCount(db, "UA");
+    read(db);
+    expect(onRoster(db)).not.toContain(CRJ);
+    expect(getTotalCount(db, "UA")).toBe(before);
+    db.close();
+  });
+
+  test.each([
+    ["the sheet has dropped", NOW, SHEET.slice(1)],
+    ["FR24's list has dropped", NOW - 40 * DAY_SEC, SHEET],
+  ])("a plane that %s doesn't come back on a month of the file", (_who, listedAt, roll) => {
+    const db = filedBoth();
+    sighted(db, "N101UA");
+    db.query(
+      `UPDATE united_fleet SET sighting_only = NULL, first_seen_source = 'fr24', first_seen_at = 1,
+         aircraft_type = 'ERJ-145XR', last_seen_at = ? WHERE tail_number = ?`
+    ).run(listedAt, ERJ);
+    db.query("UPDATE united_fleet SET last_seen_at = ? WHERE tail_number = 'N101UA'").run(NOW);
+    read(db, roll);
+    expect(onRoster(db)).not.toContain(ERJ);
+    db.close();
+  });
+
   test("not without the sheet, nor on a month too old to say who flies", () => {
     const db = filedBoth();
     read(db, SHEET.slice(1));
