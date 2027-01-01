@@ -29,6 +29,9 @@ interface RoutePageProps {
   lead?: string | null;
   /** Every marketing number seen on the pair, beyond the board's week. */
   flightNumbers?: string[];
+  /** Those of them that have left it: the day we last saw each here, as
+   * YYYY-MM-DD (numbersLeft). */
+  numbersLeft?: ReadonlyMap<string, string>;
   /** The server's routeHasData answer for destination→origin; the reverse-leg
    * link renders only when that page serves. */
   reverseLinkable?: boolean;
@@ -273,6 +276,76 @@ function PhoneConnections({ board: listed, href }: { board: RouteFlightBoard; hr
   );
 }
 
+const NumberChips = ({ numbers }: { numbers: readonly string[] }) => (
+  <div className="flex flex-wrap gap-1.5">
+    {numbers.map((fn) => (
+      <Chip key={fn} size="sm" href={`/check-flight/${fn}`}>
+        {fn}
+      </Chip>
+    ))}
+  </div>
+);
+
+/**
+ * Every number seen on the pair, those that have left it apart, by the month we
+ * last saw them. United moves many numbers about monthly: counted against the
+ * government's files, over half of those listed had left, on 85 of 100 pages.
+ * They stay on the page, as the next move brings some back: just before one, up
+ * to 8 of 100 flights of the week ahead were on a number listed as left.
+ */
+function FlightNumbersSection({
+  numbers,
+  left,
+}: {
+  numbers: readonly string[];
+  left: ReadonlyMap<string, string>;
+}) {
+  const current = numbers.filter((fn) => !left.has(fn));
+  const count = numbers.length - current.length;
+  const months = new Map<string, string[]>();
+  for (const fn of numbers) {
+    const month = left.get(fn)?.slice(0, 7);
+    if (month) months.set(month, [...(months.get(month) ?? []), fn]);
+  }
+  const earlier = (
+    <>
+      <p className="text-sm text-secondary text-pretty">
+        {current.length > 0
+          ? "Flight numbers often move to other routes. Last seen on this one in:"
+          : `We no longer see ${count === 1 ? "this number" : "any of these"} on this route. Flight numbers often move to other routes, and others may fly this one now. Last seen here in:`}
+      </p>{" "}
+      <ul className="mt-3 space-y-3">
+        {[...months]
+          .sort(([a], [b]) => b.localeCompare(a))
+          .map(([month, seen]) => (
+            <li key={month} className="sm:flex sm:gap-3">
+              <span className="mb-1.5 block w-20 shrink-0 text-sm text-muted sm:mb-0 sm:pt-1">
+                {monthYear(month)}
+              </span>{" "}
+              <NumberChips numbers={seen} />
+            </li>
+          ))}
+      </ul>
+    </>
+  );
+  return (
+    <Section id="flight-numbers" title="All flight numbers on this route">
+      {current.length > 0 && <NumberChips numbers={current} />}
+      {count > 0 &&
+        (current.length > 0 ? (
+          <details className="mt-3">
+            <summary className="cursor-pointer py-3 text-sm text-accent hover:underline">
+              {`Show ${fmt(count)} more we no longer see here`}
+            </summary>{" "}
+            {earlier}
+          </details>
+        ) : (
+          earlier
+        ))}
+    </Section>
+  );
+}
+
 /** /route-planner/{origin}/{destination}: the nonstop board, every number
  * flown on the pair, then the way back. */
 export default function RoutePage({
@@ -283,6 +356,7 @@ export default function RoutePage({
   unusedDate = null,
   lead = null,
   flightNumbers = [],
+  numbersLeft = new Map(),
   reverseLinkable = false,
   airportLinks = [],
   outlook = null,
@@ -308,15 +382,7 @@ export default function RoutePage({
       />
       {outlook && <RouteOutlookSection outlook={outlook} />}
       {flightNumbers.length > 0 && (
-        <Section id="flight-numbers" title="All flight numbers on this route">
-          <div className="flex flex-wrap gap-1.5">
-            {flightNumbers.map((fn) => (
-              <Chip key={fn} size="sm" href={`/check-flight/${fn}`}>
-                {fn}
-              </Chip>
-            ))}
-          </div>
-        </Section>
+        <FlightNumbersSection numbers={flightNumbers} left={numbersLeft} />
       )}
       <section className="relative mx-auto mb-8 w-full max-w-3xl text-center">
         <p className="text-sm text-secondary">

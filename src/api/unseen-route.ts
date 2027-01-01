@@ -37,6 +37,7 @@ import {
 import { toIata } from "../utils/airport-code";
 import { currentAirportCode } from "../utils/airport-renames";
 import { flightDateWindow } from "../utils/airport-tz";
+import { type RouteFlightBoard, hasLeft } from "./route-flights";
 
 /** When we last saw the number on the route: 0 for never. */
 function lastSeenOn(
@@ -92,11 +93,11 @@ export function unseenRoute(
   const since = left
     ? Date.parse(`${left}T00:00:00Z`) / 1000 + DAY_BEGUN_EVERYWHERE_SEC
     : now - FLIGHT_UNSEEN_DAYS * DAY_SEC;
-  // The cache's stamp moves only on a sighting placed at both ends, and our
-  // sightings never name Houston: UA577 left Boston for it daily with its
-  // stamp three months old. After a move only the sightings since it count, as
-  // the ones before are of the route it left: UA1829 went on from Denver to
-  // Houston with the move of January 2026.
+  // Between schedule reads the cache's stamp moves only on a sighting placed at
+  // both ends, and our sightings never name Houston: UA577 left Boston for it
+  // daily with its stamp three months old. After a move only the sightings since
+  // it count, as the ones before are of the route it left: UA1829 went on from
+  // Denver to Houston with the move of January 2026.
   if (seenAtEndOf(reader, flightNumber, pair, flies, since, now)) return null;
   if (!left) {
     if (last > since) return null;
@@ -108,4 +109,30 @@ export function unseenRoute(
     if (soon && move && (move > today || word?.since === "unknown")) return null;
   }
   return { origin, destination, lastSeen: isoDateDaysAgo(0, last), flies };
+}
+
+/**
+ * Those of a route page's listed numbers that have left it, each with the day
+ * we last saw it there: by the same rule asked for today, or by the page's own
+ * board, which for about a week lists the ones that have just left. Those still
+ * have odds here, so the rule alone is silent on them.
+ */
+export function numbersLeft(
+  cfg: AirlineConfig,
+  reader: ScopedReader,
+  flightNumbers: readonly string[],
+  board: Pick<RouteFlightBoard, "origin" | "destination" | "flights">,
+  now = unixNow()
+): Map<string, string> {
+  const today = departureLocalDate(board.origin, now);
+  const justLeft = new Map(
+    board.flights.filter((f) => hasLeft(f, today)).map((f) => [f.flight_number, f.not_seen_since])
+  );
+  return new Map(
+    flightNumbers.flatMap((fn) => {
+      const day =
+        justLeft.get(fn) ?? unseenRoute(cfg, reader, fn, board, null, now)?.lastSeen ?? null;
+      return day ? [[fn, day] as const] : [];
+    })
+  );
 }

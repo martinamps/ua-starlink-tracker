@@ -10,7 +10,8 @@ import type { Database } from "bun:sqlite";
 import { afterAll, beforeEach, describe, expect, setSystemTime, test } from "bun:test";
 import { AIRLINES, SITES } from "../src/airlines/registry";
 import { setAssignmentFetcher, setRouteFetcher } from "../src/api/flight-verdict";
-import { unseenRoute } from "../src/api/unseen-route";
+import { type RouteFlightRow, hasLeft } from "../src/api/route-flights";
+import { numbersLeft, unseenRoute } from "../src/api/unseen-route";
 import { type AnswerContext, renderFlightAnswer } from "../src/client/flight-answer";
 import { checkAnyHtml } from "../src/client/flight-search";
 import { unseenRouteRest } from "../src/components/check-flight/unseen";
@@ -353,4 +354,101 @@ test("a charter's number names three of its routes", () => {
   expect(unseenRouteRest({ ...OLD, lastSeen: "2026-11-30", flies }, null)).toContain(
     "have it on DEN → SMF, SMF → LAX and LAX → TUS, among others, so"
   );
+});
+
+describe("the route page's list of numbers", () => {
+  const listOf = (body: string) => body.match(/id="flight-numbers"[\s\S]*?<\/section>/)?.[0] ?? "";
+  const linked = (html: string) =>
+    [...html.matchAll(/href="\/check-flight\/([^"]+)"/g)].map((m) => m[1]);
+  const split = async () => {
+    const { text } = await bodyOf(createApp(db), "/route-planner/LGA/IAH", UA);
+    const [open, folded] = listOf(text).split("<details");
+    return { text, open, folded: folded && `<details${folded}` };
+  };
+  const words = (html: string) =>
+    readableText(html.replace(/^id[^>]*>|<[^>]*>/g, ""))
+      .replace(/\s+/g, " ")
+      .trim();
+
+  test("sets a number that left the route apart, under the month it was last seen", async () => {
+    seed();
+    cached("UA700", "LGA", "IAH", ago(1), 90);
+    cached("UA900", "LGA", "IAH", ago(70), 40);
+    for (let d = 1; d <= 6; d++) {
+      log("LGA", "IAH", ago(d), "N222UA", "UA700");
+      log("DEN", "SFO", ago(d), "N222UA", "UA900");
+    }
+    const { text, open, folded } = await split();
+    expect(linked(open)).toEqual(["UA700"]);
+    expect(linked(folded)).toEqual([FN, "UA900"]);
+    expect(words(folded)).toMatch(
+      /^Show 2 more we no longer see here .* Nov 2026 UA575 Oct 2026 UA900$/
+    );
+    // What search engines read names them all, in the order it had.
+    const ld = [...text.matchAll(/<script type="application\/ld\+json">([\s\S]*?)<\/script>/g)]
+      .flatMap((m) => JSON.parse(m[1]))
+      .find((j) => j["@type"] === "ItemList");
+    expect(ld.itemListElement.map((i: { name: string }) => i.name.split(" ").pop())).toEqual([
+      FN,
+      "UA700",
+      "UA900",
+    ]);
+  });
+
+  test("a route that lost them all says so, with the dates in view", async () => {
+    seed();
+    const { text, open, folded } = await split();
+    expect(folded).toBeUndefined();
+    expect(linked(open)).toEqual([FN]);
+    expect(words(open)).toContain("We no longer see this number on this route.");
+    expect(words(open)).toEndWith("Nov 2026 UA575");
+    expect(text).toMatch(/name="description" content="United has flown [^"]* as UA575\. /);
+  });
+
+  test("in the week after a move it folds the numbers its board says went elsewhere", async () => {
+    moveOfMany(-2, 1);
+    const { text } = await bodyOf(createApp(db), "/route-planner/DEN/SFO", UA);
+    const board = readableText(text.split('id="flight-numbers"')[0]);
+    const [open, folded] = listOf(text).split("<details");
+    const gone = linked(folded);
+    expect(gone.length).toBeGreaterThan(0);
+    expect(linked(open).length).toBeGreaterThan(0);
+    const row = (fn: string) =>
+      board
+        .slice(board.indexOf(`>${fn}</a>`))
+        .split("</tr>")[0]
+        .includes("on another route since");
+    expect(gone.every(row)).toBe(true);
+    expect(linked(open).some(row)).toBe(false);
+  });
+
+  test("one that its board says may only be pausing, or goes elsewhere later, stays in view", () => {
+    const row = (departure_label: string, on_another_route_since?: string) =>
+      hasLeft(
+        {
+          not_seen_since: "2026-12-23",
+          departure_label,
+          on_another_route_since,
+        } as RouteFlightRow,
+        "2027-01-01"
+      );
+    expect(row("not seen since Dec 23")).toBe(true);
+    expect(row("last seen Dec 23")).toBe(false);
+    expect(row("on another route since Jan 1", "2027-01-01")).toBe(true);
+    expect(row("on another route from Jan 3", "2027-01-03")).toBe(false);
+  });
+
+  test("a number we haven't seen anywhere lately stays as it was: we may have missed it", async () => {
+    cached(FN, "LGA", "IAH", ago(32), 200);
+    const { open, folded } = await split();
+    expect(folded).toBeUndefined();
+    expect(words(open)).toBe("All flight numbers on this route UA575");
+  });
+
+  test("on other airlines nothing is set apart", () => {
+    seed();
+    const reader = createReaderFactory(db)("UA");
+    expect(numbersLeft(AIRLINES.UA, reader, [FN], { ...OLD, flights: [] }, NOW).size).toBe(1);
+    expect(numbersLeft(AIRLINES.AS, reader, [FN], { ...OLD, flights: [] }, NOW).size).toBe(0);
+  });
 });
