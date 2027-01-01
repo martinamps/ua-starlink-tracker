@@ -5,9 +5,14 @@
  * Aircraft cell. The tab names the type; it is the last fallback.
  */
 import { describe, expect, test } from "bun:test";
-import { normalizeAircraftType } from "../src/airlines/aircraft-families";
+import { aircraftName, normalizeAircraftType } from "../src/airlines/aircraft-families";
 import { SITES } from "../src/airlines/registry";
-import { addDiscoveredStarlinkPlane, updateDatabase } from "../src/database/database";
+import {
+  addDiscoveredStarlinkPlane,
+  syncSpreadsheetToFleet,
+  updateDatabase,
+  upsertFleetAircraft,
+} from "../src/database/database";
 import { createApp } from "../src/server/app";
 import type { FleetStats } from "../src/types";
 import {
@@ -121,6 +126,69 @@ describe("a listed tail FR24 doesn't know yet", () => {
     updateDatabase(db, 900, read.starlinkAircraft, STATS, "UA", read.modNotes);
     expect(storedType(db, "N94750")).toBe("Airbus A321-271NX");
   });
+});
+
+/**
+ * The daily fleet pull writes FR24's exact names, then ends on the listing's
+ * sync. That sync wrote the listing's older, shorter name back each time, so 42
+ * listed planes never got theirs (1 Jan 2027).
+ */
+describe("a day of fleet pull and sheet reads", () => {
+  type Db = ReturnType<typeof makeSyntheticDb>;
+  const fleetType = (db: Db, tail: string) =>
+    (
+      db.query("SELECT aircraft_type FROM united_fleet WHERE tail_number = ?").get(tail) as {
+        aircraft_type: string | null;
+      } | null
+    )?.aircraft_type;
+
+  const sheetRead = async (db: Db) => {
+    const read = await readSheet();
+    updateDatabase(db, 900, read.starlinkAircraft, STATS, "UA", read.modNotes);
+    syncSpreadsheetToFleet(db, "UA");
+  };
+  const fleetPull = (db: Db, tail: string, type: string) => {
+    upsertFleetAircraft(db, tail, type, "fr24", "mainline", null, "UA");
+    syncSpreadsheetToFleet(db, "UA");
+  };
+
+  test("FR24's exact name outlives the syncs on both tables", async () => {
+    const db = makeSyntheticDb();
+    await sheetRead(db);
+    expect(fleetType(db, "N94750")).toBe("Airbus A321neo");
+
+    const exact = "Airbus A321-271NY(XLR)";
+    fleetPull(db, "N94750", exact);
+    expect(fleetType(db, "N94750")).toBe(exact);
+    await sheetRead(db);
+    expect(storedType(db, "N94750")).toBe(exact);
+    expect(fleetType(db, "N94750")).toBe(exact);
+  });
+
+  test("also where the listing's old name isn't the tab's", async () => {
+    const db = makeSyntheticDb();
+    addDiscoveredStarlinkPlane(db, "N14502", "Airbus A321", "Starlink", null, "mainline", {
+      airline: "UA",
+      evidence: "observed",
+    });
+    await sheetRead(db);
+    fleetPull(db, "N14502", "Airbus A321-271NX");
+    await sheetRead(db);
+    expect(storedType(db, "N14502")).toBe("Airbus A321-271NX");
+  });
+
+  test("a listing still names a plane the fleet holds without a type", async () => {
+    const db = makeSyntheticDb();
+    addFleet(db, "N94750", "unknown", { aircraftType: null });
+    await sheetRead(db);
+    expect(fleetType(db, "N94750")).toBe("Airbus A321neo");
+  });
+});
+
+test("an A321XLR goes by the A321neo's name, whichever way it is spelled", () => {
+  for (const raw of ["Airbus A321XLR", "Airbus A321-271NY(XLR)", "Airbus A321neo"]) {
+    expect(aircraftName(raw)).toBe("A321neo");
+  }
 });
 
 /**

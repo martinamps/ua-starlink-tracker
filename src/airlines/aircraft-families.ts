@@ -83,6 +83,12 @@ export function normalizeAircraftType(raw: string | null | undefined): string {
   return "other";
 }
 
+/** Two names for one type: "Airbus A321neo" and "Airbus A321-271NY(XLR)". */
+export const sameAircraftFamily = (
+  a: string | null | undefined,
+  b: string | null | undefined
+): boolean => normalizeAircraftType(a) === normalizeAircraftType(b);
+
 const FAMILY_DISPLAY: Record<string, string> = {
   "B737-MAX8": "737 MAX 8",
   "B737-MAX9": "737 MAX 9",
@@ -106,8 +112,8 @@ const FAMILY_DISPLAY: Record<string, string> = {
   "ERJ-145": "ERJ-145",
 };
 
-/** "A321-271NX", "A321-271N", "A21N", "A321neo": the re-engined A321. */
-const A321NEO = /neo|A21N|\d{3}N[XY]?\b/i;
+/** "A321-271NX", "A321-271N", "A21N", "A321neo", "A321XLR": the re-engined A321. */
+const A321NEO = /neo|XLR|A21N|\d{3}N[XY]?\b/i;
 
 /**
  * Short display name for any aircraft-type string — FR24 names, sheet headers
