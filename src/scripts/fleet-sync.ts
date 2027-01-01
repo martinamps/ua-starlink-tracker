@@ -14,6 +14,8 @@ import {
   syncSpreadsheetToFleet,
   upsertFleetAircraft,
 } from "../database/database";
+import { reportLeavers } from "../database/fleet-standing";
+import { fleetRoster } from "../database/roster";
 import { recordSourceFailure, recordSourceSuccess } from "../database/source-health";
 import { COUNTERS, metrics, normalizeAirlineTag, withSpan } from "../observability";
 import {
@@ -192,6 +194,7 @@ export async function syncFleetFromFR24(
         ).map((r) => r.tail_number)
       );
 
+      const rosterBefore = fleetRoster(db, cfg.code);
       // One transaction for the ~1.6k upserts: one commit, not one per tail.
       const admitted: RosterEntry[] = [];
       db.transaction(() => {
@@ -227,6 +230,7 @@ export async function syncFleetFromFR24(
       // (refreshFleetMeta only stamps lastUpdated for fleet-meta-owned
       // airlines, so UA's stays with the scrape and QR's with the ingester.)
       refreshFleetMeta(db, cfg.code);
+      reportLeavers(cfg.code, rosterBefore, fleetRoster(db, cfg.code));
 
       span.setTag("planes.new", result.new);
       span.setTag("planes.updated", result.updated);

@@ -108,6 +108,7 @@
  *   dest, activated: landing.referrer only: document | iframe | empty |
  *                    other | none (classifyFetchDest); yes | no
  *                    (classifyActivation)                             (5, 2)
+ *   in_total:        fleet.left only (normalizeInTotal): yes | no     (2)
  *   market:          http.request only (classifyMarket): home | abroad |
  *                    unknown, against the site's home market      (3)
  *   preload:         http.request only (classifyPreload): none | prefetch |
@@ -292,6 +293,11 @@ export function normalizeFleet(raw: string | null | undefined): string {
 export function normalizeStarlinkStatus(raw: string | null | undefined): string {
   if (raw === "confirmed" || raw === "negative") return raw;
   return "unknown";
+}
+
+/** `in_total` on `fleet.left`: whether the plane was in the airline's total. */
+export function normalizeInTotal(inTotal: boolean): "yes" | "no" {
+  return inTotal ? "yes" : "no";
 }
 
 // UA mainline plus its Express operators; anything else buckets to "other".
@@ -1795,6 +1801,11 @@ export const COUNTERS = {
   // A fleet write refused at the membership gate (fleet-admission.ts) —
   // tags: source (FleetSource), reason (invalid_registration|non_airliner), airline
   FLEET_ROW_REJECTED: "fleet.row_rejected",
+  // Planes that left an airline's roster, one per plane, in the hourly sheet
+  // read or the fleet sync (database/fleet-standing.ts). The log names them,
+  // at error level when over MANY_LEAVE_LIMIT go at once.
+  // tags: in_total (normalizeInTotal; no: a type outside the programme), airline
+  FLEET_LEFT: "fleet.left",
   // An airline's own chart failed its bounds (database/chart-bounds.ts), so
   // it was not stored (parse; store, where the good one stays instead), cannot
   // stand in a headline (sync, read), or had a complete type's tails left
@@ -2249,6 +2260,10 @@ export const GAUGES = {
   // added or dropped more than SHEET_DAILY_LIMIT in a day (listing-rule.ts),
   // set by each hourly read; 0 when none wait. tags: change (added|dropped), airline
   SHEET_CHANGES_HELD: "sheet.changes_held",
+  // Hours since a sheet read could last take a plane out of the total
+  // (database/fleet-standing.ts), set by each hourly read: about 0 after one
+  // that could. From 24 on, each read also logs an error. tags: airline
+  FLEET_LEAVERS_BLOCKED_HOURS: "fleet.leavers_blocked_hours",
   // 1 while that source is past its own quiet threshold, else 0: one monitor
   // covers every source without repeating the thresholds. tags: source, airline
   SOURCE_QUIET: "source.quiet",

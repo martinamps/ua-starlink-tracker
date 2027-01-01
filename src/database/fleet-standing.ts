@@ -27,13 +27,26 @@
  */
 
 import type { Database } from "bun:sqlite";
-import { normalizeAircraftType } from "../observability/metrics";
-import { info, warn } from "../utils/logger";
+import {
+  COUNTERS,
+  GAUGES,
+  metrics,
+  normalizeAircraftType,
+  normalizeAirlineTag,
+  normalizeInTotal,
+} from "../observability/metrics";
+import { info, error as logError, warn } from "../utils/logger";
 import type { SheetRollRow } from "../utils/utils";
 import { stampOutsideFlights } from "./bts-tails";
 import { TAIL_CHECK_WHERE, refreshFleetMeta } from "./database";
 import { expressCarrierLabel } from "./operator-evidence";
-import { FLOWN_STANDS_SEC, listMinusRoll, programmeRoster } from "./roster";
+import {
+  FLOWN_STANDS_SEC,
+  type RosterTail,
+  inProgramme,
+  listMinusRoll,
+  programmeRoster,
+} from "./roster";
 import { ownNumberSql } from "./sql/sightings";
 import { DAY_SEC, unixNow } from "./sql/windows";
 
@@ -43,6 +56,17 @@ import { DAY_SEC, unixNow } from "./sql/windows";
  * missing on 30 Dec 2026; the smallest big tab holds 21.
  */
 export const SHEET_ABSENT_LIMIT = 20;
+
+/**
+ * More planes than this leaving at once, in the total or beside it, is more
+ * likely a source's trouble than an airline's. The most so far is the 7 and 4
+ * of 1 Jan 2027, the first day of this rule.
+ */
+export const MANY_LEAVE_LIMIT = 10;
+
+/** This long without a read that can take a plane out, and retired planes
+ * start to pile up in the total. */
+const BLOCKED_ALARM_SEC = DAY_SEC;
 
 /** Flights land in the log for days after they leave, so each run looks this
  * far behind the newest one it has. */
@@ -79,11 +103,6 @@ export function recordFleetStanding(
           `fleet total: ${t.tail_number} (${t.aircraft_type}) counts from now: the sheet lists it and we saw it fly for ${airline}`
         );
       }
-      if (left.length > 0) {
-        info(
-          `fleet total: ${left.join(", ")} no longer counted: neither the sheet nor a flight we saw backs FR24's list`
-        );
-      }
       if (joined.length + left.length > 0) {
         info(
           `fleet total: ${airline} now ${after.length}, ${joined.length} joined, ${left.length} left`
@@ -94,6 +113,65 @@ export function recordFleetStanding(
       return { joined: joined.map((t) => t.tail_number), left };
     })
     .immediate();
+}
+
+/**
+ * Name every plane that left between two readings of the roster, those outside
+ * the total too, and say it loudly when many go at once. The two jobs that can
+ * take a batch out call it once their writes are stored: the sheet read
+ * (sheet-scrape.ts) and the fleet sync (fleet-sync.ts).
+ */
+export function reportLeavers(
+  airline: string,
+  before: readonly RosterTail[],
+  after: readonly RosterTail[]
+): void {
+  const still = new Map(after.map((t) => [t.tail_number, inProgramme(t)]));
+  const left = { total: [] as string[], beside: [] as string[] };
+  for (const t of before) {
+    if (!inProgramme(t)) {
+      if (!still.has(t.tail_number)) left.beside.push(t.tail_number);
+    } else if (!still.get(t.tail_number)) left.total.push(t.tail_number);
+  }
+  for (const part of ["total", "beside"] as const) {
+    const tails = left[part];
+    if (tails.length === 0) continue;
+    metrics.increment(
+      COUNTERS.FLEET_LEFT,
+      { airline: normalizeAirlineTag(airline), in_total: normalizeInTotal(part === "total") },
+      tails.length
+    );
+    const what =
+      part === "total"
+        ? `no longer counted as ${airline}'s`
+        : `no longer listed as ${airline}'s (never in the total)`;
+    if (tails.length > MANY_LEAVE_LIMIT) {
+      logError(
+        `fleet total: ${tails.length} planes at once, more than ${MANY_LEAVE_LIMIT}, ${what}: ${tails.join(", ")}. Unless they did stop flying for it, a source dropped them by mistake`
+      );
+    } else {
+      info(`fleet total: ${tails.join(", ")} ${what}`);
+    }
+  }
+}
+
+/**
+ * How long no sheet read has been able to take a plane out. The roll's newest
+ * stamp is the last read that could (stampSheetRoll), so this covers every
+ * reason at once: too many planes missing, a tab held, a read refused. The last
+ * two also have alarms of their own, after six hours (source-health.ts).
+ */
+export function reportLeaversBlocked(db: Database, airline: string, now = unixNow()): void {
+  const newest = newestStamp(db, airline, "sheet_tab_at");
+  if (newest === null) return;
+  const hours = (now - newest) / 3600;
+  metrics.gauge(GAUGES.FLEET_LEAVERS_BLOCKED_HOURS, hours, {
+    airline: normalizeAirlineTag(airline),
+  });
+  if (now - newest < BLOCKED_ALARM_SEC) return;
+  logError(
+    `fleet total: no sheet read has been able to take a plane out of ${airline}'s total for ${Math.floor(hours)} hours, so planes that stopped flying for it still count. This read's lines above say why`
+  );
 }
 
 type Stamp = "sheet_tab_at" | "flown_at" | "page_at";

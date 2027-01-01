@@ -18,9 +18,14 @@ import {
   syncSpreadsheetToFleet,
   updateDatabase,
 } from "../database/database";
-import { recordFleetStanding } from "../database/fleet-standing";
+import {
+  recordFleetStanding,
+  reportLeavers,
+  reportLeaversBlocked,
+} from "../database/fleet-standing";
 import { admitFutureTabTails } from "../database/future-tails";
 import { SHEET_DAILY_LIMIT } from "../database/listing-rule";
+import { fleetRoster } from "../database/roster";
 import { applySheetFitLabels } from "../database/sheet-fit-labels";
 import { applySubfleetOrder } from "../database/sheet-mod-notes";
 import { failureKindOf, recordSourceFailure, recordSourceSuccess } from "../database/source-health";
@@ -156,6 +161,8 @@ export async function runSheetScrape(
           span.setTag("result", "abandoned");
           return { outcome: "abandoned", total: 0, starlinkCount: 0 };
         }
+        // Before the first write: a dropped listing can take a plane out too.
+        const rosterBefore = fleetRoster(db, "UA");
         const takenBack: string[] = [];
         const refusal = updateDatabase(
           db,
@@ -258,6 +265,8 @@ export async function runSheetScrape(
         }
 
         reportHeldChanges(db);
+        reportLeavers("UA", rosterBefore, fleetRoster(db, "UA"));
+        reportLeaversBlocked(db, "UA");
 
         const typeReconciled = reconcileTypeDeterministicFleets(db);
         if (typeReconciled > 0) span.setTag("type_reconciled", typeReconciled);

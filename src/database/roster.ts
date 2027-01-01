@@ -200,9 +200,14 @@ export function listMinusRoll(db: Database, airline: string, roll: ReadonlySet<s
     .map((r) => r.tail_number);
 }
 
+/** The tail is in the airline's total, not only on its fleet pages. */
+export function inProgramme(t: RosterTail): boolean {
+  return !isOutsideProgramme(t.airline, t.family);
+}
+
 /** The denominator: roster tails inside the airline's Starlink programme. */
 export function programmeRoster(db: Database, airline: AirlineFilter): RosterTail[] {
-  return fleetRoster(db, airline).filter((t) => !isOutsideProgramme(t.airline, t.family));
+  return fleetRoster(db, airline).filter(inProgramme);
 }
 
 export interface RosterCount {
