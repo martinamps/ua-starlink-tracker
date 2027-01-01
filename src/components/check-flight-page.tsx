@@ -199,7 +199,8 @@ export function answerContext(
   flight?: FlightFacts
 ): AnswerContext {
   const cfg = siteAirline(site);
-  const origin = dated.leg?.origin ?? flight?.routes[0]?.departure_airport ?? null;
+  const origin =
+    dated.leg?.origin ?? flight?.routes[0]?.departure_airport ?? dated.leavesFrom?.[0] ?? null;
   const originZone = origin ? (airportTimezone(origin) ?? null) : null;
   const otherZones = dated.leg?.origin
     ? []

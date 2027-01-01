@@ -161,6 +161,22 @@ test("tonight's flight from an airport new to its number is still to come", asyn
   await expectAhead("UA1234", "2026-12-29", false);
 });
 
+test("the browser tab asks as the page does, with no route known for the number", async () => {
+  at("2026-12-29T14:30:00Z");
+  const times = {
+    departure_time: utc("2026-12-29T15:00:00Z"),
+    arrival_time: utc("2026-12-29T17:30:00Z"),
+  };
+  const found = { tail_number: "N302UA", origin: "ORD", destination: "DEN", ...times };
+  logResolvedAssignments(db, ["UA"], "UA1500", [found], now);
+  // The 29th is over in Chicago, and by UTC's count of days only since midnight.
+  at("2026-12-30T08:00:00Z");
+  const { text } = await bodyOf(app, "/check-flight/UA1500/2026-12-29", UA);
+  expect(text.match(/<h1[^>]*>(.*?)<\/h1>/s)?.[1]).toMatch(/^Did /);
+  expect(text.match(/<title>(.*?)<\/title>/s)?.[1]).toMatch(/^Did UA1500 on Dec 29 Have /);
+  expect(text.match(/<meta name="description" content="(.*?)"/s)?.[1]).not.toMatch(/ has | Does /);
+});
+
 test("a final entry stays final when its number gains a route further west", async () => {
   const ohare = flight("UA644", "ORD", "DEN", utc("2026-12-29T15:00:00Z"));
   updateFlights(db, "N301UA", [ohare]);

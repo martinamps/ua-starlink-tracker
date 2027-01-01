@@ -224,20 +224,22 @@ export function flownOn(
       return { ...base, state: "before_records", ...every };
     }
     const known = rows.length > 0 || reader.isKnownFlightNumber(lookupVariants);
+    const others =
+      met.leg && rows.length > 0
+        ? flownDepartures(rows, () => ({ aircraft: null, href: null })).departures.map(
+            ({ origin, destination }) => ({ origin, destination })
+          )
+        : [];
+    const flew =
+      others.length === 0 ||
+      heldBeside(met.leg, others, legsHeldTogether(cfg, reader, flightNumber, date));
     return {
       ...base,
       state: known ? "none" : "unknown_number",
       // Some of the planes Alaska counts are on no list of ours by tail.
-      ...(aircraftOnlySite(cfg) ? {} : { likelierWithout: true as const }),
-      ...(met.leg && rows.length > 0
-        ? {
-            leg: {
-              asked: legName(met.leg),
-              others: flownDepartures(rows, () => ({ aircraft: null, href: null })).departures.map(
-                ({ origin, destination }) => ({ origin, destination })
-              ),
-            },
-          }
+      ...(aircraftOnlySite(cfg) || !flew ? {} : { likelierWithout: true as const }),
+      ...(met.leg && others.length > 0
+        ? { leg: { asked: legName(met.leg), others, ...(flew ? {} : { doubtful: true as const }) } }
         : {}),
       ...every,
     };
@@ -326,6 +328,24 @@ const legName = ({ origin, destination }: NonNullable<LegParse["leg"]>): string 
     : origin
       ? `from ${origin}`
       : `to ${destination}`;
+
+/** Was the asked leg held on some date beside one that we hold of this one? If
+ * not, the number may have another route by now, or flies this one on other
+ * weekdays, and no plane need have flown it. */
+const heldBeside = (
+  asked: LegParse["leg"],
+  others: readonly { origin: string; destination: string | null }[],
+  companions: readonly CompanionLeg[]
+): boolean =>
+  companions.some(
+    (c) =>
+      (!asked?.origin || c.origin === asked.origin) &&
+      (!asked?.destination || c.destination === asked.destination) &&
+      others.some(
+        ({ origin, destination }) =>
+          destination !== null && c.heldWith.includes(legPairKey({ origin, destination }))
+      )
+  );
 
 /**
  * The legs the dated page names beside a past date's departures that we hold

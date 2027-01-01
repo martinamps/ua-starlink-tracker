@@ -524,8 +524,13 @@ export interface FlownAnswer {
    * Absent where there are none, and on a page asked about one leg. */
   cancelled?: { origin: string; destination: string; confirmed: boolean }[];
   /** The one leg the page is asked about, where no row of the date is on it.
-   * `others`: the legs that have some, whose planes say nothing of this one. */
-  leg?: { asked: string; others: { origin: string; destination: string | null }[] };
+   * `others`: the legs that have some, whose planes say nothing of this one.
+   * `doubtful`: we hold no day on which the number flew this leg beside one of them. */
+  leg?: {
+    asked: string;
+    others: { origin: string; destination: string | null }[];
+    doubtful?: true;
+  };
   /** Our records follow every plane of the airline that has Starlink, so a
    * flight without one more likely had a plane without. */
   likelierWithout?: true;

@@ -237,6 +237,29 @@ describe("a date that is over", () => {
     for (const body of [s.api, s.any]) expect(body.hasStarlink).toBe(true);
   });
 
+  test("a leg the number may have left by then is not said to have flown", async () => {
+    const onLeg = async (fn: string, origin: string, destination: string) => {
+      const text = await page(fn, `${FLOWN}?origin=${origin}&destination=${destination}`);
+      const args = { flight_number: fn, date: FLOWN, origin, destination };
+      return [text, (await mcpTool(app, UA, "check_flight", args)).text];
+    };
+    flew("UA616", "N301SY", leg("ORD", "MSP", at - DAY));
+    flew("UA616", "N301SY", leg("EWR", "IAH", at));
+    const moved = await onLeg("UA616", "ORD", "MSP");
+    for (const text of moved) {
+      expect(text).toContain("No aircraft on record for UA616 ORD → MSP on Dec 24");
+      expect(text).toContain("UA616 may not have flown ORD → MSP that day");
+      expect(text).not.toMatch(/likelier reading|name the plane that flew it/);
+    }
+    // Two legs of one day's flight: the plane without a record did fly.
+    flew("UA617", "N301SY", leg("DEN", "ORD", at - DAY));
+    flew("UA617", "N305SY", leg("ORD", "BOS", at - DAY + 4 * HOUR));
+    flew("UA617", "N305SY", leg("ORD", "BOS", at + 4 * HOUR));
+    const [through, tool] = await onLeg("UA617", "DEN", "ORD");
+    expect(through).toContain("likelier reading");
+    for (const text of [through, tool]) expect(text).not.toContain("may not have flown");
+  });
+
   test("the odds tool, asked for that date, gives the record too", async () => {
     const odds = async (fn: string, date: string) =>
       (await mcpTool(app, UA, "predict_flight_starlink", { flight_number: fn, date })).text;

@@ -128,7 +128,10 @@ function otherLegsLine(flown: FlownAnswer): string | null {
   const names = legs.map((l) =>
     l.destination ? `${l.origin} → ${l.destination}` : `from ${l.origin}`
   );
-  return `We do hold an aircraft for ${flown.flightNumber} ${names.join(" and ")} that day, but that is another flight under the same number.`;
+  const held = `We do hold an aircraft for ${flown.flightNumber} ${names.join(" and ")} that day, but that is another flight under the same number.`;
+  return flown.leg?.doubtful
+    ? `${held} Flight numbers often move to other routes, so ${flown.flightNumber} may not have flown ${flown.leg.asked} that day.`
+    : held;
 }
 
 /** Why a yes for any plane names none. */
@@ -405,7 +408,7 @@ function NoRecord({
       {flown.state === "none" && !flown.every && (
         <>
           <p className="mt-2 text-sm text-secondary text-pretty">
-            {`We can't name the plane that flew it. We log a flight's aircraft when a plane on our Starlink list is scheduled on it, or when someone checks the flight here before it leaves. Neither happened for ${flown.flightNumber}${flown.leg ? ` ${flown.leg.asked}` : ""} on ${day}.`}
+            {`${flown.leg?.doubtful ? "" : "We can't name the plane that flew it. "}We log a flight's aircraft when a plane on our Starlink list is scheduled on it, or when someone checks the flight here before it leaves. Neither happened for ${flown.flightNumber}${flown.leg ? ` ${flown.leg.asked}` : ""} on ${day}.`}
           </p>
           {others && <p className="mt-2 text-sm text-secondary text-pretty">{others}</p>}
           {flown.likelierWithout && (
