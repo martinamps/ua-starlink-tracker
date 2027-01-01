@@ -43,7 +43,8 @@ import {
 } from "../src/utils/airport-geo";
 import * as hand from "../src/utils/airport-names";
 import * as places from "../src/utils/airport-places";
-import { registerAirport } from "../src/utils/airport-register";
+import { registerAirport, registerCodes } from "../src/utils/airport-register";
+import { REGISTER_BY_HAND } from "../src/utils/airport-register-by-hand";
 import { AIRPORT_REGISTER } from "../src/utils/airport-register-data";
 import {
   AIRPORT_TZ,
@@ -111,6 +112,48 @@ describe("the register's rows", () => {
       expect(Math.abs(lat - hLat), code).toBeLessThan(0.1);
       expect(Math.abs(lon - hLon), code).toBeLessThan(0.1);
     }
+  });
+});
+
+describe("the register's rows written by hand", () => {
+  // Fields our flights or pages named with a bare code, in UTC, until 2027.
+  const PLACED = "AFW BIF BKL BMG CWF EFD FFO FOE HEZ LDJ MZJ NBW NIP PAM RDB TCM YIP".split(" ");
+
+  test("place the seventeen the built file lacks, and none of them by hand", () => {
+    for (const code of PLACED) {
+      expect(AIRPORT_REGISTER[code], code).toBeUndefined();
+      expect(places.airportWithCode(code), code).toEndWith(` (${code})`);
+      expect(airportTimezone(code), code).toBeTruthy();
+      expect(airportCoords(code), code).toHaveLength(2);
+      // Named and timed, and still out of search (isHandPlacedAirport).
+      expect(isHandPlacedAirport(code), code).toBe(false);
+    }
+    expect(places.airportWithCode("RDB")).toBe("Red Dog, Alaska (RDB)");
+    expect(places.airportWithCode("BMG")).toBe("Bloomington, Indiana (BMG)");
+    expect(places.airportWithCode("AFW")).toBe("Fort Worth Alliance (AFW)");
+  });
+
+  test("are no hand-placed airport's, and are as sound as the built ones", () => {
+    for (const [code, [city, airport, lat, lon, country, zone]] of Object.entries(
+      REGISTER_BY_HAND
+    )) {
+      expect(HAND, code).not.toContain(code);
+      expect(`${city}${airport}`, code).not.toMatch(/[/()<>&"]/);
+      expect(country, code).toMatch(/^[A-Z]{2}$/);
+      expect(() => new Intl.DateTimeFormat("en-US", { timeZone: zone }), code).not.toThrow();
+      // The built row stands for the same field: only what is said of it changes.
+      const built = AIRPORT_REGISTER[code];
+      if (!built) continue;
+      expect(Math.abs(built[2] - lat), code).toBeLessThan(0.1);
+      expect(Math.abs(built[3] - lon), code).toBeLessThan(0.1);
+      expect(built, code).not.toEqual(REGISTER_BY_HAND[code]);
+    }
+  });
+
+  test("put Abbotsford and Guerrero Negro on their own clocks", () => {
+    expect(airportTimezone("YXX")).toBe(airportTimezone("YVR"));
+    expect(clock(airportTimezone("GUB") ?? "")).toBe(clock(airportTimezone("TIJ") ?? ""));
+    expect(clock(airportTimezone("GUB") ?? "")).not.toBe(clock(airportTimezone("LAP") ?? ""));
   });
 });
 
@@ -275,6 +318,35 @@ describe("pages and answers for a register-placed airport", () => {
     expect(unplacedAirportLines(new Map([["UA", []]]))).toEqual({ unknown: "", registerOnly: "" });
   });
 
+  test("an evening flight from a row written by hand is answered on its own day", async () => {
+    // Half past four in the morning in UTC is the evening before at Red Dog.
+    const midnight = Math.floor(now / 86400) * 86400 + 86400;
+    const day = (sec: number) => new Date(sec * 1000).toISOString().slice(0, 10);
+    const own = makeFreshDb();
+    addPlane(own, "N3VER", "Starlink");
+    // One on each of two evenings: a day with no flight would be looked up outside.
+    const first = midnight + 4.5 * HOUR;
+    for (const at of [first, first + 24 * HOUR]) {
+      addFlight(own, "N3VER", "UA3397", "RDB", at, { arrivalAirport: "ANC" });
+    }
+    const answers = createApp(own);
+    const flightsOn = async (date: string) => {
+      const path = `/api/check-flight?flight_number=UA3397&date=${date}`;
+      const body = await (await answers.dispatch(req(path, UA))).json();
+      return (body as { flights: { departure_time: number }[] }).flights.map(
+        (f) => f.departure_time
+      );
+    };
+    expect(await flightsOn(day(midnight - HOUR))).toEqual([first]);
+    expect(await flightsOn(day(midnight))).toEqual([first + 24 * HOUR]);
+    const doc = await (await answers.dispatch(req("/routes/RDB", UA))).text();
+    expect(doc).toContain("Red Dog, Alaska");
+    expect(robots(doc)).toBe("noindex, follow");
+    const sitemap = await (await answers.dispatch(req("/sitemap.xml", UA))).text();
+    expect(sitemap).not.toMatch(/\bRDB\b/);
+    own.close();
+  });
+
   test("its route page is noindex either way round; the hand-placed pair still indexes", async () => {
     for (const path of ["/route-planner/ALA/STL", "/route-planner/STL/ALA"]) {
       const res = await get(path);
@@ -429,10 +501,16 @@ describe("the browser", () => {
   ] as const;
 
   test("no bundle carries the register", async () => {
-    // Names only the register holds; the hand names ride in the picker.
-    const marks = ["Almaty", "Peshawar", "Amritsar", "Dubuque", "Asia/Almaty"];
+    // Names only the register holds; the hand names ride in the picker, and so
+    // do the few of NAMES_BEYOND_TABLE.
+    const marks = ["Dubuque", "Andijan", "Bobo Dioulasso", "Tyndall", "Asia/Almaty"];
+    const registerNames = registerCodes().flatMap((code) => {
+      const { city, airport } = registerAirport(code) ?? {};
+      return [city, airport, ...(city ?? "").split(" ")];
+    });
     for (const mark of marks.slice(0, 4)) {
       expect(Object.values(hand.AIRPORT_NAMES).flat()).not.toContain(mark);
+      expect(registerNames).toContain(mark);
     }
     let picker = "";
     for (const name of BUNDLES) {

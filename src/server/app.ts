@@ -592,6 +592,7 @@ import {
   isAirportOnRecord,
   typedCodeRivals,
 } from "../utils/airport-on-record";
+import { NAMES_BEYOND_TABLE } from "../utils/airport-other-names";
 import { airportCityWithCode, airportSpokenPlace, routePairLabel } from "../utils/airport-places";
 import { currentAirportCode } from "../utils/airport-renames";
 import { AIRPORT_QUERY_MAX, resolveAirport } from "../utils/airport-search";
@@ -2792,7 +2793,8 @@ function plannerSearch(ctx: RequestContext, cfg: AirlineConfig): PlannerSearch |
     // a code its table lacks is the start of another airport's name (AZO,
     // Kalamazoo, finds the Azores).
     const found = code ? resolveAirport(code) : null;
-    const name = found?.kind === "code" && found.code === code ? found.name : null;
+    const named = found?.kind === "code" && found.code === code ? found.name : null;
+    const name = named ?? NAMES_BEYOND_TABLE[code ?? ""] ?? null;
     return { value: code ?? typed, name };
   };
   const origin = box(typedOrigin);
@@ -10251,7 +10253,10 @@ function hubRouteSearch(ctx: RequestContext): Response | Promise<Response> {
   const sides = (["from", "to"] as const).map((side) => ({
     side,
     typed: values[side].trim(),
-    found: resolveAirport(values[side]),
+    // A choice's link sends the code back as if typed, so the airports beyond
+    // the names table are read by the picker's rule: DOM is the Dominica just
+    // offered, not a word of "Santo Domingo".
+    found: resolveAirport(values[side], [], (code) => Object.hasOwn(NAMES_BEYOND_TABLE, code)),
   }));
   // The box keeps a typed ICAO spelling (KSFO) for the plan address, but the
   // board's path is IATA only.
