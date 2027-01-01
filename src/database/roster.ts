@@ -108,7 +108,8 @@ interface RosterRow extends Omit<RosterTail, "family" | "equipped" | "listedVeri
  *    Starlink list, or equipped, is never left out for that.
  *  - The list doesn't, or the row stands only on a sighting (sighted-tails.ts),
  *    the Future tab or the government's flights: it counts once the sheet has
- *    it on a working tab and we have seen it fly for the airline. From then on
+ *    it on a working tab and we have seen it fly for the airline (outside the
+ *    programme the government's file will do, stampOutsideFlights). From then on
  *    the sheet decides, however long ago that flight was, so a quiet schedule
  *    feed or united.com refusing our checks takes no such plane out.
  *
