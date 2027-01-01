@@ -7556,7 +7556,10 @@ function movesInForce(reader: ScopedReader, nowSec: number): PricedMove[] {
 }
 
 /** Whether we know the number on `pair` only from before the move, for a flight
- * on `date` (null: today) that is on or after its day. */
+ * on `date` (null: today) that is on or after its day. A sighting that names one
+ * end alone is no word of the pair where another it has since has that end too:
+ * UA405 left Durango-Denver for Louisville-Denver, and planes seen landing in
+ * Denver kept the old one. */
 function onlyBefore(
   reader: ScopedReader,
   flightNumber: string,
@@ -7567,8 +7570,11 @@ function onlyBefore(
 ): boolean {
   if ((date ?? departureLocalDate(pairLeg(pair).origin, nowSec)) < move.day) return false;
   const legs = legsAroundMove(legIndex(reader), move, flightNumber);
-  return !routesSince(reader, flightNumber, move.day, legs, nowSec).some((r) =>
-    seenOnRoute(r, pair)
+  const since = routesSince(reader, flightNumber, move.day, legs, nowSec);
+  const known = placedPairs(since);
+  return (
+    !known.includes(pair) &&
+    !since.some((r) => seenOnRoute(r, pair) && !known.some((other) => seenOnRoute(r, other)))
   );
 }
 

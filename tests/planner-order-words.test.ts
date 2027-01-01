@@ -98,5 +98,7 @@ describe("an airline whose planner lists no connections", () => {
       /^We know of no Alaska nonstop from SEA to ATL, and this planner doesn't look for connections on Alaska\. ./
     );
     expect(await message("ATL", "SEA")).not.toContain("We know of no Alaska nonstop");
+    // Flown every day by Hawaiian under Alaska's numbers, which we don't read.
+    expect(await message("OGG", "LIH")).toMatch(/^Route predictions for Alaska/);
   });
 });

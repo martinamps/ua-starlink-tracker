@@ -42,12 +42,15 @@ const SECOND = "ORD-MSP";
 const THIRD = "MSP-BIS";
 const APART = "LAX-PHX";
 const NEW = "MIA-TPA";
+/** Lands where FIRST does. */
+const OTHER = "LAX-ORD";
 const LEAVES: Record<string, number> = {
   [FIRST]: 14,
   [SECOND]: 19,
   [THIRD]: 23,
   [APART]: 16,
   [NEW]: 15,
+  [OTHER]: 15,
   "PBI-EWR": 13,
   "EWR-ORD": 18,
 };
@@ -90,9 +93,16 @@ function flies(pair: string, tail: string, first: number, last: number) {
   ).run(FN, from, to, 2 * HOUR, at(-30, 12), at(last, LEAVES[pair]));
 }
 
-/** The sweep saw a plane under the number, at the airports it names, if any. */
-function seen(pair: string, day: number, from: string | null = null, to: string | null = null) {
-  const t = at(day, LEAVES[pair]);
+/** The sweep saw a plane under the number, at the airports it names, if any,
+ * and `late` hours after the pair's own. */
+function seen(
+  pair: string,
+  day: number,
+  from: string | null = null,
+  to: string | null = null,
+  late = 0
+) {
+  const t = at(day, LEAVES[pair] + late);
   const landed = t + 2 * HOUR;
   db.query(
     `INSERT INTO adsb_flight_draws
@@ -251,6 +261,27 @@ describe("beside a leg whose plane we hold", () => {
     expect(cardHeadline(page)).toMatch(/^Yes/);
     expect(legRows(page)).toEqual([]);
     for (const text of others) expect(text).not.toMatch(/SFO ?(→|-) ?ORD/);
+  });
+
+  test("nor where planes since were seen landing where its new first half does", async () => {
+    flies(OTHER, PLAIN, 0, 2);
+    for (let d = 0; d <= 2; d++) seen(OTHER, d, null, "ORD");
+    const { page, others } = await answers();
+    const rows = legRows(page).join("\n");
+    expect(rows).toContain("LAX → ORD");
+    expect(rows).not.toContain("SFO → ORD");
+    for (const text of others) expect(text).not.toMatch(/SFO ?(→|-) ?ORD/);
+  });
+
+  test.each([
+    ["left from its own origin", OTHER, "SFO", null],
+    ["landed where no other route since does", APART, null, "ORD"],
+    ["flew it from end to end", OTHER, "SFO", "ORD"],
+  ])("it is, where a plane since %s, at another hour", async (_what, since, from, to) => {
+    flies(since, PLAIN, 0, 2);
+    seen(FIRST, 1, from, to, 6);
+    const { page } = await answers();
+    expect(legRows(page).join("\n")).toContain("SFO → ORD · no schedule or plane yet");
   });
 
   test("it is, where the airline moved no numbers", async () => {
