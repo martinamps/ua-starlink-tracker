@@ -15,7 +15,17 @@ import { departureLocalDate, pruneAssignmentLog } from "../src/database/assignme
 import { createReaderFactory } from "../src/database/reader";
 import { leftSinceListed, predictLegOrFlight } from "../src/scripts/starlink-predictor";
 import { createApp } from "../src/server/app";
-import { addFleet, addPlane, bodyOf, legRows, makeFreshDb, mcpTool, readableText } from "./helpers";
+import {
+  addFleet,
+  addFlight,
+  addPlane,
+  bodyOf,
+  cardHeadline,
+  legRows,
+  makeFreshDb,
+  mcpTool,
+  readableText,
+} from "./helpers";
 
 const UA = SITES.united.canonicalHost;
 const HOUR = 3600;
@@ -217,6 +227,63 @@ test("a number left with one leg has that leg's odds, in the assistants' answer 
     flight_number: FN,
   });
   expect(text).toContain(`${own.n_observations} observed departures`);
+});
+
+describe("beside a leg whose plane we hold", () => {
+  /** FIRST until the day before the move and SECOND through day 3, day 3's on a
+   * plane with Starlink; asked on day 2 for day 3. */
+  const answers = async (moves = true) => {
+    flies(FIRST, STARLINK, -7, -1);
+    flies(SECOND, STARLINK, -7, 3);
+    const [from, arrivalAirport] = SECOND.split("-");
+    const now = at(2, 21);
+    addFlight(db, STARLINK, FN, from, at(3, LEAVES[SECOND]), { arrivalAirport, lastUpdated: now });
+    network(now, moves);
+    const app = createApp(db);
+    const page = (await bodyOf(app, `/check-flight/${FN}/${date(3)}`, UA)).text;
+    const entry = (await bodyOf(app, `/cal/${FN}/${date(3)}.ics`, UA)).text;
+    const { text } = await mcpTool(app, UA, "check_flight", { flight_number: FN, date: date(3) });
+    return { page, others: [entry.replace(/\r?\n /g, ""), text] };
+  };
+
+  test("a leg left with the move isn't named as one of the day's", async () => {
+    const { page, others } = await answers();
+    expect(cardHeadline(page)).toMatch(/^Yes/);
+    expect(legRows(page)).toEqual([]);
+    for (const text of others) expect(text).not.toMatch(/SFO ?(→|-) ?ORD/);
+  });
+
+  test("it is, where the airline moved no numbers", async () => {
+    const { page, others } = await answers(false);
+    expect(legRows(page).join("\n")).toContain("SFO → ORD · no schedule or plane yet");
+    for (const text of others) expect(text).toMatch(/SFO ?(→|-) ?ORD/);
+  });
+});
+
+test("on a weekday of another route, the page offers no flights on one left with the move", async () => {
+  for (const pair of [FIRST, SECOND, THIRD]) flies(pair, STARLINK, -7, -1);
+  const route = (fn: string, pair: string, day: number, times: number) => {
+    const [from, to] = pair.split("-");
+    db.query(
+      `INSERT OR REPLACE INTO flight_routes (flight_number, origin, destination, duration_sec, first_seen_at, last_seen_at, seen_count)
+       VALUES (?, ?, ?, ?, ?, ?, ?)`
+    ).run(fn, from, to, 2 * HOUR, at(-30, 12), at(day, LEAVES[pair]), times);
+  };
+  // Since the move: one route each day, and another on Saturdays.
+  for (let d = 0; d <= 8; d++) {
+    const pair = d % 7 === 3 ? NEW : APART;
+    log(FN, pair, at(d, LEAVES[pair]), PLAIN);
+  }
+  // The page lists the number's four most seen routes, so not Saturday's.
+  for (const pair of [FIRST, SECOND, THIRD]) route(FN, pair, -1, 100);
+  route(FN, APART, 8, 8);
+  route(FN, NEW, 3, 1);
+  for (const pair of [FIRST, SECOND, THIRD, APART, NEW]) route("UA3999", pair, 8, 9);
+  network(at(8, 21));
+  const offers = async (day: number) =>
+    /Other (\w{3} → \w{3}) flights/.exec((await read(day)).text)?.[1];
+  expect(await offers(9)).toBe("LAX → PHX");
+  expect(await offers(10)).toBe("LAX → PHX");
 });
 
 describe("asked the day before the move", () => {
