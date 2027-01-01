@@ -2461,8 +2461,9 @@ export const GAUGES = {
   // The yes that stood a day before each United departure of one local date,
   // by what then flew (src/scripts/answer-record.ts), once a day about two
   // days after the date. The outcomes add up to the answers kept.
-  // tags: airline, outcome (right | wrong, and not checked: unplaced_right |
-  //   unplaced_wrong | unheard | unclear | late, normalizeAnswerOutcome)
+  // tags: airline, outcome (right | wrong, the same by number and hour alone:
+  //   unplaced_right | unplaced_wrong, and not checked: unheard | unclear |
+  //   late, normalizeAnswerOutcome)
   ANSWER_RECORD_FLIGHTS: "answer_record.flights",
 
   // Exited children of the server not yet reaped (state Z, parent = server).

@@ -34,11 +34,11 @@ export const DAY_AHEAD_ANSWERS_DDL = `
 export const DAY_AHEAD_ANSWER_RETENTION_DAYS = 90;
 
 /**
- * What became of a yes, one word a flight. `right` and `wrong` are the count;
- * the rest are "not checked", by why:
- *  - unplaced_right, unplaced_wrong: a plane flew under the number at that
- *    hour, but nobody saw it on the ground at either end, so it may have flown
- *    another leg; what the count would say if it was this one;
+ * What became of a yes, one word a flight. `right` and `wrong`: the plane that
+ * flew was seen on the ground at either end. `unplaced_right` and
+ * `unplaced_wrong`: it flew under the number at that hour, but was seen at
+ * neither; counted as right and wrong too, and kept apart because it may have
+ * flown another leg. The rest are "not checked", by why:
  *  - unheard: no plane was heard on the flight;
  *  - unclear: planes that disagree, or one listed only after it left;
  *  - late: we asked too close to departure to call it a day ahead.
@@ -210,6 +210,32 @@ export function answerOutcomes(
   >;
   for (const r of rows) counts[r.outcome] = r.n;
   return counts;
+}
+
+export interface SettledAnswer
+  extends Pick<DayAheadAnswer, "flight_number" | "origin" | "destination" | "tail_number"> {
+  outcome: AnswerOutcome;
+  /** Null where no plane was heard, or more than one. */
+  flown_tail: string | null;
+  /** Of the plane named, as its listing has it: what the answer went by. */
+  aircraft_type: string | null;
+}
+
+/** One local date's settled answers, in the order they left. */
+export function settledAnswers(db: Database, airline: string, date: string): SettledAnswer[] {
+  return db
+    .query(
+      `SELECT a.flight_number, a.origin, a.destination, a.tail_number, a.flown_tail, a.outcome,
+              COALESCE(
+                (SELECT NULLIF(sp.Aircraft, '') FROM starlink_planes sp
+                 WHERE sp.TailNumber = a.tail_number AND sp.airline = a.airline),
+                (SELECT uf.aircraft_type FROM united_fleet uf WHERE uf.tail_number = a.tail_number)
+              ) AS aircraft_type
+       FROM day_ahead_answers a
+       WHERE a.airline = ? AND a.flight_date = ? AND a.outcome IS NOT NULL
+       ORDER BY a.departure_time, a.flight_number`
+    )
+    .all(airline, date) as SettledAnswer[];
 }
 
 export function pruneDayAheadAnswers(db: Database, beforeDate: string): number {
