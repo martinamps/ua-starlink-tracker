@@ -778,7 +778,7 @@ import {
   tailPageTitle,
   tailWord,
 } from "../api/tail-page";
-import { unseenRoute } from "../api/unseen-route";
+import { numbersLeft, unseenRoute } from "../api/unseen-route";
 import {
   type CheckAnyBody,
   type CheckAnyPrint,
@@ -8850,6 +8850,7 @@ const routePlannerPage: Handler = (ctx) => {
         unusedDate: dateNote ? { day, note: dateNote } : null,
         lead: routeLead(cfg, board, unixNow(), ctx.reader.getOldScheduleRead()),
         flightNumbers,
+        numbersLeft: numbersLeft(cfg, ctx.reader, flightNumbers, board),
         reverseLinkable,
         airportLinks,
         outlook: routeOutlookView(ctx, cfg, parsed.origin, parsed.destination),

@@ -7139,7 +7139,7 @@ function recentShare(reader: ScopedReader, band: LegClass, nowSec: number): numb
 
 /** A sighting that names no origin counts as flown on a date from this many
  * hours into it, UTC: midnight in Honolulu, the last of the airline's cities. */
-const DAY_BEGUN_EVERYWHERE_SEC = 10 * 3600;
+export const DAY_BEGUN_EVERYWHERE_SEC = 10 * 3600;
 
 /** Whether a sighting's airports, each where it names one, are a route's. */
 const seenOnRoute = (d: Pick<AdsbFlightDraw, "origin" | "destination">, pair: string): boolean => {
