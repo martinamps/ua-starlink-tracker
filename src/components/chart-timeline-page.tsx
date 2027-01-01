@@ -10,6 +10,7 @@
  */
 
 import React from "react";
+import { afterCount } from "../airlines/aircraft-families";
 import type { ChartReading, ChartTimeline } from "../airlines/chart-timeline";
 import type { SiteConfig } from "../airlines/registry";
 import { siteAirline } from "../airlines/registry";
@@ -23,7 +24,8 @@ import { Meter } from "./ui/meter";
 export interface NamedDay {
   /** YYYY-MM-DD. */
   date: string;
-  tails: Array<{ tail: string; type: string }>;
+  /** `likely`: our list alone counts it, and we can't confirm it. */
+  tails: Array<{ tail: string; type: string; likely?: true }>;
 }
 
 export interface ChartTimelineNamed {
@@ -55,6 +57,15 @@ interface ChartTimelinePageProps {
 /** The one type every tail of a day shares, if they share one. */
 const oneType = (d: NamedDay): string | null =>
   d.tails.every((t) => t.type === d.tails[0]?.type) ? (d.tails[0]?.type ?? null) : null;
+
+const allLikely = (d: NamedDay): boolean => d.tails.every((t) => t.likely);
+
+/** A plane with what its day's opening words leave unsaid: "N800AS (737 MAX 8, likely)". */
+function namedTail(d: NamedDay, t: NamedDay["tails"][number]): string {
+  const own = [oneType(d) ? null : t.type, t.likely && !allLikely(d) ? "likely" : null];
+  const said = own.filter(Boolean).join(", ");
+  return said ? `${t.tail} (${said})` : t.tail;
+}
 
 /** The newest readings the by-type table shows; older ones stay in the share
  * list and the changes. */
@@ -115,15 +126,16 @@ export default function ChartTimelinePage({
   const newestFirst = [...readings].reverse();
   const shown = readings.slice(-TABLE_READINGS);
   const typeName = new Map(types.map((t) => [t.family, t]));
-  const TypeLabel = ({ family }: { family: string }) => {
+  const TypeLabel = ({ family, counted }: { family: string; counted?: boolean }) => {
     const def = typeName.get(family);
     if (!def) return <>{family}</>;
-    return typePages.includes(def.slug) ? (
+    const name = counted ? afterCount(def.short) : def.short;
+    return def.slug && typePages.includes(def.slug) ? (
       <a href={`/fleet/${def.slug}`} className={LINK}>
-        {def.short}
+        {name}
       </a>
     ) : (
-      <>{def.short}</>
+      <>{name}</>
     );
   };
   const firstCounted = types.filter((t) => (first.connected.get(t.family) ?? 0) > 0);
@@ -132,6 +144,7 @@ export default function ChartTimelinePage({
     ...(site.features.fleetPage ? [{ href: "/fleet", label: "Fleet" }] : []),
     ...(site.features.checkFlightPage ? [{ href: "/check-flight", label: "Check a flight" }] : []),
   ];
+  const marked = named.days.flatMap((d) => d.tails.filter((t) => t.likely));
   const namedCount = named.days.reduce((s, d) => s + d.tails.length, 0);
 
   return (
@@ -317,7 +330,8 @@ export default function ChartTimelinePage({
                 {firstCounted.map((t, i) => (
                   <React.Fragment key={t.family}>
                     {i > 0 && (i === firstCounted.length - 1 ? " and " : ", ")}
-                    {fmt(first.connected.get(t.family) ?? 0)} <TypeLabel family={t.family} />
+                    {fmt(first.connected.get(t.family) ?? 0)}{" "}
+                    <TypeLabel family={t.family} counted />
                   </React.Fragment>
                 ))}{" "}
                 connected. We hold no earlier reading, so those have no date here beyond "by{" "}
@@ -335,8 +349,10 @@ export default function ChartTimelinePage({
         dek={
           <>
             {cfg.shortName}'s chart counts aircraft by type and names none. These are the planes
-            this site lists one by one. Each date is the day we first listed the plane, so it had
-            Starlink by then; it is not the day it was fitted.
+            this site lists one by one.{" "}
+            {marked.length === 0
+              ? "Each date is the day we first listed the plane, which can be before or after the day it was fitted."
+              : 'Each date is the day we first listed the plane, which can be before or after the day it was fitted. "Likely" marks a plane that is on our list and that we can\'t confirm.'}
           </>
         }
       >
@@ -363,9 +379,10 @@ export default function ChartTimelinePage({
                   <p>
                     <span className="font-semibold text-primary">
                       {fmt(d.tails.length)} {d.tails.length === 1 ? "plane" : "planes"}
-                      {oneType(d) ? `, ${oneType(d)}` : ""}:
+                      {oneType(d) ? `, ${oneType(d)}` : ""}
+                      {allLikely(d) ? ", likely" : ""}:
                     </span>{" "}
-                    {d.tails.map((t) => (oneType(d) ? t.tail : `${t.tail} (${t.type})`)).join(", ")}
+                    {d.tails.map((t) => namedTail(d, t)).join(", ")}
                   </p>
                 </li>
               ))}

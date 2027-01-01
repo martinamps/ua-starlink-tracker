@@ -234,7 +234,7 @@ lists them by area). The ones most code touches:
 | `upcoming_flights` | Cached flight schedules |
 | `starlink_verification_log` | Audit trail of all verification attempts |
 | `departure_log` / `flight_assignment_log` | Past departures and tail assignments |
-| `flown_assignments` | Assignment rows over a week old, kept a year for past-dated calendar feeds |
+| `flown_assignments` | Assignment rows over a week old, kept a year for past-dated calendar feeds and, for four weeks after United moves its numbers, their odds |
 | `day_ahead_answers` | The yes that stood a day before each United departure and what then flew, kept 90 days; read by the answer record alone |
 | `flight_routes` | Accumulated flight-number → route pairs |
 | `meta` | Key-value store for stats (keys namespaced `AIRLINE:key`) |
@@ -351,7 +351,7 @@ Two endpoints power the [Chrome extension](https://chromewebstore.google.com/det
 `/api/check-flight` (per-airline hosts) — United lookups:
 
 - Accept `flight_number` and `date` query parameters
-- Optionally accept `origin` / `destination` (IATA; K/P ICAO accepted) to scope the answer to one leg — also on `/api/check-any-flight` and MCP `check_flight`. The response then gains `leg: { origin, destination, match, reason?, otherLegs }`; bad input answers unscoped with `match: "unscoped"`, never an error
+- Optionally accept `origin` / `destination` (IATA; K/P ICAO accepted) to scope the answer to one leg — also on `/api/check-any-flight` and MCP `check_flight`. The response then gains `leg: { origin, destination, match, reason?, otherLegs, not_seen_since?, flies_now? }` (the last two beside odds that are not for the asked route, as the number was last seen on it that day and flies others now); bad input answers unscoped with `match: "unscoped"`, never an error
 - Once the date is over where the flight leaves from, both endpoints add `flown: { answer, note }`: what our records say of that day, in the page's words
 - Return `hasStarlink` (boolean) and `flights` (array)
 - Include CORS headers for Google Flights domains

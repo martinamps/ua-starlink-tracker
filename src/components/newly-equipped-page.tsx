@@ -1,6 +1,7 @@
 import { aircraftName } from "../airlines/aircraft-families";
 import { marketingFlightNumber } from "../airlines/flight-number";
 import { AIRLINES, type SiteConfig, verifierReadsWifi } from "../airlines/registry";
+import { siteShowsAircraftNotWifi } from "../api/check-flight-core";
 import { firstReadNote } from "../database/first-read";
 import { listingNote, listingReadNote } from "../database/listing-note";
 import {
@@ -32,6 +33,7 @@ import {
 } from "./shop-exit-timeline";
 import { tailHref } from "./tail-link";
 import { fmt, monthDay, shortDate } from "./ui/format";
+import { LIKELY_LABEL } from "./ui/listed-doubt";
 
 export interface ReportedWord {
   word: string;
@@ -42,6 +44,8 @@ export interface ReportedWord {
 interface NewlyEquippedPageProps {
   site: SiteConfig;
   installs: RecentInstall[];
+  /** Tails of `installs` that our list alone counts (listOnlyOf). */
+  likelyTails?: readonly string[];
   /** Sheet listings our own check has not confirmed. Rendered apart from
    * `installs` and never counted; empty on every tenant without a sheet. */
   reported?: ReportedInstall[];
@@ -126,16 +130,20 @@ export const SHOP_EXIT_DATE_NOTE =
 
 /** What a row's date is, for every row: the listing's day, whichever source
  * listed it, and often days before our own check read Starlink on it. */
-export const FOUND_DATE_NOTE = "Dates are the day each aircraft joined our list.";
+export const FOUND_DATE_NOTE =
+  "Dates are the day each aircraft joined our list, which can be before or after its antenna went on.";
 
 function InstallRow({
   site,
   install,
+  likely,
   first,
   airlineName,
 }: {
   site: SiteConfig;
   install: RecentInstall;
+  /** Our list alone counts it. */
+  likely: boolean;
   first?: FirstFlight;
   airlineName: string;
 }) {
@@ -157,7 +165,11 @@ function InstallRow({
         <TailName site={site} row={install} tone="text-accent" />
         <span className="text-xs text-secondary">{aircraftName(install.Aircraft)}</span>
         {operator && <span className="text-xs text-muted hidden sm:inline">{operator}</span>}
-        {listed && <span className="text-xs text-secondary">{PROVIDER_LABEL.starlink_listed}</span>}
+        {(listed || likely) && (
+          <span className="text-xs text-secondary">
+            {listed ? PROVIDER_LABEL.starlink_listed : LIKELY_LABEL}
+          </span>
+        )}
         {found && (
           <span className="text-xs text-muted tabular-nums ml-auto">Found {shortDate(found)}</span>
         )}
@@ -172,8 +184,10 @@ function InstallRow({
         // the tail equipped, not when the antenna went on, so the true first
         // flight is often unknowable. Same wording the syndicated feed uses.
         <div className="text-xs text-muted mt-1">
-          {listed ? "First flight we saw since the listing" : "First seen flying Starlink"}:{" "}
-          <span className="font-mono text-secondary">{firstFlightLabel(first)}</span>,{" "}
+          {listed || likely
+            ? "First flight we saw since the listing"
+            : "First seen flying Starlink"}
+          : <span className="font-mono text-secondary">{firstFlightLabel(first)}</span>,{" "}
           {monthDay(dayOf ? dayOf(first.departed_at) : first.departed_at)}
         </div>
       )}
@@ -293,6 +307,7 @@ export const FRESH_TITLE = "New on the community sheet";
 export default function NewlyEquippedPage({
   site,
   installs,
+  likelyTails = [],
   reported,
   reportedWords = {},
   likely,
@@ -306,6 +321,7 @@ export default function NewlyEquippedPage({
   const grouped = airlines
     .map((a) => ({ cfg: a, rows: installs.filter((i) => i.airline === a.code) }))
     .filter((g) => g.rows.length > 0);
+  const firstLikely = installs.find((i) => likelyTails.includes(i.TailNumber));
   // One cap for both lists: reportedWords (server/app.ts) covers these rows alone.
   const shown = reported?.slice(0, REPORTED_PANEL_ROWS) ?? [];
   const fresh = shown.filter((r) => r.first_day);
@@ -380,6 +396,7 @@ export default function NewlyEquippedPage({
                     site={site}
                     key={r.TailNumber}
                     install={r}
+                    likely={likelyTails.includes(r.TailNumber)}
                     first={firstFlights[r.TailNumber]}
                     airlineName={g.cfg.name}
                   />
@@ -390,6 +407,8 @@ export default function NewlyEquippedPage({
           <p className="text-xs text-muted mt-4">
             {FOUND_DATE_NOTE}
             {installs.some((i) => shopExitTimelineOf(i)) && <> {SHOP_EXIT_DATE_NOTE}</>}
+            {firstLikely &&
+              ` "Likely" marks an aircraft that is on our list and that we can't confirm: ${siteShowsAircraftNotWifi(AIRLINES[firstLikely.airline])}.`}
             {site.features.methodologyPage && (
               <>
                 {" "}

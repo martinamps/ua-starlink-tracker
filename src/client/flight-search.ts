@@ -1,4 +1,4 @@
-import { type AheadNote, oldReadNote, yesAhead } from "../airlines/ahead-shares";
+import { type AheadNote, yesAhead } from "../airlines/ahead-shares";
 /**
  * Browser behavior for every FlightSearchForm (see its header for the modes).
  * Permalink forms normalize the typed number with the router's own rules and
@@ -14,6 +14,13 @@ import {
 } from "../airlines/flight-input";
 import { isPartnerNumber } from "../airlines/partner-numbers";
 import { sisterLinkAttr } from "../airlines/sister-links";
+import {
+  type WireUnseenRoute,
+  oddsIfRight,
+  unseenRouteLead,
+  unseenRouteOf,
+  unseenRouteRest,
+} from "../components/check-flight/unseen";
 import { longDate, probLabel, shareLabel, shortDate, wholeDates } from "../components/ui/format";
 import {
   type AirportReader,
@@ -128,6 +135,8 @@ export interface CheckAnyBody {
   listing?: { note: string };
   /** Every leg of the date, on a yes or no that isn't for all of them. */
   legs?: WireDayLeg[];
+  /** As CheckFlightBody's. */
+  leg?: WireUnseenRoute;
   /** The planes it names that the sheet lists and our checks don't confirm. */
   not_confirmed?: CheckFlightBody["not_confirmed"];
 }
@@ -235,7 +244,8 @@ export function checkAnyHtml(
   d: CheckAnyBody,
   community: boolean,
   tracked: string[] = [],
-  flightShaped = false
+  flightShaped = false,
+  date = ""
 ): string {
   if (d.error) {
     const said = plainError(d, tracked);
@@ -256,6 +266,13 @@ export function checkAnyHtml(
     return `<span class="${stated[1]}">${stated[0]}</span> · ${esc(d.airline || "")} · ${esc(plainWords(rest))} (${links})`;
   }
   const { label, cls } = verdictLabel(d);
+  const gone = unseenRouteOf(d.leg);
+  if (gone) {
+    const daysOut = (Date.parse(date) - Date.parse(localDay(0))) / 86_400_000;
+    const ifRight = oddsIfRight(daysOut, d.probability);
+    const lead = unseenRouteLead("this flight number", gone, Math.floor(Date.now() / 1000));
+    return `<span class="${cls}">${esc(label)}</span> · ${esc(d.airline || "")} · ${esc(`${lead}. ${unseenRouteRest(gone, ifRight)}`)}`;
+  }
   const ahead = hubYesAhead(d);
   return `<span class="${cls}">${esc(label)}</span> · ${esc(d.airline || "")} · ${sentence}${ahead ? `${sentence.endsWith(".") ? "" : "."} ${wholeDates(esc(ahead.brief))}` : ""}${d.partner_note ? ` ${esc(d.partner_note)}` : ""}`;
 }
@@ -271,13 +288,15 @@ export interface AnswerLead {
   odds?: string;
 }
 
-/** How far to trust a yes given hours ahead, for the airline measured, or from
+/** The airlines with figures of their own (hasAheadShares), as the API names them. */
+const AHEAD_CODES: Record<string, string> = { "United Airlines": "UA", "Alaska Airlines": "AS" };
+
+/** How far to trust a yes given hours ahead, for the airlines measured, or from
  * a schedule read long ago, for any. */
 function hubYesAhead(d: CheckAnyBody): AheadNote | null {
   if (d.hasStarlink !== true || !Array.isArray(d.flights)) return null;
   const flights = d.flights.map((f) => ({ ...f, last_updated: d.schedule_read_at }));
-  const told = d.airline === "United Airlines" ? yesAhead : oldReadNote;
-  return told(flights, Math.floor(Date.now() / 1000));
+  return yesAhead(AHEAD_CODES[d.airline ?? ""], flights, Math.floor(Date.now() / 1000));
 }
 
 /** A date that is over without a yes or no: no odds, which are for a flight to come. */
@@ -321,10 +340,10 @@ function verdictLabel(d: CheckAnyBody): AnswerLead {
     const likely =
       (d.airline === "Alaska Airlines" || d.airline === "Hawaiian Airlines") &&
       d.confidence === "likely";
-    const yes = hubYesAhead(d)?.unsure
-      ? "Starlink planned"
-      : probably
-        ? "Probably Starlink"
+    const yes = probably
+      ? "Probably Starlink"
+      : hubYesAhead(d)?.unsure
+        ? "Starlink planned"
         : likely
           ? "Likely Starlink"
           : "Starlink";
@@ -339,7 +358,9 @@ function verdictLabel(d: CheckAnyBody): AnswerLead {
   }
   const flown = d.flown && FLOWN_LABEL[d.flown.answer];
   if (flown) return { label: flown, cls: "text-muted" };
-  if (d.last_seen !== undefined) return { label: "Not sure yet", cls: "text-muted" };
+  if (d.last_seen !== undefined || d.leg?.not_seen_since) {
+    return { label: "Not sure yet", cls: "text-muted" };
+  }
   // Every plane that can fly the number has it, whichever one is assigned.
   if (p !== null && p >= 1 && d.confidence === "type" && !d.airline_count) {
     return { label: "Starlink", cls: "text-success" };
@@ -485,7 +506,7 @@ export function checkAnyAnswerHtml(
 ): string {
   const malformed = shapeHint(typed, print.example);
   return (
-    checkAnyHtml(d, print.community, print.tracked, malformed === "") +
+    checkAnyHtml(d, print.community, print.tracked, malformed === "", date) +
     (d.error ? malformed : numberNoteHtml(print.notes, typed)) +
     checkPageLink(d, print.pages, typed, date) +
     (print.community ? "" : checkPageShare(d, print.pages, typed, date, ownAddress))

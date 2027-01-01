@@ -277,6 +277,19 @@ describe("the stored rows behind it", () => {
     expect(departures[0].swap).toMatchObject({ from: "N2BB", to: "N1AA", change: "gained" });
   });
 
+  test("a change to or from a plane we never verified says which one that is", () => {
+    const swapOf = (to: Partial<AssignmentLogRow>, from: Partial<AssignmentLogRow>) =>
+      flownDepartures(
+        [row(to), row({ tail_number: "N2BB", first_seen: 800_000, last_seen: 850_000, ...from })],
+        describeTail
+      ).departures[0].swap;
+    const unverified = { starlink_unverified: true as const };
+    expect(swapOf(unverified, { starlink: 0 })).toMatchObject({ change: "gained", probably: "to" });
+    expect(swapOf({}, unverified)).toMatchObject({ change: "same", probably: "from" });
+    expect(swapOf(unverified, unverified)).toMatchObject({ change: "same", probably: "both" });
+    expect(swapOf({}, {})).not.toHaveProperty("probably");
+  });
+
   test("an ICAO and an IATA spelling of one airport are one departure", () => {
     const { departures } = flownDepartures(
       [row({}), row({ departure_airport: "KDEN", tail_number: "N2BB", last_seen: 990_000 })],

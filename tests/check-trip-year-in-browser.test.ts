@@ -47,7 +47,7 @@ browserDescribe(import.meta.path, NO_CHROMIUM, "the year on the booking checker'
     await closeBrowser(browser);
     server?.stop(true);
     db?.close();
-  });
+  }, 40_000);
 
   /** Each row's line ("UA1 · Jan 5, 2026 · SFO → EWR") for `text`, pasted in
    * Los Angeles at `at`. */

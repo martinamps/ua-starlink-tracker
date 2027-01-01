@@ -151,7 +151,7 @@ browserDescribe(import.meta.path, NO_CHROMIUM, "a browser Playwright launches", 
     browser ??= await chromium.launch({ executablePath: CHROMIUM ?? undefined, timeout: 30_000 });
     return browser;
   };
-  afterAll(() => closeBrowser(browser));
+  afterAll(() => closeBrowser(browser), 40_000);
 
   test("a page's navigation and its own fetch are both refused", async () => {
     const context = await (await launched()).newContext();

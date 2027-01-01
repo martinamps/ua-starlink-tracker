@@ -199,12 +199,14 @@ describe("the pace graph on Alaska's chart", () => {
     expect(fromValue).toBe(171);
     expect(endValue).toBeLessThanOrEqual(379);
     expect(model.chartNow?.point).toEqual([fromMs, 171]);
-    // The dashed line crosses each target in the month its row gives.
-    const months = s.projections.map((p) => p.projectedMonth);
-    expect(months).not.toContain(null);
-    expect(months).toEqual(
-      s.projections.map((p) => monthKey(fromMs + ((p.targetCount - fromValue) / 10.9) * MONTH_MS))
-    );
+    // The dashed line crosses each target within the months its row gives.
+    for (const p of s.projections) {
+      const crossed = monthKey(fromMs + ((p.targetCount - fromValue) / 10.9) * MONTH_MS);
+      const { from, to } = p.projectedMonths ?? { from: "", to: "" };
+      expect(from <= crossed && crossed <= (to as string), `${from}, ${crossed}, ${to}`).toBe(true);
+    }
+    // 208 to go by the end of 2027: short even at 35% over Alaska's pace.
+    expect(s.projections.at(-1)?.verdict).toBe("behind");
   });
 
   test("the page says what the graph starts from", async () => {
@@ -218,12 +220,16 @@ describe("the pace graph on Alaska's chart", () => {
 });
 
 describe("the hub home's Alaska line follows the same lead rule", () => {
+  const LINE = "Per Alaska's own chart, as of Dec 1, 2026.";
+  const home = async (d: Database) =>
+    (await text(d, "/", HUB)).replace(/<[^>]+>/g, "").replace(/\s+/g, " ");
+
   test("while the chart leads, the line gives it", async () => {
-    expect(await text(db, "/", HUB)).toContain("Alaska's own chart counts");
+    expect(await home(db)).toContain(LINE);
   });
 
   test("a tail named after the chart's date leaves the line in place", async () => {
-    expect(await text(later, "/", HUB)).toContain("Alaska's own chart counts");
+    expect(await home(later)).toContain(LINE);
   });
 });
 

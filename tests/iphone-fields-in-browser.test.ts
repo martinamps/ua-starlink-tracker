@@ -88,7 +88,7 @@ browserDescribe(import.meta.path, NO_CHROMIUM, "phone pages as an iPhone shows t
   afterAll(async () => {
     await closeBrowser(browser);
     db?.close();
-  });
+  }, 40_000);
 
   test.each(hosts)(
     "%s: no field is small enough to zoom the page",

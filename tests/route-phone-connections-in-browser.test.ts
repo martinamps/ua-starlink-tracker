@@ -131,7 +131,7 @@ browserDescribe(import.meta.path, NO_CHROMIUM, "connections from a route page on
     await closeBrowser(browser);
     db?.close();
     setSystemTime();
-  });
+  }, 40_000);
 
   test("at 390 px the connections link is in the first screen, before the board", async () => {
     await open(ROUTE, PHONE, async (page) => {

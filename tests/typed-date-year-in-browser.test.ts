@@ -124,7 +124,7 @@ browserDescribe(import.meta.path, NO_CHROMIUM, "a date typed at the turn of the 
     await closeBrowser(browser);
     for (const s of servers) s.stop(true);
     db?.close();
-  });
+  }, 40_000);
 
   /** Types `keys` over the month and day of the form's date at `at` in Los
    * Angeles and sends it: the box before and after, and the address asked. */

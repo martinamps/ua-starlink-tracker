@@ -143,9 +143,12 @@ const DEFS: readonly FreeTermsDef[] = [
     freeFor:
       "members of The British Airways Club or a partner airline's frequent flyer programme, in every cabin",
     need: "A British Airways Club account, which is free to join, or a partner programme's, with its number on the booking before you fly, by a report citing its Wi-Fi pages, checked November 9, 2026. Its own release of March 2026 said free for all customers and named no account",
+    limit:
+      "Only on aircraft with Starlink, and not over countries including China, Russia, India and North Korea, where British Airways says there is no service, as reported on December 27, 2026",
     facts: [
       "https://rewardflightfinder.com/news-and-advice/british-airways-to-roll-out-free-wifi-on-all-flights-with-space-x-s-starlink",
       "https://mediacentre.britishairways.com/news/19032026/british-airways-first-starlink-flight-takes-off-making-the-airline-the-first-in-the-uk-to-launch-the-fastest-wi-fi-in-the-sky",
+      "https://www.aviationwire.jp/archives/357420",
     ],
   },
   {
@@ -194,7 +197,8 @@ const DEFS: readonly FreeTermsDef[] = [
     facts: [
       "https://westjet.mediaroom.com/2025-10-09-SKY-HIGH-STREAMING-ALERT-WestJet-equips-its-100th-aircraft-with-WestJet-Wi-Fi,-presented-by-TELUS,-free-for-WestJet-Rewards-members",
       "https://www.westjet.com/en-ca/help/westjet-wifi",
-      "https://www.westjet.com/en-ca/aircraft",
+      "https://www.westjet.com/en-ca/aircraft/boeing-737-8-max",
+      "https://www.westjet.com/en-ca/aircraft/boeing-737-800-next-generation",
     ],
   },
   {
@@ -202,10 +206,11 @@ const DEFS: readonly FreeTermsDef[] = [
     access: "account",
     freeFor: "Flying Club members",
     need: "A Flying Club account, in any cabin, by its announcement of July 2025",
-    limit: "Only on aircraft with Starlink: one third of the fleet on June 17, 2026, it said",
+    limit:
+      "Only on aircraft with Starlink: all 12 A350s by June 2, 2026, and its other aircraft as they are fitted",
     facts: [
       "https://www.virginatlantic.com/corporate/media/press-releases/wi-fly-virgin-atlantic-becomes-the-first-uk-airline-to-announce-free-fleet-wide-starlink",
-      "https://www.virginatlantic.com/corporate/media/press-releases/game-on-virgin-atlantic-partners-with-sport-24",
+      "https://www.headforpoints.com/2026/06/02/virgin-atlantic-completes-a350-starlink-rollout/",
     ],
   },
   {
@@ -239,7 +244,8 @@ const DEFS: readonly FreeTermsDef[] = [
     slug: "airbaltic",
     access: "no-login",
     freeFor: "passengers, from boarding through the flight",
-    need: "Nothing: no login, by its announcement of February 2025",
+    need: "Nothing: no login required, its page says",
+    limit: "Only on aircraft with Starlink; its page says to check with the crew",
     facts: [
       "https://www.airbaltic.com/en/extra-services/fast-and-free-internet-on-board",
       "https://careers.airbaltic.com/en/news/articles/airbaltic-makes-history-as-the-first-european-airline-to-launch-spacex-s-starlink-in-flight-connectivity",
@@ -287,6 +293,15 @@ const DEFS: readonly FreeTermsDef[] = [
     ],
   },
   {
+    slug: "air-inuit",
+    access: "unstated",
+    freeFor: "passengers on its 737-800 combi between Montréal and Kuujjuaq",
+    need: null,
+    facts: [
+      "https://www.airinuit.com/en/news/air-inuit-introduces-free-high-speed-wi-fi-onboard-its-737-800ng-combi",
+    ],
+  },
+  {
     slug: "flydubai",
     access: "unstated",
     freeFor: "customers on aircraft with Starlink, with no limit on use",
@@ -320,6 +335,13 @@ const DEFS: readonly FreeTermsDef[] = [
     ],
   },
   {
+    slug: "aero",
+    access: "unstated",
+    freeFor: "passengers on all flights",
+    need: null,
+    facts: ["https://aero.com/starlink"],
+  },
+  {
     slug: "air-new-zealand",
     access: "unstated",
     freeFor: "customers on equipped aircraft",
@@ -342,10 +364,10 @@ const DEFS: readonly FreeTermsDef[] = [
     access: "account",
     freeFor: "Safar Flyer members, with no time or data limit",
     need: "A Safar Flyer account, which is free to open, also on board. Other passengers get no access",
-    starts: "First installations in early 2027, on 41 aircraft in all",
+    starts: "First installations in early 2027, on 41 Boeing 737s and 787 Dreamliners in all",
     facts: [
       "https://www.royalairmaroc.com/connectivity",
-      "https://www.moroccoworldnews.com/2026/10/341102/royal-air-maroc-to-equip-41-aircraft-with-starlink-wi-fi-starting-in-2027/",
+      "https://en.yabiladi.com/articles/details/204432/royal-maroc-introduce-free-starlink.html",
     ],
   },
   {

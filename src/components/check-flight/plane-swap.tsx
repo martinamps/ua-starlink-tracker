@@ -13,11 +13,13 @@ const CHANGE_PILL: Record<"gained" | "lost", { tone: Tone; label: string }> = {
  * The answer card already carries the page's one "can be swapped" caveat. */
 function sameLine(swap: PlaneSwap): string | null {
   if (swap.change !== "same") return null;
-  const { from, to, probably } = swap;
+  const { from, to } = swap;
+  const side = swap.probably ?? swap.likely;
+  const word = swap.probably ? "probably" : "likely";
   if (!swap.toStarlink) return `Neither ${from} nor ${to} has Starlink.`;
-  if (probably === "from") return `${to} has Starlink, and ${from} probably does.`;
-  if (probably === "to") return `${from} has Starlink, and ${to} probably does.`;
-  return `Both ${from} and ${to} ${probably ? "probably " : swap.likely ? "likely " : ""}have Starlink.`;
+  if (side === "from") return `${to} has Starlink, and ${from} ${word} does.`;
+  if (side === "to") return `${from} has Starlink, and ${to} ${word} does.`;
+  return `Both ${from} and ${to} ${side ? `${word} ` : ""}have Starlink.`;
 }
 
 /** Every plane in the order the log saw them, the current one last: "N1 first.

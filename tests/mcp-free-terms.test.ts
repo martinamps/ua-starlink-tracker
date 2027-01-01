@@ -83,7 +83,7 @@ describe("who Starlink is free for, in the assistant tools", () => {
 
   for (const [code, host, flight, yes] of [
     ["UA", SITES.united.canonicalHost, "UA1720", "✈️ Yes! Flight "],
-    ["AS", SITES.alaska.canonicalHost, "AS598", "Likely yes — "],
+    ["AS", SITES.alaska.canonicalHost, "AS598", "✈️ Planned, not certain: flight AS598 "],
   ] as const) {
     test(`${code}: a check_flight yes says the held terms, not a plain "free"`, async () => {
       const { text } = await mcpTool(app, host, "check_flight", {

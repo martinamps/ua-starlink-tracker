@@ -241,7 +241,7 @@ describe("Starlink departures are a floor; our polls of listed planes never pric
     expect(answer.aircraft?.basis).toBe("logged");
     const said = answer.aircraft?.sentence ?? "";
     expect(said).toContain(
-      `Planes with Starlink flew 3 of its departures in the ${SIGHTED_DAYS} days since ${formatFactDate(day(-(SIGHTED_DAYS - 1)))}`
+      `Planes that likely have Starlink flew 3 of its departures in the ${SIGHTED_DAYS} days since ${formatFactDate(day(-(SIGHTED_DAYS - 1)))}`
     );
     expect(said).toContain("on both other departures in that time");
     expect(said).not.toContain("MAX 8 is on");
@@ -408,6 +408,7 @@ describe("a poll's Starlink plane is a dated fact on the page", () => {
       aircraftType: "Boeing 737 MAX 8",
       flightNumber: "AS610",
       depDate: departureLocalDate("SEA", at(-1)),
+      likely: true,
     });
     expect(starlinkFlown(AIRLINES.AS, reader(), "AS640")).toBeNull();
   });
@@ -419,7 +420,7 @@ describe("a poll's Starlink plane is a dated fact on the page", () => {
     expect(res.status).toBe(200);
     const text = readableText(await res.text()).replace(/<[^>]+>/g, "");
     expect(text).toContain(
-      `N800AS, a 737 MAX 8 with Starlink, flew AS610 on ${formatFactDate(departureLocalDate("SEA", at(-1)))}.`
+      `N800AS, a 737 MAX 8 that likely has Starlink (listed, not confirmed), flew AS610 on ${formatFactDate(departureLocalDate("SEA", at(-1)))}.`
     );
     expect(text).not.toContain("MAX 8 is on");
   });

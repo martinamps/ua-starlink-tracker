@@ -36,6 +36,7 @@ import {
   SkipTarget,
 } from "../layout";
 import { fmt, formatPillTime } from "../ui/format";
+import { LIKELY_LABEL } from "../ui/listed-doubt";
 import { Pill } from "../ui/tone";
 
 // SSR'ing every fleet row made the homepage a ~5 MB document with thousands of
@@ -270,6 +271,7 @@ export function AircraftList({
   tailPages = false,
   title = "Aircraft with Starlink",
   listedTails,
+  likelyTails,
   readableClock = false,
 }: {
   /** Departure times at the pill's 12px rather than 10px. The hub's only, for
@@ -279,6 +281,9 @@ export function AircraftList({
    * such row carries /fleet's own label, where its airline's check reads
    * Wi-Fi. Absent where no check does. */
   listedTails?: readonly string[];
+  /** Tails that our list alone counts, at an airline whose site never shows
+   * Wi-Fi (listOnlyOf). */
+  likelyTails?: readonly string[];
   /** Every equipped tail, freshest flight data first. */
   aircraft: Aircraft[];
   content: AirlineContent;
@@ -296,6 +301,7 @@ export function AircraftList({
 }) {
   const airlineOf = (p: Aircraft) => airlineByTail[p.TailNumber] || "UA";
   const listedTier = new Set(listedTails);
+  const likely = new Set(likelyTails);
   const readsWifi = (code: string) => !!AIRLINES[code] && verifierReadsWifi(AIRLINES[code]);
   const permalink = permalinker(permalinkAirline, airlineByTail);
   const shown = aircraft.slice(0, AIRCRAFT_LIST_CAP);
@@ -438,6 +444,12 @@ export function AircraftList({
             {shown.map((plane, idx) => {
               const airline = airlineOf(plane);
               const badge = content.rowBadge(plane, airline);
+              const mark =
+                listedTier.has(plane.TailNumber) && readsWifi(airline)
+                  ? PROVIDER_LABEL.starlink_listed
+                  : likely.has(plane.TailNumber)
+                    ? LIKELY_LABEL
+                    : null;
               const flights = flightsByTail[plane.TailNumber] || [];
               const index = searchIndex(flights, AIRLINES[airline]);
               return (
@@ -491,12 +503,12 @@ export function AircraftList({
                       <div className="md:col-span-2 text-xs md:text-sm text-muted mb-3 md:mb-0 pl-5 md:pl-0">
                         {badge && plane.OperatedBy === AIRLINES[airline]?.name
                           ? null
-                          : operatorName(plane.OperatedBy) || "—"}
-                        {listedTier.has(plane.TailNumber) && readsWifi(airline) && (
+                          : operatorName(plane.OperatedBy) || "—"}{" "}
+                        {mark && (
                           // A flex item, so the wrapping pill stays one rounded box.
                           <div className="mt-1 flex">
                             <Pill tone="neutral" wrap>
-                              {PROVIDER_LABEL.starlink_listed}
+                              {mark}
                             </Pill>
                           </div>
                         )}

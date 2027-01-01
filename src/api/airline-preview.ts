@@ -44,21 +44,54 @@ function lastClauseEnd(room: string): number {
 }
 
 /**
+ * Where a sentence may stop early and still be a whole, true one: before a new
+ * clause or a loose modifier. Not at any comma: "every aircraft, including the
+ * older 737-700s, by fall 2027" or "November 18, 2026" says something else, or
+ * nothing, when cut there. In "on all its A350-900s, A330-900s and …" the first
+ * type alone is as true as the list. Each stop is where the match begins.
+ */
+const WHOLE_UP_TO = new RegExp(
+  [
+    "[;:] ",
+    ",? and (?:that|said|was) ",
+    ", (?:when|whose|with|free|to start|starting|installed|investing) ",
+    ", including [^,]+$",
+    "(?<= on all its [^ ,]+), ",
+  ].join("|"),
+  "g"
+);
+
+/** `sentence` where it fits `max`, else the longest whole sentence it opens
+ * with, a full stop put after it, past a quarter of `max`; null for none. */
+function wholeHead(sentence: string, max: number): string | null {
+  if (sentence.length <= max) return sentence;
+  // A stop inside parentheses only separates a list ("(Frontier, Wizz Air, …)").
+  const open = sentence.replace(/\([^()]*\)/g, (list) => "_".repeat(list.length));
+  const at = [...open.matchAll(WHOLE_UP_TO)]
+    .map((m) => m.index)
+    .filter((i) => i < max && i > max / 4)
+    .pop();
+  return at === undefined ? null : `${sentence.slice(0, at)}.`;
+}
+
+/**
  * The longest clean head of `text` within `max`: whole sentences where any
- * fit, else the first sentence up to its last clause (past a third of the
- * room, so the head still says something), else up to a word. A word cut can
- * leave a phrase hanging ("new Airbus and Embraer…"); a clause cut can't.
- * A cut head ends in an ellipsis.
+ * fit, else the part of the first that is a sentence by itself, with what it
+ * says in parentheses left out if only that fits. A first sentence with no
+ * such part is cut at its last clause (past a third of the room, so the head
+ * still says something), else at a word, and ends in an ellipsis.
  */
 export function cutClean(text: string, max: number): string {
   if (text.length <= max) return text;
-  let kept = "";
-  for (const s of text.split(SENTENCE_BREAK)) {
-    const next = kept ? `${kept} ${s}` : s;
-    if (next.length > max) break;
-    kept = next;
+  const [first, ...rest] = text.split(SENTENCE_BREAK);
+  let kept = wholeHead(first, max) ?? wholeHead(first.replace(/ \([^()]*\)/g, ""), max);
+  if (kept) {
+    for (const s of rest) {
+      if (kept.length + 1 + s.length > max) break;
+      kept += ` ${s}`;
+    }
+    return kept;
   }
-  if (kept) return kept;
   const room = text.slice(0, max - 1);
   const clause = lastClauseEnd(room);
   const word = room.lastIndexOf(" ");
@@ -67,7 +100,8 @@ export function cutClean(text: string, max: number): string {
 }
 
 /** The summary as a preview shows it: cut clean, and dated by the page's own
- * source stamp where the part that fits names no year. */
+ * source stamp where the part that fits names no year. A whole sentence without
+ * the stamp beats a broken one with it. */
 export function previewDescription(
   summary: string,
   stamp: { label: string; date: string },
@@ -77,7 +111,8 @@ export function previewDescription(
   if (YEAR.test(whole)) return whole;
   const label = stamp.label.charAt(0).toUpperCase() + stamp.label.slice(1);
   const dated = ` ${label} ${formatFactDate(stamp.date)}.`;
-  return `${cutClean(summary, max - dated.length)}${dated}`;
+  const head = cutClean(summary, max - dated.length);
+  return head.endsWith("…") && !whole.endsWith("…") ? whole : `${head}${dated}`;
 }
 
 /** The pill's words past its stage, for the picture's caption under that

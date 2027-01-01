@@ -166,7 +166,7 @@ function datedFlightShareAnswer(
   // An answer likely enough to change is no bare yes or no (ahead-shares.ts).
   const notFinal = answer.ahead?.unsure
     ? (
-        { yes: "Planned", probably: "Planned", no: "Not so far" } as Partial<
+        { yes: "Planned", probably: "Planned", likely_yes: "Planned", no: "Not so far" } as Partial<
           Record<typeof answer.tone, string>
         >
       )[answer.tone]
@@ -174,6 +174,7 @@ function datedFlightShareAnswer(
   const figure =
     notFinal ??
     (answer.noLegs ? null : shape.figure) ??
+    (dated.body.leg?.not_seen_since ? "Not sure yet" : null) ??
     (legs.length > 0
       ? legs.length === 1
         ? legs[0]
@@ -286,7 +287,7 @@ export function replayShareAnswer(
   const imports = importClause(data, y.imports);
   const sentence = [
     `${airline} aircraft listed with Starlink: ${fmt(y.atCue)} on ${from}, ${fmt(y.atEnd)} ${today ? "today," : "on"} ${to}.`,
-    "Each one lights on the day this tracker first listed it.",
+    "Each one lights on the day it joined this tracker's list.",
     imports ? `Not every listing is an install: ${imports}, fitted earlier.` : "",
     y.undated > 0 ? `${fmt(y.undated)} with no listing date count as today's.` : "",
   ]

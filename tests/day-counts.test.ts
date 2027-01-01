@@ -779,7 +779,7 @@ function onFirstCount(db: Database, then: () => void): () => boolean {
   const query = db.query;
   let fired = false;
   db.query = function (this: Database, sql: string) {
-    if (!fired && /\bFROM starlink_planes\b/.test(sql)) {
+    if (!fired && /\bCOUNT\(\*\) AS n FROM starlink_planes\b/.test(sql)) {
       fired = true;
       then();
     }

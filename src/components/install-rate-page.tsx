@@ -2,9 +2,11 @@ import type React from "react";
 import { partlyByType } from "../airlines/published-count";
 import { AIRLINES, type SiteConfig, programmeExclusionCaveat } from "../airlines/registry";
 import { formatFactDate, rolloutTimeline } from "../airlines/rollout-facts";
+import type { AirlineChartCount } from "../database/roster";
 import {
   type InstallRateStats,
   MIN_PROJECTED_PACE,
+  PACE_ERROR,
   type TargetProjection,
   type TargetVerdict,
 } from "../utils/install-rate";
@@ -18,8 +20,10 @@ import {
   lateListingSentence,
   measuredPaceText,
   nearestPaceGap,
+  paceCondition,
   paceWindowSpan,
   paceWindowText,
+  projectedWords,
 } from "./charts/rollout-math";
 import { type CiteStat, CiteThis } from "./cite-this";
 import type { Link } from "./layout";
@@ -43,7 +47,7 @@ import {
   stoodAtDeadline,
   storedDeadlineTarget,
 } from "./target-words";
-import { fmt, monthYear, pct, probLabel } from "./ui/format";
+import { fmt, pct, probLabel } from "./ui/format";
 import { Pill, type Tone } from "./ui/tone";
 
 export interface AirlineInstallRate {
@@ -62,6 +66,9 @@ export interface AirlineInstallRate {
   /** The tenant's own page, where the count spans a partner known by aircraft
    * type: the count's two parts, each named for what it is. */
   headlineParts?: string | null;
+  /** The hub's page, while the airline's own chart leads the aircraft it
+   * operates (rowLead): the section opens with that figure, ours after it. */
+  chartLead?: { own: AirlineChartCount; ours: string; withPartners: string | null } | null;
   stats: InstallRateStats;
 }
 
@@ -82,6 +89,8 @@ interface InstallRatePageProps {
 const VERDICT_TONE: Record<TargetVerdict, { label: string; tone: Tone }> = {
   reached: { label: "Reached", tone: "success" },
   on_track: { label: "On track", tone: "success" },
+  // The target's date falls among the months our pace spans.
+  too_close: { label: "Too close to call", tone: "warn" },
   behind: { label: "Behind pace", tone: "danger" },
   no_data: { label: "Too early to call", tone: "warn" },
   // No verdict on the airline: the row says what our count was on the day.
@@ -97,7 +106,7 @@ function verdictPill(p: TargetProjection): { label: string; tone: Tone } {
     : VERDICT_TONE[p.verdict];
 }
 
-/** A month of ours is never stated flat: it is the measured pace carried
+/** Months of ours are never stated flat: they are the measured pace carried
  * forward, so the pace and the months it was measured over sit beside it.
  * Once the target's day is over the row gives our count for that day (the
  * stored one, or a read-back said as one) and how far it was from the
@@ -127,11 +136,11 @@ export function targetStatus(
   }
   const togo = `${fmt(p.remaining)} to go${over ? " now" : ""}`;
   const parts = stood ? [due, stood, togo] : [due, togo];
-  const pace = measuredPaceText(stats);
-  if (p.projectedMonth && pace) {
-    parts.push(`reached in ${monthYear(p.projectedMonth)} if ${pace} holds`);
-  } else if (p.beyondHorizon && pace) {
-    parts.push(`more than four years out at ${pace}`);
+  const condition = paceCondition(stats);
+  if (p.projectedMonths && condition) {
+    parts.push(`reached ${projectedWords(p.projectedMonths)} ${condition}`);
+  } else if (p.beyondHorizon && condition) {
+    parts.push(`more than four years out at ${measuredPaceText(stats)}`);
   }
   return parts.join(" · ");
 }
@@ -234,18 +243,39 @@ function AirlineSection({ a }: { a: AirlineInstallRate }) {
       {/* The one sentence to quote, dated with THIS airline's own stamp: on the
           hub, one shared date once post-dated a stale airline by four months. */}
       <p id={statId} className="mb-4 text-sm text-secondary">
-        As of {a.asOfDate}, <StatInline n={stats.equipped} /> of <StatInline n={stats.total} />{" "}
-        {a.noun}
-        {/* No share over a count that adds a by-type partner's aircraft. */}
-        {stats.rosterDisagrees || a.headlineParts ? "" : ` (${pct(stats.equipped, stats.total)})`}{" "}
-        have Starlink.
+        {a.chartLead ? (
+          <>
+            As of {formatFactDate(a.chartLead.own.asOf)},{" "}
+            <StatInline n={a.chartLead.own.connected} /> of <StatInline n={a.chartLead.own.total} />{" "}
+            {a.noun} ({pct(a.chartLead.own.connected, a.chartLead.own.total)}) have Starlink, by{" "}
+            {a.shortName}
+            's own chart. {a.chartLead.ours}
+            {a.chartLead.withPartners && ` ${a.chartLead.withPartners}`}
+          </>
+        ) : (
+          <>
+            As of {a.asOfDate}, <StatInline n={stats.equipped} /> of <StatInline n={stats.total} />{" "}
+            {a.noun}
+            {/* No share over a count that adds a by-type partner's aircraft. */}
+            {stats.rosterDisagrees || a.headlineParts
+              ? ""
+              : ` (${pct(stats.equipped, stats.total)})`}{" "}
+            have Starlink.
+          </>
+        )}
         {a.headlineParts && ` That is ${a.headlineParts}.`}
         {stats.chartCount && (
           <>
             {" "}
-            {stats.chartCount.per}'s own chart of {formatFactDate(stats.chartCount.asOf)} counts{" "}
-            <StatInline n={stats.chartCount.connected} /> of {fmt(stats.chartCount.total)}, aircraft
-            no source names by tail included; the targets below are measured on it.
+            {a.chartLead ? (
+              "The targets below are measured on its chart, aircraft no source names by tail included."
+            ) : (
+              <>
+                {stats.chartCount.per}'s own chart of {formatFactDate(stats.chartCount.asOf)} counts{" "}
+                <StatInline n={stats.chartCount.connected} /> of {fmt(stats.chartCount.total)},
+                aircraft no source names by tail included; the targets below are measured on it.
+              </>
+            )}
             {stats.paceMonthly === null &&
               ` We hold no earlier chart of ${stats.chartCount.per}'s from one to four months before it, so no pace is measured${withUncalled(" and", stats)}.`}
             {stats.paceBasis &&
@@ -393,8 +423,8 @@ function wholeFleetTarget(stats: InstallRateStats): TargetProjection | null {
 const WHEN_ANSWER_AIRLINES: ReadonlySet<string> = new Set(["UA"]);
 
 /** The traveller's question and its answer in one sentence: the airline's own
- * target with its source, then the month our measured pace reaches it. The
- * month follows targetStatus's rule: none where the counts disagree or the
+ * target with its source, then the months our measured pace reaches it in. They
+ * follow targetStatus's rule: none where the counts disagree or the
  * pace can't be carried forward, and then the target stands alone. */
 export function whenAnswer(
   a: Pick<AirlineInstallRate, "code" | "shortName" | "stats">
@@ -403,19 +433,17 @@ export function whenAnswer(
   const p = wholeFleetTarget(a.stats);
   if (!p) return null;
   const programme = AIRLINES[a.code]?.freeForMembersOf;
-  const pace = measuredPaceText(a.stats);
-  const month =
-    p.rosterDisagrees || p.remaining === 0
-      ? null
-      : p.projectedMonth && pace
-        ? `our count reaches the whole fleet in ${monthYear(p.projectedMonth)} if ${pace} holds`
-        : null;
+  const condition = paceCondition(a.stats);
+  const months =
+    p.projectedMonths && condition
+      ? `our count reaches the whole fleet ${projectedWords(p.projectedMonths)} ${condition}`
+      : null;
   // Once the target's day is over the airline's statement is in the past
   // tense, by the date alone, whether or not we hold a count for that day.
-  // Our count for the day follows it where we hold one; the month, if any,
+  // Our count for the day follows it where we hold one; the months, if any,
   // after.
   const stood = stoodAtDeadline(p, a.shortName);
-  const ours = [stood, stood ? reachedSince(p) : null, month]
+  const ours = [stood, stood ? reachedSince(p) : null, months]
     .filter(Boolean)
     .map((part) => `; ${part}`)
     .join("");
@@ -524,7 +552,10 @@ export default function InstallRatePage({
           {airlines.some((a) => a.stats.paceBasis)
             ? "; where it is an airline's own count, that count's rise between two of its charts, named beside it"
             : ""}
-          . A month given for a target is that pace carried forward unchanged, not a forecast: no
+          . The months given for a target are that pace carried forward {probLabel(PACE_ERROR)}{" "}
+          faster and {probLabel(PACE_ERROR)} slower; "Too close to call" means the target's date
+          falls between the two. United's installs of June to December 2026 ran about that far from
+          the pace, on average, over the next one to three months. The months are not a forecast: no
           finish date of ours has been tested against past installs.
           {site.features.methodologyPage && (
             <>

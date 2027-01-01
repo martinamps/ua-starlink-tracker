@@ -3,17 +3,17 @@
  * publishes carrier-reported per-flight data (~2-month lag) with the tail that
  * actually flew every UA-marketed domestic flight, including the regionals
  * that don't report anywhere else. We keep aggregates only — per-operator
- * active-tail counts, per-tail departure counts, per-route departures — and
- * emit fleet-delta metrics vs united_fleet. Shadow only: nothing here feeds
- * the serving path. Domestic-only caveat: widebodies barely appear. The tail
- * and route tables have no readers yet — they back the planned route-share
- * denominator and parked-tail audits.
+ * active-tail counts, per-tail departure counts, per-route departures, and
+ * who flew each flight number (read by database/outside-operators.ts) — and
+ * emit fleet-delta metrics vs united_fleet. Domestic-only caveat: widebodies
+ * barely appear, and a number flown only abroad not at all.
  */
 
 import type { Database } from "bun:sqlite";
 import { rmSync } from "node:fs";
 import {
   bodyClassOf,
+  btsFlightsHeld,
   getBtsIngestedMonths,
   metaJobStamps,
   replaceBtsMonth,
@@ -73,6 +73,7 @@ export async function aggregateBtsCsv(lines: LineSource): Promise<BtsMonthAggreg
   const operators = new Map<string, { flights: number; performed: number; tails: Set<string> }>();
   const tails = new Map<string, { op_carrier: string; departures: number }>();
   const routes = new Map<string, number>();
+  const flights = new Map<string, BtsMonthAggregates["flights"][number]>();
   let rows = 0;
 
   for await (const line of lines) {
@@ -103,6 +104,16 @@ export async function aggregateBtsCsv(lines: LineSource): Promise<BtsMonthAggreg
     if (tail) op.tails.add(tail);
     operators.set(opCarrier, op);
 
+    // Cancelled ones too: they say as well who was to fly the number.
+    const number = Number(get("Flight_Number_Marketing_Airline"));
+    if (number > 0) {
+      const flight_number = `UA${number}`;
+      const key = `${flight_number}|${opCarrier}`;
+      const f = flights.get(key) ?? { flight_number, op_carrier: opCarrier, flights: 0 };
+      f.flights++;
+      flights.set(key, f);
+    }
+
     if (tail && !cancelled) {
       // First-seen operator wins for tails transferred between operators mid-month.
       const t = tails.get(tail) ?? { op_carrier: opCarrier, departures: 0 };
@@ -129,6 +140,7 @@ export async function aggregateBtsCsv(lines: LineSource): Promise<BtsMonthAggreg
       const [origin, dest] = key.split("-");
       return { origin, dest, performed };
     }),
+    flights: [...flights.values()],
   };
 }
 
@@ -196,7 +208,9 @@ export async function runBtsSync(db: Database, deps: BtsSyncDeps = {}): Promise<
       span.setTag("job.type", "background");
       const airlineTag = normalizeAirlineTag("UA");
       const loadMonth = deps.loadMonth ?? downloadMonth;
-      const ingested = new Set(getBtsIngestedMonths(db));
+      const stored = getBtsIngestedMonths(db);
+      // A month stored before we kept its flight numbers is read once more, the newest alone.
+      const ingested = new Set(btsFlightsHeld(db) ? stored : stored.slice(1));
 
       let failedMonths = 0;
       for (const { year, month } of candidateMonths(new Date())) {

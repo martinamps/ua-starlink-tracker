@@ -86,7 +86,7 @@ function notice(config: CheckFlightConfig): void {
 }
 
 /** Keep this flight, and what its answer just said, in this browser. */
-function remember(config: CheckFlightConfig, shown: Shown): void {
+function remember(config: CheckFlightConfig, { headline, ...seen }: Shown): void {
   const keep = () =>
     rememberCheck(
       browserStore(),
@@ -95,13 +95,8 @@ function remember(config: CheckFlightConfig, shown: Shown): void {
         d: config.date,
         o: config.leg?.origin,
         a: config.leg?.destination,
-        h: shown.headline,
-        seen: {
-          tone: shown.tone,
-          firm: shown.firm,
-          tails: shown.tails,
-          ...(shown.odds ? { odds: shown.odds } : {}),
-        },
+        h: headline,
+        seen,
       },
       Math.floor(Date.now() / 1000)
     );

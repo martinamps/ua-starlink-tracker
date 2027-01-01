@@ -59,6 +59,7 @@ interface PageProps {
   recentInstalls?: RecentInstall[];
   /** Counted tails the tier rule calls "listed"; the aircraft list marks them as /fleet does. */
   listedTails?: readonly string[];
+  likelyTails?: readonly string[];
   flightsByTail?: Record<string, Flight[]>;
   airportDepartures?: AirportDepartures;
   /** An airport's page where it indexes, else null (plain text). */
@@ -269,6 +270,7 @@ export default function Page({
   perAirlineStats,
   recentInstalls,
   listedTails,
+  likelyTails,
   flightsByTail = {},
   airportDepartures,
   airportHref,
@@ -413,6 +415,7 @@ export default function Page({
         aircraft={aircraft}
         content={content}
         listedTails={listedTails}
+        likelyTails={likelyTails}
         airlineByTail={airlineByTail}
         flightsByTail={flightsByTail}
         permalinkAirline={airline}

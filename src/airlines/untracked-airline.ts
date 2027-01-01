@@ -57,9 +57,9 @@ const OWN_CHECKS: Readonly<Record<string, OwnCheck>> = {
     text: "Air Canada's Wi-Fi page has a tool that shows whether Wi-Fi is available on a flight in the next five days. The page does not say the tool tells Starlink from Air Canada's other Wi-Fi.",
     source: {
       label: "Air Canada: Wi-Fi onboard",
-      url: "https://www.aircanada.com/ca/en/aco/home/fly/onboard/wi-fi.html",
+      url: "https://www.aircanada.com/ca/en/aco/home/fly/onboard/in-flight-entertainment-and-connectivity.html#wifi",
     },
-    checked: "2026-11-25",
+    checked: "2026-12-31",
   },
 };
 
@@ -118,16 +118,17 @@ export interface UntrackedAirlineInfo {
 
 /** The current fact with the latest date, a source-dated one before a merely
  * checked one of the same day, and the brand's own words before the group's of
- * the same day and kind. In a group entry only facts that speak for the brand
- * whose code the flight carries, or for the whole group, compete; under the
- * entry's own code the group's newest fact answers where that brand has none,
- * and under another brand's code nothing does. */
+ * the same day and kind. A `sideNote` never competes. In a group entry only
+ * facts that speak for the brand whose code the flight carries, or for the
+ * whole group, compete; under the entry's own code the group's newest fact
+ * answers where that brand has none, and under another brand's code nothing
+ * does. */
 function newestCurrentFact(
   entry: AirlineFactsEntry,
   iata: string,
   ownOnly: boolean
 ): RolloutFact | null {
-  const current = entry.facts.filter((f) => !f.superseded);
+  const current = entry.facts.filter((f) => !f.superseded && !f.sideNote);
   const ownBrand = current.filter((f) => !f.brands || f.brands.includes(iata));
   const pool = ownBrand.length > 0 || ownOnly ? ownBrand : current;
   const rank = (f: RolloutFact) =>

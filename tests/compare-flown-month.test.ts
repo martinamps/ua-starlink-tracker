@@ -183,9 +183,15 @@ describe("the comparison", () => {
     expect(await drawn("IAH", "JAN")).toContain(esc(JACKSON));
     expect(await drawn("IAH", "JAN")).not.toContain("No United nonstop");
     expect(await drawn("SFO", "FAI")).toContain("No United nonstop");
-    // The planner says it only of airports the tables place, Natchez too.
+    // Natchez too, an airport that no flight on record names.
+    const natchez = { origin: "IAH", destination: "HEZ" };
+    const itinerary = async () =>
+      (await mcpTool(app, host, "plan_starlink_itinerary", natchez)).text;
+    expect(await drawn("IAH", "HEZ")).toContain("No United Airlines flights on record");
+    expect(await itinerary()).not.toContain(JACKSON);
     flew("2026-10", "HEZ", "IAH", 26);
     expect(await drawn("IAH", "HEZ")).toContain(esc(JACKSON));
+    expect(await itinerary()).toContain(JACKSON);
 
     for (const tool of ["plan_starlink_itinerary", "predict_route_starlink"]) {
       const ask = async (origin: string, destination: string) =>

@@ -350,6 +350,11 @@ export function recordUnitedCheckHeld(job: UnitedCheckJob, cls: JobCheckClass): 
   });
 }
 
+/** The check ended as a known refusal (isKnownRefusal in united-verdict.ts). */
+export function recordUnitedCheckRefused(job: UnitedCheckJob): void {
+  metrics.increment(COUNTERS.UNITED_CHECK_REFUSED, { job, airline: normalizeAirlineTag("UA") });
+}
+
 /**
  * Tails one of the two jobs is deciding on or reading right now, in this
  * process. A check's log row is written only when the page has loaded, so for

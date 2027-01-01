@@ -52,6 +52,7 @@ import { type AssignmentLogRow, flagReadAt } from "../database/assignment-log";
 import { toIata } from "../utils/airport-code";
 import { airportTimezone } from "../utils/airport-tz";
 import type { RequestContext, ScopedReader } from "./context";
+import { swapSide } from "./plane-swap";
 import { heldOf, withListedOnly } from "./watch";
 
 const flag = (starlink: number | null): boolean | null =>
@@ -92,6 +93,10 @@ function swapOf(
   const departure = record.departure_time;
   const from = departure !== null && flagReadAt(first) <= departure ? flag(first.starlink) : null;
   const to = readOnFlightDay(record, departure) ? flag(record.starlink) : null;
+  const probably = swapSide(
+    !!from && !!first.starlink_unverified,
+    !!to && !!record.starlink_unverified
+  );
   return {
     from: first.tail_number,
     between,
@@ -99,6 +104,7 @@ function swapOf(
     seenAt: record.first_seen,
     zone,
     toStarlink: to === true,
+    ...(probably ? { probably } : {}),
     fromStarlink: from,
     change: changeOf(from, to),
     leg,

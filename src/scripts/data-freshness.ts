@@ -7,6 +7,7 @@ import {
   lastUpdatedOwner,
 } from "../airlines/registry";
 import { FR24_UPCOMING_CAP } from "../api/flightradar24-api";
+import { settleCountedDates } from "../database/counted-dates";
 import {
   conflictingReadingTails,
   equippedCountsByAirline,
@@ -15,6 +16,7 @@ import {
 import { type DayCountState, dayCountStates, recordDayCounts } from "../database/day-counts";
 import { unitedRefusesUs } from "../database/source-health";
 import { scheduleReadRow } from "../database/sql/fragments";
+import { DAY_SEC } from "../database/sql/windows";
 import { recordYearClose } from "../database/year-close";
 import {
   GAUGES,
@@ -181,9 +183,6 @@ export function emitDataFreshness(db: Database, queries = FRESHNESS_QUERIES): vo
     try {
       const rows = db.query(sql).all() as Array<{ airline: string; ts: number | null }>;
       for (const row of rows) {
-        // One check a day is the pace we chose while united.com refuses us, not
-        // a verifier that stopped; source.quiet says the site doesn't answer.
-        if (job === "verifier" && row.airline === "UA" && unitedRefusesUs(db)) continue;
         let ts = row.ts;
         if (ts == null) {
           // GROUP BY queries skip airlines with no rows. Fixed-airline queries
@@ -193,7 +192,11 @@ export function emitDataFreshness(db: Database, queries = FRESHNESS_QUERIES): vo
           else if (job === "faa_registry" || job === "adsb_sweep" || job === "sheet_scrape") ts = 0;
           else continue;
         }
-        const ageSec = Math.max(0, now - ts);
+        // One check a day is the pace we chose while united.com refuses us, so
+        // the age then counts from when the next check is due: 0 until that
+        // moment, and rising like any other pipeline's if the check is late.
+        const daily = job === "verifier" && row.airline === "UA" && unitedRefusesUs(db);
+        const ageSec = Math.max(0, now - ts - (daily ? DAY_SEC : 0));
         // dataset mirrors job: DD monitors/dashboards group this gauge by
         // dataset, which read N/A while only job was emitted. job stays so
         // existing series and queries keep working.
@@ -510,6 +513,12 @@ export function startFreshnessEmitter(db: Database): JobHandle {
     intervalMs: EMIT_INTERVAL_MS,
     initialDelayMs: 0,
     run: () => {
+      // First, so the copy stored below holds the dates planes joined on.
+      try {
+        settleCountedDates(db);
+      } catch (err) {
+        logError("Dating the planes that joined the count failed", err);
+      }
       // The day's count is stored on this job's five-minute beat, so the row
       // left at midnight UTC is within minutes of the day's end. Apart from
       // the gauges: neither failing stops the other.

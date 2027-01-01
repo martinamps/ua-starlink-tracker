@@ -84,7 +84,7 @@ describe("MCP check_flight, a listed Alaska mainline tail", () => {
     const db = seeded();
     const { kind, text } = await toolText(db, AS, "AS330");
     expect(kind).toBe("scheduled");
-    expect(text.startsWith("Likely yes — AS330")).toBe(true);
+    expect(text).toStartWith("✈️ Planned, not certain: flight AS330 ");
     expect(text).toContain(TAIL);
     expect(text).toContain("on our list of Starlink aircraft");
     expect(text).toContain(siteShowsAircraftNotWifi(AS));
@@ -109,7 +109,7 @@ describe("MCP check_flight, a listed Alaska mainline tail", () => {
       ],
     });
     expect(kind).toBe("fr24");
-    expect(text.startsWith("Likely yes — AS440")).toBe(true);
+    expect(text).toStartWith("✈️ Planned, not certain: flight AS440 ");
     expect(text).toContain(siteShowsAircraftNotWifi(AS));
     expect(text).not.toMatch(PROMISE);
     db.close();

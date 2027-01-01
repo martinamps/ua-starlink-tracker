@@ -1,8 +1,8 @@
 import {
+  AHEAD_SHARES,
   type AheadNote,
   NO_NOTE_FROM_HOURS,
   noAhead,
-  oldReadNote,
   yesAhead,
 } from "../airlines/ahead-shares";
 /**
@@ -25,7 +25,12 @@ import type { OddsNote } from "../api/odds-note";
 import {
   BOOKING_CHECK,
   type UnseenFlight,
+  type WireUnseenRoute,
+  oddsIfRight,
   unseenLead,
+  unseenRouteLead,
+  unseenRouteOf,
+  unseenRouteRest,
   unseenRule,
 } from "../components/check-flight/unseen";
 import {
@@ -36,12 +41,19 @@ import {
   flightShare,
   fmt,
   monthDay,
+  oddsWithRest,
   probTier,
   utcDayTime,
   wholeDates,
   zonedDeparture,
   zonedIsoDate,
 } from "../components/ui/format";
+import {
+  type ListedDoubt,
+  doubtLegend,
+  doubtWord,
+  sharedDoubt,
+} from "../components/ui/listed-doubt";
 import { TONE_TEXT, type Tone, toneColor } from "../components/ui/tone-classes";
 import type { RouteDropReason, RouteLineMiss, RouteUnread } from "../observability/view-words";
 import { type SeatbackLiveTv, seatbackLiveTv } from "../utils/aircraft-specs";
@@ -85,7 +97,7 @@ interface WireSegment {
   verified_at?: number | null;
 }
 
-interface WireAlternative {
+interface WireAlternative extends ListedDoubt {
   flight_number: string;
   departure_time: number;
   tail_number: string;
@@ -120,14 +132,22 @@ export interface CheckFlightBody {
   message?: string;
   reason?: string;
   error?: string;
-  prediction?: { probability: number; confidence?: string; n_observations?: number };
+  prediction?: {
+    probability: number;
+    confidence?: string;
+    n_observations?: number;
+    /** Those of them still to leave, on the plane down to fly them. */
+    n_planned?: number;
+  };
   /** Whose planes the odds are about, on a number partners may fly too. */
   partner_note?: string;
   flights?: WireFlight[];
   /** Every leg of the date, on a yes or no that isn't for all of them. */
   legs?: WireDayLeg[];
-  /** What the airports asked for matched; "unscoped" where the answer isn't about them. */
-  leg?: { match?: string };
+  /** What the airports asked for matched; "unscoped" where the answer isn't
+   * about them. With the day the number was last seen on the leg, where its
+   * odds aren't this leg's (UnseenRoute). */
+  leg?: { match?: string } & WireUnseenRoute;
   fallback?: { segments?: WireSegment[] };
   /** The scheduled aircraft a type answer names. */
   assignment?: { tail_number?: string | null };
@@ -187,6 +207,29 @@ export function cancelledDoubt(legs: readonly MaybeCancelled[], past = false): s
   return past
     ? "One plane's schedule said so, but another plane may have flown it."
     : "One plane's schedule says so, but another plane may fly it.";
+}
+
+/** The planes a forecast rests on: "the aircraft on 5 recent UA100 flights". Of
+ * the `n` flights, `planned` are still to leave with a plane down to fly them. */
+function aircraftOn(n: number, planned: number, fn: string): string {
+  const flights = (k: number) => `flight${k === 1 ? "" : "s"}`;
+  const flown = n - planned;
+  if (planned === 0) return `the aircraft on ${fmt(n)} recent ${fn} ${flights(n)}`;
+  return flown === 0
+    ? `the aircraft assigned to ${fmt(planned)} upcoming ${fn} ${flights(planned)}`
+    : `the aircraft on ${fmt(flown)} recent ${fn} ${flights(flown)} and ${fmt(planned)} upcoming`;
+}
+
+/** Under this many flights the count is said beside each leg's odds too: it is
+ * then the only word of how little they rest on. */
+const FEW_FLIGHTS = 5;
+
+/** What a forecast rests on. `beside` each leg's own odds it gives no count: that
+ * is of every leg together, and readers took it for one of theirs. */
+export function oddsBasis(n: number, planned: number, fn: string, beside: boolean): string {
+  if (!beside || n < FEW_FLIGHTS) return `Based on ${aircraftOn(n, planned, fn)}.`;
+  const when = planned === 0 ? "recent" : planned === n ? "upcoming" : "recent and upcoming";
+  return `Based on the aircraft ${planned === n ? "assigned to" : "on"} ${when} ${fn} flights.`;
 }
 
 export const ANSWER_TONES = [
@@ -324,6 +367,9 @@ export interface AnswerContext {
   /** Said under a forecast's basis where its odds rest mostly on other planes
    * than one now flying the route (src/api/odds-note.ts); absent elsewhere. */
   oddsNote?: OddsNote;
+  /** Said under a forecast's basis for a number the airline has just moved, or
+   * may have, to another route (src/outlook/renumbering.ts); absent elsewhere. */
+  movedNote?: string;
   /** The legs' own odds of a number asked with no airport, in place of a
    * forecast's one figure where they are far apart (legsApart); absent elsewhere. */
   legOdds?: LegOdds[];
@@ -338,9 +384,12 @@ export interface AnswerContext {
   /** In place of a forecast's basis where its odds are lower than usual, no
    * Starlink plane being down to fly it: the usual odds, and why. */
   lowOddsNote?: string;
-  /** An answer hours ahead says how often such an answer lasted (ahead-shares.ts); set
-   * for the airline that was measured, absent for the others. */
-  aheadShares?: true;
+  /** In place of a forecast's basis where that is no recent flights: what its
+   * odds rest on (src/api/odds-rest.ts). */
+  oddsRest?: string;
+  /** The airline's code where an answer hours ahead says how often such an
+   * answer lasted (hasAheadShares); absent for the others. */
+  aheadShares?: string;
   /** The legs of the date a read showed gone, each with the plane it left on
    * (leftKey): an answer about them is in the past tense. Absent for none. */
   leftOn?: string[];
@@ -1054,19 +1103,30 @@ function flightAwareLink(f: WireFlight, ctx: AnswerContext): string {
   return ` <p class="mt-3 text-sm"><a href="${esc(url)}" target="_blank" rel="nofollow noopener noreferrer" class="text-accent hover:underline">View on FlightAware</a></p>`;
 }
 
+/** What the day's other flights are called, here and in the calendar entry: a
+ * plain "Starlink flights" only while we are sure of one of them. */
+export function alternativesTitle(list: readonly ListedDoubt[]): string {
+  const doubt = sharedDoubt(list);
+  if (doubt === "planned") return "Starlink planned on this route that day";
+  return doubt
+    ? `${capitalize(doubt)} Starlink on this route that day`
+    : "Starlink flights on this route that day";
+}
+
 function alternativesHtml(
   list: WireAlternative[] | undefined,
   ctx: AnswerContext,
   origin?: string | null
 ) {
   if (!list?.length) return "";
+  const legend = doubtLegend(list);
   const items = list
     .map(
       (a) =>
-        `<li><a href="/check-flight/${encodeURIComponent(a.flight_number)}/${encodeURIComponent(ctx.date)}" class="text-accent hover:underline">${esc(a.flight_number)}</a> at ${esc(departs(a.departure_time, origin, ctx).time)} · ${listedTail(a.tail_number, ctx)}${typeName(a.aircraft_type)}</li> `
+        `<li><a href="/check-flight/${encodeURIComponent(a.flight_number)}/${encodeURIComponent(ctx.date)}" class="text-accent hover:underline">${esc(a.flight_number)}</a> at ${esc(departs(a.departure_time, origin, ctx).time)} · ${listedTail(a.tail_number, ctx)}${doubtWord(a) ? ` ${doubtWord(a)}` : ""}${typeName(a.aircraft_type)}</li> `
     )
     .join("");
-  return ` <div class="mt-4"><h3 class="text-sm font-semibold text-primary">Starlink flights on this route that day</h3> <ul class="mt-1 space-y-1 text-sm text-secondary">${items}</ul></div>`;
+  return ` <div class="mt-4"><h3 class="text-sm font-semibold text-primary">${alternativesTitle(list)}</h3> <ul class="mt-1 space-y-1 text-sm text-secondary">${items}</ul>${legend ? ` <p class="mt-1 text-xs text-muted">${legend}</p>` : ""}</div>`;
 }
 
 type RouteLineFor =
@@ -1116,10 +1176,12 @@ export function routeLine(
   const own = ctx.legOdds?.find(
     (l) => l.origin === route.origin && l.destination === route.destination
   )?.probability;
+  // Nothing reads as better than "over 99%", though another's 100% is more.
+  const beats = (p: number, odds: number) => odds <= 0.99 && p > odds;
   const n =
     "no" in answer
       ? route.flights.length
-      : route.flights.filter((f) => f.p > (own ?? answer.odds)).length;
+      : route.flights.filter((f) => beats(f.p, own ?? answer.odds)).length;
   if (n === 0) return none("no" in answer ? "none_likely" : "not_better");
   const path = `/route-planner/${route.origin}/${route.destination}${route.date ? `?date=${encodeURIComponent(route.date)}` : ""}`;
   const flights = `${n === 1 ? "the" : fmt(n)} ${route.origin} → ${route.destination} flight${n === 1 ? "" : "s"}`;
@@ -1367,12 +1429,12 @@ const noSaid = (ahead?: AheadNote | null): Said =>
  * ahead its no says that it can change, which is true on every type.
  */
 function legNo(l: DayLeg, ctx: AnswerContext, type?: string | null): Said {
-  if (!ctx.aheadShares) return noSaid();
+  if (ctx.aheadShares !== AHEAD_SHARES.airline) return noSaid();
   const aircraft_type = type ?? (l.tail ? ctx.planeTypes?.[l.tail] : undefined);
   const { departure_time } = l;
   const farAhead = (departure_time ?? 0) - ctx.nowSec >= NO_NOTE_FROM_HOURS * 3600;
   if (!aircraft_type && farAhead) return { word: "No", note: "can change" };
-  return noSaid(noAhead([{ aircraft_type, departure_time }], ctx.nowSec));
+  return noSaid(noAhead(ctx.aheadShares, [{ aircraft_type, departure_time }], ctx.nowSec));
 }
 
 /** Whether the date asked is over where the leg leaves. */
@@ -1453,21 +1515,21 @@ function dayLegsTop(
 const unknownLegs = (top: ReturnType<typeof dayLegsTop>) =>
   top?.unknown.length ? { unknownLegs: top.unknown } : {};
 
-/** The same for a forecast: each leg's own odds, where they are far apart. */
-function legOddsTop(
+/** A forecast's rows, each leg's own odds, where those are too far apart for
+ * the number's one `figure`; else null. The calendar entry says the same. */
+export function legOddsRows(
   figure: number,
-  body: CheckFlightBody,
-  ctx: AnswerContext
-): { html: string } | null {
-  const legs = ctx.legOdds ?? [];
-  if (!ctx.cities || legs.length < 2) return null;
+  legs: readonly LegOdds[],
+  cancelledLegs: readonly (Pair & { confirmed?: boolean })[] = []
+): LegAnswer[] | null {
+  if (legs.length < 2) return null;
   const off = (l: Pair) =>
-    body.cancelled_legs?.find((c) =>
+    cancelledLegs.find((c) =>
       samePair({ origin: toIata(c.origin), destination: toIata(c.destination) }, l)
     );
   const flying = legs.filter((l) => !off(l));
   if (!legsApart(figure, flying)) return null;
-  const rows = legs.map((l): LegAnswer => {
+  return legs.map((l): LegAnswer => {
     const pair = { origin: l.origin, destination: l.destination };
     const cancelled = off(l);
     if (cancelled) return { ...pair, word: cancelled.confirmed ? "Cancelled" : "May be cancelled" };
@@ -1475,6 +1537,16 @@ function legOddsTop(
     if (probability === null) return { ...pair, word: "Not known" };
     return { ...pair, ...oddsWord({ probability, n_observations }) };
   });
+}
+
+/** What the card opens with for them, in place of its headline. */
+function legOddsTop(
+  figure: number,
+  body: CheckFlightBody,
+  ctx: AnswerContext
+): { html: string } | null {
+  const rows = ctx.cities && legOddsRows(figure, ctx.legOdds ?? [], body.cancelled_legs);
+  if (!rows || !ctx.cities) return null;
   const day = monthDay(ctx.date, ctx.nowSec);
   return { html: legAnswersHtml(ctx.flightNumber, ctx.date, day, rows, ctx.cities) };
 }
@@ -1629,6 +1701,7 @@ export function answerShown(answer: FlightAnswer, body: CheckFlightBody) {
     firm: answer.firm,
     tails: answerTails(body),
     headline: answer.headline,
+    ...(body.hasStarlink === true && answer.ahead?.unsure ? { planned: true as const } : {}),
     ...(answer.odds ? { odds: answer.odds } : {}),
   };
 }
@@ -1754,7 +1827,7 @@ function answerCard(body: CheckFlightBody, ctx: AnswerContext): FlightAnswer {
     });
     const partial = others.length > 0;
     const read = flights.map((f) => ({ ...f, last_updated: body.schedule_read_at }));
-    const ahead = (ctx.aheadShares ? yesAhead : oldReadNote)(read, ctx.nowSec);
+    const ahead = yesAhead(ctx.aheadShares, read, ctx.nowSec);
     const planned = ahead?.unsure === true;
     const probably = status === LISTED_UNVERIFIED;
     const likely = listedOnly(status, ctx);
@@ -1789,7 +1862,7 @@ function answerCard(body: CheckFlightBody, ctx: AnswerContext): FlightAnswer {
                   : listedOnly(known, ctx)
                     ? "Likely yes"
                     : "Yes",
-                planned && !!yesAhead(own, ctx.nowSec)?.unsure
+                planned && !!yesAhead(ctx.aheadShares, own, ctx.nowSec)?.unsure
               );
             },
             no: (l) => legNo(l, ctx),
@@ -1840,8 +1913,9 @@ function answerCard(body: CheckFlightBody, ctx: AnswerContext): FlightAnswer {
       })
       .join(" ");
     const ahead =
-      firmNo && !open && ctx.aheadShares
+      firmNo && !open
         ? noAhead(
+            ctx.aheadShares,
             segments.map((s) => ({
               aircraft_type: s.aircraft_model,
               departure_time: s.departure_time,
@@ -1941,7 +2015,8 @@ function answerCard(body: CheckFlightBody, ctx: AnswerContext): FlightAnswer {
     const open = part ? part.noLegs.length === 0 : !!note;
     const ahead =
       leg && !open
-        ? (ctx.aheadShares ? noAhead : oldReadNote)(
+        ? noAhead(
+            ctx.aheadShares,
             [
               {
                 aircraft_type: leg.aircraft,
@@ -1989,9 +2064,11 @@ function answerCard(body: CheckFlightBody, ctx: AnswerContext): FlightAnswer {
   if (datePassed(ctx)) {
     const headline = `${on} has passed`;
     const usual =
-      hasPred && pred && (pred.n_observations ?? 0) > 0
-        ? ` ${capitalize(flightShare(pred.probability, fn))}.`
-        : "";
+      hasPred && pred && ctx.oddsRest
+        ? ` ${oddsWithRest(pred.probability, fn, ctx.oddsRest)}`
+        : hasPred && pred && (pred.n_observations ?? 0) > 0
+          ? ` ${capitalize(flightShare(pred.probability, fn))}.`
+          : "";
     return {
       tone: "unknown",
       headline,
@@ -2006,6 +2083,33 @@ function answerCard(body: CheckFlightBody, ctx: AnswerContext): FlightAnswer {
 
   const counted = countedAnswer(body, ctx, on, hasPred && pred ? pred.probability : null);
   if (counted) return counted;
+
+  // The figure is for the routes the number flies now, so it only follows
+  // "if your booking does", and not for today or tomorrow. Nor does a calendar
+  // offer then: its event would only repeat this.
+  const gone = unseenRouteOf(body.leg);
+  if (gone) {
+    const headline = unseenRouteLead(fn, gone, ctx.nowSec);
+    const ifRight = oddsIfRight(ctx.daysOut, pred?.probability);
+    const rest = unseenRouteRest(gone, ifRight);
+    const next = routeLine(ctx, {
+      no: true,
+      origin: gone.origin,
+      destination: gone.destination,
+    });
+    return {
+      tone: "unknown",
+      headline,
+      firm: false,
+      rest,
+      html: card(
+        "unknown",
+        headline,
+        `<p class="mt-2 text-sm text-secondary">${esc(rest)}</p>${next.html}${ifRight === null ? "" : watchRow(ctx, false)}`
+      ),
+      ...missOf(next),
+    };
+  }
 
   if (!hasPred || !pred) {
     const text =
@@ -2059,11 +2163,12 @@ function answerCard(body: CheckFlightBody, ctx: AnswerContext): FlightAnswer {
   const basis = ctx.lowOddsNote
     ? ""
     : body.confidence === "predicted"
-      ? n > 0
-        ? `Based on the aircraft on ${fmt(n)} recent ${fn} flights${top ? ", every route together" : ""}.`
-        : unseen
-          ? `We haven't seen ${fn} yet. ${BOOKING_CHECK} The odds are our estimate for flights like it.`
-          : `We haven't seen ${fn} yet, so this is our estimate for flights like it.`
+      ? (ctx.oddsRest ??
+        (n > 0
+          ? oddsBasis(n, pred.n_planned ?? 0, fn, !!top)
+          : unseen
+            ? `We haven't seen ${fn} yet. ${BOOKING_CHECK} The odds are our estimate for flights like it.`
+            : `We haven't seen ${fn} yet, so this is our estimate for flights like it.`))
       : afterShare(body.message ?? "");
   const note = cardNote(body, ctx);
   const partner = body.partner_note
@@ -2074,6 +2179,10 @@ function answerCard(body: CheckFlightBody, ctx: AnswerContext): FlightAnswer {
     ? ""
     : `${top ? "" : probabilityBar(pred.probability, tone, n)} <p class="mt-3 text-sm text-secondary">${basis ? `${esc(basis)} ` : ""}${esc(note)}</p>${partner}`;
   const next = typeRule ? null : routeLine(ctx, { odds: pred.probability });
+  const moved =
+    ctx.movedNote && byPlanes && !newNumber
+      ? `<p class="mt-3 text-sm text-secondary">${esc(ctx.movedNote)}</p>`
+      : "";
   const planes = byPlanes ? oddsNoteHtml(ctx.oddsNote, "mt-3 text-sm text-secondary") : "";
   // A yes for a type is said of any date; one nobody can book yet says so.
   const today =
@@ -2083,7 +2192,7 @@ function answerCard(body: CheckFlightBody, ctx: AnswerContext): FlightAnswer {
   const html = card(
     tone,
     headline,
-    `${detail}${today}${planes}${next?.html ?? ""}${watchRow(ctx, false)}`,
+    `${detail}${moved}${today}${planes}${next?.html ?? ""}${watchRow(ctx, false)}`,
     top?.html
   );
   return typeRule

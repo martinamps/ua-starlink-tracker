@@ -1,5 +1,5 @@
 import type React from "react";
-import { AHEAD_SHARES, aheadFigures } from "../airlines/ahead-shares";
+import { AHEAD_SHARES, aheadFigures, alaskaAheadFigure } from "../airlines/ahead-shares";
 import { type SiteConfig, lastUpdatedOwner, siteAirline } from "../airlines/registry";
 import { OPENAPI_PATH } from "../api/openapi";
 import { REPORTED_MAX_AGE_DAYS } from "../database/database";
@@ -9,7 +9,10 @@ import { shopExitLinesPhrase } from "../database/shop-exit";
 import { type TailEvidenceInput, isEquipped, tailEvidence } from "../database/sql/equipped";
 import { ADSB_SWEEP_INTERVAL_MS } from "../scripts/adsb-sweep";
 import { ALASKA_TRACKER_INTERVAL_MS } from "../scripts/alaska-tracker";
-import { UNITED_DAILY_CHECK_BUDGET } from "../scripts/united-check-budget";
+import {
+  UNITED_CHECKS_WHILE_REFUSED,
+  UNITED_DAILY_CHECK_BUDGET,
+} from "../scripts/united-check-budget";
 import { ONBOARD_CHECK_NOTICE } from "../server/passenger-report-fields";
 import { SPEED_CHECK_NOTICE } from "../server/speed-check";
 import {
@@ -19,7 +22,7 @@ import {
 } from "./check-flight/flight-score";
 import type { Link } from "./layout";
 import { PageHeader, PageShell, Section, independenceSentence } from "./layout";
-import { capitalize, longDate } from "./ui/format";
+import { capitalize, fmt, longDate } from "./ui/format";
 
 interface MethodologyPageProps {
   site: SiteConfig;
@@ -86,7 +89,7 @@ const SOURCES: Record<string, DataSource[]> = {
       // verifier's re-check window. "Scheduled": a run forced by hand is
       // counted against the ceiling but never refused by it.
       cadence: `at most ${UNITED_DAILY_CHECK_BUDGET} checks a day`,
-      detail: `When United's site answers, we check an aircraft against the Wi-Fi it lists for the aircraft's upcoming flight. Our scheduled checks number at most ${UNITED_DAILY_CHECK_BUDGET} in any 24 hours, across the whole fleet. An aircraft on our Starlink list comes due for a fresh check two to four days after its last one, sooner when the spreadsheet and our check disagree, and it waits longer when the day's checks are used up or the site doesn't answer. Only this can mark an aircraft as verified.`,
+      detail: `When United's site answers, we check an aircraft against the Wi-Fi it lists for the aircraft's upcoming flight. Our scheduled checks number at most ${UNITED_DAILY_CHECK_BUDGET} in any 24 hours across the whole fleet, and ${UNITED_CHECKS_WHILE_REFUSED} once the site has stopped answering us. An aircraft on our Starlink list comes due for a fresh check two to four days after its last one, sooner when the spreadsheet and our check disagree, and it waits longer when the day's checks are used up. Only this can mark an aircraft as verified.`,
     },
     {
       name: "Community fleet spreadsheet",
@@ -98,7 +101,7 @@ const SOURCES: Record<string, DataSource[]> = {
       name: "Flightradar24 fleet and schedules",
       cadence: "fleet daily, schedules continuously",
       detail:
-        "The fleet list gives us the total and each aircraft's type. Schedules tell us which aircraft flies which flight, and when a listed aircraft leaves a Starlink installation line on a ferry flight. When our check of United's site finds another aircraft on a flight, we show that aircraft on it until Flightradar24 next says otherwise.",
+        "The fleet list gives us most aircraft and their types. An aircraft counts in our total when two of three sources place it with United: this list, the spreadsheet above, and the flights we have seen it fly. One found with Starlink always counts. Schedules tell us which aircraft flies which flight, and when a listed aircraft leaves a Starlink installation line on a ferry flight. When our check of United's site finds another aircraft on a flight, we show that aircraft on it until Flightradar24 next says otherwise.",
     },
     {
       // The sweep covers United only. Its sightings feed the shadow check of
@@ -254,7 +257,7 @@ export const UA_REPORTED_CASES: readonly ReportedCase[] = [
 
 /** How a listing leaves the count (settleDrops), and what holds a big change. */
 export const UA_DROPS_SENTENCE =
-  "When the spreadsheet stops listing an aircraft, it comes out of our count, unless our latest checks read Starlink on it. If unusually many aircraft leave the spreadsheet within a day, we look at the change before we take any of them out.";
+  "An aircraft comes out of our count when its row in the spreadsheet no longer says Starlink, or has been missing for a day, unless our latest checks read Starlink on it. If unusually many aircraft leave the spreadsheet within a day, we look at the change before we take any of them out.";
 
 /** The words the tail pages and the newly-equipped page use for each side. */
 export function reportedCaseSentence(c: ReportedCase): string {
@@ -348,17 +351,32 @@ export const UA_FLIGHT_SCORE_PASSAGE = [
   "Both readings are United's site, not what passengers got on board.",
 ].join(" ");
 
+/** The same for Alaska's one type, whose count is small enough to say so. */
+function alaskaAheadPassage(nowSec: number): string[] {
+  const f = alaskaAheadFigure(nowSec);
+  if (!f?.near || !f.far) return [];
+  const times = ([lasted, scored]: readonly [number, number]) =>
+    `${fmt(lasted)} of ${fmt(scored)} times`;
+  return [
+    `Alaska often swaps the ${f.name}s we list with Starlink for planes without it. So for a flight planned on one ${f.from} hours or more ahead, the page says that a Starlink plane is planned, and that ${f.words} such flights left with Starlink. Closer to departure it says "Likely yes".`,
+    `We measured this from ${f.dates}, by comparing the plane we had named with the plane that left. ${f.from} hours or more ahead, the flight left with Starlink ${times(f.far)}; closer in, ${times(f.near)}. It counts if the plane that left was on our Starlink list, even if it wasn't the one planned. These are ${fmt(f.planes)} planes over a holiday week, so the true share could be anywhere from 5 to 7 in 10.`,
+    `We quote these figures for ${f.maxAgeDays} days after the last day they cover.`,
+  ];
+}
+
 /** What stands behind a flight page's "75% left with it": which days, how it
  * was counted, and which figure is an estimate. Each side goes with its figure
  * once that is too old to quote; none left, no passage. */
-export function aheadPassage(nowSec: number): string[] {
-  const { yes, no, turning, maxAgeDays } = aheadFigures(nowSec);
-  const types = `${turning.slice(0, -1).join(", ")} and ${turning[turning.length - 1]}`;
+export function aheadPassage(airline: string, nowSec: number): string[] {
+  if (airline === "AS") return alaskaAheadPassage(nowSec);
+  if (airline !== AHEAD_SHARES.airline) return [];
+  const { yes, no, turning, noHours, maxAgeDays } = aheadFigures(nowSec);
+  const types = `${turning.slice(0, -1).join(", ")} or ${turning[turning.length - 1]}`;
   const said = [
     yes &&
       `For a flight planned on a plane with Starlink 12 hours or more ahead, the page says how many such flights, on that type of plane, left with Starlink. We measured this from ${yes}: once a day we noted the planes on the schedule, and public ADS-B data then showed which plane left. A flight counts if that plane was on our Starlink list, even if it wasn't the one planned.`,
     no &&
-      `For a flight planned on a plane without Starlink, of a type United is still fitting (${types}), the page says how many leave with Starlink after all. This is an estimate: the middle one of three counts from the schedule and the flights of ${no}.`,
+      `For a flight planned ${noHours.from} to ${noHours.to} hours ahead on a ${types} without Starlink, the page says how many such flights, on that type of plane, leave with Starlink after all. This is an estimate: the middle one of three counts from the schedule and the flights of ${no}.`,
   ].filter((s): s is string => !!s);
   return said.length > 0
     ? [...said, `We quote these figures for ${maxAgeDays} days after the last day they cover.`]
@@ -397,7 +415,7 @@ export default function MethodologyPage({
       ? "We last read the community spreadsheet on"
       : "We last pulled the fleet list on";
   const listingsRight = listingsCheckedSentence(Math.floor(Date.now() / 1000));
-  const ahead = aheadPassage(Math.floor(Date.now() / 1000));
+  const ahead = aheadPassage(cfg.code, Math.floor(Date.now() / 1000));
   const partners = cfg.programmePartners?.partners.map((p) => p.label).join(" and ");
 
   return (
@@ -457,7 +475,7 @@ export default function MethodologyPage({
               ? cfg.code === "UA"
                 ? " from the aircraft it has used before and, for a mainline flight, how often the planes it could be swapped to have Starlink, adding for a date more than a day ahead the planes of those types likely to get Starlink by then, counted up to 21 days ahead, at each type's pace over the last 30 days, and leaning more on the planes it could be swapped to for a date over a week ahead"
                 : " from the aircraft it has used before"
-              : " from the types of aircraft that fly it and the share of each type with Starlink"}
+              : " from the aircraft that recently flew it and the share of each type with Starlink"}
             . Predictions never change the fleet count.
           </p>
           <p>{checks?.reconcile}</p>
@@ -475,7 +493,7 @@ export default function MethodologyPage({
         </Section>
       )}
 
-      {cfg.code === AHEAD_SHARES.airline && ahead.length > 0 && (
+      {ahead.length > 0 && (
         <Section title="How often a planned plane changes" id="planned-planes">
           <Prose>
             {ahead.map((said) => (
@@ -488,8 +506,9 @@ export default function MethodologyPage({
       <Section title="How fresh it is">
         <Prose>
           <p>
-            Schedule updates run all day, and most pages show a change within a minute or two.
-            Flight odds, route plans and some aircraft look-ups can be up to an hour old.
+            Schedule updates run all day. Once we have read a change, most pages show it within a
+            minute or two. Flight odds, route plans and some aircraft look-ups can be up to an hour
+            old.
             {siteAnswered &&
               ` ${capitalize(cfg.verifySite)} last answered one of our checks on ${siteAnswered}.`}
             {dateLabel && (
@@ -511,7 +530,9 @@ export default function MethodologyPage({
             <li>We track aircraft, not connection quality or outages on a given flight.</li>
             <li>
               Where we give an install date, it is the day the aircraft joined our list, which can
-              be well after the work was done.
+              be before or after the day its antenna went on.
+              {cfg.verifierBackend === "united" &&
+                " An aircraft that now enters our count more than three days after it was listed, or in a later year, is dated by the day it enters."}
             </li>
           </ul>
         </Prose>
@@ -546,7 +567,7 @@ export default function MethodologyPage({
             is open JSON, no key needed. It lists the Starlink {cfg.shortName} aircraft we count
             (type, operator
             {cfg.verifierBackend === "united"
-              ? ", date found, and the Wi-Fi the community sheet lists"
+              ? ", date found, and the Wi-Fi each is listed with"
               : " and, where we have one, the date found"}
             ),{" "}
             {partners
@@ -592,8 +613,11 @@ export default function MethodologyPage({
             {partners
               ? `${cfg.shortName}'s own count and ours, each with its fleet total`
               : `the ${cfg.name} count, the fleet total and the percentage`}
-            . The numbers change, so include the date from the page's "Data last updated" line.
-            Credit to {site.canonicalHost} is appreciated. The{" "}
+            . The numbers change, so include the date{" "}
+            {partners
+              ? `beside ${cfg.shortName}'s count, or, for ours, the page's "Data last updated" line`
+              : `from the page's "Data last updated" line`}
+            . Credit to {site.canonicalHost} is appreciated. The{" "}
             <a
               href="https://github.com/martinamps/ua-starlink-tracker"
               target="_blank"

@@ -1,7 +1,8 @@
 /**
  * What counts as our own sighting of a tail flying for an airline, shared by
- * the job that makes a fleet row from one (sighted-tails.ts) and the queue
- * that keeps a Future-tab row from united.com until one exists (heldOnFutureTabSql).
+ * the job that makes a fleet row from one (sighted-tails.ts), the queue that
+ * keeps a row we never sighted from united.com until one exists
+ * (heldUnsightedSql), and the odds' roster (getOddsRoster).
  */
 
 import { AIRLINES } from "../../airlines/registry";
@@ -33,6 +34,18 @@ export function sightingWindow(now: number): { since: number; sinceDate: string 
   return { since, sinceDate };
 }
 
+/** SQL: true when `alias`'s flight_number is one of `airline`'s own numbers
+ * (OWN_NUMBERS), "0" for an airline that has none here. */
+export function ownNumberSql(alias: string, airline: string): string {
+  const own = OWN_NUMBERS[airline];
+  const iata = AIRLINES[airline]?.iata;
+  if (!own || !iata || !/^[A-Z0-9]{2}$/.test(iata)) return "0";
+  const digits = `substr(${alias}.flight_number, ${iata.length + 1})`;
+  return `(${alias}.flight_number GLOB '${iata}[0-9]*' AND length(${alias}.flight_number) <= ${iata.length + 4}
+        AND ${digits} NOT GLOB '*[^0-9]*'
+        AND CAST(${digits} AS INTEGER) BETWEEN 1 AND ${own.last})`;
+}
+
 /**
  * SQL: true when our lookups saw `tailExpr` on one of `airline`'s own numbers
  * inside the window, withdrawn assignments aside: getSightedTailsWithoutRow's
@@ -43,33 +56,38 @@ export function sightingWindow(now: number): { since: number; sinceDate: string 
  * discovery tick would push the hot ones out to be compiled again.
  */
 export function sightedSql(tailExpr: string, airline: string, nowParam: string): string {
-  const own = OWN_NUMBERS[airline];
-  const iata = AIRLINES[airline]?.iata;
-  if (!own || !iata || !/^[A-Z0-9]{2}$/.test(iata)) return "0";
+  const ownNumber = ownNumberSql("s", airline);
+  if (ownNumber === "0") return "0";
   const since = `(${nowParam} - ${SIGHTING_WINDOW_DAYS * DAY_SEC})`;
   const sinceDate = `date(${since} - ${DAY_SEC}, 'unixepoch')`;
-  const digits = `substr(s.flight_number, ${iata.length + 1})`;
   const seen = (table: string) => `EXISTS (
       SELECT 1 FROM ${table} s
       WHERE s.tail_number = ${tailExpr} AND s.airline = '${airline}'
         AND s.dep_date >= ${sinceDate} AND s.departure_time >= ${since}
-        AND s.withdrawn_at IS NULL
-        AND s.flight_number GLOB '${iata}[0-9]*' AND length(s.flight_number) <= ${iata.length + 4}
-        AND ${digits} NOT GLOB '*[^0-9]*'
-        AND CAST(${digits} AS INTEGER) BETWEEN 1 AND ${own.last})`;
+        AND s.withdrawn_at IS NULL AND ${ownNumber})`;
   return `(${seen("flight_assignment_log")} OR ${seen("flown_assignments")})`;
 }
 
+/** Sources that give a tail a fleet row before any listing or sighting of
+ * ours names it: the sheet's Future tab (future-tails.ts), and the
+ * government's monthly flight file (bts-tails.ts). */
+export type UnsightedSource = "sheet_future" | "bts";
+
 /**
- * SQL: true while `alias`'s row stands on the sheet's Future tab alone
- * (future-tails.ts): no listing has named the tail (sighting_only still set),
- * and no sighting has been seen that would have made a row without the tab.
- * Such a row is never a reason to read united.com: whether those reads may
- * grow is the owner's decision, and the row's own check would be one more.
- * Once a listing or a sighting stands, the row is read as a listed or a
- * sighted one would be.
+ * SQL: true while `alias`'s row stands on one of `sources` alone: no listing
+ * has named the tail (sighting_only still set), and no sighting has been seen
+ * that would have made a row without that source. Such a row is never a reason
+ * to read united.com: whether those reads may grow is the owner's decision,
+ * and the row's own check would be one more. Once a listing or a sighting
+ * stands, the row is read as a listed or a sighted one would be.
  */
-export function heldOnFutureTabSql(alias: string, airline: string, nowParam: string): string {
-  return `(${alias}.sighting_only IS 1 AND ${alias}.first_seen_source IS 'sheet_future'
+export function heldUnsightedSql(
+  alias: string,
+  airline: string,
+  nowParam: string,
+  sources: readonly UnsightedSource[]
+): string {
+  const from = sources.map((s) => `'${s}'`).join(", ");
+  return `(${alias}.sighting_only IS 1 AND ${alias}.first_seen_source IN (${from})
     AND NOT ${sightedSql(`${alias}.tail_number`, airline, nowParam)})`;
 }

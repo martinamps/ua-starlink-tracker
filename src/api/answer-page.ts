@@ -21,7 +21,7 @@ import type { ScopedReader } from "../database/reader";
 import { ROUTE_AIRPORT_RE } from "../database/sql/fragments";
 import { currentAirportCode, routePlannerPath } from "../utils/airport-renames";
 import { airportTimezone, flightDateWindow, isRealIsoDate } from "../utils/airport-tz";
-import { buildHubRouteBoard, hubRouteBoardIndexable, hubRouteHasData } from "./hub-route-board";
+import { hubRouteBoardIndexable, hubRouteHasData, undatedHubRouteBoard } from "./hub-route-board";
 import { routePageIndexable } from "./route-flights";
 
 export interface AnswerPage {
@@ -118,7 +118,7 @@ export function hubRouteAnswerPage(
   if (origin === destination) return null;
   if (!site?.live || !airportTimezone(origin) || !airportTimezone(destination)) return null;
   if (!hubRouteHasData(getReader, origin, destination)) return null;
-  if (!hubRouteBoardIndexable(buildHubRouteBoard(getReader, origin, destination))) return null;
+  if (!hubRouteBoardIndexable(undatedHubRouteBoard(getReader, origin, destination))) return null;
   return { site, path: `/routes/${origin}-${destination}` };
 }
 

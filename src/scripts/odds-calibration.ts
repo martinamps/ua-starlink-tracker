@@ -8,8 +8,9 @@
  * priced as the unscoped answer (predictLegOrFlight) would have priced it at
  * midnight UTC 2, 3, 7, 14 and 21 days before its day, from what was known then,
  * with each tail's Starlink status as it stood then and the legs the
- * assignment log held then (oddsReplay). An ask whose week the kept log no
- * longer holds whole is left out, and the coverage lines count it. Flown
+ * assignment log held then, or an older day of a number it held none of
+ * (oddsReplay). An ask whose week the kept log no longer holds whole is left
+ * out, and the coverage lines count it. Flown
  * is the tail's status at departure: equipped today and listed by then, the
  * listing dates the rollout outlook reads. `shown` is the figure served on
  * the fleet as it stood, swap pool included, which misses the installs
@@ -186,8 +187,9 @@ export interface ScoredDeparture {
   asLegDated: number | null;
   /** The number departed on a pair in the log as it stood at the ask, in the
    * leg window before it: the legs the price read (OddsReplay.loggedPairs at
-   * the ask). Always so on the leg paths; on the number path, a leg the ask
-   * held but could not price from. */
+   * the ask). On the leg paths, not so where the price took a day from before
+   * the log's week; on the number path, a leg the ask held but could not price
+   * from. */
   legsAtAsk: boolean;
   /** The number departed on a logged leg in the week before the run: the test
    * the replay read every path from before it read the log as of the ask. It

@@ -1,0 +1,269 @@
+/**
+ * The legs that a number's dated page, its calendar entry and the assistants
+ * give odds of, around the day United moves many numbers to other routes: not
+ * one that the number has left by the date asked (leftSinceListed), and every
+ * one that we can't say that of.
+ *
+ * Seeded on a fresh database: no outside request is made.
+ */
+import type { Database } from "bun:sqlite";
+import { afterAll, beforeEach, describe, expect, setSystemTime, test } from "bun:test";
+import { SITES } from "../src/airlines/registry";
+import { setAssignmentFetcher, setRouteFetcher } from "../src/api/flight-verdict";
+import { ensureAdsbFlightDrawsTable } from "../src/database/adsb-flight-draws";
+import { departureLocalDate, pruneAssignmentLog } from "../src/database/assignment-log";
+import { createReaderFactory } from "../src/database/reader";
+import { leftSinceListed, predictLegOrFlight } from "../src/scripts/starlink-predictor";
+import { createApp } from "../src/server/app";
+import { addFleet, addPlane, bodyOf, legRows, makeFreshDb, mcpTool, readableText } from "./helpers";
+
+const UA = SITES.united.canonicalHost;
+const HOUR = 3600;
+const DAY = 24 * HOUR;
+/** Day 0 is the day of the move. */
+const MIDNIGHT = Date.parse("2027-01-06T00:00:00Z") / 1000;
+const at = (n: number, hour: number) => MIDNIGHT + n * DAY + hour * HOUR;
+const date = (n: number) => new Date(at(n, 0) * 1000).toISOString().slice(0, 10);
+
+const FN = "UA2220";
+/** One through flight, and a leg that connects with neither half of it. */
+const FIRST = "SFO-ORD";
+const SECOND = "ORD-MSP";
+const THIRD = "MSP-BIS";
+const APART = "LAX-PHX";
+const NEW = "MIA-TPA";
+const LEAVES: Record<string, number> = {
+  [FIRST]: 14,
+  [SECOND]: 19,
+  [THIRD]: 23,
+  [APART]: 16,
+  [NEW]: 15,
+  "PBI-EWR": 13,
+  "EWR-ORD": 18,
+};
+const STARLINK = "N111UA";
+const PLAIN = "N222UA";
+const PAIRS = ["DEN-BOI", "ORD-LGA", "IAH-MSY", "EWR-BOS", "SFO-GEG", "LGA-CLT", "MSY-MCO"];
+
+let db: Database;
+const reader = () => createReaderFactory(db)("UA");
+
+function log(fn: string, pair: string, dep: number, tail: string) {
+  const [from, to] = pair.split("-");
+  db.query(
+    `INSERT INTO flight_assignment_log
+       (airline, flight_number, dep_date, departure_airport, arrival_airport, tail_number,
+        starlink, departure_time, arrival_time, first_seen, last_seen)
+     VALUES ('UA', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+  ).run(
+    fn,
+    departureLocalDate(from, dep),
+    from,
+    to,
+    tail,
+    tail === PLAIN ? 0 : 1,
+    dep,
+    dep + 2 * HOUR,
+    dep - DAY,
+    dep
+  );
+}
+
+/** The number on `pair` each day from `first` to `last`. */
+function flies(pair: string, tail: string, first: number, last: number) {
+  for (let d = first; d <= last; d++) log(FN, pair, at(d, LEAVES[pair]), tail);
+  const [from, to] = pair.split("-");
+  db.query(
+    `INSERT INTO flight_routes (flight_number, origin, destination, duration_sec, first_seen_at, last_seen_at, seen_count)
+     VALUES (?, ?, ?, ?, ?, ?, 5)
+     ON CONFLICT DO UPDATE SET last_seen_at = excluded.last_seen_at`
+  ).run(FN, from, to, 2 * HOUR, at(-30, 12), at(last, LEAVES[pair]));
+}
+
+/** The sweep saw a plane under the number, at the airports it names, if any. */
+function seen(pair: string, day: number, from: string | null = null, to: string | null = null) {
+  const t = at(day, LEAVES[pair]);
+  const landed = t + 2 * HOUR;
+  db.query(
+    `INSERT INTO adsb_flight_draws
+       (flight_number, tail_number, first_seen, last_seen, origin, destination, landed_at)
+     VALUES (?, ?, ?, ?, ?, ?, ?)`
+  ).run(FN, PLAIN, t, landed, from, to, to && landed);
+}
+
+/** The log as it stands at `now`: 330 other numbers, a third of them on other
+ * routes from day 0 where the airline `moves`. */
+function network(now: number, moves = true) {
+  const today = Math.floor((now - MIDNIGHT) / DAY);
+  db.transaction(() => {
+    for (let d = -10; d <= today + 2; d++)
+      for (let n = 0; n < 330; n++) {
+        const moved = moves && d >= 0 && n % 3 === 0;
+        log(`UA${3300 + n}`, PAIRS[(n + (moved ? 3 : 0)) % PAIRS.length], at(d, 19), "N333UA");
+      }
+  })();
+  setSystemTime(new Date(now * 1000));
+  pruneAssignmentLog(db, now);
+}
+
+const read = async (day: number) => {
+  const app = createApp(db);
+  const page = (await bodyOf(app, `/check-flight/${FN}/${date(day)}`, UA)).text;
+  const entry = (await bodyOf(app, `/cal/${FN}/${date(day)}.ics`, UA)).text;
+  const rows = legRows(page).map((row) => /(\w{3}) → (\w{3}) (.*)/.exec(row)?.slice(1) ?? []);
+  return {
+    legs: rows.map(([from, to]) => `${from}-${to}`),
+    rows: rows.map(([from, to, words]) => `${from} → ${to}: ${words}`).join("\\n"),
+    text: readableText(page),
+    calendar: entry.replace(/\r?\n /g, ""),
+  };
+};
+
+/** The page gives odds of these legs and no other, and so does its calendar entry. */
+async function names(day: number, legs: string[]): Promise<void> {
+  const page = await read(day);
+  expect(page.legs).toEqual(legs);
+  expect(page.calendar).toContain(page.rows);
+  for (const pair of [FIRST, SECOND, THIRD, APART].filter((p) => !legs.includes(p)))
+    expect(page.calendar).not.toContain(`${pair.replace("-", " → ")}:`);
+}
+
+afterAll(() => {
+  setSystemTime();
+  setAssignmentFetcher(null);
+  setRouteFetcher(null);
+});
+beforeEach(() => {
+  setAssignmentFetcher(async () => []);
+  setRouteFetcher(async () => []);
+  db = makeFreshDb();
+  ensureAdsbFlightDrawsTable(db);
+  const add = (tail: string, aircraftType: string, on: boolean) => {
+    if (on) addPlane(db, tail, "Starlink", { aircraft: aircraftType });
+    addFleet(db, tail, on ? "confirmed" : "negative", { aircraftType });
+  };
+  add(STARLINK, "Airbus A321-271NX", true);
+  add("N333UA", "Embraer E175LR", true);
+  add(PLAIN, "Boeing 757-224", false);
+});
+
+describe("a number that lost the first half of its flight", () => {
+  const until = (last: number) => {
+    flies(FIRST, STARLINK, -7, -1);
+    flies(SECOND, PLAIN, -7, last);
+    flies(THIRD, STARLINK, -7, last);
+  };
+
+  test("names it no more once the day of the move is over", async () => {
+    until(1);
+    network(at(1, 21));
+    await names(5, [SECOND, THIRD]);
+  });
+
+  test("still names it on that day: its other half may be to come", async () => {
+    until(0);
+    network(at(0, 21));
+    await names(5, [FIRST, SECOND, THIRD]);
+  });
+
+  test("nor later in the week, while the log still holds it", async () => {
+    until(5);
+    network(at(5, 21));
+    await names(9, [SECOND, THIRD]);
+  });
+
+  test("names it again once it is seen on it", async () => {
+    until(1);
+    log(FN, FIRST, at(1, LEAVES[FIRST]), PLAIN);
+    network(at(1, 21));
+    await names(5, [FIRST, SECOND, THIRD]);
+  });
+
+  test("still names it where a plane was seen at its hour since, at no airport", async () => {
+    until(1);
+    for (let d = -5; d <= 1; d++) seen(FIRST, d);
+    network(at(1, 21));
+    await names(5, [FIRST, SECOND, THIRD]);
+  });
+
+  test("and where the plane down for it since was taken off again", async () => {
+    until(1);
+    const dep = at(1, LEAVES[FIRST]);
+    log(FN, FIRST, dep, STARLINK);
+    db.query(
+      "UPDATE flight_assignment_log SET withdrawn_at = ? WHERE flight_number = ? AND departure_time = ?"
+    ).run(dep - HOUR, FN, dep);
+    network(at(1, 21));
+    await names(5, [FIRST, SECOND, THIRD]);
+  });
+
+  test("names it where the airline moved no numbers", async () => {
+    until(1);
+    network(at(1, 21), false);
+    await names(5, [FIRST, SECOND, THIRD]);
+  });
+});
+
+test("a number left with one leg has that leg's odds, in the assistants' answer too", async () => {
+  flies(FIRST, STARLINK, -7, -1);
+  flies(SECOND, PLAIN, -7, 1);
+  network(at(1, 21));
+  const page = await read(5);
+  expect(page.legs).toEqual([]);
+  const [origin, destination] = SECOND.split("-");
+  const own = predictLegOrFlight(reader(), FN, origin, destination);
+  expect(predictLegOrFlight(reader(), FN)).toEqual(own);
+  const { text } = await mcpTool(createApp(db), UA, "predict_flight_starlink", {
+    flight_number: FN,
+  });
+  expect(text).toContain(`${own.n_observations} observed departures`);
+});
+
+describe("asked the day before the move", () => {
+  const NOW = at(-1, 23.5);
+  beforeEach(() => {
+    flies(APART, STARLINK, -7, -1);
+    flies(SECOND, PLAIN, -7, -1);
+    flies(THIRD, STARLINK, -7, -2);
+  });
+
+  test("a date after it leaves out the leg that the number is down to leave", async () => {
+    flies(SECOND, PLAIN, 0, 1);
+    network(NOW);
+    await names(5, [SECOND, THIRD]);
+    expect(legRows((await bodyOf(createApp(db), `/check-flight/${FN}`, UA)).text).join()).toContain(
+      "LAX → PHX"
+    );
+  });
+
+  test("with no word of the number since, all stay, with the sentence on moved numbers", async () => {
+    network(NOW);
+    const { text, legs } = await read(5);
+    expect([...legs].sort()).toEqual([APART, SECOND, THIRD].sort());
+    expect(text).toContain("many flight numbers to other routes on Jan 6");
+  });
+
+  test("a new leg isn't named before it is flown", async () => {
+    log(FN, NEW, at(1, LEAVES[NEW]), PLAIN);
+    network(NOW);
+    expect((await read(5)).legs).not.toContain(NEW);
+  });
+});
+
+test("a plane that turned back says nothing of the number's routes", () => {
+  flies(FIRST, STARLINK, -7, -1);
+  flies(SECOND, PLAIN, -7, -1);
+  seen(FIRST, 0, "SFO", "SFO");
+  network(at(1, 21));
+  for (const pair of [FIRST, SECOND])
+    expect(leftSinceListed(reader(), FN, pair, null, at(1, 21))).toBeNull();
+});
+
+test("a leg from a renamed airport stays while the number flies it", async () => {
+  flies("PBI-EWR", STARLINK, -7, 1);
+  flies("EWR-ORD", PLAIN, -7, 1);
+  network(at(1, 21));
+  const { legs } = await read(5);
+  expect(legs).toHaveLength(2);
+  expect(legs[1]).toBe("EWR-ORD");
+});

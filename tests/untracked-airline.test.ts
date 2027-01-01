@@ -52,7 +52,7 @@ describe("untrackedAirlineInfo", () => {
     (iata, entry) => {
       const info = untrackedAirlineInfo(`${iata}12`);
       if (!info) throw new Error(`no info for ${iata}`);
-      const current = entry.facts.filter((f) => !f.superseded);
+      const current = entry.facts.filter((f) => !f.superseded && !f.sideNote);
       const own = current.filter((f) => !f.brands || f.brands.includes(iata));
       const fact = current.find((f) => f.fact === info.fact);
       if (!fact) throw new Error(`${iata}: the fact printed is not a current fact of the entry`);
@@ -73,6 +73,52 @@ describe("untrackedAirlineInfo", () => {
       expect(info.summary).toContain(info.source.url);
     }
   );
+
+  test("a side note, however new, never leads an answer", () => {
+    const newerNotes = answered.filter((e) => {
+      const day = (f: (typeof e.facts)[number]) => f.asOf ?? f.accessed ?? "";
+      const answer = untrackedAirlineInfo(`${e.iata}12`);
+      const stamp = answer?.as_of ?? answer?.checked ?? "";
+      return e.facts.some((f) => f.sideNote && day(f) > stamp);
+    });
+    // British Airways' list of countries and JSX's plan for a second carrier.
+    expect(newerNotes.map((e) => e.iata)).toEqual(expect.arrayContaining(["BA", "XE"]));
+    for (const e of answered) {
+      const said = untrackedAirlineInfo(`${e.iata}12`)?.fact;
+      expect(e.facts.find((f) => f.fact === said)?.sideNote, e.slug).toBeUndefined();
+    }
+  });
+
+  // A flight number alone doesn't say which type flies it. Reading a type page
+  // again after the help page would put that page first.
+  test("a WestJet flight is never answered with the page of one aircraft type", () => {
+    const TYPE_PAGE = "https://www.westjet.com/en-ca/aircraft/";
+    const westjet = AIRLINE_FACTS.find((e) => e.slug === "westjet");
+    expect(westjet?.facts.some((f) => f.source.url.startsWith(TYPE_PAGE))).toBe(true);
+    expect(untrackedAirlineInfo("WS12")?.source.url).not.toStartWith(TYPE_PAGE);
+  });
+
+  // An answer prints the entry's summary and one fact, so a case in either
+  // would reach someone who asked about one flight's Wi-Fi.
+  test("an airline's court case is on its own page, and in no answer about a flight", async () => {
+    const CASE = /chapter 11|bankrupt|insolven|creditor|\bcourts?\b/i;
+    for (const e of answered) {
+      for (const code of new Set([e.iata, ...e.facts.flatMap((f) => f.brands ?? [])])) {
+        const info = untrackedAirlineInfo(`${code}12`);
+        expect(info?.summary ?? "", `${e.slug} ${code}`).not.toMatch(CASE);
+      }
+    }
+    const { text: page } = await bodyOf(app, `/check-flight/BT422/${DATE}`, HUB);
+    const { body } = await api(HUB, "/api/check-any-flight", "BT422");
+    const mcp = await mcpTool(app, HUB, "check_flight", { flight_number: "BT422", date: DATE });
+    for (const said of [page, JSON.stringify(body), mcp.text]) {
+      expect(said).toContain("airBaltic was the first European airline to launch Starlink");
+      expect(said).not.toMatch(CASE);
+    }
+    const { text: own } = await bodyOf(app, "/airlines/airbaltic", HUB);
+    expect(own).toMatch(/Chapter 11/);
+    expect(own).toContain("flights would continue as scheduled");
+  });
 
   test("a group entry answers a flight with its own brand's newest fact", () => {
     const group = AIRLINE_FACTS.find((e) => e.slug === "cebu-pacific-indigo");
@@ -97,7 +143,7 @@ describe("untrackedAirlineInfo", () => {
     );
     for (const [code, brand, entry] of brandCodes) {
       const pool = entry.facts.filter(
-        (f) => !f.superseded && (!f.brands || f.brands.includes(code))
+        (f) => !f.superseded && !f.sideNote && (!f.brands || f.brands.includes(code))
       );
       const info = untrackedAirlineInfo(`${code}12`);
       if (pool.length === 0) {

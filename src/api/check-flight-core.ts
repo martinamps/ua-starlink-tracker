@@ -10,14 +10,7 @@
  * airport's local date; unmapped airports keep the strict UTC window.
  */
 
-import {
-  AHEAD_SHARES,
-  type AheadNote,
-  noAhead,
-  oldReadNote,
-  oldestRead,
-  yesAhead,
-} from "../airlines/ahead-shares";
+import { type AheadNote, noAhead, oldestRead, yesAhead } from "../airlines/ahead-shares";
 import { type AircraftTiming, SOURCE_ASSIGNMENT_DAYS } from "../airlines/aircraft-timing";
 import {
   CANONICAL_FLIGHT_PERMALINK,
@@ -55,7 +48,7 @@ import {
   restOfDaySentences,
   unansweredLegs,
 } from "../client/flight-answer";
-import type { UnseenFlight } from "../components/check-flight/unseen";
+import type { UnseenFlight, UnseenRoute } from "../components/check-flight/unseen";
 import {
   type AssignmentLogRow,
   type HeldFlightNumbers,
@@ -166,6 +159,7 @@ import {
   qatarNotOnLeg,
   resolveQatarVerdict,
 } from "./qatar-verdict";
+import { unseenRoute } from "./unseen-route";
 
 // flightDateWindow lives in airport-tz next to its partner matchesLocalDate;
 // re-exported here so check-flight surfaces keep one import site.
@@ -403,9 +397,9 @@ export interface CancelledLeg {
   confirmed: boolean;
 }
 
-/** A plane that the community sheet lists with Starlink and our checks don't
- * confirm: its own page says "Not confirmed" (getUnconfirmedListing), so an
- * answer that names it says so too, never a bare no. */
+/** A plane that a community sheet lists with Starlink and our checks don't
+ * confirm: its own page says "Not confirmed" or "Not verified yet"
+ * (getUnconfirmedListing), so an answer that names it is never a bare no. */
 export interface UnconfirmedPlane {
   tail: string;
   /** Unix seconds of our newest reading of it; null without one. */
@@ -1330,16 +1324,16 @@ export function aheadOf(
   nowSec: number,
   seenAt?: number
 ): AheadNote | null {
-  if (cfg.code !== AHEAD_SHARES.airline) return oldReadNote(scheduleRows(verdict), nowSec, seenAt);
   switch (verdict.kind) {
     case "scheduled":
-      return yesAhead(scheduledFlights(verdict), nowSec, seenAt);
+      return yesAhead(cfg.code, scheduledFlights(verdict), nowSec, seenAt);
     case "fr24":
-      return yesAhead(lookedUpLegs(verdict.starlink), nowSec, seenAt);
+      return yesAhead(cfg.code, lookedUpLegs(verdict.starlink), nowSec, seenAt);
     case "scheduled_no":
-      return noAhead(verdict.flights, nowSec, seenAt);
+      return noAhead(cfg.code, verdict.flights, nowSec, seenAt);
     case "fr24_no":
       return noAhead(
+        cfg.code,
         lookedUpLegs(verdict.segments.filter((s) => s.hasStarlink === false)),
         nowSec,
         seenAt
@@ -1421,7 +1415,7 @@ export async function resolveFlightVerdict(
   // lowered odds expected two, the usual ones five.
   if (verdict.kind !== "prediction" || asked.predict || verdict.planeNamed) return verdict;
   const ask = verdict.leg?.match === "unscoped" ? undefined : asked.leg;
-  const legs = askedLegs(reader, verdict.normalized, ask?.origin, ask?.destination, now);
+  const legs = askedLegs(reader, verdict.normalized, ask?.origin, ask?.destination, now, date);
   return {
     ...verdict,
     ...oddsWithoutPlane(reader, verdict.pred, verdict.normalized, legs, date, now),
@@ -1904,12 +1898,17 @@ async function usualVerdict(
   // priced it. A stubbed predictor pins the per-number path in tests.
   const pricedLeg =
     verdict.kind === "prediction" && !deps.predict
-      ? soleLeg(reader, normalized, leg.origin, leg.destination, now)
+      ? soleLeg(reader, normalized, leg.origin, leg.destination, now, date)
       : null;
   const legPred = pricedLeg
     ? predictLeg(reader, normalized, pricedLeg.origin, pricedLeg.destination, now)
     : null;
   if (pricedLeg && legPred) resolution.pricedLeg = pricedLeg;
+  const gone =
+    verdict.kind === "prediction" && !deps.predict && !legPred
+      ? unseenRoute(cfg, reader, normalized, leg, date, now)
+      : null;
+  if (gone) resolution.unseenRoute = gone;
   // Otherwise the history model is per flight number, so on a through flight
   // whose legs change aircraft it says nothing firm about one leg we couldn't find.
   if (
@@ -1964,7 +1963,8 @@ async function withLegsOfPart(
   return { ...verdict, day: priced };
 }
 
-/** `tail` as an answer names it where its own page says "Not confirmed"; else null. */
+/** `tail` as an answer names it where its own page gives neither a yes nor a no
+ * (reader.getUnconfirmedListing); else null. */
 export function unconfirmedPlane(
   cfg: Pick<AirlineConfig, "verifySite">,
   reader: ScopedReader,
@@ -2136,6 +2136,9 @@ export async function ownPageOdds(
   };
 }
 
+const askedDay = (window: FlightDateWindow): string =>
+  new Date(window.mid * 1000).toISOString().slice(0, 10);
+
 /**
  * A prediction for a date past tomorrow, with the installs expected by then
  * (oddsOnDate). `pricedOn` names the ask the figure came from: the leg asked,
@@ -2165,7 +2168,15 @@ function onItsDate(
   const families =
     pricedOn === "flight"
       ? numberFamilies(reader, verdict.normalized, now)
-      : oddsFamilies(reader, verdict.normalized, pricedOn?.origin, pricedOn?.destination, now);
+      : oddsFamilies(
+          reader,
+          verdict.normalized,
+          pricedOn?.origin,
+          pricedOn?.destination,
+          now,
+          undefined,
+          askedDay(verdict.window)
+        );
   const pred = oddsOnDate(reader, verdict.pred, families, verdict.window.daysOut, now);
   return graded(pred === verdict.pred ? verdict : { ...verdict, pred });
 }
@@ -2184,7 +2195,7 @@ function conversionVerdict(
   asked?: LegQuery
 ): AnsweredVerdict | null {
   const leg = pricedOn === "flight" ? asked : pricedOn;
-  const day = new Date(verdict.window.mid * 1000).toISOString().slice(0, 10);
+  const day = askedDay(verdict.window);
   const conv = oddsConversion(
     reader,
     verdict.normalized,
@@ -3286,7 +3297,7 @@ async function verdictFromRows(
   const predict =
     deps.predict ??
     ((r: ScopedReader, fn: string) =>
-      predictLegOrFlight(r, fn, leg?.origin ?? null, leg?.destination ?? null, now));
+      predictLegOrFlight(r, fn, leg?.origin ?? null, leg?.destination ?? null, now, date));
   const pred = predict(reader, normalized);
   const partnerNote = ownLive ? null : partnerOddsNote(normalized);
   return {
@@ -3580,6 +3591,9 @@ export interface LegResolution {
   multiRoute?: boolean;
   /** The one leg whose own departures priced a prediction (soleLeg), where one did. */
   pricedLeg?: { origin: string; destination: string };
+  /** Set beside a prediction for a route the number hasn't been seen on for a
+   * while: its odds are for the number's other routes, and none of this one's. */
+  unseenRoute?: UnseenRoute;
   /** The (origin, destination) the answer is about. */
   answered: { origin: string | null; destination: string | null } | null;
   /** What the unscoped engine would have said — telemetry only, never serialized. */
@@ -3867,10 +3881,13 @@ export function legField(verdict: { leg?: LegResolution }): {
     match: LegMatch;
     reason?: UnscopedReason;
     otherLegs: OtherLeg[];
+    not_seen_since?: string;
+    flies_now?: UnseenRoute["flies"];
   };
 } {
   const l = verdict.leg;
   if (!l) return {};
+  const gone = l.unseenRoute;
   return {
     leg: {
       origin: l.origin,
@@ -3878,6 +3895,7 @@ export function legField(verdict: { leg?: LegResolution }): {
       match: l.match,
       ...(l.reason ? { reason: l.reason } : {}),
       otherLegs: l.otherLegs,
+      ...(gone ? { not_seen_since: gone.lastSeen, flies_now: gone.flies } : {}),
     },
   };
 }

@@ -272,7 +272,7 @@ describe("a number whose legs have odds far apart (synthetic)", () => {
       date: "2026-12-26",
       daysOut: 1,
       nowSec: Date.parse("2026-12-25T06:00:00Z") / 1000,
-      aheadShares: true,
+      aheadShares: "UA",
       zoneFor: () => "UTC",
       cities: { SFO: "San Francisco", NRT: "Tokyo", KHH: "Kaohsiung", TPE: "Taipei" },
     } as unknown as AnswerContext;
@@ -747,7 +747,7 @@ describe("a yes or no for some of the date's legs", () => {
           tail_number: "N1NOT",
           hasStarlink: false,
         }),
-        { aheadShares: true, ...more }
+        { aheadShares: "UA", ...more }
       )[0].split("PST ")[1];
     expect(row({ planeTypes: { N1NOT: "Boeing 737-824" } })).toBe("Not so far can change");
     expect(row({ planeTypes: { N1NOT: "Boeing 777-222" } })).toBe("No");

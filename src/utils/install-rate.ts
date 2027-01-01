@@ -8,6 +8,7 @@
 
 import { formatFactDate } from "../airlines/rollout-facts";
 import type { RolloutTargetDef } from "../airlines/targets";
+import { OUTLOOK_BACKTEST } from "../outlook/pace";
 import { type DayCount, closingCount, firstStoredDayAt } from "./day-counts";
 import { MONTH_MS, deadlinePassed } from "./deadline";
 
@@ -28,7 +29,20 @@ export interface MonthlyInstalls {
  * no count is given for it). It is no judgement of the airline: the count is
  * ours, and only the airline's own later figure can say whether it met its
  * target. */
-export type TargetVerdict = "reached" | "on_track" | "behind" | "no_data" | "date_passed";
+export type TargetVerdict =
+  | "reached"
+  | "on_track"
+  | "too_close"
+  | "behind"
+  | "no_data"
+  | "date_passed";
+
+/** The months (YYYY-MM) a target is reached in with the pace PACE_ERROR faster
+ * and slower; `to` is null where the slower line runs past the horizon. */
+export interface ProjectedMonths {
+  from: string;
+  to: string | null;
+}
 
 /** Our count for the end of a target's day, once that day is over. */
 export interface DeadlineStanding {
@@ -94,9 +108,9 @@ export interface TargetProjection {
    * an impossible pair — a confident "Reached" off mid-reconcile numbers is
    * worse than saying the inputs disagree. */
   rosterDisagrees: boolean;
-  /** YYYY-MM straight-line arrival month; null when the pace can't honestly
+  /** The months the pace carried forward spans; null when it can't honestly
    * be extrapolated (verdict no_data, or beyond the 4-year noise horizon). */
-  projectedMonth: string | null;
+  projectedMonths: ProjectedMonths | null;
   /** A measured pace (half an aircraft a month or more) puts the target
    * further out than a straight line is carried. False with no such pace:
    * "more than four years out at about 0 a month" is then no finding. */
@@ -158,6 +172,16 @@ const PACE_WINDOW = 3;
 const MIN_COMPLETE_MONTHS = 2;
 /** A straight line further out than this is noise, not a projection. */
 const MAX_PROJECTION_MONTHS = 48;
+/**
+ * How far either way the pace is carried to a target. One month and a firm
+ * verdict said more than the pace knows: on the first of each month from July
+ * 2026 to January 2027 the finish month ran from Nov 2029 to Dec 2027, and on
+ * 1 January 2027 "on track" hung on 68 a month against 67 needed, where 17
+ * more aircraft on the fleet list or a week without installs made it "behind".
+ * United's installs of June to December 2026 came in 28 to 33% from this pace
+ * over the next one to three months, on average.
+ */
+export const PACE_ERROR = OUTLOOK_BACKTEST.fleetRelativeError;
 
 /**
  * A single calendar day can hold at most this many organic installs before we
@@ -178,7 +202,7 @@ const MASS_DAY_PERCENTILE = 0.9;
 
 /** The month arithmetic below throws on anything else, and a day that sorts
  * ahead of the real ones would open the series. */
-const isCalendarDay = (day: unknown): day is string =>
+export const isCalendarDay = (day: unknown): day is string =>
   typeof day === "string" &&
   /^\d{4}-\d{2}-\d{2}$/.test(day) &&
   !Number.isNaN(Date.parse(`${day}T00:00:00Z`));
@@ -526,7 +550,7 @@ export function computeInstallRate(opts: {
     // "Reached — already there" that then travelled into third-party READMEs
     // via /badge.svg. Say the inputs disagree instead.
     if (rosterDisagrees) {
-      return { ...common, verdict: over ? "date_passed" : "no_data", projectedMonth: null };
+      return { ...common, verdict: over ? "date_passed" : "no_data", projectedMonths: null };
     }
     // A passed date is never "behind pace" or "on track", and a target met
     // only after its day is never a bare "reached": the verdict is where the
@@ -538,25 +562,34 @@ export function computeInstallRate(opts: {
       : remaining === 0;
     const passed: TargetVerdict | null = over ? (metByDay ? "reached" : "date_passed") : null;
     if (remaining === 0) {
-      return { ...common, verdict: passed ?? "reached", projectedMonth: null };
+      return { ...common, verdict: passed ?? "reached", projectedMonths: null };
     }
     // Honest abstention: no rate below half an aircraft a month, or with under
     // two complete months of organic history.
     if (paceMonthly === null || paceMonthly < MIN_PROJECTED_PACE) {
-      return { ...common, verdict: passed ?? "no_data", projectedMonth: null };
+      return { ...common, verdict: passed ?? "no_data", projectedMonths: null };
     }
     const monthsLeft = remaining / paceMonthly;
     if (monthsLeft > MAX_PROJECTION_MONTHS) {
-      return { ...common, beyondHorizon: true, verdict: passed ?? "behind", projectedMonth: null };
+      return { ...common, beyondHorizon: true, verdict: passed ?? "behind", projectedMonths: null };
     }
     // Counted from today, in the mean months the chart's dashed line and the
     // rate a target needs are counted in, so one page can't give two answers.
     // Whole months added to the current one ran up to a month late: with 12
     // months to go it called a pace above the needed rate "behind".
-    const reachedMs = nowMs + monthsLeft * MONTH_MS;
+    const fastest = monthsLeft / (1 + PACE_ERROR);
+    const slowest = monthsLeft / (1 - PACE_ERROR);
+    const late = (months: number) => deadlinePassed(target.deadline, nowMs + months * MONTH_MS);
     const verdict: TargetVerdict =
-      passed ?? (deadlinePassed(target.deadline, reachedMs) ? "behind" : "on_track");
-    return { ...common, verdict, projectedMonth: monthOf(reachedMs) };
+      passed ?? (late(fastest) ? "behind" : late(slowest) ? "too_close" : "on_track");
+    return {
+      ...common,
+      verdict,
+      projectedMonths: {
+        from: monthOf(nowMs + fastest * MONTH_MS),
+        to: slowest > MAX_PROJECTION_MONTHS ? null : monthOf(nowMs + slowest * MONTH_MS),
+      },
+    };
   });
 
   return {

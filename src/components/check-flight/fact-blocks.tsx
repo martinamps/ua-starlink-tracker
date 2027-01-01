@@ -11,6 +11,7 @@ import { onDay, routePlannerPath } from "../../utils/airport-renames";
 import { airportTimezone, departureDay } from "../../utils/airport-tz";
 import { Chip, LINK, Section, StatInline } from "../layout";
 import { countSentence, followSentence } from "../outlook-copy";
+import { flightsWeighed } from "../route-flights-copy";
 import { tailHref, tailOrRowHref } from "../tail-link";
 import { fmt, formatDuration, shortDate, zonedDeparture, zonedIsoDate } from "../ui/format";
 import { unheldDateHref } from "./firm-lead";
@@ -130,7 +131,16 @@ export function FlightFactBlocks({
               <p>
                 {modelled && (
                   <>
-                    Based on <StatInline n={pred?.n_observations ?? 0} /> recent flights
+                    Based on{" "}
+                    {pred.n_planned ? (
+                      flightsWeighed(pred.n_observations, pred.n_planned)
+                    ) : (
+                      <>
+                        <StatInline n={pred.n_observations} /> {pred.old ? "older" : "recent"}{" "}
+                        flight
+                        {pred.n_observations === 1 ? "" : "s"}
+                      </>
+                    )}
                     {checked ? "; " : "."}
                   </>
                 )}
@@ -415,7 +425,7 @@ function StarlinkFlownLine({
       ) : (
         tail
       )}
-      {`, ${what} with Starlink, flew ${flown.flightNumber} on ${shortDate(flown.depDate)}.`}
+      {`, ${what} ${flown.likely ? "that likely has Starlink (listed, not confirmed)" : "with Starlink"}, flew ${flown.flightNumber} on ${shortDate(flown.depDate)}.`}
     </p>
   );
 }
