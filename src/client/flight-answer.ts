@@ -213,9 +213,17 @@ function aircraftOn(n: number, planned: number, fn: string): string {
     : `the aircraft on ${fmt(flown)} recent ${fn} ${flights(flown)} and ${fmt(planned)} upcoming`;
 }
 
-/** What a forecast rests on; beside each leg's own odds, for them all `together`. */
-export const oddsBasis = (n: number, planned: number, fn: string, together: boolean): string =>
-  `Based on ${aircraftOn(n, planned, fn)}${together ? ", every route together" : ""}.`;
+/** Under this many flights the count is said beside each leg's odds too: it is
+ * then the only word of how little they rest on. */
+const FEW_FLIGHTS = 5;
+
+/** What a forecast rests on. `beside` each leg's own odds it gives no count: that
+ * is of every leg together, and readers took it for one of theirs. */
+export function oddsBasis(n: number, planned: number, fn: string, beside: boolean): string {
+  if (!beside || n < FEW_FLIGHTS) return `Based on ${aircraftOn(n, planned, fn)}.`;
+  const when = planned === 0 ? "recent" : planned === n ? "upcoming" : "recent and upcoming";
+  return `Based on the aircraft ${planned === n ? "assigned to" : "on"} ${when} ${fn} flights.`;
+}
 
 export const ANSWER_TONES = [
   "yes",
@@ -1161,10 +1169,12 @@ export function routeLine(
   const own = ctx.legOdds?.find(
     (l) => l.origin === route.origin && l.destination === route.destination
   )?.probability;
+  // Nothing reads as better than "over 99%", though another's 100% is more.
+  const beats = (p: number, odds: number) => odds <= 0.99 && p > odds;
   const n =
     "no" in answer
       ? route.flights.length
-      : route.flights.filter((f) => f.p > (own ?? answer.odds)).length;
+      : route.flights.filter((f) => beats(f.p, own ?? answer.odds)).length;
   if (n === 0) return none("no" in answer ? "none_likely" : "not_better");
   const path = `/route-planner/${route.origin}/${route.destination}${route.date ? `?date=${encodeURIComponent(route.date)}` : ""}`;
   const flights = `${n === 1 ? "the" : fmt(n)} ${route.origin} → ${route.destination} flight${n === 1 ? "" : "s"}`;

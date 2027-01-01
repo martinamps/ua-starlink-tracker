@@ -855,7 +855,7 @@ and `/api/plan-route` do.
   flown panel stands in for the card), `passed` (the date is over at the
   origin), `far` (past the route board's window), `failed` (reading the
   routes threw; its log line is "Route line failed"), `no_route` (the answer
-  has no route to read), `unlisted` (the route has no flights on record),
+  has no route to read, or its number is leaving it), `unlisted` (the route has no flights on record),
   `none_likely` (no other flight on it is rated likely), `not_better` (some
   are, none beating the answer's own odds) or `other_route` (a no whose
   plane, found by the live re-check, flies a route the page didn't read).
