@@ -556,6 +556,7 @@ import {
   joinSentences,
   leftSinceListed,
   legsFlownNow,
+  movedSinceListed,
   newRouteFields,
   oddsConversion,
   outsideType,
@@ -6789,6 +6790,24 @@ function assignedNoLeg(verdict: ShownVerdict, body: DatedAnswer["body"]): Assign
   };
 }
 
+/** Whether a number has left a route by `date` (leftSinceListed), or looks to
+ * be leaving it, as the note under its odds says (renumberedNote): it is known
+ * on a new one from the move on, and on this one from before it alone. */
+function leavesRoute(
+  reader: ScopedReader,
+  flightNumber: string,
+  { origin, destination }: { origin: string; destination: string },
+  date: string
+): boolean {
+  const route = `${origin}-${destination}`;
+  const nowSec = unixNow();
+  if (leftSinceListed(reader, flightNumber, route, date, nowSec)) return true;
+  const since = renumberedSince(reader, flightNumber, date, nowSec)?.since;
+  return (
+    !!since && since !== "unknown" && !!movedSinceListed(reader, flightNumber, route, date, nowSec)
+  );
+}
+
 /**
  * A dated page's answer with the routes its no or odds line may point to
  * (src/api/route-next.ts): the route its own plane flies, when it names one,
@@ -6825,15 +6844,14 @@ function withRouteNext(
   let lead = first
     ? pair(first.origin, first.destination)
     : pair(dated.leg?.origin, dated.leg?.destination);
-  // Asked for no route, a number that has left the page's is priced on its new one.
+  // Asked for no route, a number that has left the page's is priced on its new
+  // one. Before the move its odds are still the old route's: no flights on that
+  // are offered beside them, as readers then doubt that the page is for theirs.
   const fn = dated.flightNumber;
-  if (
-    lead &&
-    !dated.leg &&
-    leftSinceListed(reader, fn, `${lead.origin}-${lead.destination}`, dated.date)
-  ) {
+  if (lead && !dated.leg && leavesRoute(reader, fn, lead, dated.date)) {
     const legs = askedLegs(reader, fn, null, null);
     lead = legs.length === 1 ? pair(legs[0].origin, legs[0].destination) : null;
+    if (lead && leavesRoute(reader, fn, lead, dated.date)) lead = null;
   }
   try {
     const { next, dropped } = routeNextFor(cfg, reader, dated.flightNumber, dated.date, {
