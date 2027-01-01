@@ -12,8 +12,8 @@
  *  - the community sheet has it on a working tab (sheet_tab_at),
  *  - we saw it fly for the airline: a departure our lookups logged on one of
  *    the airline's own numbers (flown_at), or a united.com page that named it
- *    on a flight (page_at). For a plane outside the programme, which no total
- *    holds, the government's flight file will do (stampOutsideFlights).
+ *    on a flight (page_at). For a plane outside the programme that nothing has
+ *    listed, the government's flight file will do (stampOutsideFlights).
  * This job writes the last two signs, after each accepted hourly sheet read. It
  * asks nobody anything: all of it comes from what the site already reads.
  *
