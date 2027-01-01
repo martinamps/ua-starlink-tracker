@@ -544,12 +544,12 @@ export const content: AirlineContent = {
                 a writer on a Korean Air flight
               </a>{" "}
               from Seoul to London lost the connection for about five hours, until Kazakhstan, and
-              put it down to China.{" "}
+              put it down to China. By a press report,{" "}
               <a href="/airlines/iag" className={LINK}>
                 British Airways
               </a>{" "}
-              counts China, Russia and North Korea among the countries where it has no service, a
-              press report says. So a plane with Starlink can be offline for part of a flight, and
+              says its Starlink doesn't currently work over countries including China, Russia, India
+              and North Korea. So a plane with Starlink can be offline for part of a flight, and
               there may be other places.
             </p>
           ),
