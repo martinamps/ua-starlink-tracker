@@ -73,9 +73,7 @@ export function monthLead(a: MonthAccount, airlineName: string): string {
     ? `, against ${fmt(a.previous.listed)} in ${monthTitle(a.previous.month)}`
     : "";
   const counted =
-    a.closedYear === null
-      ? "are in our count today"
-      : `were in our count when ${a.closedYear} closed`;
+    a.closedYear === null ? "are in our count today" : `were counted when ${a.closedYear} closed`;
   return `${fmt(listed)} ${airlineName} aircraft we listed with Starlink in ${name} ${counted}${prev}. Each is dated by the day we listed it.`;
 }
 

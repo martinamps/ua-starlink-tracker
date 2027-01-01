@@ -176,9 +176,10 @@ describe("2026, once it is over", () => {
     const html = await pageOf(`/timeline/${month}`);
     const page = words(html);
     expect(page).toContain(
-      `${added(m)} United aircraft we listed with Starlink in ${name} were in our count when 2026 closed, against ${added(m - 1)} in ${before}.`
+      `${added(m)} United aircraft we listed with Starlink in ${name} were counted when 2026 closed, against ${added(m - 1)} in ${before}.`
     );
     expect(page).toMatch(new RegExp(`listed by \\w+ \\d+\\s*${MONTH_ENDS[m]}\\b`));
+    expect(html).toMatch(/<meta name="description" content="[^"…]+"/);
     expect(page).not.toContain("in our count today");
     expect(page).not.toContain("dated by the day it entered");
     const rows = html.match(/<tr id="/g) ?? [];

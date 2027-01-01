@@ -7,6 +7,7 @@
 import type { Database } from "bun:sqlite";
 import { afterEach, describe, expect, setSystemTime, test } from "bun:test";
 import { SITES } from "../src/airlines/registry";
+import { getListedSince } from "../src/database/assignment-log";
 import { settleCountedDates } from "../src/database/counted-dates";
 import { migrate, reconcileConsensus, updateDatabase } from "../src/database/database";
 import { equippedSql } from "../src/database/sql/equipped";
@@ -116,6 +117,8 @@ describe("a plane that joins the count", () => {
     expect(page).toContain("The day it joined our list can be before or after the day its antenna");
     // The sheet's own listing is as old as it was.
     expect(page).toContain("has listed this aircraft with Starlink since January 10, 2027");
+    // What a flight's record says of the plane: found on a list that day.
+    expect(getListedSince(db, ["UA"], X)).toBe("2027-01-10");
     db.close();
   });
 
