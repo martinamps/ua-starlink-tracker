@@ -211,6 +211,10 @@ export interface FlightFacts {
     /** Where the figure came from; a fleet_prior_* method with no
      * observations is the estimate for a new number. */
     method?: string;
+    /** What the odds rest on, where that is no recent flights (src/api/odds-rest.ts). */
+    rest?: string;
+    /** None of those flights is recent. */
+    old?: true;
     /** For a route the number has just got: how few flights the odds rest on. */
     fewNote?: string;
   } | null;
@@ -403,6 +407,8 @@ export interface DatedAnswer {
    * flights of one it got: the airline just moved many numbers to other routes
    * (src/outlook/renumbering.ts). */
   movedNote?: string;
+  /** What the odds rest on, where that is no recent flights (src/api/odds-rest.ts). */
+  oddsRest?: string;
   /** The type rule's yes, or the estimate for a new number, is for one we
    * never saw fly, or not lately. */
   unseen?: UnseenFlight;

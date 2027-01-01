@@ -46,6 +46,7 @@ import {
   type WifiPhase,
   airlineHomeUrl,
   isGuideStale,
+  isOutsideProgramme,
   programTypeOf,
   publicAirlines,
   rollingLabelOverride,
@@ -97,6 +98,7 @@ import {
   isUnfinishedType,
 } from "../database/database";
 import { newestPerDeparture } from "../database/newest-row";
+import type { OutsideOperator } from "../database/outside-operators";
 import { type ScopedReader, aggregatePenetration, createReaderFactory } from "../database/reader";
 import {
   type KeptFlightLeg,
@@ -515,6 +517,10 @@ type FlightEvidence = {
   raw: number;
   adsbN: number;
   recent: number;
+  /** The newest draw (unix seconds). */
+  last: number;
+  /** Some draw's tail is on no roster, so its type isn't in `mix`. */
+  untyped: boolean;
 };
 
 type KeptDraw = { t: number; type: string; starlink: number };
@@ -524,7 +530,16 @@ type KeptDraw = { t: number; type: string; starlink: number };
 type PredictModel = {
   predict: (flightNumber: string) => Prediction;
   raw: (flightNumber: string) => number;
+  drawn: (flightNumber: string) => Drawn | null;
 };
+
+/** What the odds of a number with a history rest on, in brief. */
+interface Drawn {
+  /** The newest draw (unix seconds). */
+  last: number;
+  /** The one type every draw was of; null for several, or where one isn't known. */
+  only: string | null;
+}
 
 /**
  * The type-aware predictor (see the file header). Returns null when the
@@ -581,14 +596,27 @@ function buildTypeAwarePredict(
   // ADS-B runs ahead of the log, so a draw newer than the anchor counts as
   // fresh — never as more than one draw.
   const decay = (t: number) => 0.5 ** (Math.max(0, anchor - t) / 86400 / ASSIGNMENT_HALF_LIFE_DAYS);
-  const recentSince = anchor - RECENT_OBSERVATION_DAYS * 86400;
   const adsbByFlight = keptAdsbDraws(trainObs, tails, adsbDraws ?? []);
+  // Counted back from the newest data of either kind, so that flights over a
+  // month old are never "recent" while the other kind has newer ones.
+  let newest = anchor;
+  for (const d of adsbDraws ?? []) if (d.first_seen > newest) newest = d.first_seen;
+  const recentSince = newest - RECENT_OBSERVATION_DAYS * 86400;
 
   const flights = new Map<string, FlightEvidence>();
   const evidenceFor = (flightNumber: string): FlightEvidence => {
     let f = flights.get(flightNumber);
     if (!f) {
-      f = { mix: new Map(), s: 0, n: 0, raw: 0, adsbN: 0, recent: 0 };
+      f = {
+        mix: new Map(),
+        s: 0,
+        n: 0,
+        raw: 0,
+        adsbN: 0,
+        recent: 0,
+        last: 0,
+        untyped: false,
+      };
       flights.set(flightNumber, f);
     }
     return f;
@@ -607,6 +635,8 @@ function buildTypeAwarePredict(
     const w =
       decay(obs.checked_at) * (adsbCount >= ADSB_DOMINANT_DRAWS ? LOG_WEIGHT_UNDER_ADSB : 1);
     if (tail) f.mix.set(tail.type, (f.mix.get(tail.type) ?? 0) + (adsbCount > 0 ? w : 1));
+    else f.untyped = true;
+    f.last = Math.max(f.last, obs.checked_at);
     f.s += starlink * w;
     f.n += w;
     f.raw += 1;
@@ -621,13 +651,12 @@ function buildTypeAwarePredict(
       f.s += d.starlink * w;
       f.n += w;
       f.adsbN += 1;
+      f.last = Math.max(f.last, d.t);
       if (d.t >= recentSince) f.recent += 1;
     }
   }
 
   // Every departure seen feeds the pool, not only those the log lacks.
-  let poolEnd = anchor;
-  for (const d of adsbDraws ?? []) if (d.first_seen > poolEnd) poolEnd = d.first_seen;
   const poolOf =
     scope === "UA" && adsbDraws?.length
       ? adsbPools(
@@ -636,7 +665,7 @@ function buildTypeAwarePredict(
             const t = tails.get(tail);
             return t && { family: t.type, equipped: t.starlink === 1 };
           },
-          poolEnd
+          newest
         ).poolOf
       : null;
 
@@ -676,6 +705,12 @@ function buildTypeAwarePredict(
   return {
     predict,
     raw: (flightNumber) => raws.get(flightNumber) ?? predict(flightNumber).probability,
+    drawn: (flightNumber) => {
+      const f = flights.get(flightNumber);
+      if (!f) return null;
+      const [only = null, second] = f.mix.keys();
+      return { last: f.last, only: f.untyped || second !== undefined ? null : only };
+    },
   };
 }
 
@@ -771,7 +806,11 @@ export function buildModel(
   const typeAware = buildTypeAwarePredict(trainObs, config, roster, adsbDraws, scope);
   if (typeAware) return typeAware;
   const predict = buildLegacyPredict(trainObs, config);
-  return { predict, raw: (flightNumber) => predict(flightNumber).probability };
+  return {
+    predict,
+    raw: (flightNumber) => predict(flightNumber).probability,
+    drawn: () => null,
+  };
 }
 
 // ============================================================================
@@ -1310,7 +1349,9 @@ function censusRoster(reader: ScopedReader): FleetRosterEntry[] {
   return roster.length >= AIRLINES[reader.scope].minFleetSanity ? roster : [];
 }
 
-type ProductionModel = { predict: (fn: string) => Prediction };
+type ProductionModel = Pick<PredictModel, "predict" | "drawn"> & {
+  outside: ReadonlyMap<string, OutsideOperator>;
+};
 
 function buildProductionModel(reader: ScopedReader): ProductionModel {
   const trainObs = reader.getVerificationObservations();
@@ -1319,7 +1360,19 @@ function buildProductionModel(reader: ScopedReader): ProductionModel {
   const draws = adsbDrawsEnabled()
     ? reader.getAdsbFlightDraws(Math.floor(Date.now() / 1000) - ADSB_DRAW_WINDOW_DAYS * 86400)
     : null;
-  return buildModel(trainObs, config, roster, draws, reader.scope);
+  const { predict, drawn } = buildModel(trainObs, config, roster, draws, reader.scope);
+  const outside = reader.getOutsideOperators();
+  return {
+    // A history of the number's own, however short, comes before the operator on file.
+    predict: (fn) => {
+      const pred = predict(fn);
+      return pred.n_observations === 0 && outside.has(fn)
+        ? { ...pred, probability: 0, confidence: "medium" }
+        : pred;
+    },
+    drawn,
+    outside,
+  };
 }
 
 /**
@@ -1327,7 +1380,34 @@ function buildProductionModel(reader: ScopedReader): ProductionModel {
  * Caches the model per reader for an hour to avoid reloading 12k+ rows per call.
  */
 export function predictFlight(reader: ScopedReader, flightNumber: string): Prediction {
-  return modelMemo(reader)("model", () => buildProductionModel(reader)).predict(flightNumber);
+  return productionModel(reader).predict(flightNumber);
+}
+
+const productionModel = (reader: ScopedReader): ProductionModel =>
+  modelMemo(reader)("model", () => buildProductionModel(reader));
+
+/** When the newest departure or check behind the number's own history was made. */
+export const newestDraw = (reader: ScopedReader, flightNumber: string): number | null =>
+  productionModel(reader).drawn(flightNumber)?.last ?? null;
+
+/**
+ * The type outside the Starlink programme that alone flies the number, as far
+ * as we know: every plane of its history was one, or, with no history, an
+ * operator with nothing else is alone on file (`operator`). Null for any other.
+ */
+export function outsideType(
+  reader: ScopedReader,
+  flightNumber: string
+): { family: string; operator?: OutsideOperator } | null {
+  if (reader.scope === "ALL") return null;
+  const { drawn, outside } = productionModel(reader);
+  const history = drawn(flightNumber);
+  if (history) {
+    const { only } = history;
+    return only && isOutsideProgramme(reader.scope, only) ? { family: only } : null;
+  }
+  const operator = outside.get(flightNumber);
+  return operator ? { family: operator.family, operator } : null;
 }
 
 // ============================================================================

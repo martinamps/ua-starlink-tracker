@@ -57,9 +57,9 @@ const OWN_CHECKS: Readonly<Record<string, OwnCheck>> = {
     text: "Air Canada's Wi-Fi page has a tool that shows whether Wi-Fi is available on a flight in the next five days. The page does not say the tool tells Starlink from Air Canada's other Wi-Fi.",
     source: {
       label: "Air Canada: Wi-Fi onboard",
-      url: "https://www.aircanada.com/ca/en/aco/home/fly/onboard/wi-fi.html",
+      url: "https://www.aircanada.com/ca/en/aco/home/fly/onboard/in-flight-entertainment-and-connectivity.html#wifi",
     },
-    checked: "2026-11-25",
+    checked: "2026-12-31",
   },
 };
 

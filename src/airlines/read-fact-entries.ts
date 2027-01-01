@@ -21,7 +21,10 @@
 export const READ_FACT_ENTERED: Record<string, Record<string, string>> = {
   westjet: {
     c31792a94ba85ddf: "2026-12-29",
-    f03ad4bc98f07130: "2026-11-27",
+    "4111ee9742ed2528": "2026-11-27",
+    fe4c70ce5c1ab1ea: "2026-11-27",
+    "0cca19ff1d1c962b": "2026-11-27",
+    "4e863d451e6fe0c2": "2026-11-27",
     a30dee323b31224e: "2026-11-25",
   },
   "virgin-australia": {
@@ -42,7 +45,7 @@ export const READ_FACT_ENTERED: Record<string, Record<string, string>> = {
     "9216ee74d37f8fbc": "2026-12-04",
   },
   qantas: {
-    "99333b608a2c7abc": "2026-11-30",
+    "6a89f3372a42e614": "2026-12-31",
   },
   jetstar: {
     c0f1b818bd24b007: "2026-11-30",
@@ -66,7 +69,7 @@ export const READ_FACT_ENTERED: Record<string, Record<string, string>> = {
     aa22a97e2fa2b66f: "2026-11-30",
   },
   "vietnam-airlines": {
-    b624122fa6f490b3: "2026-11-30",
+    "58c1d3f258915bc0": "2026-12-31",
   },
   "air-new-zealand": {
     "78c077464df26450": "2026-12-20",

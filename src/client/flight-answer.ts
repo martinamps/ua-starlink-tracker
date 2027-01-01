@@ -36,6 +36,7 @@ import {
   flightShare,
   fmt,
   monthDay,
+  oddsWithRest,
   probTier,
   utcDayTime,
   wholeDates,
@@ -368,6 +369,9 @@ export interface AnswerContext {
   /** In place of a forecast's basis where its odds are lower than usual, no
    * Starlink plane being down to fly it: the usual odds, and why. */
   lowOddsNote?: string;
+  /** In place of a forecast's basis where that is no recent flights: what its
+   * odds rest on (src/api/odds-rest.ts). */
+  oddsRest?: string;
   /** The airline's code where an answer hours ahead says how often such an
    * answer lasted (hasAheadShares); absent for the others. */
   aheadShares?: string;
@@ -2036,9 +2040,11 @@ function answerCard(body: CheckFlightBody, ctx: AnswerContext): FlightAnswer {
   if (datePassed(ctx)) {
     const headline = `${on} has passed`;
     const usual =
-      hasPred && pred && (pred.n_observations ?? 0) > 0
-        ? ` ${capitalize(flightShare(pred.probability, fn))}.`
-        : "";
+      hasPred && pred && ctx.oddsRest
+        ? ` ${oddsWithRest(pred.probability, fn, ctx.oddsRest)}`
+        : hasPred && pred && (pred.n_observations ?? 0) > 0
+          ? ` ${capitalize(flightShare(pred.probability, fn))}.`
+          : "";
     return {
       tone: "unknown",
       headline,
@@ -2106,11 +2112,12 @@ function answerCard(body: CheckFlightBody, ctx: AnswerContext): FlightAnswer {
   const basis = ctx.lowOddsNote
     ? ""
     : body.confidence === "predicted"
-      ? n > 0
-        ? oddsBasis(n, pred.n_planned ?? 0, fn, !!top)
-        : unseen
-          ? `We haven't seen ${fn} yet. ${BOOKING_CHECK} The odds are our estimate for flights like it.`
-          : `We haven't seen ${fn} yet, so this is our estimate for flights like it.`
+      ? (ctx.oddsRest ??
+        (n > 0
+          ? oddsBasis(n, pred.n_planned ?? 0, fn, !!top)
+          : unseen
+            ? `We haven't seen ${fn} yet. ${BOOKING_CHECK} The odds are our estimate for flights like it.`
+            : `We haven't seen ${fn} yet, so this is our estimate for flights like it.`))
       : capitalize((body.message ?? "").replace(SHARE_LEAD, ""));
   const note = cardNote(body, ctx);
   const partner = body.partner_note

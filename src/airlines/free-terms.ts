@@ -197,7 +197,8 @@ const DEFS: readonly FreeTermsDef[] = [
     facts: [
       "https://westjet.mediaroom.com/2025-10-09-SKY-HIGH-STREAMING-ALERT-WestJet-equips-its-100th-aircraft-with-WestJet-Wi-Fi,-presented-by-TELUS,-free-for-WestJet-Rewards-members",
       "https://www.westjet.com/en-ca/help/westjet-wifi",
-      "https://www.westjet.com/en-ca/aircraft",
+      "https://www.westjet.com/en-ca/aircraft/boeing-737-8-max",
+      "https://www.westjet.com/en-ca/aircraft/boeing-737-800-next-generation",
     ],
   },
   {
