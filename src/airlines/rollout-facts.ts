@@ -2536,6 +2536,21 @@ export const AIRLINE_FACTS: AirlineFactsEntry[] = [
         },
       },
       {
+        // The releases name Europe among the first routes and say nothing of
+        // where the service stops. China is the writer's own reason, so it is
+        // told as theirs: our sources disagree on it, airline by airline
+        // (utils/no-starlink-airspace.ts).
+        fact: 'On a Korean Air flight from Seoul to London, Starlink dropped off about 30 minutes after takeoff and came back some five hours later, on entering Kazakh airspace, a Head for Points writer on board reported. The writer put this down to China, saying that Starlink has no permit there and must be switched off, and that virtually all of Korean Air\'s European services "skirt northern China".',
+        asOf: "2026-11-22",
+        sideNote: true,
+        brands: ["KE"],
+        source: {
+          label: "Head for Points",
+          url: "https://www.headforpoints.com/2026/11/22/starlink-in-flight-wifi-is-amazing-until-you-fly-over-china-or-india/",
+          by: "report",
+        },
+      },
+      {
         fact: "Korean Air and Asiana have expanded free Starlink from 14 to 42 aircraft, 20.2% of their combined fleet of 208.",
         accessed: "2026-11-17",
         source: {
