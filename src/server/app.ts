@@ -262,7 +262,7 @@ import {
   oddsFromLatestFlights,
   samePair,
 } from "../api/latest-flights";
-import { pricedLegs } from "../api/leg-odds";
+import { legOddsOn, pricedLegs } from "../api/leg-odds";
 import { doubtsByTail, likelyDoubt, listOnlyOf } from "../api/listed-doubt";
 import { type LookupAsker, asLookupAsker, lookupShareKey } from "../api/lookup-budget";
 import {
@@ -6258,7 +6258,7 @@ async function pageLegOdds(
   const now = unixNow();
   const priced = await pricedLegs(reader, flightNumber, now, (l) =>
     date
-      ? ownPageOdds(cfg, reader, date, flightNumber, l, now)
+      ? legOddsOn(cfg, reader, date, flightNumber, l, now)
       : permalinkPrediction(reader, cfg, flightNumber, l)
   );
   return !date ||

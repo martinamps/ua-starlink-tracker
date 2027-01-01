@@ -7236,19 +7236,20 @@ export function movedSinceListed(
 
 /**
  * The same day, where such a flight has left its route by `date` (null: today):
- * the number was seen since the move, or is down to fly, on a route that
- * doesn't connect with this one. Silence proves nothing, as the records miss
- * flights that go on. Nor does a route that connects: the two can be one
- * through flight, whose other half wasn't seen.
+ * the number was seen since the move, or is down to fly, on another route. One
+ * that connects with this one says so only once the day of the move is over:
+ * until then the two can be one through flight, whose other half we have yet to
+ * see. Silence proves nothing, as the records miss flights that go on.
  *
  * Counted against the government's files over fourteen moves: 99 in 100 of the
  * listed flights this is true of didn't fly the route on the date, asked from
  * the day of the move on, and 96 asked two days before it (90 at the weakest
- * move). Of those with no word of them it was 47 to 84, by the day asked, and
- * 56 to 99 of those on a route that connects.
+ * move). Of those with no word of them it was 47 to 84, by the day asked. Over
+ * four moves of 2026, with another route that connects: 50 to 67 asked before
+ * the day of the move, 77 on it, 96 a day later and 99 from then on.
  *
- * A number priced on routes new to it (newPairs) has left its old ones for as
- * long as it is, past the days numbersMoved holds.
+ * It holds for as long as numbers are priced on their flights since the last
+ * move (moveToPrice), past the days numbersMoved does.
  */
 export function leftSinceListed(
   reader: ScopedReader,
@@ -7258,21 +7259,51 @@ export function leftSinceListed(
   nowSec: number = unixNow()
 ): string | null {
   const by = date ?? departureLocalDate(pairLeg(pair).origin, nowSec);
-  const fresh = newPairs(reader, flightNumber, nowSec);
-  const last = fresh.size > 0 ? moveToPrice(reader, nowSec)?.day : null;
+  const last = moveToPrice(reader, nowSec);
   // The next move can give it back a route the last one took, so from its day on
   // the number is asked about as any other.
-  const settled = !!last && !nextMove(reader, last, by, nowSec);
-  const leftLast = settled && !fresh.has(pair) && by >= last;
-  if (settled && !leftLast) return null;
-  const day = leftLast ? last : movedSinceListed(reader, flightNumber, pair, by, nowSec);
-  if (!day) return null;
-  const flown = leftLast ? [...fresh].map(pairLeg) : [];
-  return fliesElsewhere(reader, flightNumber, pair, day, flown, nowSec) ? day : null;
+  if (last && !nextMove(reader, last.day, by, nowSec)) {
+    const fresh = newPairs(reader, flightNumber, nowSec);
+    const left =
+      fresh.size > 0
+        ? by >= last.day && !fresh.has(pair)
+        : onlyBefore(reader, flightNumber, pair, by, last, nowSec);
+    const flown = [...fresh].map(pairLeg);
+    return left && fliesElsewhere(reader, flightNumber, pair, last.day, flown, nowSec)
+      ? last.day
+      : null;
+  }
+  const day = movedSinceListed(reader, flightNumber, pair, by, nowSec);
+  return day && fliesElsewhere(reader, flightNumber, pair, day, [], nowSec) ? day : null;
+}
+
+/** Whether `day` is over where a leg leaves from. */
+const dayOver = (origin: string, day: string, nowSec: number): boolean =>
+  departureLocalDate(origin, nowSec - DAY_SEC) >= day;
+
+/** Whether we have word of the number on `pair` from `day` on that names no
+ * route of its own: a plane that was down for it and was taken off again, or a
+ * sighting at no airport that the pair's odds and list count as its flight. */
+function heardOnPair(
+  reader: ScopedReader,
+  flightNumber: string,
+  pair: string,
+  day: string,
+  legs: readonly RouteFlightLeg[],
+  nowSec: number
+): boolean {
+  if (legs.some((l) => l.withdrawn && l.dep_date >= day && pairOf(l) === pair)) return true;
+  const { origin, destination } = pairLeg(pair);
+  return (predictLegDraws(reader, flightNumber, origin, destination, nowSec) ?? []).some(
+    (d) => departureLocalDate(origin, d.t) >= day
+  );
 }
 
 /** Whether the number is known from `day` on, or on one of the `more` legs, on
- * a route that doesn't connect with `pair`, and holds no plane for the pair. */
+ * another route than `pair`, and holds no plane for the pair. One that connects
+ * with it counts once `day` is over and nothing was heard of the pair since:
+ * the records often miss at which airports a daily flight was, Houston's above
+ * all. A plane that turned back landed where it left, which is no route. */
 function fliesElsewhere(
   reader: ScopedReader,
   flightNumber: string,
@@ -7284,9 +7315,14 @@ function fliesElsewhere(
   const { origin, destination } = pairLeg(pair);
   const legs = legIndex(reader).legs.get(flightNumber) ?? [];
   const elsewhere = [...more, ...routesSince(reader, flightNumber, day, legs, nowSec)];
-  const placed = elsewhere.some((r) => r.origin && r.destination);
+  const placed = elsewhere.some((r) => r.origin && r.destination && r.origin !== r.destination);
   const connects = elsewhere.some((r) => r.destination === origin || r.origin === destination);
-  if (!placed || connects) return false;
+  if (!placed) return false;
+  if (
+    connects &&
+    (!dayOver(origin, day, nowSec) || heardOnPair(reader, flightNumber, pair, day, legs, nowSec))
+  )
+    return false;
   // The live schedule can hold a plane for it here that the log hasn't yet.
   const edge = edgeKey(
     slotFlightKey(flightNumber, reader.scope) ?? flightNumber,
@@ -8415,11 +8451,7 @@ export function unseenSinceMove(
   nowSec: number
 ): boolean {
   const day = legIndex(reader).renumbering?.day;
-  return (
-    !!day &&
-    departureLocalDate(origin, last) < day &&
-    departureLocalDate(origin, nowSec - DAY_SEC) >= day
-  );
+  return !!day && departureLocalDate(origin, last) < day && dayOver(origin, day, nowSec);
 }
 
 const NO_WEEKDAYS: ReadonlyMap<string, boolean> = new Map();
