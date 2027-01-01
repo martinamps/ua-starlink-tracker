@@ -13,6 +13,10 @@
  * have held them: nine such days, the weakest at 78 to 80%, and no other day
  * under 85%, Thanksgiving, Christmas and New Year included.
  *
+ * Alaska moves its numbers alike, 15% to 46% of them about once a month. On its
+ * files for 16 November 2025 to 28 October 2026 the same test finds nine of its
+ * eleven moves and no other day. The two it misses were at 84 to 87%.
+ *
  * Pure: the caller brings the log's legs and the clock.
  */
 import { monthDay } from "../components/ui/format";

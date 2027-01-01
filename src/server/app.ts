@@ -5991,7 +5991,7 @@ function buildFlightFacts(
   const gone = unseenRoute(cfg, reader, flightNumber, leg, null, now);
   // The route cache keeps a number long after it left: on 230 pages of one day,
   // 48 in 100 of these links led to one that flew the route that week, and 98
-  // with this. Only United's moves were counted.
+  // with this. Only United's pages were counted.
   const flownSince = cfg.flightHistoryModel ? now - FLIGHT_UNSEEN_DAYS * 86400 : 0;
   const siblings = primary
     ? reader
@@ -6129,7 +6129,8 @@ const withUnseen = (unseen: UnseenFlight | null) => (unseen ? { unseen } : {});
 const withOddsNote = (note: OddsNote | null) => (note ? { oddsNote: note } : {});
 
 /** renumberedNote under odds for a leg the number has left by `date` (null:
- * today), as the plans and the route's list say of it (leftSinceListed). */
+ * today), as the plans and the route's list say of it (leftSinceListed). Null
+ * where odds go by the plane type: they are for no route. */
 function leftLegNote(
   cfg: AirlineConfig,
   reader: ScopedReader,
@@ -6137,6 +6138,7 @@ function leftLegNote(
   leg: { origin: string; destination: string } | null | undefined,
   date: string | null
 ): string | null {
+  if (!cfg.flightHistoryModel) return null;
   const nowSec = unixNow();
   const day =
     leg && leftSinceListed(reader, flightNumber, `${leg.origin}-${leg.destination}`, date, nowSec);
