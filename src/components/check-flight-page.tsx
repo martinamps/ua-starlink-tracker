@@ -95,6 +95,7 @@ export type {
   DatedAnswer,
   FlightFacts,
   InvalidFlightQuery,
+  NewNumberLine,
 } from "./check-flight/types";
 
 /** After the link to a day we hold no plane for. */
@@ -242,6 +243,7 @@ export function answerContext(
     ...(dated.oddsNote ? { oddsNote: dated.oddsNote } : {}),
     ...(dated.lowOddsNote ? { lowOddsNote: dated.lowOddsNote } : {}),
     ...(dated.movedNote ? { movedNote: dated.movedNote } : {}),
+    ...(dated.newNumbers?.length ? { newNumbers: dated.newNumbers } : {}),
     ...(dated.oddsRest ? { oddsRest: dated.oddsRest } : {}),
     ...(dated.unseen ? { unseen: dated.unseen } : {}),
   };

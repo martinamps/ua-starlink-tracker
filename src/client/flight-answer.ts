@@ -22,6 +22,7 @@ import {
   partnerWifiUnknown,
 } from "../airlines/partner-numbers";
 import type { OddsNote } from "../api/odds-note";
+import type { NewNumberLine } from "../components/check-flight/types";
 import {
   BOOKING_CHECK,
   type UnseenFlight,
@@ -59,7 +60,7 @@ import type { RouteDropReason, RouteLineMiss, RouteUnread } from "../observabili
 import { type SeatbackLiveTv, seatbackLiveTv } from "../utils/aircraft-specs";
 import { toIata } from "../utils/airport-code";
 import { inFlyingOrder } from "../utils/leg-order";
-import { legQuery } from "./answer-path";
+import { answerPath, legQuery } from "./answer-path";
 import { esc } from "./esc";
 import {
   type Cities,
@@ -370,6 +371,9 @@ export interface AnswerContext {
   /** Said under a forecast's basis for a number the airline has just moved, or
    * may have, to another route (src/outlook/renumbering.ts); absent elsewhere. */
   movedNote?: string;
+  /** Said on any answer for a date: the numbers that now fly routes this one has
+   * left (newNumbersOn); absent elsewhere. */
+  newNumbers?: NewNumberLine[];
   /** The legs' own odds of a number asked with no airport, in place of a
    * forecast's one figure where they are far apart (legsApart); absent elsewhere. */
   legOdds?: LegOdds[];
@@ -984,6 +988,16 @@ const noHeadline = (
       : `No — ${ctx.flightNumber} on ${day} ${left ? "didn't" : "doesn't"} have Starlink`;
 };
 
+/** The numbers that now fly the routes this one has left, each with its page for the date. */
+function newNumbersHtml(ctx: AnswerContext): string {
+  if (!ctx.newNumbers?.length) return "";
+  const said = ctx.newNumbers.map(({ flightNumber, note }) => {
+    const href = answerPath({ f: flightNumber, d: ctx.date });
+    return `<a href="${esc(href)}" rel="nofollow" class="text-accent hover:underline">${esc(flightNumber)}</a> ${wholeDates(esc(note))}`;
+  });
+  return ` <p data-new-number class="mt-3 text-sm text-secondary">${said.join(" ")} Check the flight number on your booking.</p>`;
+}
+
 /** A leg's plane from a read too old to name it now: the read, dated, and no Wi-Fi answer. */
 function lastReadHtml(r: NonNullable<DayLeg["lastRead"]>): string {
   const plane = r.unconfirmed
@@ -1303,7 +1317,7 @@ function swapNote(ctx: AnswerContext, ahead: AheadNote | null, left: boolean): s
       );
   const note =
     said.length > 0 ? ` <p class="mt-3 text-sm text-muted">${esc(said.join(" "))}</p>` : "";
-  return `${note}${watchRow(ctx, true)}`;
+  return `${note}${newNumbersHtml(ctx)}${watchRow(ctx, true)}`;
 }
 
 /** A read-back sighting dated in UTC: true however late the page is read. */
@@ -2098,7 +2112,7 @@ function answerCard(body: CheckFlightBody, ctx: AnswerContext): FlightAnswer {
       html: card(
         "unknown",
         headline,
-        `<p class="mt-2 text-sm text-secondary">${esc(rest)}</p>${next.html}${ifRight === null ? "" : watchRow(ctx, false)}`
+        `<p class="mt-2 text-sm text-secondary">${esc(rest)}</p>${newNumbersHtml(ctx)}${next.html}${ifRight === null ? "" : watchRow(ctx, false)}`
       ),
       ...missOf(next),
     };
@@ -2185,7 +2199,7 @@ function answerCard(body: CheckFlightBody, ctx: AnswerContext): FlightAnswer {
   const html = card(
     tone,
     headline,
-    `${detail}${moved}${today}${planes}${next?.html ?? ""}${watchRow(ctx, false)}`,
+    `${detail}${moved}${newNumbersHtml(ctx)}${today}${planes}${next?.html ?? ""}${watchRow(ctx, false)}`,
     top?.html
   );
   return typeRule

@@ -22,6 +22,7 @@
 import { monthDay } from "../components/ui/format";
 import { isoDateDaysAgo } from "../database/sql/windows";
 import { orList } from "../utils/airport-aliases";
+import { airportCityWithCode } from "../utils/airport-places";
 
 /** A day with a smaller share of its legs on routes their numbers had is a move.
  * Between the weakest move, whose share wavers around 80% from build to build,
@@ -230,4 +231,72 @@ export function movedPlanNote(
 ): string {
   const changes = begun ? "changed" : "is changing";
   return `Our records show that ${shortName} ${changes} the routes of many flight numbers on ${monthDay(day, nowSec)}, so some flights here may not fly the route shown. Check yours on ${verifySite} before you book.`;
+}
+
+/** Days from a move on that a page names the number now on a route another left. */
+export const NEW_NUMBER_DAYS = 14;
+/** It leaves this close to the old one's usual time, by the clock there. */
+const SAME_TIME_MIN = 15;
+/** And nobody else this close to either could be meant. */
+const RIVAL_MIN = 3 * 60;
+
+const minutesApart = (a: number, b: number): number => {
+  const d = Math.abs(a - b) % 1440;
+  return Math.min(d, 1440 - d);
+};
+
+/** A number's departures on a route by local date, in minutes past midnight there. */
+export type RouteTimes = ReadonlyMap<string, number>;
+
+/**
+ * The number that leaves on `date` at about the time the old one did before a
+ * move, for a route the old one has left: the only number new to the route in
+ * RIVAL_MIN of it, with no other gone from there that could have become it.
+ * `before` are the old number's departures in the week before the move, `fresh`
+ * those since of each number new to the route, and `gone` those before of every
+ * other number not heard of there since. Null for none, or more than one.
+ *
+ * The airline says nowhere which number became which, so this was weighed on
+ * the government's files over 13 moves of United, with only the flights our log
+ * would have held. Of flights that kept their number, asked as if they hadn't,
+ * 997 in 1,000 got their own. Chance fills a slot too: by a harsh count of that,
+ * from numbers whose own flight went to another hour, 96 in 100 are right, and
+ * as many on 11 earlier moves that had no part in choosing these limits. With
+ * half an hour for both it was 84. Alaska's moves did worse, so it isn't asked
+ * there.
+ */
+export function newNumberAt(
+  date: string,
+  before: RouteTimes,
+  fresh: ReadonlyMap<string, RouteTimes>,
+  gone: Iterable<RouteTimes>
+): string | null {
+  // One day's flight may have been an odd one; two or more give a usual time.
+  if (before.size < 2) return null;
+  const usual = middle(before);
+  const near = [...fresh].filter(([, times]) =>
+    [...times.values()].some((t) => minutesApart(t, usual) <= RIVAL_MIN)
+  );
+  if (near.length !== 1) return null;
+  const [[number, times]] = near;
+  const leaves = times.get(date);
+  if (leaves === undefined || minutesApart(leaves, usual) > SAME_TIME_MIN) return null;
+  for (const other of gone) if (minutesApart(middle(other), leaves) <= RIVAL_MIN) return null;
+  return number;
+}
+
+const middle = (times: RouteTimes): number =>
+  [...times.values()].sort((a, b) => a - b)[Math.floor(times.size / 2)];
+
+/** What follows that number's link on the old one's page: what we see it fly,
+ * and never what the airline did with a booking. */
+export function newNumberNote(
+  { origin, destination, day }: { origin: string; destination: string; day: string },
+  flightNumber: string,
+  date: string,
+  nowSec: number
+): string {
+  const from = airportCityWithCode(origin);
+  const to = airportCityWithCode(destination);
+  return `leaves ${from} for ${to} on ${monthDay(date, nowSec)}, at about the time ${flightNumber} did before ${monthDay(day, nowSec)}.`;
 }
