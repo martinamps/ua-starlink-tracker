@@ -192,11 +192,11 @@ function noteOf(page: string): string | null {
     : null;
 }
 const oneFlight = (from: string, to: string, start = "Some") =>
-  `${start} ${from} to ${to} flights are on the Coastliner, a new Airbus A321neo that United says has Starlink. If yours is one, your chance is better than this.`;
+  `${start} ${from} to ${to} flights are on the Coastliner, a new Airbus A321 that United says has Starlink. If yours is one, your chance is better than this.`;
 const inTools = (from: string, to: string, start = "Some") =>
-  `${start} ${from} to ${to} flights are on the Coastliner, a new Airbus A321neo that United says has Starlink. These odds are based mostly on other planes, so they're too low for a Coastliner flight.`;
+  `${start} ${from} to ${to} flights are on the Coastliner, a new Airbus A321 that United says has Starlink. These odds are based mostly on other planes, so they're too low for a Coastliner flight.`;
 const board = (from: string, to: string, start = "Some") =>
-  `${start} ${from} to ${to} flights are on the Coastliner, a new Airbus A321neo that United says has Starlink. Odds based mostly on other planes are too low for a Coastliner flight.`;
+  `${start} ${from} to ${to} flights are on the Coastliner, a new Airbus A321 that United says has Starlink. Odds based mostly on other planes are too low for a Coastliner flight.`;
 
 beforeAll(() => {
   setAssignmentFetcher(async () => []);

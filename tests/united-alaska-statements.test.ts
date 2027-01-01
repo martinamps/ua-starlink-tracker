@@ -69,9 +69,12 @@ describe("the pages themselves", () => {
     expect(status).toBe(200);
     expect(text).toContain("runs on about 900 flights a day");
     expect(text).toContain("302903749.html");
-    expect(text).toContain(
+    // The report on dark screens says nothing of DISH: it is linked where the
+    // page speaks of cabins with no working screen, not among DISH's sources.
+    const report = text.indexOf(
       "https://liveandletsfly.com/united-airlines-seatback-screens-dark-starlink/"
     );
+    expect(report).toBeGreaterThan(text.indexOf("some cabins have no working screen"));
   });
 
   test("the CRJ200 page lists no fleet-wide date, and other types keep it", async () => {
