@@ -758,7 +758,11 @@ const SCHEMAS: Record<string, Schema> = {
             TailNumber: str(),
             Aircraft: orNull(str("Null for a newly found aircraft whose type we don't hold yet.")),
             WiFi: str(),
-            DateFound: orNull(str("Day the aircraft was found with Starlink.")),
+            DateFound: orNull(
+              str(
+                "Day the aircraft joined this tracker's list; its antenna can have gone on before or after it."
+              )
+            ),
             OperatedBy: str(),
             fleet: str(),
           },

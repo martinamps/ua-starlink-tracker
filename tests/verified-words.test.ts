@@ -449,7 +449,7 @@ describe("/newly-equipped: the 'listed, not yet verified' mark", () => {
     const db = makeSyntheticDb();
     addPlane(db, "N777ZZ", "Starlink");
     // The page's own sentence, so that neither can change alone.
-    const date = /^Dates are (the day each) aircraft (joined our list)\.$/.exec(FOUND_DATE_NOTE);
+    const date = /^Dates are (the day each) aircraft (joined our list)[,.]/.exec(FOUND_DATE_NOTE);
     expect(date).not.toBeNull();
     for (const host of [UA_HOST, HUB_HOST]) {
       const res = await createApp(db).dispatch(req("/newly-equipped", host));

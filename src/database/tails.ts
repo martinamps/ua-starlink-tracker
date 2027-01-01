@@ -34,6 +34,7 @@ import type {
   SheetModNote,
   UnconfirmedListing,
 } from "../types";
+import { missedClose } from "../utils/closed-years";
 import { type NoVerifiableFlightReason, noVerifiableFlightReason } from "../utils/constants";
 import { excludeMassWriteDays } from "../utils/install-rate";
 import { modNoteHolds, utcToday } from "../utils/sheet-mod-note";
@@ -68,9 +69,10 @@ import {
   tailEvidence,
 } from "./sql/equipped";
 import { type AirlineFilter, airlineCodes, isCleanAirportPair } from "./sql/fragments";
-import { listedSinceSql } from "./sql/listed-not-counted";
+import { listedOnSql, listedSinceSql } from "./sql/listed-not-counted";
 import { DAY_SEC, TRAILING_WINDOW_DAYS, TRAILING_WINDOW_SEC, unixNow } from "./sql/windows";
 import { untilWrite } from "./until-write";
+import { closedYears } from "./year-close";
 
 /**
  * A US registration as a URL segment: N, then up to five characters. The
@@ -212,6 +214,12 @@ export interface TailListing {
   found: string | null;
   /** The date is a bulk import's, so the plane was equipped on or before it. */
   foundApprox: boolean;
+  /** The day it was listed, where it joined our count later and `found` is
+   * that later day (counted-dates.ts); null otherwise. */
+  listed_on: string | null;
+  /** The closed year it is dated in and wasn't counted at the end of; null for
+   * most planes (utils/closed-years.ts). */
+  missed_close: number | null;
   /** Since when the community sheet lists an unverified plane (listedSinceSql). */
   listed_since: number | null;
   /** Written by our own discovery rather than the airline's fleet sheet. */
@@ -570,6 +578,7 @@ export function getTailRecord(
     .query(
       `SELECT aircraft, OperatedBy AS operated_by, fleet, verified_wifi, verified_at,
               DateFound AS found, sheet_gid, sheet_subfleet, listing_hold,
+              ${listedOnSql("starlink_planes")} AS listed_on,
               ${listedSinceSql("starlink_planes")} AS listed_since,
               ${shopExitColumnsSql("starlink_planes")},
               ${shopExitTimelineColumnsSql("starlink_planes")}
@@ -577,7 +586,7 @@ export function getTailRecord(
        ORDER BY ${LISTING_ORDER} LIMIT 1`
     )
     .get(tail, airline) as
-    | (Omit<TailListing, "foundApprox" | "ownDiscovery" | "origin"> & {
+    | (Omit<TailListing, "foundApprox" | "missed_close" | "ownDiscovery" | "origin"> & {
         sheet_gid: string | null;
         sheet_subfleet: string | null;
         listing_hold: string | null;
@@ -599,6 +608,8 @@ export function getTailRecord(
           found !== null &&
           (isBulkRow(row.sheet_gid, found, flyertalkFirstSyncDays(db)) ||
             massImportDays(db, airline).has(found)),
+        listed_on: row.listed_on === row.found ? null : row.listed_on,
+        missed_close: missedClose({ tail, day: found }, closedYears(db, airline, nowSec * 1000)),
         listed_since: row.listed_since,
         ownDiscovery: row.sheet_gid === "discovery",
         origin: listingOrigin(row.sheet_gid),

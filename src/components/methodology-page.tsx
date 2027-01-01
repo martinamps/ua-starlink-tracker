@@ -530,7 +530,9 @@ export default function MethodologyPage({
             <li>We track aircraft, not connection quality or outages on a given flight.</li>
             <li>
               Where we give an install date, it is the day the aircraft joined our list, which can
-              be well after the work was done.
+              be before or after the day its antenna went on.
+              {cfg.verifierBackend === "united" &&
+                " An aircraft that now enters our count more than three days after it was listed, or in a later year, is dated by the day it enters."}
             </li>
           </ul>
         </Prose>

@@ -56,7 +56,7 @@ import {
   tailEvidence,
 } from "./sql/equipped";
 import { airlineIn, firstReadStampSql, placeholders, scheduleReadRow } from "./sql/fragments";
-import { listedSinceSql } from "./sql/listed-not-counted";
+import { listedOnSql, listedSinceSql } from "./sql/listed-not-counted";
 import { DAY_SEC, SAME_DEPARTURE_SEC } from "./sql/windows";
 
 export const ASSIGNMENT_LOG_DDL = `
@@ -1317,7 +1317,7 @@ export function getFlownAssignmentHistory(
 
 /**
  * The day we found the tail on a Starlink list, from its listing as it stands
- * now: the one date we keep for a plane joining the list. Null for a tail not
+ * now, whenever it joined the count (listedOnSql). Null for a tail not
  * listed, or a listing whose date names no real day. It is when we found it,
  * not when the antenna went on, and nothing dates a plane leaving the list.
  */
@@ -1329,9 +1329,8 @@ export function getListedSince(
   const a = airlineIn(airlines);
   const row = db
     .query(
-      `SELECT substr(DateFound, 1, 10) AS day FROM starlink_planes
-       WHERE TailNumber = ? AND ${a.sql}
-         AND substr(DateFound, 1, 10) = date(substr(DateFound, 1, 10))
+      `SELECT substr(${listedOnSql("starlink_planes")}, 1, 10) AS day FROM starlink_planes
+       WHERE TailNumber = ? AND ${a.sql} AND day = date(day)
        ORDER BY day ASC LIMIT 1`
     )
     .get(tailNumber, ...a.params) as { day: string } | null;
