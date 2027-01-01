@@ -126,6 +126,7 @@ import {
 } from "./assignment-log";
 import { CANCELLED_DEPARTURES_DDL, notePlaneCancellations } from "./cancelled-departures";
 import { utcDay } from "./chart-bounds";
+import { COUNTED_PLANES_DDL, noteCountedPlanes, settleCountedDates } from "./counted-dates";
 import { DAY_AHEAD_ANSWERS_DDL } from "./day-ahead-answers";
 import {
   BASELINE_RECHECK_DAYS,
@@ -233,6 +234,7 @@ import {
 import {
   independentListingSql,
   listedNotCountedSql,
+  listedOnSql,
   listedSinceSql,
   regionalFlapSql,
   uncountedReason,
@@ -1148,8 +1150,10 @@ export function setupTables(db: Database) {
     ).run("UA");
     noteListingsCountedAtStart(db);
   });
+  db.exec(COUNTED_PLANES_DDL);
   ensureIndexes(db);
   dropRedundantIndexes(db);
+  runOnce(db, "note_counted_planes", () => noteCountedPlanes(db));
   runOnce(db, "backfill_alaska_regional_operators", () => backfillAlaskaRegionalOperators(db));
   runOnce(db, "clear_alaska_forum_wifi_marks", () => clearAlaskaForumWifiMarks(db));
   runOnce(db, "backfill_flown_types", () => backfillFlownTypes(db));
@@ -1396,7 +1400,7 @@ const SCHEMA_META_PREFIX = "schema:";
  * writes would otherwise fail at once ("database is locked", busy_timeout or
  * not) while the previous deploy's process is mid-write, and the boot with it.
  */
-function runOnce(db: Database, name: string, fn: () => unknown): void {
+export function runOnce(db: Database, name: string, fn: () => unknown): void {
   const key = `${SCHEMA_META_PREFIX}${name}`;
   if (db.query("SELECT 1 FROM meta WHERE key = ?").get(key)) return;
   db.transaction(() => {
@@ -2134,6 +2138,7 @@ export function updateDatabase(
     restoreSettles(db, airline, takenBack, now);
     if (airline === "UA") {
       settleListings(db, now, undefined, new Set(starlinkAircraft.map((a) => a.TailNumber ?? "")));
+      settleCountedDates(db, now);
     }
 
     if (airline === "UA") operatorOverrides = applyExpressOperatorsFromFlights(db);
@@ -2519,6 +2524,24 @@ export function getInstallsBetween(
   return db
     .query(`${q.sql} ORDER BY substr(DateFound, 1, 10), TailNumber`)
     .all(...q.params) as RecentInstall[];
+}
+
+/** The install log's rows of these tails, whatever their day. */
+export function getInstallsOf(
+  db: Database,
+  airline: AirlineFilter,
+  tails: readonly string[]
+): RecentInstall[] {
+  if (tails.length === 0) return [];
+  const q = withAirline(
+    `SELECT ${installCols()} FROM starlink_planes
+     WHERE ${equippedSql("starlink_planes")} AND ${INSTALL_FILTER}
+       AND TailNumber IN (SELECT value FROM json_each(?))`,
+    airline,
+    undefined,
+    [JSON.stringify(tails)]
+  );
+  return db.query(`${q.sql} ORDER BY TailNumber`).all(...q.params) as RecentInstall[];
 }
 
 /**
@@ -8024,7 +8047,7 @@ export function getListedNotCounted(
         AND checked_at >= ${sp}.listed_at ORDER BY checked_at DESC LIMIT 1)`;
   const now = opts.now ?? unixNow();
   const q = withAirline(
-    `SELECT airline, TailNumber, aircraft as Aircraft, OperatedBy, DateFound,
+    `SELECT airline, TailNumber, aircraft as Aircraft, OperatedBy, ${listedOnSql(sp)} AS DateFound,
             verified_wifi AS listing_wifi, verified_at AS listing_at,
             ${settled("verified_wifi")} AS settled_wifi,
             ${settled("verified_at")} AS settled_at,
@@ -8032,7 +8055,7 @@ export function getListedNotCounted(
             (SELECT COUNT(*) FROM starlink_verification_log
              WHERE ${ofTail} AND tail_confirmed = 1 AND ${CLEAN_OBSERVATION_WHERE}
                AND checked_at >= COALESCE(
-                 CAST(strftime('%s', substr(${sp}.DateFound, 1, 10)) AS INTEGER), 0)
+                 CAST(strftime('%s', substr(${listedOnSql(sp)}, 1, 10)) AS INTEGER), 0)
             ) AS checks_since_listed,
             (SELECT MAX(checked_at) FROM starlink_verification_log
              WHERE ${ofTail} AND tail_confirmed = 1 AND ${CLEAN_OBSERVATION_WHERE}

@@ -15,7 +15,7 @@ import { departureLocalDate, pruneAssignmentLog } from "../src/database/assignme
 import { createReaderFactory } from "../src/database/reader";
 import { pairsOnDate, predictLeg, predictLegOrFlight } from "../src/scripts/starlink-predictor";
 import { createApp } from "../src/server/app";
-import { addFleet, addPlane, jsonOf, makeFreshDb, mcpTool } from "./helpers";
+import { addFleet, addPlane, bodyOf, jsonOf, makeFreshDb, mcpTool, readableText } from "./helpers";
 
 const UA = SITES.united.canonicalHost;
 const HUB = SITES.airline.canonicalHost;
@@ -347,6 +347,24 @@ describe("once the log's week no longer shows the move", () => {
     expect(on([NEW])).toEqual([NEW]);
     // Where none of them is held, all the ones known since the move.
     expect(on([OLD]).toSorted()).toEqual(["DEN-JAX", NEW]);
+  });
+
+  test("under odds for a weekday's own route, names that route with its flights since", async () => {
+    network();
+    flownOnOld(STARLINK);
+    const weekly = "DEN-JAX";
+    cached(NEW, at(0, 14), at(12, 14));
+    cached(weekly, at(5, 14), at(12, 14));
+    for (let d = 0; d <= 12; d++) log(FN, d % 7 === 5 ? weekly : NEW, at(d, 14), STARLINK);
+    daysAfter(13);
+    const page = async (d: number) =>
+      readableText((await bodyOf(createApp(db), `/check-flight/${FN}/${date(d)}`, UA)).text);
+    // It has flown eleven times on the other one since, which the page lists.
+    const text = await page(19);
+    expect(text).toContain(
+      "These odds rest on the 2 flights from DEN to JAX we know of since then."
+    );
+    expect(await page(18)).not.toContain("These odds rest on");
   });
 
   test("a flight from before it is still on the old route, one since on the new", () => {

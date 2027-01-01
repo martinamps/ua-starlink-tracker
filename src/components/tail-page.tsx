@@ -1,6 +1,11 @@
 import { Fragment } from "react";
 import type { SiteConfig } from "../airlines/registry";
-import type { TailFact, TailFlightRow, TailPageModel } from "../api/tail-page";
+import {
+  ON_LIST_SINCE,
+  type TailFact,
+  type TailFlightRow,
+  type TailPageModel,
+} from "../api/tail-page";
 import { flightDay } from "./flight-day";
 import type { Link } from "./layout";
 import {
@@ -135,6 +140,8 @@ export default function TailPage({ site, model, wayOn, pageLinks, currentPath }:
             {m.clockStation
               ? `Dates are local days at ${m.clockStation}, the Starlink fit line this plane left, as on the newly equipped log, except the day it went on our list, a UTC day as in the open tail file. Each is when this tracker saw that thing, which can be later than the day it happened.`
               : "Dates are when this tracker saw each thing, which can be later than the day it happened."}
+            {m.evidence.some((f) => f.label === ON_LIST_SINCE) &&
+              " The day it joined our list can be before or after the day its antenna went on."}
             {site.features.methodologyPage && (
               <>
                 {" "}

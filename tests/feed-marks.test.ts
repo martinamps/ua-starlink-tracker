@@ -143,7 +143,7 @@ function expectKind(e: Entry, host: string, notVerified: boolean, likely = false
     expect(e.category, what).toBe("listed");
     expect(e.id, what).toBe(`tag:${host},2026:listed:${e.tail}`);
     expect(e.title, what).not.toContain("now has Starlink");
-    expect(e.summary, what).not.toContain("first observed with Starlink");
+    expect(e.summary, what).not.toContain("now has Starlink");
     expect(e.summary, what).toContain(
       "probably has Starlink: it is listed with it and is in this tracker&apos;s count"
     );
@@ -201,7 +201,7 @@ describe("/feed.xml: an entry says what the tier rule says of its aircraft", () 
     const e = entries.find((x) => x.tail === "N777ZZ") as Entry;
     expect(e.title).toBe(`United Airlines N777ZZ (Boeing 737-900) ${FEED_LISTED_TITLE}`);
     expect(e.summary).toContain(feedListedNote("united.com").replace("'", "&apos;"));
-    expect(e.summary).toContain("first saw it listed on 2026-01-01");
+    expect(e.summary).toContain("joined this tracker&apos;s list on 2026-01-01");
   });
 
   test("the mark changes no count and no entry appears or disappears", async () => {
@@ -333,7 +333,9 @@ describe("/feed.xml: what a reader sees as our checks settle", () => {
     // it first reaches a reader then, so a reader sorting by date sees it new.
     expect(settled[0].updated).toBe(atom(clock));
     expect(settled[0].updated > listed.updated).toBe(true);
-    expect(settled[0].summary).toContain("first observed with Starlink on 2026-10-30");
+    expect(settled[0].summary).toContain(
+      "joined this tracker&apos;s list of Starlink aircraft on 2026-10-30"
+    );
     db.close();
   });
 

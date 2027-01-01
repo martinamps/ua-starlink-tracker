@@ -7,6 +7,7 @@ import {
   lastUpdatedOwner,
 } from "../airlines/registry";
 import { FR24_UPCOMING_CAP } from "../api/flightradar24-api";
+import { settleCountedDates } from "../database/counted-dates";
 import {
   conflictingReadingTails,
   equippedCountsByAirline,
@@ -512,6 +513,12 @@ export function startFreshnessEmitter(db: Database): JobHandle {
     intervalMs: EMIT_INTERVAL_MS,
     initialDelayMs: 0,
     run: () => {
+      // First, so the copy stored below holds the dates planes joined on.
+      try {
+        settleCountedDates(db);
+      } catch (err) {
+        logError("Dating the planes that joined the count failed", err);
+      }
       // The day's count is stored on this job's five-minute beat, so the row
       // left at midnight UTC is within minutes of the day's end. Apart from
       // the gauges: neither failing stops the other.

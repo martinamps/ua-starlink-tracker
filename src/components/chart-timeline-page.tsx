@@ -351,8 +351,8 @@ export default function ChartTimelinePage({
             {cfg.shortName}'s chart counts aircraft by type and names none. These are the planes
             this site lists one by one.{" "}
             {marked.length === 0
-              ? "Each date is the day we first listed the plane, so it had Starlink by then; it is not the day it was fitted."
-              : `Each date is the day we first listed the plane; it is not the day it was fitted. "Likely" marks a plane that is on our list and that we can't confirm${marked.length < namedCount ? "; any other had Starlink by its date" : ""}.`}
+              ? "Each date is the day we first listed the plane, which can be before or after the day it was fitted."
+              : 'Each date is the day we first listed the plane, which can be before or after the day it was fitted. "Likely" marks a plane that is on our list and that we can\'t confirm.'}
           </>
         }
       >

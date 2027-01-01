@@ -178,7 +178,7 @@ const MASS_DAY_PERCENTILE = 0.9;
 
 /** The month arithmetic below throws on anything else, and a day that sorts
  * ahead of the real ones would open the series. */
-const isCalendarDay = (day: unknown): day is string =>
+export const isCalendarDay = (day: unknown): day is string =>
   typeof day === "string" &&
   /^\d{4}-\d{2}-\d{2}$/.test(day) &&
   !Number.isNaN(Date.parse(`${day}T00:00:00Z`));

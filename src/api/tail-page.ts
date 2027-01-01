@@ -71,6 +71,9 @@ export interface TailFlightRow {
   departure_time: number;
 }
 
+/** The fact that dates a plane by the day it joined our list. */
+export const ON_LIST_SINCE = "On our list since";
+
 export interface TailPageModel {
   tail: string;
   /** Short airline name ("United"). */
@@ -304,7 +307,8 @@ const someReadStarlink = ({ checks }: TailRecord) =>
 function settledRowNote(r: TailRecord): string {
   const { fleet, listing } = r;
   if (!fleet?.verified_at || !fleet.verified_wifi) return "";
-  const listedSec = listing?.found ? Date.parse(`${listing.found}T00:00:00Z`) / 1000 : Number.NaN;
+  const listedOn = listing?.listed_on ?? listing?.found;
+  const listedSec = listedOn ? Date.parse(`${listedOn}T00:00:00Z`) / 1000 : Number.NaN;
   const reading = `The settled reading below, ${wifiPhrase(fleet.verified_wifi)},`;
   return fleet.verified_at < listedSec
     ? ` ${reading} was made before we saw the listing.`
@@ -489,10 +493,26 @@ function evidenceFacts(r: TailRecord, site: string, nowSec: number): TailFact[] 
       : listing.origin === "fit_line"
         ? FIT_LINE_LISTED
         : "from the community fleet sheet";
-    facts.push({
-      label: equipped ? "On our list since" : "Sheet listing first seen",
-      value: `${foundPhrase(found)}, ${by}`,
-    });
+    // A plane our count took in late is dated by that day; its listing's own
+    // day is said beside it, and is the one that dates the listing.
+    const { listed_on, missed_close } = listing;
+    facts.push(
+      equipped
+        ? {
+            label: ON_LIST_SINCE,
+            value: [
+              `${foundPhrase(found)}, ${by}`,
+              listed_on && `first listed ${shortDate(listed_on)}`,
+              missed_close && `not in our count when ${missed_close} closed`,
+            ]
+              .filter(Boolean)
+              .join("; "),
+          }
+        : {
+            label: "Sheet listing first seen",
+            value: `${listed_on ? shortDate(listed_on) : foundPhrase(found)}, ${by}`,
+          }
+    );
   } else if (r.sheetListing && r.kind !== "reported") {
     facts.push({ label: "Community fleet sheet", value: "Lists this plane with Starlink" });
   }
@@ -719,7 +739,7 @@ function siteOnlyEvidence(r: TailRecord, s: SiteOnly): TailFact[] {
     });
   } else if (equipped && listing?.found) {
     facts.push({
-      label: "On our list since",
+      label: ON_LIST_SINCE,
       value: `${shortDate(listing.found)}${listing.foundApprox ? " or earlier" : ""}, ${LISTED_FROM[listing.origin]}`,
     });
   }

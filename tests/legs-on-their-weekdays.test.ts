@@ -191,6 +191,27 @@ describe("a number with another route on Saturdays", () => {
     expect(from(await page(NEXT_SATURDAY))).toBe("SFO");
   });
 
+  test.each([
+    ["on that day's route", []],
+    ["also where only the other is stored", [DAILY]],
+  ])("offers better flights %s", async (_, missing) => {
+    for (const pair of missing) {
+      const [origin, destination] = pair.split("-");
+      db.query("DELETE FROM flight_routes WHERE origin = ? AND destination = ?").run(
+        origin,
+        destination
+      );
+    }
+    for (const [fn, pair] of [
+      ["UA1901", DAILY],
+      ["UA1902", WEEKLY],
+    ])
+      for (const day of range(-3, 4)) log(fn, pair, at(day, 15), STARLINK);
+    const { text } = await read(THURSDAY);
+    expect(text).toContain("See the EWR → ATL flight with better Starlink odds");
+    expect(text).not.toContain("SFO → ABQ flight");
+  });
+
   test("gives assistants that day's route where only the other is stored", () => {
     expect(pairsOnDate(reader(), FN, [WEEKLY], date(THURSDAY), NOW)).toEqual([DAILY]);
     expect(pairsOnDate(reader(), FN, [WEEKLY], date(NEXT_SATURDAY), NOW)).toEqual([WEEKLY]);
