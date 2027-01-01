@@ -453,7 +453,9 @@ browserDescribe(import.meta.path, NO_CHROMIUM, "the undated page's own look-up",
       ["a wider time comes, and the old one just fitted", "1:10 PM", "12:40 PM", true],
     ] as const) {
       flow(`${what}: the time stays on its line`, async () => {
-        const date = airportLocalDate("DEN", now) ?? "";
+        // Denver's next noon. With this process's clock set back to one that has
+        // passed, Playwright runs the page's on to the real hour: the flight has left.
+        const date = airportLocalDate("DEN", now + DAY / 2) ?? "";
         const at = (time: string) => {
           const [h, m] = time.split(/\D/).map(Number);
           return zonedWallTimeSec(date, ((h % 12) + 12) * 60 + m, "America/Denver");
