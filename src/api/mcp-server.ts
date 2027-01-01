@@ -94,6 +94,12 @@ import {
   restOfDaySentences,
   uncoveredInOrder,
 } from "../client/flight-answer";
+import {
+  type UnseenRoute,
+  oddsIfRight,
+  unseenRouteLead,
+  unseenRouteRest,
+} from "../components/check-flight/unseen";
 import { countSplit, homeHeadline } from "../components/home/headline";
 import { everyLegReadsYes, legReadsYes, shownJoint } from "../components/itinerary-odds";
 import { KINDS_LEAD, aboutEven, kindShares } from "../components/route-compare-copy";
@@ -207,6 +213,7 @@ import {
   type UnconfirmedPlane,
   aheadOf,
   answersOtherLeg,
+  cancelledLegsNote,
   cancelledLegsOn,
   cancelledText,
   carrierReader,
@@ -1610,6 +1617,14 @@ async function uncheckedLegText(
   ].join("\n\n");
 }
 
+/** The flight page's answer for a route its number hasn't been seen on for a
+ * while, with the tool that answers for the route. */
+const unseenRouteText = (fn: string, r: UnseenRoute, ifRight: number | null): string =>
+  joinSentences(
+    `${unseenRouteLead(fn, r, unixNow())}. ${unseenRouteRest(r, ifRight)}`,
+    `For the flights we do see on ${r.origin} → ${r.destination}, use predict_route_starlink.`
+  );
+
 /**
  * check_flight text for a leg we hold no row for, on a number whose other legs
  * that date we do hold, from our schedule or from the live lookup alone (a
@@ -1665,8 +1680,9 @@ async function unmatchedLegText(
   const source = priced
     ? `the ${priced.origin} → ${priced.destination} leg's history`
     : `${fn}'s history`;
-  const estimate =
-    pred.n_observations > 0
+  const estimate = leg.unseenRoute
+    ? unseenRouteText(fn, leg.unseenRoute, oddsIfRight(verdict.window.daysOut, pred.probability))
+    : pred.n_observations > 0
       ? `For your ${asked} departing on ${date} we hold nothing to answer from; ${source} puts it at ${flightPct(pred.probability, pred.n_observations)} Starlink probability (${obsCount(pred)}).${loweredNote(cfg, verdict)}${verdict.partnerNote ? ` ${verdict.partnerNote}` : ""}`
       : `For your ${asked} departing on ${date} we hold nothing to answer from and no flight history, so we can't say whether it has Starlink.`;
   return [
@@ -2135,6 +2151,16 @@ export async function renderCheckFlightVerdict(
       const isPast = position === "past";
       const rest = oddsRest(cfg, reader, pred, now);
       const neverSeen = pred.n_observations === 0 && !rest && !isPast && !legOffRoute(verdict);
+      const gone = verdict.leg?.unseenRoute;
+      if (gone) {
+        return textResult(
+          joinSentences(
+            `**${normalized} on ${date}**: ${unseenRouteText(normalized, gone, oddsIfRight(verdict.window.daysOut, pred.probability))}`,
+            verdict.fr24Error ? fr24DegradedNote(verdict) : "",
+            cancelledLegsNote(verdict)
+          )
+        );
+      }
       const { origin: from, destination: to } = verdict.leg ?? {};
       const askedLeg = from && to ? { origin: from, destination: to } : undefined;
       const onRoute = neverSeen && askedLeg ? seenOnRoute(cfg, reader, normalized, askedLeg) : null;

@@ -7410,7 +7410,7 @@ function daysOnLeg(
 
 /** The local days the number is to fly a leg, by the log, also where the plane
  * was since taken off it, or by the live schedule. */
-const plannedDays = (
+export const plannedDays = (
   reader: ScopedReader,
   flightNumber: string,
   pair: string,

@@ -533,7 +533,11 @@ export interface ScopedReader {
   getRouteDepartures(origin: string, destination: string): RouteDepartureRow[];
   /** Marketing numbers on a pair without getRouteSummary's windowed departure
    * counts — what the flight permalinks' sibling links actually need. */
-  getRouteFlightNumbers(origin: string, destination: string): RouteFlightNumbers;
+  getRouteFlightNumbers(
+    origin: string,
+    destination: string,
+    seenSince?: number
+  ): RouteFlightNumbers;
   /** Newest route-cache sighting per marketing number on a pair (unix sec). */
   getRouteFlightLastSeen(origin: string, destination: string): Map<string, number>;
   /** Logged and scheduled departures on a pair under their marketed numbers,
@@ -1095,7 +1099,7 @@ function buildReader(db: Database, scope: Scope): ScopedReader {
     routeIsRecent: (o, d) => routeIsRecent(db, o, d, soleAirline()),
     getRouteSummary: (o, d) => getRouteSummary(db, o, d, soleAirline()),
     getRouteDepartures: (o, d) => getRouteDepartures(db, soleAirline(), o, d),
-    getRouteFlightNumbers: (o, d) => getRouteFlightNumbers(db, o, d, soleAirline()),
+    getRouteFlightNumbers: (o, d, since) => getRouteFlightNumbers(db, o, d, soleAirline(), since),
     getRouteFlightLastSeen: (o, d) => getRouteFlightLastSeen(db, o, d, soleAirline()),
     getRouteFlightLegs: (o, d, now) => getRouteFlightLegs(db, soleAirline(), o, d, now),
     getAllFlightLegs: () => getAllFlightLegs(db, soleAirline()),

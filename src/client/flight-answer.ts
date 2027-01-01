@@ -25,7 +25,12 @@ import type { OddsNote } from "../api/odds-note";
 import {
   BOOKING_CHECK,
   type UnseenFlight,
+  type WireUnseenRoute,
+  oddsIfRight,
   unseenLead,
+  unseenRouteLead,
+  unseenRouteOf,
+  unseenRouteRest,
   unseenRule,
 } from "../components/check-flight/unseen";
 import {
@@ -139,8 +144,10 @@ export interface CheckFlightBody {
   flights?: WireFlight[];
   /** Every leg of the date, on a yes or no that isn't for all of them. */
   legs?: WireDayLeg[];
-  /** What the airports asked for matched; "unscoped" where the answer isn't about them. */
-  leg?: { match?: string };
+  /** What the airports asked for matched; "unscoped" where the answer isn't
+   * about them. With the day the number was last seen on the leg, where its
+   * odds aren't this leg's (UnseenRoute). */
+  leg?: { match?: string } & WireUnseenRoute;
   fallback?: { segments?: WireSegment[] };
   /** The scheduled aircraft a type answer names. */
   assignment?: { tail_number?: string | null };
@@ -2069,6 +2076,33 @@ function answerCard(body: CheckFlightBody, ctx: AnswerContext): FlightAnswer {
 
   const counted = countedAnswer(body, ctx, on, hasPred && pred ? pred.probability : null);
   if (counted) return counted;
+
+  // The figure is for the routes the number flies now, so it only follows "if
+  // your booking says so", and not for the next two days. Nor does a calendar
+  // offer then: its event would only repeat this.
+  const gone = unseenRouteOf(body.leg);
+  if (gone) {
+    const headline = unseenRouteLead(fn, gone, ctx.nowSec);
+    const ifRight = oddsIfRight(ctx.daysOut, pred?.probability);
+    const rest = unseenRouteRest(gone, ifRight);
+    const next = routeLine(ctx, {
+      no: true,
+      origin: gone.origin,
+      destination: gone.destination,
+    });
+    return {
+      tone: "unknown",
+      headline,
+      firm: false,
+      rest,
+      html: card(
+        "unknown",
+        headline,
+        `<p class="mt-2 text-sm text-secondary">${esc(rest)}</p>${next.html}${ifRight === null ? "" : watchRow(ctx, false)}`
+      ),
+      ...missOf(next),
+    };
+  }
 
   if (!hasPred || !pred) {
     const text =

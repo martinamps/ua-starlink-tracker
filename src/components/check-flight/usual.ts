@@ -23,7 +23,7 @@ import {
 import { PROB_TIER_TONE, type Tone } from "../ui/tone-classes";
 import { sightingsAnswer } from "./sightings";
 import type { FlightFacts } from "./types";
-import { unseenLead } from "./unseen";
+import { unseenLead, unseenRouteLead, unseenRouteRest } from "./unseen";
 
 /** The undated answer in the page's sentence, and the same answer as a figure
  * for the share picture. One branch each, so the two cannot disagree. */
@@ -58,6 +58,17 @@ const ifItStillFlies = (band: string) =>
 export function usualAnswer(flight: FlightFacts): UsualAnswer {
   const fn = flight.flightNumber;
   const pred = flight.prediction;
+  const gone = flight.unseenRoute;
+  if (gone) {
+    return {
+      sentence: `${unseenRouteLead(fn, gone, unixNow())}. ${unseenRouteRest(gone, null)}`,
+      figure: "Not sure yet",
+      caption: QUESTION,
+      tone: "neutral",
+      kind: "unknown",
+      basis: "none",
+    };
+  }
   if (pred && pred.n_observations > 0) {
     return {
       sentence: pred.rest
