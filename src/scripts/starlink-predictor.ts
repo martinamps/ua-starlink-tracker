@@ -5869,10 +5869,7 @@ export async function warmPlanner(
     "fleet",
     legFleetMemo(reader).warm("fleet", () => buildLegFleet(reader), WARM_WITHIN_SEC)
   );
-  await step(
-    "legs",
-    legIndexMemo(reader).warm("index", () => buildLegIndex(reader), WARM_WITHIN_SEC)
-  );
+  await step("legs", await warmLegIndex(reader, pause));
   await step(
     "days",
     sightingMemo(reader).warm("days", () => loadSightingDays(reader), WARM_WITHIN_SEC)
@@ -5880,8 +5877,6 @@ export async function warmPlanner(
   // The index starts with no leg priced; the graph asks for every edge's odds.
   let priced = 0;
   if (rebuilt.includes("legs")) {
-    moveToPrice(reader, unixNow());
-    await pause();
     for (const r of reader.getRouteGraphEdges()) {
       if (!r.departure_airport || !r.arrival_airport) continue;
       const [from, to] = [r.departure_airport, r.arrival_airport];
@@ -5896,6 +5891,38 @@ export async function warmPlanner(
     }
   }
   return { rebuilt, priced };
+}
+
+/**
+ * The same for an airline whose moves are read but whose odds go by the plane
+ * type: of what warmPlanner reads, its lists and flight pages use the leg index
+ * and the last move alone.
+ */
+export async function warmMoves(
+  reader: ScopedReader,
+  pause: () => Promise<void>
+): Promise<{ rebuilt: string[]; priced: number }> {
+  const did = readsMoves(reader) && (await warmLegIndex(reader, pause));
+  return { rebuilt: did ? ["legs"] : [], priced: 0 };
+}
+
+/**
+ * Rebuilds the leg index before it expires, with the airline's last move read
+ * into it. The new index takes the old one's place once both are there: a
+ * request that comes between the two is answered from the old one, whole.
+ */
+async function warmLegIndex(reader: ScopedReader, pause: () => Promise<void>): Promise<boolean> {
+  const kept = legIndexMemo(reader);
+  let rebuilt = false;
+  if (kept.due("index", WARM_WITHIN_SEC)) {
+    const index = buildLegIndex(reader);
+    await pause();
+    index.pricedMove = readMoveToPrice(reader, index, unixNow());
+    rebuilt = kept.warm("index", () => index, WARM_WITHIN_SEC);
+  }
+  // An index that a request built first has its move read only if that one asked.
+  moveToPrice(reader, unixNow());
+  return rebuilt;
 }
 
 /** The page's and the MCP tool's sentence for an empty plan. */
@@ -7505,18 +7532,18 @@ interface PricedMove {
 function moveToPrice(reader: ScopedReader, nowSec: number): PricedMove | null {
   if (!readsMoves(reader)) return null;
   const index = legIndex(reader);
-  if (!index.renumbering) return null;
-  if (index.pricedMove === undefined) {
-    const from = isoDateDaysAgo(NEW_ROUTE_DAYS + BEFORE_MOVE_DAYS, nowSec);
-    const left = ownLegs(reader, reader.getPastFlightLegs(from));
-    const logged = [...left, ...[...index.legs.values()].flat()];
-    const day = lastMove(movableLegs(reader, logged), nowSec);
-    const since = day && isoDateDaysAgo(BEFORE_MOVE_DAYS, Date.parse(`${day}T00:00:00Z`) / 1000);
-    index.pricedMove = since
-      ? { day, past: legsByNumber(left.filter((l) => l.dep_date >= since)) }
-      : null;
-  }
+  if (index.pricedMove === undefined) index.pricedMove = readMoveToPrice(reader, index, nowSec);
   return index.pricedMove;
+}
+
+function readMoveToPrice(reader: ScopedReader, index: LegIndex, nowSec: number): PricedMove | null {
+  if (!index.renumbering) return null;
+  const from = isoDateDaysAgo(NEW_ROUTE_DAYS + BEFORE_MOVE_DAYS, nowSec);
+  const left = ownLegs(reader, reader.getPastFlightLegs(from));
+  const logged = [...left, ...[...index.legs.values()].flat()];
+  const day = lastMove(movableLegs(reader, logged), nowSec);
+  const since = day && isoDateDaysAgo(BEFORE_MOVE_DAYS, Date.parse(`${day}T00:00:00Z`) / 1000);
+  return since ? { day, past: legsByNumber(left.filter((l) => l.dep_date >= since)) } : null;
 }
 
 /** The number's legs from the week before the move on. */

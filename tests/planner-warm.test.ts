@@ -14,9 +14,15 @@
  * clock math comes from memory.
  */
 
-import { describe, expect, test } from "bun:test";
-import { createReaderFactory } from "../src/database/reader";
-import { warmPlanner } from "../src/scripts/starlink-predictor";
+import { afterEach, describe, expect, setSystemTime, test } from "bun:test";
+import { type ScopedReader, createReaderFactory } from "../src/database/reader";
+import {
+  PLANNER_WARM_INTERVAL_SEC,
+  leftSinceListed,
+  numbersMoved,
+  warmMoves,
+  warmPlanner,
+} from "../src/scripts/starlink-predictor";
 import { createApp } from "../src/server/app";
 import { addFlight, bodyOf, openSnapshot, snapshotInMemory } from "./helpers";
 
@@ -57,12 +63,9 @@ describe("planner warm-up", () => {
 
   test("rebuilds each table once, then nothing until one is due", async () => {
     const app = createApp(openSnapshot());
-    const [first] = await app.warmPlanner();
-    expect(first.airline).toBe("UA");
-    expect(first.rebuilt).toEqual(["model", "fleet", "legs", "days"]);
-    const [again] = await app.warmPlanner();
-    expect(again.rebuilt).toEqual([]);
-    expect(again.priced).toBe(0);
+    const united = async () => (await app.warmPlanner()).find((p) => p.airline === "UA");
+    expect((await united())?.rebuilt).toEqual(["model", "fleet", "legs", "days"]);
+    expect(await united()).toEqual({ airline: "UA", rebuilt: [], priced: 0 });
   });
 
   test("yields after each rebuild and between batches of priced legs", async () => {
@@ -114,5 +117,107 @@ describe("planner warm-up", () => {
   test("the hub's all-airline reader has no planner and warms nothing", async () => {
     const reader = createReaderFactory(openSnapshot())("ALL");
     expect(await warmPlanner(reader, async () => {})).toEqual({ rebuilt: [], priced: 0 });
+  });
+});
+
+/** A reader of the snapshot that counts its reads of the logged week and of the weeks before it. */
+function countedReader(scope: "UA" | "AS") {
+  const reader = createReaderFactory(openSnapshot())(scope);
+  const reads = { week: 0, before: 0 };
+  const counted: ScopedReader = {
+    ...reader,
+    getAllFlightLegs: () => {
+      reads.week++;
+      return reader.getAllFlightLegs();
+    },
+    getPastFlightLegs: (from) => {
+      reads.before++;
+      return reader.getPastFlightLegs(from);
+    },
+  };
+  return { counted, reads };
+}
+
+describe("the last move, read ahead", () => {
+  afterEach(() => {
+    setSystemTime();
+  });
+  const passes = [
+    { scope: "UA", warm: warmPlanner, number: "UA1", pair: "SFO-SIN" },
+    { scope: "AS", warm: warmMoves, number: "AS1", pair: "SEA-ANC" },
+  ] as const;
+
+  for (const { scope, warm, number, pair } of passes) {
+    // What a route's list asks of each flight, and a question to the index alone.
+    const list = (reader: ScopedReader) => leftSinceListed(reader, number, pair, null);
+    const indexOnly = (reader: ScopedReader) =>
+      numbersMoved(reader, new Date().toISOString().slice(0, 10), Math.floor(Date.now() / 1000));
+
+    test(`${scope}: a request finds both parts read, also between two steps of a pass`, async () => {
+      const t0 = Date.now();
+      setSystemTime(t0);
+      const { counted, reads } = countedReader(scope);
+      await warm(counted, async () => {});
+      expect(reads).toEqual({ week: 1, before: 1 });
+      let asked = 0;
+      // An hour of the server's ticks, a request in every gap.
+      for (let tick = 1; tick * PLANNER_WARM_INTERVAL_SEC < 3600; tick++) {
+        setSystemTime(t0 + tick * PLANNER_WARM_INTERVAL_SEC * 1000);
+        const ask = async () => {
+          const before = { ...reads };
+          list(counted);
+          expect(reads).toEqual(before);
+          asked++;
+        };
+        await ask();
+        await warm(counted, ask);
+        await ask();
+      }
+      expect(asked).toBeGreaterThan(26);
+      // Once for each index, and never again beside it.
+      expect(reads.before).toBe(reads.week);
+      expect(reads.week).toBeLessThanOrEqual(1 + Math.ceil(3600 / (3 * PLANNER_WARM_INTERVAL_SEC)));
+    });
+
+    test(`${scope}: a pass reads the move of an index that a request built without it`, async () => {
+      const { counted, reads } = countedReader(scope);
+      indexOnly(counted);
+      expect(reads).toEqual({ week: 1, before: 0 });
+      const pass = await warm(counted, async () => {});
+      expect(pass.rebuilt).not.toContain("legs");
+      expect(reads).toEqual({ week: 1, before: 1 });
+      list(counted);
+      expect(reads).toEqual({ week: 1, before: 1 });
+    });
+
+    test(`${scope}: a request that builds the index during the first pass keeps its own`, async () => {
+      const { counted, reads } = countedReader(scope);
+      await warm(counted, async () => {
+        indexOnly(counted);
+      });
+      const before = { ...reads };
+      list(counted);
+      expect(reads).toEqual(before);
+    });
+  }
+
+  test("an airline whose moves aren't read warms nothing", async () => {
+    for (const scope of ["HA", "QR", "ALL"] as const) {
+      const reader = createReaderFactory(openSnapshot())(scope);
+      expect(await warmMoves(reader, async () => {})).toEqual({ rebuilt: [], priced: 0 });
+    }
+  });
+
+  test("the server's pass covers Alaska before United, and its lists answer as on a cold app", async () => {
+    const cold = createApp(openSnapshot());
+    const warm = createApp(openSnapshot());
+    const pass = await warm.warmPlanner();
+    expect(pass.map((p) => p.airline)).toEqual(["AS", "UA"]);
+    expect(pass[0].rebuilt).toEqual(["legs"]);
+    const AS = "alaskastarlinktracker.com";
+    for (const pair of ["SEA&destination=ANC", "SEA&destination=PDX", "PDX&destination=SEA"]) {
+      const path = `/api/route-flights?origin=${pair}`;
+      expect(await bodyOf(warm, path, AS)).toEqual(await bodyOf(cold, path, AS));
+    }
   });
 });
