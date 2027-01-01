@@ -261,7 +261,8 @@ const version = args["tz-lookup-version"] ? ` ${args["tz-lookup-version"]}` : ""
 const out = `/**
  * Written by scripts/build-airport-register.ts; a row is not edited here. To
  * correct an airport, place it in the hand tables (airport-names.ts,
- * airport-tz.ts, airport-geo.ts), where an entry always wins over this file.
+ * airport-tz.ts, airport-geo.ts), where an entry always wins over this file,
+ * or in airport-register-by-hand.ts, which keeps its pages out of search.
  *
  * IATA -> [city, the airport's own name or "", latitude, longitude, ISO
  * country, IANA zone] for ${rows.length} airports with scheduled service.

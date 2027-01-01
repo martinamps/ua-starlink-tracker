@@ -50,6 +50,10 @@ import type { AirlineContent, HeroProps, HubHomeLinks } from "./index";
 // the United tracker, so every United mention here links there.
 const UNITED_URL = airlineHomeUrl("UA");
 const UNITED_HOST = new URL(UNITED_URL).host;
+const AIRSPACE_STUDY =
+  "https://pulse.internetsociety.org/en/blog/2026/11/measuring-starlink-aviation-around-the-world/";
+const SEOUL_LONDON_REPORT =
+  "https://www.headforpoints.com/2026/11/22/starlink-in-flight-wifi-is-amazing-until-you-fly-over-china-or-india/";
 
 /** Airlines at one stage, by the stage the /airlines list shows (factsStage),
  * so this answer never files an airline under a stage its own row doesn't. */
@@ -495,8 +499,8 @@ export const content: AirlineContent = {
           q: "Does Delta have Starlink?",
           a: () => (
             <p>
-              No. Delta has partnered with Amazon's Project Kuiper, a Starlink competitor, for
-              in-flight Wi-Fi from around 2028.{" "}
+              No. Delta chose Amazon Leo (formerly Project Kuiper), a Starlink competitor, with
+              installs planned to begin in 2028.{" "}
               <a href="/airlines/delta" className={LINK}>
                 Delta's page
               </a>{" "}
@@ -513,6 +517,40 @@ export const content: AirlineContent = {
                 United Starlink Tracker
               </a>
               , which has the live count, every plane with Starlink and a flight check.
+            </p>
+          ),
+        },
+        {
+          // The study tested whether an aircraft's router answers, not whether
+          // passengers were online. China and Russia get no flat claim: why is
+          // in utils/no-starlink-airspace.ts.
+          q: "Where doesn't Starlink work in flight?",
+          a: () => (
+            <p>
+              Over India and Pakistan, on the evidence we hold.{" "}
+              <a href={AIRSPACE_STUDY} className={LINK} target="_blank" rel="noopener noreferrer">
+                A study published in November 2026
+              </a>{" "}
+              saw aircraft's Starlink routers stop answering as they entered either country's
+              airspace, and said Starlink was still awaiting approval in both. Over mainland China,
+              reports differ. The study still reached routers there, at cruising altitude, on
+              aircraft of airlines such as Qatar Airways and Emirates. But{" "}
+              <a
+                href={SEOUL_LONDON_REPORT}
+                className={LINK}
+                target="_blank"
+                rel="noopener noreferrer"
+              >
+                a writer on a Korean Air flight
+              </a>{" "}
+              from Seoul to London lost the connection for about five hours, until Kazakhstan, and
+              put it down to China. By a press report,{" "}
+              <a href="/airlines/iag" className={LINK}>
+                British Airways
+              </a>{" "}
+              says its Starlink doesn't currently work over countries including China, Russia, India
+              and North Korea. So a plane with Starlink can be offline for part of a flight, and
+              there may be other places.
             </p>
           ),
         },

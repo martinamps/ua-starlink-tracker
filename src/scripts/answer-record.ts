@@ -8,13 +8,18 @@
  * once a day, each local date that is over everywhere is read against
  * adsb_flight_draws: right if the plane that flew has Starlink, whichever
  * plane it is; wrong if it doesn't, however late it was changed; otherwise not
- * checked. One log line a date, e.g.
- *   answer-record UA day=2026-12-25 answers=3300 right=2680 wrong=52 not_checked=568 unplaced_right=430 unplaced_wrong=8 unheard=121 unclear=4 late=5 sweeps=286 whole_fleet=281
- * answers = right + wrong + not_checked, and not_checked is the five after it
- * (ANSWER_OUTCOMES). `sweeps` is how often the sky was read on that UTC day,
- * 288 at most, and `whole_fleet` how many of those asked about every United
- * plane: the backup feed is asked only about planes we expect to see, so on
- * its days a change to another plane goes unheard rather than wrong.
+ * checked. One log line a date, and one for each type of plane named, e.g.
+ *   answer-record UA day=2026-06-11 answers=100 right=80 wrong=15 unplaced_right=10 unplaced_wrong=2 not_checked=5 unheard=3 unclear=1 late=1 sweeps=286 whole_fleet=281
+ *   answer-record-type UA day=2026-06-11 type=B737-MAX9 answers=20 checked=18 wrong=2 flights="UA100 IAH-EWR N1>N2, UA200 DEN-SFO N3>N4"
+ * answers = right + wrong + not_checked, and not_checked is the three after it
+ * (ANSWER_OUTCOMES). `unplaced_right` and `unplaced_wrong` are the part of
+ * right and wrong that rests on the number and the hour alone: the plane was
+ * seen on the ground at neither end, as where no receiver covers the airport.
+ * `flights` are the wrong ones, each with the plane named and the one that
+ * flew. `sweeps` is how often the sky was read on that UTC day, 288 at most,
+ * and `whole_fleet` how many of those asked about every United plane: the
+ * backup feed is asked only about planes we expect to see, so on its days a
+ * change to another plane goes unheard rather than wrong.
  *
  * "Has Starlink" is the one definition (sql/equipped.ts), read when the date
  * is counted, about two days after the flight. A plane that left our list in
@@ -24,6 +29,7 @@
  */
 
 import type { Database } from "bun:sqlite";
+import { normalizeAircraftType } from "../airlines/aircraft-families";
 import { canonicalPermalinkFor } from "../airlines/flight-number";
 import { AIRLINES } from "../airlines/registry";
 import {
@@ -35,18 +41,20 @@ import {
 } from "../api/check-flight-core";
 import { type AdsbFlightDraw, getAdsbFlightDraws } from "../database/adsb-flight-draws";
 import { departureLocalDate } from "../database/assignment-log";
-import { getMeta, setMeta } from "../database/database";
+import { getMeta, runOnce, setMeta } from "../database/database";
 import {
   ANSWER_OUTCOMES,
   type AnswerOutcome,
   DAY_AHEAD_ANSWER_RETENTION_DAYS,
   type DayAheadAnswer,
+  type SettledAnswer,
   answerOutcomes,
   flightsToAsk,
   keepDayAheadAnswers,
   pruneDayAheadAnswers,
   routesByNumber,
   settleAnswers,
+  settledAnswers,
   unsettledAnswers,
 } from "../database/day-ahead-answers";
 import { listingTime } from "../database/outlook";
@@ -241,9 +249,18 @@ const DATE_OVER_SEC = 60 * 3600;
 const dateStart = (date: string) => Date.parse(`${date}T00:00:00Z`) / 1000;
 const nextDate = (date: string) => isoDateDaysAgo(-1, dateStart(date));
 
+/** One date's answers that named a plane of one type (normalizeAircraftType). */
+export interface AnswerRecordType {
+  type: string;
+  answers: number;
+  checked: number;
+  wrong: SettledAnswer[];
+}
+
 export interface AnswerRecordDay {
   date: string;
   outcomes: Record<AnswerOutcome, number>;
+  types: AnswerRecordType[];
   sweeps: number;
   wholeFleet: number;
 }
@@ -260,6 +277,26 @@ function sweepsOn(db: Database, date: string): { sweeps: number; wholeFleet: num
   };
 }
 
+const isWrong = (o: AnswerOutcome) => o === "wrong" || o === "unplaced_wrong";
+const isChecked = (o: AnswerOutcome) => isWrong(o) || o === "right" || o === "unplaced_right";
+
+function byNamedType(answers: readonly SettledAnswer[]): AnswerRecordType[] {
+  const types = new Map<string, AnswerRecordType>();
+  for (const a of answers) {
+    const type = normalizeAircraftType(a.aircraft_type);
+    const t = types.get(type) ?? { type, answers: 0, checked: 0, wrong: [] };
+    types.set(type, t);
+    t.answers++;
+    if (isChecked(a.outcome)) t.checked++;
+    if (isWrong(a.outcome)) t.wrong.push(a);
+  }
+  return [...types.values()].sort((a, b) => a.type.localeCompare(b.type));
+}
+
+/** The record's first date. What was counted before the lines by type came is
+ * logged again from here, once. */
+const FIRST_DATE = "2026-12-28";
+
 /**
  * Counts every date that is over and not counted yet, oldest first, a date
  * with no answers too. A row is settled once and the date's figures are read
@@ -271,6 +308,11 @@ export function countAnswerRecord(
   airline = "UA",
   now = unixNow()
 ): AnswerRecordDay[] {
+  runOnce(db, "log_answer_record_by_type", () => {
+    if ((getMeta(db, COUNTED_TO_KEY, airline) ?? "") >= FIRST_DATE) {
+      setMeta(db, COUNTED_TO_KEY, isoDateDaysAgo(1, dateStart(FIRST_DATE)), airline);
+    }
+  });
   const countedTo = getMeta(db, COUNTED_TO_KEY, airline);
   if (!countedTo) return [];
   const oldestKept = isoDateDaysAgo(DAY_AHEAD_ANSWER_RETENTION_DAYS, now);
@@ -304,7 +346,12 @@ export function countAnswerRecord(
         ),
       }))
     );
-    const day = { date, outcomes: answerOutcomes(db, airline, date), ...sweepsOn(db, date) };
+    const day = {
+      date,
+      outcomes: answerOutcomes(db, airline, date),
+      types: byNamedType(settledAnswers(db, airline, date)),
+      ...sweepsOn(db, date),
+    };
     report(airline, day);
     setMeta(db, COUNTED_TO_KEY, date, airline);
     days.push(day);
@@ -314,16 +361,31 @@ export function countAnswerRecord(
 }
 
 export function formatAnswerRecord(airline: string, day: AnswerRecordDay): string {
-  const { right, wrong, ...unchecked } = day.outcomes;
+  const { right, wrong, unplaced_right, unplaced_wrong, ...unchecked } = day.outcomes;
+  const allRight = right + unplaced_right;
+  const allWrong = wrong + unplaced_wrong;
   const notChecked = Object.values(unchecked).reduce((a, b) => a + b, 0);
   const why = Object.entries(unchecked)
     .map(([outcome, n]) => `${outcome}=${n}`)
     .join(" ");
-  return `answer-record ${airline} day=${day.date} answers=${right + wrong + notChecked} right=${right} wrong=${wrong} not_checked=${notChecked} ${why} sweeps=${day.sweeps} whole_fleet=${day.wholeFleet}`;
+  return `answer-record ${airline} day=${day.date} answers=${allRight + allWrong + notChecked} right=${allRight} wrong=${allWrong} unplaced_right=${unplaced_right} unplaced_wrong=${unplaced_wrong} not_checked=${notChecked} ${why} sweeps=${day.sweeps} whole_fleet=${day.wholeFleet}`;
+}
+
+export function formatAnswerTypes(airline: string, day: AnswerRecordDay): string[] {
+  return day.types.map((t) => {
+    const flights = t.wrong.map(
+      (a) =>
+        // No one plane is kept where several flew under the number, all without.
+        `${a.flight_number} ${a.origin}-${a.destination} ${a.tail_number}>${a.flown_tail ?? "several"}`
+    );
+    const named = flights.length > 0 ? ` flights="${flights.join(", ")}"` : "";
+    return `answer-record-type ${airline} day=${day.date} type=${t.type} answers=${t.answers} checked=${t.checked} wrong=${t.wrong.length}${named}`;
+  });
 }
 
 function report(airline: string, day: AnswerRecordDay): void {
   info(formatAnswerRecord(airline, day));
+  for (const line of formatAnswerTypes(airline, day)) info(line);
   for (const outcome of ANSWER_OUTCOMES) {
     metrics.gauge(GAUGES.ANSWER_RECORD_FLIGHTS, day.outcomes[outcome], {
       airline: normalizeAirlineTag(airline),

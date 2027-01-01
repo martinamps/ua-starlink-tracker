@@ -49,6 +49,14 @@ describe("aggregateBtsCsv", () => {
     expect(agg.routes.some((r) => r.origin === "DEN" && r.dest === "ORD")).toBe(false);
     expect(agg.tails.find((t) => t.tail_number === "N37502")?.departures).toBe(1);
   });
+
+  test("counts each number's flights by the operator that flew them", async () => {
+    const { flights } = await aggregateBtsCsv(CSV_LINES);
+    expect(flights).toContainEqual({ flight_number: "UA1326", op_carrier: "UA", flights: 2 });
+    // A cancelled flight was its operator's too.
+    expect(flights).toContainEqual({ flight_number: "UA5754", op_carrier: "OO", flights: 1 });
+    expect(flights.some((f) => f.flight_number === "UA1000")).toBe(false);
+  });
 });
 
 describe("storage and fleet deltas", () => {
@@ -93,6 +101,22 @@ describe("runBtsSync", () => {
 
     const second = await runBtsSync(db, { loadMonth });
     expect(second.outcome).toBe("noop");
+  });
+
+  test("reads the newest stored month once more where its flight numbers aren't kept", async () => {
+    const db = makeSyntheticDb();
+    const loadMonth = async () => CSV_LINES;
+    for (let i = 0; i < 3; i++) await runBtsSync(db, { loadMonth });
+    const months = getBtsIngestedMonths(db);
+    expect(months).toHaveLength(3);
+    db.query("DELETE FROM bts_monthly_flights").run();
+
+    expect((await runBtsSync(db, { loadMonth })).outcome).toBe("ingested");
+    expect(db.query("SELECT DISTINCT month FROM bts_monthly_flights").all()).toEqual([
+      { month: months[0] },
+    ]);
+    expect(getBtsIngestedMonths(db)).toEqual(months);
+    expect((await runBtsSync(db, { loadMonth })).outcome).toBe("noop");
   });
 
   test("nooping months that aren't published yet without erroring", async () => {

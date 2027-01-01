@@ -25,6 +25,7 @@ import {
   flightPhrase,
   flightShare,
   monthDay,
+  oddsWithRest,
 } from "../components/ui/format";
 import { type ListedDoubt, doubtClause } from "../components/ui/listed-doubt";
 import type { AssignmentLogRow, SameDayAlternative } from "../database/assignment-log";
@@ -57,6 +58,8 @@ export type WatchVerdict =
       planned?: number;
       /** The odds and why they are lower than usual (unassignedAnswer), where they are. */
       lowered?: string;
+      /** What the odds rest on, where that is no recent flights (src/api/odds-rest.ts). */
+      rest?: string;
       /** In place of the one figure, where the number's legs are far from it. */
       legs?: LegsForecast;
       /** What the event says in place of odds, where the number alone answers:
@@ -492,9 +495,11 @@ export function watchDescription(input: WatchIcsInput): string[] {
             : (verdict.lowered ??
                 (verdict.probability === null
                   ? pending
-                  : verdict.observations > 0
-                    ? `${pending} ${capitalize(flightShare(verdict.probability, fn, verdict.observations, verdict.planned))}.`
-                    : `${pending} ${coldShare(verdict.probability, fn)}.`))
+                  : verdict.rest
+                    ? `${pending} ${oddsWithRest(verdict.probability, fn, verdict.rest)}`
+                    : verdict.observations > 0
+                      ? `${pending} ${capitalize(flightShare(verdict.probability, fn, verdict.observations, verdict.planned))}.`
+                      : `${pending} ${coldShare(verdict.probability, fn)}.`))
         );
       }
       if (verdict.partnerNote) lines.push(verdict.partnerNote);

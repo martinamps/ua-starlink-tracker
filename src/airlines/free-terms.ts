@@ -197,7 +197,8 @@ const DEFS: readonly FreeTermsDef[] = [
     facts: [
       "https://westjet.mediaroom.com/2025-10-09-SKY-HIGH-STREAMING-ALERT-WestJet-equips-its-100th-aircraft-with-WestJet-Wi-Fi,-presented-by-TELUS,-free-for-WestJet-Rewards-members",
       "https://www.westjet.com/en-ca/help/westjet-wifi",
-      "https://www.westjet.com/en-ca/aircraft",
+      "https://www.westjet.com/en-ca/aircraft/boeing-737-8-max",
+      "https://www.westjet.com/en-ca/aircraft/boeing-737-800-next-generation",
     ],
   },
   {
@@ -292,6 +293,15 @@ const DEFS: readonly FreeTermsDef[] = [
     ],
   },
   {
+    slug: "air-inuit",
+    access: "unstated",
+    freeFor: "passengers on its 737-800 combi between Montréal and Kuujjuaq",
+    need: null,
+    facts: [
+      "https://www.airinuit.com/en/news/air-inuit-introduces-free-high-speed-wi-fi-onboard-its-737-800ng-combi",
+    ],
+  },
+  {
     slug: "flydubai",
     access: "unstated",
     freeFor: "customers on aircraft with Starlink, with no limit on use",
@@ -323,6 +333,13 @@ const DEFS: readonly FreeTermsDef[] = [
       "https://spacenews.com/hop-on-jet-service-jsx-becomes-the-first-air-carrier-to-adopt-revolutionary-starlink-high-speed-internet-service/",
       "https://50skyshades.com/news/airlines/jsx-becomes-first-to-offer-free-instant-access-starlink-wi-fi-across-its-atr-42-600-fleet",
     ],
+  },
+  {
+    slug: "aero",
+    access: "unstated",
+    freeFor: "passengers on all flights",
+    need: null,
+    facts: ["https://aero.com/starlink"],
   },
   {
     slug: "air-new-zealand",

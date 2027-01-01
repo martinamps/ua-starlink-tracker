@@ -430,6 +430,9 @@ export interface AirlineConfig {
    * matching Air France); status is never written from this list. */
   programExclusions?: {
     families: readonly string[];
+    /** Regional operators that fly nothing but these types, by their code in
+     * the government's flight file (database/outside-operators.ts). */
+    operators?: ReadonlyArray<{ iata: string; name: string }>;
     note: string;
     source: string;
     reason?: ProgrammeExclusionReason;
@@ -572,6 +575,7 @@ const AIRLINE_DEFS = {
     verifySite: "united.com",
     programExclusions: {
       families: ["ERJ-145"],
+      operators: [{ iata: "C5", name: "CommutAir" }],
       reason: "not_in_programme",
       note: "Not in the programme",
       // Two trade reports from March 2026, both in the reporter's own words,

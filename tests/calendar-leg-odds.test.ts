@@ -11,6 +11,7 @@ import type { Database } from "bun:sqlite";
 import { afterEach, beforeEach, describe, expect, setSystemTime, test } from "bun:test";
 import { SITES } from "../src/airlines/registry";
 import { setAssignmentFetcher } from "../src/api/flight-verdict";
+import { oddsBasis } from "../src/client/flight-answer";
 import { departureLocalDate } from "../src/database/assignment-log";
 import { updateFlights } from "../src/database/database";
 import { createReaderFactory } from "../src/database/reader";
@@ -44,14 +45,14 @@ let lookups = 0;
 const dateIn = (days: number) =>
   new Date((TODAY + days * DAY_SEC) * 1000).toISOString().slice(0, 10);
 
-/** Flown daily for six days, on the leg's planes in turn. */
-function flown(fn: string, legs: Leg[]) {
+/** Flown daily for `days` days, on the leg's planes in turn. */
+function flown(fn: string, legs: Leg[], days = 6) {
   for (const { from, to, hour, tails } of legs) {
     db.query(
       `INSERT INTO flight_routes (flight_number, origin, destination, duration_sec, first_seen_at, last_seen_at, seen_count)
        VALUES (?, ?, ?, 7200, ?, ?, 20)`
     ).run(fn, from, to, NOW - 30 * DAY_SEC, NOW - HOUR);
-    for (let d = 1; d <= 6; d++) {
+    for (let d = 1; d <= days; d++) {
       const dep = TODAY - d * DAY_SEC + hour * HOUR;
       db.query(
         `INSERT INTO flight_assignment_log
@@ -190,14 +191,32 @@ describe("a number whose planes are all still to come", () => {
     );
   });
 
-  test("the one figure, true of no leg, is gone, and its basis says it is for them all", async () => {
+  test("the one figure, true of no leg, is gone, and its basis counts no flights of them all", async () => {
     const { probability } = predictLegOrFlight(createReaderFactory(db)("UA"), FN);
     const figure = `${Math.round(probability * 100)}%`;
     const { title, said } = await entry(FN, dateIn(1));
     expect([title, ...said].join("\n")).not.toContain(figure);
-    const basis = "Based on the aircraft on 12 recent UA2205 flights, every route together.";
+    const basis = "Based on the aircraft on recent UA2205 flights.";
     expect(said).toContain(basis);
     expect(await get(`/check-flight/${FN}/${dateIn(1)}`)).toContain(basis);
+  });
+
+  test("odds on very few flights say how few", async () => {
+    flown("UA2203", [ORF, IAD], 2);
+    expect(await pageRows("UA2203", dateIn(5))).toHaveLength(2);
+    const basis = "Based on the aircraft on 4 recent UA2203 flights.";
+    expect((await entry("UA2203", dateIn(5))).said).toContain(basis);
+    expect(await get(`/check-flight/UA2203/${dateIn(5)}`)).toContain(basis);
+  });
+
+  test.each([
+    [12, 0, "on recent UA1 flights"],
+    [12, 2, "on recent and upcoming UA1 flights"],
+    [6, 6, "assigned to upcoming UA1 flights"],
+    [4, 1, "on 3 recent UA1 flights and 1 upcoming"],
+    [1, 0, "on 1 recent UA1 flight"],
+  ])("%i flights, %i of them to come: the aircraft %s", (n, planned, words) => {
+    expect(oddsBasis(n, planned, "UA1", true)).toBe(`Based on the aircraft ${words}.`);
   });
 
   test("it is the entry a calendar already holds, not a second one", async () => {

@@ -8,7 +8,7 @@
  *
  * Read from OpenFlights' airline list and, where that is out of date or
  * silent, the airline's Wikipedia infobox (Brussels, ITA, Discover, Lufthansa
- * City, LEVEL, JSX, Air Seoul, JetSMART, Norwegian, Gulf Air, Vietjet, TUI,
+ * City, LEVEL, JSX, Aero, Air Seoul, JetSMART, Norwegian, Gulf Air, Vietjet, TUI,
  * Wizz Air, LATAM; 20 Dec 2026). A sister company's designator is left out.
  * One with an IATA code of its own (Wizz Air Malta's WMT is W4, easyJet
  * Europe's EJU is EC) is not a spelling of the parent's numbers. One flying
@@ -21,6 +21,7 @@ export const CARD_AIRLINE_ICAO: Readonly<Record<string, string>> = {
   AAY: "G4",
   ABL: "BX",
   ACA: "AC",
+  AIE: "3H",
   AMX: "AM",
   ANA: "NH",
   ANZ: "NZ",
@@ -29,6 +30,7 @@ export const CARD_AIRLINE_ICAO: Readonly<Record<string, string>> = {
   AZU: "AD",
   BAW: "BA",
   BEL: "SN",
+  BLK: "5E",
   BTI: "BT",
   CAL: "CI",
   CEB: "5J",
