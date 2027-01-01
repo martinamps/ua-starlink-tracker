@@ -288,6 +288,7 @@ import {
   unassignedNonstops,
 } from "../api/moved-plan";
 import { type OddsNote, flightOddsNote } from "../api/odds-note";
+import { oddsRest } from "../api/odds-rest";
 import { OPENAPI_PATH, openApiDocument } from "../api/openapi";
 import { PLAN_MAX_STOPS, planStops } from "../api/plan-stops";
 import { QATAR_PUBLISHED_DAYS_FORWARD, qatarEquipmentName } from "../api/qatar-status";
@@ -493,6 +494,7 @@ import {
   fmt,
   longDate,
   monthDay,
+  oddsWithRest,
   pct as pctLabel,
   pctWhole,
   sharePhrase,
@@ -556,6 +558,7 @@ import {
   legsFlownNow,
   newRouteFields,
   oddsConversion,
+  outsideType,
   partnerInPlaceOfOdds,
   planRoute,
   predictLeg,
@@ -2004,6 +2007,7 @@ function checkFlightBody(
       // reads `hasStarlink || false` so null is behaviourally identical for it,
       // and null is already part of this contract (no_model, type branches).
       const pred = verdict.pred;
+      const rest = oddsRest(cfg, reader, pred);
       // During an FR24 outage we genuinely don't know whether an assignment
       // exists — don't claim it isn't published yet. Nor when other legs of
       // the number are assigned: the leg note names them instead.
@@ -2028,9 +2032,11 @@ function checkFlightBody(
         message: withLegNote(
           verdict.unassigned
             ? `${verdict.fr24Error ? assignmentNote : ""}${unassignedAnswer(pred.probability, verdict.normalized, verdict.unassigned, cfg.shortName)}`
-            : pred.n_observations > 0
-              ? `${assignmentNote}${capitalize(flightShare(pred.probability, verdict.normalized, pred.n_observations, pred.n_planned))}.`
-              : `${assignmentNote}${coldEstimate(pred.probability, pred.method, verdict.normalized)}`,
+            : rest
+              ? `${assignmentNote}${oddsWithRest(pred.probability, verdict.normalized, rest)}`
+              : pred.n_observations > 0
+                ? `${assignmentNote}${capitalize(flightShare(pred.probability, verdict.normalized, pred.n_observations, pred.n_planned))}.`
+                : `${assignmentNote}${coldEstimate(pred.probability, pred.method, verdict.normalized)}`,
           verdict
         ),
         ...partnerNoteField(verdict.partnerNote),
@@ -2267,16 +2273,19 @@ async function checkAnyFlight(
       const pred = verdict.pred;
       if (record) recordPrediction(pred, cfg.code);
       const informative = pred.n_observations > 0;
+      const rest = oddsRest(cfg, carrier.reader, pred);
       const history = verdict.unassigned
         ? unassignedAnswer(pred.probability, verdict.normalized, verdict.unassigned, cfg.shortName)
-        : informative
-          ? `${flightShare(pred.probability, verdict.normalized, pred.n_observations, pred.n_planned)}.`
-          : coldEstimate(pred.probability, pred.method, verdict.normalized);
+        : rest
+          ? oddsWithRest(pred.probability, verdict.normalized, rest)
+          : informative
+            ? `${flightShare(pred.probability, verdict.normalized, pred.n_observations, pred.n_planned)}.`
+            : coldEstimate(pred.probability, pred.method, verdict.normalized);
       // Other legs of the number are scheduled; the leg note names them.
       const lead =
         legOffRoute(verdict) || verdict.unassigned
           ? ""
-          : `No schedule data for this date${informative ? ";" : "."} `;
+          : `No schedule data for this date${informative && !rest ? ";" : "."} `;
       // This surface publishes the model's own grade, not the REST "predicted".
       return json({
         ...head,
@@ -6154,6 +6163,8 @@ function withMovedNote(
   date: string
 ): { movedNote?: string } {
   if (verdict.kind !== "prediction" || verdict.pred.n_observations === 0) return {};
+  // On no route does such an operator's plane have Starlink.
+  if (verdict.pred.probability === 0 && outsideType(reader, verdict.normalized)) return {};
   const nowSec = unixNow();
   if (pricedSinceMove(reader, verdict.pred, date, nowSec)) {
     const few = fewFlightsNote(cfg, reader, verdict.pred, verdict.leg);
@@ -6182,12 +6193,15 @@ function permalinkPrediction(
   try {
     const p = predictLegOrFlight(reader, flightNumber, leg?.origin, leg?.destination);
     const fewNote = fewFlightsNote(cfg, reader, p, leg);
+    const rest = oddsRest(cfg, reader, p);
     return {
       probability: p.probability,
       n_observations: p.n_observations,
       ...(p.n_planned ? { n_planned: p.n_planned } : {}),
       confidence: p.confidence,
       method: p.method,
+      ...(rest ? { rest } : {}),
+      ...(p.n_recent_observations === 0 && !p.n_planned ? { old: true as const } : {}),
       ...(fewNote ? { fewNote } : {}),
     };
   } catch {
@@ -6881,6 +6895,7 @@ async function datedShown(
     const oneToCome =
       verdict.kind === "scheduled_no" && flying.some((h) => !gone.has(toIata(h.departure_airport)));
     const leftOn = oneToCome ? [] : left.map((h) => leftKey(h.departure_airport, h.tail_number));
+    const rest = verdict.kind === "prediction" ? oddsRest(cfg, reader, verdict.pred) : null;
     const dated: DatedAnswer = {
       flightNumber,
       date,
@@ -6912,6 +6927,7 @@ async function datedShown(
         ? { lowOddsNote: unassignedNote(verdict.unassigned, cfg.shortName) }
         : {}),
       ...withMovedNote(cfg, reader, verdict, date),
+      ...(rest ? { oddsRest: rest } : {}),
       ...(typeRuleYes(body)
         ? withUnseen(unseenFlight(cfg, reader, flightNumber))
         : newNumberEstimate(body) && neverSeen(cfg, reader, flightNumber)
@@ -7715,6 +7731,10 @@ const checkFlightPage: Handler = async (ctx) => {
       // Qatar's flights are read from its schedule, where neverSeen doesn't look.
       const askNumber =
         !date && !ruleUnseen && aircraftTiming(cfg).by !== "schedule" && neverSeen(cfg, reader, fn);
+      const outside =
+        !date && cfg.flightHistoryModel && outsideType(reader, fn)
+          ? permalinkPrediction(reader, cfg, fn, undefined)
+          : null;
       return renderSubPage(
         ctx,
         CheckFlightPage,
@@ -7739,6 +7759,9 @@ const checkFlightPage: Handler = async (ctx) => {
           unknownFlight: fn,
           ...withUnseen(ruleUnseen),
           ...(askNumber ? { neverSeen: true } : {}),
+          ...(outside?.rest
+            ? { outsideOdds: oddsWithRest(outside.probability, fn, outside.rest) }
+            : {}),
           ...(partner ? { partner: true } : {}),
           noticeKey: pageNoticeKey(ctx, dated),
           flightScore: unitedFlightScore(ctx, cfg, reader),

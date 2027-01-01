@@ -945,6 +945,18 @@ export function setupTables(db: Database) {
     `);
   }
 
+  // The same file's operator of each flight number, beside the tables above.
+  db.exec(`
+    CREATE TABLE IF NOT EXISTS bts_monthly_flights (
+      month TEXT NOT NULL,
+      flight_number TEXT NOT NULL,
+      op_carrier TEXT NOT NULL,
+      flights INTEGER NOT NULL,
+      UNIQUE(flight_number, month, op_carrier)
+    );
+    CREATE INDEX IF NOT EXISTS idx_bts_flights_month ON bts_monthly_flights(month);
+  `);
+
   // ADS-B shadow sweep audit trail: one aggregate row per sweep plus the
   // per-aircraft observations it classified against upcoming_flights.
   if (!tableExists(db, "adsb_sweeps")) {
@@ -10471,6 +10483,7 @@ export function replaceBtsMonth(db: Database, month: string, agg: BtsMonthAggreg
     db.query("DELETE FROM bts_monthly_operators WHERE month = ?").run(month);
     db.query("DELETE FROM bts_monthly_tails WHERE month = ?").run(month);
     db.query("DELETE FROM bts_monthly_routes WHERE month = ?").run(month);
+    db.query("DELETE FROM bts_monthly_flights WHERE month = ?").run(month);
     for (const o of agg.operators) {
       db.query(`
         INSERT INTO bts_monthly_operators (month, op_carrier, flights, performed, distinct_tails, ingested_at)
@@ -10489,8 +10502,17 @@ export function replaceBtsMonth(db: Database, month: string, agg: BtsMonthAggreg
         VALUES (?, ?, ?, ?)
       `).run(month, r.origin, r.dest, r.performed);
     }
+    for (const f of agg.flights) {
+      db.query(`
+        INSERT INTO bts_monthly_flights (month, flight_number, op_carrier, flights)
+        VALUES (?, ?, ?, ?)
+      `).run(month, f.flight_number, f.op_carrier, f.flights);
+    }
   })();
 }
+
+export const btsFlightsHeld = (db: Database): boolean =>
+  db.query("SELECT 1 FROM bts_monthly_flights LIMIT 1").get() !== null;
 
 export function getBtsIngestedMonths(db: Database): string[] {
   return (

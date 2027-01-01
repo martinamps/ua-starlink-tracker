@@ -502,6 +502,8 @@ export interface BtsMonthAggregates {
   }>;
   tails: Array<{ tail_number: string; op_carrier: string; departures: number }>;
   routes: Array<{ origin: string; dest: string; performed: number }>;
+  /** Who flew each number ("UA4926"): a number two carriers flew has a row for each. */
+  flights: Array<{ flight_number: string; op_carrier: string; flights: number }>;
 }
 
 /** One ADS-B shadow sweep (aggregate row; observations carry the per-aircraft detail). */
