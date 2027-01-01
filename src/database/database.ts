@@ -1,5 +1,5 @@
 import { constants, Database } from "bun:sqlite";
-import { FAMILY_SQL, isFreighterFamily } from "../airlines/aircraft-families";
+import { FAMILY_SQL, isFreighterFamily, sameAircraftFamily } from "../airlines/aircraft-families";
 import {
   SHEET_CODE_TO_FAMILY,
   TYPE_DISPLAY,
@@ -2026,18 +2026,20 @@ export function updateDatabase(
       written.add(tailNumber);
       if (heldTails.delete(tailNumber)) dropHeldRow?.run(tailNumber, airline, ...heldParams);
 
-      // Sheet value wins if present; otherwise preserve what we had; otherwise
-      // fall back to united_fleet (FR24-sourced); last, the type the row's
-      // mainline tab names. Prevents blank sheet cells from wiping a known type
-      // every hour, and a plane FR24 doesn't know yet from listing with none.
-      // A stored tab type yields to FR24's fuller name once there is one.
+      // Sheet value wins if present; otherwise united_fleet's name (FR24-sourced)
+      // where it names the type we had; otherwise what we had; last, the type
+      // the row's mainline tab names. Prevents blank sheet cells from wiping a
+      // known type every hour, and a plane FR24 doesn't know yet from listing
+      // with none. A name we had from another source may say only "A321neo" of a
+      // jet FR24 names as an A321XLR, so it holds only against another type.
       const tabType = aircraft.tab_aircraft ?? "";
       const stored = existingAircraft.get(tailNumber);
+      const fleetType = fleetAircraftTypes.get(tailNumber);
       const aircraftType =
         aircraft.Aircraft ||
-        (stored !== tabType && stored) ||
-        fleetAircraftTypes.get(tailNumber) ||
+        (fleetType && (stored === tabType || sameAircraftFamily(stored, fleetType)) && fleetType) ||
         stored ||
+        fleetType ||
         tabType;
 
       const operatedBy =
@@ -9581,7 +9583,7 @@ export function syncSpreadsheetToFleet(db: Database, airline: string): number {
     WHERE airline = ?
   `);
   const existsStmt = db.query(
-    "SELECT id, starlink_status, fleet, airline FROM united_fleet WHERE tail_number = ?"
+    "SELECT id, starlink_status, fleet, airline, aircraft_type FROM united_fleet WHERE tail_number = ?"
   );
   // starlink_status follows verified_wifi (the consensus-driven column) so
   // retrofit transitions converge hourly instead of waiting 7-14d for discovery.
@@ -9644,6 +9646,7 @@ export function syncSpreadsheetToFleet(db: Database, airline: string): number {
         starlink_status: string | null;
         fleet: string | null;
         airline: string | null;
+        aircraft_type: string | null;
       } | null;
       const rejected = fleetRejectReason(db, airline, plane.TailNumber, {
         aircraftType: type,
@@ -9669,8 +9672,14 @@ export function syncSpreadsheetToFleet(db: Database, airline: string): number {
         if (status !== "unknown" && existing.starlink_status !== status) {
           transitions.push({ prev: existing, next: status });
         }
+        // The mainline tabs have no type column, so a listing's name there is a
+        // copy. This sync also ends the daily fleet pull: writing the copy back
+        // put an old, shorter name over the one FR24 had given minutes before,
+        // and the hourly sheet read never saw the full one.
+        const isCopy =
+          plane.fleet === "mainline" && sameAircraftFamily(existing.aircraft_type, type);
         updateStmt.run(
-          type,
+          isCopy ? null : type,
           plane.fleet,
           plane.OperatedBy,
           plane.verified_wifi,
