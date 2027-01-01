@@ -519,7 +519,7 @@ describe("the dated rows read on a phone", () => {
   const rows = (markup: string) =>
     markup.split(/<li (?:id="[^"]*" )?class="py-3 border-b/).length - 1;
 
-  test("a long list keeps its newest three open, and the rows the group panel links to, and folds the rest under one line that says how many and back to when", async () => {
+  test("a long list keeps its newest three open, and side notes and the rows the group panel links to, and folds the rest under one line that says how many and back to when", async () => {
     let folded = 0;
     let kept = 0;
     for (const entry of contentOnlyFacts()) {
@@ -531,9 +531,10 @@ describe("the dated rows read on a phone", () => {
         expect(fold, entry.slug).toBeNull();
         continue;
       }
-      // A row the group panel links to stays open with the newest three.
+      // A side note, and a row the group panel links to, stay open with the
+      // newest three.
       const linked = brandFactIds(entry);
-      const open = facts.filter((f, i) => i < 3 || linked.has(f));
+      const open = facts.filter((f, i) => i < 3 || f.sideNote || linked.has(f));
       if (linked.size > 0) kept += open.length - 3;
       // The panel can link to every older row: then there is nothing to fold.
       if (open.length === facts.length) {

@@ -130,7 +130,8 @@ interface RolloutFactBase {
    * court case, a count of its fleet, a country it doesn't work over): a
    * flight answer and a brand's line lead with the newest current fact, and
    * never with this. A flight answer prints the entry's `summary` too, so a
-   * court case stays out of that as well. */
+   * court case stays out of that as well. Its row on the airline's page never
+   * folds under "Earlier". */
   sideNote?: true;
   /** The fact is about another service of the same release (live TV), named
    * on the airline page so its figures are not read as Starlink counts. */
