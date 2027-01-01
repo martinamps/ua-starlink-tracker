@@ -364,10 +364,10 @@ const DEFS: readonly FreeTermsDef[] = [
     access: "account",
     freeFor: "Safar Flyer members, with no time or data limit",
     need: "A Safar Flyer account, which is free to open, also on board. Other passengers get no access",
-    starts: "First installations in early 2027, on 41 aircraft in all",
+    starts: "First installations in early 2027, on 41 Boeing 737s and 787 Dreamliners in all",
     facts: [
       "https://www.royalairmaroc.com/connectivity",
-      "https://www.moroccoworldnews.com/2026/10/341102/royal-air-maroc-to-equip-41-aircraft-with-starlink-wi-fi-starting-in-2027/",
+      "https://en.yabiladi.com/articles/details/204432/royal-maroc-introduce-free-starlink.html",
     ],
   },
   {

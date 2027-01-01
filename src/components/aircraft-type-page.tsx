@@ -31,7 +31,7 @@ import { isStarlinkProvider } from "../database/sql/equipped";
 import { MIN_INSTALLS_FOR_PACE } from "../outlook/pace";
 import { type SpeedFigure, speedMethodHref } from "../server/speed-check";
 import type { AircraftTypePageData, AircraftVerdictKind, FleetTail, WifiProvider } from "../types";
-import { type AircraftSpec, rangeMiles } from "../utils/aircraft-specs";
+import { type AircraftSpec, firstFlight, rangeMiles } from "../utils/aircraft-specs";
 import { article } from "../utils/grammar";
 import { Faq } from "./faq";
 import { FleetAnswerNote, hasFleetAnswerNote } from "./fleet/answer-note";
@@ -723,7 +723,7 @@ function SpecsSection({ def, spec }: { def: AircraftPageDef; spec: AircraftSpec 
   const rows: Array<[string, string]> = [
     ["Seats", String(spec.seats)],
     ...(range ? [["Max range", `${range.value} ${range.unit}`] as [string, string]] : []),
-    ["First flight", String(spec.first_flight)],
+    ["First flight", firstFlight(spec)],
     ["Engines", spec.engines],
   ];
   return (

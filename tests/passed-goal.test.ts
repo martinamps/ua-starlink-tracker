@@ -214,6 +214,19 @@ describe("a typed sentence names its year", () => {
         by: ["2026-12-31"],
       },
     ],
+    american: [
+      {
+        opens: "On American's October 22, 2026 earnings call",
+        why: "'over the next year or so' is quoted as the chief executive's, beside the day it was said",
+        said: ["the next year"],
+        by: ["2027-12-31"],
+      },
+      {
+        opens: "American announced on October 8, 2026",
+        why: "the summary quotes the same words, beside the same day",
+        said: ["the next year"],
+      },
+    ],
     norwegian: [
       {
         opens: "Norwegian renewed its partnership",

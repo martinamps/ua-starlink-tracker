@@ -21,8 +21,10 @@ import { publishedTargets } from "../src/outlook/published";
 import { createApp } from "../src/server/app";
 import {
   AIRCRAFT_SPECS,
+  type AircraftSpec,
   SEATBACK_LIVE_TV_COPY,
   aircraftSpecFor,
+  firstFlight,
 } from "../src/utils/aircraft-specs";
 import { addFleet, bodyOf, makeSyntheticDb, openSnapshot, readableText } from "./helpers";
 
@@ -177,6 +179,21 @@ describe("spec cards", () => {
     for (const airline of ["UA", null])
       expect(aircraftSpecFor("B737-MAX9", airline)).toBe(AIRCRAFT_SPECS["B737-MAX9"]);
     expect(aircraftSpecFor("no such family", "AS")).toBeNull();
+  });
+
+  test("a card speaks of the versions flown: Alaska's 787-9 and 737-900ER, Hawaiian's A330-200", () => {
+    const dreamliner = aircraftSpecFor("B787", "AS");
+    expect(dreamliner?.length_ft).toBe(206.1);
+    expect(firstFlight(dreamliner as AircraftSpec)).toBe("2013 (787-9)");
+    expect(firstFlight(aircraftSpecFor("B737-900", "AS") as AircraftSpec)).toBe("2006 (900ER)");
+    // United flies all three lengths.
+    expect(aircraftSpecFor("B787", "UA")?.length_ft).toBe("186.1–224.1");
+    for (const airline of ["AS", "HA", null]) {
+      const a330 = aircraftSpecFor("A330", airline) as AircraftSpec;
+      expect(firstFlight(a330)).toBe("1997 (A330-200)");
+      expect(a330.engines).toBe("2× RR Trent 700");
+    }
+    expect(firstFlight(AIRCRAFT_SPECS.A319)).toBe("1995");
   });
 
   test("Alaska's /fleet prints them", async () => {
