@@ -2656,7 +2656,7 @@ export const AIRLINE_FACTS: AirlineFactsEntry[] = [
     headline: "Does Air Inuit Have Starlink? On Its 737-800 Combi, Montréal to Kuujjuaq",
     title: "Does Air Inuit Have Starlink? On Its 737-800 Combi",
     summary:
-      "Air Inuit offers free Starlink Wi-Fi on its Boeing 737-800 combi, which carries passengers and freight, between Montréal and Kuujjuaq. The airline, which is owned by the Inuit of Nunavik, said on January 21, 2026 that it was on no other aircraft type yet. It hasn't said how many of its aircraft have it now.",
+      "Air Inuit offers free Starlink Wi-Fi on its Boeing 737-800 combi, which carries passengers and freight, between Montréal and Kuujjuaq. The airline said on January 21, 2026 that it was on no other aircraft type yet. It hasn't said how many of its aircraft have it now.",
     facts: [
       {
         // "currently available exclusively on the 737-800NG combi".
@@ -2907,7 +2907,7 @@ export const AIRLINE_FACTS: AirlineFactsEntry[] = [
         },
       },
       {
-        fact: "Aero, which sells its flights by the seat, announced free Starlink Wi-Fi on all of them. Its chief executive spoke of equipping all of its ERJ-135s, the jets it flew then.",
+        fact: "Aero, which sells its flights by the seat, announced free Starlink Wi-Fi on all of them. Its chief executive spoke of equipping all of its ERJ-135s.",
         asOf: "2023-11-09",
         source: {
           label: "Private Jet Card Comparisons",
@@ -3586,7 +3586,7 @@ export const AIRLINE_FACTS: AirlineFactsEntry[] = [
       "Does Air Canada Have Starlink? On Four Charter A320s and, as Reported, Some Jazz Dash 8-400s",
     title: "Does Air Canada Have Starlink? Some Dash 8s, Reports Say",
     summary:
-      "Three outlets report Starlink on some Dash 8 turboprops that Jazz flies for Air Canada, which itself doesn't name it. None says how many. Air Canada lists free Wi-Fi, sponsored by Bell, on flights at Toronto's Billy Bishop airport. Starlink is also on its four Jetz charter A320s, installed over summer 2025. We have found no report of it on the mainline fleet.",
+      "Three outlets report Starlink on some Dash 8 turboprops that Jazz flies for Air Canada, which itself doesn't name it. None says how many. Engadget puts them on short flights from Toronto's Billy Bishop airport to Montreal and Ottawa; Air Canada lists free Wi-Fi, sponsored by Bell, on flights at that airport. Starlink is also on its four Jetz charter A320s, installed over summer 2025. We have found no report of it on the mainline fleet.",
     facts: [
       {
         // Air Canada's own page, which carries no date, so the date is the
