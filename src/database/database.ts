@@ -1400,7 +1400,7 @@ const SCHEMA_META_PREFIX = "schema:";
  * writes would otherwise fail at once ("database is locked", busy_timeout or
  * not) while the previous deploy's process is mid-write, and the boot with it.
  */
-function runOnce(db: Database, name: string, fn: () => unknown): void {
+export function runOnce(db: Database, name: string, fn: () => unknown): void {
   const key = `${SCHEMA_META_PREFIX}${name}`;
   if (db.query("SELECT 1 FROM meta WHERE key = ?").get(key)) return;
   db.transaction(() => {
