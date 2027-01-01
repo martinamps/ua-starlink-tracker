@@ -572,6 +572,7 @@ import {
   starlinkFlown,
   storedUnreadAircraft,
   subfleetBreakdown,
+  warmMoves,
   warmPlanner,
 } from "../scripts/starlink-predictor";
 import type {
@@ -12197,7 +12198,8 @@ export interface App {
    * `sides` names the side each turned flight's next plane is now on. */
   recordFlightAnswers(): Promise<FlightAnswerPass[]>;
   /** Rebuilds the planner's in-memory tables before they expire under a
-   * request (warmPlanner), for each airline planned from flight history. */
+   * request (warmPlanner), for each airline planned from flight history, and
+   * the leg index of one whose moves alone are read (warmMoves). */
   warmPlanner(): Promise<Array<{ airline: string; rebuilt: string[]; priced: number }>>;
   /** Rebuilds each live site's homepage reads before they expire under a
    * request (ScopedReader.warmHomeReads). */
@@ -12920,12 +12922,30 @@ export function createApp(
     return out;
   };
 
-  // Only an airline planned from its flight history has anything to warm.
+  // Twice: after one, another job's turn and the next step can fall in the same
+  // round of timers.
+  const pause = async () => {
+    await sleep(0);
+    await sleep(0);
+  };
+
+  // An airline planned from its flight history has all of the planner's tables
+  // to warm, any other its moves at most. The short passes go first.
   const warmPlanners = async () => {
     const out: Array<{ airline: string; rebuilt: string[]; priced: number }> = [];
-    for (const { airline: cfg } of liveAirlineSites()) {
-      if (!cfg.flightHistoryModel) continue;
-      out.push({ airline: cfg.code, ...(await warmPlanner(getReader(cfg.code), () => sleep(0))) });
+    const airlines = liveAirlineSites().map((s) => s.airline);
+    const planned = airlines.filter((a) => a.flightHistoryModel);
+    for (const cfg of [...airlines.filter((a) => !a.flightHistoryModel), ...planned]) {
+      // One airline's failure must not leave out the ones after it.
+      try {
+        const warm = cfg.flightHistoryModel ? warmPlanner : warmMoves;
+        const pass = await warm(getReader(cfg.code), pause);
+        if (cfg.flightHistoryModel || pass.rebuilt.length > 0) {
+          out.push({ airline: cfg.code, ...pass });
+        }
+      } catch (err) {
+        logError(`Planner warm-up failed for ${cfg.code}`, err);
+      }
     }
     return out;
   };
