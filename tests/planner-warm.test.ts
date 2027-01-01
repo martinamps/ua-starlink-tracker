@@ -75,8 +75,8 @@ describe("planner warm-up", () => {
     const pass = await warmPlanner(reader, async () => {
       pauses++;
     });
-    // And once after the index's read of the last move.
-    expect(pauses).toBe(pass.rebuilt.length + 1 + Math.floor(pass.priced / 200));
+    // And twice for the last move: once its legs are read, once it is found.
+    expect(pauses).toBe(pass.rebuilt.length + 2 + Math.floor(pass.priced / 200));
     expect(pauses).toBeGreaterThanOrEqual(4);
   });
 
@@ -111,7 +111,7 @@ describe("planner warm-up", () => {
     expect(pass.priced).toBe(edges.length);
     const batches = Math.floor(pass.priced / 200);
     expect(batches).toBeGreaterThanOrEqual(3);
-    expect(pauses).toBe(pass.rebuilt.length + 1 + batches);
+    expect(pauses).toBe(pass.rebuilt.length + 2 + batches);
   });
 
   test("the hub's all-airline reader has no planner and warms nothing", async () => {
@@ -190,14 +190,45 @@ describe("the last move, read ahead", () => {
       expect(reads).toEqual({ week: 1, before: 1 });
     });
 
-    test(`${scope}: a request that builds the index during the first pass keeps its own`, async () => {
+    test(`${scope}: on a cold start, a request in the first pause finds the index there`, async () => {
       const { counted, reads } = countedReader(scope);
+      let asked = false;
       await warm(counted, async () => {
-        indexOnly(counted);
+        if (asked || reads.week === 0) return;
+        asked = true;
+        list(counted);
       });
-      const before = { ...reads };
-      list(counted);
-      expect(reads).toEqual(before);
+      expect(asked).toBe(true);
+      // The request reads the move, and the pass doesn't read it again.
+      expect(reads).toEqual({ week: 1, before: 1 });
+    });
+
+    test(`${scope}: a pass pauses after each of its reads, and before another airline's`, async () => {
+      const { counted } = countedReader(scope);
+      const did: string[] = [];
+      const logged: ScopedReader = {
+        ...counted,
+        getAllFlightLegs: () => {
+          did.push("week");
+          return counted.getAllFlightLegs();
+        },
+        getPastFlightLegs: (from) => {
+          did.push("before");
+          return counted.getPastFlightLegs(from);
+        },
+      };
+      const pass = async () => {
+        did.length = 0;
+        await warm(logged, async () => {
+          did.push("pause");
+        });
+        return did.slice(did.findIndex((d) => d !== "pause")).slice(0, 5);
+      };
+      expect(await pass()).toEqual(["week", "pause", "before", "pause", "pause"]);
+      // With an index that a request built, the pass reads and pauses alike.
+      setSystemTime(Date.now() + 900_000);
+      indexOnly(logged);
+      expect((await pass()).slice(0, 3)).toEqual(["before", "pause", "pause"]);
     });
   }
 

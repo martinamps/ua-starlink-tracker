@@ -5869,7 +5869,7 @@ export async function warmPlanner(
     "fleet",
     legFleetMemo(reader).warm("fleet", () => buildLegFleet(reader), WARM_WITHIN_SEC)
   );
-  await step("legs", await warmLegIndex(reader, pause));
+  if (await warmLegIndex(reader, pause)) rebuilt.push("legs");
   await step(
     "days",
     sightingMemo(reader).warm("days", () => loadSightingDays(reader), WARM_WITHIN_SEC)
@@ -5909,19 +5909,26 @@ export async function warmMoves(
 /**
  * Rebuilds the leg index before it expires, with the airline's last move read
  * into it. The new index takes the old one's place once both are there: a
- * request that comes between the two is answered from the old one, whole.
+ * request that comes between the two is answered from the old one, whole. With
+ * no old one, as after a start, the new one serves at once. Pauses after its
+ * last step too: another airline's pass may follow.
  */
 async function warmLegIndex(reader: ScopedReader, pause: () => Promise<void>): Promise<boolean> {
   const kept = legIndexMemo(reader);
-  let rebuilt = false;
-  if (kept.due("index", WARM_WITHIN_SEC)) {
-    const index = buildLegIndex(reader);
+  const due = kept.due("index", WARM_WITHIN_SEC);
+  const index = due ? buildLegIndex(reader) : legIndex(reader);
+  let rebuilt = due && kept.warm("index", () => index, 0);
+  if (due) await pause();
+  // An index that a request built has its move read only if that request asked.
+  const unread = !!index.renumbering && index.pricedMove === undefined;
+  if (unread) {
+    const nowSec = unixNow();
+    const left = legsLeftLog(reader, nowSec);
     await pause();
-    index.pricedMove = readMoveToPrice(reader, index, unixNow());
-    rebuilt = kept.warm("index", () => index, WARM_WITHIN_SEC);
+    index.pricedMove = moveAmong(reader, index, left, nowSec);
   }
-  // An index that a request built first has its move read only if that one asked.
-  moveToPrice(reader, unixNow());
+  if (due && !rebuilt) rebuilt = kept.warm("index", () => index, WARM_WITHIN_SEC);
+  if (unread) await pause();
   return rebuilt;
 }
 
@@ -7545,14 +7552,26 @@ interface PricedMove {
 function moveToPrice(reader: ScopedReader, nowSec: number): PricedMove | null {
   if (!readsMoves(reader)) return null;
   const index = legIndex(reader);
-  if (index.pricedMove === undefined) index.pricedMove = readMoveToPrice(reader, index, nowSec);
+  if (!index.renumbering) return null;
+  if (index.pricedMove === undefined) {
+    index.pricedMove = moveAmong(reader, index, legsLeftLog(reader, nowSec), nowSec);
+  }
   return index.pricedMove;
 }
 
-function readMoveToPrice(reader: ScopedReader, index: LegIndex, nowSec: number): PricedMove | null {
-  if (!index.renumbering) return null;
-  const from = isoDateDaysAgo(NEW_ROUTE_DAYS + BEFORE_MOVE_DAYS, nowSec);
-  const left = ownLegs(reader, reader.getPastFlightLegs(from));
+/** The legs that have left the log's week, as far back as a priced move needs. */
+const legsLeftLog = (reader: ScopedReader, nowSec: number): readonly PastLeg[] =>
+  ownLegs(
+    reader,
+    reader.getPastFlightLegs(isoDateDaysAgo(NEW_ROUTE_DAYS + BEFORE_MOVE_DAYS, nowSec))
+  );
+
+function moveAmong(
+  reader: ScopedReader,
+  index: LegIndex,
+  left: readonly PastLeg[],
+  nowSec: number
+): PricedMove | null {
   const logged = [...left, ...[...index.legs.values()].flat()];
   const day = lastMove(movableLegs(reader, logged), nowSec);
   const since = day && isoDateDaysAgo(BEFORE_MOVE_DAYS, Date.parse(`${day}T00:00:00Z`) / 1000);

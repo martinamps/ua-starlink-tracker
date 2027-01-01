@@ -12922,6 +12922,13 @@ export function createApp(
     return out;
   };
 
+  // Twice: after one, another job's turn and the next step can fall in the same
+  // round of timers.
+  const pause = async () => {
+    await sleep(0);
+    await sleep(0);
+  };
+
   // An airline planned from its flight history has all of the planner's tables
   // to warm, any other its moves at most. The short passes go first.
   const warmPlanners = async () => {
@@ -12932,7 +12939,7 @@ export function createApp(
       // One airline's failure must not leave out the ones after it.
       try {
         const warm = cfg.flightHistoryModel ? warmPlanner : warmMoves;
-        const pass = await warm(getReader(cfg.code), () => sleep(0));
+        const pass = await warm(getReader(cfg.code), pause);
         if (cfg.flightHistoryModel || pass.rebuilt.length > 0) {
           out.push({ airline: cfg.code, ...pass });
         }
