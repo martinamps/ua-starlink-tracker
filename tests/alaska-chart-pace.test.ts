@@ -199,12 +199,14 @@ describe("the pace graph on Alaska's chart", () => {
     expect(fromValue).toBe(171);
     expect(endValue).toBeLessThanOrEqual(379);
     expect(model.chartNow?.point).toEqual([fromMs, 171]);
-    // The dashed line crosses each target in the month its row gives.
-    const months = s.projections.map((p) => p.projectedMonth);
-    expect(months).not.toContain(null);
-    expect(months).toEqual(
-      s.projections.map((p) => monthKey(fromMs + ((p.targetCount - fromValue) / 10.9) * MONTH_MS))
-    );
+    // The dashed line crosses each target within the months its row gives.
+    for (const p of s.projections) {
+      const crossed = monthKey(fromMs + ((p.targetCount - fromValue) / 10.9) * MONTH_MS);
+      const { from, to } = p.projectedMonths ?? { from: "", to: "" };
+      expect(from <= crossed && crossed <= (to as string), `${from}, ${crossed}, ${to}`).toBe(true);
+    }
+    // 208 to go by the end of 2027: short even at 35% over Alaska's pace.
+    expect(s.projections.at(-1)?.verdict).toBe("behind");
   });
 
   test("the page says what the graph starts from", async () => {

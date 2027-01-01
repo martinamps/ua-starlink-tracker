@@ -22,6 +22,7 @@ import {
   type ChartModel,
   chartDescription,
   chartModel,
+  monthKey,
 } from "../src/components/charts/rollout-math";
 import { freeTermsAnswer, freeTermsFaq } from "../src/components/free-terms-page";
 import { type AirlineInstallRate, whenAnswer } from "../src/components/install-rate-page";
@@ -392,12 +393,12 @@ describe("the when answer on a tenant's /install-rate", () => {
   const whole = rolloutTargets("UA").find((t) => t.fractionOfTracked === 1);
   const target = `United says its whole fleet will have Starlink Wi-Fi, free for MileagePlus members, by the end of 2027 (stated ${formatFactDate(whole?.statedOn ?? "")}, ${whole?.source.title})`;
 
-  test("gives United's target with its source, then the month the measured pace reaches it", () => {
+  test("gives United's target with its source, then the months the measured pace reaches it in", () => {
     const a = airline(600, 1000);
     const p = a.stats.projections.find((x) => x.target.fractionOfTracked === 1);
-    expect(p?.projectedMonth).toBe("2027-09");
+    expect(p?.projectedMonths).toEqual({ from: "2027-06", to: "2028-02" });
     expect(said(a)).toBe(
-      `${target}; our count reaches the whole fleet in Sep 2027 if the Aug–Oct 2026 pace of about 40 a month holds.`
+      `${target}; our count reaches the whole fleet between Jun 2027 and Feb 2028 if installs run within 35% of the Aug–Oct 2026 pace of about 40 a month.`
     );
     expect(whenAnswer(a)?.heading).toBe("When will United have free Wi-Fi on every plane?");
   });
@@ -470,20 +471,20 @@ describe("the when answer on a tenant's /install-rate", () => {
         })
       );
 
-    test("follows the count, and names the month the chart's dashed line is drawn to", () => {
+    test("follows the count, and names months the chart's dashed line ends within", () => {
       const a = airline(600, 1000);
       const html = timeline(a);
       const sentence = said(a) as string;
-      expect(sentence).toContain("in Sep 2027 if");
+      expect(sentence).toContain("between Jun 2027 and Feb 2028 if");
       expect(header(html)).toContain(`have Starlink as of ${a.asOfDate}. ${sentence}`);
-      // The chart's own account of its dashed line: the same pace, the same month.
+      // The chart's own account of its dashed line: the same pace, the same months.
       const model = chartModel(a.stats, []);
-      expect(model?.projection).not.toBeNull();
+      expect(monthKey(model?.projection?.[1][0] as number)).toBe("2027-09");
       expect(model?.paceText).not.toBeNull();
-      expect(sentence).toContain(`if ${model?.paceText} holds`);
+      expect(sentence).toContain(model?.condition as string);
       const drawn = chartDescription(model as ChartModel, "United Airlines");
-      expect(drawn).toContain(`If ${model?.paceText} holds:`);
-      expect(drawn).toContain("reached around Sep 2027");
+      expect(drawn).toContain(`If installs run within 35% of ${model?.paceText}:`);
+      expect(drawn).toContain("reached between Jun 2027 and Feb 2028");
       expect(text(html)).toContain(drawn);
     });
 
