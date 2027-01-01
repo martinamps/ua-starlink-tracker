@@ -19,8 +19,9 @@
  * count holds them, but their pages and /fleet/erj-145 do. They were left out
  * until Jan 2027, and N31131, which flew 141 United flights in October 2026
  * and which FR24's list lacks, had no row and a page that said "not found".
- * For them alone the file is also the flight that puts a tail on the roster
- * once the sheet has it (stampOutsideFlights).
+ * For them alone, and only while nothing has listed the tail, the file is also
+ * the flight that puts it on the roster once the sheet has it
+ * (stampOutsideFlights).
  *
  * The month is read from the table the import fills, not from the import's own
  * run, so a month stored before this job existed counts too. The file runs two
@@ -29,8 +30,13 @@
  */
 
 import type { Database } from "bun:sqlite";
-import { AIRLINES } from "../airlines/registry";
-import { COUNTERS, metrics, normalizeAirlineTag } from "../observability/metrics";
+import { AIRLINES, isOutsideProgramme } from "../airlines/registry";
+import {
+  COUNTERS,
+  metrics,
+  normalizeAircraftType,
+  normalizeAirlineTag,
+} from "../observability/metrics";
 import { info } from "../utils/logger";
 import { upsertFleetAircraft } from "./database";
 import { unixNow } from "./sql/windows";
@@ -101,17 +107,31 @@ export function admitBtsTails(db: Database, airline: string, now = unixNow()): s
 
 /**
  * Give a plane of such a partner that no lookup and no united.com page has
- * named the newest month's end as its flight: the roster asks for one, and no
- * total rests on it. A plane inside the programme moves the total, so it still
- * waits for a sighting of ours. Written to the row, so a file that stops
- * coming takes no plane out.
+ * named the newest month's end as its flight, which the roster asks for. Only
+ * where no total rests on it and nothing has listed it:
+ *  - its type is outside the programme. One inside it moves the total,
+ *    whoever flew it that month, so it waits for a sighting of ours.
+ *  - neither the fleet list nor a Starlink listing has ever named it
+ *    (sighting_only), so a retired plane that left the roster doesn't come
+ *    back on an old month.
+ * Written to the row, so a file that stops coming takes no plane out.
  */
 export function stampOutsideFlights(db: Database, airline: string, now: number): void {
-  db.query(
+  const rows = db
+    .query(
+      `SELECT tail_number, aircraft_type FROM united_fleet
+       WHERE airline = ?1 AND sighting_only = 1 AND flown_at IS NULL AND page_at IS NULL
+         AND ${namedByBtsSql("tail_number", airline, "?2", outsidePartners(airline))}`
+    )
+    .all(airline, btsNamedSince(now)) as { tail_number: string; aircraft_type: string | null }[];
+  const stamp = db.query(
     `UPDATE united_fleet
      SET flown_at = (SELECT CAST(strftime('%s', MAX(month) || '-01', '+1 month') AS INTEGER) - 1
                      FROM bts_monthly_tails)
-     WHERE airline = ?1 AND flown_at IS NULL AND page_at IS NULL
-       AND ${namedByBtsSql("tail_number", airline, "?2", outsidePartners(airline))}`
-  ).run(airline, btsNamedSince(now));
+     WHERE tail_number = ? AND airline = ?`
+  );
+  for (const r of rows) {
+    if (!isOutsideProgramme(airline, normalizeAircraftType(r.aircraft_type))) continue;
+    stamp.run(r.tail_number, airline);
+  }
 }

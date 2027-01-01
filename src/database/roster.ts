@@ -108,10 +108,11 @@ interface RosterRow extends Omit<RosterTail, "family" | "equipped" | "listedVeri
  *    Starlink list, or equipped, is never left out for that.
  *  - The list doesn't, or the row stands only on a sighting (sighted-tails.ts),
  *    the Future tab or the government's flights: it counts once the sheet has
- *    it on a working tab and we have seen it fly for the airline (outside the
- *    programme the government's file will do, stampOutsideFlights). From then on
- *    the sheet decides, however long ago that flight was, so a quiet schedule
- *    feed or united.com refusing our checks takes no such plane out.
+ *    it on a working tab and we have seen it fly for the airline (for a type
+ *    outside the programme on a row that only sightings made, the government's
+ *    file will do, stampOutsideFlights). From then on the sheet decides,
+ *    however long ago that flight was, so a quiet schedule feed or united.com
+ *    refusing our checks takes no such plane out.
  *
  * Both limits are measured to the newest stamp of the same source, and days
  * that source was quiet don't count, so one that stops changes nothing.
@@ -200,9 +201,14 @@ export function listMinusRoll(db: Database, airline: string, roll: ReadonlySet<s
     .map((r) => r.tail_number);
 }
 
+/** The tail is in the airline's total, not only on its fleet pages. */
+export function inProgramme(t: RosterTail): boolean {
+  return !isOutsideProgramme(t.airline, t.family);
+}
+
 /** The denominator: roster tails inside the airline's Starlink programme. */
 export function programmeRoster(db: Database, airline: AirlineFilter): RosterTail[] {
-  return fleetRoster(db, airline).filter((t) => !isOutsideProgramme(t.airline, t.family));
+  return fleetRoster(db, airline).filter(inProgramme);
 }
 
 export interface RosterCount {
