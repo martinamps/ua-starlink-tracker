@@ -655,22 +655,38 @@ export const AIRLINE_FACTS: AirlineFactsEntry[] = [
     trackedCode: "AS",
     status: "installing",
     statusLabel: "Installing (regional done)",
-    summary: `More than 40% of the Alaska Air Group fleet had Starlink as of the September 29, 2026 investor day, including every Alaska regional aircraft and Hawaiian's long-haul fleet. On Alaska's December 1, 2026 tracker, 12 Boeing 737-8 MAX and 24 Boeing 737-9 MAX were connected and no 737-800, 737-900 or 787 yet. On ${longDate(ALASKA_FLEET_TARGET.statedOn)}, Alaska said of Starlink: "${ALASKA_FLEET_TARGET.words}". Free for Atmos Rewards members via T-Mobile.`,
+    summary: `Over 170 aircraft across Alaska and Hawaiian had Starlink as of December 29, 2026, by Alaska's own count, including every Alaska regional aircraft and Hawaiian's long-haul fleet. On Alaska's December 1, 2026 tracker, 12 Boeing 737-8 MAX and 24 Boeing 737-9 MAX were connected and no 737-800, 737-900 or 787 yet. On ${longDate(ALASKA_FLEET_TARGET.statedOn)}, Alaska said of Starlink: "${ALASKA_FLEET_TARGET.words}". Free for Atmos Rewards members via T-Mobile.`,
     chartClause:
       "On Alaska's December 1, 2026 tracker, 12 Boeing 737-8 MAX and 24 Boeing 737-9 MAX were connected and no 737-800, 737-900 or 787 yet",
     ownFigure: {
-      words: "more than 40% of the Alaska Air Group fleet",
+      words: "over 170 aircraft across Alaska and Hawaiian",
       source:
-        "https://aviationweek.com/air-transport/airlines-lessors/alaska-air-group-nears-halfway-point-starlink-installations",
-      owner: "Alaska Air Group",
-      counts: "the whole group's fleet",
+        "https://news.alaskaair.com/company/2026-in-review-where-alaska-airlines-and-hawaiian-airlines-went-together",
+      owner: "Alaska",
+      counts: "Hawaiian's aircraft as well as Alaska's",
     },
     facts: [
+      {
+        // Counts Hawaiian's aircraft too, so it stays off the Alaska type
+        // pages. It agrees with the December 1 chart, whose rows add up to 171.
+        fact: "Alaska said in its review of 2026 that it had equipped over 170 aircraft across Alaska and Hawaiian with Starlink, complimentary for Atmos Rewards members thanks to T-Mobile.",
+        asOf: "2026-12-29",
+        source: {
+          label: "Alaska Airlines newsroom — 2026 in review",
+          url: "https://news.alaskaair.com/company/2026-in-review-where-alaska-airlines-and-hawaiian-airlines-went-together",
+          by: "airline",
+        },
+      },
       {
         // Group-wide figure: the denominator spans Alaska, Hawaiian and Horizon,
         // so it stays off the Alaska type pages.
         fact: "Alaska Air Group has outfitted more than 40% of its fleet with Starlink Wi-Fi, with installations complete across the entire long-haul fleet operated by Hawaiian Airlines and the full Alaska Airlines regional fleet, executives said at the September 29, 2026 investor day.",
         asOf: "2026-09-29",
+        superseded: true,
+        replacedBy: {
+          asOf: "2026-12-29",
+          opens: "Alaska said in its review of 2026",
+        },
         source: {
           label: "Aviation Week (Alaska Air Group investor day)",
           url: "https://aviationweek.com/air-transport/airlines-lessors/alaska-air-group-nears-halfway-point-starlink-installations",
@@ -684,7 +700,8 @@ export const AIRLINE_FACTS: AirlineFactsEntry[] = [
         goals: [
           {
             by: "2026-12-20",
-            since: "Alaska's tracker of December 1, 2026 listed no Boeing 787 as connected.",
+            since:
+              'That time has passed. In a report of October 7, 2026, Alaska said Starlink on its 787s would be completed "soon". Its tracker of December 1, 2026 listed no Boeing 787 as connected.',
           },
         ],
         source: {
@@ -697,6 +714,18 @@ export const AIRLINE_FACTS: AirlineFactsEntry[] = [
         aircraftPages: ["787"],
         pageText:
           "Alaska Airlines then expected its entire widebody fleet equipped by the fall of 2026.",
+      },
+      {
+        // The one word is the carrier's, as the report quotes it. It names no
+        // date, so this fact has no goal.
+        fact: 'Alaska\'s Boeing 787 Dreamliners were still without internet service, and the carrier said Starlink installations on them would be completed "soon", The Points Guy reported on October 7, 2026.',
+        asOf: "2026-10-07",
+        source: {
+          label: "The Points Guy",
+          url: "https://thepointsguy.com/news/alaska-airlines-new-asia-route-starlink-installations",
+          by: "report",
+        },
+        aircraftPages: ["787"],
       },
       {
         fact: "Starlink Wi-Fi is free for Atmos Rewards members, sponsored by T-Mobile; there is no fee to join the loyalty program.",
@@ -904,7 +933,7 @@ export const AIRLINE_FACTS: AirlineFactsEntry[] = [
         },
       },
       {
-        fact: "Alaska Air Group executives said at the September 29, 2026 investor day that Starlink installations are complete across the entire long-haul fleet operated by Hawaiian Airlines, and that more than 40% of the group's fleet now has Starlink Wi-Fi.",
+        fact: "Alaska Air Group executives said at the September 29, 2026 investor day that Starlink installations are complete across the entire long-haul fleet operated by Hawaiian Airlines.",
         asOf: "2026-09-29",
         source: {
           label: "Aviation Week (Alaska Air Group investor day)",
@@ -3025,7 +3054,7 @@ export const AIRLINE_FACTS: AirlineFactsEntry[] = [
     status: "announced",
     statusLabel: "Announced, installs from early 2027",
     summary:
-      "American announced on October 8, 2026 that it would bring Starlink to every mainline jet, more than 1,000 Airbus and Boeing aircraft, with installs to begin in early 2027. AAdvantage members already get free Viasat or Intelsat Wi-Fi on more than 900 aircraft, sponsored by AT&T.",
+      "American announced on October 8, 2026 that it would bring Starlink to every mainline jet, more than 1,000 Airbus and Boeing aircraft, with installs to begin in early 2027. Its release gave no completion date, didn't mention regional jets, and didn't say whether AAdvantage members' free Wi-Fi carries over to Starlink, Tesla North reported. In May 2026, American was reported as saying that Starlink would be free for them. Their free Wi-Fi today, sponsored by AT&T, is Viasat or Intelsat, on more than 900 aircraft.",
     facts: [
       {
         fact: "American will bring Starlink to all mainline aircraft, including Airbus narrowbodies and Boeing narrowbodies and widebodies, with installations beginning in early 2027. It plans to equip more than 1,000 mainline aircraft with Starlink's Performance Aero Terminal, which can deliver speeds of up to 1 Gbps per terminal.",
@@ -3035,6 +3064,29 @@ export const AIRLINE_FACTS: AirlineFactsEntry[] = [
         source: {
           label: "American Airlines newsroom",
           url: "https://news.aa.com/news/news-details/2026/Full-fleet-full-speed-full-connection-American-Airlines-will-bring-Starlink-to-every-mainline-jet-MKG-OB-10/default.aspx",
+        },
+      },
+      {
+        // What the release leaves out, as a report of that day lists it: the
+        // newsroom turns automated readers away. Kept after the plan itself,
+        // which leads a flight answer on a tie of dates.
+        fact: "American's release of October 8, 2026 gave no completion date, didn't mention American Eagle regional jets, and didn't say whether the free AAdvantage Wi-Fi sponsored by AT&T carries over to Starlink, Tesla North reported.",
+        asOf: "2026-10-08",
+        source: {
+          label: "Tesla North",
+          url: "https://teslanorth.com/2026/10/08/american-airlines-starlink-every-mainline-jet/",
+          by: "report",
+        },
+      },
+      {
+        // Of the May plan, and only as reported. The October reports we read
+        // call the price unstated, so no free-terms row rests on this.
+        fact: "American said its Starlink service would be offered free to AAdvantage members, Aerospace Global News reported on May 27, 2026, after the airline announced Starlink for its Airbus narrowbodies.",
+        asOf: "2026-05-27",
+        source: {
+          label: "Aerospace Global News",
+          url: "https://aerospaceglobalnews.com/news/american-airlines-starlink-wifi-airbus-narrowbody-fleet/",
+          by: "report",
         },
       },
       {
@@ -3072,24 +3124,24 @@ export const AIRLINE_FACTS: AirlineFactsEntry[] = [
     status: "announced",
     statusLabel: "Announced, installs from early 2027",
     summary:
-      "Royal Air Maroc announced on October 7, 2026 that it would install Starlink gradually on 41 aircraft from early 2027, free for Safar Flyer members.",
+      "Royal Air Maroc announced on October 7, 2026 that it would install Starlink gradually on 41 aircraft from early 2027, free for Safar Flyer members. Its Wi-Fi page says they are Boeing 737s and 787 Dreamliners.",
     facts: [
       {
-        // RAM announced on social media, not in a press release; Morocco World
-        // News carries the aircraft count and start date.
+        // The airline's press release of October 7, as Yabiladi reports it. It
+        // named no aircraft types; the airline's Wi-Fi page does (next fact).
         fact: "Royal Air Maroc will gradually equip 41 of its aircraft with Starlink Wi-Fi starting in early 2027, offering free access to members of its Safar Flyer loyalty program. The airline says this makes it the first African airline to offer Starlink connectivity onboard.",
         asOf: "2026-10-07",
         // Installs "starting in early 2027".
         goals: [{ by: "2027-04-30" }],
         source: {
-          label: "Morocco World News",
-          url: "https://www.moroccoworldnews.com/2026/10/341102/royal-air-maroc-to-equip-41-aircraft-with-starlink-wi-fi-starting-in-2027/",
+          label: "Yabiladi",
+          url: "https://en.yabiladi.com/articles/details/204432/royal-maroc-introduce-free-starlink.html",
           by: "report",
         },
       },
       {
-        fact: "Royal Air Maroc's Wi-Fi page says Starlink will come to 41 of its aircraft progressively, with the first installations in early 2027. It will be free for Safar Flyer members, with no time or data limit. Other passengers get no access, but joining is free, also from the on-board portal.",
-        accessed: "2026-12-29",
+        fact: "Royal Air Maroc's Wi-Fi page says Starlink will come to 41 of its aircraft progressively, Boeing 737s and Boeing 787 Dreamliners, with the first installations in early 2027. It will be free for Safar Flyer members, with no time or data limit. Other passengers get no access, but joining is free, also from the on-board portal.",
+        accessed: "2027-01-01",
         goals: [{ by: "2027-04-30" }],
         source: {
           label: "Royal Air Maroc",
@@ -3209,9 +3261,21 @@ export const AIRLINE_FACTS: AirlineFactsEntry[] = [
     status: "announced",
     statusLabel: "Announced, aiming for early 2027",
     summary:
-      "Vietjet signed an agreement with Starlink on September 23, 2026 for free Wi-Fi on Vietjet flights, installed first on 120 aircraft (100 Airbus A321s and Boeing 737s, 20 Airbus A330s), and said it planned to equip all future deliveries. In a report of October 14, 2026, it said that none of its aircraft had the service yet and that it was aiming for a launch in early 2027.",
+      "Vietjet signed an agreement with Starlink on September 23, 2026 for free Wi-Fi on Vietjet flights, installed first on 120 aircraft (100 Airbus A321s and Boeing 737s, 20 Airbus A330s), and said it planned to equip all future deliveries. In a report of October 14, 2026, it said that none of its aircraft had the service yet and that it was aiming for a launch in early 2027. Tuổi Trẻ reported on December 19, 2026 that the airline was working with the aviation authorities and its service provider on the Wi-Fi.",
     aliases: ["vietjet-air"],
     facts: [
+      {
+        // It gives no date, so it never leads a flight answer: that keeps the
+        // October word, with no aircraft fitted and the early 2027 aim.
+        fact: "Vietjet was working with the aviation authorities and its service provider to bring in the Starlink Wi-Fi, Tuổi Trẻ reported on December 19, 2026. The report gave no launch date.",
+        asOf: "2026-12-19",
+        sideNote: true,
+        source: {
+          label: "Tuổi Trẻ (in Vietnamese)",
+          url: "https://tuoitre.vn/vietjet-don-14-tau-bay-trong-14-ngay-sap-mo-wifi-starlink-mien-phi-100261219175734685.htm",
+          by: "report",
+        },
+      },
       {
         fact: "A Vietjet representative said, in a DTiNews report of October 14, 2026, that satellite internet had not yet been introduced on any of its aircraft: the airline was completing legal and technical procedures, with a launch targeted for early 2027.",
         asOf: "2026-10-14",
