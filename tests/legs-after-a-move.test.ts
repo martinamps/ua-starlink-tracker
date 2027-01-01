@@ -286,6 +286,31 @@ test("on a weekday of another route, the page offers no flights on one left with
   expect(await offers(10)).toBe("LAX → PHX");
 });
 
+describe("the days that open the page without a date", () => {
+  /** FIRST until the day before the move and SECOND since, asked on day 2 with
+   * a plane held for SECOND on day 3. */
+  const dayLines = async (moves: boolean) => {
+    flies(FIRST, STARLINK, -7, -1);
+    flies(SECOND, STARLINK, -7, 3);
+    const [from, arrivalAirport] = SECOND.split("-");
+    const now = at(2, 21);
+    addFlight(db, STARLINK, FN, from, at(3, LEAVES[SECOND]), { arrivalAirport, lastUpdated: now });
+    network(now, moves);
+    const { text } = await bodyOf(createApp(db), `/check-flight/${FN}`, UA);
+    return text.match(/<ul id="flight-days".*?<\/ul>/s)?.[0] ?? "";
+  };
+
+  test("leave out a leg left with the move, as the page for the date does", async () => {
+    const lines = await dayLines(true);
+    expect(lines).toContain("Minneapolis");
+    expect(lines).not.toContain("San Francisco");
+  });
+
+  test("have it where the airline moved no numbers", async () => {
+    expect(await dayLines(false)).toContain("San Francisco");
+  });
+});
+
 describe("asked the day before the move", () => {
   const NOW = at(-1, 23.5);
   beforeEach(() => {
