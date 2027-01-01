@@ -237,12 +237,12 @@ describe("a route the number was last seen on a month ago", () => {
 });
 
 /** Every third of 330 numbers flies another route from `day` days ahead on. */
-function moveOfMany(day: number) {
+function moveOfMany(day: number, until = day) {
   const pairs = ["DEN-SFO", "ORD-BOS", "EWR-MIA", "IAD-LAX"];
   db.transaction(() => {
-    for (let d = -6; d <= day; d++)
+    for (let d = -6; d <= until; d++)
       for (let n = 0; n < 330; n++) {
-        const moved = d === day && n % 3 === 0;
+        const moved = d >= day && n % 3 === 0;
         const [from, to] = pairs[(n + (moved ? 1 : 0)) % pairs.length].split("-");
         log(from, to, ago(-d), "N222UA", `UA${3300 + n}`);
       }
@@ -292,6 +292,22 @@ describe("silent", () => {
     expect(found()).not.toBeNull();
     seen("LGA", null, ago(3));
     expect(found()).toBeNull();
+  });
+
+  test("after a move, while planes of the number are seen leaving its origin since", () => {
+    moveOfMany(-2, 1);
+    cached(FN, "BOS", "IAH", ago(95));
+    for (let d = 3; d <= 6; d++) log("BNA", "TPA", ago(d));
+    for (let d = 0; d <= 1; d++) log("DEN", "LAX", ago(d) - 4 * HOUR);
+    const asked = { origin: "BOS", destination: "IAH" };
+    const left = (t: number) =>
+      db
+        .query("INSERT INTO adsb_flight_draws VALUES (?, 'N222UA', ?, ?, 'BOS', NULL, NULL)")
+        .run(FN, t, t + 3 * HOUR);
+    left(ago(4));
+    expect(found(1, asked)).not.toBeNull();
+    left(ago(0) - HOUR);
+    expect(found(1, asked)).toBeNull();
   });
 
   test("once a plane is down to fly it there", () => {

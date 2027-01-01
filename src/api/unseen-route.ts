@@ -24,6 +24,7 @@ import { departureLocalDate } from "../database/assignment-log";
 import type { ScopedReader } from "../database/reader";
 import { DAY_SEC, FLIGHT_UNSEEN_DAYS, isoDateDaysAgo, unixNow } from "../database/sql/windows";
 import {
+  DAY_BEGUN_EVERYWHERE_SEC,
   leftSinceListed,
   legsFlownNow,
   numbersMoved,
@@ -87,13 +88,18 @@ export function unseenRoute(
   if (plannedDays(reader, flightNumber, pair, now).length > 0) return null;
   const last = lastSeenOn(cfg, reader, flightNumber, origin, destination, now);
   if (last === 0) return null;
-  if (!leftSinceListed(reader, flightNumber, pair, date, now)) {
-    const since = now - FLIGHT_UNSEEN_DAYS * DAY_SEC;
+  const left = leftSinceListed(reader, flightNumber, pair, date, now);
+  const since = left
+    ? Date.parse(`${left}T00:00:00Z`) / 1000 + DAY_BEGUN_EVERYWHERE_SEC
+    : now - FLIGHT_UNSEEN_DAYS * DAY_SEC;
+  // The cache's stamp moves only on a sighting placed at both ends, and our
+  // sightings never name Houston: UA577 left Boston for it daily with its
+  // stamp three months old. After a move only the sightings since it count, as
+  // the ones before are of the route it left: UA1829 went on from Denver to
+  // Houston with the move of January 2026.
+  if (seenAtEndOf(reader, flightNumber, pair, flies, since, now)) return null;
+  if (!left) {
     if (last > since) return null;
-    // The cache's stamp moves only on a sighting placed at both ends, and our
-    // sightings never name Houston: UA577 left Boston for it daily with its
-    // stamp three months old.
-    if (seenAtEndOf(reader, flightNumber, pair, flies, since, now)) return null;
     const move = numbersMoved(reader, date ?? today, now);
     const soon = !date || (flightDateWindow(date, now)?.daysOut ?? 0) <= SOURCE_ASSIGNMENT_DAYS;
     // On the day itself a number with no word since may have been given this
