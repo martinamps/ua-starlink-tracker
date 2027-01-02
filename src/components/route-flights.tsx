@@ -51,6 +51,7 @@ export function RouteFlightsSection({
   path,
   plannerHref,
   unusedDate,
+  movedNote,
   footerAction,
 }: {
   board: RouteFlightBoard;
@@ -59,6 +60,9 @@ export function RouteFlightsSection({
   /** The planner's connections for the pair; null where it lists none. */
   plannerHref: string | null;
   unusedDate?: UnusedDate | null;
+  /** That flight numbers listed here may be on other routes by the board's
+   * day, as the planner says it (plannedMoveNote). */
+  movedNote?: string | null;
   /** Rendered after the note: the slot for a per-route action (e.g. alerts). */
   footerAction?: React.ReactNode;
 }) {
@@ -103,6 +107,11 @@ export function RouteFlightsSection({
       {unusedDate && (
         <>
           <p className="mb-4 text-sm text-secondary text-pretty">{unusedDate.note}</p>{" "}
+        </>
+      )}
+      {movedNote && (
+        <>
+          <p className="mb-4 text-sm text-secondary text-pretty">{movedNote}</p>{" "}
         </>
       )}
       {board.odds_note && (

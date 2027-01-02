@@ -5,12 +5,21 @@
  */
 
 import type { AirlineConfig } from "../airlines/registry";
-import { type DayLeg, inTravelOrder } from "../client/flight-answer";
-import type { LegOdds } from "../client/leg-odds";
+import { type DayLeg, inTravelOrder, legOddsRows, oddsBasis } from "../client/flight-answer";
+import { type LegOdds, coversFlights } from "../client/leg-odds";
+import { flightLabel, lowerFirst } from "../components/ui/format";
 import type { ScopedReader } from "../database/reader";
+import { unassignedNote } from "../outlook/unassigned-odds";
 import { legsFlownNow, offLegOn } from "../scripts/starlink-predictor";
+import type { LegsForecast } from "../utils/ics";
 import { error as logError } from "../utils/logger";
-import { legPairKey, normalizeAirportCode, ownPageOdds } from "./check-flight-core";
+import {
+  type CancelledLeg,
+  type FlightVerdict,
+  legPairKey,
+  normalizeAirportCode,
+  ownPageOdds,
+} from "./check-flight-core";
 
 type Pair = { origin: string; destination: string };
 type OwnOdds = Pick<LegOdds, "n_observations" | "usual" | "fewNote"> & { probability: number };
@@ -102,3 +111,44 @@ export async function withRowOdds(
   }
   return told;
 }
+
+/**
+ * The odds leg by leg, on a number whose page gives them so: the same rows, in
+ * place of a figure that is true of none of its legs. Undefined where the page
+ * gives the one figure.
+ */
+export async function legsForecast(
+  cfg: AirlineConfig,
+  reader: ScopedReader,
+  {
+    normalized: fn,
+    pred,
+    unassigned,
+  }: Pick<Extract<FlightVerdict, { kind: "prediction" }>, "normalized" | "pred" | "unassigned">,
+  date: string,
+  cancelled: readonly CancelledLeg[],
+  now: number,
+  rest: string | null
+): Promise<LegsForecast | undefined> {
+  if (!cfg.flightHistoryModel || pred.n_observations === 0) return undefined;
+  const legs = await pricedLegs(reader, fn, now, (l) => legOddsOn(cfg, reader, date, fn, l, now));
+  const rows = legOddsRows(pred.probability, legs, cancelled);
+  if (!rows) return undefined;
+  return {
+    rows: rows.map((row, i) => {
+      const { probability, n_observations } = legs[i];
+      const odds = row.note === "chance" && probability !== null;
+      return {
+        ...row,
+        brief: odds ? flightLabel(probability, n_observations) : lowerFirst(row.word),
+      };
+    }),
+    basis: unassigned
+      ? unassignedNote(unassigned, cfg.shortName)
+      : (rest ?? oddsBasis(pred.n_observations, pred.n_planned ?? 0, fn, true)),
+  };
+}
+
+/** The same rows in one sentence, for an answer that has room for no list. */
+export const legsSentence = (fn: string, { rows }: LegsForecast): string =>
+  `${coversFlights(fn, rows)} Each has its own odds: ${rows.map((l) => `${l.origin} → ${l.destination} ${l.brief}`).join(", ")}.`;

@@ -126,6 +126,8 @@ export interface CheckAnyBody {
   message?: string;
   /** Whose planes the odds are about, on a number partners may fly too. */
   partner_note?: string;
+  legs_note?: string;
+  moved_note?: string;
   flights?: unknown;
   /** As CheckFlightBody's. */
   schedule_read_at?: number;
@@ -272,7 +274,7 @@ export function checkAnyHtml(
     return `<span class="${cls}">${esc(label)}</span> · ${esc(d.airline || "")} · ${esc(`${lead}. ${unseenRouteRest(gone, ifRight)}`)}`;
   }
   const ahead = hubYesAhead(d);
-  return `<span class="${cls}">${esc(label)}</span> · ${esc(d.airline || "")} · ${sentence}${ahead ? `${sentence.endsWith(".") ? "" : "."} ${wholeDates(esc(ahead.brief))}` : ""}${d.partner_note ? ` ${esc(d.partner_note)}` : ""}`;
+  return `<span class="${cls}">${esc(label)}</span> · ${esc(d.airline || "")} · ${sentence}${ahead ? `${sentence.endsWith(".") ? "" : "."} ${wholeDates(esc(ahead.brief))}` : ""}${[d.legs_note, d.moved_note, d.partner_note].map((note) => (note ? ` ${esc(note)}` : "")).join("")}`;
 }
 
 /** The colours a check-any label takes; "Your flights" keeps one by name. */

@@ -80,7 +80,8 @@ export function plannedMoveNote(
   nonstops: () => PlanFlight[],
   nowSec: number = unixNow()
 ): string | null {
-  if (!date) return null;
+  // The others' odds go by the plane type, whatever number flies the route.
+  if (!date || !cfg.flightHistoryModel) return null;
   const firstMoved = (flights: PlanFlight[]): string | undefined => {
     for (const f of flights) {
       const day = movedSinceListed(reader, f.flight_number, f.route, f.date ?? date, nowSec);

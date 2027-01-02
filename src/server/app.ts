@@ -257,13 +257,8 @@ import {
   hubRouteBoardIndexable,
   hubRouteHasData,
 } from "../api/hub-route-board";
-import {
-  flightsCovered,
-  latestFlights,
-  oddsFromLatestFlights,
-  samePair,
-} from "../api/latest-flights";
-import { legOddsOn, pricedLegs } from "../api/leg-odds";
+import { flightsCovered, latestFlights, oddsFromLatestFlights } from "../api/latest-flights";
+import { legOddsOn, legsForecast, legsSentence, pricedLegs } from "../api/leg-odds";
 import { doubtsByTail, likelyDoubt, listOnlyOf } from "../api/listed-doubt";
 import { type LookupAsker, asLookupAsker, lookupShareKey } from "../api/lookup-budget";
 import {
@@ -281,10 +276,10 @@ import {
   routeOdds,
   unseenAirports,
 } from "../api/mcp-server";
+import { fewFlightsNote, leftLegNote, movedNote } from "../api/moved-note";
 import {
   baselineNonstop,
   legLeftWithMove,
-  moveBegun,
   plannedMoveNote,
   unassignedNonstops,
 } from "../api/moved-plan";
@@ -539,11 +534,9 @@ import {
   withSpan,
 } from "../observability";
 import { askedByRequest } from "../observability/asked-airline";
-import { newRouteNote, renumberedNote } from "../outlook/renumbering";
 import { unassignedAnswer, unassignedNote } from "../outlook/unassigned-odds";
 import { indexNowKeyFile, readIndexNowKey } from "../scripts/indexnow";
 import {
-  type Prediction,
   type RouteCompareResult,
   askedLegs,
   carrierPrediction,
@@ -555,8 +548,6 @@ import {
   isBandShare,
   isPartnerAnswer,
   joinSentences,
-  leftSinceListed,
-  legsFlownNow,
   movedSinceListed,
   newRouteFields,
   oddsConversion,
@@ -567,9 +558,7 @@ import {
   predictLeg,
   predictLegOrFlight,
   pricedOffRoute,
-  pricedSinceMove,
   renumberedSince,
-  restsOnFew,
   soleLeg,
   starlinkFlown,
   storedUnreadAircraft,
@@ -2293,6 +2282,20 @@ async function checkAnyFlight(
         legOffRoute(verdict) || verdict.unassigned
           ? ""
           : `No schedule data for this date${informative && !rest ? ";" : "."} `;
+      const off = legOffRoute(verdict);
+      const moved = off ? null : movedNote(cfg, carrier.reader, verdict, date);
+      const nowSec = unixNow();
+      const legs = verdict.leg
+        ? undefined
+        : await legsForecast(
+            cfg,
+            carrier.reader,
+            verdict,
+            date,
+            cancelledLegsOn(cfg, carrier.reader, verdict.normalized, date),
+            nowSec,
+            rest
+          );
       // This surface publishes the model's own grade, not the REST "predicted".
       return json({
         ...head,
@@ -2301,6 +2304,8 @@ async function checkAnyFlight(
         n_recent_observations: pred.n_recent_observations,
         ...newRouteFields(pred),
         reason: withLegNote(lead ? `${lead}${history}` : capitalize(history), verdict),
+        ...(legs ? { legs_note: legsSentence(verdict.normalized, legs) } : {}),
+        ...(moved ? { moved_note: moved } : {}),
         ...partnerNoteField(verdict.partnerNote),
         ...legField(verdict),
         ...cancelledFields(verdict),
@@ -6136,99 +6141,6 @@ const withUnseen = (unseen: UnseenFlight | null) => (unseen ? { unseen } : {});
 
 const withOddsNote = (note: OddsNote | null) => (note ? { oddsNote: note } : {});
 
-/** renumberedNote under odds for a leg the number has left by `date` (null:
- * today), as the plans and the route's list say of it (leftSinceListed). Null
- * where odds go by the plane type: they are for no route. */
-function leftLegNote(
-  cfg: AirlineConfig,
-  reader: ScopedReader,
-  flightNumber: string,
-  leg: { origin: string; destination: string } | null | undefined,
-  date: string | null
-): string | null {
-  if (!cfg.flightHistoryModel) return null;
-  const nowSec = unixNow();
-  const day =
-    leg && leftSinceListed(reader, flightNumber, `${leg.origin}-${leg.destination}`, date, nowSec);
-  if (!day) return null;
-  const moved = { day, since: "seen" as const };
-  return renumberedNote(moved, flightNumber, cfg.shortName, moveBegun(day, nowSec), nowSec);
-}
-
-/** Whether the log's week holds no flight on the route new to a number that its
- * odds are for: only sightings do, or legs that left the log. Its page then
- * lists none of its flights, just those of the route it left. */
-function newRouteUnlisted(
-  reader: ScopedReader,
-  pred: Prediction,
-  leg: { origin?: string | null; destination?: string | null } | null | undefined,
-  date?: string
-): pred is Prediction & { new_route_since: string } {
-  if (!pred.new_route_since) return false;
-  const legs = askedLegs(
-    reader,
-    pred.flight_number,
-    leg?.origin,
-    leg?.destination,
-    undefined,
-    date
-  );
-  return !legsFlownNow(reader, pred.flight_number).some((l) => legs.some((a) => samePair(a, l)));
-}
-
-/** newRouteNote under odds for a route new to the number, while few flights
- * of it are known (restsOnFew) or the page can list none. `leg` and `date` are
- * the ask the odds are for: a number that flies another route on other weekdays
- * has more flights since the move than these, so the note names their routes. */
-function fewFlightsNote(
-  cfg: AirlineConfig,
-  reader: ScopedReader,
-  pred: Prediction,
-  leg: { origin?: string | null; destination?: string | null } | null | undefined,
-  date?: string
-): string | null {
-  if (!restsOnFew(pred) && !newRouteUnlisted(reader, pred, leg, date)) return null;
-  const { flight_number: fn, new_route_since: day, n_observations: n, n_planned = 0 } = pred;
-  const asked = askedLegs(reader, fn, leg?.origin, leg?.destination, undefined, date);
-  const since = (l: { origin: string; destination: string }) => {
-    const p = predictLeg(reader, fn, l.origin, l.destination);
-    return p?.new_route_since ? p.n_observations : 0;
-  };
-  const own = asked.length > 1 || asked.some((l) => since(l) > 0);
-  // An ask for a pair it doesn't fly is answered for the number's own routes that day.
-  const legs = own ? asked : askedLegs(reader, fn, null, null, undefined, date);
-  const some = legs.length < askedLegs(reader, fn, null, null).length;
-  const named = some || (own && legs.length === 1) ? legs : [];
-  // The odds weigh a plane once that flew two of these routes in a day.
-  const more = legs.length > 1 && legs.reduce((sum, l) => sum + since(l), 0) > n;
-  return newRouteNote(day, n, n_planned, named, fn, cfg.shortName, unixNow(), more);
-}
-
-/** The sentence under odds for a number that a move of many numbers to other
- * routes may have changed. A number priced as a new one has no old route. */
-function withMovedNote(
-  cfg: AirlineConfig,
-  reader: ScopedReader,
-  verdict: ShownVerdict,
-  date: string
-): { movedNote?: string } {
-  if (verdict.kind !== "prediction" || verdict.pred.n_observations === 0) return {};
-  // On no route does such an operator's plane have Starlink.
-  if (verdict.pred.probability === 0 && outsideType(reader, verdict.normalized)) return {};
-  const nowSec = unixNow();
-  if (pricedSinceMove(reader, verdict.pred, date, nowSec)) {
-    const few = fewFlightsNote(cfg, reader, verdict.pred, verdict.leg, date);
-    return few ? { movedNote: few } : {};
-  }
-  // On the leg that priced the odds, the number may have flown since on another.
-  const left = leftLegNote(cfg, reader, verdict.normalized, verdict.leg?.pricedLeg, date);
-  if (left) return { movedNote: left };
-  const moved = renumberedSince(reader, verdict.normalized, date, nowSec);
-  if (!moved) return {};
-  const begun = moveBegun(moved.day, nowSec);
-  return { movedNote: renumberedNote(moved, verdict.normalized, cfg.shortName, begun, nowSec) };
-}
-
 /** The flight's figure for the permalink, its asked leg's when the page is
  * scoped to one, so the page, the planner and the APIs quote one figure.
  * Best-effort: the page renders without it. */
@@ -6890,10 +6802,11 @@ function withRouteNext(
     : dated.assignedLeg
       ? pair(dated.assignedLeg.origin, dated.assignedLeg.destination)
       : null;
-  const first = facts && pageRoute(facts);
-  let lead = first
-    ? pair(first.origin, first.destination)
-    : pair(dated.leg?.origin, dated.leg?.destination);
+  // Asked for a route we don't hold the number on, as a booking made before its
+  // move names one: the other flights of that route, not of the number's own.
+  const asked = pair(dated.leg?.origin, dated.leg?.destination);
+  const first = facts && !(asked && facts.askedLeg === null) ? pageRoute(facts) : null;
+  let lead = first ? pair(first.origin, first.destination) : asked;
   // Asked for no route, a number that has left the page's is priced on its new
   // one, and one that flies another in its place that weekday on that one.
   // Before the move its odds are still the old route's: no flights on that are
@@ -6965,6 +6878,7 @@ async function datedShown(
       verdict.kind === "scheduled_no" && flying.some((h) => !gone.has(toIata(h.departure_airport)));
     const leftOn = oneToCome ? [] : left.map((h) => leftKey(h.departure_airport, h.tail_number));
     const rest = verdict.kind === "prediction" ? oddsRest(cfg, reader, verdict.pred) : null;
+    const moved = verdict.kind === "prediction" ? movedNote(cfg, reader, verdict, date) : null;
     const dated: DatedAnswer = {
       flightNumber,
       date,
@@ -6999,7 +6913,7 @@ async function datedShown(
       ...(verdict.kind === "prediction" && verdict.unassigned
         ? { lowOddsNote: unassignedNote(verdict.unassigned, cfg.shortName) }
         : {}),
-      ...withMovedNote(cfg, reader, verdict, date),
+      ...(moved ? { movedNote: moved } : {}),
       ...(rest ? { oddsRest: rest } : {}),
       ...(typeRuleYes(body)
         ? withUnseen(unseenFlight(cfg, reader, flightNumber))
@@ -8862,6 +8776,9 @@ const routePlannerPage: Handler = (ctx) => {
         destination: parsed.destination,
         board,
         unusedDate: dateNote ? { day, note: dateNote } : null,
+        movedNote: plannedMoveNote(cfg, ctx.reader, board.date, [], () =>
+          unassignedNonstops(board)
+        ),
         lead: routeLead(cfg, board, unixNow(), ctx.reader.getOldScheduleRead()),
         flightNumbers,
         numbersLeft: numbersLeft(cfg, ctx.reader, flightNumbers, board),

@@ -68,6 +68,9 @@ export type WatchVerdict =
       said?: { title: string; line: string };
       /** Whose planes the odds are about, on a number partners may fly too. */
       partnerNote?: string;
+      /** That a move of many numbers to other routes may have changed this one
+       * (src/api/moved-note.ts). */
+      movedNote?: string;
     }
   | {
       state: "yes";
@@ -502,6 +505,7 @@ export function watchDescription(input: WatchIcsInput): string[] {
                       : `${pending} ${coldShare(verdict.probability, fn)}.`))
         );
       }
+      if (verdict.movedNote && !verdict.said) lines.push(verdict.movedNote);
       if (verdict.partnerNote) lines.push(verdict.partnerNote);
       break;
     case "yes":

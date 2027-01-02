@@ -24,6 +24,8 @@ interface RoutePageProps {
   board: RouteFlightBoard;
   /** The day asked for, where the board leaves it out. */
   unusedDate?: UnusedDate | null;
+  /** That flight numbers listed may have moved by the board's day. */
+  movedNote?: string | null;
   /** The answer in one dated sentence (routeLead); null on a board filtered
    * to one day or with no nonstop. */
   lead?: string | null;
@@ -368,6 +370,7 @@ export default function RoutePage({
   destination,
   board,
   unusedDate = null,
+  movedNote = null,
   lead = null,
   flightNumbers = [],
   numbersLeft = new Map(),
@@ -396,6 +399,7 @@ export default function RoutePage({
         path={routePlannerPath(origin, destination)}
         plannerHref={plannerHref}
         unusedDate={unusedDate}
+        movedNote={movedNote}
       />
       {outlook && <RouteOutlookSection outlook={outlook} />}
       {flightNumbers.length > 0 && (

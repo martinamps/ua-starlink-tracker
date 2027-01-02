@@ -769,6 +769,62 @@ export const hasLeft = (r: RouteFlightRow, today: string): boolean =>
     ? r.on_another_route_since <= today
     : !r.departure_label?.startsWith(MAY_RETURN));
 
+/** Where a number has gone from a leg: the day it last flew it, what a list
+ * says in place of its time, and the day of the airline's move that took it
+ * away, where one did (legLeftAt); null while it flies the leg. `next`: a
+ * departure there is planned. */
+export interface GoneFromLeg {
+  last: string;
+  label: string;
+  movedOn?: string;
+}
+
+export function goneFromLeg(
+  cfg: AirlineConfig,
+  reader: ScopedReader,
+  fn: string,
+  origin: string,
+  destination: string,
+  { next, date, nowSec }: { next: boolean; date: string | null; nowSec: number }
+): GoneFromLeg | null {
+  const zone = airportTimezone(origin);
+  const localDate = (t: number) => (zone ? zonedIsoDate(t, zone) : isoDateDaysAgo(0, t));
+  const stopped =
+    cfg.flightHistoryModel && !next ? legStoppedAt(reader, fn, origin, destination, nowSec) : null;
+  if (stopped) {
+    const last = localDate(stopped.last);
+    return {
+      last,
+      label: `${stopped.mayReturn ? MAY_RETURN : "not seen since"} ${monthDay(last)}`,
+    };
+  }
+  // Before the day of a move it may still have a departure planned here.
+  const left = legLeftAt(reader, fn, origin, destination, date, nowSec);
+  return (
+    left && {
+      last: localDate(left.last),
+      label: `on another route ${left.day > localDate(nowSec) ? "from" : "since"} ${monthDay(left.day)}`,
+      movedOn: left.day,
+    }
+  );
+}
+
+/** goneFromLeg for the numbers of a pair, as its board tells them today: for a
+ * list of its flights that isn't the board. */
+export function goneFromPair(
+  cfg: AirlineConfig,
+  reader: ScopedReader,
+  origin: string,
+  destination: string,
+  nowSec: number = unixNow()
+): (fn: string) => GoneFromLeg | null {
+  const { legsByFlight } = routeBoardFlights(reader, origin, destination, nowSec);
+  return (fn) => {
+    const next = latestPerDay(legsByFlight.get(fn) ?? []).some((d) => d.departure_time > nowSec);
+    return goneFromLeg(cfg, reader, fn, origin, destination, { next, date: null, nowSec });
+  };
+}
+
 export function buildRouteFlightBoard(
   cfg: AirlineConfig,
   reader: ScopedReader,
@@ -806,13 +862,13 @@ export function buildRouteFlightBoard(
     const upcoming = days.find((d) => d.departure_time > nowSec);
     const newest = upcoming ?? days.at(-1);
     const clock = newest ? zonedClock(newest.departure_time, zone) : null;
-    const stopped =
-      cfg.flightHistoryModel && !upcoming
-        ? legStoppedAt(reader, fn, origin, destination, nowSec)
-        : null;
-    const notSeenSince = stopped && localDate(stopped.last);
-    const departureLabel = notSeenSince
-      ? `${stopped?.mayReturn ? MAY_RETURN : "not seen since"} ${monthDay(notSeenSince)}`
+    const gone = goneFromLeg(cfg, reader, fn, origin, destination, {
+      next: !!upcoming,
+      date,
+      nowSec,
+    });
+    const departureLabel = gone
+      ? gone.label
       : !newest
         ? null
         : days.length >= USUAL_TIME_DAYS
@@ -820,10 +876,7 @@ export function buildRouteFlightBoard(
           : newest.departure_time > nowSec
             ? `next ${clock}`
             : `last seen ${clock}`;
-    // Before the day of a move it may still have a departure planned here.
-    const left = stopped ? null : legLeftAt(reader, fn, origin, destination, date, nowSec);
-    const goneSince = left ? localDate(left.last) : notSeenSince;
-    const lands = newest && zone && !goneSince ? landing(newest, landingZone) : undefined;
+    const lands = newest && zone && !gone ? landing(newest, landingZone) : undefined;
     const past = legWeekdays(reader, fn, origin, destination, nowSec);
     const weekdays = [
       ...new Set([
@@ -833,7 +886,7 @@ export function buildRouteFlightBoard(
     ];
     // Last week's weekdays promise nothing of a number that no longer flies.
     const operates =
-      weekday === null || days.length === 0 || goneSince
+      weekday === null || days.length === 0 || gone
         ? null
         : weekdays.includes(weekday) || (past.get(weekday) ?? null);
 
@@ -859,9 +912,7 @@ export function buildRouteFlightBoard(
     const row: Omit<RouteFlightRow, "summary"> = {
       flight_number: fn,
       typical_departure: clock,
-      departure_label: left
-        ? `on another route ${left.day > today ? "from" : "since"} ${monthDay(left.day)}`
-        : departureLabel,
+      departure_label: departureLabel,
       ...(lands ? { arrival_label: lands } : {}),
       weekdays,
       departures_logged: days.length,
@@ -871,8 +922,8 @@ export function buildRouteFlightBoard(
       established:
         establishedOnLeg(reader, fn, origin, destination, days.length, nowSec) ||
         (days.length === 0 && (sightings.get(fn) ?? 0) >= 2),
-      not_seen_since: goneSince,
-      ...(left ? { on_another_route_since: left.day } : {}),
+      not_seen_since: gone?.last ?? null,
+      ...(gone?.movedOn ? { on_another_route_since: gone.movedOn } : {}),
       operates_on_date: operates,
       probability: odds.probability,
       n_observations: odds.n_observations,
