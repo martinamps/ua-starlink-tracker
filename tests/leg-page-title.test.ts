@@ -47,14 +47,6 @@ const ISLANDS: Pair[] = [
   ["HNL", "MAJ"],
 ];
 
-const BEHIND = [
-  { fn: "UA734", cached: 1, read: 3, held: [1, 2, 3, 4, 5, 6], seen: null },
-  { fn: "UA735", cached: 2, read: 0, held: [1, 2, 3, 4, 5, 6], seen: null },
-  { fn: "UA736", cached: 6, read: 0, held: [1, 2, 3, 4, 5, 6], seen: "Seen 6 times" },
-  { fn: "UA737", cached: 7, read: 3, held: [1, 2, 3, 4, 5, 6], seen: "Seen 7 times" },
-  { fn: "UA738", cached: 8, read: 0, held: [5, 6], seen: "Seen 8 times" },
-];
-
 const departed = (hourZ: number, ago: number) => today - ago * DAY_SEC + hourZ * 3600;
 
 /** Departed at `hourZ` on each of the days `ago`, on `tail`. */
@@ -204,14 +196,6 @@ beforeAll(() => {
   fly("UA733", ["LAX", "HKG"], 5, range(1, 5));
   route("UA733", ["LAX", "HKG"], 140, 1);
   route("UA733", ["HKG", "LAX"], 140, 1);
-  // UA548's case, one state after the other: `cached` schedule reads, the last
-  // `read` days ago, beside the departures held of the days `held`.
-  for (const { fn, cached, read, held } of BEHIND) {
-    fly(fn, ["FLL", "EWR"], 14, range(1, 6), ON);
-    route(fn, ["FLL", "EWR"]);
-    fly(fn, ["EWR", "SFO"], 19, held);
-    route(fn, ["EWR", "SFO"], read, cached);
-  }
 
   addPlane(db, "N620QX", "Starlink", { airline: "AS", aircraft: "E175" });
   addFleet(db, "N620QX", "confirmed", { airline: "AS", aircraftType: "E175" });
@@ -251,12 +235,9 @@ async function named(path: string, host = UA) {
 const listed = (html: string, fn: string) =>
   [
     ...sectionOf(readableText(html), `Routes ${fn} flies`).matchAll(
-      /<li .*?([A-Z]{3}) → ([A-Z]{3})(.*?)<\/li>/gs
+      /<li .*?([A-Z]{3}) → ([A-Z]{3}).*?<\/li>/gs
     ),
-  ].map(([, from, to, rest]) => ({
-    leg: `${from} → ${to}`,
-    seen: rest.match(/Seen \d+ times?/)?.[0] ?? null,
-  }));
+  ].map(([, from, to]) => `${from} → ${to}`);
 
 /** The row of one route in that list, as read. */
 const rowOf = (html: string, fn: string, [from, to]: Pair) =>
@@ -365,22 +346,18 @@ test("a page opened for no flight is named by the number's first cached route", 
 
 describe("the list of routes holds every flight the number covers now", () => {
   test("the one the cache lacks follows the cached one, and leads its own page", async () => {
-    const first = { leg: "SFO → NRT", seen: null };
-    const second = { leg: "NRT → KHH", seen: "Seen 20 times" };
+    const [first, second] = ["SFO → NRT", "NRT → KHH"];
     for (const path of ["UA720", `UA720/${FAR}`, "UA720?origin=NRT&destination=KHH"])
       expect(listed((await named(path)).html, "UA720"), path).toEqual([second, first]);
     expect(listed((await named(`UA720${SFO_NRT}`)).html, "UA720")).toEqual([first, second]);
   });
 
-  test("one past the four the page reads keeps the count and duration it is stored with", async () => {
-    const all = ISLANDS.map(([from, to], i) => ({
-      leg: `${from} → ${to}`,
-      seen: `Seen ${60 - i} times`,
-    }));
+  test("one past the four the page reads keeps the duration it is stored with", async () => {
+    const all = ISLANDS.map(([from, to]) => `${from} → ${to}`);
     const { html } = await named("UA729");
     const rows = listed(html, "UA729");
     expect(rows.slice(0, 4)).toEqual(all.slice(0, 4));
-    expect(rows.slice(4).sort((a, b) => b.leg.localeCompare(a.leg))).toEqual(all.slice(4));
+    expect(rows.slice(4).sort((a, b) => b.localeCompare(a))).toEqual(all.slice(4));
     for (const leg of ISLANDS) expect(rowOf(html, "UA729", leg), leg.join()).toContain("· 5h");
     const asked = await named("UA729?origin=HNL&destination=MAJ");
     expect(listed(asked.html, "UA729")[0]).toEqual(all[5]);
@@ -398,7 +375,7 @@ describe("the list of routes holds every flight the number covers now", () => {
       expect(day, fn).not.toBe(new Date(newest * 1000).toISOString().slice(0, 10));
       const latest = readableText(sectionOf(html, `Latest ${fn} flights`));
       expect(latest.match(/<li.*?\w{3}, (\w{3} \d+)/s)?.[1], fn).toBe(monthDay(day));
-      expect(rowOf(html, fn, leg), fn).toMatch(new RegExp(`last seen ${shortDate(day)}`, "i"));
+      expect(rowOf(html, fn, leg), fn).toContain(`Last seen ${shortDate(day)}`);
     }
   });
 
@@ -406,40 +383,25 @@ describe("the list of routes holds every flight the number covers now", () => {
     const { html } = await named("UA732");
     const day = shortDate(departed(13, 1));
     for (const leg of ISLANDS)
-      expect(rowOf(html, "UA732", leg), leg.join()).toContain(`last seen ${day}`);
+      expect(rowOf(html, "UA732", leg), leg.join()).toContain(`Last seen ${day}`);
   });
 
-  test("a flight the cache has lost sight of has the day of the newest departure, and no count", async () => {
+  test("a flight the cache has lost sight of has the day of the newest departure", async () => {
     const { html } = await named("UA733");
     const day = departureLocalDate("LAX", departed(5, 1));
     expect(rowOf(html, "UA733", ["LAX", "HKG"])).toContain(`Last seen ${shortDate(day)}`);
-    expect(rowOf(html, "UA733", ["LAX", "HKG"])).not.toContain("Seen 1 time");
     // Not flown since: as it is stored.
-    expect(rowOf(html, "UA733", ["HKG", "LAX"])).toContain("Seen 1 time ");
+    expect(rowOf(html, "UA733", ["HKG", "LAX"])).toContain(
+      `Last seen ${shortDate(now - 3600 - 140 * DAY_SEC)}`
+    );
   });
 
-  test("a count is the stored one, or none while it is below the departures we hold", async () => {
-    for (const { fn, seen } of BEHIND) {
-      const { html } = await named(fn);
-      expect(listed(html, fn), fn).toEqual([
-        { leg: "FLL → EWR", seen: "Seen 20 times" },
-        { leg: "EWR → SFO", seen },
-      ]);
-      expect(rowOf(html, fn, ["EWR", "SFO"]), fn).toMatch(
-        seen ? `${seen} · last seen ` : "Last seen "
-      );
-    }
-  });
-
-  test("a flight we hold no departure of is listed without a count", async () => {
-    expect(listed((await named("UA727")).html, "UA727")).toEqual([
-      { leg: "NRT → KHH", seen: "Seen 20 times" },
-      { leg: "SFO → NRT", seen: null },
-    ]);
+  test("a flight we hold no departure of is listed too", async () => {
+    expect(listed((await named("UA727")).html, "UA727")).toEqual(["NRT → KHH", "SFO → NRT"]);
   });
 
   test("a one-off is not", async () => {
-    expect(listed((await named("UA726")).html, "UA726").map((r) => r.leg)).toEqual(["ORD → EYW"]);
+    expect(listed((await named("UA726")).html, "UA726")).toEqual(["ORD → EYW"]);
   });
 });
 

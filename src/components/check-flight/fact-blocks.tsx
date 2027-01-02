@@ -13,7 +13,7 @@ import { Chip, LINK, Section, StatInline } from "../layout";
 import { countSentence, followSentence } from "../outlook-copy";
 import { flightsWeighed } from "../route-flights-copy";
 import { tailHref, tailOrRowHref } from "../tail-link";
-import { fmt, formatDuration, shortDate, zonedDeparture, zonedIsoDate } from "../ui/format";
+import { formatDuration, shortDate, zonedDeparture, zonedIsoDate } from "../ui/format";
 import { unheldDateHref } from "./firm-lead";
 import { LatestFlights } from "./latest-flights";
 import { pageRoute } from "./page-leg";
@@ -245,14 +245,7 @@ export function FlightFactBlocks({
                         ) : null}
                       </div>{" "}
                       {places && <div className="text-secondary">{places}</div>}{" "}
-                      {r.times ? (
-                        <div className="text-muted">
-                          Seen {fmt(r.times)} time{r.times === 1 ? "" : "s"}
-                          {lastSeen ? ` · last seen ${lastSeen}` : ""}
-                        </div>
-                      ) : lastSeen ? (
-                        <div className="text-muted">Last seen {lastSeen}</div>
-                      ) : null}
+                      {lastSeen ? <div className="text-muted">Last seen {lastSeen}</div> : null}
                     </div>{" "}
                     {r.linkable ? (
                       <a
