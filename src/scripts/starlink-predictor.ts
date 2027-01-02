@@ -126,11 +126,14 @@ import {
 import { PROJECTION_WINDOW_DAYS } from "../outlook/pace";
 import {
   BEFORE_MOVE_DAYS,
+  NEW_NUMBER_DAYS,
   NEW_ROUTE_DAYS,
   type RenumberingRead,
+  type RouteTimes,
   type SinceMove,
   lastMove,
   leanWeight,
+  newNumberAt,
   readRenumbering,
   stillUnsettled,
 } from "../outlook/renumbering";
@@ -7497,6 +7500,86 @@ export const offLegOn = (
 ): boolean =>
   leftSinceListed(reader, flightNumber, pair, date, nowSec) !== null ||
   fliesInstead(reader, flightNumber, pair, date, nowSec);
+
+/** A route a number left with the airline's move of `day`, and the number that
+ * now leaves there at about the same time. */
+export interface NewNumber extends Leg {
+  flightNumber: string;
+  day: string;
+}
+
+/**
+ * The numbers that fly on `date` the routes this one left with the airline's
+ * move of many numbers (newNumberAt): one for each such route, of those that
+ * fit `leg`, where we can say it. Only a flight the log holds for the date is
+ * named. For United alone, whose moves it was weighed on.
+ */
+export function newNumbersOn(
+  reader: ScopedReader,
+  flightNumber: string,
+  date: string,
+  leg: Partial<Leg> = {},
+  nowSec: number = unixNow()
+): NewNumber[] {
+  if (reader.scope !== "UA") return [];
+  const move = movesInForce(reader, nowSec)
+    .filter((m) => m.day <= date)
+    .at(-1);
+  if (!move || date >= addDays(move.day, NEW_NUMBER_DAYS)) return [];
+  const { day } = move;
+  const index = legIndex(reader);
+  const from = addDays(day, -BEFORE_MOVE_DAYS);
+  const had = new Set(
+    legsAroundMove(index, move, flightNumber)
+      .filter((l) => l.dep_date >= from && l.dep_date < day)
+      .map(pairOf)
+  );
+  const left = [...had].filter((pair) => {
+    const { origin, destination } = pairLeg(pair);
+    return (
+      (!leg.origin || leg.origin === origin) &&
+      (!leg.destination || leg.destination === destination) &&
+      date >= departureLocalDate(origin, nowSec) &&
+      leftSinceListed(reader, flightNumber, pair, date, nowSec) === day
+    );
+  });
+  if (left.length === 0) return [];
+  const around = [...move.past.values(), ...index.legs.values()].flat();
+  return left.flatMap((pair) => {
+    const { origin, destination } = pairLeg(pair);
+    const zone = airportTimezone(origin);
+    if (!zone) return [];
+    const times = (legs: readonly PastLeg[]): RouteTimes =>
+      new Map(legs.map((l) => [l.dep_date, zonedMinutes(l.departure_time, zone)]));
+    const before = new Map<string, RouteTimes>();
+    const since = new Set<string>();
+    const onPair = around.filter(
+      (l) =>
+        l.departure_airport === origin && l.arrival_airport === destination && l.dep_date >= from
+    );
+    for (const [number, legs] of legsByNumber(onPair)) {
+      const old = legs.filter((l) => l.dep_date < day);
+      if (old.length > 0) before.set(number, times(old));
+      if (old.length < legs.length) since.add(number);
+    }
+    const fresh = new Map(
+      [...since]
+        .filter((n) => !pairsHad(reader, n, move, nowSec).has(pair))
+        .map((n) => {
+          const standing = legsSinceMove(reader, n, move, nowSec);
+          return [n, times(standing.filter((l) => pairOf(l) === pair))] as const;
+        })
+    );
+    const gone = [...before].filter(([n]) => n !== flightNumber && !since.has(n));
+    const now = newNumberAt(
+      date,
+      before.get(flightNumber) ?? new Map(),
+      fresh,
+      gone.map(([, t]) => t)
+    );
+    return now ? [{ origin, destination, flightNumber: now, day }] : [];
+  });
+}
 
 /** Whether one leg leaves from where the other lands. */
 const connects = (a: Leg, b: Leg): boolean =>

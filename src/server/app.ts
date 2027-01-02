@@ -347,6 +347,7 @@ import CheckFlightPage, {
   type DatedAnswer,
   type FlightFacts,
   type InvalidFlightQuery,
+  type NewNumberLine,
   answerContext,
   nextFlightAsk,
 } from "../components/check-flight-page";
@@ -542,7 +543,7 @@ import {
   withSpan,
 } from "../observability";
 import { askedByRequest } from "../observability/asked-airline";
-import { newRouteNote, renumberedNote } from "../outlook/renumbering";
+import { newNumberNote, newRouteNote, renumberedNote } from "../outlook/renumbering";
 import { unassignedAnswer, unassignedNote } from "../outlook/unassigned-odds";
 import { indexNowKeyFile, readIndexNowKey } from "../scripts/indexnow";
 import {
@@ -561,6 +562,7 @@ import {
   leftSinceListed,
   legsFlownNow,
   movedSinceListed,
+  newNumbersOn,
   newRouteFields,
   oddsConversion,
   offLegOn,
@@ -6232,6 +6234,25 @@ function withMovedNote(
   return { movedNote: renumberedNote(moved, verdict.normalized, cfg.shortName, begun, nowSec) };
 }
 
+/** The numbers that fly the routes this one left with the last move of many, on
+ * the page for the date. */
+function withNewNumbers(
+  reader: ScopedReader,
+  flightNumber: string,
+  date: string,
+  leg: LegQuery | undefined
+): { newNumbers?: NewNumberLine[] } {
+  const nowSec = unixNow();
+  const now = newNumbersOn(reader, flightNumber, date, leg, nowSec);
+  if (now.length === 0) return {};
+  return {
+    newNumbers: now.map((n) => ({
+      flightNumber: n.flightNumber,
+      note: newNumberNote(n, flightNumber, date, nowSec),
+    })),
+  };
+}
+
 /** The flight's figure for the permalink, its asked leg's when the page is
  * scoped to one, so the page, the planner and the APIs quote one figure.
  * Best-effort: the page renders without it. */
@@ -7027,6 +7048,7 @@ async function datedShown(
         ? { lowOddsNote: unassignedNote(verdict.unassigned, cfg.shortName) }
         : {}),
       ...withMovedNote(cfg, reader, verdict, date),
+      ...withNewNumbers(reader, flightNumber, date, legParse.leg),
       ...(rest ? { oddsRest: rest } : {}),
       ...(typeRuleYes(body)
         ? withUnseen(unseenFlight(cfg, reader, flightNumber))

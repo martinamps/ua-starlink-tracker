@@ -373,6 +373,13 @@ export interface FlightElsewhere {
   label: string;
 }
 
+/** A number to link, and what we see it fly, in place of one that has left the
+ * route (newNumberNote). */
+export interface NewNumberLine {
+  flightNumber: string;
+  note: string;
+}
+
 /** The dated permalink's answer: the /api/check-flight body the server built
  * from the database, rendered by the same function the browser re-check uses. */
 export interface DatedAnswer {
@@ -418,6 +425,8 @@ export interface DatedAnswer {
    * (src/outlook/renumbering.ts). Or under odds from the number's other routes
    * alone (offRouteNote). */
   movedNote?: string;
+  /** The numbers that now fly routes this one has left (newNumbersOn). */
+  newNumbers?: NewNumberLine[];
   /** What the odds rest on, where that is no recent flights (src/api/odds-rest.ts). */
   oddsRest?: string;
   /** The type rule's yes, or the estimate for a new number, is for one we
