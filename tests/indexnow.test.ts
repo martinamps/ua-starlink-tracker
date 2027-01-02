@@ -2426,7 +2426,8 @@ describe("a page new in a site's sitemap", () => {
       await sender.announceFactChanges();
       expect(asked.count).toBe(before);
     }
-  });
+    // Two weeks of half-hourly looks: five seconds were not enough on a busy machine.
+  }, 30_000);
 
   test("a process on the build before this one drops the page from the queue: it is queued again and told once", async () => {
     SITES.airline.features.mcpPage = false;

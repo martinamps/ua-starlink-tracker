@@ -788,4 +788,6 @@ test("whatever was read and when, the count and the look-up agree, and silence f
   }
   expect(shown).toBeGreaterThan(0);
   db.close();
-});
+  // 3,180 look-ups of a plane, each a real one: nearly all of the time, and
+  // what the test is for. Five seconds were not enough on a busy machine.
+}, 30_000);

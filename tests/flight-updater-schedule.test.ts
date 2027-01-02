@@ -7,7 +7,7 @@
  * driven here with a counting stand-in. Stepped clock, no network.
  */
 
-import { afterEach, describe, expect, setSystemTime, test } from "bun:test";
+import { afterEach, beforeAll, describe, expect, setSystemTime, test } from "bun:test";
 import { AIRLINES, SITES, enabledAirlines } from "../src/airlines/registry";
 import {
   FLIGHT_UPDATER_INTERVAL_MS,
@@ -72,6 +72,20 @@ function runTicks(db: ReturnType<typeof makeSyntheticDb>, ticks: number) {
   return polls;
 }
 
+/** One day on production's queue, run once: three tests read its polls, and
+ * each used to run the same 3,840 ticks for itself. */
+let day: ReadonlyArray<Readonly<ReturnType<typeof runTicks>[number]>>;
+
+beforeAll(() => {
+  const db = makeSyntheticDb();
+  seedQueue(db);
+  day = runTicks(db, TICKS_PER_DAY);
+  setSystemTime();
+  db.close();
+  // Nearly all of it is the queue's own read on each tick. Five seconds were
+  // not enough on a busy machine.
+}, 30_000);
+
 describe("the request ceiling", () => {
   test("a tick every 22.5 s is 3,840 ticks a day", () => {
     expect(FLIGHT_UPDATER_INTERVAL_MS).toBe(22_500);
@@ -79,11 +93,7 @@ describe("the request ceiling", () => {
   });
 
   test("pickNextTail names a tail on every tick of a day on a full queue: 3,840", () => {
-    const db = makeSyntheticDb();
-    seedQueue(db);
-    const polls = runTicks(db, TICKS_PER_DAY);
-    expect(polls.length).toBe(TICKS_PER_DAY);
-    db.close();
+    expect(day.length).toBe(TICKS_PER_DAY);
   });
 
   // The test above calls the picker once per tick itself, so it cannot see a
@@ -124,11 +134,8 @@ describe("the request ceiling", () => {
 
 describe("a slow-lap airline", () => {
   test("has each tail polled once per lap, and the main queue gets every other tick", () => {
-    const db = makeSyntheticDb();
-    seedQueue(db);
-    const polls = runTicks(db, TICKS_PER_DAY);
-    const slow = polls.filter((p) => p.tier === "slow_lap");
-    const main = polls.filter((p) => p.tier === "starlink");
+    const slow = day.filter((p) => p.tier === "slow_lap");
+    const main = day.filter((p) => p.tier === "starlink");
 
     expect(slow.every((p) => p.tail.startsWith("F-"))).toBe(true);
     expect(main.every((p) => p.tail.startsWith("N"))).toBe(true);
@@ -165,13 +172,10 @@ describe("a slow-lap airline", () => {
     }
     expect(last.size).toBe(MAIN);
     expect(worst).toBeLessThanOrEqual(mainLapMs + 2 * FLIGHT_UPDATER_INTERVAL_MS);
-    db.close();
   });
 
   test("is spread over its lap, not polled as a block", () => {
-    const db = makeSyntheticDb();
-    seedQueue(db);
-    const slow = runTicks(db, TICKS_PER_DAY).filter((p) => p.tier === "slow_lap");
+    const slow = day.filter((p) => p.tier === "slow_lap");
     const stepMs = stepTicks(SLOW) * FLIGHT_UPDATER_INTERVAL_MS;
     // The freshness gauge reads the newest write. The longest wait is the one
     // gap that closes the lap.
@@ -182,7 +186,6 @@ describe("a slow-lap airline", () => {
       expect(gap).toBeLessThanOrEqual(closingGapMs + 2 * FLIGHT_UPDATER_INTERVAL_MS);
     }
     expect(closingGapMs).toBeLessThan(3_600_000);
-    db.close();
   });
 
   test("keeps its spacing across a restart, since the table holds it", () => {

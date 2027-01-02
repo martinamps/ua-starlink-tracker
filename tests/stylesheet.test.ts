@@ -11,8 +11,16 @@
  * covered without touching this file.
  */
 
-import { beforeAll, describe, expect, test } from "bun:test";
-import { readFileSync, readdirSync, statSync, writeFileSync } from "node:fs";
+import { beforeAll, describe, expect, spyOn, test } from "bun:test";
+import fs, {
+  mkdtempSync,
+  readFileSync,
+  readdirSync,
+  rmSync,
+  statSync,
+  writeFileSync,
+} from "node:fs";
+import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { SITES, analyticsOrigins } from "../src/airlines/registry";
 import { createApp } from "../src/server/app";
@@ -97,6 +105,33 @@ async function servedCss(): Promise<string> {
   const res = await app.dispatch(req(await stylesheetHref(), HOST));
   expect(res.status).toBe(200);
   return await res.text();
+}
+
+/**
+ * Points the app's reads of static/tailwind.css at a copy until `restore`. The
+ * test files running beside this one draw their pages from the shared file, so
+ * no test may write to it.
+ */
+function stylesheetOnACopy(): { css: string; restore: () => void } {
+  const shared = join(ROOT, "static", "tailwind.css");
+  const dir = mkdtempSync(join(tmpdir(), "stylesheet-"));
+  const css = join(dir, "tailwind.css");
+  writeFileSync(css, readFileSync(shared));
+  const { statSync: stat, readFileSync: read } = fs;
+  const at = (file: unknown) => (file === shared ? css : file);
+  const spies = [
+    spyOn(fs, "statSync").mockImplementation(((file: never, ...rest: never[]) =>
+      stat(at(file) as never, ...rest)) as typeof fs.statSync),
+    spyOn(fs, "readFileSync").mockImplementation(((file: never, ...rest: never[]) =>
+      read(at(file) as never, ...rest)) as typeof fs.readFileSync),
+  ];
+  return {
+    css,
+    restore() {
+      for (const spy of spies) spy.mockRestore();
+      rmSync(dir, { recursive: true, force: true });
+    },
+  };
 }
 
 /** Tailwind escapes every character outside [A-Za-z0-9_-] in a class selector:
@@ -232,11 +267,14 @@ describe("stylesheet delivery", () => {
   // build. A fingerprint captured once at boot would then serve the pre-edit CSS
   // until the *next* save — a new utility appearing one save late.
   test("outside production a recompile is served without a restart", async () => {
-    const cssPath = join(ROOT, "static", "tailwind.css");
-    const original = readFileSync(cssPath);
-    const before = await stylesheetHref();
+    const linked = await stylesheetHref();
+    const { css, restore } = stylesheetOnACopy();
     try {
-      writeFileSync(cssPath, `${original}\n.compiled-css-refresh-probe{color:red}\n`);
+      const original = readFileSync(css);
+      const before = await stylesheetHref();
+      expect(before).toBe(linked);
+
+      writeFileSync(css, `${original}\n.compiled-css-refresh-probe{color:red}\n`);
       const after = await stylesheetHref();
       expect(after).not.toBe(before);
 
@@ -247,10 +285,13 @@ describe("stylesheet delivery", () => {
       // The superseded fingerprint stops resolving, so nothing can be handed
       // the build its markup no longer matches.
       expect((await app.dispatch(req(before, HOST))).status).toBe(404);
+
+      writeFileSync(css, original);
+      expect(await stylesheetHref()).toBe(before);
     } finally {
-      writeFileSync(cssPath, original);
+      restore();
     }
-    expect(await stylesheetHref()).toBe(before);
+    expect(await stylesheetHref()).toBe(linked);
   });
 
   test("CSP allows no third-party script origin beyond analytics", async () => {

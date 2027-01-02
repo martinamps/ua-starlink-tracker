@@ -10,7 +10,7 @@
  * outside answer hands the code a stand-in by the seam it already has.
  */
 
-import { afterAll, afterEach } from "bun:test";
+import { afterAll, afterEach, setSystemTime } from "bun:test";
 import { chromium } from "playwright";
 
 type Way = "fetch" | "browser";
@@ -115,6 +115,19 @@ const guarded = Object.assign(guardedFetch, realFetch) as typeof fetch;
 // (read-only, not configurable); tests/no-outside-hosts.test.ts holds that no
 // code calls it.
 globalThis.fetch = guarded;
+
+// A stand-in fetch or a set clock that a file leaves behind reaches the next
+// file in its process, and which one that is changes as files are added.
+afterAll(() => {
+  const clockOff = Math.abs(Date.now() - performance.timeOrigin - performance.now());
+  const left = [
+    ...(globalThis.fetch === guarded ? [] : ["fetch replaced"]),
+    ...(clockOff < 3_600_000 ? [] : ["the clock set"]),
+  ];
+  globalThis.fetch = guarded;
+  setSystemTime();
+  if (left.length) throw new Error(`a test file left ${left.join(" and ")} for the next one`);
+});
 
 // ── Playwright's browsers ────────────────────────────────────────────────────
 
