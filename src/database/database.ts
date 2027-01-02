@@ -2488,7 +2488,8 @@ export function getRecentInstalls(
                 starlink_settled_at, tier, shop_exit,
                 shop_exit_at, shop_exit_station, shop_exit_to, shop_exit_flight,
                 shop_exit_ends_at, shop_exit_unread_since,
-                shop_exit_counted_at, shop_exit_confirmed_at, listed_since, starlink_reads
+                shop_exit_counted_at, shop_exit_confirmed_at, listed_since, starlink_reads,
+                shop_exit_fit_line
          FROM (${q.sql})
          WHERE rn <= ? ORDER BY taken_by DESC LIMIT ?`
       )
