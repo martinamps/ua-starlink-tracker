@@ -636,6 +636,7 @@ describe("a missed announcement is made up", () => {
   });
 
   test("an outage of days stays inside the cap, backs off, and is made up after it", async () => {
+    rememberReads(db);
     await indexNow.announceNewTails();
     answer = { status: 500 };
     const sentAt: Array<[string, number]> = [];
