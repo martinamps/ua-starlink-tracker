@@ -131,7 +131,7 @@ describe("a route the number was last seen on a month ago", () => {
       /name="description" content="We haven(&#39;|&#x27;|')t seen UA575 fly LGA/
     );
     // The list of its routes dates it the same.
-    expect(said).toContain("last seen Nov 30, 2026");
+    expect(said.replaceAll("<!-- -->", "")).toContain("Last seen Nov 30, 2026");
   });
 
   test("for a later date, when it may have the route back, its odds follow the check", async () => {

@@ -17,7 +17,7 @@ import type { UnseenFlight, UnseenRoute } from "./unseen";
 export interface FlightRouteFact {
   departure_airport: string;
   arrival_airport: string;
-  /** 0 where the count is unknown or behind: the row then says no number. */
+  /** FlightRoutePair's count: for order only, never printed. */
   times: number;
   dur_sec: number | null;
   /** Newest evidence for this leg (unix seconds); null when the row carries none. */

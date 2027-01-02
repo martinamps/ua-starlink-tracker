@@ -9,7 +9,7 @@ import { beforeAll, describe, expect, test } from "bun:test";
 import { createReaderFactory } from "../src/database/reader";
 import { createApp, renderHtml } from "../src/server/app";
 import { AIRPORT_TZ } from "../src/utils/airport-tz";
-import { openSnapshot, req } from "./helpers";
+import { openSnapshot, req, sectionOf } from "./helpers";
 
 describe("renderHtml", () => {
   test("placeholders inside data values do not re-expand", () => {
@@ -276,10 +276,10 @@ describe("flight permalink route rows carry their evidence date", () => {
     expect(fn).toMatch(/^UA\d{1,4}$/);
 
     const html = plain(await (await app.dispatch(req(`/check-flight/${fn}`, HOST))).text());
-    const seen = html.match(/Seen [\d,]+ times?/g) ?? [];
-    expect(seen.length).toBeGreaterThan(0);
+    const rows = sectionOf(html, `Routes ${fn} flies`).split("<li").slice(1);
+    expect(rows.length).toBeGreaterThan(0);
     // One date per row, not one for the block.
-    expect((html.match(/· last seen \w{3} \d{1,2}, \d{4}/g) ?? []).length).toBe(seen.length);
+    for (const row of rows) expect(row).toMatch(/Last seen \w{3} \d{1,2}, \d{4}/);
   });
 
   test("no route row ever renders a date in the future", async () => {
@@ -289,7 +289,7 @@ describe("flight permalink route rows carry their evidence date", () => {
       const html = plain(
         await (await app.dispatch(req(`/check-flight/${flight_number}`, HOST))).text()
       );
-      for (const m of html.matchAll(/· last seen (\w{3} \d{1,2}, \d{4})/g)) {
+      for (const m of html.matchAll(/Last seen (\w{3} \d{1,2}, \d{4})/g)) {
         expect(Date.parse(`${m[1]} UTC`), `${flight_number}: ${m[1]}`).toBeLessThanOrEqual(
           Date.now()
         );

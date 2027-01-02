@@ -5122,7 +5122,9 @@ export function getRouteSummary(
 export interface FlightRoutePair {
   departure_airport: string;
   arrival_airport: string;
-  /** Times we've seen this flight number on this leg (route cache + live window). */
+  /** Schedule reads that listed the leg (route cache + live window), for order
+   * only. Never print it as flights: it rises each time the same flight is read
+   * again, and a regional operator's spelling adds its own while it is listed. */
   times: number;
   dur_sec: number | null;
   /** 1 when the leg appears in the live schedule window, 0 when it is only history. */
