@@ -299,3 +299,55 @@ describe("a target not called on Alaska's chart says why", () => {
     expect(lead).not.toContain(NO_CHART);
   });
 });
+
+// With no newer chart from Alaska, the one of Dec 1, 2026 leaves the page on
+// its 93rd day, March 4, 2027. What is left is the tails we name, none of them
+// since September: no pace of Alaska's, yet the page read "Alaska is
+// installing about 0 aircraft a month."
+describe("once Alaska's chart is too old to lead", () => {
+  const at = async (now: string, path: string, host: string) => {
+    setSystemTime(new Date(now));
+    try {
+      return await text(db, path, host);
+    } finally {
+      setSystemTime(new Date(NOW));
+    }
+  };
+
+  test("the day before, the pace is still the one between its charts", async () => {
+    const page = await at("2027-03-03T12:00:00Z", "/install-rate", AS_HOST);
+    expect(page).toMatch(/By Alaska's own charts, it is installing about \d+ aircraft a month\./);
+    expect(page).not.toContain("no pace is measured");
+  });
+
+  for (const [where, host] of [
+    ["Alaska's own page", AS_HOST],
+    ["the hub's page", HUB],
+  ] as const) {
+    test(`${where} gives no pace from the tails we name`, async () => {
+      const page = await at("2027-03-04T12:00:00Z", "/install-rate", host);
+      expect(page).not.toMatch(/about 0 (aircraft )?a month/);
+      expect(page).toContain(
+        "We date only the installs we can name by tail, so no pace is measured"
+      );
+      expect(page).toContain("Too early to call");
+    });
+  }
+
+  test("a count that holds undated aircraft has no pace, and a fully dated one keeps its own", () => {
+    const stats = (datedRoster: boolean) =>
+      computeInstallRate({
+        daily: [
+          { day: "2026-10-18", installs: 7 },
+          { day: "2026-11-20", installs: 5 },
+        ],
+        equipped: 147,
+        total: 390,
+        targets: [],
+        datedRoster,
+        nowMs: NOW,
+      }).paceMonthly;
+    expect(stats(false)).toBeNull();
+    expect(stats(true)).toBe(6);
+  });
+});

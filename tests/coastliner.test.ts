@@ -76,9 +76,11 @@ function seedDecember(db: Database): void {
   read(db, "N74755", "2026-12-12T12:00:00Z", "Viasat");
   settledViasat(db, "N74756", "21C", ["2026-12-16T12:00:00Z", "2026-12-17T00:36:00Z"]);
   // The sheet's hangar note: "MLB Mod SL 12/17/26 ERS", with no return date.
+  // It holds past any real day: SQL's date('now') reads the real clock, not the
+  // one set here. With its own last day, 2027-03-17, this failed from March 18.
   db.query(
     `INSERT INTO sheet_mod_notes (airline, tail_number, station, started, due_back, unsure, holds_until, read_at)
-     VALUES ('UA', 'N74756', 'MLB', '2026-12-17', NULL, 0, '2027-03-17', ?)`
+     VALUES ('UA', 'N74756', 'MLB', '2026-12-17', NULL, 0, '2999-01-01', ?)`
   ).run(utc("2026-12-18T12:00:00Z"));
   // Viasat until its fit, Starlink since: unsettled while both count.
   addFleet(db, "N94750", "unknown", { aircraftType: "Airbus A321-252NX", verifiedAt: null });
