@@ -135,11 +135,21 @@ export interface Series {
   now: Point;
 }
 
+const listedInAll = (stats: InstallRateStats): number =>
+  [...stats.days, ...stats.excludedDays].reduce((n, d) => n + d.installs, 0);
+
+/** The listings come to more than the count: a closed year keeps its aircraft
+ * in their months (utils/closed-years.ts), and some have left since. */
+export const listingsOutrunCount = (stats: InstallRateStats): boolean =>
+  listedInAll(stats) > stats.equipped;
+
 /**
  * Running total by install day. Aircraft already equipped before the first
- * dated install (seed rows) form the starting level, so the line ends on the
- * live equipped count. An import day is a jump in the total but not a rate, so
- * it is drawn as its own dashed step instead of as part of the line.
+ * dated install (seed rows) form the starting level. The line ends on the live
+ * equipped count: where the listings outrun it, it falls to it after the last
+ * listing, as the series holds no day on which an aircraft left. An import day
+ * is a jump in the total but not a rate, so it is drawn as its own dashed step
+ * instead of as part of the line.
  */
 export function cumulativeSeries(stats: InstallRateStats): Series | null {
   const events = [
@@ -147,8 +157,7 @@ export function cumulativeSeries(stats: InstallRateStats): Series | null {
     ...stats.excludedDays.map((d) => ({ ...d, imported: true })),
   ].sort((a, b) => a.day.localeCompare(b.day));
   if (events.length === 0) return null;
-  const dated = events.reduce((s, e) => s + e.installs, 0);
-  let value = Math.max(0, stats.equipped - dated);
+  let value = Math.max(0, stats.equipped - listedInAll(stats));
   const start = monthStartMs(isoMs(events[0].day));
   const actual: Point[][] = [[[start, value]]];
   const imports: Series["imports"] = [];
@@ -166,8 +175,9 @@ export function cumulativeSeries(stats: InstallRateStats): Series | null {
     }
   }
   const nowMs = Math.max(stats.asOfMs, isoMs(events[events.length - 1].day));
-  actual[actual.length - 1].push([nowMs, value]);
-  return { start, actual, imports, now: [nowMs, value] };
+  const now: Point = [nowMs, stats.equipped];
+  actual[actual.length - 1].push(now);
+  return { start, actual, imports, now };
 }
 
 function niceMax(max: number): number {
@@ -220,7 +230,7 @@ export function chartModel(
 ): ChartModel | null {
   const series = cumulativeSeries(stats);
   if (!series || stats.months.length < 2) return null;
-  const [nowMs, nowValue] = series.now;
+  const [nowMs] = series.now;
   const pace =
     stats.paceMonthly !== null && stats.paceMonthly >= MIN_PROJECTED_PACE
       ? stats.paceMonthly
@@ -260,7 +270,7 @@ export function chartModel(
 
   const yMax = niceMax(
     Math.max(
-      nowValue,
+      ...series.actual.flat().map(([, value]) => value),
       chartNow?.point[1] ?? 0,
       ...targets.map((t) => t.p.targetCount),
       projection?.[1][1] ?? 0,

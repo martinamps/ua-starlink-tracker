@@ -18,6 +18,7 @@ import {
 import {
   closingTargets,
   lateListingSentence,
+  listingsOutrunCount,
   measuredPaceText,
   nearestPaceGap,
   paceCondition,
@@ -344,6 +345,8 @@ function AirlineSection({ a }: { a: AirlineInstallRate }) {
             <MonthlyInstallsBars stats={stats} accent={a.accentColor} />
             <p className="mt-2 text-xs text-muted">
               An aircraft counts in the month it joined our list.
+              {listingsOutrunCount(stats) &&
+                " A finished year keeps the aircraft that have left our count since."}
               {stats.quietSince && ` ${quietListSentence(stats.quietSince)}`}
               {partlyByType(AIRLINES[a.code]) &&
                 " Left out are the ones we count by aircraft type, which have no such date, and the ones that came with a list's first import."}
