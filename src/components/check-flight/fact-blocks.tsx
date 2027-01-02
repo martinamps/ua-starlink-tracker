@@ -152,6 +152,8 @@ export function FlightFactBlocks({
                       </>
                     ) : null}
                     .{together}
+                    {modelled &&
+                      " A check reads the plane as it was that day, and we don't check every flight."}
                   </>
                 )}
               </p>

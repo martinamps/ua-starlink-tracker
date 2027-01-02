@@ -55,7 +55,7 @@ describe("the planner's order in words", () => {
 
   test("the planner page names all three", async () => {
     expect(readableText(await read("/route-planner"))).toContain(
-      "Nonstops first, then connections by Starlink odds, stops and trip length."
+      "Nonstops first, then connections by share of flying time on Starlink, stops and trip length."
     );
   });
 

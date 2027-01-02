@@ -31,6 +31,7 @@ import {
   byPublishedCount,
   countingMethodSentences,
   figureDatesNote,
+  listedLead,
   ownCountAsOf,
   ownCountSourced,
   publishedCount,
@@ -54,6 +55,19 @@ const AIRSPACE_STUDY =
   "https://pulse.internetsociety.org/en/blog/2026/11/measuring-starlink-aviation-around-the-world/";
 const SEOUL_LONDON_REPORT =
   "https://www.headforpoints.com/2026/11/22/starlink-in-flight-wifi-is-amazing-until-you-fly-over-china-or-india/";
+
+/**
+ * Airlines we don't track whose own published count is above `count`, most
+ * first. The ranking answer went from Alaska to Hawaiian's 42 and named none
+ * of them, while /airlines gave Emirates 84. A count only a third party gives
+ * is left to that list, which has room to credit it.
+ */
+function statedCountsAbove(count: number) {
+  return AIRLINE_FACTS.flatMap((entry) => {
+    const lead = entry.trackedCode ? null : listedLead(entry);
+    return lead && !lead.reportedBy && lead.count > count ? [{ entry, lead }] : [];
+  }).sort((a, b) => b.lead.count - a.lead.count);
+}
 
 /** Airlines at one stage, by the stage the /airlines list shows (factsStage),
  * so this answer never files an airline under a stage its own row doesn't. */
@@ -419,6 +433,11 @@ export const content: AirlineContent = {
         const ownFigure = names("airline");
         const summed = names("type-sum");
         const unranked = names("type");
+        const others = statedCountsAbove(
+          Math.min(...[top, ...rest].flatMap(({ published: p }) => ("count" in p ? [p.count] : [])))
+        ).map(
+          ({ entry, lead }) => `${entry.shortName} has ${fmt(lead.count)} (${ownCountAsOf(lead)})`
+        );
         return (
           <p>
             {top.name}, with <StatInline>{figure(top)}</StatInline>
@@ -432,7 +451,13 @@ export const content: AirlineContent = {
                 )
               </>
             ) : null}
-            . {rest.length > 0 && <>Next: {list(rest.map((r) => `${r.name} (${figure(r)})`))}. </>}
+            .{" "}
+            {rest.length > 0 && (
+              <>
+                Next among the airlines we track:{" "}
+                {list(rest.map((r) => `${r.name} (${figure(r)})`))}.{" "}
+              </>
+            )}
             {ownFigure.length > 0 && (
               <>
                 {list(ownFigure)} {ownFigure.length === 1 ? "is" : "are"} counted by aircraft type
@@ -450,7 +475,16 @@ export const content: AirlineContent = {
             {unranked.length > 0 && (
               <>
                 {list(unranked)} {unranked.length === 1 ? "is" : "are"} counted by aircraft type and{" "}
-                {unranked.length === 1 ? "has" : "have"} no figure to rank.
+                {unranked.length === 1 ? "has" : "have"} no figure to rank.{" "}
+              </>
+            )}
+            {others.length > 0 && (
+              <>
+                We don't track every airline. By their own counts, {list(others)}. The{" "}
+                <a href="/airlines" className={LINK}>
+                  full list
+                </a>{" "}
+                has the rest.
               </>
             )}
           </p>

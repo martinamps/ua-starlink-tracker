@@ -685,6 +685,29 @@ function loggedTypes(days: readonly RouteFlightLeg[]): string[] {
     .map(([name]) => name);
 }
 
+/** Days back a dated departure time is still worth showing. */
+const LAST_TIME_DAYS = 30;
+
+/**
+ * "was 11:05 AM on Dec 24": the newest departure time on record for a number
+ * the log's week has none for, always with its day. Some planes, most often
+ * 757s, we see flying a route without their schedule, so UA2480 stood on the
+ * San Francisco to Newark list with no time to choose it by.
+ */
+function lastTimeKept(
+  reader: ScopedReader,
+  fn: string,
+  origin: string,
+  destination: string,
+  zone: string | undefined,
+  nowSec: number
+): string | null {
+  const from = isoDateDaysAgo(LAST_TIME_DAYS, nowSec);
+  const last = reader.getPastFlightLeg(fn, origin, destination, from);
+  if (!zone || !last) return null;
+  return `was ${zonedClock(last.departure_time, zone)} on ${monthDay(zonedIsoDate(last.departure_time, zone))}`;
+}
+
 /** What a row is ranked on: the assigned plane when there is one, else the odds. */
 export function rankOdds(r: RouteFlightRow): number {
   const a = r.assignment;
@@ -814,7 +837,7 @@ export function buildRouteFlightBoard(
     const departureLabel = notSeenSince
       ? `${stopped?.mayReturn ? MAY_RETURN : "not seen since"} ${monthDay(notSeenSince)}`
       : !newest
-        ? null
+        ? lastTimeKept(reader, fn, origin, destination, zone, nowSec)
         : days.length >= USUAL_TIME_DAYS
           ? `usually ${clock}`
           : newest.departure_time > nowSec

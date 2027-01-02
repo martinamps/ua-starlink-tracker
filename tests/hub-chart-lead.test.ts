@@ -200,6 +200,13 @@ describe("while Alaska's chart counts more than we name", () => {
     expect(pair).not.toContain("Shares are of each airline's whole fleet");
   });
 
+  // Its bars stopped in September beside "about 11 a month" on the chart.
+  test("the monthly bars say that the chart's other aircraft aren't among them", async () => {
+    const aside = "a month with none here can still have had installs.";
+    expect(await read(led, "/install-rate")).toContain(aside);
+    expect(await read(bare, "/install-rate")).not.toContain(aside);
+  });
+
   test("the detail page stops calling the figure our count", async () => {
     expect(await read(led, "/airlines/alaska")).not.toContain("This is our count today");
     expect(await read(bare, "/airlines/alaska")).toContain("This is our count today");

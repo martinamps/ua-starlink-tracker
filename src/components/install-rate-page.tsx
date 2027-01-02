@@ -366,6 +366,10 @@ function AirlineSection({ a }: { a: AirlineInstallRate }) {
               {stats.quietSince && ` ${quietListSentence(stats.quietSince)}`}
               {partlyByType(AIRLINES[a.code]) &&
                 " Left out are the ones we count by aircraft type, which have no such date, and the ones that came with a list's first import."}
+              {/* Five installs in September and none since stood beside "about 11 a month". */}
+              {a.chartLead &&
+                stats.chartCount &&
+                ` So are those on ${stats.chartCount.per}'s chart that no source names yet: a month with none here can still have had installs.`}
             </p>
             {stats.excludedDays.length > 0 && (
               <p className="mt-2 text-xs text-muted">

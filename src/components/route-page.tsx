@@ -43,6 +43,8 @@ interface RoutePageProps {
   /** Where no nonstop is likely: the types they fly, with each type page's
    * count (app.ts routeTypeCounts). */
   typeCounts?: RouteTypeCount[];
+  /** The nonstops fly types typeCounts has no room for. */
+  moreTypes?: boolean;
   pageLinks?: Link[];
   currentPath?: string;
 }
@@ -107,10 +109,14 @@ export interface RouteTypeCount {
  * It comes after the phone's own "None is likely" (PhoneConnections): read
  * before it, a type with many Starlink planes seems to deny that line.
  */
-function RouteTypeCounts({ types, one }: { types: RouteTypeCount[]; one: boolean }) {
+function RouteTypeCounts({
+  types,
+  one,
+  more,
+}: { types: RouteTypeCount[]; one: boolean; more: boolean }) {
   return (
     <p className="relative mx-auto -mt-3 mb-6 max-w-2xl text-center text-sm text-secondary text-pretty">
-      {one ? "This nonstop flies the " : "These nonstops fly the "}
+      {`${one ? "This nonstop" : "These nonstops"} ${more ? "mostly " : ""}${one ? "flies" : "fly"} the `}
       {types.map((t, i) => (
         <Fragment key={t.href}>
           {i > 0 && (i === types.length - 1 ? (types.length > 2 ? ", and " : " and ") : ", ")}
@@ -375,6 +381,7 @@ export default function RoutePage({
   airportLinks = [],
   outlook = null,
   typeCounts = [],
+  moreTypes = false,
   pageLinks,
   currentPath,
 }: RoutePageProps) {
@@ -389,7 +396,11 @@ export default function RoutePage({
       <PageHeader title={`Which ${pair} flights have Starlink?`} dek={lead ?? undefined} />
       <PhoneConnections board={board} href={plannerHref} />{" "}
       {typeCounts.length > 0 && (
-        <RouteTypeCounts types={typeCounts} one={stillFlying(board).flights.length === 1} />
+        <RouteTypeCounts
+          types={typeCounts}
+          one={stillFlying(board).flights.length === 1}
+          more={moreTypes}
+        />
       )}{" "}
       <RouteFlightsSection
         board={board}

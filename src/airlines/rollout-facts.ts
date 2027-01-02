@@ -254,6 +254,11 @@ export interface AirlineFactsEntry {
   negative?: "chose" | "unannounced";
   /** not_starlink only: what the airline chose or runs instead. */
   insteadOf?: string;
+  /** not_starlink only: the Wi-Fi it does have now, in one dated sentence
+   * from a fact here, where the headline's "No" was read as no Wi-Fi at all
+   * (Delta). Shown under the headline, and kept out of the summary, which
+   * search results show. */
+  wifiNow?: string;
   /** announced only, where a fact here reports a trial aircraft flying
    * Starlink: the words that bound "we hold no report of an aircraft flying
    * with it" so it stays true beside that fact ("beyond the trial it began in
@@ -3889,6 +3894,8 @@ export const AIRLINE_FACTS: AirlineFactsEntry[] = [
     headline: "Does Delta Have Starlink? No — It Chose Amazon Leo",
     insteadOf:
       "Amazon Leo (LEO satellites), with installs announced to begin in 2028; free Viasat/Hughes-powered Delta Sync Wi-Fi for SkyMiles members meanwhile",
+    wifiNow:
+      "Delta does have Wi-Fi: free for SkyMiles members, on over 95% of its aircraft as of October 21, 2026.",
     summary:
       "Delta chose Amazon Leo, and said on March 31, 2026 that installs on an initial 500 aircraft would begin in 2028; Amazon said the same day that Leo Wi-Fi would be free for SkyMiles members. Until Leo arrives, Delta Sync Wi-Fi runs on Viasat and Hughes.",
     facts: [

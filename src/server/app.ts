@@ -309,6 +309,7 @@ import {
   routePageIndexable,
 } from "../api/route-flights";
 import { routeNextFor } from "../api/route-next";
+import { withTypesFlown } from "../api/types-seen";
 import { clientScriptResponse } from "../client/bundle";
 import {
   type AnswerContext,
@@ -7932,6 +7933,7 @@ const checkFlightPage: Handler = async (ctx) => {
           now,
           asked
         );
+    const aircraftTypes = withTypesFlown(facts.aircraftTypes, listed);
     const said = await daySaid(
       facts.days ? openLines(facts, legOdds, now) : [],
       (next) => nextFlightAsk(cfg, fn, next, facts.unfinishedTypes ?? [], now),
@@ -7952,11 +7954,12 @@ const checkFlightPage: Handler = async (ctx) => {
         flight: {
           ...priced,
           ...(Object.keys(said).length > 0 ? { daySaid: said } : {}),
-          aircraftTypeLinks: aircraftTypeLinks(ctx, facts.aircraftTypes),
+          aircraftTypes,
+          aircraftTypeLinks: aircraftTypeLinks(ctx, aircraftTypes),
           airportLinks: flightAirportLinks(ctx, facts.routes),
           // The type seen on the number most recently: what the next one is likeliest to be.
-          typeOutlook: facts.aircraftTypes[0]
-            ? typeOutlookRef(ctx, reader, cfg, normalizeAircraftType(facts.aircraftTypes[0]))
+          typeOutlook: aircraftTypes[0]
+            ? typeOutlookRef(ctx, reader, cfg, normalizeAircraftType(aircraftTypes[0]))
             : null,
           latestFlights: listed,
           covers,
@@ -8688,18 +8691,30 @@ const MAX_ROUTE_TYPE_COUNTS = 4;
 
 /**
  * Where no nonstop on a board is likely to have Starlink, the types they fly,
- * in the board's order, each with its type page's count: the reason the
- * answer is "none" (757 0 of 61, 777 8 of 96). A type with no page here is
- * left out. Where one's count is the airline's own figure, which stays on its
+ * each nonstop's usual one before any second one and both in the board's
+ * order (in the board's order alone, five types on SFO to EWR cut off the 777
+ * that is the usual one of three nonstops), each with its type page's count:
+ * the reason the answer is "none" (757 0 of 61, 777 8 of 96). A type with no
+ * page here is left out. Where one's count is the airline's own figure, which stays on its
  * page beside its source, no type is named: the 737-800's 0 of 59 alone would
  * answer for the nonstop on a 737 MAX 9, 24 of whose 80 have it.
  */
-function routeTypeCounts(ctx: RequestContext, listed: RouteFlightBoard): RouteTypeCount[] {
+function routeTypeCounts(
+  ctx: RequestContext,
+  listed: RouteFlightBoard
+): { typeCounts: RouteTypeCount[]; moreTypes: boolean } {
+  const none = { typeCounts: [], moreTypes: false };
   const board = stillFlying(listed);
   // "These nonstops fly the 757" is last month's planes where some now fly another.
-  if (!noLikelyNonstop(board) || listed.odds_note) return [];
+  if (!noLikelyNonstop(board) || listed.odds_note) return none;
+  const typesAt = (i: number) => board.flights.flatMap((f) => f.aircraft_types.slice(i, i + 1));
+  const places = Math.max(0, ...board.flights.map((f) => f.aircraft_types.length));
   const families = [
-    ...new Set(board.flights.flatMap((f) => f.aircraft_types.map(normalizeAircraftType))),
+    ...new Set(
+      Array.from({ length: places }, (_, i) => typesAt(i))
+        .flat()
+        .map(normalizeAircraftType)
+    ),
   ];
   const answers = servedAircraftAnswers(ctx, (def) => families.includes(def.family));
   const counts: RouteTypeCount[] = [];
@@ -8707,7 +8722,7 @@ function routeTypeCounts(ctx: RequestContext, listed: RouteFlightBoard): RouteTy
     const served = answers.find((a) => a.def.family === family);
     if (!served || served.data.total === 0) continue;
     const starlink = served.answer.perAirline ? null : answerStarlinkCount(served.answer);
-    if (starlink === null) return [];
+    if (starlink === null) return none;
     counts.push({
       short: served.def.short,
       href: `/fleet/${served.def.slug}`,
@@ -8715,7 +8730,10 @@ function routeTypeCounts(ctx: RequestContext, listed: RouteFlightBoard): RouteTy
       total: served.data.total,
     });
   }
-  return counts.slice(0, MAX_ROUTE_TYPE_COUNTS);
+  return {
+    typeCounts: counts.slice(0, MAX_ROUTE_TYPE_COUNTS),
+    moreTypes: counts.length > MAX_ROUTE_TYPE_COUNTS,
+  };
 }
 
 const PLANNER_CHOICE: PageLink[] = [{ href: "/route-planner", label: "Open the route planner" }];
@@ -8896,7 +8914,7 @@ const routePlannerPage: Handler = (ctx) => {
         reverseLinkable,
         airportLinks,
         outlook: routeOutlookView(ctx, cfg, parsed.origin, parsed.destination),
-        typeCounts: routeTypeCounts(ctx, board),
+        ...routeTypeCounts(ctx, board),
       }
     );
   }
