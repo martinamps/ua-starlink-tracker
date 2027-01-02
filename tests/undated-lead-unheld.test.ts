@@ -1767,6 +1767,26 @@ describe("unheldDeparturesBefore", () => {
     ).toEqual(["DEN>EWR 2026-12-04"]);
   });
 
+  test("no time is read from a leg the number is off, unless it is down to fly it that day", () => {
+    const today = sec("2026-12-04T20:00:00Z");
+    const before = {
+      now,
+      leadDeparture: sec("2026-12-06T02:00:00Z"),
+      held: [],
+      off: (l: { destination: string }) => l.destination === "IAD",
+    };
+    const named = (known: ReturnType<typeof leg>[]) =>
+      unheldDeparturesBefore({ ...before, known }).map((u) => `${u.destination} ${u.date}`);
+    const old = leg("DEN", "IAD", today - DAY);
+    expect(named([old])).toEqual([]);
+    // Its new leg from there is, though last flown longer ago.
+    expect(named([old, leg("DEN", "EWR", today - 2 * DAY)])).toEqual([
+      "EWR 2026-12-04",
+      "EWR 2026-12-05",
+    ]);
+    expect(named([old, leg("DEN", "IAD", today)])).toEqual(["IAD 2026-12-04"]);
+  });
+
   test("airports the number has left on one same day are one route, through a chain of days", () => {
     const lead = sec("2026-12-05T02:00:00Z");
     const known = [

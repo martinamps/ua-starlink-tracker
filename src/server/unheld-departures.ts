@@ -42,6 +42,7 @@ import type { AssignedDeparture, UnheldDeparture } from "../components/check-fli
 import { zonedMinutes } from "../components/ui/format";
 import type { ScopedReader } from "../database/reader";
 import { DEPARTURE_WINDOW_SEC } from "../database/sql/windows";
+import { offLegOn } from "../scripts/starlink-predictor";
 import { toIata } from "../utils/airport-code";
 import { airportTimezone, localDateISO, zonedWallTimeSec } from "../utils/airport-tz";
 
@@ -149,6 +150,8 @@ function routesOf(days: Map<number, Set<string>>): (airport: string) => string {
  * `asked`: the leg the page was asked about, when it was.
  * `earlier`: the airports the number left on days before `known` reaches:
  * they say which route a day flew, and no time is read from them.
+ * `off`: whether the number is off that leg on a date. No time is read from it
+ * then, so a route it has left is not expected beside the one it flies now.
  * An airport's day with nothing held, from now to the lead departure's, is
  * expected when the airport is on that day's route (see the file's header),
  * at the clock time of its nearest known day, and is returned when that time
@@ -165,6 +168,7 @@ export function unheldDeparturesBefore(q: {
   cancelled?: readonly CancelledDeparture[];
   asked?: (d: DepartureTime) => boolean;
   earlier?: readonly DepartureDay[];
+  off?: (leg: { origin: string; destination: string }, date: string) => boolean;
 }): UnheldDeparture[] {
   const heldDays = originDays(q.held);
   const heldDates = new Set([...heldDays].map((k) => k.slice(k.indexOf("|") + 1)));
@@ -258,6 +262,7 @@ export function unheldDeparturesBefore(q: {
       for (const [knownDay, at] of days) {
         const gap = Math.abs(knownDay - day);
         if (gap > REFERENCE_MAX_DAYS) continue;
+        if (knownDay !== day && q.off?.({ origin, destination: at.destination }, date)) continue;
         const best = ref === null ? Number.POSITIVE_INFINITY : Math.abs(ref.day - day);
         // The schedule still to fly is newer word than a day already flown.
         if (gap < best || (gap === best && ref !== null && knownDay > ref.day)) {
@@ -402,6 +407,8 @@ export function unheldBeforeLead(
     held: [...slots.filter((s) => !isPassed(s)), ...sighted, ...justLeft],
     named: standing.filter((l) => !l.starlink).map(fromLog),
     cancelled,
+    off: ({ origin, destination }, date) =>
+      offLegOn(reader, flightNumber, `${origin}-${destination}`, date, now),
   })
     .filter((u) => lead || u.cancelled)
     .slice(0, UNHELD_MAX);
