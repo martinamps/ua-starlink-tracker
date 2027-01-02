@@ -30,7 +30,7 @@
     "preview-hosts": "bun run build:css && PLAYWRIGHT_BROWSERS_PATH=./do_not_commit/playwright-browsers bun scripts/preview-hosts.ts",
     "reset-flights": "bun run src/scripts/reset-flight-checks.ts",
     "pretest": "bun run build:css",
-    "test": "bun test tests/",
+    "test": "bun test tests/ --parallel=3 --no-isolate",
     "test:setup": "bash scripts/test-setup.sh",
     "wifi-patch": "bun run src/scripts/verified-wifi-patch.ts",
     "lint": "biome check .",

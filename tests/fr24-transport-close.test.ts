@@ -19,9 +19,11 @@
  */
 
 import { afterAll, afterEach, beforeAll, beforeEach, expect } from "bun:test";
-import { existsSync, readFileSync, readdirSync } from "node:fs";
+import { existsSync, mkdtempSync, readFileSync, readdirSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { type Browser, type BrowserContext, type Route, chromium } from "playwright";
+import { chromium as stealthy } from "playwright-extra";
 import { closeFR24Transport, fr24Fetch } from "../src/api/fr24-browser-transport";
 import { sleep } from "../src/utils/sleep";
 import { browserDescribe, test } from "./browser";
@@ -129,9 +131,19 @@ let vendorFails = false;
 let vendorHangs = false;
 
 // Playwright's profile and artifacts folders, and the stealth plugin's
-// profile, which its own "disconnected" listener deletes.
+// profile, which its own "disconnected" listener deletes. They are looked for
+// in a temp folder of this file's own: test files run beside each other, and
+// the browsers of another come and go in the machine's.
+const machineTemp = process.env.TMPDIR;
+let ownTemp: string;
+/** The stealth plugin reads the temp folder once, and an earlier file of this process may have loaded it. */
+function stealthTempIn(folder: string): void {
+  for (const { name, opts } of stealthy.plugins.list) {
+    if (name === "user-data-dir") opts.folderPath = folder;
+  }
+}
 const BROWSER_TEMP = /^(playwright[_-]|puppeteer_dev_profile-)/;
-const browserTemp = () => readdirSync(tmpdir()).filter((name) => BROWSER_TEMP.test(name));
+const browserTemp = () => readdirSync(ownTemp).filter((name) => BROWSER_TEMP.test(name));
 let tempBefore = new Set<string>();
 const tempLeft = () => browserTemp().filter((name) => !tempBefore.has(name));
 
@@ -159,6 +171,10 @@ const chromiumChildren = () =>
   processes().filter((p) => p.ppid === process.pid && /chrom|headless/i.test(p.args));
 
 beforeAll(() => {
+  // A short name: Chromium keeps a socket in there, whose path may have 107 characters.
+  ownTemp = mkdtempSync(join(tmpdir(), "fr24-"));
+  process.env.TMPDIR = ownTemp;
+  stealthTempIn(ownTemp);
   browserType.launch = async function (this: unknown, ...args: unknown[]) {
     const before = new Set(chromiumChildren().map((p) => p.pid));
     const browser = await launchUnderGuard.apply(this, args);
@@ -166,6 +182,12 @@ beforeAll(() => {
     if (born.length !== 1) {
       await browser.close().catch(() => {});
       throw new Error(`expected one new Chromium, found ${born.length}`);
+    }
+    if (!browserTemp().some((name) => name.startsWith("puppeteer_dev_profile-"))) {
+      await browser.close().catch(() => {});
+      throw new Error(
+        `the stealth plugin's profile is not in ${ownTemp}: one left would go unseen`
+      );
     }
     // A route added after the guard's own is asked first, so the vendor's
     // address never reaches the guard, nor the network.
@@ -218,11 +240,15 @@ afterEach(async () => {
   }
   launched.length = 0;
   await closeBrowser(undefined);
-  expect(tempLeft(), `temp folders left in ${tmpdir()}`).toEqual([]);
+  expect(tempLeft(), `temp folders left in ${ownTemp}`).toEqual([]);
 }, 15_000);
 
 afterAll(() => {
   browserType.launch = launchUnderGuard;
+  if (machineTemp === undefined) Reflect.deleteProperty(process.env, "TMPDIR");
+  else process.env.TMPDIR = machineTemp;
+  stealthTempIn(tmpdir());
+  rmSync(ownTemp, { recursive: true, force: true });
 });
 
 browserDescribe(import.meta.path, WHY_NOT, "closing the plane lookup's browser", () => {
