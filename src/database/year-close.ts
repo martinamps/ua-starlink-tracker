@@ -12,13 +12,7 @@ import type { Database } from "bun:sqlite";
 import { enabledAirlines } from "../airlines/registry";
 import { startedYears } from "../airlines/year-starts";
 import type { RecentInstall } from "../types";
-import {
-  type ClosedYear,
-  countedDay,
-  dailyAsClosed,
-  missedClose,
-  planesOfClosed,
-} from "../utils/closed-years";
+import { type ClosedYear, countedDay, dailyAsClosed, planesOfClosed } from "../utils/closed-years";
 import { DAY_CLOSE_WINDOW_SEC } from "../utils/day-counts";
 import type { DailyInstalls } from "../utils/install-rate";
 import { type ListedPlane, lastDayOf } from "../utils/month-account";
@@ -38,6 +32,7 @@ import {
   getInstallsOf,
   getMeta,
   getStarlinkPlanes,
+  getTailsListedBetween,
   getTotalCount,
   setMeta,
 } from "./database";
@@ -135,8 +130,8 @@ export interface MonthListings {
   closedYear: number | null;
   /** Of `listings`, those that no longer count. */
   left: string[];
-  /** Planes that missed the close of the year they are dated in: for a closed
-   * month those dated in it, which `listings` leaves out; for the month after
+  /** Planes that missed the close of the year they were listed in: for a closed
+   * month those listed in it, which `listings` leaves out; for the month after
    * the close those it takes in, dated by its first day. */
   late: string[];
 }
@@ -145,7 +140,6 @@ export function monthListings(db: Database, airline: string, month: string): Mon
   const closed = closedYears(db, airline);
   const from = `${month}-01`;
   const to = lastDayOf(month);
-  const dated = getInstallsBetween(db, airline, from, to);
   const at = closed.findIndex((c) => month.startsWith(`${c.year}-`));
   if (at >= 0) {
     const planes = planesOfClosed(closed, at);
@@ -172,19 +166,27 @@ export function monthListings(db: Database, airline: string, month: string): Mon
       planes: (closed[at]?.planes ?? []).map(asListed),
       closedYear,
       left: inMonth.map((p) => p.tail).filter((t) => !now.has(t)),
-      late: dated.map((r) => r.TailNumber).filter((t) => !closed[at]?.days.has(t)),
+      late: getTailsListedBetween(db, airline, from, to).filter((t) => !closed[at]?.days.has(t)),
     };
   }
   const planes = yearPlanes(db, airline);
-  const late = planes.filter((p) => missedClose(p, closed) && countedDay(p, closed) === from);
-  const lateRows = getInstallsOf(
-    db,
-    airline,
-    late.map((p) => p.tail)
-  ).map((r) => ({ ...r, DateFound: from }));
+  // By the day each was listed: one that joined the count after the close is
+  // dated by its joining, and its own date no longer says it was late.
+  const lastClose = closed.find((c) => from === `${c.year + 1}-01-01`);
+  const listedByClose = new Set(
+    lastClose ? getTailsListedBetween(db, airline, "", `${lastClose.year}-12-31`) : []
+  );
+  const late = new Set(
+    planes
+      .filter((p) => listedByClose.has(p.tail) && countedDay(p, closed) === from)
+      .map((p) => p.tail)
+  );
+  const lateRows = getInstallsOf(db, airline, [...late]).map((r) => ({ ...r, DateFound: from }));
   // One listed anew since a copy that holds it is counted there.
-  const joined = dated.filter(
-    (r) => (countedDay({ tail: r.TailNumber, day: r.DateFound }, closed) ?? "") >= from
+  const joined = getInstallsBetween(db, airline, from, to).filter(
+    (r) =>
+      !late.has(r.TailNumber) &&
+      (countedDay({ tail: r.TailNumber, day: r.DateFound }, closed) ?? "") >= from
   );
   return {
     listings: [...lateRows, ...joined],

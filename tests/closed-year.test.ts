@@ -275,6 +275,49 @@ describe("2026, once it is over", () => {
   });
 });
 
+test("a plane that joins the count after the close is named by the month it was listed in", async () => {
+  const db = closedYear();
+  const joins = (at: string, ...tails: string[]) => {
+    setSystemTime(new Date(at));
+    uncount(db, tails, "Starlink");
+    settleCountedDates(db);
+  };
+  const pageOf = async (month: string) =>
+    (await bodyOf(createApp(db), `/timeline/${month}`, UA)).text;
+  const dated = (tail: string) =>
+    db.query("SELECT DateFound AS day FROM starlink_planes WHERE TailNumber = ?").get(tail);
+  // Dated by the day each joined, which is no day of the month it was listed in.
+  joins("2027-01-01T23:45:00Z", "N756LT");
+  joins("2027-01-20T12:00:00Z", "N751LT");
+  expect([dated("N756LT"), dated("N751LT")]).toEqual([
+    { day: "2027-01-01" },
+    { day: "2027-01-20" },
+  ]);
+  setSystemTime(new Date("2027-02-10T09:00:00Z"));
+  setMeta(db, "lastUpdated", "2027-02-10T08:30:00Z", "UA");
+
+  const december = words(await pageOf("2026-12"));
+  // N753LT is listed in December too, and still isn't counted.
+  expect(december).toContain(
+    "Not in the figures: N756LT, listed in December 2026 but not in our count when 2026 closed."
+  );
+  expect(december).toContain(
+    `${added(11)} United aircraft we listed with Starlink in December 2026 were counted`
+  );
+  expect(december).toMatch(new RegExp(`listed by December 31\\s*${CLOSED}\\b`));
+  expect(words(await pageOf("2026-11"))).toContain(
+    "Not in the figures: N751LT, listed in November"
+  );
+
+  // January has both, once each, and says whose listing is older than its date.
+  const january = await pageOf("2027-01");
+  expect(words(january)).toContain(
+    "N756LT was listed before 2026 closed but not in our count then, so it is dated January 1 here."
+  );
+  expect(january.match(/<tr id="[^"]+"/g)?.sort()).toEqual(['<tr id="N751LT"', '<tr id="N756LT"']);
+  db.close();
+});
+
 test("a month read on a listing that one plane stands on says so in the singular", async () => {
   const db = closedYear();
   newYear(db);
