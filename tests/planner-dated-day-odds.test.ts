@@ -517,6 +517,27 @@ describe("a date ahead: planner, itinerary tool and board count the installs by 
     expect(text).toContain(`odds for ${ahead}, with the Starlink installs expected by then`);
   });
 
+  test("past three weeks it says how many of the installs the odds count", async () => {
+    const said = async (date: string) =>
+      (
+        await mcpTool(app, UA, "plan_starlink_itinerary", {
+          origin: "LAX",
+          destination: "ORD",
+          date,
+        })
+      ).text;
+    expect(await said(day(21))).toContain(
+      `odds for ${day(21)}, with the Starlink installs expected`
+    );
+    for (const date of [day(22), day(165)]) {
+      const text = await said(date);
+      expect(text).toContain(
+        `odds for ${date}, with the next 3 weeks of Starlink installs and none after`
+      );
+      expect(text).not.toContain("expected by then");
+    }
+  });
+
   test("the dated board's rows read the same figure; today's board reads today's", () => {
     const dated = buildRouteFlightBoard(AIRLINES.UA, reader, "LAX", "SFO", {
       date: ahead,
