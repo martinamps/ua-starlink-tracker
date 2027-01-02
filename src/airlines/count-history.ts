@@ -100,6 +100,13 @@ export const EARLIER_COUNTS: Readonly<Record<string, readonly EarlierCount[]>> =
       fact: { asOf: "2026-05-08", opens: "ZIPAIR announced that it had finished fitting" },
     },
   ],
+  "gulf-air": [
+    {
+      count: 6,
+      by: "report",
+      fact: { asOf: "2026-09-03", opens: "TradeArabia reported on September 3, 2026" },
+    },
+  ],
 };
 
 export interface CountPoint {
