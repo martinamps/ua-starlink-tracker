@@ -98,7 +98,6 @@ describe("which seen exits are likely", () => {
       shop_exit_family: "B737-MAX9",
       read_starlink_at: null,
     });
-    expect(likelyShopExitOf(row)?.record).toBe("11 of 11");
     expect(getStarlinkPlanes(db, ["UA"]).map((p) => p.TailNumber)).not.toContain("N37701");
     expect(getRecentInstalls(db, ["UA"], 50)).toEqual([]);
     expect(getListedNotCounted(db, "UA")).toEqual([]);
@@ -313,9 +312,9 @@ describe("the words", () => {
   });
 
   test("the records name each line and type that makes a plane likely", () => {
-    // Not Wichita's 737-800s: that line closed on 19 Dec 2026.
+    // Not Wichita's 737-800s: that line closed on 20 Dec 2026.
     expect(shopExitRecordsPhrase()).toBe(
-      "737 MAX 9s from Melbourne, FL: 11 of 11; 737 MAX 8s from Wichita, KS: 2 of 2"
+      "737 MAX 9s from Melbourne, FL: 20 of 21; 737 MAX 8s from Wichita, KS: 5 of 6"
     );
   });
 });
@@ -350,7 +349,7 @@ describe("the pages", () => {
       /N37721 737 MAX 9 Left the fit line MLB \(Melbourne, FL\) on UA3875 ?, \w{3} \d{1,2} · Not in our count · Shown until \w{3} \d{1,2}/
     );
     expect(panel).toContain("none is in our count, the tail list or any flight answer");
-    expect(panel).toContain("737 MAX 9s from Melbourne, FL: 11 of 11");
+    expect(panel).toContain("737 MAX 9s from Melbourne, FL: 20 of 21");
     // The page's figures are the ones it had without the plane.
     // Every figure on the page, the list aside, is the one it had without the plane.
     const start = body.indexOf("Likely Starlink, not counted yet");

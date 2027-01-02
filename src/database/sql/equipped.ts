@@ -98,32 +98,47 @@ export function isEquipped(e: TailEvidence): boolean {
 
 /**
  * The fit lines whose ferry departures count a listed United tail, by the
- * airport the ferry leaves and the jet's type, each with its record: of the
- * listed tails our flight data saw leave that line on a ferry number, 8 Nov
- * to 8 Dec 2026, while united.com still named the old provider, how many then
- * read Starlink. A pair with fewer clean cases, or none, waits for
- * united.com: Wichita's 737-900s went 1 of 2 (N32404 still read Thales a week
- * after its exit), and a line we have not measured counts nothing yet. The
- * station is where the ferry leaves, not the one the install pipeline names
- * for the tail: the pipeline named Wilmington, OH for both jets that left
- * Wichita on 7 Dec. A new line joins here once its own exits are measured;
- * the exits are kept whether they count or not (database/shop-exit.ts), so
- * the measure can be read from our own tables. A line that misses after it
- * joins is closed (closedAt), not dropped, so the counts it made and took
- * back keep their account: Wichita's 737-800s, 3 of 3 in the month measured,
- * then N12221 and N12238.
+ * airport the ferry leaves and the jet's type, each with its record
+ * (SHOP_EXIT_RECORD). A line joins on its first month, 8 Nov to 8 Dec 2026:
+ * Melbourne's 737 MAX 9s 11 of 11, Wichita's 737-800s 3 of 3 and 737 MAX 8s 2
+ * of 2. A pair with fewer clean cases, or none, waits for united.com:
+ * Wichita's 737-900s went 1 of 2 (N32404 still read Thales a week after its
+ * exit), and a line we have not measured counts nothing yet. The station is
+ * where the ferry leaves, not the one the install pipeline names for the
+ * tail: the pipeline named Wilmington, OH for both jets that left Wichita on
+ * 7 Dec. A new line joins here once its own exits are measured; the exits are
+ * kept whether they count or not (database/shop-exit.ts), so the measure can
+ * be read from our own tables.
+ *
+ * Nothing closes a line by itself: a person sets closedAt. One miss does not,
+ * since the site can be slower than our five days: Wichita's 737-800s were
+ * closed on their second in a row, N12221 and then N12238. A miss is a jet
+ * whose five days ran out while united.com answered us and named the old
+ * provider. One the site gave us no answer on is not.
+ *
+ * While united.com is silent no miss can be seen. Until it answers, two other
+ * signs take a miss's place: the community sheet drops a jet and does not list
+ * it again, or the progress workbook still has it in the shop or waiting to be
+ * verified when its five days are over. Two jets in a row, as they left the
+ * line, close it, whichever of the three each one shows. The five days are the
+ * count's own (shopExitEndSql): they run while the sheet can be read, and
+ * stand still while neither it nor united.com can. A list we could not read by
+ * then says nothing against a jet.
+ *
+ * A closed line keeps its row, so the counts it made and took back keep their
+ * account.
  */
 export const SHOP_EXIT_LINES: ReadonlyArray<{
   station: string;
   /** normalizeAircraftType's family. */
   family: string;
-  record: string;
+  record: { starlink: number; of: number };
   /**
    * Unix seconds: the line's exits count only where the ferry left before
-   * this. Set when a line's record breaks, so the exits it counted before
-   * keep their own account, a correction included, while a later exit is an
-   * unmeasured line's: it counts nothing, and is on no likely list, until our
-   * checks of united.com read Starlink on the jet.
+   * this. Set by hand when a line's record breaks (above), so the exits it
+   * counted before keep their own account, a correction included, while a later
+   * exit is an unmeasured line's: it counts nothing, and is on no likely list,
+   * until our checks of united.com read Starlink on the jet.
    */
   closedAt?: number;
   /**
@@ -136,7 +151,9 @@ export const SHOP_EXIT_LINES: ReadonlyArray<{
    */
   fitNote: boolean;
 }> = [
-  { station: "MLB", family: "B737-MAX9", record: "11 of 11", fitNote: true },
+  // Not Starlink: N27511, out on 20 Dec, listed, and Viasat on all four days
+  // we read it after.
+  { station: "MLB", family: "B737-MAX9", record: { starlink: 20, of: 21 }, fitNote: true },
   // Closed after two misses. N12221 left on UA3873 on 14 Dec and its count was
   // taken back on 19 Dec; N12238 left on the same flight number on 20 Dec at
   // 08:05Z, never read Starlink either, and was counted until 25 Dec. The
@@ -146,12 +163,26 @@ export const SHOP_EXIT_LINES: ReadonlyArray<{
   {
     station: "IAB",
     family: "B737-800",
-    record: "3 of 3",
+    record: { starlink: 3, of: 5 },
     closedAt: Date.UTC(2026, 11, 20, 12) / 1000,
     fitNote: false,
   },
-  { station: "IAB", family: "B737-MAX8", record: "2 of 2", fitNote: true },
+  // Not Starlink, and not a miss either: N37295, last read (as Viasat) 76 hours
+  // after our lookups first showed its ferry, on 22 Dec. N17596 took 87.
+  { station: "IAB", family: "B737-MAX8", record: { starlink: 5, of: 6 }, fitNote: true },
 ];
+
+/**
+ * The days SHOP_EXIT_LINES' records cover: of the listed tails our flight data
+ * saw leave the line on a ferry number while united.com still named the old
+ * provider, how many our checks read Starlink on by the last day. It ends on
+ * 25 Dec 2026 because united.com stopped answering our checks that day at
+ * 17:48 UTC, so no later exit can be scored. The pages give both days, so the
+ * figures stay true as they age. To carry a record on once the site answers,
+ * move the last day and both numbers together; tests/shop-exit-record.test.ts
+ * holds them to the planes, one by one.
+ */
+export const SHOP_EXIT_RECORD = { from: "2026-11-08", to: "2026-12-25" } as const;
 
 /** The lines whose exits count today: every line not closed. */
 export const OPEN_SHOP_EXIT_LINES = SHOP_EXIT_LINES.filter((l) => l.closedAt === undefined);
@@ -168,10 +199,12 @@ export const SHOP_EXIT_LISTING_SECS = 72 * 3600;
 /**
  * How long a shop-exit count stands, from the ferry's departure: the clock
  * starts when the jet leaves, not when our flight data first lists the
- * ferry, which was up to 1.6 days earlier. The slowest fit we can time,
- * N17306, read Starlink on united.com about 2.6 days after its ferry was due
- * out. Past it the count ends: a tail whose reads still name its old
- * provider is taken back, and one that has read Starlink stands on that read.
+ * ferry, which was up to 1.6 days earlier. The slowest fits we can time read
+ * Starlink on united.com 80, 87 and 102 hours after our lookups first showed
+ * the ferry (N17413, N17596, N17306). N17306's was put off and left 1.6 days
+ * after that, about 2.6 days before the read. Past the five days the count
+ * ends: a tail whose reads still name its old provider is taken back, and one
+ * that has read Starlink stands on that read.
  *
  * The five days are time in which the sheet or united.com could have confirmed
  * the jet. While neither can be read the clock stands (shopExitEndSql): their

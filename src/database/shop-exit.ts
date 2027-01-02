@@ -574,23 +574,17 @@ export interface LikelyShopExitColumns extends Partial<ShopExitColumns> {
 /**
  * A plane seen leaving a fit line that no list names, as a reader is told it:
  * the ferry, the day it leaves the likely list unless a list names it first
- * (on a counted exit's clock, shopExitEndsAt), the line's record,
- * and our first Starlink read since, if any. Every day is the fit line's own.
+ * (on a counted exit's clock, shopExitEndsAt), and our first Starlink read
+ * since, if any. Every day is the fit line's own.
  */
 export interface LikelyShopExit {
   exit: ShopExitFacts;
-  /** "11 of 11": the line and type's record in SHOP_EXIT_LINES. */
-  record: string | null;
   readStarlinkAt: number | null;
 }
 
 export function likelyShopExitOf(r: LikelyShopExitColumns): LikelyShopExit | null {
   const exit = exitFacts({ ...r, shop_exit_withdrawn_at: null });
-  if (!exit) return null;
-  const line = SHOP_EXIT_LINES.find(
-    (l) => l.station === exit.station && l.family === r.shop_exit_family
-  );
-  return { exit, record: line?.record ?? null, readStarlinkAt: r.read_starlink_at ?? null };
+  return exit ? { exit, readStarlinkAt: r.read_starlink_at ?? null } : null;
 }
 
 /** The likely row's days (YYYY-MM-DD), each the fit line's local day. */
@@ -616,11 +610,21 @@ export function likelyShopExitDays(
 
 /**
  * The lines whose exits make a plane likely, each with its record: "737 MAX 9s
- * from Melbourne, FL: 11 of 11; 737 MAX 8s from Wichita, KS: 2 of 2". A
- * closed line makes no plane likely, so it is left out.
+ * from Melbourne, FL: 20 of 21; 737 MAX 8s from Wichita, KS: 5 of 6". A
+ * closed line makes no plane likely, so it is left out. The figures cover
+ * SHOP_EXIT_RECORD's days, which the text around them has to give.
  */
 export function shopExitRecordsPhrase(): string {
   return OPEN_SHOP_EXIT_LINES.map(
-    (l) => `${aircraftName(l.family)}s from ${STATION_NAMES[l.station] ?? l.station}: ${l.record}`
+    (l) =>
+      `${aircraftName(l.family)}s from ${STATION_NAMES[l.station] ?? l.station}: ${l.record.starlink} of ${l.record.of}`
   ).join("; ");
+}
+
+/** Those records added up: how many planes, and on how many our checks read Starlink. */
+export function shopExitRecordTotal(): { starlink: number; of: number } {
+  return OPEN_SHOP_EXIT_LINES.reduce(
+    (t, { record }) => ({ starlink: t.starlink + record.starlink, of: t.of + record.of }),
+    { starlink: 0, of: 0 }
+  );
 }
