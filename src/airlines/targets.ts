@@ -78,6 +78,12 @@ export interface RolloutTargetDef {
    * Never typed here: rolloutTargets() reads it from the timeline fact that
    * has `figureFor` (rollout-facts.ts). */
   ownResult?: OwnResult;
+  /** What the airline has said of this target since its day, where it is no
+   * count for the day itself ("now 51% of our fleet", said three weeks later),
+   * which `ownResult` may not hold. Typed here. `words` finishes "Alaska said
+   * on Jan 21, 2027 that …", copied or restated from `source`. The row gives
+   * it in place of our "N to go". */
+  saidSince?: OwnResult;
 }
 
 // United's own newsroom (united.com/…/announcements/cision-*) blocks automated
