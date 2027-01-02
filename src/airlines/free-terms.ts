@@ -11,8 +11,8 @@
  * source that calls the service free and stops there is shown as silent.
  *
  * Left off on purpose: an airline with no held statement on price (the Indigo
- * Partners airlines), one whose announcement did not say (easyJet), one whose free Wi-Fi is not Starlink
- * (American today, Delta, ANA, LATAM).
+ * Partners airlines), one whose announcement did not say (easyJet), one whose
+ * free Wi-Fi is not Starlink (American today, Delta, LATAM).
  */
 
 import {
@@ -409,6 +409,16 @@ const DEFS: readonly FreeTermsDef[] = [
     facts: [
       "https://www.airtahitinui.com/en/news/corporate/starlink-free-ultra-high-speed-wi-fi-coming-soon-air-tahiti-nui",
     ],
+  },
+  {
+    slug: "ana",
+    access: "unstated",
+    // The exclusion stands here because a row with a start prints no limit.
+    freeFor:
+      "passengers in every cabin class on Boeing 787s fitted with Starlink, which leaves out the long-haul international 787-9s announced for Viasat",
+    need: null,
+    starts: "Beginning in 2028",
+    facts: ["https://www.ana.co.jp/group/en/pr/202612/20261225-1.pdf"],
   },
 ];
 

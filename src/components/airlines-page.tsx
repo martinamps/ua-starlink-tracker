@@ -611,9 +611,12 @@ export function FactsList({
   const stamp = factsStamp(entry);
   const facts = currentFacts(entry.facts);
   // A long list reads as a wall with the newest count no heavier than the
-  // first announcement: the newest rows stay open and the rest fold.
+  // first announcement: the newest rows stay open and the rest fold. A side
+  // note (where the service stops, say) never folds: no count replaces it.
   const folded =
-    facts.length > FOLD_OVER ? facts.slice(FOLD_KEEPS).filter((f) => !rowIds?.has(f)) : [];
+    facts.length > FOLD_OVER
+      ? facts.slice(FOLD_KEEPS).filter((f) => !f.sideNote && !rowIds?.has(f))
+      : [];
   const open = facts.filter((f) => !folded.includes(f));
   return (
     <Panel>

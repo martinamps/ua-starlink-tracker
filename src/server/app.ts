@@ -437,7 +437,7 @@ import { type AssetArchive, FINGERPRINTED_ASSET, assetArchive } from "./asset-ar
 
 import { startedYears, yearStart, yearStartTails } from "../airlines/year-starts";
 import { type HangarReplayData, REPLAY_PATH, replayDate, spanDays } from "../client/hangar-replay";
-import { type LegOdds, legsApart, usualLegOdds } from "../client/leg-odds";
+import type { LegOdds } from "../client/leg-odds";
 import { fittingPhrase } from "../components/fleet/pipeline";
 import { countSplit, homeHeadline, homeOffer } from "../components/home/headline";
 import type { HomeInAirData } from "../components/home/in-air";
@@ -6293,10 +6293,9 @@ function oddsLeg(
  * The odds of each leg of a number asked with no airport, in travel order, as
  * each leg's own page prints them. The page's one figure can't answer for legs
  * whose own are far apart: UA837 flies a 777 SFO-NRT and a 737 NRT-KHH, and its
- * 43% was the 737's. Beside odds for a date, only where they are (legsApart),
- * as sent or as a live lookup may leave them; the undated page also needs them
- * where it knows one leg's next plane (undatedLegs). Only for a number whose
- * odds come from its own flights.
+ * 43% was the 737's. Beside odds for a date the card opens on the legs where
+ * they are (legOddsTop), and lists them under its figure where they are not
+ * (legOddsHtml). Only for a number whose odds come from its own flights.
  */
 async function pageLegOdds(
   reader: ScopedReader,
@@ -6304,21 +6303,16 @@ async function pageLegOdds(
   flightNumber: string,
   leg: LegQuery | undefined,
   /** The page's own figure, and its date where it has one. */
-  one: { probability: number; n_observations: number; usual?: number } | null | undefined,
+  one: { n_observations: number } | null | undefined,
   date: string | null
 ): Promise<LegOdds[]> {
   if (!cfg.flightHistoryModel || leg || !one?.n_observations) return [];
   const now = unixNow();
-  const priced = await pricedLegs(reader, flightNumber, now, (l) =>
+  return pricedLegs(reader, flightNumber, now, (l) =>
     date
       ? legOddsOn(cfg, reader, date, flightNumber, l, now)
       : permalinkPrediction(reader, cfg, flightNumber, l)
   );
-  return !date ||
-    legsApart(one.probability, priced) ||
-    legsApart(one.usual ?? one.probability, usualLegOdds(priced))
-    ? priced
-    : [];
 }
 
 /**
@@ -7910,7 +7904,7 @@ const checkFlightPage: Handler = async (ctx) => {
     };
     const one = shown
       ? shown.verdict.kind === "prediction" && !flown
-        ? { ...shown.verdict.pred, usual: shown.verdict.unassigned?.usual }
+        ? shown.verdict.pred
         : null
       : facts.prediction;
     const legOdds = await pageLegOdds(reader, cfg, fn, legParse.leg, one, date);

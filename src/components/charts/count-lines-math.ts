@@ -93,10 +93,12 @@ export interface Variant {
   /** Plot height of the panel that holds everyone else, or everyone. */
   height: number;
   font: number;
+  /** Lines wear their short names where they have one (CountSeries.short). */
+  shortNames?: true;
 }
 
 export const VARIANTS = {
-  phone: { width: 288, apartHeight: 84, height: 208, font: 11 },
+  phone: { width: 288, apartHeight: 84, height: 208, font: 11, shortNames: true },
   tablet: { width: 600, apartHeight: 104, height: 240, font: 12 },
   desktop: { width: 1000, apartHeight: 120, height: 280, font: 12 },
 } as const satisfies Record<string, Variant>;
@@ -589,8 +591,9 @@ function layoutWith(
   };
 }
 
-export function chartLayout(series: readonly CountSeries[], variant: Variant): ChartLayout {
+export function chartLayout(all: readonly CountSeries[], variant: Variant): ChartLayout {
   const { width } = variant;
+  const series = variant.shortNames ? all.map((s) => ({ ...s, name: s.short ?? s.name })) : all;
   let { cramped, ...layout } = layoutWith(series, variant, width * MAX_NAME_ROOM);
   // A name carried above the plot starts right of its stem; where the usual
   // room at the right is too little for that, the dates give up more.

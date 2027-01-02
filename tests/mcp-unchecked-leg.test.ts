@@ -205,7 +205,8 @@ describe("check_flight on a date with a checked no and an unchecked tail", () =>
 
   test("one leg held twice tells its two planes apart by departure time", async () => {
     const { unchecked, rest } = claims(verdictLine((await check(UA, "UA466")).text));
-    const time = /LAX → ORD departing \d{4}-\d{2}-\d{2}T[\d:.]+Z/;
+    const time =
+      /LAX → ORD departing [A-Z][a-z]{2}, [A-Z][a-z]{2} \d{1,2}, \d{1,2}:\d{2} [AP]M P[SD]T/;
     expect(unchecked).toMatch(time);
     expect(rest).toMatch(time);
     expect(unchecked.match(time)?.[0]).not.toBe(rest.match(time)?.[0]);

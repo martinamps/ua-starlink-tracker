@@ -18,9 +18,12 @@
  * Left out on purpose: a count of one aircraft type on a day another type
  * also had Starlink (Emirates' "25 Boeing 777-300ER", its "33 Boeing 777 and
  * three A380s"), Alaska's and Hawaiian's per-type charts, a count with no
- * date of its own (Korean Air and Asiana's 42), and a count from months
- * before the first line begins where the airline has stated none since
- * (WestJet's 100th aircraft in October 2025, JSX's 40 in 2023).
+ * date of its own (Korean Air and Asiana's 42), a count that is or
+ * may be one airline's under a line for two (the four Korean Air began with,
+ * while Asiana had ten; its 15 of October 26, 2026, which it gave without
+ * saying whether Asiana's were among them), and a count from months before the
+ * first line begins where the airline has stated none since (WestJet's 100th
+ * aircraft in October 2025, JSX's 40 in 2023).
  */
 
 import { fmt, longDate } from "../components/ui/format";
@@ -86,11 +89,14 @@ export const EARLIER_COUNTS: Readonly<Record<string, readonly EarlierCount[]>> =
       fact: { asOf: "2026-11-19", opens: "Starlink Wi-Fi is now on 74 Emirates aircraft" },
     },
   ],
-  "korean-air": [
+  southwest: [
     {
-      count: 4,
-      by: "airline",
-      fact: { asOf: "2026-09-11", opens: "Korean Air said its free Starlink Wi-Fi would begin" },
+      count: 47,
+      by: "report",
+      fact: {
+        asOf: "2026-10-15",
+        opens: "Southwest Airlines expects to install Starlink on every aircraft",
+      },
     },
   ],
   zipair: [
@@ -115,6 +121,9 @@ export interface CountSeries {
   slug: string;
   /** The airline the counts are credited to, as its line is named. */
   name: string;
+  /** A shorter name for a phone's plot, where the whole one leaves the lines
+   * too little room. */
+  short?: string;
   /** Oldest first, one per day. Never empty. */
   points: CountPoint[];
 }
@@ -148,13 +157,22 @@ export function earlierCountFact(
 }
 
 /** The airline a count is credited to. An entry named for a group credits
- * its own airline, as its page does ("per Korean Air"), unless the count
- * says it is the group's or another brand's. */
+ * its own airline, as its page does ("per Korean Air"), unless its newest
+ * count says it is the group's or another brand's. A group's line leaves off
+ * a last "Airlines" ("Korean Air & Asiana"), since names share the plot with
+ * every line's marks. */
 function creditedName(entry: AirlineFactsEntry): string {
-  const of = entry.statedCount?.of;
-  if (of === "group") return entry.name;
+  const of = statedLead(entry)?.of;
+  if (of === "group") return entry.name.replace(/ Airlines$/, "");
   if (of && of !== entry.iata) return entry.brandCodes?.[of]?.name ?? entry.shortName;
   return entry.titleName ?? entry.shortName;
+}
+
+/** Each airline's name without "Air" or "Airlines", for a line several share:
+ * "Korean & Asiana". */
+function shortGroupName(entry: AirlineFactsEntry): string | undefined {
+  if (statedLead(entry)?.of !== "group") return undefined;
+  return entry.name.replace(/ Air(?:lines)?\b/g, "");
 }
 
 function pointsOf(entry: AirlineFactsEntry, earlier: readonly EarlierCount[]): CountPoint[] {
@@ -201,6 +219,8 @@ export function statedCountSeries(
 ): CountSeries[] {
   return entries.flatMap((entry) => {
     const points = pointsOf(entry, earlier[entry.slug] ?? []);
-    return points.length > 0 ? [{ slug: entry.slug, name: creditedName(entry), points }] : [];
+    if (points.length === 0) return [];
+    const short = shortGroupName(entry);
+    return [{ slug: entry.slug, name: creditedName(entry), ...(short ? { short } : {}), points }];
   });
 }

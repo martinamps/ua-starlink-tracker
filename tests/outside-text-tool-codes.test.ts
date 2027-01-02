@@ -56,7 +56,8 @@ afterAll(() => setAssignmentFetcher(null));
 
 describe("a stored departure's own values", () => {
   const PLAIN_TAIL = "N555ZZ";
-  const PLAIN_ARRIVAL = "LAX";
+  // No zone known, as the odd value has none: both arrive in UTC.
+  const PLAIN_ARRIVAL = "ZZ9";
 
   function seed(tail: string, arrival: string): Database {
     const db = makeFreshDb();

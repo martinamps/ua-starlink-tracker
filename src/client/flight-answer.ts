@@ -374,8 +374,8 @@ export interface AnswerContext {
    * may have, to another route (src/outlook/renumbering.ts), or for one whose
    * odds go by its other routes alone (offRouteNote); absent elsewhere. */
   movedNote?: string;
-  /** The legs' own odds of a number asked with no airport, in place of a
-   * forecast's one figure where they are far apart (legsApart); absent elsewhere. */
+  /** The legs' own odds of a number asked with no airport: in place of a
+   * forecast's one figure where they are far apart (legsApart), else under it. */
   legOdds?: LegOdds[];
   /** Beside a yes or no: the odds its body leaves out, of a leg at 0% or 100%. */
   legsAtEnds?: LegOdds[];
@@ -999,7 +999,7 @@ function lastReadHtml(r: NonNullable<DayLeg["lastRead"]>): string {
 }
 
 /** The leg's own page for the date. */
-const legHref = (l: DayLeg, ctx: AnswerContext) =>
+const legHref = (l: Pair, ctx: AnswerContext) =>
   `/check-flight/${encodeURIComponent(ctx.flightNumber)}/${encodeURIComponent(ctx.date)}?origin=${encodeURIComponent(l.origin)}&destination=${encodeURIComponent(l.destination)}`;
 
 /** "UA2213 also flies ORD → DCA on some days. If it does on Dec 26, the chance
@@ -1205,6 +1205,26 @@ export const routeNextLine = (ctx: AnswerContext, answer: RouteLineFor): string 
 /** A card's routeMiss, where its route line left one. */
 const missOf = (line: { miss?: RouteLineMiss } | null) =>
   line?.miss ? { routeMiss: line.miss } : {};
+
+/**
+ * Under a number's one figure (`shown`, as the headline prints it), where it is
+ * near enough to every leg's own to stand (legOddsTop draws them otherwise):
+ * each leg's figure, linked to its page. Nothing where they all print the same.
+ */
+function legOddsHtml(shown: string, body: CheckFlightBody, ctx: AnswerContext): string {
+  const legs = (ctx.legOdds ?? []).flatMap((l) =>
+    l.probability === null || cancelledLeg(l, body.cancelled_legs)
+      ? []
+      : { ...l, probability: l.probability }
+  );
+  if (legs.length < 2) return "";
+  if (legs.every((l) => flightLabel(l.probability, l.n_observations) === shown)) return "";
+  const items = legs.map(
+    (l) =>
+      `<li><a href="${esc(legHref(l, ctx))}" rel="nofollow" class="text-accent hover:underline">${esc(pairLabel(l))}</a>: ${esc(flightPhrase(l.probability, l.n_observations))}</li>`
+  );
+  return ` <div data-leg-odds class="mt-3"><h3 class="text-sm font-semibold text-primary">Each leg can fly a different plane</h3> <ul class="mt-1 space-y-1 text-sm text-secondary">${items.join(" ")}</ul></div>`;
+}
 
 /** Anchor of the calendar offer, for links from the undated flight page. */
 export const CALENDAR_OFFER_ID = "flight-calendar";
@@ -1519,6 +1539,14 @@ function dayLegsTop(
 const unknownLegs = (top: ReturnType<typeof dayLegsTop>) =>
   top?.unknown.length ? { unknownLegs: top.unknown } : {};
 
+const cancelledLeg = (
+  l: Pair,
+  cancelledLegs: readonly (Pair & { confirmed?: boolean })[] | undefined
+) =>
+  cancelledLegs?.find((c) =>
+    samePair({ origin: toIata(c.origin), destination: toIata(c.destination) }, l)
+  );
+
 /** A forecast's rows, each leg's own odds, where those are too far apart for
  * the number's one `figure`; else null. The calendar entry says the same. */
 export function legOddsRows(
@@ -1527,15 +1555,11 @@ export function legOddsRows(
   cancelledLegs: readonly (Pair & { confirmed?: boolean })[] = []
 ): LegAnswer[] | null {
   if (legs.length < 2) return null;
-  const off = (l: Pair) =>
-    cancelledLegs.find((c) =>
-      samePair({ origin: toIata(c.origin), destination: toIata(c.destination) }, l)
-    );
-  const flying = legs.filter((l) => !off(l));
+  const flying = legs.filter((l) => !cancelledLeg(l, cancelledLegs));
   if (!legsApart(figure, flying)) return null;
   return legs.map((l): LegAnswer => {
     const pair = { origin: l.origin, destination: l.destination };
-    const cancelled = off(l);
+    const cancelled = cancelledLeg(l, cancelledLegs);
     if (cancelled) return { ...pair, word: cancelled.confirmed ? "Cancelled" : "May be cancelled" };
     const { probability, n_observations } = l;
     if (probability === null) return { ...pair, word: "Not known" };
@@ -2178,7 +2202,7 @@ function answerCard(body: CheckFlightBody, ctx: AnswerContext): FlightAnswer {
   // A type rule's headline is the whole answer; the API's sentence would repeat it.
   const detail = typeRule
     ? ""
-    : `${top ? "" : probabilityBar(pred.probability, tone, n)} <p class="mt-3 text-sm text-secondary">${basis ? `${esc(basis)} ` : ""}${esc(note)}</p>${partner}`;
+    : `${top ? "" : probabilityBar(pred.probability, tone, n)} <p class="mt-3 text-sm text-secondary">${basis ? `${esc(basis)} ` : ""}${esc(note)}</p>${byPlanes && !top ? legOddsHtml(flightLabel(pred.probability, n), body, ctx) : ""}${partner}`;
   const next = typeRule ? null : routeLine(ctx, { odds: pred.probability });
   const moved =
     ctx.movedNote && byPlanes && !newNumber
