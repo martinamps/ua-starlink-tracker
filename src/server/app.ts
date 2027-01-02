@@ -786,6 +786,13 @@ import {
 } from "../api/tail-page";
 import { numbersLeft, unseenRoute } from "../api/unseen-route";
 import {
+  usualPlaneFor,
+  usualPlaneOn,
+  withUsualPlane,
+  withUsualPlaneLegs,
+  withUsualPlanes,
+} from "../api/usual-plane";
+import {
   type CheckAnyBody,
   type CheckAnyPrint,
   HUB_ANSWER_QUERY,
@@ -2707,7 +2714,9 @@ function planRouteAnswer(
     storedNo: plannerStoredNo(cfg, reader),
   });
   logSlowPlan(performance.now() - planStarted, from, to, day !== null, maxStops, plan);
-  const itineraries = plan.itineraries.map((it) => ({
+  // For the page and its API; the assistants' planner keeps the odds alone.
+  const trips = withUsualPlaneLegs(cfg, reader, plan.itineraries, day);
+  const itineraries = trips.map((it) => ({
     ...it,
     legs: it.legs.map((leg, i) => {
       const page = legPagePath(cfg, leg.flight_number, legDay(leg, i, day), leg.route);
@@ -2717,7 +2726,12 @@ function planRouteAnswer(
   // Additive: the nonstop every connection is measured against (null when the
   // pair's duration is unknowable, i.e. an airport outside the coordinate table),
   // as the plan itself read it.
-  const baseline = plan.baseline;
+  const { baseline: nonstop } = plan;
+  const nonstopUsual =
+    nonstop?.flight_number && !nonstop.starlink_unseen && !nonstop.on_date?.tail
+      ? usualPlaneOn(cfg, reader, nonstop.flight_number, { origin: from, destination: to }, day)
+      : null;
+  const baseline = nonstop && nonstopUsual ? { ...nonstop, usual_plane: nonstopUsual } : nonstop;
   // Additive: that flight numbers have moved by the date, where a flight shown
   // may be one of them. The page lists the pair's nonstops above the plan.
   const moved = plannedMoveNote(cfg, reader, day, plan.itineraries, () => [
@@ -6309,11 +6323,12 @@ async function pageLegOdds(
 ): Promise<LegOdds[]> {
   if (!cfg.flightHistoryModel || leg || !one?.n_observations) return [];
   const now = unixNow();
-  const priced = await pricedLegs(reader, flightNumber, now, (l) =>
+  const legs = await pricedLegs(reader, flightNumber, now, (l) =>
     date
       ? legOddsOn(cfg, reader, date, flightNumber, l, now)
       : permalinkPrediction(reader, cfg, flightNumber, l)
   );
+  const priced = withUsualPlanes(cfg, reader, flightNumber, legs, date, now);
   return !date ||
     legsApart(one.probability, priced) ||
     legsApart(one.usual ?? one.probability, usualLegOdds(priced))
@@ -7914,6 +7929,12 @@ const checkFlightPage: Handler = async (ctx) => {
         : null
       : facts.prediction;
     const legOdds = await pageLegOdds(reader, cfg, fn, legParse.leg, one, date);
+    // For the page's own body, not for its title, description or share picture.
+    const usualPlane =
+      !date && facts.prediction && !facts.unseenRoute
+        ? usualPlaneFor(cfg, reader, fn, legParse.leg, null)
+        : null;
+    const shownFacts = usualPlane ? { ...priced, leftNote: undefined, usualPlane } : priced;
     const rowFacts = flown ? {} : await legRowFacts(reader, cfg, dated);
     const now = unixNow();
     const covers = flightsCovered(reader, fn, facts.routes, now);
@@ -7935,7 +7956,10 @@ const checkFlightPage: Handler = async (ctx) => {
     const said = await daySaid(
       facts.days ? openLines(facts, legOdds, now) : [],
       (next) => nextFlightAsk(cfg, fn, next, facts.unfinishedTypes ?? [], now),
-      (next) => datedPageAnswer(cfg, reader, fn, next.date, { leg: unheldLeg(next) }),
+      async (next) => {
+        const day = await datedPageAnswer(cfg, reader, fn, next.date, { leg: unheldLeg(next) });
+        return day && withUsualPlane(cfg, reader, day);
+      },
       now
     );
     return renderSubPage(
@@ -7950,7 +7974,7 @@ const checkFlightPage: Handler = async (ctx) => {
       {
         ...(thin ? { noindex: true } : {}),
         flight: {
-          ...priced,
+          ...shownFacts,
           ...(Object.keys(said).length > 0 ? { daySaid: said } : {}),
           aircraftTypeLinks: aircraftTypeLinks(ctx, facts.aircraftTypes),
           airportLinks: flightAirportLinks(ctx, facts.routes),
@@ -7975,7 +7999,7 @@ const checkFlightPage: Handler = async (ctx) => {
         },
         ...(legOdds.length > 0 ? { legOdds } : {}),
         rowFacts,
-        dated,
+        dated: dated && !flown ? withUsualPlane(cfg, reader, dated) : dated,
         flown,
         ...(flownReports.length > 0 ? { flownReports } : {}),
         noticeKey: pageNoticeKey(ctx, dated),

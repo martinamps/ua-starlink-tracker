@@ -1,5 +1,6 @@
 import { type AircraftTiming, dateInvites } from "../../airlines/aircraft-timing";
 import { PARTNER_TOO, partnerOddsNote, partnerWifi } from "../../airlines/partner-numbers";
+import { UNLIKELY, usualPlaneWhy } from "../../client/usual-plane";
 import { unixNow } from "../../database/sql/windows";
 import type { AnswerKind } from "../../observability/view-words";
 import {
@@ -67,6 +68,16 @@ export function usualAnswer(flight: FlightFacts): UsualAnswer {
       tone: "neutral",
       kind: "unknown",
       basis: "none",
+    };
+  }
+  if (flight.usualPlane) {
+    return {
+      sentence: `${UNLIKELY}. ${usualPlaneWhy(fn, flight.usualPlane)}`,
+      figure: UNLIKELY,
+      caption: QUESTION,
+      tone: PROB_TIER_TONE.unlikely,
+      kind: "likely",
+      basis: "flight_history",
     };
   }
   if (pred && pred.n_observations > 0) {
@@ -237,7 +248,10 @@ export const midLine = (sentence: string, names: readonly string[]) =>
 
 /** The flight has a number to quote for other dates, not just "no history yet". */
 const hasUsualFigure = (flight: FlightFacts) =>
-  !!flight.prediction?.n_observations || !!flight.typeRule || flight.observedTotal > 0;
+  !!flight.usualPlane ||
+  !!flight.prediction?.n_observations ||
+  !!flight.typeRule ||
+  flight.observedTotal > 0;
 
 const joined = (...sentences: Array<string | null>) => sentences.filter(Boolean).join(" ");
 
@@ -271,6 +285,10 @@ export function undatedOpening(flight: FlightFacts, nowSec: number): string {
   const pred = flight.prediction;
   const day = longDate(nowSec);
   if (usual.basis !== "flight_history" || !pred || !day) return usual.sentence;
+  if (flight.usualPlane) {
+    const named = `${flight.airlineName} flight ${flight.flightNumber}${legWords(flight.oddsLeg)}`;
+    return `${UNLIKELY}. As of ${day}, ${usualPlaneWhy(named, flight.usualPlane)}`;
+  }
   const odds = pred.rest
     ? `${probPhrase(pred.probability)} Starlink odds. ${pred.rest}`
     : `${flightShare(pred.probability, flight.flightNumber)}.`;

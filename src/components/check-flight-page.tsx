@@ -244,6 +244,8 @@ export function answerContext(
     ...(dated.lowOddsNote ? { lowOddsNote: dated.lowOddsNote } : {}),
     ...(dated.movedNote ? { movedNote: dated.movedNote } : {}),
     ...(dated.oddsRest ? { oddsRest: dated.oddsRest } : {}),
+    ...(dated.usualPlane ? { usualPlane: dated.usualPlane } : {}),
+    ...(dated.usualPlanes ? { usualPlanes: dated.usualPlanes } : {}),
     ...(dated.unseen ? { unseen: dated.unseen } : {}),
   };
 }
@@ -660,7 +662,7 @@ export default function CheckFlightPage({
   const unheldOnLeg = !!unheld && !!legs?.some((l) => l.unheld === unheld);
   // The number's one figure is true of none of them, and has no line here.
   const oddsDated =
-    flight && legs?.some((l) => l.probability !== null)
+    flight && legs?.some((l) => l.probability !== null && !l.usualPlane)
       ? flight.prediction?.rest
         ? `The chances are as of ${longDate(pageNowSec)}. ${flight.prediction.rest}`
         : `The chances weigh recent ${flight.flightNumber} flights, as of ${longDate(pageNowSec)}.`
@@ -827,6 +829,7 @@ export default function CheckFlightPage({
   const undatedOdds =
     !invalid && !answer && !flown && !!flight && usualAnswer(flight).basis === "flight_history";
   // A forecast's evidence goes straight under it: the departures it counts.
+  const unlikely = !!answer?.unlikely || !!flight?.usualPlane;
   const latestUnderOdds =
     ((!!answer?.odds && !answer.firm && !flown && !dated?.body.error) || undatedOdds) &&
     !!flight?.oddsFromLatest &&
@@ -968,7 +971,7 @@ export default function CheckFlightPage({
           flights={flight.latestFlights}
           covers={flight.covers}
           asked={flight.coversAsked}
-          belowOdds
+          belowOdds={!unlikely}
           odds={latestOdds}
           earlierWeighed={earlierWeighed}
           nowSec={pageNowSec}
@@ -1028,7 +1031,7 @@ export default function CheckFlightPage({
           flights={flight.latestFlights}
           covers={flight.covers}
           asked={flight.coversAsked}
-          belowOdds
+          belowOdds={!unlikely}
           odds={latestOdds}
           earlierWeighed={earlierWeighed}
           nowSec={pageNowSec}

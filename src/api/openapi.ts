@@ -98,6 +98,23 @@ const NEW_ROUTE = () => ({
   ),
 });
 
+/** Beside odds that the pages don't print: src/client/usual-plane.ts. */
+const USUAL_PLANE = () => ({
+  usual_plane: obj(
+    {
+      plane: str(
+        "Its usual aircraft types, such as `a 757 or A320`: no aircraft of them has Starlink."
+      ),
+      seen: int("Departures we saw."),
+      without: int("Those of them on `plane`."),
+      span: str("Where and since when, such as `from SFO to EWR in the last 28 days`."),
+      may_change: bool("Only true: the date is more than two days ahead."),
+    },
+    ["plane", "seen", "without", "span"],
+    "Set where the flight nearly always gets an aircraft type without Starlink. Our pages then say `Unlikely` in place of the odds. Absent otherwise."
+  ),
+});
+
 const LAST_SEEN = (): Schema =>
   orNull({
     type: "string",
@@ -472,6 +489,7 @@ const SCHEMAS: Record<string, Schema> = {
         "The flight's usual odds, 0 to 1, where `probability` is lower because no Starlink aircraft is down to fly it on `date`."
       ),
       odds_note: str("Beside `usual_probability`: why the odds are lower, in a sentence."),
+      ...USUAL_PLANE(),
       page: str("This host's answer page for the leg's flight."),
     },
     ["flight_number", "route", "probability"]
@@ -509,7 +527,7 @@ const SCHEMAS: Record<string, Schema> = {
       destination: str(),
       itineraries: arr(
         ref("Itinerary"),
-        "The nonstop first when our current schedule has a Starlink aircraft on it and its odds are 30% or more, then connections by coverage ratio less a little per stop and per hour of the trip: up to 12 in all, then up to 3 with Starlink odds on one leg only (`coverage` `partial`). A leg with no connecting flight on record has the flight number `(any)` and is offered only when nothing else is."
+        "The nonstop first when our current schedule has a Starlink aircraft on it and its odds are 30% or more, then connections by coverage ratio less a little per stop and per hour of the trip: up to 12 in all, then up to 3 with Starlink odds on one leg only (`coverage` `partial`). A leg with no connecting flight on record has the flight number `(any)` and is offered only when nothing else is. Trips that rest on a leg with `usual_plane` come last."
       ),
       baseline: orNull(
         obj(
@@ -523,6 +541,7 @@ const SCHEMAS: Record<string, Schema> = {
               "Only true: a nonstop is on record, and in the past week we saw none of the airline's Starlink aircraft on the pair, either way. `probability` and `expected_starlink_hours` are then the mainline fleet's share, not odds of this nonstop. Aircraft without Starlink may still fly it."
             ),
             expected_starlink_hours: num("0 on a plane known to have no Starlink."),
+            ...USUAL_PLANE(),
             departed: bool(
               "Only true, on a search for today: every nonstop on record was due to leave by now."
             ),
@@ -575,6 +594,7 @@ const SCHEMAS: Record<string, Schema> = {
         "With a date: the flight's usual odds, where `probability` is lower because no Starlink aircraft is down to fly it that day."
       ),
       odds_note: str("Beside `usual_probability`: why the odds are lower, in a sentence."),
+      ...USUAL_PLANE(),
       aircraft_types: arr(str(), "Most frequent first."),
       assignment: orNull(
         obj(

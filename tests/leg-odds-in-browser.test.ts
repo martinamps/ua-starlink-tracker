@@ -74,6 +74,9 @@ browserDescribe(import.meta.path, NO_CHROMIUM, "each leg's odds after the live l
     addPlane(db, "N1YES", "Starlink", { aircraft: "Boeing 737 MAX 8" });
     addFleet(db, "N1YES", "confirmed", { aircraftType: "Boeing 737 MAX 8" });
     addFleet(db, "N1NOT", "negative", { aircraftType: "Boeing 777-222", verifiedWifi: "None" });
+    // One 777 has it, so that a leg on the other still reads as odds.
+    addPlane(db, "N2YES", "Starlink", { aircraft: "Boeing 777-222" });
+    addFleet(db, "N2YES", "confirmed", { aircraftType: "Boeing 777-222" });
     fly(["UA837", "SFO", "NRT"], today + 20 * 3600, "N1NOT");
     fly(["UA837", "NRT", "KHH"], today + 9 * 3600, "N1YES");
     fly(["UA839", "SFO", "LAX"], LEAVES, "mostly not");

@@ -22,11 +22,13 @@ import {
   conversionsFor,
   onConversionRoute,
 } from "../airlines/type-conversions";
+import type { UsualPlane } from "../client/usual-plane";
 import {
   assignedWords,
   fleetLabel,
   flownLabel,
   onStarlinkPlane,
+  rankForecast,
   rankGroup,
   recentFlights,
 } from "../components/route-flights-copy";
@@ -87,6 +89,7 @@ import { normalizeAirportCode, verdictSummary } from "./check-flight-core";
 import { resolveTailVerdict } from "./flight-verdict";
 import { likelyDoubt } from "./listed-doubt";
 import { type OddsNote, routeOddsNote } from "./odds-note";
+import { usualPlaneOn } from "./usual-plane";
 
 /** Below this many draws on the leg, its odds are the share of its aircraft types. */
 export const ROUTE_BOARD_MIN_OBSERVATIONS = LEG_MIN_DRAWS;
@@ -226,6 +229,10 @@ export interface RouteFlightRow {
   usual_probability?: number;
   /** Beside usual_probability: why the odds are lower, in a sentence. */
   odds_note?: string;
+  /** The flight nearly always gets a type without Starlink: the board says
+   * "Unlikely" in place of `odds_label`, as its own page does, and lists it
+   * after every flight with odds (usual-plane.ts). Absent otherwise. */
+  usual_plane?: UsualPlane;
   /** Aircraft it flies on this leg, most frequent first. */
   aircraft_types: string[];
   assignment: RouteFlightAssignment | null;
@@ -689,7 +696,7 @@ function loggedTypes(days: readonly RouteFlightLeg[]): string[] {
 export function rankOdds(r: RouteFlightRow): number {
   const a = r.assignment;
   if (a && !a.past && a.starlink !== "unknown") return a.starlink === "none" ? 0 : 1;
-  return r.probability ?? -1;
+  return rankForecast(r);
 }
 
 /**
@@ -856,6 +863,10 @@ export function buildRouteFlightBoard(
       nowSec,
       chart?.share ?? null
     );
+    const usualPlane =
+      odds.probability === null || goneSince
+        ? null
+        : usualPlaneOn(cfg, reader, fn, { origin, destination }, date, nowSec);
     const row: Omit<RouteFlightRow, "summary"> = {
       flight_number: fn,
       typical_departure: clock,
@@ -885,6 +896,7 @@ export function buildRouteFlightBoard(
       enough_history: odds.enough_history,
       odds_label: odds.odds_label,
       ...odds.lowered,
+      ...(usualPlane ? { usual_plane: usualPlane } : {}),
       fleet_share: odds.fleet_share,
       flown_share:
         chart && odds.probability === chart.share

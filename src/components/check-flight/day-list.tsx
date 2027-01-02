@@ -50,6 +50,7 @@ export function wordOf(d: DayDeparture): string {
  * null where it takes the sentence below the lines. */
 export function otherDatesWord(flight: FlightFacts): string | null {
   const usual = usualAnswer(flight);
+  if (flight.usualPlane) return usual.figure;
   if (usual.basis === "flight_history" && flight.prediction) {
     return `${capitalize(probPhrase(flight.prediction.probability))} Starlink odds`;
   }

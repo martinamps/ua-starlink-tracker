@@ -12,6 +12,7 @@ import {
   boardLine,
   hasVerifiedRow,
   nextPlane,
+  rankForecast,
   rankGroup,
   rowAircraft,
   rowMarker,
@@ -48,9 +49,7 @@ const listed = (board: RouteFlightBoard): RouteFlightBoard & { flights: Row[] } 
         ...board,
         flights: board.flights
           .map((r) => ({ ...r, assignment: null, next: r }))
-          .sort(
-            (a, b) => rankGroup(a) - rankGroup(b) || (b.probability ?? -1) - (a.probability ?? -1)
-          ),
+          .sort((a, b) => rankGroup(a) - rankGroup(b) || rankForecast(b) - rankForecast(a)),
       };
 
 function row(r: Row, board: RouteFlightBoard, lazy: boolean): string {

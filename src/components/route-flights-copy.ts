@@ -10,6 +10,7 @@ import type {
   RouteFlightBoard,
   RouteFlightRow,
 } from "../api/route-flights";
+import { UNLIKELY, usualPlaneBrief } from "../client/usual-plane";
 import { flightLabel, fmt, noStarlinkPlaneSeen, probTier, weekdayName } from "./ui/format";
 import { LIKELY_LABEL, type ListedDoubt } from "./ui/listed-doubt";
 import { PROB_TIER_TONE, type Tone } from "./ui/tone-classes";
@@ -45,6 +46,11 @@ export function rankGroup(r: RouteFlightRow): number {
   return r.operates_on_date === false ? 1 : 0;
 }
 
+/** What a forecast is ranked on. One that reads "Unlikely" stands after every
+ * flight with odds, and before those with none we can give. */
+export const rankForecast = (r: Pick<RouteFlightRow, "probability" | "usual_plane">): number =>
+  r.usual_plane ? 1e-6 : (r.probability ?? -1);
+
 /** The big cell: the assigned plane's answer, else the forecast. */
 export function oddsCell(row: RouteFlightRow): string {
   const a = row.assignment;
@@ -53,13 +59,18 @@ export function oddsCell(row: RouteFlightRow): string {
   if (a?.likely) return "Likely";
   if (a?.unconfirmed) return UNCONFIRMED;
   if (a) return NOT_STARLINK[a.starlink] ?? "Starlink";
-  return row.odds_label;
+  return forecastCell(row);
 }
+
+/** The forecast in the cell's words: "93%", or "Unlikely" in place of odds. */
+export const forecastCell = (row: RouteFlightRow): string =>
+  row.usual_plane ? UNLIKELY : row.odds_label;
 
 export function oddsTone(row: RouteFlightRow): Tone {
   const a = row.assignment;
   if (a) return assignedTone(a);
   // A forecast for a flight we no longer see is no good news in green.
+  if (row.usual_plane) return PROB_TIER_TONE.unlikely;
   return row.enough_history && row.probability !== null && !row.not_seen_since
     ? PROB_TIER_TONE[probTier(row.probability)]
     : "neutral";
@@ -96,6 +107,8 @@ export const flownLabel = (f: NonNullable<RouteFlightRow["flown_share"]>): strin
 
 /** What the forecast rests on, under the big cell. */
 export function oddsBasis(row: RouteFlightRow): string {
+  // The line under the list says that planes can be swapped.
+  if (row.usual_plane) return usualPlaneBrief({ ...row.usual_plane, may_change: undefined });
   if (row.usual_probability !== undefined) {
     return `no Starlink plane so far, usually ${flightLabel(row.usual_probability, row.n_observations)}`;
   }
@@ -189,7 +202,7 @@ export function bestOddsRow(board: RouteFlightBoard): RouteFlightRow | null {
   let best: RouteFlightRow | null = null;
   for (const f of stillFlying(board).flights) {
     if (f.assignment && !f.assignment.past) continue;
-    if (f.probability === null || f.probability <= 0) continue;
+    if (f.probability === null || f.probability <= 0 || f.usual_plane) continue;
     if (!/^~?[<>≥]?\d/.test(f.odds_label)) continue;
     if (!best || f.probability > (best.probability ?? 0)) best = f;
   }
