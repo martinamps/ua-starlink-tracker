@@ -863,10 +863,6 @@ export function buildRouteFlightBoard(
       nowSec,
       chart?.share ?? null
     );
-    const usualPlane =
-      odds.probability === null || goneSince
-        ? null
-        : usualPlaneOn(cfg, reader, fn, { origin, destination }, date, nowSec);
     const row: Omit<RouteFlightRow, "summary"> = {
       flight_number: fn,
       typical_departure: clock,
@@ -896,7 +892,6 @@ export function buildRouteFlightBoard(
       enough_history: odds.enough_history,
       odds_label: odds.odds_label,
       ...odds.lowered,
-      ...(usualPlane ? { usual_plane: usualPlane } : {}),
       fleet_share: odds.fleet_share,
       flown_share:
         chart && odds.probability === chart.share
@@ -906,8 +901,13 @@ export function buildRouteFlightBoard(
       assignment,
       page: flightPage(cfg, reader, fn, origin, destination, date, nowSec),
     };
+    const usualPlane =
+      row.probability === null || row.not_seen_since
+        ? null
+        : usualPlaneOn(cfg, reader, fn, { origin, destination }, date, nowSec);
     rows.push({
       ...row,
+      ...(usualPlane ? { usual_plane: usualPlane } : {}),
       summary: summaryOf(row),
       minutes: newest ? zonedMinutes(newest.departure_time, zone) : DAY_SEC,
     });
