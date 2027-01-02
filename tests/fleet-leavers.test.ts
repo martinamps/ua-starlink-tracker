@@ -124,6 +124,13 @@ describe("planes that leave at once", () => {
     expect(leftSent()).toEqual([]);
   });
 
+  test("every sheet read sends how long none could take a plane out", async () => {
+    await leave(0, 0);
+    const [gauge] = sent.filter((s) => s.name === "fleet.leavers_blocked_hours");
+    expect(gauge.tags).toEqual({ airline: "united" });
+    expect(gauge.value).toBeLessThan(0.1);
+  });
+
   test.each([
     ["from the total", MANY_LEAVE_LIMIT, 0, IN_TOTAL],
     ["beside it", 0, MANY_LEAVE_LIMIT, BESIDE],

@@ -2687,7 +2687,10 @@ function planRouteAnswer(
       ? routeAnswerSentence(r)
       : joinSentences(
           // Said first, or the types below read as an answer about this trip.
-          reader.routeHasData(from, to)
+          // Not between Hawaii's airports: Alaska sells Hawaiian's flights there
+          // too, and we don't read them all.
+          reader.routeHasData(from, to) ||
+            [from, to].every((a) => airportTimezone(a) === "Pacific/Honolulu")
             ? ""
             : `We know of no ${cfg.shortName} nonstop from ${from} to ${to}, and this planner doesn't look for connections on ${cfg.shortName}`,
           `Route predictions for ${cfg.name} are determined by aircraft type`,
