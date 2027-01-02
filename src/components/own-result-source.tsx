@@ -2,11 +2,17 @@ import { formatFactDate } from "../airlines/rollout-facts";
 import type { OwnResult } from "../airlines/targets";
 
 /** Closes a target's source line with where the airline gave its own figure for
- * the target's day: the line's first source is the target's, and is older. */
-export const OwnResultSource = ({ airline, own }: { airline: string; own: OwnResult }) => (
+ * the target's day, or with `since` what it has said after it: the line's first
+ * source is the target's, and is older. */
+export const OwnResultSource = ({
+  airline,
+  own,
+  since = false,
+}: { airline: string; own: OwnResult; since?: boolean }) => (
   <>
     {" "}
-    · {airline}'s figure for the day: {formatFactDate(own.statedOn)} ·{" "}
+    · {since ? `${airline} since` : `${airline}'s figure for the day`}:{" "}
+    {formatFactDate(own.statedOn)} ·{" "}
     <a
       href={own.source.url}
       target="_blank"

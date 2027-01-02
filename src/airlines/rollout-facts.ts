@@ -262,8 +262,17 @@ export interface AirlineFactsEntry {
   /** Tracked airlines whose summary quotes the airline's own count beside the
    * page's count card: the summary's words for it, the fact it comes from (by
    * source URL), whose figure it is, and what it counts where that differs
-   * from the card. The page joins the two numbers with these. */
-  ownFigure?: { words: string; source: string; owner: string; counts?: string };
+   * from the card. The page joins the two numbers with these. `clause` is the
+   * sentence of the summary that carries the count, for an entry whose airline
+   * also keeps a chart: a stored chart newer than the fact takes its place
+   * there (chart-fact.ts), and then there is no second number to join. */
+  ownFigure?: {
+    words: string;
+    source: string;
+    owner: string;
+    counts?: string;
+    clause?: string;
+  };
   /** The older way to hold the airline's own count: on the entry, naming its
    * fact by that fact's date and the words it opens with. Still read, as if
    * the named fact carried the count, so an entry written this way keeps its
@@ -691,6 +700,8 @@ export const AIRLINE_FACTS: AirlineFactsEntry[] = [
         "https://news.alaskaair.com/company/2026-in-review-where-alaska-airlines-and-hawaiian-airlines-went-together",
       owner: "Alaska",
       counts: "Hawaiian's aircraft as well as Alaska's",
+      clause:
+        "Over 170 aircraft across Alaska and Hawaiian had Starlink as of December 29, 2026, by Alaska's own count, including every Alaska regional aircraft and Hawaiian's long-haul fleet.",
     },
     facts: [
       {

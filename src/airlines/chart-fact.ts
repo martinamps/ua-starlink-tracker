@@ -8,7 +8,8 @@
  * Here the entry they print is read with the stored chart: its typed chart
  * fact is marked replaced, a fact worded from the stored rows takes its place
  * under the chart's own date, and the summary's clause about the chart is
- * reworded to match. Nothing else of the entry changes, and nothing changes
+ * reworded to match, as is its sentence with Alaska's own count where the chart
+ * is the newer of the two. Nothing else of the entry changes, and nothing changes
  * without a stored chart that passes its bounds and is newer than the typed
  * fact. The typed entry stays what every other reader gets.
  *
@@ -84,6 +85,33 @@ function chartClause(asOf: string, types: readonly ChartType[]): string | null {
 }
 
 type Charted = NonNullable<MainlineEvidence["charted"]>;
+
+/**
+ * The entry's typed sentence with Alaska's own count ("Over 170 aircraft …"),
+ * worded from a stored chart newer than the fact it rests on, and without the
+ * note that joins that count to the page's. Alaska's year-end count led the
+ * hub's page in the same paragraph as a newer chart's rows. The total is said
+ * to be the chart's: it leaves out aircraft that get no Wi-Fi. Unchanged for an
+ * older chart, for one without Hawaiian's rows (the count spans both), and
+ * where a type the sentence calls finished is no longer whole on it: that is
+ * a change for a person to read.
+ */
+function countLed(entry: AirlineFactsEntry, charted: Charted): AirlineFactsEntry {
+  const own = entry.ownFigure;
+  const said = own && entry.facts.find((f) => f.source.url === own.source)?.asOf;
+  if (!own?.clause || !said || charted.asOf <= said) return entry;
+  const finished = ["E175", "A321", "A330"].map((f) => charted.types.find((t) => t.family === f));
+  if (finished.some((t) => !t || t.connected === 0 || t.connected !== t.total)) return entry;
+  const sum = (pick: (t: ChartType) => number) => charted.types.reduce((n, t) => n + pick(t), 0);
+  const { ownFigure: _, ...rest } = entry;
+  return {
+    ...rest,
+    summary: entry.summary.replace(
+      own.clause,
+      `${sum((t) => t.connected)} of the ${sum((t) => t.total)} Alaska and Hawaiian aircraft on Alaska's own chart of ${longSourceDate(charted.asOf)} had Starlink, including every Alaska regional aircraft and Hawaiian's long-haul fleet.`
+    ),
+  };
+}
 
 /** The stored chart's row for each of `parts`, a type named as the typed
  * facts name it ("A321neo"). Null unless the chart still shows every one of
@@ -170,7 +198,10 @@ export function chartLedEntry(
     .filter((f) => !f.superseded && f.asOf && f.officialCounts)
     .sort((a, b) => (b.asOf ?? "").localeCompare(a.asOf ?? ""))[0];
   if (!typed) return wholeTypesLed(entry, clause, charted);
-  if (!typed?.asOf || charted.asOf <= typed.asOf) return entry;
+  if (!typed?.asOf) return entry;
+  // The chart may be typed here already and still be newer than that count.
+  const led = countLed(entry, charted);
+  if (charted.asOf <= typed.asOf) return led;
   if (charted.types.some((t) => !CHART_NAMES[t.family])) return entry;
   const reworded = chartClause(charted.asOf, charted.types);
   if (!reworded) return entry;
@@ -180,8 +211,8 @@ export function chartLedEntry(
     source: typed.source,
   };
   return {
-    ...entry,
-    summary: entry.summary.replace(clause, reworded),
+    ...led,
+    summary: led.summary.replace(clause, reworded),
     facts: [
       ...entry.facts.map((f) =>
         f === typed

@@ -110,10 +110,15 @@ describe("the entry read with a stored chart", () => {
     const led = chartLedEntry(entry, evidence(asOf));
     expect(led).not.toBe(entry);
     expect(led.summary).toBe(
-      entry.summary.replace(
-        entry.chartClause as string,
-        `On Alaska's ${longSourceDate(asOf)} tracker, 12 Boeing 737-8 MAX and 24 Boeing 737-9 MAX were connected and no 737-800, 737-900 or 787 yet`
-      )
+      entry.summary
+        .replace(
+          entry.chartClause as string,
+          `On Alaska's ${longSourceDate(asOf)} tracker, 12 Boeing 737-8 MAX and 24 Boeing 737-9 MAX were connected and no 737-800, 737-900 or 787 yet`
+        )
+        .replace(
+          entry.ownFigure?.clause ?? "no clause",
+          `171 of the 379 Alaska and Hawaiian aircraft on Alaska's own chart of ${longSourceDate(asOf)} had Starlink, including every Alaska regional aircraft and Hawaiian's long-haul fleet.`
+        )
     );
     expect(led.summary).not.toContain(longSourceDate(typed.asOf));
 
@@ -142,6 +147,45 @@ describe("the entry read with a stored chart", () => {
     }
     expect(typed.superseded).toBeUndefined();
     expect(alaska().summary).toContain(entry.chartClause as string);
+  });
+
+  test("Alaska's own count gives way to a newer chart, and only to one", () => {
+    const entry = alaska();
+    const own = entry.ownFigure;
+    const clause = own?.clause;
+    const said = entry.facts.find((f) => f.source.url === own?.source)?.asOf;
+    if (!own || !clause || !said) throw new Error("no count of Alaska's own");
+    expect(entry.summary).toContain(clause);
+    expect(clause.toLowerCase()).toContain(own.words.toLowerCase());
+    expect(clause).toContain(longSourceDate(said));
+
+    const led = chartLedEntry(entry, evidence("2099-01-01"));
+    expect(led.summary).toStartWith(
+      `171 of the 379 Alaska and Hawaiian aircraft on Alaska's own chart of ${longSourceDate("2099-01-01")} had Starlink, including every Alaska regional aircraft and Hawaiian's long-haul fleet. On Alaska's `
+    );
+    expect(led.ownFigure).toBeUndefined();
+    // The dated fact it came from stays on the page.
+    expect(led.facts).toContain(entry.facts.find((f) => f.asOf === said) as never);
+
+    // The same chart typed here as well: the count gives way all the same.
+    const typed = typedChartFact(entry);
+    const both = {
+      ...entry,
+      facts: entry.facts.map((f) => (f === typed ? { ...f, asOf: "2099-01-01" } : f)),
+    };
+    const typedToo = chartLedEntry(both, evidence("2099-01-01"));
+    expect(typedToo.summary).toStartWith("171 of the 379 Alaska and Hawaiian aircraft");
+    expect(typedToo.facts).toEqual(both.facts);
+
+    // A chart of the count's own day or before it: the typed sentence stands.
+    const older = chartLedEntry(entry, evidence(said));
+    expect(older.summary).toContain(clause);
+    expect(older.ownFigure).toBe(own);
+    // A type the sentence calls finished is short on the chart, or gone from it.
+    const short = ROWS.map<Row>(([f, s, c, t]) => [f, s, f === "E175" ? c - 1 : c, t]);
+    for (const rows of [short, ROWS.filter(([f]) => f !== "A330")]) {
+      expect(chartLedEntry(entry, evidence("2099-01-01", rows)).summary).toContain(clause);
+    }
   });
 
   test("one aircraft connected is said in the singular, and a full mainline names no laggard", () => {

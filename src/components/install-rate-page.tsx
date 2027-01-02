@@ -100,6 +100,20 @@ const VERDICT_TONE: Record<TargetVerdict, { label: string; tone: Tone }> = {
   date_passed: { label: "Date passed", tone: "neutral" },
 };
 
+/** A share of the fleet whose day is over, reached on the airline's own chart
+ * and not yet against the larger fleet its statement implies: both are given,
+ * each with its fleet and its day. The chart leaves out aircraft that get no
+ * Wi-Fi, so it can print "50%" on the day our row still says "11 to go". Null
+ * where the two agree. */
+function shareOnOwnChart(p: TargetProjection): string | null {
+  const share = p.target.fractionOfTracked;
+  const { chart, equipped, total } = p.scope;
+  if (!p.over || !chart || !share || !p.derivedFromStated || p.remaining === 0) return null;
+  if (total <= 0 || equipped / total < share) return null;
+  const onChart = `${pct(equipped, total)} of the ${fmt(total)} aircraft on ${chart.per}'s own chart of ${formatFactDate(chart.asOf)}`;
+  return `${onChart} · ${fmt(p.remaining)} short of ${probLabel(share)} if the fleet is ${fmt(p.derivedFrom ?? 0)}, as ${chart.per}'s figures of ${formatFactDate(p.target.statedOn)} imply`;
+}
+
 /** Months of ours are never stated flat: they are the measured pace carried
  * forward, so the pace and the months it was measured over sit beside it.
  * Once the target's day is over the row gives our count for that day (the
@@ -118,6 +132,16 @@ export function targetStatus(
   // equipped is a live row count and total a separately scraped meta value;
   // mid-reconcile they can disagree, and nothing is projected from that.
   if (p.rosterDisagrees) return `${due} · no projection (fleet counts out of sync)`;
+  const later = over ? p.target.saidSince : undefined;
+  if (later) {
+    const said = `${due} · ${shortName} said on ${formatFactDate(later.statedOn)} that ${later.words}`;
+    if (p.remaining > 0) return said;
+    // Met on today's count: the airline's older word alone would deny it.
+    const { chart } = p.scope;
+    return `${said} · ${fmt(p.targetCount)} reached ${chart ? `on ${chart.per}'s own chart of ${formatFactDate(chart.asOf)}` : "by today's count"}`;
+  }
+  const ownShare = shareOnOwnChart(p);
+  if (ownShare) return `${due} · ${ownShare}`;
   const stood = stoodAtDeadline(p, shortName, { dayNamed: true });
   if (stood && p.verdict === "reached") return `${due} · ${stood}`;
   const since = reachedSince(p);
@@ -157,6 +181,7 @@ function TargetRow({
 }) {
   const verdict = VERDICT_TONE[p.verdict];
   const own = p.over ? p.target.ownResult : undefined;
+  const later = p.over ? p.target.saidSince : undefined;
   return (
     <li className="border-b border-subtle py-3 last:border-0">
       <div className="flex flex-wrap items-center justify-between gap-3">
@@ -209,6 +234,7 @@ function TargetRow({
           {p.target.source.title}
         </a>
         {own && <OwnResultSource airline={shortName} own={own} />}
+        {later && <OwnResultSource airline={shortName} own={later} since />}
       </p>
     </li>
   );

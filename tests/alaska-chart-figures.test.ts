@@ -9,6 +9,7 @@ import type { Database } from "bun:sqlite";
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
 import { type Summary, buildCardSpecs, buildShareCardSpecs } from "../scripts/generate-og-images";
 import { AIRLINES, SITES } from "../src/airlines/registry";
+import { rolloutTargets } from "../src/airlines/targets";
 import { utcDay } from "../src/database/chart-bounds";
 import { refreshFleetMeta } from "../src/database/database";
 import { createReaderFactory } from "../src/database/reader";
@@ -152,9 +153,14 @@ describe("the hub home's Alaska row", () => {
 });
 
 describe("the install pace page", () => {
-  // Alaska's target: half of the 402 its own statement implies, 201.
-  const TO_GO_CHART = `${201 - 7} to go`;
-  const TO_GO_NAMED = `${201 - 2} to go`;
+  // Alaska's targets: its whole fleet, 17 here, and half of the 402 its own
+  // statement implies, 201. The half's row gives Alaska's own later word in
+  // place of a count to go, once one is typed (targets.ts).
+  const halfCounts = rolloutTargets("AS").some((t) => t.fractionOfTracked === 0.5 && !t.saidSince);
+  const toGo = (equipped: number) =>
+    [17, ...(halfCounts ? [201] : [])].map((target) => `· ${target - equipped} to go`);
+  const TO_GO_CHART = toGo(7);
+  const TO_GO_NAMED = toGo(2);
 
   test("the pace is the chart's own rise, between two of its dates", () => {
     const chart = (asOf: string, rows: Array<[string, number]>) => ({
@@ -191,15 +197,15 @@ describe("the install pace page", () => {
   ] as const) {
     test(`${where} measures Alaska's targets on Alaska's own chart`, async () => {
       const page = await text(db, "/install-rate", host);
-      expect(page).toContain(TO_GO_CHART);
-      expect(page).not.toContain(TO_GO_NAMED);
+      for (const n of TO_GO_CHART) expect(page).toContain(n);
+      for (const n of TO_GO_NAMED) expect(page).not.toContain(n);
       expect(page).toContain("Alaska's own chart of");
       expect(page).toContain("about 2 a month between Alaska's own charts of");
     });
 
     test(`${where} without a chart keeps our count and our pace`, async () => {
       const page = await text(noChart, "/install-rate", host);
-      expect(page).toContain(TO_GO_NAMED);
+      for (const n of TO_GO_NAMED) expect(page).toContain(n);
       expect(page).not.toContain("own chart");
     });
   }
