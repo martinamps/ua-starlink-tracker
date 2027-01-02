@@ -8982,7 +8982,8 @@ function replayShare(ctx: RequestContext): {
   if (!cfg || !ctx.site.features.fleetPage) return null;
   const data = ctx.reader.getProgrammeFleetPageData();
   const replay = fleetHangarReplay(ctx, data);
-  const year = replay && replayYear(replay);
+  const closed = ctx.reader.getClosedYears().map((c) => c.year);
+  const year = replay && replayYear(replay, closed);
   if (!replay || !year) return null;
   const squares = data.families
     .filter((f) => !f.outsideProgramme)

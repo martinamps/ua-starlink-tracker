@@ -5,7 +5,9 @@
  * plane dated in it can join the count after the close, and one that was in it
  * can leave. So whatever counts planes by month or day reads a closed year
  * here, and a plane that missed a close is counted from the next 1 January,
- * the first day it can have joined. Its own stored date is left as it is.
+ * the first day it can have joined. One that a copy holds stays on its day
+ * there, whatever date a later relisting gives it, so no plane comes twice.
+ * Its own stored date is left as it is.
  */
 import { type DailyInstalls, isCalendarDay } from "./install-rate";
 import type { YearPlane } from "./year-account";
@@ -14,7 +16,8 @@ import type { YearPlane } from "./year-account";
 export interface ClosedYear {
   year: number;
   planes: readonly YearPlane[];
-  tails: ReadonlySet<string>;
+  /** Each plane's day in the copy, by tail. */
+  days: ReadonlyMap<string, string | null>;
 }
 
 type Dated = Pick<YearPlane, "tail" | "day">;
@@ -27,18 +30,21 @@ export function missedClose(p: Dated, closed: readonly ClosedYear[]): number | n
   let missed: number | null = null;
   let { day } = p;
   for (const c of closed) {
-    if (day === null || day > endOf(c) || c.tails.has(p.tail)) continue;
+    if (day === null || day > endOf(c) || c.days.has(p.tail)) continue;
     missed = c.year;
     day = `${c.year + 1}-01-01`;
   }
   return missed;
 }
 
-/** The day a plane is counted from: its own date, or 1 January after the close
- * it missed. `closed` is oldest first. */
+/** The day a plane is counted from: its date in the first copy that holds it,
+ * else its own, or 1 January after the last close it missed before that.
+ * `closed` is oldest first. */
 export function countedDay(p: Dated, closed: readonly ClosedYear[]): string | null {
-  const missed = missedClose(p, closed);
-  return missed === null ? p.day : `${missed + 1}-01-01`;
+  const first = closed.findIndex((c) => c.days.has(p.tail));
+  const day = closed[first]?.days.get(p.tail) ?? p.day;
+  const missed = missedClose({ tail: p.tail, day }, first < 0 ? closed : closed.slice(0, first));
+  return missed === null ? day : `${missed + 1}-01-01`;
 }
 
 /** When each plane of today's list joined (unix seconds), a closed year's planes
@@ -48,15 +54,11 @@ export function joinedAt(
   listed: ReadonlyMap<string, number | null>,
   closed: readonly ClosedYear[]
 ): Map<string, number | null> {
-  const told = new Map<string, string>();
-  for (const c of closed) {
-    for (const p of c.planes) if (p.day !== null && !told.has(p.tail)) told.set(p.tail, p.day);
-  }
   return new Map(
     [...listed].map(([tail, at]) => {
       if (at === null) return [tail, at];
       const day = new Date(at * 1000).toISOString().slice(0, 10);
-      const joined = told.get(tail) ?? countedDay({ tail, day }, closed) ?? day;
+      const joined = countedDay({ tail, day }, closed) ?? day;
       return [tail, joined === day ? at : Date.parse(`${joined}T00:00:00Z`) / 1000];
     })
   );
@@ -73,21 +75,19 @@ export function planesOfClosed(closed: readonly ClosedYear[], i: number): YearPl
 }
 
 /**
- * `daily`, today's list by listing day, with the closed years' days as their
- * copies hold them. `planes` is today's list, plane by plane.
+ * Planes by the day they are counted from: the closed years' from their
+ * copies, then those of `planes`, today's list, that came after them.
  */
 export function dailyAsClosed(
-  daily: readonly DailyInstalls[],
   planes: readonly YearPlane[],
   closed: readonly ClosedYear[]
 ): DailyInstalls[] {
   const last = closed.at(-1);
-  if (!last) return [...daily];
-  const end = endOf(last);
-  const days = new Map(daily.filter((d) => d.day > end).map((d) => [d.day, d.installs]));
-  const late = planes.filter((p) => missedClose(p, closed) === last.year);
-  for (const p of [...closed.flatMap((_, i) => planesOfClosed(closed, i)), ...late]) {
-    const day = countedDay(p, closed);
+  const since = planes
+    .map((p) => ({ ...p, day: countedDay(p, closed) }))
+    .filter((p) => !last || (p.day !== null && p.day > endOf(last)));
+  const days = new Map<string, number>();
+  for (const { day } of [...closed.flatMap((_, i) => planesOfClosed(closed, i)), ...since]) {
     if (isCalendarDay(day)) days.set(day, (days.get(day) ?? 0) + 1);
   }
   return [...days]

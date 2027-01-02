@@ -11,6 +11,7 @@ import { SITES } from "../src/airlines/registry";
 import {
   HANGAR_REPLAY_DATA_ID,
   type HangarReplayData,
+  REPLAY_PATH,
   litThrough,
   spanDays,
 } from "../src/client/hangar-replay";
@@ -165,8 +166,10 @@ describe("2026, once it is over", () => {
     for (let m = 0; m < 12; m++) {
       expect(bars.get(day(m, 1).slice(0, 7)), day(m, 1)).toBe(added(m));
     }
-    // The late planes joined in January, and every listing stays in the series.
+    // The late planes joined in January; April's, listed anew then, did not.
     expect(daily.find((d) => d.day === "2027-01-01")?.installs).toBe(LATE.length);
+    expect(bars.get("2027-01")).toBe(12 + LATE.length);
+    expect(daily.some((d) => d.day === "2027-01-20")).toBe(false);
   });
 
   test.each([
@@ -194,9 +197,13 @@ describe("2026, once it is over", () => {
   });
 
   test("January takes the late planes in, and names them", async () => {
-    const page = words(await pageOf("/timeline/2027-01"));
-    // Twelve new ones, the one listed anew, and the late three.
-    expect(page).toContain("16 United aircraft we listed with Starlink in January 2027");
+    const html = await pageOf("/timeline/2027-01");
+    const page = words(html);
+    // Twelve new ones and the late three. One of April's, listed anew in
+    // January, is in April's figures already.
+    expect(page).toContain("15 United aircraft we listed with Starlink in January 2027");
+    expect(html).not.toContain(`<tr id="${tailOf(3, 2)}"`);
+    expect(page).toMatch(/listed by January 31\s*829\b/);
     expect(page).toContain("against 70 in December 2026");
     expect(page).toContain("after more than three days, it is dated by the day it entered");
     expect(page).toContain(
@@ -210,6 +217,26 @@ describe("2026, once it is over", () => {
     const on = (iso: string) => litThrough(days, spanDays(data.from, iso));
     expect(on("2026-12-31")).toBe(CLOSED - 1);
     expect(on("2027-01-01")).toBe(CLOSED - 1 + LATE.length);
+  });
+
+  test("a link to 2027's replay opens on 2026's last day, before January 1's planes", async () => {
+    const html = await pageOf(REPLAY_PATH);
+    const data = jsonIsland<HangarReplayData>(html, HANGAR_REPLAY_DATA_ID);
+    expect(data.cue).toBe(spanDays(data.from, "2026-12-31"));
+    const today = CLOSED - 1 + LATE.length + 12;
+    expect(html).toContain(`${CLOSED - 1} → ${today} in 2027`);
+    expect(html).toContain(`${CLOSED - 1} on Dec 31, 2026, ${today} today, Feb 10, 2027.`);
+  });
+
+  test("in January the link still tells 2026 from its saved list", async () => {
+    setSystemTime(new Date("2027-01-31T12:00:00Z"));
+    const html = await bodyOf(createApp(db), REPLAY_PATH, UA);
+    expect(html.text).toContain(`${START_TAILS.length} → ${CLOSED - 1} in 2026`);
+    expect(html.text).toContain(`${START_TAILS.length} on Jan 1, 2026,`);
+    // One of the 815 has left since, and isn't drawn: the preview says so.
+    expect(html.text).toMatch(
+      /<meta name="description" content="[^"…]+ Only planes still counted are shown, each from the day we listed it\."/
+    );
   });
 
   test("a late plane's own page keeps its stored date and says it missed the close", async () => {
@@ -257,7 +284,7 @@ describe("years that closed one after another", () => {
   const close = (year: number, planes: YearPlane[]): ClosedYear => ({
     year,
     planes,
-    tails: new Set(planes.map((p) => p.tail)),
+    days: new Map(planes.map((p) => [p.tail, p.day])),
   });
   const a = plane("A", "2026-05-01");
   const late = plane("B", "2026-06-01");
@@ -276,16 +303,29 @@ describe("years that closed one after another", () => {
     ]);
   });
 
+  test("a plane a copy holds stays on its day there, whatever comes after", () => {
+    // A had left by 2027's close. B is in 2027's copy, and both are listed anew since.
+    const copies = [close(2026, [a]), close(2027, [late])];
+    const again = [plane("A", "2028-03-03"), plane("B", "2028-03-03")];
+    expect(countedDay(a, copies)).toBe("2026-05-01");
+    expect(again.map((p) => countedDay(p, copies))).toEqual(["2026-05-01", "2027-01-01"]);
+    const told = [
+      { day: "2026-05-01", installs: 1 },
+      { day: "2027-01-01", installs: 1 },
+    ];
+    for (const today of [[], [a], again]) expect(dailyAsClosed(today, copies)).toEqual(told);
+  });
+
   test("every plane is in the daily series once", () => {
     const today = [a, late, later, plane("D", "2027-03-01"), plane("F", "2028-02-02")];
     const daily = today.map((p) => ({ day: p.day as string, installs: 1 }));
-    expect(dailyAsClosed(daily, today, closed)).toEqual([
+    expect(dailyAsClosed(today, closed)).toEqual([
       { day: "2026-05-01", installs: 1 },
       { day: "2027-01-01", installs: 1 },
       { day: "2027-03-01", installs: 1 },
       { day: "2028-01-01", installs: 1 },
       { day: "2028-02-02", installs: 1 },
     ]);
-    expect(dailyAsClosed(daily, today, [])).toEqual(daily);
+    expect(dailyAsClosed(today, [])).toEqual(daily);
   });
 });

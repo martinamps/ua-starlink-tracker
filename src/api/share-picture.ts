@@ -278,7 +278,7 @@ export function replayShareAnswer(
   const imports = importClause(data, y.imports);
   const sentence = [
     `${airline} aircraft listed with Starlink: ${fmt(y.atCue)} on ${from}, ${fmt(y.atEnd)} ${today ? "today," : "on"} ${to}.`,
-    "Each one lights on the day it joined this tracker's list.",
+    "Only planes still counted are shown, each from the day we listed it.",
     imports ? `Not every listing is an install: ${imports}, fitted earlier.` : "",
     y.undated > 0 ? `${fmt(y.undated)} with no listing date count as today's.` : "",
   ]
