@@ -6,7 +6,7 @@
  * it met its target. One wording, so the pace page, the timeline, the month
  * account, the home answer and the type pages cannot tell it five ways.
  */
-import { airlineFigureFor, formatFactDate } from "../airlines/rollout-facts";
+import { airlineFigureFor, formatFactDate, ownFigureSaid } from "../airlines/rollout-facts";
 import type { RolloutTargetDef } from "../airlines/targets";
 import { deadlineEndMs } from "../utils/deadline";
 import type { DeadlineStanding } from "../utils/install-rate";
@@ -70,9 +70,9 @@ function countForDay(
 /** The airline's own count for a passed target's day, in front of ours:
  * "United said on Jan 19, 2027 that it had more than 850 aircraft with
  * Starlink on Dec 31, 2026; our count stood at 815 that day". Null until it is
- * entered (RolloutTargetDef.ownResult). From then on how far our count was
- * from the target goes unsaid: the airline has said how its own goal came
- * out, and "65 short" beside that reads as a verdict on it. */
+ * entered (`figureFor` on the airline's timeline). From then on how far our
+ * count was from the target goes unsaid: the airline has said how its own goal
+ * came out, and "65 short" beside that reads as a verdict on it. */
 function besideOwnResult(
   p: PassedTarget,
   at: DeadlineStanding,
@@ -81,8 +81,7 @@ function besideOwnResult(
 ): string | null {
   const own = p.over ? p.target.ownResult : undefined;
   if (!own) return null;
-  const said = `${shortName} said on ${formatFactDate(own.statedOn)} that it had ${own.words} with Starlink on ${formatFactDate(p.target.deadline)}`;
-  return `${said}; ${countForDay(p, at, { dayNamed: true, scope })}`;
+  return `${ownFigureSaid(shortName, own, p.target.deadline)}; ${countForDay(p, at, { dayNamed: true, scope })}`;
 }
 
 /**

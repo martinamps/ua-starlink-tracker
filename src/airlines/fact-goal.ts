@@ -15,7 +15,9 @@
  */
 
 import { deadlinePassed } from "../utils/deadline";
-import type { RolloutFact } from "./rollout-facts";
+import { AIRLINES } from "./registry";
+import { type FactGoal, type RolloutFact, ownFigureSaid } from "./rollout-facts";
+import { rolloutTargets } from "./targets";
 
 /** Said where the entry holds nothing on a passed date. A statement about
  * this file, true while the goal carries no `since` and the fact is not
@@ -24,22 +26,37 @@ export const NO_LATER_WORD = "A date named here has passed, and we hold no later
 
 type Dated = Pick<RolloutFact, "goals" | "superseded">;
 
-/** What follows the fact once a date it names is over: each passed goal's
- * `since`, in the order typed, then once that nothing later is held where a
- * passed goal has none. Null before the first date, and for a fact that
- * names none. A replaced fact gets none: the line that names its replacement
- * already says what is held since. */
-export function passedGoalNote(fact: Dated, nowMs: number = Date.now()): string | null {
+/** The airline's own figure for a goal that is one of its stated counts, once
+ * it has given one: "United said on Jan 19, 2027 that it had …". */
+function ownFigure({ by, count }: FactGoal, nowMs: number): string | null {
+  if (!count) return null;
+  const own = rolloutTargets(count.code, nowMs).find((t) => t.label === count.target)?.ownResult;
+  return own ? ownFigureSaid(AIRLINES[count.code].shortName, own, by) : null;
+}
+
+/** What follows the fact once a date it names is over: for each passed goal
+ * the airline's own figure, else its `since`, in the order typed, then once
+ * that nothing later is held where a passed goal has neither. Null before the
+ * first date, and for a fact that names none. A replaced fact gets none: the
+ * line that names its replacement already says what is held since. A figure
+ * that `after`, the text printed right behind the note, gives too is left to
+ * it. */
+export function passedGoalNote(fact: Dated, nowMs: number = Date.now(), after = ""): string | null {
   if (fact.superseded) return null;
   const passed = (fact.goals ?? []).filter((g) => deadlinePassed(g.by, nowMs));
   if (passed.length === 0) return null;
-  const held = [...new Set(passed.flatMap((g) => (g.since ? [g.since] : [])))];
-  return [...held, ...(passed.some((g) => !g.since) ? [NO_LATER_WORD] : [])].join(" ");
+  const words = passed.flatMap((g) => {
+    const said = ownFigure(g, nowMs);
+    if (said) return after.includes(said) ? [] : [`${said}.`];
+    return g.since ? [g.since] : [];
+  });
+  const unsaid = passed.some((g) => !g.since && !ownFigure(g, nowMs));
+  return [...new Set(words), ...(unsaid ? [NO_LATER_WORD] : [])].join(" ") || null;
 }
 
 /** The note with a leading space, for a line of text that ends with the
  * fact's source; empty where there is none. */
-export function passedGoalSuffix(fact: Dated, nowMs: number = Date.now()): string {
-  const note = passedGoalNote(fact, nowMs);
+export function passedGoalSuffix(fact: Dated, nowMs: number = Date.now(), after = ""): string {
+  const note = passedGoalNote(fact, nowMs, after);
   return note ? ` ${note}` : "";
 }

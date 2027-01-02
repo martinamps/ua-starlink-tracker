@@ -8,7 +8,6 @@
 import type { Database } from "bun:sqlite";
 import { afterEach, describe, expect, setSystemTime, test } from "bun:test";
 import { SITES } from "../src/airlines/registry";
-import { ROLLOUT_TIMELINES, type TimelineMilestone } from "../src/airlines/rollout-facts";
 import { paceShareAnswer, parseSharePicturePath } from "../src/api/share-picture";
 import { type AirlineInstallRate, deadlineHead } from "../src/components/install-rate-page";
 import { headStatesUntilMs } from "../src/components/target-words";
@@ -16,7 +15,7 @@ import { recordDayCounts } from "../src/database/day-counts";
 import { createApp } from "../src/server/app";
 import { SHARE_CARD_HEIGHT, SHARE_CARD_WIDTH } from "../src/share/card";
 import { addFleet, bodyOf, makeFreshDb, req } from "./helpers";
-import { at, beforeUnitedAnswers, unitedAt } from "./target-fixture";
+import { at, beforeUnitedAnswers, enterUnitedFigure, unitedAt } from "./target-fixture";
 
 beforeUnitedAnswers();
 
@@ -25,30 +24,17 @@ const UA = SITES.united.canonicalHost;
 const HUB = SITES.airline.canonicalHost;
 /** Words a verdict would use. The head states a count and a gap, never these. */
 const VERDICT = /\b(missed|miss|failed|fail|behind|fell short|on track)\b/i;
-const YEAR_END = "More than 880 aircraft equipped";
 /** The site's card for a picture address that has none, as served now. */
 const HOUR = "public, max-age=3600";
 
-/**
- * United's own count for the end of 2026, recorded as a later session would:
- * a fact in its timeline, dated the day United gave it, naming the target it
- * answers. Made up for the test, and taken out again after `fn`.
- */
+/** With United's own count for the end of 2026 entered, made up and dated
+ * `date`, and taken out again after `fn`. */
 async function withUnitedFigure<T>(date: string, fn: () => T | Promise<T>): Promise<T> {
-  const milestones = ROLLOUT_TIMELINES.UA?.milestones;
-  if (!milestones) throw new Error("no United timeline");
-  const fact: TimelineMilestone = {
-    date,
-    title: "Year-end count (test)",
-    fact: "United said it had Starlink on its aircraft at the end of 2026 (test).",
-    source: { label: "United", url: "https://example.com/test", published: date },
-    figureFor: YEAR_END,
-  };
-  milestones.push(fact);
+  const takeOut = enterUnitedFigure(undefined, date);
   try {
     return await fn();
   } finally {
-    milestones.splice(milestones.indexOf(fact), 1);
+    takeOut();
   }
 }
 

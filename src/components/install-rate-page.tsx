@@ -37,6 +37,7 @@ import {
   WRAP_AT_LARGE_TEXT,
 } from "./layout";
 import { MonthAccountLinks, type MonthSummary } from "./month-account-links";
+import { OwnResultSource } from "./own-result-source";
 import { quietListSentence } from "./quiet-list";
 import {
   byDay,
@@ -101,6 +102,9 @@ const VERDICT_TONE: Record<TargetVerdict, { label: string; tone: Tone }> = {
  * says so, never a bare "Reached". A read-back shows neither, and keeps
  * "Date passed". */
 function verdictPill(p: TargetProjection): { label: string; tone: Tone } {
+  // Beside the airline's own figure, the day our count got there is no word on
+  // when the airline did.
+  if (p.over && p.target.ownResult) return VERDICT_TONE.date_passed;
   return p.atDeadline?.basis === "stored" && reachedSince(p)
     ? { label: "Reached after its date", tone: "neutral" }
     : VERDICT_TONE[p.verdict];
@@ -174,8 +178,8 @@ function TargetRow({
       <p className="mt-1 text-sm text-secondary">{targetStatus(p, stats, shortName)}</p>
       {own && (
         <p className="mt-1 text-sm text-secondary">
-          We count a plane only once we know its tail number, which can be days after its Starlink
-          was fitted, so our count can run behind {shortName}'s.
+          We count plane by plane, by tail number, so our count and {shortName}'s can differ on the
+          same day.
         </p>
       )}
       {/* A target stated over two carriers is measured over those two, both
@@ -213,20 +217,7 @@ function TargetRow({
         >
           {p.target.source.title}
         </a>
-        {own && (
-          <>
-            {" "}
-            · {shortName}'s figure for the day: {formatFactDate(own.statedOn)} ·{" "}
-            <a
-              href={own.source.url}
-              target="_blank"
-              rel="noopener noreferrer"
-              className="underline decoration-dotted underline-offset-2 hover:text-accent"
-            >
-              {own.source.title}
-            </a>
-          </>
-        )}
+        {own && <OwnResultSource airline={shortName} own={own} />}
       </p>
     </li>
   );

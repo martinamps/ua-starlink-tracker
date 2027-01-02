@@ -12,7 +12,7 @@ import { afterAll, beforeAll } from "bun:test";
 import React from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { SITES } from "../src/airlines/registry";
-import { ROLLOUT_TIMELINES } from "../src/airlines/rollout-facts";
+import { ROLLOUT_TIMELINES, type TimelineMilestone } from "../src/airlines/rollout-facts";
 import { rolloutTargets } from "../src/airlines/targets";
 import InstallRatePage, { type AirlineInstallRate } from "../src/components/install-rate-page";
 import { DAY_CLOSE_WINDOW_SEC, type DayCount } from "../src/utils/day-counts";
@@ -20,28 +20,49 @@ import { type DailyInstalls, computeInstallRate } from "../src/utils/install-rat
 
 const DAY = 86_400_000;
 
+const unitedMilestones = ROLLOUT_TIMELINES.UA?.milestones ?? [];
+
 /**
  * For a file that tests our own wording of a passed target: United's figure
- * for the day, entered in targets.ts and on the timeline, is taken out while
- * the file's tests run. The day United gives it, entering it would otherwise
- * fail every such test though no wording is wrong. What the pages say with it
- * is own-result.test.ts's.
+ * for the day, entered on the timeline, is taken out while the file's tests
+ * run. The day United gives it, entering it would otherwise fail every such
+ * test though no wording is wrong. What the pages say with it is
+ * own-result.test.ts's.
  */
 export function beforeUnitedAnswers(): void {
-  const milestones = ROLLOUT_TIMELINES.UA?.milestones ?? [];
-  const targets = rolloutTargets("UA");
-  const entered = milestones.slice();
-  const results = targets.map((t) => t.ownResult);
+  const entered = unitedMilestones.slice();
   beforeAll(() => {
-    milestones.splice(0, milestones.length, ...entered.filter((m) => !m.figureFor));
-    for (const t of targets) t.ownResult = undefined;
+    unitedMilestones.splice(0, Number.POSITIVE_INFINITY, ...entered.filter((m) => !m.figureFor));
   });
   afterAll(() => {
-    milestones.splice(0, milestones.length, ...entered);
-    targets.forEach((t, i) => {
-      t.ownResult = results[i];
-    });
+    unitedMilestones.splice(0, Number.POSITIVE_INFINITY, ...entered);
   });
+}
+
+/** Enters a made-up figure of United's for the end of 2026 as the real one is
+ * entered, one fact on its timeline, in place of any real one. Returns what
+ * takes it out again. */
+export function enterUnitedFigure(
+  words = "more than 850 aircraft",
+  date = "2027-01-19"
+): () => void {
+  const entered = unitedMilestones.slice();
+  const fact: TimelineMilestone = {
+    date,
+    title: "Year-end count (test)",
+    fact: `United said it had ${words} with Starlink at the end of 2026 (test).`,
+    source: { label: "United's test release", url: "https://example.com/test", published: date },
+    figureFor: { target: "More than 880 aircraft equipped", words },
+  };
+  unitedMilestones.splice(
+    0,
+    Number.POSITIVE_INFINITY,
+    ...entered.filter((m) => !m.figureFor),
+    fact
+  );
+  return () => {
+    unitedMilestones.splice(0, Number.POSITIVE_INFINITY, ...entered);
+  };
 }
 
 /** A drawn fragment as its words. */
@@ -103,13 +124,18 @@ export function unitedAt(nowMs: number, after = 2, opts: { stored?: boolean } = 
     daily,
     equipped,
     total: 1639,
-    targets: rolloutTargets("UA"),
+    targets: rolloutTargets("UA", nowMs),
     dayCounts: opts.stored === false ? [] : storedDays(nowMs, daily),
     nowMs,
   });
 }
 
-export function unitedPage(nowMs: number, after = 2, opts: { stored?: boolean } = {}): string {
+/** The pace page as its words. The chart's spoken summary is an attribute, so
+ * it is not among them: unitedHtml has it. */
+export const unitedPage = (...args: Parameters<typeof unitedHtml>): string =>
+  plain(unitedHtml(...args));
+
+export function unitedHtml(nowMs: number, after = 2, opts: { stored?: boolean } = {}): string {
   const united: AirlineInstallRate = {
     code: "UA",
     name: "United Airlines",
@@ -126,10 +152,8 @@ export function unitedPage(nowMs: number, after = 2, opts: { stored?: boolean } 
     noun: "United Airlines aircraft",
     stats: unitedAt(nowMs, after, opts),
   };
-  return plain(
-    renderToStaticMarkup(
-      React.createElement(InstallRatePage, { site: SITES.united, airlines: [united] })
-    )
+  return renderToStaticMarkup(
+    React.createElement(InstallRatePage, { site: SITES.united, airlines: [united] })
   );
 }
 

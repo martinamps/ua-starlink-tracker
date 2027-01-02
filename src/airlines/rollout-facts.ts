@@ -160,6 +160,10 @@ interface RolloutFactBase {
 }
 
 export interface FactGoal {
+  /** The stated count (airlines/targets.ts) this goal is, by airline and
+   * label: once the airline gives its own figure for the day (`figureFor` on
+   * its timeline), the note gives that, and `since` is no longer said. */
+  count?: { code: KnownAirlineCode; target: string };
   /** The day after which the goal is behind us, YYYY-MM-DD: the last day its
    * own words cover or, where a fact of this entry reports it met sooner,
    * that day. Vague words are read late, so a goal is never called passed
@@ -487,6 +491,7 @@ export const AIRLINE_FACTS: AirlineFactsEntry[] = [
         goals: [
           {
             by: "2026-12-31",
+            count: { code: "UA", target: "More than 880 aircraft equipped" },
             since:
               "We hold no statement from United of how many aircraft had Starlink at the end of 2026.",
           },
@@ -4981,13 +4986,16 @@ export interface TimelineMilestone {
   title: string;
   fact: string;
   source: TimelineSource;
-  /** The label of a stated count (airlines/targets.ts) whose day this fact
-   * gives the airline's own figure for: United's count at the end of 2026,
-   * as United states it. From the fact's date the pace page's head stops
-   * stating our stored count for that day, since the airline's figure is the
-   * one a reader checking the target needs. Only on a fact dated after the
-   * target's day, and only one that states the airline's own count for it. */
-  figureFor?: string;
+  /** Where the fact gives the airline's own count for the day of one of its
+   * stated counts (United's for the end of 2026): that target's label
+   * (airlines/targets.ts) and the count in the fact's own words ("more than
+   * 850 aircraft"). This is the one place it is entered. From the fact's date
+   * every sentence on how the target came out gives it in front of our count
+   * (target-words.ts), the note that we hold no such statement gives it
+   * instead (fact-goal.ts), and the pace page's head stops stating our count
+   * for that day. Only on a fact dated after the target's day, and never for
+   * a count that the airline gives for a later day ("now on 870"). */
+  figureFor?: { target: string; words: string };
 }
 
 /** A stated goal, kept apart from milestones so a plan never reads as done. */
@@ -5245,7 +5253,17 @@ export function airlineFigureFor(
 ): TimelineMilestone | null {
   const today = new Date(nowMs).toISOString().slice(0, 10);
   return (
-    rolloutTimeline(code)?.milestones.find((m) => m.figureFor === targetLabel && m.date <= today) ??
-    null
+    rolloutTimeline(code)?.milestones.find(
+      (m) => m.figureFor?.target === targetLabel && m.date <= today
+    ) ?? null
   );
 }
+
+/** That figure as a clause: "United said on Jan 19, 2027 that it had more than
+ * 850 aircraft with Starlink on Dec 31, 2026". */
+export const ownFigureSaid = (
+  airline: string,
+  figure: { words: string; statedOn: string },
+  day: string
+) =>
+  `${airline} said on ${formatFactDate(figure.statedOn)} that it had ${figure.words} with Starlink on ${formatFactDate(day)}`;

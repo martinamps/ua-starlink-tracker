@@ -588,6 +588,18 @@ export default function TimelineYearPage({
         {stood
           ? `${stood.charAt(0).toUpperCase()}${stood.slice(1)}. `
           : `${airline} said on ${monthDay(target.target.statedOn)} that it expects ${target.target.countWords} by the end of the year${toGo > 0 ? `. That is at least ${fmt(toGo)} more than our count, which can run behind` : ""}. `}
+        {stood && target.target.ownResult && (
+          <>
+            <SourceLink
+              source={{
+                label: target.target.ownResult.source.title,
+                url: target.target.ownResult.source.url,
+                published: target.target.ownResult.statedOn,
+              }}
+            />{" "}
+            · Its target:{" "}
+          </>
+        )}
         <SourceLink
           source={{
             label: target.target.source.title,

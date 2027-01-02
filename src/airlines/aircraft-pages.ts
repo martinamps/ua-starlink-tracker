@@ -1322,7 +1322,7 @@ export function aircraftTypeFaq(
       q: `When will every ${copy.airline} ${short} have Starlink?`,
       // The source follows the airline's words alone: what comes after it
       // (what is held since a passed date, our count on that day) is ours.
-      a: `${scope} (${formatFactDate(target.asOf)}): ${factText(target)} Source: ${target.source.label}.${passedGoalSuffix(target)}${notes}${def.retiring ? ` ${def.retiring}` : ""}`,
+      a: `${scope} (${formatFactDate(target.asOf)}): ${factText(target)} Source: ${target.source.label}.${passedGoalSuffix(target, Date.now(), notes)}${notes}${def.retiring ? ` ${def.retiring}` : ""}`,
     });
   }
 

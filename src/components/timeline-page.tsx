@@ -15,6 +15,7 @@ import { whenAnswer } from "./install-rate-page";
 import type { Link } from "./layout";
 import { LINK, PageHeader, PageShell, Section, StatInline, WRAP_AT_LARGE_TEXT } from "./layout";
 import type { MonthSummary } from "./month-account-links";
+import { OwnResultSource } from "./own-result-source";
 import { quietListSentence } from "./quiet-list";
 import { standingSentence } from "./target-words";
 import { yearLinkLabel, yearPath } from "./timeline-year-page";
@@ -32,7 +33,11 @@ export function getTimeline(code: string): RolloutTimeline | null {
 
 /** The source's own dateline shows only where it isn't the date beside it
  * (a target's statement date, or a milestone reported after the fact). */
-const SourceLine = ({ source, date }: { source: TimelineSource; date?: string }) => (
+const SourceLine = ({
+  source,
+  date,
+  children,
+}: { source: TimelineSource; date?: string; children?: React.ReactNode }) => (
   <p className="mt-1 text-xs text-muted">
     Source:{" "}
     <a
@@ -44,8 +49,13 @@ const SourceLine = ({ source, date }: { source: TimelineSource; date?: string })
       {source.label}
     </a>
     {source.published !== date && `, ${formatFactDate(source.published)}`}
+    {children}
   </p>
 );
+
+/** The stated count a row repeats, where it is one we count toward. */
+const countedTarget = (t: TimelineTarget, stats: InstallRateStats) =>
+  stats.projections.find((x) => x.target.label === t.counted && x.target.deadline === t.by);
 
 /** What a passed row says of itself: our count for its day where the row is
  * a target we count toward (the stored one, or a read-back said as one) or
@@ -60,9 +70,7 @@ export function passedTargetLine(
   if (t.part && listed !== null) {
     return `Our count of ${t.part.noun} with Starlink stood at ${fmt(listed)} on ${formatFactDate(t.by)}.`;
   }
-  const p = stats.projections.find(
-    (x) => x.target.label === t.counted && x.target.deadline === t.by
-  );
+  const p = countedTarget(t, stats);
   return (p && standingSentence(p, shortName)) ?? "We hold no count of our own for this target.";
 }
 
@@ -241,20 +249,25 @@ export default function TimelinePage({
           }
         >
           <ol className="divide-y divide-[var(--color-border)]">
-            {passed.map((t) => (
-              <li key={`${t.by}-${t.fact}`} className={ENTRY}>
-                <time dateTime={t.by} className="text-sm text-muted">
-                  {t.when}
-                </time>
-                <div>
-                  <p className="text-sm text-primary">{t.fact}</p>
-                  <p className="mt-0.5 text-sm text-secondary">
-                    {passedTargetLine(t, stats, cfg.shortName, partCount?.(t) ?? null)}
-                  </p>
-                  <SourceLine source={t.source} />
-                </div>
-              </li>
-            ))}
+            {passed.map((t) => {
+              const own = countedTarget(t, stats)?.target.ownResult;
+              return (
+                <li key={`${t.by}-${t.fact}`} className={ENTRY}>
+                  <time dateTime={t.by} className="text-sm text-muted">
+                    {t.when}
+                  </time>
+                  <div>
+                    <p className="text-sm text-primary">{t.fact}</p>
+                    <p className="mt-0.5 text-sm text-secondary">
+                      {passedTargetLine(t, stats, cfg.shortName, partCount?.(t) ?? null)}
+                    </p>
+                    <SourceLine source={t.source}>
+                      {own && <OwnResultSource airline={cfg.shortName} own={own} />}
+                    </SourceLine>
+                  </div>
+                </li>
+              );
+            })}
           </ol>
           {ahead.length === 0 && exclusion}
         </Section>

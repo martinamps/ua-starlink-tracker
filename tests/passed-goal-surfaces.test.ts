@@ -24,6 +24,7 @@ import { createReaderFactory } from "../src/database/reader";
 import { createApp } from "../src/server/app";
 import type { AircraftTypePageData } from "../src/types";
 import { mcpDirect, openSnapshot, readableText, req, toolText } from "./helpers";
+import { beforeUnitedAnswers } from "./target-fixture";
 
 const DEFAULT_NOTE = "A date named here has passed, and we hold no later word on it.";
 const SAS_NOTE =
@@ -195,6 +196,9 @@ describe("the status tool and the hub pages", () => {
 // own count for the day (type-target-note.test.ts); these are the words on
 // what is held from United, which every surface that prints the fact prints.
 describe("United's goals for the end of 2026", () => {
+  // The notes hold until United gives its figure: own-result.test.ts has after.
+  beforeUnitedAnswers();
+
   const COUNT_NOTE =
     "We hold no statement from United of how many aircraft had Starlink at the end of 2026.";
   const FLIGHTS_NOTE =

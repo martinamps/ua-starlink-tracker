@@ -19,6 +19,7 @@ import {
   Th,
 } from "./layout";
 import { listedNotYetVerified, operatorLabel } from "./newly-equipped-page";
+import { OwnResultSource } from "./own-result-source";
 import { tailHref } from "./tail-link";
 import { standingSentence } from "./target-words";
 import { yearLinkLabel, yearPath } from "./timeline-year-page";
@@ -351,6 +352,9 @@ export default function TimelineMonthPage({
                   >
                     {p.target.source.title}
                   </a>
+                  {p.over && p.target.ownResult && (
+                    <OwnResultSource airline={cfg.shortName} own={p.target.ownResult} />
+                  )}
                 </p>
               </li>
             ))}
