@@ -172,7 +172,7 @@ export default function IsStarlinkFreePage({
       </Section>
 
       {/* Our own passengers' checks are the figure, with their count and
-          dates, once there are enough of them. Until then others' published
+          dates, once they give one (speed-check.ts). Until then others' published
           figures stand in, each credited, dated and linked as theirs. */}
       <Section title="What you get" id="speed">
         {copy.gets ? (

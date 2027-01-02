@@ -56,6 +56,8 @@ const ONBOARD_IP = "74.244.242.158";
 const PERSON =
   "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/142.0.0.0 Safari/537.36";
 
+const SAVED = "Saved, but a check this small doesn't count toward a speed figure.";
+
 let db: Database;
 let browser: Browser;
 let server: ReturnType<typeof Bun.serve>;
@@ -140,7 +142,10 @@ browserDescribe(import.meta.path, NO_CHROMIUM, "the speed check in a browser", (
     const mbps = Number(shown.match(/Download ([\d.]+) Mbps/)?.[1]);
     expect(mbps).toBeGreaterThan(1);
     expect(mbps).toBeLessThan(600);
-    expect(await saved.textContent()).toContain("counts toward your plane type's figure");
+    expect(await page.locator("#psgr-speed-short").textContent()).toBe(
+      "A check this short can't show the full speed. The plane's Wi-Fi is probably faster."
+    );
+    expect(await saved.textContent()).toBe(SAVED);
     expect(asked.filter((a) => a.includes("/static/speed/ping"))).toHaveLength(5);
     expect(asked.filter((a) => a.includes("/static/speed/down"))).toHaveLength(1);
     expect(asked.filter((a) => a === "POST /static/speed/sample")).toHaveLength(1);
@@ -163,7 +168,10 @@ browserDescribe(import.meta.path, NO_CHROMIUM, "the speed check in a browser", (
       (route) => (reached ? route.fulfill({ status: 200, body: "" }) : route.abort())
     );
 
-  async function onboardPage(reached = true): Promise<{ context: BrowserContext; page: Page }> {
+  async function onboardPage(
+    reached = true,
+    mbps = 40
+  ): Promise<{ context: BrowserContext; page: Page }> {
     const context = await browser.newContext({ serviceWorkers: "block" });
     context.setDefaultTimeout(15_000);
     await context.route(
@@ -177,7 +185,7 @@ browserDescribe(import.meta.path, NO_CHROMIUM, "the speed check in a browser", (
     await cdp.send("Network.emulateNetworkConditions", {
       offline: false,
       latency: 30,
-      downloadThroughput: (40 * 1e6) / 8,
+      downloadThroughput: (mbps * 1e6) / 8,
       uploadThroughput: (10 * 1e6) / 8,
     });
     return { context, page };
@@ -216,7 +224,7 @@ browserDescribe(import.meta.path, NO_CHROMIUM, "the speed check in a browser", (
 
     await page.locator("#psgr-speed-run").click();
     await page.locator("#psgr-speed-saved").waitFor({ state: "visible" });
-    expect(await page.locator("#psgr-speed-saved").textContent()).toContain("counts toward");
+    expect(await page.locator("#psgr-speed-saved").textContent()).toBe(SAVED);
     expect((await state(page))?.tested).toBe(true);
 
     await page.goto(at("/fleet"), { waitUntil: "load" });
@@ -245,7 +253,7 @@ browserDescribe(import.meta.path, NO_CHROMIUM, "the speed check in a browser", (
     await context.close();
   }, 60_000);
 
-  test("a number typed but not sent goes with the check, which counts, sends no report, and leaves the report asked for", async () => {
+  test("a number typed but not sent goes with the check, which names its plane, sends no report, and leaves the report asked for", async () => {
     const { context, page } = await onboardPage();
     const reports: string[] = [];
     page.on("request", (r) => {
@@ -253,15 +261,19 @@ browserDescribe(import.meta.path, NO_CHROMIUM, "the speed check in a browser", (
     });
     await page.goto(at("/fleet"), { waitUntil: "load" });
     await page.locator("#psgr-banner").waitFor({ state: "visible" });
-    const before = Number(await page.locator("#psgr-speed-progress").getAttribute("data-samples"));
-    expect(Number.isInteger(before)).toBe(true);
+    // What the box says before a tap, the count with it, and no word on a result.
+    expect(await page.locator("#psgr-speed-progress").isVisible()).toBe(true);
+    expect(await page.locator("#psgr-ask-why").textContent()).toContain("count toward");
+    expect(await page.locator("#psgr-speed-short").isVisible()).toBe(false);
     await page.locator("#psgr-form input[name=flight_number]").fill("ua 2030");
     const kept = db.query("SELECT COUNT(*) AS n FROM speed_samples").get() as { n: number };
 
+    await page.locator("#psgr-speed-run").scrollIntoViewIfNeeded();
+    const runAt = (await page.locator("#psgr-speed-run").boundingBox())?.y;
     await page.locator("#psgr-speed-run").click();
     const saved = page.locator("#psgr-speed-saved");
     await saved.waitFor({ state: "visible" });
-    expect(await saved.textContent()).toContain("counts toward");
+    expect(await saved.textContent()).toBe(SAVED);
     expect(reports.filter((r) => r.includes("manual_report"))).toEqual([]);
     const rows = db
       .query("SELECT tail_number, our_answer FROM speed_samples ORDER BY id DESC LIMIT 1")
@@ -270,13 +282,10 @@ browserDescribe(import.meta.path, NO_CHROMIUM, "the speed check in a browser", (
     expect((db.query("SELECT COUNT(*) AS n FROM speed_samples").get() as { n: number }).n).toBe(
       kept.n + 1
     );
-    // The count beside the button takes the passenger's own check in.
-    expect(await page.locator("#psgr-speed-count").textContent()).toBe(
-      `${before + 1}, yours included`
-    );
-    expect(await page.locator("#psgr-speed-meter [role=img]").getAttribute("aria-label")).toBe(
-      `${before + 1} of 100 checks`
-    );
+    // No count toward a figure stands beside a result that can't count.
+    expect(await page.locator("#psgr-speed-progress").isVisible()).toBe(false);
+    expect(await page.locator("#psgr-ask-why").textContent()).not.toContain("count toward");
+    expect((await page.locator("#psgr-speed-run").boundingBox())?.y).toBe(runAt);
     // Kept as checked, not sent: a later page still asks for the flight's
     // report, with the number already in the box, and sends nothing itself.
     expect(await state(page)).toMatchObject({
@@ -306,6 +315,17 @@ browserDescribe(import.meta.path, NO_CHROMIUM, "the speed check in a browser", (
     await page.goto(at("/fleet"), { waitUntil: "load" });
     await page.waitForTimeout(300);
     expect(await page.locator("#psgr-banner").isVisible()).toBe(false);
+    await context.close();
+  }, 60_000);
+
+  test("a slow link's result, which the check had time to read, isn't called too low", async () => {
+    const { context, page } = await onboardPage(true, 4);
+    await page.goto(at("/fleet"), { waitUntil: "load" });
+    await page.locator("#psgr-banner").waitFor({ state: "visible" });
+    await page.locator("#psgr-speed-run").click();
+    await page.locator("#psgr-speed-saved").waitFor({ state: "visible", timeout: 25_000 });
+    expect(await page.locator("#psgr-speed-result").textContent()).toMatch(/^Download [\d.]+ Mbps/);
+    expect(await page.locator("#psgr-speed-short").isVisible()).toBe(false);
     await context.close();
   }, 60_000);
 
