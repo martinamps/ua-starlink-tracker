@@ -86,7 +86,7 @@ export function FlightFactBlocks({
     .map((r) => ({ r, day: lastSeenDay(r) ?? "" }))
     .sort((a, b) => b.day.localeCompare(a.day))
     .map(({ r }) => r);
-  const siblingsOn = pageRoute(flight);
+  const siblingsOn = flight.siblingsOn ?? pageRoute(flight);
   const outlook = flight.typeOutlook ?? null;
   // A departure we have no answer for takes its place in the list, so the
   // list never reads as if the number's next flight were the first one held.

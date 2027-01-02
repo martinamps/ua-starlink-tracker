@@ -283,7 +283,7 @@ test("on a weekday of another route, the page offers no flights on one left with
   const offers = async (day: number) =>
     /Other (\w{3} → \w{3}) flights/.exec((await read(day)).text)?.[1];
   expect(await offers(9)).toBe("LAX → PHX");
-  expect(await offers(10)).toBe("LAX → PHX");
+  expect(await offers(10), "Saturday's own").toBe("MIA → TPA");
 });
 
 describe("asked the day before the move", () => {
