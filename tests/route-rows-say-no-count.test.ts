@@ -1,6 +1,6 @@
 /**
- * A flight page's list of routes says when a flight was last seen, and not how
- * often. AS3293's read "Seen 263 times" and, later the same hour, "Seen 287
+ * A flight page's list of routes says when a route was last seen, or that it is
+ * on the schedule, and not how often. AS3293's read "Seen 263 times" and, later the same hour, "Seen 287
  * times", both "last seen Jun 8, 2026". The stored count rises each time the
  * same flight is read again. It also adds up an operator's spellings of the
  * number, each counted only while the schedule holds that spelling.
@@ -12,7 +12,6 @@ import type { Database } from "bun:sqlite";
 import { afterEach, beforeEach, expect, setSystemTime, test } from "bun:test";
 import { SITES } from "../src/airlines/registry";
 import { setAssignmentFetcher } from "../src/api/flight-verdict";
-import { shortDate } from "../src/components/ui/format";
 import { ensureAdsbFlightDrawsTable } from "../src/database/adsb-flight-draws";
 import { getFlightRoutePairs, updateFlights } from "../src/database/database";
 import { DAY_SEC } from "../src/database/sql/windows";
@@ -74,7 +73,7 @@ test("one flight read again and again is no more flights", async () => {
   expect(count("AUS")).toBe(before + 5);
   expect(await routes()).toBe(first);
   expect(first).not.toMatch(/seen\s+[\d,]+\s+time/i);
-  expect(first).toContain(`Last seen ${shortDate("2027-01-02")}`);
+  expect(first).toContain("On the current schedule");
 });
 
 test("an operator's spelling joining the schedule changes nothing on an old route", async () => {

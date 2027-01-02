@@ -248,7 +248,8 @@ describe("flight permalink gate + normalization", () => {
  * "Routes {fn} flies" is present tense over a list ordered by how recently each
  * leg was seen, and the top row is what the title, meta description and Flight
  * JSON-LD advertise. A row without its date asserts a currency the ordering
- * itself does not claim, so the date is what makes the heading honest.
+ * itself does not claim, so the date is what makes the heading honest, or that
+ * a departure is still to come.
  */
 describe("flight permalink route rows carry their evidence date", () => {
   const HOST = "unitedstarlinktracker.com";
@@ -278,8 +279,9 @@ describe("flight permalink route rows carry their evidence date", () => {
     const html = plain(await (await app.dispatch(req(`/check-flight/${fn}`, HOST))).text());
     const rows = sectionOf(html, `Routes ${fn} flies`).split("<li").slice(1);
     expect(rows.length).toBeGreaterThan(0);
-    // One date per row, not one for the block.
-    for (const row of rows) expect(row).toMatch(/Last seen \w{3} \d{1,2}, \d{4}/);
+    // Each row says it, not one line for the block.
+    for (const row of rows)
+      expect(row).toMatch(/Last seen \w{3} \d{1,2}, \d{4}|On the current schedule/);
   });
 
   test("no route row ever renders a date in the future", async () => {

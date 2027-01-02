@@ -6461,6 +6461,27 @@ function upcomingWifiLabel(provider: string | null): string {
   return w === "non-Starlink" ? "Not Starlink" : w;
 }
 
+/** The legs of the number's departures still to come: on its planes' schedules,
+ * past the window the page lists them for, on Qatar's own, and in the page's list. */
+function legsAhead(
+  reader: ScopedReader,
+  variants: string[],
+  upcoming: FlightFacts["upcoming"],
+  now: number
+): { origin: string; destination: string }[] {
+  const to = now + 7 * 86400;
+  const held = [
+    ...reader.getDepartureSlots({ from: now, to, partners: true, flightNumbers: variants }),
+    ...reader.getQatarScheduleByFlight(variants, now, to),
+    ...upcoming,
+  ];
+  return held.flatMap((f) =>
+    f.arrival_airport
+      ? [{ origin: toIata(f.departure_airport), destination: toIata(f.arrival_airport) }]
+      : []
+  );
+}
+
 /** Newest leg sighting when the whole flight has been silent past
  * PERMALINK_STALE_NOTE_DAYS, measured against the airline's newest data rather
  * than the wall clock; null while anything is scheduled or recent. */
@@ -7944,6 +7965,7 @@ const checkFlightPage: Handler = async (ctx) => {
             covers,
             facts.routes,
             reader.getFlightRoutePairs(variants, Number.POSITIVE_INFINITY),
+            legsAhead(reader, variants, facts.upcoming, now),
             legParse.leg,
             now
           ),

@@ -26,6 +26,9 @@ export interface FlightRouteFact {
    * give a departure. Only on a row `routesFlown` dates by a departure;
    * the list works out the others' (lastSeenDay). */
   last_seen_on?: string | null;
+  /** The number flies it now: a departure on it is still to come, or it is one of
+   * `covers`. Only on a row of `routesFlown`; absent on a route only seen earlier. */
+  current?: "scheduled" | "seen";
   /** Whether /route-planner/{dep}/{arr} serves; false renders the pair unlinked. */
   linkable: boolean;
 }
