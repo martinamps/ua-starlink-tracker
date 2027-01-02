@@ -128,7 +128,7 @@ describe("one odd flight no longer decides", () => {
         origin: o,
         destination: d,
       });
-      expect(planner.text).toContain(text.split("\n\nFor itinerary planning")[0]);
+      expect(planner.text).toContain(text.split("\n\nFor a specific flight")[0]);
     }
   });
 

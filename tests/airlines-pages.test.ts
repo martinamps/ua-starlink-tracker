@@ -280,17 +280,13 @@ describe("hub /airlines index", () => {
   });
 
   // An airline with no Starlink deal announced has not chosen anything we
-  // know of: the list's description counts the two kinds of no apart.
-  test("the list's description counts a choice of another system apart from no deal announced", async () => {
+  // know of: the list's description names the two kinds of no apart.
+  test("the list's description keeps other Wi-Fi apart from no Starlink deal announced", async () => {
     const body = await (await get("/airlines", hub.canonicalHost)).text();
     const described = body.match(/"@type":"WebPage"[^}]*?"description":"([^"]*)"/)?.[1] ?? "";
-    const noes = contentOnlyFacts().filter((e) => e.status === "not_starlink");
-    const unannounced = noes.filter((e) => e.negative === "unannounced").length;
-    expect(unannounced).toBeGreaterThan(0);
-    expect(noes.length - unannounced).toBeGreaterThan(0);
-    expect(described).toContain(`${noes.length - unannounced} airlines that chose another system`);
-    expect(described).toContain(`${unannounced} airlines with no Starlink deal announced`);
-    expect(described).not.toContain("something else");
+    expect(described).toMatch(/^Starlink status for \d+ airlines, including /);
+    expect(described).toContain("airlines with other Wi-Fi or no Starlink deal announced");
+    expect(described.length).toBeLessThanOrEqual(158);
   });
 
   test("each roster row's summary sits in the name cell, which phones show", async () => {

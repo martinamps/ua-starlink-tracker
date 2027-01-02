@@ -392,8 +392,32 @@ describe("what the hub serves", () => {
         HUB
       );
       expect(status).toBe(404);
-      expect(Object.keys(JSON.parse(text))).toEqual(["error", "airline_info"]);
+      expect(Object.keys(JSON.parse(text))).toEqual(
+        path === "/api/check-flight"
+          ? ["error", "airline_info", "check_any_flight"]
+          : ["error", "airline_info"]
+      );
     }
+  });
+
+  test("a refusal's check_any_flight is the same question where it is answered", async () => {
+    for (const asked of [
+      `flight_number=EI105&date=${today}&origin=DUB&destination=JFK`,
+      `flight_number=VS3&date=${today}&aircraft_type=Airbus%20A350-1000`,
+      `flight_number=QR%201&date=${today}`,
+      `flight_number=SK903&date=${today}`,
+      `flight_number=ZG24&date=${today}`,
+      `flight_number=VA1&date=${today}`,
+    ]) {
+      const refusal = await bodyOf(app, `/api/check-flight?${asked}`, HUB);
+      expect(refusal.status).toBe(404);
+      const followed = await bodyOf(app, JSON.parse(refusal.text).check_any_flight, HUB);
+      expect(followed.status).toBe(200);
+      expect(JSON.parse(followed.text)).toHaveProperty("hasStarlink");
+      expect(followed.text).toBe((await bodyOf(app, `/api/check-any-flight?${asked}`, HUB)).text);
+    }
+    const none = await bodyOf(app, `/api/check-flight?flight_number=DL100&date=${today}`, HUB);
+    expect(JSON.parse(none.text)).not.toHaveProperty("check_any_flight");
   });
 
   test("a single-airline site refuses it and names no Aer Lingus programme", async () => {
