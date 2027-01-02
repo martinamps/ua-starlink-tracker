@@ -138,7 +138,7 @@ import {
   normalizeMcpCalledAs,
   normalizeMcpProbe,
 } from "../observability/metrics";
-import { daysToProject } from "../outlook/odds-ahead";
+import { PROJECTION_HORIZON_DAYS, daysToProject } from "../outlook/odds-ahead";
 import { type Unassigned, unassignedNote } from "../outlook/unassigned-odds";
 import {
   ENFORCE_ITINERARY_TIME_BUDGET,
@@ -3561,7 +3561,7 @@ function toolPlanStarlinkItinerary(
       basis === "starlink"
         ? `On ${dateStr} it is assigned to a verified Starlink aircraft; planes can be swapped.`
         : basis === "projected"
-          ? `Its odds come from the days it has been logged, with the Starlink installs expected by ${dateStr}. ${readsDay} once one is published.`
+          ? `Its odds come from the days it has been logged, with ${installsCounted(dateStr, dateStr)}. ${readsDay} once one is published.`
           : `Its odds come from the days it has been logged. For one date, ${readsDay}.`;
     return textResult(
       `**Book the ${empty.flight_number} nonstop** from ${orig} to ${dest}: no Starlink connection is worth taking over it.${nonstopLines ? `\n\n${nonstopLines}` : ""}\n\n${emptyPlanMessage(empty, dest)}\n\n${odds}`
@@ -4252,6 +4252,13 @@ const flightPct = (p: number, tracked: number) => (tracked > 0 ? approxProb(p) :
 export const listedPct = (p: number, tracked: number) =>
   tracked > 0 ? probLabel(p) : shareLabel(p);
 
+/** The installs a dated figure counts: those to `date`, called `by`, or the
+ * first PROJECTION_HORIZON_DAYS of them where it is further out. */
+const installsCounted = (date: string, by: string): string =>
+  (flightDateWindow(date)?.daysOut ?? 0) > PROJECTION_HORIZON_DAYS
+    ? `the next ${PROJECTION_HORIZON_DAYS / 7} weeks of Starlink installs and none after`
+    : `the Starlink installs expected by ${by}`;
+
 /**
  * What a dated plan's nonstop figure rests on for its day, said beside it: an
  * assigned plane is what that date's flight page leads with. "" undated, and
@@ -4268,7 +4275,7 @@ function nonstopDayNote(base: RouteBaseline): string {
     case "unassigned":
       return `; no Starlink aircraft is assigned to it on ${day.date} so far`;
     case "projected":
-      return `; odds for ${day.date}, with the Starlink installs expected by then`;
+      return `; odds for ${day.date}, with ${installsCounted(day.date, "then")}`;
   }
 }
 

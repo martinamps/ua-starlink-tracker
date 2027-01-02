@@ -214,6 +214,7 @@ export function answerContext(
     flightNumber: dated.flightNumber,
     date: dated.date,
     daysOut: dated.daysOut,
+    ...(dated.laterInstalls ? { laterInstalls: dated.laterInstalls } : {}),
     origin,
     originZone,
     ...(otherZones.length ? { otherZones } : {}),
