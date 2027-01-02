@@ -316,13 +316,14 @@ describe("the daily database copy", () => {
   // anything about a visitor. If it can, TAKE_OUT in the script names it.
   test("every table has been looked at for visitors' details", () => {
     const lookedAt = new Set(
-      `adsb_flight_draws adsb_observations adsb_sweeps bts_monthly_operators bts_monthly_routes
-       bts_monthly_tails cancelled_departures day_ahead_answers departure_log equipped_by_day
+      `adsb_flight_draws adsb_observations adsb_sweeps bts_monthly_flights bts_monthly_operators
+       bts_monthly_routes bts_monthly_tails cancelled_departures counted_planes
+       day_ahead_answers departure_log equipped_by_day
        faa_registry first_flights fleet_anchors fleet_guide_tails fleet_progress
        fleet_progress_history fleet_progress_tails flight_assignment_log flight_notice_keys
        flight_notice_subscriptions flight_page_answers flight_routes flown_assignments
        flown_reports meta overlap_held_legs passenger_reports pipeline_events
-       qatar_equipment_history qatar_fetch_coverage qatar_schedule sec_filings_seen
+       pipeline_last_seen qatar_equipment_history qatar_fetch_coverage qatar_schedule sec_filings_seen
        sheet_mod_notes speed_samples
        speed_unplaced_flights starlink_planes starlink_prefixes starlink_verification_log
        united_fleet unread_aircraft_log upcoming_flights`.split(/\s+/)
