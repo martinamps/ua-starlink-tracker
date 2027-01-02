@@ -8,8 +8,9 @@
  * checks, the pages said "as of December 25" over a plane listed on the 26th.
  *
  * So the count is dated by the newest day on which a source that decides it
- * was read, and never before the day of the newest plane in it. If all of
- * those sources fall silent, the date stands still with the count.
+ * was read, and never before the day of the newest plane in it or, on a list
+ * that grows by the day, the day the count last rose. If all of those sources
+ * fall silent, the date stands still with the count.
  *
  * A read that finds nothing new for longer than United's list has ordinarily
  * gone without a plane (LIST_QUIET_DAYS) is no news of the count either: from
@@ -85,13 +86,21 @@ function lastGrowthDay(db: Database, airline: string, today: string): string | n
          AND substr(DateFound, 1, 10) = date(substr(DateFound, 1, 10))`
     )
     .get(airline, today) as { day: string | null };
-  const days = getDayCounts(db, airline).filter((d) => d.day <= today);
-  let high = days[0]?.equipped ?? 0;
-  let counted: string | null = null;
-  for (const { day, equipped } of days) {
-    if (equipped > high) [high, counted] = [equipped, day];
-  }
+  const counted = lastRise(db, airline, today);
   return counted && (!listed || counted > listed) ? counted : listed;
+}
+
+/** The last day up to `today` on which the stored count passed every earlier day
+ * from `from` on, or from the first one stored; null where none did. */
+function lastRise(db: Database, airline: string, today: string, from = ""): string | null {
+  let high: number | null = null;
+  let rose: string | null = null;
+  for (const { day, equipped } of getDayCounts(db, airline)) {
+    if (day > today) break;
+    if (high === null || day <= from) high = equipped;
+    else if (equipped > high) [high, rose] = [equipped, day];
+  }
+  return rose;
 }
 
 /**
@@ -117,8 +126,8 @@ export function getCountReadAt(db: Database, airline: string): string | null {
     const readMs = newestCountRead(db, airline);
     const read = readMs === null ? stamp : new Date(readMs).toISOString();
     const at = dayOf(read) > dayOf(stamp) ? read : stamp;
-    const planeDay = newestCountedDay(db, airline, dayOf(at));
-    return planeDay ? `${planeDay}${DAY_START}` : at;
+    const grew = grownSince(db, airline, dayOf(at));
+    return grew ? `${grew}${DAY_START}` : at;
   });
 }
 
@@ -135,4 +144,17 @@ function newestCountedDay(db: Database, airline: string, after: string): string 
     )
     .get(airline, after, today()) as { day: string | null };
   return row.day;
+}
+
+/**
+ * The last day after `after` on which the count grew; null where it didn't. The
+ * day of its newest plane or, if later, the day it rose above what it was on
+ * `after`: a plane listed by then can be counted days later under that listing's
+ * date, as when it flies out of the workshop. Only for a list that grows by the
+ * day: another airline's stored count need not be the one its pages show.
+ */
+function grownSince(db: Database, airline: string, after: string): string | null {
+  const planeDay = newestCountedDay(db, airline, after);
+  const rose = GROWS_BY_THE_DAY.has(airline) ? lastRise(db, airline, today(), after) : null;
+  return rose && (!planeDay || rose > planeDay) ? rose : planeDay;
 }

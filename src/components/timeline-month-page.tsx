@@ -122,7 +122,7 @@ function TailCell({ site, tail, airline }: { site: SiteConfig; tail: string; air
  * where that came late (database/counted-dates.ts). */
 const DATED_BY_JOINING_FROM = "2027-01";
 
-/** The planes that missed the close of the year they are dated in. */
+/** The planes that missed the close of the year they were listed in. */
 function LateSentence({
   site,
   account: a,

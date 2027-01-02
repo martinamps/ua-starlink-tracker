@@ -147,7 +147,7 @@ export interface MonthAccount {
   closedYear: number | null;
   /** Of the listings, those no longer in our count. */
   left: string[];
-  /** Planes that missed the close of the year they are dated in: left out of a
+  /** Planes that missed the close of the year they were listed in: left out of a
    * closed month, taken in by the month after the close on its first day. */
   late: string[];
   /** Of the listings, those our own check has read Starlink on (tier verified). */

@@ -66,6 +66,8 @@ async function united(
     sheet?: number;
     site?: number;
     newestWifi?: string | null;
+    /** The stored count of each day: equipped_by_day. */
+    days?: [day: string, equipped: number][];
   } = {}
 ): Promise<Database> {
   const { newest = "2026-12-31", sheet = SHEET_READ, site = ANSWERED } = o;
@@ -89,6 +91,8 @@ async function united(
     "UPDATE united_fleet SET starlink_status = 'unknown', verified_wifi = NULL WHERE tail_number = 'N100SY'"
   ).run();
   planeListed(db, newest, "N100SY", wifi, { aircraft: "ERJ-175" });
+  const stored = db.query("INSERT INTO equipped_by_day VALUES ('UA', ?, ?, 0)");
+  for (const [day, equipped] of o.days ?? []) stored.run(day, equipped);
   const totals = { totalAircraftCount: 12, expressTotal: 12, expressStarlink: 8 };
   for (const [key, n] of Object.entries(totals)) setMeta(db, key, n, "UA");
   addFlight(db, "N101SY", "UA5001", "DEN", NOW / 1000 + 3600, {
@@ -206,10 +210,8 @@ describe("the rule", () => {
   test("a count that grew later than its newest listing day is dated by that growth", async () => {
     // A plane listed weeks ago and counted from the 22nd: the date may not say
     // the count already stood there on the 1st.
-    const since = async (rows: [string, number][]) => {
-      const db = await united({ newest: "2026-12-01", before: "2026-11-28" });
-      const add = db.query("INSERT INTO equipped_by_day VALUES ('UA', ?, ?, 0)");
-      for (const [day, n] of rows) add.run(day, n);
+    const since = async (days: [string, number][]) => {
+      const db = await united({ newest: "2026-12-01", before: "2026-11-28", days });
       const day = createReaderFactory(db)("UA").getListQuietSince();
       db.close();
       return day;
@@ -276,6 +278,56 @@ describe("the rule", () => {
       at: "2026-12-20T00:00:00.000Z",
     });
     expect((await quiet({ newest: "2026-12-24", sheet })).since).toBe("2026-12-24");
+  });
+
+  test.each([
+    ["one day", 25, "2026-12-31", "2027-01-01", null],
+    ["two days", 49, "2026-12-30", "2026-12-31", "2026-12-31"],
+    ["ten days", 240, "2026-12-22", "2026-12-23", "2026-12-23"],
+  ])(
+    "unread for %s, a plane listed before and counted since dates the count by the day it counted",
+    async (_, hours, listed, rose, since) => {
+      const db = await united({
+        newest: listed,
+        before: "2026-11-28",
+        sheet: NOW - hours * HOUR,
+        site: Date.parse("2026-12-20T00:00:00Z"),
+        days: [
+          [listed, 7],
+          [rose, 8],
+        ],
+      });
+      expect(createReaderFactory(db)("UA").getListQuietSince()).toBe(since);
+      expect(dates(db).counted).toBe(`${rose}T00:00:00.000Z`);
+      db.close();
+    }
+  );
+
+  test("only a count above the last read's moves its date, and only where nothing is read", async () => {
+    const sheet = NOW - 3 * 24 * HOUR;
+    const counted = async (days: [string, number][], read = sheet) => {
+      const db = await united({ newest: "2026-12-28", before: "2026-11-28", sheet: read, days });
+      const at = dates(db).counted;
+      db.close();
+      return at;
+    };
+    // Dipped and came back to what it was on the day of the read.
+    expect(
+      await counted([
+        ["2026-12-29", 8],
+        ["2026-12-30", 7],
+        ["2026-12-31", 8],
+      ])
+    ).toBe(iso(sheet));
+    // Above the read's, if below a day before it: the read never saw this count.
+    const above: [string, number][] = [
+      ["2026-12-27", 9],
+      ["2026-12-29", 7],
+      ["2026-12-30", 8],
+    ];
+    expect(await counted(above)).toBe("2026-12-30T00:00:00.000Z");
+    // With the list read today, the read's own time, to the second.
+    expect(await counted([...above, ["2027-01-01", 9]], SHEET_READ)).toBe(iso(SHEET_READ));
   });
 
   test("a list that stands still in the ordinary way is never quiet", () => {
@@ -459,6 +511,44 @@ describe("once no plane has joined for over a week, on the pages", () => {
       expect(await ok.get(path), path).not.toMatch(/has joined our list since|none since/);
     }
     ok.db.close();
+  });
+
+  test("a plane counted while nobody could read the list leaves one date for the count", async () => {
+    // The read of the 29th listed it; it flew out of the workshop on the 30th.
+    const { db, app, get } = await pages({
+      newest: "2026-12-29",
+      before: "2026-11-28",
+      site: ANSWERED,
+      sheet: NOW - 3 * 24 * HOUR,
+      days: [
+        ["2026-12-29", 7],
+        ["2026-12-30", 8],
+      ],
+    });
+    const counted =
+      /(as of|since|starlink on|had it on) (Dec(ember)? \d+, 2026|Jan(uary)? 1, 2027)/gi;
+    for (const [path, least] of [
+      ["/", 4],
+      ["/fleet", 3],
+      ["/fleet/e175", 2],
+      ["/install-rate", 2],
+      ["/timeline", 2],
+      ["/is-starlink-free", 1],
+      ["/llms.txt", 1],
+    ] as const) {
+      const said = [...(await get(path)).matchAll(counted)].map((m) => m[2]);
+      expect(said.length, path).toBeGreaterThanOrEqual(least);
+      for (const day of said) expect(day, path).toMatch(/^Dec(ember)? 30, 2026$/);
+    }
+    // The hub dates each airline by its own list.
+    const hub = await get("/install-rate", HUB);
+    expect(hub).toContain("As of Dec 30, 2026, ");
+    expect(hub).not.toMatch(/Dec(ember)? 29, 2026/);
+    expect(JSON.parse(await get("/api/data")).countedAt).toBe("2026-12-30T00:00:00.000Z");
+    expect((await mcpTool(app, UNITED, "get_fleet_stats")).text).toContain(
+      "(as of 2026-12-30T00:00:00.000Z):"
+    );
+    db.close();
   });
 
   test("a type's page forecasts nothing from weeks we couldn't see", async () => {

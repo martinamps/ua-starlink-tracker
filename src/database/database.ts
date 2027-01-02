@@ -2542,6 +2542,30 @@ export function getInstallsBetween(
     .all(...q.params) as RecentInstall[];
 }
 
+/**
+ * The install log's planes first listed from `fromDay` to `toDay`, by that day:
+ * a plane that joined the count later is dated by its joining (counted-dates.ts)
+ * and is missing from getInstallsBetween for the days of its listing.
+ */
+export function getTailsListedBetween(
+  db: Database,
+  airline: AirlineFilter,
+  fromDay: string,
+  toDay: string
+): string[] {
+  const day = `substr(${listedOnSql("starlink_planes")}, 1, 10)`;
+  const q = withAirline(
+    `SELECT TailNumber AS tail FROM starlink_planes
+     WHERE ${equippedSql("starlink_planes")} AND ${INSTALL_FILTER}
+       AND ${day} BETWEEN ? AND ? AND ${day} = date(${day})`,
+    airline,
+    undefined,
+    [fromDay, toDay]
+  );
+  const rows = db.query(`${q.sql} ORDER BY ${day}, TailNumber`).all(...q.params);
+  return (rows as { tail: string }[]).map((r) => r.tail);
+}
+
 /** The install log's rows of these tails, whatever their day. */
 export function getInstallsOf(
   db: Database,
