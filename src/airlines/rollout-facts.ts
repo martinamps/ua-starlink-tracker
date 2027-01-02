@@ -2178,8 +2178,16 @@ export const AIRLINE_FACTS: AirlineFactsEntry[] = [
     status: "installing",
     statusLabel: "Installing",
     summary:
-      "Copa said in its third-quarter results of November 18, 2026 that about one-quarter of its fleet had Starlink and that it expected full implementation by mid-2027; its second-quarter results, as reported in August 2026, had said the first half of 2027. Its first aircraft with Starlink, 737 MAX 9 HP-9901CMP, flew its inaugural Starlink flight on July 4, 2026. Free for ConnectMiles elites, Business Class and Starlink Residential or Roam subscribers; others buy access.",
+      "Copa said on December 18, 2026 that 30% of its fleet had Starlink; in its third-quarter results of November 18, 2026, it expected full implementation by mid-2027. Its first aircraft with Starlink, 737 MAX 9 HP-9901CMP, flew its inaugural Starlink flight on July 4, 2026. Free for ConnectMiles elites, Business Class and Starlink Residential or Roam subscribers; others buy access.",
     facts: [
+      {
+        fact: "Copa posted on December 18, 2026 that 30% of its fleet was equipped with Starlink.",
+        asOf: "2026-12-18",
+        source: {
+          label: "@CopaAirlines on X",
+          url: "https://x.com/CopaAirlines/status/2133968701091111288",
+        },
+      },
       {
         // Copa Holdings' own third-quarter release, as filed with the SEC
         // (6-K, exhibit 99.1). It speaks for the company and names no

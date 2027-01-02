@@ -3031,7 +3031,7 @@ function formatHubRouteComparison(
   const lines = [...results.map(comparedLine), ...lookupLines];
   const body = [lines.join("\n"), ...aboutEven(results)].join("\n\n");
   return textResult(
-    `**${origin}→${destination} — Starlink odds by airline (nonstop)**\n\n${body}\n\nFor itinerary planning or flight-level detail, use an airline-specific scope (e.g. \`?scope=UA\`) or check_flight with a flight number and date.`
+    `**${origin}→${destination} — Starlink odds by airline (nonstop)**\n\n${body}\n\nFor a specific flight, use check_flight with the flight number and date.`
   );
 }
 
