@@ -4649,6 +4649,8 @@ function positioningLeg(
  * Every connection is gated on a geographic detour bound (airport-geo). The
  * coverage-ratio ranking is blind to geography and happily proposed OGG->SFO
  * via San Antonio; when no on-the-way routing exists, nothing IS the answer.
+ * The exception is a pair with no nonstop: a one-stop trip by a hub past the
+ * bound is offered when it is quicker than every trip on the way (`offPath`).
  *
  * A connection is offered only when every airport on it has coordinates, so
  * the bound was computed rather than skipped. The flight feed hands us a new
@@ -4765,6 +4767,10 @@ export interface PlannedRoute {
   baseline: RouteBaseline | null;
 }
 
+/** How far a trip by a hub past the detour bound may fly, by the straight line. */
+const OFF_PATH_FACTOR = 2;
+
+const MAX_ITINERARIES = 10;
 /** Trips on every leg offered when none of them is known to fly. */
 const UNSURE_ITINERARIES = 3;
 
@@ -4778,6 +4784,9 @@ const UNSURE_ITINERARIES = 3;
  * says what isn't known: `seen_on_date` false, or no flight number ("(any)").
  * A flight whose number has left the route (`leftSinceListed`) goes first of
  * them, and comes back before the others do.
+ *
+ * Trips by a hub off the path (`offPath`) join whichever of these there are, and
+ * take the place of none.
  */
 export function planRoute(
   reader: ScopedReader,
@@ -4787,16 +4796,23 @@ export function planRoute(
 ): PlannedRoute {
   const nothing = (plan: PlannedRoute) =>
     plan.itineraries.length === 0 && plan.empty?.kind !== "nonstop_better";
-  let { left, ...plan } = searchRoute(reader, origin, destination, options, "kept");
+  let { left, offPath, ...plan } = searchRoute(reader, origin, destination, options, "kept");
   if (nothing(plan) && left.moved)
-    ({ left, ...plan } = searchRoute(reader, origin, destination, options, "known"));
+    ({ left, offPath, ...plan } = searchRoute(reader, origin, destination, options, "known"));
+  const farther = offPath;
   // Empty too, it knows of the trips left out, so its reason is the truer one.
   if (nothing(plan) && left.unsure) {
     const few = Math.min(options.maxItineraries ?? UNSURE_ITINERARIES, UNSURE_ITINERARIES);
     const more = { ...options, maxItineraries: few };
-    ({ left, ...plan } = searchRoute(reader, origin, destination, more, "unsure"));
+    ({ left, offPath, ...plan } = searchRoute(reader, origin, destination, more, "unsure"));
   }
-  return plan;
+  if (farther.length === 0) return plan;
+  const trips = [...plan.itineraries, ...farther].sort(compareItineraries);
+  return {
+    ...plan,
+    itineraries: trips.slice(0, options.maxItineraries ?? MAX_ITINERARIES),
+    empty: null,
+  };
 }
 
 /** The flights a search takes: those "known" to fly by all we hold but a move of
@@ -4824,7 +4840,7 @@ function searchRoute(
   destination: string,
   options: PlanOptions,
   taken: Taken
-): PlannedRoute & { left: LeftOut } {
+): PlannedRoute & { left: LeftOut; offPath: Itinerary[] } {
   /** Offer trips with a leg that isn't known to fly, too. */
   const unsure = taken === "unsure";
   const orig = origin.toUpperCase().trim();
@@ -4836,11 +4852,12 @@ function searchRoute(
       empty: { kind: "no_route", max_stops: maxStopsAsked },
       baseline: routeBaseline(reader, orig, dest),
       left: { moved: false, unsure: false },
+      offPath: [],
     };
   }
 
   const enforceBudget = options.enforceTimeBudget ?? ENFORCE_ITINERARY_TIME_BUDGET;
-  const maxItineraries = options.maxItineraries ?? 10;
+  const maxItineraries = options.maxItineraries ?? MAX_ITINERARIES;
   const minLegProb = options.minLegProbability ?? MIN_LEG_PROBABILITY;
   const nowSec = Math.floor(Date.now() / 1000);
 
@@ -5316,19 +5333,57 @@ function searchRoute(
     return [];
   };
 
+  const minutesAfter = ({ legs, airport }: SearchState) =>
+    connectionMinutes(legs.at(-1)?.route.split("-")[0] ?? null, airport);
+  /** The states that a state's legs to the next airport lead to. */
+  const flyOn = (
+    state: SearchState,
+    airport: string,
+    options: readonly EdgeOption[],
+    flown: number | null
+  ): SearchState[] => {
+    const first = state.legs.length === 0;
+    return stepsTo(options, state, minutesAfter(state)).map(
+      ({ leg, slot }): SearchState => ({
+        airport,
+        legs: [...state.legs, leg],
+        joint: state.joint * leg.probability,
+        flown,
+        landed: slot?.arrive ?? null,
+        departed: first ? (slot?.depart ?? null) : state.departed,
+        waits: first
+          ? []
+          : [
+              ...state.waits,
+              slot && state.landed !== null ? Math.round((slot.depart - state.landed) / 60) : null,
+            ],
+        timed: state.timed && slot !== null && slot.arrive !== null,
+      })
+    );
+  };
+  /** The trip of a state that is at the destination. */
+  const tripOf = (state: SearchState): Itinerary => ({
+    ...build(state.legs, "full"),
+    schedule: state.timed ? "same_day" : "unknown",
+    connection_minutes: state.waits,
+    elapsed_hours:
+      state.timed && state.departed !== null && state.landed !== null
+        ? (state.landed - state.departed) / 3600
+        : null,
+  });
+  const atStart: SearchState = {
+    airport: orig,
+    legs: [],
+    joint: 1,
+    flown: 0,
+    landed: null,
+    departed: null,
+    waits: [],
+    timed: true,
+  };
+
   // --- BFS up to maxStops+1 legs ---
-  let frontier: SearchState[] = [
-    {
-      airport: orig,
-      legs: [],
-      joint: 1,
-      flown: 0,
-      landed: null,
-      departed: null,
-      waits: [],
-      timed: true,
-    },
-  ];
+  let frontier: SearchState[] = [atStart];
   // Every timing of a path (one per first-leg flight), until the budget is
   // known: the best odds can sit on a timing whose layover runs over it.
   const variantsByPath = new Map<string, Itinerary[]>();
@@ -5450,38 +5505,19 @@ function searchRoute(
     const last = prune && depth === maxStops;
     for (const state of frontier) {
       const first = state.legs.length === 0;
-      const from = state.legs.at(-1)?.route.split("-")[0] ?? null;
-      const minutes = connectionMinutes(from, state.airport);
+      const minutes = minutesAfter(state);
 
       const flyTo = (nextAirport: string, options: Onward[1], flown: number | null) => {
-        const steps = stepsTo(options, state, minutes);
+        const states = flyOn(state, nextAirport, options, flown);
         if (
-          steps.length === 0 &&
+          states.length === 0 &&
           state.landed !== null &&
           (nextAirport === dest || (depth < maxStops && graph.options(nextAirport, dest)))
         ) {
           missedHubs.add(state.airport);
           missedCustoms ||= minutes === CUSTOMS_CONNECTION_MINUTES;
         }
-        return steps.map(
-          ({ leg, slot }): SearchState => ({
-            airport: nextAirport,
-            legs: [...state.legs, leg],
-            joint: state.joint * leg.probability,
-            flown,
-            landed: slot?.arrive ?? null,
-            departed: first ? (slot?.depart ?? null) : state.departed,
-            waits: first
-              ? []
-              : [
-                  ...state.waits,
-                  slot && state.landed !== null
-                    ? Math.round((slot.depart - state.landed) / 60)
-                    : null,
-                ],
-            timed: state.timed && slot !== null && slot.arrive !== null,
-          })
-        );
+        return states;
       };
 
       for (const { to: nextAirport, miles, options } of onwardOf(state.airport, last)) {
@@ -5510,15 +5546,7 @@ function searchRoute(
         }
         for (const next of flyTo(dest, options, flown)) {
           const pathKey = next.legs.map((l) => l.route).join("|");
-          const it: Itinerary = {
-            ...build(next.legs, "full"),
-            schedule: next.timed ? "same_day" : "unknown",
-            connection_minutes: next.waits,
-            elapsed_hours:
-              next.timed && next.departed !== null && next.landed !== null
-                ? (next.landed - next.departed) / 3600
-                : null,
-          };
+          const it = tripOf(next);
           const held = variantsByPath.get(pathKey);
           if (held) held.push(it);
           else variantsByPath.set(pathKey, [it]);
@@ -5809,7 +5837,37 @@ function searchRoute(
     ...partialSorted.slice(0, 3),
   ].sort(compareItineraries);
   const result = direct ? [direct, ...connecting] : connecting;
-  if (result.length > 0) return { itineraries: result, empty: null, baseline, left };
+
+  // --- One stop at a hub past the detour bound ---
+  // With no nonstop to take, a hub farther out can be the quickest way: by
+  // Chicago, 19 miles past the bound, Columbus-Fort Myers took 6.3 hours on a
+  // day when the one trip on the way took 9.4. So these are held to their hours
+  // instead: each connects at known times, sooner than every trip on the way
+  // that does. The search above keeps its bound, as a wider one would change
+  // what its frontier has room for.
+  const offPath = (): Itinerary[] => {
+    if (maxStops === 0 || hasNonstop || unsure || bound === null || directMiles === null) return [];
+    const atKnownTimes = (it: Itinerary) => it.schedule === "same_day";
+    const quickest = Math.min(...result.filter(atKnownTimes).map(elapsedHours));
+    const farthest = directMiles * OFF_PATH_FACTOR;
+    const beyond = (hub: string): boolean => {
+      if (hub === dest || !hubAllowed(hub)) return false;
+      const miles = pathMiles(pathMiles(0, orig, hub), hub, dest);
+      return miles !== null && miles > bound && miles <= farthest;
+    };
+    const trips = graph.onwardFrom(orig, beyond).flatMap(([hub, options]) => {
+      const onward = graph.options(hub, dest);
+      if (!onward) return [];
+      return flyOn(atStart, hub, options, null)
+        .flatMap((state) => flyOn(state, dest, onward, null).map(tripOf))
+        .filter((it) => atKnownTimes(it) && elapsedHours(it) < quickest)
+        .reduce<Itinerary[]>(([best], it) => [best && !better(it, best) ? best : it], []);
+    });
+    const budget = itineraryHourBudget(Math.min(...trips.map(elapsedHours)));
+    return trips.filter((it) => !enforceBudget || fitsHourBudget(it, budget));
+  };
+  if (result.length > 0)
+    return { itineraries: result, empty: null, baseline, left, offPath: offPath() };
   const empty: EmptyPlanReason =
     unplaced.length > 0 && maxStopsAsked > 0
       ? { kind: "unplaced_airport", airports: unplaced }
@@ -5835,7 +5893,7 @@ function searchRoute(
                   ...(missedCustoms ? { customs: true as const } : {}),
                 }
               : { kind: "no_route", max_stops: maxStops };
-  return { itineraries: [], empty, baseline, left };
+  return { itineraries: [], empty, baseline, left, offPath: offPath() };
 }
 
 /** How often the server calls warmPlanner. */

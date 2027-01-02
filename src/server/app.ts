@@ -250,7 +250,7 @@ import {
   withLegNote,
 } from "../api/check-flight-core";
 import { withLaterInstalls } from "../api/far-date-note";
-import { askedLegFlown, pairOf, routesFlown } from "../api/flight-legs";
+import { askedLegFlown, pairOf, routeFlownFor, routesFlown } from "../api/flight-legs";
 import {
   buildHubRouteBoard,
   compareRouteByFlights,
@@ -5713,6 +5713,25 @@ function wholeLeg(
     : null;
 }
 
+/** Other numbers that fly a route, for the links under a flight's page. */
+function othersOnRoute(
+  cfg: AirlineConfig,
+  reader: ScopedReader,
+  flightNumber: string,
+  { origin, destination }: { origin: string; destination: string },
+  now: number
+): string[] {
+  // The route cache keeps a number long after it left: on 230 pages of one day,
+  // 48 in 100 of these links led to one that flew the route that week, and 98
+  // with this. Only United's pages were counted.
+  const flownSince = cfg.flightHistoryModel ? now - FLIGHT_UNSEEN_DAYS * 86400 : 0;
+  return reader
+    .getRouteFlightNumbers(origin, destination, flownSince)
+    .flightNumbers.map((f) => f.flight_number)
+    .filter((f) => f !== flightNumber)
+    .slice(0, 8);
+}
+
 function buildFlightFacts(
   reader: ScopedReader,
   cfg: AirlineConfig,
@@ -6000,17 +6019,7 @@ function buildFlightFacts(
   const primary = pageRoute({ routes, askedLeg });
   const aircraftSite = aircraftOnlySite(cfg);
   const gone = unseenRoute(cfg, reader, flightNumber, leg, null, now);
-  // The route cache keeps a number long after it left: on 230 pages of one day,
-  // 48 in 100 of these links led to one that flew the route that week, and 98
-  // with this. Only United's pages were counted.
-  const flownSince = cfg.flightHistoryModel ? now - FLIGHT_UNSEEN_DAYS * 86400 : 0;
-  const siblings = primary
-    ? reader
-        .getRouteFlightNumbers(primary.origin, primary.destination, flownSince)
-        .flightNumbers.map((f) => f.flight_number)
-        .filter((f) => f !== flightNumber)
-        .slice(0, 8)
-    : [];
+  const siblings = primary ? othersOnRoute(cfg, reader, flightNumber, primary, now) : [];
   return {
     flightNumber,
     airlineName: cfg.name,
@@ -6484,6 +6493,52 @@ function legsAhead(
     .filter((leg) => leg.origin !== leg.destination);
 }
 
+/**
+ * The page's facts with its list of routes, and the other flights it offers
+ * those of a route the number flies, where its first is an old one
+ * (routeFlownFor). A page opened for one leg keeps that leg's, and a day gone by
+ * with no flight on it keeps what it had.
+ */
+function withRoutesFlown(
+  reader: ScopedReader,
+  cfg: AirlineConfig,
+  variants: string[],
+  facts: FlightFacts,
+  asked: LegQuery | undefined,
+  dated: DatedAnswer | undefined,
+  date: string | null,
+  now: number
+): FlightFacts & Required<Pick<FlightFacts, "covers" | "routesFlown">> {
+  const fn = facts.flightNumber;
+  const covers = flightsCovered(reader, fn, facts.routes, now);
+  const flown = routesFlown(
+    reader,
+    fn,
+    covers,
+    facts.routes,
+    reader.getFlightRoutePairs(variants, Number.POSITIVE_INFINITY),
+    legsAhead(reader, variants, facts.upcoming, now),
+    asked,
+    now
+  );
+  const listed = { ...facts, covers, routesFlown: flown };
+  const first = asked ? null : pageRoute(facts);
+  if (!first) return listed;
+  const plane = dated?.body.fallback?.segments?.[0] ?? dated?.assignedLeg;
+  const named = [...datedAnswerLegs(dated), ...(plane ? [plane] : [])]
+    .map((l) => ({ origin: toIata(l.origin), destination: toIata(l.destination) }))
+    .filter((l) => AIRPORT_CODE_RE.test(l.origin) && AIRPORT_CODE_RE.test(l.destination));
+  const gone = !!date && date < (airportLocalDate(first.origin, now) ?? "");
+  const on = routeFlownFor(first, named, gone ? [] : flown, (l) =>
+    date
+      ? offLegOn(reader, fn, `${l.origin}-${l.destination}`, date, now)
+      : legLeftWithMove(reader, fn, l, now)
+  );
+  return on
+    ? { ...listed, siblingsOn: on, siblings: othersOnRoute(cfg, reader, fn, on, now) }
+    : listed;
+}
+
 /** Newest leg sighting when the whole flight has been silent past
  * PERMALINK_STALE_NOTE_DAYS, measured against the airline's newest data rather
  * than the wall clock; null while anything is scheduled or recent. */
@@ -6929,6 +6984,8 @@ function withRouteNext(
     const legs = askedLegs(reader, fn, null, null, undefined, dated.date);
     lead = legs.length === 1 ? pair(legs[0].origin, legs[0].destination) : null;
     if (lead && leavesRoute(reader, fn, lead, dated.date)) lead = null;
+  } else if (facts?.siblingsOn) {
+    lead = facts.siblingsOn;
   }
   try {
     const { next, dropped } = routeNextFor(cfg, reader, dated.flightNumber, dated.date, {
@@ -7869,19 +7926,22 @@ const checkFlightPage: Handler = async (ctx) => {
         }
       );
     }
-    const facts = buildFlightFacts(
+    const now = unixNow();
+    const facts = withRoutesFlown(
       reader,
       cfg,
-      fn,
       variants,
-      legParse.leg,
-      datedAnswerLegs(shown?.dated),
-      {
+      buildFlightFacts(reader, cfg, fn, variants, legParse.leg, datedAnswerLegs(shown?.dated), {
         storedSightings: true,
         unheldDepartures: !shown?.dated,
         date,
-      }
+      }),
+      legParse.leg,
+      shown?.dated,
+      date,
+      now
     );
+    const { covers } = facts;
     const dated = withRouteNext(ctx, cfg, reader, shown?.dated, facts);
     countShareShown(ctx, dated, facts);
     const flown = flownAnswer(ctx, cfg, reader, dated, facts);
@@ -7915,8 +7975,6 @@ const checkFlightPage: Handler = async (ctx) => {
       : facts.prediction;
     const legOdds = await pageLegOdds(reader, cfg, fn, legParse.leg, one, date);
     const rowFacts = flown ? {} : await legRowFacts(reader, cfg, dated);
-    const now = unixNow();
-    const covers = flightsCovered(reader, fn, facts.routes, now);
     const asked = covers.filter((c) =>
       onLeg({ departure_airport: c.origin, arrival_airport: c.destination }, legParse.leg)
     );
@@ -7959,18 +8017,7 @@ const checkFlightPage: Handler = async (ctx) => {
             ? typeOutlookRef(ctx, reader, cfg, normalizeAircraftType(facts.aircraftTypes[0]))
             : null,
           latestFlights: listed,
-          covers,
           coversAsked: asked,
-          routesFlown: routesFlown(
-            reader,
-            fn,
-            covers,
-            facts.routes,
-            reader.getFlightRoutePairs(variants, Number.POSITIVE_INFINITY),
-            legsAhead(reader, variants, facts.upcoming, now),
-            legParse.leg,
-            now
-          ),
           oddsFromLatest: oddsFromLatestFlights(reader, cfg, fn, legParse.leg, unixNow(), listed),
         },
         ...(legOdds.length > 0 ? { legOdds } : {}),

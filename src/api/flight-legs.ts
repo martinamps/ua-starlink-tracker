@@ -151,3 +151,28 @@ export function routesFlown(
     return on(covers) ? { ...r, current: "seen" } : r;
   });
 }
+
+/**
+ * The route whose other flights a page offers: its own, `first`, unless the
+ * number flies another on the page's date. That is a route the page's answer
+ * names (`answered`), else one it is listed as flying now (`flown`, routesFlown's
+ * rows) and isn't off on that date. The route cache behind `first` can lack a
+ * new route for weeks: UA366 had flown San Francisco-Newark since December, on
+ * planes without Starlink, and its page offered flights from Pensacola to
+ * Houston. Null where the page's own stands.
+ */
+export function routeFlownFor(
+  first: CoveredFlight,
+  answered: readonly CoveredFlight[],
+  flown: readonly FlightRouteFact[],
+  offOnDate: (leg: CoveredFlight) => boolean
+): CoveredFlight | null {
+  const flies =
+    answered.length > 0
+      ? answered
+      : flown
+          .filter((r) => r.current)
+          .map(pairOf)
+          .filter((leg) => !offOnDate(leg));
+  return flies.some((leg) => samePair(leg, first)) ? null : (flies[0] ?? null);
+}

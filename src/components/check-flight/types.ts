@@ -288,6 +288,9 @@ export interface FlightFacts {
   /** Other marketing flight numbers on this flight's primary route — sibling
    * permalinks, so the corpus links laterally instead of only via /routes. */
   siblings: string[];
+  /** The route of `siblings`, where the page's first is one the number no longer
+   * flies, or not on the page's date (routeFlownFor). */
+  siblingsOn?: CoveredFlight;
   /** Newest sighting (unix sec) when the flight has gone quiet long enough to
    * say so on the page; null otherwise. */
   notObservedSince?: number | null;
