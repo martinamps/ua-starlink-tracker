@@ -15,7 +15,7 @@ import { departureLocalDate, pruneAssignmentLog } from "../src/database/assignme
 import { createReaderFactory } from "../src/database/reader";
 import { pairsOnDate, predictLeg, predictLegOrFlight } from "../src/scripts/starlink-predictor";
 import { createApp } from "../src/server/app";
-import { addFleet, addPlane, jsonOf, makeFreshDb, mcpTool } from "./helpers";
+import { addFleet, addPlane, bodyOf, jsonOf, makeFreshDb, mcpTool, readableText } from "./helpers";
 
 const UA = SITES.united.canonicalHost;
 const HUB = SITES.airline.canonicalHost;
@@ -72,6 +72,16 @@ function cached(pair: string, from: number, last: number) {
     `INSERT INTO flight_routes (flight_number, origin, destination, duration_sec, first_seen_at, last_seen_at, seen_count)
      VALUES (?, ?, ?, ?, ?, ?, 5)`
   ).run(FN, origin, destination, 3 * HOUR, from, last);
+}
+
+/** The plane seen in the air on the pair: a flight the log may hold no plane for. */
+function sighted(pair: string, dep: number, tail: string) {
+  const [origin, destination] = pair.split("-");
+  const landed = dep + 3 * HOUR;
+  db.query(
+    `INSERT INTO adsb_flight_draws (flight_number, tail_number, first_seen, last_seen, origin, destination, landed_at)
+     VALUES (?, ?, ?, ?, ?, ?, ?)`
+  ).run(FN, tail, dep, landed, origin, destination, landed);
 }
 
 /** What FR24's list for the number holds, which reaches a day past the date asked. */
@@ -339,13 +349,79 @@ describe("once the log's week no longer shows the move", () => {
     flownOnOld(PLAIN);
     log(FN, "DEN-JAX", at(0, 14), PLAIN);
     for (let d = 1; d <= 12; d++) log(FN, NEW, at(d, 14), PLAIN);
-    const on = (held: string[]) => pairsOnDate(reader(), FN, held, date(15), now);
+    const on = (held: string[], day = 15) => pairsOnDate(reader(), FN, held, date(day), now);
     daysAfter(3);
-    expect(on([NEW])).toEqual([NEW, "DEN-JAX"]);
+    // A weekday it hasn't flown on since: one it has says more (fliesInstead).
+    expect(on([NEW], 17)).toEqual([NEW, "DEN-JAX"]);
     daysAfter(12);
     expect(on([NEW])).toEqual([NEW]);
     // Where none of them is held, all the ones known since the move.
     expect(on([OLD]).toSorted()).toEqual(["DEN-JAX", NEW]);
+  });
+
+  test("under odds for a weekday's own route, names that route with its flights since", async () => {
+    network();
+    flownOnOld(STARLINK);
+    const weekly = "DEN-JAX";
+    cached(NEW, at(0, 14), at(12, 14));
+    cached(weekly, at(5, 14), at(12, 14));
+    for (let d = 0; d <= 12; d++) log(FN, d % 7 === 5 ? weekly : NEW, at(d, 14), STARLINK);
+    daysAfter(13);
+    const page = async (d: number) =>
+      readableText((await bodyOf(createApp(db), `/check-flight/${FN}/${date(d)}`, UA)).text);
+    // It has flown eleven times on the other one since, which the page lists.
+    const text = await page(19);
+    expect(text).toContain(
+      "These odds rest on the 2 flights from DEN to JAX we know of since then."
+    );
+    expect(await page(18)).not.toContain("These odds rest on");
+  });
+
+  describe("with several routes left on a weekday, and another one flown on the rest", () => {
+    const weekly = "DEN-JAX";
+    /** Day 5 of each week is the weekday of the routes left, `onDay`'s. */
+    const since = (onDay: (d: number) => void) => {
+      network();
+      flownOnOld(STARLINK);
+      cached(NEW, at(0, 14), at(12, 14));
+      cached(weekly, at(5, 14), at(12, 14));
+      for (let d = 0; d <= 12; d++) d % 7 === 5 ? onDay(d) : log(FN, NEW, at(d, 14), STARLINK);
+      daysAfter(13);
+    };
+    const sentence = async (d: number, query = "") =>
+      readableText(
+        (await bodyOf(createApp(db), `/check-flight/${FN}/${date(d)}${query}`, UA)).text
+      ).match(/These odds rest on [^.]*\./)?.[0];
+    const rest = (flights: string) => `These odds rest on the ${flights} we know of since then.`;
+
+    test("names them all where one is known from a sighting alone", async () => {
+      since((d) =>
+        d === 5 ? sighted("MSP-SAN", at(d, 14), PLAIN) : log(FN, weekly, at(d, 14), PLAIN)
+      );
+      const both = rest("2 flights from DEN to JAX or from MSP to SAN");
+      // Nor does an ask for an airport or a pair it doesn't fly get the count alone.
+      for (const query of ["", "?origin=LGA", "?origin=SFO&destination=SFO"])
+        expect(await sentence(19, query)).toBe(both);
+      expect(await sentence(19, "?destination=SAN")).toBe(rest("one flight from MSP to SAN"));
+      expect(await sentence(18)).toBeUndefined();
+    });
+
+    test("names them all where two of them share the airport asked for", async () => {
+      since((d) => log(FN, d === 5 ? "LAS-JAX" : weekly, at(d, 14), PLAIN));
+      const both = rest("2 flights from DEN to JAX or from LAS to JAX");
+      // Also on a day it flies the other route, whose flights these odds leave out.
+      for (const d of [18, 19]) expect(await sentence(d, "?destination=JAX")).toBe(both);
+    });
+
+    test("gives no number where the odds count two flights of a plane as one", async () => {
+      since((d) => {
+        log(FN, weekly, at(d, 14), PLAIN);
+        log(FN, "JAX-MIA", at(d, 20), PLAIN);
+      });
+      // The page lists four of them.
+      expect(await sentence(19)).toBe(rest("flights from DEN to JAX or from JAX to MIA"));
+      expect(await sentence(19, "?origin=JAX")).toBe(rest("2 flights from JAX to MIA"));
+    });
   });
 
   test("a flight from before it is still on the old route, one since on the new", () => {

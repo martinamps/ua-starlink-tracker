@@ -197,7 +197,8 @@ const DEFS: readonly FreeTermsDef[] = [
     facts: [
       "https://westjet.mediaroom.com/2025-10-09-SKY-HIGH-STREAMING-ALERT-WestJet-equips-its-100th-aircraft-with-WestJet-Wi-Fi,-presented-by-TELUS,-free-for-WestJet-Rewards-members",
       "https://www.westjet.com/en-ca/help/westjet-wifi",
-      "https://www.westjet.com/en-ca/aircraft",
+      "https://www.westjet.com/en-ca/aircraft/boeing-737-8-max",
+      "https://www.westjet.com/en-ca/aircraft/boeing-737-800-next-generation",
     ],
   },
   {
@@ -292,6 +293,15 @@ const DEFS: readonly FreeTermsDef[] = [
     ],
   },
   {
+    slug: "air-inuit",
+    access: "unstated",
+    freeFor: "passengers on its 737-800 combi between Montréal and Kuujjuaq",
+    need: null,
+    facts: [
+      "https://www.airinuit.com/en/news/air-inuit-introduces-free-high-speed-wi-fi-onboard-its-737-800ng-combi",
+    ],
+  },
+  {
     slug: "flydubai",
     access: "unstated",
     freeFor: "customers on aircraft with Starlink, with no limit on use",
@@ -325,6 +335,13 @@ const DEFS: readonly FreeTermsDef[] = [
     ],
   },
   {
+    slug: "aero",
+    access: "unstated",
+    freeFor: "passengers on all flights",
+    need: null,
+    facts: ["https://aero.com/starlink"],
+  },
+  {
     slug: "air-new-zealand",
     access: "unstated",
     freeFor: "customers on equipped aircraft",
@@ -347,10 +364,10 @@ const DEFS: readonly FreeTermsDef[] = [
     access: "account",
     freeFor: "Safar Flyer members, with no time or data limit",
     need: "A Safar Flyer account, which is free to open, also on board. Other passengers get no access",
-    starts: "First installations in early 2027, on 41 aircraft in all",
+    starts: "First installations in early 2027, on 41 Boeing 737s and 787 Dreamliners in all",
     facts: [
       "https://www.royalairmaroc.com/connectivity",
-      "https://www.moroccoworldnews.com/2026/10/341102/royal-air-maroc-to-equip-41-aircraft-with-starlink-wi-fi-starting-in-2027/",
+      "https://en.yabiladi.com/articles/details/204432/royal-maroc-introduce-free-starlink.html",
     ],
   },
   {

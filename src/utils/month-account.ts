@@ -5,9 +5,10 @@
  * targets, and where the planes were first seen flying. Pure and
  * clock-injected, so every sentence on /timeline/{YYYY-MM} is unit-testable.
  *
- * Dates are listing dates as stored (DateFound): the day a plane joined our
- * list, not the day its antenna went on. A month is read in UTC, the clock
- * DateFound is written on.
+ * Dates are as stored (DateFound): the day a plane joined our list, which can
+ * be before or after the day its antenna went on. A month is read in UTC, the
+ * clock DateFound is written on. A month of a year that is over reads the copy
+ * stored at the year's close, as the year's own page does (closed-years.ts).
  */
 
 import {
@@ -141,6 +142,14 @@ export interface MonthAccount {
   fromDay: string;
   toDay: string;
   listings: RecentInstall[];
+  /** The month's year, where the figures are of our count as that year closed;
+   * null where they are of today's. */
+  closedYear: number | null;
+  /** Of the listings, those no longer in our count. */
+  left: string[];
+  /** Planes that missed the close of the year they are dated in: left out of a
+   * closed month, taken in by the month after the close on its first day. */
+  late: string[];
   /** Of the listings, those our own check has read Starlink on (tier verified). */
   verified: number;
   /** Listings whose type is not yet known. */
@@ -211,10 +220,15 @@ export function monthFirsts(planes: readonly ListedPlane[], fromDay: string, toD
 
 export function computeMonthAccount(opts: {
   month: string;
-  /** getInstallsBetween for the month. */
   listings: RecentInstall[];
-  /** Every equipped plane (getStarlinkPlanes). */
+  /** Every plane the figures are counted from: today's list, or the copy of a
+   * closed year. */
   planes: readonly ListedPlane[];
+  closedYear?: number | null;
+  left?: string[];
+  late?: string[];
+  /** Today's count, where `planes` is not today's list. */
+  equippedNow?: number;
   /** getDailyInstalls: the same rows as `listings`, by day, for every month. */
   daily: DailyInstalls[];
   targets: RolloutTargetDef[];
@@ -229,6 +243,7 @@ export function computeMonthAccount(opts: {
   milestones: readonly TimelineMilestone[];
 }): MonthAccount {
   const { month, listings, planes } = opts;
+  const equippedNow = opts.equippedNow ?? planes.length;
   const fromDay = `${month}-01`;
   const toDay = lastDayOf(month);
   const dayBefore = lastDayOf(addMonths(month, -1));
@@ -297,14 +312,14 @@ export function computeMonthAccount(opts: {
         atDeadline:
           over && opts.datedRoster !== false
             ? standingOn({
-                equippedNow: planes.length,
+                equippedNow,
                 daily: opts.daily,
                 deadline: target.deadline,
                 targetCount,
                 dayCounts: opts.dayCounts,
               })
             : null,
-        remaining: Math.max(0, targetCount - planes.length),
+        remaining: Math.max(0, targetCount - equippedNow),
         target,
         targetCount,
         derived,
@@ -330,6 +345,9 @@ export function computeMonthAccount(opts: {
     fromDay,
     toDay,
     listings,
+    closedYear: opts.closedYear ?? null,
+    left: opts.left ?? [],
+    late: opts.late ?? [],
     verified: listings.filter((l) => l.tier === "verified").length,
     untyped,
     byType,

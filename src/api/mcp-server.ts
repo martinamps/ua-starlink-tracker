@@ -94,6 +94,12 @@ import {
   restOfDaySentences,
   uncoveredInOrder,
 } from "../client/flight-answer";
+import {
+  type UnseenRoute,
+  oddsIfRight,
+  unseenRouteLead,
+  unseenRouteRest,
+} from "../components/check-flight/unseen";
 import { countSplit, homeHeadline } from "../components/home/headline";
 import { everyLegReadsYes, legReadsYes, shownJoint } from "../components/itinerary-odds";
 import { KINDS_LEAD, aboutEven, kindShares } from "../components/route-compare-copy";
@@ -158,6 +164,7 @@ import {
   oddsOnDate,
   oddsWithoutPlane,
   onlyKnownBeforeMove,
+  outsideType,
   pairsOnDate,
   partnerInPlaceOfOdds,
   planRoute,
@@ -206,6 +213,7 @@ import {
   type UnconfirmedPlane,
   aheadOf,
   answersOtherLeg,
+  cancelledLegsNote,
   cancelledLegsOn,
   cancelledText,
   carrierReader,
@@ -222,6 +230,7 @@ import {
   negativeWifi,
   normalizeAirportCode,
   notListedText,
+  offRouteNote,
   otherLegNote,
   parseLegQuery,
   plannerStoredNo,
@@ -281,6 +290,7 @@ import {
 import { type ProbeKind, createSweepWatch, isProbeToolName, sweepCallerKey } from "./mcp-probe";
 import { baselineNonstop, plannedMoveNote } from "./moved-plan";
 import { type OddsNote, flightOddsNote, routeOddsNote } from "./odds-note";
+import { oddsRest } from "./odds-rest";
 import { planStops } from "./plan-stops";
 import {
   QATAR_PUBLISHED_DAYS_FORWARD,
@@ -1609,6 +1619,14 @@ async function uncheckedLegText(
   ].join("\n\n");
 }
 
+/** The flight page's answer for a route its number hasn't been seen on for a
+ * while, with the tool that answers for the route. */
+const unseenRouteText = (fn: string, r: UnseenRoute, ifRight: number | null): string =>
+  joinSentences(
+    `${unseenRouteLead(fn, r, unixNow())}. ${unseenRouteRest(r, ifRight)}`,
+    `For the flights we do see on ${r.origin} → ${r.destination}, use predict_route_starlink.`
+  );
+
 /**
  * check_flight text for a leg we hold no row for, on a number whose other legs
  * that date we do hold, from our schedule or from the live lookup alone (a
@@ -1664,9 +1682,10 @@ async function unmatchedLegText(
   const source = priced
     ? `the ${priced.origin} → ${priced.destination} leg's history`
     : `${fn}'s history`;
-  const estimate =
-    pred.n_observations > 0
-      ? `For your ${asked} departing on ${date} we hold nothing to answer from; ${source} puts it at ${flightPct(pred.probability, pred.n_observations)} Starlink probability (${obsCount(pred)}).${loweredNote(cfg, verdict)}${verdict.partnerNote ? ` ${verdict.partnerNote}` : ""}`
+  const estimate = leg.unseenRoute
+    ? unseenRouteText(fn, leg.unseenRoute, oddsIfRight(verdict.window.daysOut, pred.probability))
+    : pred.n_observations > 0
+      ? `For your ${asked} departing on ${date} we hold nothing to answer from; ${source} puts it at ${flightPct(pred.probability, pred.n_observations)} Starlink probability (${obsCount(pred)}).${loweredNote(cfg, verdict)}${verdict.partnerNote ? ` ${verdict.partnerNote}` : ""}${leg.offRoute ? ` ${offRouteNote(fn, leg)}` : ""}`
       : `For your ${asked} departing on ${date} we hold nothing to answer from and no flight history, so we can't say whether it has Starlink.`;
   return [
     `**${fn} on ${date}**: leg unmatched. We hold no ${asked} for ${fn} departing on ${date}.`,
@@ -1804,7 +1823,7 @@ function seenOnRoute(
       inferSubfleet(cfg, f.flight_number) === fleet
   );
   if (seen.length === 0) return null;
-  const lines = seen.slice(0, ROUTE_ROWS).map((f) => routeFlightLine(cfg, f));
+  const lines = seen.slice(0, ROUTE_ROWS).map((f) => routeFlightLine(cfg, reader, f));
   const more = seen.length - lines.length;
   if (more > 0) lines.push(`  …and ${more} more, none with higher odds`);
   return `${noDepartures(flightNumber, leg)}, so we have no figure for it. The ${fleet} nonstop${seen.length === 1 ? "" : "s"} we do see there, with ${seen.length === 1 ? "its" : "their"} Starlink probability:\n\n${lines.join("\n")}\n\n${CHECK_BOOKING_LEG}`;
@@ -2132,7 +2151,18 @@ export async function renderCheckFlightVerdict(
 
       const position = lookupWindowPosition(startOfDay, endOfDay, now);
       const isPast = position === "past";
-      const neverSeen = pred.n_observations === 0 && !isPast && !legOffRoute(verdict);
+      const rest = oddsRest(cfg, reader, pred, now);
+      const neverSeen = pred.n_observations === 0 && !rest && !isPast && !legOffRoute(verdict);
+      const gone = verdict.leg?.unseenRoute;
+      if (gone) {
+        return textResult(
+          joinSentences(
+            `**${normalized} on ${date}**: ${unseenRouteText(normalized, gone, oddsIfRight(verdict.window.daysOut, pred.probability))}`,
+            verdict.fr24Error ? fr24DegradedNote(verdict) : "",
+            cancelledLegsNote(verdict)
+          )
+        );
+      }
       const { origin: from, destination: to } = verdict.leg ?? {};
       const askedLeg = from && to ? { origin: from, destination: to } : undefined;
       const onRoute = neverSeen && askedLeg ? seenOnRoute(cfg, reader, normalized, askedLeg) : null;
@@ -2204,8 +2234,11 @@ export async function renderCheckFlightVerdict(
 
       // Probability context FIRST, alternatives table LAST. Recency bias: the
       // agent's final impression is "here's the table to present", not "no data".
-      const unseenNote =
-        neverSeen && !routeFound ? ` ${neverSeenNote(cfg, normalized, askedLeg)}` : "";
+      const unseenNote = rest
+        ? ` ${rest}`
+        : neverSeen && !routeFound
+          ? ` ${neverSeenNote(cfg, normalized, askedLeg)}`
+          : "";
       const probLine = withLegNote(
         `**${normalized} on ${date}**: ${flightPct(pred.probability, pred.n_observations)} Starlink probability ${pred.n_observations > 0 ? `(${obsCount(pred)})` : "(no flight history)"}.${loweredNote(cfg, verdict)}${verdict.partnerNote ? ` ${verdict.partnerNote}` : ""}${unseenNote}${assignmentNote ? ` ${assignmentNote}` : ""}`,
         verdict
@@ -3174,7 +3207,12 @@ async function toolPredictFlightStarlink(
   const expected =
     daysOut === undefined || daysToProject(daysOut) === 0
       ? undated
-      : oddsOnDate(reader, undated, oddsFamilies(reader, forPredict), daysOut);
+      : oddsOnDate(
+          reader,
+          undated,
+          oddsFamilies(reader, forPredict, null, null, undefined, undefined, givenDate),
+          daysOut
+        );
   // No Starlink aircraft down to fly it that day: lower odds, and why.
   const legs = givenDate ? askedLegs(reader, forPredict, null, null, undefined, givenDate) : [];
   const { pred, unassigned }: LegDayOdds<Prediction> = givenDate
@@ -3189,8 +3227,11 @@ async function toolPredictFlightStarlink(
   noteAnswer(pred.method === "flight_history_smoothed" ? "estimate" : "fleet_guess");
   recordPrediction(pred, reader.scope);
 
+  const rest = oddsRest(cfg, reader, pred);
   let details: string;
-  if (pred.method !== "flight_history_smoothed") {
+  if (rest) {
+    details = rest;
+  } else if (pred.method !== "flight_history_smoothed") {
     details = neverSeenNote(cfg, forPredict);
   } else {
     details = sampleLine(pred, oddsLeg(reader, forPredict, null, null, undefined, givenDate));
@@ -3205,7 +3246,7 @@ async function toolPredictFlightStarlink(
 
   // A fleet prior is a share of aircraft, and rounds down as the fleet page does.
   const tracked = pred.method === "flight_history_smoothed" ? Math.max(1, pred.n_observations) : 0;
-  const probLine = `**${forPredict}**: ${flightPct(pred.probability, tracked)} Starlink probability ${pred.method === "flight_history_smoothed" ? confidenceTag(pred.n_observations, pred.confidence, pred.n_planned) : "(fleet prior)"}. ${details}${partners}${lowered}`;
+  const probLine = `**${forPredict}**: ${flightPct(pred.probability, tracked)} Starlink probability ${pred.method === "flight_history_smoothed" ? confidenceTag(pred.n_observations, pred.confidence, pred.n_planned) : rest ? "(no flight history)" : "(fleet prior)"}. ${details}${partners}${lowered}`;
 
   // Alternatives LAST so it's the agent's final impression (recency bias).
   let altBlock = "";
@@ -3719,13 +3760,19 @@ const ROUTE_ROWS = 10;
 
 /** One nonstop as the route tool lists it: its odds, and the departures and
  * confidence behind them. */
-function routeFlightLine(cfg: AirlineConfig, f: RouteFlightPrediction): string {
+function routeFlightLine(
+  cfg: AirlineConfig,
+  reader: ScopedReader,
+  f: RouteFlightPrediction
+): string {
   const pct = listedPct(f.probability, f.n_observations);
   const fleet = inferSubfleet(cfg, f.flight_number);
   const fleetTag = fleet === "mainline" ? "[Mainline]" : "          "; // align columns
   // Distinguish "observed and confirmed 0%" from "unobserved (fleet prior)"
-  const obsNote =
-    f.n_observations === 0
+  const operator = f.n_observations === 0 && outsideType(reader, f.flight_number)?.operator;
+  const obsNote = operator
+    ? `(${operator.name} — none of its planes has Starlink)`
+    : f.n_observations === 0
       ? "(unobserved — fleet prior)"
       : confidenceTag(f.n_observations, f.confidence, f.n_planned);
   // The route board's "seen once": a diversion or one-off, listed after the regulars.
@@ -3795,7 +3842,7 @@ function toolPredictRouteStarlink(
   // probability distribution so MCP-served route predictions are visible.
   recordFlightLookup("mcp", "predicted", shown[0].confidence, reader.scope);
   for (const f of shown) recordPrediction(f, reader.scope);
-  const lines = shown.map((f) => routeFlightLine(cfg, f));
+  const lines = shown.map((f) => routeFlightLine(cfg, reader, f));
 
   const routeDesc =
     result.origin && result.destination

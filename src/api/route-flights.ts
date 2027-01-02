@@ -757,6 +757,18 @@ export function routePageIndexable(
   );
 }
 
+/** What a row says of a number that may only be pausing, for "not seen since". */
+const MAY_RETURN = "last seen";
+
+/** Whether the board says by `today` that a row's number has left the route:
+ * not one that may only be pausing, nor one that goes elsewhere from a day
+ * ahead. */
+export const hasLeft = (r: RouteFlightRow, today: string): boolean =>
+  r.not_seen_since !== null &&
+  (r.on_another_route_since
+    ? r.on_another_route_since <= today
+    : !r.departure_label?.startsWith(MAY_RETURN));
+
 export function buildRouteFlightBoard(
   cfg: AirlineConfig,
   reader: ScopedReader,
@@ -800,7 +812,7 @@ export function buildRouteFlightBoard(
         : null;
     const notSeenSince = stopped && localDate(stopped.last);
     const departureLabel = notSeenSince
-      ? `${stopped?.mayReturn ? "last seen" : "not seen since"} ${monthDay(notSeenSince)}`
+      ? `${stopped?.mayReturn ? MAY_RETURN : "not seen since"} ${monthDay(notSeenSince)}`
       : !newest
         ? null
         : days.length >= USUAL_TIME_DAYS
@@ -809,10 +821,7 @@ export function buildRouteFlightBoard(
             ? `next ${clock}`
             : `last seen ${clock}`;
     // Before the day of a move it may still have a departure planned here.
-    const left =
-      cfg.flightHistoryModel && !stopped
-        ? legLeftAt(reader, fn, origin, destination, date, nowSec)
-        : null;
+    const left = stopped ? null : legLeftAt(reader, fn, origin, destination, date, nowSec);
     const goneSince = left ? localDate(left.last) : notSeenSince;
     const lands = newest && zone && !goneSince ? landing(newest, landingZone) : undefined;
     const past = legWeekdays(reader, fn, origin, destination, nowSec);

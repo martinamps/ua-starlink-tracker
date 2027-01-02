@@ -690,8 +690,8 @@ export default function TimelineYearPage({
       <Section title="How to read it">
         <ul className="list-disc space-y-2 pl-5 text-sm text-secondary leading-relaxed text-pretty">
           <li>
-            Each plane appears on the day we listed it with Starlink. The antenna went on before
-            that, sometimes weeks before.
+            Each plane appears on the day we listed it with Starlink, which can be weeks before or
+            after the day its antenna went on.
           </li>
           <li>
             {on(0)} is a copy of our list saved that day. The days after it are drawn from the

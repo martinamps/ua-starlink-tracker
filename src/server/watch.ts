@@ -29,6 +29,7 @@ import {
   ambiguousLeg,
   answersOtherLeg,
   basisSentence,
+  cancelledLegsNote,
   cancelledLegsOn,
   cancelledText,
   countNoteSentence,
@@ -38,7 +39,6 @@ import {
   listedWording,
   normalizeAirportCode,
   otherLegNote,
-  ownPageOdds,
   parseLegQuery,
   readBackSeenAt,
   resolveFlightVerdict,
@@ -53,10 +53,17 @@ import {
 } from "../api/check-flight-core";
 import { resolveTailVerdict } from "../api/flight-verdict";
 import { flownDepartureRecords, readOnFlightDay } from "../api/flown-record";
-import { pricedLegs, withRowOdds } from "../api/leg-odds";
+import { legOddsOn, pricedLegs, withRowOdds } from "../api/leg-odds";
 import { listOnlyTailOf, listedDoubtOf } from "../api/listed-doubt";
+import { oddsRest } from "../api/odds-rest";
 import { type DayLeg, legOddsRows, oddsBasis, uncoveredInOrder } from "../client/flight-answer";
-import { unseenLead, unseenRule } from "../components/check-flight/unseen";
+import {
+  oddsIfRight,
+  unseenLead,
+  unseenRouteLead,
+  unseenRouteRest,
+  unseenRule,
+} from "../components/check-flight/unseen";
 import { flightLabel, lowerFirst, monthDay } from "../components/ui/format";
 import {
   type AssignmentLogRow,
@@ -296,7 +303,7 @@ export function watchVerdictFrom(
     };
   }
   if (s.probability !== null && s.observations !== null) {
-    const said = saidOfNumber(verdict.normalized, s);
+    const said = saidOfRoute(verdict, s.probability) ?? saidOfNumber(verdict.normalized, s);
     return {
       verdict: {
         state: "prediction",
@@ -317,11 +324,24 @@ export function watchVerdictFrom(
   return { verdict: NONE, leg };
 }
 
+type SaidInstead = Extract<WatchVerdict, { state: "prediction" }>["said"];
+
+/** What the flight page says of a route the number hasn't been seen on for a while. */
+function saidOfRoute(
+  { normalized: fn, leg, window }: VerdictWithWindow,
+  probability: number
+): SaidInstead {
+  const gone = leg?.unseenRoute;
+  if (!gone) return undefined;
+  const now = unixNow();
+  return {
+    title: `not seen since ${monthDay(gone.lastSeen, now)}`,
+    line: `${unseenRouteLead(fn, gone, now)}. ${unseenRouteRest(gone, oddsIfRight(window.daysOut, probability))}`,
+  };
+}
+
 /** What the number alone answers, in the flight page's words, where that is no odds. */
-function saidOfNumber(
-  fn: string,
-  s: VerdictSummary
-): Extract<WatchVerdict, { state: "prediction" }>["said"] {
+function saidOfNumber(fn: string, s: VerdictSummary): SaidInstead {
   if (s.unseen) {
     const { lastSeen } = s.unseen;
     const now = unixNow();
@@ -610,10 +630,11 @@ async function legsForecast(
   { normalized: fn, pred, unassigned }: Extract<FlightVerdict, { kind: "prediction" }>,
   date: string,
   cancelled: readonly CancelledLeg[],
-  now: number
+  now: number,
+  rest: string | null
 ): Promise<LegsForecast | undefined> {
   if (!cfg.flightHistoryModel || pred.n_observations === 0) return undefined;
-  const legs = await pricedLegs(reader, fn, now, (l) => ownPageOdds(cfg, reader, date, fn, l, now));
+  const legs = await pricedLegs(reader, fn, now, (l) => legOddsOn(cfg, reader, date, fn, l, now));
   const rows = legOddsRows(pred.probability, legs, cancelled);
   if (!rows) return undefined;
   return {
@@ -627,7 +648,7 @@ async function legsForecast(
     }),
     basis: unassigned
       ? unassignedNote(unassigned, cfg.shortName)
-      : oddsBasis(pred.n_observations, pred.n_planned ?? 0, fn, true),
+      : (rest ?? oddsBasis(pred.n_observations, pred.n_planned ?? 0, fn, true)),
   };
 }
 
@@ -797,10 +818,11 @@ export async function watchFeed(ctx: RequestContext): Promise<Response> {
       : null;
   const unsure = ahead?.unsure ? ahead.note : undefined;
   const oldRead = !unsure && ahead?.oldRead ? { oldRead: ahead.note } : {};
+  const rest = verdict.kind === "prediction" ? oddsRest(cfg, ctx.reader, verdict.pred, now) : null;
   // Asked for no leg, as the page draws them; the entry of one leg has its own.
   const byLeg =
     !asked.leg && verdict.kind === "prediction"
-      ? await legsForecast(cfg, ctx.reader, verdict, parsed.date, dayCancelled, now)
+      ? await legsForecast(cfg, ctx.reader, verdict, parsed.date, dayCancelled, now, rest)
       : undefined;
   const watch: WatchVerdict =
     seen.state === "yes"
@@ -831,7 +853,9 @@ export async function watchFeed(ctx: RequestContext): Promise<Response> {
             }
           : seen.state === "no" && !seen.unconfirmed
             ? { ...seen, ...(unsure ? { soFar: unsure } : {}), ...oldRead }
-            : seen;
+            : seen.state === "prediction" && rest
+              ? { ...seen, rest }
+              : seen;
   const alternatives = answersOtherLeg(answer.leg)
     ? []
     : (sameDayAlternativesFor(cfg, ctx.reader, verdict, parsed.date) ?? []);
@@ -850,7 +874,8 @@ export async function watchFeed(ctx: RequestContext): Promise<Response> {
     history,
     alternatives,
     leg: entryLeg(asked, answer.leg?.answered, whole, dayLog),
-    legNote: legNote(answer),
+    // The leg's own sentence says whose odds the entry gives: here `said` does.
+    legNote: verdict.leg?.unseenRoute ? cancelledLegsNote(verdict) : legNote(answer),
     cancellation: ctx.reader.getCancellationChanges(
       buildAirlineFlightNumberVariants(cfg, parsed.fn),
       parsed.date

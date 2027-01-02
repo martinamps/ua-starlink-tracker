@@ -95,7 +95,12 @@ export default function RoutePlannerPage({
     <PageShell site={site} currentPath={currentPath} pageLinks={pageLinks}>
       <PageHeader
         title="Find the flights most likely to have Starlink"
-        dek={<>Search {airlineName} nonstops and connections between any two airports.</>}
+        dek={
+          <>
+            Search {airlineName} nonstops{cfg.flightHistoryModel ? " and connections" : ""} between
+            any two airports.
+          </>
+        }
       />
 
       <div className="relative max-w-3xl mx-auto w-full mb-8">
@@ -166,7 +171,9 @@ export default function RoutePlannerPage({
             </button>
           </form>{" "}
           <p className="text-xs text-muted mt-3 text-center">
-            Nonstops first, then connections by Starlink odds, stops and trip length.
+            {cfg.flightHistoryModel
+              ? "Nonstops first, then connections by Starlink odds, stops and trip length."
+              : "Nonstops only, best Starlink odds first."}
           </p>
         </Panel>
       </div>

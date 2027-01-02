@@ -349,6 +349,17 @@ describe("hub route search", () => {
     expect(readableText(await p.text())).toContain("(SFO) to Honolulu (HNL)");
   });
 
+  test("an airport offered for a place's name is the one its link opens", async () => {
+    const asked = await (await page("/routes/?from=Dominica&to=SFO")).text();
+    const link = /href="([^"]*from=DOM&amp;[^"]*)"/.exec(asked)?.[1].replaceAll("&amp;", "&");
+    expect(link).toBeDefined();
+    const opened = readableText(await (await page(link as string)).text());
+    expect(opened).toContain("from Dominica (DOM) to San Francisco (SFO)");
+    // A word's first letters are still read as the word.
+    const typed = readableText(await (await page("/routes/?from=yak&to=SFO")).text());
+    expect(typed).toContain("from Yakima (YKM) to San Francisco (SFO)");
+  });
+
   test("the same airport in both boxes says why", async () => {
     const r = await page(`/routes/?from=${encodeURIComponent("San Francisco")}&to=sfo`);
     expect(r.status).toBe(200);
@@ -385,6 +396,19 @@ describe("hub route search", () => {
       // It says nothing about flights, so there is nothing for the line to be about.
       expect(readableText(html), path).not.toContain("so this answer is for flights around now");
     }
+  });
+
+  test("a city typed with its state goes to the pair's page, and a wrong state to none", async () => {
+    const r = await page(
+      `/routes/?${new URLSearchParams({ from: "San Francisco, CA", to: "Chicago O'Hare, IL" })}`
+    );
+    expect(r.status).toBe(302);
+    expect(r.headers.get("location")).toBe("/routes/SFO-ORD");
+    const wrong = await page(
+      `/routes/?${new URLSearchParams({ from: "Columbus, GA", to: "SFO" })}`
+    );
+    expect(wrong.status).toBe(200);
+    expect(readableText(await wrong.text())).toContain("No airport matches");
   });
 
   test("a name that fits several airports offers them, unindexed", async () => {

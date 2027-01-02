@@ -12,7 +12,7 @@ import type {
 import type { NextFlightAnswer } from "../../client/next-flight";
 import type { RouteUnread } from "../../observability/view-words";
 import type { TypeOutlookRef } from "../outlook-copy";
-import type { UnseenFlight } from "./unseen";
+import type { UnseenFlight, UnseenRoute } from "./unseen";
 
 export interface FlightRouteFact {
   departure_airport: string;
@@ -211,6 +211,10 @@ export interface FlightFacts {
     /** Where the figure came from; a fleet_prior_* method with no
      * observations is the estimate for a new number. */
     method?: string;
+    /** What the odds rest on, where that is no recent flights (src/api/odds-rest.ts). */
+    rest?: string;
+    /** None of those flights is recent. */
+    old?: true;
     /** For a route the number has just got: how few flights the odds rest on. */
     fewNote?: string;
   } | null;
@@ -242,6 +246,9 @@ export interface FlightFacts {
     /** Set beside a yes for a number we haven't seen lately. */
     unseen?: UnseenFlight;
   } | null;
+  /** On a page opened for one route the number hasn't been seen on for a while:
+   * in place of odds, which would be those of the routes it flies now. */
+  unseenRoute?: UnseenRoute;
   aircraftTypes: string[];
   /** Newest flown departure of the number on a plane we held as Starlink when
    * it was logged (often our own poll of that plane): a dated fact, not odds.
@@ -306,7 +313,8 @@ export interface FlightFacts {
    * priced the odds: the opening then names it. */
   oddsLeg?: { origin: string; destination: string };
   /** That the number has left that leg with a move of many numbers, or got it
-   * with one and the odds rest on few flights there (prediction.fewNote). */
+   * with one and the odds rest on few flights there (prediction.fewNote), or
+   * that the odds go by its other routes alone (offRouteNote). */
   leftNote?: string;
   /** Said beside the undated odds where they rest mostly on other planes than
    * one now flying the route (src/api/odds-note.ts). */
@@ -401,8 +409,11 @@ export interface DatedAnswer {
   oddsNote?: OddsNote;
   /** Said under odds that may be for a route the number has left, or rest on few
    * flights of one it got: the airline just moved many numbers to other routes
-   * (src/outlook/renumbering.ts). */
+   * (src/outlook/renumbering.ts). Or under odds from the number's other routes
+   * alone (offRouteNote). */
   movedNote?: string;
+  /** What the odds rest on, where that is no recent flights (src/api/odds-rest.ts). */
+  oddsRest?: string;
   /** The type rule's yes, or the estimate for a new number, is for one we
    * never saw fly, or not lately. */
   unseen?: UnseenFlight;

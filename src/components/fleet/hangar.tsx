@@ -9,7 +9,12 @@ import type {
   SheetModNote,
   WifiProvider,
 } from "../../types";
-import { type AircraftSpec, aircraftSpecFor, rangeMiles } from "../../utils/aircraft-specs";
+import {
+  type AircraftSpec,
+  aircraftSpecFor,
+  firstFlight,
+  rangeMiles,
+} from "../../utils/aircraft-specs";
 import { reportedClause } from "../../utils/reported-reason";
 import { H2, SECTION_WIDE, SkipLink, SkipTarget, TextGap } from "../layout";
 import { fmt, pct } from "../ui/format";
@@ -171,7 +176,7 @@ function SpecCard({ id, name, spec }: { id: string; name: string; spec: Aircraft
         {row("Wingspan", spec.wingspan_ft, "ft")}
         {row("Length", spec.length_ft, "ft")}
         {range && row("Max range", range.value, range.unit)}
-        {row("First flight", spec.first_flight)}
+        {row("First flight", firstFlight(spec))}
         {row("Engines", spec.engines)}
       </dl>{" "}
       <span
@@ -195,7 +200,7 @@ function FamilyBlock({
   replayable = false,
 }: {
   fam: FleetFamily;
-  /** The site's airline, whose seats the spec card gives; null on the hub. */
+  /** The site's airline, whose own specs the card gives; null on the hub. */
   airline: string | null;
   marks: TailMarks;
   typeLink?: FleetTypeLink;

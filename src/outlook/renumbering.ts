@@ -13,10 +13,15 @@
  * have held them: nine such days, the weakest at 78 to 80%, and no other day
  * under 85%, Thanksgiving, Christmas and New Year included.
  *
+ * Alaska moves its numbers alike, 15% to 46% of them about once a month. On its
+ * files for 16 November 2025 to 28 October 2026 the same test finds nine of its
+ * eleven moves and no other day. The two it misses were at 84 to 87%.
+ *
  * Pure: the caller brings the log's legs and the clock.
  */
 import { monthDay } from "../components/ui/format";
 import { isoDateDaysAgo } from "../database/sql/windows";
+import { orList } from "../utils/airport-aliases";
 
 /** A day with a smaller share of its legs on routes their numbers had is a move.
  * Between the weakest move, whose share wavers around 80% from build to build,
@@ -183,25 +188,31 @@ export function renumberedNote(
  * The sentence under the odds of a number on its new route, while they rest on
  * fewer flights there than odds of its own take. `flights` counts all the odds
  * weigh: those that have left since the move, and the `planned` ones to come.
- * `leg`: their route, where they share one. The page may not list it yet.
+ * `uncounted`: there are more of them than that, so the sentence gives no number.
+ * `legs`: the routes they are on, or none where that is every one the number has
+ * flown since. The page may not list them yet.
  */
 export function newRouteNote(
   day: string,
   flights: number,
   planned: number,
-  leg: { origin: string; destination: string } | null,
+  legs: ReadonlyArray<{ origin: string; destination: string }>,
   flightNumber: string,
   airline: string,
-  nowSec: number
+  nowSec: number,
+  uncounted = false
 ): string {
-  const known = flights === 1 ? "one flight" : `${flights} flights`;
+  const known = uncounted ? "flights" : flights === 1 ? "one flight" : `${flights} flights`;
   const toCome =
     planned === 0
       ? ""
       : planned === flights
         ? ", still to come"
-        : `, ${planned} of them still to come`;
-  const on = leg ? ` from ${leg.origin} to ${leg.destination}` : "";
+        : uncounted
+          ? ""
+          : `, ${planned} of them still to come`;
+  const on =
+    legs.length > 0 ? ` ${orList(legs.map((l) => `from ${l.origin} to ${l.destination}`))}` : "";
   return `${airline} moved many flight numbers to other routes on ${monthDay(day, nowSec)}, and ${flightNumber} looks like one of them. These odds rest on the ${known}${on} we know of since then${toCome}.`;
 }
 

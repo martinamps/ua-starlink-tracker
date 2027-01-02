@@ -12,7 +12,9 @@ import {
   longDate,
   longMonth,
   lowerFirst,
+  oddsWithRest,
   probLabel,
+  probPhrase,
   probTier,
   shareLabel,
   sharePhrase,
@@ -21,7 +23,7 @@ import {
 import { PROB_TIER_TONE, type Tone } from "../ui/tone-classes";
 import { sightingsAnswer } from "./sightings";
 import type { FlightFacts } from "./types";
-import { unseenLead } from "./unseen";
+import { unseenLead, unseenRouteLead, unseenRouteRest } from "./unseen";
 
 /** The undated answer in the page's sentence, and the same answer as a figure
  * for the share picture. One branch each, so the two cannot disagree. */
@@ -56,11 +58,24 @@ const ifItStillFlies = (band: string) =>
 export function usualAnswer(flight: FlightFacts): UsualAnswer {
   const fn = flight.flightNumber;
   const pred = flight.prediction;
+  const gone = flight.unseenRoute;
+  if (gone) {
+    return {
+      sentence: `${unseenRouteLead(fn, gone, unixNow())}. ${unseenRouteRest(gone, null)}`,
+      figure: "Not sure yet",
+      caption: QUESTION,
+      tone: "neutral",
+      kind: "unknown",
+      basis: "none",
+    };
+  }
   if (pred && pred.n_observations > 0) {
     return {
-      sentence: `${capitalize(flightShare(pred.probability, fn))}.`,
+      sentence: pred.rest
+        ? oddsWithRest(pred.probability, fn, pred.rest)
+        : `${capitalize(flightShare(pred.probability, fn))}.`,
       figure: probLabel(pred.probability),
-      caption: "Starlink odds, from recent flights",
+      caption: pred.rest ? "Starlink odds" : "Starlink odds, from recent flights",
       tone: PROB_TIER_TONE[probTier(pred.probability)],
       kind: "likely",
       basis: "flight_history",
@@ -131,9 +146,11 @@ export function usualAnswer(flight: FlightFacts): UsualAnswer {
   // estimate and sentence the dated answer gives, labelled as ours.
   if (pred) {
     return {
-      sentence: coldEstimate(pred.probability, pred.method, fn),
+      sentence: pred.rest
+        ? oddsWithRest(pred.probability, fn, pred.rest)
+        : coldEstimate(pred.probability, pred.method, fn),
       figure: flightLabel(pred.probability, pred.n_observations),
-      caption: "Our estimate for a new flight number",
+      caption: pred.rest ? "Starlink odds" : "Our estimate for a new flight number",
       tone: PROB_TIER_TONE[probTier(pred.probability)],
       kind: "likely",
       basis: "estimate",
@@ -254,7 +271,10 @@ export function undatedOpening(flight: FlightFacts, nowSec: number): string {
   const pred = flight.prediction;
   const day = longDate(nowSec);
   if (usual.basis !== "flight_history" || !pred || !day) return usual.sentence;
-  return `As of ${day}, ${flight.airlineName} flight ${flight.flightNumber}${legWords(flight.oddsLeg)} has ${flightShare(pred.probability, flight.flightNumber)}.${flight.leftNote ? ` ${flight.leftNote}` : ""}`;
+  const odds = pred.rest
+    ? `${probPhrase(pred.probability)} Starlink odds. ${pred.rest}`
+    : `${flightShare(pred.probability, flight.flightNumber)}.`;
+  return `As of ${day}, ${flight.airlineName} flight ${flight.flightNumber}${legWords(flight.oddsLeg)} has ${odds}${flight.leftNote ? ` ${flight.leftNote}` : ""}`;
 }
 
 /**
@@ -318,5 +338,7 @@ function lastingAnswer(flight: FlightFacts, nowSec: number): string {
     // The airline's own chart brings its own date.
     if (rule.fleetWide?.per) return usual.sentence;
   }
+  // The records' own month dates it.
+  if (usual.basis === "estimate" && pred?.rest) return usual.sentence;
   return inMonth(usual.sentence);
 }

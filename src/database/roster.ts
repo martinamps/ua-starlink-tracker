@@ -1,7 +1,9 @@
 /**
  * The fleet denominator. Every "N of M aircraft" reads M from
  * programmeRoster: the airline's united_fleet rows minus freighters and the
- * programme's declared exclusions (isOutsideProgramme). Each row carries the
+ * programme's declared exclusions (isOutsideProgramme). Where a second source
+ * is stored, as United's is, a row counts on two signs of three that the plane
+ * flies for the airline (fliesForAirline). Each row carries the
  * one equipped flag (sql/equipped.ts), so numerators come from the same pass.
  *
  * The headline total (getTotalCount, meta totalAircraftCount) behind the
@@ -64,50 +66,149 @@ export function fleetRoster(db: Database, airline: AirlineFilter): RosterTail[] 
 export const LEFT_FLEET_AFTER_SEC = 14 * 24 * 3600;
 
 /**
- * A row that stands only on our own sightings of the tail on a United number
- * (sighted-tails.ts) is there so discovery can read it, not to grow the
- * denominator: it joins the roster once FR24's list or the sheet names it, or
- * once it is equipped, when it counts on both sides like any find.
+ * How long a tail stays on the sheet's roll after the last read that had it
+ * there, measured to the newest whole read. A row deleted by mistake, or cut
+ * and pasted while we read, is back long before that.
  */
-function readFleetRoster(db: Database, airline: AirlineFilter): RosterTail[] {
+export const SHEET_ROLL_STANDS_SEC = 14 * 24 * 3600;
+
+/**
+ * How long a flight for the airline speaks for a tail that its fleet list
+ * names and the sheet doesn't, measured to the newest such flight of any tail.
+ * A heavy check takes a plane out of service for weeks, not for two months.
+ */
+export const FLOWN_STANDS_SEC = 60 * 24 * 3600;
+
+interface RosterRow extends Omit<RosterTail, "family" | "equipped" | "listedVerified"> {
+  equipped: number;
+  listed_verified: number;
+  sighting_only: number | null;
+  sheet_tab_at: number | null;
+  flown_at: number | null;
+  page_at: number | null;
+  /** The airline's fleet list still names it (LEFT_FLEET_AFTER_SEC). */
+  in_source: number;
+  /** A Starlink list of any kind names it. */
+  starlink_listed: number;
+  /** The airline's newest of each stamp, over all its tails. */
+  newest_sheet: number | null;
+  newest_flown: number | null;
+  newest_page: number | null;
+}
+
+/**
+ * Two signs of three put a tail in the airline's fleet: its fleet list, the
+ * community sheet's working tabs, and a flight of the airline's that we saw it
+ * fly (fleet-standing.ts writes the last two, the flight as flown_at from our
+ * flight lookups and page_at from united.com). Until a sheet read is stored,
+ * which is always so for airlines without one, the fleet list alone decides.
+ *
+ *  - The list names it: it counts, unless the sheet has had two weeks to list
+ *    it and doesn't, and we haven't seen it fly lately either. A plane on any
+ *    Starlink list, or equipped, is never left out for that.
+ *  - The list doesn't, or the row stands only on a sighting (sighted-tails.ts),
+ *    the Future tab or the government's flights: it counts once the sheet has
+ *    it on a working tab and we have seen it fly for the airline (for a type
+ *    outside the programme on a row that only sightings made, the government's
+ *    file will do, stampOutsideFlights). From then on the sheet decides,
+ *    however long ago that flight was, so a quiet schedule feed or united.com
+ *    refusing our checks takes no such plane out.
+ *
+ * Both limits are measured to the newest stamp of the same source, and days
+ * that source was quiet don't count, so one that stops changes nothing.
+ */
+function fliesForAirline(r: RosterRow): boolean {
+  const listed = r.in_source === 1 || r.starlink_listed === 1;
+  if (listed && r.equipped === 1) return true;
+  const stands = (at: number | null, newest: number | null, sec: number) =>
+    at !== null && newest !== null && at >= newest - sec;
+  const onSheet = stands(r.sheet_tab_at, r.newest_sheet, SHEET_ROLL_STANDS_SEC);
+  if (!listed || r.sighting_only === 1) {
+    return onSheet && (r.flown_at ?? r.page_at) !== null && !!r.aircraft_type;
+  }
+  return (
+    r.starlink_listed === 1 ||
+    r.newest_sheet === null ||
+    onSheet ||
+    r.first_seen_at >= r.newest_sheet - SHEET_ROLL_STANDS_SEC ||
+    stands(r.flown_at, r.newest_flown, FLOWN_STANDS_SEC) ||
+    stands(r.page_at, r.newest_page, FLOWN_STANDS_SEC)
+  );
+}
+
+function readRosterRows(db: Database, airline: AirlineFilter): RosterRow[] {
   const q = withAirline(
     `WITH newest AS (
-       SELECT airline, MAX(last_seen_at) AS seen FROM united_fleet
-       WHERE COALESCE(first_seen_source, '') NOT IN ('spreadsheet', 'sighting', 'sheet_future', 'bts')
-       GROUP BY airline
+       SELECT airline, MAX(sheet_tab_at) AS sheet, MAX(flown_at) AS flown, MAX(page_at) AS page,
+              MAX(CASE WHEN COALESCE(first_seen_source, '')
+                         NOT IN ('spreadsheet', 'sighting', 'sheet_future', 'bts')
+                       THEN last_seen_at END) AS seen
+       FROM united_fleet GROUP BY airline
      )
      SELECT uf.airline, uf.tail_number, uf.aircraft_type, uf.fleet, uf.operated_by,
             uf.starlink_status, uf.verified_wifi, uf.verified_at, uf.first_seen_at,
             ${tailEquippedSql("uf.tail_number", "uf.airline")} AS equipped,
             ${listedVerifiedSql("uf.tail_number", "uf.airline")} AS listed_verified,
-            uf.sighting_only
-     FROM united_fleet uf LEFT JOIN newest n ON n.airline = uf.airline
-     WHERE (n.seen IS NULL OR uf.last_seen_at >= n.seen - ${LEFT_FLEET_AFTER_SEC}
-            OR EXISTS (SELECT 1 FROM starlink_planes _sp
-                       WHERE _sp.TailNumber = uf.tail_number AND _sp.airline = uf.airline))`,
+            uf.sighting_only, uf.sheet_tab_at, uf.flown_at, uf.page_at,
+            n.sheet AS newest_sheet, n.flown AS newest_flown, n.page AS newest_page,
+            (n.seen IS NULL OR uf.last_seen_at >= n.seen - ${LEFT_FLEET_AFTER_SEC}) AS in_source,
+            EXISTS (SELECT 1 FROM starlink_planes _sp
+                    WHERE _sp.TailNumber = uf.tail_number AND _sp.airline = uf.airline) AS starlink_listed
+     FROM united_fleet uf LEFT JOIN newest n ON n.airline = uf.airline WHERE 1=1`,
     airline,
     "uf"
   );
-  const rows = db.query(`${q.sql} ORDER BY uf.tail_number`).all(...q.params) as Array<
-    Omit<RosterTail, "family" | "equipped" | "listedVerified"> & {
-      equipped: number;
-      listed_verified: number;
-      sighting_only: number | null;
-    }
-  >;
-  return rows
-    .filter((r) => r.sighting_only !== 1 || r.equipped === 1)
-    .map(({ sighting_only: _, ...r }) => ({
-      ...r,
-      family: normalizeAircraftType(r.aircraft_type),
-      equipped: r.equipped === 1,
-      listedVerified: r.listed_verified === 1,
-    }));
+  return db.query(`${q.sql} ORDER BY uf.tail_number`).all(...q.params) as RosterRow[];
+}
+
+function readFleetRoster(db: Database, airline: AirlineFilter): RosterTail[] {
+  return readRosterRows(db, airline)
+    .filter(fliesForAirline)
+    .map(
+      ({
+        sighting_only: _only,
+        sheet_tab_at: _sheet,
+        flown_at: _flown,
+        page_at: _page,
+        in_source: _source,
+        starlink_listed: _listed,
+        newest_sheet: _newestSheet,
+        newest_flown: _newestFlown,
+        newest_page: _newestPage,
+        ...r
+      }) => ({
+        ...r,
+        family: normalizeAircraftType(r.aircraft_type),
+        equipped: r.equipped === 1,
+        listedVerified: r.listed_verified === 1,
+      })
+    );
+}
+
+/** The planes of the airline's fleet list that a sheet roll lacks, leaving out
+ * those that count whatever the sheet says. */
+export function listMinusRoll(db: Database, airline: string, roll: ReadonlySet<string>): string[] {
+  return readRosterRows(db, airline)
+    .filter(
+      (r) =>
+        r.in_source === 1 &&
+        r.sighting_only !== 1 &&
+        r.starlink_listed !== 1 &&
+        r.equipped !== 1 &&
+        !roll.has(r.tail_number) &&
+        !isOutsideProgramme(r.airline, normalizeAircraftType(r.aircraft_type))
+    )
+    .map((r) => r.tail_number);
+}
+
+/** The tail is in the airline's total, not only on its fleet pages. */
+export function inProgramme(t: RosterTail): boolean {
+  return !isOutsideProgramme(t.airline, t.family);
 }
 
 /** The denominator: roster tails inside the airline's Starlink programme. */
 export function programmeRoster(db: Database, airline: AirlineFilter): RosterTail[] {
-  return fleetRoster(db, airline).filter((t) => !isOutsideProgramme(t.airline, t.family));
+  return fleetRoster(db, airline).filter(inProgramme);
 }
 
 export interface RosterCount {

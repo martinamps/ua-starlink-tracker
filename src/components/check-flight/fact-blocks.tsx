@@ -136,7 +136,8 @@ export function FlightFactBlocks({
                       flightsWeighed(pred.n_observations, pred.n_planned)
                     ) : (
                       <>
-                        <StatInline n={pred.n_observations} /> recent flight
+                        <StatInline n={pred.n_observations} /> {pred.old ? "older" : "recent"}{" "}
+                        flight
                         {pred.n_observations === 1 ? "" : "s"}
                       </>
                     )}
@@ -368,9 +369,11 @@ function UnheldRow({
             <div className="text-primary">
               {d.origin} → {d.destination}
               <span className="text-secondary">
-                {" · "}
-                <span id={next ? "next-flight-time" : undefined}>
-                  {d.scheduled ? when.full : `${when.day}, about ${when.time}`}
+                {` · ${when.day}, `}
+                {/* One box in the line: its look-up changes the words and not where
+                    the line breaks. */}
+                <span id={next ? "next-flight-time" : undefined} className="inline-block">
+                  {d.scheduled ? when.time : `about ${when.time}`}
                 </span>
               </span>
             </div>

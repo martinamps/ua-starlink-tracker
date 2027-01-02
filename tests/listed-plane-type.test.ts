@@ -53,10 +53,12 @@ describe("the read of a listed plane by tail", () => {
       "listed_since",
       "shop_exit",
       "shop_exit_at",
+      "shop_exit_ends_at",
       "shop_exit_fit_line",
       "shop_exit_flight",
       "shop_exit_station",
       "shop_exit_to",
+      "shop_exit_unread_since",
       "verified",
     ]);
     expect(row?.shop_exit).toBe(0);

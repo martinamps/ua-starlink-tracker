@@ -351,14 +351,14 @@ Two endpoints power the [Chrome extension](https://chromewebstore.google.com/det
 `/api/check-flight` (per-airline hosts) — United lookups:
 
 - Accept `flight_number` and `date` query parameters
-- Optionally accept `origin` / `destination` (IATA; K/P ICAO accepted) to scope the answer to one leg — also on `/api/check-any-flight` and MCP `check_flight`. The response then gains `leg: { origin, destination, match, reason?, otherLegs }`; bad input answers unscoped with `match: "unscoped"`, never an error
+- Optionally accept `origin` / `destination` (IATA; K/P ICAO accepted) to scope the answer to one leg — also on `/api/check-any-flight` and MCP `check_flight`. The response then gains `leg: { origin, destination, match, reason?, otherLegs, not_seen_since?, flies_now? }` (the last two beside odds that are not for the asked route, as the number was last seen on it that day and flies others now); bad input answers unscoped with `match: "unscoped"`, never an error
 - Return `hasStarlink` (boolean) and `flights` (array)
 - Include CORS headers for Google Flights domains
 
 `/api/check-any-flight` (hub host only) — Hawaiian/Alaska and any future carrier. The extension (`chrome-extension/lib.js`, `normalizeClaim`) reads exactly these top-level keys:
 
 - `hasStarlink` — `true` / `false` / `null`. `false` means a *verified* negative; `null` means "no assignment yet", never "no".
-- `confidence` — `"verified"` separates the verified rung from the installed rung on a `true`; predictor grades `"high" | "medium" | "low"`; `"type"` marks a registry-derived answer.
+- `confidence` — `"verified"` separates the verified rung from the installed rung on a `true`; predictor grades `"high" | "medium" | "low"`, always `"low"` for a United mainline number asked about on a route it has no odds of its own on; `"type"` marks a registry-derived answer.
 - `probability` — 0–1, top-level (NOT nested under `prediction`). Present on prediction and no_model penetration answers; absence keeps type-split answers off the badge.
 - `airline` — display name for badge tooltips.
 - `error` — settled answer body (untracked carrier / bad input), not an outage.

@@ -221,7 +221,7 @@ describe("a target whose day is over says where our count stood that day", () =>
     const stats = unitedAt(CLOCKS.feb1);
     const line = targetStatus(year2026(stats), stats, "United");
     expect(line).toMatch(
-      /^Was due Dec 31, 2026 · our count stood at 802 that day, 78 short of United's more than 880 · \d+ to go now · reached in \w{3} 2027 if .* holds$/
+      /^Was due Dec 31, 2026 · our count stood at 802 that day, 78 short of United's more than 880 · \d+ to go now · reached (in|between) \w{3} 2027.* if installs run within 35% of the .* a month$/
     );
     expect(row(unitedPage(CLOCKS.feb1), ROW_2026)).not.toMatch(JUDGED);
     // The target still ahead keeps its ordinary row.
@@ -294,35 +294,31 @@ describe("a target whose day is over says where our count stood that day", () =>
       if (!model) throw new Error("no chart model: nothing is tested");
       return chartDescription(model, "United Airlines");
     };
-    expect(said(CLOCKS.dec31late)).toContain("880 targeted by Dec 31, 2026, reached around");
+    expect(said(CLOCKS.dec31late)).toContain("880 targeted by Dec 31, 2026, reached between");
     const jan = said(CLOCKS.jan1);
     expect(jan).toContain(
       "880 was targeted by Dec 31, 2026: our count stood at 802 that day, 78 short."
     );
     expect(jan).not.toContain("880 targeted by");
-    expect(jan.indexOf("880 was targeted")).toBeLessThan(jan.indexOf(" holds:"));
-    expect(jan.indexOf("880 reached around")).toBeGreaterThan(jan.indexOf(" holds:"));
+    expect(jan.indexOf("880 was targeted")).toBeLessThan(jan.indexOf("If installs run"));
+    expect(jan.indexOf("880 reached between")).toBeGreaterThan(jan.indexOf("If installs run"));
     expect(said(CLOCKS.feb1, 5)).toContain("78 short, and reached it on Jan 16, 2027.");
   });
 
   test("with no count for the day, the summary still puts the passed date before the 'if'", () => {
-    const daily = listings(CLOCKS.jan1);
-    const stats = computeInstallRate({
-      daily,
-      equipped: 192 + daily.reduce((n, d) => n + d.installs, 0),
-      total: 1639,
-      targets: rolloutTargets("UA"),
-      datedRoster: false,
-      nowMs: CLOCKS.jan1,
-    });
+    const counted = unitedAt(CLOCKS.jan1);
+    const stats = {
+      ...counted,
+      projections: counted.projections.map((p) => ({ ...p, atDeadline: null })),
+    };
     const model = chartModel(stats);
     if (!model) throw new Error("no chart model: nothing is tested");
     const said = chartDescription(model, "United Airlines");
     expect(said).toContain("880 was targeted by Dec 31, 2026.");
     expect(said).not.toContain("880 targeted by");
     expect(said).not.toContain("stood at");
-    expect(said.indexOf("880 was targeted")).toBeLessThan(said.indexOf(" holds:"));
-    expect(said.indexOf("880 reached around")).toBeGreaterThan(said.indexOf(" holds:"));
+    expect(said.indexOf("880 was targeted")).toBeLessThan(said.indexOf("If installs run"));
+    expect(said.indexOf("880 reached between")).toBeGreaterThan(said.indexOf("If installs run"));
     // Met by now: said as met now, never as met by its date.
     const met = {
       ...model,
@@ -350,7 +346,7 @@ describe("a target whose day is over says where our count stood that day", () =>
     const late = answer(CLOCKS.y2028);
     expect(late).toMatch(/^United said its whole fleet would have Starlink Wi-Fi/);
     expect(late).toMatch(
-      /; our count stood at [\d,]+ on Dec 31, 2027, [\d,]+ short of all 1,639 on our fleet list today; our count reaches the whole fleet in \w{3} 2028 if .* holds\.$/
+      /; our count stood at [\d,]+ on Dec 31, 2027, [\d,]+ short of all 1,639 on our fleet list today; our count reaches the whole fleet (in|between) \w{3} 2028.* if installs run within 35% of the .* a month\.$/
     );
     expect(late).not.toMatch(/says its whole fleet will/);
   });
@@ -468,7 +464,7 @@ describe("a day with no stored count: the read-back, said as one", () => {
       `880 was targeted by Dec 31, 2026: we stored no count for that day; ${READ_BACK} 804, 76 short.`
     );
     expect(jan).not.toContain("stood at");
-    expect(jan.indexOf("880 was targeted")).toBeLessThan(jan.indexOf(" holds:"));
+    expect(jan.indexOf("880 was targeted")).toBeLessThan(jan.indexOf("If installs run"));
     expect(said(CLOCKS.feb1, 5)).toContain("804, 76 short; today's count has reached it.");
     expect(said(CLOCKS.feb1, 5)).not.toMatch(/reached it on|stood at/);
   });

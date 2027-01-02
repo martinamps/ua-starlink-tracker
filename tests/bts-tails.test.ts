@@ -18,7 +18,8 @@ import {
   refreshFleetMeta,
   upsertFleetAircraft,
 } from "../src/database/database";
-import { programmeRoster } from "../src/database/roster";
+import { recordFleetStanding } from "../src/database/fleet-standing";
+import { fleetRoster, programmeRoster } from "../src/database/roster";
 import {
   SIGHTING_WINDOW_DAYS,
   admitSightedTails,
@@ -90,9 +91,9 @@ describe("who gets a row", () => {
     db.close();
   });
 
-  test("not United's own planes, nor CommutAir's, nor another airline's", () => {
+  test("not United's own planes, nor another airline's", () => {
     const db = withRoster();
-    filed(db, month(2), ["N27602", "UA"], ["N11150", "C5"], ["N900DL", "DL"]);
+    filed(db, month(2), ["N27602", "UA"], ["N900DL", "DL"]);
     expect(admitBtsTails(db, "UA", NOW)).toEqual([]);
     filed(db, month(2), ["N909EV", "OO"]);
     expect(admitBtsTails(db, "AS", NOW)).toEqual([]);
@@ -169,6 +170,139 @@ describe("what the row changes", () => {
     admitBtsTails(db, "UA", NOW);
     upsertFleetAircraft(db, "N909EV", "CRJ-200", "fr24", "express", null, "UA");
     expect(row(db, "N909EV")?.sighting_only).toBeNull();
+    db.close();
+  });
+});
+
+/**
+ * N31131: on the sheet, in the file, on no other list, and never on a lookup
+ * of ours. Until Jan 2027 it had no row, and its page said "not found".
+ */
+describe("a plane outside the programme that only the file and the sheet name", () => {
+  const ERJ = "N31131";
+  const CRJ = "N931EV";
+  const sheet = (tail: string, aircraft: string) => ({ tail, aircraft, operatedBy: "" });
+  const SHEET = [sheet(ERJ, "ERJ-145XR"), sheet(CRJ, "CRJ-200"), sheet("N101UA", "Boeing 737-900")];
+  const filedBoth = () => {
+    const db = withRoster();
+    filed(db, month(2), [ERJ, "C5"], [CRJ, "OO"]);
+    admitBtsTails(db, "UA", NOW);
+    return db;
+  };
+  const read = (db: Database, roll = SHEET, now = NOW) =>
+    recordFleetStanding(db, "UA", roll, { whole: true }, now);
+  const onRoster = (db: Database) => fleetRoster(db, "UA").map((t) => t.tail_number);
+  const stamps = (db: Database, tail: string) =>
+    db.query("SELECT flown_at, page_at FROM united_fleet WHERE tail_number = ?").get(tail);
+
+  test("is listed with its type and has a page, and no count holds it", async () => {
+    const db = filedBoth();
+    // A type has a page of its own from a handful of planes up.
+    const others = ["N11101", "N11102", "N11103", "N11104", "N11105"];
+    for (const t of others) addFleet(db, t, "negative", { aircraftType: "ERJ-145XR" });
+    const roll = [...SHEET, ...others.map((t) => sheet(t, "ERJ-145XR"))];
+    read(db, roll.slice(2));
+    const before = {
+      total: getTotalCount(db, "UA"),
+      counted: programmeRoster(db, "UA"),
+      pending: getPendingFleetTails(db, "UA"),
+    };
+    expect(read(db, roll)).toEqual({ joined: [], left: [] });
+    expect(onRoster(db)).toContain(ERJ);
+    expect({
+      total: getTotalCount(db, "UA"),
+      counted: programmeRoster(db, "UA"),
+      pending: getPendingFleetTails(db, "UA"),
+    }).toEqual(before);
+    expect(getNextPlanesToVerify(db, 9, "UA", NOW).map((p) => p.tail_number)).not.toContain(ERJ);
+
+    const app = createApp(db);
+    const get = (path: string) => bodyOf(app, path, UA, { headers: { Accept: "text/html" } });
+    expect((await get(`/fleet/${ERJ}`)).status).toBe(200);
+    expect((await get("/fleet/erj-145")).text).toContain(ERJ);
+    db.close();
+  });
+
+  test("a plane inside the programme still waits until we see it fly", () => {
+    const db = filedBoth();
+    read(db);
+    expect(onRoster(db)).not.toContain(CRJ);
+    expect(stamps(db, CRJ)).toEqual({ flown_at: null, page_at: null });
+    db.close();
+  });
+
+  test("nor does the file speak for a counted type, whoever flew it that month", () => {
+    const db = withRoster();
+    filed(db, month(2), [CRJ, "C5"]);
+    admitBtsTails(db, "UA", NOW);
+    read(db, SHEET.slice(2));
+    const before = getTotalCount(db, "UA");
+    read(db);
+    expect(onRoster(db)).not.toContain(CRJ);
+    expect(getTotalCount(db, "UA")).toBe(before);
+    db.close();
+  });
+
+  test.each([
+    ["the sheet has dropped", NOW, SHEET.slice(1)],
+    ["FR24's list has dropped", NOW - 40 * DAY_SEC, SHEET],
+  ])("a plane that %s doesn't come back on a month of the file", (_who, listedAt, roll) => {
+    const db = filedBoth();
+    sighted(db, "N101UA");
+    db.query(
+      `UPDATE united_fleet SET sighting_only = NULL, first_seen_source = 'fr24', first_seen_at = 1,
+         aircraft_type = 'ERJ-145XR', last_seen_at = ? WHERE tail_number = ?`
+    ).run(listedAt, ERJ);
+    db.query("UPDATE united_fleet SET last_seen_at = ? WHERE tail_number = 'N101UA'").run(NOW);
+    read(db, roll);
+    expect(onRoster(db)).not.toContain(ERJ);
+    db.close();
+  });
+
+  test("not without the sheet, nor on a month too old to say who flies", () => {
+    const db = filedBoth();
+    read(db, SHEET.slice(1));
+    expect(onRoster(db)).not.toContain(ERJ);
+    db.close();
+
+    const old = filedBoth();
+    old.query("UPDATE bts_monthly_tails SET month = ?").run(month(5));
+    read(old);
+    expect(onRoster(old)).not.toContain(ERJ);
+    old.close();
+  });
+
+  test("stays when the file stops, and goes once the sheet has dropped it", () => {
+    const db = filedBoth();
+    read(db);
+    db.query("DELETE FROM bts_monthly_tails").run();
+    read(db, SHEET, NOW + DAY_SEC);
+    expect(onRoster(db)).toContain(ERJ);
+    for (let d = 2; d < 20; d++) read(db, SHEET.slice(1), NOW + d * DAY_SEC);
+    expect(onRoster(db)).not.toContain(ERJ);
+    db.close();
+  });
+
+  test("the file never replaces a flight or a page of our own", () => {
+    const db = filedBoth();
+    const page = NOW - 50 * DAY_SEC;
+    db.query("UPDATE united_fleet SET page_at = ? WHERE tail_number = ?").run(page, ERJ);
+    read(db);
+    expect(stamps(db, ERJ)).toEqual({ flown_at: null, page_at: page });
+    db.close();
+  });
+
+  test("a plane FR24's list names and the sheet doesn't is not kept by an old month", () => {
+    const db = filedBoth();
+    sighted(db, "N101UA");
+    db.query(
+      "UPDATE united_fleet SET sighting_only = NULL, first_seen_source = 'fr24', first_seen_at = 1, last_seen_at = ? WHERE tail_number = ?"
+    ).run(NOW, ERJ);
+    filed(db, month(4), ["N1", "OO"]);
+    db.query("UPDATE bts_monthly_tails SET month = ?1 WHERE tail_number = ?2").run(month(4), ERJ);
+    db.query("DELETE FROM bts_monthly_tails WHERE month > ?").run(month(4));
+    read(db, SHEET.slice(1));
+    expect(onRoster(db)).not.toContain(ERJ);
     db.close();
   });
 });

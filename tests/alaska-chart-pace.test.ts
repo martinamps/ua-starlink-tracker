@@ -199,12 +199,14 @@ describe("the pace graph on Alaska's chart", () => {
     expect(fromValue).toBe(171);
     expect(endValue).toBeLessThanOrEqual(379);
     expect(model.chartNow?.point).toEqual([fromMs, 171]);
-    // The dashed line crosses each target in the month its row gives.
-    const months = s.projections.map((p) => p.projectedMonth);
-    expect(months).not.toContain(null);
-    expect(months).toEqual(
-      s.projections.map((p) => monthKey(fromMs + ((p.targetCount - fromValue) / 10.9) * MONTH_MS))
-    );
+    // The dashed line crosses each target within the months its row gives.
+    for (const p of s.projections) {
+      const crossed = monthKey(fromMs + ((p.targetCount - fromValue) / 10.9) * MONTH_MS);
+      const { from, to } = p.projectedMonths ?? { from: "", to: "" };
+      expect(from <= crossed && crossed <= (to as string), `${from}, ${crossed}, ${to}`).toBe(true);
+    }
+    // 208 to go by the end of 2027: short even at 35% over Alaska's pace.
+    expect(s.projections.at(-1)?.verdict).toBe("behind");
   });
 
   test("the page says what the graph starts from", async () => {
@@ -295,5 +297,57 @@ describe("a target not called on Alaska's chart says why", () => {
     expect(stats.projections.some((p) => p.verdict !== "no_data")).toBe(true);
     expect(lead).not.toMatch(SLOW);
     expect(lead).not.toContain(NO_CHART);
+  });
+});
+
+// With no newer chart from Alaska, the one of Dec 1, 2026 leaves the page on
+// its 93rd day, March 4, 2027. What is left is the tails we name, none of them
+// since September: no pace of Alaska's, yet the page read "Alaska is
+// installing about 0 aircraft a month."
+describe("once Alaska's chart is too old to lead", () => {
+  const at = async (now: string, path: string, host: string) => {
+    setSystemTime(new Date(now));
+    try {
+      return await text(db, path, host);
+    } finally {
+      setSystemTime(new Date(NOW));
+    }
+  };
+
+  test("the day before, the pace is still the one between its charts", async () => {
+    const page = await at("2027-03-03T12:00:00Z", "/install-rate", AS_HOST);
+    expect(page).toMatch(/By Alaska's own charts, it is installing about \d+ aircraft a month\./);
+    expect(page).not.toContain("no pace is measured");
+  });
+
+  for (const [where, host] of [
+    ["Alaska's own page", AS_HOST],
+    ["the hub's page", HUB],
+  ] as const) {
+    test(`${where} gives no pace from the tails we name`, async () => {
+      const page = await at("2027-03-04T12:00:00Z", "/install-rate", host);
+      expect(page).not.toMatch(/about 0 (aircraft )?a month/);
+      expect(page).toContain(
+        "We date only the installs we can name by tail, so no pace is measured"
+      );
+      expect(page).toContain("Too early to call");
+    });
+  }
+
+  test("a count that holds undated aircraft has no pace, and a fully dated one keeps its own", () => {
+    const stats = (datedRoster: boolean) =>
+      computeInstallRate({
+        daily: [
+          { day: "2026-10-18", installs: 7 },
+          { day: "2026-11-20", installs: 5 },
+        ],
+        equipped: 147,
+        total: 390,
+        targets: [],
+        datedRoster,
+        nowMs: NOW,
+      }).paceMonthly;
+    expect(stats(false)).toBeNull();
+    expect(stats(true)).toBe(6);
   });
 });

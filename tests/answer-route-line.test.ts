@@ -84,6 +84,15 @@ describe("routeNextLine", () => {
     expect(routeNextLine(ctx, { odds: 0.95 })).toBe("");
   });
 
+  test('nothing is offered as better than "over 99%"', () => {
+    const sure: RouteNext = { ...SFO_ORD, flights: [{ fn: "UA200", p: 1 }] };
+    const leg = { origin: "SFO", destination: "ORD", n_observations: 9 };
+    const ctx = (probability: number) => ctxWith([sure], { legOdds: [{ ...leg, probability }] });
+    expect(routeLine(ctx(0.996), { odds: 0.5 })).toEqual({ html: "", miss: "not_better" });
+    expect(routeLine(ctxWith([sure]), { odds: 0.996 })).toEqual({ html: "", miss: "not_better" });
+    expect(routeNextLine(ctx(0.98), { odds: 0.5 })).toContain("better Starlink odds");
+  });
+
   test("no line without a likely flight, a route of its own, or the planner", () => {
     expect(routeNextLine(ctxWith(), { odds: 0 })).toBe("");
     expect(routeNextLine(ctxWith([]), { no: true })).toBe("");

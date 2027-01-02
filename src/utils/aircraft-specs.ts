@@ -5,7 +5,7 @@
  * shared families, Hawaiian for A330/B717, Qatar for A380). United's are the
  * fleet table of its 10-K for 2025 (E175 as 70 or 76, the 777-200 as 276 or
  * 364), with the cabins that have flown since: the 787-9 of 222 and the
- * A321XLR of 150. Alaska's own are in SEATS_BY_AIRLINE.
+ * A321XLR of 150. Alaska's own are in SPECS_BY_AIRLINE.
  *
  * Range, wingspan, length and engines carry their source beside them: the
  * maker's own document, or an FAA or EASA one, all read December 30, 2026.
@@ -22,6 +22,8 @@
  *   https://www.easa.europa.eu/en/downloads/16507/en
  * - FAA type certificates by number, https://drs.faa.gov
  * A "–" spans the variants an airline here flies, shortest first.
+ * The first flight is the family's, or, where that version was another than
+ * the one flown here, it names the version it belongs to (first_flight_of).
  *
  * No page shows B747, B747F, B777F, A220, A318, A350, A380 or E190, so their
  * sizes and engines were not checked, and their unsourced ranges are gone.
@@ -40,6 +42,8 @@ export interface AircraftSpec {
   /** The variants the range is for, where the family has others without one. */
   range_of?: string;
   first_flight: number;
+  /** The version the year belongs to, where the card's name doesn't say. */
+  first_flight_of?: string;
   engines: string;
   fun_fact: string;
 }
@@ -173,7 +177,10 @@ export const AIRCRAFT_SPECS: Record<string, AircraftSpec> = {
     wingspan_ft: "156.1–170.3",
     length_ft: "180.3–201.3",
     range_nmi: [5500, 5720],
+    // September 26, 1981, by the 767-200, which no airline here flies,
+    // https://aerospaceglobalnews.com/news/boeing-767-history-background-legacy-guide/
     first_flight: 1981,
+    first_flight_of: "767-200",
     engines: "2× GE CF6-80C2 or PW4000",
     fun_fact:
       "One of the first widebodies flown by just two pilots. Flight engineers were not fans.",
@@ -210,7 +217,10 @@ export const AIRCRAFT_SPECS: Record<string, AircraftSpec> = {
     // it is checked against the version flown here.
     wingspan_ft: 197.3,
     length_ft: "186.1–224.1",
+    // December 15, 2009, https://boeing.mediaroom.com/2009-12-15-Boeing-787-Dreamliner-Completes-First-Flight
+    // That it was a 787-8: https://en.wikipedia.org/wiki/Boeing_787_Dreamliner
     first_flight: 2009,
+    first_flight_of: "787-8",
     engines: "2× GEnx-1B",
     fun_fact:
       "Higher cabin humidity and a lower cabin altitude than older jets, so you land a little less wrecked.",
@@ -266,8 +276,14 @@ export const AIRCRAFT_SPECS: Record<string, AircraftSpec> = {
     // EASA A.004, for the A330-200, https://www.easa.europa.eu/en/downloads/7518/en
     wingspan_ft: 197.8,
     length_ft: 193.0,
-    first_flight: 1992,
-    engines: "2× PW4000 or RR Trent 700",
+    // 1992 was the A330-300,
+    // https://airwaysmag.com/new-post/a330-200-takes-to-the-skies
+    first_flight: 1997,
+    first_flight_of: "A330-200",
+    // Hawaiian's: 23 flying with Rolls-Royce engines and Trent 700s ordered for
+    // one more in February 2017, and it flies 24,
+    // https://www.adsgroup.org.uk/knowledge/industry-member-news/rolls-royce-wins-trent-700-order-from-hawaiian-airlines/
+    engines: "2× RR Trent 700",
     fun_fact:
       "Same fuselage width as the 1972 A300. Airbus has been stretching that tube for 50 years.",
   },
@@ -332,7 +348,10 @@ export const AIRCRAFT_SPECS: Record<string, AircraftSpec> = {
     wingspan_ft: 68.9,
     length_ft: 98.0,
     range_nmi: 2000,
-    first_flight: 1995,
+    // By July 9, 2001; 1995 was the first ERJ-145,
+    // https://aviationweek.com/embraers-erj-145-xr-makes-first-flight-company-reports
+    first_flight: 2001,
+    first_flight_of: "145XR",
     engines: "2× RR AE 3007",
     fun_fact: "Seated 1-2, so a third of the cabin gets a window and an aisle to itself.",
   },
@@ -393,23 +412,28 @@ export const AIRCRAFT_SPECS: Record<string, AircraftSpec> = {
   },
 };
 
-/** Seats by airline where it flies a family above in cabins of its own: the
- * fleet table of Alaska Air Group's 10-K for 2025, Hawaiian's aircraft
- * included. */
-const ALASKA_AIR_GROUP_SEATS: Readonly<Record<string, number | string>> = {
-  "B737-700": 124,
-  "B737-800": "159–161",
-  "B737-900": 178,
-  "B737-MAX8": "159–161",
-  "B737-MAX9": 178,
-  B787: 300,
-  A321: 189,
-  E175: 76,
+/** What differs by airline where it flies a family above in versions or cabins
+ * of its own. Alaska's seats are its fleet page's, "As of October 2026",
+ * https://news.alaskaair.com/current-fleet/, Hawaiian's aircraft included. Of
+ * the 787 it flies only the 787-9, and of the 737-900 only the 900ER. */
+const ALASKA_AIR_GROUP_SPECS: Readonly<Record<string, Partial<AircraftSpec>>> = {
+  "B737-700": { seats: 124 },
+  "B737-800": { seats: 161 },
+  // September 1, 2006, https://boeing.mediaroom.com/2006-09-05-Boeing-Next-Generation-737-900ER-Takes-Flight
+  "B737-900": { seats: 178, first_flight: 2006, first_flight_of: "900ER" },
+  "B737-MAX8": { seats: 161 },
+  "B737-MAX9": { seats: 178 },
+  // Length: https://www.boeing.com/commercial/787. First flight: September 17,
+  // 2013, https://boeing.mediaroom.com/2013-09-17-Boeing-Flies-First-787-9-Dreamliner
+  B787: { seats: 300, length_ft: 206.1, first_flight: 2013, first_flight_of: "787-9" },
+  A321: { seats: 189 },
+  E175: { seats: 76 },
 };
-const SEATS_BY_AIRLINE: Readonly<Record<string, Readonly<Record<string, number | string>>>> = {
-  AS: ALASKA_AIR_GROUP_SEATS,
-  HA: ALASKA_AIR_GROUP_SEATS,
-};
+const SPECS_BY_AIRLINE: Readonly<Record<string, Readonly<Record<string, Partial<AircraftSpec>>>>> =
+  {
+    AS: ALASKA_AIR_GROUP_SPECS,
+    HA: ALASKA_AIR_GROUP_SPECS,
+  };
 
 const MILES_PER_NMI = 1.15078;
 
@@ -424,13 +448,20 @@ export function rangeMiles(spec: AircraftSpec): { value: string; unit: string } 
   return { value, unit: spec.range_of ? `mi (${spec.range_of})` : "mi" };
 }
 
-/** A family's specs with the seats `airline` fits; null for a family we hold
- * none for. */
+/** The first flight as pages print it: the year, and the version where the
+ * card's name doesn't say which it was. */
+export function firstFlight(spec: AircraftSpec): string {
+  return spec.first_flight_of
+    ? `${spec.first_flight} (${spec.first_flight_of})`
+    : String(spec.first_flight);
+}
+
+/** A family's specs as `airline` flies it; null for a family we hold none for. */
 export function aircraftSpecFor(family: string, airline: string | null): AircraftSpec | null {
   const spec = AIRCRAFT_SPECS[family];
   if (!spec) return null;
-  const seats = airline ? SEATS_BY_AIRLINE[airline]?.[family] : undefined;
-  return seats === undefined ? spec : { ...spec, seats };
+  const own = airline ? SPECS_BY_AIRLINE[airline]?.[family] : undefined;
+  return own ? { ...spec, ...own } : spec;
 }
 
 /**

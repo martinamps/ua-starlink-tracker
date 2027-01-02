@@ -17,6 +17,7 @@ import {
   monthKey,
   nearestPaceGap,
   paceWindowSpan,
+  projectedWords,
   requiredMonthlyPace,
 } from "../src/components/charts/rollout-math";
 import { createApp } from "../src/server/app";
@@ -24,6 +25,8 @@ import { deadlinePassed } from "../src/utils/deadline";
 import {
   type DailyInstalls,
   type MonthlyInstalls,
+  PACE_ERROR,
+  type ProjectedMonths,
   computeInstallRate,
   excludeMassWriteDays,
   lateListingDays,
@@ -119,7 +122,8 @@ describe("computeInstallRate", () => {
     });
     const [p] = stats.projections;
     expect(p.verdict).toBe("on_track");
-    expect(p.projectedMonth).toBe("2026-08"); // 200 remaining / 100 per month
+    // 200 remaining at 100 a month, 35% faster and slower: 1.5 to 3.1 months.
+    expect(p.projectedMonths).toEqual({ from: "2026-07", to: "2026-09" });
   });
 
   test("behind verdict when the straight line overshoots the deadline", () => {
@@ -133,16 +137,16 @@ describe("computeInstallRate", () => {
     expect(stats.projections[0].verdict).toBe("behind");
   });
 
-  test("the month and the verdict agree with the chart's line and the needed rate, on any day", () => {
-    // The month was whole months added to the current one: up to a month past
-    // where the chart's line crosses, and "behind" beside a pace above the
-    // rate the same page says the target needs.
+  test("the months and the verdict agree with the chart's line and the needed rate, on any day", () => {
+    // A firm verdict needs the pace clear of the needed rate by more than
+    // PACE_ERROR; the chart's line, drawn at the pace itself, ends inside the
+    // months the page gives.
     const deadline = "2027-12-31";
     const listed = daily(["2026-09", 66], ["2026-10", 69], ["2026-11", 72], ["2026-12", 69]);
     const verdicts = new Set<string>();
     for (let day = 0; day < 62; day++) {
       const nowMs = Date.parse("2026-12-01T09:00:00Z") + day * 86_400_000;
-      for (const equipped of [700, 745, 790, 816, 835, 860, 900]) {
+      for (const equipped of [500, 700, 745, 790, 816, 835, 860, 900, 1100]) {
         const stats = computeInstallRate({
           daily: listed.filter((d) => Date.parse(d.day) < nowMs - 86_400_000),
           equipped,
@@ -154,30 +158,66 @@ describe("computeInstallRate", () => {
         const needed = requiredMonthlyPace(p, nowMs) as number;
         const line = chartModel(stats)?.projection?.[1] ?? [];
         const said = `${new Date(nowMs).toISOString().slice(0, 10)}, ${equipped} equipped`;
+        const pace = stats.paceMonthly as number;
         expect(p.verdict, said).toBe(
-          (stats.paceMonthly as number) > needed ? "on_track" : "behind"
+          pace * (1 - PACE_ERROR) > needed
+            ? "on_track"
+            : pace * (1 + PACE_ERROR) > needed
+              ? "too_close"
+              : "behind"
         );
         // The line stops at the fleet's size, or at the chart's edge short of it.
-        if (line[1] === 1616) expect(p.projectedMonth, said).toBe(monthKey(line[0] as number));
-        else expect(p.verdict, said).toBe("behind");
+        const { from, to } = p.projectedMonths ?? { from: "", to: null };
+        if (line[1] === 1616) {
+          const drawn = monthKey(line[0] as number);
+          expect(from <= drawn && drawn <= (to as string), `${said}: ${from} to ${to}`).toBe(true);
+        } else expect(p.verdict, said).not.toBe("on_track");
         verdicts.add(p.verdict);
       }
     }
-    expect([...verdicts].sort()).toEqual(["behind", "on_track"]);
+    expect([...verdicts].sort()).toEqual(["behind", "on_track", "too_close"]);
   });
 
-  test("a year's work at the needed pace on 1 January is on track, done that December", () => {
-    const stats = computeInstallRate({
-      daily: daily(["2026-10", 56], ["2026-11", 79], ["2026-12", 72]),
-      equipped: 818,
-      total: 1616,
-      targets: [{ ...TARGET, deadline: "2027-12-31", count: undefined, fractionOfTracked: 1 }],
-      nowMs: Date.parse("2027-01-01T12:00:00Z"),
-    });
-    const [p] = stats.projections;
-    expect(stats.paceMonthly).toBe(69); // 798 to go: 11.6 months
-    expect(p.verdict).toBe("on_track");
-    expect(p.projectedMonth).toBe("2027-12");
+  test("a year's work at the needed pace on 1 January is too close to call, whatever the fleet list says", () => {
+    // The live page that day: 68.3 a month against 802 to go. One month and a
+    // firm verdict read "on track, Dec 2027"; at 1,640 on the fleet list the
+    // same pace read "behind, Jan 2028", beside "68 needed" and "about 68".
+    for (const total of [1616, 1622, 1640, 1650]) {
+      for (let day = 0; day < 31; day++) {
+        const stats = computeInstallRate({
+          daily: daily(["2026-10", 56], ["2026-11", 79], ["2026-12", 70]),
+          equipped: 820 + 2 * day,
+          total,
+          targets: [{ ...TARGET, deadline: "2027-12-31", count: undefined, fractionOfTracked: 1 }],
+          nowMs: Date.parse("2027-01-01T12:00:00Z") + day * 86_400_000,
+        });
+        const [p] = stats.projections;
+        expect(stats.paceMonthly).toBe(68.3);
+        expect(p.verdict, `${total}, day ${day}`).toBe("too_close");
+        expect(p.projectedMonths?.from, `${total}, day ${day}`).toMatch(/^2027-(09|10)$/);
+        expect(p.projectedMonths?.to, `${total}, day ${day}`).toMatch(/^2028-0[67]$/);
+      }
+    }
+  });
+
+  test("the slow end past the horizon is left open, and said so", () => {
+    const at = (remaining: number) =>
+      computeInstallRate({
+        daily: daily(["2026-03", 10], ["2026-04", 10], ["2026-05", 10]),
+        equipped: 100,
+        total: 2000,
+        targets: [{ ...TARGET, count: 100 + remaining }],
+        nowMs: NOW,
+      }).projections[0];
+    const open = at(400); // 40 months; 62 at the slow end
+    expect(open.beyondHorizon).toBe(false);
+    expect(open.projectedMonths).toEqual({ from: "2028-12", to: null });
+    expect(projectedWords(open.projectedMonths as ProjectedMonths)).toBe(
+      "in Dec 2028 at the earliest"
+    );
+    expect(at(500).projectedMonths).toBeNull();
+    expect(at(500).beyondHorizon).toBe(true);
+    expect(projectedWords({ from: "2026-07", to: "2026-07" })).toBe("in Jul 2026");
   });
 
   test("reached targets never project", () => {
@@ -189,7 +229,7 @@ describe("computeInstallRate", () => {
       nowMs: NOW,
     });
     expect(stats.projections[0].verdict).toBe("reached");
-    expect(stats.projections[0].projectedMonth).toBeNull();
+    expect(stats.projections[0].projectedMonths).toBeNull();
   });
 
   test("abstains with under two complete months of history", () => {
@@ -216,7 +256,7 @@ describe("computeInstallRate", () => {
       nowMs: NOW,
     });
     expect(stats.projections[0].verdict).toBe("no_data");
-    expect(stats.projections[0].projectedMonth).toBeNull();
+    expect(stats.projections[0].projectedMonths).toBeNull();
   });
 
   test("fractional targets resolve against the tracked total", () => {
@@ -320,7 +360,7 @@ describe("computeInstallRate", () => {
     const [p] = stats.projections;
     expect(p.rosterDisagrees).toBe(true);
     expect(p.verdict).toBe("no_data");
-    expect(p.projectedMonth).toBeNull();
+    expect(p.projectedMonths).toBeNull();
   });
 
   test("a consistent roster is untouched by the impossible-pair guard", () => {
@@ -510,10 +550,10 @@ describe("a month of our own making is said as the measured pace carried forward
     const model = chartModel(stats);
     if (!model) throw new Error("no chart model: nothing is tested");
     const said = chartDescription(model, "Example Air");
-    expect(stats.projections[0].projectedMonth).not.toBeNull();
-    expect(said).toContain(`If ${measuredPaceText(stats)} holds:`);
+    expect(stats.projections[0].projectedMonths).not.toBeNull();
+    expect(said).toContain(`If installs run within 35% of ${measuredPaceText(stats)}:`);
     expect(said).not.toContain("At the current pace");
-    expect(said.indexOf("reached around")).toBeGreaterThan(said.indexOf(" holds:"));
+    expect(said.indexOf("reached between")).toBeGreaterThan(said.indexOf("If installs run"));
   });
 
   test("with no pace there is no pace sentence and no month", () => {
@@ -526,7 +566,7 @@ describe("a month of our own making is said as the measured pace carried forward
     });
     expect(measuredPaceText(thin)).toBeNull();
     const model = chartModel(thin);
-    if (model) expect(chartDescription(model, "Example Air")).not.toContain("reached around");
+    if (model) expect(chartDescription(model, "Example Air")).not.toContain("reached between");
   });
 });
 
@@ -730,12 +770,12 @@ describe("/install-rate with a running pace", () => {
   });
   afterAll(() => setSystemTime());
 
-  test("every stated target has its row, with a month of ours beside one", () => {
+  test("every stated target has its row, with months of ours beside one", () => {
     expect(rows.length).toBe(rolloutTargets("UA").length);
-    expect(rows.some((r) => /reached in [A-Z][a-z]{2} \d{4}/.test(r))).toBe(true);
+    expect(rows.some((r) => /reached (in|between) [A-Z][a-z]{2} \d{4}/.test(r))).toBe(true);
   });
 
-  test("each month of ours carries the pace and the months it was measured over", () => {
+  test("the months of ours carry the pace and the months it was measured over", () => {
     // "Due <date> · N to go" is the airline's date and our count (after the
     // date: our count that day, then "N to go now"); anything after that is
     // ours to qualify.
@@ -746,15 +786,18 @@ describe("/install-rate with a running pace", () => {
     expect(rows.flatMap(qualified).length).toBeGreaterThan(0);
     for (const ours of rows.flatMap(qualified)) {
       expect(ours).toMatch(
-        /^(reached in [A-Z][a-z]{2} \d{4} if|more than four years out at) the [A-Z][a-z]{2}.*\d{4} pace of about [\d,]+ a month( holds)?$/
+        /^(reached (in|between) [A-Z][a-z]{2} \d{4}( and [A-Z][a-z]{2} \d{4}| at the earliest)? if installs run within 35% of|more than four years out at) the [A-Z][a-z]{2}.*\d{4} pace of about [\d,]+ a month$/
       );
     }
     expect(page).not.toContain("at current pace");
     expect(page).not.toContain("At the current pace");
   });
 
-  test("the page says the month is no forecast, and an airline's own date stays credited", () => {
-    expect(page).toContain("that pace carried forward unchanged, not a forecast");
+  test("the page says the months are no forecast, and an airline's own date stays credited", () => {
+    expect(page).toContain("that pace carried forward 35% faster and 35% slower");
+    expect(page).toContain("The months are not a forecast");
+    // The label is explained wherever it can be met.
+    expect(page).toContain("&quot;Too close to call&quot; means");
     for (const t of rolloutTargets("UA")) expect(page).toContain(t.source.url);
     // A date still ahead is "Due"; one whose day is over is "Was due", with
     // our count for that day in place of a verdict. This database stored no
@@ -789,13 +832,11 @@ describe("/install-rate with a running pace", () => {
     expect(dek).not.toContain("stood at");
     expect(dek).toContain(whole?.source.title ?? "no whole-fleet target");
     expect(page).toContain(`href="${whole?.source.url}"`);
-    // Our month is the same one the target's row gives, said the same way.
+    // Our months are the same the target's row gives, said the same way.
     const row = rows.find((r) => r.includes("ue Dec 31, 2027"));
-    const ours = row?.split(" · ").find((x) => x.startsWith("reached in "));
-    expect(ours).toMatch(/^reached in [A-Z][a-z]{2} \d{4} if /);
-    expect(dek).toEndWith(
-      `; our count reaches the whole fleet in ${ours?.replace(/^reached in /, "")}.`
-    );
+    const ours = row?.split(" · ").find((x) => x.startsWith("reached "));
+    expect(ours).toMatch(/^reached (in|between) [A-Z][a-z]{2} \d{4}.* if installs run /);
+    expect(dek).toEndWith(`; our count reaches the whole fleet ${ours?.replace(/^reached /, "")}.`);
   });
 
   test("the fleet page's link promises no more than the page gives", () => {

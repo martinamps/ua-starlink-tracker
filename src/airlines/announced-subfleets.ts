@@ -81,7 +81,7 @@ const UA_COASTLINER: AnnouncedSubfleet = {
     published: "2026-12-17",
   },
   onRoutes: {
-    typeWords: "a new Airbus A321neo",
+    typeWords: "a new Airbus A321",
     // "between Newark/New York and Los Angeles and San Francisco"
     routes: [
       ["EWR", "LAX"],

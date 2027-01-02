@@ -296,10 +296,9 @@ describe("what is counted by number says that it takes every flight together", (
       expect(await history(path)).toContain("The checks count every route of UA710 together.");
   });
 
-  test("the odds' flights on a page for a date", async () => {
-    expect(await page(`UA712/${FAR}`)).toMatch(
-      /Based on the aircraft on \d+ recent UA712 flights, every route together\./
-    );
+  // Readers took a count there for one of the two odds above it.
+  test("but the odds' flights, which a page for a date gives no count of", async () => {
+    expect(await page(`UA712/${FAR}`)).toContain("Based on the aircraft on recent UA712 flights.");
   });
 
   test("Alaska's sightings", async () => {

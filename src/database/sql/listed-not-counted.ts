@@ -42,14 +42,24 @@ export function independentListingSql(sp = ""): string {
 }
 
 /**
+ * SQL: the day the plane of the row aliased `sp` was listed. Its DateFound,
+ * unless it joined the count later and is dated by that (counted-dates.ts).
+ */
+export function listedOnSql(sp: string): string {
+  return `COALESCE((SELECT _cp.listed_on FROM counted_planes _cp
+    WHERE _cp.tail = ${sp}.TailNumber AND _cp.airline = ${sp}.airline
+      AND _cp.date_found = ${sp}.DateFound), ${sp}.DateFound)`;
+}
+
+/**
  * SQL: since when (unix seconds) the community sheet lists the United plane of
  * the row aliased `sp`, for a count that rests on that listing: our first read
- * of it, or the date the install log gives it where that wasn't kept, 0 with
+ * of it, or the day it was listed (listedOnSql) where that wasn't kept, 0 with
  * neither. NULL on any other row, a verified one included.
  */
 export function listedSinceSql(sp: string): string {
   return `CASE WHEN ${sp}.airline = 'UA' AND ${sp}.verified_wifi IS NULL AND ${independentListingSql(sp)}
-    THEN COALESCE(${sp}.listed_at, CAST(strftime('%s', ${sp}.DateFound) AS INTEGER), 0) END`;
+    THEN COALESCE(${sp}.listed_at, CAST(strftime('%s', ${listedOnSql(sp)}) AS INTEGER), 0) END`;
 }
 
 /** SQL over starlink_verification_log (unqualified columns): a clean "no Wi-Fi" read on united.com. */

@@ -184,8 +184,17 @@ describe("the day, read from the log", () => {
 describe("the weight and the sentence", () => {
   test("on its new route, it counts the flights the odds rest on", () => {
     const leg = { origin: "DEN", destination: "MOT" };
-    const said = (flights: number, planned: number, on: typeof leg | null) =>
-      newRouteNote("2027-01-06", flights, planned, on, "UA5382", "United", NOW + 14 * DAY);
+    const said = (flights: number, planned: number, on: typeof leg | null, more = false) =>
+      newRouteNote(
+        "2027-01-06",
+        flights,
+        planned,
+        on ? [on] : [],
+        "UA5382",
+        "United",
+        NOW + 14 * DAY,
+        more
+      );
     const move =
       "United moved many flight numbers to other routes on Jan 6, and UA5382 looks like one of them.";
     expect(said(1, 0, leg)).toBe(
@@ -196,6 +205,12 @@ describe("the weight and the sentence", () => {
     );
     expect(said(1, 1, null)).toEndWith(
       "rest on the one flight we know of since then, still to come."
+    );
+    expect(said(3, 2, leg, true)).toEndWith(
+      "rest on the flights from DEN to MOT we know of since then."
+    );
+    expect(said(1, 1, null, true)).toEndWith(
+      "rest on the flights we know of since then, still to come."
     );
   });
 

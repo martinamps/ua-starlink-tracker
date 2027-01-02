@@ -28,6 +28,7 @@ import {
   numberFamilies,
   oddsFamilies,
   oddsOnDate,
+  predictFlight,
   predictLegOrFlight,
 } from "../src/scripts/starlink-predictor";
 import { createApp } from "../src/server/app";
@@ -335,6 +336,19 @@ describe("odds for a date ahead: the flight answer", () => {
       const v = await ask(reader, "UA100", isoDay(today + days * DAY_SEC), now);
       if (v.kind !== "prediction") throw new Error(`expected a prediction, got ${v.kind}`);
       expect(v.pred).toEqual(served);
+    }
+  });
+
+  test("on a route it has no odds of its own on, the figure for a date is still the number's", () => {
+    const { reader, now } = seeded({ pool: true });
+    const number = predictFlight(reader, "UA100");
+    const asked = predictLegOrFlight(reader, "UA100", "DEN", "BOS", now);
+    expect(asked).toEqual({ ...number, confidence: "low" });
+    const families = numberFamilies(reader, "UA100", now);
+    for (const days of [2, 3, 5, 14]) {
+      const on = (pred: typeof number) => oddsOnDate(reader, pred, families, days, now).probability;
+      expect(on(number)).not.toBe(number.probability);
+      expect(on(asked)).toBe(on(number));
     }
   });
 

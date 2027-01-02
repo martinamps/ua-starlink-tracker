@@ -48,7 +48,8 @@ export type RouteLineAnswer = (typeof ROUTE_LINE_ANSWERS)[number];
  * `off`: the site has no route planner. `flown`: the date's flown panel
  * stands in for the card. `passed`: the date is over at the origin. `far`:
  * the date is past the route board's window. `failed`: reading the routes
- * threw. `no_route`: the answer has no route to read (no leg, no schedule).
+ * threw. `no_route`: the answer has no route to read (no leg, no schedule,
+ * or one that its number is leaving).
  * `unlisted`: the route has no flights on record. `none_likely`: the route
  * has no other flight rated likely. `not_better`: it has some, none beating
  * the answer's own odds. `other_route`: the no names a plane on a route the
