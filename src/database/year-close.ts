@@ -112,16 +112,19 @@ export function closedYears(db: Database, airline: string, nowMs = Date.now()): 
     return over.flatMap((year) => {
       const close = getYearClose(db, airline, year);
       if (!closesYear(close, year, dayCounts)) return [];
-      return [{ year, planes: close.planes, tails: new Set(close.planes.map((p) => p.tail)) }];
+      return [
+        { year, planes: close.planes, days: new Map(close.planes.map((p) => [p.tail, p.day])) },
+      ];
     });
   });
 }
 
 /** getDailyInstalls, with a closed year's days from its copy. */
 export function dailyInstalls(db: Database, airline: string): DailyInstalls[] {
-  const daily = getDailyInstalls(db, airline);
   const closed = closedYears(db, airline);
-  return closed.length > 0 ? dailyAsClosed(daily, yearPlanes(db, airline), closed) : daily;
+  return closed.length > 0
+    ? dailyAsClosed(yearPlanes(db, airline), closed)
+    : getDailyInstalls(db, airline);
 }
 
 /** A month's listings, and the planes its figures are counted from. */
@@ -169,7 +172,7 @@ export function monthListings(db: Database, airline: string, month: string): Mon
       planes: (closed[at]?.planes ?? []).map(asListed),
       closedYear,
       left: inMonth.map((p) => p.tail).filter((t) => !now.has(t)),
-      late: dated.map((r) => r.TailNumber).filter((t) => !closed[at]?.tails.has(t)),
+      late: dated.map((r) => r.TailNumber).filter((t) => !closed[at]?.days.has(t)),
     };
   }
   const planes = yearPlanes(db, airline);
@@ -179,8 +182,12 @@ export function monthListings(db: Database, airline: string, month: string): Mon
     airline,
     late.map((p) => p.tail)
   ).map((r) => ({ ...r, DateFound: from }));
+  // One listed anew since a copy that holds it is counted there.
+  const joined = dated.filter(
+    (r) => (countedDay({ tail: r.TailNumber, day: r.DateFound }, closed) ?? "") >= from
+  );
   return {
-    listings: [...lateRows, ...dated],
+    listings: [...lateRows, ...joined],
     planes: planes.map((p) => asListed({ ...p, day: countedDay(p, closed) })),
     closedYear: null,
     left: [],

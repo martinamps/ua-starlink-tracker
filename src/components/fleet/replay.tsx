@@ -75,8 +75,8 @@ export function hangarReplay(
 /** The year a shared replay plays, and its two counts. */
 export interface ReplayYear {
   year: number;
-  /** The frame the replay's address opens on: Jan 1 of the year, or the
-   * first frame where the replay starts later. Days after `from`. */
+  /** The frame the replay's address opens on: what the year began with, or
+   * the first frame where the replay starts later. Days after `from`. */
   cue: number;
   /** The frame the year's count is read on: today, or Dec 31 once the year
    * has ended. Days after `from`. */
@@ -96,12 +96,21 @@ export interface ReplayYear {
  * says nothing). Its counts are the replay's own frames, so the link preview
  * and the bar a visitor lands on say the same numbers. Null with nothing to
  * play between the two frames.
+ *
+ * A year begins with what the year before closed with, so after one of
+ * `closedYears` (those whose close is stored) it opens on that Dec 31: planes
+ * that join on Jan 1 are the new year's. Otherwise it opens on Jan 1, the day
+ * the list that 2026 begins with was saved.
  */
-export function replayYear(data: HangarReplayData): ReplayYear | null {
+export function replayYear(
+  data: HangarReplayData,
+  closedYears: readonly number[] = []
+): ReplayYear | null {
   const today = new Date(`${data.to}T00:00:00Z`);
   const year = today.getUTCFullYear() - (today.getUTCMonth() === 0 ? 1 : 0);
   const last = spanDays(data.from, data.to);
-  const cue = Math.max(0, spanDays(data.from, `${year}-01-01`));
+  const opens = closedYears.includes(year - 1) ? `${year - 1}-12-31` : `${year}-01-01`;
+  const cue = Math.max(0, spanDays(data.from, opens));
   const end = Math.min(last, spanDays(data.from, `${year}-12-31`));
   if (!(cue < end)) return null;
   const dayAt = data.days.flatMap(([d, tails]) => tails.split(" ").map(() => d));

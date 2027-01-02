@@ -424,7 +424,7 @@ export function initHangarReplay(): void {
   // told from the rest.
   const cue = typeof data.cue === "number" && data.cue >= 0 && data.cue < last ? data.cue : null;
   // Replay starts over on the frame the page opened ready to play: the
-  // address plays one year, so a second run tells the same Jan 1 → end story
+  // address plays one year, so a second run tells the same start → end story
   // as the first and as the link preview. The slider still reaches back.
   const restart = cue ?? 0;
   const start = (unasked = false) => {
