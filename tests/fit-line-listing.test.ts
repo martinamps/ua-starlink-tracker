@@ -21,6 +21,7 @@ import {
   countStarlinkPlanes,
   getFlightAssignments,
   getLikelyShopExits,
+  getRecentInstalls,
   getRecentShopExits,
   getStarlinkPlaneByTail,
   reconcileConsensus,
@@ -29,7 +30,7 @@ import {
   updateVerifiedWifi,
 } from "../src/database/database";
 import { reconcileFitLineListings } from "../src/database/fit-line-listing";
-import { noteShopExit, shopExitNote } from "../src/database/shop-exit";
+import { noteShopExit, shopExitFactsOf, shopExitNote } from "../src/database/shop-exit";
 import {
   FIT_LINE_GID,
   type FitNoteInput,
@@ -582,6 +583,18 @@ describe("five days at most, and taken back at once on a read that says not Star
     expect(note).toContain(
       "that listing keeps it counted past that day unless our checks then read another provider"
     );
+    db.close();
+  });
+
+  test("the all-airlines site gives the same reason as United's: the sheet's note, not a listing", () => {
+    const db = makeFreshDb();
+    rosterJet(db, "N37542");
+    fitNote(db, "N37542");
+    lookup(db, "N37542", NOW - 2 * HOUR, NOW - 30 * HOUR);
+    const own = getRecentInstalls(db, "UA", 8);
+    const hub = getRecentInstalls(db, "UA", 8, 5);
+    expect(own.map(shopExitFactsOf)).toEqual([expect.objectContaining({ fitLine: true })]);
+    expect(hub.map(shopExitFactsOf)).toEqual(own.map(shopExitFactsOf));
     db.close();
   });
 
