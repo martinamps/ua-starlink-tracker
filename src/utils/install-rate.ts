@@ -143,7 +143,8 @@ export interface InstallRateStats {
    * has joined for a while; null while they keep joining. */
   quietSince: string | null;
   /** Average installs/month over the last complete months (up to PACE_WINDOW);
-   * null when fewer than MIN_COMPLETE_MONTHS complete months exist. */
+   * null when fewer than MIN_COMPLETE_MONTHS complete months exist, or where
+   * the dated listings are only part of the count (datedRoster). */
   paceMonthly: number | null;
   /** How many complete months paceMonthly actually averaged. The page states
    * this in prose, so it has to be measured rather than assumed to be
@@ -463,7 +464,10 @@ export function computeInstallRate(opts: {
   scopeFor?: (target: RolloutTargetDef) => TargetScope;
   /** False where `equipped` counts aircraft whose listings are not in `daily`
    * (Alaska's count adds Hawaiian's, known by type): no count can then be
-   * read back for a past day, and none is given. */
+   * read back for a past day, and none is given. The months in `daily` then
+   * hold part of the installs, so they are no pace of the airline's either:
+   * with its chart over three months old, Alaska's page read "installing
+   * about 0 aircraft a month". */
   datedRoster?: boolean;
   /** The airline's stored count for each day (equipped_by_day), the same
    * count as `equipped`: what a passed target's day is stated from. */
@@ -497,7 +501,7 @@ export function computeInstallRate(opts: {
   const window = complete.slice(-PACE_WINDOW);
   const paceMonthly = own
     ? (own.pace?.monthly ?? null)
-    : complete.length >= MIN_COMPLETE_MONTHS
+    : opts.datedRoster !== false && complete.length >= MIN_COMPLETE_MONTHS
       ? Math.round((window.reduce((s, m) => s + m.installs, 0) / window.length) * 10) / 10
       : null;
   const chartScope: TargetScope | null = own

@@ -185,7 +185,7 @@ describe("what it says of the answer", () => {
       expect(found).toMatchObject({ verdict, why, row: { state } });
       expect(found?.kind).toBe(verdict.startsWith("Yes") ? "yes" : "no");
       // The day's own time stands where other days' was printed.
-      expect(found?.row.time).toBe("Fri, Dec 4, 9:10 AM MST");
+      expect(found?.row.time).toBe("9:10 AM MST");
       // Two hours ahead there is no share to give, and the plane can still change.
       expect(found?.trust).toBe("Aircraft can be swapped before departure.");
     });
@@ -485,7 +485,7 @@ describe("the days and airports around it", () => {
     expect(ask.next.date).toBe("2026-12-04");
     const { found } = await lookUp(ask, now);
     expect(found?.verdict).toBe("No for UA5763 from LAX to SFO on Friday, December 4, 2026");
-    expect(found?.row.time).toBe("Fri, Dec 4, 7:00 PM PST");
+    expect(found?.row.time).toBe("7:00 PM PST");
   });
 
   test("a day with no route named takes the leg the look-up found", () => {

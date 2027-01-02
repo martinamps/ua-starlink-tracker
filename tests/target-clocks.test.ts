@@ -306,15 +306,11 @@ describe("a target whose day is over says where our count stood that day", () =>
   });
 
   test("with no count for the day, the summary still puts the passed date before the 'if'", () => {
-    const daily = listings(CLOCKS.jan1);
-    const stats = computeInstallRate({
-      daily,
-      equipped: 192 + daily.reduce((n, d) => n + d.installs, 0),
-      total: 1639,
-      targets: rolloutTargets("UA"),
-      datedRoster: false,
-      nowMs: CLOCKS.jan1,
-    });
+    const counted = unitedAt(CLOCKS.jan1);
+    const stats = {
+      ...counted,
+      projections: counted.projections.map((p) => ({ ...p, atDeadline: null })),
+    };
     const model = chartModel(stats);
     if (!model) throw new Error("no chart model: nothing is tested");
     const said = chartDescription(model, "United Airlines");

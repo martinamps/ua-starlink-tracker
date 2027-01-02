@@ -1,6 +1,6 @@
 /**
- * Speeds others have published, shown until our passengers' own checks pass
- * their gates: every entry carries a source and a date no later than today,
+ * Speeds others have published, shown until our passengers' own checks give a
+ * figure: every entry carries a source and a date no later than today,
  * every figure a line prints is one its entry holds, and the line gives way
  * to our own figure once there is one. llms.txt gives assistants the same
  * answer the free page does, and so does MCP get_fleet_stats; our own median,
@@ -118,7 +118,7 @@ describe("published speeds", () => {
     const { status, text: free } = await bodyOf(app, "/is-starlink-free", UA);
     expect(status).toBe(200);
     expect(free).toContain('id="speed"');
-    // The snapshot holds no speed checks, so its figure is gated.
+    // Our own checks give no figure, so others' stand here.
     expect(free).toContain('id="published-speeds"');
 
     const q = "How fast is Starlink Wi-Fi on United?";
@@ -205,7 +205,7 @@ describe("llms.txt says how fast", () => {
   test("once our own figure passes its gate, the guide gives it in place of others'", async () => {
     const db = snapshotInMemory();
     seedSpeedChecks(db, FLEET_MIN_SAMPLES);
-    const app = createApp(db);
+    const app = createApp(db, { speedFiguresFrom: 0 });
     const line = speedLine((await bodyOf(app, "/llms.txt", UA)).text);
     expect(line).not.toBeNull();
     expect(line).toContain(`${FLEET_MIN_SAMPLES} checks`);
@@ -265,13 +265,13 @@ describe("MCP get_fleet_stats says how fast", () => {
   test("one check short of the gate still gives others' figures; at the gate, our median with its caveats", async () => {
     const below = snapshotInMemory();
     seedSpeedChecks(below, FLEET_MIN_SAMPLES - 1);
-    const under = speedPara(await fleetStats(createApp(below), UA));
+    const under = speedPara(await fleetStats(createApp(below, { speedFiguresFrom: 0 }), UA));
     expect(under).toContain(publishedSpeedsAnswer("UA") as string);
     expect(under).not.toContain(SPEED_FIGURE_CAVEATS);
 
     const at = snapshotInMemory();
     seedSpeedChecks(at, FLEET_MIN_SAMPLES);
-    const ours = speedPara(await fleetStats(createApp(at), UA));
+    const ours = speedPara(await fleetStats(createApp(at, { speedFiguresFrom: 0 }), UA));
     expect(ours).not.toBeNull();
     expect(ours).toContain(`${FLEET_MIN_SAMPLES} checks`);
     expect(ours).toContain(SPEED_FIGURE_CAVEATS);
@@ -283,7 +283,7 @@ describe("MCP get_fleet_stats says how fast", () => {
   test("an airline with no figure of its own or others' gets no passage", async () => {
     const db = snapshotInMemory();
     seedSpeedChecks(db, FLEET_MIN_SAMPLES);
-    const app = createApp(db);
+    const app = createApp(db, { speedFiguresFrom: 0 });
     for (const site of Object.values(SITES)) {
       if (site.scope === "UA" || site.scope === "ALL") continue;
       const text = await fleetStats(app, site.canonicalHost);
@@ -298,6 +298,7 @@ describe("MCP get_fleet_stats says how fast", () => {
     const app = createApp(snapshotInMemory());
     const own = speedPara(await fleetStats(app, UA));
     expect(own).toContain("this site's opt-in speed check");
+    expect(own).toContain("no figure is published from it");
     expect(own).not.toContain(`speed check on ${UA}`);
 
     // The box shows only on United's site, so a reader on the hub or another
@@ -307,7 +308,7 @@ describe("MCP get_fleet_stats says how fast", () => {
       const para = speedPara(await fleetStats(app, host, "?scope=UA"));
       expect(para).not.toBeNull();
       expect(para).toContain(`opt-in speed check on ${UA}`);
-      expect(para).toContain("that site's own median");
+      expect(para).toContain("no figure is published from it");
       expect(para).not.toContain("this site's opt-in");
       expect(para).toContain(`https://${UA}/is-starlink-free#speed`);
       expect(para).toContain(publishedSpeedsAnswer("UA") as string);

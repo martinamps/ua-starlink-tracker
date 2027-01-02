@@ -51,13 +51,14 @@ export function appJobs(db: Database, app: App, opts: AppJobOptions): JobOptions
   });
 
   // The planner's in-memory tables, rebuilt here before they expire so that
-  // no visitor's plan waits for the rebuild (warmPlanner). The first run is a
-  // few seconds after listen: a deploy's first answers go out before it.
+  // no visitor's plan waits for the rebuild (warmPlanner). The first run starts
+  // with the server: a deploy's first visitors come some seconds after, once
+  // the proxy has seen the container healthy (src/server/lifecycle.ts).
   let plannerWarmed = false;
   jobs.push({
     name: "planner_warm",
     intervalMs: PLANNER_WARM_INTERVAL_SEC * 1000,
-    initialDelayMs: 3000,
+    initialDelayMs: 0,
     run: async () => {
       const started = performance.now();
       const passes = await app.warmPlanner();

@@ -8,6 +8,7 @@
 import type { Database } from "bun:sqlite";
 import { describe, expect, spyOn, test } from "bun:test";
 import { renderToStaticMarkup } from "react-dom/server";
+import { AIRCRAFT_PAGES } from "../src/airlines/aircraft-pages";
 import { SITES } from "../src/airlines/registry";
 import { clientScriptSrc } from "../src/client/bundle";
 import { PassengerBanner } from "../src/components/passenger-banner";
@@ -38,6 +39,7 @@ import {
   SPEED_CHECK_WHAT,
   SPEED_COLUMN_DISCLOSURE,
   SPEED_DOWN_PATH,
+  SPEED_FIGURES_FROM,
   SPEED_HOLD_MAX_LIFE_SEC,
   SPEED_KEEP_DAYS,
   SPEED_PAYLOAD_BYTES,
@@ -52,7 +54,15 @@ import {
   deviceClass,
   speedFigure,
 } from "../src/server/speed-check";
-import { addFleet, addPlane, makeSyntheticDb, readableText, snapshotInMemory } from "./helpers";
+import {
+  addFleet,
+  addPlane,
+  bodyOf,
+  makeSyntheticDb,
+  mcpReq,
+  readableText,
+  snapshotInMemory,
+} from "./helpers";
 
 const UA = SITES.united.canonicalHost;
 const HUB = SITES.airline.canonicalHost;
@@ -510,7 +520,48 @@ function seed(
   }
 }
 
+/** The figures as they read once a check's results may show, from any date on. */
+const figuresOf = (db: Database, from = 0) => createSpeedFigures(db, undefined, from);
+
 describe("when a figure shows", () => {
+  test("never from a check too short for a satellite link, however many, on however many planes and days", () => {
+    const db = makeSyntheticDb();
+    seed(db, FLEET_MIN_SAMPLES * 2, {}, (i) => i * 3);
+    expect(SPEED_FIGURES_FROM).toBeNull();
+    const figures = createSpeedFigures(db);
+    expect(figures.forType("UA", "E175")).toBeNull();
+    expect(figures.forAirline("UA")).toBeNull();
+    // The same rows would show, were the check's results fit to.
+    expect(figuresOf(db).forAirline("UA")?.samples).toBe(FLEET_MIN_SAMPLES * 2);
+    // They are still kept and counted: the onboard box words them so.
+    expect(figures.progress("UA")?.samples).toBe(FLEET_MIN_SAMPLES * 2);
+    db.close();
+  });
+
+  test("a longer check's start leaves out every result from before it, and from the hour it began in", () => {
+    const db = makeSyntheticDb();
+    const start = Math.floor(NOW / 3600) * 3600 - 10 * 86400 + 1800;
+    const at = (sec: number) => () => (NOW - sec) / 3600;
+    // Too low, as the short check reads: before the start, and in its hour.
+    seed(db, FLEET_MIN_SAMPLES, { downKbps: 40_000 }, (i) => (NOW - start) / 3600 + 1 + i);
+    seed(db, 5, { downKbps: 40_000 }, at(start + 600));
+    expect(figuresOf(db, start).forType("UA", "E175")).toBeNull();
+    expect(figuresOf(db, start).progress("UA")?.samples).toBe(0);
+    seed(db, TYPE_MIN_SAMPLES, { downKbps: 200_000 });
+    const f = figuresOf(db, start).forType("UA", "E175");
+    expect(f?.samples).toBe(TYPE_MIN_SAMPLES);
+    expect(f?.downMbps).toBe(200);
+    expect(f?.from).toBeGreaterThan(start);
+    // A start on the hour takes that hour's results in.
+    const hour = Math.floor(NOW / 3600) * 3600 - 20 * 86400;
+    const exact = makeSyntheticDb();
+    seed(exact, 3, {}, at(hour + 60));
+    seed(exact, 3, {}, at(hour - 60));
+    expect(figuresOf(exact, hour).progress("UA")?.samples).toBe(3);
+    exact.close();
+    db.close();
+  });
+
   test("a type shows at its threshold, never below, and only from tied Starlink checks in the window", () => {
     const db = makeSyntheticDb();
     seed(db, TYPE_MIN_SAMPLES - 1);
@@ -519,25 +570,25 @@ describe("when a figure shows", () => {
     seed(db, 5, { ourAnswer: "no" });
     seed(db, 5, {}, () => (SPEED_WINDOW_DAYS + 1) * 24);
     seed(db, 5, { family: "CRJ-550" });
-    const figures = createSpeedFigures(db);
+    const figures = figuresOf(db);
     expect(figures.forType("UA", "E175")).toBeNull();
     seed(db, 1, {}, () => 2);
-    const fresh = createSpeedFigures(db).forType("UA", "E175");
+    const fresh = figuresOf(db).forType("UA", "E175");
     expect(fresh).not.toBeNull();
     expect(fresh?.samples).toBe(TYPE_MIN_SAMPLES);
     expect(fresh?.planes).toBeGreaterThan(1);
     expect(fresh?.from).toBeLessThanOrEqual(fresh?.to ?? 0);
     expect(fresh?.downMbps).toBeGreaterThan(0);
-    expect(createSpeedFigures(db).forType("AS", "E175")).toBeNull();
+    expect(figuresOf(db).forType("AS", "E175")).toBeNull();
     db.close();
   });
 
   test("the airline shows at its threshold, never below", () => {
     const db = makeSyntheticDb();
     seed(db, FLEET_MIN_SAMPLES - 1);
-    expect(createSpeedFigures(db).forAirline("UA")).toBeNull();
+    expect(figuresOf(db).forAirline("UA")).toBeNull();
     seed(db, 1, { family: "B737-MAX9" });
-    const f = createSpeedFigures(db).forAirline("UA");
+    const f = figuresOf(db).forAirline("UA");
     expect(f?.samples).toBe(FLEET_MIN_SAMPLES);
     db.close();
   });
@@ -547,23 +598,23 @@ describe("when a figure shows", () => {
     for (let i = 0; i < FLEET_MIN_SAMPLES; i++) {
       seed(db, 1, { tail: `N${700 + (i % (MIN_PLANES - 1))}SY` }, () => (i * 6) % 600);
     }
-    expect(createSpeedFigures(db).forType("UA", "E175")).toBeNull();
-    expect(createSpeedFigures(db).forAirline("UA")).toBeNull();
+    expect(figuresOf(db).forType("UA", "E175")).toBeNull();
+    expect(figuresOf(db).forAirline("UA")).toBeNull();
     seed(db, 1, { tail: "N799SY" });
-    expect(createSpeedFigures(db).forType("UA", "E175")?.planes).toBe(MIN_PLANES);
+    expect(figuresOf(db).forType("UA", "E175")?.planes).toBe(MIN_PLANES);
     db.close();
   });
 
   test("no figure comes from fewer days than the floor, however many checks and planes", () => {
     const db = makeSyntheticDb();
     seed(db, FLEET_MIN_SAMPLES, {}, () => 0);
-    expect(createSpeedFigures(db).forType("UA", "E175")).toBeNull();
-    expect(createSpeedFigures(db).forAirline("UA")).toBeNull();
+    expect(figuresOf(db).forType("UA", "E175")).toBeNull();
+    expect(figuresOf(db).forAirline("UA")).toBeNull();
     seed(db, 1, {}, () => 48);
     expect(MIN_DAYS).toBeGreaterThan(2);
-    expect(createSpeedFigures(db).forType("UA", "E175")).toBeNull();
+    expect(figuresOf(db).forType("UA", "E175")).toBeNull();
     seed(db, 1, {}, () => 24);
-    const f = createSpeedFigures(db).forType("UA", "E175");
+    const f = figuresOf(db).forType("UA", "E175");
     expect(f?.samples).toBe(FLEET_MIN_SAMPLES + 2);
     expect(speedStats(db, "UA", NOW - 7 * 86400, "E175")?.days).toBe(MIN_DAYS);
     db.close();
@@ -592,25 +643,25 @@ describe("when a figure shows", () => {
   test("a database without the table shows nothing rather than failing", () => {
     const db = makeSyntheticDb();
     db.exec("DROP TABLE speed_samples");
-    expect(createSpeedFigures(db).forAirline("UA")).toBeNull();
-    expect(createSpeedFigures(db).progress("UA")).toBeNull();
+    expect(figuresOf(db).forAirline("UA")).toBeNull();
+    expect(figuresOf(db).progress("UA")).toBeNull();
     db.close();
   });
 
   test("progress counts the airline's counted checks below the gates too, and nothing else", () => {
     const db = makeSyntheticDb();
-    expect(createSpeedFigures(db).progress("UA")).toEqual({ samples: 0, planes: 0, days: 0 });
+    expect(figuresOf(db).progress("UA")).toEqual({ samples: 0, planes: 0, days: 0 });
     seed(db, 6);
     // Kept, never counted: untied, a plane held as no, too old, another airline.
     seed(db, 3, { tail: null, ourAnswer: "none" });
     seed(db, 3, { ourAnswer: "no" });
     seed(db, 3, {}, () => (SPEED_WINDOW_DAYS + 1) * 24);
     seed(db, 3, { airline: "AS" });
-    const p = createSpeedFigures(db).progress("UA");
+    const p = figuresOf(db).progress("UA");
     expect(p?.samples).toBe(6);
     expect(p?.planes).toBe(6);
     expect(p?.days).toBeGreaterThanOrEqual(1);
-    expect(createSpeedFigures(db).forAirline("UA")).toBeNull();
+    expect(figuresOf(db).forAirline("UA")).toBeNull();
     db.close();
   });
 });
@@ -630,13 +681,79 @@ describe("the pages", () => {
     return db;
   };
 
-  test("a type page and the free Wi-Fi page show their figures only past the gate", async () => {
+  test("with more checks than any gate asks, nothing anyone reads gives their speed", async () => {
     const db = freshSnapshot();
-    const before = createApp(db);
+    replaceStarlinkPrefixes(db, parseGeofeed(FEED));
+    const families = AIRCRAFT_PAGES.UA.map((t) => t.family);
+    // Every type past the airline's gate by itself, at a speed nobody else states.
+    for (const family of families) {
+      seed(db, FLEET_MIN_SAMPLES, { family, downKbps: 43_000, rttMs: 137 });
+    }
+    const ready = createSpeedFigures(db, undefined, 0);
+    for (const family of families) expect(ready.forType("UA", family)?.downMbps).toBe(43);
+    expect(ready.forAirline("UA")?.downMbps).toBe(43);
+
+    const app = createApp(db);
+    const read: [string, string][] = [];
+    const take = async (path: string, host = UA) => {
+      const { status, text } = await bodyOf(app, path, host);
+      if (status === 200) read.push([`${host}${path}`, readableText(text)]);
+      return status;
+    };
+    for (const path of ["/", "/is-starlink-free", "/methodology", "/how-to-check", "/fleet"]) {
+      expect(await take(path)).toBe(200);
+    }
+    expect(await take("/fleet/N130SY")).toBe(200);
+    for (const host of [UA, HUB]) {
+      for (const path of ["/llms.txt", "/api/data", "/api/fleet-summary", "/feed.xml"]) {
+        expect({ host, path, status: await take(path, host) }).toEqual({ host, path, status: 200 });
+      }
+    }
+    expect(await take("/data/starlink-tails.csv")).toBe(200);
+    // A type with too few planes in the snapshot has no page.
+    const types: number[] = [];
+    for (const { slug } of AIRCRAFT_PAGES.UA) types.push(await take(`/fleet/${slug}`));
+    expect(types).toContain(200);
+    for (const [host, query] of [
+      [UA, undefined],
+      [HUB, "?scope=UA"],
+    ] as const) {
+      for (const name of ["get_fleet_stats", "list_starlink_aircraft"]) {
+        const res = await app.dispatch(
+          mcpReq(host, "tools/call", { name, arguments: {} }, { query })
+        );
+        read.push([`${name} on ${host}`, await res.text()]);
+      }
+    }
+    // The box a passenger sees on every page.
+    const onboard = readableText(await (await ask(app, "/")).text());
+    expect(onboard).toContain('id="psgr-speed-run"');
+    read.push(["the onboard box", onboard]);
+
+    const OURS = ["43 Mbps", "137 ms", "onboard-speed", "psgr-speed-fleet", "Speed checks sent"];
+    const given = read.filter(([, text]) => OURS.some((w) => text.includes(w)));
+    expect(given.map(([what]) => what)).toEqual([]);
+    // Nor is one promised for when more come in.
+    const promised = read.filter(
+      ([what, text]) =>
+        what !== "the onboard box" &&
+        /once (there are )?enough|once passengers send|own median/i.test(text)
+    );
+    expect(promised.map(([what]) => what)).toEqual([]);
+    // Others' figures stay where ours would have gone.
+    const free = read.find(([w]) => w === `${UA}/is-starlink-free`)?.[1];
+    expect(free).toContain("figures others have published, not our measurements");
+    db.close();
+  }, 60_000);
+
+  test("once its results may show, a type page and the free Wi-Fi page show their figures only past the gate", async () => {
+    const db = freshSnapshot();
+    const shows = { speedFiguresFrom: 0 };
+    const before = createApp(db, shows);
     expect(await page(before, "/fleet/e175")).not.toContain("Passengers' speed checks");
     expect(await page(before, "/is-starlink-free")).not.toContain("Speed checks sent from");
     seed(db, TYPE_MIN_SAMPLES);
-    const typeOnly = createApp(db);
+    const typeOnly = createApp(db, shows);
     const type = await page(typeOnly, "/fleet/e175");
     expect(type).toContain("Passengers' speed checks");
     expect(type).not.toContain("Speed measured on board");
@@ -646,7 +763,7 @@ describe("the pages", () => {
     expect(type).toContain("/methodology#onboard-check");
     expect(await page(typeOnly, "/is-starlink-free")).not.toContain("Speed checks sent from");
     seed(db, FLEET_MIN_SAMPLES - TYPE_MIN_SAMPLES, { family: "CRJ-550" });
-    const fleet = await page(createApp(db), "/is-starlink-free");
+    const fleet = await page(createApp(db, shows), "/is-starlink-free");
     expect(fleet).toContain(
       "Speed checks sent from our onboard box for flights our schedule had on United Starlink planes"
     );
@@ -659,7 +776,7 @@ describe("the pages", () => {
     const db = freshSnapshot();
     // A plane the snapshot lists, with more checks than any gate asks.
     seed(db, FLEET_MIN_SAMPLES, { tail: "N130SY" });
-    const text = await page(createApp(db), "/fleet/N130SY");
+    const text = await page(createApp(db, { speedFiguresFrom: 0 }), "/fleet/N130SY");
     expect(text).toContain("N130SY");
     expect(text).not.toContain("speed check");
     expect(text).not.toContain("Mbps");
@@ -670,7 +787,7 @@ describe("the pages", () => {
     const text = await page(createApp(snapshotInMemory()), "/methodology");
     expect(text).toContain(SPEED_CHECK_NOTICE.what);
     expect(text).toContain(SPEED_CHECK_NOTICE.shown);
-    expect(SPEED_CHECK_NOTICE.shown).toContain("could sway a figure or make one up");
+    expect(SPEED_CHECK_NOTICE.shown).toContain("We publish no speed figure from these checks");
     // The per-connection count lives in memory and starts over at a restart,
     // so the page promises nothing of it.
     expect(SPEED_CHECK_NOTICE.kept).not.toContain("from one connection");

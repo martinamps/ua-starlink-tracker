@@ -28,14 +28,15 @@ import { createReaderFactory } from "../src/database/reader";
 import { DAY_SEC, unixNow } from "../src/database/sql/windows";
 import { type Itinerary, planRoute } from "../src/scripts/starlink-predictor";
 import { createApp } from "../src/server/app";
-import { flightDateWindow } from "../src/utils/airport-tz";
+import { flightDateWindow, zonedWallTimeSec } from "../src/utils/airport-tz";
 import { addFleet, addPlane, jsonOf, makeFreshDb, mcpTool } from "./helpers";
 
 const UA = SITES.united.canonicalHost;
 const now = unixNow();
-const dayStart = Math.floor(now / DAY_SEC) * DAY_SEC;
-const at = (day: number, hourUtc: number) => dayStart + day * DAY_SEC + hourUtc * 3600;
 const day = (n: number) => new Date((now + n * DAY_SEC) * 1000).toISOString().slice(0, 10);
+/** An hour on the West Coast's clock, as an airline keeps its times. At fixed
+ * UTC hours a connection was missed when the clocks change (March 13, 2027). */
+const at = (n: number, hour: number) => zonedWallTimeSec(day(n), hour * 60, "America/Los_Angeles");
 const tomorrow = day(1);
 type Reader = ReturnType<ReturnType<typeof createReaderFactory>>;
 const planOn = (reader: Reader, date: string) =>
@@ -112,29 +113,29 @@ function seed(ua220Tomorrow: LegTomorrow | null): Database {
     });
   }
   for (let d = -7; d <= -1; d++) {
-    logged(db, "UA210", "N101UA", at(d, 15), ["LAX", "SFO"], 1.2);
-    logged(db, "UA220", "N102UA", at(d, 17.5), ["SFO", "ORD"], 4);
-    logged(db, "UA222", d % 2 === 0 ? "N105UA" : "N202UA", at(d, 18.5), ["SFO", "ORD"], 4);
-    logged(db, "UA310", "N103UA", at(d, 15), ["LAX", "DEN"], 2.3);
-    logged(db, "UA320", "N104UA", at(d, 18.5), ["DEN", "ORD"], 2.3);
+    logged(db, "UA210", "N101UA", at(d, 7), ["LAX", "SFO"], 1.2);
+    logged(db, "UA220", "N102UA", at(d, 9.5), ["SFO", "ORD"], 4);
+    logged(db, "UA222", d % 2 === 0 ? "N105UA" : "N202UA", at(d, 10.5), ["SFO", "ORD"], 4);
+    logged(db, "UA310", "N103UA", at(d, 7), ["LAX", "DEN"], 2.3);
+    logged(db, "UA320", "N104UA", at(d, 10.5), ["DEN", "ORD"], 2.3);
   }
   // On the Starlink-plane schedule yesterday, so both are legs of the graph.
-  scheduled(db, "UA220", "N102UA", at(-1, 17.5), ["SFO", "ORD"], 4);
-  scheduled(db, "UA222", "N105UA", at(-2, 18.5), ["SFO", "ORD"], 4);
-  scheduled(db, "UA210", "N101UA", at(1, 15), ["LAX", "SFO"], 1.2);
-  scheduled(db, "UA310", "N103UA", at(1, 15), ["LAX", "DEN"], 2.3);
-  scheduled(db, "UA320", "N104UA", at(1, 18.5), ["DEN", "ORD"], 2.3);
+  scheduled(db, "UA220", "N102UA", at(-1, 9.5), ["SFO", "ORD"], 4);
+  scheduled(db, "UA222", "N105UA", at(-2, 10.5), ["SFO", "ORD"], 4);
+  scheduled(db, "UA210", "N101UA", at(1, 7), ["LAX", "SFO"], 1.2);
+  scheduled(db, "UA310", "N103UA", at(1, 7), ["LAX", "DEN"], 2.3);
+  scheduled(db, "UA320", "N104UA", at(1, 10.5), ["DEN", "ORD"], 2.3);
   if (ua220Tomorrow === "no_starlink") {
     // A lookup of UA220 for tomorrow found a Viasat 757 on it.
-    logged(db, "UA220", "N201UA", at(1, 17.5), ["SFO", "ORD"], 4);
+    logged(db, "UA220", "N201UA", at(1, 9.5), ["SFO", "ORD"], 4);
   } else if (ua220Tomorrow === "unread") {
     addFleet(db, UNREAD, "unknown", { aircraftType: "Boeing 757-224" });
-    logged(db, "UA220", UNREAD, at(1, 17.5), ["SFO", "ORD"], 4);
+    logged(db, "UA220", UNREAD, at(1, 9.5), ["SFO", "ORD"], 4);
   } else if (ua220Tomorrow === "unlisted") {
-    logged(db, "UA220", UNLISTED, at(1, 17.5), ["SFO", "ORD"], 4);
+    logged(db, "UA220", UNLISTED, at(1, 9.5), ["SFO", "ORD"], 4);
   } else if (ua220Tomorrow === "listed_unverified") {
     addPlane(db, LISTED_UNVERIFIED, null, { aircraft: "Boeing 757-224" });
-    logged(db, "UA220", LISTED_UNVERIFIED, at(1, 17.5), ["SFO", "ORD"], 4);
+    logged(db, "UA220", LISTED_UNVERIFIED, at(1, 9.5), ["SFO", "ORD"], 4);
   }
   return db;
 }
