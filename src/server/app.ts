@@ -85,7 +85,6 @@ import {
   byTypeSumBasis,
   byTypeSumSentence,
   countedNames,
-  countingMethodSentences,
   leadCount,
   leftOutByType,
   listed,
@@ -11055,26 +11054,17 @@ const andList = (parts: readonly string[]) =>
 
 const airlinesIndexPage: Handler = (ctx) => {
   const overviews = hubContentAirlines().map((cfg) => airlineOverview(ctx.getReader, cfg));
-  const named = (method: ReturnType<typeof trackingMethod>) =>
-    overviews.filter((o) => trackingMethod(o.cfg) === method).map((o) => o.cfg.shortName);
-  const liveCounts = named("tail").join(" and ");
-  const byType = named("type").join(" and ");
-  const methods = countingMethodSentences(
-    overviews.map((o) => o.cfg),
-    "tracked"
-  );
+  const liveCounts = overviews
+    .filter((o) => trackingMethod(o.cfg) === "tail")
+    .map((o) => o.cfg.shortName)
+    .join(" and ");
   const roster = contentOnlyFacts();
-  const others = roster.filter((e) => e.status !== "not_starlink").length;
-  // Two kinds of no, counted apart: an airline that announced another system,
-  // and one with no Starlink deal we have found announced.
-  const noes = roster.filter((e) => e.status === "not_starlink");
-  const unannounced = noes.filter((e) => e.negative === "unannounced").length;
-  const chose = noes.length - unannounced;
-  const airlines = (n: number) => `${n} ${n === 1 ? "airline" : "airlines"}`;
-  const negatives = [
-    ...(chose ? [`${airlines(chose)} that chose another system`] : []),
-    ...(unannounced ? [`${airlines(unannounced)} with no Starlink deal announced`] : []),
-  ];
+  const lead = `Starlink status for ${overviews.length + roster.length} airlines`;
+  // An airline with no announced Starlink deal has not necessarily chosen another system.
+  const other = ". Also listed: airlines with other Wi-Fi or no Starlink deal announced.";
+  const names = overviews.map((o) => o.cfg.shortName);
+  const including = names.length ? `, including ${andList(names)}` : "";
+  const named = lead + including + other;
   // "Which airlines have Starlink" is the hub HOMEPAGE's query — titling this
   // page for it too would cannibalize it, so this one takes the list angle.
   return renderSubPage(
@@ -11083,7 +11073,7 @@ const airlinesIndexPage: Handler = (ctx) => {
     "/airlines",
     {
       siteTitle: "Starlink Wi-Fi by Airline: Full List & Rollout Comparison",
-      siteDescription: `Every airline with Starlink Wi-Fi. ${methods}${byType ? ` ${byType} by aircraft type alone.` : ""} Plus ${andList([`${others} more rollouts`, ...negatives])}.`,
+      siteDescription: named.length <= META_DESCRIPTION_MAX ? named : lead + other,
       keywords:
         "starlink wifi airlines list, airlines with starlink, airline starlink comparison, starlink rollout by airline, airlines without starlink",
       ogTitle: "Starlink Wi-Fi by Airline: Full List & Comparison",
