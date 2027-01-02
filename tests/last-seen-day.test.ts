@@ -94,7 +94,7 @@ function openAt(iso: string, ago = HOUR / 2) {
   return async (fn: string) => {
     const { status, text } = await bodyOf(app, `/check-flight/${fn}`, SITES.united.canonicalHost);
     expect(status, fn).toBe(200);
-    const list = sectionOf(readableText(text.replace(/<!-- -->/g, "")), `Routes ${fn} flies`);
+    const list = sectionOf(readableText(text.replace(/<!-- -->/g, "")), `${fn} routes`);
     const [above, ...rows] = list.split("<li");
     const day = (s: string) => s.match(/last seen (\w{3} \d+, \d{4})/i)?.[1] ?? null;
     return {

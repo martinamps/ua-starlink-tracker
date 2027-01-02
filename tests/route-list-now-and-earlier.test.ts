@@ -13,7 +13,7 @@ import { afterEach, beforeEach, describe, expect, setSystemTime, test } from "bu
 import { SITES } from "../src/airlines/registry";
 import { setAssignmentFetcher } from "../src/api/flight-verdict";
 import { ensureAdsbFlightDrawsTable } from "../src/database/adsb-flight-draws";
-import { departureLocalDate } from "../src/database/assignment-log";
+import { departureLocalDate, logFlightAssignments } from "../src/database/assignment-log";
 import { getFlightRoutePairs, updateFlights } from "../src/database/database";
 import { DAY_SEC } from "../src/database/sql/windows";
 import { createApp } from "../src/server/app";
@@ -107,8 +107,8 @@ async function listOf(path: string, site: "united" | "alaska" | "qatar" = "unite
   );
   expect(status).toBe(200);
   const fn = path.match(/^[A-Z0-9]+/)?.[0];
-  const html = sectionOf(readableText(text.replace(/<!-- -->/g, "")), `Routes ${fn} flies`);
-  const parts = html.split(/<h3[^>]*>Seen earlier<\/h3>|<p[^>]*>No current route found\.<\/p>/);
+  const html = sectionOf(readableText(text.replace(/<!-- -->/g, "")), `${fn} routes`);
+  const parts = html.split(/<h3[^>]*>Seen earlier<\/h3>/);
   const rows = (part = "") =>
     part
       .split("<li")
@@ -175,7 +175,6 @@ describe("the routes flown now, then the earlier ones", () => {
     const list = await listOf("UA4761?origin=DEN&destination=ABQ");
     expect(list.now).toEqual([["DEN → LNK", ON_SCHEDULE]]);
     expect(list.earlier).toEqual([["DEN → ABQ", "Last seen Aug 9, 2026"]]);
-    expect(list.html).not.toContain("No current route found");
   });
 });
 
@@ -188,7 +187,7 @@ describe("a route not seen lately", () => {
     // The airline's newest record, which the silence is measured against.
     cached(`${fn.slice(0, 2)}2001`, ["SEA", "DEN"], now - HOUR);
     const list = await listOf(fn, site);
-    expect(list.html).toContain("No current route found.");
+    expect(list.html, "what we lack is no word on what it flies").not.toMatch(/no current/i);
     expect(list.html.match(/Nov 2, 2026/g)).toHaveLength(1);
     expect(list.now).toEqual([]);
     expect(list.earlier).toEqual([[`${from} → ${to}`, "Last seen Nov 2, 2026"]]);
@@ -202,6 +201,57 @@ describe("a route whose first flight is still to come", () => {
     expect(list.now).toEqual([["ORD → BOI", ON_SCHEDULE]]);
     expect(list.earlier).toBeNull();
     expect(list.html).not.toContain("ast seen");
+  });
+
+  test("on a number that has just moved, it stands above the route it left", async () => {
+    cached("UA5202", ["ORD", "BOI"], now - 20 * DAY_SEC);
+    // Looked up for a reader: on a plane we don't follow, so the cache lacks it.
+    addFleet(db, "N777NO", "negative", { aircraftType: "Boeing 737-800", verifiedWifi: "Viasat" });
+    const looked = (hours: number) => ({
+      flight_number: "UA5202",
+      departure_airport: "ORD",
+      arrival_airport: "FSD",
+      departure_time: now + hours * HOUR,
+      arrival_time: now + (hours + 2) * HOUR,
+    });
+    logFlightAssignments(
+      db,
+      "UA",
+      "N777NO",
+      [looked(10), looked(34)],
+      now - HOUR,
+      now - HOUR,
+      "lookup"
+    );
+    const list = await listOf("UA5202");
+    expect(list.now, "once for its two departures").toEqual([["ORD → FSD", ON_SCHEDULE]]);
+    expect(list.earlier).toEqual([["ORD → BOI", "Last seen Dec 13, 2026"]]);
+  });
+
+  test("a through flight's five legs are all there", async () => {
+    const stops = ["EWR", "ORD", "DEN", "GEG", "SEA", "PDX"];
+    const legs = stops.slice(1).map((to, i): Pair => [stops[i] ?? "", to]);
+    for (const leg of legs) cached("UA5203", leg, now - HOUR);
+    scheduled(
+      "UA",
+      legs.map((leg, i): [string, Pair, number] => ["UA5203", leg, 9 + 4 * i])
+    );
+    const list = await listOf("UA5203");
+    expect(list.now.map(([route]) => route).sort()).toEqual(
+      legs.map(([from, to]) => `${from} → ${to}`).sort()
+    );
+    expect(new Set(list.now.map(([, says]) => says))).toEqual(new Set([ON_SCHEDULE]));
+    expect(list.earlier).toBeNull();
+  });
+
+  test("a new route on Qatar's own schedule is listed from there", async () => {
+    cached("QR702", ["DOH", "JFK"], now - 20 * DAY_SEC);
+    addQatarRow(db, "QR702", now + 4 * DAY_SEC, "Starlink", { arrivalAirport: "ORD" });
+    // A corrupt row: no route runs from an airport to itself.
+    addQatarRow(db, "QR702", now + 5 * DAY_SEC, "Starlink", { arrivalAirport: "DOH" });
+    const list = await listOf("QR702", "qatar");
+    expect(list.now).toEqual([["DOH → ORD", ON_SCHEDULE]]);
+    expect(list.earlier).toEqual([["DOH → JFK", "Last seen Dec 13, 2026"]]);
   });
 
   test("a flight on Qatar's own schedule is on it here", async () => {

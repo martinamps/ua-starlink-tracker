@@ -307,7 +307,7 @@ export interface FlightFacts {
   /** Those of them the page was asked about: all, but for ?origin=&destination=. */
   coversAsked?: CoveredFlight[];
   /** `routes`, the first few of the route cache, with the flights of `covers`
-   * they lack: what the page lists. */
+   * and the legs of the departures to come that they lack: what the page lists. */
   routesFlown?: FlightRouteFact[];
   /** The odds are priced from one leg's departures, those latestFlights lists. */
   oddsFromLatest?: boolean;

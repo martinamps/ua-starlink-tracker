@@ -220,17 +220,13 @@ export function FlightFactBlocks({
       )}
 
       {routes.length > 0 && (
-        <Section title={`Routes ${fn} flies`}>
+        <Section title={`${fn} routes`}>
           <RouteRows routes={flownNow} day={day} />{" "}
           {seenEarlier.length > 0 && (
             <>
-              {flownNow.length > 0 ? (
-                <Eyebrow as="h3" className="mb-3 mt-5">
-                  Seen earlier
-                </Eyebrow>
-              ) : (
-                <p className="mb-3 text-sm text-muted">No current route found.</p>
-              )}{" "}
+              <Eyebrow as="h3" className={flownNow.length > 0 ? "mb-3 mt-5" : "mb-3"}>
+                Seen earlier
+              </Eyebrow>{" "}
               <RouteRows routes={seenEarlier} day={day} />{" "}
             </>
           )}

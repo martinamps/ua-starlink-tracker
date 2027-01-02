@@ -59,7 +59,7 @@ async function routes(): Promise<string> {
     SITES.alaska.canonicalHost
   );
   expect(status).toBe(200);
-  return sectionOf(readableText(text.replace(/<!-- -->/g, "")), "Routes AS3293 flies");
+  return sectionOf(readableText(text.replace(/<!-- -->/g, "")), "AS3293 routes");
 }
 
 const count = (from: string) =>

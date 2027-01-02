@@ -6462,7 +6462,9 @@ function upcomingWifiLabel(provider: string | null): string {
 }
 
 /** The legs of the number's departures still to come: on its planes' schedules,
- * past the window the page lists them for, on Qatar's own, and in the page's list. */
+ * past the window the page lists them for, on Qatar's own, and in the page's
+ * list. Each can become a row, so the codes pass the test that buildFlightFacts
+ * puts to the others. */
 function legsAhead(
   reader: ScopedReader,
   variants: string[],
@@ -6475,11 +6477,11 @@ function legsAhead(
     ...reader.getQatarScheduleByFlight(variants, now, to),
     ...upcoming,
   ];
-  return held.flatMap((f) =>
-    f.arrival_airport
-      ? [{ origin: toIata(f.departure_airport), destination: toIata(f.arrival_airport) }]
-      : []
-  );
+  return held
+    .map((f) => ({ from: f.departure_airport ?? "", to: f.arrival_airport ?? "" }))
+    .filter(({ from, to }) => AIRPORT_CODE_RE.test(from) && AIRPORT_CODE_RE.test(to))
+    .map(({ from, to }) => ({ origin: toIata(from), destination: toIata(to) }))
+    .filter((leg) => leg.origin !== leg.destination);
 }
 
 /** Newest leg sighting when the whole flight has been silent past
