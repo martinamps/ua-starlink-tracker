@@ -43,8 +43,10 @@ import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { AIRLINES } from "../src/airlines/registry";
 import { AIRLINE_FACTS, ROLLOUT_TIMELINES, type RolloutFact } from "../src/airlines/rollout-facts";
-import { citationUserAgent } from "./citations/agent";
+import { readUnlessRefused } from "../src/utils/site-refusal";
+import { citationUserAgent, isNamedHost } from "./citations/agent";
 import { BLOCKED_HOSTS } from "./citations/allowlist";
+import { namedFetcher } from "./citations/named-fetch";
 import { dateSkewDays, extractPublishedDates } from "./citations/pubdate";
 import {
   type Severity,
@@ -100,8 +102,11 @@ async function politeFetch(
     signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
     headers: { "User-Agent": citationUserAgent(url), Accept: "text/html,application/xhtml+xml" },
   });
-  return { status: res.status, body: await res.text(), finalUrl: res.url || url };
+  const body = isNamedHost(host) ? await readUnlessRefused(res) : await res.text();
+  return { status: res.status, body, finalUrl: res.url || url };
 }
+
+const namedFetch = namedFetcher(CACHE_DIR, politeFetch);
 
 /** Cache keyed by URL + day so a re-run inside 24h re-reads the same bytes:
  * the point is to make re-running cheap, not to hide a source that changed. */
@@ -109,7 +114,7 @@ async function fetchPage(url: string): Promise<{ status: number; body: string; f
   const key = `${Bun.hash(url).toString(16)}-${new Date().toISOString().slice(0, 10)}.json`;
   const path = join(CACHE_DIR, key);
   if (!noCache && existsSync(path)) return JSON.parse(readFileSync(path, "utf8"));
-  const result = await politeFetch(url);
+  const result = await (isNamedHost(new URL(url).hostname) ? namedFetch : politeFetch)(url);
   if (!noCache) {
     mkdirSync(CACHE_DIR, { recursive: true });
     writeFileSync(path, JSON.stringify(result));
@@ -288,6 +293,10 @@ async function auditAllowlist() {
       .find((u) => new URL(u).hostname === host);
     if (!url) {
       console.log(`  STALE   ${host} — no citation uses it; remove the entry`);
+      continue;
+    }
+    if (isNamedHost(host)) {
+      console.log(`  NOT ASKED ${host} — it refused us, and a refusal is kept to; open it by hand`);
       continue;
     }
     try {

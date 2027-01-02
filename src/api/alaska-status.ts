@@ -3,8 +3,10 @@
  *
  * `https://www.alaskaair.com/status/{flight}/{YYYY-MM-DD}/__data.json` is a
  * SvelteKit-serialized SSR data payload. It serves both Alaska and Hawaiian
- * (post-merger) flights — `isHawaiian` distinguishes. Plain HTTP, no auth,
- * /status/ is robots-allowed.
+ * (post-merger) flights — `isHawaiian` distinguishes. Plain HTTP, no auth.
+ * Every request names the tracker (src/utils/tracker-agent.ts). A refusal
+ * throws SiteRefusedError, and the verifier then holds the reader
+ * (src/database/reader-hold.ts).
  *
  * The Hawaiian wifi label on the rendered page is template-derived from
  * `isHawaiian` + `equipmentType` (not a backend field), so this endpoint is a
@@ -17,9 +19,15 @@
 
 import { hawaiianStarlinkPhase, phaseToStatus, providerLabel } from "../airlines/registry";
 import { COUNTERS, DISTRIBUTIONS, metrics, normalizeAirlineTag } from "../observability";
-import { BROWSER_USER_AGENT } from "../utils/constants";
 import { error as logError, warn } from "../utils/logger";
+import { SiteRefusedError, readUnlessRefused } from "../utils/site-refusal";
+import { ALASKA_READER_USER_AGENT } from "../utils/tracker-agent";
 import { fieldPaths, isFieldName } from "./alaska-fields";
+
+// Only a test passes another site: a stand-in on this machine.
+export const ALASKA_STATUS_SITE = "https://www.alaskaair.com";
+export const alaskaStatusPath = (flightNumber: number | string, dateISO: string) =>
+  `/status/${flightNumber}/${dateISO}/__data.json`;
 
 export interface AlaskaFlightStatus {
   flightNumber: string;
@@ -80,30 +88,32 @@ export function payloadShape(body: unknown): string {
 /**
  * Returns null only when the fetch SUCCEEDED but no flight is published for
  * that number/date — that is a real observation. Transport/HTTP/parse
- * failures THROW so callers can leave verification state untouched and retry.
+ * failures THROW so callers can leave verification state untouched and retry;
+ * a refusal throws SiteRefusedError, after which nothing is to be retried.
  */
 export async function fetchAlaskaFlightStatus(
   flightNumber: number | string,
   dateISO: string,
   airline: string,
   /** Given the field names of an answer that parsed, never a value (alaska-fields.ts). */
-  onFieldNames?: (paths: string[]) => void
+  onFieldNames?: (paths: string[]) => void,
+  site = ALASKA_STATUS_SITE
 ): Promise<AlaskaFlightStatus | null> {
-  const url = `https://www.alaskaair.com/status/${flightNumber}/${dateISO}/__data.json`;
+  const url = `${site}${alaskaStatusPath(flightNumber, dateISO)}`;
   const start = Date.now();
   const airlineTag = normalizeAirlineTag(airline);
   let status = "error";
   try {
     const res = await fetch(url, {
-      headers: { "User-Agent": BROWSER_USER_AGENT, Accept: "application/json" },
+      headers: { "User-Agent": ALASKA_READER_USER_AGENT, Accept: "application/json" },
       signal: AbortSignal.timeout(10_000),
     });
+    const answer = await readUnlessRefused(res);
     if (!res.ok) {
-      status = res.status === 429 ? "rate_limited" : "error";
       warn(`alaska-status ${flightNumber}/${dateISO} → HTTP ${res.status}`);
       throw new Error(`alaska-status HTTP ${res.status}`);
     }
-    const body = (await res.json()) as SvelteKitData;
+    const body = JSON.parse(answer) as SvelteKitData;
     // SvelteKit emits root→leaf; the page node (with `flights`) is last.
     const node = [...(body.nodes ?? [])].reverse().find((n) => n?.type === "data");
     if (!node?.data) {
@@ -142,7 +152,11 @@ export async function fetchAlaskaFlightStatus(
       ),
     };
   } catch (err) {
-    logError(`alaska-status ${flightNumber}/${dateISO} failed`, err);
+    if (err instanceof SiteRefusedError) {
+      status = err.reason === "rate_limited" ? "rate_limited" : "refused";
+    } else {
+      logError(`alaska-status ${flightNumber}/${dateISO} failed`, err);
+    }
     throw err;
   } finally {
     const duration = Date.now() - start;

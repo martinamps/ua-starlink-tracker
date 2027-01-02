@@ -23,6 +23,7 @@ import { type JobHandle, startJob } from "../utils/job-runner";
 import { info, error as logError, warn } from "../utils/logger";
 import { SLACK_MENTION, notifySlack } from "../utils/notify";
 import { requestMemo } from "../utils/ttl-cache";
+import { emitReaderHolds } from "./reader-hold";
 import { creditShopExitSilence } from "./shop-exit";
 import { SHOP_EXIT_CONFIRMED_BY } from "./sql/equipped";
 import { placeholders } from "./sql/fragments";
@@ -557,6 +558,7 @@ export async function checkSourceHealth(
   const notify = deps.notify ?? notifySlack;
   const rows: SourceHealthRow[] = [];
 
+  guarded("reader holds", () => emitReaderHolds(db));
   for (const { id, scope } of watchedSources(db)) {
     try {
       const def = SOURCES[id];

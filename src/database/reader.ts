@@ -105,7 +105,7 @@ import {
   getCancelledDepartures,
   noteLookupCancellations,
 } from "./cancelled-departures";
-import { getCountReadAt, getCountedAt, getListQuietSince } from "./count-date";
+import { getCountReadAt, getCountedAt, getListQuietSince, getTrackerReadAt } from "./count-date";
 import {
   type DepartureSlot,
   type DepartureSlotQuery,
@@ -180,6 +180,7 @@ import {
   getQatarEquipmentHistoryByWindow,
   getQatarFetchCoverage,
   getQatarHistoryRoutes,
+  getQatarLastRead,
   getQatarScheduleByFlight,
   getQatarScheduleByRoute,
   getQatarScheduleStats,
@@ -403,6 +404,8 @@ export interface ScopedReader {
    * (count-date.ts). lastUpdated is held back while any source is quiet; the
    * count isn't, so the two can differ. Null when never stamped. */
   getCountedAt(): string | null;
+  /** The same beside a count from the airline's own tracker (count-date.ts). */
+  getTrackerReadAt(): string | null;
   /** The same date not held back by a quiet list, for an answer that quotes no
    * count (getCountReadAt). */
   getCountReadAt(): string | null;
@@ -832,6 +835,7 @@ export interface ScopedReader {
     pairs: ReadonlyArray<{ origin: string; destination: string }>,
     fetchDates: readonly string[]
   ): Map<string, number>;
+  getQatarLastRead(): number | null;
 }
 
 const publicCodes = (): readonly AirlineCode[] => publicAirlines().map((a) => a.code);
@@ -993,6 +997,7 @@ function buildReader(db: Database, scope: Scope): ScopedReader {
         .filter((v): v is string => v !== null)
         .sort()
         .at(-1) ?? null,
+    getTrackerReadAt: () => (scope === "ALL" ? null : getTrackerReadAt(db, scope)),
     getCountReadAt: () =>
       airlines
         .map((c) => getCountReadAt(db, c))
@@ -1159,6 +1164,7 @@ function buildReader(db: Database, scope: Scope): ScopedReader {
     getQatarEquipmentHistoryByWindow: (v, s, e) => getQatarEquipmentHistoryByWindow(db, v, s, e),
     getQatarHistoryRoutes: (v, s) => getQatarHistoryRoutes(db, v, s),
     getQatarFetchCoverage: (p, d) => getQatarFetchCoverage(db, p, d),
+    getQatarLastRead: () => getQatarLastRead(db),
 
     getAssignmentHistory: (v, d) => getAssignmentHistory(db, airlines, v, d),
     getLoggedAircraft: (v, d) => getLoggedAircraft(db, withOperatingPartners(airlines), v, d),

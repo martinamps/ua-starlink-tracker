@@ -391,7 +391,9 @@ describe("zombie runs cannot regress successor data", () => {
       },
     });
 
-    const first = job.tick(); // run 1 pending on route fetch
+    const first = job.tick();
+    // A turn later run 1 has passed the reader's hold and is pending on its fetch.
+    await new Promise((r) => setTimeout(r, 0));
     fc.advance(60_000);
     await job.tick(); // abandons run 1; run 2 is a fast no-op outage
 
