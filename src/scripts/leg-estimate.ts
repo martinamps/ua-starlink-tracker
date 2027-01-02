@@ -58,6 +58,14 @@ export const LEG_MIN_DRAWS = 3;
  */
 export const NEW_ROUTE_AVERAGE_FLIGHTS = 0.5;
 
+/**
+ * The most a flight's history can say for a day whose plane isn't named. On a
+ * type with no plane left to fit, the draws and the types' share both read 1,
+ * yet a swap to another type, or to a new plane that came without Starlink,
+ * stays possible: 1 would print "100%" where the day before it was "over 99%".
+ */
+export const HISTORY_CEILING = 0.999;
+
 export interface LegEstimate {
   /** Null when there are too few draws and no known type to fall back on. */
   probability: number | null;

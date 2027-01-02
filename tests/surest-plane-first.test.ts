@@ -20,6 +20,7 @@ import { oddsCell } from "../src/components/route-flights-copy";
 import { departureLocalDate } from "../src/database/assignment-log";
 import { createReaderFactory } from "../src/database/reader";
 import { DAY_SEC } from "../src/database/sql/windows";
+import { HISTORY_CEILING } from "../src/scripts/leg-estimate";
 import { createApp } from "../src/server/app";
 import { addFleet, addFlight, addPlane, bodyOf, makeFreshDb, utc } from "./helpers";
 
@@ -83,13 +84,13 @@ describe("flights with a Starlink plane on the chosen day", () => {
     expect(numbers(board)).toEqual(["UA603", "UA3604", "UA601", "UA602"]);
   });
 
-  test("a flight with no plane yet follows them all, even with odds of 100%", () => {
+  test("a flight with no plane yet follows them all, even at the highest odds", () => {
     const { flights } = list(DAY_AFTER);
     expect(flights.map((f) => f.assignment?.starlink ?? f.probability)).toEqual([
       "listed",
-      1,
-      1,
-      1,
+      HISTORY_CEILING,
+      HISTORY_CEILING,
+      HISTORY_CEILING,
     ]);
     expect(flights[0].flight_number).toBe("UA602");
   });

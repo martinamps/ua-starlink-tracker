@@ -126,7 +126,9 @@ describe("one figure per flight (synthetic)", () => {
   /** The page's own figure, in the sentence it prints wherever it quotes the
    * odds (the lead, or "On other dates:" under an assigned departure). */
   const metaFigure = (page: string) =>
-    page.match(/((?:\d{1,3}|>99|<1)%) Starlink odds, weighted to recent UA\d+ flights/)?.[1];
+    page
+      .match(/((?:over )?\d{1,3}%) Starlink odds, weighted to recent UA\d+ flights/i)?.[1]
+      .replace(/^over /i, ">");
   const tool = async (name: string, args: Record<string, unknown>) => {
     const r = await app.dispatch(mcpReq(UA, "tools/call", { name, arguments: args }));
     const body = (await r.json()) as { result: { content: Array<{ text: string }> } };

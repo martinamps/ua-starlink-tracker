@@ -395,7 +395,7 @@ describe("the lines on the page", () => {
     hold(d, "N601UX", TODAY);
     const p = await page(d);
     expect(p.lines[0]).toMatch(
-      /^Friday Dec 4: Denver to Newark Yes.* Newark to Boston (About )?[<>]?\d+% chance Check Dec 4$/
+      /^Friday Dec 4: Denver to Newark Yes.* Newark to Boston ((About|Over) )?\d+% chance Check Dec 4$/
     );
     expect(p.list).toContain(
       `href="/check-flight/${FN}/2026-12-04?origin=EWR&amp;destination=BOS"`
